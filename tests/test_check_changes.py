@@ -16,10 +16,10 @@ ROOT = Path(__file__).resolve().parents[1]
 pytestmark = pytest.mark.unit
 
 
-@pytest.mark.parametrize("path", ["README.md", "docs/setup.md", "packages/apps/site/app/page.tsx"])
-def test_docs_and_site_keep_invariants_without_package_suites(path: str) -> None:
+@pytest.mark.parametrize("path", ["README.md", "docs/setup.md"])
+def test_docs_keep_invariants_without_package_suites(path: str) -> None:
     result = classify_paths([path])
-    assert result["docs"] and result["site"]
+    assert result["docs"]
     assert not any(result[key] for key in ("code", "python", "terminal", "desktop", "rust", "dependencies"))
 
 
@@ -49,7 +49,7 @@ def test_uncertain_or_shared_changes_run_every_surface(path: str) -> None:
 def test_known_python_leaf_does_not_build_unrelated_apps() -> None:
     result = classify_paths(["packages/services/journal/src/models.py"])
     assert result["python"] and result["code"]
-    assert not any(result[key] for key in ("terminal", "desktop", "rust", "site", "dependencies"))
+    assert not any(result[key] for key in ("terminal", "desktop", "rust", "dependencies"))
 
 
 @pytest.mark.parametrize("group", ["core/core", "integrations/gateway", "services/engine"])
@@ -58,9 +58,9 @@ def test_api_and_trading_python_changes_keep_terminal_contracts(group: str) -> N
     assert result["python"] and result["terminal"]
 
 
-def test_terminal_change_keeps_site_contracts_and_repository_guards() -> None:
+def test_terminal_change_keeps_repository_guards() -> None:
     result = classify_paths(["packages/apps/terminal/src/widgets/orders/OrderPad.tsx"])
-    assert result["terminal"] and result["site"] and result["code"]
+    assert result["terminal"] and result["code"]
     assert result["python"]
 
 
@@ -78,7 +78,7 @@ def test_runtime_inputs_keep_the_python_contract_and_bootstrap_suites(path: str)
 
 def test_package_readme_remains_documentation() -> None:
     result = classify_paths(["packages/services/ai/README.md"])
-    assert result["docs"] and result["site"]
+    assert result["docs"]
     assert not result["python"]
 
 
@@ -100,21 +100,27 @@ def test_unknown_package_readme_does_not_bypass_the_full_fallback() -> None:
     assert all(classify_paths(["packages/services/new-package/README.md"]).values())
 
 
-@pytest.mark.parametrize("path", ["notice", "notice.generated", "LICENSE",
-                                  "packages/services/ai/src/flinttrade_ai/mcp_bridge.py"])
-def test_site_attribution_and_mcp_contracts_keep_the_site_gate(path: str) -> None:
-    assert classify_paths([path])["site"]
-
-
-@pytest.mark.parametrize("path", ["docs/INVENTORY.md", "packages/apps/site/src/app/globals.css"])
-def test_terminal_source_contracts_keep_their_cross_surface_inputs(path: str) -> None:
+@pytest.mark.parametrize("path", ["notice", "notice.generated", "LICENSE"])
+def test_attribution_changes_keep_the_licence_checks(path: str) -> None:
     result = classify_paths([path])
-    assert result["terminal"] and result["python"] and result["site"]
+    assert result["dependencies"]
+    assert not any(result[key] for key in ("code", "python", "terminal", "desktop", "rust"))
 
 
-def test_design_system_reaches_both_consuming_apps() -> None:
+def test_website_is_not_a_surface_of_this_repository() -> None:
+    # The website moved to the FlintTrade-Website repository and checks itself there.
+    assert "site" not in SURFACES
+    assert all(classify_paths(["packages/apps/site/src/app/page.tsx"]).values())
+
+
+def test_terminal_source_contracts_keep_their_cross_surface_inputs() -> None:
+    result = classify_paths(["docs/INVENTORY.md"])
+    assert result["terminal"] and result["python"]
+
+
+def test_design_system_reaches_its_consuming_app() -> None:
     result = classify_paths(["packages/core/design-system/src/button.tsx"])
-    assert result["terminal"] and result["site"]
+    assert result["terminal"]
 
 
 def test_rust_keeps_python_binding_checks() -> None:
@@ -126,7 +132,7 @@ def test_rust_keeps_python_binding_checks() -> None:
 def test_rust_workspace_sources_run_only_the_rust_lanes(path: str) -> None:
     result = classify_paths([path])
     assert result["rust"] and result["code"]
-    assert not any(result[key] for key in ("python", "terminal", "desktop", "site", "dependencies"))
+    assert not any(result[key] for key in ("python", "terminal", "desktop", "dependencies"))
 
 
 @pytest.mark.parametrize("path", ["deny.toml", "rustfmt.toml"])
@@ -144,7 +150,7 @@ def test_rust_workspace_manifests_run_every_surface(path: str) -> None:
 def test_mixed_change_uses_the_union_and_full_override_is_exhaustive() -> None:
     paths = ["README.md", "packages/services/journal/src/models.py", "packages/apps/desktop/electron/main.ts"]
     result = classify_paths(paths)
-    assert result["docs"] and result["site"] and result["python"] and result["desktop"]
+    assert result["docs"] and result["python"] and result["desktop"]
     assert all(classify_paths(paths, full=True).values())
     assert set(classify_paths([])) == set(SURFACES)
 

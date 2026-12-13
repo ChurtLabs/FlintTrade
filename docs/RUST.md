@@ -12,6 +12,7 @@ crates/
   core/             flinttrade-core: the trading model and its rules, with no input or output
   golden/           flinttrade-golden: records and replays golden contracts (temporary)
 apps/               flinttrade-desk (the app) and flinttrade-cli, when they land
+  desk-spike/       Phase 0 toolkit spike, outside the workspace with its own lock; see its README
 xtask/              cargo xtask: build, release and check tasks
 ```
 

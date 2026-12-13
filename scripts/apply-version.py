@@ -157,20 +157,6 @@ def main() -> int:
         disclaimer = _release_disclaimer(new_tag)
         note.write_text(f"# FlintTrade {new_tag}\n\n{disclaimer}\n{body}\n", encoding="utf-8")
 
-    generator = ROOT / _checker.SITE_GENERATOR
-    gen_text = generator.read_text(encoding="utf-8")
-    if release_note not in gen_text:
-        entry = (
-            f"  ['{release_note}', 'releases/{new_tag}', 'Releases', "
-            f"'FlintTrade {new_tag} release notes'],\n"
-        )
-        gen_text, count = re.subn(
-            r"^const releaseDocs = \[\n", f"const releaseDocs = [\n{entry}", gen_text, count=1, flags=re.MULTILINE
-        )
-        if count != 1:
-            raise SystemExit("apply-version: could not find releaseDocs in generate-content.mjs")
-        generator.write_text(gen_text, encoding="utf-8")
-
     result = subprocess.run([sys.executable, str(ROOT / "scripts/check-version-consistency.py")], check=False)
     return result.returncode
 

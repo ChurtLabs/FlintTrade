@@ -22,11 +22,13 @@ The default Python worker count is at most four and never exceeds the available 
 
 Pytest subprocesses cap numerical-library threads at one per worker. This avoids nested OpenMP/BLAS pools competing with xdist; application training settings are unchanged. With the same three real LightGBM tests and four pytest workers, the October audit measured 50.65 seconds with default native pools and 1.01 seconds with these limits.
 
-Affected checking conservatively runs all Python package tests for Python, terminal, design-system and desktop changes: Python contracts inspect frontend clients and fixtures, and desktop bootstrap helpers are Python. Documentation and marketing-site changes run repository/script invariants. Runtime Markdown, including AI skills and prompts, keeps its package checks. Core API, gateway and execution-engine changes also select the terminal's contract checks. Unknown files, new packages, root tests, shared manifests, lockfiles and build/installation scripts select every surface.
+Affected checking conservatively runs all Python package tests for Python, terminal, design-system and desktop changes: Python contracts inspect frontend clients and fixtures, and desktop bootstrap helpers are Python. Documentation changes run repository/script invariants. Runtime Markdown, including AI skills and prompts, keeps its package checks. Core API, gateway and execution-engine changes also select the terminal's contract checks. Unknown files, new packages, root tests, shared manifests, lockfiles and build/installation scripts select every surface.
 
-Cross-surface source contracts retain their consumers: site attribution and AI/MCP inputs select Site, while `docs/INVENTORY.md` and the site's shared-design CSS select terminal checks.
+Cross-surface source contracts retain their consumers: `docs/INVENTORY.md` selects terminal checks, and attribution files select the licence and dependency checks.
 
-`check --full` includes the whole pytest tree, Ruff, Rust when installed, terminal lint/full Vitest/typecheck/build, site tests/typecheck/build, desktop tests/typecheck and the secrets scan. Required tools failing or missing makes the gate fail. App suites run sequentially to avoid competing for memory. Terminal typechecking runs once through its build command. `make full-check` is the POSIX alias for this same exhaustive gate.
+The public website lives in [ChurtLabs/FlintTrade-Website](https://github.com/ChurtLabs/FlintTrade-Website) and runs its own typecheck, tests and build there. It builds from this repository's `main` by default, and its daily scheduled run catches a change here that breaks it.
+
+`check --full` includes the whole pytest tree, Ruff, Rust when installed, terminal lint/full Vitest/typecheck/build, desktop tests/typecheck and the secrets scan. Required tools failing or missing makes the gate fail. App suites run sequentially to avoid competing for memory. Terminal typechecking runs once through its build command. `make full-check` is the POSIX alias for this same exhaustive gate.
 
 Dependency-selected gates also run the offline HTTP cache contract against every installed pnpm copy. Install the frozen workspace with the repository-pinned package manager before checking; lock metadata alone does not prove that a dependency patch was applied.
 
@@ -38,11 +40,11 @@ The Test workflow has no path filter on its pull-request trigger, so every non-d
 
 | Change | PR work |
 |---|---|
-| Documentation or marketing site | Repository/script invariants, secrets scan and relevant site checks |
+| Documentation | Repository/script invariants and secrets scan |
 | A known Python leaf package | All Python package suites plus repository/script invariants and secrets |
-| Core API, gateway or execution engine | Python package suites, terminal contracts/tests/build and site contracts |
-| Terminal or shared design system | Terminal checks, Python contracts/package suites, repository/script invariants, site contracts and relevant visual checks |
-| Desktop shell | Desktop checks and package verification, Python/bootstrap suites, repository/script invariants and site contracts |
+| Core API, gateway or execution engine | Python package suites and terminal contracts/tests/build |
+| Terminal or shared design system | Terminal checks, Python contracts/package suites, repository/script invariants and relevant visual checks |
+| Desktop shell | Desktop checks and package verification, Python/bootstrap suites and repository/script invariants |
 | Rust ticks | Rust tests and Python package suites, including binding contracts |
 | Dependencies, shared configuration, installation scripts or unknown paths | Every selected surface; dependency assurance also runs |
 
@@ -65,7 +67,6 @@ Main/dev pushes, weekly Test runs and manual Test dispatches run the exhaustive 
 | Workflow | Purpose and scheduling |
 |---|---|
 | `test.yml` | Required quality checks; affected non-draft PRs, exhaustive main/dev pushes, weekly Sunday 04:00 UTC and manual runs |
-| `site.yml` | Reusable site typecheck, tests and build; called by Test using the shared selection plan and exhaustive triggers |
 | `supply-chain.yml` | Python, Rust and Node audits on every non-draft PR; scoped dependency PR assurance; exhaustive main/dev pushes, weekly Monday and manual runs; native install/ACL smoke remains weekly/manual |
 | `visual-a11y.yml` | Advisory terminal screenshots and axe checks for relevant non-draft changes; manual baseline regeneration |
 | `nightly-cross-platform.yml` | Weekly/manual macOS, Windows and Linux tests, toolchain-target canaries and native desktop package smoke |

@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import fnmatch
 import importlib.util
+import re
 import sys
 from pathlib import Path
 
@@ -78,22 +79,25 @@ def test_main_runs_are_never_cancelled_or_superseded(name: str) -> None:
     assert "github.ref == 'refs/heads/main' && github.run_id || github.ref" in concurrency["group"]
 
 
-def test_site_uses_the_same_selection_and_full_triggers_as_test() -> None:
-    """Site contracts must run for every selected surface, including API changes."""
+def test_test_workflow_gates_only_on_surfaces_the_classifier_emits() -> None:
+    """A job gated on a surface the classifier no longer writes would silently never run."""
     main = _workflow("test.yml")
-    caller = main["jobs"]["site"]
-    assert caller["needs"] == "changed-surfaces"
-    assert caller["uses"] == "./.github/workflows/site.yml"
-    assert "needs.changed-surfaces.outputs.site == 'true'" in caller["if"]
-    assert "github.event.pull_request.draft != true" in caller["if"]
-    reusable = _workflow("site.yml")
-    assert set(_triggers(reusable)) == {"workflow_call"}
-    commands = "\n".join(step.get("run", "") for step in reusable["jobs"]["site"]["steps"])
-    for script in ("typecheck", "test", "build"):
-        assert f"pnpm --dir packages/apps/site run {script}" in commands
-    assert "pnpm install --frozen-lockfile" in commands
-    for path in ("README.md", "packages/core/core/src/routes.py", "packages/apps/desktop/electron/main.ts"):
-        assert _classifier().classify_paths([path])["site"]
+    surfaces = set(_classifier().SURFACES)
+    outputs = main["jobs"]["changed-surfaces"]["outputs"]
+    assert set(outputs) == surfaces
+    for name, value in outputs.items():
+        assert value == f"${{{{ steps.classify.outputs.{name} }}}}"
+    referenced = set(re.findall(r"needs\.changed-surfaces\.outputs\.([a-z_-]+)",
+                                (WORKFLOWS / "test.yml").read_text(encoding="utf-8")))
+    assert referenced <= surfaces
+
+
+def test_the_website_is_built_and_checked_in_its_own_repository() -> None:
+    """The site moved to the FlintTrade-Website repository; no workflow here builds it."""
+    assert not (WORKFLOWS / "site.yml").exists()
+    assert "site" not in _workflow("test.yml")["jobs"]
+    for workflow in sorted(WORKFLOWS.glob("*.yml")):
+        assert "packages/apps/site" not in workflow.read_text(encoding="utf-8"), workflow.name
 
 
 @pytest.mark.parametrize(
