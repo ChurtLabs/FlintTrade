@@ -1,0 +1,50 @@
+# The public website lives in ChurtLabs/FlintTrade-Website and reads FlintTrade's
+# docs, READMEs, design system, terminal demo and install scripts from `main` at
+# build time. A push here does not rebuild it on its own, so this workflow calls
+# the Vercel deploy hook for the website when one of those inputs changes.
+#
+# The hook URL is the Actions secret VERCEL_DEPLOY_HOOK_URL. Without it, the job
+# says so and succeeds, so forks and fresh clones are not broken.
+name: Website rebuild
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - "assets/**"
+      - "*.md"
+      - "LICENSE"
+      - "VERSION"
+      - "notice"
+      - "packages/**/README.md"
+      - "packages/core/design-system/**"
+      - "packages/apps/terminal/**"
+      - "scripts/install/**"
+  workflow_dispatch:
+
+# A newer push makes an older rebuild request redundant: the website always
+# builds from the newest main.
+concurrency:
+  group: website-rebuild
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  rebuild:
+    name: Ask Vercel to rebuild the website
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Call the deploy hook
+        env:
+          DEPLOY_HOOK_URL: ${{ secrets.VERCEL_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$DEPLOY_HOOK_URL" ]; then
+            echo "::notice::VERCEL_DEPLOY_HOOK_URL is not set, so the website was not rebuilt."
+            exit 0
+          fi
+          curl --fail --silent --show-error --retry 3 --retry-all-errors \
+            --max-time 30 -X POST -o /dev/null "$DEPLOY_HOOK_URL"
+          echo "Asked Vercel to rebuild the website from FlintTrade main."
