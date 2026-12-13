@@ -39,6 +39,7 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends \
             libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev \
             libx11-xcb-dev libxcb-xkb-dev libssl-dev libzstd-dev \
+            libfontconfig-dev libfreetype-dev pkg-config \
             xvfb mesa-vulkan-drivers
       - name: Install the spike's toolchain from its rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
