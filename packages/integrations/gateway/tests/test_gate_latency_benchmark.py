@@ -82,7 +82,7 @@ def _session(_ctx: object, _adapter_id: str, _account_id: str) -> Session:
 
 def _order(i: int) -> object:
     # Vary the order each iteration so every gate mint binds a distinct payload.
-    return types.SimpleNamespace(symbol="RELIANCE", quantity=10 + i, side="BUY", exchange="NSE")
+    return types.SimpleNamespace(symbol="RELIANCE", quantity=10 + i, side="BUY", exchange="NSE", pricetype="MARKET")
 
 
 def _ctx() -> RequestContext:

@@ -63,7 +63,7 @@ def test_gate_requires_actual_live_backend_proof(owner, proof_kind, extended):
         proof = True
     else:
         proof = None
-    args = ({"symbol": "SYNTHETIC"}, _request(), "synthetic")
+    args = ({"symbol": "SYNTHETIC", "exchange": "NSE", "pricetype": "MARKET"}, _request(), "synthetic")
     if extended:
         args = ("cancel_all_orders", {"_op": "cancel_all_orders"}, _request(), "synthetic")
     with pytest.raises(SafetyBypassError, match="backend_lease_unavailable"):
@@ -98,7 +98,7 @@ async def test_proof_loss_before_exact_invocation_never_reaches_adapter(owner, l
 
 
 async def test_context_incarnation_is_signed_and_old_backend_cannot_replay(owner):
-    order = {"symbol": "SYNTHETIC"}
+    order = {"symbol": "SYNTHETIC", "exchange": "NSE", "pricetype": "MARKET"}
     ticket = gate_order(order, _request(), "synthetic", backend_lease_proof=owner.proof)
     owner.release()
     successor = acquire_backend_instance_lease()
@@ -125,7 +125,7 @@ async def test_valid_dispatch_and_inflight_proof_loss_preserve_acknowledgement(o
 
     adapter = _Adapter(inside)
     router = _router(proof, adapter)
-    order = {"symbol": "SYNTHETIC"}
+    order = {"symbol": "SYNTHETIC", "exchange": "NSE", "pricetype": "MARKET"}
     ticket = gate_order(order, _request(), "synthetic", backend_lease_proof=proof)
     task = asyncio.create_task(router.place_order(
         _request(), order=order, safety_ctx=ticket, adapter_id="synthetic", account_id="default",
@@ -151,7 +151,7 @@ async def test_inflight_error_after_proof_loss_remains_unknown_without_retry(own
 
     adapter = _Adapter(lose_response)
     router = _router(proof, adapter, lifecycle_store=ledger)
-    order = {"symbol": "SYNTHETIC"}
+    order = {"symbol": "SYNTHETIC", "exchange": "NSE", "pricetype": "MARKET"}
     ticket = gate_order(order, _request(), "synthetic", backend_lease_proof=proof)
     with pytest.raises(TimeoutError):
         await router.place_order(
