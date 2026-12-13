@@ -8,6 +8,8 @@
 //! No hand-written `unsafe` lives here: a source test in
 //! packages/core/native fails if one appears.
 
+mod indicators;
+
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
@@ -59,5 +61,6 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(codes, module)?)?;
     module.add_function(wrap_pyfunction!(exchange_is_quote_only, module)?)?;
     module.add_function(wrap_pyfunction!(opposite_side, module)?)?;
+    indicators::register(module)?;
     Ok(())
 }

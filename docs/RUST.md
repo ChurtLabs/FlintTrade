@@ -49,11 +49,27 @@ Phase 1 moves FlintTrade's pure logic (sessions, instruments, option maths, orde
 
 Where today's copies disagree with each other, or with an exchange's own rules, the Rust version follows the exchange and the difference goes in the register below. Phase 1 is finished only when the register is empty or each entry is signed off.
 
+### Moved so far
+
+**Technical indicators (`flinttrade_core::indicators`).** Every indicator FlintTrade uses today: the compute route's list, the screener's MACD, RSI, EMA and session VWAP bands, the backtest's EMA, DEMA, Supertrend and Laguerre RSI, the AI pipeline's streaming EMA, MACD and RSI, and the screener's pivot levels (standard, Fibonacci, Woodie, Camarilla, DeMark). Each is a batch function over a slice of `f64`; the averages, RSI, MACD, stochastic, ATR, Bollinger Bands, ADX/DMI, Supertrend, Parabolic SAR, OBV, VWAP and VWAP bands also have a state type that takes one bar at a time and gives the batch numbers bit for bit. `catalogue` names them by code with named parameters, for the route and the bindings. Warm-up, seeding and NaN handling follow `flinttrade_indicators`; sums follow NumPy's pairwise order so most results are bit-identical. Vectors: `scripts/record_core_vectors/indicators.py` writes `crates/core/tests/vectors/indicators/` from three fixed series (synthetic with gaps, flat bars and zero volume; five NIFTY-like sessions; a ramp), and records TA-Lib numbers as an independent check (`--talib`, run from a throwaway virtualenv; TA-Lib is never a dependency). Indicators in the package that nothing calls (NATR, CMO, BOP, DPO, Connors RSI and the like) are not ported. The Python callers still use the Python copies until `flinttrade_native` ships in the Docker image and the desktop app.
+
 ### Known-failures register
 
 | Module | What differs | Source of truth | Status |
 | --- | --- | --- | --- |
-| None yet | | | |
+| indicators::volume | OBV leaves an unchanged close alone; the Python package adds the volume (`>=`). The terminal chart and TA-Lib leave it alone. | Granville's definition; TA-Lib | open |
+| indicators::momentum | Stochastic RSI over a flat RSI window gives 0.5 on the 0..1 scale (%K 50); the Python gives 50 on that scale, so %K reads 5000. | The rest of the window's scale | open |
+| indicators | A period below 1 is refused (`bad_period`) everywhere, and MACD with fast not below slow (`bad_parameter`). The Python computes RSI, ATR, VWMA, historical volatility and Supertrend with period 0, divides by zero in ADX and RMA, and computes MACD with fast >= slow (its streaming MACD refuses it). | Fail closed | open |
+| indicators::average | TRIMA with an even period spans one bar fewer (two SMAs of ceil(period/2)); TA-Lib uses period/2 and period/2 + 1. Kept as the Python; the route's default is 20. | TA-Lib | open |
+| indicators::volume | A/D starts at 0 and leaves out the first bar's flow; TA-Lib counts it. Kept as the Python. | TA-Lib | open |
+| indicators::momentum | TRIX is the change in a triple EMA of the log close times 10,000; TA-Lib's is the percentage change of a triple EMA of the close. Kept as the Python. | TA-Lib | open |
+| indicators (backtest copies) | The backtest helpers (`strategies/_indicators.py`, `strategies.py`, `base_strategy.py` and per-strategy copies) seed EMA and MACD with the first value, fill warm-ups with 0 (SMA, Bollinger, ATR, Donchian) or 50 (RSI), take the first true range as 0, and build Supertrend on an SMA of true range. Rust follows the indicator package; `EmaSeed::FirstValue` is there for a caller that must keep the first-value seed. | The indicator package (Wilder, SMA seed) | open |
+| indicators (AI copies) | The autonomous agent's RSI leaves out the latest bar and its ATR seeds from the second bar. The regime detector's and market scanner's Bollinger use the sample deviation; the scanner's RSI averages the last changes simply (Cutler) and its ATR is a simple mean. Rust: Wilder, population deviation. | Wilder; Bollinger | open |
+| indicators (chart copies) | The terminal's chart maths: RSI with no losses reads 99.01, not 100; Williams %R over a flat window reads 0 (Python -50); Hull rounds the square-root period (Python floors); Supertrend always starts up; SAR moves the extreme point before checking a flip; VWAP restarts each UTC day and counts missing volume as 1; ATR starts from the second bar. Rust follows the indicator package. | The indicator package; IST sessions | open |
+| indicators::trend | The Python streaming Supertrend reports direction with -1 for up and starts up when the close equals the lower band; the batch function and the Rust state use `true` for up and a strict comparison. | The batch function | open |
+| indicators::trend | Ichimoku leading spans are not shifted forward (as in the Python package); the chart and the backtest copy shift them by the displacement. The caller plots them displaced. | The indicator package | open |
+| indicators::pivots | Levels are not rounded; the screener rounds to two places with Python's half-to-even. Rounding to the paisa or the tick is the caller's. | Exchange tick size | open |
+| indicators (route) | The compute route's `parabolic_sar` always answers "indicator calculation failed" (it passes the value-and-trend pair to a list converter), and its `vwap` never restarts at 09:15 (it passes no timestamps). Rust computes both; fix when the route moves. | The indicator package | open |
 
 ## Golden contracts
 
