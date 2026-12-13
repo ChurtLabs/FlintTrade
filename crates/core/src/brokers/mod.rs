@@ -15,6 +15,7 @@
 
 pub mod delta;
 pub mod dhan;
+pub mod groww;
 pub mod indmoney;
 pub mod kotakneo;
 pub mod upstox;
@@ -116,6 +117,8 @@ broker_codes! {
         IndMoney => "indmoney",
         /// Delta Exchange.
         Delta => "deltaexchange",
+        /// Groww.
+        Groww => "groww",
     }
 }
 
@@ -250,6 +253,8 @@ broker_codes! {
         InvalidSymbol => "invalid_symbol",
         /// The broker rejected the order.
         OrderRejected => "order_rejected",
+        /// The market is closed for this order.
+        MarketClosed => "market_closed",
         /// The order request itself was invalid.
         OrderInvalid => "order_invalid",
         /// A data request failed.

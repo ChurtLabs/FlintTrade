@@ -32,6 +32,7 @@ from flinttrade_gateway import reconciliation
 from flinttrade_gateway.brokers import (
     delta_mapping as delta,
     dhan_mapping as dhan,
+    groww_mapping as groww,
     indmoney_mapping as indmoney,
     kotakneo_mapping as kotak,
     kotakneo_order_mapping as kotak_orders,
@@ -74,6 +75,7 @@ ERROR_KINDS = {
     "InvalidPrice": "invalid_price",
     "InvalidSymbol": "invalid_symbol",
     "OrderRejectedByBroker": "order_rejected",
+    "MarketClosed": "market_closed",
     "OrderError": "order_invalid",
     "DataError": "data_error",
     "BrokerTimeout": "timeout",
@@ -108,6 +110,7 @@ REFUSALS = {
     "option_expiry": "bad_instrument",
     "position_quantities": "inconsistent_accounting",
     "position_prices": "inconsistent_accounting",
+    "exchange_symbol": "unsupported_exchange",
 }
 
 # Cases where the Rust port deliberately answers differently from today's
@@ -125,6 +128,9 @@ REGISTER = {
     "delta-symbol-prefix": "Any 'EXCHANGE:' prefix is stripped from a Delta symbol; Rust accepts only CRYPTO:.",
     "shared-status-aliases": "The shared status normaliser accepts every broker's aliases for every broker (Kotak 'partial', Upstox 'traded'); Rust accepts only each broker's own documented statuses.",
     "indmoney-scrip-prefix": "An unknown scrip-code prefix is passed through as the exchange; Rust refuses it.",
+    "groww-undocumented-values": "Groww: the adapter also sends and reads MCX/COMMODITY, IOC, product MARGIN and the order-type spellings SL-M, SLM, STOP_LOSS_LIMIT and STOP_LOSS_MARKET; Groww's annexure documents only NSE/BSE, CASH/FNO, CNC/MIS/NRML, LIMIT/MARKET/SL/SL_M and DAY, and Rust refuses the rest.",
+    "groww-blank-symbol": "Groww: a blank or padded trading symbol still makes a quote key (NSE_); Rust refuses it.",
+    "groww-server-error": "Groww: an unclassified 5xx answer reads as a rejected order; Rust reads it as a broker failure, since the order may still stand.",
 }
 
 Probe = Callable[..., Any]
@@ -239,6 +245,36 @@ def _delta_error(status: str, code: str, message: str) -> str:
     return _error_class(delta.map_error(int(status), payload))
 
 
+def _groww_place(**fields: str) -> dict[str, Any]:
+    order = SimpleNamespace(
+        symbol="RELIANCE",
+        quantity=1,
+        validity="DAY",
+        exchange="NSE",
+        product="CNC",
+        pricetype="MARKET",
+        action="BUY",
+        strategy="FTREF0001",
+        price=0,
+        trigger_price=0,
+    )
+    for name, value in fields.items():
+        setattr(order, name, value)
+    return groww.to_place_order_payload(order)
+
+
+def _groww_read(**fields: str) -> dict[str, Any]:
+    return groww.from_order({"order_status": "OPEN", **fields})
+
+
+def _groww_status(raw: str, quantity: str, filled: str) -> str:
+    return groww.from_order({"order_status": raw, "quantity": quantity, "filled_quantity": filled})["status"]
+
+
+def _groww_error(status: str, message: str, endpoint: str) -> str:
+    return _error_class(groww.map_error(int(status), {"message": message}, endpoint=endpoint))
+
+
 def _dhan_rejection(code: str, message: str) -> str:
     reason = dhan.dhan_rejection_reason(code, message)
     return {None: "", dhan.STATIC_IP_REJECTED: "static_ip", dhan.STATIC_IP_OR_SEGMENT: "static_ip_or_segment"}[reason]
@@ -328,6 +364,22 @@ PROBES: dict[str, dict[str, Probe]] = {
         ),
         "option_expiry": delta.option_expiry,
         "error_kind": _delta_error,
+    },
+    "groww": {
+        "to_exchange": groww.exchange_segment,
+        "from_exchange": lambda ex, seg: _groww_read(exchange=ex, segment=seg)["exchange"],
+        "exchange_symbol": groww.groww_exchange_symbol,
+        "to_side": lambda side: _groww_place(action=side)["transaction_type"],
+        "from_side": lambda value: _groww_read(transaction_type=value)["action"],
+        "to_product": lambda product: _groww_place(product=product)["product"],
+        "from_product": lambda value: _groww_read(product=value)["product"],
+        "to_order_type": lambda order_type: _groww_place(pricetype=order_type, price=100, trigger_price=99)[
+            "order_type"
+        ],
+        "from_order_type": lambda value: _groww_read(order_type=value)["order_type"],
+        "to_validity": lambda validity: _groww_place(validity=validity)["validity"],
+        "order_status": _groww_status,
+        "error_kind": _groww_error,
     },
 }
 
@@ -479,6 +531,37 @@ KOTAK_ATTEMPTS = [
     "pending",
     "",
 ]
+
+GROWW_STATUSES = [
+    "NEW",
+    "ACKED",
+    "APPROVED",
+    "OPEN",
+    "TRIGGER_PENDING",
+    "MODIFICATION_REQUESTED",
+    "CANCELLATION_REQUESTED",
+    "EXECUTED",
+    "COMPLETED",
+    "DELIVERY_AWAITED",
+    "CANCELLED",
+    "REJECTED",
+    "FAILED",
+    "executed",
+    " Open ",
+    "trigger pending",
+    "traded",
+    "complete",
+    "pending",
+    "partial",
+    "canceled",
+    "expired",
+    "closed",
+    "triggered",
+    "NEW_STATE",
+    "NA",
+]
+GROWW_SYMBOLS = ["RELIANCE", "NIFTY", "M&M", "NIFTY25DEC24000CE", "", " RELIANCE"]
+GROWW_ENDPOINTS = ["/v1/order/create", "/v1/live-data/quote", "/v1/historical/candle/range", "instrument.csv"]
 
 ERROR_CASES = [
     ["401", "UDAPI100050", "Invalid token used to access API"],
@@ -690,6 +773,58 @@ CASES: dict[str, dict[str, list[list[str]]]] = {
     },
 }
 
+CASES["groww"] = {
+    "to_exchange": _one(EXCHANGES),
+    "from_exchange": [
+        [ex, seg] for ex in ("NSE", "BSE", "nse", "MCX", "") for seg in ("CASH", "FNO", "fno", "COMMODITY", "")
+    ],
+    "exchange_symbol": [
+        [exchange, symbol] for exchange in ("NSE", "BFO", "NSE_INDEX", "MCX", "CDS") for symbol in GROWW_SYMBOLS
+    ],
+    "to_side": _one(SIDES),
+    "from_side": _one(["BUY", "SELL", "buy", "B", "", "x"]),
+    "to_product": _one(PRODUCTS),
+    "from_product": _one(["CNC", "MIS", "NRML", "nrml", "MARGIN", "margin", "MTF", "INTRADAY", *_UNKNOWN]),
+    "to_order_type": _one(ORDER_TYPES),
+    "from_order_type": _one(
+        [
+            "MARKET",
+            "LIMIT",
+            "SL",
+            "SL_M",
+            "sl_m",
+            "market",
+            "SL-M",
+            "SLM",
+            "STOP_LOSS_LIMIT",
+            "STOP_LOSS_MARKET",
+            "x",
+            "",
+        ]
+    ),
+    "to_validity": _one(VALIDITIES),
+    "order_status": _status_cases(GROWW_STATUSES),
+    "error_kind": [
+        *[[status, message, GROWW_ENDPOINTS[0]] for status, _code, message in ERROR_CASES],
+        *[
+            [status, message, endpoint]
+            for endpoint in GROWW_ENDPOINTS
+            for status, message in (
+                ("401", "Forbidden"),
+                ("403", "Access denied"),
+                ("403", "Authentication required"),
+                ("401", "Token expired"),
+                ("400", "Forbidden"),
+            )
+        ],
+        ["400", "Market is closed", GROWW_ENDPOINTS[0]],
+        ["400", "Outside market hours", GROWW_ENDPOINTS[0]],
+        ["200", "Insufficient balance", GROWW_ENDPOINTS[0]],
+        ["500", "Insufficient balance", GROWW_ENDPOINTS[0]],
+        ["503", "Service unavailable", GROWW_ENDPOINTS[0]],
+    ],
+}
+
 # The Rust port's answer where it deliberately differs from today's Python.
 OVERRIDES: dict[tuple[str, str, tuple[str, ...]], tuple[Any, str]] = {}
 
@@ -768,6 +903,34 @@ for _q, _f in (("0", "0"), ("10", "4")):
     _override("kotakneo", "order_status", ["partial", _q, _f], _err("unknown_status"), "shared-status-aliases")
     _override("upstox", "order_status", ["traded", _q, _f], _err("unknown_status"), "shared-status-aliases")
 _override("deltaexchange", "symbol", ["NSE:BTCUSD"], _err("bad_instrument"), "delta-symbol-prefix")
+
+_GROWW_UNDOCUMENTED = "groww-undocumented-values"
+_override("groww", "to_exchange", ["MCX"], _err("unsupported_exchange"), _GROWW_UNDOCUMENTED)
+for _symbol in GROWW_SYMBOLS:
+    _override("groww", "exchange_symbol", ["MCX", _symbol], _err("unsupported_exchange"), _GROWW_UNDOCUMENTED)
+for _exchange in ("NSE", "BFO", "NSE_INDEX"):
+    for _symbol in ("", " RELIANCE"):
+        _override("groww", "exchange_symbol", [_exchange, _symbol], _err("bad_instrument"), "groww-blank-symbol")
+_override("groww", "from_exchange", ["MCX", "COMMODITY"], _err("unknown_exchange"), _GROWW_UNDOCUMENTED)
+for _value in ("B", "x"):
+    _override("groww", "from_side", [_value], _err("unknown_side"), "brokers-raw-passthrough")
+for _value in ("MARGIN", "margin"):
+    _override("groww", "from_product", [_value], _err("unknown_product"), _GROWW_UNDOCUMENTED)
+for _value in ("SL-M", "SLM", "STOP_LOSS_LIMIT", "STOP_LOSS_MARKET"):
+    _override("groww", "from_order_type", [_value], _err("unknown_order_type"), _GROWW_UNDOCUMENTED)
+_override("groww", "to_validity", ["IOC"], _err("unsupported_validity"), _GROWW_UNDOCUMENTED)
+for _name in ("traded", "complete", "pending", "partial", "canceled", "expired", "closed", "triggered"):
+    for _q, _f in (("0", "0"), ("10", "4")):
+        _override("groww", "order_status", [_name, _q, _f], _err("unknown_status"), "shared-status-aliases")
+for _status, _message in (
+    ("500", "Internal server error"),
+    ("502", ""),
+    ("504", "Timed out"),
+    ("503", "Network down"),
+    ("503", "Unavailable"),
+    ("503", "Service unavailable"),
+):
+    _override("groww", "error_kind", [_status, _message, GROWW_ENDPOINTS[0]], ["broker_internal"], "groww-server-error")
 
 
 # Where both refuse but the Rust port names a more precise reason.

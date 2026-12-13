@@ -11,8 +11,8 @@ use time::Date;
 use time::macros::format_description;
 
 use super::{
-    Broker, BrokerMapError, MapErrorKind, MapResult, Validity, delta, dhan, indmoney, kotakneo,
-    upstox,
+    Broker, BrokerMapError, MapErrorKind, MapResult, Validity, delta, dhan, groww, indmoney,
+    kotakneo, upstox,
 };
 use crate::codes::{Exchange, OptionKind, OrderType, Product, Side};
 
@@ -125,6 +125,25 @@ pub const OPERATIONS: &[(Broker, &[(&str, usize)])] = &[
             ("error_kind", 3),
         ],
     ),
+    (
+        Broker::Groww,
+        &[
+            ("to_exchange", 1),
+            ("from_exchange", 2),
+            ("exchange_symbol", 2),
+            ("to_side", 1),
+            ("from_side", 1),
+            ("to_product", 1),
+            ("from_product", 1),
+            ("to_order_type", 1),
+            ("from_order_type", 1),
+            ("to_validity", 1),
+            ("from_validity", 1),
+            ("order_status", 3),
+            ("to_quantity", 3),
+            ("error_kind", 3),
+        ],
+    ),
 ];
 
 fn bad(broker: Broker, kind: MapErrorKind, value: &str) -> BrokerMapError {
@@ -211,6 +230,7 @@ pub fn call(broker: Broker, op: &str, args: &[&str]) -> MapResult<Vec<String>> {
         Broker::Upstox => upstox_call(op, args),
         Broker::IndMoney => indmoney_call(op, args),
         Broker::Delta => delta_call(op, args),
+        Broker::Groww => groww_call(op, args),
     }
 }
 
@@ -432,6 +452,37 @@ fn delta_call(op: &str, a: &[&str]) -> MapResult<Vec<String>> {
             one(delta::to_delta_option_expiry(date))
         }
         "error_kind" => one(delta::delta_error_kind(http(b, a[0])?, a[1], a[2]).code()),
+        _ => return Err(bad(b, MapErrorKind::BadInstrument, op)),
+    })
+}
+
+fn groww_call(op: &str, a: &[&str]) -> MapResult<Vec<String>> {
+    let b = Broker::Groww;
+    Ok(match op {
+        "to_exchange" => {
+            let (ex, seg) = groww::to_groww_exchange(exchange(b, a[0])?)?;
+            vec![ex.to_owned(), seg.to_owned()]
+        }
+        "from_exchange" => one(groww::from_groww_exchange(a[0], a[1])?.code()),
+        "exchange_symbol" => one(groww::to_groww_exchange_symbol(exchange(b, a[0])?, a[1])?),
+        "to_side" => one(groww::to_groww_side(side(b, a[0])?)),
+        "from_side" => one(groww::from_groww_side(a[0])?.code()),
+        "to_product" => one(groww::to_groww_product(product(b, a[0])?)?),
+        "from_product" => one(groww::from_groww_product(a[0])?.code()),
+        "to_order_type" => one(groww::to_groww_order_type(order_type(b, a[0])?)),
+        "from_order_type" => one(groww::from_groww_order_type(a[0])?.code()),
+        "to_validity" => one(groww::to_groww_validity(validity(b, a[0])?)?),
+        "from_validity" => one(groww::from_groww_validity(a[0])?.code()),
+        "order_status" => {
+            one(groww::from_groww_order_status(a[0], decimal(b, a[1])?, decimal(b, a[2])?)?.code())
+        }
+        "to_quantity" => {
+            one(
+                groww::to_groww_quantity(exchange(b, a[0])?, count(b, a[1])?, lot(b, a[2])?)?
+                    .to_string(),
+            )
+        }
+        "error_kind" => one(groww::groww_error_kind(http(b, a[0])?, a[1], a[2]).code()),
         _ => return Err(bad(b, MapErrorKind::BadInstrument, op)),
     })
 }

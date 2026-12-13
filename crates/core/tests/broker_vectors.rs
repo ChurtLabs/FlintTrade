@@ -10,8 +10,8 @@
 use std::path::Path;
 
 use flinttrade_core::brokers::{
-    Broker, MapErrorKind, OrderStatus, Validity, delta, dhan, indmoney, kotakneo, status_key,
-    upstox, wire,
+    Broker, MapErrorKind, OrderStatus, Validity, delta, dhan, groww, indmoney, kotakneo,
+    status_key, upstox, wire,
 };
 use flinttrade_core::codes::{Exchange, OrderType, Product, Side};
 use rust_decimal::Decimal;
@@ -161,6 +161,17 @@ fn codes_round_trip_for_every_broker() {
             delta::to_delta_exchange(exchange).is_ok(),
             exchange == Exchange::Crypto
         );
+        if let Ok((ex, seg)) = groww::to_groww_exchange(exchange) {
+            // Index quotes ride the cash segments.
+            let folded = match exchange {
+                Exchange::NseIndex => Exchange::Nse,
+                Exchange::BseIndex => Exchange::Bse,
+                other => other,
+            };
+            assert_eq!(groww::from_groww_exchange(ex, seg), Ok(folded));
+            let key = groww::to_groww_exchange_symbol(exchange, "RELIANCE").unwrap();
+            assert_eq!(key, format!("{ex}_RELIANCE"));
+        }
     }
     for &side in Side::ALL {
         assert_eq!(dhan::from_dhan_side(dhan::to_dhan_side(side)), Ok(side));
@@ -177,6 +188,7 @@ fn codes_round_trip_for_every_broker() {
             Ok(side)
         );
         assert_eq!(delta::from_delta_side(delta::to_delta_side(side)), Ok(side));
+        assert_eq!(groww::from_groww_side(groww::to_groww_side(side)), Ok(side));
     }
     for &product in Product::ALL {
         assert_eq!(
@@ -198,6 +210,10 @@ fn codes_round_trip_for_every_broker() {
         }
         if let Ok(code) = indmoney::to_indmoney_product(product) {
             assert_eq!(indmoney::from_indmoney_product(code), Ok(product));
+        }
+        match groww::to_groww_product(product) {
+            Ok(code) => assert_eq!(groww::from_groww_product(code), Ok(product)),
+            Err(e) => assert_eq!(e.kind, MapErrorKind::UnsupportedProduct),
         }
     }
     for &order_type in OrderType::ALL {
@@ -221,6 +237,10 @@ fn codes_round_trip_for_every_broker() {
             delta::from_delta_order_type(kind, stop.unwrap_or("")),
             Ok(order_type)
         );
+        assert_eq!(
+            groww::from_groww_order_type(groww::to_groww_order_type(order_type)),
+            Ok(order_type)
+        );
     }
     for &validity in Validity::ALL {
         assert_eq!(
@@ -232,6 +252,10 @@ fn codes_round_trip_for_every_broker() {
         }
         if let Ok(code) = upstox::to_upstox_validity(validity) {
             assert_eq!(upstox::from_upstox_validity(code), Ok(validity));
+        }
+        match groww::to_groww_validity(validity) {
+            Ok(code) => assert_eq!(groww::from_groww_validity(code), Ok(validity)),
+            Err(e) => assert_eq!(e.kind, MapErrorKind::UnsupportedValidity),
         }
     }
 }
@@ -246,11 +270,12 @@ type StatusReader =
 fn status_tables_are_consistent() {
     let ten = Decimal::from(10);
     let four = Decimal::from(4);
-    let tables: [(StatusTable, StatusReader); 4] = [
+    let tables: [(StatusTable, StatusReader); 5] = [
         (dhan::STATUSES, dhan::from_dhan_order_status),
         (kotakneo::STATUSES, kotakneo::from_kotakneo_order_status),
         (upstox::STATUSES, upstox::from_upstox_order_status),
         (indmoney::STATUSES, indmoney::from_indmoney_order_status),
+        (groww::STATUSES, groww::from_groww_order_status),
     ];
     for (table, map) in tables {
         let mut keys = std::collections::BTreeSet::new();
@@ -341,6 +366,7 @@ fn readers_fail_closed_on_arbitrary_input() {
             kotakneo::from_kotakneo_order_status(&text, Decimal::ZERO, Decimal::ZERO),
             upstox::from_upstox_order_status(&text, Decimal::ZERO, Decimal::ZERO),
             indmoney::from_indmoney_order_status(&text, Decimal::ZERO, Decimal::ZERO),
+            groww::from_groww_order_status(&text, Decimal::ZERO, Decimal::ZERO),
         ]
         .into_iter()
         .flatten()
@@ -353,6 +379,38 @@ fn readers_fail_closed_on_arbitrary_input() {
         let _ = delta::from_delta_contracts(&text, true, false);
         let _ = delta::to_delta_symbol(&text);
         let _ = dhan::dhan_rejection(&text, &text);
+        // Groww readers accept only its documented values, in any case.
+        if let Ok(product) = groww::from_groww_product(&text) {
+            assert_eq!(
+                groww::to_groww_product(product),
+                Ok(text.to_uppercase().as_str())
+            );
+        }
+        if let Ok(order_type) = groww::from_groww_order_type(&text) {
+            assert_eq!(groww::to_groww_order_type(order_type), text.to_uppercase());
+        }
+        if let Ok(side) = groww::from_groww_side(&text) {
+            assert_eq!(groww::to_groww_side(side), text.to_uppercase());
+        }
+        for (ex, seg) in [
+            (text.as_str(), "CASH"),
+            (text.as_str(), "fno"),
+            ("nse", text.as_str()),
+            ("BSE", text.as_str()),
+        ] {
+            if let Ok(exchange) = groww::from_groww_exchange(ex, seg) {
+                let pair = groww::to_groww_exchange(exchange).unwrap();
+                assert_eq!(
+                    pair,
+                    (ex.to_uppercase().as_str(), seg.to_uppercase().as_str())
+                );
+            }
+        }
+        if let Ok(key) = groww::to_groww_exchange_symbol(Exchange::Nse, &text) {
+            assert_eq!(key, format!("NSE_{text}"));
+            assert_eq!(key.trim(), key);
+        }
+        let _ = groww::groww_error_kind(400, &text, &text);
     }
 }
 
@@ -370,6 +428,10 @@ fn quantities_are_units_in_whole_lots() {
                 kotakneo::to_kotakneo_quantity(exchange, units, Some(lot)),
                 upstox::to_upstox_quantity(exchange, units, Some(lot)),
             ];
+            if exchange != Exchange::Mcx {
+                let groww = groww::to_groww_quantity(exchange, units, Some(lot));
+                assert_eq!(groww.is_ok(), units > 0 && units.is_multiple_of(lot));
+            }
             for result in accepted {
                 if units > 0 && units.is_multiple_of(lot) {
                     assert_eq!(result, Ok(units));
@@ -397,6 +459,7 @@ fn quantities_are_units_in_whole_lots() {
         }
     }
     assert!(indmoney::to_indmoney_quantity(Exchange::Mcx, 10, Some(10)).is_err());
+    assert!(groww::to_groww_quantity(Exchange::Mcx, 10, Some(10)).is_err());
 }
 
 /// Kotak Neo position accounting: net is buy minus sell, and the realised
