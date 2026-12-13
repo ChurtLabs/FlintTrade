@@ -33,12 +33,11 @@ test.describe('Explore mode', () => {
     await expect(page.getByText('Brokers supported', { exact: false })).toHaveCount(0);
   });
 
-  test('TickerBar region is present on /trade', async ({ page }) => {
+  test('market strip is present on /trade', async ({ page }) => {
     await seedExploreDemoSession(page);
     await page.goto('/trade');
-    // TickerBar has role="region" aria-label="Market indices"
-    const tickerBar = page.getByRole('region', { name: 'Market indices' });
-    await expect(tickerBar).toBeVisible({ timeout: 10_000 });
+    const strip = page.getByRole('group', { name: 'Market indices' });
+    await expect(strip).toBeVisible({ timeout: 10_000 });
   });
 
   test('/home shows sample orders and positions without disabled-query spinners', async ({ page }) => {
@@ -49,22 +48,22 @@ test.describe('Explore mode', () => {
     // from its public catalogue rather than mounting in the default preset.
     await expect(page).toHaveURL(/\/terminal$/);
     const terminal = page.getByRole('region', { name: 'Terminal app', exact: true });
-    await terminal.getByRole('button', { name: 'Add widget', exact: true }).click();
+    await page.getByTestId("add-widgets").click();
     await page.getByRole('button', { name: 'Add Recent Orders overview', exact: true }).click();
     const orders = page.getByTestId('orders-card');
     await expect(orders.getByText('BANKNIFTY')).toBeVisible({ timeout: 10_000 });
     await expect(orders.getByLabel('Loading orders')).toHaveCount(0);
-    await terminal.getByRole('button', { name: 'Add widget', exact: true }).click();
+    await page.getByTestId("add-widgets").click();
     await page.getByRole('button', { name: 'Add Open Positions overview', exact: true }).click();
     const positions = page.getByTestId('positions-card');
     await expect(positions.getByText('RELIANCE')).toBeVisible({ timeout: 10_000 });
     await expect(positions.getByLabel('Loading positions')).toHaveCount(0);
   });
 
-  test('TickerBar does not repeat broker status', async ({ page }) => {
+  test('market strip does not repeat broker status', async ({ page }) => {
     await seedExploreDemoSession(page);
     await page.goto('/trade');
-    const ticker = page.getByRole('region', { name: 'Market indices' });
+    const ticker = page.getByRole('group', { name: 'Market indices' });
     await expect(ticker).toBeVisible({ timeout: 10_000 });
     await expect(page.getByText('Connect broker for live prices', { exact: false })).toHaveCount(0);
   });
@@ -76,8 +75,7 @@ test.describe('Explore mode', () => {
     // Wait for the main landmark — it is always present once AppLayout mounts
     const main = page.getByRole('main', { name: 'Terminal', exact: true });
     await expect(main).toBeVisible({ timeout: 10_000 });
-    await expect(main.getByRole('region', { name: 'Terminal app', exact: true })
-      .getByRole('button', { name: 'Add widget', exact: true })).toBeVisible();
+    await expect(page.getByTestId("add-widgets")).toBeVisible();
     await expect(main.getByTestId('app-layout')).toBeVisible();
   });
 
@@ -93,6 +91,6 @@ test.describe('Explore mode', () => {
     await expect(page.getByTestId('system-status-panel').getByTestId('broker-surface')).toContainText('Unavailable');
     await expect(page.getByTestId('broker-surface')).toHaveCount(1);
     await page.keyboard.press('Escape');
-    await expect(page.getByTestId('market-session-status')).not.toContainText('Live');
+    await expect(page.getByTestId('market-strip-freshness')).not.toContainText('Live');
   });
 });

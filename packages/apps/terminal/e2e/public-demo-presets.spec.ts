@@ -1,5 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { expect, test } from "./fixture-registry";
+import { openApp } from "./helpers";
 import type { Request } from "@playwright/test";
 
 interface LayoutNode { type: string; id?: string; name?: string; component?: string; config?: Record<string, unknown>; children?: LayoutNode[] }
@@ -8,9 +9,12 @@ const storageKey = "flinttrade:app-layouts:v1:terminal";
 function tabs(node: LayoutNode): LayoutNode[] {
   return node.type === "tab" ? [node] : (node.children ?? []).flatMap(tabs);
 }
+// A reopened tab keeps its own panel selection, so compare panels, not focus state.
+function panels(layout: Layout) {
+  return tabs(layout.layout).map(item => [item.id, item.component, item.name]);
+}
 
-// Fresh-start contract: save-as is not rename. The obsolete manager entry,
-// description editor and case-folded duplicate refusal are intentionally retired.
+// Save layout as names the open tab and keeps every earlier saved copy.
 test("anonymous public preview saves, restores and safely exchanges app-local layouts", async ({ page, syntheticApi }, testInfo) => {
   const requests: Array<Record<string, unknown>> = [];
   const byRequest = new Map<Request, Record<string, unknown>>();
@@ -54,21 +58,31 @@ test("anonymous public preview saves, restores and safely exchanges app-local la
   const layouts = async (): Promise<Record<string, Layout>> => page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? "{}"), storageKey);
   const currentTabs = async () => tabs((await layouts())["Current"].layout);
   const chartIds = async () => (await currentTabs()).filter(tab => tab.component === "chart").map(tab => tab.id);
+  const layoutTabs = page.getByRole("tablist", { name: "Layouts", exact: true });
+  const layoutMenu = page.getByRole("menu");
+  const openLayoutMenu = async () => { await page.getByTestId("layout-add").click(); await expect(layoutMenu).toBeVisible(); };
   const save = async (name: string) => {
-    await app.getByRole("textbox", { name: "Layout name", exact: true }).fill(name);
-    await app.getByRole("button", { name: "Save layout", exact: true }).click();
+    await openLayoutMenu();
+    await layoutMenu.getByRole("menuitem", { name: "Save layout as…", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Save layout as", exact: true });
+    await dialog.getByRole("textbox", { name: "Layout name", exact: true }).fill(name);
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
     await expect(app.getByRole("status")).toHaveText(`Saved ${name}`);
+    await expect(layoutTabs.getByRole("tab", { name, exact: true })).toHaveAttribute("aria-selected", "true");
     expect((await layouts())[name]).toEqual((await layouts())["Current"]);
   };
+  // An open layout is selected by its tab; a closed one opens from the saved list.
   const restore = async (name: string) => {
-    await app.getByRole("combobox", { name: "Restore saved layout", exact: true }).selectOption({ label: name });
-    await expect(app.getByRole("status")).toHaveText(`Restored ${name}`);
-    await expect.poll(async () => (await layouts())["Current"]).toEqual((await layouts())[name]);
+    const tab = layoutTabs.getByRole("tab", { name, exact: true });
+    if (await tab.count()) await tab.click();
+    else { await openLayoutMenu(); await layoutMenu.getByRole("menuitem", { name, exact: true }).click(); }
+    await expect(tab).toHaveAttribute("aria-selected", "true");
+    await expect.poll(async () => panels((await layouts())["Current"])).toEqual(panels((await layouts())[name]));
   };
   const anonymous = async () => {
-    await expect(page.getByTestId("public-preview-header")).toHaveText(/FlintTradeExample · frozen simulation/);
-    await expect(page.getByText("No accounts, sign-in, provider connections or real orders.", { exact: true })).toBeVisible();
-    await expect(app.getByTestId("app-execution-scope")).toHaveText("Example · No execution account selected · Linking changes selections, never execution authority.");
+    await expect(page.getByTestId("execution-mode")).toHaveText("Example");
+    await expect(page.getByTestId("status-mode")).toHaveText("Example");
+    await expect(page.getByTestId("avatar-btn")).toHaveCount(0);
     expect(await page.evaluate(() => ({ session: sessionStorage.getItem("flinttrade:auth-session"), local: localStorage.getItem("flinttrade:auth-session"), mode: JSON.parse(localStorage.getItem("flinttrade:mode") ?? "null") }))).toEqual({ session: null, local: null, mode: { state: { mode: "explore" }, version: 2 } });
     await expect(page.getByRole("dialog", { name: "Manage workspaces", exact: true })).toHaveCount(0);
   };
@@ -83,11 +97,10 @@ test("anonymous public preview saves, restores and safely exchanges app-local la
     await expect(page).toHaveURL("http://127.0.0.1:5173/demo-app/terminal");
     await expect(app).toBeVisible();
     await anonymous();
-    // Layout management opens from the app toolbar and stays open until closed.
-    await app.getByRole("button", { name: "Layout", exact: true }).click();
     const frozenTime = await page.evaluate(() => Date.now());
-    await expect(app.getByRole("combobox", { name: "Terminal preset", exact: true }).locator("option")).toHaveText(["Choose a layout", "Scalper zone", "Volatility trading", "Classic", "Watchlist first", "Market overview", "Chart focus", "Overview", "Trader", "Market watch", "Option scalper", "Multi chart"]);
-    await app.getByRole("combobox", { name: "Terminal preset", exact: true }).selectOption("multi-chart");
+    await openLayoutMenu();
+    await layoutMenu.getByRole("menuitem", { name: "Multi chart", exact: true }).click();
+    await expect(layoutTabs.getByRole("tab", { name: "Multi chart", exact: true })).toHaveAttribute("aria-selected", "true");
     await expect(app.locator('[data-app-widget="chart"]')).toHaveCount(4);
     await expect.poll(chartIds).toHaveLength(4);
     const fourIds = await chartIds();
@@ -106,20 +119,20 @@ test("anonymous public preview saves, restores and safely exchanges app-local la
     await expect(app.locator('[data-app-widget="chart"]')).toHaveCount(4);
     await restore("Three charts");
     await expect(app.locator('[data-app-widget="chart"]')).toHaveCount(3);
-    await app.getByRole("button", { name: "Add widget", exact: true }).click();
+    await page.getByTestId("add-widgets").click();
     await page.getByRole("dialog", { name: "Terminal widgets", exact: true }).getByRole("button", { name: "Add Watchlist", exact: true }).click();
     await expect.poll(async () => (await currentTabs()).map(tab => tab.component).sort()).toEqual(["chart", "chart", "chart", "watchlist"]);
     await save("Charts and watchlist");
     await app.getByRole("tab", { name: "Watchlist", exact: true }).press("Control+Delete");
-    await app.getByRole("button", { name: "Add widget", exact: true }).click();
+    await page.getByTestId("add-widgets").click();
     await page.getByRole("dialog", { name: "Terminal widgets", exact: true }).getByRole("button", { name: "Add Risk", exact: true }).click();
     await expect.poll(async () => (await currentTabs()).map(tab => tab.component).sort()).toEqual(["chart", "chart", "chart", "riskdashboard"]);
     await save("Charts and risk");
     expect(tabs((await layouts())["Charts and watchlist"].layout).some(tab => tab.component === "watchlist")).toBe(true);
     const edited = (await layouts())["Charts and risk"];
-    await expect(app.getByText("Presentation only. Saved named layouts and all non-layout records are retained.", { exact: true })).toBeVisible();
+    await openLayoutMenu();
     const downloadPromise = page.waitForEvent("download");
-    await app.getByRole("button", { name: "Export layout", exact: true }).click();
+    await layoutMenu.getByRole("menuitem", { name: "Export", exact: true }).click();
     const download = await downloadPromise;
     expect(download.suggestedFilename()).toBe("flinttrade-terminal-layout.json");
     const exportPath = testInfo.outputPath(download.suggestedFilename());
@@ -129,15 +142,29 @@ test("anonymous public preview saves, restores and safely exchanges app-local la
     expect(exported).toEqual({ version: 1, app: "terminal", layout: edited });
     const nonLayouts = await page.evaluate(() => Object.fromEntries(Object.entries(localStorage).filter(([key]) => !key.startsWith("flinttrade:app-layouts:v1:"))));
     const named = Object.fromEntries(Object.entries(await layouts()).filter(([name]) => name !== "Current"));
-    await app.getByRole("button", { name: "Reset app layout", exact: true }).click();
+    await openLayoutMenu();
+    await layoutMenu.getByRole("menuitem", { name: "Reset to preset", exact: true }).click();
     await expect.poll(async () => (await currentTabs()).map(tab => tab.component)).toEqual(["watchlist", "overview:WelcomeCard", "chart", "positions", "orders"]);
     expect(Object.fromEntries(Object.entries(await layouts()).filter(([name]) => name !== "Current"))).toEqual(named);
     const afterReset = await page.evaluate(() => Object.fromEntries(Object.entries(localStorage).filter(([key]) => !key.startsWith("flinttrade:app-layouts:v1:"))));
     // Newly mounted default charts may add presentation preferences; the real
     // widget-usage metric advances, but existing records must not be deleted.
+    // The default chart re-applies its saved view in a pane of a new width, so
+    // the left edge of its visible range moves with the bar spacing; the rest
+    // of that record must survive the reset unchanged.
     expect(Object.keys(afterReset)).toEqual(expect.arrayContaining(Object.keys(nonLayouts)));
+    const chartView = "flinttrade:chart:view-state:v1";
     for (const [key, value] of Object.entries(nonLayouts)) {
-      if (key !== "flinttrade:skill") expect(afterReset[key], key).toBe(value);
+      if (key !== "flinttrade:skill" && key !== chartView) expect(afterReset[key], key).toBe(value);
+    }
+    if (chartView in nonLayouts) {
+      const before = JSON.parse(nonLayouts[chartView]);
+      const after = JSON.parse(afterReset[chartView]);
+      expect(after.visibleLogicalRange.to, chartView).toBe(before.visibleLogicalRange?.to);
+      expect(after.visibleLogicalRange.from).toBeLessThan(after.visibleLogicalRange.to);
+      delete before.visibleLogicalRange;
+      delete after.visibleLogicalRange;
+      expect(after, chartView).toEqual(before);
     }
     const previousSkill = JSON.parse(nonLayouts["flinttrade:skill"]);
     const nextSkill = JSON.parse(afterReset["flinttrade:skill"]);
@@ -153,7 +180,7 @@ test("anonymous public preview saves, restores and safely exchanges app-local la
       { ...exported, layout: { layout: { type: "row", children: [{ type: "tabset", children: [{ type: "tab", component: "preferences", name: "Wrong app" }] }] } } },
     ];
     for (const [index, payload] of rejected.entries()) {
-      await restore("Charts and risk");
+      if (index > 0) await app.getByRole("button", { name: "Dismiss message", exact: true }).click();
       await expect(app.getByRole("alert")).toHaveCount(0);
       await app.getByLabel("Import app layout", { exact: true }).setInputFiles({ name: `refused-${index}.json`, mimeType: "application/json", buffer: Buffer.from(JSON.stringify(payload)) });
       await expect(app.getByRole("alert")).toHaveText("Error: Not a compatible fresh app layout. Authority and legacy layouts cannot be imported.");
@@ -167,8 +194,6 @@ test("anonymous public preview saves, restores and safely exchanges app-local la
     await page.reload();
     await expect(app).toBeVisible();
     await anonymous();
-    // A fresh document starts with the Layout panel closed.
-    await app.getByRole("button", { name: "Layout", exact: true }).click();
     await expect.poll(layouts).toEqual(beforeReload);
     // FlexLayout lazily mounts an inactive tab after a cold document. Select
     // each persisted chart through its real tab before counting mounted charts.
@@ -185,10 +210,10 @@ test("anonymous public preview saves, restores and safely exchanges app-local la
     document = 2;
     await page.goto("settings");
     await expect(page.getByText("The frozen preview cannot configure providers, change security or grant Live authority.", { exact: true })).toBeVisible();
-    await page.getByRole("link", { name: "Terminal", exact: true }).click();
+    await openApp(page, "Terminal");
     await expect(page).toHaveURL("http://127.0.0.1:5173/demo-app/terminal");
     await anonymous();
-    await expect.poll(async () => (await layouts())["Current"]).toEqual(edited);
+    await expect.poll(async () => panels((await layouts())["Current"])).toEqual(panels(edited));
     expect(await page.evaluate(() => Date.now())).toBe(frozenTime);
     await checkpoint("terminal-return");
     await syntheticApi.assertSatisfied();
