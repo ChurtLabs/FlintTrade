@@ -23,7 +23,6 @@ from pathlib import Path
 from typing import Any
 
 from flinttrade_core import instrument_lots as lots
-from flinttrade_core.order_rules import instrument_kind
 from flinttrade_core.symbol_utils import (
     INDEX_UNDERLYINGS,
     build_future_symbol,
@@ -178,6 +177,17 @@ def _strike(value: float) -> str:
     return text
 
 
+def _recorded_order_rules_kind() -> dict[str, Any]:
+    path = OUT / "symbols.json"
+    if not path.exists():
+        return {}
+    recorded = json.loads(path.read_text(encoding="utf-8"))
+    return {vector["symbol"]: vector["python"].get("order_rules_kind") for vector in recorded["vectors"]}
+
+
+_RECORDED_ORDER_RULES_KIND = _recorded_order_rules_kind()
+
+
 def _symbol_vector(symbol: str) -> dict[str, Any]:
     option = parse_option_symbol(symbol)
     future = parse_future_symbol(symbol)
@@ -192,9 +202,10 @@ def _symbol_vector(symbol: str) -> dict[str, Any]:
         },
         "future": None if future is None else {"underlying": future.underlying, "expiry": future.expiry},
         "class": detect_instrument_type(symbol),
-        # Another Python copy, for the register; Rust reads with the exchange
-        # through parse_symbol instead.
-        "order_rules_kind": {venue: instrument_kind(symbol, venue) for venue in ("NSE", "NFO")},
+        # The Python order rules' own reading, kept from the committed vectors:
+        # that copy is gone and Rust reads with the exchange through
+        # parse_symbol instead.
+        "order_rules_kind": _RECORDED_ORDER_RULES_KIND.get(symbol),
     }
     vector: dict[str, Any] = {"symbol": symbol, "python": python}
     if symbol in SYMBOL_DIFFERENCES:

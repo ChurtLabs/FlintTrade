@@ -32,7 +32,7 @@ from typing import Any
 
 from flinttrade_core.db import open_sqlite
 from flinttrade_core.index_expiry import contract_expiry_date
-from flinttrade_core.indian_charges import estimate_practice_fill
+from flinttrade_core.indian_charges import ChargesRefused, estimate_practice_fill
 from flinttrade_core.instrument_lots import contract_quantity_message
 from flinttrade_core.order_rules import blocking, evaluate_order, exit_admission, headline, results_payload
 from flinttrade_core.restored_fills import RESTORED_FROM_BACKUP
@@ -91,20 +91,26 @@ def _charges_for_fill(
 
     ``traded_at`` is Unix seconds. The statutory schedule is the one in force
     on that IST date, not today's, so a restored fill keeps the rate that
-    applied when it traded.
+    applied when it traded. A fill the table cannot price records no charges
+    and the refusal code under ``unavailable``.
     """
     on = None
     if traded_at is not None:
         on = datetime.fromtimestamp(float(traded_at), tz=IST).date()
-    breakdown = estimate_practice_fill(
-        symbol=symbol,
-        exchange=exchange,
-        product=product,
-        action=action,
-        quantity=quantity,
-        price=Decimal(str(price)),
-        on=on,
-    )
+    try:
+        breakdown = estimate_practice_fill(
+            symbol=symbol,
+            exchange=exchange,
+            product=product,
+            action=action,
+            quantity=quantity,
+            price=Decimal(str(price)),
+            on=on,
+        )
+    except ChargesRefused as refused:
+        # The table has no rates for this fill (a currency segment, say).
+        # Record that, rather than another exchange's charges.
+        return 0.0, json.dumps({"unavailable": refused.code})
     payload = breakdown.as_floats()
     return float(breakdown.total), json.dumps(payload)
 
@@ -746,7 +752,14 @@ class SandboxEngine:
                 pos = self._get_position(symbol, exchange, product)
                 net = int(pos["net_qty"]) if pos else 0
                 capped, results = exit_admission(
-                    {"symbol": symbol, "exchange": exchange, "action": action, "quantity": quantity}, net
+                    {
+                        "symbol": symbol,
+                        "exchange": exchange,
+                        "action": action,
+                        "quantity": quantity,
+                        "pricetype": order_type,
+                    },
+                    net,
                 )
                 exit_results = results_payload(results)
                 if capped < 1:
@@ -1270,7 +1283,9 @@ class SandboxEngine:
         ).fetchall()
         trades: list[dict[str, Any]] = []
         for row in rows:
-            breakdown = _parse_charges_json(row[11])
+            breakdown: dict[str, Any] | None = _parse_charges_json(row[11])
+            if breakdown is not None and "unavailable" in breakdown:
+                breakdown = None
             trades.append(
                 {
                     "trade_id": row[0],

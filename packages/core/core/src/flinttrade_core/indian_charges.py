@@ -1,44 +1,48 @@
-"""Shared Indian statutory charges.
+"""Shared Indian statutory charges, worked out by ``flinttrade_native``.
 
-One table, loaded from ``data/indian_charges.json``, feeds the backtest
-calculator, Practice fills, the terminal charges calculator and mirror cost
-metadata. Every rate has an exchange and an effective-from date.
+One table, ``data/indian_charges.json``, feeds the backtest calculator,
+Practice fills, the terminal charges calculator and mirror cost metadata.
+Every rate has an exchange and an effective-from date. The Rust core
+(``flinttrade_core::orders::charges``) embeds the same file and does the
+maths; this module only converts between its decimal strings and
+:class:`~decimal.Decimal`.
 
-The table corrects three drifted copies:
+Each component is rounded to the paisa with half-up rounding before GST is
+applied to the rounded brokerage, exchange charge and SEBI fee. STT is
+rounded per fill.
 
-* The backtest calculator applied the futures STT rate to options, one F&O
-  exchange percentage to every contract, and the futures stamp rate to options.
-* The terminal calculator applied the cash exchange percentage to F&O, the
-  options stamp rate to futures, and futures STT on both sides of a round trip.
-* Mirror defaults used the NSE transaction line without the investor-protection
-  total, and carried no BSE schedule. BSE futures are nil. Sensex options and
-  Bankex options have their own premium rate.
+An input the table cannot price raises :class:`ChargesRefused` with a stable
+code instead of falling back to another exchange's rates: an exchange with no
+rates (CDS and other currency segments), an index segment, a derivatives
+symbol that spells neither an option nor a future, a product other than MIS,
+CNC, NRML or MTF, or a component with no rate in force.
 
 Brokerage is not a statutory rate and is not in the table. Lot sizes are not
 in the table either; callers read them from the instrument master.
-
-All money uses :class:`~decimal.Decimal`. Each component is rounded to the
-paisa with half-up rounding before GST is applied to the rounded brokerage,
-exchange charge and SEBI fee.
 """
 
 from __future__ import annotations
 
-import json
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date
-from decimal import ROUND_HALF_UP, Decimal
-from functools import lru_cache
+from datetime import date, datetime
+from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
-from flinttrade_core.symbol_utils import parse_future_symbol, parse_option_symbol
+import flinttrade_native._native as native
 
-_TWO = Decimal("0.01")
+from flinttrade_core.market_timezone import IST
+
 _TABLE_PATH = Path(__file__).parent / "data" / "indian_charges.json"
 
-_CASH_EXCHANGES = {"NSE", "BSE", "NSE_EQ", "NSE_CM", "BSE_EQ"}
-_NSE_DERIVATIVES = {"NFO", "NSE_FO", "NSE_FNO"}
-_BSE_DERIVATIVES = {"BFO", "BSE_FO", "BSE_FNO"}
+
+class ChargesRefused(ValueError):
+    """The table cannot price this input. ``code`` is the stable reason."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
 
 
 @dataclass(frozen=True)
@@ -84,38 +88,49 @@ class ChargeBreakdown:
         }
 
 
-def exchange_transaction_label(exchange: str) -> str:
-    """Name the exchange on a charges breakdown line."""
-    key = exchange.strip().upper()
-    if key in {"BSE", "BFO", "BSE_FO", "BSE_FNO", "BSE_EQ"}:
-        return "BSE transaction"
-    if key == "MCX":
-        return "MCX transaction"
-    return "NSE transaction"
+def _today() -> date:
+    return datetime.now(IST).date()
 
 
-@lru_cache(maxsize=1)
+def _call(function: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+    try:
+        return function(*args, **kwargs)
+    except ValueError as error:
+        raise ChargesRefused(str(error.args[0])) from None
+
+
+def _rate(raw: dict[str, str | None]) -> ChargeRate:
+    effective_to = raw["effective_to"]
+    return ChargeRate(
+        exchange=str(raw["exchange"]),
+        segment=str(raw["segment"]),
+        component=str(raw["component"]),
+        side=str(raw["side"]),
+        basis=str(raw["basis"]),
+        rate=Decimal(str(raw["rate"])),
+        per_contract_inr=Decimal(str(raw["per_contract_inr"])),
+        effective_from=date.fromisoformat(str(raw["effective_from"])),
+        effective_to=date.fromisoformat(effective_to) if effective_to else None,
+        citation=str(raw["citation"]),
+    )
+
+
+def _breakdown(raw: dict[str, str]) -> ChargeBreakdown:
+    return ChargeBreakdown(
+        stt=Decimal(raw["stt"]),
+        exchange_charges=Decimal(raw["exchange_charges"]),
+        exchange_label=f"{raw['exchange']} transaction",
+        sebi_fee=Decimal(raw["sebi_fee"]),
+        stamp_duty=Decimal(raw["stamp_duty"]),
+        gst=Decimal(raw["gst"]),
+        brokerage=Decimal(raw["brokerage"]),
+        total=Decimal(raw["total"]),
+    )
+
+
 def load_rates() -> tuple[ChargeRate, ...]:
-    """Return every row of the shared table."""
-    payload = json.loads(_TABLE_PATH.read_text(encoding="utf-8"))
-    rows: list[ChargeRate] = []
-    for raw in payload["rates"]:
-        effective_to = raw.get("effective_to")
-        rows.append(
-            ChargeRate(
-                exchange=str(raw["exchange"]),
-                segment=str(raw["segment"]),
-                component=str(raw["component"]),
-                side=str(raw["side"]),
-                basis=str(raw["basis"]),
-                rate=Decimal(str(raw["rate"])),
-                per_contract_inr=Decimal(str(raw["per_contract_inr"])),
-                effective_from=date.fromisoformat(str(raw["effective_from"])),
-                effective_to=date.fromisoformat(effective_to) if effective_to else None,
-                citation=str(raw["citation"]),
-            )
-        )
-    return tuple(rows)
+    """Return every row of the shared table, in table order."""
+    return tuple(_rate(raw) for raw in _call(native.charges_rates))
 
 
 def table_path() -> Path:
@@ -130,45 +145,20 @@ def lookup_rate(
     side: str,
     on: date,
 ) -> ChargeRate | None:
-    """Return the rate in force on ``on``.
+    """Return the rate in force on ``on``, or ``None`` when the table has none.
 
     An exact exchange and segment beat an ``ANY`` / ``any`` row. A date before
-    the first matching row uses that earliest row, so a backtest dated before
-    the flat exchange schedule still applies the first uniform rate rather
-    than zero.
+    the first matching row uses that earliest row.
     """
-    wanted_exchange = exchange.strip().upper()
-    wanted_segment = segment.strip().lower()
-    wanted_component = component.strip().lower()
-    wanted_side = side.strip().lower()
-    pool = [
-        row
-        for row in load_rates()
-        if row.component == wanted_component
-        and row.exchange in {wanted_exchange, "ANY"}
-        and row.segment in {wanted_segment, "any"}
-        and row.side in {wanted_side, "both"}
-    ]
-    if not pool:
-        return None
-
-    def rank(row: ChargeRate) -> tuple[date, int, int, int]:
-        return (
-            row.effective_from,
-            1 if row.exchange == wanted_exchange else 0,
-            1 if row.segment == wanted_segment else 0,
-            1 if row.side == wanted_side else 0,
-        )
-
-    in_force = [
-        row for row in pool if row.effective_from <= on and (row.effective_to is None or on <= row.effective_to)
-    ]
-    if in_force:
-        return max(in_force, key=rank)
-    earliest = min(row.effective_from for row in pool)
-    if on < earliest:
-        return min((row for row in pool if row.effective_from == earliest), key=rank)
-    return None
+    raw = _call(
+        native.charges_rate,
+        exchange.strip().upper(),
+        segment.strip().lower(),
+        component.strip().lower(),
+        side.strip().lower(),
+        on.isoformat(),
+    )
+    return None if raw is None else _rate(raw)
 
 
 def rate_fraction(
@@ -179,29 +169,8 @@ def rate_fraction(
     on: date | None = None,
 ) -> Decimal:
     """Return the fractional rate, or zero when the table has no row."""
-    row = lookup_rate(exchange, segment, component, side, on or date.today())
+    row = lookup_rate(exchange, segment, component, side, on or _today())
     return row.rate if row is not None else Decimal(0)
-
-
-def _money(value: Decimal) -> Decimal:
-    return value.quantize(_TWO, rounding=ROUND_HALF_UP)
-
-
-def _component_amount(
-    exchange: str,
-    segment: str,
-    component: str,
-    side: str,
-    on: date,
-    trade_value: Decimal,
-    contracts: int,
-) -> Decimal:
-    row = lookup_rate(exchange, segment, component, side, on)
-    if row is None or row.basis == "gst_base":
-        return Decimal(0)
-    variable = trade_value * row.rate
-    flat = row.per_contract_inr * Decimal(contracts)
-    return _money(variable + flat)
 
 
 def calculate_leg(
@@ -216,31 +185,21 @@ def calculate_leg(
 ) -> ChargeBreakdown:
     """Calculate one fill's estimated statutory charges.
 
+    ``exchange`` and ``segment`` are a rate key from :func:`classify_fill`.
     ``brokerage`` is included only when the caller has a configured broker
     rate. Practice passes zero and does not label the result as brokerage.
     """
-    traded_on = on or date.today()
-    side = "buy" if is_buy else "sell"
-    value = Decimal(trade_value)
-    broker = _money(Decimal(brokerage))
-    stt = _component_amount(exchange, segment, "stt", side, traded_on, value, contracts)
-    stamp = _component_amount(exchange, segment, "stamp_duty", side, traded_on, value, contracts)
-    exchange_charges = _component_amount(exchange, segment, "exchange_transaction", side, traded_on, value, contracts)
-    sebi = _component_amount(exchange, segment, "sebi", side, traded_on, value, contracts)
-    gst_row = lookup_rate("ANY", "any", "gst", side, traded_on)
-    gst_rate = gst_row.rate if gst_row is not None else Decimal(0)
-    gst = _money((broker + exchange_charges + sebi) * gst_rate)
-    total = _money(broker + stt + stamp + exchange_charges + sebi + gst)
-    return ChargeBreakdown(
-        stt=stt,
-        exchange_charges=exchange_charges,
-        exchange_label=exchange_transaction_label(exchange),
-        sebi_fee=sebi,
-        stamp_duty=stamp,
-        gst=gst,
-        brokerage=broker,
-        total=total,
+    raw = _call(
+        native.charges_leg,
+        exchange.strip().upper(),
+        segment.strip().lower(),
+        str(Decimal(trade_value)),
+        "BUY" if is_buy else "SELL",
+        (on or _today()).isoformat(),
+        brokerage=str(Decimal(brokerage)),
+        contracts=int(contracts),
     )
+    return _breakdown(raw)
 
 
 def option_exercise_stt(
@@ -248,22 +207,18 @@ def option_exercise_stt(
     segment: str,
     settlement_value: Decimal,
     on: date | None = None,
-    exchange: str = "ANY",
 ) -> Decimal:
-    """STT the buyer pays when an option is exercised.
+    """STT the buyer pays when an option is exercised, on its settlement value.
 
-    This is not charged on an ordinary buy or sell of premium. The basis is
-    the settlement value, and the rate in force from 1 April 2026 is 0.15%.
+    This is not charged on an ordinary buy or sell of premium.
     """
-    traded_on = on or date.today()
-    return _component_amount(
-        exchange,
-        segment,
-        "stt",
-        "exercise",
-        traded_on,
-        Decimal(settlement_value),
-        0,
+    return Decimal(
+        _call(
+            native.charges_exercise_stt,
+            segment.strip().lower(),
+            str(Decimal(settlement_value)),
+            (on or _today()).isoformat(),
+        )
     )
 
 
@@ -277,12 +232,18 @@ def break_even_points(
     """Points needed to cover statutory charges, the spread and brokerage.
 
     ``lot_size`` is the contract multiplier from the instrument master.
-    The result is rupees of cost divided by that multiplier.
     """
     if lot_size <= 0:
         raise ValueError("lot size must be a positive contract multiplier from the instrument master")
-    cost = Decimal(statutory_round_trip) + Decimal(spread) + Decimal(brokerage)
-    return cost / Decimal(lot_size)
+    return Decimal(
+        _call(
+            native.charges_break_even,
+            str(Decimal(statutory_round_trip)),
+            str(Decimal(spread)),
+            str(Decimal(brokerage)),
+            int(lot_size),
+        )
+    )
 
 
 def round_trip(
@@ -296,23 +257,17 @@ def round_trip(
     contracts: int = 0,
 ) -> tuple[ChargeBreakdown, ChargeBreakdown]:
     """Charges for a buy leg and the matching sell leg."""
-    buy = calculate_leg(
-        exchange=exchange,
-        segment=segment,
-        trade_value=buy_value,
-        is_buy=True,
-        on=on,
-        brokerage=brokerage_per_leg,
-        contracts=contracts,
-    )
-    sell = calculate_leg(
-        exchange=exchange,
-        segment=segment,
-        trade_value=sell_value,
-        is_buy=False,
-        on=on,
-        brokerage=brokerage_per_leg,
-        contracts=contracts,
+    buy, sell = (
+        calculate_leg(
+            exchange=exchange,
+            segment=segment,
+            trade_value=value,
+            is_buy=is_buy,
+            on=on,
+            brokerage=brokerage_per_leg,
+            contracts=contracts,
+        )
+        for value, is_buy in ((buy_value, True), (sell_value, False))
     )
     return buy, sell
 
@@ -329,74 +284,35 @@ def estimate_practice_fill(
 ) -> ChargeBreakdown:
     """Estimated statutory charges for one Practice fill.
 
-    Lot size is not an input. Turnover is price times quantity, which the
-    caller already took from the instrument master or the order.
+    Turnover is price times quantity, which the caller already took from the
+    instrument master or the order. Raises :class:`ChargesRefused` when the
+    table cannot price the fill.
     """
-    rate_exchange, segment = classify_fill(symbol, exchange, product)
-    return calculate_leg(
-        exchange=rate_exchange,
-        segment=segment,
-        trade_value=Decimal(str(price)) * Decimal(int(quantity)),
-        is_buy=action.strip().upper() != "SELL",
-        on=on,
-        brokerage=Decimal(0),
+    raw = _call(
+        native.charges_practice_fill,
+        symbol,
+        exchange,
+        product,
+        action.strip().upper(),
+        int(quantity),
+        str(Decimal(str(price))),
+        (on or _today()).isoformat(),
     )
+    return _breakdown(raw)
 
 
 def classify_fill(symbol: str, exchange: str, product: str = "MIS") -> tuple[str, str]:
     """Map a broker symbol to ``(rate exchange, segment)``.
 
-    Lot size is not decided here. Sensex options and Bankex options are their
-    own segments because BSE charges them apart from stock options, and BSE
-    futures are a nil segment of their own.
+    Raises :class:`ChargesRefused` when the table has no rates for it.
     """
-    sym = symbol.strip().upper()
-    exch = exchange.strip().upper()
-    prod = product.strip().upper() or "MIS"
-    if exch in _NSE_DERIVATIVES or exch == "NSE":
-        rate_exchange = "NSE"
-    elif exch in _BSE_DERIVATIVES or exch == "BSE":
-        rate_exchange = "BSE"
-    elif exch == "MCX":
-        rate_exchange = "MCX"
-    elif exch.startswith("NSE"):
-        rate_exchange = "NSE"
-    elif exch.startswith("BSE"):
-        rate_exchange = "BSE"
-    else:
-        rate_exchange = "NSE"
-
-    option = parse_option_symbol(sym)
-    future = parse_future_symbol(sym)
-    derivative_venue = exch in _NSE_DERIVATIVES | _BSE_DERIVATIVES | {"MCX", "CDS"}
-    # Trust the symbol parser. A cash name such as RELIANCE ends in "CE"
-    # and must not be treated as an option.
-    if option is not None:
-        underlying = option.underlying if option is not None else sym
-        if rate_exchange == "MCX" or exch == "MCX":
-            return "MCX", "commodity_options"
-        if rate_exchange == "BSE":
-            if underlying == "SENSEX":
-                return "BSE", "sensex_options"
-            if underlying == "BANKEX":
-                return "BSE", "bankex_options"
-            if underlying in {"SENSEX50", "SNSX50"}:
-                return "BSE", "sensex50_options"
-        return rate_exchange, "equity_options"
-    if future is not None or sym.endswith("FUT") or (derivative_venue and exch == "MCX"):
-        if rate_exchange == "MCX" or exch == "MCX":
-            return "MCX", "commodity_futures"
-        return rate_exchange, "equity_futures"
-    if derivative_venue:
-        return rate_exchange, "equity_futures"
-    if prod == "MIS":
-        return rate_exchange, "equity_intraday"
-    return rate_exchange, "equity_delivery"
+    rate_exchange, segment = _call(native.charges_classify_fill, symbol, exchange, product)
+    return str(rate_exchange), str(segment)
 
 
 def statutory_mirror_defaults(on: date | None = None) -> dict[str, float]:
     """Statutory mirror fields generated from the shared table."""
-    traded_on = on or date.today()
+    traded_on = on or _today()
 
     def frac(exchange: str, segment: str, component: str, side: str) -> float:
         return float(rate_fraction(exchange, segment, component, side, traded_on))
@@ -415,44 +331,3 @@ def statutory_mirror_defaults(on: date | None = None) -> dict[str, float]:
         "stamp_duty_buy_futures": frac("ANY", "equity_futures", "stamp_duty", "buy"),
         "stamp_duty_buy_options": frac("ANY", "equity_options", "stamp_duty", "buy"),
     }
-
-
-def derivative_stt_schedule() -> list[dict[str, str | float | None]]:
-    """Options and futures sell-side STT windows, for the tax report."""
-    futures = [row for row in load_rates() if row.segment == "equity_futures" and row.component == "stt"]
-    options = {
-        (row.effective_from, row.effective_to): row
-        for row in load_rates()
-        if row.segment == "equity_options" and row.component == "stt"
-    }
-    schedule: list[dict[str, str | float | None]] = []
-    for row in sorted(futures, key=lambda item: item.effective_from):
-        match = options.get((row.effective_from, row.effective_to))
-        schedule.append(
-            {
-                "effective_from": row.effective_from.isoformat(),
-                "effective_to": row.effective_to.isoformat() if row.effective_to else None,
-                "options_sell_rate": float(match.rate) if match is not None else None,
-                "futures_sell_rate": float(row.rate),
-            }
-        )
-    return schedule
-
-
-def stt_rate_for_segment(segment: str, action: str, on: date, exchange: str = "NSE") -> Decimal:
-    """STT fraction for a tax-report segment name."""
-    side = "sell" if action.strip().upper() == "SELL" else "buy"
-    mapping = {
-        "equity_delivery": ("ANY", "equity_delivery"),
-        "equity_intraday": ("ANY", "equity_intraday"),
-        "futures": (exchange if exchange in {"NSE", "BSE"} else "NSE", "equity_futures"),
-        "options": (exchange if exchange in {"NSE", "BSE"} else "NSE", "equity_options"),
-        "commodity": ("MCX", "commodity_futures"),
-    }
-    resolved = mapping.get(segment.lower())
-    if resolved is None:
-        return Decimal(0)
-    rate_exchange, rate_segment = resolved
-    if segment.lower() == "options" and exchange == "BSE":
-        rate_segment = "sensex_options"
-    return rate_fraction(rate_exchange, rate_segment, "stt", side, on)

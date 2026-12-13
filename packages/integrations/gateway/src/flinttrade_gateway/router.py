@@ -27,6 +27,7 @@ from flinttrade_core.order_rules import (
     evaluate_order,
     exit_admission,
     facts_from_order,
+    names_contract,
 )
 from flinttrade_engine.request_context import RequestContext, parse_selector
 from flinttrade_engine.safety import (
@@ -1047,13 +1048,16 @@ class BrokerRouter:
         from .service_profiles import order_entry_profile
 
         profile = order_entry_profile(adapter_id)
-        results = evaluate_order(
-            order,
-            broker=profile["broker"],
-            broker_name=profile["broker_name"],
-        )
-        if blocking(results):
-            raise OrderRuleRefused(results)
+        # A modify that changes only the price or quantity leaves the contract
+        # and order type unchanged; the rules read only a write that names them.
+        if modify_order_id is None or names_contract(order):
+            results = evaluate_order(
+                order,
+                broker=profile["broker"],
+                broker_name=profile["broker_name"],
+            )
+            if blocking(results):
+                raise OrderRuleRefused(results)
         budget = self._order_budget.check_and_record(
             profile["broker"],
             now=time.monotonic(),

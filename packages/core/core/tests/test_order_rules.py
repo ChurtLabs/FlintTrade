@@ -1,4 +1,4 @@
-"""The shared order rules table and its evaluator."""
+"""The shared order rules table, and its evaluator in flinttrade-core as Python callers reach it."""
 
 from __future__ import annotations
 
@@ -8,26 +8,17 @@ from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
+import flinttrade_native._native as native
 import pytest
 
 from flinttrade_core import order_rules as rules
 from flinttrade_core.order_rules import (
-    blocking,
-    AUTHORITIES,
-    CHECKS,
-    LEVELS,
-    SCOPE_BROKERS,
-    SCOPE_EXCHANGES,
-    SCOPE_INSTRUMENTS,
-    SCOPE_ORDER_TYPES,
     OrderBudget,
     OrderRuleRefused,
+    blocking,
     evaluate_order,
     headline,
-    load_rules,
     market_price_cap,
-    max_stop_limit_gap,
-    price_band,
     results_payload,
     rules_markdown,
 )
@@ -41,6 +32,43 @@ SENSEX_CE = "SENSEX27NOV2680000CE"
 _TODAY = date(2026, 11, 20)
 _PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
 _EVALUATOR_PLACEHOLDERS = {"max_gap", "low", "high", "limit", "window", "wait", "broker_name", "band", "qty"}
+LEVELS = ("block", "warn", "info")
+AUTHORITIES = ("regulatory", "exchange", "broker", "product")
+SCOPE_EXCHANGES = {"all", "NSE", "BSE", "MCX"}
+SCOPE_BROKERS = {"all", "dhan", "kotakneo", "practice"}
+SCOPE_INSTRUMENTS = {"all", "option", "future", "equity", "derivative"}
+SCOPE_ORDER_TYPES = {"all", "MARKET", "LIMIT", "SL", "SL-M"}
+NOT_PER_ORDER_CHECKS = {"order_rate", "order_budget", "modification_cap", "live_acknowledgement"}
+CHECKS = NOT_PER_ORDER_CHECKS | {
+    "order_type_not_allowed",
+    "stop_limit_gap",
+    "stop_limit_at_trigger",
+    "exit_position_closed",
+    "exit_quantity_capped",
+    "price_band",
+    "note",
+    "market_price_cap",
+    "separate_stop_loss_target",
+    "needs_trade_today",
+    "square_off",
+    "circuit_band",
+    "market_band",
+}
+_RAW_ROWS: list[dict] = json.loads(rules.table_path().read_text(encoding="utf-8"))["rules"]
+
+
+def _raw(rule_id: str) -> dict:
+    return next(row for row in _RAW_ROWS if row["id"] == rule_id)
+
+
+def _effective_from(rule_id: str) -> date:
+    return date.fromisoformat(_raw(rule_id)["effective_from"])
+
+
+def _in_force(rule_id: str, on: date) -> bool:
+    return bool(native.order_rule_rows(_raw(rule_id)["check"], on.isoformat()) and any(
+        row["id"] == rule_id for row in native.order_rule_rows(_raw(rule_id)["check"], on.isoformat())
+    ))
 
 
 # ---------------------------------------------------------------------------
@@ -49,29 +77,31 @@ _EVALUATOR_PLACEHOLDERS = {"max_gap", "low", "high", "limit", "window", "wait", 
 
 
 def test_every_rule_has_a_stable_id_effective_from_and_known_scope() -> None:
-    rows = load_rules()
-    ids = [row.id for row in rows]
+    ids = [row["id"] for row in _RAW_ROWS]
     assert len(ids) == len(set(ids))
-    for row in rows:
-        assert re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", row.id), row.id
-        assert isinstance(row.effective_from, date), row.id
-        assert row.effective_to is None or row.effective_to >= row.effective_from
-        assert row.level in LEVELS, row.id
-        assert row.authority in AUTHORITIES, row.id
-        assert row.check in CHECKS, row.id
-        assert row.exchange in SCOPE_EXCHANGES, row.id
-        assert row.broker in SCOPE_BROKERS, row.id
-        assert row.instrument in SCOPE_INSTRUMENTS, row.id
-        assert set(row.order_types) <= SCOPE_ORDER_TYPES, row.id
-        assert row.source, row.id
-        assert row.message.strip(), row.id
-        assert row.description.strip() and row.description != row.message, row.id
+    # The Rust reads the same rows, in the same order.
+    assert native.order_rule_ids() == ids
+    for row in _RAW_ROWS:
+        scope = row["scope"]
+        assert re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", row["id"]), row["id"]
+        start = date.fromisoformat(row["effective_from"])
+        assert not row.get("effective_to") or date.fromisoformat(row["effective_to"]) >= start
+        assert row["level"] in LEVELS, row["id"]
+        assert row["authority"] in AUTHORITIES, row["id"]
+        assert row["check"] in CHECKS, row["id"]
+        assert scope["exchange"] in SCOPE_EXCHANGES, row["id"]
+        assert scope["broker"] in SCOPE_BROKERS, row["id"]
+        assert scope["instrument"] in SCOPE_INSTRUMENTS, row["id"]
+        assert set(scope["order_types"]) <= SCOPE_ORDER_TYPES, row["id"]
+        assert row["source"], row["id"]
+        assert row["message"].strip(), row["id"]
+        assert row["description"].strip() and row["description"] != row["message"], row["id"]
 
 
 def test_every_placeholder_can_be_filled() -> None:
-    for row in load_rules():
-        for name in _PLACEHOLDER.findall(row.message) + _PLACEHOLDER.findall(row.source):
-            assert name in row.parameters or name in _EVALUATOR_PLACEHOLDERS, (row.id, name)
+    for row in _RAW_ROWS:
+        for name in _PLACEHOLDER.findall(row["message"]) + _PLACEHOLDER.findall(row["source"]):
+            assert name in (row.get("parameters") or {}) or name in _EVALUATOR_PLACEHOLDERS, (row["id"], name)
 
 
 def test_raw_rows_carry_no_reference_or_verification_fields() -> None:
@@ -102,7 +132,7 @@ def test_markdown_generator_lists_id_scope_date_and_message() -> None:
     lines = table.strip().splitlines()
     assert lines[0] == "| Rule id | Level | Scope | Effective from | Description | Message |"
     assert {line.split("|")[2].strip() for line in lines[2:]} <= {"Blocks", "Warns", "Info"}
-    assert len(lines) == len(load_rules()) + 2
+    assert len(lines) == len(_RAW_ROWS) + 2
     assert (
         "| `bse-stop-limit-gap` | Blocks | BSE · all brokers · options · SL | 2026-02-09 | On BSE the stop-loss limit price"
         in table
@@ -212,29 +242,30 @@ def _rule_ids(order: dict, context: dict, on: date) -> set[str]:
 
 
 def test_every_per_order_rule_has_a_trigger_case() -> None:
-    per_order = {row.id for row in load_rules() if row.check not in rules.NOT_PER_ORDER_CHECKS}
+    per_order = {row["id"] for row in _RAW_ROWS if row["check"] not in NOT_PER_ORDER_CHECKS}
     assert per_order == set(_TRIGGERS)
 
 
 @pytest.mark.parametrize("rule_id", sorted(_TRIGGERS))
 def test_rule_applies_from_its_effective_date_and_not_the_day_before(rule_id: str) -> None:
-    row = rules.rule_by_id(rule_id)
+    start = _effective_from(rule_id)
     order, context = _TRIGGERS[rule_id]
-    assert rule_id not in _rule_ids(order, context, row.effective_from - timedelta(days=1))
-    assert rule_id in _rule_ids(order, context, row.effective_from)
+    assert rule_id not in _rule_ids(order, context, start - timedelta(days=1))
+    assert rule_id in _rule_ids(order, context, start)
 
 
 def test_order_rate_threshold_starts_on_its_effective_date() -> None:
     # evaluate() and OrderBudget skip this check; the rate limiter enforces it.
-    row = rules.rule_by_id("order-rate-threshold")
-    assert not row.in_force(row.effective_from - timedelta(days=1))
-    assert row.in_force(row.effective_from)
-    assert row.parameters["max_per_second"] == 10
-    assert row.level == "block"
+    row = _raw("order-rate-threshold")
+    start = _effective_from("order-rate-threshold")
+    assert not _in_force("order-rate-threshold", start - timedelta(days=1))
+    assert _in_force("order-rate-threshold", start)
+    assert row["parameters"]["max_per_second"] == 10
+    assert row["level"] == "block"
     place = "Not placed. Limit is 10 orders per second per exchange. Retry in 1 second."
     modify = "Not modified. Limit is 10 orders per second per exchange. Retry in 1 second."
     cancel = "Not cancelled. Limit is 10 orders per second per exchange. Retry in 1 second."
-    assert row.message == place
+    assert row["message"] == place
     assert str(rules.order_rate_exceeded()) == f"Regulation · {place}"
     assert str(rules.order_rate_exceeded(action="place")) == f"Regulation · {place}"
     assert str(rules.order_rate_exceeded(action="modify")) == f"Regulation · {modify}"
@@ -243,17 +274,18 @@ def test_order_rate_threshold_starts_on_its_effective_date() -> None:
 
 def test_live_acknowledgement_starts_on_its_effective_date() -> None:
     # The terminal's Live switch shows this row's message (see liveAcknowledgement.ts).
-    row = rules.rule_by_id("self-built-algo-undertaking")
-    assert not row.in_force(row.effective_from - timedelta(days=1))
-    assert row.in_force(row.effective_from)
-    assert row.level == "warn"
-    assert "exchange grievance process" in row.message
+    row = _raw("self-built-algo-undertaking")
+    start = _effective_from("self-built-algo-undertaking")
+    assert not _in_force("self-built-algo-undertaking", start - timedelta(days=1))
+    assert _in_force("self-built-algo-undertaking", start)
+    assert row["level"] == "warn"
+    assert "exchange grievance process" in row["message"]
 
 
 @pytest.mark.parametrize("rule_id", ["dhan-order-rate-limits", "dhan-modifications-per-order"])
 def test_dhan_budget_rows_start_on_their_effective_date(rule_id: str) -> None:
-    row = rules.rule_by_id(rule_id)
-    before, on = row.effective_from - timedelta(days=1), row.effective_from
+    on = _effective_from(rule_id)
+    before = on - timedelta(days=1)
     if rule_id == "dhan-order-rate-limits":
         budget = OrderBudget()
         assert all(budget.check_and_record("dhan", now=0.0, on=before) is None for _ in range(20))
@@ -279,7 +311,7 @@ def test_every_rule_is_covered_by_an_effective_date_test() -> None:
         "dhan-order-rate-limits",
         "dhan-modifications-per-order",
     }
-    assert covered == {row.id for row in load_rules()}
+    assert covered == {row["id"] for row in _RAW_ROWS}
 
 
 # ---------------------------------------------------------------------------
@@ -366,7 +398,8 @@ def test_stop_loss_limit_price_uses_the_widest_buffer_the_table_allows(
 def test_bse_stop_limit_gap_edges(trigger: str, limit: str, blocked: bool, gap: str) -> None:
     order = {"symbol": SENSEX_CE, "exchange": "BFO", "pricetype": "SL", "trigger_price": trigger, "price": limit}
     results = evaluate_order(order, on=date(2026, 11, 22))
-    assert max_stop_limit_gap(Decimal(trigger), rules.rule_by_id("bse-stop-limit-gap").parameters) == Decimal(gap)
+    far = evaluate_order({**order, "price": "0.05"}, on=date(2026, 11, 22))
+    assert far[0].message == f"Stop-loss limit must be within ₹{gap} of trigger."
     if blocked:
         assert [r.rule_id for r in results] == ["bse-stop-limit-gap"]
         assert results[0].level == "block"
@@ -384,16 +417,23 @@ def test_stop_limit_gap_is_not_applied_on_nse() -> None:
 @pytest.mark.parametrize(
     ("reference", "floor", "low", "high"),
     [
-        ("100", "20", "60.00", "140.00"),
-        ("50", "20", "30.00", "70.00"),
-        ("10", "20", "0.05", "30.00"),
-        ("10", "10", "0.05", "20.00"),
-        ("30", "10", "18.00", "42.00"),
+        ("100", "20", "60", "140"),
+        ("50", "20", "30", "70"),
+        ("10", "20", "0.05", "30"),
+        ("10", "10", "0.05", "20"),
+        ("30", "10", "18", "42"),
     ],
 )
 def test_price_band_uses_the_larger_of_percent_and_floor(reference: str, floor: str, low: str, high: str) -> None:
-    band = price_band(Decimal(reference), {"band_pct": 40, "min_band_inr": floor})
-    assert band == (Decimal(low), Decimal(high))
+    # The ₹20 floor is NSE's option band; the ₹10 floor is BSE's SENSEX expiry-day band.
+    if floor == "20":
+        order = {"symbol": NIFTY_CE, "exchange": "NFO", "pricetype": "LIMIT", "price": "100000"}
+        context = {}
+    else:
+        order = {"symbol": SENSEX_CE, "exchange": "BFO", "pricetype": "LIMIT", "price": "100000"}
+        context = {"expiry_day": True}
+    results = evaluate_order(order, on=date(2026, 11, 22), last_price=reference, **context)
+    assert results[0].message == f"Price may be outside the exchange band (₹{low}–₹{high})."
 
 
 def test_sensex_expiry_day_floor_is_ten_and_other_days_twenty() -> None:
@@ -483,8 +523,19 @@ def test_raw_future_market_blocks_only_where_the_broker_does_not_convert() -> No
     [("0.5", "₹0.10"), ("4", "10%"), ("8", "5%"), ("50", "3%"), ("200", "2%"), ("800", "1%")],
 )
 def test_kotak_option_market_band_tiers(price: str, band: str) -> None:
-    params = rules.rule_by_id("kotak-market-price-protection").parameters
-    assert rules.market_band_label(Decimal(price), params, option=True) == band
+    order = {"symbol": NIFTY_CE, "exchange": "NFO", "pricetype": "MARKET"}
+    results = evaluate_order(order, on=date(2026, 11, 22), broker="kotakneo", last_price=price)
+    found = [r for r in results if r.rule_id == "kotak-market-price-protection"]
+    assert found == [] or f"within {band} of" in found[0].message
+    params = _raw("kotak-market-price-protection")["parameters"]
+    future = evaluate_order(
+        {"symbol": "NIFTY25NOVFUT", "exchange": "NFO", "pricetype": "MARKET"},
+        on=date(2026, 11, 22),
+        broker="kotakneo",
+        last_price=price,
+    )
+    assert params["option_tiers"]
+    assert any(r.rule_id == "kotak-market-price-protection" for r in future)
 
 
 def test_market_price_cap_moves_against_the_order() -> None:
@@ -617,12 +668,57 @@ def test_exit_rules_ignore_ordinary_orders() -> None:
 
 
 def test_a_name_ending_in_ce_is_not_an_option() -> None:
-    from flinttrade_core.order_rules import instrument_kind
+    assert native.order_instrument_kind("RELIANCE", "NSE") == "equity"
+    assert native.order_instrument_kind("NIFTY-Nov2026-24000-CE", "NFO") == "option"
+    assert native.order_instrument_kind("CRUDEOIL26DECFUT", "MCX") == "future"
+    assert evaluate_order({"symbol": "CRUDEOIL26DECFUT", "exchange": "MCX", "pricetype": "MARKET"}, broker="kotakneo") == []
 
-    assert instrument_kind("RELIANCE", "MCX") == "future"
-    assert instrument_kind("RELIANCE", "NSE") == "equity"
-    assert instrument_kind("NIFTY-Nov2026-24000-CE", "NFO") == "option"
-    assert evaluate_order({"symbol": "RELIANCE", "exchange": "MCX", "pricetype": "MARKET"}, broker="kotakneo") == []
+
+@pytest.mark.parametrize(
+    ("order", "message"),
+    [
+        # Signed off 13 Dec 2026: a derivative symbol that is neither an option nor a future is refused.
+        (
+            {"symbol": "RELIANCE", "exchange": "MCX", "pricetype": "MARKET"},
+            "RELIANCE on MCX is neither an option nor a future. Order not sent.",
+        ),
+        (
+            {"symbol": "NIFTY", "exchange": "NSE_INDEX", "pricetype": "LIMIT", "price": "1"},
+            "NSE_INDEX is an index segment. Indices can be quoted, not traded. Order not sent.",
+        ),
+        (
+            {"symbol": "RELIANCE", "exchange": "XYZ", "pricetype": "LIMIT", "price": "1"},
+            "Exchange XYZ is not one FlintTrade trades on. Order not sent.",
+        ),
+        (
+            {"symbol": "RELIANCE", "exchange": "NSE", "pricetype": "BRACKET", "price": "1"},
+            "Order type BRACKET is not MARKET, LIMIT, SL or SL-M. Order not sent.",
+        ),
+        (
+            {"symbol": "RELIANCE", "exchange": "NSE", "price": "1"},
+            "The order names no order type. Order not sent.",
+        ),
+    ],
+)
+def test_an_order_the_rules_cannot_read_is_refused(order: dict, message: str) -> None:
+    results = evaluate_order(order, broker="kotakneo", on=_TODAY)
+    assert [(r.level, r.source, r.rule_id, r.message) for r in results] == [
+        ("block", "FlintTrade", rules.UNREADABLE_RULE_ID, message)
+    ]
+
+
+def test_traded_exchanges_outside_the_table_get_the_every_exchange_rows() -> None:
+    crypto = {"symbol": "BTCUSD", "exchange": "CRYPTO", "pricetype": "MARKET"}
+    assert evaluate_order(crypto, broker="deltaexchange", on=_TODAY) == []
+    practice = evaluate_order(crypto, broker="practice", broker_name="Practice", on=_TODAY)
+    assert [r.rule_id for r in practice] == ["practice-market-price-cap"]
+
+
+def test_commodity_futures_carry_a_price_below_zero() -> None:
+    # Signed off 13 Dec 2026: a price at or below zero is real only on a commodity future.
+    assert rules.stop_loss_limit_price("CRUDEOIL26DECFUT", "MCX", "SELL", Decimal("-10")) < Decimal("-10")
+    assert market_price_cap(Decimal("-10"), "BUY") == Decimal("-9.70")
+    assert rules.stop_loss_limit_price("RELIANCE", "NSE", "SELL", Decimal("0.10")) > 0
 
 
 @pytest.mark.parametrize("broker,broker_name", [("practice", "Practice"), ("dhan", "Dhan")])

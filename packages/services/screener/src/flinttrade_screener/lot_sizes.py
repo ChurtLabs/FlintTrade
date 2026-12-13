@@ -27,6 +27,7 @@ import math
 import time
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+import flinttrade_native._native as native
 from flinttrade_core.instrument_lots import (
     lot_size_from_master,
     lot_unknown_message as lot_size_unknown_message,  # noqa: F401
@@ -45,52 +46,14 @@ _MASTER_UNDERLYINGS: tuple[str, ...] = ("NIFTY", "BANKNIFTY", "SENSEX")
 # Built-in fallback table
 # ---------------------------------------------------------------------------
 
-# Single source of truth for the built-in fallback — the union of the former
-# ``sample_data_routes._LOT_SIZE_TABLE`` (which now delegates here) and this
-# table, keeping the freshest value wherever the two diverged. This is the
-# only lot table: the option chain, Greeks and analysis routes all read it.
+# The built-in fallback: the only lot table. The option chain, Greeks and
+# analysis routes all read it. Its rows (index derivatives other than Nifty,
+# Bank Nifty and Sensex, BSE derivatives, currency and MCX contracts) are
+# embedded in the Rust core (``crates/core/data/orders/lot_sizes.json``) and
+# read through ``flinttrade_native``.
 #
 # Nifty, Bank Nifty, and Sensex are filled below from the instrument master.
-FALLBACK_LOT_SIZES: dict[str, int] = {
-    # NFO — Index derivatives (Nifty and Bank Nifty come from the master)
-    "FINNIFTY": 60,
-    "MIDCPNIFTY": 120,
-    "NIFTYNXT50": 25,
-    # BFO — BSE derivatives (Sensex comes from the master)
-    "BANKEX": 30,
-    "SENSEX50": 75,
-    # CDS — Currency derivatives (all per contract in INR notional units)
-    "USDINR": 1_000,
-    "EURINR": 1_000,
-    "GBPINR": 1_000,
-    "JPYINR": 1_000,
-    "USDINR-SFX": 1_000,
-    # MCX — Bullion
-    "GOLD": 100,        # 100 grams
-    "GOLDM": 10,        # 10 grams (Gold Mini)
-    "GOLDPETAL": 1,     # 1 gram (Gold Petal)
-    "SILVER": 30,       # 30 kg
-    "SILVERM": 5,       # 5 kg (Silver Mini)
-    "SILVERMIC": 1,     # 1 kg (Silver Micro)
-    # MCX — Energy
-    "CRUDEOIL": 100,    # 100 barrels
-    "CRUDEOILM": 10,    # 10 barrels (Crude Mini)
-    "NATURALGAS": 1_250,  # 1250 MMBtu
-    # MCX — Base metals
-    "COPPER": 2_500,    # 2.5 tonnes (kg)
-    "COPPERM": 250,     # 250 kg (Copper Mini)
-    "ZINC": 5_000,      # 5 tonnes (kg)
-    "ZINCMINI": 1_000,  # 1 tonne (kg)
-    "LEAD": 5_000,      # 5 tonnes (kg)
-    "LEADMINI": 1_000,  # 1 tonne (kg)
-    "NICKEL": 1_500,    # 1.5 tonnes (kg)
-    "NICKELMINI": 100,  # 100 kg
-    "ALUMINIUM": 5_000, # 5 tonnes (kg)
-    "ALUMINI": 1_000,   # 1 tonne (kg)
-    # MCX — Agri
-    "MENTHAOIL": 360,   # 360 kg
-    "COTTON": 25,       # 25 bales
-}
+FALLBACK_LOT_SIZES: dict[str, int] = dict(native.lot_sizes())
 
 for _underlying in _MASTER_UNDERLYINGS:
     _master_lot = lot_size_from_master(_underlying)

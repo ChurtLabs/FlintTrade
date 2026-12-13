@@ -14,7 +14,9 @@ use time::Date;
 
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::{OrderType, Side};
-use flinttrade_core::orders::charges::{self, ChargeBreakdown, ChargeExchange, Segment};
+use flinttrade_core::orders::charges::{
+    self, ChargeBreakdown, ChargeExchange, Component, RateSide, Segment,
+};
 use flinttrade_core::orders::freeze::{self, QuantityRefusal};
 use flinttrade_core::orders::rules::{
     self, InstrumentKind, MarketBand, OrderFacts, RuleResult, RuleValue,
@@ -211,6 +213,76 @@ fn order_exit_open_quantity(net_quantity: i64, action: &str) -> PyResult<i64> {
     Ok(rules::exit_open_quantity(net_quantity, side(action)?))
 }
 
+/// One row of the order-rules table, as plain values; `parameters` is the
+/// row's parameters as JSON text.
+#[derive(IntoPyObject)]
+struct RuleRowOut {
+    id: &'static str,
+    authority: &'static str,
+    level: &'static str,
+    source: &'static str,
+    check: &'static str,
+    exchange: &'static str,
+    broker: &'static str,
+    unless_broker: Vec<&'static str>,
+    effective_from: String,
+    effective_to: Option<String>,
+    family: Option<&'static str>,
+    parameters: String,
+    message: &'static str,
+}
+
+impl From<&'static rules::Rule> for RuleRowOut {
+    fn from(row: &'static rules::Rule) -> Self {
+        Self {
+            id: &row.id,
+            authority: row.authority.code(),
+            level: row.level.code(),
+            source: &row.source,
+            check: row.check.code(),
+            exchange: row.exchange.map_or("all", rules::VenueFamily::code),
+            broker: &row.broker,
+            unless_broker: row.unless_broker.iter().map(String::as_str).collect(),
+            effective_from: row.effective_from.to_string(),
+            effective_to: row.effective_to.map(|day| day.to_string()),
+            family: row.family.as_deref(),
+            parameters: serde_json::Value::Object(row.parameters.clone()).to_string(),
+            message: &row.message,
+        }
+    }
+}
+
+/// One row of the order-rules table by its stable id.
+#[pyfunction]
+fn order_rule(rule_id: &str) -> PyResult<RuleRowOut> {
+    rules::rule_by_id(rule_id)
+        .map(RuleRowOut::from)
+        .map_err(order_error)
+}
+
+/// The rows of one check (`order_budget`, `order_rate`, ...) in force on
+/// `on`, in table order; with `broker`, only rows for that broker or for all.
+#[pyfunction]
+#[pyo3(signature = (check, on, *, broker=None))]
+fn order_rule_rows(check: &str, on: &str, broker: Option<&str>) -> PyResult<Vec<RuleRowOut>> {
+    let check = rules::Check::from_code(check).map_err(code_error("unknown_check"))?;
+    let on = date(on)?;
+    let rows = rules::rules().map_err(order_error)?;
+    Ok(rows
+        .iter()
+        .filter(|row| row.check == check && row.in_force(on))
+        .filter(|row| broker.is_none_or(|key| row.broker == "all" || row.broker == key))
+        .map(RuleRowOut::from)
+        .collect())
+}
+
+/// The broker key the table scopes rows by (`practice` for Practice's other
+/// names, `all` for none).
+#[pyfunction]
+fn order_rules_broker(broker: &str) -> String {
+    rules::rules_broker(broker)
+}
+
 /// The ids of every row in the order-rules table, in table order.
 #[pyfunction]
 fn order_rule_ids() -> PyResult<Vec<&'static str>> {
@@ -326,27 +398,67 @@ fn charges_exercise_stt(segment: &str, settlement_value: &str, on: &str) -> PyRe
     .map_err(order_error)
 }
 
+/// The row of one charge in force on `on`, as [`charges_rates`] gives rows,
+/// or `None` when the table has no row for it. An exact exchange and segment
+/// beat an `ANY` / `any` row; a day before the first row uses that row.
+#[pyfunction]
+fn charges_rate(
+    exchange: &str,
+    segment: &str,
+    component: &str,
+    side: &str,
+    on: &str,
+) -> PyResult<Option<RateRow>> {
+    let exchange = ChargeExchange::from_code(exchange).map_err(code_error("unknown_exchange"))?;
+    let segment = Segment::from_code(segment).map_err(code_error("unknown_segment"))?;
+    let component = Component::from_code(component).map_err(code_error("unknown_component"))?;
+    let side = RateSide::from_code(side).map_err(code_error("unknown_side"))?;
+    charges::lookup_rate(exchange, segment, component, side, date(on)?)
+        .map(|row| row.map(rate_row))
+        .map_err(order_error)
+}
+
+/// Points needed to cover statutory charges, the spread and brokerage over
+/// `lot_size` units.
+#[pyfunction]
+fn charges_break_even(
+    statutory_round_trip: &str,
+    spread: &str,
+    brokerage: &str,
+    lot_size: u64,
+) -> PyResult<String> {
+    charges::break_even_points(
+        decimal(statutory_round_trip)?,
+        decimal(spread)?,
+        decimal(brokerage)?,
+        lot_size,
+    )
+    .map(|points| points.to_string())
+    .map_err(order_error)
+}
+
+type RateRow = BTreeMap<&'static str, Option<String>>;
+
+fn rate_row(row: &charges::ChargeRate) -> RateRow {
+    BTreeMap::from([
+        ("exchange", Some(row.exchange.code().to_owned())),
+        ("segment", Some(row.segment.code().to_owned())),
+        ("component", Some(row.component.code().to_owned())),
+        ("side", Some(row.side.code().to_owned())),
+        ("basis", Some(row.basis.code().to_owned())),
+        ("rate", Some(row.rate.to_string())),
+        ("per_contract_inr", Some(row.per_contract_inr.to_string())),
+        ("effective_from", Some(row.effective_from.to_string())),
+        ("effective_to", row.effective_to.map(|day| day.to_string())),
+        ("citation", Some(row.citation.clone())),
+    ])
+}
+
 /// Every row of the embedded charges table, as plain values.
 #[pyfunction]
-fn charges_rates() -> PyResult<Vec<BTreeMap<&'static str, Option<String>>>> {
+fn charges_rates() -> PyResult<Vec<RateRow>> {
     let rows = charges::rates().map_err(order_error)?;
-    Ok(rows
-        .iter()
-        .map(|row| {
-            BTreeMap::from([
-                ("exchange", Some(row.exchange.code().to_owned())),
-                ("segment", Some(row.segment.code().to_owned())),
-                ("component", Some(row.component.code().to_owned())),
-                ("side", Some(row.side.code().to_owned())),
-                ("basis", Some(row.basis.code().to_owned())),
-                ("rate", Some(row.rate.to_string())),
-                ("per_contract_inr", Some(row.per_contract_inr.to_string())),
-                ("effective_from", Some(row.effective_from.to_string())),
-                ("effective_to", row.effective_to.map(|day| day.to_string())),
-                ("citation", Some(row.citation.clone())),
-            ])
-        })
-        .collect())
+    Ok(rows.iter().map(rate_row).collect())
 }
 
 // ---------------------------------------------------------------------------
@@ -413,6 +525,13 @@ fn freeze_admit(
         })
 }
 
+/// The NSE index named at the start of a contract symbol, if the freeze
+/// table lists it (longest name first, so NIFTYNXT50 is not NIFTY).
+#[pyfunction]
+fn freeze_index_underlying(symbol: &str) -> PyResult<Option<&'static str>> {
+    freeze::index_underlying(symbol).map_err(order_error)
+}
+
 /// Whether a contract is on an index, a stock or neither: `"index"`,
 /// `"stock"` or `"other"`.
 #[pyfunction]
@@ -477,6 +596,30 @@ fn contract_expiry_date(expiry_text: &str, exchange: &str) -> PyResult<Option<St
         .map_err(order_error)
 }
 
+/// `day`, or the weekday before it that is not one of `holidays`.
+#[pyfunction]
+#[pyo3(signature = (day, holidays=Vec::new()))]
+fn expiry_previous_trading_day(day: &str, holidays: Vec<String>) -> PyResult<String> {
+    let closed = holidays
+        .iter()
+        .map(|text| date(text))
+        .collect::<PyResult<Vec<Date>>>()?;
+    expiry::previous_trading_day(date(day)?, &closed)
+        .map(|found| found.to_string())
+        .ok_or_else(|| PyValueError::new_err("invalid_date"))
+}
+
+/// The last `weekday` (Monday is 0) of a calendar month.
+#[pyfunction]
+fn expiry_last_weekday(year: i32, month: u8, weekday: u8) -> PyResult<String> {
+    let month = time::Month::try_from(month).map_err(code_error("invalid_month"))?;
+    let weekday = expiry::weekday_from_monday(weekday)
+        .ok_or_else(|| PyValueError::new_err("invalid_weekday"))?;
+    expiry::last_weekday_of_month(year, month, weekday)
+        .map(|found| found.to_string())
+        .ok_or_else(|| PyValueError::new_err("invalid_date"))
+}
+
 /// The stable status code for a broker's status spelling, with fill evidence.
 #[pyfunction]
 #[pyo3(signature = (raw, quantity=0, filled_quantity=0))]
@@ -510,23 +653,31 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(order_normalise_type, module)?)?;
     module.add_function(wrap_pyfunction!(order_exit_open_quantity, module)?)?;
     module.add_function(wrap_pyfunction!(order_rule_ids, module)?)?;
+    module.add_function(wrap_pyfunction!(order_rule, module)?)?;
+    module.add_function(wrap_pyfunction!(order_rule_rows, module)?)?;
+    module.add_function(wrap_pyfunction!(order_rules_broker, module)?)?;
     module.add_function(wrap_pyfunction!(tick_round, module)?)?;
     module.add_function(wrap_pyfunction!(charges_leg, module)?)?;
     module.add_function(wrap_pyfunction!(charges_classify_fill, module)?)?;
     module.add_function(wrap_pyfunction!(charges_practice_fill, module)?)?;
     module.add_function(wrap_pyfunction!(charges_exercise_stt, module)?)?;
     module.add_function(wrap_pyfunction!(charges_rates, module)?)?;
+    module.add_function(wrap_pyfunction!(charges_rate, module)?)?;
+    module.add_function(wrap_pyfunction!(charges_break_even, module)?)?;
     module.add_function(wrap_pyfunction!(freeze_quantity, module)?)?;
     module.add_function(wrap_pyfunction!(freeze_max_placeable, module)?)?;
     module.add_function(wrap_pyfunction!(freeze_slices, module)?)?;
     module.add_function(wrap_pyfunction!(freeze_admit, module)?)?;
     module.add_function(wrap_pyfunction!(freeze_tables, module)?)?;
     module.add_function(wrap_pyfunction!(freeze_contract_underlying, module)?)?;
+    module.add_function(wrap_pyfunction!(freeze_index_underlying, module)?)?;
     module.add_function(wrap_pyfunction!(freeze_parse_nse_file, module)?)?;
     module.add_function(wrap_pyfunction!(lot_sizes, module)?)?;
     module.add_function(wrap_pyfunction!(lot_size, module)?)?;
     module.add_function(wrap_pyfunction!(expiry_weekdays, module)?)?;
     module.add_function(wrap_pyfunction!(contract_expiry_date, module)?)?;
+    module.add_function(wrap_pyfunction!(expiry_previous_trading_day, module)?)?;
+    module.add_function(wrap_pyfunction!(expiry_last_weekday, module)?)?;
     module.add_function(wrap_pyfunction!(order_status, module)?)?;
     module.add_function(wrap_pyfunction!(order_status_aliases, module)?)?;
     module.add_function(wrap_pyfunction!(order_status_codes, module)?)?;

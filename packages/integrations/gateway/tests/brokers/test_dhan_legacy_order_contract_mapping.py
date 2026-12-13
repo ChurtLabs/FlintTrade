@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from flinttrade_core.broker_read_port import BrokerReadResponseInvalid
+from flinttrade_gateway.brokers._native_map import BrokerValueRefused
 from flinttrade_gateway.brokers import dhan_mapping as m
 
 pytestmark = pytest.mark.unit
@@ -226,12 +227,20 @@ def test_legacy_forever_rejects_contradictory_family_evidence(flag: str, order_t
 
 
 @pytest.mark.parametrize(("native", "canonical"), [("LIMIT", "LIMIT"), ("STOP_LOSS", "SL"),
-                                                  ("STOP_LOSS_MARKET", "SL-M"), ("UNKNOWN_TYPE", "UNKNOWN_TYPE")])
+                                                  ("STOP_LOSS_MARKET", "SL-M")])
 def test_legacy_forever_family_and_raw_execution_type_are_both_preserved(native: str, canonical: str) -> None:
     mapped = m.from_dhan_forever_order({"orderFlag": "OCO", "orderType": native})
     assert mapped["order_flag"] == "OCO"
     assert mapped["broker_order_type"] == native
     assert mapped["pricetype"] == canonical
+
+
+def test_legacy_forever_unknown_execution_type_is_refused_not_passed_through() -> None:
+    # Signed off (brokers-raw-passthrough): an order type Rust does not know is
+    # refused with a stable code instead of being read as a FlintTrade code.
+    with pytest.raises(BrokerValueRefused) as refused:
+        m.from_dhan_forever_order({"orderFlag": "OCO", "orderType": "UNKNOWN_TYPE"})
+    assert refused.value.code == "unknown_order_type"
 
 
 @pytest.mark.parametrize("extra", [{}, {"validity": None}, {"validity": ""}])
@@ -248,10 +257,9 @@ def test_legacy_forever_supplied_validity_is_an_observation(validity: str) -> No
 
 
 @pytest.mark.parametrize(("native", "canonical"), [("CNC", "CNC"), ("MTF", "MTF"), ("INTRADAY", "MIS"),
-                                                  ("MARGIN", "NRML"), ("CO", "MIS"), ("BO", "MIS"),
-                                                  ("UNKNOWN_PRODUCT", "UNKNOWN_PRODUCT")])
+                                                  ("MARGIN", "NRML"), ("CO", "MIS"), ("BO", "MIS")])
 @pytest.mark.parametrize(("segment", "exchange"), [("NSE_EQ", "NSE"), ("NSE_FNO", "NFO"),
-                                                  ("MCX_COMM", "MCX"), ("UNKNOWN_SEGMENT", "UNKNOWN_SEGMENT")])
+                                                  ("MCX_COMM", "MCX")])
 def test_legacy_forever_read_preserves_broker_product_and_historical_visibility(
     native: str, canonical: str, segment: str, exchange: str,
 ) -> None:
@@ -259,6 +267,19 @@ def test_legacy_forever_read_preserves_broker_product_and_historical_visibility(
     assert mapped["broker_product"] == native
     assert mapped["product"] == canonical
     assert mapped["exchange"] == exchange
+
+
+@pytest.mark.parametrize(("record", "code"), [
+    ({"productType": "UNKNOWN_PRODUCT", "exchangeSegment": "NSE_EQ"}, "unknown_product"),
+    ({"productType": "CNC", "exchangeSegment": "UNKNOWN_SEGMENT"}, "unknown_exchange"),
+    ({"productType": "CNC", "exchangeSegment": "IDX_I"}, "ambiguous_exchange"),
+])
+def test_legacy_forever_read_refuses_values_rust_does_not_know(record: dict[str, Any], code: str) -> None:
+    # Signed off (brokers-raw-passthrough, dhan-index-segment): unknown segments
+    # and products are refused with a stable code, never passed through.
+    with pytest.raises(BrokerValueRefused) as refused:
+        m.from_dhan_forever_order(record)
+    assert refused.value.code == code
 
 
 @pytest.mark.parametrize("changes", [

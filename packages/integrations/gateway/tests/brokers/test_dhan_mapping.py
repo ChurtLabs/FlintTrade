@@ -61,11 +61,14 @@ def test_to_dhan_segment_is_case_insensitive_and_raises_on_unknown() -> None:
 
 def test_index_security_ids_match_skill_table() -> None:
     # From the DhanHQ skill "Instrument Resolution Rules" quick-reference table.
-    assert m.INDEX_SECURITY_IDS["NIFTY 50"] == ("13", "IDX_I")
-    assert m.INDEX_SECURITY_IDS["BANKNIFTY"] == ("25", "IDX_I")
-    assert m.INDEX_SECURITY_IDS["FINNIFTY"] == ("27", "IDX_I")
-    assert m.INDEX_SECURITY_IDS["MIDCPNIFTY"] == ("442", "IDX_I")
-    assert m.INDEX_SECURITY_IDS["SENSEX"] == ("51", "IDX_I")
+    assert m.index_security_id("NIFTY 50") == "13"
+    assert m.index_security_id("BANKNIFTY") == "25"
+    assert m.index_security_id("FINNIFTY") == "27"
+    assert m.index_security_id("MIDCPNIFTY") == "442"
+    assert m.index_security_id("SENSEX") == "51"
+    assert m.index_security_id("RELIANCE") == ""
+    assert m.is_index_symbol("BANKEX")
+    assert not m.is_index_symbol("RELIANCE")
 
 
 def test_every_advertised_dhan_exchange_has_a_segment_mapping() -> None:

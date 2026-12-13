@@ -81,7 +81,7 @@ def _session() -> Session:
 
 
 def _order(symbol: str = "RELIANCE") -> object:
-    return types.SimpleNamespace(symbol=symbol, quantity=10, side="BUY", exchange="NSE")
+    return types.SimpleNamespace(symbol=symbol, quantity=10, side="BUY", exchange="NSE", pricetype="MARKET")
 
 
 def _request_ctx() -> RequestContext:
@@ -94,11 +94,14 @@ def _mint(order, *, backend_lease_factory, **over) -> SafetyContext:
     return SafetyContext.mint(order, **kwargs, backend_lease_proof=backend_lease_factory())
 
 
-def _router(adapter: _FakeAdapter, session: Session, guard: AlgoTagGuard | None, *, backend_lease_factory) -> BrokerRouter:
+def _router(
+    adapter: _FakeAdapter, session: Session, guard: AlgoTagGuard | None, *, backend_lease_factory
+) -> BrokerRouter:
     return BrokerRouter(
         {"dhan": adapter},
         lambda _ctx, _aid, _acct: session,
-        algo_tag_guard=guard, backend_lease_proof=backend_lease_factory()
+        algo_tag_guard=guard,
+        backend_lease_proof=backend_lease_factory(),
     )
 
 
@@ -164,7 +167,11 @@ async def test_place_order_stamps_algo_id_and_counts(*, backend_lease_factory) -
     router = _router(adapter, session, guard, backend_lease_factory=backend_lease_factory)
     order = _order()
     await router.place_order(
-        _request_ctx(), adapter_id="dhan", account_id="acct-1", order=order, safety_ctx=_mint(order, backend_lease_factory=backend_lease_factory)
+        _request_ctx(),
+        adapter_id="dhan",
+        account_id="acct-1",
+        order=order,
+        safety_ctx=_mint(order, backend_lease_factory=backend_lease_factory),
     )
     assert session.algo_id == "ALGO-REG-1"
     assert guard.usage("dhan", "NSE") == 1
@@ -177,12 +184,20 @@ async def test_ceiling_breach_refuses_dispatch_before_adapter(*, backend_lease_f
     for _ in range(2):
         order = _order()
         await router.place_order(
-            _request_ctx(), adapter_id="dhan", account_id="acct-1", order=order, safety_ctx=_mint(order, backend_lease_factory=backend_lease_factory)
+            _request_ctx(),
+            adapter_id="dhan",
+            account_id="acct-1",
+            order=order,
+            safety_ctx=_mint(order, backend_lease_factory=backend_lease_factory),
         )
     order = _order()
     with pytest.raises(AlgoTagLimitError):
         await router.place_order(
-            _request_ctx(), adapter_id="dhan", account_id="acct-1", order=order, safety_ctx=_mint(order, backend_lease_factory=backend_lease_factory)
+            _request_ctx(),
+            adapter_id="dhan",
+            account_id="acct-1",
+            order=order,
+            safety_ctx=_mint(order, backend_lease_factory=backend_lease_factory),
         )
     # The third dispatch never reached the broker.
     assert len(adapter.placed) == 2
@@ -194,13 +209,22 @@ async def test_modify_and_cancel_count_toward_the_ceiling(*, backend_lease_facto
     changes = {"price": "100", "exchange": "NSE"}
     order = {"_op": "modify", "order_id": "OID-1", **changes}
     await router.modify_order(
-        _request_ctx(), adapter_id="dhan", account_id="acct-1",
-        order=order, order_id="OID-1", changes=changes, safety_ctx=_mint(order, backend_lease_factory=backend_lease_factory),
+        _request_ctx(),
+        adapter_id="dhan",
+        account_id="acct-1",
+        order=order,
+        order_id="OID-1",
+        changes=changes,
+        safety_ctx=_mint(order, backend_lease_factory=backend_lease_factory),
     )
     order2 = {"_op": "cancel", "order_id": "OID-1", "exchange": "NSE"}
     await router.cancel_order(
-        _request_ctx(), adapter_id="dhan", account_id="acct-1",
-        order=order2, order_id="OID-1", safety_ctx=_mint(order2, backend_lease_factory=backend_lease_factory),
+        _request_ctx(),
+        adapter_id="dhan",
+        account_id="acct-1",
+        order=order2,
+        order_id="OID-1",
+        safety_ctx=_mint(order2, backend_lease_factory=backend_lease_factory),
     )
     assert guard.usage("dhan", "NSE") == 2
     assert [c[0] for c in adapter.calls] == ["modify", "cancel"]
@@ -210,10 +234,21 @@ async def test_execute_gated_counts_and_stamps(*, backend_lease_factory) -> None
     adapter, session, guard = _FakeAdapter(), _session(), _guard()
     router = _router(adapter, session, guard, backend_lease_factory=backend_lease_factory)
     payload = {"_op": "cancel_forever", "order_id": "GTT-1", "exchange": "NSE"}
-    ctx = gate_broker_write("cancel_forever", payload, _request_ctx(), "dhan", account_id="acct-1", backend_lease_proof=backend_lease_factory())
+    ctx = gate_broker_write(
+        "cancel_forever",
+        payload,
+        _request_ctx(),
+        "dhan",
+        account_id="acct-1",
+        backend_lease_proof=backend_lease_factory(),
+    )
     await router.execute_gated(
-        _request_ctx(), verb="cancel_forever", payload=payload, safety_ctx=ctx,
-        adapter_id="dhan", account_id="acct-1",
+        _request_ctx(),
+        verb="cancel_forever",
+        payload=payload,
+        safety_ctx=ctx,
+        adapter_id="dhan",
+        account_id="acct-1",
     )
     assert session.algo_id == "ALGO-REG-1"
     assert guard.usage("dhan", "NSE") == 1
@@ -225,7 +260,11 @@ async def test_adapter_without_requirement_is_untouched(*, backend_lease_factory
     router = _router(adapter, session, guard, backend_lease_factory=backend_lease_factory)
     order = _order()
     await router.place_order(
-        _request_ctx(), adapter_id="dhan", account_id="acct-1", order=order, safety_ctx=_mint(order, backend_lease_factory=backend_lease_factory)
+        _request_ctx(),
+        adapter_id="dhan",
+        account_id="acct-1",
+        order=order,
+        safety_ctx=_mint(order, backend_lease_factory=backend_lease_factory),
     )
     assert session.algo_id == ""
     assert guard.usage("dhan", "NSE") == 0
@@ -236,9 +275,7 @@ def test_kotak_declares_optional_algo_tag_support() -> None:
     assert KOTAKNEO_CAPABILITIES.algo_tag_required is False
 
 
-async def test_kotak_configured_algo_tag_reaches_payload_instead_of_order_strategy(
-    *, backend_lease_factory
-) -> None:
+async def test_kotak_configured_algo_tag_reaches_payload_instead_of_order_strategy(*, backend_lease_factory) -> None:
     client = _KotakClient()
     session = _kotak_session()
     guard = AlgoTagGuard({"kotakneo": AlgoTagConfig(algo_id="TRUSTED-KOTAK-TAG", max_orders_per_sec=10)})
@@ -301,7 +338,11 @@ async def test_unconfigured_broker_keeps_retail_defaults(*, backend_lease_factor
     router = _router(adapter, session, guard, backend_lease_factory=backend_lease_factory)
     order = _order()
     await router.place_order(
-        _request_ctx(), adapter_id="dhan", account_id="acct-1", order=order, safety_ctx=_mint(order, backend_lease_factory=backend_lease_factory)
+        _request_ctx(),
+        adapter_id="dhan",
+        account_id="acct-1",
+        order=order,
+        safety_ctx=_mint(order, backend_lease_factory=backend_lease_factory),
     )
     assert session.algo_id == ""
     assert adapter.placed == [order]
@@ -312,7 +353,11 @@ async def test_no_guard_is_a_noop(*, backend_lease_factory) -> None:
     router = _router(adapter, session, None, backend_lease_factory=backend_lease_factory)
     order = _order()
     await router.place_order(
-        _request_ctx(), adapter_id="dhan", account_id="acct-1", order=order, safety_ctx=_mint(order, backend_lease_factory=backend_lease_factory)
+        _request_ctx(),
+        adapter_id="dhan",
+        account_id="acct-1",
+        order=order,
+        safety_ctx=_mint(order, backend_lease_factory=backend_lease_factory),
     )
     assert session.algo_id == ""
     assert adapter.placed == [order]
@@ -331,7 +376,11 @@ async def test_stale_algo_id_is_cleared_when_a_later_dispatch_is_not_tagged(*, b
     router = _router(adapter, session, guard, backend_lease_factory=backend_lease_factory)
     order = _order()
     await router.place_order(
-        _request_ctx(), adapter_id="dhan", account_id="acct-1", order=order, safety_ctx=_mint(order, backend_lease_factory=backend_lease_factory)
+        _request_ctx(),
+        adapter_id="dhan",
+        account_id="acct-1",
+        order=order,
+        safety_ctx=_mint(order, backend_lease_factory=backend_lease_factory),
     )
     assert session.algo_id == "ALGO-REG-1"
 
@@ -340,7 +389,11 @@ async def test_stale_algo_id_is_cleared_when_a_later_dispatch_is_not_tagged(*, b
     router2 = _router(adapter, session, empty_guard, backend_lease_factory=backend_lease_factory)
     order2 = _order()
     await router2.place_order(
-        _request_ctx(), adapter_id="dhan", account_id="acct-1", order=order2, safety_ctx=_mint(order2, backend_lease_factory=backend_lease_factory)
+        _request_ctx(),
+        adapter_id="dhan",
+        account_id="acct-1",
+        order=order2,
+        safety_ctx=_mint(order2, backend_lease_factory=backend_lease_factory),
     )
     assert session.algo_id == ""  # cleared, not the stale ALGO-REG-1
 
@@ -352,10 +405,21 @@ async def test_exchange_less_payload_buckets_under_the_star_key(*, backend_lease
     guard = _guard(max_per_sec=2)
     router = _router(adapter, session, guard, backend_lease_factory=backend_lease_factory)
     payload1 = {"_op": "cancel_forever", "order_id": "GTT-1"}  # no exchange
-    ctx1 = gate_broker_write("cancel_forever", payload1, _request_ctx(), "dhan", account_id="acct-1", backend_lease_proof=backend_lease_factory())
+    ctx1 = gate_broker_write(
+        "cancel_forever",
+        payload1,
+        _request_ctx(),
+        "dhan",
+        account_id="acct-1",
+        backend_lease_proof=backend_lease_factory(),
+    )
     await router.execute_gated(
-        _request_ctx(), verb="cancel_forever", payload=payload1, safety_ctx=ctx1,
-        adapter_id="dhan", account_id="acct-1",
+        _request_ctx(),
+        verb="cancel_forever",
+        payload=payload1,
+        safety_ctx=ctx1,
+        adapter_id="dhan",
+        account_id="acct-1",
     )
     assert session.algo_id == "ALGO-REG-1"
     assert guard.usage("dhan", "*") == 1
@@ -365,9 +429,20 @@ async def test_nested_exchange_is_recovered_from_the_payload(*, backend_lease_fa
     adapter, session, guard = _FakeAdapter(), _session(), _guard()
     router = _router(adapter, session, guard, backend_lease_factory=backend_lease_factory)
     payload = {"_op": "cancel_forever", "order_id": "G1", "order": {"exchange": "BFO"}}
-    ctx = gate_broker_write("cancel_forever", payload, _request_ctx(), "dhan", account_id="acct-1", backend_lease_proof=backend_lease_factory())
+    ctx = gate_broker_write(
+        "cancel_forever",
+        payload,
+        _request_ctx(),
+        "dhan",
+        account_id="acct-1",
+        backend_lease_proof=backend_lease_factory(),
+    )
     await router.execute_gated(
-        _request_ctx(), verb="cancel_forever", payload=payload, safety_ctx=ctx,
-        adapter_id="dhan", account_id="acct-1",
+        _request_ctx(),
+        verb="cancel_forever",
+        payload=payload,
+        safety_ctx=ctx,
+        adapter_id="dhan",
+        account_id="acct-1",
     )
     assert guard.usage("dhan", "BFO") == 1

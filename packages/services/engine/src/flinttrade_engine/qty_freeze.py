@@ -4,7 +4,8 @@
 NSE and BSE publish quantity freeze limits (QF limits) that cap the
 maximum quantity allowed in a single order for F&O instruments.
 NSE/FAOP/77683 (effective 1 December 2026) sets the index limits used
-when a broker does not supply ``freeze_qty``. An order above that limit
+when a broker does not supply ``freeze_qty``; the Rust core in
+``flinttrade_native`` holds them and does the freeze and lot maths. An order above that limit
 is refused. It is not split. ``slice_order_quantities`` only proposes
 the slices a caller may send as separate orders.
 
@@ -48,6 +49,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import duckdb
+import flinttrade_native._native as native
+from flinttrade_core.instrument_lots import missing_lot_refusal
 
 logger = logging.getLogger("flinttrade.engine.qty_freeze")
 
@@ -106,34 +109,14 @@ def _default_db_path() -> Path:
     return target
 
 
-# Index quantity freeze limits from NSE/FAOP/77683, effective 1 December 2026.
-# The circular does not publish lot sizes. A placeable order is this ceiling
-# rounded down to a whole number of lots. SENSEX and BANKEX are BSE names
-# and are not in that circular.
-_NSE_INDEX_FREEZE: dict[str, int] = {
-    "NIFTY": 1_800,
-    "BANKNIFTY": 600,
-    "FINNIFTY": 1_200,
-    "MIDCPNIFTY": 2_800,
-    "NIFTYNXT50": 600,
-    "NIFTYFPI": 8_500,
-}
+# The index freeze limits (NSE/FAOP/77683 for NSE, and BSE's notices for
+# SENSEX, BANKEX and SENSEX50) live in the Rust core, which embeds them and
+# does the freeze and lot maths. This module converts and fills the visible
+# sentences.
 
-# BSE index freeze limits in units, not lots, from BSE notices 20230621-48,
-# 20230526-54 and 20231201-16. Options and futures have separate limits. When
-# the broker sends no freeze_qty, an order above one of them is refused.
-_BSE_OPTION_FREEZE: dict[str, int] = {"SENSEX": 1_000, "BANKEX": 900, "SENSEX50": 1_800}
-_BSE_FUTURE_FREEZE: dict[str, int] = {"SENSEX": 500, "BANKEX": 600, "SENSEX50": 1_800}
 
-# Well-known defaults seeded when no CSV is loaded. The NSE table changes from
-# time to time; recheck it against the exchange's current limits.
-_NSE_DEFAULTS: dict[tuple[str, str], int] = {
-    (symbol, "NFO"): limit for symbol, limit in _NSE_INDEX_FREEZE.items()
-}
-
-_INDEX_FREEZE_NAMES: tuple[str, ...] = tuple(
-    sorted(_NSE_INDEX_FREEZE, key=len, reverse=True)
-)
+def _nse_index_freeze() -> dict[str, int]:
+    return dict(native.freeze_tables()["nse_index"])
 
 
 def index_underlying(symbol: str) -> str | None:
@@ -141,34 +124,7 @@ def index_underlying(symbol: str) -> str | None:
 
     Longer names are tried first so ``NIFTYNXT50`` is not read as ``NIFTY``.
     """
-    compact = "".join(str(symbol).upper().split())
-    if not compact:
-        return None
-    for name in _INDEX_FREEZE_NAMES:
-        if compact == name or compact.startswith(name):
-            return name
-    return None
-
-
-def bse_freeze_quantity(symbol: str) -> int | None:
-    """BSE freeze quantity in units for a SENSEX, BANKEX or SENSEX50 contract."""
-    entry = _bse_freeze_entry(symbol)
-    return entry[1] if entry else None
-
-
-def _bse_freeze_entry(symbol: str) -> tuple[str, int] | None:
-    compact = "".join(str(symbol).upper().split())
-    if compact.endswith(("CE", "PE")):
-        table = _BSE_OPTION_FREEZE
-    elif compact.endswith("FUT"):
-        table = _BSE_FUTURE_FREEZE
-    else:
-        return None
-    # Longer names first, so SENSEX50 is not read as SENSEX.
-    for name in sorted(table, key=len, reverse=True):
-        if compact.startswith(name):
-            return name, table[name]
-    return None
+    return native.freeze_index_underlying(str(symbol))
 
 
 def _positive_int(value: object) -> int | None:
@@ -198,7 +154,12 @@ def order_symbol_label(symbol: str) -> str:
 # so a wording change is one edit. The number is the lot-aligned cap.
 OVER_MAX_REFUSAL = "Max {cap} per order for {symbol}. Place smaller orders."
 LOT_MULTIPLE_REFUSAL = "Quantity must be a multiple of the lot size ({lot})."
+LIMIT_UNKNOWN_REFUSAL = "Not placed. The per-order limit for {symbol} isn't verified."
 QUANTITY_CAP_LABEL = "Lot {lot} · Max {cap} per order"
+
+# Cash and crypto orders carry no lot size or exchange freeze limit, so the
+# contract quantity check does not apply to them.
+_NO_CONTRACT_QUANTITY_CHECK = frozenset({"NSE", "BSE", "CRYPTO"})
 
 
 def format_indian_quantity(value: int) -> str:
@@ -227,6 +188,11 @@ def lot_multiple_refusal(lot_size: int) -> str:
     return LOT_MULTIPLE_REFUSAL.format(lot=format_indian_quantity(lot_size))
 
 
+def limit_unknown_refusal(symbol: str) -> str:
+    """Refusal when no per-order limit is known for a contract that needs one."""
+    return LIMIT_UNKNOWN_REFUSAL.format(symbol=order_symbol_label(symbol))
+
+
 def quantity_cap_label(lot_size: int, placeable: int) -> str:
     """Muted helper under Quantity. Never names the raw freeze."""
     return QUANTITY_CAP_LABEL.format(
@@ -241,13 +207,7 @@ def resolve_freeze_quantity(symbol: str, broker_freeze_qty: int | None = None) -
     Returns:
         The maximum quantity for one order, or ``None`` when no freeze applies.
     """
-    supplied = _positive_int(broker_freeze_qty)
-    if supplied is not None:
-        return supplied
-    underlying = index_underlying(symbol)
-    if underlying is not None:
-        return _NSE_INDEX_FREEZE[underlying]
-    return bse_freeze_quantity(symbol)
+    return native.freeze_quantity(str(symbol), _positive_int(broker_freeze_qty))
 
 
 def max_placeable_quantity(
@@ -264,11 +224,7 @@ def max_placeable_quantity(
         That quantity, or ``None`` when no freeze or lot size applies.
         ``0`` means the freeze is smaller than one lot.
     """
-    limit = resolve_freeze_quantity(symbol, broker_freeze_qty)
-    lot = _positive_int(lot_size)
-    if limit is None or lot is None:
-        return None
-    return (limit // lot) * lot
+    return native.freeze_max_placeable(str(symbol), _positive_int(lot_size), _positive_int(broker_freeze_qty))
 
 
 def slice_order_quantities(
@@ -287,59 +243,53 @@ def slice_order_quantities(
         Slice quantities in order, or an empty list when the quantity
         cannot be sliced.
     """
-    cap = max_placeable_quantity(symbol, lot_size, broker_freeze_qty)
-    lot = _positive_int(lot_size)
-    if cap is None or lot is None or cap < lot:
+    whole = _positive_int(quantity)
+    if whole is None:
         return []
-    if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 1:
+    try:
+        return list(
+            native.freeze_slices(str(symbol), whole, _positive_int(lot_size), _positive_int(broker_freeze_qty))
+        )
+    except ValueError:
         return []
-    if quantity % lot != 0:
-        return []
-    slices: list[int] = []
-    remaining = quantity
-    while remaining > 0:
-        piece = min(remaining, cap)
-        slices.append(piece)
-        remaining -= piece
-    return slices
 
 
 def quantity_admission_refusal(
     symbol: str,
-    _exchange: str,
+    exchange: str,
     quantity: int,
     *,
     lot_size: int | None = None,
     broker_freeze_qty: int | None = None,
 ) -> str | None:
-    """Refuse an over-cap quantity first, then a quantity that is not a lot multiple.
+    """Refuse a contract quantity one order may not carry.
 
-    The visible cap is the freeze rounded down to a whole number of lots.
-    When the quantity breaks both rules, only the over-max sentence is
-    returned. A missing lot size skips the multiple check and compares with
-    the raw freeze. A missing freeze skips the cap check. Nothing here
-    splits the order.
-
-    Args:
-        _exchange: Order segment. The visible lot sentence does not name it.
+    Over the cap comes first, then not a whole number of lots. The visible
+    cap is the freeze rounded down to a whole number of lots. A contract
+    with no known lot size is refused, and so is one with no known freeze
+    limit, except a stock future or option, which passes without one. Cash
+    (NSE, BSE) and crypto orders are not checked here. Nothing here splits
+    the order.
 
     Returns:
         An operator sentence, or ``None`` when the quantity may continue.
     """
-    if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 1:
+    whole = _positive_int(quantity)
+    if whole is None:
         return None
-    lot = _positive_int(lot_size)
-    if lot is not None:
-        cap = max_placeable_quantity(symbol, lot, broker_freeze_qty)
-        if cap is not None and quantity > cap:
-            return over_max_refusal(symbol, cap)
-        if quantity % lot != 0:
-            return lot_multiple_refusal(lot)
+    if exchange.strip().upper() in _NO_CONTRACT_QUANTITY_CHECK:
         return None
-    limit = resolve_freeze_quantity(symbol, broker_freeze_qty)
-    if limit is None or quantity <= limit:
+    refused = native.freeze_admit(str(symbol), whole, _positive_int(lot_size), _positive_int(broker_freeze_qty))
+    if refused is None:
         return None
-    return over_max_refusal(symbol, limit)
+    code, value = refused
+    if code == "over_max" and value is not None:
+        return over_max_refusal(symbol, value)
+    if code == "lot_multiple" and value is not None:
+        return lot_multiple_refusal(value)
+    if code == "lot_unknown":
+        return missing_lot_refusal(str(symbol))
+    return limit_unknown_refusal(symbol)
 
 
 # ---------------------------------------------------------------------------
@@ -472,9 +422,10 @@ class QuantityFreezeManager:
         """Insert well-known NSE defaults if the table is empty."""
         if self._limits:
             return
-        for (symbol, exchange), max_qty in _NSE_DEFAULTS.items():
-            self._write_limit(symbol, exchange, max_qty)
-        logger.info("Seeded %d NSE default freeze limits", len(_NSE_DEFAULTS))
+        defaults = _nse_index_freeze()
+        for symbol, max_qty in defaults.items():
+            self._write_limit(symbol, "NFO", max_qty)
+        logger.info("Seeded %d NSE default freeze limits", len(defaults))
 
     def close(self) -> None:
         """Close the DuckDB connection."""
