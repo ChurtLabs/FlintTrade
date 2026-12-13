@@ -809,7 +809,7 @@ function OrdersWidget(_props: WidgetProps) {
                 disabled={!canManageOrders || actionPending || cancelPending || !canModify(r, currentIdentity)}
                 title={
                   disabledReason ??
-                  (!canModify(r, currentIdentity) ? "Order details incomplete — modify from your broker app" : `Modify order ${r.orderId}`)
+                  (!canModify(r, currentIdentity) ? "Order details incomplete. Modify from your broker app" : `Modify order ${r.orderId}`)
                 }
                 aria-label={`Modify order ${r.orderId ?? r.symbol}`}
                 className="h-auto w-auto p-0.5 text-text-muted hover:text-accent disabled:opacity-40"
@@ -924,7 +924,7 @@ function OrdersWidget(_props: WidgetProps) {
         >
           <span className="flex-1">
             Failed to load orders
-            {queryUi.isFrozen ? " — displayed orders are frozen" : ""}
+            {queryUi.isFrozen ? ". Displayed orders are frozen" : ""}
             {error instanceof Error ? `: ${error.message}` : ""}
           </span>
           <Button
@@ -945,8 +945,8 @@ function OrdersWidget(_props: WidgetProps) {
           className="px-3 py-1.5 mx-3 mt-2 bg-warning/10 border border-warning/20 rounded-md text-xs text-warning"
         >
           {queryUi.isPaused
-            ? "Offline — displayed orders are frozen"
-            : "Broker disconnected — displayed orders are frozen"}
+            ? "Offline. Displayed orders are frozen"
+            : "Broker disconnected. Displayed orders are frozen"}
         </div>
       )}
 

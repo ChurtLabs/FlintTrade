@@ -267,7 +267,7 @@ def _validate_bracket_params(
         )
     elif stoploss is None and target is None:
         errors.append(
-            "Provide exactly one of stoploss or target — a bracket needs one "
+            "Provide exactly one of stoploss or target. A bracket needs one "
             "protective exit leg."
         )
 
@@ -371,7 +371,7 @@ class BracketOrderService:
                 bracket=None,
                 message="Bracket service is not wired to the gated order path",
                 error=(
-                    "No gated placement dispatcher is configured — refusing to "
+                    "No gated placement dispatcher is configured. Refusing to "
                     "place orders. Construct the service via "
                     "build_gated_leg_dispatchers()."
                 ),
@@ -381,7 +381,7 @@ class BracketOrderService:
                 success=False,
                 bracket=None,
                 message="Bracket placement requires a principal",
-                error="No selector-bound principal supplied — refusing the broker write.",
+                error="No selector-bound principal supplied. Refusing the broker write.",
             )
 
         # Step 1 — validate
@@ -502,8 +502,8 @@ class BracketOrderService:
                 success=False,
                 bracket=bracket,
                 message=(
-                    "Entry leg placed but the protective exit leg failed to build "
-                    "— the position is UNPROTECTED. Cancel the bracket or place "
+                    "Entry leg placed but the protective exit leg failed to build. "
+                    "The position is UNPROTECTED. Cancel the bracket or place "
                     "an exit order manually."
                 ),
                 error=str(exc),
@@ -560,7 +560,7 @@ class BracketOrderService:
                 success=False,
                 bracket=bracket,
                 message=(
-                    "Entry leg placed but the protective exit leg failed — the "
+                    "Entry leg placed but the protective exit leg failed. The "
                     "position is UNPROTECTED. Cancel the bracket or place an "
                     "exit order manually."
                 ),
@@ -680,12 +680,12 @@ class BracketOrderService:
         if legs:
             if self._cancel_leg is None:
                 raise BracketOrderError(
-                    "No gated cancel dispatcher is configured — refusing to mark "
+                    "No gated cancel dispatcher is configured. Refusing to mark "
                     "the bracket cancelled while its legs may rest live at the broker."
                 )
             if principal is None:
                 raise BracketOrderError(
-                    "Bracket cancellation requires a principal — refusing the broker write."
+                    "Bracket cancellation requires a principal. Refusing the broker write."
                 )
             # Rebind the caller's identity to the selector the legs live on.
             bound = replace(
@@ -715,7 +715,7 @@ class BracketOrderService:
                 # Every cancel failed — fail closed. Claiming "cancelled" here
                 # could leave live legs resting at the broker with no tracking.
                 raise BracketOrderError(
-                    "Every leg cancel failed — the bracket is NOT cancelled; its "
+                    "Every leg cancel failed. The bracket is NOT cancelled; its "
                     "legs may still rest live at the broker. Retry, or manage the "
                     f"orders at the broker: {'; '.join(failed)}"
                 )
@@ -727,7 +727,7 @@ class BracketOrderService:
 
         if bracket.entry_order_id and bracket.entry_pricetype == "MARKET":
             warnings.append(
-                "The MARKET entry position (if filled) remains open — cancelling "
+                "The MARKET entry position (if filled) remains open. Cancelling "
                 "a bracket removes its protective legs and tracking, never the "
                 "position. Square it off from the Positions widget if needed."
             )
@@ -869,7 +869,7 @@ def build_gated_leg_dispatchers(app: Flask) -> tuple[PlaceLegFn, CancelLegFn]:
         router = app.config.get("BROKER_ROUTER")
         if router is None:
             raise BracketOrderError(
-                "Order routing unavailable — workspace.json brokers configuration "
+                "Order routing unavailable: workspace.json brokers configuration "
                 "is missing or invalid. Check the startup logs, fix workspace.json, "
                 "then restart."
             )
@@ -1016,7 +1016,7 @@ def build_gated_leg_dispatchers(app: Flask) -> tuple[PlaceLegFn, CancelLegFn]:
                 raise BracketOrderError("Order refused by the safety gate") from exc
             except AlgoTagLimitError as exc:
                 logger.warning("Bracket leg refused by algo-tag guard: %s", exc)
-                raise BracketOrderError("Order refused by rate guard — retry shortly") from exc
+                raise BracketOrderError("Order refused by rate guard. Retry shortly") from exc
             except (BrokerNotFoundError, KeyError) as exc:
                 logger.warning(
                     "Bracket leg — broker not connected | adapter=%s", principal.adapter_id

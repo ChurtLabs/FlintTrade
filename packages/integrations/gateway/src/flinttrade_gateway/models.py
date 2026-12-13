@@ -27,7 +27,7 @@ class AuthFlowType(StrEnum):
             to complete authentication.
         otp_multistep: Multi-step OTP flow requiring several round-trips to
             the broker's API before a session token is obtained.  Used by
-            brokers such as Samco whose 2FA involves:
+            brokers whose 2FA involves:
             (1) request OTP → OTP sent to mobile,
             (2) submit OTP → secret key e-mailed to user,
             (3) generate access token from secret key,
@@ -145,7 +145,7 @@ class BrokerInfo(BaseModel):
     so no second catalogue can drift.
 
     Args:
-        name: Canonical machine-readable broker identifier (e.g. ``"zerodha"``).
+        name: Canonical machine-readable broker identifier (e.g. ``"dhan"``).
         display_name: Human-readable broker name shown in the UI.
         auth_flow: Authentication flow type the broker requires.
         exchanges: List of exchange codes the broker supports.
@@ -157,7 +157,7 @@ class BrokerInfo(BaseModel):
         aux_params: Broker-specific auxiliary parameter names that must be
             supplied alongside the standard credentials.  The frontend uses
             this list to render the correct input fields.  For example,
-            Samco's ``otp_multistep`` flow requires ``secret_api_key``,
+            an ``otp_multistep`` flow can require ``secret_api_key``,
             ``primary_ip``, and optionally ``secondary_ip``.  Values stored
             here are *field name hints only* — actual values are encrypted in
             the :class:`CredentialStore`.
@@ -211,7 +211,7 @@ class BrokerAccountInfo(BaseModel):
         account_id: Logical account identifier within the transport adapter.
         broker: Underlying canonical broker name matching :attr:`BrokerInfo.name`,
             or None when unknown (including legacy bridge metadata).
-        label: User-facing label for this account (e.g. ``"Primary Zerodha"``).
+        label: User-facing label for this account (e.g. ``"Primary Dhan"``).
         status: Current connection/auth status of the account.
         connected_at: UTC timestamp of the last successful connection.
         error_message: Human-readable error detail when status is ``error``.

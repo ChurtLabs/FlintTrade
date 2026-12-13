@@ -590,7 +590,7 @@ def require_operator_session() -> tuple[Any, int] | None:
         return jsonify(
             {
                 "status": "error",
-                "message": "Broker account management requires a logged-in session — sign in first.",
+                "message": "Broker account management requires a logged-in session. Sign in first.",
             }
         ), 401
     try:
@@ -606,7 +606,7 @@ def require_operator_session() -> tuple[Any, int] | None:
         return jsonify(
             {
                 "status": "error",
-                "message": "Session expired or invalid — sign in again to manage broker accounts.",
+                "message": "Session expired or invalid. Sign in again to manage broker accounts.",
             }
         ), 401
     return None
@@ -792,7 +792,7 @@ def _verify_setup_session_token(token: str) -> dict[str, Any] | tuple[Any, int]:
         return jsonify(
             {
                 "status": "error",
-                "message": "Session expired or invalid — confirm with your password instead.",
+                "message": "Session expired or invalid. Confirm with your password instead.",
             }
         ), 401
     if payload.get("type") != "session" or payload.get("setup_session") is not True:
@@ -821,7 +821,7 @@ def _verify_setup_session_token(token: str) -> dict[str, Any] | tuple[Any, int]:
         return jsonify(
             {
                 "status": "error",
-                "message": "Session expired or invalid — confirm with your password instead.",
+                "message": "Session expired or invalid. Confirm with your password instead.",
             }
         ), 401
     return payload
@@ -1085,7 +1085,7 @@ def _verify_operator_session() -> dict[str, Any] | tuple[Any, int]:
         return jsonify(
             {
                 "status": "error",
-                "message": "Session expired or invalid — sign in again.",
+                "message": "Session expired or invalid. Sign in again.",
             }
         ), 401
     if payload.get("type") != "session":
@@ -1100,7 +1100,7 @@ def _verify_operator_session() -> dict[str, Any] | tuple[Any, int]:
         return jsonify(
             {
                 "status": "error",
-                "message": "Session expired or invalid — sign in again.",
+                "message": "Session expired or invalid. Sign in again.",
             }
         ), 401
     return payload
@@ -1325,7 +1325,7 @@ def _pin_reauth_session() -> dict[str, Any] | tuple[Any, int]:
         return jsonify(
             {
                 "status": "error",
-                "message": "PIN unlock requires an active session — sign in with password and TOTP first.",
+                "message": "PIN unlock requires an active session. Sign in with password and TOTP first.",
             }
         ), 401
     try:
@@ -1334,14 +1334,14 @@ def _pin_reauth_session() -> dict[str, Any] | tuple[Any, int]:
         return jsonify(
             {
                 "status": "error",
-                "message": "Session expired — sign in with password and TOTP, then use the PIN.",
+                "message": "Session expired. Sign in with password and TOTP, then use the PIN.",
             }
         ), 401
     if session_payload.get("type") != "session":
         return jsonify(
             {
                 "status": "error",
-                "message": "PIN unlock requires a full login session — sign in with password and TOTP first.",
+                "message": "PIN unlock requires a full login session. Sign in with password and TOTP first.",
             }
         ), 401
     return session_payload
@@ -1363,7 +1363,7 @@ def _reject_pin(pin: str) -> tuple[Any, int] | None:
                 "status": "error",
                 "code": "pin_not_set",
                 "message": (
-                    "No PIN is set for this account — the optional PIN was "
+                    "No PIN is set for this account. The optional PIN was "
                     "skipped at setup. Create one in Settings → Security "
                     "(POST /v1/auth/pin/set), then retry."
                 ),
@@ -1399,7 +1399,7 @@ def _revoke_presented_session(session_payload: dict[str, Any]) -> tuple[Any, int
         return jsonify(
             {
                 "status": "error",
-                "message": "Token missing jti claim — cannot rotate the session.",
+                "message": "Token missing jti claim: cannot rotate the session.",
             }
         ), 400
     try:
@@ -1409,7 +1409,7 @@ def _revoke_presented_session(session_payload: dict[str, Any]) -> tuple[Any, int
         return jsonify(
             {
                 "status": "error",
-                "message": "Could not revoke previous session token — try again.",
+                "message": "Could not revoke previous session token. Try again.",
             }
         ), 503
     return None
@@ -1570,7 +1570,7 @@ def auth_pin_set() -> tuple[Any, int]:
         return jsonify(
             {
                 "status": "error",
-                "message": "Setting a PIN requires an active session — sign in with password and TOTP first.",
+                "message": "Setting a PIN requires an active session. Sign in with password and TOTP first.",
             }
         ), 401
     try:
@@ -1579,14 +1579,14 @@ def auth_pin_set() -> tuple[Any, int]:
         return jsonify(
             {
                 "status": "error",
-                "message": "Session expired — sign in with password and TOTP, then set the PIN.",
+                "message": "Session expired. Sign in with password and TOTP, then set the PIN.",
             }
         ), 401
     if session_payload.get("type") != "session":
         return jsonify(
             {
                 "status": "error",
-                "message": "Setting a PIN requires a full login session — sign in with password and TOTP first.",
+                "message": "Setting a PIN requires a full login session. Sign in with password and TOTP first.",
             }
         ), 401
 
@@ -1637,7 +1637,7 @@ def auth_totp_enable() -> tuple[Any, int]:
         return jsonify(
             {
                 "status": "error",
-                "message": "Authenticator enrolment requires an active session — sign in first.",
+                "message": "Authenticator enrolment requires an active session. Sign in first.",
             }
         ), 401
     try:
@@ -1646,7 +1646,7 @@ def auth_totp_enable() -> tuple[Any, int]:
         return jsonify(
             {
                 "status": "error",
-                "message": "Session expired — sign in, then enrol the authenticator.",
+                "message": "Session expired. Sign in, then enrol the authenticator.",
             }
         ), 401
     if session_payload.get("type") != "session":
@@ -1753,7 +1753,7 @@ def auth_mode_switch() -> tuple[Any, int]:
         return jsonify(
             {
                 "status": "error",
-                "message": "Token missing jti claim — cannot perform mode downgrade.",
+                "message": "Token missing jti claim: cannot perform mode downgrade.",
             }
         ), 400
 
@@ -1768,7 +1768,7 @@ def auth_mode_switch() -> tuple[Any, int]:
         return jsonify(
             {
                 "status": "error",
-                "message": ("Could not revoke previous session token — try again. Staying in Live mode for safety."),
+                "message": ("Could not revoke previous session token. Try again. Staying in Live mode for safety."),
             }
         ), 503
 
@@ -1781,7 +1781,7 @@ def auth_mode_switch() -> tuple[Any, int]:
         return jsonify(
             {
                 "status": "error",
-                "message": "Token missing exp claim — cannot perform mode downgrade.",
+                "message": "Token missing exp claim: cannot perform mode downgrade.",
             }
         ), 400
 
@@ -1826,7 +1826,7 @@ def auth_logout() -> tuple[Any, int]:
             jti = payload.get("jti", "")
             exp = float(payload.get("exp", 0))
             if type(jti) is not str or not jti:
-                return jsonify({"status": "error", "message": "Token missing jti claim — cannot revoke session."}), 400
+                return jsonify({"status": "error", "message": "Token missing jti claim: cannot revoke session."}), 400
             try:
                 _revoke_jti(jti, exp)
             except Exception:
@@ -2192,7 +2192,7 @@ class EmailTransport:
             ``True`` if the email was dispatched without errors; ``False``
             if both transports failed or are not configured.
         """
-        subject = "FlintTrade — password reset OTP"
+        subject = "FlintTrade password reset OTP"
         body = (
             f"Your FlintTrade password reset OTP is: {otp}\n\n"
             f"This code is valid for {_OTP_TTL_SECONDS // 60} minutes.\n"

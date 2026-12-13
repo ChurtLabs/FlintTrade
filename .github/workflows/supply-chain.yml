@@ -156,11 +156,15 @@ jobs:
       - run: cargo install cargo-audit --locked --version 0.22.2
       - name: cargo audit (tick engine)
         run: python scripts/cargo-audit-with-allowlist.py --manifest-dir packages/core/ticks --report packages/core/ticks/cargo-audit-report.json
+      - name: cargo audit (workspace)
+        run: python scripts/cargo-audit-with-allowlist.py --manifest-dir . --report cargo-audit-report.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: cargo-audit-reports
-          path: packages/core/ticks/cargo-audit-report.json
+          path: |
+            packages/core/ticks/cargo-audit-report.json
+            cargo-audit-report.json
 
   node-audit:
     name: Node audit (pnpm audit)

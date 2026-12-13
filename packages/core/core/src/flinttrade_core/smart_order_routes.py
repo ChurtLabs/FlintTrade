@@ -564,7 +564,7 @@ def start_smart_route() -> tuple[Any, int]:
         return jsonify(
             {
                 "status": "error",
-                "message": "Authentication required — provide a valid JWT",
+                "message": "Authentication required. Provide a valid JWT",
             }
         ), 401
 
@@ -573,7 +573,7 @@ def start_smart_route() -> tuple[Any, int]:
             {
                 "status": "error",
                 "message": (
-                    "Smart routing serves live mode only — slicing against the "
+                    "Smart routing serves live mode only. Slicing against the "
                     "sandbox is not implemented. Switch to live mode first."
                 ),
             }
@@ -583,7 +583,7 @@ def start_smart_route() -> tuple[Any, int]:
         return jsonify(
             {
                 "status": "error",
-                "message": "Live mode not unlocked — verify PIN first",
+                "message": "Live mode not unlocked. Verify PIN first",
             }
         ), 403
 
@@ -593,7 +593,7 @@ def start_smart_route() -> tuple[Any, int]:
             {
                 "status": "error",
                 "message": (
-                    "Order routing unavailable — workspace.json brokers configuration is "
+                    "Order routing unavailable: workspace.json brokers configuration is "
                     "missing or invalid. Check the startup logs, then restart."
                 ),
             }
@@ -716,7 +716,7 @@ def _require_auth() -> tuple[Any, int] | None:
         return jsonify(
             {
                 "status": "error",
-                "message": "Authentication required — provide a valid JWT",
+                "message": "Authentication required. Provide a valid JWT",
             }
         ), 401
     return None

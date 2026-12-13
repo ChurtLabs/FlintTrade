@@ -1877,7 +1877,7 @@ function PositionsWidget(props: WidgetProps) {
           <span className="flex-1">
             Failed to load positions
             {queryUi.isFrozen
-              ? ` — displayed positions are frozen${
+              ? `. Displayed positions are frozen${
                   hasSuccessfulUpdate ? ` at ${fmtUpdatedAt(dataUpdatedAt)}` : ""
                 }`
               : ""}
@@ -1902,8 +1902,8 @@ function PositionsWidget(props: WidgetProps) {
           className="px-3 py-1.5 mx-3 mt-2 bg-warning/10 border border-warning/20 rounded-md text-xs text-warning shrink-0"
         >
           {queryUi.isPaused
-            ? "Offline — displayed positions are frozen"
-            : "Broker disconnected — displayed positions are frozen"}
+            ? "Offline. Displayed positions are frozen"
+            : "Broker disconnected. Displayed positions are frozen"}
         </div>
       )}
 

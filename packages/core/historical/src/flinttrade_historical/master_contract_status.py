@@ -12,8 +12,8 @@ Example::
     from flinttrade_historical.master_contract_status import MasterContractStatus
 
     status = MasterContractStatus()
-    status.record_sync("zerodha", "NSE", symbol_count=2341, checksum="abc123")
-    if status.needs_sync("zerodha", "NSE"):
+    status.record_sync("dhan", "NSE", symbol_count=2341, checksum="abc123")
+    if status.needs_sync("dhan", "NSE"):
         trigger_download()
     stale = status.stale_contracts(max_age_hours=24)
 """
@@ -58,9 +58,9 @@ class MasterContractStatus:
     Example::
 
         mcs = MasterContractStatus()
-        mcs.record_sync("zerodha", "NSE", 2341, "deadbeef")
-        print(mcs.last_sync("zerodha", "NSE"))
-        print(mcs.needs_sync("zerodha", "NSE", max_age_hours=6))
+        mcs.record_sync("dhan", "NSE", 2341, "deadbeef")
+        print(mcs.last_sync("dhan", "NSE"))
+        print(mcs.needs_sync("dhan", "NSE", max_age_hours=6))
         stale = mcs.stale_contracts(max_age_hours=24)
     """
 
@@ -117,7 +117,7 @@ class MasterContractStatus:
         Upserts the (broker, exchange) row with the current UTC timestamp.
 
         Args:
-            broker: Broker identifier, e.g. ``"zerodha"``.
+            broker: Broker identifier, e.g. ``"dhan"``.
             exchange: Exchange code, e.g. ``"NSE"``.
             symbol_count: Number of symbols downloaded.
             checksum: Hash of the contract file (for change detection).

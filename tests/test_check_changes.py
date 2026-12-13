@@ -122,6 +122,25 @@ def test_rust_keeps_python_binding_checks() -> None:
     assert result["rust"] and result["python"]
 
 
+@pytest.mark.parametrize("path", ["crates/core/src/lib.rs", "apps/desk/src/main.rs", "xtask/src/main.rs"])
+def test_rust_workspace_sources_run_only_the_rust_lanes(path: str) -> None:
+    result = classify_paths([path])
+    assert result["rust"] and result["code"]
+    assert not any(result[key] for key in ("python", "terminal", "desktop", "site", "dependencies"))
+
+
+@pytest.mark.parametrize("path", ["deny.toml", "rustfmt.toml"])
+def test_rust_policy_files_reach_rust_and_dependency_checks(path: str) -> None:
+    result = classify_paths([path])
+    assert result["rust"] and result["dependencies"]
+    assert not any(result[key] for key in ("python", "terminal", "desktop"))
+
+
+@pytest.mark.parametrize("path", ["Cargo.toml", "Cargo.lock", "crates/core/Cargo.toml", "rust-toolchain.toml"])
+def test_rust_workspace_manifests_run_every_surface(path: str) -> None:
+    assert all(classify_paths([path]).values())
+
+
 def test_mixed_change_uses_the_union_and_full_override_is_exhaustive() -> None:
     paths = ["README.md", "packages/services/journal/src/models.py", "packages/apps/desktop/electron/main.ts"]
     result = classify_paths(paths)

@@ -9,7 +9,7 @@
 import type { AppMode } from "@/stores/modeStore";
 
 export const RISK_RUNTIME_UNAVAILABLE_HELPER =
-  "Risk runtime unavailable — Kill All disabled.";
+  "Risk runtime unavailable. Kill All disabled.";
 
 export type RiskLoadState = "loading" | "error" | "ready";
 

@@ -12,8 +12,8 @@ Usage::
     from flinttrade_gateway.credentials_rotation import CredentialsRotator, RotationResult
 
     rotator = CredentialsRotator(credentials_manager=store, scheduler=scheduler)
-    rotator.schedule_daily_refresh("zerodha", time_ist="08:05")
-    result = rotator.rotate_now("zerodha")
+    rotator.schedule_daily_refresh("dhan", time_ist="08:05")
+    result = rotator.rotate_now("dhan")
     print(result.success, result.broker)
 """
 
@@ -42,7 +42,7 @@ class RotationResult:
     """Result of a single credential rotation attempt.
 
     Attributes:
-        broker: Broker identifier (e.g. ``"zerodha"``).
+        broker: Broker identifier (e.g. ``"dhan"``).
         success: Whether the rotation completed without error.
         rotated_at: Timestamp of the attempt (IST).
         error: Error message if *success* is ``False``, else ``None``.
@@ -69,7 +69,7 @@ class CredentialsRotator:
     bare ``CredentialStore``) a refresh degrades to a recorded timestamp, so
     only wire these routes with a real refresher.
 
-    Some brokers (e.g. Zerodha, Angel) require daily re-authentication to
+    Some brokers (e.g. Dhan, Upstox) require daily re-authentication to
     refresh the access token.  This class manages automatic token refreshes
     and periodic full API-key rotations via APScheduler.
 
@@ -87,8 +87,8 @@ class CredentialsRotator:
     Example::
 
         rotator = CredentialsRotator(store, scheduler)
-        rotator.schedule_daily_refresh("zerodha", "08:05")
-        result = rotator.rotate_now("zerodha")
+        rotator.schedule_daily_refresh("dhan", "08:05")
+        result = rotator.rotate_now("dhan")
     """
 
     def __init__(
@@ -122,7 +122,7 @@ class CredentialsRotator:
         Replaces any previously registered daily-refresh job for this broker.
 
         Args:
-            broker: Canonical broker identifier (e.g. ``"zerodha"``).
+            broker: Canonical broker identifier (e.g. ``"dhan"``).
             time_ist: Time of day in ``"HH:MM"`` 24-hour format (IST).
                 Defaults to ``"08:00"``.
         """

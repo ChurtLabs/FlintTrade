@@ -1,6 +1,6 @@
 """Broker capability registry for FlintTrade.
 
-Provides a structured record of what each Indian broker supports so that
+Provides a structured record of what each listed broker supports so that
 the UI, order router, and screener can make runtime decisions without
 hardcoding broker-specific conditionals throughout the codebase.
 
@@ -8,7 +8,7 @@ Usage::
 
     from capabilities import CapabilityRegistry, REGISTRY
 
-    caps = REGISTRY.get("zerodha")
+    caps = REGISTRY.get("dhan")
     if caps and caps.supports_bracket_orders:
         ...
 
@@ -54,7 +54,7 @@ class BrokerCapabilities:
         requires_static_ip: Broker requires a fixed/approved outbound IP before
             live API order placement.
         native_connect_blockers: Evidence gates that still block native connect
-            promotion. Empty for connectable or bridge-only brokers.
+            promotion. Empty for connectable brokers.
         order_rate_limit_per_sec: Maximum order requests per second.
         quote_rate_limit_per_sec: Maximum quote requests per second.
     """
@@ -119,7 +119,6 @@ class DepthLevels(IntEnum):
 
 
 class TickProtocol(Enum):
-    KITE_BINARY = "kite_binary"
     DHAN_BINARY = "dhan_binary"
     UPSTOX_JSON = "upstox_json"
     KOTAK_NEO_BINARY = "kotak_neo_binary"
@@ -265,14 +264,13 @@ def _register_native_capability_views(reg: CapabilityRegistry) -> None:
 class CapabilityRegistry:
     """Lookup broker capabilities by name.
 
-    The registry is pre-seeded with entries for all supported Indian brokers.
-    Additional or overriding entries can be added at runtime via
-    :meth:`register`.
+    The default registry holds the native brokers. Additional or overriding
+    entries can be added at runtime via :meth:`register`.
 
     Example::
 
         registry = CapabilityRegistry()
-        caps = registry.get("zerodha")
+        caps = registry.get("dhan")
         all_caps = registry.all()
     """
 
@@ -333,246 +331,18 @@ class CapabilityRegistry:
 
 
 # ---------------------------------------------------------------------------
-# Pre-seeded registry — bridge/legacy broker capability rows
+# Default registry
 # ---------------------------------------------------------------------------
 
 
 def _build_default_registry() -> CapabilityRegistry:
-    """Build and return the default capability registry.
+    """Build the default registry from the native adapter capabilities.
 
     Returns:
-        :class:`CapabilityRegistry` pre-populated with known bridge/legacy
-        broker rows. Native broker rows are derived lazily from adapter
-        capability constants by ``CapabilityRegistry(auto_native=True)``.
+        :class:`CapabilityRegistry` whose rows are derived lazily from the
+        native adapter specs, so it lists only brokers FlintTrade can serve.
     """
-    reg = CapabilityRegistry(auto_native=True)
-
-    # -- Zerodha (Kite) ---------------------------------------------------
-    reg.register(BrokerCapabilities(
-        broker_name="zerodha",
-        supports_market_orders=True,
-        supports_limit_orders=True,
-        supports_sl_orders=True,
-        supports_sl_m_orders=True,
-        supports_bracket_orders=True,
-        supports_cover_orders=True,
-        supports_basket_orders=True,
-        supports_options=True,
-        supports_futures=True,
-        supports_commodities=True,
-        supports_currency=True,
-        supports_equity=True,
-        supports_mis=True,
-        supports_cnc=True,
-        supports_nrml=True,
-        supports_websocket=True,
-        supports_multi_quote=True,
-        supports_multi_option_greeks=False,
-        order_rate_limit_per_sec=10,
-        quote_rate_limit_per_sec=50,
-    ))
-
-    # -- Angel One (SmartAPI) ---------------------------------------------
-    reg.register(BrokerCapabilities(
-        broker_name="angel",
-        supports_market_orders=True,
-        supports_limit_orders=True,
-        supports_sl_orders=True,
-        supports_sl_m_orders=True,
-        supports_bracket_orders=False,
-        supports_cover_orders=False,
-        supports_basket_orders=True,
-        supports_options=True,
-        supports_futures=True,
-        supports_commodities=True,
-        supports_currency=True,
-        supports_equity=True,
-        supports_mis=True,
-        supports_cnc=True,
-        supports_nrml=True,
-        supports_websocket=True,
-        supports_multi_quote=True,
-        supports_multi_option_greeks=True,
-        order_rate_limit_per_sec=10,
-        quote_rate_limit_per_sec=50,
-    ))
-
-    # -- ICICI Direct (Breeze) --------------------------------------------
-    reg.register(BrokerCapabilities(
-        broker_name="icici",
-        supports_market_orders=True,
-        supports_limit_orders=True,
-        supports_sl_orders=True,
-        supports_sl_m_orders=False,
-        supports_bracket_orders=False,
-        supports_cover_orders=False,
-        supports_basket_orders=False,
-        supports_options=True,
-        supports_futures=True,
-        supports_commodities=True,
-        supports_currency=True,
-        supports_equity=True,
-        supports_mis=True,
-        supports_cnc=True,
-        supports_nrml=True,
-        supports_websocket=True,
-        supports_multi_quote=False,
-        supports_multi_option_greeks=False,
-        order_rate_limit_per_sec=5,
-        quote_rate_limit_per_sec=20,
-    ))
-
-    # -- Fyers ------------------------------------------------------------
-    reg.register(BrokerCapabilities(
-        broker_name="fyers",
-        supports_market_orders=True,
-        supports_limit_orders=True,
-        supports_sl_orders=True,
-        supports_sl_m_orders=True,
-        supports_bracket_orders=True,
-        supports_cover_orders=True,
-        supports_basket_orders=True,
-        supports_options=True,
-        supports_futures=True,
-        supports_commodities=True,
-        supports_currency=True,
-        supports_equity=True,
-        supports_mis=True,
-        supports_cnc=True,
-        supports_nrml=True,
-        supports_websocket=True,
-        supports_multi_quote=True,
-        supports_multi_option_greeks=False,
-        order_rate_limit_per_sec=10,
-        quote_rate_limit_per_sec=50,
-    ))
-
-    # -- Motilal Oswal (MO Investor / MOSL) -------------------------------
-    reg.register(BrokerCapabilities(
-        broker_name="motilal",
-        supports_market_orders=True,
-        supports_limit_orders=True,
-        supports_sl_orders=True,
-        supports_sl_m_orders=True,
-        supports_bracket_orders=False,
-        supports_cover_orders=False,
-        supports_basket_orders=True,
-        supports_options=True,
-        supports_futures=True,
-        supports_commodities=True,
-        supports_currency=False,
-        supports_equity=True,
-        supports_mis=True,
-        supports_cnc=True,
-        supports_nrml=True,
-        supports_websocket=True,
-        supports_multi_quote=False,
-        supports_multi_option_greeks=False,
-        order_rate_limit_per_sec=5,
-        quote_rate_limit_per_sec=20,
-    ))
-
-    # -- IIFL Securities --------------------------------------------------
-    reg.register(BrokerCapabilities(
-        broker_name="iifl",
-        supports_market_orders=True,
-        supports_limit_orders=True,
-        supports_sl_orders=True,
-        supports_sl_m_orders=False,
-        supports_bracket_orders=False,
-        supports_cover_orders=False,
-        supports_basket_orders=False,
-        supports_options=True,
-        supports_futures=True,
-        supports_commodities=True,
-        supports_currency=True,
-        supports_equity=True,
-        supports_mis=True,
-        supports_cnc=True,
-        supports_nrml=True,
-        supports_websocket=False,
-        supports_multi_quote=False,
-        supports_multi_option_greeks=False,
-        order_rate_limit_per_sec=5,
-        quote_rate_limit_per_sec=20,
-    ))
-
-    # -- Samco (StockNote) ------------------------------------------------
-    reg.register(BrokerCapabilities(
-        broker_name="samco",
-        supports_market_orders=True,
-        supports_limit_orders=True,
-        supports_sl_orders=True,
-        supports_sl_m_orders=True,
-        supports_bracket_orders=True,
-        supports_cover_orders=True,
-        supports_basket_orders=False,
-        supports_options=True,
-        supports_futures=True,
-        supports_commodities=True,
-        supports_currency=True,
-        supports_equity=True,
-        supports_mis=True,
-        supports_cnc=True,
-        supports_nrml=True,
-        supports_websocket=True,
-        supports_multi_quote=False,
-        supports_multi_option_greeks=False,
-        order_rate_limit_per_sec=5,
-        quote_rate_limit_per_sec=20,
-    ))
-
-    # -- Shoonya (Finvasia) -----------------------------------------------
-    reg.register(BrokerCapabilities(
-        broker_name="shoonya",
-        supports_market_orders=True,
-        supports_limit_orders=True,
-        supports_sl_orders=True,
-        supports_sl_m_orders=True,
-        supports_bracket_orders=False,
-        supports_cover_orders=False,
-        supports_basket_orders=True,
-        supports_options=True,
-        supports_futures=True,
-        supports_commodities=True,
-        supports_currency=True,
-        supports_equity=True,
-        supports_mis=True,
-        supports_cnc=True,
-        supports_nrml=True,
-        supports_websocket=True,
-        supports_multi_quote=True,
-        supports_multi_option_greeks=False,
-        order_rate_limit_per_sec=10,
-        quote_rate_limit_per_sec=50,
-    ))
-
-    # -- Tradejini --------------------------------------------------------
-    reg.register(BrokerCapabilities(
-        broker_name="tradejini",
-        supports_market_orders=True,
-        supports_limit_orders=True,
-        supports_sl_orders=True,
-        supports_sl_m_orders=True,
-        supports_bracket_orders=True,
-        supports_cover_orders=True,
-        supports_basket_orders=False,
-        supports_options=True,
-        supports_futures=True,
-        supports_commodities=True,
-        supports_currency=True,
-        supports_equity=True,
-        supports_mis=True,
-        supports_cnc=True,
-        supports_nrml=True,
-        supports_websocket=True,
-        supports_multi_quote=False,
-        supports_multi_option_greeks=False,
-        order_rate_limit_per_sec=5,
-        quote_rate_limit_per_sec=20,
-    ))
-
-    return reg
+    return CapabilityRegistry(auto_native=True)
 
 
 #: Module-level default registry — import and use directly.

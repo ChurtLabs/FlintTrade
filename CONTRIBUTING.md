@@ -33,7 +33,7 @@ Linux, macOS and Windows are all supported for development. CI covers every plat
 |---|---|---|
 | Python | `>=3.14` | [uv](https://docs.astral.sh/uv/): the interpreter and all Python dependencies |
 | Node.js | `>=22.23.4` (development target 24) | [pnpm](https://pnpm.io/): the repo pins the package manager |
-| Rust | stable | [rustup](https://rustup.rs/): only for the `core/ticks` PyO3 tick engine |
+| Rust | `1.99.0`, pinned in `rust-toolchain.toml` | [rustup](https://rustup.rs/): the Cargo workspace ([docs/RUST.md](docs/RUST.md)) and the `core/ticks` PyO3 tick engine |
 
 The `[requirements]` table in [`flint.toml`](flint.toml) declares every version floor and target. `tests/test_minimum_requirements_single_source.py` fails, naming the file and value, when a tracked surface disagrees.
 

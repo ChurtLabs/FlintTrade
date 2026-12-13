@@ -109,7 +109,7 @@ def test_classifier_outputs_reach_each_required_surface():
     for name, surface in {
         "node-core-tests": "terminal", "node-widget-tests-1": "terminal",
         "node-widget-tests-2a": "terminal", "node-widget-tests-2b": "terminal",
-        "node-widget-tests-3": "terminal", "rust-ticks-tests": "rust",
+        "node-widget-tests-3": "terminal", "rust-ticks-tests": "rust", "rust-workspace": "rust",
         "electron-desktop-suite": "desktop",
     }.items():
         assert jobs[name]["needs"] == "changed-surfaces"

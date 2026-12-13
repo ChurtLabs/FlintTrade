@@ -1,9 +1,9 @@
 """Tests for the BrokerCapabilities and CapabilityRegistry.
 
 Covers:
-- Default registry contains bridge/legacy brokers plus adapter-derived natives
+- Default registry contains only the adapter-derived native brokers
 - Field defaults (all booleans False, rate limits positive)
-- Individual broker capability spot-checks
+- Unserved brokers have no row
 - register() adds / overwrites entries
 - get() returns correct entry or None
 - all() returns sorted list
@@ -146,49 +146,34 @@ def test_registry_register_overwrites_existing() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_default_registry_contains_14_brokers() -> None:
-    """The default REGISTRY contains 9 bridge/legacy rows plus 6 native rows."""
-    assert len(REGISTRY.all()) == 15
+def test_default_registry_lists_only_native_brokers() -> None:
+    """The default REGISTRY advertises exactly the brokers with a native adapter."""
+    from flinttrade_gateway.brokers.native_factory import NATIVE_ADAPTER_SPECS
+
+    assert REGISTRY.broker_names() == sorted(NATIVE_ADAPTER_SPECS)
+    assert len(REGISTRY.all()) == 6
 
 
-def test_default_registry_zerodha_websocket() -> None:
-    """Zerodha supports WebSocket in the default registry."""
-    caps = REGISTRY.get("zerodha")
-    assert caps is not None
-    assert caps.supports_websocket is True
+def test_default_registry_has_no_unserved_broker_rows() -> None:
+    """Brokers without a native adapter have no capability row."""
+    for name in (
+        "zerodha", "angel", "icici", "fyers", "motilal",
+        "iifl", "samco", "shoonya", "tradejini",
+    ):
+        assert REGISTRY.get(name) is None, name
 
 
-def test_default_registry_zerodha_has_bracket_orders() -> None:
-    """Zerodha supports bracket orders."""
-    caps = REGISTRY.get("zerodha")
-    assert caps is not None
-    assert caps.supports_bracket_orders is True
-
-
-def test_default_registry_iifl_no_websocket() -> None:
-    """IIFL does not support WebSocket in the default registry."""
-    caps = REGISTRY.get("iifl")
-    assert caps is not None
-    assert caps.supports_websocket is False
-
-
-def test_default_registry_angel_multi_option_greeks() -> None:
-    """Angel One supports multi-option greeks."""
-    caps = REGISTRY.get("angel")
-    assert caps is not None
-    assert caps.supports_multi_option_greeks is True
+def test_tick_protocol_has_no_kite_binary() -> None:
+    """TickProtocol only names wire formats that a listed broker uses."""
+    assert not hasattr(TickProtocol, "KITE_BINARY")
+    assert {p.name for p in TickProtocol} == {
+        "DHAN_BINARY", "UPSTOX_JSON", "KOTAK_NEO_BINARY", "GENERIC_JSON",
+    }
 
 
 def test_default_registry_dhan_present() -> None:
     """Dhan is present in the default registry."""
     assert REGISTRY.get("dhan") is not None
-
-
-def test_default_registry_shoonya_websocket() -> None:
-    """Shoonya supports WebSocket."""
-    caps = REGISTRY.get("shoonya")
-    assert caps is not None
-    assert caps.supports_websocket is True
 
 
 def test_default_registry_all_have_positive_rate_limits() -> None:

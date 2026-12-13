@@ -17,7 +17,7 @@ import {
 describe("exploreScheduleGate", () => {
   it("uses the locked Pause helper title", () => {
     expect(SAMPLE_SCHEDULE_PAUSE_UNAVAILABLE).toBe(
-      "Example schedule — control unavailable",
+      "Example schedule. Control unavailable",
     );
   });
 

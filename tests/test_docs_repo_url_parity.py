@@ -21,6 +21,7 @@ DOCS = (
     "SECURITY.md",
     "docs/setup/install-options.md",
     "docs/DESKTOP.md",
+    "docs/USER_GUIDE.md",
     "docs/contributing.mdx",
     "docs/getting-started.mdx",
     "docs/index.mdx",

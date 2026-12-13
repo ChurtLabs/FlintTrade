@@ -606,7 +606,7 @@ class SandboxEngine:
             new_current = cap["current"] + amount
 
             if new_current < 0:
-                raise ValueError(f"Cannot remove {abs(amount):.2f} — current capital is only {cap['current']:.2f}")
+                raise ValueError(f"Cannot remove {abs(amount):.2f}. Current capital is only {cap['current']:.2f}")
             if new_current < cap["used_margin"]:
                 raise ValueError(f"Cannot reduce Practice capital below committed margin of {cap['used_margin']:.2f}")
 

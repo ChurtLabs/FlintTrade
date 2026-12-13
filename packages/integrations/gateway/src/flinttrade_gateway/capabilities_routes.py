@@ -190,11 +190,11 @@ def get_capabilities() -> tuple[Any, int]:
     """Return capability information for one or all brokers.
 
     Query parameters:
-        broker (str, optional): Broker identifier, e.g. ``zerodha``.
+        broker (str, optional): Broker identifier, e.g. ``dhan``.
             When omitted all registered broker capabilities are returned.
 
     Returns:
-        Single broker: JSON ``{"status": "success", "broker": "zerodha",
+        Single broker: JSON ``{"status": "success", "broker": "dhan",
         "capabilities": {...}}``.
 
         All brokers: JSON ``{"status": "success", "count": N,

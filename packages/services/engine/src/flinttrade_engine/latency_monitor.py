@@ -19,8 +19,8 @@ Example::
     from flinttrade_engine.latency_monitor import LatencyMonitor
 
     mon = LatencyMonitor(":memory:")
-    mon.record("ZERODHA", "PLACE", 42.1)
-    pcts = mon.percentiles("ZERODHA")
+    mon.record("DHAN", "PLACE", 42.1)
+    pcts = mon.percentiles("DHAN")
     assert pcts["count"] == 1
 """
 
@@ -99,9 +99,9 @@ class LatencyMonitor:
     Example::
 
         mon = LatencyMonitor(":memory:")
-        mon.record("ZERODHA", "PLACE", 42.5)
+        mon.record("DHAN", "PLACE", 42.5)
         stats = mon.percentiles()
-        assert "ZERODHA" in stats
+        assert "DHAN" in stats
     """
 
     def __init__(self, db_path: Path | str | None = None) -> None:
@@ -148,7 +148,7 @@ class LatencyMonitor:
         """Persist a single order latency measurement.
 
         Args:
-            broker: Broker identifier (e.g. ``"ZERODHA"``).
+            broker: Broker identifier (e.g. ``"DHAN"``).
             order_type: Order operation type (e.g. ``"PLACE"``,
                 ``"MODIFY"``, ``"CANCEL"``).
             latency_ms: Round-trip latency in milliseconds.
