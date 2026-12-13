@@ -6,6 +6,14 @@ SHA="$(git -C "$ROOT" rev-parse --short HEAD)"
 OUT="${1:-$ROOT/flinttrade-design/baselines/visual-regression/$SHA}"
 TERM_PORT="${FLINTTRADE_TERMINAL_PORT:-5173}"
 SITE_PORT="${FLINTTRADE_SITE_PORT:-3000}"
+# The website lives in the FlintTrade-Website repository. Capture its half of the
+# matrix from a clone of that repository whose .flinttrade links to this
+# checkout (see its README), named here.
+SITE_DIR="${FLINTTRADE_WEBSITE_DIR:-}"
+if [[ -z "$SITE_DIR" || ! -f "$SITE_DIR/package.json" ]]; then
+  echo "Set FLINTTRADE_WEBSITE_DIR to a FlintTrade-Website clone." >&2
+  exit 2
+fi
 export OUT TERM_PORT SITE_PORT
 mkdir -p "$OUT"
 
@@ -22,8 +30,8 @@ trap cleanup EXIT
 TERM_PID=$!
 
 (
-  cd "$ROOT/packages/apps/site"
-  npm run dev -- --hostname 127.0.0.1 --port "$SITE_PORT"
+  cd "$SITE_DIR"
+  sh scripts/vercel-pnpm.sh run dev --hostname 127.0.0.1 --port "$SITE_PORT"
 ) >/tmp/flinttrade-site-visual-baseline.log 2>&1 &
 SITE_PID=$!
 

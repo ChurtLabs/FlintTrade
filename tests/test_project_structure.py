@@ -14,7 +14,6 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Keep this list aligned with templates/package-purposes.yml and flint.toml.
 PACKAGES = [
     "apps/desktop",
-    "apps/site",
     "apps/terminal",
     "core/core",
     "core/data",

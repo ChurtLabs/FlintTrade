@@ -80,7 +80,6 @@ jobs:
       terminal: ${{ steps.classify.outputs.terminal }}
       desktop: ${{ steps.classify.outputs.desktop }}
       rust: ${{ steps.classify.outputs.rust }}
-      site: ${{ steps.classify.outputs.site }}
       docs: ${{ steps.classify.outputs.docs }}
       dependencies: ${{ steps.classify.outputs.dependencies }}
     steps:
@@ -98,11 +97,6 @@ jobs:
           else
             python scripts/check_changes.py --base "$BASE_SHA" --head "$HEAD_SHA" --github-output
           fi
-
-  site:
-    needs: changed-surfaces
-    if: github.event.pull_request.draft != true && needs.changed-surfaces.outputs.site == 'true'
-    uses: ./.github/workflows/site.yml
 
   # ----------------------------------------------------------------------
   # Python tests

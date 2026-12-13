@@ -166,7 +166,7 @@ def test_strict_peer_deps_declared_where_pnpm_will_read_it() -> None:
 #
 # Deliberately NOT listed: `audit`, `fund`, `loglevel` and friends. npm genuinely still
 # reads those from a project .npmrc, they only affect console output, and they cannot
-# alter a resolved tree. packages/apps/site/.npmrc keeps three of them for that reason.
+# alter a resolved tree.
 _RESOLUTION_SETTINGS = frozenset(
     {
         # Peer resolution. `legacy-peer-deps` is the one that bit us: it is npm-only —

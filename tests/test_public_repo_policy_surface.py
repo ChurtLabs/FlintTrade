@@ -160,32 +160,11 @@ def test_operator_docs_state_native_broker_http_freeze() -> None:
     assert "Task 9D" not in roadmap
 
 
-def test_public_site_labels_demo_as_exploration_not_live() -> None:
-    """The hosted demo is a no-install exploration and should not be labelled live."""
-    site_sources = [
-        ROOT / "packages/apps/site/src/app/page.tsx",
-        ROOT / "packages/apps/site/src/app/demo/page.tsx",
-        ROOT / "packages/apps/site/src/components/site-header.tsx",
-    ]
-    combined = "\n".join(_read(path) for path in site_sources)
-    live_demo_title = "Live " + "Demo"
-    live_demo_phrase = "live " + "demo"
-
-    assert live_demo_title not in combined
-    assert live_demo_phrase not in combined
-    assert "Sandbox Demo" not in combined
-    assert "Demo (example data)" in combined
-    assert "Install the web app" in combined
-    assert "Start exploring — no install needed" not in combined
-
-
 def test_public_descriptions_preserve_trading_software_identity() -> None:
     """Policy cleanup must not erase what the project actually is."""
     surfaces = {
         "README": ROOT / "README.md",
         "docs index": ROOT / "docs/README.md",
-        "site home": ROOT / "packages/apps/site/src/app/page.tsx",
-        "site metadata": ROOT / "packages/apps/site/src/app/layout.tsx",
         "desktop metadata": ROOT / "packages/apps/desktop/package.json",
         "project config": ROOT / "flint.toml",
     }
@@ -195,12 +174,6 @@ def test_public_descriptions_preserve_trading_software_identity() -> None:
     assert "market workflow software" not in combined
     assert "self-hosted trading software" in combined
     assert "manual, automated, algorithmic, and AI-assisted workflows" in _read(surfaces["README"])
-    home = _read(surfaces["site home"])
-    layout = _read(surfaces["site metadata"])
-    assert "{BRAND_VALUE_LINE}" in home
-    assert "manual orders, automation, and AI-assisted workflows" not in home
-    assert "description: BRAND_VALUE_LINE" in layout
-    assert "built with Python, React, TypeScript, and Rust" not in layout
 
 
 def test_current_electron_guidance_describes_the_stable_release_gate() -> None:
@@ -266,7 +239,6 @@ _MODES_SURFACES = (
     ROOT / "ROADMAP.md",
     ROOT / "CONTRIBUTING.md",
 )
-_SITE_HOME = ROOT / "packages/apps/site/src/app/page.tsx"
 
 
 def _brand_lines() -> dict[str, str]:
@@ -325,18 +297,13 @@ def test_brand_lines_are_read_from_copy_ts() -> None:
             problems.append(f"{relative}: missing BRAND_MODES_LINE")
         problems.extend(_old_variant_hits(path))
 
-    problems.extend(_old_variant_hits(_SITE_HOME))
-
     apply_version = ROOT / "scripts/apply-version.py"
     apply_text = _read(apply_version)
     if "use Example data and Practice mode" not in apply_text:
         problems.append("scripts/apply-version.py: missing Example data and Practice mode")
     problems.extend(_old_variant_hits(apply_version))
 
-    generators = (
-        ROOT / "scripts/generate-package-readmes.py",
-        ROOT / "packages/apps/site/scripts/generate-content.mjs",
-    )
+    generators = (ROOT / "scripts/generate-package-readmes.py",)
     for path in generators:
         relative = path.relative_to(ROOT).as_posix()
         text = _read(path)

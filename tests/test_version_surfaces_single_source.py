@@ -29,6 +29,5 @@ def test_apply_version_reads_every_surface_from_the_checker() -> None:
         "TICK_ENGINE_INIT",
         "CURRENT_TAG_FILES",
         "release_note_path(",
-        "SITE_GENERATOR",
     ):
         assert f"_checker.{name}" in APPLY, name
