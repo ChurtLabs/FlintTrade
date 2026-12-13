@@ -64,7 +64,7 @@ jobs:
         # regressions. The real measurement is on the target machines.
         run: |
           xvfb-run -a -s "-screen 0 1600x1000x24" \
-            target/release/flint-desk-spike --bench 20 --reset-layout --layout "$RUNNER_TEMP/layout.json" \
+            target/release/flinttrade-desk-spike --bench 20 --reset-layout --layout "$RUNNER_TEMP/layout.json" \
             | tee "$RUNNER_TEMP/bench.txt"
           {
             echo '### Desk spike, Linux release build (software rendering)'
@@ -74,8 +74,8 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: flint-desk-spike-linux-x64
-          path: apps/desk-spike/target/release/flint-desk-spike
+          name: flinttrade-desk-spike-linux-x64
+          path: apps/desk-spike/target/release/flinttrade-desk-spike
           retention-days: 14
 
   desktop:
@@ -87,10 +87,10 @@ jobs:
         include:
           - label: macos-arm64
             runner: macos-latest
-            binary: flint-desk-spike
+            binary: flinttrade-desk-spike
           - label: windows-x64
             runner: windows-latest
-            binary: flint-desk-spike.exe
+            binary: flinttrade-desk-spike.exe
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     defaults:
@@ -114,6 +114,6 @@ jobs:
           echo "### Desk spike, ${{ matrix.label }}: $((size / 1048576)) MB release binary" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: flint-desk-spike-${{ matrix.label }}
+          name: flinttrade-desk-spike-${{ matrix.label }}
           path: apps/desk-spike/target/release/${{ matrix.binary }}
           retention-days: 14

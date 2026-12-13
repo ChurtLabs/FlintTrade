@@ -1638,7 +1638,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "flint-desk-spike"
+name = "flinttrade-desk-spike"
 version = "0.0.0"
 dependencies = [
  "gpui-kit",

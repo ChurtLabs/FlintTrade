@@ -9,17 +9,17 @@ Cargo.toml          the workspace
 rust-toolchain.toml Rust 1.99.0, pinned
 deny.toml           cargo-deny policy: licences, advisories, sources
 crates/
-  core/             flint-core: the trading model and its rules, with no input or output
-apps/               flint-desk (the app) and flint-cli, when they land
+  core/             flinttrade-core: the trading model and its rules, with no input or output
+apps/               flinttrade-desk (the app) and flinttrade-cli, when they land
   desk-spike/       Phase 0 toolkit spike, outside the workspace with its own lock; see its README
 xtask/              cargo xtask: build, release and check tasks
 ```
 
-More crates join as the migration reaches them: flint-store, flint-brokers, flint-models, flint-backtest, flint-automation, flint-studio, flint-runtime and flint-ui. The PyO3 tick engine in `packages/core/ticks` keeps its own lock until it moves into flint-backtest.
+More crates join as the migration reaches them: flinttrade-store, flinttrade-brokers, flinttrade-models, flinttrade-backtest, flinttrade-automation, flinttrade-studio, flinttrade-runtime and flinttrade-ui. The PyO3 tick engine in `packages/core/ticks` keeps its own lock until it moves into flinttrade-backtest.
 
 ## Rules
 
-- `flint-core` does no input or output. Brokers, feeds, storage, the clock and models reach it through traits.
+- `flinttrade-core` does no input or output. Brokers, feeds, storage, the clock and models reach it through traits.
 - No `unsafe` code. The workspace forbids it.
 - Money and quantities are integer paise and integer lots at the broker and safety boundary, never `f64`.
 - rustfmt, clippy warnings and cargo-deny findings fail CI.

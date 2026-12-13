@@ -35,14 +35,14 @@ Either download a build or build it yourself.
 
 **Download.** Run the **Desk spike** workflow from the Actions tab with
 **Run workflow**. When it finishes, its summary page has
-`flint-desk-spike-macos-arm64`, `flint-desk-spike-windows-x64` and
-`flint-desk-spike-linux-x64`. These builds are not signed:
+`flinttrade-desk-spike-macos-arm64`, `flinttrade-desk-spike-windows-x64` and
+`flinttrade-desk-spike-linux-x64`. These builds are not signed:
 
-- macOS: unzip, then in Terminal run `chmod +x flint-desk-spike` and
-  `xattr -d com.apple.quarantine flint-desk-spike` before starting it.
+- macOS: unzip, then in Terminal run `chmod +x flinttrade-desk-spike` and
+  `xattr -d com.apple.quarantine flinttrade-desk-spike` before starting it.
 - Windows: SmartScreen may warn about an unknown publisher. **More info**,
   then **Run anyway**, starts it.
-- Linux: `chmod +x flint-desk-spike`.
+- Linux: `chmod +x flinttrade-desk-spike`.
 
 **Build.** With [rustup](https://rustup.rs) installed:
 
@@ -74,14 +74,14 @@ The layout file lives at
 
 Run these on each target machine (the Mac, PC1 and PC2) with a release build.
 
-1. **Frame timing.** `flint-desk-spike --bench 60` redraws the chart every
+1. **Frame timing.** `flinttrade-desk-spike --bench 60` redraws the chart every
    frame for a minute and prints the frame interval and the chart's paint
    cost at p50, p95 and p99, and how many frames ran late. Smooth means the
    p95 frame interval stays at the display's refresh period (16.7 ms at
    60 Hz) and late frames stay under 1%.
-2. **A heavy feed.** `flint-desk-spike --bench 60 --tick-ms 10` does the same
+2. **A heavy feed.** `flinttrade-desk-spike --bench 60 --tick-ms 10` does the same
    at 100 ticks a second, which is more than a real index feed sends.
-3. **A full session.** Leave `flint-desk-spike --continuous` open for a whole
+3. **A full session.** Leave `flinttrade-desk-spike --continuous` open for a whole
    market session (09:15 to 15:30) next to your usual tools. Note whether
    memory in Activity Monitor or Task Manager keeps growing, and whether
    panning, zooming and drawing stay smooth at the end.

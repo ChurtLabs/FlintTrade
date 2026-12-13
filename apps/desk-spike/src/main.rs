@@ -35,7 +35,7 @@ use crate::{
 };
 
 const USAGE: &str = "\
-flint-desk-spike [options]
+flinttrade-desk-spike [options]
 
   --bench <seconds>   redraw every frame for this long, print frame timing, exit
   --continuous        redraw every frame without exiting (shows the worst case)
@@ -268,7 +268,7 @@ fn bench_report(frames: &str) -> String {
         .as_ref()
         .and_then(|p| std::fs::metadata(p).ok())
         .map(|m| m.len());
-    let mut out = String::from("flint-desk-spike bench\n");
+    let mut out = String::from("flinttrade-desk-spike bench\n");
     out.push_str(&format!(
         "os                {} {}\n",
         std::env::consts::OS,

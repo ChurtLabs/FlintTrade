@@ -4,7 +4,7 @@
 resolver = "3"
 members = ["crates/*", "xtask"]
 # The PyO3 tick engine keeps its own lock until Phase 1 moves it into
-# flint-backtest.
+# flinttrade-backtest.
 exclude = ["packages/core/ticks", "apps/desk-spike"]
 
 [workspace.package]
@@ -15,7 +15,7 @@ license = "AGPL-3.0-only"
 publish = false
 
 [workspace.dependencies]
-flint-core = { path = "crates/core" }
+flinttrade-core = { path = "crates/core" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

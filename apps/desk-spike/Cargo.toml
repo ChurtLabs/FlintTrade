@@ -1,5 +1,5 @@
 [package]
-name = "flint-desk-spike"
+name = "flinttrade-desk-spike"
 version = "0.0.0"
 edition = "2024"
 rust-version = "1.100.0"
