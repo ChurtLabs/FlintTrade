@@ -10,7 +10,7 @@ import { useTradingStoreSync } from "../src/hooks/useTradingStoreSync";
 import { WelcomeCard } from "../src/routes/home/WelcomeCard";
 import { PositionsCard } from "../src/routes/home/PositionsCard";
 import TradeJournalTool from "../src/tools/TradeJournal/TradeJournalTool";
-import ModeHonestyBar from "../src/chrome/ModeHonestyBar";
+import { modeHonestyCopy } from "../src/lib/modeHonesty";
 import TerminalRoute from "../src/routes/TerminalRoute";
 import DailyWelcome from "../src/components/welcome/DailyWelcome";
 import { usePrimaryBanner } from "../src/hooks/usePrimaryBannerKind";
@@ -94,7 +94,7 @@ function FoundationLifecycle() {
         }}>Mark account books stale</Button>
       </div>
     </header>
-    {mode !== "unavailable" ? <ModeHonestyBar mode={mode} /> : <p role="status">Unavailable</p>}
+    {mode !== "unavailable" ? <p data-testid="mode-line" data-mode={mode}>{modeHonestyCopy(mode)}</p> : <p role="status">Unavailable</p>}
     <main className="p-3">
       {view === "wired-risk" ? <WiredRiskConsumers /> : view === "dormant-recovery" ? <DormantRecoveryConsumer />
         : view === "session" ? <div style={{ height: 660 }}><TradeJournalTool onClose={() => undefined} /></div>

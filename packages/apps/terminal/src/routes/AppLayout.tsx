@@ -4,10 +4,8 @@ import { UnifiedAppsHost } from "./UnifiedAppsHost";
 import { OperatorIncidentProbes } from "@/chrome/OperatorIncidentProbes";
 import { OperatorStatusStrip } from "@/chrome/OperatorStatusStrip";
 import TopBarV2 from "@/chrome/TopBarV2";
-import ModeHonestyBar from "@/chrome/ModeHonestyBar";
-import { AppNavigation, SystemStatusBar } from "@/chrome/AppNavigation";
+import { SystemStatusBar } from "@/chrome/AppNavigation";
 import { APPS, appForPath, appPath, homeForWidget } from "@/layout/appCatalog";
-import TickerBar from "@/chrome/TickerBar";
 import { useWsBridge } from "@/hooks/useWsBridge";
 import { useDirectBrokerConnected } from "@/hooks/useBrokerConnected";
 import { useDemoFeed } from "@/hooks/useDemoFeed";
@@ -21,7 +19,6 @@ import { LockScreen } from "@/components/LockScreen";
 import CommandPalette from "@/components/CommandPalette/CommandPalette";
 import DocsSearch, { type DocSearchResult } from "@/components/DocsSearch/DocsSearch";
 import ChangelogViewer from "@/components/Changelog/ChangelogViewer";
-import { isAppMode } from "@/lib/modeClaim";
 import { useModeStore } from "@/stores/modeStore";
 import { useAuthStore } from "@/stores/authStore";
 import useGlobalKeys from "@/hooks/useGlobalKeys";
@@ -29,14 +26,9 @@ import { useCancelAllOrderCache } from "@/hooks/useCancelAllOrderCache";
 import KeyboardShortcutsDialog from "@/components/KeyboardShortcuts/KeyboardShortcutsDialog";
 import { appendAISymbolContext } from "@/lib/aiSymbolContext";
 import { operatorProbesEnabled } from "@/lib/operatorProbes";
-import { useDeskDensityChrome } from "@/hooks/useDeskDensityChrome";
 import { usePrimaryBanner } from "@/hooks/usePrimaryBannerKind";
-import { useChromeCollapse } from "@/chrome/useChromeCollapse";
-import { useDeskChromeStore } from "@/stores/deskChromeStore";
-import { useSettingsStore } from "@/stores/settingsStore";
 import { isPublicDemoBuild } from "@/lib/demoSession";
 import { WorkspaceChromeTarget } from "@/chrome/WorkspaceChrome";
-import { PublicPreviewHeader, PublicPreviewSafety } from "@/chrome/PublicPreviewHeader";
 import { loadInstrumentLotRows } from "@/lib/instrumentLots";
 import "@/styles/trading-workspace.css";
 
@@ -77,19 +69,11 @@ function getToolId(detail: unknown): string | null {
 
 /**
  * AppLayout -- shared chrome for all app routes (/terminal, /invest, /learn).
- * Renders TopBar → incident slot → Mode honesty → TickerStrip → route body.
+ * Renders the shell bar → incident strip → route body → status bar.
  * Flow routes (/welcome, /explore, /setup) render outside this layout.
  */
 export default function AppLayout() {
   const mode = useModeStore((s) => s.mode);
-  const { showTicker: showDeskTicker } = useDeskDensityChrome();
-  const tickerMode = useSettingsStore((s) => s.tickerMode);
-  const { hideTickerByDefault } = useChromeCollapse();
-  const tickerForcedOnNarrow = useDeskChromeStore((s) => s.tickerForcedOnNarrow);
-  const showTickerStrip =
-    tickerMode !== "off"
-    && showDeskTicker
-    && (!hideTickerByDefault || tickerForcedOnNarrow);
   const authStatus = useAuthStore((s) => s.status);
   const authenticated = authStatus === "logged-in";
   const brokerConfigEnabled = authenticated && (mode === "practice" || mode === "live");
@@ -207,6 +191,7 @@ export default function AppLayout() {
       "flinttrade:addWidget": onWidget, "flinttrade:open-tool": onTool,
       "flinttrade:search-docs": onDocs, "flinttrade:show-changelog": onChangelog,
       "flinttrade:openDoc": onDoc, "flinttrade:toggle-fullscreen": onFullscreen,
+      "flinttrade:show-shortcuts": () => setShowShortcuts(true),
     };
     Object.entries(handlers).forEach(([name, handler]) => window.addEventListener(name, handler));
     return () => Object.entries(handlers).forEach(([name, handler]) => window.removeEventListener(name, handler));
@@ -262,17 +247,10 @@ export default function AppLayout() {
       </a>
       {operatorProbesEnabled() ? <OperatorIncidentProbes /> : null}
       <header className="relative z-20 flex flex-col shrink-0">
-        <div className="ft-product-bar">
-          {isPublicDemoBuild() ? <PublicPreviewHeader /> : <TopBarV2 />}
-          <AppNavigation />
-          <div ref={setWorkspaceChrome} className="ft-workspace-chrome" />
-        </div>
+        <TopBarV2 chromeTarget={setWorkspaceChrome} />
         {primaryBannerKind ? (
           <OperatorStatusStrip kind={primaryBannerKind} incident={operatorIncident} />
         ) : null}
-        {!isPublicDemoBuild() && isAppMode(mode) && <ModeHonestyBar mode={mode} />}
-        {showTickerStrip && <TickerBar mode={tickerMode} />}
-        {isPublicDemoBuild() && <PublicPreviewSafety />}
       </header>
       {/* Navigation is chrome only; the retained host stays in its owner. */}
       {/* Issue #54: aria-label on main landmark mirrors the route title. Each

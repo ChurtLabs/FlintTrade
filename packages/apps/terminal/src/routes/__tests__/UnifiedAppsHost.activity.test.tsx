@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { BrowserRouter, Link } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { UnifiedAppsHost } from "../UnifiedAppsHost";
@@ -68,8 +69,9 @@ it("persists a restored model before any subsequent docking action or unmount", 
   saveAppLayout("settings", "Named", named);
   render(<BrowserRouter><UnifiedAppsHost /></BrowserRouter>);
   await screen.findByLabelText("Settings inner draft");
-  fireEvent.change(screen.getByLabelText("Restore saved layout"), { target: { value: "Named" } });
-  expect(screen.getByRole("status")).toHaveTextContent("Restored Named");
+  await userEvent.setup().click(screen.getByRole("button", { name: "Layouts 1/5" }));
+  await userEvent.setup().click(screen.getByRole("menuitem", { name: "Named" }));
+  expect(screen.getByRole("tab", { name: "Named" })).toHaveAttribute("aria-selected", "true");
   // Reading before unmount catches the old effect cleanup writing the PREVIOUS
   // model to Current while the restored model was only visible in memory.
   expect(readAppLayouts("settings").Current.layout.id).toBe("named-layout-root");
@@ -80,8 +82,7 @@ it("retains both actual factory leaves while only the visible app owns effects a
   const view = render(<BrowserRouter><Link to="/learn">Learn app</Link><Link to="/settings">Settings app</Link><UnifiedAppsHost /></BrowserRouter>);
   const settingsInput = await screen.findByLabelText("Settings inner draft");
   fireEvent.change(settingsInput, { target: { value: "Settings local" } });
-  const settingsLayout = within(screen.getByRole("region", { name: "Settings app" })).getByLabelText("Layout name");
-  fireEvent.change(settingsLayout, { target: { value: "Settings layout" } });
+  expect(within(screen.getByRole("region", { name: "Settings app" })).getByRole("tablist", { name: "Layouts" })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("link", { name: "Learn app" }));
   const learnInput = await screen.findByLabelText("Learn inner draft");
   fireEvent.change(learnInput, { target: { value: "Learn local" } });
@@ -122,8 +123,6 @@ it.each(["account", "session", "backend", "mode", "account round trip"])("retain
   render(<BrowserRouter><Link to="/learn">Learn app</Link><Link to="/settings">Settings app</Link><UnifiedAppsHost /></BrowserRouter>);
   const settings = await screen.findByLabelText("Settings inner draft");
   fireEvent.change(settings, { target: { value: "unrelated local preference" } });
-  const layout = within(screen.getByRole("region", { name: "Settings app" })).getByLabelText("Layout name");
-  fireEvent.change(layout, { target: { value: "presentation layout" } });
   fireEvent.click(screen.getByRole("link", { name: "Learn app" }));
   const learn = await screen.findByLabelText("Learn inner draft");
   fireEvent.change(learn, { target: { value: "independent learning draft" } });
@@ -148,8 +147,7 @@ it.each(["account", "session", "backend", "mode", "account round trip"])("retain
   expect(events.at(-1)).toBe("work:Learn");
   fireEvent.click(screen.getByRole("link", { name: "Settings app" }));
   expect(await screen.findByLabelText("Settings inner draft")).toBe(settings);
-  expect(within(screen.getByRole("region", { name: "Settings app" })).getByLabelText("Layout name")).toBe(layout);
-  expect(layout).toHaveValue("presentation layout");
+  expect(screen.getAllByRole("tablist", { name: "Layouts" })).toHaveLength(1);
   expect(settings).toHaveValue("unrelated local preference");
 });
 
@@ -179,7 +177,7 @@ it("closes the widget catalogue after a widget is added", async () => {
   window.history.replaceState(null, "", "/terminal");
   render(<BrowserRouter><UnifiedAppsHost /></BrowserRouter>);
   const app = await screen.findByRole("region", { name: "Terminal app" });
-  fireEvent.click(within(app).getByRole("button", { name: "Add widget" }));
+  fireEvent.click(within(app).getByRole("button", { name: "Add widgets (Shift+W)" }));
   expect(await screen.findByRole("dialog", { name: "Terminal widgets" })).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Add Positions" }));
   await vi.waitFor(() => {
@@ -192,7 +190,7 @@ it("closes the widget catalogue when Enter adds the first search match", async (
   window.history.replaceState(null, "", "/terminal");
   render(<BrowserRouter><UnifiedAppsHost /></BrowserRouter>);
   const app = await screen.findByRole("region", { name: "Terminal app" });
-  fireEvent.click(within(app).getByRole("button", { name: "Add widget" }));
+  fireEvent.click(within(app).getByRole("button", { name: "Add widgets (Shift+W)" }));
   const dialog = await screen.findByRole("dialog", { name: "Terminal widgets" });
   const search = within(dialog).getByRole("textbox", { name: "Search widgets" });
   fireEvent.change(search, { target: { value: "calculator" } });
@@ -201,4 +199,13 @@ it("closes the widget catalogue when Enter adds the first search match", async (
     expect(screen.queryByRole("dialog", { name: "Terminal widgets" })).not.toBeInTheDocument();
   });
   expect(within(app).getAllByRole("tab", { name: "Calculator" }).length).toBeGreaterThan(0);
+});
+
+it("opens the widget catalogue with Shift+W except while typing", async () => {
+  render(<BrowserRouter><UnifiedAppsHost /></BrowserRouter>);
+  const input = await screen.findByLabelText("Settings inner draft");
+  fireEvent.keyDown(input, { key: "W", shiftKey: true });
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  fireEvent.keyDown(document.body, { key: "W", shiftKey: true });
+  expect(await screen.findByRole("dialog", { name: "Settings widgets" })).toBeInTheDocument();
 });

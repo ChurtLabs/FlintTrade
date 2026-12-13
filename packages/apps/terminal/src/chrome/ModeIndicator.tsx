@@ -38,6 +38,11 @@ import {
 import { cn } from "@/lib/utils";
 import { modeHonestyCopy } from "@/lib/modeHonesty";
 import { UNAVAILABLE_SESSION_COPY } from "@/lib/executionScopeLine";
+import { isPublicDemoBuild } from "@/lib/demoSession";
+import { PREVIEW_AS_OF } from "@/lib/publicPreview";
+import { BUILD_VERSIONS } from "@/lib/versionInventory";
+
+export const PUBLIC_BUILD_MODE_LINE = "Frozen simulation. No accounts, sign-in, provider connections or real orders.";
 import { useModeStore } from "@/stores/modeStore";
 import { useAuthStore } from "@/stores/authStore";
 import { useBrokerConnected } from "@/hooks/useBrokerConnected";
@@ -198,12 +203,25 @@ export default function ModeIndicator({ layaQualifiedForLive }: ModeIndicatorPro
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" aria-label="Mode" className="w-72">
-          <DropdownMenuLabel data-testid="mode-menu-line" className="text-xs font-normal text-text-secondary">
+          {isPublicDemoBuild() ? null : <DropdownMenuLabel data-testid="mode-menu-line" className="text-xs font-normal text-text-secondary">
             {menuLine}
-          </DropdownMenuLabel>
+          </DropdownMenuLabel>}
+          {isPublicDemoBuild() ? (
+            <>
+              <DropdownMenuLabel className="text-xs font-normal text-text-secondary">
+                {PUBLIC_BUILD_MODE_LINE}
+              </DropdownMenuLabel>
+              <DropdownMenuLabel className="font-mono text-xs font-normal text-text-muted">
+                As of {PREVIEW_AS_OF} · build {BUILD_VERSIONS.commit?.slice(0, 12) ?? "source snapshot"}
+              </DropdownMenuLabel>
+              <DropdownMenuItem asChild><Link to="/learn">Learn</Link></DropdownMenuItem>
+              <DropdownMenuItem asChild><a href="https://flinttrade.com/docs">Install FlintTrade</a></DropdownMenuItem>
+            </>
+          ) : null}
           {exampleSession ? (
             <DropdownMenuItem onSelect={() => navigate("/setup")}>Create account</DropdownMenuItem>
           ) : null}
+          {isPublicDemoBuild() ? null : <>
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={() => { void selectPractice(); }}>
             Practice
@@ -246,6 +264,7 @@ export default function ModeIndicator({ layaQualifiedForLive }: ModeIndicatorPro
               </Link>
             </DropdownMenuItem>
           ) : null}
+          </>}
         </DropdownMenuContent>
       </DropdownMenu>
 

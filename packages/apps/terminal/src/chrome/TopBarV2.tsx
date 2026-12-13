@@ -1,654 +1,208 @@
 /**
- * TopBarV2: shared compact app bar that wraps controls instead of clipping them:
+ * The shell bar: one 36px row above every app.
  *
- *   [F FlintTrade] | [Search symbols, pages, commands…  Ctrl K]
- *                                  [Account*] [Mode] [Market · IST] [Status]
- *                                  | [Ask AI] [Tools] [Fullscreen] [Bell] [Avatar]
+ *   [Mark · app menu] [Mode] [Market strip · freshness] [Layout tabs · + · Widgets]
+ *   [Tools] [Instant] [Notifications] [Profile]
  *
- *   * Grouped app navigation lives beside the retained app host; Account
- *     appears once a broker account exists.
- *
- * Each status has one home. Broker, Laya and LLM live in the Status menu:
- * one worst-first dot on the bar, plain words in its popover. Feed
- * provenance lives once, at the start of the ticker. The market session has
- * one label from one source (useOperatorMarketSession). The Workspace
- * switcher lives on the Trade desk toolbar, where workspaces apply.
- *
- * TopBar is not a quote rail. The dedicated scrolling ticker
- * lives under this bar (TickerBar / TickerStrip). There is no Settings gear.
- * Tools → Quick Settings opens density, theme, and similar controls in
- * place. Tools → Settings opens the full Settings route. Compact Trade
- * hides the tool ribbon but keeps Quick Settings on this bar.
- *
- * Click on Search fires flinttrade:open-command-palette; keyboard handling is
- * owned by the active route's global shortcut layer.
- *
- * Skinny windows: ticker hides under ~480px; at ~390px
- * Workspace and secondary chrome move into a More sheet so Mode stays
- * reachable and the bar does not scroll sideways.
+ * The app owns its layouts and portals them into the workspace chrome slot.
+ * Broker, Laya and LLM detail lives in the status bar's System view.
  */
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Link, useNavigate } from "react-router";
-import {
-  Search,
-  Maximize2,
-  Minimize2,
-  MoreHorizontal,
-  SlidersHorizontal,
-  Sparkles,
-  Wrench,
-} from "lucide-react";
+import { useLocation, useNavigate } from "react-router";
+import { ChevronDown, Wrench } from "lucide-react";
 import { AnimatePresence } from "framer-motion";
 import { LogoIcon } from "@/components/brand/Logo";
 import { Button } from "@/components/ui/button";
-import { useBrokerStore } from "@/stores/brokerStore";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { useConnectionStore } from "@/stores/connectionStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useModeStore } from "@/stores/modeStore";
 import { useSkillStore } from "@/stores/skillStore";
-import { DeskStatusCluster } from "@/chrome/DeskStatusCluster";
+import { useBrokerStore } from "@/stores/brokerStore";
+import { useAuthStore } from "@/stores/authStore";
 import { useDirectBrokerConnected } from "@/hooks/useBrokerConnected";
 import { useOperatorIncident } from "@/hooks/useOperatorIncident";
+import { useDeskDensityChrome } from "@/hooks/useDeskDensityChrome";
 import { brokerSessionDarkened } from "@/lib/operatorIncident";
-import { useSkillContent } from "@/hooks/useSkillContent";
-import { useOperatorMarketSession } from "@/hooks/useOperatorMarketSession";
-import {
-  operatorMarketLabel,
-  type MarketSessionInfo,
-} from "@/lib/market";
+import { isPublicDemoBuild } from "@/lib/demoSession";
+import { logoutSession } from "@/services/sessionLogout";
 import { cn } from "@/lib/utils";
-import type { ToolId } from "@/types/widgets";
+import { APPS, appForPath } from "@/layout/appCatalog";
+import { TOGGLE_AI_TUTOR_EVENT } from "@/lib/aiTutorEvents";
 import NotificationBell from "@/components/NotificationCentre/NotificationCentre";
-import AccountSwitcher from "./AccountSwitcher";
+import {
+  OPTIONAL_SETUP_CARDS,
+  loadOptionalSetupState,
+  optionalSetupDoneCount,
+  optionalSetupSkippedCount,
+  practiceLaterPending,
+} from "@/routes/optionalSetupTray";
+import { AccountMenuItems } from "./AccountSwitcher";
 import ModeIndicator from "./ModeIndicator";
 import InstantSwitch from "./InstantSwitch";
-import type { TickerMode } from "./TickerMarquee";
-import ToolsDropdown from "./ToolsDropdown";
+import MarketStrip from "./MarketStrip";
 import QuickAccessPanel from "./QuickAccessPanel";
-import SystemStatusMenu from "./SystemStatusMenu";
-import TopBarMoreSheet, { MoreRow } from "./TopBarMoreSheet";
-import { useChromeCollapse } from "./useChromeCollapse";
-import { useDeskDensityChrome } from "@/hooks/useDeskDensityChrome";
-import { useDeskChromeStore } from "@/stores/deskChromeStore";
-import { TOGGLE_AI_TUTOR_EVENT } from "@/lib/aiTutorEvents";
 
-/** Shared look for every icon-and-label control on the bar. */
-const barButton =
-  "h-8 shrink-0 gap-1.5 px-2.5 text-xs font-medium text-text-secondary hover:bg-surface-hover hover:text-text-primary";
+const focusRing = "focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent";
+const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
-// ---------------------------------------------------------------------------
-// ISTClock
-// ---------------------------------------------------------------------------
+function emit(name: string) {
+  window.dispatchEvent(new CustomEvent(name));
+}
 
-function ISTClock() {
-  const [time, setTime] = useState("");
-
-  useEffect(() => {
-    const tick = () =>
-      setTime(
-        new Date().toLocaleTimeString("en-IN", {
-          timeZone: "Asia/Kolkata",
-          hour: "2-digit",
-          minute: "2-digit",
-          second: "2-digit",
-          hour12: false,
-        }),
-      );
-    tick();
-    const id = setInterval(tick, 1000);
-    return () => clearInterval(id);
-  }, []);
-
+function AppMenu() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const current = APPS.find((app) => app.id === appForPath(location.pathname));
   return (
-    <span
-      className="font-mono text-xs text-text-secondary tabular-nums shrink-0"
-      aria-label="Current time in IST"
-    >
-      {time} IST
-    </span>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button type="button" aria-label={current ? `${current.name}. Open the app menu.` : "Open the app menu"} className={cn("flex h-7 shrink-0 items-center gap-2 rounded-sm px-1", focusRing)} data-testid="app-menu">
+          <LogoIcon size={18} aria-hidden />
+          <span className="text-[13px] font-semibold text-text-primary">FlintTrade</span>
+          {current ? <span className="text-[13px] font-medium text-text-secondary max-[1440px]:hidden">{current.name}</span> : null}
+          <ChevronDown aria-hidden="true" className="size-3 text-text-muted" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" aria-label="Apps" className="w-56">
+        {APPS.map((app) => (
+          <DropdownMenuCheckboxItem key={app.id} checked={app.id === current?.id} onSelect={() => navigate(app.path)} title={app.description}>
+            {app.name}
+          </DropdownMenuCheckboxItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
-// ---------------------------------------------------------------------------
-// MarketStatus — explicit NSE session state, separate from Live execution mode
-// ---------------------------------------------------------------------------
-
-function sessionChipTone(info: MarketSessionInfo): "green" | "amber" | "muted" {
-  if (info.isGreenOpen) return "green";
-  if (info.status === "unavailable" || info.status === "closed") return "muted";
-  return "amber";
-}
-
-function MarketSessionStatus() {
-  const statusInfo = useOperatorMarketSession();
-  const label = operatorMarketLabel(statusInfo);
-  const tone = sessionChipTone(statusInfo);
-
+function ToolsMenu({ onQuickSettings, triggerRef }: { onQuickSettings: () => void; triggerRef: React.RefObject<HTMLButtonElement | null> }) {
+  const aiTutorEnabled = useSkillStore((s) => s.helpPrefs.aiTutor);
+  const { setToolsExpanded } = useDeskDensityChrome();
   return (
-    <div className="flex items-center gap-1 shrink-0">
-      <div
-        className="flex items-center gap-1.5 rounded-md px-1.5 py-0.5"
-        aria-label={`Market status: ${label}`}
-        title={
-          statusInfo.status === "closed" || statusInfo.status === "unavailable"
-            ? label
-            : statusInfo.title
-        }
-        data-testid="market-session-status"
-      >
-        <div
-          className={cn(
-            "size-1.5 shrink-0 rounded-full",
-            tone === "green"
-              ? "bg-profit animate-[pulse-glow_2s_ease-in-out_infinite]"
-              : tone === "amber"
-                ? "bg-amber-400"
-                : "bg-text-muted",
-          )}
-          aria-hidden="true"
-        />
-        <span
-          className={cn(
-            "whitespace-nowrap text-xs font-medium tabular-nums",
-            tone === "green"
-              ? "text-profit"
-              : tone === "amber"
-                ? "text-[var(--color-warning-text,var(--color-warning))]"
-                : "text-text-secondary",
-          )}
-        >
-          {label}
-        </span>
-      </div>
-      {statusInfo.foSecondary ? (
-        <div
-          className="flex items-center rounded-md border border-border-default px-1.5 py-0.5"
-          aria-label={statusInfo.foSecondary}
-          title={statusInfo.foSecondary}
-          data-testid="fo-session-status"
-        >
-          <span className="whitespace-nowrap text-xs font-medium tabular-nums text-text-secondary">
-            {statusInfo.foSecondary}
-          </span>
-        </div>
-      ) : null}
-    </div>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button ref={triggerRef} type="button" variant="ghost" size="sm" aria-label="Tools" className={cn("h-6 shrink-0 gap-1 px-2 text-xs text-text-secondary hover:text-text-primary", focusRing)} data-testid="tools-btn">
+          <Wrench aria-hidden="true" className="size-3.5 min-[1281px]:hidden" />
+          <span className="max-[1280px]:hidden">Tools</span>
+          <ChevronDown aria-hidden="true" className="size-3 max-[1280px]:hidden" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" aria-label="Tools" className="w-60">
+        <DropdownMenuItem onSelect={() => emit("flinttrade:open-command-palette")}>Search<DropdownMenuShortcut>{isMac ? "⌘K" : "Ctrl+K"}</DropdownMenuShortcut></DropdownMenuItem>
+        {aiTutorEnabled ? <DropdownMenuItem onSelect={() => emit(TOGGLE_AI_TUTOR_EVENT)}>Ask AI</DropdownMenuItem> : null}
+        <DropdownMenuItem onSelect={() => setToolsExpanded(true)}>Watchlist and desk tools</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => emit("flinttrade:open-linking")}>Linking</DropdownMenuItem>
+        <DropdownMenuItem onSelect={onQuickSettings}>Quick settings<DropdownMenuShortcut>{isMac ? "⌘," : "Ctrl+,"}</DropdownMenuShortcut></DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => emit("flinttrade:show-shortcuts")}>Keyboard shortcuts<DropdownMenuShortcut>?</DropdownMenuShortcut></DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => emit("flinttrade:toggle-fullscreen")}>Fullscreen<DropdownMenuShortcut>F11</DropdownMenuShortcut></DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
-/** Market session and IST clock share one chip: both answer "can I trade now?". */
-function MarketChip({ showClock }: { showClock: boolean }) {
-  return (
-    <div
-      className="ft-market-chip flex h-8 shrink-0 items-center gap-1 rounded-md border border-border-default bg-surface-base/60 pl-1 pr-2"
-      data-testid="market-chip"
-    >
-      <MarketSessionStatus />
-      {showClock ? (
-        <>
-          <span aria-hidden="true" className="h-3.5 w-px bg-border-default" />
-          <span className="pl-1">
-            <ISTClock />
-          </span>
-        </>
-      ) : null}
-    </div>
-  );
+function setupLeft(): number {
+  if (!practiceLaterPending()) return 0;
+  const state = loadOptionalSetupState();
+  if (state.dismissed) return 0;
+  return Math.max(0, OPTIONAL_SETUP_CARDS.length - optionalSetupDoneCount(state) - optionalSetupSkippedCount(state));
 }
 
-// ---------------------------------------------------------------------------
-// Divider
-// ---------------------------------------------------------------------------
-
-function Divider() {
-  return <div className="mx-1 h-5 w-px shrink-0 bg-border-default" aria-hidden="true" />;
-}
-
-// ---------------------------------------------------------------------------
-// Fullscreen toggle
-// ---------------------------------------------------------------------------
-
-function FullscreenButton() {
-  const [isFullscreen, setIsFullscreen] = useState(
-    () => !!document.fullscreenElement,
-  );
-
-  useEffect(() => {
-    const handler = () => setIsFullscreen(!!document.fullscreenElement);
-    document.addEventListener("fullscreenchange", handler);
-    return () => document.removeEventListener("fullscreenchange", handler);
-  }, []);
-
-  const toggle = useCallback(async () => {
-    try {
-      if (!document.fullscreenElement) {
-        await document.documentElement.requestFullscreen();
-      } else {
-        await document.exitFullscreen();
-      }
-    } catch {
-      // Ignore — some browsers block fullscreen without user gesture
-    }
-  }, []);
-
-  return (
-    <Button
-      variant="ghost"
-      size="sm"
-      className="h-8 w-8 p-0 text-text-secondary hover:text-text-primary"
-      onClick={toggle}
-      aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen (F11)"}
-      title={isFullscreen ? "Exit fullscreen" : "Enter fullscreen (F11)"}
-      data-testid="fullscreen-btn"
-    >
-      {isFullscreen ? (
-        <Minimize2 className="h-4 w-4" aria-hidden="true" />
-      ) : (
-        <Maximize2 className="h-4 w-4" aria-hidden="true" />
-      )}
-    </Button>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Avatar — opens the Profile Manager (Settings → Profile)
-// ---------------------------------------------------------------------------
-
-function Avatar() {
+function ProfileMenu() {
   const navigate = useNavigate();
   const name = useSettingsStore((s) => s.name);
+  const loggedIn = useAuthStore((s) => s.status === "logged-in");
+  const hasAccounts = useBrokerStore((s) => s.accounts.length > 0);
+  const [left, setLeft] = useState(setupLeft);
   const initial = (name.trim()[0] ?? "T").toUpperCase();
-
   return (
-    <button
-      type="button"
-      className="ml-1 flex size-8 shrink-0 items-center justify-center rounded-full border border-accent/30 bg-accent/15 text-xs font-bold text-accent transition-colors hover:bg-accent/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-      aria-label="Open profile and settings"
-      title="Profile and settings"
-      data-testid="avatar-btn"
-      onClick={() => navigate("/settings#profile")}
-    >
-      {initial}
-    </button>
+    <DropdownMenu onOpenChange={(open) => { if (open) setLeft(setupLeft()); }}>
+      <DropdownMenuTrigger asChild>
+        <button type="button" aria-label="Profile" title="Profile" data-testid="avatar-btn" className={cn("flex size-6 shrink-0 items-center justify-center rounded-full border border-accent/30 bg-accent/15 text-xs font-bold text-accent hover:bg-accent/25", focusRing)}>
+          {initial}
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" aria-label="Profile" className="w-60">
+        {hasAccounts ? <><AccountMenuItems /><DropdownMenuSeparator /></> : null}
+        {left > 0 ? <DropdownMenuItem onSelect={() => navigate("/settings")}>Finish setup · {left} left</DropdownMenuItem> : null}
+        <DropdownMenuItem onSelect={() => navigate("/settings#profile")}>Settings</DropdownMenuItem>
+        {loggedIn ? <DropdownMenuItem onSelect={() => { void logoutSession(); }}>Sign out</DropdownMenuItem> : null}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
-
-// ---------------------------------------------------------------------------
-// Search — looks and reads like a search field; opens the command palette
-// ---------------------------------------------------------------------------
-
-const isMac =
-  typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
-
-function SearchButton({ variant = "field" }: { variant?: "field" | "row" }) {
-  const handleClick = useCallback(() => {
-    window.dispatchEvent(new CustomEvent("flinttrade:open-command-palette"));
-  }, []);
-
-  const shortcutHint = isMac ? "⌘K" : "Ctrl+K";
-
-  if (variant === "row") {
-    return (
-      <Button
-        variant="ghost"
-        size="sm"
-        className="h-8 gap-1.5 px-2 text-text-secondary hover:text-text-primary"
-        onClick={handleClick}
-        aria-label={`Search (${shortcutHint})`}
-        data-testid="search-btn"
-      >
-        <Search className="h-4 w-4" aria-hidden="true" />
-        <span className="text-xs">Search</span>
-      </Button>
-    );
-  }
-
-  return (
-    <button
-      type="button"
-      onClick={handleClick}
-      aria-label={`Search symbols, pages, commands… ${shortcutHint}`}
-      data-testid="search-btn"
-      className={cn(
-        "group flex h-8 w-full min-w-0 max-w-md items-center gap-2 rounded-md border border-border-default bg-surface-base/70 px-2.5 text-left transition-colors",
-        "hover:border-border-strong hover:bg-surface-hover",
-      )}
-    >
-      <Search className="h-4 w-4 shrink-0 text-text-muted" aria-hidden="true" />
-      <span className="min-w-0 flex-1 truncate text-xs text-text-muted group-hover:text-text-secondary">
-        Search symbols, pages, commands…
-      </span>
-      <kbd
-        className="hidden shrink-0 items-center rounded border border-border-default px-1.5 py-px font-mono text-xxs text-text-muted sm:inline-flex"
-        aria-hidden="true"
-      >
-        {shortcutHint}
-      </kbd>
-    </button>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Ask AI — launches the shared AI tutor panel
-// ---------------------------------------------------------------------------
-
-function AskAIButton({ showLabel = false, onActivate }: { showLabel?: boolean; onActivate?: () => void }) {
-  const aiTutorEnabled = useSkillStore((s) => s.helpPrefs.aiTutor);
-  if (!aiTutorEnabled) return null;
-  return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="sm"
-      className={barButton}
-      onClick={() => {
-        onActivate?.();
-        window.dispatchEvent(new CustomEvent(TOGGLE_AI_TUTOR_EVENT));
-      }}
-      aria-label="Ask AI"
-      data-testid="ask-ai-btn"
-    >
-      <Sparkles className="h-4 w-4 text-accent" aria-hidden="true" />
-      <span className={showLabel ? undefined : "hidden lg:inline"}>Ask AI</span>
-    </Button>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// TopBarV2
-// ---------------------------------------------------------------------------
 
 export interface TopBarV2Props {
-  /** Overrides the persisted ticker mode from the settings store. Useful in tests. */
-  tickerMode?: TickerMode;
+  /** The shell's slot for the visible app's layout tabs and Add widgets. */
+  chromeTarget?: (node: HTMLDivElement | null) => void;
 }
 
-export default function TopBarV2({ tickerMode: tickerModeProp }: TopBarV2Props) {
+export default function TopBarV2({ chromeTarget }: TopBarV2Props) {
   const setStatus = useConnectionStore((s) => s.setStatus);
   const mode = useModeStore((s) => s.mode);
   const directBrokerConnected = useDirectBrokerConnected();
-  const operatorIncident = useOperatorIncident();
-  const moneyPathClosed = brokerSessionDarkened(operatorIncident);
-  const hasBrokerAccounts = useBrokerStore((s) => s.accounts.length > 0);
-  const storedTickerMode = useSettingsStore((s) => s.tickerMode);
-  const setTickerMode = useSettingsStore((s) => s.setTickerMode);
-  const tickerMode: TickerMode = tickerModeProp ?? storedTickerMode;
-  const { availableTools } = useSkillContent();
-  const { collapseOverflow } = useChromeCollapse();
-  const {
-    showToolRibbon,
-    setToolsExpanded,
-  } = useDeskDensityChrome();
-  const tickerForcedOnNarrow = useDeskChromeStore((s) => s.tickerForcedOnNarrow);
-  const setTickerForcedOnNarrow = useDeskChromeStore((s) => s.setTickerForcedOnNarrow);
-  const [toolsOpen, setToolsOpen] = useState(false);
+  const moneyPathClosed = brokerSessionDarkened(useOperatorIncident());
+  const publicBuild = isPublicDemoBuild();
   const [quickSettingsOpen, setQuickSettingsOpen] = useState(false);
-  const [moreOpen, setMoreOpen] = useState(false);
-  const toolsRef = useRef<HTMLButtonElement>(null);
-  const compactQuickRef = useRef<HTMLButtonElement>(null);
-  const panelTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const hideDeskRibbon = !showToolRibbon && !collapseOverflow;
+  const toolsRef = useRef<HTMLButtonElement | null>(null);
 
-  const openQuickSettings = useCallback((trigger: HTMLButtonElement | null) => {
-    panelTriggerRef.current = trigger;
-    setQuickSettingsOpen(true);
-    setToolsOpen(false);
-  }, []);
+  const openQuickSettings = useCallback(() => setQuickSettingsOpen(true), []);
 
   useEffect(() => {
     const handleQuickSettings = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.key !== "," || event.altKey) return;
       event.preventDefault();
       if (event.repeat) return;
-      setMoreOpen(false);
-      openQuickSettings(hideDeskRibbon ? compactQuickRef.current : toolsRef.current);
+      openQuickSettings();
     };
     window.addEventListener("keydown", handleQuickSettings);
     return () => window.removeEventListener("keydown", handleQuickSettings);
-  }, [hideDeskRibbon, openQuickSettings]);
+  }, [openQuickSettings]);
 
-  // The connected indicator follows confirmed native sessions.
+  // The connected indicator follows confirmed native sessions. Explore and a
+  // money-path incident stay dark even when a broker session remains.
   useEffect(() => {
-    if (mode === "explore" || moneyPathClosed) {
-      // Explore is broker-free. A leftover native session must not paint
-      // Connected/green. An unconfigured model and Example automation stay honest the same way.
-      // A money-path incident stays dark even when a broker session remains.
-      setStatus("disconnected");
-      return;
-    }
-    setStatus(directBrokerConnected ? "connected" : "disconnected");
+    setStatus(mode === "explore" || moneyPathClosed || !directBrokerConnected ? "disconnected" : "connected");
   }, [mode, directBrokerConnected, moneyPathClosed, setStatus]);
-
-  const barStyle: React.CSSProperties = {
-    background: "var(--ft-chrome, var(--glass-chrome-bg, rgba(12,12,20,0.85)))",
-    borderBottom: "1px solid var(--color-border-default, var(--glass-chrome-border, rgba(255,255,255,0.05)))",
-  };
-
-  const handleSelectTool = useCallback((toolId: ToolId) => {
-    setQuickSettingsOpen(false);
-    window.dispatchEvent(
-      new CustomEvent("flinttrade:open-tool", { detail: { toolId } }),
-    );
-  }, []);
 
   return (
     <div
-      className="ft-topbar sticky top-0 z-100 flex min-h-11 shrink-0 flex-wrap select-none items-center gap-x-2 gap-y-1 px-3 py-1"
-      style={barStyle}
+      className="ft-shell relative z-100 flex h-[var(--ft-shell-h)] shrink-0 select-none flex-nowrap items-center gap-3 border-b border-border-default bg-[var(--ft-chrome,var(--glass-chrome-bg))] px-2"
+      style={mode === "live" ? { boxShadow: "inset 0 2px 0 var(--color-mode-live)" } : undefined}
       data-testid="topbar-v2"
+      data-mode={mode}
     >
-      {/* ── Brand ─────────────────────────────────────────────────────────── */}
-      <Link
-        to="/home"
-        aria-label="FlintTrade home"
-        className="flex shrink-0 items-center gap-2 rounded-md pr-1"
-        data-testid="logo-link"
-      >
-        <LogoIcon size={20} aria-hidden />
-        {!collapseOverflow && (
-          <span className="font-heading text-sm font-bold leading-none tracking-tight text-text-primary">
-            FlintTrade
-          </span>
-        )}
-      </Link>
-
-      {/* ── Search ─────────────────────────────────────────────────────────── */}
-      <div className="ft-topbar-search flex min-w-0 flex-1 items-center px-1">
-        {!collapseOverflow && !hideDeskRibbon ? <SearchButton /> : null}
-      </div>
-
-      {/* ── Context and actions ───────────────────────────────────────────── */}
-      <div className="ft-topbar-context flex min-w-0 flex-wrap items-center justify-end gap-1">
-        {collapseOverflow ? (
-          <>
-            <ModeIndicator />
-            <MarketSessionStatus />
-            <InstantSwitch />
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-8 px-2 text-text-secondary hover:text-text-primary shrink-0"
-              onClick={() => {
-                setMoreOpen((open) => !open);
-                setToolsOpen(false);
-              }}
-              aria-label="More"
-              aria-expanded={moreOpen}
-              aria-haspopup="dialog"
-              data-testid="topbar-more-btn"
-            >
-              <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
-            </Button>
-          </>
-        ) : (
-          <>
-            {hasBrokerAccounts ? <AccountSwitcher /> : null}
-            <ModeIndicator />
-            <div className="hidden md:block">
-              <MarketChip showClock={!hideDeskRibbon} />
-            </div>
-            <SystemStatusMenu />
-            <Divider />
-            <AskAIButton />
-            {!hideDeskRibbon && (
-              <Button
-                ref={toolsRef}
-                variant="ghost"
-                size="sm"
-                className={barButton}
-                onClick={() => {
-                  setQuickSettingsOpen(false);
-                  setToolsOpen((open) => !open);
-                }}
-                aria-label="Tools"
-                aria-expanded={toolsOpen}
-                aria-haspopup="menu"
-                data-testid="tools-btn"
-              >
-                <Wrench className="h-4 w-4" aria-hidden="true" />
-                <span className="hidden lg:inline">Tools</span>
-              </Button>
-            )}
-            {hideDeskRibbon && (
-              <Button
-                ref={compactQuickRef}
-                type="button"
-                variant="ghost"
-                size="sm"
-                className={barButton}
-                onClick={() => {
-                  if (quickSettingsOpen) {
-                    setQuickSettingsOpen(false);
-                    return;
-                  }
-                  openQuickSettings(compactQuickRef.current);
-                }}
-                aria-label="Quick Settings"
-                aria-expanded={quickSettingsOpen}
-                aria-haspopup="dialog"
-                data-testid="quick-settings-btn"
-              >
-                <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
-                <span>Quick Settings</span>
-              </Button>
-            )}
-            {hideDeskRibbon && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className={barButton}
-                onClick={() => setToolsExpanded(true)}
-                aria-label="Watchlist and desk tools"
-                data-testid="topbar-desk-tools-btn"
-              >
-                <Wrench className="h-4 w-4" aria-hidden="true" />
-                <span>Desk tools</span>
-              </Button>
-            )}
-            {!hideDeskRibbon && <FullscreenButton />}
-            <NotificationBell />
-            <InstantSwitch />
-            <Avatar />
-          </>
-        )}
-      </div>
-
-      <TopBarMoreSheet open={moreOpen && collapseOverflow} onClose={() => setMoreOpen(false)}>
-        <MoreRow>
-          <span className="w-20 shrink-0 text-xs text-text-muted">Layouts</span>
-          <span className="text-xs text-text-secondary">Use this app’s layout toolbar</span>
-        </MoreRow>
-        {hasBrokerAccounts ? (
-          <MoreRow>
-            <span className="w-20 shrink-0 text-xs text-text-muted">Account</span>
-            <AccountSwitcher />
-          </MoreRow>
-        ) : null}
-        <MoreRow className="flex-col items-stretch py-1">
-          <DeskStatusCluster variant="stacked" />
-        </MoreRow>
-        <MoreRow>
-          <SearchButton variant="row" />
-        </MoreRow>
-        <MoreRow>
-          <AskAIButton showLabel onActivate={() => setMoreOpen(false)} />
-        </MoreRow>
-        <MoreRow>
-          <Button
-            ref={toolsRef}
-            variant="ghost"
-            size="sm"
-            className="min-h-11 px-2 gap-1.5 text-text-secondary hover:text-text-primary"
-            onClick={() => {
-              setQuickSettingsOpen(false);
-              setToolsOpen((open) => !open);
-            }}
-            aria-label="Tools"
-            aria-expanded={toolsOpen}
-            aria-haspopup="menu"
-            data-testid="tools-btn"
-          >
-            <Wrench className="h-4 w-4" aria-hidden="true" />
-            <span className="text-xs">Tools</span>
-          </Button>
-        </MoreRow>
-        <MoreRow>
-          <FullscreenButton />
-          <span className="text-xs text-text-secondary">Fullscreen</span>
-        </MoreRow>
-        <MoreRow>
-          <ISTClock />
-        </MoreRow>
-        <MoreRow>
-          <NotificationBell />
-          <Avatar />
-        </MoreRow>
-        <MoreRow>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="min-h-11 px-2 text-text-secondary hover:text-text-primary"
-            onClick={() => {
-              if (tickerForcedOnNarrow) {
-                setTickerForcedOnNarrow(false);
-              } else {
-                if (tickerMode === "off") setTickerMode("marquee");
-                setTickerForcedOnNarrow(true);
-              }
-              setMoreOpen(false);
-            }}
-            aria-label={tickerForcedOnNarrow ? "Hide ticker" : "Show ticker"}
-          >
-            {tickerForcedOnNarrow ? "Hide ticker" : "Show ticker"}
-          </Button>
-        </MoreRow>
-      </TopBarMoreSheet>
-
+      <AppMenu />
+      <ModeIndicator />
+      <MarketStrip />
+      <div ref={chromeTarget} className="ft-workspace-chrome flex h-full min-w-0 flex-1 items-stretch" />
+      <ToolsMenu onQuickSettings={openQuickSettings} triggerRef={toolsRef} />
+      <InstantSwitch />
+      {publicBuild ? null : <NotificationBell />}
+      {publicBuild ? null : <ProfileMenu />}
       {createPortal(
         <AnimatePresence>
           {quickSettingsOpen ? (
             <QuickAccessPanel
               key="quick-settings"
               onClose={() => setQuickSettingsOpen(false)}
-              triggerRef={panelTriggerRef}
-              anchorRect={panelTriggerRef.current?.getBoundingClientRect()}
+              triggerRef={toolsRef}
+              anchorRect={toolsRef.current?.getBoundingClientRect()}
             />
           ) : null}
         </AnimatePresence>,
         document.body,
       )}
-
-      <ToolsDropdown
-        isOpen={toolsOpen}
-        onClose={() => setToolsOpen(false)}
-        onSelectTool={handleSelectTool}
-        onOpenQuickSettings={() => openQuickSettings(toolsRef.current)}
-        anchorRect={toolsRef.current?.getBoundingClientRect()}
-        allowedToolIds={availableTools}
-      />
     </div>
   );
 }
+

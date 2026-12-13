@@ -86,7 +86,7 @@ test("A3 disconnected B retires foreign aggregates and Explore makes no reads", 
   const baseline = counts(syntheticApi, [DISCOVERY, nativePath("funds"), nativePath("positions")]);
   await page.getByRole("button", { name: "Select Explore", exact: true }).click();
   await page.clock.runFor(100);
-  await expect(page.getByTestId("mode-honesty-bar")).toHaveAttribute("data-mode", "explore");
+  await expect(page.getByTestId("mode-line")).toHaveAttribute("data-mode", "explore");
   expect(counts(syntheticApi, Object.keys(baseline))).toEqual(baseline);
 });
 
@@ -148,7 +148,7 @@ test("S3 Practice closed trips retain Practice provenance instead of Live", asyn
   await pump(page, () => session(page).getByRole("table").getByText("SYNTHETIC-CLOSED").isVisible());
   await expect(session(page)).toContainText("+₹300");
   await expect(session(page).getByText("Live", { exact: true })).toHaveCount(0);
-  await expect(page.getByTestId("mode-honesty-bar")).toHaveAttribute("data-mode", "practice");
+  await expect(page.getByTestId("mode-line")).toHaveAttribute("data-mode", "practice");
   await captureNarrow(page, info, "practice-provenance-compact");
 });
 
@@ -162,7 +162,7 @@ test("S3 S4 restored Live trips and explicit Explore cannot reuse cached real tr
   await captureEvidence(page, info, "live-restored");
   await page.getByRole("button", { name: "Select Explore", exact: true }).click();
   await page.clock.runFor(100);
-  await expect(page.getByTestId("mode-honesty-bar")).toContainText(/simulat|example/i);
+  await expect(page.getByTestId("mode-line")).toContainText(/simulat|example/i);
   await expect(session(page)).not.toContainText("SYNTHETIC-RESTORED");
   await expect(session(page).getByText("Live", { exact: true })).toHaveCount(0);
   await expect(session(page).getByRole("table").locator("tbody tr")).toHaveCount(7);

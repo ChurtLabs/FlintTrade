@@ -67,6 +67,12 @@ export const SHORTCUT_ENTRIES: ShortcutEntry[] = [
     category: "Navigation",
   },
   {
+    id: "add-widgets",
+    label: "Add widgets",
+    keys: ["Shift", "W"],
+    category: "Navigation",
+  },
+  {
     id: "escape",
     label: "Close modal or tool overlay",
     keys: ["Esc"],

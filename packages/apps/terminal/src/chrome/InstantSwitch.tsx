@@ -68,7 +68,7 @@ export default function InstantSwitch() {
           <AlertDialogHeader>
             <AlertDialogTitle>Turn on Instant orders?</AlertDialogTitle>
             <AlertDialogDescription>
-              Orders place on click, without Confirm. Applies to Scalper and Quick trade.
+              Orders place on click, without Confirm. Applies to Scalper.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

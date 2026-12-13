@@ -38,7 +38,7 @@ describe("InstantSwitch", () => {
     expect(useInstantOrderStore.getState().onFor).toBeNull();
     const dialog = screen.getByRole("alertdialog");
     expect(dialog).toHaveTextContent("Turn on Instant orders?");
-    expect(dialog).toHaveTextContent("Orders place on click, without Confirm. Applies to Scalper and Quick trade.");
+    expect(dialog).toHaveTextContent("Orders place on click, without Confirm. Applies to Scalper.");
     await userEvent.click(screen.getByRole("button", { name: "Turn on" }));
     expect(useInstantOrderStore.getState().onFor).not.toBeNull();
   });

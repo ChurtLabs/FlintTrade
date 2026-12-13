@@ -4,9 +4,13 @@ import "@testing-library/jest-dom";
 import { MemoryRouter } from "react-router";
 import { useAuthStore } from "@/stores/authStore";
 import { useModeStore } from "@/stores/modeStore";
+import { useBrokerStore } from "@/stores/brokerStore";
+import { useLayoutStatusStore } from "@/stores/layoutStatusStore";
+import type { BrokerAccount } from "@/types/broker";
 
 const diagnostics = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
 vi.mock("@/hooks/useSystemDiagnostics", () => ({ useSystemDiagnostics: () => diagnostics.value }));
+vi.mock("../SystemStatusMenu", () => ({ default: () => null }));
 vi.mock("@/components/help/HelpFooter", () => ({ HelpFooterSlot: () => <button type="button">Help</button> }));
 
 import { SystemStatusBar } from "../AppNavigation";
@@ -19,6 +23,8 @@ describe("SystemStatusBar", () => {
   beforeEach(() => {
     useAuthStore.setState({ status: "logged-in" });
     useModeStore.setState({ mode: "practice" });
+    useBrokerStore.setState({ accounts: [], activeAccountId: null });
+    useLayoutStatusStore.setState({ saved: null });
     diagnostics.value = {
       isError: false,
       dataUpdatedAt: 1,
@@ -66,5 +72,25 @@ describe("SystemStatusBar", () => {
     renderAt();
     expect(screen.getByRole("link", { name: "System" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Help" })).toBeInTheDocument();
+  });
+
+  it.each([
+    [undefined, "Broker Not connected"],
+    ["token_expired", "Broker Session expired"],
+    ["connected", "Broker Connected"],
+  ] as const)("names the broker state for %s", (status, text) => {
+    if (status) useBrokerStore.setState({ accounts: [{ account_id: "a1", broker: "dhan", label: "Main", status, connected_at: null, error_message: null, is_primary: true, source: "native" } as BrokerAccount], activeAccountId: null });
+    renderAt();
+    expect(screen.getByTestId("status-broker")).toHaveTextContent(text);
+  });
+
+  it("says whether the open layout is saved", () => {
+    useLayoutStatusStore.setState({ saved: false });
+    const { unmount } = renderAt();
+    expect(screen.getByTestId("status-layout")).toHaveTextContent("Layout not saved");
+    unmount();
+    useLayoutStatusStore.setState({ saved: true });
+    renderAt();
+    expect(screen.getByTestId("status-layout")).toHaveTextContent("Layout saved");
   });
 });

@@ -34,14 +34,10 @@ vi.mock("@/chrome/TopBarV2", () => ({
 }));
 
 vi.mock("@/chrome/AppNavigation", () => ({
-  AppNavigation: () => <nav aria-label="Apps" />,
   SystemStatusBar: () => <footer>System</footer>,
 }));
 vi.mock("@/routes/UnifiedAppsHost", () => ({ UnifiedAppsHost: () => null }));
 
-vi.mock("@/chrome/TickerBar", () => ({
-  default: () => <div data-testid="ticker-strip">TickerStrip</div>,
-}));
 
 vi.mock("@/components/motion/PageTransition", () => ({
   default: ({ children }: { children: React.ReactNode }) => <>{children}</>,
@@ -216,15 +212,13 @@ describe("AppLayout", () => {
     expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
   });
 
-  it("renders header with TopBar and one ticker strip, and a main landmark", () => {
+  it("renders the shell bar alone in the header, and a main landmark", () => {
     renderApp();
 
     expect(screen.getByTestId("topbar")).toBeInTheDocument();
-    expect(screen.getAllByTestId("ticker-strip")).toHaveLength(1);
-    expect(screen.queryByTestId("tickerbar")).not.toBeInTheDocument();
-    // <main> landmark named after the route, matching its sidebar label
+    expect(screen.queryByTestId("ticker-strip")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("mode-honesty-bar")).not.toBeInTheDocument();
     expect(screen.getByRole("main", { name: "Terminal" })).toBeInTheDocument();
-    // The shell leaves the single H1 to the route itself
     expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
   });
 
@@ -239,53 +233,34 @@ describe("AppLayout", () => {
     expect(screen.getByText("Page Content")).toBeInTheDocument();
   });
 
-  it("shows the Practice Mode line and leaves the incident slot empty", () => {
+  it("adds no mode line in Practice and leaves the incident slot empty", () => {
     useModeStore.getState().setMode("practice");
-
     renderApp();
-
-    const bar = screen.getByTestId("mode-honesty-bar");
-    expect(bar).toHaveAttribute("data-mode", "practice");
-    expect(bar).toHaveTextContent(
-      "Practice. Simulated fills, no real money.",
-    );
+    expect(screen.queryByTestId("mode-honesty-bar")).not.toBeInTheDocument();
     expect(screen.queryByTestId("incident-strip")).not.toBeInTheDocument();
   });
 
-  it("shows the Explore Mode line and never an incident strip", () => {
+  it("adds no mode line in Example and never an incident strip", () => {
     useModeStore.getState().setMode("explore");
-
     renderApp();
-
-    const bar = screen.getByTestId("mode-honesty-bar");
-    expect(bar).toHaveAttribute("data-mode", "explore");
-    expect(bar).toHaveTextContent(
-      "Example data. No broker is connected and no orders are sent.",
-    );
+    expect(screen.queryByTestId("mode-honesty-bar")).not.toBeInTheDocument();
     expect(screen.queryByTestId("incident-strip")).not.toBeInTheDocument();
   });
 
-  it("keeps the Live Mode line when the feed-disconnected incident is showing", () => {
+  it("shows the feed-disconnected incident as the only row under the shell bar", () => {
     mockBrokerConnected.value = false;
     renderApp();
 
     const strip = screen.getByTestId("incident-strip");
     expect(strip).toHaveAttribute("data-banner-kind", "feed_disconnected");
     expect(strip).toHaveTextContent(/feed disconnected/i);
-    const bar = screen.getByTestId("mode-honesty-bar");
-    expect(bar).toHaveTextContent(
-      "Live — real-money capable when a broker is Connected. Orders place only on a live session.",
-    );
     const header = screen.getByRole("banner");
-    const order = Array.from(header.querySelectorAll("[data-testid]")).map((node) =>
-      node.getAttribute("data-testid"),
-    );
-    expect(order.indexOf("topbar")).toBeLessThan(order.indexOf("incident-strip"));
-    expect(order.indexOf("incident-strip")).toBeLessThan(order.indexOf("mode-honesty-bar"));
-    expect(order.indexOf("mode-honesty-bar")).toBeLessThan(order.indexOf("ticker-strip"));
+    const order = Array.from(header.querySelectorAll("[data-testid]")).map((node) => node.getAttribute("data-testid"));
+    expect(order).toEqual(["topbar", "incident-strip"]);
+    expect(strip).not.toHaveTextContent("real-money capable");
   });
 
-  it("shows Live risk above the Mode line when daily-loss is active", () => {
+  it("shows Live risk in the incident strip when daily-loss is active", () => {
     mockBrokerConnected.value = false;
     useSettingsStore.setState({
       riskLimits: { ...useSettingsStore.getState().riskLimits, mtmStoploss: 5000 },
@@ -304,9 +279,6 @@ describe("AppLayout", () => {
     const strip = screen.getByTestId("incident-strip");
     expect(strip).toHaveAttribute("data-banner-kind", "live_risk");
     expect(strip).toHaveTextContent(/Live risk/i);
-    expect(screen.getByTestId("mode-honesty-bar")).toHaveTextContent(
-      "Live — real-money capable when a broker is Connected. Orders place only on a live session.",
-    );
   });
 
   it("does not promote another account's cached loss into the current Live risk banner", () => {
@@ -325,26 +297,6 @@ describe("AppLayout", () => {
 
     expect(screen.getByTestId("incident-strip")).toHaveAttribute("data-banner-kind", "feed_disconnected");
     expect(screen.getByTestId("incident-strip")).not.toHaveTextContent(/Live risk/i);
-  });
-
-  it("hides the ticker strip on Compact desk until desk tools expand", () => {
-    useSettingsStore.setState({ density: "compact" });
-    renderApp();
-
-    expect(screen.queryByTestId("ticker-strip")).not.toBeInTheDocument();
-
-    act(() => {
-      useDeskChromeStore.getState().setToolsExpanded(true);
-    });
-    expect(screen.getByTestId("ticker-strip")).toBeInTheDocument();
-  });
-
-  it("keeps the ticker on Compact Home — disclosure is Trade-only", () => {
-    mockLocation.pathname = "/home";
-    useSettingsStore.setState({ density: "compact" });
-    renderApp();
-
-    expect(screen.getByTestId("ticker-strip")).toBeInTheDocument();
   });
 
   it("does not show the greeting toast on Home or Trade", () => {
@@ -523,14 +475,12 @@ describe("AppLayout", () => {
     expect(mockNavigate).toHaveBeenCalledWith(detail.path);
   });
 
-  it("Trade route body is a flex-fill shell under TopBar and ticker strip", () => {
+  it("Trade route body is a flex-fill shell under the shell bar", () => {
     renderApp();
 
     const header = document.querySelector("header");
     expect(header?.className).toMatch(/flex/);
     expect(header?.className).toMatch(/flex-col/);
-    expect(screen.getByTestId("topbar").compareDocumentPosition(screen.getByTestId("ticker-strip"))
-      & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     const body = screen.getByTestId("route-body");
     expect(body.className).toMatch(/flex-1/);
@@ -548,7 +498,7 @@ describe("AppLayout", () => {
 
   it("source-guard: TopBar is not a second quote rail", () => {
     const src = appLayoutSource();
-    expect(src).toMatch(/showTickerStrip/);
+    expect(src).not.toMatch(/TickerBar|ModeHonestyBar|PublicPreviewHeader/);
     expect(src).toMatch(/data-testid="route-body"/);
     expect(src).not.toMatch(/TickerMarquee/);
   });
