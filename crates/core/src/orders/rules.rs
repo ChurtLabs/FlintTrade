@@ -931,7 +931,10 @@ fn context(facts: &OrderFacts, on: Date) -> Result<Context, OrderError> {
 }
 
 fn scope_matches(row: &Rule, facts: &OrderFacts, context: &Context, order_type: OrderType) -> bool {
-    if row.exchange.is_some_and(|family| Some(family) != context.venue) {
+    if row
+        .exchange
+        .is_some_and(|family| Some(family) != context.venue)
+    {
         return false;
     }
     if row.broker != "all" && row.broker != facts.broker {
