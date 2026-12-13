@@ -21,7 +21,7 @@ members = [
 ]
 constraints = [{ name = "plotly", specifier = "==6.9.0" }]
 build-constraints = [
-    { name = "packaging", specifier = "==26.3" },
+    { name = "packaging", specifier = "==26.4" },
     { name = "setuptools", specifier = "==84.1.0" },
     { name = "wheel", specifier = "==0.48.0" },
 ]

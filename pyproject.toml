@@ -10,7 +10,7 @@ constraint-dependencies = ["plotly==6.9.0"]
 # Kotak v3 runtime and release baseline both follow the pinned v3.0.13
 # commit in brokers.lock. Freshness compares that release, not default-branch HEAD.
 build-constraint-dependencies = [
-    "packaging==26.3",
+    "packaging==26.4",
     "setuptools==84.1.0",
     "wheel==0.48.0",
 ]
