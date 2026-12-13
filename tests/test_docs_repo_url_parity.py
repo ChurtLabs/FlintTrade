@@ -1,8 +1,7 @@
-"""Docs parity: the top-level docs link to the canonical repository from core.
+"""Docs parity: the docs link to the canonical repository from core.
 
 The repository identity lives in `packages/core/design-system/src/repository.json`.
-README, CONTRIBUTING, SECURITY and the install options page are plain Markdown, so
-they cannot import it. This test builds the canonical URL from that file and holds
+The Markdown and MDX docs cannot import it. This test builds the canonical URL from that file and holds
 every GitHub link to FlintTrade in those pages to it.
 """
 
@@ -21,12 +20,24 @@ DOCS = (
     "CONTRIBUTING.md",
     "SECURITY.md",
     "docs/setup/install-options.md",
+    "docs/DESKTOP.md",
+    "docs/contributing.mdx",
+    "docs/getting-started.mdx",
+    "docs/index.mdx",
+    "docs/safety.mdx",
+    "docs/setup/QUICKSTART.md",
+    "docs/setup/linux.md",
+    "docs/setup/macos.md",
+    "docs/setup/raspberry-pi.md",
+    "docs/setup/windows.md",
 )
 
 _IDENTITY = json.loads(IDENTITY.read_text(encoding="utf-8"))
 REPO_NAME: str = _IDENTITY["name"]
 OWNER: str = _IDENTITY["canonical_owner"]
 REPO_URL = f"https://github.com/{OWNER}/{REPO_NAME}"
+# Install pages may link only to raw installer scripts under the canonical owner.
+RAW_REPO_URL = f"https://raw.githubusercontent.com/{OWNER}/{REPO_NAME}"
 
 # github.com/<owner>/FlintTrade, the raw and API hosts, and shields.io github/<kind>/<owner>/FlintTrade.
 _REPO_REFERENCE = re.compile(
@@ -56,4 +67,5 @@ def test_no_previous_owner_is_named(rel: str) -> None:
 
 @pytest.mark.parametrize("rel", DOCS)
 def test_page_links_the_canonical_url(rel: str) -> None:
-    assert REPO_URL in _text(rel)
+    text = _text(rel)
+    assert REPO_URL in text or RAW_REPO_URL in text
