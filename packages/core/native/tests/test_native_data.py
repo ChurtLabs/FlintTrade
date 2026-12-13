@@ -94,6 +94,22 @@ def test_bar_accepts_decimal_and_refuses_bool() -> None:
         flinttrade_native.data_check_bar("one", 1, 1, 1)
 
 
+def test_only_commodity_futures_may_price_at_or_below_zero() -> None:
+    # MCX crude oil settled at -37.63 a barrel on 20 April 2020.
+    crude = ("-10", "5", "-40", "-37.63")
+    assert flinttrade_native.data_check_bar(*crude, exchange="MCX", kind="FUT") == "ok"
+    assert flinttrade_native.data_check_bar(*crude, exchange="NCO", kind="FUT") == "ok"
+    assert flinttrade_native.data_check_bar(0, 1, 0, 1, exchange="MCX", kind="FUT") == "ok"
+    assert flinttrade_native.data_check_bar("-1", "-2", "-1", "-1", exchange="MCX", kind="FUT") == "high_below_low"
+    assert flinttrade_native.data_check_bar(*crude) == "price_not_positive"
+    for exchange, kind in [("MCX", "CE"), ("NFO", "FUT"), ("NSE", "EQ"), ("CDS", "FUT"), ("CRYPTO", "FUT")]:
+        assert flinttrade_native.data_check_bar(*crude, exchange=exchange, kind=kind) == "price_not_positive"
+    with pytest.raises(ValueError, match="both"):
+        flinttrade_native.data_check_bar(*crude, exchange="MCX")
+    with pytest.raises(ValueError, match="exchange"):
+        flinttrade_native.data_check_bar(*crude, exchange="XYZ", kind="FUT")
+
+
 def test_sequence() -> None:
     for row in _load("sequence"):
         assert flinttrade_native.data_check_ascending(row["previous"], row["current"]) == row["expect"], row["name"]

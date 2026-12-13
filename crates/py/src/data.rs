@@ -12,6 +12,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyFloat};
 
 use flinttrade_core::Decimal;
+use flinttrade_core::codes::Exchange;
 use flinttrade_core::data::bar::{Bar, BarFault, check_ascending, check_bar};
 use flinttrade_core::data::fresh::{
     AgeFault, LIVE_MAX_AGE, MAX_CLOCK_SKEW, TICK_MAX_AGE, bar_max_age, check_age, check_bar_ready,
@@ -21,6 +22,7 @@ use flinttrade_core::data::time::{
     BarInterval, TimeFault, bar_end, bar_open, from_unix_micros, instant_from_epoch, parse_instant,
     unix_micros,
 };
+use flinttrade_core::instrument::{InstrumentKind, PriceSign};
 use flinttrade_core::ist::IstDateTime;
 use time::{Duration, Time};
 
@@ -77,10 +79,32 @@ fn optional_number(value: Option<&Bound<'_, PyAny>>) -> PyResult<Option<Option<D
         .transpose()
 }
 
+/// The price sign for an instrument named by exchange and kind codes
+/// (`"MCX"`, `"FUT"`); positive when neither is given.
+fn price_sign(exchange: Option<&str>, kind: Option<&str>) -> PyResult<PriceSign> {
+    match (exchange, kind) {
+        (None, None) => Ok(PriceSign::Positive),
+        (Some(exchange), Some(kind)) => {
+            let exchange = Exchange::from_code(exchange)
+                .map_err(|_| PyValueError::new_err("unknown exchange code"))?;
+            let kind = InstrumentKind::from_code(kind)
+                .map_err(|_| PyValueError::new_err("unknown instrument kind code"))?;
+            Ok(PriceSign::of(exchange, kind))
+        }
+        _ => Err(PyValueError::new_err(
+            "give both exchange and kind, or neither",
+        )),
+    }
+}
+
 /// Checks one bar's prices, volume and open interest: `"ok"` or a
 /// `bar_fault` code.
+///
+/// Prices must be positive unless `exchange` and `kind` name a commodity
+/// future (`"MCX"` and `"FUT"`, say), whose prices may be zero or below.
 #[pyfunction]
-#[pyo3(signature = (open, high, low, close, volume = None, oi = None))]
+#[pyo3(signature = (open, high, low, close, volume = None, oi = None, *, exchange = None, kind = None))]
+#[allow(clippy::too_many_arguments)]
 fn data_check_bar(
     open: &Bound<'_, PyAny>,
     high: &Bound<'_, PyAny>,
@@ -88,7 +112,10 @@ fn data_check_bar(
     close: &Bound<'_, PyAny>,
     volume: Option<&Bound<'_, PyAny>>,
     oi: Option<&Bound<'_, PyAny>>,
+    exchange: Option<&str>,
+    kind: Option<&str>,
 ) -> PyResult<&'static str> {
+    let sign = price_sign(exchange, kind)?;
     let prices = [number(open)?, number(high)?, number(low)?, number(close)?];
     let (volume, oi) = (optional_number(volume)?, optional_number(oi)?);
     let [Some(open), Some(high), Some(low), Some(close)] = prices else {
@@ -105,7 +132,7 @@ fn data_check_bar(
         volume: volume.flatten(),
         oi: oi.flatten(),
     };
-    Ok(answer(check_bar(&bar), BarFault::code))
+    Ok(answer(check_bar(&bar, sign), BarFault::code))
 }
 
 /// Whether a bar opening at `current_us` may follow one opening at

@@ -15,8 +15,8 @@ use flinttrade_core::orders::expiry::{
     contract_expiry_date, last_weekday_of_month, previous_trading_day, weekday_from_monday,
 };
 use flinttrade_core::orders::freeze::{
-    QuantityRefusal, admit_quantity, max_placeable_quantity, resolve_freeze_quantity,
-    slice_order_quantities,
+    ContractUnderlying, QuantityRefusal, admit_quantity, contract_underlying,
+    max_placeable_quantity, resolve_freeze_quantity, slice_order_quantities,
 };
 use flinttrade_core::orders::rules::{
     self, InstrumentKind, MarketBand, OrderFacts, PriceBand, RuleResult, RuleValue, StopLimitGap,
@@ -501,14 +501,14 @@ fn quantity_admission_matches_or_fails_closed() {
             ("allow", Ok(())) => {}
             // Where the Python lets the order through without knowing the
             // quantity is valid, the Rust refuses (register: freeze admission).
-            (
-                "allow",
-                Err(
-                    QuantityRefusal::NotPositive
-                    | QuantityRefusal::LotUnknown
-                    | QuantityRefusal::FreezeUnknown,
-                ),
-            ) => {}
+            ("allow", Err(QuantityRefusal::NotPositive | QuantityRefusal::LotUnknown)) => {}
+            // An unknown freeze refuses everything but stock F&O, which
+            // passes as in the Python until NSE's freeze file is loaded daily.
+            ("allow", Err(QuantityRefusal::FreezeUnknown)) => assert_ne!(
+                contract_underlying(s(&case["symbol"])),
+                Ok(ContractUnderlying::Stock),
+                "{case}"
+            ),
             (outcome, other) => panic!("{case}: python {outcome}, rust {other:?}"),
         }
     }

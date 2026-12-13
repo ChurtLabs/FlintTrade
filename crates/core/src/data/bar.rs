@@ -3,6 +3,7 @@
 use rust_decimal::Decimal;
 
 use super::fault_enum;
+use crate::instrument::PriceSign;
 use crate::ist::IstDateTime;
 
 /// One bar's prices, volume and open interest.
@@ -34,7 +35,8 @@ fault_enum! {
         /// cannot be, so [`check_bar`] never returns this; callers that turn
         /// floats into a [`Bar`] use it at that boundary.
         NotFinite => "not_finite",
-        /// A price is zero or negative.
+        /// A price is zero or negative on an instrument whose prices are
+        /// positive ([`PriceSign::Positive`]).
         PriceNotPositive => "price_not_positive",
         /// The high is below the low.
         HighBelowLow => "high_below_low",
@@ -58,19 +60,21 @@ fault_enum! {
     }
 }
 
-/// Checks one bar.
+/// Checks one bar of an instrument whose prices have sign `sign`.
 ///
-/// Every price must be positive; the open and the close must lie inside
-/// `[low, high]` (equal to either end is fine); volume and open interest, when
-/// given, must not be negative.
+/// Every price must be one the instrument can trade at: positive, except for
+/// commodity futures ([`PriceSign::Any`], from the instrument's exchange and
+/// kind), whose prices may be zero or below. The open and the close must lie
+/// inside `[low, high]` (equal to either end is fine); volume and open
+/// interest, when given, must not be negative.
 ///
 /// # Errors
 ///
 /// The first [`BarFault`] that applies.
-pub fn check_bar(bar: &Bar) -> Result<(), BarFault> {
+pub fn check_bar(bar: &Bar, sign: PriceSign) -> Result<(), BarFault> {
     if [bar.open, bar.high, bar.low, bar.close]
         .iter()
-        .any(|price| *price <= Decimal::ZERO)
+        .any(|price| !sign.allows(*price))
     {
         return Err(BarFault::PriceNotPositive);
     }
@@ -114,6 +118,10 @@ mod tests {
         Decimal::from(value)
     }
 
+    fn check_bar_positive(bar: &Bar) -> Result<(), BarFault> {
+        check_bar(bar, PriceSign::Positive)
+    }
+
     fn bar(open: Decimal, high: Decimal, low: Decimal, close: Decimal) -> Bar {
         Bar {
             open,
@@ -127,30 +135,77 @@ mod tests {
 
     #[test]
     fn equal_ends_pass() {
-        assert_eq!(check_bar(&bar(dec(1), dec(1), dec(1), dec(1))), Ok(()));
-        assert_eq!(check_bar(&bar(dec(2), dec(2), dec(1), dec(1))), Ok(()));
+        assert_eq!(
+            check_bar_positive(&bar(dec(1), dec(1), dec(1), dec(1))),
+            Ok(())
+        );
+        assert_eq!(
+            check_bar_positive(&bar(dec(2), dec(2), dec(1), dec(1))),
+            Ok(())
+        );
     }
 
     #[test]
     fn faults_come_in_order() {
         // Zero price wins over a broken range.
         assert_eq!(
-            check_bar(&bar(dec(0), dec(1), dec(2), dec(3))),
+            check_bar_positive(&bar(dec(0), dec(1), dec(2), dec(3))),
             Err(BarFault::PriceNotPositive)
         );
         assert_eq!(
-            check_bar(&bar(dec(5), dec(1), dec(2), dec(9))),
+            check_bar_positive(&bar(dec(5), dec(1), dec(2), dec(9))),
             Err(BarFault::HighBelowLow)
         );
         assert_eq!(
-            check_bar(&bar(dec(5), dec(4), dec(2), dec(9))),
+            check_bar_positive(&bar(dec(5), dec(4), dec(2), dec(9))),
             Err(BarFault::OpenOutsideRange)
         );
         let mut negative = bar(dec(3), dec(4), dec(2), dec(3));
         negative.volume = Some(dec(-1));
         negative.oi = Some(dec(-1));
-        assert_eq!(check_bar(&negative), Err(BarFault::VolumeNegative));
+        assert_eq!(check_bar_positive(&negative), Err(BarFault::VolumeNegative));
         negative.volume = None;
-        assert_eq!(check_bar(&negative), Err(BarFault::OiNegative));
+        assert_eq!(check_bar_positive(&negative), Err(BarFault::OiNegative));
+    }
+
+    #[test]
+    fn commodity_futures_may_price_at_or_below_zero() {
+        use crate::codes::Exchange;
+        use crate::instrument::InstrumentKind;
+
+        // MCX crude oil, 20 April 2020: settled at -37.63 a barrel.
+        let crude = bar(dec(-10), dec(5), dec(-40), dec(-37));
+        let future = PriceSign::of(Exchange::Mcx, InstrumentKind::Future);
+        assert_eq!(check_bar(&crude, future), Ok(()));
+        assert_eq!(
+            check_bar(&bar(dec(0), dec(1), dec(0), dec(1)), future),
+            Ok(())
+        );
+        // The range checks still apply below zero.
+        assert_eq!(
+            check_bar(&bar(dec(-1), dec(-2), dec(-1), dec(-1)), future),
+            Err(BarFault::HighBelowLow)
+        );
+        assert_eq!(
+            check_bar(&bar(dec(-50), dec(5), dec(-40), dec(-37)), future),
+            Err(BarFault::OpenOutsideRange)
+        );
+        // Everywhere else a price at or below zero is refused.
+        for (exchange, kind) in [
+            (Exchange::Mcx, InstrumentKind::Call),
+            (Exchange::Mcx, InstrumentKind::Put),
+            (Exchange::Nfo, InstrumentKind::Future),
+            (Exchange::Nse, InstrumentKind::Equity),
+            (Exchange::Cds, InstrumentKind::Future),
+            (Exchange::Crypto, InstrumentKind::Future),
+            (Exchange::NseIndex, InstrumentKind::Index),
+        ] {
+            let sign = PriceSign::of(exchange, kind);
+            assert_eq!(check_bar(&crude, sign), Err(BarFault::PriceNotPositive));
+            assert_eq!(
+                check_bar(&bar(dec(0), dec(1), dec(0), dec(1)), sign),
+                Err(BarFault::PriceNotPositive)
+            );
+        }
     }
 }

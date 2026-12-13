@@ -413,6 +413,24 @@ fn freeze_admit(
         })
 }
 
+/// Whether a contract is on an index, a stock or neither: `"index"`,
+/// `"stock"` or `"other"`.
+#[pyfunction]
+fn freeze_contract_underlying(symbol: &str) -> PyResult<&'static str> {
+    freeze::contract_underlying(symbol)
+        .map(freeze::ContractUnderlying::code)
+        .map_err(order_error)
+}
+
+/// NSE's quantity-freeze file, read from its text: `{"NIFTY": 1800, ...}`.
+/// A file that does not fit raises `ValueError(code, line)`.
+#[pyfunction]
+fn freeze_parse_nse_file(text: &str) -> PyResult<BTreeMap<String, u64>> {
+    freeze::parse_nse_freeze_file(text)
+        .map(|file| file.limits().clone())
+        .map_err(|error| PyValueError::new_err((error.fault.code(), error.line)))
+}
+
 /// The three freeze tables: `{"nse_index": {"NIFTY": 1800, ...}, ...}`.
 #[pyfunction]
 fn freeze_tables() -> PyResult<BTreeMap<&'static str, BTreeMap<String, u64>>> {
@@ -503,6 +521,8 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(freeze_slices, module)?)?;
     module.add_function(wrap_pyfunction!(freeze_admit, module)?)?;
     module.add_function(wrap_pyfunction!(freeze_tables, module)?)?;
+    module.add_function(wrap_pyfunction!(freeze_contract_underlying, module)?)?;
+    module.add_function(wrap_pyfunction!(freeze_parse_nse_file, module)?)?;
     module.add_function(wrap_pyfunction!(lot_sizes, module)?)?;
     module.add_function(wrap_pyfunction!(lot_size, module)?)?;
     module.add_function(wrap_pyfunction!(expiry_weekdays, module)?)?;

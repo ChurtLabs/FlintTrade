@@ -1,12 +1,13 @@
 //! Property tests for `flinttrade_core::data`.
 
 use flinttrade_core::Decimal;
-use flinttrade_core::data::bar::{Bar, check_bar};
+use flinttrade_core::data::bar::{Bar, BarFault, check_bar};
 use flinttrade_core::data::fresh::{AgeFault, MAX_CLOCK_SKEW, check_age, check_bar_ready};
 use flinttrade_core::data::time::{
     BarInterval, EARLIEST_UNIX_SECONDS, LATEST_UNIX_SECONDS, bar_end, bar_open, from_unix_micros,
     instant_from_epoch, parse_instant, unix_micros,
 };
+use flinttrade_core::instrument::PriceSign;
 use flinttrade_core::ist::IstDateTime;
 use proptest::prelude::*;
 use time::{Duration, Time};
@@ -69,7 +70,29 @@ proptest! {
             volume: Some(trades.iter().map(|&(_, q)| Decimal::from(q)).sum()),
             oi: oi.map(Decimal::from),
         };
-        prop_assert_eq!(check_bar(&bar), Ok(()));
+        prop_assert_eq!(check_bar(&bar, PriceSign::Positive), Ok(()));
+        prop_assert_eq!(check_bar(&bar, PriceSign::Any), Ok(()));
+    }
+
+    #[test]
+    fn a_commodity_future_bar_may_cross_zero(
+        trades in prop::collection::vec((-10_000_000_i64..=10_000_000, 0_i64..=10_000), 1..100),
+    ) {
+        let price = |paise: i64| Decimal::new(paise, 2);
+        let (first, _) = trades[0];
+        let (last, _) = trades[trades.len() - 1];
+        let low = trades.iter().map(|&(p, _)| p).min().unwrap();
+        let bar = Bar {
+            open: price(first),
+            high: price(trades.iter().map(|&(p, _)| p).max().unwrap()),
+            low: price(low),
+            close: price(last),
+            volume: Some(trades.iter().map(|&(_, q)| Decimal::from(q)).sum()),
+            oi: None,
+        };
+        prop_assert_eq!(check_bar(&bar, PriceSign::Any), Ok(()));
+        let positive = if low > 0 { Ok(()) } else { Err(BarFault::PriceNotPositive) };
+        prop_assert_eq!(check_bar(&bar, PriceSign::Positive), positive);
     }
 
     #[test]

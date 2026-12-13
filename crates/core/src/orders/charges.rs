@@ -659,4 +659,34 @@ mod tests {
             Err(OrderError::UnknownProduct(_))
         ));
     }
+
+    #[test]
+    fn stt_is_rounded_per_fill_to_the_paisa() {
+        let on = time::macros::date!(2026 - 12 - 14);
+        let stt = |value: &str| {
+            calculate_leg(
+                ChargeExchange::Nse,
+                Segment::EquityIntraday,
+                value.parse().expect("decimal"),
+                Side::Sell,
+                on,
+                Decimal::ZERO,
+                0,
+            )
+            .expect("charges")
+            .stt
+        };
+        let paise = |text: &str| text.parse::<Decimal>().expect("decimal");
+        // Intraday sell STT is 0.025%: a fill worth 20 rupees owes half a
+        // paisa, which rounds half up to a whole paisa.
+        assert_eq!(stt("20"), paise("0.01"));
+        assert_eq!(stt("19.98"), paise("0.00"));
+        // Each fill rounds on its own: two fills of 20 rupees owe 2 paise,
+        // though one fill of 40 owes 1.
+        assert_eq!(stt("20") + stt("20"), paise("0.02"));
+        assert_eq!(stt("40"), paise("0.01"));
+        // Two places always, as the contract note writes it.
+        assert_eq!(stt("100000").scale(), 2);
+        assert_eq!(stt("100000"), paise("25.00"));
+    }
 }
