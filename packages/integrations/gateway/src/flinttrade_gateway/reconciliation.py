@@ -50,8 +50,11 @@ import json
 import math
 from dataclasses import asdict, dataclass, field as dataclass_field
 from datetime import datetime
+from decimal import Decimal
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Iterable, Mapping
+
+import flinttrade_native._native as native
 
 from flinttrade_core.exceptions import BrokerError
 
@@ -74,61 +77,6 @@ DISCREPANCY_QTY_MISMATCH = "qty_mismatch"
 DISCREPANCY_STATUS_MISMATCH = "status_mismatch"
 
 
-_ORDER_STATUS_ALIASES = {
-    "ACKED": "OPEN",
-    "ACKNOWLEDGED": "OPEN",
-    "AFTER_MARKET_ORDER_REQ_RECEIVED": "OPEN",
-    "AMO_REQ_RECEIVED": "OPEN",
-    "APPROVED": "OPEN",
-    "CREATED": "OPEN",
-    "NEW": "OPEN",
-    "OPEN": "OPEN",
-    "O_PENDING": "OPEN",
-    "PENDING": "OPEN",
-    "PLACED": "OPEN",
-    "PUT_ORDER_REQ_RECEIVED": "OPEN",
-    "SUBMITTED": "OPEN",
-    "TRANSIT": "OPEN",
-    "VALIDATION_PENDING": "OPEN",
-    "TRIGGER_PENDING": "TRIGGER_PENDING",
-    "TRIGGERED": "TRIGGERED",
-    "PARTIAL": "PARTIALLY_FILLED",
-    "PARTIAL_FILL": "PARTIALLY_FILLED",
-    "PARTIALLY_EXECUTED": "PARTIALLY_FILLED",
-    "PARTIALLY_FILLED": "PARTIALLY_FILLED",
-    "PARTIALLY_TRADED": "PARTIALLY_FILLED",
-    "PARTIALLY_FILLED_CANCELLED": "CANCELLED",
-    "PARTIALLY_FILLED_CANCELED": "CANCELLED",
-    "PARTIALLY_FILLED_EXPIRED": "EXPIRED",
-    "COMPLETE": "COMPLETE",
-    "COMPLETED": "COMPLETE",
-    "EXECUTED": "COMPLETE",
-    "FILLED": "COMPLETE",
-    "FULLY_EXECUTED": "COMPLETE",
-    "SUCCESS": "COMPLETE",
-    "TRADED": "COMPLETE",
-    "CANCEL_PENDING": "CANCEL_PENDING",
-    "CANCEL_REQ_RECEIVED": "CANCEL_PENDING",
-    "CANCEL_REQUESTED": "CANCEL_PENDING",
-    "CANCELLATION_PENDING": "CANCEL_PENDING",
-    "CANCELLATION_REQUESTED": "CANCEL_PENDING",
-    "CANCELED": "CANCELLED",
-    "CANCELLED": "CANCELLED",
-    "DELETED": "CANCELLED",
-    "DISABLED": "CANCELLED",
-    "CLOSED": "CLOSED",
-    "DELIVERY_AWAITED": "DELIVERY_AWAITED",
-    "MODIFICATION_REQUESTED": "MODIFICATION_PENDING",
-    "MODIFY_PENDING": "MODIFICATION_PENDING",
-    "MODIFY_VALIDATION_PENDING": "MODIFICATION_PENDING",
-    "EXPIRED": "EXPIRED",
-    "FAILED": "REJECTED",
-    "FAILURE": "REJECTED",
-    "REJECTED": "REJECTED",
-    "NA": "UNKNOWN",
-    "N_A": "UNKNOWN",
-    "UNKNOWN": "UNKNOWN",
-}
 
 _ROW_FIELDS = (
     "orderid",
@@ -381,21 +329,28 @@ def normalise_order_status(
         return "UNKNOWN"
     if not text:
         return "UNKNOWN"
-    key = text.upper().replace("-", "_").replace("/", "_")
-    key = "_".join(key.split())
-    while "__" in key:
-        key = key.replace("__", "_")
-    canonical = _ORDER_STATUS_ALIASES.get(key, "UNKNOWN")
-    if canonical != "OPEN":
-        return canonical
+    requested, filled = _whole_quantities(quantity, filled_quantity)
+    return native.order_status(text, requested, filled)
+
+
+def _whole_quantities(quantity: Any, filled_quantity: Any) -> tuple[int, int]:
+    """The two quantities as integers in the same unit, for the Rust status map.
+
+    Fractional quantities are scaled together, so ``filled < quantity`` reads
+    the same. Anything unreadable or not finite counts as no evidence (0, 0).
+    """
     try:
-        requested = float(quantity)
-        filled = float(filled_quantity)
+        pair = (Decimal(str(float(quantity))), Decimal(str(float(filled_quantity))))
     except Exception:
-        return canonical
-    if math.isfinite(requested) and math.isfinite(filled) and 0 < filled < requested:
-        return "PARTIALLY_FILLED"
-    return canonical
+        return 0, 0
+    if not all(part.is_finite() for part in pair):
+        return 0, 0
+    places = max(0, *(-int(part.as_tuple().exponent) for part in pair))
+    scale = Decimal(10) ** min(places, 9)
+    whole = (int(pair[0] * scale), int(pair[1] * scale))
+    if any(abs(part) >= 2**62 for part in whole):
+        return 0, 0
+    return whole
 
 
 def _qty(row: Mapping[str, Any], key: str = "quantity") -> float:

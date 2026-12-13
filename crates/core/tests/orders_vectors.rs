@@ -1,5 +1,7 @@
-//! Replays the golden vectors recorded from today's Python
-//! (`scripts/record_core_vectors/orders.py`) against `flinttrade_core::orders`.
+//! Replays the golden vectors recorded from the Python order maths (by a
+//! recorder since deleted with those Python copies) against
+//! `flinttrade_core::orders`. The vectors stay as the record of what the
+//! Python answered.
 //!
 //! Every vector must match, except the inputs where the Rust fails closed and
 //! the Python falls back; those are listed here by name and in the

@@ -198,6 +198,7 @@ class _LifecycleStore:
             "status": "PENDING_ROUTER_CLEAR",
         }
 
+
 class _BlockingLimiter:
     """Hold a write after verification so callers can mutate their objects."""
 
@@ -240,14 +241,16 @@ def _router(
     read_only: bool = False,
     consume_gate=None,
     rate_limiter=None,
-    lifecycle_store=None, backend_lease_factory
+    lifecycle_store=None,
+    backend_lease_factory,
 ) -> BrokerRouter:
     return BrokerRouter(
         {"dhan": adapter},
         lambda _ctx, _aid, _acct: _session(read_only=read_only),
         consume_gate=consume_gate,
         rate_limiter=rate_limiter,
-        lifecycle_store=lifecycle_store, backend_lease_proof=backend_lease_factory()
+        lifecycle_store=lifecycle_store,
+        backend_lease_proof=backend_lease_factory(),
     )
 
 
@@ -334,8 +337,7 @@ async def test_adapter_exception_after_invocation_is_recorded_as_unknown_outcome
 
 @pytest.mark.parametrize("operation", ["place_order", "modify_order", "cancel_order"])
 async def test_direct_adapter_cancellation_is_durably_recorded_as_unknown_outcome(
-    operation: str,
-    tmp_path, *, backend_lease_factory
+    operation: str, tmp_path, *, backend_lease_factory
 ) -> None:
     adapter = _CancellingAdapter()
     lifecycle = OrderLifecycleLedger(ledger_path=tmp_path / "order-lifecycle.sqlite3")
@@ -403,10 +405,7 @@ async def test_direct_adapter_cancellation_is_durably_recorded_as_unknown_outcom
     ],
 )
 async def test_extended_adapter_cancellation_is_durably_recorded_as_unknown_outcome(
-    verb: str,
-    payload: dict[str, object],
-    intent_source: str | None,
-    tmp_path, *, backend_lease_factory
+    verb: str, payload: dict[str, object], intent_source: str | None, tmp_path, *, backend_lease_factory
 ) -> None:
     adapter = _CancellingAdapter()
     lifecycle = OrderLifecycleLedger(ledger_path=tmp_path / "order-lifecycle.sqlite3")
@@ -430,20 +429,25 @@ async def test_extended_adapter_cancellation_is_durably_recorded_as_unknown_outc
     assert attempts[0]["error_kind"] == "CancelledError"
 
 
-async def test_post_invocation_ledger_failure_returns_ack_but_blocks_next_normal_write(*, backend_lease_factory) -> None:
+async def test_post_invocation_ledger_failure_returns_ack_but_blocks_next_normal_write(
+    *, backend_lease_factory
+) -> None:
     events: list[str] = []
     lifecycle = _LifecycleStore(events, acknowledge_error=OSError("disk full"))
     adapter = _SequencedAdapter(events)
     router = _router(adapter, lifecycle_store=lifecycle, backend_lease_factory=backend_lease_factory)
     order = _order()
 
-    assert await router.place_order(
-        _request_ctx(),
-        adapter_id="dhan",
-        account_id="acct-1",
-        order=order,
-        safety_ctx=_mint(order, backend_lease_factory=backend_lease_factory),
-    ) == "BROKER-OID-1"
+    assert (
+        await router.place_order(
+            _request_ctx(),
+            adapter_id="dhan",
+            account_id="acct-1",
+            order=order,
+            safety_ctx=_mint(order, backend_lease_factory=backend_lease_factory),
+        )
+        == "BROKER-OID-1"
+    )
 
     lifecycle.acknowledge_error = None
     with pytest.raises(SafetyBypassError, match="lifecycle ledger"):
@@ -512,13 +516,16 @@ async def test_router_clears_only_the_exact_durably_resolved_lifecycle_fault(*, 
         attempt_id="ATTEMPT-1",
         selector="dhan:other",
     )
-    assert await router.place_order(
-        _request_ctx(),
-        adapter_id="dhan",
-        account_id="acct-1",
-        order=order,
-        safety_ctx=_mint(order, backend_lease_factory=backend_lease_factory),
-    ) == "BROKER-OID-1"
+    assert (
+        await router.place_order(
+            _request_ctx(),
+            adapter_id="dhan",
+            account_id="acct-1",
+            order=order,
+            safety_ctx=_mint(order, backend_lease_factory=backend_lease_factory),
+        )
+        == "BROKER-OID-1"
+    )
 
 
 async def test_place_order_dispatches_detached_snapshot_after_throttle(*, backend_lease_factory) -> None:
@@ -558,6 +565,7 @@ async def test_place_order_dispatches_detached_snapshot_after_throttle(*, backen
 async def test_rate_limiter_throttle_runs_before_dispatch(*, backend_lease_factory) -> None:
     """The router throttles BELOW the gate — acquire() runs after verify, before
     the broker call, and can only delay (never bypass) a dispatch."""
+
     class _SpyLimiter:
         def __init__(self) -> None:
             self.acquired: list[tuple[str, str, str | None]] = []
@@ -570,7 +578,8 @@ async def test_rate_limiter_throttle_runs_before_dispatch(*, backend_lease_facto
     router = BrokerRouter(
         {"dhan": adapter},
         lambda _ctx, _aid, _acct: _session(),
-        rate_limiter=limiter, backend_lease_proof=backend_lease_factory()
+        rate_limiter=limiter,
+        backend_lease_proof=backend_lease_factory(),
     )
     order = _order()
     ctx = _mint(order, backend_lease_factory=backend_lease_factory)
@@ -584,14 +593,13 @@ async def test_place_order_rejects_adapter_mismatch(*, backend_lease_factory) ->
     adapter = _FakeAdapter()
     router = BrokerRouter(
         {"dhan": adapter, "upstox": adapter},
-        lambda _ctx, _aid, _acct: _session(), backend_lease_proof=backend_lease_factory()
+        lambda _ctx, _aid, _acct: _session(),
+        backend_lease_proof=backend_lease_factory(),
     )
     order = _order()
     ctx = _mint(order, adapter_id="dhan", backend_lease_factory=backend_lease_factory)
     with pytest.raises(SafetyBypassError, match="verification failed"):
-        await router.place_order(
-            _request_ctx(), adapter_id="upstox", account_id="acct-1", order=order, safety_ctx=ctx
-        )
+        await router.place_order(_request_ctx(), adapter_id="upstox", account_id="acct-1", order=order, safety_ctx=ctx)
     assert adapter.placed == []
 
 
@@ -601,9 +609,7 @@ async def test_place_order_rejects_consumed_gate(*, backend_lease_factory) -> No
     order = _order()
     ctx = _mint(order, backend_lease_factory=backend_lease_factory)
     with pytest.raises(SafetyBypassError, match="already consumed"):
-        await router.place_order(
-            _request_ctx(), adapter_id="dhan", account_id="acct-1", order=order, safety_ctx=ctx
-        )
+        await router.place_order(_request_ctx(), adapter_id="dhan", account_id="acct-1", order=order, safety_ctx=ctx)
     assert adapter.placed == []
 
 
@@ -613,9 +619,7 @@ async def test_place_order_rejects_read_only_session(*, backend_lease_factory) -
     order = _order()
     ctx = _mint(order, backend_lease_factory=backend_lease_factory)
     with pytest.raises(SafetyBypassError, match="read-only"):
-        await router.place_order(
-            _request_ctx(), adapter_id="dhan", account_id="acct-1", order=order, safety_ctx=ctx
-        )
+        await router.place_order(_request_ctx(), adapter_id="dhan", account_id="acct-1", order=order, safety_ctx=ctx)
     assert adapter.placed == []
 
 
@@ -633,13 +637,12 @@ async def test_gate_consumed_exactly_once(*, backend_lease_factory) -> None:
     router = _router(adapter, consume_gate=consume, backend_lease_factory=backend_lease_factory)
     order = _order()
     ctx = _mint(order, backend_lease_factory=backend_lease_factory)
-    assert await router.place_order(
-        _request_ctx(), adapter_id="dhan", account_id="acct-1", order=order, safety_ctx=ctx
-    ) == "BROKER-OID-1"
+    assert (
+        await router.place_order(_request_ctx(), adapter_id="dhan", account_id="acct-1", order=order, safety_ctx=ctx)
+        == "BROKER-OID-1"
+    )
     with pytest.raises(SafetyBypassError, match="already consumed"):
-        await router.place_order(
-            _request_ctx(), adapter_id="dhan", account_id="acct-1", order=order, safety_ctx=ctx
-        )
+        await router.place_order(_request_ctx(), adapter_id="dhan", account_id="acct-1", order=order, safety_ctx=ctx)
     assert adapter.placed == [order]
 
 
@@ -706,14 +709,15 @@ async def test_modify_order_dispatches_only_signed_detached_values_after_throttl
     ],
 )
 async def test_modify_order_rejects_unsigned_compatibility_values_before_gate_consumption(
-    order: dict[str, object],
-    order_id: str,
-    changes: dict[str, object],
-    match: str, *, backend_lease_factory
+    order: dict[str, object], order_id: str, changes: dict[str, object], match: str, *, backend_lease_factory
 ) -> None:
     consumed: list[str] = []
     adapter = _FakeAdapter()
-    router = _router(adapter, consume_gate=lambda gate_id: consumed.append(gate_id) or True, backend_lease_factory=backend_lease_factory)
+    router = _router(
+        adapter,
+        consume_gate=lambda gate_id: consumed.append(gate_id) or True,
+        backend_lease_factory=backend_lease_factory,
+    )
     ctx = _mint(order, backend_lease_factory=backend_lease_factory)
 
     with pytest.raises(SafetyBypassError, match=match):
@@ -867,13 +871,15 @@ async def test_normal_cancel_does_not_run_emergency_preflight(*, backend_lease_f
     ],
 )
 async def test_cancel_order_rejects_invalid_signed_identity_before_gate_consumption(
-    order: dict[str, object],
-    order_id: str,
-    match: str, *, backend_lease_factory
+    order: dict[str, object], order_id: str, match: str, *, backend_lease_factory
 ) -> None:
     consumed: list[str] = []
     adapter = _FakeAdapter()
-    router = _router(adapter, consume_gate=lambda gate_id: consumed.append(gate_id) or True, backend_lease_factory=backend_lease_factory)
+    router = _router(
+        adapter,
+        consume_gate=lambda gate_id: consumed.append(gate_id) or True,
+        backend_lease_factory=backend_lease_factory,
+    )
     ctx = _mint(order, backend_lease_factory=backend_lease_factory)
 
     with pytest.raises(SafetyBypassError, match=match):
@@ -919,7 +925,10 @@ class _ExchangeSpyLimiter:
 async def _place(router: BrokerRouter, exchange: str, *, backend_lease_factory) -> str:
     order = types.SimpleNamespace(symbol="NIFTY26DEC24000CE", quantity=65, side="BUY", exchange=exchange)
     return await router.place_order(
-        _request_ctx(), adapter_id="dhan", account_id="acct-1", order=order,
+        _request_ctx(),
+        adapter_id="dhan",
+        account_id="acct-1",
+        order=order,
         safety_ctx=_mint(order, backend_lease_factory=backend_lease_factory),
     )
 
@@ -927,15 +936,24 @@ async def _place(router: BrokerRouter, exchange: str, *, backend_lease_factory) 
 async def _modify(router: BrokerRouter, order_id: str, *, backend_lease_factory) -> None:
     order = {"_op": "modify", "order_id": order_id, "price": "100"}
     await router.modify_order(
-        _request_ctx(), adapter_id="dhan", account_id="acct-1", order=order, order_id=order_id,
-        changes={"price": "100"}, safety_ctx=_mint(order, backend_lease_factory=backend_lease_factory),
+        _request_ctx(),
+        adapter_id="dhan",
+        account_id="acct-1",
+        order=order,
+        order_id=order_id,
+        changes={"price": "100"},
+        safety_ctx=_mint(order, backend_lease_factory=backend_lease_factory),
     )
 
 
 async def _cancel(router: BrokerRouter, order_id: str, *, backend_lease_factory) -> None:
     order = {"_op": "cancel", "order_id": order_id}
     await router.cancel_order(
-        _request_ctx(), adapter_id="dhan", account_id="acct-1", order=order, order_id=order_id,
+        _request_ctx(),
+        adapter_id="dhan",
+        account_id="acct-1",
+        order=order,
+        order_id=order_id,
         safety_ctx=_mint(order, backend_lease_factory=backend_lease_factory),
     )
 
@@ -979,9 +997,7 @@ async def test_cancel_of_an_unknown_order_spends_both_nse_and_bse(*, backend_lea
     assert order_buckets == {"NSE": pytest.approx(9.0), "BSE": pytest.approx(9.0)}
 
 
-async def test_live_modify_and_cancel_throttle_refusals_use_action_messages(
-    *, backend_lease_factory
-) -> None:
+async def test_live_modify_and_cancel_throttle_refusals_use_action_messages(*, backend_lease_factory) -> None:
     class _RefuseLimiter:
         def admit_order(self, broker_id: str, *, exchange=None, action: str = "place") -> None:
             raise order_rate_exceeded(action=action)
@@ -1018,9 +1034,7 @@ async def test_live_modify_and_cancel_throttle_refusals_use_action_messages(
     assert adapter.cancelled == []
 
 
-async def test_dhan_order_budget_names_the_refused_action_and_never_refuses_a_cancel(
-    *, backend_lease_factory
-) -> None:
+async def test_dhan_order_budget_names_the_refused_action_and_never_refuses_a_cancel(*, backend_lease_factory) -> None:
     adapter = _FakeAdapter()
     router = _router(adapter, backend_lease_factory=backend_lease_factory)
     for _ in range(10):

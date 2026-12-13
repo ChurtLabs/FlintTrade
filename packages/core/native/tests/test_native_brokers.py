@@ -1,19 +1,19 @@
 """The Rust broker field mappings answer as the golden vectors say.
 
 The vectors under ``crates/core/tests/vectors/brokers/`` hold, for every case,
-what today's Python adapter answers and what the Rust port answers. This test
-checks both halves: the native module gives the recorded Rust answer, and a
-fresh run of the Python adapters still gives the recorded Python answer, so a
-change on either side shows up here. Where the two deliberately differ, the
-case names a row of the Known-failures register in docs/RUST.md.
+what the Python adapter answered before the cut-over and what the Rust port
+answers. The adapters now call the Rust port, so the recorder that ran the
+Python copies is gone and the vectors are fixed. This test checks the native
+module gives the recorded Rust answer, and that every case where the two
+differ names a row of the Known-failures register in docs/RUST.md. The
+gateway's ``test_native_vector_parity.py`` checks the adapters still send the
+recorded Python value wherever no row applies.
 """
 
 from __future__ import annotations
 
-import importlib.util
 import json
 from pathlib import Path
-from types import ModuleType
 from typing import Any
 
 import flinttrade_native
@@ -23,20 +23,11 @@ pytestmark = pytest.mark.unit
 
 ROOT = Path(__file__).resolve().parents[4]
 VECTORS = ROOT / "crates" / "core" / "tests" / "vectors" / "brokers"
-RECORDER = ROOT / "scripts" / "record_core_vectors" / "brokers.py"
 BROKERS = ["dhan", "upstox", "kotakneo", "indmoney", "deltaexchange", "groww"]
 
 
 def _load(broker: str) -> dict[str, Any]:
     return json.loads((VECTORS / f"{broker}.json").read_text("utf-8"))
-
-
-def _recorder() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("record_broker_vectors", RECORDER)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def _native(broker: str, op: str, args: list[str]) -> Any:
@@ -61,14 +52,6 @@ def test_native_answers_match_the_vectors(broker: str) -> None:
         if (got := _native(broker, case["op"], case["args"])) != case["expected"]
     ]
     assert not mismatches, mismatches[:10]
-
-
-def test_python_adapters_still_answer_as_recorded() -> None:
-    fresh = _recorder().record()
-    assert sorted(fresh) == sorted(BROKERS)
-    for broker in BROKERS:
-        recorded = _load(broker)
-        assert fresh[broker] == recorded, f"{broker} vectors are stale: run {recorded['recorder']}"
 
 
 def test_every_disagreement_names_a_register_row() -> None:

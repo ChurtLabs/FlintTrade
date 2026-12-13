@@ -175,7 +175,7 @@ def test_unwitnessed_attempt_cannot_own_native_fills(bound: Callable[..., Any], 
     handle = bound(SyntheticAdapter([richer_trade(trade_date=date)]))
     ledger = OrderLifecycleLedger(ledger_path=tmp_path / "legacy.sqlite")
     attempt = ledger.prepare_dispatch(adapter_id="dhan", account_id="AliasCase", operation="place_order",
-        request_context=handle.context[0], payload=dict(symbol="SYNTHETIC-OPTION", exchange="NFO",
+        request_context=handle.context[0], payload=dict(symbol="RELIANCE26DEC1500CE", exchange="NFO",
         product="NRML", action="BUY", quantity=2, price=12.5), observed_at=datetime(2026, 10, 23, tzinfo=UTC))
     ledger.mark_invoked(attempt)
     ledger.acknowledge(attempt, "OrderAa")
@@ -212,7 +212,7 @@ def _writer(handle: Any, adapter: Any, ledger: Any, proof: Any) -> Any:
     router = BrokerRouter({handle.selector.adapter_id: adapter}, _provider(handle),
         consume_gate=SafetyGate().consume, lifecycle_store=ledger, backend_lease_proof=proof)
     context = replace(handle.context[0], mode="live")
-    order = Order(symbol="SYNTHETIC-OPTION", action="BUY", exchange="NFO", product="NRML",
+    order = Order(symbol="RELIANCE26DEC1500CE", action="BUY", exchange="NFO", product="NRML",
                   quantity="2", price="12.5", pricetype="LIMIT")
     signed = SafetyContext.mint(order, mode="live", user_jti=context.jti, actor_type="human",
         adapter_id=handle.selector.adapter_id, account_id="AliasCase", backend_lease_proof=proof)
@@ -439,7 +439,7 @@ def test_unscoped_cumulative_rows_cannot_spend_native_fills(
                    native_account=native_account)
     ledger = OrderLifecycleLedger(ledger_path=tmp_path / "cumulative.sqlite")
     ledger.record_broker_snapshot(adapter_id="dhan", account_id="AliasCase", orders=[dict(
-        orderid="OrderAa", symbol="SYNTHETIC-OPTION", exchange="NFO", product="NRML", action="BUY",
+        orderid="OrderAa", symbol="RELIANCE26DEC1500CE", exchange="NFO", product="NRML", action="BUY",
         status="PARTIALLY_FILLED", quantity="2", filled_quantity="1", price="12.5")],
         positions=[], holdings=[], observed_at=datetime.now(UTC))
     snapshot = asyncio.run(ledger.refresh_observations(handle.owner, handle.port))

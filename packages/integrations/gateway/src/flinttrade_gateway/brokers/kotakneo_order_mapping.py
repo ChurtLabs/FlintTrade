@@ -10,14 +10,34 @@ funds, holdings, session and account checks remain separate integration gates.
 from collections.abc import Mapping
 from decimal import Decimal, InvalidOperation
 
+from ._native_map import (
+    EXCHANGES,
+    ORDER_TYPES,
+    PRODUCTS,
+    SIDES,
+    VALIDITIES,
+    BrokerValueRefused,
+    accepts,
+    mapped_one,
+    outbound_table,
+)
+
+_BROKER = "kotakneo"
+
 SCHEMA_ID = "kotak-public-v3-order-parameters-2026-10-06"
 
-_ACTIONS = {"BUY": "B", "SELL": "S"}
-_EXCHANGES = {"NSE": "nse_cm", "BSE": "bse_cm", "NFO": "nse_fo", "BFO": "bse_fo", "MCX": "mcx_fo"}
-_TYPES = {"MARKET": "MKT", "LIMIT": "L", "SL": "SL", "SL-M": "SL-M"}
-_WIRE_TYPES = {"MKT": "MKT", "L": "L", "SL": "SL", "SL-M": "SL-M"}
-_PRODUCTS = {value: value for value in ("MIS", "CNC", "NRML", "MTF")}
-_VALIDITIES = {"DAY": "DAY", "IOC": "IOC"}
+# FlintTrade code -> Kotak code, answered by the Rust core (flinttrade_native).
+_ACTIONS = outbound_table(_BROKER, "to_side", SIDES)
+_EXCHANGES = outbound_table(_BROKER, "to_order_exchange", EXCHANGES)
+_TYPES = outbound_table(_BROKER, "to_order_type", ORDER_TYPES)
+_WIRE_TYPES = {code: code for code in _TYPES.values()}
+_PRODUCTS = outbound_table(_BROKER, "to_product", PRODUCTS)
+# Validities NEO takes on its cash segment; MCX narrows them per segment below.
+_VALIDITIES = {
+    code: mapped_one(_BROKER, "to_validity", code, "NSE")
+    for code in VALIDITIES
+    if accepts(_BROKER, "to_validity", code, "NSE")
+}
 _VARIETIES = {"regular": "NO", "amo": "YES"}
 _COMMON = {"quantity", "price", "trigger_price", "disclosed_quantity", "validity", "variety"}
 _PLACE = _COMMON | {"action", "exchange", "pricetype", "product"}
@@ -58,7 +78,7 @@ def _number(value: object, field: str, *, integral: bool = False, positive: bool
         raise ValueError(f"{field} exceeds 64 digits")
     try:
         number = value if isinstance(value, Decimal) else Decimal(str(value))
-    except (InvalidOperation, ValueError):
+    except InvalidOperation, ValueError:
         raise ValueError(f"{field} must be numeric") from None
     if not number.is_finite() or number < 0 or (positive and number == 0):
         raise ValueError(f"{field} must be finite and {'positive' if positive else 'nonnegative'}")
@@ -156,18 +176,6 @@ def modify_parameters(order_id: str, changes: Mapping[str, object]) -> dict[str,
     return result
 
 
-# Observation vocabulary is deliberately independent of outbound eligibility.
-# Sources: public docs/functions/orders/{order_report,order_history,trade_report}.md
-# on 2026-10-06. No execution/position authority follows from these projections.
-_STATES = {
-    "COMPLETE": "FILLED",
-    "TRADED": "FILLED",
-    "CANCELLED": "CANCELLED",
-    "REJECTED": "REJECTED",
-    "OPEN": "WORKING",
-    "CANCEL_PENDING": "CANCEL_PENDING",
-    "CANCEL_REQUESTED": "CANCEL_PENDING",
-}
 _OBSERVATION_TEXT = {
     "broker_product": ("prod", "broker_product"),
     "trading_symbol": ("trdSym", "trading_symbol"),
@@ -184,7 +192,14 @@ _OBSERVATION_TEXT = {
 
 def attempt_state(status: object) -> str:
     """Classify only exact status tokens; no substring or position inference."""
-    return _STATES.get(status.strip().upper(), "UNKNOWN") if isinstance(status, str) else "UNKNOWN"
+    # The Rust core classifies the documented status tokens
+    # (order_report, order_history, trade_report); anything else is UNKNOWN.
+    if not isinstance(status, str):
+        return "UNKNOWN"
+    try:
+        return mapped_one(_BROKER, "attempt_state", status.strip().upper())
+    except BrokerValueRefused:
+        return "UNKNOWN"
 
 
 def _populated(value: object) -> bool:

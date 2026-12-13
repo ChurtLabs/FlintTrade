@@ -317,3 +317,18 @@ def test_ordinary_mutations_refuse_unsafe_or_non_string_ids(identifier) -> None:
         mapping.to_modify_payload(identifier, {"pricetype": "LIMIT"}, segment="CASH")
     with pytest.raises(BrokerError):
         mapping.to_cancel_payload(identifier, segment="CASH")
+
+
+def test_a_side_groww_does_not_send_is_refused() -> None:
+    # Signed off (brokers-raw-passthrough): a side such as B is not passed through.
+    row = {"exchange": "NSE", "segment": "CASH", "order_status": "OPEN", "order_type": "LIMIT"}
+    assert mapping.from_order({**row, "transaction_type": "sell"})["action"] == "SELL"
+    with pytest.raises(BrokerReadResponseInvalid):
+        mapping.from_order({**row, "transaction_type": "B"})
+
+
+@pytest.mark.parametrize("alias", ["traded", "complete", "pending", "partial", "canceled", "expired", "closed"])
+def test_another_brokers_status_alias_reads_unknown(alias: str) -> None:
+    # Signed off (shared-status-aliases): only Groww's documented statuses are read.
+    row = {"exchange": "NSE", "segment": "CASH", "order_type": "LIMIT", "order_status": alias}
+    assert mapping.from_order(row)["status"] == "UNKNOWN"

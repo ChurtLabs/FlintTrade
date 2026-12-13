@@ -423,11 +423,11 @@ class DhanAdapter(BrokerAdapter):
         return _build_dhan_login(client_id)
 
     def _resolve_security(self, symbol: str, exchange: str) -> str:
-        key = str(symbol).upper()
-        if key in M.INDEX_SECURITY_IDS:
+        index_id = M.index_security_id(str(symbol))
+        if index_id:
             if str(exchange).upper() in {"NFO", "BFO"}:
                 raise M.DhanMappingError("Dhan derivatives require an exact contract, not a bare underlying")
-            return M.INDEX_SECURITY_IDS[key][0]
+            return index_id
         if self._security_resolver is not None:
             return str(self._security_resolver(symbol, exchange))
         raise BrokerError(
@@ -1710,7 +1710,12 @@ class DhanAdapter(BrokerAdapter):
         if canonical_filled is not None and canonical_filled > canonical_quantity:
             raise M.DhanMappingError(f"Active Dhan {family} row has inconsistent filled quantity")
         raw_pricetype = _optional_safety_text(pricetype).strip().upper()
-        canonical_pricetype = M.DHAN_TO_ORDER_TYPE.get(raw_pricetype, raw_pricetype)
+        # Rows carry either the canonical price type or Dhan's own spelling.
+        canonical_pricetype = (
+            raw_pricetype
+            if raw_pricetype in {"MARKET", "LIMIT", "SL", "SL-M"}
+            else M.order_type_from_dhan(raw_pricetype)
+        )
         if canonical_pricetype not in {"MARKET", "LIMIT", "SL", "SL-M"}:
             raise M.DhanMappingError(f"Active Dhan {family} row has an invalid price type")
         canonical_disclosed = _optional_safety_number(
@@ -2030,7 +2035,7 @@ class DhanAdapter(BrokerAdapter):
                 raise M.DhanMappingError("Dhan conditional safety mapping needs a security resolver")
             identity = M.reverse_security_id(self._security_resolver, security_id, exchange_segment)
             product_type = str(leg.get("productType") or "").strip().upper()
-            product = M.DHAN_TO_PRODUCT.get(product_type, product_type)
+            product = M.product_from_dhan(product_type)
             order_type = str(leg.get("orderType") or "").strip().upper()
             order_id = f"{alert_id}:{index}"
             rows.append(
@@ -2045,7 +2050,7 @@ class DhanAdapter(BrokerAdapter):
                     product=product,
                     quantity=leg.get("quantity"),
                     filled_quantity=None,
-                    pricetype=M.DHAN_TO_ORDER_TYPE.get(order_type, order_type),
+                    pricetype=M.order_type_from_dhan(order_type),
                     price=leg.get("price"),
                     trigger_price=leg.get("triggerPrice"),
                     instrument_id=security_id,
@@ -2602,9 +2607,9 @@ class DhanAdapter(BrokerAdapter):
             if not instrument_id:
                 raise BrokerError("Dhan option position lacks authoritative contract identity")
             if exchange == "NFO":
-                underlying_exchange = "NSE_INDEX" if underlying.upper() in M.INDEX_SYMBOLS else "NSE"
+                underlying_exchange = "NSE_INDEX" if M.is_index_symbol(underlying) else "NSE"
             elif exchange == "BFO":
-                underlying_exchange = "BSE_INDEX" if underlying.upper() in M.INDEX_SYMBOLS else "BSE"
+                underlying_exchange = "BSE_INDEX" if M.is_index_symbol(underlying) else "BSE"
             else:
                 raise BrokerError(f"Dhan option-chain Greeks are unavailable for {exchange}")
             try:
@@ -2951,7 +2956,7 @@ class DhanAdapter(BrokerAdapter):
         # Rolling historical options address an underlying, not a listed
         # executable derivative. Keep this read-only endpoint's old contract
         # without restoring the underlying shortcut in order resolution.
-        if symbol.upper() in M.INDEX_SECURITY_IDS:
+        if M.index_security_id(symbol):
             exchange = "BSE_INDEX" if exchange.upper() == "BFO" else "NSE_INDEX"
         security_id = str(req.get("security_id") or self._resolve_security(symbol, exchange))
         kwargs = M.to_expired_options_kwargs(req, security_id)

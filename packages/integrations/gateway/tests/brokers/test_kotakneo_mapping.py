@@ -1927,3 +1927,14 @@ def test_market_data_rejects_non_ascii_surrogate_and_unbounded_numeric_values(va
             sdk_exchange="nse_fo",
             requested_expiry="2026-06-23",
         )
+
+
+def test_emergency_segment_read_is_case_sensitive() -> None:
+    # The emergency paths take NEO's segment exactly as NEO spells it.
+    from flinttrade_gateway.brokers import kotakneo_mapping
+
+    assert kotakneo_mapping.known_exchange("nse_cm") == "NSE"
+    assert kotakneo_mapping.known_exchange("bcs-fo") == "BCD"
+    assert kotakneo_mapping.known_exchange("NSE_CM") is None
+    assert kotakneo_mapping.known_exchange("Mcx_Fo") is None
+    assert kotakneo_mapping.known_exchange("nse_index") is None

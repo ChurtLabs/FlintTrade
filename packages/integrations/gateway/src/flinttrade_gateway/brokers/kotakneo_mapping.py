@@ -26,59 +26,94 @@ from typing import Any
 from flinttrade_core.broker_read_port import BrokerReadResponseInvalid
 from flinttrade_core.exceptions import BrokerError
 
+from ._native_map import (
+    EXCHANGES,
+    ORDER_TYPES,
+    PRODUCTS,
+    SIDES,
+    BrokerValueRefused,
+    accepts,
+    mapped_one,
+    outbound_table,
+    read_value,
+)
 from .kotakneo_contracts import is_selected_option_symbol
 from .kotakneo_sdk import validate_read_envelope
 
-# Exchange -> NEO exchange-segment code (from settings.exchange_segment).
-EXCHANGE_TO_KOTAK = {
-    "NSE": "nse_cm",
-    "BSE": "bse_cm",
-    "NFO": "nse_fo",
-    "BFO": "bse_fo",
-    "CDS": "cde_fo",
-    "BCD": "bcs-fo",
-    "MCX": "mcx_fo",
-    # native broker/terminal index convention: NEO has no separate index segment —
-    # index quotes ride the cash segments. Without these entries the
-    # ex.lower() fallback emitted the invalid segment "nse_index".
-    "NSE_INDEX": "nse_cm",
-    "BSE_INDEX": "bse_cm",
-}
+BROKER = "kotakneo"
+
+# The code tables below come from the Rust core (``flinttrade_core::brokers::kotakneo``)
+# through ``flinttrade_native.broker_map``; payload builders keep the dictionaries.
+
+# Exchange -> NEO exchange-segment code. NEO has no separate index segment:
+# index quotes ride the cash segments.
+EXCHANGE_TO_KOTAK = outbound_table(BROKER, "to_exchange", EXCHANGES)
 # Segments with an exact v3 order path. Currency segments remain in the read
 # map above so historical broker rows can still be decoded, but cannot be used
 # to mint a new order or margin request.
-ORDER_EXCHANGES = frozenset({"NSE", "BSE", "NFO", "BFO", "MCX"})
-# Reverse map built from the FIRST occurrence of each segment so the primary
-# NSE/BSE rows win over the *_INDEX aliases added after them.
-KOTAK_TO_EXCHANGE: dict[str, str] = {}
-for _ft_exchange, _kotak_segment in EXCHANGE_TO_KOTAK.items():
-    KOTAK_TO_EXCHANGE.setdefault(_kotak_segment, _ft_exchange)
+ORDER_EXCHANGES = frozenset(outbound_table(BROKER, "to_order_exchange", EXCHANGES))
 
 # Placement-specific canonical codes at SDK pin 9a37488 (settings.py L77-80).
 # Serialisation does not certify any segment/instrument/account eligibility.
-PRODUCT_TO_KOTAK = {"MIS": "MIS", "CNC": "CNC", "NRML": "NRML", "MTF": "MTF"}
+PRODUCT_TO_KOTAK = outbound_table(BROKER, "to_product", PRODUCTS)
 _MODIFY_V3_PRODUCTS = frozenset({"MIS", "CNC", "NRML"})
-# Preserve the legacy reverse aliases and the distinct raw broker_product.
-KOTAK_TO_PRODUCT = {
-    "MIS": "MIS",
-    "INTRADAY": "MIS",
-    "CO": "MIS",
-    "BO": "MIS",
-    "CNC": "CNC",
-    "NRML": "NRML",
-    "MTF": "NRML",
-}
 
 # FlintTrade pricetype -> NEO order_type code (settings.order_type).
-ORDER_TYPE_TO_KOTAK = {"MARKET": "MKT", "LIMIT": "L", "SL": "SL", "SL-M": "SL-M"}
-KOTAK_TO_ORDER_TYPE = {"MKT": "MARKET", "L": "LIMIT", "SL": "SL", "SL-M": "SL-M"}
+ORDER_TYPE_TO_KOTAK = outbound_table(BROKER, "to_order_type", ORDER_TYPES)
 
 # NEO transaction type is single-letter.
-SIDE_TO_KOTAK = {"BUY": "B", "SELL": "S"}
-KOTAK_TO_SIDE = {"B": "BUY", "S": "SELL"}
+SIDE_TO_KOTAK = outbound_table(BROKER, "to_side", SIDES)
 
-# Order validity codes in the current public docs and pinned SDK validation.
-VALIDITY_ALLOWED = frozenset({"DAY", "IOC"})
+
+def exchange_from_segment(segment: object) -> str:
+    """FlintTrade exchange for a NEO segment (``nse_cm`` ...); blank stays blank."""
+    return read_value(BROKER, "from_exchange", segment)
+
+
+def known_exchange(segment: object) -> str | None:
+    """FlintTrade exchange for a NEO segment exactly as NEO spells it, or ``None``.
+
+    The emergency paths match the segment case-sensitively, as NEO sends it
+    (``nse_cm``, ``bcs-fo``): ``NSE_CM`` is not a segment there. ``None`` also
+    when Rust does not know the segment.
+    """
+    text = "" if segment is None else str(segment)
+    if text != text.lower():
+        return None
+    try:
+        return exchange_from_segment(text) or None
+    except BrokerValueRefused:
+        return None
+
+
+def product_from_kotak(value: object) -> str:
+    """FlintTrade product for a NEO product (INTRADAY, CO and BO read as MIS)."""
+    return mapped_one(BROKER, "from_product", "" if value is None else value)
+
+
+def order_type_from_kotak(value: object) -> str:
+    """FlintTrade order type for a NEO order type (``MKT``, ``L``, ``SL``, ``SL-M``)."""
+    return mapped_one(BROKER, "from_order_type", "" if value is None else value)
+
+
+def side_from_kotak(value: object) -> str:
+    """FlintTrade side for a NEO transaction type (``B``/``S``)."""
+    return mapped_one(BROKER, "from_side", "" if value is None else value)
+
+
+def check_validity(validity: str, exchange: str) -> str:
+    """NEO validity for *validity* on *exchange*; MCX takes DAY only.
+
+    Raises:
+        KotakNeoMappingError: The validity is not one NEO takes there.
+    """
+    try:
+        return mapped_one(BROKER, "to_validity", validity, exchange)
+    except BrokerValueRefused:
+        if exchange == "MCX" and validity == "IOC":
+            raise KotakNeoMappingError("Kotak Neo MCX orders support DAY validity only") from None
+        raise KotakNeoMappingError(f"Unsupported validity {validity!r}") from None
+
 
 HISTORICAL_INTERVALS = {
     "1": "1min",
@@ -147,41 +182,6 @@ QUOTE_TYPE_CANONICAL = {
 }
 QUOTE_TYPES = frozenset(QUOTE_TYPE_CANONICAL)
 
-# Index exchange identifiers (``webSocket.md`` "For Indexes" + Quotes.md): the
-# ``instrument_token`` for an index is its NAME, not a numeric scrip token. Both
-# the quote and the subscription path pass these names through unresolved.
-# Compared case-insensitively (``is_index_name``) since callers vary the casing.
-INDEX_NAMES = frozenset(
-    {
-        "NIFTY 50",
-        "NIFTY BANK",
-        "NIFTY FIN SERVICE",
-        "SENSEX",
-        "BANKEX",
-        "INDIA VIX",
-        "NIFTY MIDCAP 100",
-        "NIFTY 100",
-        "NIFTY PSU BANK",
-        "NIFTY PHARMA",
-        "NIFTY IT",
-        "NIFTY PSE",
-        "NIFTY FMCG",
-        "NIFTY 500",
-        "NIFTY AUTO",
-        "NIFTY CPSE",
-        "NIFTY 200",
-        "NIFTY NEXT 50",
-        "NIFTY MID SELECT",
-    }
-)
-_INDEX_NAME_CANONICAL = {
-    "NIFTY 50": "Nifty 50",
-    "NIFTY BANK": "Nifty Bank",
-    "SENSEX": "SENSEX",
-    "BANKEX": "BANKEX",
-}
-
-
 def canonical_quote_type(quote_type: str | None) -> str:
     """Return Kotak's documented quote filter spelling for ``quote_type``."""
     key = str(quote_type or "all").strip().lower()
@@ -197,13 +197,12 @@ def is_index_name(name: str) -> bool:
     Index quotes/subscriptions key the instrument by its name (``webSocket.md``
     "For Indexes"); everything else needs a numeric scrip token resolved first.
     """
-    return str(name).strip().upper() in INDEX_NAMES
+    return mapped_one(BROKER, "is_index_name", str(name)) == "true"
 
 
 def canonical_index_name(name: str) -> str:
     """Return the case-sensitive index name Kotak documents, where known."""
-    text = str(name).strip()
-    return _INDEX_NAME_CANONICAL.get(text.upper(), text)
+    return mapped_one(BROKER, "index_name", str(name).strip())
 
 
 class KotakNeoMappingError(ValueError):
@@ -299,8 +298,8 @@ def _response_number_text(
 def _response_exchange(row: dict[str, Any], *names: str) -> str:
     segment = _response_text(row, *names, required=True)
     try:
-        return KOTAK_TO_EXCHANGE[segment.lower()]
-    except KeyError:
+        return mapped_one(BROKER, "from_exchange", segment)
+    except BrokerValueRefused:
         raise BrokerReadResponseInvalid from None
 
 
@@ -314,8 +313,8 @@ def _response_identifier(row: dict[str, Any], name: str) -> str:
 def _response_product(row: dict[str, Any], name: str = "prod") -> str:
     value = _response_text(row, name, required=True)
     try:
-        return KOTAK_TO_PRODUCT[value.upper()]
-    except KeyError:
+        return product_from_kotak(value)
+    except BrokerValueRefused:
         raise BrokerReadResponseInvalid from None
 
 
@@ -987,11 +986,7 @@ def validate_v3_order(
     exchange = _norm(order.exchange)
     if exchange not in ORDER_EXCHANGES:
         raise KotakNeoMappingError(f"Unsupported exchange {exchange!r}")
-    validity = _norm(getattr(order, "validity", None) or "DAY")
-    if validity not in VALIDITY_ALLOWED:
-        raise KotakNeoMappingError(f"Unsupported validity {validity!r}")
-    if exchange == "MCX" and validity != "DAY":
-        raise KotakNeoMappingError("Kotak Neo MCX orders support DAY validity only")
+    validity = check_validity(_norm(getattr(order, "validity", None) or "DAY"), exchange)
     variety = str(getattr(order, "variety", "regular")).lower()
     if variety not in {"", "regular", "amo"}:
         raise KotakNeoMappingError(f"Kotak Neo v3 does not support order variety {variety!r}")
@@ -1108,7 +1103,7 @@ def to_modify_order_params(order_id: str, changes: dict[str, Any]) -> dict[str, 
             raise KotakNeoMappingError(f"Unsupported product {product!r}")
     broker_product = _norm(changes.get("broker_product"))
     if broker_product:
-        if broker_product not in KOTAK_TO_PRODUCT:
+        if not accepts(BROKER, "from_product", broker_product):
             raise KotakNeoMappingError(f"Unsupported broker product {broker_product!r}")
         if broker_product == "MTF":
             raise KotakNeoMappingError("Kotak Neo MTF modify eligibility is unverified by the local policy")
@@ -1129,7 +1124,7 @@ def to_modify_order_params(order_id: str, changes: dict[str, Any]) -> dict[str, 
         ptype = _norm(value)
         if ptype in ORDER_TYPE_TO_KOTAK:
             mapped_types.append(ORDER_TYPE_TO_KOTAK[ptype])
-        elif ptype in KOTAK_TO_ORDER_TYPE:
+        elif accepts(BROKER, "from_order_type", ptype):
             mapped_types.append(ptype)
         else:
             raise KotakNeoMappingError(f"Unsupported order type {ptype!r}")
@@ -1137,10 +1132,11 @@ def to_modify_order_params(order_id: str, changes: dict[str, Any]) -> dict[str, 
         raise KotakNeoMappingError("Kotak Neo pricetype and order_type disagree")
     mapped_order_type = mapped_types[0]
     validity = str(changes.get("validity", "DAY")).upper()
-    if validity not in VALIDITY_ALLOWED:
+    if exchange:
+        validity = check_validity(validity, exchange)
+    elif not accepts(BROKER, "to_validity", validity, "NSE"):
+        # No exchange in the change: only the validities NEO takes anywhere.
         raise KotakNeoMappingError(f"Unsupported validity {validity!r}")
-    if exchange == "MCX" and validity != "DAY":
-        raise KotakNeoMappingError("Kotak Neo MCX orders support DAY validity only")
     quantity = _strict_decimal(changes.get("quantity"), label="quantity", positive=True, whole=True)
     price = _strict_decimal(changes.get("price", 0), label="price")
     trigger = _strict_decimal(changes.get("trigger_price", 0), label="trigger price")
@@ -1151,7 +1147,7 @@ def to_modify_order_params(order_id: str, changes: dict[str, Any]) -> dict[str, 
     )
     if disclosed > quantity:
         raise KotakNeoMappingError("Kotak Neo disclosed quantity cannot exceed quantity")
-    semantic_type = KOTAK_TO_ORDER_TYPE.get(mapped_order_type, mapped_order_type)
+    semantic_type = order_type_from_kotak(mapped_order_type)
     if semantic_type in {"LIMIT", "SL"} and price <= 0:
         raise KotakNeoMappingError(f"Kotak Neo {semantic_type} price must be positive")
     if semantic_type in {"SL", "SL-M"} and trigger <= 0:
@@ -1289,8 +1285,7 @@ def extract_order_id(resp: dict[str, Any]) -> str:
 
 
 def _exchange_of(d: dict[str, Any]) -> str:
-    seg = str(d.get("exSeg", ""))
-    return KOTAK_TO_EXCHANGE.get(seg, seg)
+    return exchange_from_segment(d.get("exSeg", ""))
 
 
 def kotak_attempt_state(status: object) -> str:
@@ -1341,10 +1336,10 @@ def from_kotak_order(d: dict[str, Any]) -> dict[str, Any]:
     price_type = _response_text(d, "prcTp", required=True).upper()
     broker_product = _response_text(d, "prod", required=True).upper()
     try:
-        action = KOTAK_TO_SIDE[side]
-        canonical_price_type = KOTAK_TO_ORDER_TYPE[price_type]
-        canonical_product = KOTAK_TO_PRODUCT[broker_product]
-    except KeyError:
+        action = side_from_kotak(side)
+        canonical_price_type = order_type_from_kotak(price_type)
+        canonical_product = product_from_kotak(broker_product)
+    except BrokerValueRefused:
         raise BrokerReadResponseInvalid from None
     quantities: dict[str, Decimal] = {}
     for name in ("qty", "fldQty"):
@@ -1507,8 +1502,8 @@ def from_kotak_trade(d: dict[str, Any], *, order_evidence: list[dict] | None = N
     account = _response_account(d, expected_account_id)
     side = _response_text(d, "trnsTp", required=True).upper()
     try:
-        action = KOTAK_TO_SIDE[side]
-    except KeyError:
+        action = side_from_kotak(side)
+    except BrokerValueRefused:
         raise BrokerReadResponseInvalid from None
     if "rptTp" in d and _response_text(d, "rptTp", required=True) != "fill":
         raise BrokerReadResponseInvalid from None
@@ -1764,7 +1759,7 @@ def from_kotak_scrip(rec: dict[str, Any]) -> dict[str, Any]:
         "trading_symbol": trading_symbol,
         "token": token,
         "name": "" if name is _MISSING else name,
-        "exchange": KOTAK_TO_EXCHANGE.get(seg, seg),
+        "exchange": exchange_from_segment(seg),
         "broker_exchange_segment": seg,
         "isin": "" if isin is _MISSING else isin,
         "option_type": "" if option_type is _MISSING else option_type,
@@ -1933,7 +1928,7 @@ def from_kotak_quote(
         seg = str(g("exchange_segment", "exchange", "e") or "")
         return {
             "symbol": g("trading_symbol", "display_symbol", "exchange_token", "ts", "tk") or "",
-            "exchange": KOTAK_TO_EXCHANGE.get(seg, seg),
+            "exchange": exchange_from_segment(seg),
             "ltp": _num(g("last_traded_price", "ltp")),
             "open": _num(g("open", "op") or nested("ohlc", "open")),
             "high": _num(g("high", "h") or nested("ohlc", "high")),
@@ -1967,7 +1962,7 @@ def from_kotak_quote(
     else:
         segment = _market_text(record, "exchange_segment", "exchange", "e")
         if segment is not _MISSING:
-            quote["exchange"] = KOTAK_TO_EXCHANGE.get(segment.lower(), segment)
+            quote["exchange"] = exchange_from_segment(segment)
 
     _put_present(quote, "ltp", _market_number(record, "last_traded_price", "ltp"))
     for canonical, aliases in (
@@ -2054,7 +2049,7 @@ def from_kotak_depth(rec: dict[str, Any]) -> dict[str, Any]:
         "symbol": str(
             rec.get("trading_symbol", rec.get("display_symbol", rec.get("exchange_token", rec.get("ts", "")))) or ""
         ),
-        "exchange": KOTAK_TO_EXCHANGE.get(seg, seg),
+        "exchange": exchange_from_segment(seg),
         "token": str(rec.get("instrument_token", rec.get("exchange_token", rec.get("tk", ""))) or ""),
     }
     depth = rec.get("depth")

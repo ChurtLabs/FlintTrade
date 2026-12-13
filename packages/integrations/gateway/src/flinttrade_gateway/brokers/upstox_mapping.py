@@ -30,34 +30,66 @@ from flinttrade_core.exceptions import (
     RateLimitError,
     SessionExpired,
 )
+from flinttrade_gateway.brokers._native_map import (
+    EXCHANGES,
+    ORDER_TYPES,
+    PRODUCTS,
+    SIDES,
+    VALIDITIES,
+    BrokerValueRefused,
+    outbound_table,
+    read_value,
+)
+
+BROKER = "upstox"
+
+# The code tables below come from the Rust core (``flinttrade_core::brokers::upstox``)
+# through ``flinttrade_native.broker_map``; payload builders keep the dictionaries.
 
 # Exchange → Upstox segment code (instrument-token prefix / quote segment).
-EXCHANGE_TO_UPSTOX = {
-    "NSE": "NSE_EQ",
-    "BSE": "BSE_EQ",
-    "NFO": "NSE_FO",
-    "BFO": "BSE_FO",
-    "CDS": "NCD_FO",
-    "BCD": "BCD_FO",
-    "MCX": "MCX_FO",
-    "NSE_INDEX": "NSE_INDEX",
-    "BSE_INDEX": "BSE_INDEX",
-}
-UPSTOX_TO_EXCHANGE = {v: k for k, v in EXCHANGE_TO_UPSTOX.items()}
+EXCHANGE_TO_UPSTOX = outbound_table(BROKER, "to_exchange", EXCHANGES)
 
 # FlintTrade product → Upstox product. Upstox uses I (Intraday) / D (Delivery);
-# carry-forward F&O (NRML) maps to D.
-PRODUCT_TO_UPSTOX = {"MIS": "I", "CNC": "D", "NRML": "D"}
-UPSTOX_TO_PRODUCT = {"I": "MIS", "D": "CNC", "MTF": "NRML", "CO": "MIS", "OCO": "MIS"}
+# carry-forward F&O (NRML) maps to D. MTF is refused.
+PRODUCT_TO_UPSTOX = outbound_table(BROKER, "to_product", PRODUCTS)
 
-ORDER_TYPE_TO_UPSTOX = {"MARKET": "MARKET", "LIMIT": "LIMIT", "SL": "SL", "SL-M": "SL-M"}
-UPSTOX_TO_ORDER_TYPE = {v: k for k, v in ORDER_TYPE_TO_UPSTOX.items()}
+ORDER_TYPE_TO_UPSTOX = outbound_table(BROKER, "to_order_type", ORDER_TYPES)
 
-SIDE_TO_UPSTOX = {"BUY": "BUY", "SELL": "SELL"}
+SIDE_TO_UPSTOX = outbound_table(BROKER, "to_side", SIDES)
+
+
+def exchange_from_segment(segment: object) -> str:
+    """FlintTrade exchange for an Upstox segment (``NSE_EQ`` ...); blank stays blank."""
+    return read_value(BROKER, "from_exchange", segment)
+
+
+def feed_exchange(segment: str) -> str:
+    """Exchange for a market-data key's segment; a segment Rust does not know is kept as sent.
+
+    A tick is a quote, not an order: an unfamiliar segment must not end the stream.
+    """
+    try:
+        return exchange_from_segment(segment)
+    except BrokerValueRefused:
+        return segment
+
+
+def exchange_from_segment_or_code(value: object) -> str:
+    """FlintTrade exchange for an Upstox segment, or a FlintTrade code Upstox trades."""
+    text = "" if value is None else str(value).strip()
+    if text.upper() in EXCHANGE_TO_UPSTOX:
+        return text.upper()
+    return exchange_from_segment(text)
+
+
+def order_type_from_upstox(order_type: object) -> str:
+    """FlintTrade order type for an Upstox ``order_type``; blank stays blank."""
+    return read_value(BROKER, "from_order_type", order_type)
+
 
 # Upstox order validity (PlaceOrderRequest.validity): DAY (default) or IOC.
 # Anything else (GTC/GTD/EOS) is not accepted by the place/modify endpoints.
-UPSTOX_VALIDITIES = frozenset({"DAY", "IOC"})
+UPSTOX_VALIDITIES = frozenset(outbound_table(BROKER, "to_validity", VALIDITIES).values())
 
 
 class UpstoxMappingError(ValueError):
@@ -403,7 +435,7 @@ def to_modify_order_params(order_id: str, changes: dict[str, Any]) -> dict[str, 
 
 def _exchange_of_token(instrument_token: str) -> str:
     seg = str(instrument_token).split("|", 1)[0]
-    return UPSTOX_TO_EXCHANGE.get(seg, seg)
+    return exchange_from_segment(seg)
 
 
 # FlintTrade exchanges whose ``D`` product is carry-forward F&O (NRML), not
@@ -415,12 +447,13 @@ _DERIVATIVE_EXCHANGES = frozenset({"NFO", "BFO", "CDS", "BCD", "MCX"})
 def _product_from_upstox(code: str, exchange: str, segment: str = "") -> str:
     """Map an Upstox product code back to a FlintTrade product.
 
-    ``I``/``MTF``/``CO``/``OCO`` are unambiguous, but Upstox collapses both
-    carry-forward F&O (``NRML``) and equity delivery (``CNC``) into ``D``. The
-    forward map therefore cannot be inverted blindly: an F&O ``D`` position read
-    back as ``CNC`` would feed reconciliation the wrong product. Disambiguate
-    ``D`` by the instrument's segment — a derivative segment means ``NRML``,
-    everything else means ``CNC``.
+    ``I``/``MTF``/``CO``/``OCO`` are unambiguous and come from the Rust core,
+    but Upstox collapses both carry-forward F&O (``NRML``) and equity delivery
+    (``CNC``) into ``D``. The forward map therefore cannot be inverted blindly:
+    an F&O ``D`` position read back as ``CNC`` would feed reconciliation the
+    wrong product. Disambiguate ``D`` by the instrument's segment — a
+    derivative exchange, or a segment naming ``_FO``, ``_CD`` or ``_COM``,
+    means ``NRML``; everything else, a blank exchange included, means ``CNC``.
 
     Args:
         code: The Upstox product code from the order/position record.
@@ -429,11 +462,16 @@ def _product_from_upstox(code: str, exchange: str, segment: str = "") -> str:
             when the exchange alone is ambiguous.
 
     Returns:
-        The FlintTrade product name (``MIS``/``CNC``/``NRML``).
+        The FlintTrade product name (``MIS``/``CNC``/``NRML``/``MTF``); blank
+        stays blank.
+
+    Raises:
+        BrokerValueRefused: Rust does not know the product.
     """
     upstox_code = str(code).upper()
     if upstox_code != "D":
-        return UPSTOX_TO_PRODUCT.get(upstox_code, upstox_code)
+        # The exchange plays no part outside ``D``; NSE stands in for it.
+        return read_value(BROKER, "from_product", upstox_code, "NSE")
     exch = str(exchange).upper()
     seg = str(segment).upper()
     is_derivative = exch in _DERIVATIVE_EXCHANGES or any(marker in seg for marker in ("_FO", "_CD", "_COM"))
@@ -518,7 +556,7 @@ def from_upstox_order(d: dict[str, Any]) -> dict[str, Any]:
         "instrument_token": instrument_token,
         "tag": _response_text_or_empty(d, "tag"),
         "action": _response_text_or_empty(d, "transaction_type"),
-        "pricetype": UPSTOX_TO_ORDER_TYPE.get(order_type, order_type),
+        "pricetype": order_type_from_upstox(order_type),
         "product": _product_from_upstox(product, exchange, _response_text_or_empty(d, "segment")),
     }
     if pending_quantity is not _RESPONSE_MISSING:
@@ -1303,12 +1341,12 @@ def from_upstox_gtt_order(d: dict[str, Any]) -> dict[str, Any]:
     target = rules_by_strategy.get("TARGET", {})
     instrument_token = _response_text_or_empty(d, "instrument_token")
     raw_exchange = _response_text_or_empty(d, "exchange") or _exchange_of_token(instrument_token)
-    exchange = UPSTOX_TO_EXCHANGE.get(raw_exchange, raw_exchange)
+    exchange = exchange_from_segment_or_code(raw_exchange)
     quantity = _response_quantity(d, "quantity")
     status = _response_text(d, "status")
     entry_status = entry.get("status", "")
     observed_type = _response_text_or_empty(entry, "order_type") or _response_text_or_empty(d, "order_type")
-    pricetype = UPSTOX_TO_ORDER_TYPE.get(observed_type, observed_type)
+    pricetype = order_type_from_upstox(observed_type)
     if not pricetype and entry.get("trigger_type", "").upper() == "IMMEDIATE":
         pricetype = "LIMIT"
     gtt_order_id = _response_text_or_empty(d, "gtt_order_id")
@@ -2116,7 +2154,7 @@ def to_option_chain_dict(
     return {
         "underlying": underlying.strip(),
         "underlying_key": instrument_key,
-        "exchange": UPSTOX_TO_EXCHANGE.get(requested_segment, requested_segment),
+        "exchange": exchange_from_segment(requested_segment),
         "expiry": observed_expiry,
         "spot_price": spot_price,
         "strikes": strikes,

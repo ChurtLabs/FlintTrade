@@ -988,7 +988,11 @@ contract month. Glossary Lot Size is
 ### Statutory charges
 
 One table, `packages/core/core/src/flinttrade_core/data/indian_charges.json`,
-is loaded by `flinttrade_core.indian_charges`. It feeds the backtest
+is embedded in the Rust core (`flinttrade_core::orders::charges`), which
+does the maths; `flinttrade_core.indian_charges` converts its answers to
+`Decimal`. An input the table cannot price (CDS, an index segment, a bare
+derivatives symbol, an unknown product) raises `ChargesRefused` with a
+stable code rather than borrowing another exchange's rates. It feeds the backtest
 calculator, Practice fills (`estimate_practice_fill`), the terminal
 charges calculator, and mirror statutory defaults. Each row has an
 exchange (`NSE`, `BSE`, `MCX`, or `ANY`), a segment, a component, a side,
@@ -999,8 +1003,8 @@ options, Sensex options, Bankex options, Sensex 50 options, and MCX
 commodity futures and options.
 Brokerage is not in the table. Lot sizes are not in the table; callers
 read them from the instrument master. Practice passes brokerage zero.
-`exchange_transaction_label` names the line `BSE transaction`,
-`MCX transaction`, or `NSE transaction`. The Fills widget names the
+The breakdown names the line after the exchange that levies it:
+`BSE transaction`, `MCX transaction`, or `NSE transaction`. The Fills widget names the
 line from the fill's exchange: `BSE transaction` for BSE and BFO, and
 `NSE transaction` otherwise. Each component is rounded to the paisa
 before GST is applied to the rounded brokerage, exchange charge, and

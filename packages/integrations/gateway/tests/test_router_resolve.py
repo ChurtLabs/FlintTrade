@@ -143,7 +143,8 @@ def _router(adapter: _FakeAdapter, *, config: RoutingConfig | None = None, backe
     return BrokerRouter(
         {"dhan": adapter},
         lambda _ctx, _aid, _acct: _session(),
-        config=config, backend_lease_proof=backend_lease_factory()
+        config=config,
+        backend_lease_proof=backend_lease_factory(),
     )
 
 
@@ -151,10 +152,13 @@ def _router(adapter: _FakeAdapter, *, config: RoutingConfig | None = None, backe
 
 
 def test_resolve_hint_overrides_both(*, backend_lease_factory) -> None:
-    router = _router(_FakeAdapter(), backend_lease_factory=backend_lease_factory)  # no config needed: hint supplies both
-    assert router._resolve(
-        "execution", _order(), RoutingHint(adapter_id="dhan", account_id="personal")
-    ) == ("dhan", "personal")
+    router = _router(
+        _FakeAdapter(), backend_lease_factory=backend_lease_factory
+    )  # no config needed: hint supplies both
+    assert router._resolve("execution", _order(), RoutingHint(adapter_id="dhan", account_id="personal")) == (
+        "dhan",
+        "personal",
+    )
 
 
 def test_resolve_from_config_when_no_hint(*, backend_lease_factory) -> None:
@@ -201,7 +205,13 @@ async def test_place_order_via_hint_resolves_and_dispatches(*, backend_lease_fac
     router = _router(adapter, config=_config(), backend_lease_factory=backend_lease_factory)
     order = _order()
     ctx = SafetyContext.mint(
-        order, mode="live", user_jti="jti-1", adapter_id="dhan", account_id="personal", actor_type="human", backend_lease_proof=backend_lease_factory()
+        order,
+        mode="live",
+        user_jti="jti-1",
+        adapter_id="dhan",
+        account_id="personal",
+        actor_type="human",
+        backend_lease_proof=backend_lease_factory(),
     )
     result = await router.place_order(
         _ctx(), order=order, safety_ctx=ctx, hint=RoutingHint(adapter_id="dhan", account_id="personal")
@@ -216,7 +226,13 @@ async def test_place_order_via_hint_still_enforces_safety(*, backend_lease_facto
     router = _router(adapter, config=_config(), backend_lease_factory=backend_lease_factory)
     order = _order()
     ctx = SafetyContext.mint(
-        order, mode="live", user_jti="jti-1", adapter_id="upstox", account_id="personal", actor_type="human", backend_lease_proof=backend_lease_factory()
+        order,
+        mode="live",
+        user_jti="jti-1",
+        adapter_id="upstox",
+        account_id="personal",
+        actor_type="human",
+        backend_lease_proof=backend_lease_factory(),
     )
     with pytest.raises(SafetyBypassError, match="verification failed"):
         await router.place_order(
