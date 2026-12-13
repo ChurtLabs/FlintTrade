@@ -11,8 +11,10 @@ import { operatorModeName } from "@/lib/operatorModeLabel";
 export const UNAVAILABLE_SESSION_COPY =
   "Session mode couldn't be confirmed. Sign in again or reload.";
 
+export const TESTING_STATUS_SCOPE = "Testing · Practice research scope only.";
+
 const TESTING_SCOPE =
-  "Testing · Practice research scope only. Terminal account and Live authority are unchanged.";
+  `${TESTING_STATUS_SCOPE} Terminal account and Live authority are unchanged.`;
 
 const TERMINAL_LINKING = "Linking changes selections, never execution authority.";
 
