@@ -3,12 +3,13 @@ import { NavLink, Link, useLocation } from "react-router";
 import { Activity, CandlestickChart, FlaskConical, GraduationCap, Landmark, NotebookPen, PieChart, Settings, Workflow } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useSystemDiagnostics } from "@/hooks/useSystemDiagnostics";
-import { APPS, type AppId } from "@/layout/appCatalog";
+import { APPS, appForPath, type AppId } from "@/layout/appCatalog";
+import { TESTING_STATUS_SCOPE } from "@/lib/executionScopeLine";
+import { operatorModeName } from "@/lib/operatorModeLabel";
 import { useAuthStore } from "@/stores/authStore";
 import { useModeStore } from "@/stores/modeStore";
 import { useDeveloperEnabled } from "./DeveloperPreference";
 import { HelpFooterSlot } from "@/components/help/HelpFooter";
-import { formatExchangeClock } from "./exchangeClock";
 
 const APP_ICONS: Record<AppId, LucideIcon> = {
   terminal: CandlestickChart,
@@ -64,23 +65,28 @@ export function AppNavigation() {
 function percent(value: unknown, scope: unknown) {
   return scope === "host" && typeof value === "number" && Number.isFinite(value) ? `${value.toFixed(1)}%` : "Unavailable";
 }
+const MODE_TEXT = {
+  explore: "text-[var(--color-mode-example)]",
+  practice: "text-[var(--color-mode-practice)]",
+  live: "text-[var(--color-mode-live)]",
+  unavailable: "text-text-muted",
+} as const;
 export function SystemStatusBar() {
   const authenticated = useAuthStore(s => s.status === "logged-in");
   const mode = useModeStore(s => s.mode);
+  const location = useLocation();
   const health = useSystemDiagnostics();
   const data = authenticated && mode !== "explore" ? health.data?.resources : undefined;
   const metric = (value: unknown): Record<string, unknown> => value && typeof value === "object" ? value as Record<string, unknown> : {};
-  // Host detail needs a wide bar. A phone keeps the link, the core state and Help on one line.
-  const wide = "max-sm:hidden";
-  return <footer className="flex min-h-8 shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-t border-border-default bg-surface-base px-3 py-0.5 text-xs text-text-secondary" data-testid="system-status-bar">
-    <Link className="font-medium text-accent hover:underline" to="/system">System</Link>
-    <span className="min-w-0 truncate">Core: {data ? health.isError ? "Last known · refresh failed" : String(data.status ?? "Unmeasured") : "Unavailable"}</span>
-    <span className={wide}>Host CPU: {percent(metric(data?.cpu).used_pct, metric(data?.cpu).scope)}</span>
-    <span className={wide}>RAM: {percent(metric(data?.memory).used_pct, metric(data?.memory).scope)}</span>
-    <span className={wide}>GPU: {percent(metric(data?.gpu).used_pct, metric(data?.gpu).scope)}</span>
-    <span className={wide} title="No measured browser-to-core timing source is connected to this bar">Browser RTT: Unmeasured</span>
-    <span className={`ml-auto ${wide}`}>{data && health.dataUpdatedAt ? `Received ${formatExchangeClock(new Date(health.dataUpdatedAt))}` : "No host measurement"}</span>
-    <span className="ml-auto sm:hidden" aria-hidden="true" />
+  const host = "hidden min-[1920px]:inline";
+  return <footer className="flex h-[var(--ft-status-h)] shrink-0 flex-nowrap items-center gap-4 overflow-hidden whitespace-nowrap border-t border-border-default bg-surface-base px-2 text-xs text-text-secondary" data-testid="system-status-bar">
+    <span data-testid="status-mode" className={`flex shrink-0 items-center gap-1.5 ${MODE_TEXT[mode]}`}><span data-mode-dot aria-hidden="true" className="size-1.5 rounded-full bg-current" />{operatorModeName(mode)}</span>
+    {appForPath(location.pathname) === "testing" ? <span className="min-w-0 truncate">{TESTING_STATUS_SCOPE}</span> : null}
+    <span className="min-w-0 truncate">Core {data ? health.isError ? "Last known · refresh failed" : String(data.status ?? "Unmeasured") : "Unavailable"}</span>
+    <span className={`font-mono ${host}`}>CPU {percent(metric(data?.cpu).used_pct, metric(data?.cpu).scope)}</span>
+    <span className={`font-mono ${host}`}>RAM {percent(metric(data?.memory).used_pct, metric(data?.memory).scope)}</span>
+    <span className={`font-mono ${host}`}>GPU {percent(metric(data?.gpu).used_pct, metric(data?.gpu).scope)}</span>
+    <Link className="ml-auto shrink-0 font-medium text-accent hover:underline" to="/system">System</Link>
     <HelpFooterSlot />
   </footer>;
 }

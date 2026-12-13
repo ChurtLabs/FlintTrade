@@ -879,8 +879,7 @@ test("nine actual app mounts retain layout and context with honest System and lo
     if (name === "System") await expect(page.getByRole("region", { name: "Resources", exact: true })).toBeVisible();
     await checkpoint(page, info, "app-" + name.toLowerCase());
   }
-  await expect(page.getByTestId("system-status-bar")).toContainText("GPU: Unavailable");
-  await expect(page.getByTestId("system-status-bar")).toContainText("Browser RTT: Unmeasured");
+  await expect(page.getByTestId("system-status-bar")).toContainText("GPU Unavailable");
   await page.getByRole("button", { name: "Ask AI", exact: true }).click();
   await expect(page.getByRole("dialog")).toContainText("Local help · not an AI response");
   await checkpoint(page, info, "local-no-model-help");
@@ -897,7 +896,7 @@ test("nine actual app mounts retain layout and context with honest System and lo
   await core.retireNative(nativeTerminalReads);
   expect(core.rows.filter(row => row.method !== "GET")).toEqual([]);
   await core.finish();
-  await declaredReticle(info, [{ kind: "net", method: "POST", count: 0 }, { kind: "state", store: "mode", path: "mode", equals: "practice" }, { kind: "text", scope: '[data-testid="system-status-bar"]', contains: "GPU: Unavailable", visible: true }]);
+  await declaredReticle(info, [{ kind: "net", method: "POST", count: 0 }, { kind: "state", store: "mode", path: "mode", equals: "practice" }, { kind: "text", scope: '[data-testid="system-status-bar"]', contains: "Practice", visible: true }]);
 });
 
 test("learning and training actions refuse without fabricated authority", async ({ page, syntheticApi }, info) => {
