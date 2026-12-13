@@ -11,11 +11,11 @@ pytestmark = pytest.mark.integration
 
 @pytest.fixture(autouse=True)
 def inert_external_downloads(monkeypatch):
-    import urllib.request
+    from urllib import request as urllib_request
     from urllib.error import URLError
     from urllib.parse import urlsplit
 
-    original = urllib.request.urlopen
+    original = urllib_request.urlopen
 
     def transport(request, *args, **kwargs):
         url = request.full_url if hasattr(request, "full_url") else request
@@ -23,7 +23,7 @@ def inert_external_downloads(monkeypatch):
             raise URLError("synthetic external transport unavailable")
         return original(request, *args, **kwargs)
 
-    monkeypatch.setattr(urllib.request, "urlopen", transport)
+    monkeypatch.setattr(urllib_request, "urlopen", transport)
 
 
 @pytest.fixture
