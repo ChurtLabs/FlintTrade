@@ -36,7 +36,6 @@ vi.mock("@/layout/widgetFactory", () => ({ widgetCatalog: [] }));
 
 vi.mock("@/chrome/TopBarV2", () => ({ default: () => null }));
 vi.mock("@/chrome/DockSidebar", () => ({ default: () => null }));
-vi.mock("@/chrome/TickerBar", () => ({ default: () => null }));
 vi.mock("@/components/motion/PageTransition", () => ({
   default: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));

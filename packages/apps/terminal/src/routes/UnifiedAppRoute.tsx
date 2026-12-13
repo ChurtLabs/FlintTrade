@@ -1,27 +1,25 @@
-import { Activity, useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { ChevronDown, Download, LayoutGrid, Plus, RotateCcw, Search, Upload, X } from "lucide-react";
+import { Activity, useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { LayoutGrid, Search, X } from "lucide-react";
 import { useLocation, useNavigate } from "react-router";
 import { Actions, Layout, Model, type TabNode, type IJsonModel } from "flexlayout-react";
 import "flexlayout-react/style/combined.css";
 import { APPS, APP_WIDGETS, widgetAllowed, widgetsForApp, type AppId } from "@/layout/appCatalog";
-import { APP_PRESETS, buildAppPreset, readAppLayouts, saveAppLayout, validateAppLayout } from "@/layout/appLayouts";
+import { APP_PRESETS, buildAppPreset, readAppLayouts, removeAppLayout, saveAppLayout, validateAppLayout } from "@/layout/appLayouts";
 import { appWidgetFactory } from "@/layout/appWidgetFactory";
 import { createWorkspaceApi, renderWorkspaceTabExtras, renderWorkspaceTabSetExtras } from "@/layout/flexLayoutAdapter";
 import { useThemeStore } from "@/stores/themeStore";
-import { useModeStore } from "@/stores/modeStore";
-import { useBrokerStore } from "@/stores/brokerStore";
+import { releaseLayoutStatus, useLayoutStatusStore } from "@/stores/layoutStatusStore";
 import { useCanonicalScopeKey } from "@/services/canonicalData";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { NativeSelect } from "@/components/ui/native-select";
 import { EmptyState } from "@/components/ui/states";
-import { cn } from "@/lib/utils";
-import { executionScopeLine } from "@/lib/executionScopeLine";
 import { KillSwitchPill } from "./TerminalRoute";
 import { TicketCloseWatcher, ticketOpenerFrom } from "@/lib/ticketClosed";
 import { InstrumentLinks } from "@/chrome/InstrumentLinks";
-import { PracticeLaterSetup } from "./SetupAccountRoute";
+import { WorkspaceChrome } from "@/chrome/WorkspaceChrome";
+import LayoutTabs, { MAX_OPEN_LAYOUTS } from "@/chrome/LayoutTabs";
 
 interface WidgetRequest { widgetId?: string; props?: Record<string, unknown>; title?: string }
 function wideJson(model: Model): IJsonModel {
@@ -39,6 +37,32 @@ function panels(model: Model): TabNode[] {
   return tabs;
 }
 
+const OPEN_LAYOUTS_NAMESPACE = "flinttrade:open-layouts:v1";
+const FIRST_LAYOUT = "Default";
+interface OpenLayouts { tabs: string[]; selected: string }
+function readOpenLayouts(app: AppId): OpenLayouts {
+  try {
+    const value = JSON.parse(localStorage.getItem(`${OPEN_LAYOUTS_NAMESPACE}:${app}`) ?? "null") as Partial<OpenLayouts> | null;
+    const tabs = Array.isArray(value?.tabs) ? value.tabs.filter((name): name is string => typeof name === "string" && name.trim() !== "" && name !== "Current").slice(0, MAX_OPEN_LAYOUTS) : [];
+    if (!tabs.length) return { tabs: [FIRST_LAYOUT], selected: FIRST_LAYOUT };
+    return { tabs, selected: typeof value?.selected === "string" && tabs.includes(value.selected) ? value.selected : tabs[0] };
+  } catch { return { tabs: [FIRST_LAYOUT], selected: FIRST_LAYOUT }; }
+}
+function uniqueName(name: string, taken: readonly string[]): string {
+  if (!taken.includes(name)) return name;
+  let n = 2;
+  while (taken.includes(`${name} ${n}`)) n += 1;
+  return `${name} ${n}`;
+}
+function sameLayout(a: IJsonModel | undefined, b: IJsonModel): boolean {
+  if (!a) return false;
+  try { return JSON.stringify(wideJson(Model.fromJson(a))) === JSON.stringify(b); } catch { return false; }
+}
+function typingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
+}
+
 /** One composition implementation for every app. Auth, feeds, queries and
  * execution owners remain above this presentation in AppLayout/QueryProvider. */
 export default function UnifiedAppRoute({ app, active = true }: { app: AppId; active?: boolean }) {
@@ -49,8 +73,6 @@ export default function UnifiedAppRoute({ app, active = true }: { app: AppId; ac
   const meta = APPS.find(item => item.id === app)!;
   const location = useLocation();
   const navigate = useNavigate();
-  const mode = useModeStore(s => s.mode);
-  const account = useBrokerStore(s => s.activeAccountId);
   const theme = useThemeStore(s => s.getResolvedMode());
   const [initial] = useState(() => {
     try { return { model: Model.fromJson(readAppLayouts(app)["Current"] ?? buildAppPreset(app, "default")), error: "" }; }
@@ -69,15 +91,14 @@ export default function UnifiedAppRoute({ app, active = true }: { app: AppId; ac
   const [error, setError] = useState(initial.error);
   const [picker, setPicker] = useState(false);
   const [search, setSearch] = useState("");
-  const [layoutName, setLayoutName] = useState("");
   const [savedNames, setSavedNames] = useState(() => { try { return Object.keys(readAppLayouts(app)).filter(name => name !== "Current"); } catch { return []; } });
   const [notice, setNotice] = useState("");
   const [compact, setCompact] = useState(false);
-  const [layoutOpen, setLayoutOpen] = useState(false);
-  const [presetValue, setPresetValue] = useState("");
+  const [openLayouts, setOpenLayouts] = useState(() => readOpenLayouts(app));
+  const [linksOpen, setLinksOpen] = useState(false);
+  const drafts = useRef(new Map<string, IJsonModel>());
   // Width is the only compact trigger. A 1280x720 desk must keep every
   // docked book visible; height must not flip a wide desk into one panel.
-  const layoutPanelId = useId();
   const importInput = useRef<HTMLInputElement>(null);
   const [revision, setRevision] = useState(0);
   const host = useRef<HTMLDivElement>(null);
@@ -181,7 +202,6 @@ export default function UnifiedAppRoute({ app, active = true }: { app: AppId; ac
       setModel(Model.fromJson(envelope.layout));
       setError("");
       setNotice("Layout imported.");
-      setPresetValue("");
     } catch (e) {
       setNotice("");
       setError(String(e));
@@ -213,61 +233,153 @@ export default function UnifiedAppRoute({ app, active = true }: { app: AppId; ac
     closeFromSearchRef.current = false;
     event.preventDefault();
   }
-  const scope = executionScopeLine({ app, mode, account });
   const selectedPanel = model.getActiveTabset()?.getSelectedNode()?.getId() ?? tabs[0]?.getId() ?? "";
-  function saveNamedLayout() {
+  const refreshSaved = useCallback(() => {
+    try { setSavedNames(Object.keys(readAppLayouts(app)).filter(n => n !== "Current")); } catch (e) { setError(String(e)); }
+  }, [app]);
+  useEffect(() => {
+    try { localStorage.setItem(`${OPEN_LAYOUTS_NAMESPACE}:${app}`, JSON.stringify(openLayouts)); } catch { /* storage blocked; tabs reset on reload */ }
+  }, [app, openLayouts]);
+  useEffect(() => {
+    if (!active) return;
     try {
-      saveAppLayout(app, layoutName, wideJson(model));
-      setSavedNames(Object.keys(readAppLayouts(app)).filter(n => n !== "Current"));
-      setNotice(`Saved ${layoutName}`);
+      if (!(openLayouts.selected in readAppLayouts(app))) { saveAppLayout(app, openLayouts.selected, wideJson(modelRef.current)); refreshSaved(); }
+    } catch (e) { setError(String(e)); }
+  }, [active, app, openLayouts.selected, refreshSaved]);
+  useEffect(() => {
+    if (!active) { releaseLayoutStatus(app); return; }
+    let saved: IJsonModel | undefined;
+    try { saved = readAppLayouts(app)[openLayouts.selected]; } catch { saved = undefined; }
+    useLayoutStatusStore.setState({ app, saved: sameLayout(saved, wideJson(model)) });
+  }, [active, app, model, revision, openLayouts.selected, savedNames]);
+  useEffect(() => () => releaseLayoutStatus(app), [app]);
+  useEffect(() => {
+    if (!active) return;
+    const openPicker = (event: globalThis.KeyboardEvent) => {
+      if (!event.shiftKey || event.ctrlKey || event.altKey || event.metaKey || event.key.toLowerCase() !== "w" || event.repeat) return;
+      if (typingTarget(event.target) || document.querySelector("[role='dialog'], [role='alertdialog']")) return;
+      event.preventDefault();
+      setPicker(true);
+    };
+    const openLinks = () => setLinksOpen(true);
+    window.addEventListener("keydown", openPicker);
+    window.addEventListener("flinttrade:open-linking", openLinks);
+    return () => { window.removeEventListener("keydown", openPicker); window.removeEventListener("flinttrade:open-linking", openLinks); };
+  }, [active]);
+  function layoutFor(name: string): IJsonModel {
+    const draft = drafts.current.get(name);
+    if (draft) return draft;
+    const saved = readAppLayouts(app)[name];
+    return saved && validateAppLayout(app, saved) ? saved : buildAppPreset(app, "default");
+  }
+  function openTab(name: string, layout: IJsonModel, save: boolean) {
+    try {
+      if (save) saveAppLayout(app, name, layout);
+      drafts.current.set(openLayouts.selected, wideJson(model));
+      drafts.current.delete(name);
+      setOpenLayouts(current => ({ tabs: current.tabs.includes(name) ? current.tabs : [...current.tabs, name], selected: name }));
+      setModel(Model.fromJson(layout));
+      refreshSaved();
     } catch (e) { setError(String(e)); }
   }
-  function restoreNamedLayout(name: string) {
+  function selectLayout(name: string) {
+    if (name === openLayouts.selected) return;
+    try {
+      drafts.current.set(openLayouts.selected, wideJson(model));
+      const next = layoutFor(name);
+      drafts.current.delete(name);
+      setOpenLayouts(current => ({ ...current, selected: name }));
+      setModel(Model.fromJson(next));
+    } catch (e) { setError(String(e)); }
+  }
+  function closeLayout(name: string) {
+    if (openLayouts.tabs.length <= 1) return;
+    const index = openLayouts.tabs.indexOf(name);
+    const remaining = openLayouts.tabs.filter(tab => tab !== name);
+    drafts.current.delete(name);
+    if (name !== openLayouts.selected) { setOpenLayouts(current => ({ ...current, tabs: remaining })); return; }
+    const next = remaining[Math.min(index, remaining.length - 1)];
+    try {
+      const layout = layoutFor(next);
+      drafts.current.delete(next);
+      setOpenLayouts({ tabs: remaining, selected: next });
+      setModel(Model.fromJson(layout));
+    } catch (e) { setError(String(e)); }
+  }
+  function renameLayout(name: string, next: string) {
+    if (openLayouts.tabs.includes(next) || next === "Current") { setError("A layout with that name is already open."); return; }
     try {
       const saved = readAppLayouts(app)[name];
-      if (validateAppLayout(app, saved)) { setModel(Model.fromJson(saved)); setNotice(`Restored ${name}`); }
+      if (saved) { saveAppLayout(app, next, saved); removeAppLayout(app, name); }
+      const draft = drafts.current.get(name);
+      if (draft) { drafts.current.set(next, draft); drafts.current.delete(name); }
+      setOpenLayouts(current => ({ tabs: current.tabs.map(tab => tab === name ? next : tab), selected: current.selected === name ? next : current.selected }));
+      refreshSaved();
+    } catch (e) { setError(String(e)); }
+  }
+  function duplicateLayout(name: string) {
+    if (openLayouts.tabs.length >= MAX_OPEN_LAYOUTS) return;
+    const copy = uniqueName(`${name} copy`, [...openLayouts.tabs, ...savedNames]);
+    openTab(copy, name === openLayouts.selected ? wideJson(model) : layoutFor(name), true);
+  }
+  function openPreset(id: string) {
+    if (openLayouts.tabs.length >= MAX_OPEN_LAYOUTS) return;
+    const preset = APP_PRESETS[app].find(p => p.id === id);
+    if (!preset) return;
+    openTab(uniqueName(preset.name, [...openLayouts.tabs, ...savedNames]), buildAppPreset(app, id), true);
+  }
+  function openSaved(name: string) {
+    if (openLayouts.tabs.length >= MAX_OPEN_LAYOUTS) return;
+    try {
+      const saved = readAppLayouts(app)[name];
+      if (validateAppLayout(app, saved)) openTab(name, saved, false);
+    } catch (e) { setError(String(e)); }
+  }
+  function saveLayoutAs(name: string) {
+    if (name !== openLayouts.selected && openLayouts.tabs.includes(name)) { setError("A layout with that name is already open."); return; }
+    try {
+      saveAppLayout(app, name, wideJson(model));
+      setOpenLayouts(current => ({ tabs: current.tabs.map(tab => tab === current.selected ? name : tab), selected: name }));
+      refreshSaved();
+      setNotice(`Saved ${name}`);
     } catch (e) { setError(String(e)); }
   }
   return <section className="flex h-full min-h-0 flex-col" aria-label={`${meta.name} app`} data-testid="unified-app" data-app-chrome={app}>
     <Activity mode={active ? "visible" : "hidden"}>
-    <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border-default bg-surface-base px-3 py-1.5" data-testid="app-toolbar">
-      <h1 className={cn("shrink-0 font-heading text-sm font-semibold text-text-primary", compact && "sr-only")}>{meta.name}</h1>
-      {compact && <NativeSelect aria-label="Compact panel" controlSize="sm" wrapperClassName="min-w-0 flex-1" onChange={e => selectPanel(e.target.value)} value={selectedPanel}>{tabs.map(tab => <option key={tab.getId()} value={tab.getId()}>{tab.getName()}</option>)}</NativeSelect>}
-      <p className={cn("min-w-0 truncate text-xs text-text-secondary", compact ? "order-last basis-full" : "flex-1 basis-40")} title={scope} data-testid="app-execution-scope">
-        {scope}
-      </p>
-      <Button variant="outline" size="sm" className="shrink-0" onClick={() => setPicker(true)} aria-label="Add widget"><Plus aria-hidden="true" /><span className={cn(compact && "sr-only")}>Widget</span></Button>
-      <div className="contents">
-        <Button variant="ghost" size="sm" className="shrink-0" aria-expanded={layoutOpen} aria-controls={layoutPanelId} aria-label="Layout" onClick={() => setLayoutOpen(open => !open)}>
-          <LayoutGrid aria-hidden="true" /><span className={cn(compact && "sr-only")}>Layout</span><ChevronDown aria-hidden="true" className={cn("transition-transform", layoutOpen && "rotate-180")} />
-        </Button>
-        <div id={layoutPanelId} role="group" aria-label={`${meta.name} layout`} hidden={!layoutOpen} className="order-last flex basis-full flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-border-default bg-surface-card px-3 py-2">
-          <label className="flex min-w-0 items-center gap-1.5 text-xs text-text-secondary">Preset
-            <NativeSelect controlSize="sm" aria-label={`${meta.name} preset`} value={presetValue} onChange={e => { setPresetValue(e.target.value); if (e.target.value) setModel(Model.fromJson(buildAppPreset(app, e.target.value))); }}><option value="" disabled>Choose a layout</option>{APP_PRESETS[app].map(p => <option value={p.id} key={p.id}>{p.name}</option>)}</NativeSelect>
-          </label>
-          <span className="flex min-w-0 items-center gap-1.5">
-            <Input aria-label="Layout name" value={layoutName} onChange={e => setLayoutName(e.target.value)} placeholder="Name this layout" className="h-8 w-40 min-w-0 text-xs md:text-xs" />
-            <Button variant="outline" size="sm" onClick={saveNamedLayout}>Save layout</Button>
-          </span>
-          <NativeSelect controlSize="sm" aria-label="Restore saved layout" value="" onChange={e => restoreNamedLayout(e.target.value)}><option value="">Restore layout</option>{savedNames.map(n => <option key={n}>{n}</option>)}</NativeSelect>
-          <span className="flex flex-wrap items-center gap-1">
-            <Button size="sm" variant="ghost" onClick={exportLayout}><Download aria-hidden="true" />Export layout</Button>
-            <Button size="sm" variant="ghost" onClick={() => importInput.current?.click()}><Upload aria-hidden="true" />Import layout</Button>
-            <input ref={importInput} aria-label="Import app layout" type="file" accept="application/json,.json" className="sr-only" tabIndex={-1} onChange={event => { void importLayout(event.target.files?.[0]); event.target.value = ""; }} />
-            <Button size="sm" variant="ghost" onClick={() => setModel(Model.fromJson(buildAppPreset(app, "default")))}><RotateCcw aria-hidden="true" />Reset app layout</Button>
-          </span>
-          <p className="basis-full text-xs text-text-muted">Presentation only. Saved named layouts and all non-layout records are retained.</p>
-        </div>
-      </div>
-      <InstrumentLinks app={app} compact={compact} />
-    </div>
-    {app === "terminal" && <PracticeLaterSetup />}
+    <h1 className="sr-only">{meta.name}</h1>
+    {active ? <WorkspaceChrome>
+      <LayoutTabs
+        tabs={openLayouts.tabs}
+        selected={openLayouts.selected}
+        presets={APP_PRESETS[app]}
+        saved={savedNames.filter(name => !openLayouts.tabs.includes(name))}
+        onSelect={selectLayout}
+        onClose={closeLayout}
+        onRename={renameLayout}
+        onDuplicate={duplicateLayout}
+        onOpenPreset={openPreset}
+        onOpenSaved={openSaved}
+        onSaveAs={saveLayoutAs}
+        onResetToPreset={() => setModel(Model.fromJson(buildAppPreset(app, "default")))}
+        onImport={() => importInput.current?.click()}
+        onExport={exportLayout}
+        onAddWidgets={() => setPicker(true)}
+      />
+    </WorkspaceChrome> : null}
+    <input ref={importInput} aria-label="Import app layout" type="file" accept="application/json,.json" className="sr-only" tabIndex={-1} onChange={event => { void importLayout(event.target.files?.[0]); event.target.value = ""; }} />
+    {compact && <div className="flex shrink-0 items-center border-b border-border-default bg-surface-base px-2 py-1" data-testid="compact-panel-row">
+      <NativeSelect aria-label="Compact panel" controlSize="sm" wrapperClassName="min-w-0 flex-1" onChange={e => selectPanel(e.target.value)} value={selectedPanel}>{tabs.map(tab => <option key={tab.getId()} value={tab.getId()}>{tab.getName()}</option>)}</NativeSelect>
+    </div>}
     {error && <p role="alert" className="flex shrink-0 items-start gap-2 border-b border-warning/30 bg-warning/[0.08] px-3 py-1.5 text-xs text-[var(--color-warning-text,var(--color-warning))]"><span className="min-w-0 flex-1 break-words">{error}</span><Button variant="ghost" size="icon-xs" aria-label="Dismiss message" onClick={() => setError("")}><X aria-hidden="true" /></Button></p>}
     {notice && <p role="status" className="flex shrink-0 items-center gap-2 border-b border-border-default bg-surface-card px-3 py-1 text-xs text-text-secondary"><span className="min-w-0 flex-1 truncate">{notice}</span><Button variant="ghost" size="icon-xs" aria-label="Dismiss notice" onClick={() => setNotice("")}><X aria-hidden="true" /></Button></p>}
     </Activity>
     <div ref={host} className={`relative min-h-0 flex-1 overflow-hidden flexlayout__theme_${theme === "light" ? "light" : "dark"}`} data-testid="app-layout">
       <Layout model={model} factory={factory} onRenderTab={renderWorkspaceTabExtras} onRenderTabSet={renderWorkspaceTabSetExtras} realtimeResize />
-      {!tabs.length && <div className="absolute inset-0 grid place-items-center bg-surface-base"><EmptyState icon={LayoutGrid} title={`${meta.name} has no panels`} description="Add a widget, or choose a preset from Layout, to fill this page." action={<Button onClick={() => setPicker(true)}>Add your first widget</Button>} /></div>}
+      <div hidden={!linksOpen} className="absolute right-2 top-2 z-30 flex w-[min(640px,calc(100%-1rem))] items-start gap-2 rounded-md border border-border-default bg-surface-card p-2 shadow-lg">
+        <div className="min-w-0 flex-1"><InstrumentLinks app={app} open={linksOpen} hideTrigger /></div>
+        <Button variant="ghost" size="icon-xs" aria-label="Close instrument links" onClick={() => setLinksOpen(false)}><X aria-hidden="true" /></Button>
+      </div>
+      {!tabs.length && <div className="absolute inset-0 grid place-items-center bg-surface-base"><EmptyState icon={LayoutGrid} title={`${meta.name} has no panels`} description="Add a widget, or choose a preset from the layout menu, to fill this page." action={<Button onClick={() => setPicker(true)}>Add your first widget</Button>} /></div>}
     </div>
     <Activity mode={active ? "visible" : "hidden"}>
     {app === "terminal" && <KillSwitchPill />}

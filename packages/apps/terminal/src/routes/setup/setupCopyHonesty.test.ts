@@ -48,7 +48,6 @@ function productionFiles(): string[] {
 
 const MODE_CHROME = [
   join(SRC, "routes", "ModeSelectRoute.tsx"),
-  join(SRC, "chrome", "ModeHonestyBar.tsx"),
   join(SRC, "chrome", "ModeIndicator.tsx"),
   join(SRC, "lib", "modeHonesty.ts"),
 ];

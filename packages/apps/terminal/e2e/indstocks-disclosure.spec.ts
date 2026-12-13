@@ -276,7 +276,9 @@ for (const nextScope of ["account-B", "Practice"] as const) {
       })]);
       expect(await accountSnapshot(page)).toEqual(beforeScope);
       await info.attach("after-late-ack-scope", { body: JSON.stringify({ scope: await accountSnapshot(page), paths, reads: paths.map((path) => syntheticApi.callCount("GET", path)), notifications: await notifications(page) }, null, 2), contentType: "application/json" });
-      await expect(page.getByRole("button", { name: `Active account: INDMONEY · ${IND_B}. Click to switch account.`, exact: true })).toBeVisible();
+      await page.getByTestId("avatar-btn").click();
+      await expect(page.getByRole("menuitem", { name: `INDMONEY · ${IND_B}` }).getByLabel("Active account")).toBeVisible();
+      await page.keyboard.press("Escape");
       await captureEvidence(page, info, `desktop-late-A-retired-current-${nextScope}`);
       presentationEvidence.assertWrites([{ method: "POST", path: IND_WRITE, body: IND_BODY }]);
     } finally {

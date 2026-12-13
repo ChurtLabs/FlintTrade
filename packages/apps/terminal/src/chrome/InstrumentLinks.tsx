@@ -11,9 +11,10 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
 
 /** Selection bus only. Never reads or writes account/mode/grant stores. */
-export function InstrumentLinks({ app, compact = false, onOpenChange }: { app: AppId; compact?: boolean; onOpenChange?: (open: boolean) => void }) {
+export function InstrumentLinks({ app, compact = false, onOpenChange, open: openProp, hideTrigger = false }: { app: AppId; compact?: boolean; onOpenChange?: (open: boolean) => void; open?: boolean; hideTrigger?: boolean }) {
   const store = useStore();
-  const [open, setOpen] = useState(false);
+  const [openState, setOpen] = useState(false);
+  const open = openProp ?? openState;
   const panelId = useId();
   useEffect(() => { onOpenChange?.(open); }, [open, onOpenChange]);
   const [channel, setChannel] = useState("none");
@@ -46,11 +47,11 @@ export function InstrumentLinks({ app, compact = false, onOpenChange }: { app: A
   }
   const linked = channel !== "none";
   return <div className="contents" data-testid="instrument-links">
-    <Button variant="ghost" size="sm" className="shrink-0" aria-expanded={open} aria-controls={panelId} aria-label={`Instrument links · ${message}`} title={`Instrument links · ${message}`} onClick={() => setOpen(value => !value)}>
+    {hideTrigger ? null : <Button variant="ghost" size="sm" className="shrink-0" aria-expanded={open} aria-controls={panelId} aria-label={`Instrument links · ${message}`} title={`Instrument links · ${message}`} onClick={() => setOpen(value => !value)}>
       {linked ? <Link2 aria-hidden="true" className="text-accent" /> : <Unlink aria-hidden="true" />}
       <span className={cn(compact && "sr-only")}>Links</span>
       <ChevronDown aria-hidden="true" className={cn("transition-transform", open && "rotate-180")} />
-    </Button>
+    </Button>}
     <div id={panelId} role="group" aria-label="Instrument links" hidden={!open} className="order-last basis-full space-y-2 rounded-md border border-border-default bg-surface-card px-3 py-2 text-xs">
       <p role="status" className="font-medium text-text-primary">Instrument links · {message}</p>
       <div className="flex flex-wrap items-center gap-2">
