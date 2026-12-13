@@ -54,6 +54,9 @@ import { capturedOrderOriginDisclosure } from "@/lib/orderErrorPresentation";
 import { useMargin } from "@/hooks/useMargin";
 import { useOrders } from "@/hooks/useOrders";
 import { usePositions } from "@/hooks/usePositions";
+import { usePracticeExits } from "@/hooks/usePracticeExits";
+import { describeExit, legExitFor } from "@/lib/practiceExits";
+import { PracticeExitDialog } from "@/widgets/trading/Positions/PracticeExitDialog";
 import { useAccountReadContext } from "@/hooks/useAccountReadsEnabled";
 import {
   contractHasOpenExit,
@@ -74,7 +77,6 @@ import {
   maxPlaceableQuantity,
   quantityAdmissionRefusal,
   quantityCapLabel,
-  quantityFreezeWarning,
   checkPriceForOrderType,
   OPTIONS_EXCHANGES,
 } from "@/lib/orderGuards";
@@ -386,14 +388,14 @@ interface ToastMsg {
   kind?: typeof QUANTITY_CHECK_ERROR;
 }
 
-function Toast({ msg }: { msg: ToastMsg | null }) {
+function Toast({ msg, announce = true }: { msg: ToastMsg | null; announce?: boolean }) {
   if (!msg) return null;
   const ok = msg.type === "success";
   const unknown = msg.type === "unknown";
   return (
     <div
-      role={unknown ? "status" : "alert"}
-      aria-live={unknown ? "polite" : "assertive"}
+      role={announce ? (unknown ? "status" : "alert") : undefined}
+      aria-live={announce ? (unknown ? "polite" : "assertive") : undefined}
       data-testid="order-pad-outcome"
       className={`flex items-start gap-2 text-xs leading-tight ${
         unknown
@@ -450,6 +452,10 @@ interface ExitTicketState {
 }
 
 /** Symbol, exchange, and action used to ignore a repeated props sync. */
+function contractKey(symbol: string, exchange: string): string {
+  return symbol + "|" + exchange;
+}
+
 function prefillTargetKey(next: OrderPadPrefill): string {
   return `${next.symbol ?? ""}|${next.exchange ?? ""}|${next.action ?? ""}|${next.orderType ?? ""}|${next.price ?? ""}|${next.qty ?? ""}`;
 }
@@ -459,9 +465,6 @@ function prefillTargetKey(next: OrderPadPrefill): string {
  */
 type PracticeFillResult = {
   message?: unknown;
-  price?: unknown;
-  price_source?: unknown;
-  price_age_s?: unknown;
 };
 
 const indstocksExecutionDisclosureSchema = z.looseObject({
@@ -597,6 +600,8 @@ function OrderPadWidget(props: WidgetProps) {
   // Contract whose order type came from a prefill, so the option default below
   // leaves it alone.
   const prefilledOrderTypeRef = useRef("");
+  // Contract of an exit ticket that prefilled its quantity; the lot lookup leaves that quantity alone.
+  const exitTicketQtyRef = useRef<string | null>(null);
   const appliedNonceRef = useRef("");
   const applyPrefill = useCallback((
     next: OrderPadPrefill,
@@ -605,6 +610,10 @@ function OrderPadWidget(props: WidgetProps) {
     if (!next.symbol) return;
     const nonce = options?.nonce;
     const targetKey = prefillTargetKey(next);
+    const prefilledQty = typeof next.qty === "number" && Number.isInteger(next.qty) && next.qty > 0;
+    exitTicketQtyRef.current = next.exitOnly && prefilledQty
+      ? contractKey(next.symbol, next.exchange ?? "")
+      : null;
     // Props sync dedupes on the target so a stale preset re-render does not
     // wipe a local edit. An explicit event dedupes on its nonce, so the same
     // symbol/exchange/action applies again after the operator edits the pad.
@@ -741,6 +750,12 @@ function OrderPadWidget(props: WidgetProps) {
     && row.quantity !== 0
   );
   const openQty = openPosition ? Math.abs(openPosition.quantity) : 0;
+  const practiceExitLeg = appMode === "practice" && openPosition
+    ? { symbol: openPosition.symbol, exchange: openPosition.exchange, product: openPosition.product || "MIS" }
+    : null;
+  const { exits: practiceExits, refetch: refetchPracticeExits } = usePracticeExits(practiceExitLeg !== null);
+  const practiceExit = practiceExitLeg ? legExitFor(practiceExits, practiceExitLeg) : undefined;
+  const [practiceExitOpen, setPracticeExitOpen] = useState(false);
   const exitSide = openPosition ? exitSideForQuantity(openPosition.quantity) : null;
   const exitAlreadyPending = openPosition != null && contractHasOpenExit(openPosition, openOrders ?? []);
   const exitActive = exitTicket != null
@@ -889,7 +904,9 @@ function OrderPadWidget(props: WidgetProps) {
         if (Number.isFinite(ls) && ls > 0) {
           setLotSize(ls);
           setLotSizeKnown(true);
-          setValue("qty", ls, { shouldValidate: true });
+          if (exitTicketQtyRef.current !== contractKey(symbol, exchange)) {
+            setValue("qty", ls, { shouldValidate: true });
+          }
         }
         const rawFreeze = info.freezeQty ?? info.freeze_qty;
         const freeze = typeof rawFreeze === "number" ? rawFreeze : Number(rawFreeze);
@@ -1599,7 +1616,6 @@ function OrderPadWidget(props: WidgetProps) {
   }, [appMode, exitAlreadyPending, exitSide, getValues, loading, ltp, openQty, setValue, submitOrder]);
 
   const amoNote = muhuratAmoNote();
-  const freezeWarning = quantityFreezeWarning(symbol, Number(qty), brokerFreezeQty);
   const btnBase =
     "flex items-center justify-center gap-2 w-full h-9 rounded font-semibold text-sm transition-colors disabled:opacity-60 disabled:cursor-not-allowed";
   const btnColor = isBuy
@@ -1835,6 +1851,36 @@ function OrderPadWidget(props: WidgetProps) {
           </div>
         </div>
 
+        {/* Practice server-side exits on the open position for this contract */}
+        {practiceExitLeg && openPosition && (
+          <div className="flex items-center justify-between gap-2" data-testid="orderpad-practice-exits">
+            <span className="text-xxs text-text-muted">
+              <span className="uppercase tracking-wider">Exits</span>{" "}
+              <span className="text-text-primary tabular-nums">
+                {practiceExit ? describeExit(practiceExit) : "None on this position"}
+              </span>
+            </span>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-5 px-1.5 text-xxs"
+              onClick={() => setPracticeExitOpen(true)}
+              aria-label={practiceExit ? `Edit exits for ${openPosition.symbol}` : `Set exits for ${openPosition.symbol}`}
+            >
+              {practiceExit ? "Edit" : "Set exits"}
+            </Button>
+          </div>
+        )}
+        {practiceExitOpen && practiceExitLeg && openPosition && (
+          <PracticeExitDialog
+            target={{ scope: "leg", leg: practiceExitLeg, quantity: openPosition.quantity }}
+            existing={practiceExit}
+            onClose={() => setPracticeExitOpen(false)}
+            onChanged={() => void refetchPracticeExits()}
+          />
+        )}
+
         {/* Options premium hint — shown for options exchanges (NFO/BFO) */}
         {isOptionsExchange && (
           <div className="flex flex-col gap-0.5">
@@ -1933,7 +1979,7 @@ function OrderPadWidget(props: WidgetProps) {
                         max={stepperMax}
                         step={closeCap != null && lotSize > closeCap ? 1 : (lotSize > 0 ? lotSize : 1)}
                         invalid={!!errors.qty}
-                        errorId={errors.qty || freezeWarning ? "orderpad-qty-error" : "orderpad-qty-hint"}
+                        errorId={errors.qty ? "orderpad-qty-error" : "orderpad-qty-hint"}
                       />
                       <p id="orderpad-qty-hint" className="min-h-8 text-xs leading-4 text-text-muted">
                         {quantityHint || "\u00a0"}
@@ -1959,10 +2005,10 @@ function OrderPadWidget(props: WidgetProps) {
             </div>
             <p
               id="orderpad-qty-error"
-              role={errors.qty ? "alert" : freezeWarning ? "status" : undefined}
-              className={`min-h-8 text-xxs ${!errors.qty && freezeWarning ? "text-warning" : "text-loss"}`}
+              role={errors.qty ? "alert" : undefined}
+              className="min-h-8 text-xxs text-loss"
             >
-              {errors.qty?.message || freezeWarning || "\u00a0"}
+              {errors.qty?.message || "\u00a0"}
             </p>
             <OrderRuleLine
               id="orderpad-rule-line"
@@ -2236,7 +2282,10 @@ function OrderPadWidget(props: WidgetProps) {
             </div>
           ) : (
             <div className="line-clamp-2">
-              <Toast msg={toast?.scopeKey === dataScope && toast.type !== "unknown" ? toast : null} />
+              <Toast
+                msg={toast?.scopeKey === dataScope && toast.type !== "unknown" ? toast : null}
+                announce={!practiceReview}
+              />
             </div>
           )}
         </div>
@@ -2268,6 +2317,7 @@ function OrderPadWidget(props: WidgetProps) {
           review={practiceReview}
           confirming={loading}
           admission={admission}
+          refusal={submitRefusal?.text ?? null}
           onBack={handlePracticeBack}
           onConfirm={() => void handlePracticeConfirm()}
           onPlaceClamped={(quantity) => void handlePlaceClamped(quantity)}
