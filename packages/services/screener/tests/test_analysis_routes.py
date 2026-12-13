@@ -417,12 +417,12 @@ class TestVolSurfaceEndpoint:
     def test_live_volsurface_derives_exact_dte_from_expiry(self, app, client, expiry_form):
         from datetime import date, timedelta
 
-        from flinttrade_screener.symbol_converter import format_expiry_date
+        from flinttrade_native import format_expiry
 
         registry = _ConnectedRegistry()
         app.config["REGISTRY"] = registry
         future = date.today() + timedelta(days=23)
-        expiry = future.isoformat() if expiry_form == "iso" else format_expiry_date(future)
+        expiry = future.isoformat() if expiry_form == "iso" else format_expiry(future.isoformat())
 
         _, body = _post(client, "/api/v1/volsurface", {
             "symbol": "NIFTY",
@@ -437,12 +437,12 @@ class TestVolSurfaceEndpoint:
     def test_live_volsurface_preserves_distinct_dte_for_multiple_expiries(self, app, client):
         from datetime import date, timedelta
 
-        from flinttrade_screener.symbol_converter import format_expiry_date
+        from flinttrade_native import format_expiry
 
         registry = _ConnectedRegistry()
         app.config["REGISTRY"] = registry
         near_expiry = (date.today() + timedelta(days=11)).isoformat()
-        far_expiry = format_expiry_date(date.today() + timedelta(days=37))
+        far_expiry = format_expiry((date.today() + timedelta(days=37)).isoformat())
 
         _, body = _post(client, "/api/v1/volsurface", {
             "symbol": "NIFTY",
@@ -951,10 +951,10 @@ class TestDaysToExpiry:
         from datetime import date, timedelta
 
         from flinttrade_screener.analysis_routes import _days_to_expiry
-        from flinttrade_screener.symbol_converter import format_expiry_date
+        from flinttrade_native import format_expiry
 
         future = date.today() + timedelta(days=30)
-        assert _days_to_expiry(format_expiry_date(future)) == 30
+        assert _days_to_expiry(format_expiry(future.isoformat())) == 30
 
     def test_accepts_iso_form_the_expiry_api_returns(self):
         # getExpiry emits ISO YYYY-MM-DD; this is what the live Greeks-heatmap
@@ -972,10 +972,10 @@ class TestDaysToExpiry:
         from datetime import date, timedelta
 
         from flinttrade_screener.analysis_routes import _days_to_expiry
-        from flinttrade_screener.symbol_converter import format_expiry_date
+        from flinttrade_native import format_expiry
 
         future = date.today() + timedelta(days=10)
-        dashed = format_expiry_date(future)  # e.g. 16JUN26
+        dashed = format_expiry(future.isoformat())  # e.g. 16JUN26
         dashed = f"{dashed[:2]}-{dashed[2:5]}-{dashed[5:]}"  # 16-JUN-26
         assert _days_to_expiry(dashed) == 10
 

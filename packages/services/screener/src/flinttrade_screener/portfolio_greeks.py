@@ -11,11 +11,11 @@ from collections import Counter
 from dataclasses import asdict, dataclass, field
 from typing import NamedTuple
 
+import flinttrade_native
 import numpy as np
 from numpy.typing import NDArray
 
 from flinttrade_core.models import OptionGreek
-from flinttrade_core.symbol_utils import parse_option_symbol
 
 from .greeks import OptionPosition, PortfolioGreeks, PortfolioGreeksResult, PositionGreeks, _option_value
 
@@ -121,9 +121,11 @@ class EnhancedPortfolioGreeks(PortfolioGreeks):
         enhanced = []
         for observation in base.positions:
             rate_exposure = 0.0
-            contract = parse_option_symbol(observation.symbol)
+            # Positions carry FlintTrade's canonical spelling (NIFTY28MAR2420800CE).
+            contract = flinttrade_native.parse_canonical_option(observation.symbol)
             if contract is not None and spot is not None and time_to_expiry is not None:
-                value = _bs_rho("c" if observation.option_type.upper() == "CE" else "p", spot, contract.strike,
+                strike = float(contract[2])
+                value = _bs_rho("c" if observation.option_type.upper() == "CE" else "p", spot, strike,
                                 time_to_expiry, risk_free_rate, observation.iv / 100 if observation.iv > 0 else 0.2)
                 rate_exposure = value * observation.quantity * (1 if observation.action.upper() == "BUY" else -1)
             enhanced.append(PositionGreeksEx(**asdict(observation), rho=rate_exposure))

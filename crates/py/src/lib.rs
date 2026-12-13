@@ -350,6 +350,26 @@ fn near_month_lot_size(
     ))
 }
 
+/// `(lot size, ISO expiry)` of each live dated contract of an underlying as
+/// of an ISO date, futures only when it has any, soonest first.
+#[pyfunction]
+fn live_contracts(
+    rows: Vec<RowTuple>,
+    underlying: &str,
+    as_of: &str,
+) -> PyResult<Vec<(u64, String)>> {
+    Ok(
+        contracts::live_contracts(&reconciled(rows)?, underlying, day(as_of)?)
+            .into_iter()
+            .filter_map(|contract| {
+                contract
+                    .expiry
+                    .map(|expiry| (contract.lot_size, iso(expiry)))
+            })
+            .collect(),
+    )
+}
+
 /// `(lot size, ISO expiry)` of the last listed contract when every expired
 /// contract of the underlying agrees, as of an ISO date.
 #[pyfunction]
@@ -388,6 +408,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         wrap_pyfunction!(reconcile_contracts, module)?,
         wrap_pyfunction!(contract_lot_size, module)?,
         wrap_pyfunction!(near_month_lot_size, module)?,
+        wrap_pyfunction!(live_contracts, module)?,
         wrap_pyfunction!(last_listed_lot, module)?,
     ] {
         module.add_function(function)?;

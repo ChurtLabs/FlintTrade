@@ -1,21 +1,18 @@
-"""Tests for packages/core/core/src/symbol_utils.py.
+"""Tests for packages/core/core/src/flinttrade_core/symbol_utils.py.
 
-Covers: normalize_symbol, parse_option_symbol, parse_future_symbol,
-        build_option_symbol, build_future_symbol, detect_instrument_type,
-        exchange_segment.  25 tests total.
+Covers the readers the order path still uses: normalize_symbol,
+parse_option_symbol, parse_future_symbol, detect_instrument_type and
+parse_expiry. Writing symbols and exchange segments are Rust's, tested in
+packages/core/native/tests/test_native_instrument.py.
 """
 
 from __future__ import annotations
 
-import pytest
 
 from flinttrade_core.symbol_utils import (
     FutureParts,
     OptionParts,
-    build_future_symbol,
-    build_option_symbol,
     detect_instrument_type,
-    exchange_segment,
     normalize_symbol,
     parse_future_symbol,
     parse_option_symbol,
@@ -153,44 +150,6 @@ def test_parse_future_returns_future_parts_type() -> None:
 
 
 # ---------------------------------------------------------------------------
-# build_option_symbol
-# ---------------------------------------------------------------------------
-
-
-def test_build_option_symbol_integer_strike() -> None:
-    """build_option_symbol serialises integer strikes without .0."""
-    sym = build_option_symbol("NIFTY", "24APR25", 22000.0, "CE")
-    assert sym == "NIFTY24APR2522000CE"
-
-
-def test_build_option_symbol_decimal_strike() -> None:
-    """build_option_symbol keeps decimal strikes."""
-    sym = build_option_symbol("USDINR", "24APR25", 83.5, "PE")
-    assert sym == "USDINR24APR2583.5PE"
-
-
-def test_build_option_symbol_upper_case() -> None:
-    """build_option_symbol forces upper-case."""
-    sym = build_option_symbol("nifty", "24apr25", 500.0, "ce")
-    assert sym == "NIFTY24APR25500CE"
-
-
-# ---------------------------------------------------------------------------
-# build_future_symbol
-# ---------------------------------------------------------------------------
-
-
-def test_build_future_symbol() -> None:
-    """build_future_symbol appends FUT suffix."""
-    assert build_future_symbol("NIFTY", "24APR25") == "NIFTY24APR25FUT"
-
-
-def test_build_future_symbol_upper_case() -> None:
-    """build_future_symbol forces upper-case."""
-    assert build_future_symbol("gold", "24apr25") == "GOLD24APR25FUT"
-
-
-# ---------------------------------------------------------------------------
 # detect_instrument_type
 # ---------------------------------------------------------------------------
 
@@ -234,43 +193,7 @@ def test_detect_currency() -> None:
 
 
 # ---------------------------------------------------------------------------
-# exchange_segment
-# ---------------------------------------------------------------------------
-
-
-def test_exchange_segment_nse() -> None:
-    assert exchange_segment("NSE") == "EQ"
-
-
-def test_exchange_segment_nfo() -> None:
-    assert exchange_segment("NFO") == "FO"
-
-
-def test_exchange_segment_nse_index() -> None:
-    assert exchange_segment("NSE_INDEX") == "IDX"
-
-
-def test_exchange_segment_mcx() -> None:
-    assert exchange_segment("MCX") == "COM"
-
-
-def test_exchange_segment_cds() -> None:
-    assert exchange_segment("CDS") == "CD"
-
-
-def test_exchange_segment_unknown_raises() -> None:
-    """exchange_segment raises ValueError for an unknown exchange."""
-    with pytest.raises(ValueError, match="Unknown exchange"):
-        exchange_segment("UNKNOWN")
-
-
-def test_exchange_segment_case_insensitive() -> None:
-    """exchange_segment accepts lower-case input."""
-    assert exchange_segment("nse") == "EQ"
-
-
-# ---------------------------------------------------------------------------
-# parse_expiry (U15) — the one canonical expiry parser
+# parse_expiry
 # ---------------------------------------------------------------------------
 
 
