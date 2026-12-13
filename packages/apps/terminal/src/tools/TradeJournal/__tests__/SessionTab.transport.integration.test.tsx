@@ -16,7 +16,7 @@ import {
 } from "@/test-utils/accountQueryHarness";
 import { brokerAccountKey, useBrokerStore } from "@/stores/brokerStore";
 import { useModeStore } from "@/stores/modeStore";
-import ModeHonestyBar from "@/chrome/ModeHonestyBar";
+import { modeHonestyCopy } from "@/lib/modeHonesty";
 import { queryKeys } from "@/services/queryKeys";
 import TradeJournalTool from "../TradeJournalTool";
 import { sevenDaysAgoISO, todayISO } from "../utils";
@@ -91,7 +91,7 @@ function holdRead(url: string) {
 
 function ReviewSurface() {
   const mode = useModeStore((state) => state.mode);
-  return <>{mode === "unavailable" ? <p role="status">Unavailable</p> : <ModeHonestyBar mode={mode} />}<TradeJournalTool /></>;
+  return <>{mode === "unavailable" ? <p role="status">Unavailable</p> : <p data-testid="mode-line">{modeHonestyCopy(mode)}</p>}<TradeJournalTool /></>;
 }
 
 async function openSession() {
@@ -365,7 +365,7 @@ describe("Session truth through Trade Review", () => {
     expect(session.queryByText("SYNTHETIC-A")).not.toBeInTheDocument();
     expect(session.queryByText("Live")).not.toBeInTheDocument();
     expect(session.queryByText("Practice")).not.toBeInTheDocument();
-    expect(screen.getByTestId("mode-honesty-bar")).toHaveTextContent("Example data. No broker is connected and no orders are sent.");
+    expect(screen.getByTestId("mode-line")).toHaveTextContent("Example data. No broker is connected and no orders are sent.");
     expect(session.queryByText(/Sample data/i)).not.toBeInTheDocument();
     expect(fetchMock.mock.calls).toHaveLength(requestsBeforeExplore);
     if (initialMode === "explore") expect(fetchMock).not.toHaveBeenCalled();

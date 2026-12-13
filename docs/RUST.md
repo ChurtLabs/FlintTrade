@@ -13,6 +13,7 @@ crates/
   golden/           flinttrade-golden: records and replays golden contracts (temporary)
   py/               flinttrade-py: PyO3 bindings, built by packages/core/native as flinttrade_native
 apps/               flinttrade-desk (the app) and flinttrade-cli, when they land
+  desk-spike/       Phase 0 toolkit spike, outside the workspace with its own lock; see its README
 xtask/              cargo xtask: build, release and check tasks
 ```
 

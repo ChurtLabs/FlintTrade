@@ -202,7 +202,10 @@ def test_apply_script_rejects_a_url_that_is_not_a_bare_origin() -> None:
 
 @pytest.mark.unit
 def test_rewrite_target_list_covers_every_documented_surface(checker: ModuleType) -> None:
-    """The rewrite list must still name the doc, script, site and test surfaces.
+    """The rewrite list must still name the doc, script, terminal and test surfaces.
+
+    The website moved to the FlintTrade-Website repository, which owns its own
+    origin defaults; nothing here may point the rewrite at the old package.
 
     Completeness is enforced dynamically by ``collect_failures``; this pins the
     *shape* so a future edit cannot quietly narrow the list to, say, docs only
@@ -218,9 +221,7 @@ def test_rewrite_target_list_covers_every_documented_surface(checker: ModuleType
         "docs/setup/windows.md",
         "docs/setup/macos.md",
         "docs/setup/linux.md",
-        "packages/apps/site/src/app/layout.tsx",
-        "packages/apps/site/src/app/download/page.tsx",
-        "packages/apps/site/src/lib/web-install-commands.ts",
+        "packages/apps/terminal/src/lib/operatorProbeUrls.ts",
         "scripts/install/flinttrade-web-install.sh",
         "scripts/install/flinttrade-web-install.ps1",
         "tests/test_windows_command_docs.py",
@@ -228,6 +229,7 @@ def test_rewrite_target_list_covers_every_documented_surface(checker: ModuleType
         assert required in listed, f"{required} must stay in the scripted rewrite"
     for rel in checker.SITE_URL_FILES:
         assert (ROOT / rel).is_file(), f"{rel} is listed but missing"
+        assert not rel.startswith("packages/apps/site/"), f"{rel} belongs to the website repository"
 
 
 @pytest.mark.unit

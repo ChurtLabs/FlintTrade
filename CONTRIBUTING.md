@@ -113,7 +113,7 @@ pnpm --filter @flinttrade/terminal typecheck
 
 `ft.py lint` runs `ruff check packages/ tests/`, then the terminal's `eslint src --max-warnings=0` (`react-hooks/rules-of-hooks` and `react-hooks/exhaustive-deps`), the same command CI runs in `node-core-tests`. Both halves always run and the first non-zero exit code is returned. A missing toolchain is reported and skipped. The hooks half needs `packages/apps/terminal/node_modules`; run `pnpm install --frozen-lockfile` first.
 
-For changes visible in the running terminal or site, verify the flow with Reticle: [`RETICLE.md`](RETICLE.md).
+For changes visible in the running terminal, verify the flow with Reticle: [`RETICLE.md`](RETICLE.md).
 
 ## Build
 

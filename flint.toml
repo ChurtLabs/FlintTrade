@@ -83,14 +83,13 @@ journal = { path = "packages/services/journal", lang = "python", description = "
 gateway = { path = "packages/integrations/gateway", lang = "python", description = "Direct broker connections, adapter pattern, encrypted credentials, WebSocket bridge" }
 webhooks = { path = "packages/integrations/webhooks", lang = "python", description = "Generic HMAC-signed custom webhooks" }
 terminal = { path = "packages/apps/terminal", lang = "react", description = "Trading UI — manual orders, automation, option-chain views, OI analysis, DOM, charts" }
-site = { path = "packages/apps/site", lang = "nextjs", description = "Documentation and MCP reference site" }
 desktop = { path = "packages/apps/desktop", lang = "typescript", description = "Electron 45 shell — verified local-source bootstrap, guardian supervision, close-to-tray runtime and four-installer delivery" }
 
 [groups]
 core = ["core", "data", "historical", "indicators", "native", "ticks", "design-system"]
 services = ["engine", "screener", "backtest", "ai", "ditto", "automation", "journal"]
 integrations = ["gateway", "webhooks"]
-apps = ["terminal", "site", "desktop"]
+apps = ["terminal", "desktop"]
 
 # [infra] — external test-only dependencies, not bundled with FlintTrade.
 # OpenClaw was formerly a git submodule under infra/. It is

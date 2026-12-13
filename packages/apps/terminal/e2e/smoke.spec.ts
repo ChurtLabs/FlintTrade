@@ -48,18 +48,12 @@ test.describe('Smoke — app loads', () => {
   test('app chrome contains route navigation controls', async ({ page }) => {
     await seedExploreDemoSession(page);
     await page.goto('/trade');
-    const nav = page.getByRole('navigation', { name: 'Apps', exact: true });
-    // Home and Trade share Terminal; Invest is Portfolio. Assert the actual
-    // canonical navigation, not retired sidebar buttons.
-    for (const [name, href] of [
-      ['Terminal', '/terminal'], ['Testing', '/testing'], ['Portfolio', '/portfolio'],
-      ['Automation', '/automation'], ['Reports', '/reports'], ['Learn', '/learn'],
-      ['Brokers', '/brokers'], ['Settings', '/settings'], ['System', '/system'],
-    ]) {
-      const link = nav.getByRole('link', { name, exact: true });
-      await expect(link).toBeVisible({ timeout: 10_000 });
-      await expect(link).toHaveAttribute('href', href);
+    await page.getByTestId('app-menu').click();
+    for (const name of ['Terminal', 'Testing', 'Portfolio', 'Automation', 'Reports', 'Learn', 'Brokers', 'Settings', 'System']) {
+      await expect(page.getByRole('menuitemcheckbox', { name, exact: true })).toBeVisible({ timeout: 10_000 });
     }
+    await page.getByRole('menuitemcheckbox', { name: 'Reports', exact: true }).click();
+    await expect(page).toHaveURL(/\/reports$/);
   });
 
   test('/welcome renders without errors', async ({ page }) => {
