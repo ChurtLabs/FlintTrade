@@ -1648,7 +1648,6 @@ def _groww_segmented_trade_rows(transport: _GrowwTransport) -> dict[str, tuple[s
     rows = {
         "CASH": ("GC", "NSE", "CNC"),
         "FNO": ("GF", "NSE", "NRML"),
-        "COMMODITY": ("GM", "MCX", "NRML"),
     }
     for segment, (order_id, exchange, product) in rows.items():
         transport.payloads[("/v1/order/list", segment)] = {"order_list": [{
@@ -1679,7 +1678,7 @@ def _groww_segmented_trade_rows(transport: _GrowwTransport) -> dict[str, tuple[s
 
 
 @pytest.mark.asyncio
-async def test_groww_trade_routing_binds_all_three_enumerated_segments_when_details_omit_them(bind_adapter) -> None:
+async def test_groww_trade_routing_binds_enumerated_segments_when_details_omit_them(bind_adapter) -> None:
     transport = _GrowwTransport()
     _groww_rows(transport)
     _groww_segmented_trade_rows(transport)
@@ -1688,15 +1687,44 @@ async def test_groww_trade_routing_binds_all_three_enumerated_segments_when_deta
     outcome = await bound.port.trades()
 
     assert isinstance(outcome, BrokerReadSuccess)
-    assert len(outcome.value) == 3
-    assert [row.exchange for row in outcome.value] == ["NSE", "NFO", "MCX"]
+    assert len(outcome.value) == 2
+    assert [row.exchange for row in outcome.value] == ["NSE", "NFO"]
     assert transport.calls == [
         ("GET", "/v1/order/list", {"segment": "CASH", "page": 0, "page_size": 100}),
         ("GET", "/v1/order/list", {"segment": "FNO", "page": 0, "page_size": 100}),
         ("GET", "/v1/order/list", {"segment": "COMMODITY", "page": 0, "page_size": 100}),
         ("GET", "/v1/order/trades/GC", {"segment": "CASH", "page": 0, "page_size": 50}),
         ("GET", "/v1/order/trades/GF", {"segment": "FNO", "page": 0, "page_size": 50}),
-        ("GET", "/v1/order/trades/GM", {"segment": "COMMODITY", "page": 0, "page_size": 50}),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_groww_trade_routing_refuses_an_undocumented_commodity_order(bind_adapter) -> None:
+    # Signed off (groww-undocumented-values): Groww documents only NSE/BSE and
+    # CASH/FNO, so an MCX/COMMODITY row makes the read fail closed.
+    transport = _GrowwTransport()
+    _groww_rows(transport)
+    _groww_segmented_trade_rows(transport)
+    transport.payloads[("/v1/order/list", "COMMODITY")] = {"order_list": [{
+        "groww_order_id": "GM",
+        "trading_symbol": "COMMODITY-SYMBOL",
+        "exchange": "MCX",
+        "segment": "COMMODITY",
+        "transaction_type": "BUY",
+        "order_type": "LIMIT",
+        "product": "NRML",
+        "quantity": 1,
+        "filled_quantity": 1,
+        "price": 10,
+        "order_status": "EXECUTED",
+    }]}
+    bound = bind_adapter("groww", GrowwAdapter(http_factory=lambda: transport), transport)
+
+    assert await bound.port.trades() == BrokerReadFailure(BrokerReadErrorCode.MALFORMED_RESPONSE)
+    assert transport.calls == [
+        ("GET", "/v1/order/list", {"segment": "CASH", "page": 0, "page_size": 100}),
+        ("GET", "/v1/order/list", {"segment": "FNO", "page": 0, "page_size": 100}),
+        ("GET", "/v1/order/list", {"segment": "COMMODITY", "page": 0, "page_size": 100}),
     ]
 
 
@@ -1706,10 +1734,8 @@ async def test_groww_trade_routing_binds_all_three_enumerated_segments_when_deta
     [
         ("CASH", "segment", "FNO", 1),
         ("FNO", "segment", "CASH", 2),
-        ("COMMODITY", "segment", "FNO", 3),
         ("CASH", "exchange", "MCX", 1),
         ("FNO", "exchange", "MCX", 2),
-        ("COMMODITY", "exchange", "NSE", 3),
     ],
 )
 async def test_groww_trade_routing_rejects_detail_identity_that_conflicts_with_bound_segment(
@@ -1737,7 +1763,7 @@ async def test_groww_trade_routing_rejects_detail_identity_that_conflicts_with_b
                 f"/v1/order/trades/{rows[segment][0]}",
                 {"segment": segment, "page": 0, "page_size": 50},
             )
-            for segment in ("CASH", "FNO", "COMMODITY")[:detail_count]
+            for segment in ("CASH", "FNO")[:detail_count]
         ],
     ]
 

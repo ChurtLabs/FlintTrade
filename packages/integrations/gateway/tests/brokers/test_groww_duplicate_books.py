@@ -367,7 +367,6 @@ async def test_real_managed_port_preserves_valid_all_segment_union_and_genuine_e
     native = [
         ordinary_row("cash-resource", filled_quantity=4, remaining_quantity=6, price="100.50"),
         ordinary_row("fno-resource", segment="FNO", order_status="CANCELLATION_REQUESTED"),
-        ordinary_row("commodity-resource", segment="COMMODITY", order_status="TRIGGER_PENDING"),
     ]
     for row in native:
         if empty_segment != "ALL" and row["segment"] != empty_segment:
@@ -378,9 +377,9 @@ async def test_real_managed_port_preserves_valid_all_segment_union_and_genuine_e
     assert type(result) is BrokerReadSuccess
     assert result.provenance.selector == bound.selector
     expected_ids = {
-        None: ("cash-resource", "fno-resource", "commodity-resource"),
-        "CASH": ("fno-resource", "commodity-resource"),
-        "FNO": ("cash-resource", "commodity-resource"),
+        None: ("cash-resource", "fno-resource"),
+        "CASH": ("fno-resource",),
+        "FNO": ("cash-resource",),
         "COMMODITY": ("cash-resource", "fno-resource"),
         "ALL": (),
     }[empty_segment]
@@ -388,7 +387,6 @@ async def test_real_managed_port_preserves_valid_all_segment_union_and_genuine_e
     expected = {
         "cash-resource": ("NSE", "CNC", "PARTIALLY_FILLED", "10", "4"),
         "fno-resource": ("NFO", "NRML", "CANCEL_PENDING", "10", "0"),
-        "commodity-resource": ("MCX", "NRML", "TRIGGER_PENDING", "10", "0"),
     }
     for row in result.value:
         assert (row.exchange, row.product, row.status, row.quantity, row.filled_quantity) == expected[row.orderid]
@@ -458,3 +456,18 @@ async def test_smart_duplicate_page_remains_incomplete_and_preserves_opaque_chil
     with pytest.raises(UnsupportedCapabilityError):
         await adapter.smart_orders(session)
     assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_real_managed_port_refuses_an_undocumented_commodity_row(bind_adapter):
+    # Signed off (groww-undocumented-values): Groww documents no MCX/COMMODITY
+    # segment, so a commodity row fails the whole read closed.
+    pages = empty_pages()
+    pages[("CASH", 0)] = {"order_list": [ordinary_row("cash-resource")]}
+    pages[("COMMODITY", 0)] = {
+        "order_list": [ordinary_row("commodity-resource", segment="COMMODITY", order_status="TRIGGER_PENDING")]
+    }
+    transport = BookTransport(pages, token="synthetic-token")
+    bound = bind_adapter("groww", GrowwAdapter(http_factory=lambda: transport), transport)
+    result = await bound.port.order_states(OrderStateRequest(BrokerOrderFamily.REGULAR))
+    assert result == BrokerReadFailure(BrokerReadErrorCode.MALFORMED_RESPONSE)
