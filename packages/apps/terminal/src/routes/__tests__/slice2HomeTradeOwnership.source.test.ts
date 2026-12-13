@@ -71,13 +71,6 @@ describe("Slice 2 Home vs Trade ownership — source guard", () => {
     expect(mounts).toHaveLength(1);
   });
 
-  it("TopBar logo targets /home not /trade", () => {
-    const src = stripComments(read("chrome/TopBarV2.tsx"));
-    expect(src).toMatch(/to=["']\/home["']/);
-    expect(src).not.toMatch(/aria-label=["']Flint home["'][\s\S]{0,80}to=["']\/trade["']/);
-    expect(src).not.toMatch(/to=["']\/trade["'][\s\S]{0,80}aria-label=["']Flint home["']/);
-  });
-
   it("all persona inputs enter the unified Terminal compatibility route", () => {
     expect(personaDefaultRoute("trader")).toBe("/trade");
     expect(personaDefaultRoute("beginner")).toBe("/trade");

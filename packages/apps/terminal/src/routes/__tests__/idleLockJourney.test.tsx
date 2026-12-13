@@ -56,12 +56,6 @@ vi.mock("@/chrome/TopBarV2", () => ({
   default: () => <div data-testid="topbar">TopBar</div>,
 }));
 vi.mock("@/chrome/DockSidebar", () => ({ default: () => <div data-testid="dock">Dock</div> }));
-vi.mock("@/chrome/TickerBar", () => ({
-  default: () => <div data-testid="ticker-strip">Ticker</div>,
-}));
-vi.mock("@/chrome/ModeHonestyBar", () => ({
-  default: () => <div data-testid="mode-honesty">Mode bar</div>,
-}));
 vi.mock("@/chrome/OperatorStatusStrip", () => ({ OperatorStatusStrip: () => null }));
 vi.mock("@/chrome/OperatorIncidentProbes", () => ({ OperatorIncidentProbes: () => null }));
 vi.mock("@/components/motion/PageTransition", () => ({
