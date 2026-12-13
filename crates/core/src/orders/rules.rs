@@ -28,7 +28,8 @@ use super::symbol::{parse_future_symbol, parse_option_symbol};
 use super::tick::{TickRounding, round_to_tick};
 use super::{OrderError, parse_date, round_paise};
 use crate::Decimal;
-use crate::codes::{OrderType, Side};
+use crate::codes::{Exchange, OrderType, Side};
+use crate::instrument::{InstrumentKind as ListedKind, PriceSign};
 
 const TABLE_NAME: &str = "order_rules.json";
 const TABLE_JSON: &str =
@@ -776,7 +777,9 @@ pub fn price_band(reference: Decimal, band: &PriceBand) -> Result<(Decimal, Deci
 
 /// The worst price a simulated market order may fill at (Practice and
 /// backtests): the last price moved by the `practice-market-price-cap` row's
-/// percentage against the order, rounded to the paisa.
+/// percentage against the order, rounded to the paisa. The move is a share of
+/// the price's size, so it is against the order below zero too (a commodity
+/// future): a buy at -10 caps at -9.70, not -10.30.
 ///
 /// # Errors
 ///
@@ -787,11 +790,15 @@ pub fn market_price_cap(reference: Decimal, action: Side) -> Result<Decimal, Ord
     let step = pct
         .checked_div(Decimal::ONE_HUNDRED)
         .ok_or(OrderError::Overflow)?;
-    let factor = match action {
-        Side::Buy => Decimal::ONE + step,
-        Side::Sell => Decimal::ONE - step,
-    };
-    let capped = reference.checked_mul(factor).ok_or(OrderError::Overflow)?;
+    let shift = reference
+        .abs()
+        .checked_mul(step)
+        .ok_or(OrderError::Overflow)?;
+    let capped = match action {
+        Side::Buy => reference.checked_add(shift),
+        Side::Sell => reference.checked_sub(shift),
+    }
+    .ok_or(OrderError::Overflow)?;
     Ok(round_paise(capped))
 }
 
@@ -860,6 +867,20 @@ struct Context {
     venue: VenueFamily,
     kind: InstrumentKind,
     expiry_day: bool,
+    sign: PriceSign,
+}
+
+/// Which side of zero an order's prices may lie: any side for a commodity
+/// future ([`PriceSign::of`]), else above zero.
+#[must_use]
+pub fn order_price_sign(exchange: &str, kind: InstrumentKind) -> PriceSign {
+    let Ok(exchange) = Exchange::from_code(exchange.trim().to_uppercase().as_str()) else {
+        return PriceSign::Positive;
+    };
+    match kind {
+        InstrumentKind::Future => PriceSign::of(exchange, ListedKind::Future),
+        InstrumentKind::OptionContract | InstrumentKind::Equity => PriceSign::Positive,
+    }
 }
 
 fn context(facts: &OrderFacts, on: Date) -> Result<Context, OrderError> {
@@ -879,6 +900,7 @@ fn context(facts: &OrderFacts, on: Date) -> Result<Context, OrderError> {
         venue,
         kind,
         expiry_day,
+        sign: order_price_sign(&facts.exchange, kind),
     })
 }
 
@@ -925,8 +947,10 @@ fn scope_matches(row: &Rule, facts: &OrderFacts, context: &Context, order_type: 
         .is_none_or(|wanted| wanted == context.expiry_day)
 }
 
-fn positive(value: Option<Decimal>) -> Option<Decimal> {
-    value.filter(|v| *v > Decimal::ZERO)
+/// A price the contract can trade at, or `None`: a price at or below zero
+/// is no price except on a commodity future, where it is real.
+fn priced(value: Option<Decimal>, sign: PriceSign) -> Option<Decimal> {
+    value.filter(|v| sign.allows(*v))
 }
 
 fn evaluate_row(
@@ -938,9 +962,10 @@ fn evaluate_row(
     match row.check {
         Check::OrderTypeNotAllowed => hit(Vec::new()),
         Check::StopLimitGap => {
-            let (Some(trigger), Some(limit)) =
-                (positive(facts.trigger_price), positive(facts.price))
-            else {
+            let (Some(trigger), Some(limit)) = (
+                priced(facts.trigger_price, context.sign),
+                priced(facts.price, context.sign),
+            ) else {
                 return Ok(None);
             };
             let gap = max_stop_limit_gap(trigger, &StopLimitGap::of(row)?)?;
@@ -972,9 +997,10 @@ fn evaluate_row(
             _ => Ok(None),
         },
         Check::PriceBand => {
-            let (Some(reference), Some(limit)) =
-                (positive(facts.last_price), positive(facts.price))
-            else {
+            let (Some(reference), Some(limit)) = (
+                priced(facts.last_price, context.sign),
+                priced(facts.price, context.sign),
+            ) else {
                 return Ok(None);
             };
             let (low, high) = price_band(reference, &PriceBand::of(row)?)?;
@@ -1009,7 +1035,7 @@ fn evaluate_row(
             ])
         }
         Check::MarketBand => {
-            let Some(reference) = positive(facts.last_price) else {
+            let Some(reference) = priced(facts.last_price, context.sign) else {
                 return Ok(None);
             };
             let option = context.kind == InstrumentKind::OptionContract;
@@ -1144,9 +1170,10 @@ pub fn blocking(results: &[RuleResult]) -> Vec<&RuleResult> {
 /// allows: the stop-loss gap and the price band, the band measured from the
 /// trigger because that is where the last price stands when the stop fires.
 /// Where no exchange row applies, the default buffer of the
-/// `stop_limit_at_trigger` row is used. The limit is rounded to `tick` toward
-/// the trigger so it never leaves the allowed range; a sell limit never falls
-/// below one tick.
+/// `stop_limit_at_trigger` row is used, as a share of the trigger's size. The
+/// limit is rounded to `tick` toward the trigger so it never leaves the
+/// allowed range; a sell limit never falls below one tick, except on a
+/// commodity future, whose price may go below zero.
 ///
 /// `broker` is the table's broker key ([`rules_broker`]); `product` is the
 /// product code or empty.
@@ -1219,12 +1246,24 @@ pub fn stop_loss_limit_price(
     }
     let buffer = match limits.iter().min() {
         Some(least) => *least,
-        None => pct_of(trigger, default_pct.unwrap_or(Decimal::ZERO))?,
+        None => {
+            // A share of the trigger's size, so below zero the buffer still
+            // points away from the trigger in the exit direction.
+            let size = match context.sign {
+                PriceSign::Any => trigger.abs(),
+                PriceSign::Positive => trigger,
+            };
+            pct_of(size, default_pct.unwrap_or(Decimal::ZERO))?
+        }
     };
     let limit = match exit_action {
         Side::Sell => {
             let raw = trigger.checked_sub(buffer).ok_or(OrderError::Overflow)?;
-            round_to_tick(raw, tick, TickRounding::Up)?.max(tick)
+            let rounded = round_to_tick(raw, tick, TickRounding::Up)?;
+            match context.sign {
+                PriceSign::Positive => rounded.max(tick),
+                PriceSign::Any => rounded,
+            }
         }
         Side::Buy => {
             let raw = trigger.checked_add(buffer).ok_or(OrderError::Overflow)?;
@@ -1274,5 +1313,123 @@ mod tests {
             instrument_kind("RELIANCE", "NSE"),
             Ok(InstrumentKind::Equity)
         );
+    }
+
+    fn d(text: &str) -> Decimal {
+        text.parse().expect("decimal")
+    }
+
+    #[test]
+    fn only_commodity_futures_price_below_zero() {
+        let on = time::macros::date!(2026 - 12 - 14);
+        assert_eq!(
+            order_price_sign("MCX", InstrumentKind::Future),
+            PriceSign::Any
+        );
+        assert_eq!(
+            order_price_sign(" mcx ", InstrumentKind::Future),
+            PriceSign::Any
+        );
+        for (exchange, kind) in [
+            ("MCX", InstrumentKind::OptionContract),
+            ("NFO", InstrumentKind::Future),
+            ("NSE", InstrumentKind::Equity),
+            ("XYZ", InstrumentKind::Future),
+        ] {
+            assert_eq!(order_price_sign(exchange, kind), PriceSign::Positive);
+        }
+
+        // A negative last price is a real price on an MCX future, so the
+        // broker's market band is worked out from it.
+        let band = |symbol: &str, exchange: &str| {
+            let mut facts = OrderFacts::new(symbol, exchange, OrderType::Market, Side::Buy);
+            facts.broker = "kotakneo".to_owned();
+            facts.last_price = Some(d("-37.63"));
+            evaluate(&facts, on)
+                .expect("evaluates")
+                .iter()
+                .any(|result| result.rule_id == "kotak-market-price-protection")
+        };
+        assert!(band("CRUDEOIL26DECFUT", "MCX"));
+        // Everywhere else it is no price, as before.
+        assert!(!band("NIFTY26DECFUT", "NFO"));
+        assert!(!band("RELIANCE", "NSE"));
+
+        // A protective sell on a future priced below zero sits below its
+        // trigger by the default buffer (5% of the trigger's size).
+        assert_eq!(
+            stop_loss_limit_price(
+                "CRUDEOIL26DECFUT",
+                "MCX",
+                Side::Sell,
+                d("-10"),
+                "",
+                "",
+                d("1"),
+                on,
+            ),
+            Ok(d("-10.00"))
+        );
+        assert_eq!(
+            stop_loss_limit_price(
+                "CRUDEOIL26DECFUT",
+                "MCX",
+                Side::Sell,
+                d("-20"),
+                "",
+                "",
+                d("0.5"),
+                on,
+            ),
+            Ok(d("-21.00"))
+        );
+        assert_eq!(
+            stop_loss_limit_price(
+                "CRUDEOIL26DECFUT",
+                "MCX",
+                Side::Buy,
+                d("-20"),
+                "",
+                "",
+                d("0.5"),
+                on,
+            ),
+            Ok(d("-19.00"))
+        );
+        // On any other contract a sell limit never falls below one tick.
+        assert_eq!(
+            stop_loss_limit_price(
+                "NIFTY26DECFUT",
+                "NFO",
+                Side::Sell,
+                d("1"),
+                "",
+                "",
+                d("0.05"),
+                on,
+            ),
+            Ok(d("0.95"))
+        );
+        assert_eq!(
+            stop_loss_limit_price(
+                "NIFTY26DECFUT",
+                "NFO",
+                Side::Sell,
+                d("0.05"),
+                "",
+                "",
+                d("0.05"),
+                on,
+            ),
+            Ok(d("0.05"))
+        );
+    }
+
+    #[test]
+    fn the_market_price_cap_moves_against_the_order_below_zero() {
+        assert_eq!(market_price_cap(d("-10"), Side::Buy), Ok(d("-9.70")));
+        assert_eq!(market_price_cap(d("-10"), Side::Sell), Ok(d("-10.30")));
+        assert_eq!(market_price_cap(d("100"), Side::Buy), Ok(d("103.00")));
+        assert_eq!(market_price_cap(d("100"), Side::Sell), Ok(d("97.00")));
     }
 }

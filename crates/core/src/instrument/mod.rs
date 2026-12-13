@@ -117,6 +117,42 @@ impl Segment {
 }
 
 crate::codes::codes! {
+    /// Which side of zero a contract's price may lie.
+    PriceSign, "price sign" {
+        /// Above zero only: equity, indices, options, and futures outside
+        /// the commodity segment.
+        Positive => "POSITIVE",
+        /// Any price, zero and below included: commodity futures. A
+        /// commodity future can settle below zero, as MCX crude oil did on
+        /// 20 April 2020.
+        Any => "ANY",
+    }
+}
+
+impl PriceSign {
+    /// The price sign for a contract of `kind` on `exchange`: [`Self::Any`]
+    /// for a future in the commodity segment (MCX, NCDEX, NCO), else
+    /// [`Self::Positive`]. Options on commodity futures stay positive: a
+    /// premium cannot go below zero.
+    #[must_use]
+    pub const fn of(exchange: Exchange, kind: InstrumentKind) -> Self {
+        match (Segment::of(exchange), kind) {
+            (Some(Segment::Commodity), InstrumentKind::Future) => Self::Any,
+            _ => Self::Positive,
+        }
+    }
+
+    /// Whether `price` is one this contract can trade at.
+    #[must_use]
+    pub fn allows(self, price: Decimal) -> bool {
+        match self {
+            Self::Positive => price > Decimal::ZERO,
+            Self::Any => true,
+        }
+    }
+}
+
+crate::codes::codes! {
     /// Which spelling a contract symbol is written in; see [`symbol`].
     SymbolStyle, "symbol style" {
         /// FlintTrade's own: `NIFTY28MAR2420800CE`.
@@ -516,6 +552,13 @@ impl Instrument {
         self.lots.on(day)
     }
 
+    /// Which side of zero this instrument's price may lie
+    /// ([`PriceSign::of`]).
+    #[must_use]
+    pub const fn price_sign(&self) -> PriceSign {
+        PriceSign::of(self.id.exchange, self.kind)
+    }
+
     /// How `broker` counts this instrument's quantity, if known.
     #[must_use]
     pub fn quantity_convention(&self, broker: &str) -> Option<QuantityConvention> {
@@ -592,6 +635,45 @@ mod tests {
                 },
             ],
         }
+    }
+
+    #[test]
+    fn only_commodity_futures_may_price_below_zero() {
+        assert_eq!(gold().price_sign(), PriceSign::Any);
+        for exchange in [Exchange::Mcx, Exchange::Ncdex, Exchange::Nco] {
+            assert_eq!(
+                PriceSign::of(exchange, InstrumentKind::Future),
+                PriceSign::Any
+            );
+            for kind in [InstrumentKind::Call, InstrumentKind::Put] {
+                assert_eq!(PriceSign::of(exchange, kind), PriceSign::Positive);
+            }
+        }
+        for exchange in [
+            Exchange::Nfo,
+            Exchange::Bfo,
+            Exchange::Cds,
+            Exchange::Bcd,
+            Exchange::Crypto,
+        ] {
+            assert_eq!(
+                PriceSign::of(exchange, InstrumentKind::Future),
+                PriceSign::Positive
+            );
+        }
+        assert_eq!(
+            PriceSign::of(Exchange::Nse, InstrumentKind::Equity),
+            PriceSign::Positive
+        );
+        assert_eq!(
+            PriceSign::of(Exchange::McxIndex, InstrumentKind::Index),
+            PriceSign::Positive
+        );
+        assert!(PriceSign::Any.allows(dec("-37.63")));
+        assert!(PriceSign::Any.allows(Decimal::ZERO));
+        assert!(!PriceSign::Positive.allows(Decimal::ZERO));
+        assert!(!PriceSign::Positive.allows(dec("-0.05")));
+        assert!(PriceSign::Positive.allows(dec("0.05")));
     }
 
     #[test]

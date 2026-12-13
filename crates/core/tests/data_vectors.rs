@@ -15,6 +15,7 @@ use flinttrade_core::data::time::{
     BarInterval, TimeFault, bar_end, bar_open, from_unix_micros, instant_from_epoch, parse_instant,
     unix_micros,
 };
+use flinttrade_core::instrument::PriceSign;
 use flinttrade_core::ist::IstDateTime;
 use serde_json::Value;
 use time::macros::time;
@@ -67,7 +68,9 @@ fn bar_answer(row: &Value) -> &'static str {
         volume: volume.flatten(),
         oi: oi.flatten(),
     };
-    answer(check_bar(&bar), BarFault::code)
+    // The vectors name no instrument, so they are checked as one whose
+    // prices are positive (anything but a commodity future).
+    answer(check_bar(&bar, PriceSign::Positive), BarFault::code)
 }
 
 #[test]

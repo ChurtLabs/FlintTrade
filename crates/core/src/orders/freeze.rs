@@ -12,7 +12,10 @@
 //! proposes the orders a caller may send instead.
 //!
 //! Unlike the Python, admission fails closed: a quantity of zero, an unknown
-//! lot size or an unknown freeze is a refusal, not a pass.
+//! lot size, or an unknown freeze on any contract but a stock future or
+//! option is a refusal, not a pass. Stock F&O passes without a known freeze,
+//! as the Python does, until a daily load of NSE's quantity-freeze file
+//! supplies one ([`parse_nse_freeze_file`] reads that file).
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -20,6 +23,8 @@ use std::sync::OnceLock;
 use serde::Deserialize;
 
 use super::OrderError;
+use super::symbol::{parse_future_symbol, parse_option_symbol};
+use crate::instrument::symbol::{SymbolClass, classify_symbol};
 
 const TABLE_NAME: &str = "freeze_quantities.json";
 const TABLE_JSON: &str = include_str!("../../data/orders/freeze_quantities.json");
@@ -176,6 +181,63 @@ pub fn resolve_freeze_quantity(
         return Ok(None);
     };
     Ok(bse.prefix_of(&compact).map(|(_, limit)| limit))
+}
+
+/// What a contract is written on, as far as the freeze rules care.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContractUnderlying {
+    /// An index: NIFTY, SENSEX and the like.
+    Index,
+    /// A stock.
+    Stock,
+    /// A commodity or currency, or a symbol that does not read as a future
+    /// or an option.
+    Other,
+}
+
+impl ContractUnderlying {
+    /// A stable code.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Index => "index",
+            Self::Stock => "stock",
+            Self::Other => "other",
+        }
+    }
+}
+
+/// The underlying named in a future or option spelling, upper-cased.
+fn underlying_name(symbol: &str) -> Option<String> {
+    let compact = compact(symbol);
+    parse_option_symbol(&compact)
+        .map(|parts| parts.underlying)
+        .or_else(|| parse_future_symbol(&compact).map(|parts| parts.underlying))
+}
+
+/// Whether `symbol` is a future or option on an index, on a stock, or on
+/// neither (a commodity, a currency, or a symbol that does not read as a
+/// contract). An NSE index named in the freeze table counts as an index
+/// whatever follows it.
+///
+/// # Errors
+///
+/// [`OrderError::TableInvalid`] if the embedded table did not parse.
+pub fn contract_underlying(symbol: &str) -> Result<ContractUnderlying, OrderError> {
+    if index_underlying(symbol)?.is_some() {
+        return Ok(ContractUnderlying::Index);
+    }
+    let Some(name) = underlying_name(symbol) else {
+        return Ok(ContractUnderlying::Other);
+    };
+    Ok(match classify_symbol(&name) {
+        SymbolClass::Index => ContractUnderlying::Index,
+        SymbolClass::Equity => ContractUnderlying::Stock,
+        SymbolClass::Currency
+        | SymbolClass::Commodity
+        | SymbolClass::Option
+        | SymbolClass::Future => ContractUnderlying::Other,
+    })
 }
 
 /// The largest whole number of lots, in units, that is at most `freeze`.
@@ -344,6 +406,11 @@ pub fn slice_order_quantities(
 /// without a lot size, over the raw freeze, then no lot size known. Nothing
 /// here splits the order.
 ///
+/// No freeze known is a refusal for index, commodity and currency contracts
+/// and for symbols that do not read as a contract. A stock future or option
+/// ([`ContractUnderlying::Stock`]) passes without one, as today's Python
+/// does, until a daily load of NSE's quantity-freeze file supplies it.
+///
 /// # Errors
 ///
 /// The [`QuantityRefusal`] that stops the order.
@@ -369,7 +436,11 @@ pub fn admit_quantity(
             if !quantity.is_multiple_of(lot) {
                 return Err(QuantityRefusal::NotLotMultiple { lot });
             }
-            freeze.map(|_| ()).ok_or(QuantityRefusal::FreezeUnknown)
+            if freeze.is_some() || contract_underlying(symbol) == Ok(ContractUnderlying::Stock) {
+                Ok(())
+            } else {
+                Err(QuantityRefusal::FreezeUnknown)
+            }
         }
         None => {
             if let Some(limit) = freeze
@@ -380,6 +451,159 @@ pub fn admit_quantity(
             Err(QuantityRefusal::LotUnknown)
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// NSE's quantity-freeze file
+// ---------------------------------------------------------------------------
+
+/// The header of NSE's quantity-freeze file (`qtyfreeze.csv`, linked from
+/// NSE's equity derivatives contract information page), with each field's
+/// padding trimmed.
+pub const NSE_FREEZE_FILE_HEADER: [&str; 3] = ["S.No.", "SYMBOL", "VOL_FRZ_QTY"];
+
+/// Why NSE's quantity-freeze file was refused. The whole file is refused for
+/// one bad line, so a loader keeps the limits it already has rather than load
+/// part of a table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FreezeFileFault {
+    /// The first line is not the file's header.
+    BadHeader,
+    /// The file lists no symbols.
+    NoRows,
+    /// A line is not a serial number, a symbol and a whole quantity.
+    BadRow,
+    /// A line gives a freeze quantity of zero.
+    ZeroLimit,
+    /// A symbol is listed twice.
+    DuplicateSymbol,
+}
+
+impl FreezeFileFault {
+    /// A stable code.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::BadHeader => "bad_header",
+            Self::NoRows => "no_rows",
+            Self::BadRow => "bad_row",
+            Self::ZeroLimit => "zero_limit",
+            Self::DuplicateSymbol => "duplicate_symbol",
+        }
+    }
+}
+
+/// A refused freeze file: the fault and the line it was found on (1-based;
+/// for [`FreezeFileFault::NoRows`], the last line).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FreezeFileError {
+    /// What is wrong.
+    pub fault: FreezeFileFault,
+    /// The line, counting from 1.
+    pub line: usize,
+}
+
+/// The freeze limits NSE publishes for each F&O underlying, in units.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct NseFreezeFile {
+    limits: BTreeMap<String, u64>,
+}
+
+impl NseFreezeFile {
+    /// Every underlying and its freeze quantity, by symbol.
+    #[must_use]
+    pub const fn limits(&self) -> &BTreeMap<String, u64> {
+        &self.limits
+    }
+
+    /// The freeze quantity for an underlying as NSE spells it (`NIFTY`,
+    /// `M&M`, `BAJAJ-AUTO`).
+    #[must_use]
+    pub fn for_underlying(&self, symbol: &str) -> Option<u64> {
+        self.limits
+            .get(symbol.trim().to_uppercase().as_str())
+            .copied()
+    }
+
+    /// The freeze quantity for a future or option on a listed underlying
+    /// (`RELIANCE26DEC261500CE`), to pass to [`admit_quantity`] and the
+    /// other freeze functions as the supplied freeze. `None` when the
+    /// symbol does not read as a contract or its underlying is not listed.
+    #[must_use]
+    pub fn for_contract(&self, symbol: &str) -> Option<u64> {
+        underlying_name(symbol).and_then(|name| self.for_underlying(&name))
+    }
+}
+
+fn nse_symbol(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || matches!(c, '&' | '-' | '_'))
+}
+
+fn whole(text: &str) -> Option<u64> {
+    if text.is_empty() || !text.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok()
+}
+
+/// Reads NSE's quantity-freeze file from its text.
+///
+/// The file is comma-separated with space-padded fields: a header
+/// `S.No.,SYMBOL,VOL_FRZ_QTY`, then one line per underlying with a serial
+/// number, the underlying's NSE symbol and its freeze quantity in units.
+/// A byte-order mark, `CRLF` line ends, padding and blank lines are
+/// accepted; anything else that does not fit refuses the whole file.
+/// Nothing here fetches the file.
+///
+/// # Errors
+///
+/// A [`FreezeFileError`] naming the first line that does not fit.
+pub fn parse_nse_freeze_file(text: &str) -> Result<NseFreezeFile, FreezeFileError> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut lines = text
+        .lines()
+        .enumerate()
+        .map(|(index, line)| (index + 1, line.trim()))
+        .filter(|(_, line)| !line.is_empty());
+    let refuse = |fault, line| FreezeFileError { fault, line };
+    let (header_line, header) = lines
+        .next()
+        .ok_or_else(|| refuse(FreezeFileFault::BadHeader, 1))?;
+    let fields: Vec<&str> = header.split(',').map(str::trim).collect();
+    if fields.len() != NSE_FREEZE_FILE_HEADER.len()
+        || fields
+            .iter()
+            .zip(NSE_FREEZE_FILE_HEADER)
+            .any(|(found, wanted)| !found.eq_ignore_ascii_case(wanted))
+    {
+        return Err(refuse(FreezeFileFault::BadHeader, header_line));
+    }
+    let mut limits = BTreeMap::new();
+    let mut last = header_line;
+    for (number, line) in lines {
+        last = number;
+        let fields: Vec<&str> = line.split(',').map(str::trim).collect();
+        let [serial, symbol, quantity] = fields.as_slice() else {
+            return Err(refuse(FreezeFileFault::BadRow, number));
+        };
+        if whole(serial).is_none_or(|serial| serial == 0) || !nse_symbol(symbol) {
+            return Err(refuse(FreezeFileFault::BadRow, number));
+        }
+        let quantity = whole(quantity).ok_or_else(|| refuse(FreezeFileFault::BadRow, number))?;
+        if quantity == 0 {
+            return Err(refuse(FreezeFileFault::ZeroLimit, number));
+        }
+        if limits.insert((*symbol).to_owned(), quantity).is_some() {
+            return Err(refuse(FreezeFileFault::DuplicateSymbol, number));
+        }
+    }
+    if limits.is_empty() {
+        return Err(refuse(FreezeFileFault::NoRows, last));
+    }
+    Ok(NseFreezeFile { limits })
 }
 
 #[cfg(test)]
@@ -424,9 +648,32 @@ mod tests {
             admit_quantity("NIFTY25NOV2624000CE", 0, Some(65), None),
             Err(QuantityRefusal::NotPositive)
         );
+        // A stock contract with no known freeze passes, as the Python does,
+        // until NSE's freeze file is loaded daily.
         assert_eq!(
             admit_quantity("RELIANCE26DEC261500CE", 500, Some(500), None),
-            Err(QuantityRefusal::FreezeUnknown)
+            Ok(())
+        );
+        assert_eq!(
+            admit_quantity("RELIANCE26DEC261500CE", 250, Some(500), None),
+            Err(QuantityRefusal::NotLotMultiple { lot: 500 })
+        );
+        assert_eq!(
+            admit_quantity("RELIANCE26DEC261500CE", 500, None, None),
+            Err(QuantityRefusal::LotUnknown)
+        );
+        // Index, commodity and unreadable contracts still need a freeze.
+        for symbol in ["SENSEX", "BSEPOWER26DECFUT", "CRUDEOIL26DECFUT", "", "XYZ"] {
+            assert_eq!(
+                admit_quantity(symbol, 100, Some(100), None),
+                Err(QuantityRefusal::FreezeUnknown),
+                "{symbol}"
+            );
+        }
+        // A supplied freeze applies to a stock as to an index.
+        assert_eq!(
+            admit_quantity("RELIANCE26DEC261500CE", 20_500, Some(500), Some(20_000)),
+            Err(QuantityRefusal::OverMax { cap: 20_000 })
         );
         assert_eq!(
             admit_quantity("NIFTY25NOV2624000CE", 65, None, None),
@@ -439,6 +686,93 @@ mod tests {
         assert_eq!(
             admit_quantity("NIFTY25NOV2624000CE", 1755, Some(65), None),
             Ok(())
+        );
+    }
+
+    #[test]
+    fn contracts_are_read_as_index_stock_or_other() {
+        for (symbol, expected) in [
+            ("NIFTY25NOV2624000CE", ContractUnderlying::Index),
+            ("nifty 24000 ce", ContractUnderlying::Index),
+            ("SENSEX26DECFUT", ContractUnderlying::Index),
+            ("BSEPOWER26DECFUT", ContractUnderlying::Index),
+            ("RELIANCE26DEC261500CE", ContractUnderlying::Stock),
+            ("M&M26DECFUT", ContractUnderlying::Stock),
+            ("CRUDEOIL26DECFUT", ContractUnderlying::Other),
+            ("USDINR26DECFUT", ContractUnderlying::Other),
+            ("SENSEX", ContractUnderlying::Other),
+            ("RELIANCE", ContractUnderlying::Other),
+            ("", ContractUnderlying::Other),
+        ] {
+            assert_eq!(contract_underlying(symbol), Ok(expected), "{symbol}");
+        }
+    }
+
+    // Lines in the layout NSE publishes (byte-order mark, padding and CRLF
+    // included); the quantities are for illustration.
+    const NSE_FILE: &str = "\u{feff}S.No.,SYMBOL    ,VOL_FRZ_QTY    \r
+1    ,BANKNIFTY ,600            \r
+2    ,FINNIFTY  ,1200           \r
+4    ,NIFTY     ,1800           \r
+7    ,360ONE    ,20000          \r
+8    ,BAJAJ-AUTO,3750           \r
+9    ,M&M       ,8400           \r
+10   ,RELIANCE  ,10000          \r
+\r
+";
+
+    #[test]
+    fn reads_the_nse_freeze_file() {
+        let file = parse_nse_freeze_file(NSE_FILE).expect("parses");
+        assert_eq!(file.limits().len(), 7);
+        assert_eq!(file.for_underlying("NIFTY"), Some(1800));
+        assert_eq!(file.for_underlying(" m&m "), Some(8400));
+        assert_eq!(file.for_underlying("BAJAJ-AUTO"), Some(3750));
+        assert_eq!(file.for_contract("RELIANCE26DEC261500CE"), Some(10_000));
+        assert_eq!(file.for_contract("BANKNIFTY30DEC2652000PE"), Some(600));
+        assert_eq!(file.for_contract("SBIN26DECFUT"), None);
+        assert_eq!(file.for_contract("RELIANCE"), None);
+        // Fed in as the supplied freeze, it caps a stock order.
+        let freeze = file.for_contract("RELIANCE26DEC261500CE");
+        assert_eq!(
+            admit_quantity("RELIANCE26DEC261500CE", 10_500, Some(500), freeze),
+            Err(QuantityRefusal::OverMax { cap: 10_000 })
+        );
+    }
+
+    #[test]
+    fn a_bad_freeze_file_is_refused_whole() {
+        let fault = |text: &str| {
+            parse_nse_freeze_file(text)
+                .map(|_| ())
+                .map_err(|e| (e.fault, e.line))
+        };
+        let header = "S.No.,SYMBOL,VOL_FRZ_QTY\n";
+        assert_eq!(fault(""), Err((FreezeFileFault::BadHeader, 1)));
+        assert_eq!(
+            fault("SYMBOL,VOL_FRZ_QTY\nNIFTY,1800\n"),
+            Err((FreezeFileFault::BadHeader, 1))
+        );
+        assert_eq!(fault(header), Err((FreezeFileFault::NoRows, 1)));
+        for (row, expected) in [
+            ("1,NIFTY", FreezeFileFault::BadRow),
+            ("1,NIFTY,1800,9", FreezeFileFault::BadRow),
+            ("0,NIFTY,1800", FreezeFileFault::BadRow),
+            ("x,NIFTY,1800", FreezeFileFault::BadRow),
+            ("1,,1800", FreezeFileFault::BadRow),
+            ("1,nifty,1800", FreezeFileFault::BadRow),
+            ("1,\"NIFTY\",1800", FreezeFileFault::BadRow),
+            ("1,NIFTY,1800.5", FreezeFileFault::BadRow),
+            ("1,NIFTY,-1800", FreezeFileFault::BadRow),
+            ("1,NIFTY,", FreezeFileFault::BadRow),
+            ("1,NIFTY,0", FreezeFileFault::ZeroLimit),
+        ] {
+            let text = format!("{header}2,BANKNIFTY,600\n{row}\n");
+            assert_eq!(fault(&text), Err((expected, 3)), "{row}");
+        }
+        assert_eq!(
+            fault(&format!("{header}1,NIFTY,1800\n2,NIFTY,1800\n")),
+            Err((FreezeFileFault::DuplicateSymbol, 3))
         );
     }
 }

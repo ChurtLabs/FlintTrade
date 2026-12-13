@@ -23,7 +23,9 @@
 //!
 //! # The checks
 //!
-//! - [`bar::check_bar`]: positive prices, `low <= open, close <= high`,
+//! - [`bar::check_bar`]: prices the instrument can trade at (positive,
+//!   or any sign for commodity futures, see
+//!   [`PriceSign`](crate::instrument::PriceSign)), `low <= open, close <= high`,
 //!   volume and open interest not negative ([`bar::BarFault`]).
 //! - [`bar::check_ascending`]: each bar opens strictly after the one before.
 //! - [`fresh::check_age`]: one staleness rule for every observation. Its age

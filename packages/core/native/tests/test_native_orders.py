@@ -402,7 +402,9 @@ def test_freeze_slices_match_the_python() -> None:
             assert sum(rust) == case["quantity"]
 
 
-# The Python lets these through without knowing the quantity is valid.
+# The Python lets these through without knowing the quantity is valid. An
+# unknown freeze passes on stock F&O, as in the Python, until NSE's freeze
+# file is loaded daily; it is refused on every other contract.
 FAIL_CLOSED_ADMISSION = {"not_positive", "lot_unknown", "freeze_unknown"}
 
 
@@ -411,6 +413,8 @@ def test_quantity_admission_matches_or_fails_closed() -> None:
         symbol, quantity, lot, broker = case["symbol"], case["quantity"], case["lot_size"], case["broker_freeze_qty"]
         python = qty_freeze.quantity_admission_refusal(symbol, "", quantity, lot_size=lot, broker_freeze_qty=broker)
         rust = native.freeze_admit(symbol, quantity, lot, broker)
+        if rust is not None and rust[0] == "freeze_unknown":
+            assert native.freeze_contract_underlying(symbol) != "stock", case
         if python is None:
             assert rust is None or rust[0] in FAIL_CLOSED_ADMISSION, case
         elif rust is not None and rust[0] == "over_max":
@@ -418,6 +422,77 @@ def test_quantity_admission_matches_or_fails_closed() -> None:
         else:
             assert rust is not None and rust[0] == "lot_multiple", case
             assert python == qty_freeze.lot_multiple_refusal(rust[1]), case
+
+
+def test_stock_contracts_pass_without_a_known_freeze() -> None:
+    assert native.freeze_contract_underlying("RELIANCE26DEC261500CE") == "stock"
+    assert native.freeze_admit("RELIANCE26DEC261500CE", 500, 500, None) is None
+    assert qty_freeze.quantity_admission_refusal("RELIANCE26DEC261500CE", "", 500, lot_size=500) is None
+    for symbol, underlying in [("SENSEX", "other"), ("BSEPOWER26DECFUT", "index"), ("CRUDEOIL26DECFUT", "other")]:
+        assert native.freeze_contract_underlying(symbol) == underlying, symbol
+        assert native.freeze_admit(symbol, 100, 100, None) == ("freeze_unknown", None), symbol
+
+
+# The layout of NSE's quantity-freeze file (qtyfreeze.csv): byte-order mark,
+# padded fields, CRLF. The quantities are for illustration.
+NSE_FREEZE_FILE = (
+    "\ufeffS.No.,SYMBOL    ,VOL_FRZ_QTY    \r\n"
+    "1    ,BANKNIFTY ,600            \r\n"
+    "4    ,NIFTY     ,1800           \r\n"
+    "8    ,BAJAJ-AUTO,3750           \r\n"
+    "9    ,M&M       ,8400           \r\n"
+    "\r\n"
+)
+
+
+def test_nse_freeze_file_reads_or_refuses_whole() -> None:
+    assert native.freeze_parse_nse_file(NSE_FREEZE_FILE) == {
+        "BANKNIFTY": 600,
+        "NIFTY": 1800,
+        "BAJAJ-AUTO": 3750,
+        "M&M": 8400,
+    }
+    for text, code, line in [
+        ("", "bad_header", 1),
+        ("S.No.,SYMBOL,VOL_FRZ_QTY\n", "no_rows", 1),
+        ("S.No.,SYMBOL,VOL_FRZ_QTY\n1,NIFTY,1800\n2,BANKNIFTY,0\n", "zero_limit", 3),
+        ("S.No.,SYMBOL,VOL_FRZ_QTY\n1,NIFTY,1800\n2,NIFTY,1800\n", "duplicate_symbol", 3),
+        ("S.No.,SYMBOL,VOL_FRZ_QTY\n1,NIFTY,1,800\n", "bad_row", 2),
+    ]:
+        with pytest.raises(ValueError) as refused:
+            native.freeze_parse_nse_file(text)
+        assert refused.value.args == (code, line), text
+
+
+def test_commodity_futures_may_price_below_zero() -> None:
+    on = "2026-12-14"
+    # A protective sell on an MCX future priced below zero sits below its
+    # trigger; on any other contract a sell limit never falls below a tick.
+    assert native.order_stop_loss_limit_price("CRUDEOIL26DECFUT", "MCX", "SELL", "-20", on, tick="0.5") == "-21.00"
+    assert native.order_stop_loss_limit_price("CRUDEOIL26DECFUT", "MCX", "BUY", "-20", on, tick="0.5") == "-19.00"
+    assert native.order_stop_loss_limit_price("NIFTY26DECFUT", "NFO", "SELL", "0.05", on) == "0.05"
+    # The Practice market cap moves against the order below zero too.
+    assert native.order_market_price_cap("-10", "BUY") == "-9.70"
+    assert native.order_market_price_cap("-10", "SELL") == "-10.30"
+
+
+def test_stt_is_rounded_per_fill_to_the_paisa() -> None:
+    def stt(value: str) -> str:
+        rust = native.charges_leg("NSE", "equity_intraday", value, "SELL", "2026-12-14")
+        python = indian_charges.calculate_leg(
+            exchange="NSE",
+            segment="equity_intraday",
+            trade_value=Decimal(value),
+            is_buy=False,
+            on=date(2026, 12, 14),
+        )
+        assert rust["stt"] == str(python.stt), value
+        return rust["stt"]
+
+    # Half a paisa rounds up, per fill: two fills of 20 owe 2 paise, one of 40 owes 1.
+    assert stt("20") == "0.01"
+    assert stt("19.98") == "0.00"
+    assert stt("40") == "0.01"
 
 
 def test_lot_lookups_match_the_python() -> None:
