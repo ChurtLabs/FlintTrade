@@ -1248,7 +1248,8 @@ exit 0
     const combined = `${posix}\n${powershell}`;
 
     // The Rust extensions need a compiler, which a user's machine does not
-    // have, so the bootstrap skips them until releases ship prebuilt wheels.
+    // have, so the sync skips them and the bootstrap then installs the
+    // prebuilt wheels the app carries (bootstrap-native-wheels.test.ts).
     expect(posix).toContain(
       "sync --frozen --all-packages --no-install-package flinttrade-ticks --no-install-package flinttrade-native",
     );

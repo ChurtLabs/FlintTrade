@@ -21,10 +21,10 @@ Engine selection (fail-closed)
 ------------------------------
 The pure-Python reference implementation is the **default** and replicates the
 Rust ``TickSimulator`` semantics operation-for-operation, so results are
-byte-equivalent. The accelerated path is opt-in and import-guarded: the
-desktop bootstrap deliberately excludes the wheel
-(``uv sync --no-install-package flinttrade-ticks``), so its absence must never
-break a caller.
+byte-equivalent. The accelerated path is opt-in and import-guarded. The
+desktop bootstrap never compiles the extension: it installs the prebuilt wheel
+the app carries, and skips it when that wheel was built from other Rust sources
+than the checkout, so its absence must never break a caller.
 
 - ``engine="python"`` (default): always the pure-Python path.
 - ``engine="auto"``: uses ``tick_engine`` when importable, else falls back to

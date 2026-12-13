@@ -49,10 +49,11 @@ public site.
 
 ![FlintTrade app icon in the locally built macOS DMG](screenshots/13-desktop-dmg-icon.png)
 
-The installer contains Electron, the local splash, bootstrap resources and
-licence notices. It does not contain a frozen Python backend, a prebuilt
-terminal, or a separately downloaded runtime payload. The shell builds an
-inspectable source checkout on first launch.
+The installer contains Electron, the local splash, bootstrap resources,
+prebuilt wheels of the two Rust extensions (`tick_engine` and
+`flinttrade_native`) and licence notices. It does not contain a frozen Python
+backend, a prebuilt terminal, or a separately downloaded runtime payload. The
+shell builds an inspectable source checkout on first launch.
 
 The shell and application runtime therefore have separate update lifecycles:
 
@@ -95,7 +96,9 @@ launch it:
    into the managed tools directory regardless of system Node availability; `uv`
    then provisions Python 3.14. The pnpm version is the one in the root
    `package.json` `packageManager` field;
-5. runs the frozen Python and JavaScript installs, then builds the terminal;
+5. runs the frozen Python and JavaScript installs, installs the prebuilt Rust
+   extensions (see [Rust extensions](#rust-extensions)), then builds the
+   terminal;
 6. promotes the completed candidate only after all build steps pass;
 7. starts `packaging/desktop_backend.py` from the managed virtual environment
    and waits for both `FLINTTRADE_BACKEND_READY port=<n>` and a successful
@@ -117,6 +120,25 @@ The application source and user data are separate:
 `FLINTTRADE_WORKSPACE_DIR` and `FLINTTRADE_HOME` remain explicit advanced
 overrides. Source promotion, rollback, shell update and ordinary uninstall do
 not mutate the workspace.
+
+### Rust extensions
+
+A user's machine has no Rust compiler, so the frozen sync skips the two Rust
+packages and the bootstrap installs the wheels the installer carries in
+`resources/native-wheels/`. Release CI writes a `manifest.json` beside them
+that records each wheel's SHA-256 and a digest of the Rust and Python sources
+it was built from. The bootstrap:
+
+- refuses the whole candidate when a wheel or the manifest has been altered;
+- installs a wheel offline, with no index and no dependencies, only when its
+  source digest matches the checkout being built, then checks it imports;
+- skips a wheel built from other Rust sources, with a warning that asks for an
+  app update, because the source checkout follows `main` and can move ahead of
+  the shell.
+
+A skipped extension leaves the backend on its Python paths. A shell built
+without wheels, such as a local development package, warns and starts the same
+way.
 
 ## Desktop lifecycle
 
@@ -367,8 +389,10 @@ site serves — see [`scripts/install/`](../scripts/install/).
 ## Build and verify locally
 
 Shell development requires Git and Node 22.23.4 or newer. Use the pnpm version in
-the root `package.json` `packageManager` field; Rust is needed only for the optional `core/ticks` package,
-not for Electron packaging.
+the root `package.json` `packageManager` field. Rust is not needed for Electron
+packaging; a local package carries no Rust wheels unless
+`packages/apps/desktop/dist/native-wheels/<platform>/` holds a set made by
+`.github/workflows/native-wheels.yml`.
 
 These lines run unchanged in bash, zsh and Windows PowerShell:
 
@@ -420,9 +444,14 @@ the minimum glibc of the published binary — raising the runner would raise
 the floor for every user. The jobs that compile nothing (`validate`,
 `publish`, `electron-desktop-suite`) track the supported floor instead.
 
-Each job installs the frozen JavaScript workspace, verifies the bootstrap tool
-manifest, bundles Electron, builds the installer and verifies the packaged
-security contract. Publication refuses an existing non-empty release, creates
+Before the matrix, `native-wheels.yml` builds the two Rust extension wheels
+(`cp314-abi3`) for each platform from the same commit, installs them in a
+clean environment and checks they import. Each build job downloads its
+platform's set into the installer. Each job installs the frozen JavaScript
+workspace, verifies the bootstrap tool manifest, bundles Electron, builds the
+installer and verifies the packaged security contract, which fails when the
+wheels are missing or differ from their manifest. The wheels ship inside the
+installers only; they are not release assets and are never published to PyPI. Publication refuses an existing non-empty release, creates
 `SHA256SUMS.txt`, attests each asset's provenance, and rechecks the exact
 five-asset set. The in-app updater fetches attestations by exact installer
 digest and requires the `desktop-release.yml` `workflow_dispatch` identity at

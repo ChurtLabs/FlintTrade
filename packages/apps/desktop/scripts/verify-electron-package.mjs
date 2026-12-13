@@ -23,6 +23,7 @@ const SOURCE_BOOTSTRAP_FILES = [
   "checksums/uv-0.13.1-sha256.sum",
   "flinttrade-bootstrap.ps1",
   "flinttrade-bootstrap.sh",
+  "flinttrade-native-wheels.py",
   "flinttrade-safe-rmtree.py",
   "git-common/objects/.flinttrade-empty",
   "git-common/refs/.flinttrade-empty",
@@ -123,6 +124,44 @@ for (const resource of SOURCE_BOOTSTRAP_FILES) {
   const packaged = readFileSync(path.join(resourcesDirectory, "bootstrap", resource));
   const source = readFileSync(path.join(packageRoot, "resources", "bootstrap", resource));
   assert.deepEqual(packaged, source, `The packaged bootstrap resource differs from tracked source: ${resource}.`);
+}
+
+// The prebuilt Rust extensions. Release CI sets FLINTTRADE_REQUIRE_NATIVE_WHEELS
+// so an installer cannot ship without them; local and smoke packages may omit
+// them, and the bootstrap then starts the backend without the extensions.
+const nativeWheelsDirectory = path.join(resourcesDirectory, "native-wheels");
+const requireNativeWheels = process.env.FLINTTRADE_REQUIRE_NATIVE_WHEELS === "1";
+if (requireNativeWheels || existsSync(nativeWheelsDirectory)) {
+  assert.ok(existsSync(nativeWheelsDirectory), "The installer carries no prebuilt Rust extension wheels.");
+  const manifest = JSON.parse(readFileSync(path.join(nativeWheelsDirectory, "manifest.json"), "utf8"));
+  assert.equal(manifest.schemaVersion, 1, "The native wheel manifest has an unsupported schema.");
+  assert.deepEqual(
+    manifest.packages.map(({ name }) => name).sort(),
+    ["flinttrade-native", "flinttrade-ticks"],
+    "The native wheel manifest does not list exactly the two Rust extensions.",
+  );
+  assert.deepEqual(
+    walkManagedFiles(nativeWheelsDirectory).sort(),
+    ["manifest.json", ...manifest.packages.map(({ file }) => file)].sort(),
+    "The packaged native wheels contain missing or unexpected files.",
+  );
+  const platformTag =
+    process.platform === "darwin"
+      ? /[-.]macosx_\d+_\d+_universal2\.whl$/
+      : process.platform === "win32"
+        ? /-win_amd64\.whl$/
+        : new RegExp(
+            `[-.](?:manylinux_\\d+_\\d+|manylinux\\d+|linux)_${process.arch === "arm64" ? "aarch64" : "x86_64"}\\.whl$`,
+          );
+  for (const entry of manifest.packages) {
+    const prefix = `${entry.name.replace("-", "_")}-`;
+    assert.ok(entry.file.startsWith(prefix), `The ${entry.name} wheel has an unexpected name: ${entry.file}.`);
+    assert.match(entry.file, /-cp314-abi3-/, `The ${entry.name} wheel is not a cp314 abi3 build: ${entry.file}.`);
+    assert.match(entry.file, platformTag, `The ${entry.name} wheel is for another platform: ${entry.file}.`);
+    assert.match(entry.inputsDigest, /^[0-9a-f]{64}$/, `The ${entry.name} wheel has no source digest.`);
+    const digest = createHash("sha256").update(readFileSync(path.join(nativeWheelsDirectory, entry.file))).digest("hex");
+    assert.equal(digest, entry.sha256, `The packaged ${entry.name} wheel differs from its manifest.`);
+  }
 }
 
 for (const installer of ["flinttrade-install.sh", "flinttrade-install.ps1"]) {

@@ -20,6 +20,20 @@ packages/apps/terminal/.vite
 __pycache__
 *.pyc
 *.pyo
+**/__pycache__
+**/*.pyc
+
+# Local virtual environments, JavaScript installs and Rust build output. The
+# image builds the Rust extensions itself (native-builder stage); a compiled
+# extension left in a source tree by an editable install must not reach it.
+.venv
+node_modules
+**/node_modules
+target
+**/target
+**/*.so
+**/*.pyd
+**/*.dylib
 .pytest_cache
 .ruff_cache
 .mypy_cache

@@ -198,8 +198,10 @@ From `packages/core/ticks/`:
 
 ```bash
 cargo test
-cargo build --release   # produces an importable Python wheel
 ```
+
+`uv sync` builds both Rust extensions into the virtual environment; run it
+again after a Rust change before running the Python tests.
 
 ---
 
@@ -216,15 +218,16 @@ first, then `vite build` — both must pass clean. The backend serves the UI onl
 when `packages/apps/terminal/dist/index.html` exists, so run this once before
 `python scripts/ft.py start` on a fresh checkout.
 
-### ticks
+### Rust extensions
 
 ```bash
-cd packages/core/ticks
-cargo build --release
+uv sync                                                  # builds and installs both
+uv build --wheel --out-dir dist-native packages/core/ticks   # a tick_engine wheel
+uv build --wheel --out-dir dist-native packages/core/native  # a flinttrade_native wheel
 ```
 
-The resulting `.pyd` / `.so` is imported by the Python `tick_engine` module
-exposed through PyO3 bindings.
+Release CI builds the same wheels for every desktop platform in
+`.github/workflows/native-wheels.yml`; see [Rust workspace](RUST.md).
 
 ### Site
 
@@ -260,9 +263,9 @@ sets.
 
 First launch uses system Git or the official HTTPS archive fallback, verifies
 pinned tool distributions, provisions Python 3.14 with `uv`, installs from the
-frozen Python and pnpm locks, builds the terminal, and starts the source guardian
-only after candidate promotion succeeds. Rust is not a desktop build
-prerequisite; it remains optional for `core/ticks`.
+frozen Python and pnpm locks, installs the prebuilt Rust extensions the app
+carries, builds the terminal, and starts the source guardian only after
+candidate promotion succeeds. A user's machine never needs Rust.
 
 ---
 

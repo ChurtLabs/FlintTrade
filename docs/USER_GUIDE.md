@@ -170,7 +170,7 @@ distribution-signing and notarisation secrets.
 
 When you are changing terminal code, run the Vite dev server alongside the
 backend instead of the built UI. It requires Python 3.14+, Node.js 22.23.4+, Git,
-and optionally Rust for `core/ticks`.
+and Rust 1.99.0, because `uv sync` compiles the two Rust extensions.
 
 ```bash
 python scripts/ft.py setup

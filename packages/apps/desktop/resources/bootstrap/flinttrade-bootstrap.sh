@@ -17,6 +17,17 @@ pnpm_version_expected=$6
 PATH=/usr/bin:/bin
 export PATH
 
+# The prebuilt Rust extensions sit beside this directory in the packaged app.
+case "$0" in
+  */*) bootstrap_resources=${0%/*} ;;
+  *) bootstrap_resources=. ;;
+esac
+bootstrap_resources=$(CDPATH= cd "$bootstrap_resources" 2>/dev/null && pwd -P) || {
+  printf '%s\n' "Cannot resolve the packaged bootstrap resources." >&2
+  exit 65
+}
+native_resources="${bootstrap_resources%/*}/native-wheels"
+
 normalise_absolute_path() (
   input=$1
   case "$input" in
@@ -439,6 +450,7 @@ cleanup_staging_virtual_environment() {
     rm -rf -- "$staging_virtual_environment"
   fi
   if [ -d "$swap_parent" ] && [ ! -L "$swap_parent" ]; then
+    rm -f -- "$swap_parent/native-selection"
     rmdir "$swap_parent" 2>/dev/null || true
   fi
 }
@@ -462,8 +474,39 @@ tools_python_canonical=$(CDPATH= cd "$tools/python" 2>/dev/null && pwd -P) || {
 }
 "$uv" venv --relocatable --python 3.14.8 "$staging_virtual_environment" \
   --no-project --no-config --managed-python --directory "$candidate"
+# A user's machine has no Rust compiler, so the two Rust extensions are never
+# built here. The release ships prebuilt abi3 wheels beside these resources;
+# install the ones built from exactly this checkout's Rust sources.
 "$uv" sync --frozen --all-packages --no-install-package flinttrade-ticks --no-install-package flinttrade-native \
   --no-config --managed-python --directory "$candidate" --project "$candidate" --no-build-package growwapi
+
+native_helper="$bootstrap_resources/flinttrade-native-wheels.py"
+native_manifest="$native_resources/manifest.json"
+staged_python="$staging_virtual_environment/bin/python"
+if [ -e "$native_resources" ] || [ -L "$native_resources" ]; then
+  if [ -L "$native_resources" ] || [ ! -d "$native_resources" ] || [ ! -f "$native_helper" ]; then
+    printf '%s\n' "Refusing the bundled Rust extensions because their resources are linked or incomplete." >&2
+    exit 68
+  fi
+  printf 'FLINTTRADE_BOOTSTRAP_PHASE\tsyncing-python\t60\tInstalling the prebuilt Rust extensions\n'
+  native_selection="$swap_parent/native-selection"
+  "$staged_python" -I -S "$native_helper" select --manifest "$native_manifest" --source-root "$candidate" \
+    > "$native_selection" || {
+    printf '%s\n' "Refusing the bundled Rust extensions because they failed verification." >&2
+    exit 68
+  }
+  while IFS= read -r native_package; do
+    [ -n "$native_package" ] || continue
+    "$uv" pip install --python "$staged_python" --no-deps --no-index --offline --no-config "$native_package"
+  done < "$native_selection"
+  rm -f -- "$native_selection"
+  "$staged_python" -I "$native_helper" check --manifest "$native_manifest" --source-root "$candidate" || {
+    printf '%s\n' "Refusing the installed Rust extensions because they do not import." >&2
+    exit 68
+  }
+else
+  printf '%s\n' "WARNING: this FlintTrade app carries no prebuilt Rust extensions; the backend starts without them." >&2
+fi
 
 if [ -L "$staging_virtual_environment" ] ||
   [ ! -d "$staging_virtual_environment" ] ||

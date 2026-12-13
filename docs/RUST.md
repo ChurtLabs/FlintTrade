@@ -39,6 +39,16 @@ cargo xtask wasm     # build flinttrade-core for WebAssembly (run `rustup target
 
 `cargo xtask check` needs `cargo-nextest`, `cargo-deny` and `cargo-audit` installed. CI runs the `rust-workspace` job in `test.yml` on any change under `crates/`, `apps/` or `xtask/`, and `supply-chain.yml` runs cargo-audit for the workspace with the reviewed allowlist in `supply-chain/cargo-audit-allowlist.yml`.
 
+## Python extensions
+
+Two PyO3 extensions are a required part of FlintTrade: `tick_engine` (`packages/core/ticks`) and `flinttrade_native` (`packages/core/native`, built from `crates/py`). Both are `cp314-abi3` modules built by maturin.
+
+- **Source checkouts.** `uv sync` compiles both, so it needs the pinned toolchain. Their tests import them directly and fail when one is missing. CI installs the toolchain before every Python sync.
+- **Desktop app.** `.github/workflows/native-wheels.yml` builds wheels for macOS (universal2), Windows x64 and Linux x64 and ARM64, and the release workflow packs each set into its installer with a `manifest.json` of SHA-256s and source digests. The first-launch bootstrap installs a wheel offline only when its source digest matches the checkout; [docs/DESKTOP.md](DESKTOP.md#rust-extensions) has the details. `flinttrade-native-wheels.py` in the bootstrap resources computes the digest.
+- **Docker.** The `native-builder` stage of the `Dockerfile` builds both wheels with the pinned toolchain, and the runtime image installs them and checks they import. The runtime image has no Rust toolchain.
+
+The wheels are never published to PyPI. Callers that still run without an extension (the backtest engine's `auto` mode) fall back to Python until Phase 1 removes the Python copies.
+
 ## Moving Python logic into flinttrade-core
 
 Phase 1 moves FlintTrade's pure logic (sessions, instruments, option maths, order maths and charges, data-quality filters, indicators, broker mapping) into `flinttrade-core`, one module at a time. Each move follows the same steps:

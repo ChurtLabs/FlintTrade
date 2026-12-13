@@ -147,6 +147,10 @@
         {
           "from": "dist/native/darwin-universal/flinttrade-fs-promoter.sha256.json",
           "to": "bootstrap/flinttrade-fs-promoter.sha256.json"
+        },
+        {
+          "from": "dist/native-wheels/darwin-universal",
+          "to": "native-wheels"
         }
       ],
       "target": [
@@ -168,6 +172,10 @@
         {
           "from": "dist/native/win32-x64/flinttrade-source-fs.sha256.json",
           "to": "bootstrap/flinttrade-source-fs.sha256.json"
+        },
+        {
+          "from": "dist/native-wheels/win32-x64",
+          "to": "native-wheels"
         }
       ],
       "target": [
@@ -185,6 +193,10 @@
         {
           "from": "dist/native/linux-${arch}/flinttrade-fs-promoter.sha256.json",
           "to": "bootstrap/flinttrade-fs-promoter.sha256.json"
+        },
+        {
+          "from": "dist/native-wheels/linux-${arch}",
+          "to": "native-wheels"
         }
       ],
       "target": [

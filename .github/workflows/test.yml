@@ -135,6 +135,17 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: '3.14' }
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      # uv sync builds both Rust extensions (tick_engine and flinttrade_native)
+      # with maturin, and their tests fail rather than skip when one is missing.
+      # Install the pinned toolchain cleanly first: some hosted images carry a
+      # half-installed copy that rustup's in-place repair cannot fix.
+      - name: Install the pinned Rust toolchain for the Rust extensions
+        run: |
+          channel="$(sed -n 's/^channel = "\([^"]*\)".*/\1/p' packages/core/ticks/rust-toolchain.toml)"
+          rustup toolchain uninstall "$channel" || true
+          (cd packages/core/ticks && rustup toolchain install)
+          rustup toolchain install
+          rustup show active-toolchain
       # SC-07: hash-verified install only. uv sync --frozen installs the locked
       # workspace + dev group from uv.lock — never an unhashed requirements.txt.
       - run: uv sync --frozen
@@ -258,6 +269,18 @@ jobs:
         with: { python-version: '3.14' }
       - if: steps.classify.outputs.python == 'true'
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      # uv sync builds both Rust extensions (tick_engine and flinttrade_native)
+      # with maturin, and their tests fail rather than skip when one is missing.
+      # Install the pinned toolchain cleanly first: some hosted images carry a
+      # half-installed copy that rustup's in-place repair cannot fix.
+      - if: steps.classify.outputs.python == 'true'
+        name: Install the pinned Rust toolchain for the Rust extensions
+        run: |
+          channel="$(sed -n 's/^channel = "\([^"]*\)".*/\1/p' packages/core/ticks/rust-toolchain.toml)"
+          rustup toolchain uninstall "$channel" || true
+          (cd packages/core/ticks && rustup toolchain install)
+          rustup toolchain install
+          rustup show active-toolchain
       - if: steps.classify.outputs.python == 'true'
         run: uv sync --frozen --extra ml
       - if: steps.classify.outputs.python == 'true'
@@ -321,6 +344,18 @@ jobs:
         with: { python-version: '3.14' }
       - if: steps.classify.outputs.python == 'true'
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      # uv sync builds both Rust extensions (tick_engine and flinttrade_native)
+      # with maturin, and their tests fail rather than skip when one is missing.
+      # Install the pinned toolchain cleanly first: some hosted images carry a
+      # half-installed copy that rustup's in-place repair cannot fix.
+      - if: steps.classify.outputs.python == 'true'
+        name: Install the pinned Rust toolchain for the Rust extensions
+        run: |
+          channel="$(sed -n 's/^channel = "\([^"]*\)".*/\1/p' packages/core/ticks/rust-toolchain.toml)"
+          rustup toolchain uninstall "$channel" || true
+          (cd packages/core/ticks && rustup toolchain install)
+          rustup toolchain install
+          rustup show active-toolchain
       - if: steps.classify.outputs.python == 'true'
         run: uv sync --frozen --extra ml
       - if: steps.classify.outputs.python == 'true'
