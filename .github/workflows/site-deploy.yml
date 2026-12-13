@@ -1,4 +1,4 @@
-# The public website lives in ChurtLabs/FlintTrade-Website and reads FlintTrade's
+# The public website lives in the FlintTrade-Website repository and reads FlintTrade's
 # docs, READMEs, design system, terminal demo and install scripts from `main` at
 # build time. A push here does not rebuild it on its own, so this workflow calls
 # the Vercel deploy hook for the website when one of those inputs changes.
