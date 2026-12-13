@@ -13,12 +13,14 @@ import logging
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime
 from functools import wraps
 from pathlib import Path
 from typing import Any
 
 import duckdb
 
+from flinttrade_core import market_data
 from flinttrade_core.workspace import duckdb_path
 
 from .downloader import DownloadResult
@@ -67,11 +69,12 @@ def _default_db_path() -> str:
 
 
 # Aggregation relationships: source → target with bar count
-_AGGREGATION_MAP: list[tuple[str, str, int]] = [
-    ("ohlcv_1m", "ohlcv_5m", 5),
-    ("ohlcv_5m", "ohlcv_15m", 3),
-    ("ohlcv_15m", "ohlcv_1h", 4),
-    ("ohlcv_1h", "ohlcv_1d", -1),  # -1 = group by date
+#: (source table, target table, target bar interval code)
+_AGGREGATION_MAP: list[tuple[str, str, str]] = [
+    ("ohlcv_1m", "ohlcv_5m", "5m"),
+    ("ohlcv_5m", "ohlcv_15m", "15m"),
+    ("ohlcv_15m", "ohlcv_1h", "1h"),
+    ("ohlcv_1h", "ohlcv_1d", "1d"),
 ]
 
 _TABLE_DDL = """
@@ -94,42 +97,43 @@ CREATE INDEX IF NOT EXISTS idx_{table}_sym_ex_ts
 """
 
 
-def aggregate_bars(bars: list[dict[str, Any]], n: int) -> list[dict[str, Any]]:
-    """Aggregate OHLCV bars by grouping every n bars.
+def _bar_label(opened: datetime, like: Any) -> Any:  # noqa: ANN401
+    """The bar open in the form the source rows use (IST text, naive IST or aware)."""
+    if isinstance(like, datetime):
+        return opened.replace(tzinfo=None) if like.tzinfo is None else opened
+    return opened.strftime("%Y-%m-%d %H:%M:%S")
 
-    For n == -1, group by calendar date (used for hourly → daily).
-    Returns new bars with proper OHLCV aggregation:
+
+def aggregate_bars(
+    bars: list[dict[str, Any]],
+    interval: str,
+    *,
+    session_open: str = "09:15",
+) -> list[dict[str, Any]]:
+    """Aggregate OHLCV bars into bars of ``interval`` (a bar interval code such as ``"5m"`` or ``"1d"``).
+
+    Bars are grouped by the bar they fall in under the market-data time
+    convention (``flinttrade_core.market_data.bar_open``): on a grid from the
+    session open, never across IST midnight, a daily bar labelled by IST
+    midnight. Returns new bars, oldest first, with proper OHLCV aggregation:
       open = first bar's open, high = max(highs), low = min(lows),
       close = last bar's close, volume = sum(volumes), oi = last bar's oi.
     """
     if not bars:
         return []
-
-    if n == -1:
-        # Group by date
-        groups: dict[str, list[dict[str, Any]]] = {}
-        for bar in bars:
-            ts = bar["timestamp"]
-            day = (
-                str(ts)[:10]
-                if isinstance(ts, str)
-                else ts.strftime("%Y-%m-%d")
-                if hasattr(ts, "strftime")
-                else str(ts)[:10]
-            )
-            groups.setdefault(day, []).append(bar)
-
-        result = []
-        for day_bars in groups.values():
-            result.append(_merge_group(day_bars))
-        return sorted(result, key=lambda b: str(b["timestamp"]))
-
-    # Group every n bars
+    seconds = market_data.bar_interval_seconds(interval)
+    groups: dict[datetime, list[tuple[datetime, dict[str, Any]]]] = {}
+    for bar in bars:
+        at = market_data.parse_instant(bar["timestamp"])
+        if at is None:
+            raise ValueError(f"unreadable bar time {bar['timestamp']!r}")
+        groups.setdefault(market_data.bar_open(at, seconds, session_open), []).append((at, bar))
     result = []
-    for i in range(0, len(bars), n):
-        group = bars[i : i + n]
-        if group:
-            result.append(_merge_group(group))
+    for opened in sorted(groups):
+        members = [bar for _, bar in sorted(groups[opened], key=lambda item: item[0])]
+        merged = _merge_group(members)
+        merged["timestamp"] = _bar_label(opened, members[0]["timestamp"])
+        result.append(merged)
     return result
 
 
@@ -172,7 +176,7 @@ class DataPipeline:
         pipeline = DataPipeline()
         pipeline.initialise()
         pipeline.store_download(download_result, "5m")
-        pipeline.aggregate("RELIANCE", "NSE", "ohlcv_1m", "ohlcv_5m", 5)
+        pipeline.aggregate("RELIANCE", "NSE", "ohlcv_1m", "ohlcv_5m", "5m")
         pipeline.export_parquet("ohlcv_1d", "/data/archive/daily.parquet")
         pipeline.close()
     """
@@ -542,12 +546,12 @@ class DataPipeline:
         exchange: str,
         source_table: str,
         target_table: str,
-        n: int,
+        interval: str,
     ) -> int:
         """Aggregate bars from source to target table.
 
         Args:
-            n: number of source bars per target bar, or -1 for daily grouping.
+            interval: the target bars' interval code (``"5m"``, ``"15m"``, ``"1h"``, ``"1d"``).
 
         Returns number of new bars inserted.
         """
@@ -555,7 +559,7 @@ class DataPipeline:
         if not source_bars:
             return 0
 
-        aggregated = aggregate_bars(source_bars, n)
+        aggregated = aggregate_bars(source_bars, interval)
         return self._merge_bars(target_table, symbol, exchange, aggregated)
 
     def aggregate_all(self, symbol: str, exchange: str) -> dict[str, int]:
@@ -564,8 +568,8 @@ class DataPipeline:
         Returns dict of table → new rows inserted.
         """
         results: dict[str, int] = {}
-        for source, target, n in _AGGREGATION_MAP:
-            count = self.aggregate(symbol, exchange, source, target, n)
+        for source, target, interval in _AGGREGATION_MAP:
+            count = self.aggregate(symbol, exchange, source, target, interval)
             results[target] = count
             if count > 0:
                 logger.info(

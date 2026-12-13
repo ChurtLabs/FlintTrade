@@ -7,7 +7,11 @@ use time::{Date, Time};
 use super::special::{SpecialSession, special_session};
 use super::venue::{Venue, hm};
 use super::{CAS_REVISION, FNO_AUCTION_START};
-use crate::instrument::symbol::CommodityClass;
+use crate::instrument::expiry::{ExpiryFormat, parse_expiry};
+use crate::instrument::symbol::{
+    CommodityClass, SymbolClass, classify_symbol, commodity_class, parse_canonical_future,
+    parse_canonical_option,
+};
 
 /// What the session rules need to know about an underlying.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -46,6 +50,57 @@ pub enum Contract {
 }
 
 impl Contract {
+    /// What a symbol in the canonical spelling reads as, for the session
+    /// rules.
+    ///
+    /// No symbol (or a blank one) is the segment. A canonical option or
+    /// future is listed with its underlying's kind (a commodity by its class
+    /// when the instrument module knows it, otherwise other) and the expiry
+    /// written on it, when that reads as a date. A bare name of letters (and
+    /// `&`) that reads as a stock is a plain stock with no expiry. Anything
+    /// else is unreadable.
+    #[must_use]
+    pub fn from_canonical_symbol(symbol: Option<&str>) -> Self {
+        let Some(symbol) = symbol.filter(|text| !text.trim().is_empty()) else {
+            return Self::Segment;
+        };
+        let parsed = parse_canonical_option(symbol)
+            .or_else(|| parse_canonical_future(symbol))
+            .filter(|parsed| !parsed.expiry_token.is_empty());
+        let Some(parsed) = parsed else {
+            let token = symbol.trim().to_uppercase();
+            let letters: String = token.chars().filter(|c| *c != '&').collect();
+            let plain = !token.contains(' ')
+                && !letters.is_empty()
+                && letters.chars().all(char::is_alphabetic);
+            return if plain && classify_symbol(&token) == SymbolClass::Equity {
+                Self::Listed {
+                    underlying: Underlying::Equity,
+                    expiry: None,
+                }
+            } else {
+                Self::Unreadable
+            };
+        };
+        let underlying = match classify_symbol(&parsed.underlying) {
+            SymbolClass::Equity => Underlying::Equity,
+            SymbolClass::Index => Underlying::Index,
+            SymbolClass::Commodity => {
+                commodity_class(&parsed.underlying).map_or(Underlying::Other, Underlying::Commodity)
+            }
+            SymbolClass::Option | SymbolClass::Future | SymbolClass::Currency => Underlying::Other,
+        };
+        let formats = [
+            ExpiryFormat::DayMonthYear,
+            ExpiryFormat::YearMonthDay,
+            ExpiryFormat::Iso,
+        ];
+        Self::Listed {
+            underlying,
+            expiry: parse_expiry(&parsed.expiry_token, &formats).ok(),
+        }
+    }
+
     /// The expiry written on the symbol.
     #[must_use]
     pub const fn symbol_expiry(self) -> Option<Date> {
@@ -253,5 +308,63 @@ pub fn derivative_contract_close(
             Some(expiry) if expiry == on => Some(FNO_EXPIRING_INDEX_CLOSE),
             _ => Some(FNO_CLOSE_REVISED),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use time::macros::date;
+
+    use super::{CommodityClass, Contract, Underlying};
+
+    fn listed(underlying: Underlying, expiry: Option<time::Date>) -> Contract {
+        Contract::Listed { underlying, expiry }
+    }
+
+    #[test]
+    fn reads_canonical_symbols_for_the_session_rules() {
+        assert_eq!(Contract::from_canonical_symbol(None), Contract::Segment);
+        assert_eq!(
+            Contract::from_canonical_symbol(Some("  ")),
+            Contract::Segment
+        );
+        assert_eq!(
+            Contract::from_canonical_symbol(Some("NIFTY29DEC2624000CE")),
+            listed(Underlying::Index, Some(date!(2026 - 12 - 29)))
+        );
+        assert_eq!(
+            Contract::from_canonical_symbol(Some("RELIANCE10DEC26FUT")),
+            listed(Underlying::Equity, Some(date!(2026 - 12 - 10)))
+        );
+        assert_eq!(
+            Contract::from_canonical_symbol(Some("CRUDEOIL19MAR27FUT")),
+            listed(
+                Underlying::Commodity(CommodityClass::NonAgri),
+                Some(date!(2027 - 03 - 19))
+            )
+        );
+        assert_eq!(
+            Contract::from_canonical_symbol(Some("COTTON30APR27FUT")),
+            listed(
+                Underlying::Commodity(CommodityClass::Agri),
+                Some(date!(2027 - 04 - 30))
+            )
+        );
+        assert_eq!(
+            Contract::from_canonical_symbol(Some("USDINR29JUL26FUT")),
+            listed(Underlying::Other, Some(date!(2026 - 07 - 29)))
+        );
+        assert_eq!(
+            Contract::from_canonical_symbol(Some("M&M")),
+            listed(Underlying::Equity, None)
+        );
+        assert_eq!(
+            Contract::from_canonical_symbol(Some("NIFTY")),
+            Contract::Unreadable
+        );
+        assert_eq!(
+            Contract::from_canonical_symbol(Some("BAJAJ-AUTO")),
+            Contract::Unreadable
+        );
     }
 }

@@ -5,7 +5,7 @@ Endpoints
 GET /api/v1/holidays        — NSE/exchange market holidays for a given year
 GET /api/v1/market/timings  — Standard (and special) session open/close times
 
-Uses :mod:`flinttrade_engine.market_hours` for local special-session data
+Uses :mod:`flinttrade_engine.sessions` (the Rust session rules) for hours and special sessions
 and :class:`flinttrade_core.broker_client.BrokerClient` for live
 exchange holiday data from native broker.
 
@@ -136,6 +136,14 @@ def get_holidays() -> tuple[Any, int]:
         )
 
 
+_SPECIAL_SESSION_NAMES = {"muhurat": "Muhurat Trading"}
+
+
+def _special_session_name(kind: str, on: date) -> str:
+    """The en-IN name of a special session."""
+    return f"{_SPECIAL_SESSION_NAMES.get(kind, kind)} {on.year}"
+
+
 @holidays_bp.route("/market/timings", methods=["GET"])
 def get_timings() -> tuple[Any, int]:
     """Return session open/close times for an exchange.
@@ -161,19 +169,13 @@ def get_timings() -> tuple[Any, int]:
     expiries_text = (request.args.get("expiries") or "").strip()
 
     try:
-        from flinttrade_engine.market_hours import (  # noqa: PLC0415
-            STANDARD_HOURS,
-            admit_session,
-            get_standard_hours,
-            is_special_session,
-            list_upcoming_sessions,
-        )
+        from flinttrade_engine import sessions  # noqa: PLC0415
     except ImportError as exc:
-        logger.error("market_hours module not available: %s", exc)
-        return jsonify({"status": "error", "message": "market_hours module unavailable"}), 503
+        logger.error("session rules not available: %s", exc)
+        return jsonify({"status": "error", "message": "session rules unavailable"}), 503
 
-    if exchange not in STANDARD_HOURS:
-        supported = sorted(STANDARD_HOURS.keys())
+    supported = sessions.session_exchanges()
+    if exchange not in supported:
         return (
             jsonify(
                 {
@@ -213,24 +215,24 @@ def get_timings() -> tuple[Any, int]:
     try:
         # Open stays the ordinary published open unless this date is a special
         # session. The close below follows the live admission decision.
-        special_row = is_special_session(session_date, exchange=exchange)
+        special_row = sessions.special_session(session_date, exchange)
         if special_row is not None:
             open_t = special_row.open_time
         else:
-            open_t = get_standard_hours(exchange, session_date)[0]
+            open_t = sessions.standard_hours(exchange, session_date)[0]
     except ValueError:
         return jsonify({"status": "error", "message": "Invalid request"}), 400
 
     # Same admission path as safety.is_market_open / check_order: special
     # sessions, weekends, and the loaded holiday calendar.
-    decision = admit_session(
+    decision = sessions.admit_session(
         exchange,
         probe,
         symbol=symbol,
         expiry_calendar=expiry_calendar,
     )
     phase = decision.phase
-    order_entry = decision.order_entry if decision.order_entry in {"open", "auction_entry"} else "closed"
+    order_entry = decision.order_entry
     if decision.order_close is None:
         close_t = None
     else:
@@ -249,14 +251,14 @@ def get_timings() -> tuple[Any, int]:
         pre_open = f"{open_t.hour:02d}:{open_t.minute:02d}"
 
     # Upcoming special sessions for this exchange
-    upcoming = list_upcoming_sessions(limit=5)
+    upcoming = sessions.upcoming_sessions(date.today(), limit=5)
     special: list[dict[str, Any]] = []
     for s in upcoming:
         if s.exchanges and exchange not in s.exchanges:
             continue
         row: dict[str, Any] = {
             "date": s.session_date.isoformat(),
-            "name": s.name,
+            "name": _special_session_name(s.kind, s.session_date),
             "open": f"{s.open_time.hour:02d}:{s.open_time.minute:02d}",
             "close": f"{s.close_time.hour:02d}:{s.close_time.minute:02d}",
         }
@@ -265,7 +267,7 @@ def get_timings() -> tuple[Any, int]:
         special.append(row)
 
     revised_derivatives = exchange in {"NFO", "BFO"} and session_date >= date(2026, 12, 7)
-    if is_special_session(session_date, exchange=exchange) is not None:
+    if sessions.special_session(session_date, exchange) is not None:
         revised_derivatives = False
     close_label = None if close_t is None else f"{close_t.hour:02d}:{close_t.minute:02d}"
     return (

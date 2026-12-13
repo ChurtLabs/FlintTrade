@@ -397,6 +397,24 @@ class TestCalculateAlignedTimeBin:
         result = OrderFlowAggregator.calculate_aligned_time_bin(ts, bin_seconds=300, market_open="09:15")
         assert result == (int(ts) // 300) * 300
 
+    def test_pre_open_bins_follow_the_grid_from_the_open(self):
+        from flinttrade_data.orderflow_aggregator import OrderFlowAggregator
+
+        # 09:00 IST in 30-minute bins: the grid from 09:15 puts it in the 08:45 bin,
+        # not on the UTC half hour.
+        ts = _BASE_TS - 15 * 60
+        assert OrderFlowAggregator.calculate_aligned_time_bin(ts, 1800, "09:15") == int(_BASE_TS) - 30 * 60
+
+    def test_first_bin_of_the_day_starts_at_ist_midnight(self):
+        from datetime import datetime, timedelta, timezone
+
+        from flinttrade_data.orderflow_aggregator import OrderFlowAggregator
+
+        ist = timezone(timedelta(hours=5, minutes=30))
+        midnight = int(datetime(2026, 12, 8, tzinfo=ist).timestamp())
+        assert OrderFlowAggregator.calculate_aligned_time_bin(midnight, 3600, "09:15") == midnight
+        assert OrderFlowAggregator.calculate_aligned_time_bin(midnight + 600, 3600, "09:15") == midnight
+
     def test_different_bin_sizes(self):
         from flinttrade_data.orderflow_aggregator import OrderFlowAggregator
 
@@ -649,6 +667,28 @@ class TestFeedMarketTick:
         assert freshness["last_tick_timestamp"] == self._TS + 1
         assert freshness["last_tick_session"] != freshness["current_session"]
 
+    def test_freshness_is_by_age_alone_across_ist_midnight(self):
+        from datetime import datetime, timedelta, timezone
+
+        ist = timezone(timedelta(hours=5, minutes=30))
+        midnight = datetime(2026, 12, 8, 0, 0, 10, tzinfo=ist).timestamp()
+        agg = self._agg()
+        agg.add_tick("NIFTY", 100.0, 25, "BUY", timestamp=midnight - 20, exchange="NFO")
+
+        freshness = agg.get_market_freshness("NIFTY", exchange="NFO", now=midnight)
+
+        assert freshness["state"] == "live"
+        assert freshness["last_tick_session"] != freshness["current_session"]
+
+    def test_freshness_beyond_the_skew_is_delayed(self):
+        agg = self._agg()
+        agg.add_tick("NIFTY", 100.0, 25, "BUY", timestamp=self._TS + 6, exchange="NFO")
+
+        freshness = agg.get_market_freshness("NIFTY", exchange="NFO", now=self._TS)
+
+        assert freshness["state"] == "delayed"
+        assert freshness["is_fresh"] is False
+
     def test_freshness_accepts_recorder_future_skew_boundary(self):
         agg = self._agg()
         agg.feed_market_tick("NIFTY", 24500.0, 1000, timestamp=self._TS + 4.0)
@@ -672,7 +712,7 @@ class TestFeedMarketTick:
 
         assert agg.get_footprint("NIFTY")
         freshness = agg.get_market_freshness("NIFTY", now=fresh_snapshot)
-        assert freshness["state"] == "delayed"
+        assert freshness["state"] == "stale"
         assert freshness["is_fresh"] is False
         assert freshness["last_tick_timestamp"] == self._TS + 1
 

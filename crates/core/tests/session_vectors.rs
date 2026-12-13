@@ -1,8 +1,9 @@
-//! Replays the golden vectors recorded from today's Python
-//! (`scripts/record_core_vectors/session.py`) against `flinttrade_core::session`.
+//! Replays the golden vectors recorded from the Python market hours before
+//! the cut-over against `flinttrade_core::session`. The recorder went with
+//! the Python copy; the committed vectors stay.
 //!
-//! The recorder's docstring describes the encodings: instants are the IST
-//! wall clock, times are `HH:MM:SS`, and a decision is
+//! The encodings: instants are the IST wall clock, times are `HH:MM:SS`,
+//! and a decision is
 //! `phase|order_entry|order_close|square_off|reason`. Where Rust
 //! deliberately differs, a file's `rust` list gives the Rust answer at a
 //! JSON pointer and its register row, and the tests expect that answer.

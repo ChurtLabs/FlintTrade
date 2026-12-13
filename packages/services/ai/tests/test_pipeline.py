@@ -129,6 +129,44 @@ class TestSignalPipeline:
 
         assert [row["close"] for row in filtered] == [99.0, 101.0, 102.0]
 
+    def test_hourly_bar_cut_short_by_the_close_is_closed_at_the_close(self):
+        from flinttrade_ai.pipeline import _filter_closed_bars
+
+        ist = timezone(timedelta(hours=5, minutes=30))
+        rows = [
+            {"timestamp": "2026-12-07T14:15:00+05:30", "close": 1.0},
+            {"timestamp": "2026-12-07T15:15:00+05:30", "close": 2.0},
+        ]
+
+        def session_for(_exchange: str, _symbol: str, _on: date):
+            return time(9, 15), time(15, 30)
+
+        def closed_at(clock: datetime) -> list[float]:
+            return [
+                row["close"]
+                for row in _filter_closed_bars(
+                    rows,
+                    interval="1h",
+                    now=clock,
+                    exchange="NSE",
+                    symbol="RELIANCE",
+                    market_session_provider=session_for,
+                )
+            ]
+
+        assert closed_at(datetime(2026, 12, 7, 15, 29, 59, tzinfo=ist)) == [1.0]
+        assert closed_at(datetime(2026, 12, 7, 15, 30, tzinfo=ist)) == [1.0, 2.0]
+
+    def test_interval_codes_are_lower_case_and_at_most_a_day(self):
+        from flinttrade_ai.pipeline import _interval_duration
+
+        assert _interval_duration("5m") == timedelta(minutes=5)
+        assert _interval_duration("1h") == timedelta(hours=1)
+        assert _interval_duration("D") == timedelta(days=1)
+        assert _interval_duration("1d") == timedelta(days=1)
+        for code in ("5M", "2d", "0m", "", "1w"):
+            assert _interval_duration(code) is None
+
     def test_intraday_closed_bars_fail_closed_without_session_provider(self):
         from flinttrade_ai.pipeline import _filter_closed_bars
 

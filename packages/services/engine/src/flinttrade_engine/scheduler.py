@@ -23,9 +23,12 @@ from datetime import date, datetime, time, timedelta, timezone
 from types import UnionType
 from typing import Annotated, Any, Callable, TypeAliasType, Union, get_args, get_origin, get_type_hints
 
+import flinttrade_native
+
 from flinttrade_core.broker_client import BrokerClient
 from flinttrade_core.models import Quote
 
+from . import sessions
 from .state_manager import InvalidTransitionError
 from .strategy import BaseStrategy, StrategyState
 from .strategy_status import (
@@ -171,7 +174,10 @@ class ExchangeSchedule:
     is_24x7: bool = False
 
 
-# Exchange schedules — see docs/ARCHITECTURE.md and docs/USER_GUIDE.md (Operations).
+# The exchanges the runner knows, and which trade around the clock. The session
+# rules (hours, closes, square-off, special sessions) are flinttrade_native's;
+# these times are the published defaults shown to the operator, not read by
+# any rule here. See docs/ARCHITECTURE.md and docs/USER_GUIDE.md (Operations).
 EXCHANGE_SCHEDULES: dict[str, ExchangeSchedule] = {
     "NSE": ExchangeSchedule("NSE", time(9, 15), time(15, 30), time(15, 15)),
     "BSE": ExchangeSchedule("BSE", time(9, 15), time(15, 30), time(15, 15)),
@@ -202,34 +208,6 @@ EXCHANGE_SCHEDULES: dict[str, ExchangeSchedule] = {
 }
 
 
-# Deploy freeze windows per market segment — see docs/USER_GUIDE.md (Operations).
-_DEPLOY_FREEZE_WINDOWS: dict[str, tuple[time, time]] = {
-    "equity": (time(9, 15), time(15, 30)),
-    "currency": (time(9, 0), time(17, 0)),
-    "mcx": (time(9, 0), time(23, 55)),
-    "crypto": (time(0, 0), time(23, 59)),  # 24/7 — always frozen, needs position check
-}
-
-# Map exchanges to deploy freeze segments
-_EXCHANGE_TO_SEGMENT: dict[str, str] = {
-    "NSE": "equity",
-    "BSE": "equity",
-    "NFO": "equity",
-    "BFO": "equity",
-    "NSE_INDEX": "equity",
-    "BSE_INDEX": "equity",
-    "CDS": "currency",
-    "BCD": "currency",
-    "MCX": "mcx",
-    "NCDEX": "mcx",
-    "MCX_INDEX": "mcx",
-    "NCO": "mcx",
-    "DELTA": "crypto",
-    "GLOBAL_INDEX": "crypto",
-}
-
-_CDS_CROSS_CURRENCY_UNDERLYINGS = ("EURUSD", "GBPUSD", "USDJPY")
-
 _CALENDAR_EXCHANGE_ALIASES = {
     "NSE_INDEX": "NSE",
     "BSE_INDEX": "BSE",
@@ -237,11 +215,6 @@ _CALENDAR_EXCHANGE_ALIASES = {
 }
 
 _MAX_CROSS_MIDNIGHT_SESSION_DURATION = timedelta(hours=12)
-
-
-def _is_cds_cross_currency(symbol: str | None) -> bool:
-    value = str(symbol or "").strip().upper()
-    return any(value.startswith(underlying) for underlying in _CDS_CROSS_CURRENCY_UNDERLYINGS)
 
 
 def _as_ist(value: datetime) -> datetime:
@@ -311,7 +284,11 @@ class _CalendarDay:
 
 
 class TimeScheduler:
-    """Knows market hours, deploy freezes, holidays, and square-off times.
+    """Knows the holiday calendar and asks the session rules about it.
+
+    The rules themselves (hours, the runner's window, square-off, deploy
+    freezes) are ``flinttrade_native``'s; this class loads and holds the
+    exchange calendar and converts Python values for them.
 
     Usage::
 
@@ -328,10 +305,37 @@ class TimeScheduler:
         self._client = client
         self._holidays: dict[str, list[str]] = {}  # year -> list of "YYYY-MM-DD"
         self._calendar_days: dict[date, _CalendarDay] = {}
+        self._native: tuple[Any, flinttrade_native.SessionCalendar] | None = None
 
     def now_ist(self) -> datetime:
         """Current datetime in IST."""
         return datetime.now(IST)
+
+    def _now(self, at: datetime | None) -> datetime:
+        return _as_ist(at) if at is not None else self.now_ist()
+
+    def session_calendar(self) -> flinttrade_native.SessionCalendar:
+        """The loaded holidays and calendar sessions, as the session rules read them."""
+        days = tuple(
+            (
+                day.isoformat(),
+                tuple(sorted(entry.closed_exchanges)),
+                tuple(
+                    (s.exchange, s.start.strftime("%H:%M:%S"), s.end.strftime("%H:%M:%S"), s.symbols)
+                    for s in entry.open_sessions
+                ),
+            )
+            for day, entry in sorted(self._calendar_days.items())
+        )
+        holidays = tuple(sorted({d for dates in self._holidays.values() for d in dates}))
+        key = (days, holidays)
+        if self._native is None or self._native[0] != key:
+            calendar = flinttrade_native.SessionCalendar(
+                [(day, list(closed), [(e, a, b, list(sy)) for e, a, b, sy in rows]) for day, closed, rows in days],
+                list(holidays),
+            )
+            self._native = (key, calendar)
+        return self._native[1]
 
     # ------------------------------------------------------------------
     # Market hours
@@ -352,15 +356,14 @@ class TimeScheduler:
         """True only when admission would accept a new risk-increasing order.
 
         The answer matches ``safety.is_market_open`` and market timings
-        ``order_entry`` for this scheduler's holiday calendar. Cash auction
-        entry counts. The runner's exit window does not.
+        ``order_entry`` for this scheduler's holiday calendar. Pre-open and
+        cash auction entry count. The runner's exit window does not.
         """
         from flinttrade_engine.safety import is_market_open  # noqa: PLC0415
 
-        current = _as_ist(at) if at is not None else self.now_ist()
         return is_market_open(
             exchange,
-            at=current,
+            at=self._now(at),
             symbol=symbol,
             expiry_calendar=expiry_calendar,
             risk_increasing=risk_increasing,
@@ -378,26 +381,15 @@ class TimeScheduler:
     ) -> bool:
         """True while the runner session, including exit and square-off, is running.
 
-        MCX stays active until 23:55. NCDEX stays active at the 17:00 gate.
-        A calendar session that replaces the ordinary close is this window.
+        On a weekday special session the window follows order admission.
         """
-        exchange = exchange.strip().upper()
-        sched = EXCHANGE_SCHEDULES.get(exchange)
-        if sched is None:
-            return False
-        if sched.is_24x7:
-            return True
-
-        current = _as_ist(at) if at is not None else self.now_ist()
-        return (
-            self._active_market_window(
-                exchange,
-                at=current,
-                symbol=symbol,
-                expiry_calendar=expiry_calendar,
-                risk_increasing=risk_increasing,
-            )
-            is not None
+        return self.session_calendar().session_active(
+            exchange,
+            sessions.instant(self._now(at)),
+            symbol,
+            sessions.contract(symbol),
+            sessions.expiry_dates(expiry_calendar),
+            risk_increasing,
         )
 
     def is_market_open(
@@ -440,55 +432,18 @@ class TimeScheduler:
         risk_increasing: bool = True,
     ) -> tuple[time, time] | None:
         """Return effective IST hours after exchange and special-session rules."""
-        exchange_key = exchange.strip().upper()
-        sched = EXCHANGE_SCHEDULES.get(exchange_key)
-        if sched is None:
-            return None
-        if sched.is_24x7:
-            return sched.market_open, sched.market_close
-
         session_date = on or self.now_ist().date()
-        calendar_key = _calendar_exchange(exchange_key)
-        calendar_day = self._calendar_days.get(session_date)
-        if calendar_day is not None:
-            exchange_sessions = [session for session in calendar_day.open_sessions if session.exchange == calendar_key]
-            matching_sessions = [session for session in exchange_sessions if session.matches(symbol)]
-            if matching_sessions:
-                selected = min(matching_sessions, key=lambda session: session.start)
-                return selected.start, selected.end
-            if (
-                "*" in calendar_day.closed_exchanges
-                or calendar_key in calendar_day.closed_exchanges
-                or exchange_sessions
-            ):
-                return None
-        elif session_date.isoformat() in self._holidays.get(str(session_date.year), []):
+        found = self.session_calendar().market_session(
+            exchange,
+            session_date.isoformat(),
+            symbol,
+            sessions.contract(symbol),
+            sessions.expiry_dates(expiry_calendar),
+            risk_increasing,
+        )
+        if found is None:
             return None
-
-        if session_date.weekday() >= 5:
-            # A published pre-open is the verified special-session record.
-            # Anything else, including a missing record, stays closed.
-            from .market_hours import is_special_session  # noqa: PLC0415
-
-            special = is_special_session(session_date, exchange=calendar_key)
-            if special is None or special.pre_open_time is None:
-                return None
-            return special.open_time, special.close_time
-        market_close = time(19, 30) if exchange_key == "CDS" and _is_cds_cross_currency(symbol) else sched.market_close
-        if exchange_key in {"NFO", "BFO"}:
-            from .market_hours import session_decision  # noqa: PLC0415
-
-            decision = session_decision(
-                exchange_key,
-                datetime.combine(session_date, time(12, 0), tzinfo=IST),
-                symbol=symbol,
-                expiry_calendar=expiry_calendar,
-                risk_increasing=risk_increasing,
-            )
-            if decision.order_close is None:
-                return None
-            market_close = decision.order_close.timetz().replace(tzinfo=None)
-        return sched.market_open, market_close
+        return time.fromisoformat(found[0]), time.fromisoformat(found[1])
 
     def is_trading_day(
         self,
@@ -499,61 +454,6 @@ class TimeScheduler:
         """Check if the given date is a trading day (not weekend, not holiday)."""
         return self.get_market_session(exchange, on=on, symbol=symbol) is not None
 
-    def _active_market_window(
-        self,
-        exchange: str,
-        *,
-        at: datetime,
-        symbol: str | None = None,
-        expiry_calendar: Sequence[date | str] | None = None,
-        risk_increasing: bool = True,
-    ) -> tuple[datetime, datetime] | None:
-        """Return the effective session datetimes when ``at`` is inside them."""
-        for day_offset in (0, -1):
-            session_date = at.date() + timedelta(days=day_offset)
-            session = self.get_market_session(
-                exchange,
-                on=session_date,
-                symbol=symbol,
-                expiry_calendar=expiry_calendar,
-                risk_increasing=risk_increasing,
-            )
-            if session is None:
-                continue
-            market_open, market_close = session
-            session_midnight = at.replace(hour=0, minute=0, second=0, microsecond=0)
-            session_midnight += timedelta(days=day_offset)
-            opens_at = session_midnight.replace(
-                hour=market_open.hour,
-                minute=market_open.minute,
-                second=market_open.second,
-                microsecond=market_open.microsecond,
-            )
-            closes_at = session_midnight.replace(
-                hour=market_close.hour,
-                minute=market_close.minute,
-                second=market_close.second,
-                microsecond=market_close.microsecond,
-            )
-            if market_close < market_open:
-                closes_at += timedelta(days=1)
-            # From 7 Dec 2026 the published derivatives close is the last
-            # instant new orders are not accepted. Earlier sessions keep the
-            # inclusive close used by the existing calendar.
-            revised_derivatives = exchange.strip().upper() in {"NFO", "BFO"} and session_date >= date(2026, 12, 7)
-            if opens_at <= at and (at < closes_at if revised_derivatives else at <= closes_at):
-                return opens_at, closes_at
-        return None
-
-    @staticmethod
-    def _square_off_offset(schedule: ExchangeSchedule) -> timedelta:
-        """Return the configured pre-close square-off offset."""
-        close_minutes = schedule.market_close.hour * 60 + schedule.market_close.minute
-        square_off_minutes = schedule.square_off.hour * 60 + schedule.square_off.minute
-        if square_off_minutes > close_minutes:
-            close_minutes += 24 * 60
-        return timedelta(minutes=close_minutes - square_off_minutes)
-
     def time_to_square_off(
         self,
         exchange: str,
@@ -561,25 +461,13 @@ class TimeScheduler:
         symbol: str | None = None,
     ) -> timedelta | None:
         """Time remaining until auto square-off. None if market closed or 24/7."""
-        sched = EXCHANGE_SCHEDULES.get(exchange.strip().upper())
-        if sched is None or sched.is_24x7:
-            return None
-
-        now = _as_ist(at) if at is not None else self.now_ist()
-        active_window = self._active_market_window(
+        seconds = self.session_calendar().time_to_square_off(
             exchange,
-            at=now,
-            symbol=symbol,
-            risk_increasing=False,
+            sessions.instant(self._now(at)),
+            symbol,
+            sessions.contract(symbol),
         )
-        if active_window is None:
-            return None
-        _, closes_at = active_window
-        sq_dt = closes_at - self._square_off_offset(sched)
-        remaining = sq_dt - now
-        if remaining.total_seconds() < 0:
-            return timedelta(0)
-        return remaining
+        return None if seconds is None else timedelta(seconds=seconds)
 
     def should_square_off(
         self,
@@ -593,37 +481,14 @@ class TimeScheduler:
 
         Square-off reads the expiry on the contract symbol. A missing
         calendar does not stop it on a day that symbol is not expiring.
-        The decision owns the ordinary instant. A calendar session that
-        replaces the close keeps the same lead.
         """
-        exchange_key = exchange.strip().upper()
-        sched = EXCHANGE_SCHEDULES.get(exchange_key)
-        if sched is None or sched.is_24x7:
-            return False
-
-        now = _as_ist(at) if at is not None else self.now_ist()
-        from .market_hours import session_decision  # noqa: PLC0415
-
-        decision = session_decision(
-            exchange_key,
-            now,
-            symbol=symbol,
-            expiry_calendar=expiry_calendar,
-            risk_increasing=False,
+        return self.session_calendar().should_square_off(
+            exchange,
+            sessions.instant(self._now(at)),
+            symbol,
+            sessions.contract(symbol),
+            sessions.expiry_dates(expiry_calendar),
         )
-        active_window = self._active_market_window(
-            exchange_key,
-            at=now,
-            symbol=symbol,
-            expiry_calendar=expiry_calendar,
-            risk_increasing=False,
-        )
-        if active_window is None or decision.square_off is None:
-            return False
-        _, closes_at = active_window
-        scheduled = closes_at - self._square_off_offset(sched)
-        square_off = decision.square_off if scheduled == decision.square_off else scheduled
-        return now >= square_off
 
     # ------------------------------------------------------------------
     # Deploy freeze
@@ -634,25 +499,7 @@ class TimeScheduler:
 
         If no exchanges given, checks the equity window (NSE) as the default.
         """
-        now = _as_ist(at) if at is not None else self.now_ist()
-        now_t = now.time().replace(tzinfo=None)
-        target_exchanges = exchanges or ["NSE"]
-
-        for exch in target_exchanges:
-            segment = _EXCHANGE_TO_SEGMENT.get(exch, "equity")
-            window = _DEPLOY_FREEZE_WINDOWS.get(segment)
-            if window is None:
-                continue
-
-            if segment == "crypto":
-                # Crypto is always frozen — deploy needs position check
-                return True
-
-            start, end = window
-            if start <= now_t <= end:
-                return True
-
-        return False
+        return flinttrade_native.session_deploy_frozen(exchanges or None, sessions.instant(self._now(at)))
 
     # ------------------------------------------------------------------
     # Holidays
@@ -1418,9 +1265,7 @@ class StrategyRunner:
         runner session end until that policy change. The tick keeps running
         through that exit window; a new entry is a separate admission check.
         """
-        from .market_hours import session_decision  # noqa: PLC0415
-
-        decision = session_decision(
+        decision = sessions.session_decision(
             exchange,
             self.scheduler.now_ist(),
             symbol=self.symbol,

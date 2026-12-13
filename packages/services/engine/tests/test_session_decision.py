@@ -13,8 +13,8 @@ from pathlib import Path
 import pytest
 from flask import Flask
 
-from flinttrade_engine.market_hours import STANDARD_HOURS
-from flinttrade_engine.safety import MARKET_HOURS, is_market_open
+from flinttrade_engine.safety import is_market_open
+from flinttrade_engine.sessions import admit_session, standard_hours
 from flinttrade_engine.scheduler import EXCHANGE_SCHEDULES, TimeScheduler
 from flinttrade_historical.holidays_routes import holidays_bp
 
@@ -34,7 +34,7 @@ _REVISED_PHASE = {
     (15, 14): "continuous",
     (15, 15): "continuous",
     (15, 20): "continuous",
-    (15, 30): "cas",
+    (15, 30): "cas-reference",
     (15, 40): "matching",
     (15, 45): "transition",
 }
@@ -98,9 +98,10 @@ def client():  # type: ignore[no-untyped-def]
 
 def test_ncdex_standard_hours_and_mcx_runner_end_are_unchanged() -> None:
     """The timings close is the gate. The other two clocks stay where they are."""
-    assert STANDARD_HOURS["NCDEX"] == (time(10, 0), time(23, 30))
-    assert MARKET_HOURS["NCDEX"] == (time(10, 0), time(17, 0))
-    assert MARKET_HOURS["MCX"] == (time(9, 0), time(23, 30))
+    noon = datetime(2026, 12, 8, 12, 0, tzinfo=IST)
+    assert standard_hours("NCDEX", noon.date()) == (time(10, 0), time(23, 30))
+    assert admit_session("NCDEX", noon).order_close.time() == time(17, 0)
+    assert admit_session("MCX", noon).order_close.time() == time(23, 30)
     assert EXCHANGE_SCHEDULES["MCX"].market_close == time(23, 55)
     assert EXCHANGE_SCHEDULES["MCX"].square_off == time(23, 30)
     assert EXCHANGE_SCHEDULES["NCDEX"].market_close == time(17, 0)
@@ -450,6 +451,9 @@ def test_deprecated_open_alias_maps_to_the_runner_session() -> None:
     allowed = {
         Path("packages/services/engine/src/flinttrade_engine/scheduler.py"),
         Path("packages/services/engine/tests/test_session_decision.py"),
+        # These call flinttrade_native.SessionCalendar.is_market_open, not the alias.
+        Path("packages/services/engine/src/flinttrade_engine/sessions.py"),
+        Path("packages/core/native/tests/test_native_session.py"),
     }
     offenders: list[str] = []
     for base in (root / "packages", root / "tests"):

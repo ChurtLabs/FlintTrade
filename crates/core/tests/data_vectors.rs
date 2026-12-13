@@ -1,5 +1,6 @@
-//! Replays the market-data filter vectors recorded from today's Python
-//! (`scripts/record_core_vectors/data.py`) against `flinttrade_core::data`.
+//! Replays the market-data filter vectors, recorded from the Python copies
+//! before the callers moved to these rules (the recorder went with the
+//! copies), against `flinttrade_core::data`.
 //!
 //! Each vector carries `expect`, the Rust answer. Where it differs from a
 //! Python copy on purpose, the vector names the register row in

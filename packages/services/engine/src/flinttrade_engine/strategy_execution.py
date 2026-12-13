@@ -103,7 +103,7 @@ class GatedStrategyDispatcher:
             portfolio_state = await self._portfolio_state_provider(order, lease.reservations)
             lease.reconcile(getattr(portfolio_state, "reconciled_reservation_ids", ()))
             admission = portfolio_state.admission_for(0)
-            from flinttrade_engine.market_hours import symbol_expiry_context  # noqa: PLC0415
+            from flinttrade_engine.sessions import symbol_expiry_context  # noqa: PLC0415
 
             results = self._safety.check_order(
                 order,

@@ -14,6 +14,10 @@ def _order(symbol: str, exchange: str) -> Order:
     return Order(symbol=symbol, action="BUY", exchange=exchange, quantity="1")
 
 
+def _limit(symbol: str, exchange: str) -> Order:
+    return Order(symbol=symbol, action="BUY", exchange=exchange, quantity="1", pricetype="LIMIT", price="100")
+
+
 def _at(day: int, hour: int, minute: int, month: int = 12) -> datetime:
     return datetime(2026, month, day, hour, minute, tzinfo=IST)
 
@@ -53,7 +57,7 @@ def test_admission_fails_closed_when_the_index_expiry_is_unknown() -> None:
 
 def test_cash_auction_entry_fails_closed_from_1538_and_derivatives_do_not() -> None:
     layer = OrderValidation()
-    cash = _order("RELIANCE", "NSE")
+    cash = _limit("RELIANCE", "NSE")
     assert layer.validate(cash, at=_at(7, 15, 31)).passed
     assert layer.validate(cash, at=_at(7, 15, 37)).passed
     rejected = layer.validate(cash, at=_at(7, 15, 38))
@@ -61,8 +65,36 @@ def test_cash_auction_entry_fails_closed_from_1538_and_derivatives_do_not() -> N
     assert "15:38" in rejected.reason
     assert not layer.validate(cash, at=_at(4, 15, 37)).passed
     assert layer.validate(_order("RELIANCE10DEC26FUT", "NFO"), at=_at(7, 15, 38)).passed
-    assert layer.validate(_order("RELIANCE", "BSE"), at=_at(7, 15, 37)).passed
-    assert not layer.validate(_order("RELIANCE", "BSE"), at=_at(7, 15, 38)).passed
+    assert layer.validate(_limit("RELIANCE", "BSE"), at=_at(7, 15, 37)).passed
+    assert not layer.validate(_limit("RELIANCE", "BSE"), at=_at(7, 15, 38)).passed
+
+
+def test_closing_auction_takes_limit_orders_only_from_1536() -> None:
+    layer = OrderValidation()
+    market = _order("RELIANCE", "NSE")
+    assert market.pricetype == "MARKET"
+    assert layer.validate(market, at=_at(7, 15, 35)).passed
+    rejected = layer.validate(market, at=_at(7, 15, 36))
+    assert not rejected.passed
+    assert "limit orders" in rejected.reason
+    assert not layer.validate(market, at=_at(7, 15, 37)).passed
+    assert layer.validate(_limit("RELIANCE", "NSE"), at=_at(7, 15, 36)).passed
+    assert layer.validate(_limit("RELIANCE", "NSE"), at=_at(7, 15, 37)).passed
+
+
+def test_pre_open_takes_limit_orders_only_from_0905() -> None:
+    layer = OrderValidation()
+    market = _order("RELIANCE", "NSE")
+    assert layer.validate(market, at=_at(8, 9, 4)).passed
+    assert not layer.validate(market, at=_at(8, 9, 5)).passed
+    assert layer.validate(_limit("RELIANCE", "NSE"), at=_at(8, 9, 5)).passed
+
+
+def test_nse_pre_open_admits_cash_orders() -> None:
+    layer = OrderValidation()
+    assert not layer.validate(_limit("RELIANCE", "NSE"), at=_at(8, 8, 59)).passed
+    assert layer.validate(_limit("RELIANCE", "NSE"), at=_at(8, 9, 1)).passed
+    assert layer.validate(_order("RELIANCE", "NSE"), at=_at(8, 9, 1)).passed
 
 
 def _system():

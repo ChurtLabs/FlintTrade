@@ -952,7 +952,7 @@ def build_gated_leg_dispatchers(app: Flask) -> tuple[PlaceLegFn, CancelLegFn]:
                 logger.error("Bracket portfolio safety state is unavailable: %s", type(exc).__name__)
                 raise BracketOrderError("Order safety state unavailable; no order was sent") from exc
 
-            from flinttrade_engine.market_hours import symbol_expiry_context  # noqa: PLC0415
+            from flinttrade_engine.sessions import symbol_expiry_context  # noqa: PLC0415
 
             admission = portfolio_state.admission_for(0)
             results = safety.check_order(

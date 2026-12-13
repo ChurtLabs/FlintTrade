@@ -73,7 +73,7 @@ def build_history(*, identity: dict[str, Any], scope: dict[str, Any], policy: di
         bars = {}
         duplicate_count = 0
         for raw in contribution["bars"]:
-            bar = validate_ohlcv(raw)
+            bar = validate_ohlcv(raw, exchange=identity["venue"], symbol=identity["instrument_id"])
             ts = bar["timestamp"]
             if ts not in expected:
                 raise DataIntegrityError("bar outside calendar/session alignment")

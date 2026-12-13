@@ -32,7 +32,11 @@ dependencies = [
     # optional: a missing install exits 2 as ModuleNotFoundError. pyarrow
     # stays in the migration extra.
     "pyrage==1.4.0",
+    "flinttrade-native",
 ]
+
+[tool.uv.sources]
+flinttrade-native = { workspace = true }
 
 [project.scripts]
 # Workspace CLI (init/status) and the Electron-managed source backend. Both

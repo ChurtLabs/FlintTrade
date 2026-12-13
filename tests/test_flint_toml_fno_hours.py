@@ -1,4 +1,4 @@
-"""flint.toml F&O hours must agree with the session clock in market_hours."""
+"""flint.toml F&O hours must agree with the session rules (flinttrade_native)."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import tomllib
 from datetime import date, timedelta
 from pathlib import Path
 
-from flinttrade_engine import market_hours
+from flinttrade_engine import sessions
 
 FLINT_TOML = Path(__file__).resolve().parents[1] / "flint.toml"
 
@@ -31,7 +31,9 @@ def test_fno_windows_are_contiguous_and_switch_on_the_clock_dates():
     for earlier, later in zip(windows, windows[1:]):
         assert date.fromisoformat(later["from"]) - date.fromisoformat(earlier["until"]) == timedelta(days=1)
     starts = [date.fromisoformat(window["from"]) for window in windows[1:]]
-    assert starts == sorted(starts_from for starts_from, _close in market_hours._NFO_CLOSE_WINDOWS)
+    for start in starts:
+        before = sessions.standard_hours("NFO", start - timedelta(days=1))
+        assert sessions.standard_hours("NFO", start) != before, start
 
 
 def test_every_fno_window_matches_the_clock_at_both_ends():
@@ -44,16 +46,15 @@ def test_every_fno_window_matches_the_clock_at_both_ends():
             ends.append(date.fromisoformat(window["from"]) + timedelta(days=365))
         for day in ends:
             for segment in ("NFO", "BFO"):
-                opens, closes = market_hours.get_market_hours(segment, day)
+                opens, closes = sessions.market_hours(segment, day)
                 assert (opens.strftime("%H:%M"), closes.strftime("%H:%M")) == (open_label, close_label), (segment, day)
 
 
 def test_index_expiry_close_matches_the_clock():
     revised = _windows()[-1]
-    assert revised["index_expiry_close"] == market_hours._NFO_EXPIRING_INDEX_CLOSE.strftime("%H:%M")
     expiry = date.fromisoformat(revised["from"]) + timedelta(days=8)
     symbol = f"NIFTY{expiry.strftime('%d%b%y').upper()}24000CE"
-    close = market_hours.derivative_contract_close("NFO", expiry, symbol=symbol, expiry_calendar=[expiry])
+    close = sessions.contract_close("NFO", expiry, symbol=symbol, expiry_calendar=[expiry])
     assert close.strftime("%H:%M") == revised["index_expiry_close"]
 
 
@@ -74,4 +75,4 @@ def test_standard_hours_match_the_window_for_each_date():
             if key in window:
                 day = date.fromisoformat(window[key])
                 for segment in ("NFO", "BFO"):
-                    assert market_hours.get_standard_hours(segment, day)[1].strftime("%H:%M") == close_label
+                    assert sessions.standard_hours(segment, day)[1].strftime("%H:%M") == close_label

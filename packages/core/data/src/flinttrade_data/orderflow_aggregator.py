@@ -38,10 +38,12 @@ import math
 from collections import OrderedDict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, time as dt_time
+from datetime import UTC, date, datetime
 from itertools import islice
 from threading import RLock
 from typing import Any, Literal
+
+import flinttrade_native
 
 from ._tick_contracts import MAX_SOURCE_CLOCK_SKEW_SECONDS
 
@@ -52,15 +54,14 @@ logger = logging.getLogger("flinttrade.data.orderflow_aggregator")
 # ---------------------------------------------------------------------------
 
 _MARKET_OPEN_DEFAULT = "09:15"
-_MARKET_OPEN_HOUR = 9
-_MARKET_OPEN_MINUTE = 15
 _SECONDS_PER_DAY = 24 * 60 * 60
 
 # A shared live aggregator must retain the finest tick used by any supported
 # segment. Instrument-specific display grids are applied losslessly by the API.
 LIVE_MARKET_INGESTION_INTERVAL_SECONDS = 60
 LIVE_MARKET_INGESTION_TICK_SIZE = 0.0001
-LIVE_TICK_FRESHNESS_SECONDS = 120.0
+#: How old the newest tick may be and still count as live (the market-data filters' live limit).
+LIVE_TICK_FRESHNESS_SECONDS = flinttrade_native.DATA_LIVE_MAX_AGE_US / 1_000_000
 DEFAULT_RESTORE_MAX_TICKS = 10_000
 MAX_RESTORE_TICKS = 100_000
 _MAX_COUNTER_EPOCHS = 8
@@ -836,12 +837,10 @@ class OrderFlowAggregator:
 
         last_session, last_timestamp, provenance = last_data_tick
         age_seconds = now_timestamp - last_timestamp
-        if last_session != current_session:
-            state = "stale"
-        elif age_seconds < -MAX_SOURCE_CLOCK_SKEW_SECONDS or age_seconds > LIVE_TICK_FRESHNESS_SECONDS:
-            state = "delayed"
-        else:
-            state = "live"
+        # Staleness is by age alone (the market-data filters' live rule); a
+        # source time ahead of the clock beyond the skew is "delayed".
+        fault = flinttrade_native.data_check_live(round(last_timestamp * 1_000_000), round(now_timestamp * 1_000_000))
+        state = {"ok": "live", "stale": "stale"}.get(fault, "delayed")
         return {
             "state": state,
             "is_fresh": state == "live",
@@ -1263,60 +1262,28 @@ class OrderFlowAggregator:
     ) -> int:
         """Return the IST-aligned bin start for a Unix timestamp.
 
-        Bins are anchored to the market open time (default 09:15 IST). Each
-        bin covers exactly ``bin_seconds`` seconds. Timestamps before market
-        open on the same calendar day are aligned to the plain floor of the
-        Unix timestamp (not anchored to market open, since pre-market data is
-        unusual but should still be bucketed cleanly).
+        Bins follow the market-data time convention (``flinttrade_native.data_bar_open``):
+        they open on a grid from the market open, before the open as well,
+        and never cross IST midnight, so the first bin of a day starts at IST
+        midnight.
 
         Args:
             timestamp: Unix epoch seconds (float).
-            bin_seconds: Bin width in seconds. Must be positive.
+            bin_seconds: Bin width in seconds, 1 to 86400.
             market_open: Market open time as ``"HH:MM"`` string (IST).
                 Default ``"09:15"``.
 
         Returns:
             Unix epoch seconds of the bin start (integer).
         """
-        if _HAS_TZ:
-            try:
-                dt = datetime.fromtimestamp(timestamp, tz=_IST)  # type: ignore[arg-type]
-            except Exception:
-                dt = datetime.fromtimestamp(timestamp)
-        else:
-            dt = datetime.fromtimestamp(timestamp)
-
-        # Parse market open time
+        at_us = int(timestamp) * 1_000_000
         try:
-            open_h, open_m = (int(p) for p in market_open.split(":"))
-        except Exception:
-            open_h, open_m = _MARKET_OPEN_HOUR, _MARKET_OPEN_MINUTE
-
-        market_open_naive = datetime.combine(dt.date(), dt_time(open_h, open_m, 0))
-
-        if _HAS_TZ and _IST is not None:
-            if hasattr(_IST, "localize"):
-                # pytz path
-                try:
-                    market_open_dt = _IST.localize(market_open_naive)  # type: ignore[attr-defined]
-                except Exception:
-                    market_open_dt = market_open_naive
-            else:
-                # zoneinfo path
-                market_open_dt = market_open_naive.replace(tzinfo=_IST)
-        else:
-            market_open_dt = market_open_naive
-
-        market_open_ts = int(market_open_dt.timestamp())
-        ts_int = int(timestamp)
-
-        if ts_int < market_open_ts:
-            # Pre-market: plain floor alignment
-            return (ts_int // bin_seconds) * bin_seconds
-
-        seconds_since_open = ts_int - market_open_ts
-        candle_period = seconds_since_open // bin_seconds
-        return market_open_ts + candle_period * bin_seconds
+            open_us = flinttrade_native.data_bar_open(at_us, bin_seconds, market_open)
+        except ValueError:
+            if market_open == _MARKET_OPEN_DEFAULT:
+                raise
+            open_us = flinttrade_native.data_bar_open(at_us, bin_seconds, _MARKET_OPEN_DEFAULT)
+        return open_us // 1_000_000
 
     @staticmethod
     def cumulative_delta(bins: list[FootprintBucket]) -> list[float]:

@@ -15,8 +15,10 @@ import time
 from datetime import UTC, datetime
 from typing import Any, Callable
 
+from flinttrade_core import market_data
+
 from ._tick_contracts import MAX_SOURCE_CLOCK_SKEW_SECONDS
-from .storage import IST, StorageManager, ingest_broker_timestamp
+from .storage import StorageManager
 
 logger = logging.getLogger("flinttrade.data.tick_recorder")
 
@@ -41,9 +43,8 @@ NATIVE_TICK_CAPTURE_UNAVAILABLE = "Native tick capture is unavailable until a na
 _BIGINT_MIN = -(2**63)
 _BIGINT_MAX = 2**63 - 1
 _MAX_FRAME_TIMESTAMP_TEXT_LENGTH = 64
-_MIN_FRAME_TIMESTAMP_EPOCH = datetime(2000, 1, 1, tzinfo=UTC).timestamp()
-_MAX_FRAME_TIMESTAMP_EPOCH = datetime(2100, 1, 1, tzinfo=UTC).timestamp()
-_MAX_FRAME_TIMESTAMP_AGE_SECONDS = 5 * 60
+#: The oldest tick the recorder keeps (the market-data filters' tick limit).
+_MAX_FRAME_TIMESTAMP_AGE_SECONDS = round(market_data.TICK_MAX_AGE_SECONDS)
 MAX_WATCHLIST_INSTRUMENTS = 512
 _MISSING_TIMESTAMP = object()
 _LTP_SINK_PROBE_ARGS = ("NSE", "RELIANCE", 1.0, 0, 0.0)
@@ -88,51 +89,25 @@ def _bigint_or_none(value: Any) -> int | None:
     return number if _BIGINT_MIN <= number <= _BIGINT_MAX else None
 
 
-def _normalise_epoch_timestamp(value: Any) -> datetime | None:
-    """Parse a bounded epoch value in seconds, milliseconds, microseconds, or nanoseconds."""
-    if value is None or isinstance(value, bool):
-        return None
-    try:
-        epoch = float(value)
-    except (TypeError, ValueError, OverflowError):
-        return None
-    if not math.isfinite(epoch):
-        return None
-
-    magnitude = abs(epoch)
-    if magnitude >= 1e17:
-        epoch /= 1e9
-    elif magnitude >= 1e14:
-        epoch /= 1e6
-    elif magnitude >= 1e11:
-        epoch /= 1e3
-    if not _MIN_FRAME_TIMESTAMP_EPOCH <= epoch <= _MAX_FRAME_TIMESTAMP_EPOCH:
-        return None
-    return datetime.fromtimestamp(epoch, tz=UTC)
-
-
 def _normalise_frame_timestamp(value: Any) -> datetime | None:
     """Parse one bounded epoch, zoned ISO time, or IST broker wall clock.
 
-    A zone-less ``YYYY-MM-DD HH:MM:SS`` string is the Indian broker wall
-    clock (Dhan, Kotak Neo, Upstox, Groww, INDmoney). It is converted to
-    UTC before the row is stored. An unparseable value is rejected.
+    The reading is the market-data time convention (``flinttrade_core.market_data``):
+    an epoch is read by its size and must fall in 2000 to 2100, and a
+    zone-less ``YYYY-MM-DD HH:MM:SS`` string is the Indian broker wall clock
+    (Dhan, Kotak Neo, Upstox, Groww, INDmoney). It is converted to UTC
+    before the row is stored. An unparseable value is rejected.
     """
-    if isinstance(value, str):
-        text = value.strip()
-        if not text or len(text) > _MAX_FRAME_TIMESTAMP_TEXT_LENGTH:
-            return None
-        epoch_timestamp = _normalise_epoch_timestamp(text)
-        if epoch_timestamp is not None:
-            return epoch_timestamp
-        try:
-            parsed = ingest_broker_timestamp(text, source_tz=IST)
-        except (TypeError, ValueError, OverflowError):
-            return None
-        if not _MIN_FRAME_TIMESTAMP_EPOCH <= parsed.timestamp() <= _MAX_FRAME_TIMESTAMP_EPOCH:
-            return None
-        return parsed
-    return _normalise_epoch_timestamp(value)
+    if isinstance(value, str) and len(value.strip()) > _MAX_FRAME_TIMESTAMP_TEXT_LENGTH:
+        return None
+    if isinstance(value, datetime):
+        return None
+    parsed = market_data.parse_instant(value)
+    return None if parsed is None else parsed.astimezone(UTC)
+
+
+#: A tick check's fault code, as the recorder names the rejection.
+_TICK_REJECTION = {"no_exchange_time": "invalid", "future": "future", "stale": "stale"}
 
 
 def _frame_timestamp(
@@ -150,11 +125,9 @@ def _frame_timestamp(
     parsed = _normalise_frame_timestamp(candidate)
     if parsed is None:
         return None, "invalid"
-    age_seconds = (received_at - parsed).total_seconds()
-    if age_seconds < -MAX_SOURCE_CLOCK_SKEW_SECONDS:
-        return None, "future"
-    if age_seconds > _MAX_FRAME_TIMESTAMP_AGE_SECONDS:
-        return None, "stale"
+    fault = market_data.tick_fault(parsed, received_at)
+    if fault is not None:
+        return None, _TICK_REJECTION[fault]
     return parsed, None
 
 

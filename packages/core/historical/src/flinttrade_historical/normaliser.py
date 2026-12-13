@@ -31,9 +31,10 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
+from flinttrade_core import market_data
 from flinttrade_core.market_timezone import IST as _IST
 
 logger = logging.getLogger("flinttrade.historical.normaliser")
@@ -72,7 +73,6 @@ _COLUMN_ALIASES: dict[str, str] = {
 }
 
 # Validation limits — reject obviously corrupt bars
-_MAX_PRICE = 1_000_000.0  # 10 lakh — above any realistic Indian instrument
 _MAX_VOLUME = 10_000_000_000  # 10 billion — generous upper bound
 
 
@@ -134,12 +134,10 @@ class NormaliseResult:
 def _to_ist_naive(raw: Any) -> str:
     """Convert a raw timestamp value to an IST naive string "YYYY-MM-DD HH:MM:SS".
 
-    Handles:
-    - int/float milliseconds since epoch (openchart source)
-    - int/float seconds since epoch
-    - datetime objects (tz-aware or naive)
-    - ISO-8601 strings
-    - "YYYY-MM-DD" date-only strings → "YYYY-MM-DD 00:00:00"
+    The reading is the market-data time convention (``flinttrade_core.market_data``):
+    an epoch is read by its size (seconds, milliseconds, microseconds or
+    nanoseconds) and must fall in 2000 to 2100; ISO 8601 text without a zone,
+    a "YYYY-MM-DD" date and a naive ``datetime`` are the IST wall clock.
 
     Args:
         raw: The raw timestamp in any supported form.
@@ -150,70 +148,35 @@ def _to_ist_naive(raw: Any) -> str:
     Raises:
         ValueError: If the timestamp cannot be parsed.
     """
-    dt: datetime | None = None
-
-    if isinstance(raw, (int, float)):
-        # Distinguish milliseconds from seconds:
-        # year 2000 in seconds = 946684800, in milliseconds = 946684800000
-        # If the value is > 1e10 assume milliseconds (openchart sends ms).
-        if raw > 1e10:
-            dt = datetime.fromtimestamp(raw / 1000.0, tz=UTC)
-        else:
-            dt = datetime.fromtimestamp(raw, tz=UTC)
-
-    elif isinstance(raw, datetime):
-        if raw.tzinfo is None:
-            # Assume naive datetimes from external sources are already IST
-            # (openchart strips tz after conversion — openchart utils line 27)
-            dt = raw.replace(tzinfo=_IST)
-        else:
-            dt = raw
-
-    elif isinstance(raw, str):
-        raw = raw.strip()
-        # Try ISO format first
-        for fmt in (
-            "%Y-%m-%dT%H:%M:%S%z",
-            "%Y-%m-%dT%H:%M:%S",
-            "%Y-%m-%d %H:%M:%S",
-            "%Y-%m-%d %H:%M:%S%z",
-            "%Y-%m-%d",
-        ):
-            try:
-                parsed = datetime.strptime(raw, fmt)
-                if parsed.tzinfo is None:
-                    parsed = parsed.replace(tzinfo=_IST)
-                dt = parsed
-                break
-            except ValueError:
-                continue
-
-        if dt is None:
-            raise ValueError(f"Cannot parse timestamp: {raw!r}")
-
-    else:
-        # Pandas Timestamp or similar — convert via isoformat
-        try:
-            iso = raw.isoformat()
-            return _to_ist_naive(iso)
-        except Exception:
-            raise ValueError(f"Unsupported timestamp type: {type(raw).__name__}")
-
-    # Convert to IST and strip timezone info
-    dt_ist = dt.astimezone(_IST).replace(tzinfo=None)
-    return dt_ist.strftime("%Y-%m-%d %H:%M:%S")
+    moment = market_data.parse_instant(raw)
+    if moment is None:
+        raise ValueError(f"Cannot parse timestamp: {raw!r}")
+    return moment.astimezone(_IST).replace(tzinfo=None).strftime("%Y-%m-%d %H:%M:%S")
 
 
 # ---------------------------------------------------------------------------
 # Validation
 # ---------------------------------------------------------------------------
 
+#: The en-IN wording of each bar fault code.
+_BAR_FAULT_TEXT = {
+    "not_finite": "Price, volume or OI is not a finite number",
+    "price_not_positive": "Price not positive",
+    "high_below_low": "high < low",
+    "open_outside_range": "open outside [low, high]",
+    "close_outside_range": "close outside [low, high]",
+    "volume_negative": "Negative volume",
+    "oi_negative": "Negative OI",
+}
 
-def _validate_bar(bar: dict[str, Any]) -> str:
+
+def _validate_bar(bar: dict[str, Any], *, exchange: str = "", symbol: str = "") -> str:
     """Validate a single normalised bar dict.
 
     Args:
         bar: Dict with keys: open, high, low, close, volume, oi.
+        exchange: The bar's exchange, when known.
+        symbol: The bar's symbol, when known; a commodity future may price at or below zero.
 
     Returns:
         Empty string if valid, else a human-readable error message.
@@ -221,29 +184,10 @@ def _validate_bar(bar: dict[str, Any]) -> str:
     o, h, lo, c = bar.get("open", 0), bar.get("high", 0), bar.get("low", 0), bar.get("close", 0)
     v = bar.get("volume", 0)
     oi = bar.get("oi", 0)
-
-    if any(p < 0 for p in (o, h, lo, c)):
-        return f"Negative price: open={o} high={h} low={lo} close={c}"
-
-    if any(p > _MAX_PRICE for p in (o, h, lo, c)):
-        return f"Price exceeds maximum ({_MAX_PRICE}): {max(o, h, lo, c)}"
-
-    if h < lo:
-        return f"high ({h}) < low ({lo})"
-
-    if o > 0 and h < o:
-        return f"high ({h}) < open ({o})"
-
-    if o > 0 and lo > o:
-        return f"low ({lo}) > open ({o})"
-
-    if v < 0:
-        return f"Negative volume: {v}"
-
-    if oi < 0:
-        return f"Negative OI: {oi}"
-
-    return ""
+    fault = market_data.bar_fault(o, h, lo, c, v, oi, exchange=exchange or None, symbol=symbol or None)
+    if fault is None:
+        return ""
+    return f"{_BAR_FAULT_TEXT[fault]}: open={o} high={h} low={lo} close={c} volume={v} oi={oi}"
 
 
 # ---------------------------------------------------------------------------
@@ -505,8 +449,11 @@ class OHLCVNormaliser:
                 "oi": oi,
             }
 
+            bar_symbol = symbol or str(mapped.get("symbol", ""))
+            bar_exchange = exchange or str(mapped.get("exchange", ""))
+
             # Validation
-            err = _validate_bar(bar_dict)
+            err = _validate_bar(bar_dict, exchange=bar_exchange, symbol=bar_symbol)
             if err:
                 msg = f"Invalid bar at {ts_str}: {err}"
                 if self._drop_invalid:
@@ -518,8 +465,6 @@ class OHLCVNormaliser:
             prev_close = close
 
             # Build NormalisedBar
-            bar_symbol = symbol or str(mapped.get("symbol", ""))
-            bar_exchange = exchange or str(mapped.get("exchange", ""))
 
             result.bars.append(
                 NormalisedBar(

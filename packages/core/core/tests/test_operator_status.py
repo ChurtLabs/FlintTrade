@@ -477,7 +477,7 @@ class TestSectionReaders:
         def _boom(*_args: Any, **_kwargs: Any) -> None:
             raise RuntimeError(f"calendar {_SECRET}")
 
-        monkeypatch.setattr("flinttrade_engine.market_hours.admit_session", _boom)
+        monkeypatch.setattr("flinttrade_engine.sessions.admit_session", _boom)
         projected = project_session("NSE", None, datetime(2026, 11, 10, 10, 0, tzinfo=_IST))
         assert projected == {"status": "unknown", "reason": "unavailable"}
         assert _SECRET not in str(projected)

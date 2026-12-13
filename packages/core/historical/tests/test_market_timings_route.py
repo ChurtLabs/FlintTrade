@@ -234,6 +234,25 @@ class TestTimingsMatchAdmission:
             assert body["close"] is None
             assert body["phase"] == "closed"
 
+    @pytest.mark.parametrize(
+        ("clock", "order_entry", "phase"),
+        [
+            ((9, 1), "pre_open", "pre-open"),
+            ((9, 6), "limit_only", "pre-open"),
+            ((15, 32), "auction_entry", "cas"),
+            ((15, 37), "limit_only", "cas"),
+        ],
+    )
+    def test_pre_open_and_auction_codes_pass_through(
+        self, client, clock: tuple[int, int], order_entry: str, phase: str
+    ) -> None:
+        at = _at(2026, 12, 8, *clock)
+        response = client.get("/api/v1/market/timings", query_string={"exchange": "NSE", "at": at.isoformat()})
+        assert response.status_code == 200
+        body = response.get_json()
+        assert body["order_entry"] == order_entry
+        assert body["phase"] == phase
+
     @pytest.mark.parametrize("exchange", ["NSE", "MCX"])
     def test_weekday_after_the_cash_close_uses_that_exchanges_gate(self, client, exchange: str) -> None:
         at = _at(2026, 12, 4, 15, 40)

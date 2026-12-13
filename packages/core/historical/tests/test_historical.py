@@ -363,7 +363,7 @@ class TestAggregation:
             }
             for i in range(5)
         ]
-        result = aggregate_bars(bars, 5)
+        result = aggregate_bars(bars, "5m")
         assert len(result) == 1
         agg = result[0]
         assert agg["open"] == 100  # first bar's open
@@ -386,7 +386,7 @@ class TestAggregation:
             }
             for i in range(10)
         ]
-        result = aggregate_bars(bars, 5)
+        result = aggregate_bars(bars, "5m")
         assert len(result) == 2
 
     def test_aggregate_partial_group(self):
@@ -403,7 +403,7 @@ class TestAggregation:
             }
             for i in range(7)
         ]
-        result = aggregate_bars(bars, 5)
+        result = aggregate_bars(bars, "5m")
         assert len(result) == 2  # 5 + 2 partial
 
     def test_aggregate_by_date(self):
@@ -414,10 +414,12 @@ class TestAggregation:
             {"timestamp": "2026-03-16 10:15:00", "open": 105, "high": 115, "low": 95, "close": 110, "volume": 2000},
             {"timestamp": "2026-03-17 09:15:00", "open": 110, "high": 120, "low": 100, "close": 115, "volume": 3000},
         ]
-        result = aggregate_bars(bars, -1)  # -1 = by date
+        result = aggregate_bars(bars, "1d")
         assert len(result) == 2
         # First day
         day1 = [r for r in result if "2026-03-16" in str(r["timestamp"])][0]
+        # A daily bar is labelled by IST midnight of its date.
+        assert day1["timestamp"] == "2026-03-16 00:00:00"
         assert day1["open"] == 100
         assert day1["close"] == 110
         assert day1["high"] == 115
@@ -427,7 +429,7 @@ class TestAggregation:
     def test_aggregate_empty(self):
         from flinttrade_historical.pipeline import aggregate_bars
 
-        assert aggregate_bars([], 5) == []
+        assert aggregate_bars([], "5m") == []
 
     def test_pipeline_aggregate_1m_to_5m(self):
         from flinttrade_historical.pipeline import DataPipeline
@@ -451,7 +453,7 @@ class TestAggregation:
         assert pipeline.count_bars("ohlcv_1m", "RELIANCE", "NSE") == 10
 
         # Aggregate 1m → 5m
-        inserted = pipeline.aggregate("RELIANCE", "NSE", "ohlcv_1m", "ohlcv_5m", 5)
+        inserted = pipeline.aggregate("RELIANCE", "NSE", "ohlcv_1m", "ohlcv_5m", "5m")
         assert inserted == 2
         assert pipeline.count_bars("ohlcv_5m", "RELIANCE", "NSE") == 2
 

@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from flinttrade_core import market_data
+
 logger = logging.getLogger("flinttrade.backtest.data_connector")
 
 
@@ -53,14 +55,26 @@ class DataResult:
         return self.total_bars > 0 and not self.error
 
 
+#: The loader's wording of each bar fault code.
+_BAR_FAULT_TEXT = {
+    "not_finite": "invalid open/high/low/close/volume/oi: not a finite number",
+    "price_not_positive": "invalid open/high/low/close: a price must be positive",
+    "high_below_low": "incoherent high/low/open/close range",
+    "open_outside_range": "incoherent high/low/open/close range",
+    "close_outside_range": "incoherent high/low/open/close range",
+    "volume_negative": "invalid volume",
+    "oi_negative": "invalid oi",
+}
+
+
 def normalize_bar(raw: dict[str, Any]) -> dict[str, Any]:
     """Normalise legacy fields without inventing volume/OI or truncating units.
 
     Legacy date/naive timestamps remain labelled unqualified. Canonical
     publication requires the explicit offset/calendar contract separately.
+    The bar and its time are checked by the market-data filters
+    (``flinttrade_core.market_data``).
     """
-    import math
-
     result: dict[str, Any] = {"timestamp": str(raw.get("timestamp", raw.get("datetime", raw.get("date", ""))))}
     for key in ("open", "high", "low", "close", "volume", "oi"):
         value = raw.get(key, raw.get(key.capitalize() if key != "oi" else "OI", raw.get("open_interest") if key == "oi" else None))
@@ -71,13 +85,21 @@ def normalize_bar(raw: dict[str, Any]) -> dict[str, Any]:
             raise ValueError(f"missing {key}")
         if isinstance(value, bool):
             raise ValueError(f"invalid {key}")
-        number = float(value)
-        if not math.isfinite(number) or number < 0 or (key in ("open", "high", "low", "close") and number == 0):
-            raise ValueError(f"invalid {key}")
-        result[key] = number
-    if not result["low"] <= min(result["open"], result["close"]) <= max(result["open"], result["close"]) <= result["high"]:
-        raise ValueError("incoherent high/low/open/close range")
-    datetime.fromisoformat(result["timestamp"])
+        result[key] = float(value)
+    fault = market_data.bar_fault(
+        result["open"],
+        result["high"],
+        result["low"],
+        result["close"],
+        result["volume"],
+        result["oi"],
+        exchange=raw.get("exchange"),
+        symbol=raw.get("symbol"),
+    )
+    if fault is not None:
+        raise ValueError(_BAR_FAULT_TEXT[fault])
+    if market_data.parse_instant(result["timestamp"]) is None:
+        raise ValueError(f"invalid timestamp {result['timestamp']!r}")
     return result
 
 
@@ -90,8 +112,10 @@ def validate_bars(bars: list[dict[str, Any]]) -> list[str]:
     for index, bar in enumerate(bars):
         try:
             parsed = normalize_bar(bar)
-            current = datetime.fromisoformat(parsed["timestamp"])
-            if previous is not None and current <= previous:
+            current = market_data.parse_instant(parsed["timestamp"])
+            if current is None:  # normalize_bar refuses an unreadable time
+                raise ValueError(f"invalid timestamp {parsed['timestamp']!r}")
+            if previous is not None and market_data.ascending_fault(previous, current) is not None:
                 issues.append(f"Bar {index}: timestamp not ascending")
             previous = current
         except (TypeError, ValueError, OverflowError, AttributeError) as exc:

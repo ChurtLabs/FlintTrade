@@ -2002,21 +2002,8 @@ class SafetyResult:
 
 
 # ---------------------------------------------------------------------------
-# Per-exchange market hours (IST)
+# Exchanges
 # ---------------------------------------------------------------------------
-
-MARKET_HOURS: dict[str, tuple[dt_time, dt_time]] = {
-    "NSE": (dt_time(9, 15), dt_time(15, 30)),
-    "BSE": (dt_time(9, 15), dt_time(15, 30)),
-    "NFO": (dt_time(9, 15), dt_time(15, 40)),
-    "BFO": (dt_time(9, 15), dt_time(15, 40)),
-    "CDS": (dt_time(9, 0), dt_time(17, 0)),
-    "BCD": (dt_time(9, 0), dt_time(17, 0)),
-    "MCX": (dt_time(9, 0), dt_time(23, 30)),
-    "NCDEX": (dt_time(10, 0), dt_time(17, 0)),
-    "NCO": (dt_time(9, 0), dt_time(17, 0)),  # NSE Commodities — Zerodha-only on upstream
-    "DELTA": (dt_time(0, 0), dt_time(23, 59)),  # 24/7 crypto
-}
 
 # Exchanges that are quote-only — orders always rejected.
 # Index segments cannot be traded directly; they price the underlying baskets
@@ -2070,45 +2057,32 @@ def is_market_open(
     expiry_calendar: Sequence[date | str] | None = None,
     risk_increasing: bool = True,
     market_calendar: Any = None,
+    market_order: bool = False,
 ) -> bool:
-    """Check if the given exchange is currently open for trading.
+    """Check if the given exchange takes a new order at ``at`` (now when omitted).
 
-    - NSE_INDEX / BSE_INDEX: always False (quote-only, no orders)
-    - DELTA: always True (24/7 crypto via ccxt, not broker)
-    - Unknown exchanges: False
-    - NFO and BFO use the date-switched contract close
-    - NSE and BSE cash auction entry stops from 15:38 from 7 Dec 2026
-    - Known exchanges: True only if current IST time is within market hours
+    The answer is the session rules' admission (``flinttrade_native``) with
+    weekends, the loaded holiday calendar and special sessions: quote-only
+    segments never, DELTA always, an unknown exchange never. Pre-open and
+    closing-auction entry count. ``market_order`` says the order carries no
+    limit price; it is refused while only limit orders are taken (the last
+    minutes of the pre-open and of the closing auction).
     """
+    from flinttrade_engine import sessions  # noqa: PLC0415
+
     now = at or datetime.now(IST)
-    if now.tzinfo is None or now.utcoffset() is None:
-        now = now.replace(tzinfo=IST)
-    else:
-        now = now.astimezone(IST)
-
-    from flinttrade_engine.market_hours import admit_session  # noqa: PLC0415
-
-    # Weekends, holidays, and special sessions are applied inside admit_session,
-    # which is the same answer market timings publishes.
-    decision = admit_session(
-        exchange,
-        now,
-        symbol=symbol,
-        expiry_calendar=expiry_calendar,
-        risk_increasing=risk_increasing,
-        market_calendar=_market_calendar(market_calendar),
-    )
-    if exchange in _QUOTE_ONLY_EXCHANGES or decision.reason == "quote_only":
+    calendar = _market_calendar(market_calendar)
+    options = {
+        "symbol": symbol,
+        "expiry_calendar": expiry_calendar,
+        "risk_increasing": risk_increasing,
+        "market_calendar": calendar,
+    }
+    if not sessions.accepts_order(exchange, now, **options):
         return False
-
-    # Delta Exchange — 24/7 via native broker broker integration
-    if exchange == "DELTA" or decision.reason == "always_open":
-        return True
-
-    if exchange not in MARKET_HOURS or decision.reason == "unknown_exchange":
-        return False
-
-    return decision.order_entry in {"open", "auction_entry"}
+    if market_order:
+        return sessions.admit_session(exchange, now, **options).order_entry != sessions.LIMIT_ONLY
+    return True
 
 
 def get_expiry_time(exchange: str) -> dt_time:
@@ -2135,32 +2109,34 @@ def _format_market_hours(
     symbol: str | None = None,
     expiry_calendar: Sequence[date | str] | None = None,
     risk_increasing: bool = True,
+    market_calendar: Any = None,
 ) -> str:
-    """Format the effective market hours for an error message."""
-    now = at or datetime.now(IST)
-    if now.tzinfo is None or now.utcoffset() is None:
-        now = now.replace(tzinfo=IST)
-    else:
-        now = now.astimezone(IST)
-    if exchange in {"NFO", "BFO"}:
-        from flinttrade_engine.market_hours import derivative_contract_close  # noqa: PLC0415
+    """Word the session that applies, for an error message."""
+    from flinttrade_engine import sessions  # noqa: PLC0415
 
-        close_time = derivative_contract_close(
-            exchange,
-            now.date(),
-            symbol=symbol,
-            expiry_calendar=expiry_calendar,
-            risk_increasing=risk_increasing,
-        )
-        if close_time is None:
-            return "closed until the expiry is confirmed"
-        return f"09:15–{close_time.strftime('%H:%M')} IST"
-    if exchange in {"NSE", "BSE"} and now.date() >= date(2026, 12, 7):
-        return "09:15–15:30 IST, auction order entry 15:31–15:38 IST"
-    if exchange in MARKET_HOURS:
-        o, c = MARKET_HOURS[exchange]
-        return f"{o.strftime('%H:%M')}–{c.strftime('%H:%M')} IST"
-    return "unknown"
+    now = at or datetime.now(IST)
+    decision = sessions.admit_session(
+        exchange,
+        now,
+        symbol=symbol,
+        expiry_calendar=expiry_calendar,
+        risk_increasing=risk_increasing,
+        market_calendar=_market_calendar(market_calendar),
+    )
+    if decision.reason == "unknown_expiry":
+        return "closed until the expiry is confirmed"
+    if decision.reason in {"weekend", "holiday"}:
+        return f"closed today ({decision.reason})"
+    if decision.order_close is None:
+        return "unknown"
+    try:
+        opens = sessions.market_hours(exchange, decision.order_close.date())[0]
+    except ValueError:
+        return "unknown"
+    close = decision.order_close.strftime("%H:%M")
+    if decision.phase is not None and exchange in {"NSE", "BSE"}:
+        return f"{opens.strftime('%H:%M')}–{close} IST, with the pre-open from 09:00 and the closing auction after"
+    return f"{opens.strftime('%H:%M')}–{close} IST"
 
 
 # ---------------------------------------------------------------------------
@@ -2180,6 +2156,9 @@ _TRADEABLE_EXCHANGES = {
     "NCO",
     "DELTA",
 }
+
+# Price types that carry no limit price: refused while only limit orders are taken.
+_MARKET_PRICE_TYPES = frozenset({"MARKET", "SL-M"})
 
 # Order validities accepted on the pass-through field (Order.validity). DAY/IOC
 # everywhere it is supported; GTC/GTD (MCX) and EOS (BSE/MCX) are broker-side
@@ -2238,6 +2217,8 @@ class OrderValidation:
             return SafetyResult(SafetyVerdict.FAIL, "L1_ORDER", f"Exchange {exchange} is not tradeable")
 
         # Market hours check
+        price_type = getattr(order.pricetype, "value", order.pricetype)
+        market_order = str(price_type).upper() in _MARKET_PRICE_TYPES
         if self.check_market_hours and not is_market_open(
             exchange,
             at=at,
@@ -2254,11 +2235,31 @@ class OrderValidation:
                 symbol=order.symbol,
                 expiry_calendar=expiry_calendar,
                 risk_increasing=risk_increasing,
+                market_calendar=market_calendar,
             )
             return SafetyResult(
                 SafetyVerdict.FAIL,
                 "L1_ORDER",
                 f"{exchange} is open {hours}. Current time: {current_time}. Market closed.",
+            )
+        if (
+            self.check_market_hours
+            and market_order
+            and not is_market_open(
+                exchange,
+                at=at,
+                symbol=order.symbol,
+                expiry_calendar=expiry_calendar,
+                risk_increasing=risk_increasing,
+                market_calendar=market_calendar,
+                market_order=True,
+            )
+        ):
+            return SafetyResult(
+                SafetyVerdict.FAIL,
+                "L1_ORDER",
+                f"{exchange} takes only limit orders now. Market orders are not taken in the "
+                "last minutes of the pre-open or the closing auction.",
             )
 
         # Log Delta Exchange orders routed through native broker broker

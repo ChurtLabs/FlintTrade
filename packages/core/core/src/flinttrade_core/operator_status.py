@@ -30,7 +30,7 @@ _IST = ZoneInfo("Asia/Kolkata")
 REASON_UNAVAILABLE = "unavailable"
 REASON_UNSCOPED = "unscoped"
 _MODES = frozenset({"explore", "practice", "live"})
-_ORDER_ENTRY = frozenset({"open", "closed", "auction_entry"})
+_ORDER_ENTRY = frozenset({"open", "pre_open", "auction_entry", "limit_only", "closed"})
 _STRATEGY_STATUS = frozenset({"running", "stopped", "crashed", "unknown"})
 _LIFECYCLE = frozenset({"ACTIVE", "PAUSED", "STOPPED", "ERROR"})
 _EXCHANGE = re.compile(r"[A-Za-z]{1,12}")
@@ -303,7 +303,7 @@ def project_migration(service: Any) -> dict[str, Any]:
 def project_session(exchange: str, symbol: str | None, at: datetime) -> dict[str, Any]:
     """Session decision used for admission, including weekends and holidays."""
     try:
-        from flinttrade_engine.market_hours import admit_session  # noqa: PLC0415
+        from flinttrade_engine.sessions import admit_session  # noqa: PLC0415
 
         decision = admit_session(exchange, at, symbol=symbol)
         return _project_decision(decision)

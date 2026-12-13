@@ -146,7 +146,7 @@ class WebhookOrderDispatcher:
                     reservations=lease.reservations,
                 )
                 lease.reconcile(getattr(portfolio_state, "reconciled_reservation_ids", ()))
-                from flinttrade_engine.market_hours import symbol_expiry_context  # noqa: PLC0415
+                from flinttrade_engine.sessions import symbol_expiry_context  # noqa: PLC0415
 
                 admission = portfolio_state.admission_for(0)
                 safety_results = safety.check_order(

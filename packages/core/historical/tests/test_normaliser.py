@@ -70,6 +70,29 @@ class TestToIstNaive:
         with pytest.raises(ValueError):
             _to_ist_naive("not-a-date")
 
+    def test_epochs_are_read_by_size(self):
+        from flinttrade_historical.normaliser import _to_ist_naive
+
+        seconds = 1_765_085_100  # 2025-12-07 10:55 IST
+        for value in (seconds, seconds * 1000, seconds * 1_000_000, seconds * 1_000_000_000):
+            assert _to_ist_naive(value) == "2025-12-07 10:55:00"
+
+    def test_epochs_outside_2000_to_2100_are_refused(self):
+        import pytest
+
+        from flinttrade_historical.normaliser import _to_ist_naive
+
+        for value in (0, 946_684_799, 4_102_444_801, 20_000_000_000):
+            with pytest.raises(ValueError):
+                _to_ist_naive(value)
+
+    def test_iso_forms_brokers_send(self):
+        from flinttrade_historical.normaliser import _to_ist_naive
+
+        assert _to_ist_naive("2026-03-16T03:45:00Z") == "2026-03-16 09:15:00"
+        assert _to_ist_naive("2026-03-16T09:15") == "2026-03-16 09:15:00"
+        assert _to_ist_naive("2026-03-16T09:15:00.250") == "2026-03-16 09:15:00"
+
 
 # ---------------------------------------------------------------------------
 # _validate_bar
@@ -95,7 +118,35 @@ class TestValidateBar:
         from flinttrade_historical.normaliser import _validate_bar
 
         bar = {"open": -1, "high": 10, "low": -2, "close": 5, "volume": 100, "oi": 0}
-        assert "negative" in _validate_bar(bar).lower()
+        assert "not positive" in _validate_bar(bar).lower()
+
+    def test_zero_price_is_refused(self):
+        from flinttrade_historical.normaliser import _validate_bar
+
+        bar = {"open": 0, "high": 105, "low": 98, "close": 102, "volume": 100, "oi": 0}
+        assert "not positive" in _validate_bar(bar).lower()
+
+    def test_commodity_future_may_price_below_zero(self):
+        from flinttrade_historical.normaliser import _validate_bar
+
+        # MCX crude oil settled at -37.63 a barrel on 20 April 2020.
+        bar = {"open": -10, "high": 5, "low": -40, "close": -37.63, "volume": 100, "oi": 0}
+        assert _validate_bar(bar, exchange="MCX", symbol="CRUDEOIL19MAR27FUT") == ""
+        assert _validate_bar(bar, exchange="NFO", symbol="NIFTY29DEC26FUT") != ""
+        assert _validate_bar(bar, exchange="NSE", symbol="RELIANCE") != ""
+        assert _validate_bar(bar) != ""
+
+    def test_close_outside_the_range_is_refused(self):
+        from flinttrade_historical.normaliser import _validate_bar
+
+        bar = {"open": 100, "high": 105, "low": 98, "close": 105.05, "volume": 100, "oi": 0}
+        assert "close" in _validate_bar(bar).lower()
+
+    def test_nan_price_is_refused(self):
+        from flinttrade_historical.normaliser import _validate_bar
+
+        bar = {"open": 100, "high": 105, "low": 98, "close": float("nan"), "volume": 100, "oi": 0}
+        assert "finite" in _validate_bar(bar).lower()
 
     def test_negative_volume(self):
         from flinttrade_historical.normaliser import _validate_bar
@@ -109,11 +160,12 @@ class TestValidateBar:
         bar = {"open": 100, "high": 105, "low": 98, "close": 102, "volume": 100, "oi": -5}
         assert "oi" in _validate_bar(bar).lower()
 
-    def test_price_exceeds_maximum(self):
+    def test_no_upper_price_limit(self):
         from flinttrade_historical.normaliser import _validate_bar
 
+        # Above 10,00,000 is a real price (a crypto pair in rupees).
         bar = {"open": 2_000_000, "high": 2_100_000, "low": 1_900_000, "close": 2_000_000, "volume": 10}
-        assert "maximum" in _validate_bar(bar).lower()
+        assert _validate_bar(bar) == ""
 
     def test_high_less_than_open(self):
         from flinttrade_historical.normaliser import _validate_bar

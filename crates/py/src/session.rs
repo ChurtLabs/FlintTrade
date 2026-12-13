@@ -315,6 +315,30 @@ fn session_contract_close(
         .map(format_time))
 }
 
+/// What a canonical symbol reads as for the session rules: the contract
+/// `(kind, expiry)` the other session functions take. None or a blank
+/// symbol is the segment.
+#[pyfunction]
+#[pyo3(signature = (symbol=None))]
+fn session_contract(symbol: Option<&str>) -> PyContract {
+    contract_tuple(Contract::from_canonical_symbol(symbol))
+}
+
+fn contract_tuple(contract: Contract) -> PyContract {
+    let kind = match contract {
+        Contract::Segment => "segment",
+        Contract::Unreadable => "unreadable",
+        Contract::Listed { underlying, .. } => match underlying {
+            Underlying::Equity => "equity",
+            Underlying::Index => "index",
+            Underlying::Commodity(CommodityClass::NonAgri) => "commodity_non_agri",
+            Underlying::Commodity(CommodityClass::Agri) => "commodity_agri",
+            Underlying::Other => "other",
+        },
+    };
+    (kind.to_owned(), contract.symbol_expiry().map(format_date))
+}
+
 /// The expiry that decides an index contract's close, or None.
 #[pyfunction]
 #[pyo3(signature = (contract, expiry_calendar=None, risk_increasing=true))]
@@ -696,6 +720,7 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(session_cash_auction_entry, module)?)?;
     module.add_function(wrap_pyfunction!(session_pre_open_order_entry, module)?)?;
     module.add_function(wrap_pyfunction!(session_contract_close, module)?)?;
+    module.add_function(wrap_pyfunction!(session_contract, module)?)?;
     module.add_function(wrap_pyfunction!(session_authoritative_expiry, module)?)?;
     module.add_function(wrap_pyfunction!(session_decision, module)?)?;
     module.add_function(wrap_pyfunction!(session_fo_state, module)?)?;
