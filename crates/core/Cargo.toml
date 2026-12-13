@@ -1,5 +1,5 @@
 [package]
-name = "flint-core"
+name = "flinttrade-core"
 description = "FlintTrade's core: market model, maths, orders, modes and safety rules, with no input or output"
 version.workspace = true
 edition.workspace = true

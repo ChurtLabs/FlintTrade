@@ -2,7 +2,7 @@
 //!
 //! `cargo xtask check` runs the same Rust checks as CI: rustfmt, clippy with
 //! warnings as errors, the tests, cargo-deny, cargo-audit and the
-//! WebAssembly build of flint-core. It replaces
+//! WebAssembly build of flinttrade-core. It replaces
 //! scripts/ft.py and the Makefile for Rust work; Phase 11 of the plan moves
 //! the rest of ft.py here.
 
@@ -18,7 +18,7 @@ tasks:
   lint       rustfmt --check and clippy with warnings as errors
   test       run the tests with cargo-nextest
   supply     cargo-deny and cargo-audit
-  wasm       build flint-core for wasm32-unknown-unknown
+  wasm       build flinttrade-core for wasm32-unknown-unknown
 ";
 
 fn main() -> ExitCode {
@@ -63,12 +63,12 @@ const TEST: &[&str] = &[
     "--locked",
     "--no-tests=pass",
 ];
-// flint-core runs in the web client too, so it must build without the clock,
+// flinttrade-core runs in the web client too, so it must build without the clock,
 // threads, files or OS randomness.
 const WASM: &[&str] = &[
     "build",
     "-p",
-    "flint-core",
+    "flinttrade-core",
     "--target",
     "wasm32-unknown-unknown",
     "--locked",

@@ -1,4 +1,4 @@
-//! flint-core holds codes, never display text.
+//! flinttrade-core holds codes, never display text.
 //!
 //! The UI crates turn codes, decimals and times into words and en-IN numbers.
 //! This test reads the crate's own source and fails if a type gains a
@@ -51,7 +51,7 @@ fn only_error_diagnostics_implement_display() {
     }
     assert!(
         offenders.is_empty(),
-        "flint-core must not format display text; move this to the UI:\n{}",
+        "flinttrade-core must not format display text; move this to the UI:\n{}",
         offenders.join("\n")
     );
 }

@@ -4,7 +4,7 @@
 resolver = "3"
 members = ["crates/*", "xtask"]
 # The PyO3 tick engine keeps its own lock until Phase 1 moves it into
-# flint-backtest.
+# flinttrade-backtest.
 exclude = ["packages/core/ticks"]
 
 [workspace.package]
@@ -15,8 +15,8 @@ license = "AGPL-3.0-only"
 publish = false
 
 [workspace.dependencies]
-flint-core = { path = "crates/core" }
-# flint-core builds for wasm32-unknown-unknown, so these stay free of the
+flinttrade-core = { path = "crates/core" }
+# flinttrade-core builds for wasm32-unknown-unknown, so these stay free of the
 # clock, threads, files and OS randomness: no default features where that
 # would pull any of them in.
 rust_decimal = { version = "=1.43.0", default-features = false, features = ["serde-with-str", "std"] }

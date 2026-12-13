@@ -4,7 +4,7 @@
 //! output: brokers, feeds, storage, the clock and models reach it through
 //! traits or arguments that other crates supply. Phase 1 of the migration
 //! plan fills it with the market model, indicators, option maths, order
-//! maths and data-quality filters, called from Python through `flint-py`
+//! maths and data-quality filters, called from Python through `flinttrade-py`
 //! until the native app takes over.
 //!
 //! Three rules hold for everything in here:
