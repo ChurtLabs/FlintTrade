@@ -161,6 +161,13 @@ core/indicators:
     - "src/flinttrade_indicators/oscillators.py | CCI, Williams %R, TRIX"
     - "src/flinttrade_indicators/volatility.py | ATR, Bollinger Bands, Keltner Channels"
     - "src/flinttrade_indicators/volume.py | OBV, Chaikin, VWAP"
+core/native:
+  language: Rust + PyO3
+  purpose: "flinttrade-core, FlintTrade's Rust core, as a Python extension module so the Python backend can call it during the migration."
+  entry_points:
+    - "python/flinttrade_native/__init__.py | the Python module (flinttrade_native)"
+    - "../../../crates/py/src/lib.rs | PyO3 bindings over flinttrade-core"
+    - "../../../crates/core/src/lib.rs | flinttrade-core itself"
 core/ticks:
   language: Rust + PyO3
   purpose: "Tick-processing engine: Rust core with Python bindings."

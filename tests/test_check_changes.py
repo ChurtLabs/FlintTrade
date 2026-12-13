@@ -128,11 +128,39 @@ def test_rust_keeps_python_binding_checks() -> None:
     assert result["rust"] and result["python"]
 
 
-@pytest.mark.parametrize("path", ["crates/core/src/lib.rs", "apps/desk/src/main.rs", "xtask/src/main.rs"])
+@pytest.mark.parametrize("path", ["apps/desk/src/main.rs", "xtask/src/main.rs"])
 def test_rust_workspace_sources_run_only_the_rust_lanes(path: str) -> None:
     result = classify_paths([path])
     assert result["rust"] and result["code"]
     assert not any(result[key] for key in ("python", "terminal", "desktop", "dependencies"))
+
+
+@pytest.mark.parametrize("path", ["crates/core/src/lib.rs", "crates/py/src/lib.rs"])
+def test_crates_reach_the_python_lanes_through_the_bindings(path: str) -> None:
+    result = classify_paths([path])
+    assert result["rust"] and result["code"] and result["python"]
+    assert not any(result[key] for key in ("terminal", "desktop", "dependencies"))
+
+
+def test_native_package_keeps_rust_and_python_checks() -> None:
+    result = classify_paths(["packages/core/native/python/flinttrade_native/__init__.py"])
+    assert result["rust"] and result["python"]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "packages/core/core/src/flinttrade_core/data/order_rules.json",
+        "packages/core/core/src/flinttrade_core/data/indian_charges.json",
+    ],
+)
+def test_tables_the_rust_core_embeds_run_the_rust_checks(path: str) -> None:
+    result = classify_paths([path])
+    assert result["rust"] and result["python"] and result["terminal"]
+
+
+def test_other_core_data_files_do_not_run_the_rust_checks() -> None:
+    assert not classify_paths(["packages/core/core/src/flinttrade_core/data/other.json"])["rust"]
 
 
 @pytest.mark.parametrize("path", ["deny.toml", "rustfmt.toml"])

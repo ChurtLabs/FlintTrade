@@ -1,0 +1,354 @@
+{
+ "channels": [
+  {
+   "id": "fdc3.channel.red",
+   "colour": "#ef4444"
+  },
+  {
+   "id": "fdc3.channel.green",
+   "colour": "#22c55e"
+  },
+  {
+   "id": "fdc3.channel.blue",
+   "colour": "#3b82f6"
+  },
+  {
+   "id": "fdc3.channel.yellow",
+   "colour": "#eab308"
+  }
+ ],
+ "default_channel": "fdc3.channel.red",
+ "intents": [
+  {
+   "intent": "ViewChart",
+   "target": "chart"
+  },
+  {
+   "intent": "ViewInstrument",
+   "target": "chart"
+  },
+  {
+   "intent": "CreateOrder",
+   "target": "orderpad"
+  }
+ ],
+ "instrument_contexts": [
+  {
+   "instrument": {
+    "symbol": "RELIANCE",
+    "exchange": "NSE"
+   },
+   "context": {
+    "type": "fdc3.instrument",
+    "name": "RELIANCE",
+    "id": {
+     "ticker": "RELIANCE"
+    },
+    "market": {
+     "MIC": "XNSE",
+     "COUNTRY_ISOALPHA2": "IN"
+    },
+    "exchange": "NSE"
+   }
+  },
+  {
+   "instrument": {
+    "symbol": "RELIANCE",
+    "exchange": "BSE"
+   },
+   "context": {
+    "type": "fdc3.instrument",
+    "name": "RELIANCE",
+    "id": {
+     "ticker": "RELIANCE"
+    },
+    "market": {
+     "MIC": "XBOM",
+     "COUNTRY_ISOALPHA2": "IN"
+    },
+    "exchange": "BSE"
+   }
+  },
+  {
+   "instrument": {
+    "symbol": "RELIANCE",
+    "exchange": "NFO"
+   },
+   "context": {
+    "type": "fdc3.instrument",
+    "name": "RELIANCE",
+    "id": {
+     "ticker": "RELIANCE"
+    },
+    "market": {
+     "MIC": "XNSE",
+     "COUNTRY_ISOALPHA2": "IN"
+    },
+    "exchange": "NFO"
+   }
+  },
+  {
+   "instrument": {
+    "symbol": "RELIANCE",
+    "exchange": "BFO"
+   },
+   "context": {
+    "type": "fdc3.instrument",
+    "name": "RELIANCE",
+    "id": {
+     "ticker": "RELIANCE"
+    },
+    "market": {
+     "MIC": "XBOM",
+     "COUNTRY_ISOALPHA2": "IN"
+    },
+    "exchange": "BFO"
+   }
+  },
+  {
+   "instrument": {
+    "symbol": "RELIANCE",
+    "exchange": "MCX"
+   },
+   "context": {
+    "type": "fdc3.instrument",
+    "name": "RELIANCE",
+    "id": {
+     "ticker": "RELIANCE"
+    },
+    "market": {
+     "MIC": "XIMC",
+     "COUNTRY_ISOALPHA2": "IN"
+    },
+    "exchange": "MCX"
+   }
+  },
+  {
+   "instrument": {
+    "symbol": "RELIANCE",
+    "exchange": "CDS"
+   },
+   "context": {
+    "type": "fdc3.instrument",
+    "name": "RELIANCE",
+    "id": {
+     "ticker": "RELIANCE"
+    },
+    "market": {
+     "MIC": "XNSE",
+     "COUNTRY_ISOALPHA2": "IN"
+    },
+    "exchange": "CDS"
+   }
+  },
+  {
+   "instrument": {
+    "symbol": "RELIANCE",
+    "exchange": "BCD"
+   },
+   "context": {
+    "type": "fdc3.instrument",
+    "name": "RELIANCE",
+    "id": {
+     "ticker": "RELIANCE"
+    },
+    "exchange": "BCD"
+   }
+  },
+  {
+   "instrument": {
+    "symbol": "RELIANCE",
+    "exchange": "NCDEX"
+   },
+   "context": {
+    "type": "fdc3.instrument",
+    "name": "RELIANCE",
+    "id": {
+     "ticker": "RELIANCE"
+    },
+    "exchange": "NCDEX"
+   }
+  },
+  {
+   "instrument": {
+    "symbol": "RELIANCE",
+    "exchange": "NCO"
+   },
+   "context": {
+    "type": "fdc3.instrument",
+    "name": "RELIANCE",
+    "id": {
+     "ticker": "RELIANCE"
+    },
+    "exchange": "NCO"
+   }
+  },
+  {
+   "instrument": {
+    "symbol": "NIFTY",
+    "exchange": "NSE_INDEX"
+   },
+   "context": {
+    "type": "fdc3.instrument",
+    "name": "NIFTY",
+    "id": {
+     "ticker": "NIFTY"
+    },
+    "market": {
+     "MIC": "XNSE",
+     "COUNTRY_ISOALPHA2": "IN"
+    },
+    "exchange": "NSE_INDEX"
+   }
+  },
+  {
+   "instrument": {
+    "symbol": "NIFTY",
+    "exchange": "BSE_INDEX"
+   },
+   "context": {
+    "type": "fdc3.instrument",
+    "name": "NIFTY",
+    "id": {
+     "ticker": "NIFTY"
+    },
+    "market": {
+     "MIC": "XBOM",
+     "COUNTRY_ISOALPHA2": "IN"
+    },
+    "exchange": "BSE_INDEX"
+   }
+  },
+  {
+   "instrument": {
+    "symbol": "NIFTY",
+    "exchange": "MCX_INDEX"
+   },
+   "context": {
+    "type": "fdc3.instrument",
+    "name": "NIFTY",
+    "id": {
+     "ticker": "NIFTY"
+    },
+    "exchange": "MCX_INDEX"
+   }
+  },
+  {
+   "instrument": {
+    "symbol": "NIFTY",
+    "exchange": "GLOBAL_INDEX"
+   },
+   "context": {
+    "type": "fdc3.instrument",
+    "name": "NIFTY",
+    "id": {
+     "ticker": "NIFTY"
+    },
+    "exchange": "GLOBAL_INDEX"
+   }
+  },
+  {
+   "instrument": {
+    "symbol": "RELIANCE",
+    "exchange": "CRYPTO"
+   },
+   "context": {
+    "type": "fdc3.instrument",
+    "name": "RELIANCE",
+    "id": {
+     "ticker": "RELIANCE"
+    },
+    "exchange": "CRYPTO"
+   }
+  }
+ ],
+ "instruments_from_contexts": [
+  {
+   "context": {
+    "type": "fdc3.instrument",
+    "id": {
+     "ticker": " NIFTY "
+    },
+    "exchange": "NSE_INDEX"
+   },
+   "instrument": {
+    "symbol": "NIFTY",
+    "exchange": "NSE_INDEX"
+   }
+  },
+  {
+   "context": {
+    "type": "fdc3.instrument",
+    "id": {
+     "ticker": "RELIANCE"
+    },
+    "market": {
+     "MIC": "XNSE"
+    }
+   },
+   "instrument": null
+  },
+  {
+   "context": {
+    "type": "fdc3.instrument",
+    "id": {
+     "ticker": "RELIANCE"
+    },
+    "exchange": " NSE"
+   },
+   "instrument": null
+  },
+  {
+   "context": {
+    "type": "fdc3.instrument",
+    "id": {
+     "ticker": ""
+    },
+    "exchange": "NSE"
+   },
+   "instrument": null
+  },
+  {
+   "context": {
+    "type": "fdc3.contact",
+    "id": {
+     "email": "someone@example.invalid"
+    }
+   },
+   "instrument": null
+  }
+ ],
+ "positions": [
+  {
+   "type": "fdc3.position",
+   "instrument": {
+    "type": "fdc3.instrument",
+    "name": "NIFTY",
+    "id": {
+     "ticker": "NIFTY"
+    },
+    "market": {
+     "MIC": "XNSE",
+     "COUNTRY_ISOALPHA2": "IN"
+    },
+    "exchange": "NFO"
+   },
+   "holding": -75
+  },
+  {
+   "type": "fdc3.position",
+   "instrument": {
+    "type": "fdc3.instrument",
+    "id": {
+     "ticker": "GOLDM"
+    },
+    "exchange": "MCX"
+   },
+   "holding": 10,
+   "name": "Gold mini",
+   "id": {
+    "positionId": "pos-1"
+   }
+  }
+ ]
+}

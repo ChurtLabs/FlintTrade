@@ -1,0 +1,61 @@
+[
+ {
+  "name": "moved",
+  "stored": {
+   "symbol": "NIFTY",
+   "exchange": "NSE_INDEX",
+   "interval": "5m",
+   "visibleLogicalRange": {
+    "from": 120.5,
+    "to": 240.0
+   },
+   "updatedAt": 1765079400000
+  },
+  "terminal": {
+   "symbol": "NIFTY",
+   "exchange": "NSE_INDEX",
+   "interval": "5m",
+   "visibleLogicalRange": {
+    "from": 120.5,
+    "to": 240
+   },
+   "updatedAt": 1765079400000
+  }
+ },
+ {
+  "name": "fresh",
+  "stored": {
+   "symbol": "RELIANCE",
+   "exchange": "NSE",
+   "interval": "D",
+   "updatedAt": 0
+  },
+  "terminal": {
+   "symbol": "RELIANCE",
+   "exchange": "NSE",
+   "interval": "D",
+   "updatedAt": 0
+  }
+ },
+ {
+  "name": "backward_range",
+  "stored": {
+   "symbol": "BANKNIFTY",
+   "exchange": "NFO",
+   "interval": "1m",
+   "visibleLogicalRange": {
+    "from": 50,
+    "to": 10
+   },
+   "updatedAt": 1765079400000
+  },
+  "terminal": {
+   "symbol": "BANKNIFTY",
+   "exchange": "NFO",
+   "interval": "1m",
+   "updatedAt": 1765079400000
+  },
+  "differs": "chart::layout (range)",
+  "rust": "range_order"
+ }
+]

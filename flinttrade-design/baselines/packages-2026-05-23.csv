@@ -4,6 +4,7 @@ data,packages/data,"packages/core/data + packages/services/journal",flinttrade-d
 historical,packages/historical,packages/core/historical,flinttrade-historical,flinttrade_historical
 indicators,packages/indicators,packages/core/indicators,flinttrade-indicators,flinttrade_indicators
 tick-engine,packages/tick-engine,packages/core/ticks,flinttrade-ticks,flinttrade_ticks
+(new),,packages/core/native,flinttrade-native,flinttrade_native
 (new),,packages/core/design-system,@flinttrade/design-system,n/a (ts)
 engine,packages/engine,packages/services/engine,flinttrade-engine,flinttrade_engine
 screener,packages/screener,packages/services/screener,flinttrade-screener,flinttrade_screener

@@ -20,6 +20,7 @@ PACKAGES = [
     "core/design-system",
     "core/historical",
     "core/indicators",
+    "core/native",
     "core/ticks",
     "services/engine",
     "services/screener",

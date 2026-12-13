@@ -1,0 +1,2942 @@
+{
+ "broker": "groww",
+ "recorder": "scripts/record_core_vectors/brokers.py",
+ "register": {
+  "brokers-raw-passthrough": "A broker value the adapter does not know is passed through as if it were a FlintTrade code; Rust refuses it.",
+  "groww-blank-symbol": "Groww: a blank or padded trading symbol still makes a quote key (NSE_); Rust refuses it.",
+  "groww-server-error": "Groww: an unclassified 5xx answer reads as a rejected order; Rust reads it as a broker failure, since the order may still stand.",
+  "groww-undocumented-values": "Groww: the adapter also sends and reads MCX/COMMODITY, IOC, product MARGIN and the order-type spellings SL-M, SLM, STOP_LOSS_LIMIT and STOP_LOSS_MARKET; Groww's annexure documents only NSE/BSE, CASH/FNO, CNC/MIS/NRML, LIMIT/MARKET/SL/SL_M and DAY, and Rust refuses the rest.",
+  "shared-status-aliases": "The shared status normaliser accepts every broker's aliases for every broker (Kotak 'partial', Upstox 'traded'); Rust accepts only each broker's own documented statuses."
+ },
+ "cases": [
+  {
+   "op": "to_exchange",
+   "args": [
+    "NSE"
+   ],
+   "python": [
+    "NSE",
+    "CASH"
+   ],
+   "expected": [
+    "NSE",
+    "CASH"
+   ]
+  },
+  {
+   "op": "to_exchange",
+   "args": [
+    "BSE"
+   ],
+   "python": [
+    "BSE",
+    "CASH"
+   ],
+   "expected": [
+    "BSE",
+    "CASH"
+   ]
+  },
+  {
+   "op": "to_exchange",
+   "args": [
+    "NFO"
+   ],
+   "python": [
+    "NSE",
+    "FNO"
+   ],
+   "expected": [
+    "NSE",
+    "FNO"
+   ]
+  },
+  {
+   "op": "to_exchange",
+   "args": [
+    "BFO"
+   ],
+   "python": [
+    "BSE",
+    "FNO"
+   ],
+   "expected": [
+    "BSE",
+    "FNO"
+   ]
+  },
+  {
+   "op": "to_exchange",
+   "args": [
+    "MCX"
+   ],
+   "python": [
+    "MCX",
+    "COMMODITY"
+   ],
+   "expected": {
+    "error": "unsupported_exchange"
+   },
+   "register": "groww-undocumented-values"
+  },
+  {
+   "op": "to_exchange",
+   "args": [
+    "CDS"
+   ],
+   "python": {
+    "refused": "UnsupportedOrderType"
+   },
+   "expected": {
+    "error": "unsupported_exchange"
+   }
+  },
+  {
+   "op": "to_exchange",
+   "args": [
+    "BCD"
+   ],
+   "python": {
+    "refused": "UnsupportedOrderType"
+   },
+   "expected": {
+    "error": "unsupported_exchange"
+   }
+  },
+  {
+   "op": "to_exchange",
+   "args": [
+    "NCDEX"
+   ],
+   "python": {
+    "refused": "UnsupportedOrderType"
+   },
+   "expected": {
+    "error": "unsupported_exchange"
+   }
+  },
+  {
+   "op": "to_exchange",
+   "args": [
+    "NCO"
+   ],
+   "python": {
+    "refused": "UnsupportedOrderType"
+   },
+   "expected": {
+    "error": "unsupported_exchange"
+   }
+  },
+  {
+   "op": "to_exchange",
+   "args": [
+    "NSE_INDEX"
+   ],
+   "python": [
+    "NSE",
+    "CASH"
+   ],
+   "expected": [
+    "NSE",
+    "CASH"
+   ]
+  },
+  {
+   "op": "to_exchange",
+   "args": [
+    "BSE_INDEX"
+   ],
+   "python": [
+    "BSE",
+    "CASH"
+   ],
+   "expected": [
+    "BSE",
+    "CASH"
+   ]
+  },
+  {
+   "op": "to_exchange",
+   "args": [
+    "MCX_INDEX"
+   ],
+   "python": {
+    "refused": "UnsupportedOrderType"
+   },
+   "expected": {
+    "error": "unsupported_exchange"
+   }
+  },
+  {
+   "op": "to_exchange",
+   "args": [
+    "GLOBAL_INDEX"
+   ],
+   "python": {
+    "refused": "UnsupportedOrderType"
+   },
+   "expected": {
+    "error": "unsupported_exchange"
+   }
+  },
+  {
+   "op": "to_exchange",
+   "args": [
+    "CRYPTO"
+   ],
+   "python": {
+    "refused": "UnsupportedOrderType"
+   },
+   "expected": {
+    "error": "unsupported_exchange"
+   }
+  },
+  {
+   "op": "from_exchange",
+   "args": [
+    "NSE",
+    "CASH"
+   ],
+   "python": [
+    "NSE"
+   ],
+   "expected": [
+    "NSE"
+   ]
+  },
+  {
+   "op": "from_exchange",
+   "args": [
+    "NSE",
+    "FNO"
+   ],
+   "python": [
+    "NFO"
+   ],
+   "expected": [
+    "NFO"
+   ]
+  },
+  {
+   "op": "from_exchange",
+   "args": [
+    "NSE",
+    "fno"
+   ],
+   "python": [
+    "NFO"
+   ],
+   "expected": [
+    "NFO"
+   ]
+  },
+  {
+   "op": "from_exchange",
+   "args": [
+    "NSE",
+    "COMMODITY"
+   ],
+   "python": {
+    "refused": "BrokerReadResponseInvalid"
+   },
+   "expected": {
+    "error": "unknown_exchange"
+   }
+  },
+  {
+   "op": "from_exchange",
+   "args": [
+    "NSE",
+    ""
+   ],
+   "python": {
+    "refused": "BrokerReadResponseInvalid"
+   },
+   "expected": {
+    "error": "unknown_exchange"
+   }
+  },
+  {
+   "op": "from_exchange",
+   "args": [
+    "BSE",
+    "CASH"
+   ],
+   "python": [
+    "BSE"
+   ],
+   "expected": [
+    "BSE"
+   ]
+  },
+  {
+   "op": "from_exchange",
+   "args": [
+    "BSE",
+    "FNO"
+   ],
+   "python": [
+    "BFO"
+   ],
+   "expected": [
+    "BFO"
+   ]
+  },
+  {
+   "op": "from_exchange",
+   "args": [
+    "BSE",
+    "fno"
+   ],
+   "python": [
+    "BFO"
+   ],
+   "expected": [
+    "BFO"
+   ]
+  },
+  {
+   "op": "from_exchange",
+   "args": [
+    "BSE",
+    "COMMODITY"
+   ],
+   "python": {
+    "refused": "BrokerReadResponseInvalid"
+   },
+   "expected": {
+    "error": "unknown_exchange"
+   }
+  },
+  {
+   "op": "from_exchange",
+   "args": [
+    "BSE",
+    ""
+   ],
+   "python": {
+    "refused": "BrokerReadResponseInvalid"
+   },
+   "expected": {
+    "error": "unknown_exchange"
+   }
+  },
+  {
+   "op": "from_exchange",
+   "args": [
+    "nse",
+    "CASH"
+   ],
+   "python": [
+    "NSE"
+   ],
+   "expected": [
+    "NSE"
+   ]
+  },
+  {
+   "op": "from_exchange",
+   "args": [
+    "nse",
+    "FNO"
+   ],
+   "python": [
+    "NFO"
+   ],
+   "expected": [
+    "NFO"
+   ]
+  },
+  {
+   "op": "from_exchange",
+   "args": [
+    "nse",
+    "fno"
+   ],
+   "python": [
+    "NFO"
+   ],
+   "expected": [
+    "NFO"
+   ]
+  },
+  {
+   "op": "from_exchange",
+   "args": [
+    "nse",
+    "COMMODITY"
+   ],
+   "python": {
+    "refused": "BrokerReadResponseInvalid"
+   },
+   "expected": {
+    "error": "unknown_exchange"
+   }
+  },
+  {
+   "op": "from_exchange",
+   "args": [
+    "nse",
+    ""
+   ],
+   "python": {
+    "refused": "BrokerReadResponseInvalid"
+   },
+   "expected": {
+    "error": "unknown_exchange"
+   }
+  },
+  {
+   "op": "from_exchange",
+   "args": [
+    "MCX",
+    "CASH"
+   ],
+   "python": {
+    "refused": "BrokerReadResponseInvalid"
+   },
+   "expected": {
+    "error": "unknown_exchange"
+   }
+  },
+  {
+   "op": "from_exchange",
+   "args": [
+    "MCX",
+    "FNO"
+   ],
+   "python": {
+    "refused": "BrokerReadResponseInvalid"
+   },
+   "expected": {
+    "error": "unknown_exchange"
+   }
+  },
+  {
+   "op": "from_exchange",
+   "args": [
+    "MCX",
+    "fno"
+   ],
+   "python": {
+    "refused": "BrokerReadResponseInvalid"
+   },
+   "expected": {
+    "error": "unknown_exchange"
+   }
+  },
+  {
+   "op": "from_exchange",
+   "args": [
+    "MCX",
+    "COMMODITY"
+   ],
+   "python": [
+    "MCX"
+   ],
+   "expected": {
+    "error": "unknown_exchange"
+   },
+   "register": "groww-undocumented-values"
+  },
+  {
+   "op": "from_exchange",
+   "args": [
+    "MCX",
+    ""
+   ],
+   "python": {
+    "refused": "BrokerReadResponseInvalid"
+   },
+   "expected": {
+    "error": "unknown_exchange"
+   }
+  },
+  {
+   "op": "from_exchange",
+   "args": [
+    "",
+    "CASH"
+   ],
+   "python": {
+    "refused": "BrokerReadResponseInvalid"
+   },
+   "expected": {
+    "error": "unknown_exchange"
+   }
+  },
+  {
+   "op": "from_exchange",
+   "args": [
+    "",
+    "FNO"
+   ],
+   "python": {
+    "refused": "BrokerReadResponseInvalid"
+   },
+   "expected": {
+    "error": "unknown_exchange"
+   }
+  },
+  {
+   "op": "from_exchange",
+   "args": [
+    "",
+    "fno"
+   ],
+   "python": {
+    "refused": "BrokerReadResponseInvalid"
+   },
+   "expected": {
+    "error": "unknown_exchange"
+   }
+  },
+  {
+   "op": "from_exchange",
+   "args": [
+    "",
+    "COMMODITY"
+   ],
+   "python": {
+    "refused": "BrokerReadResponseInvalid"
+   },
+   "expected": {
+    "error": "unknown_exchange"
+   }
+  },
+  {
+   "op": "from_exchange",
+   "args": [
+    "",
+    ""
+   ],
+   "python": {
+    "refused": "BrokerReadResponseInvalid"
+   },
+   "expected": {
+    "error": "unknown_exchange"
+   }
+  },
+  {
+   "op": "exchange_symbol",
+   "args": [
+    "NSE",
+    "RELIANCE"
+   ],
+   "python": [
+    "NSE_RELIANCE"
+   ],
+   "expected": [
+    "NSE_RELIANCE"
+   ]
+  },
+  {
+   "op": "exchange_symbol",
+   "args": [
+    "NSE",
+    "NIFTY"
+   ],
+   "python": [
+    "NSE_NIFTY"
+   ],
+   "expected": [
+    "NSE_NIFTY"
+   ]
+  },
+  {
+   "op": "exchange_symbol",
+   "args": [
+    "NSE",
+    "M&M"
+   ],
+   "python": [
+    "NSE_M&M"
+   ],
+   "expected": [
+    "NSE_M&M"
+   ]
+  },
+  {
+   "op": "exchange_symbol",
+   "args": [
+    "NSE",
+    "NIFTY25DEC24000CE"
+   ],
+   "python": [
+    "NSE_NIFTY25DEC24000CE"
+   ],
+   "expected": [
+    "NSE_NIFTY25DEC24000CE"
+   ]
+  },
+  {
+   "op": "exchange_symbol",
+   "args": [
+    "NSE",
+    ""
+   ],
+   "python": [
+    "NSE_"
+   ],
+   "expected": {
+    "error": "bad_instrument"
+   },
+   "register": "groww-blank-symbol"
+  },
+  {
+   "op": "exchange_symbol",
+   "args": [
+    "NSE",
+    " RELIANCE"
+   ],
+   "python": [
+    "NSE_ RELIANCE"
+   ],
+   "expected": {
+    "error": "bad_instrument"
+   },
+   "register": "groww-blank-symbol"
+  },
+  {
+   "op": "exchange_symbol",
+   "args": [
+    "BFO",
+    "RELIANCE"
+   ],
+   "python": [
+    "BSE_RELIANCE"
+   ],
+   "expected": [
+    "BSE_RELIANCE"
+   ]
+  },
+  {
+   "op": "exchange_symbol",
+   "args": [
+    "BFO",
+    "NIFTY"
+   ],
+   "python": [
+    "BSE_NIFTY"
+   ],
+   "expected": [
+    "BSE_NIFTY"
+   ]
+  },
+  {
+   "op": "exchange_symbol",
+   "args": [
+    "BFO",
+    "M&M"
+   ],
+   "python": [
+    "BSE_M&M"
+   ],
+   "expected": [
+    "BSE_M&M"
+   ]
+  },
+  {
+   "op": "exchange_symbol",
+   "args": [
+    "BFO",
+    "NIFTY25DEC24000CE"
+   ],
+   "python": [
+    "BSE_NIFTY25DEC24000CE"
+   ],
+   "expected": [
+    "BSE_NIFTY25DEC24000CE"
+   ]
+  },
+  {
+   "op": "exchange_symbol",
+   "args": [
+    "BFO",
+    ""
+   ],
+   "python": [
+    "BSE_"
+   ],
+   "expected": {
+    "error": "bad_instrument"
+   },
+   "register": "groww-blank-symbol"
+  },
+  {
+   "op": "exchange_symbol",
+   "args": [
+    "BFO",
+    " RELIANCE"
+   ],
+   "python": [
+    "BSE_ RELIANCE"
+   ],
+   "expected": {
+    "error": "bad_instrument"
+   },
+   "register": "groww-blank-symbol"
+  },
+  {
+   "op": "exchange_symbol",
+   "args": [
+    "NSE_INDEX",
+    "RELIANCE"
+   ],
+   "python": [
+    "NSE_RELIANCE"
+   ],
+   "expected": [
+    "NSE_RELIANCE"
+   ]
+  },
+  {
+   "op": "exchange_symbol",
+   "args": [
+    "NSE_INDEX",
+    "NIFTY"
+   ],
+   "python": [
+    "NSE_NIFTY"
+   ],
+   "expected": [
+    "NSE_NIFTY"
+   ]
+  },
+  {
+   "op": "exchange_symbol",
+   "args": [
+    "NSE_INDEX",
+    "M&M"
+   ],
+   "python": [
+    "NSE_M&M"
+   ],
+   "expected": [
+    "NSE_M&M"
+   ]
+  },
+  {
+   "op": "exchange_symbol",
+   "args": [
+    "NSE_INDEX",
+    "NIFTY25DEC24000CE"
+   ],
+   "python": [
+    "NSE_NIFTY25DEC24000CE"
+   ],
+   "expected": [
+    "NSE_NIFTY25DEC24000CE"
+   ]
+  },
+  {
+   "op": "exchange_symbol",
+   "args": [
+    "NSE_INDEX",
+    ""
+   ],
+   "python": [
+    "NSE_"
+   ],
+   "expected": {
+    "error": "bad_instrument"
+   },
+   "register": "groww-blank-symbol"
+  },
+  {
+   "op": "exchange_symbol",
+   "args": [
+    "NSE_INDEX",
+    " RELIANCE"
+   ],
+   "python": [
+    "NSE_ RELIANCE"
+   ],
+   "expected": {
+    "error": "bad_instrument"
+   },
+   "register": "groww-blank-symbol"
+  },
+  {
+   "op": "exchange_symbol",
+   "args": [
+    "MCX",
+    "RELIANCE"
+   ],
+   "python": [
+    "MCX_RELIANCE"
+   ],
+   "expected": {
+    "error": "unsupported_exchange"
+   },
+   "register": "groww-undocumented-values"
+  },
+  {
+   "op": "exchange_symbol",
+   "args": [
+    "MCX",
+    "NIFTY"
+   ],
+   "python": [
+    "MCX_NIFTY"
+   ],
+   "expected": {
+    "error": "unsupported_exchange"
+   },
+   "register": "groww-undocumented-values"
+  },
+  {
+   "op": "exchange_symbol",
+   "args": [
+    "MCX",
+    "M&M"
+   ],
+   "python": [
+    "MCX_M&M"
+   ],
+   "expected": {
+    "error": "unsupported_exchange"
+   },
+   "register": "groww-undocumented-values"
+  },
+  {
+   "op": "exchange_symbol",
+   "args": [
+    "MCX",
+    "NIFTY25DEC24000CE"
+   ],
+   "python": [
+    "MCX_NIFTY25DEC24000CE"
+   ],
+   "expected": {
+    "error": "unsupported_exchange"
+   },
+   "register": "groww-undocumented-values"
+  },
+  {
+   "op": "exchange_symbol",
+   "args": [
+    "MCX",
+    ""
+   ],
+   "python": [
+    "MCX_"
+   ],
+   "expected": {
+    "error": "unsupported_exchange"
+   },
+   "register": "groww-undocumented-values"
+  },
+  {
+   "op": "exchange_symbol",
+   "args": [
+    "MCX",
+    " RELIANCE"
+   ],
+   "python": [
+    "MCX_ RELIANCE"
+   ],
+   "expected": {
+    "error": "unsupported_exchange"
+   },
+   "register": "groww-undocumented-values"
+  },
+  {
+   "op": "exchange_symbol",
+   "args": [
+    "CDS",
+    "RELIANCE"
+   ],
+   "python": {
+    "refused": "UnsupportedOrderType"
+   },
+   "expected": {
+    "error": "unsupported_exchange"
+   }
+  },
+  {
+   "op": "exchange_symbol",
+   "args": [
+    "CDS",
+    "NIFTY"
+   ],
+   "python": {
+    "refused": "UnsupportedOrderType"
+   },
+   "expected": {
+    "error": "unsupported_exchange"
+   }
+  },
+  {
+   "op": "exchange_symbol",
+   "args": [
+    "CDS",
+    "M&M"
+   ],
+   "python": {
+    "refused": "UnsupportedOrderType"
+   },
+   "expected": {
+    "error": "unsupported_exchange"
+   }
+  },
+  {
+   "op": "exchange_symbol",
+   "args": [
+    "CDS",
+    "NIFTY25DEC24000CE"
+   ],
+   "python": {
+    "refused": "UnsupportedOrderType"
+   },
+   "expected": {
+    "error": "unsupported_exchange"
+   }
+  },
+  {
+   "op": "exchange_symbol",
+   "args": [
+    "CDS",
+    ""
+   ],
+   "python": {
+    "refused": "UnsupportedOrderType"
+   },
+   "expected": {
+    "error": "unsupported_exchange"
+   }
+  },
+  {
+   "op": "exchange_symbol",
+   "args": [
+    "CDS",
+    " RELIANCE"
+   ],
+   "python": {
+    "refused": "UnsupportedOrderType"
+   },
+   "expected": {
+    "error": "unsupported_exchange"
+   }
+  },
+  {
+   "op": "to_side",
+   "args": [
+    "BUY"
+   ],
+   "python": [
+    "BUY"
+   ],
+   "expected": [
+    "BUY"
+   ]
+  },
+  {
+   "op": "to_side",
+   "args": [
+    "SELL"
+   ],
+   "python": [
+    "SELL"
+   ],
+   "expected": [
+    "SELL"
+   ]
+  },
+  {
+   "op": "from_side",
+   "args": [
+    "BUY"
+   ],
+   "python": [
+    "BUY"
+   ],
+   "expected": [
+    "BUY"
+   ]
+  },
+  {
+   "op": "from_side",
+   "args": [
+    "SELL"
+   ],
+   "python": [
+    "SELL"
+   ],
+   "expected": [
+    "SELL"
+   ]
+  },
+  {
+   "op": "from_side",
+   "args": [
+    "buy"
+   ],
+   "python": [
+    "BUY"
+   ],
+   "expected": [
+    "BUY"
+   ]
+  },
+  {
+   "op": "from_side",
+   "args": [
+    "B"
+   ],
+   "python": [
+    "B"
+   ],
+   "expected": {
+    "error": "unknown_side"
+   },
+   "register": "brokers-raw-passthrough"
+  },
+  {
+   "op": "from_side",
+   "args": [
+    ""
+   ],
+   "python": {
+    "refused": "BrokerReadResponseInvalid"
+   },
+   "expected": {
+    "error": "unknown_side"
+   }
+  },
+  {
+   "op": "from_side",
+   "args": [
+    "x"
+   ],
+   "python": [
+    "X"
+   ],
+   "expected": {
+    "error": "unknown_side"
+   },
+   "register": "brokers-raw-passthrough"
+  },
+  {
+   "op": "to_product",
+   "args": [
+    "MIS"
+   ],
+   "python": [
+    "MIS"
+   ],
+   "expected": [
+    "MIS"
+   ]
+  },
+  {
+   "op": "to_product",
+   "args": [
+    "CNC"
+   ],
+   "python": [
+    "CNC"
+   ],
+   "expected": [
+    "CNC"
+   ]
+  },
+  {
+   "op": "to_product",
+   "args": [
+    "NRML"
+   ],
+   "python": [
+    "NRML"
+   ],
+   "expected": [
+    "NRML"
+   ]
+  },
+  {
+   "op": "to_product",
+   "args": [
+    "MTF"
+   ],
+   "python": {
+    "refused": "UnsupportedOrderType"
+   },
+   "expected": {
+    "error": "unsupported_product"
+   }
+  },
+  {
+   "op": "from_product",
+   "args": [
+    "CNC"
+   ],
+   "python": [
+    "CNC"
+   ],
+   "expected": [
+    "CNC"
+   ]
+  },
+  {
+   "op": "from_product",
+   "args": [
+    "MIS"
+   ],
+   "python": [
+    "MIS"
+   ],
+   "expected": [
+    "MIS"
+   ]
+  },
+  {
+   "op": "from_product",
+   "args": [
+    "NRML"
+   ],
+   "python": [
+    "NRML"
+   ],
+   "expected": [
+    "NRML"
+   ]
+  },
+  {
+   "op": "from_product",
+   "args": [
+    "nrml"
+   ],
+   "python": [
+    "NRML"
+   ],
+   "expected": [
+    "NRML"
+   ]
+  },
+  {
+   "op": "from_product",
+   "args": [
+    "MARGIN"
+   ],
+   "python": [
+    "NRML"
+   ],
+   "expected": {
+    "error": "unknown_product"
+   },
+   "register": "groww-undocumented-values"
+  },
+  {
+   "op": "from_product",
+   "args": [
+    "margin"
+   ],
+   "python": [
+    "NRML"
+   ],
+   "expected": {
+    "error": "unknown_product"
+   },
+   "register": "groww-undocumented-values"
+  },
+  {
+   "op": "from_product",
+   "args": [
+    "MTF"
+   ],
+   "python": {
+    "refused": "BrokerReadResponseInvalid"
+   },
+   "expected": {
+    "error": "unknown_product"
+   }
+  },
+  {
+   "op": "from_product",
+   "args": [
+    "INTRADAY"
+   ],
+   "python": {
+    "refused": "BrokerReadResponseInvalid"
+   },
+   "expected": {
+    "error": "unknown_product"
+   }
+  },
+  {
+   "op": "from_product",
+   "args": [
+    ""
+   ],
+   "python": {
+    "refused": "BrokerReadResponseInvalid"
+   },
+   "expected": {
+    "error": "unknown_product"
+   }
+  },
+  {
+   "op": "from_product",
+   "args": [
+    "x"
+   ],
+   "python": {
+    "refused": "BrokerReadResponseInvalid"
+   },
+   "expected": {
+    "error": "unknown_product"
+   }
+  },
+  {
+   "op": "from_product",
+   "args": [
+    "UNKNOWN"
+   ],
+   "python": {
+    "refused": "BrokerReadResponseInvalid"
+   },
+   "expected": {
+    "error": "unknown_product"
+   }
+  },
+  {
+   "op": "to_order_type",
+   "args": [
+    "MARKET"
+   ],
+   "python": [
+    "MARKET"
+   ],
+   "expected": [
+    "MARKET"
+   ]
+  },
+  {
+   "op": "to_order_type",
+   "args": [
+    "LIMIT"
+   ],
+   "python": [
+    "LIMIT"
+   ],
+   "expected": [
+    "LIMIT"
+   ]
+  },
+  {
+   "op": "to_order_type",
+   "args": [
+    "SL"
+   ],
+   "python": [
+    "SL"
+   ],
+   "expected": [
+    "SL"
+   ]
+  },
+  {
+   "op": "to_order_type",
+   "args": [
+    "SL-M"
+   ],
+   "python": [
+    "SL_M"
+   ],
+   "expected": [
+    "SL_M"
+   ]
+  },
+  {
+   "op": "from_order_type",
+   "args": [
+    "MARKET"
+   ],
+   "python": [
+    "MARKET"
+   ],
+   "expected": [
+    "MARKET"
+   ]
+  },
+  {
+   "op": "from_order_type",
+   "args": [
+    "LIMIT"
+   ],
+   "python": [
+    "LIMIT"
+   ],
+   "expected": [
+    "LIMIT"
+   ]
+  },
+  {
+   "op": "from_order_type",
+   "args": [
+    "SL"
+   ],
+   "python": [
+    "SL"
+   ],
+   "expected": [
+    "SL"
+   ]
+  },
+  {
+   "op": "from_order_type",
+   "args": [
+    "SL_M"
+   ],
+   "python": [
+    "SL-M"
+   ],
+   "expected": [
+    "SL-M"
+   ]
+  },
+  {
+   "op": "from_order_type",
+   "args": [
+    "sl_m"
+   ],
+   "python": [
+    "SL-M"
+   ],
+   "expected": [
+    "SL-M"
+   ]
+  },
+  {
+   "op": "from_order_type",
+   "args": [
+    "market"
+   ],
+   "python": [
+    "MARKET"
+   ],
+   "expected": [
+    "MARKET"
+   ]
+  },
+  {
+   "op": "from_order_type",
+   "args": [
+    "SL-M"
+   ],
+   "python": [
+    "SL-M"
+   ],
+   "expected": {
+    "error": "unknown_order_type"
+   },
+   "register": "groww-undocumented-values"
+  },
+  {
+   "op": "from_order_type",
+   "args": [
+    "SLM"
+   ],
+   "python": [
+    "SL-M"
+   ],
+   "expected": {
+    "error": "unknown_order_type"
+   },
+   "register": "groww-undocumented-values"
+  },
+  {
+   "op": "from_order_type",
+   "args": [
+    "STOP_LOSS_LIMIT"
+   ],
+   "python": [
+    "SL"
+   ],
+   "expected": {
+    "error": "unknown_order_type"
+   },
+   "register": "groww-undocumented-values"
+  },
+  {
+   "op": "from_order_type",
+   "args": [
+    "STOP_LOSS_MARKET"
+   ],
+   "python": [
+    "SL-M"
+   ],
+   "expected": {
+    "error": "unknown_order_type"
+   },
+   "register": "groww-undocumented-values"
+  },
+  {
+   "op": "from_order_type",
+   "args": [
+    "x"
+   ],
+   "python": {
+    "refused": "BrokerReadResponseInvalid"
+   },
+   "expected": {
+    "error": "unknown_order_type"
+   }
+  },
+  {
+   "op": "from_order_type",
+   "args": [
+    ""
+   ],
+   "python": {
+    "refused": "BrokerReadResponseInvalid"
+   },
+   "expected": {
+    "error": "unknown_order_type"
+   }
+  },
+  {
+   "op": "to_validity",
+   "args": [
+    "DAY"
+   ],
+   "python": [
+    "DAY"
+   ],
+   "expected": [
+    "DAY"
+   ]
+  },
+  {
+   "op": "to_validity",
+   "args": [
+    "IOC"
+   ],
+   "python": [
+    "IOC"
+   ],
+   "expected": {
+    "error": "unsupported_validity"
+   },
+   "register": "groww-undocumented-values"
+  },
+  {
+   "op": "to_validity",
+   "args": [
+    "GTT"
+   ],
+   "python": {
+    "refused": "UnsupportedOrderType"
+   },
+   "expected": {
+    "error": "unsupported_validity"
+   }
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "NEW",
+    "0",
+    "0"
+   ],
+   "python": [
+    "OPEN"
+   ],
+   "expected": [
+    "OPEN"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "NEW",
+    "10",
+    "4"
+   ],
+   "python": [
+    "PARTIALLY_FILLED"
+   ],
+   "expected": [
+    "PARTIALLY_FILLED"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "ACKED",
+    "0",
+    "0"
+   ],
+   "python": [
+    "OPEN"
+   ],
+   "expected": [
+    "OPEN"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "ACKED",
+    "10",
+    "4"
+   ],
+   "python": [
+    "PARTIALLY_FILLED"
+   ],
+   "expected": [
+    "PARTIALLY_FILLED"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "APPROVED",
+    "0",
+    "0"
+   ],
+   "python": [
+    "OPEN"
+   ],
+   "expected": [
+    "OPEN"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "APPROVED",
+    "10",
+    "4"
+   ],
+   "python": [
+    "PARTIALLY_FILLED"
+   ],
+   "expected": [
+    "PARTIALLY_FILLED"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "OPEN",
+    "0",
+    "0"
+   ],
+   "python": [
+    "OPEN"
+   ],
+   "expected": [
+    "OPEN"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "OPEN",
+    "10",
+    "4"
+   ],
+   "python": [
+    "PARTIALLY_FILLED"
+   ],
+   "expected": [
+    "PARTIALLY_FILLED"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "TRIGGER_PENDING",
+    "0",
+    "0"
+   ],
+   "python": [
+    "TRIGGER_PENDING"
+   ],
+   "expected": [
+    "TRIGGER_PENDING"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "TRIGGER_PENDING",
+    "10",
+    "4"
+   ],
+   "python": [
+    "TRIGGER_PENDING"
+   ],
+   "expected": [
+    "TRIGGER_PENDING"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "MODIFICATION_REQUESTED",
+    "0",
+    "0"
+   ],
+   "python": [
+    "MODIFICATION_PENDING"
+   ],
+   "expected": [
+    "MODIFICATION_PENDING"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "MODIFICATION_REQUESTED",
+    "10",
+    "4"
+   ],
+   "python": [
+    "MODIFICATION_PENDING"
+   ],
+   "expected": [
+    "MODIFICATION_PENDING"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "CANCELLATION_REQUESTED",
+    "0",
+    "0"
+   ],
+   "python": [
+    "CANCEL_PENDING"
+   ],
+   "expected": [
+    "CANCEL_PENDING"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "CANCELLATION_REQUESTED",
+    "10",
+    "4"
+   ],
+   "python": [
+    "CANCEL_PENDING"
+   ],
+   "expected": [
+    "CANCEL_PENDING"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "EXECUTED",
+    "0",
+    "0"
+   ],
+   "python": [
+    "COMPLETE"
+   ],
+   "expected": [
+    "COMPLETE"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "EXECUTED",
+    "10",
+    "4"
+   ],
+   "python": [
+    "COMPLETE"
+   ],
+   "expected": [
+    "COMPLETE"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "COMPLETED",
+    "0",
+    "0"
+   ],
+   "python": [
+    "COMPLETE"
+   ],
+   "expected": [
+    "COMPLETE"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "COMPLETED",
+    "10",
+    "4"
+   ],
+   "python": [
+    "COMPLETE"
+   ],
+   "expected": [
+    "COMPLETE"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "DELIVERY_AWAITED",
+    "0",
+    "0"
+   ],
+   "python": [
+    "DELIVERY_AWAITED"
+   ],
+   "expected": [
+    "DELIVERY_AWAITED"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "DELIVERY_AWAITED",
+    "10",
+    "4"
+   ],
+   "python": [
+    "DELIVERY_AWAITED"
+   ],
+   "expected": [
+    "DELIVERY_AWAITED"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "CANCELLED",
+    "0",
+    "0"
+   ],
+   "python": [
+    "CANCELLED"
+   ],
+   "expected": [
+    "CANCELLED"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "CANCELLED",
+    "10",
+    "4"
+   ],
+   "python": [
+    "CANCELLED"
+   ],
+   "expected": [
+    "CANCELLED"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "REJECTED",
+    "0",
+    "0"
+   ],
+   "python": [
+    "REJECTED"
+   ],
+   "expected": [
+    "REJECTED"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "REJECTED",
+    "10",
+    "4"
+   ],
+   "python": [
+    "REJECTED"
+   ],
+   "expected": [
+    "REJECTED"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "FAILED",
+    "0",
+    "0"
+   ],
+   "python": [
+    "REJECTED"
+   ],
+   "expected": [
+    "REJECTED"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "FAILED",
+    "10",
+    "4"
+   ],
+   "python": [
+    "REJECTED"
+   ],
+   "expected": [
+    "REJECTED"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "executed",
+    "0",
+    "0"
+   ],
+   "python": [
+    "COMPLETE"
+   ],
+   "expected": [
+    "COMPLETE"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "executed",
+    "10",
+    "4"
+   ],
+   "python": [
+    "COMPLETE"
+   ],
+   "expected": [
+    "COMPLETE"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    " Open ",
+    "0",
+    "0"
+   ],
+   "python": [
+    "OPEN"
+   ],
+   "expected": [
+    "OPEN"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    " Open ",
+    "10",
+    "4"
+   ],
+   "python": [
+    "PARTIALLY_FILLED"
+   ],
+   "expected": [
+    "PARTIALLY_FILLED"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "trigger pending",
+    "0",
+    "0"
+   ],
+   "python": [
+    "TRIGGER_PENDING"
+   ],
+   "expected": [
+    "TRIGGER_PENDING"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "trigger pending",
+    "10",
+    "4"
+   ],
+   "python": [
+    "TRIGGER_PENDING"
+   ],
+   "expected": [
+    "TRIGGER_PENDING"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "traded",
+    "0",
+    "0"
+   ],
+   "python": [
+    "COMPLETE"
+   ],
+   "expected": {
+    "error": "unknown_status"
+   },
+   "register": "shared-status-aliases"
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "traded",
+    "10",
+    "4"
+   ],
+   "python": [
+    "COMPLETE"
+   ],
+   "expected": {
+    "error": "unknown_status"
+   },
+   "register": "shared-status-aliases"
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "complete",
+    "0",
+    "0"
+   ],
+   "python": [
+    "COMPLETE"
+   ],
+   "expected": {
+    "error": "unknown_status"
+   },
+   "register": "shared-status-aliases"
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "complete",
+    "10",
+    "4"
+   ],
+   "python": [
+    "COMPLETE"
+   ],
+   "expected": {
+    "error": "unknown_status"
+   },
+   "register": "shared-status-aliases"
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "pending",
+    "0",
+    "0"
+   ],
+   "python": [
+    "OPEN"
+   ],
+   "expected": {
+    "error": "unknown_status"
+   },
+   "register": "shared-status-aliases"
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "pending",
+    "10",
+    "4"
+   ],
+   "python": [
+    "PARTIALLY_FILLED"
+   ],
+   "expected": {
+    "error": "unknown_status"
+   },
+   "register": "shared-status-aliases"
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "partial",
+    "0",
+    "0"
+   ],
+   "python": [
+    "PARTIALLY_FILLED"
+   ],
+   "expected": {
+    "error": "unknown_status"
+   },
+   "register": "shared-status-aliases"
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "partial",
+    "10",
+    "4"
+   ],
+   "python": [
+    "PARTIALLY_FILLED"
+   ],
+   "expected": {
+    "error": "unknown_status"
+   },
+   "register": "shared-status-aliases"
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "canceled",
+    "0",
+    "0"
+   ],
+   "python": [
+    "CANCELLED"
+   ],
+   "expected": {
+    "error": "unknown_status"
+   },
+   "register": "shared-status-aliases"
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "canceled",
+    "10",
+    "4"
+   ],
+   "python": [
+    "CANCELLED"
+   ],
+   "expected": {
+    "error": "unknown_status"
+   },
+   "register": "shared-status-aliases"
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "expired",
+    "0",
+    "0"
+   ],
+   "python": [
+    "EXPIRED"
+   ],
+   "expected": {
+    "error": "unknown_status"
+   },
+   "register": "shared-status-aliases"
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "expired",
+    "10",
+    "4"
+   ],
+   "python": [
+    "EXPIRED"
+   ],
+   "expected": {
+    "error": "unknown_status"
+   },
+   "register": "shared-status-aliases"
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "closed",
+    "0",
+    "0"
+   ],
+   "python": [
+    "CLOSED"
+   ],
+   "expected": {
+    "error": "unknown_status"
+   },
+   "register": "shared-status-aliases"
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "closed",
+    "10",
+    "4"
+   ],
+   "python": [
+    "CLOSED"
+   ],
+   "expected": {
+    "error": "unknown_status"
+   },
+   "register": "shared-status-aliases"
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "triggered",
+    "0",
+    "0"
+   ],
+   "python": [
+    "TRIGGERED"
+   ],
+   "expected": {
+    "error": "unknown_status"
+   },
+   "register": "shared-status-aliases"
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "triggered",
+    "10",
+    "4"
+   ],
+   "python": [
+    "TRIGGERED"
+   ],
+   "expected": {
+    "error": "unknown_status"
+   },
+   "register": "shared-status-aliases"
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "NEW_STATE",
+    "0",
+    "0"
+   ],
+   "python": {
+    "refused": "UNKNOWN"
+   },
+   "expected": {
+    "error": "unknown_status"
+   }
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "NEW_STATE",
+    "10",
+    "4"
+   ],
+   "python": {
+    "refused": "UNKNOWN"
+   },
+   "expected": {
+    "error": "unknown_status"
+   }
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "NA",
+    "0",
+    "0"
+   ],
+   "python": {
+    "refused": "UNKNOWN"
+   },
+   "expected": {
+    "error": "unknown_status"
+   }
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "NA",
+    "10",
+    "4"
+   ],
+   "python": {
+    "refused": "UNKNOWN"
+   },
+   "expected": {
+    "error": "unknown_status"
+   }
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "401",
+    "Invalid token used to access API",
+    "/v1/order/create"
+   ],
+   "python": [
+    "session_expired"
+   ],
+   "expected": [
+    "session_expired"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "403",
+    "Forbidden",
+    "/v1/order/create"
+   ],
+   "python": [
+    "unclassified"
+   ],
+   "expected": [
+    "unclassified"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "429",
+    "Too many requests",
+    "/v1/order/create"
+   ],
+   "python": [
+    "rate_limited"
+   ],
+   "expected": [
+    "rate_limited"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "Rate limit exceeded for this endpoint",
+    "/v1/order/create"
+   ],
+   "python": [
+    "rate_limited"
+   ],
+   "expected": [
+    "rate_limited"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "Insufficient funds in your account",
+    "/v1/order/create"
+   ],
+   "python": [
+    "insufficient_funds"
+   ],
+   "expected": [
+    "insufficient_funds"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "Margin exceeds available limit",
+    "/v1/order/create"
+   ],
+   "python": [
+    "insufficient_funds"
+   ],
+   "expected": [
+    "insufficient_funds"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "Quantity should be a multiple of lot size",
+    "/v1/order/create"
+   ],
+   "python": [
+    "invalid_quantity"
+   ],
+   "expected": [
+    "invalid_quantity"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "Order size is too large",
+    "/v1/order/create"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "order_rejected"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "Price is outside the circuit limits",
+    "/v1/order/create"
+   ],
+   "python": [
+    "invalid_price"
+   ],
+   "expected": [
+    "invalid_price"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "Invalid tick size for price",
+    "/v1/order/create"
+   ],
+   "python": [
+    "invalid_price"
+   ],
+   "expected": [
+    "invalid_price"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "Invalid product symbol",
+    "/v1/order/create"
+   ],
+   "python": [
+    "invalid_symbol"
+   ],
+   "expected": [
+    "invalid_symbol"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "Order rejected",
+    "/v1/order/create"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "order_rejected"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "500",
+    "Internal server error",
+    "/v1/order/create"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "broker_internal"
+   ],
+   "register": "groww-server-error"
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "502",
+    "",
+    "/v1/order/create"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "broker_internal"
+   ],
+   "register": "groww-server-error"
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "302",
+    "Moved",
+    "/v1/order/create"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "order_rejected"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "Key not valid",
+    "/v1/order/create"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "order_rejected"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "401",
+    "Signature has expired",
+    "/v1/order/create"
+   ],
+   "python": [
+    "session_expired"
+   ],
+   "expected": [
+    "session_expired"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "Session expired",
+    "/v1/order/create"
+   ],
+   "python": [
+    "session_expired"
+   ],
+   "expected": [
+    "session_expired"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "User blocked",
+    "/v1/order/create"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "order_rejected"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "Required margin exceeds available margin",
+    "/v1/order/create"
+   ],
+   "python": [
+    "insufficient_funds"
+   ],
+   "expected": [
+    "insufficient_funds"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "Order not allowed",
+    "/v1/order/create"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "order_rejected"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "Bad input",
+    "/v1/order/create"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "order_rejected"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "Missing field",
+    "/v1/order/create"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "order_rejected"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "No data",
+    "/v1/order/create"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "order_rejected"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "504",
+    "Timed out",
+    "/v1/order/create"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "broker_internal"
+   ],
+   "register": "groww-server-error"
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "503",
+    "Network down",
+    "/v1/order/create"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "broker_internal"
+   ],
+   "register": "groww-server-error"
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "503",
+    "Unavailable",
+    "/v1/order/create"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "broker_internal"
+   ],
+   "register": "groww-server-error"
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "Something went wrong",
+    "/v1/order/create"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "order_rejected"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "404",
+    "Not found",
+    "/v1/order/create"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "order_rejected"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "401",
+    "Forbidden",
+    "/v1/order/create"
+   ],
+   "python": [
+    "session_expired"
+   ],
+   "expected": [
+    "session_expired"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "403",
+    "Access denied",
+    "/v1/order/create"
+   ],
+   "python": [
+    "unclassified"
+   ],
+   "expected": [
+    "unclassified"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "403",
+    "Authentication required",
+    "/v1/order/create"
+   ],
+   "python": [
+    "unclassified"
+   ],
+   "expected": [
+    "unclassified"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "401",
+    "Token expired",
+    "/v1/order/create"
+   ],
+   "python": [
+    "session_expired"
+   ],
+   "expected": [
+    "session_expired"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "Forbidden",
+    "/v1/order/create"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "order_rejected"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "401",
+    "Forbidden",
+    "/v1/live-data/quote"
+   ],
+   "python": [
+    "data_error"
+   ],
+   "expected": [
+    "data_error"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "403",
+    "Access denied",
+    "/v1/live-data/quote"
+   ],
+   "python": [
+    "data_error"
+   ],
+   "expected": [
+    "data_error"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "403",
+    "Authentication required",
+    "/v1/live-data/quote"
+   ],
+   "python": [
+    "data_error"
+   ],
+   "expected": [
+    "data_error"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "401",
+    "Token expired",
+    "/v1/live-data/quote"
+   ],
+   "python": [
+    "session_expired"
+   ],
+   "expected": [
+    "session_expired"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "Forbidden",
+    "/v1/live-data/quote"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "order_rejected"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "401",
+    "Forbidden",
+    "/v1/historical/candle/range"
+   ],
+   "python": [
+    "data_error"
+   ],
+   "expected": [
+    "data_error"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "403",
+    "Access denied",
+    "/v1/historical/candle/range"
+   ],
+   "python": [
+    "data_error"
+   ],
+   "expected": [
+    "data_error"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "403",
+    "Authentication required",
+    "/v1/historical/candle/range"
+   ],
+   "python": [
+    "data_error"
+   ],
+   "expected": [
+    "data_error"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "401",
+    "Token expired",
+    "/v1/historical/candle/range"
+   ],
+   "python": [
+    "session_expired"
+   ],
+   "expected": [
+    "session_expired"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "Forbidden",
+    "/v1/historical/candle/range"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "order_rejected"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "401",
+    "Forbidden",
+    "instrument.csv"
+   ],
+   "python": [
+    "data_error"
+   ],
+   "expected": [
+    "data_error"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "403",
+    "Access denied",
+    "instrument.csv"
+   ],
+   "python": [
+    "data_error"
+   ],
+   "expected": [
+    "data_error"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "403",
+    "Authentication required",
+    "instrument.csv"
+   ],
+   "python": [
+    "data_error"
+   ],
+   "expected": [
+    "data_error"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "401",
+    "Token expired",
+    "instrument.csv"
+   ],
+   "python": [
+    "session_expired"
+   ],
+   "expected": [
+    "session_expired"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "Forbidden",
+    "instrument.csv"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "order_rejected"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "Market is closed",
+    "/v1/order/create"
+   ],
+   "python": [
+    "market_closed"
+   ],
+   "expected": [
+    "market_closed"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "Outside market hours",
+    "/v1/order/create"
+   ],
+   "python": [
+    "market_closed"
+   ],
+   "expected": [
+    "market_closed"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "200",
+    "Insufficient balance",
+    "/v1/order/create"
+   ],
+   "python": [
+    "insufficient_funds"
+   ],
+   "expected": [
+    "insufficient_funds"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "500",
+    "Insufficient balance",
+    "/v1/order/create"
+   ],
+   "python": [
+    "insufficient_funds"
+   ],
+   "expected": [
+    "insufficient_funds"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "503",
+    "Service unavailable",
+    "/v1/order/create"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "broker_internal"
+   ],
+   "register": "groww-server-error"
+  }
+ ]
+}

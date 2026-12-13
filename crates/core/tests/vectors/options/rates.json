@@ -1,0 +1,11 @@
+{
+ "rates": [
+  {"copy": "greeks.PortfolioGreeks.local_greeks", "rate": 0.07},
+  {"copy": "portfolio_greeks.EnhancedPortfolioGreeks.calculate_enhanced", "rate": 0.07},
+  {"copy": "options_payoff.OptionsPayoffEngine.calculate", "rate": 0.065},
+  {"copy": "vol_surface._black76_call (fixed, not an argument)", "rate": 0.065},
+  {"copy": "gamma_density.calculate_gamma_density", "rate": 0.0},
+  {"copy": "tick_engine.OptionsConfig", "rate": 0.065},
+  {"copy": "optionsMath.ts bsGreeks", "rate": 0.0}
+ ]
+}

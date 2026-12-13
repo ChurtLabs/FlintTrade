@@ -8,6 +8,7 @@ use std::path::Path;
 const ALLOWED: &[&str] = &[
     "rust_decimal", // exact prices and quantities
     "serde",        // codes and values cross the Python and JSON boundaries
+    "serde_json",   // embedded exchange tables and chart and link-bus contracts, in memory only
     "time",         // IST dates and times, with no clock feature
 ];
 

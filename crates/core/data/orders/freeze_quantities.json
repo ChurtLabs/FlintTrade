@@ -1,0 +1,19 @@
+{
+ "version": 1,
+ "notes": "Quantity freeze limits in units (not lots) used when the broker supplies no freeze quantity for the contract. An order above the limit is refused, and a larger quantity is split into orders of whole lots at most the limit. Index names are matched as a prefix of the contract symbol, longest name first. The NSE table applies to any contract whose symbol starts with one of its names; the BSE tables apply by the symbol's suffix (CE or PE for options, FUT for futures). There is no daily source for these limits: a revision ships as an update to this file. Today's Python copy is flinttrade_engine.qty_freeze; a test in packages/core/native keeps the two equal until Python calls this table.",
+ "nse_index": {
+  "effective_from": "2026-12-01",
+  "citation": "NSE/FAOP/77683",
+  "units": {"NIFTY": 1800, "BANKNIFTY": 600, "FINNIFTY": 1200, "MIDCPNIFTY": 2800, "NIFTYNXT50": 600, "NIFTYFPI": 8500}
+ },
+ "bse_index_options": {
+  "effective_from": null,
+  "citation": "BSE notices 20230621-48, 20230526-54 and 20231201-16",
+  "units": {"SENSEX": 1000, "BANKEX": 900, "SENSEX50": 1800}
+ },
+ "bse_index_futures": {
+  "effective_from": null,
+  "citation": "BSE notices 20230621-48, 20230526-54 and 20231201-16",
+  "units": {"SENSEX": 500, "BANKEX": 600, "SENSEX50": 1800}
+ }
+}
