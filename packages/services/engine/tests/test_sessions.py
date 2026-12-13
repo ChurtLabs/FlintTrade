@@ -402,6 +402,10 @@ class TestCasRevisionBoundary:
         for path in root.rglob("*.rs"):
             if any(part in {"target", ".git"} for part in path.parts):
                 continue
+            # flinttrade-core's nse_cash_phase under crates/ takes the date; it is
+            # not the ticks helper, and the core does not depend on the ticks crate.
+            if path.relative_to(root).parts[0] == "crates":
+                continue
             if path.name == "session.rs":
                 continue
             # flinttrade-core's own dated clock shares the name; it is not the tick helper.

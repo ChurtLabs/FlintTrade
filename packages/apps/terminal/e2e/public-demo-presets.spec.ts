@@ -149,9 +149,22 @@ test("anonymous public preview saves, restores and safely exchanges app-local la
     const afterReset = await page.evaluate(() => Object.fromEntries(Object.entries(localStorage).filter(([key]) => !key.startsWith("flinttrade:app-layouts:v1:"))));
     // Newly mounted default charts may add presentation preferences; the real
     // widget-usage metric advances, but existing records must not be deleted.
+    // The default chart re-applies its saved view in a pane of a new width, so
+    // the left edge of its visible range moves with the bar spacing; the rest
+    // of that record must survive the reset unchanged.
     expect(Object.keys(afterReset)).toEqual(expect.arrayContaining(Object.keys(nonLayouts)));
+    const chartView = "flinttrade:chart:view-state:v1";
     for (const [key, value] of Object.entries(nonLayouts)) {
-      if (key !== "flinttrade:skill") expect(afterReset[key], key).toBe(value);
+      if (key !== "flinttrade:skill" && key !== chartView) expect(afterReset[key], key).toBe(value);
+    }
+    if (chartView in nonLayouts) {
+      const before = JSON.parse(nonLayouts[chartView]);
+      const after = JSON.parse(afterReset[chartView]);
+      expect(after.visibleLogicalRange.to, chartView).toBe(before.visibleLogicalRange?.to);
+      expect(after.visibleLogicalRange.from).toBeLessThan(after.visibleLogicalRange.to);
+      delete before.visibleLogicalRange;
+      delete after.visibleLogicalRange;
+      expect(after, chartView).toEqual(before);
     }
     const previousSkill = JSON.parse(nonLayouts["flinttrade:skill"]);
     const nextSkill = JSON.parse(afterReset["flinttrade:skill"]);
