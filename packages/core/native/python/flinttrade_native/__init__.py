@@ -5,6 +5,20 @@ crate ``flinttrade-core`` and points the Python callers here, one module at a ti
 Everything crosses the boundary as codes, strings and plain numbers.
 """
 
-from flinttrade_native._native import CORE_VERSION, codes, exchange_is_quote_only, opposite_side
+from flinttrade_native._native import (
+    CORE_VERSION,
+    broker_map,
+    broker_operations,
+    codes,
+    exchange_is_quote_only,
+    opposite_side,
+)
 
-__all__ = ["CORE_VERSION", "codes", "exchange_is_quote_only", "opposite_side"]
+__all__ = [
+    "CORE_VERSION",
+    "broker_map",
+    "broker_operations",
+    "codes",
+    "exchange_is_quote_only",
+    "opposite_side",
+]

@@ -19,6 +19,7 @@
 //!   [`rust_decimal::Decimal`]; times carry IST explicitly ([`ist`]).
 //!   Floats appear only in statistical maths such as option Greeks.
 
+pub mod brokers;
 pub mod codes;
 pub mod ist;
 

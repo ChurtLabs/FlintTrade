@@ -49,11 +49,25 @@ Phase 1 moves FlintTrade's pure logic (sessions, instruments, option maths, orde
 
 Where today's copies disagree with each other, or with an exchange's own rules, the Rust version follows the exchange and the difference goes in the register below. Phase 1 is finished only when the register is empty or each entry is signed off.
 
+### Broker field mappings
+
+`flinttrade_core::brokers` holds one module per broker FlintTrade serves (Dhan, Upstox, Kotak Neo, INDmoney, Delta Exchange). Each translates FlintTrade's codes to and from the broker's own field values: exchange and segment, side, product, order type, validity, option kind, order status, instrument tokens and keys, quantities and error kinds. Every `to_*` and `from_*` function is total and fails closed: an unknown broker value is a `BrokerMapError` with a stable code, never a guess. Instrument data such as lot size is an argument. Quantities go to every broker in units, and a derivative quantity must be a whole number of lots. `brokers::wire` is the string boundary that `flinttrade_native.broker_map` and the vector tests use. Vectors are recorded by `scripts/record_core_vectors/brokers.py` into `crates/core/tests/vectors/brokers/`. A case where Rust deliberately differs from today's adapter names its register row below.
+
 ### Known-failures register
 
 | Module | What differs | Source of truth | Status |
 | --- | --- | --- | --- |
-| None yet | | | |
+| brokers (`brokers-raw-passthrough`) | Delta Exchange (and other adapters' fallbacks): a broker value the adapter does not know is passed through as if it were a FlintTrade code. Rust refuses it. | The broker's API documentation | open |
+| brokers (`delta-order-type`) | Delta Exchange: any stop (take-profit included), or an unknown order type with a stop, reads as SL. Rust accepts only `stop_loss_order` on a limit or market order. | Delta Exchange API documentation | open |
+| brokers (`delta-symbol-prefix`) | Delta Exchange: any `EXCHANGE:` prefix is stripped from a symbol. Rust accepts only `CRYPTO:`. | FlintTrade's own symbol format | open |
+| brokers (`dhan-index-segment`) | Dhan: `IDX_I` is read back as NSE_INDEX, BSE indices too. Rust refuses `IDX_I` as ambiguous and reads indices from the scrip master's exchange and segment. | Dhan scrip master and API documentation | open |
+| brokers (`dhan-option-kind-blank`) | Dhan: an unrecognised `drvOptionType` silently becomes blank (not an option). Rust refuses it. | Dhan scrip master | open |
+| brokers (`dhan-statuses`) | Dhan: `PART_TRADED` and `CONFIRM` fall to UNKNOWN in the shared status normaliser. Rust maps them to PARTIALLY_FILLED and TRIGGER_PENDING. | Dhan API documentation | open |
+| brokers (`indmoney-scrip-prefix`) | INDmoney: an unknown scrip-code prefix is passed through as the exchange. Rust refuses it. | INDmoney API documentation | open |
+| brokers (`indmoney-statuses`) | INDmoney: INITIATED, QUEUED, PROCESSING, MODIFIED and SL-PENDING fall to UNKNOWN. Rust maps them to OPEN and TRIGGER_PENDING, as the adapter's own attempt states do. | INDmoney API documentation | open |
+| brokers (`mtf-read-as-nrml`) | Kotak Neo and Upstox: product MTF is read back as NRML. Rust reads MTF, which FlintTrade has. | The brokers' API documentation | open |
+| brokers (`oms-open-pending`) | Kotak Neo and Upstox: `open pending` falls to UNKNOWN. Rust maps it to OPEN, as the Kotak Neo adapter's own active set does. | The brokers' API documentation | open |
+| brokers (`shared-status-aliases`) | All brokers: the shared status normaliser accepts every broker's aliases for every broker (Kotak Neo `partial`, Upstox `traded`). Rust accepts only each broker's own documented statuses. | The brokers' API documentation | open |
 
 ## Golden contracts
 

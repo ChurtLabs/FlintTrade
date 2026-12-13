@@ -8,7 +8,7 @@
 use std::path::Path;
 
 /// Error types whose `Display` is a diagnostic, not UI text.
-const DIAGNOSTICS: &[&str] = &["UnknownCode"];
+const DIAGNOSTICS: &[&str] = &["UnknownCode", "BrokerMapError"];
 
 fn rust_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
     for entry in std::fs::read_dir(dir).expect("read src") {
