@@ -24,7 +24,7 @@ pytestmark = pytest.mark.unit
 ROOT = Path(__file__).resolve().parents[4]
 VECTORS = ROOT / "crates" / "core" / "tests" / "vectors" / "brokers"
 RECORDER = ROOT / "scripts" / "record_core_vectors" / "brokers.py"
-BROKERS = ["dhan", "upstox", "kotakneo", "indmoney", "deltaexchange"]
+BROKERS = ["dhan", "upstox", "kotakneo", "indmoney", "deltaexchange", "groww"]
 
 
 def _load(broker: str) -> dict[str, Any]:
@@ -88,5 +88,26 @@ def test_unknown_values_fail_closed_with_a_stable_code() -> None:
         flinttrade_native.broker_map("dhan", "order_status", ["SOMETHING_NEW", "0", "0"])
     assert error.value.args[:2] == ("unknown_status", "dhan")
     with pytest.raises(ValueError) as error:
+        flinttrade_native.broker_map("groww", "order_status", ["traded", "0", "0"])
+    assert error.value.args[:2] == ("unknown_status", "groww")
+    with pytest.raises(ValueError) as error:
+        flinttrade_native.broker_map("groww", "to_exchange", ["MCX"])
+    assert error.value.args[:2] == ("unsupported_exchange", "groww")
+    with pytest.raises(ValueError) as error:
         flinttrade_native.broker_map("nobody", "order_status", ["OPEN", "0", "0"])
     assert error.value.args[0] == "unknown_broker"
+
+
+def test_groww_reads_only_its_documented_values() -> None:
+    assert flinttrade_native.broker_map("groww", "to_exchange", ["NFO"]) == ["NSE", "FNO"]
+    assert flinttrade_native.broker_map("groww", "from_exchange", ["bse", "fno"]) == ["BFO"]
+    assert flinttrade_native.broker_map("groww", "to_order_type", ["SL-M"]) == ["SL_M"]
+    assert flinttrade_native.broker_map("groww", "order_status", ["ACKED", "10", "4"]) == ["PARTIALLY_FILLED"]
+    for op, value, code in (
+        ("from_product", "MARGIN", "unknown_product"),
+        ("from_order_type", "SLM", "unknown_order_type"),
+        ("to_validity", "IOC", "unsupported_validity"),
+    ):
+        with pytest.raises(ValueError) as error:
+            flinttrade_native.broker_map("groww", op, [value])
+        assert error.value.args[0] == code
