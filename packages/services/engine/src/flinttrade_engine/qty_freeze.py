@@ -50,6 +50,7 @@ from pathlib import Path
 
 import duckdb
 import flinttrade_native._native as native
+
 from flinttrade_core.instrument_lots import missing_lot_refusal
 
 logger = logging.getLogger("flinttrade.engine.qty_freeze")

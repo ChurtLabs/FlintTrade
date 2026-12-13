@@ -55,6 +55,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Iterable, Mapping
 
 import flinttrade_native._native as native
+
 from flinttrade_core.exceptions import BrokerError
 
 if TYPE_CHECKING:
@@ -350,14 +351,6 @@ def _whole_quantities(quantity: Any, filled_quantity: Any) -> tuple[int, int]:
     if any(abs(part) >= 2**62 for part in whole):
         return 0, 0
     return whole
-    try:
-        requested = float(quantity)
-        filled = float(filled_quantity)
-    except Exception:
-        return canonical
-    if math.isfinite(requested) and math.isfinite(filled) and 0 < filled < requested:
-        return "PARTIALLY_FILLED"
-    return canonical
 
 
 def _qty(row: Mapping[str, Any], key: str = "quantity") -> float:

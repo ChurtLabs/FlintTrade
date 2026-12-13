@@ -28,6 +28,7 @@ import time
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 import flinttrade_native._native as native
+
 from flinttrade_core.instrument_lots import (
     lot_size_from_master,
     lot_unknown_message as lot_size_unknown_message,  # noqa: F401
