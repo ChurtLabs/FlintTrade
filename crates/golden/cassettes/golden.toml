@@ -1,0 +1,8 @@
+# Rules for values that move between runs. Times, ids, tokens and
+# recovery codes are masked already; list here only what is left.
+# A path is dotted keys; `*` is any one key or index, `**` any depth.
+
+# Health reports live host load. Compare which checks exist, not their numbers.
+[[rule]]
+route = "GET /api/v1/health"
+shape = ["cpu", "disk", "memory", "network"]

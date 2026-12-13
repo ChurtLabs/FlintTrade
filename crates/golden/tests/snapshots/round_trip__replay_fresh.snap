@@ -1,0 +1,10 @@
+---
+source: crates/golden/tests/round_trip.rs
+expression: report.render()
+---
+ok   #0 POST /api/auth/login
+ok   #1 GET /api/me
+ok   #2 GET /api/quote
+ok   #3 WS /ws
+
+4 same, 0 different, 0 skipped, 0 ignored

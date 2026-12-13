@@ -1,0 +1,19 @@
+---
+source: crates/golden/tests/round_trip.rs
+expression: report.render()
+---
+ok   #0 POST /api/auth/login
+DIFF #1 GET /api/me
+       --- recorded
+       +++ replayed
+       @@ -3,5 +3,5 @@
+        
+        {
+          "server_time": "<datetime>",
+       -  "user": "demo"
+       +  "user": "someone-else"
+        }
+ok   #2 GET /api/quote
+ok   #3 WS /ws
+
+3 same, 1 different, 0 skipped, 0 ignored
