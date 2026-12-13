@@ -1,5 +1,5 @@
 [package]
-name = "flint-golden"
+name = "flinttrade-golden"
 description = "Records the HTTP and WebSocket exchanges of today's backend and replays them against a backend to check it answers the same"
 version.workspace = true
 edition.workspace = true

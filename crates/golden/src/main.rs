@@ -1,4 +1,4 @@
-//! `flint-golden`: record and replay golden contracts. See the library docs.
+//! `flinttrade-golden`: record and replay golden contracts. See the library docs.
 #![allow(
     clippy::print_stdout,
     reason = "a command-line tool reports on standard output"
@@ -12,12 +12,15 @@ use std::time::Duration;
 use anyhow::{Result, anyhow};
 use clap::{Parser, Subcommand};
 
-use flint_golden::cassette::{self, Kind};
-use flint_golden::normalize::Rules;
-use flint_golden::{record, replay};
+use flinttrade_golden::cassette::{self, Kind};
+use flinttrade_golden::normalize::Rules;
+use flinttrade_golden::{record, replay};
 
 #[derive(Parser)]
-#[command(name = "flint-golden", about = "Record and replay golden contracts")]
+#[command(
+    name = "flinttrade-golden",
+    about = "Record and replay golden contracts"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -76,7 +79,7 @@ async fn main() -> ExitCode {
     match run(Cli::parse()).await {
         Ok(code) => code,
         Err(error) => {
-            eprintln!("flint-golden: {error:#}");
+            eprintln!("flinttrade-golden: {error:#}");
             ExitCode::from(2)
         }
     }

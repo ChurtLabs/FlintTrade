@@ -20,10 +20,10 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::Role;
 
-use flint_golden::cassette::{self, Kind};
-use flint_golden::normalize::Rules;
-use flint_golden::record::{Options as RecordOptions, Recorder};
-use flint_golden::replay::{Options as ReplayOptions, Verdict, replay};
+use flinttrade_golden::cassette::{self, Kind};
+use flinttrade_golden::normalize::Rules;
+use flinttrade_golden::record::{Options as RecordOptions, Recorder};
+use flinttrade_golden::replay::{Options as ReplayOptions, Verdict, replay};
 
 const PASSWORD: &str = "correct-horse-battery";
 

@@ -3,7 +3,7 @@
 # operator, then the reads the desk makes when it opens. Point BASE at the
 # recorder to make a cassette:
 #
-#   flint-golden record --out crates/golden/cassettes/first-run.jsonl &
+#   flinttrade-golden record --out crates/golden/cassettes/first-run.jsonl &
 #   FLINT_GOLDEN_PASSWORD=... BASE=http://127.0.0.1:5199 crates/golden/sessions/first-run.sh
 #
 # Replay needs the same password, as FLINT_GOLDEN_SECRET_PASSWORD, against

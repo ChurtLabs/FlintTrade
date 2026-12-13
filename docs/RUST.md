@@ -9,17 +9,17 @@ Cargo.toml          the workspace
 rust-toolchain.toml Rust 1.99.0, pinned
 deny.toml           cargo-deny policy: licences, advisories, sources
 crates/
-  core/             flint-core: the trading model and its rules, with no input or output
-  golden/           flint-golden: records and replays golden contracts (temporary)
-apps/               flint-desk (the app) and flint-cli, when they land
+  core/             flinttrade-core: the trading model and its rules, with no input or output
+  golden/           flinttrade-golden: records and replays golden contracts (temporary)
+apps/               flinttrade-desk (the app) and flinttrade-cli, when they land
 xtask/              cargo xtask: build, release and check tasks
 ```
 
-More crates join as the migration reaches them: flint-store, flint-brokers, flint-models, flint-backtest, flint-automation, flint-studio, flint-runtime and flint-ui. The PyO3 tick engine in `packages/core/ticks` keeps its own lock until it moves into flint-backtest.
+More crates join as the migration reaches them: flinttrade-store, flinttrade-brokers, flinttrade-models, flinttrade-backtest, flinttrade-automation, flinttrade-studio, flinttrade-runtime and flinttrade-ui. The PyO3 tick engine in `packages/core/ticks` keeps its own lock until it moves into flinttrade-backtest.
 
 ## Rules
 
-- `flint-core` does no input or output. Brokers, feeds, storage, the clock and models reach it through traits.
+- `flinttrade-core` does no input or output. Brokers, feeds, storage, the clock and models reach it through traits.
 - No `unsafe` code. The workspace forbids it.
 - Money and quantities are integer paise and integer lots at the broker and safety boundary, never `f64`.
 - rustfmt, clippy warnings and cargo-deny findings fail CI.
@@ -37,12 +37,12 @@ cargo xtask fmt      # format everything
 
 ## Golden contracts
 
-A Rust route replaces a Python one only when it answers the same way. `flint-golden` checks that. It sits in front of a running backend as a reverse proxy, writes every HTTP request and WebSocket session it carries to a cassette (one JSON object per line), and later sends those requests to another backend and reports every response that differs.
+A Rust route replaces a Python one only when it answers the same way. `flinttrade-golden` checks that. It sits in front of a running backend as a reverse proxy, writes every HTTP request and WebSocket session it carries to a cassette (one JSON object per line), and later sends those requests to another backend and reports every response that differs.
 
 ```bash
-cargo run -p flint-golden -- record --out /tmp/session.jsonl   # proxy :5199 -> :5100
-cargo run -p flint-golden -- show /tmp/session.jsonl
-cargo run -p flint-golden -- replay crates/golden/cassettes/first-run.jsonl --target http://127.0.0.1:5100
+cargo run -p flinttrade-golden -- record --out /tmp/session.jsonl   # proxy :5199 -> :5100
+cargo run -p flinttrade-golden -- show /tmp/session.jsonl
+cargo run -p flinttrade-golden -- replay crates/golden/cassettes/first-run.jsonl --target http://127.0.0.1:5100
 ```
 
 - **Secrets stay out.** Passwords, PINs, API keys and similar request fields become `${secret:<name>}`. Replay reads them from `--secret name=value` or `FLINT_GOLDEN_SECRET_<NAME>`, and skips an exchange whose secret is missing.
