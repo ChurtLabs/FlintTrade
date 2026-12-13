@@ -33,9 +33,9 @@
     "verify:package": "node scripts/verify-electron-package.mjs"
   },
   "dependencies": {
-    "sigstore": "5.0.1",
+    "sigstore": "5.0.2",
     "snappyjs": "0.7.0",
-    "tar": "8.1.5",
+    "tar": "8.1.7",
     "yauzl": "3.4.0"
   },
   "devDependencies": {
@@ -44,13 +44,13 @@
     "@types/node": "26.6.11",
     "@types/snappyjs": "0.7.1",
     "@types/yauzl": "3.4.0",
-    "electron": "45.2.3",
+    "electron": "45.7.0",
     "electron-builder": "26.17.0",
     "electron-builder-squirrel-windows": "26.17.0",
     "esbuild": "0.28.2",
     "typescript": "7.0.2",
     "vitest": "5.1.2",
-    "@noble/hashes": "2.4.0"
+    "@noble/hashes": "2.5.0"
   },
   "build": {
     "electronVersion": "45.2.3",
