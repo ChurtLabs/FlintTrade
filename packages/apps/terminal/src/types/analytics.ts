@@ -71,23 +71,30 @@ export interface OIProfileEntry {
 // --- GEX (new FlintTrade backend shape) ---
 export interface GEXStrike {
   strike: number;
-  call_gex: number;
-  put_gex: number;
-  net_gex: number;
+  /** Null when GEX is not available (see GEXData.unavailable_reason). */
+  call_gex: number | null;
+  put_gex: number | null;
+  net_gex: number | null;
   call_oi: number;
   put_oi: number;
 }
 
 export interface GEXData {
+  /** False when GEX cannot be computed; the GEX figures are then null. */
+  available?: boolean;
+  /** A code: OI_UNIT_UNKNOWN, NO_LOT_SIZE, NO_STRIKES or NOT_COMPUTABLE. */
+  unavailable_reason?: string | null;
+  /** The unit the chain's open interest is in: CONTRACTS, UNITS or UNKNOWN. */
+  oi_unit?: string;
   underlying: string;
   spot_price: number;
   atm_strike: number;
   strikes: GEXStrike[];
   gamma_flip_strike: number | null;
-  dealer_zone: string;
-  total_call_gex: number;
-  total_put_gex: number;
-  net_gex: number;
+  dealer_zone: string | null;
+  total_call_gex: number | null;
+  total_put_gex: number | null;
+  net_gex: number | null;
 }
 
 // --- Gamma Density (DP2) ---
@@ -96,7 +103,8 @@ export interface GammaDensityStrike {
   ce_oi: number;
   pe_oi: number;
   iv: number;
-  density_intraday: number;
+  /** Null when the intraday gamma is not available (no rate or forward). */
+  density_intraday: number | null;
   density_expiry: number;
 }
 
@@ -117,6 +125,8 @@ export interface GammaDensityData {
   dte_days: number;
   peak_intraday_strike: number | null;
   peak_expiry_strike: number | null;
+  /** A code (RATE_NOT_SET, FORWARD_UNAVAILABLE, ...) when intraday density is null. */
+  intraday_unavailable_reason?: string | null;
   intraday_band: GammaExpectedMoveBand;
   expiry_band: GammaExpectedMoveBand;
   strikes: GammaDensityStrike[];
@@ -256,7 +266,8 @@ export interface OIProfileData {
   expiry: string;
   spot_price: number;
   atm_strike: number;
-  max_pain_strike: number;
+  /** Null when max pain is not available (e.g. the feed's OI unit is unknown). */
+  max_pain_strike: number | null;
   strikes: OIProfileStrike[];
   total_ce_oi: number;
   total_pe_oi: number;

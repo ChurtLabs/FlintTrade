@@ -67,6 +67,9 @@ class OptionChainSnapshot:
     spot_price: float = 0.0
     atm_strike: float = 0.0
     strikes: list[StrikeData] = field(default_factory=list)
+    # The unit of the chain's open interest: CONTRACTS, UNITS or UNKNOWN (the
+    # feed did not say). GEX and max pain answer nothing for UNKNOWN.
+    oi_unit: str = "UNKNOWN"
 
     @property
     def total_ce_oi(self) -> int:

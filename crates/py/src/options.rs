@@ -233,6 +233,13 @@ fn options_years_to_expiry(valuation_ms: i64, cutoff_ms: i64) -> PyResult<f64> {
     ))
 }
 
+/// Years for a number of calendar days to expiry (365 to the year), 0 for
+/// zero, negative or non-finite days.
+#[pyfunction]
+fn options_years_from_days(days: f64) -> f64 {
+    expiry::years_from_days(days)
+}
+
 /// Open interest converted with its unit (`CONTRACTS`, `UNITS` or
 /// `UNKNOWN`): `(contracts as a decimal string or None, units or None)`.
 #[pyfunction]
@@ -467,6 +474,7 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(options_normal_cdf, module)?)?;
     module.add_function(wrap_pyfunction!(options_forward, module)?)?;
     module.add_function(wrap_pyfunction!(options_years_to_expiry, module)?)?;
+    module.add_function(wrap_pyfunction!(options_years_from_days, module)?)?;
     module.add_function(wrap_pyfunction!(options_open_interest, module)?)?;
     module.add_function(wrap_pyfunction!(options_broker_oi_unit, module)?)?;
     module.add_function(wrap_pyfunction!(options_gamma_exposure, module)?)?;

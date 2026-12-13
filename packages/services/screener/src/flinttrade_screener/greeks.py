@@ -1,4 +1,4 @@
-"""Native option exposure scaling and local Black–Scholes sensitivities.
+"""Native option exposure scaling and local Black-76 sensitivities.
 
 Inputs are typed option positions and caller-supplied native Greek observations.
 No broker endpoint or symbol inference is used to source missing observations.
@@ -7,10 +7,12 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from statistics import NormalDist
+
+from flinttrade_native.options import options_black76_greeks
 
 from flinttrade_core.broker_client import BrokerClient
 from flinttrade_core.models import OptionGreek
+from flinttrade_core.risk_free_rate import RiskFreeRate
 
 from .lot_sizes import get_lot_size_sync
 
@@ -73,44 +75,20 @@ def apply_position_sign(greek: OptionGreek, position: OptionPosition) -> Positio
 
 
 EXPIRY_TIMES = {"NFO": (15, 30), "BFO": (15, 30), "CDS": (12, 30), "MCX": (23, 30)}
-_STANDARD_NORMAL = NormalDist()
 
 
-def _norm_cdf(x: float) -> float:
-    return _STANDARD_NORMAL.cdf(x)
+def black76_greek(option_type: str, forward: float, strike: float, years: float,
+                  rate: RiskFreeRate, iv: float) -> OptionGreek:
+    """Black-76 Greeks per unit from the native core, as an ``OptionGreek``.
 
-
-def _norm_pdf(x: float) -> float:
-    return _STANDARD_NORMAL.pdf(x)
-
-
-def _option_value(flag: str, spot: float, strike: float, years: float, rate: float, volatility: float) -> float:
-    direction = 1 if flag == "c" else -1
-    if years <= 0 or volatility <= 0 or min(spot, strike) <= 0:
-        return max(direction * (spot - strike), 0)
-    dispersion = volatility * math.sqrt(years)
-    pivot = (math.log(spot / strike) + rate * years) / dispersion
-    upper, lower = pivot + dispersion / 2, pivot - dispersion / 2
-    discounted_strike = strike * math.exp(-rate * years)
-    return direction * (spot * _norm_cdf(direction * upper) - discounted_strike * _norm_cdf(direction * lower))
-
-
-def _bs_greeks(flag: str, S: float, K: float, T: float, r: float, sigma: float) -> OptionGreek:
-    """Derivatives of the local option value; theta/day and vega/IV point."""
-    if min(S, K, T, sigma) <= 0:
-        return OptionGreek(iv=sigma * 100)
-    direction = 1 if flag == "c" else -1
-    root_time = math.sqrt(T)
-    dispersion = sigma * root_time
-    pivot = (math.log(S / K) + r * T) / dispersion
-    upper, lower = pivot + dispersion / 2, pivot - dispersion / 2
-    density = _norm_pdf(upper)
-    time_decay = -S * density * sigma / (2 * root_time)
-    rate_decay = -direction * r * K * math.exp(-r * T) * _norm_cdf(direction * lower)
-    return OptionGreek(delta=round(direction * _norm_cdf(direction * upper), 4),
-                       gamma=round(density / (S * dispersion), 6),
-                       theta=round((time_decay + rate_decay) / 365, 2),
-                       vega=round(S * density * root_time / 100, 2), iv=round(sigma * 100, 2))
+    Unrounded: vega per volatility point, theta per calendar day, rho per
+    rate point; settled (delta 1 or 0) at or after the cut-off. ``iv`` is a
+    decimal and comes back in percent, as observations carry it.
+    """
+    greeks = options_black76_greeks(option_type.upper(), forward, strike, years, rate.rate, iv,
+                                    rate_from=rate.rate_from)
+    return OptionGreek(delta=greeks["delta"], gamma=greeks["gamma"], theta=greeks["theta"],
+                       vega=greeks["vega"], rho=greeks["rho"], iv=iv * 100)
 
 
 class PortfolioGreeks:
@@ -139,7 +117,7 @@ class PortfolioGreeks:
         return None if lot is None else lots * lot
 
     @staticmethod
-    def local_greeks(option_type: str, spot: float, strike: float, time_to_expiry: float,
-                     risk_free_rate: float = 0.07, iv: float = 0.20) -> OptionGreek:
-        return _bs_greeks("c" if option_type.upper() == "CE" else "p", spot, strike,
-                          time_to_expiry, risk_free_rate, iv)
+    def local_greeks(option_type: str, forward: float, strike: float, time_to_expiry: float,
+                     rate: RiskFreeRate, iv: float) -> OptionGreek:
+        """Black-76 Greeks on the forward, discounted at the dated rate."""
+        return black76_greek(option_type, forward, strike, time_to_expiry, rate, iv)

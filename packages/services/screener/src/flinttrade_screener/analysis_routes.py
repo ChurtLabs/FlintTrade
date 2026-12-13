@@ -32,6 +32,9 @@ from datetime import UTC, date, timedelta
 from typing import Any
 
 from flask import Blueprint, current_app, jsonify, request
+from flinttrade_native.options import options_broker_oi_unit
+
+from flinttrade_core.risk_free_rate import current_rate, rate_from_request
 
 from . import broker_registry_reads as broker_reads
 from .gex import calculate_gex
@@ -594,6 +597,7 @@ def _live_option_chain(
                     )
                 )
                 if (normalised := _normalise_live_option_chain(chain)) is not None:
+                    normalised["oi_unit"] = _feed_oi_unit(adapter_id)
                     candidates.append(normalised)
             except Exception as exc:  # noqa: BLE001 - try the next connected read source
                 logger.warning(
@@ -614,6 +618,7 @@ def _live_option_chain(
                     expiry=expiry,
                 )
             )) is not None:
+                normalised["oi_unit"] = "UNKNOWN"  # no documented unit for this path
                 candidates.append(normalised)
         except Exception as exc:  # noqa: BLE001 - try the bridge/sample path
             logger.warning(
@@ -639,6 +644,7 @@ def _live_option_chain(
                 (normalised := _normalise_live_option_chain(chain)) is not None
                 and _chain_has_requested_expiry_identity(normalised, expiry)
             ):
+                normalised["oi_unit"] = "UNKNOWN"  # no documented unit for this path
                 candidates.append(normalised)
         except Exception as exc:  # noqa: BLE001 - any failure degrades to the registry/sample path
             logger.warning(
@@ -672,6 +678,23 @@ def _live_option_chain(
         (chain for chain in candidates if _chain_has_authoritative_snapshot_inputs(chain)),
         None,
     )
+
+
+_OI_UNITS = frozenset({"CONTRACTS", "UNITS", "UNKNOWN"})
+
+
+def _feed_oi_unit(adapter_id: Any) -> str:
+    """The open-interest unit a broker's feed documents (UNKNOWN when it does not)."""
+    try:
+        return options_broker_oi_unit(str(adapter_id).strip().lower())
+    except ValueError:  # not a broker code the core knows
+        return "UNKNOWN"
+
+
+def _chain_oi_unit(chain_data: dict[str, Any]) -> str:
+    """The unit a live chain's open interest is in; UNKNOWN unless its feed says."""
+    unit = chain_data.get("oi_unit")
+    return unit if isinstance(unit, str) and unit in _OI_UNITS else "UNKNOWN"
 
 
 def _authoritative_chain_spot(chain_data: dict[str, Any]) -> float | None:
@@ -782,6 +805,7 @@ def _make_sample_snapshot(
         spot_price=spot,
         atm_strike=spot,
         strikes=strikes,
+        oi_unit="CONTRACTS",  # the sample generator's open interest is in contracts
     )
 
 
@@ -856,6 +880,19 @@ def _chain_lot_size(chain_data: dict[str, Any] | None) -> int | None:
             return int(value)
         return None
     return None
+
+
+def _max_pain_lot_size(
+    symbol: str,
+    exchange: str,
+    chain_data: dict[str, Any] | None,
+    *,
+    used_sample: bool,
+) -> int | None:
+    """Lot size for max pain: the exchange's for live chains, the fallback for samples."""
+    if used_sample:
+        return FALLBACK_LOT_SIZES.get(symbol.strip().upper())
+    return _resolve_gex_lot_size(symbol, exchange, chain_data)
 
 
 def _resolve_gex_lot_size(
@@ -970,7 +1007,9 @@ def gex_endpoint() -> Any:
     # sweep. A per-strike sign change at one fixed spot is not that quantity.
     gamma_flip_strike: float | None = None
     dealer_zone = (
-        "Long Gamma"
+        None
+        if result.total_net_gex is None
+        else "Long Gamma"
         if result.total_net_gex > 0
         else "Short Gamma"
         if result.total_net_gex < 0
@@ -978,7 +1017,9 @@ def gex_endpoint() -> Any:
     )
 
     gex_data = {
-        "available": lot_size is not None and bool(snapshot.strikes),
+        "available": lot_size is not None and result.available,
+        "unavailable_reason": None if result.available else result.unavailable_reason,
+        "oi_unit": result.oi_unit,
         "underlying": symbol,
         "spot_price": spot,
         "atm_strike": atm_strike,
@@ -1014,7 +1055,12 @@ def gamma_density_endpoint() -> Any:
         symbol (str): Underlying symbol (e.g. 'NIFTY').
         exchange (str): Exchange code (e.g. 'NFO').
         expiry (str): Expiry label (ISO ``YYYY-MM-DD`` or ``DDMMMYY``).
-        interest_rate (float): Optional annualised risk-free rate, percent.
+        risk_free_rate (float, optional): A dated rate to use instead of the
+            workspace setting, with ``rate_applies_from`` (ISO date). A bare
+            ``interest_rate`` is refused (``RATE_UNDATED``).
+
+    The intraday gamma is discounted at the workspace's dated 91-day Treasury
+    bill setting; without it the intraday density is null with a reason code.
 
     Returns:
         JSON with the gamma density payload or sample fallback.
@@ -1026,18 +1072,15 @@ def gamma_density_endpoint() -> Any:
         expiry_supplied = any(
             key in body for key in ("expiry", "expiry_date", "expiry_dates", "expiries")
         )
-        interest_rate_pct = _request_number(
-            body,
-            "interest_rate",
-            0.0,
-            minimum=-100.0,
-            maximum=100.0,
-        )
         authoritative_dte = _live_option_days_to_expiry(expiry)
         if authoritative_dte is None:
             raise ValueError("expiry must be a valid bounded future option date")
     except ValueError as exc:
         return jsonify({"status": "error", "message": str(exc)}), 400
+    try:
+        reading = rate_from_request(body)
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": "Invalid request", "code": str(exc)}), 400
 
     spot = 24000.0
     snapshot: OptionChainSnapshot | None = None
@@ -1074,9 +1117,9 @@ def gamma_density_endpoint() -> Any:
 
     dte_days = float(authoritative_dte)
 
-    rate = interest_rate_pct / 100.0
-
-    result = calculate_gamma_density(snapshot, spot=spot, dte_days=dte_days, risk_free_rate=rate)
+    result = calculate_gamma_density(
+        snapshot, spot=spot, dte_days=dte_days, rate=reading.rate, rate_reason=reading.reason
+    )
 
     return jsonify({
         "status": "success",
@@ -1267,7 +1310,10 @@ def vol_surface_endpoint() -> Any:
         chains_by_expiry = _make_sample_chains_by_expiry(spot=spot, expiries=expiries)
         logger.info("VolSurface: using sample data for %s %s", symbol, exchange)
 
-    result = calculate_vol_surface(chains_by_expiry, spot=spot, strike_count=strike_count)
+    reading = current_rate()
+    result = calculate_vol_surface(
+        chains_by_expiry, spot=spot, strike_count=strike_count, rate=reading.rate, rate_reason=reading.reason
+    )
 
     # Shape ``data`` to the terminal's VolSurfaceData contract (the widget read
     # undefined for expiries/days_to_expiry/atm_strike from the raw dataclass,
@@ -1281,6 +1327,7 @@ def vol_surface_endpoint() -> Any:
         "days_to_expiry": result.expiries_dte,
         "iv_matrix": result.iv_matrix,
         "atm_strike": atm_strike,
+        "unavailable_expiries": result.unavailable_expiries,
     }
 
     return jsonify({
@@ -1741,7 +1788,10 @@ def oi_profile_endpoint() -> Any:
         "expiry": expiry,
         "spot_price": spot,
         "atm_strike": snapshot.atm_strike,
-        "max_pain_strike": OIAnalysis.max_pain(snapshot).max_pain_strike,
+        "max_pain_strike": OIAnalysis.max_pain(
+            snapshot,
+            _max_pain_lot_size(symbol, exchange, chain_data, used_sample=used_sample),
+        ).max_pain_strike,
         "strikes": strikes,
         "total_ce_oi": total_ce_oi,
         "total_pe_oi": total_pe_oi,
@@ -1808,8 +1858,10 @@ def max_pain_endpoint() -> Any:
         snapshot = _make_sample_snapshot(symbol=symbol, exchange=exchange, spot=spot)
         logger.info("MaxPain: using sample data for %s %s", symbol, exchange)
 
-    result = OIAnalysis.max_pain(snapshot)
-    available = result.max_pain_strike > 0
+    result = OIAnalysis.max_pain(
+        snapshot,
+        _max_pain_lot_size(symbol, exchange, chain_data, used_sample=used_sample),
+    )
 
     return jsonify({
         "status": "success",
@@ -1819,7 +1871,9 @@ def max_pain_endpoint() -> Any:
         "spot": spot,
         "is_sample_data": used_sample,
         "data": {
-            "available": available,
+            "available": result.available,
+            "unavailable_reason": result.unavailable_reason,
+            "oi_unit": snapshot.oi_unit,
             "max_pain_strike": result.max_pain_strike,
             "total_loss_at_max_pain": result.total_loss_at_max_pain,
             "strike_losses": result.strike_losses,
@@ -2299,6 +2353,7 @@ def _snapshot_from_registry_data(
         spot_price=spot,
         atm_strike=spot,
         strikes=strike_data_list,
+        oi_unit=_chain_oi_unit(chain_data),
     )
 
 

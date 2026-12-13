@@ -5,7 +5,13 @@ All tests use synthetic multi-expiry chain data — no API calls required.
 
 from __future__ import annotations
 
+from datetime import date
+
 import pytest
+from flinttrade_core.risk_free_rate import RATE_NOT_SET, RiskFreeRate
+
+# A dated test rate; production reads the 91-day T-bill setting.
+RATE = RiskFreeRate(0.05, date(2026, 1, 1))
 
 
 # ---------------------------------------------------------------------------
@@ -58,19 +64,19 @@ class TestVolSurfaceStructure:
     def test_result_has_strikes(self):
         from flinttrade_screener.vol_surface import calculate_vol_surface
         chains = _make_multi_expiry()
-        result = calculate_vol_surface(chains, spot=24000.0)
+        result = calculate_vol_surface(chains, spot=24000.0, rate=RATE)
         assert len(result.strikes) > 0
 
     def test_result_has_expiries(self):
         from flinttrade_screener.vol_surface import calculate_vol_surface
         chains = _make_multi_expiry()
-        result = calculate_vol_surface(chains, spot=24000.0)
+        result = calculate_vol_surface(chains, spot=24000.0, rate=RATE)
         assert len(result.expiries_dte) == 3
 
     def test_expiries_sorted_ascending(self):
         from flinttrade_screener.vol_surface import calculate_vol_surface
         chains = _make_multi_expiry()
-        result = calculate_vol_surface(chains, spot=24000.0)
+        result = calculate_vol_surface(chains, spot=24000.0, rate=RATE)
         dtes = result.expiries_dte
         assert dtes == sorted(dtes)
 
@@ -78,7 +84,7 @@ class TestVolSurfaceStructure:
         """iv_matrix should have shape [n_expiries][n_strikes]."""
         from flinttrade_screener.vol_surface import calculate_vol_surface
         chains = _make_multi_expiry()
-        result = calculate_vol_surface(chains, spot=24000.0)
+        result = calculate_vol_surface(chains, spot=24000.0, rate=RATE)
         n_expiries = len(result.expiries_dte)
         n_strikes = len(result.strikes)
         assert len(result.iv_matrix) == n_expiries
@@ -88,13 +94,13 @@ class TestVolSurfaceStructure:
     def test_atm_ivs_count_matches_expiries(self):
         from flinttrade_screener.vol_surface import calculate_vol_surface
         chains = _make_multi_expiry()
-        result = calculate_vol_surface(chains, spot=24000.0)
+        result = calculate_vol_surface(chains, spot=24000.0, rate=RATE)
         assert len(result.atm_ivs) == len(result.expiries_dte)
 
     def test_expiry_labels_match_expiries(self):
         from flinttrade_screener.vol_surface import calculate_vol_surface
         chains = _make_multi_expiry()
-        result = calculate_vol_surface(chains, spot=24000.0)
+        result = calculate_vol_surface(chains, spot=24000.0, rate=RATE)
         assert len(result.expiry_labels) == len(result.expiries_dte)
         assert "26MAR26" in result.expiry_labels
 
@@ -110,7 +116,7 @@ class TestVolSurfaceIVValues:
     def test_iv_values_are_positive(self):
         from flinttrade_screener.vol_surface import calculate_vol_surface
         chains = _make_multi_expiry()
-        result = calculate_vol_surface(chains, spot=24000.0)
+        result = calculate_vol_surface(chains, spot=24000.0, rate=RATE)
         for row in result.iv_matrix:
             for iv in row:
                 assert iv >= 0, f"IV should be non-negative, got {iv}"
@@ -118,7 +124,7 @@ class TestVolSurfaceIVValues:
     def test_atm_ivs_positive(self):
         from flinttrade_screener.vol_surface import calculate_vol_surface
         chains = _make_multi_expiry()
-        result = calculate_vol_surface(chains, spot=24000.0)
+        result = calculate_vol_surface(chains, spot=24000.0, rate=RATE)
         for atm_iv in result.atm_ivs:
             assert atm_iv > 0
 
@@ -126,7 +132,7 @@ class TestVolSurfaceIVValues:
         """Longer expiries should have higher base IV (normal term structure)."""
         from flinttrade_screener.vol_surface import calculate_vol_surface
         chains = _make_multi_expiry()
-        result = calculate_vol_surface(chains, spot=24000.0)
+        result = calculate_vol_surface(chains, spot=24000.0, rate=RATE)
         # Our synthetic data has iv_base 14, 16, 18 for near, mid, far
         atm_ivs = result.atm_ivs
         assert atm_ivs[0] < atm_ivs[-1], "Near expiry ATM IV should be less than far expiry"
@@ -134,7 +140,7 @@ class TestVolSurfaceIVValues:
     def test_strike_count_limit_applied(self):
         from flinttrade_screener.vol_surface import calculate_vol_surface
         chains = _make_multi_expiry()
-        result = calculate_vol_surface(chains, spot=24000.0, strike_count=10)
+        result = calculate_vol_surface(chains, spot=24000.0, strike_count=10, rate=RATE)
         assert len(result.strikes) <= 10
 
 
@@ -144,29 +150,39 @@ class TestVolSurfaceIVValues:
 
 
 class TestBlack76IV:
-    """Test the internal Black-76 IV bisection solver."""
+    """The native Black-76 IV solver, as the surface calls it."""
 
     def test_iv_solver_atm_option(self):
-        from flinttrade_screener.vol_surface import _black76_iv, _black76_call
+        from flinttrade_native.options import options_black76_price
+        from flinttrade_screener.vol_surface import implied_volatility_pct
         # For ATM option, IV should round-trip
         iv = 0.20  # 20%
-        price = _black76_call(F=24000, K=24000, T=30 / 365, sigma=iv)
-        recovered_iv = _black76_iv(price, F=24000, K=24000, T=30 / 365)
-        assert recovered_iv == pytest.approx(iv, abs=0.005)
+        price = options_black76_price("CE", 24000, 24000, 30 / 365, RATE.rate, iv, rate_from=RATE.rate_from)
+        recovered_iv, reason = implied_volatility_pct("CE", price, 24000, 24000, 30 / 365, RATE)
+        assert reason is None
+        assert recovered_iv == pytest.approx(20.0, abs=1e-6)
 
-    def test_iv_solver_zero_time_returns_zero(self):
-        from flinttrade_screener.vol_surface import _black76_iv
-        iv = _black76_iv(100.0, F=24000, K=24000, T=0)
-        assert iv == 0.0
+    def test_iv_solver_zero_time_answers_no_iv(self):
+        from flinttrade_screener.vol_surface import implied_volatility_pct
+        iv, reason = implied_volatility_pct("CE", 100.0, 24000, 24000, 0.0, RATE)
+        assert iv is None
+        assert reason == "EXPIRED"
 
-    def test_iv_solver_zero_price_returns_zero(self):
-        from flinttrade_screener.vol_surface import _black76_iv
-        iv = _black76_iv(0.0, F=24000, K=24000, T=30 / 365)
-        assert iv == 0.0
+    def test_iv_solver_zero_price_answers_no_iv(self):
+        from flinttrade_screener.vol_surface import NO_PRICE, implied_volatility_pct
+        iv, reason = implied_volatility_pct("CE", 0.0, 24000, 24000, 30 / 365, RATE)
+        assert iv is None
+        assert reason == NO_PRICE
+
+    def test_iv_solver_price_above_bound_answers_no_iv(self):
+        from flinttrade_screener.vol_surface import implied_volatility_pct
+        iv, reason = implied_volatility_pct("CE", 1e6, 24000, 24000, 30 / 365, RATE)
+        assert iv is None
+        assert reason == "ABOVE_UPPER_BOUND"
 
     def test_black76_call_price_positive(self):
-        from flinttrade_screener.vol_surface import _black76_call
-        price = _black76_call(F=24000, K=24000, T=30 / 365, sigma=0.15)
+        from flinttrade_native.options import options_black76_price
+        price = options_black76_price("CE", 24000, 24000, 30 / 365, RATE.rate, 0.15, rate_from=RATE.rate_from)
         assert price > 0
 
 
@@ -180,20 +196,20 @@ class TestVolSurfaceEdgeCases:
 
     def test_empty_chains_returns_empty(self):
         from flinttrade_screener.vol_surface import calculate_vol_surface
-        result = calculate_vol_surface({}, spot=24000.0)
+        result = calculate_vol_surface({}, spot=24000.0, rate=RATE)
         assert result.strikes == []
         assert result.iv_matrix == []
 
     def test_zero_spot_returns_empty(self):
         from flinttrade_screener.vol_surface import calculate_vol_surface
         chains = _make_multi_expiry()
-        result = calculate_vol_surface(chains, spot=0.0)
+        result = calculate_vol_surface(chains, spot=0.0, rate=RATE)
         assert result.strikes == []
 
     def test_single_expiry_works(self):
         from flinttrade_screener.vol_surface import calculate_vol_surface
         chains = {"26MAR26": _make_chain_data(dte=7)}
-        result = calculate_vol_surface(chains, spot=24000.0)
+        result = calculate_vol_surface(chains, spot=24000.0, rate=RATE)
         assert len(result.expiries_dte) == 1
         assert len(result.iv_matrix) == 1
 
@@ -210,6 +226,45 @@ class TestVolSurfaceEdgeCases:
                 ],
             }
         }
-        result = calculate_vol_surface(chain, spot=24000.0)
+        result = calculate_vol_surface(chain, spot=24000.0, rate=RATE)
         # Surface should be built even without pre-computed IVs
         assert len(result.strikes) > 0
+
+    def test_fallback_solves_on_the_parity_forward(self):
+        """Missing IVs are solved on the put-call parity forward."""
+        from flinttrade_screener.vol_surface import calculate_vol_surface
+        chain = {
+            "26MAR26": {
+                "dte": 15,
+                "spot": 24000.0,
+                "strikes": [
+                    {"strike": 24000, "ce_ltp": 200.0, "pe_ltp": 210.0, "ce_iv": 0, "pe_iv": 0},
+                    {"strike": 24100, "ce_ltp": 150.0, "pe_ltp": 250.0, "ce_iv": 0, "pe_iv": 0},
+                ],
+            }
+        }
+        result = calculate_vol_surface(chain, spot=24000.0, rate=RATE)
+        assert result.atm_ivs[0] is not None
+        assert result.atm_ivs[0] > 0
+        assert result.unavailable_expiries == []
+
+    def test_missing_ivs_without_rate_answer_rate_not_set(self):
+        """With no rate the missing IVs cannot be solved; the expiry is not available."""
+        from flinttrade_screener.vol_surface import calculate_vol_surface
+        chain = {
+            "26MAR26": {
+                "dte": 15,
+                "spot": 24000.0,
+                "strikes": [
+                    {"strike": 24000, "ce_ltp": 200.0, "pe_ltp": 210.0, "ce_iv": 0, "pe_iv": 0},
+                ],
+            }
+        }
+        result = calculate_vol_surface(chain, spot=24000.0, rate=None, rate_reason=RATE_NOT_SET)
+        assert result.strikes == []
+        assert result.unavailable_expiries == ["26MAR26"]
+
+    def test_broker_ivs_need_no_rate(self):
+        from flinttrade_screener.vol_surface import calculate_vol_surface
+        result = calculate_vol_surface(_make_multi_expiry(), spot=24000.0, rate=None)
+        assert len(result.expiries_dte) == 3
