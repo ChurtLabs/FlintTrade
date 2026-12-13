@@ -4,8 +4,6 @@
  * Shows all connected accounts from brokerStore. Clicking an account sets it as
  * the active account and invalidates all TanStack Query caches so fresh data
  * loads for the new account context.
- *
- * Placed between the connection status indicator and market status badge in TopBar.
  */
 
 import { useId } from "react";

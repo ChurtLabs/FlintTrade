@@ -8,7 +8,7 @@ import { APP_PRESETS, buildAppPreset, readAppLayouts, removeAppLayout, saveAppLa
 import { appWidgetFactory } from "@/layout/appWidgetFactory";
 import { createWorkspaceApi, renderWorkspaceTabExtras, renderWorkspaceTabSetExtras } from "@/layout/flexLayoutAdapter";
 import { useThemeStore } from "@/stores/themeStore";
-import { useLayoutStatusStore } from "@/stores/layoutStatusStore";
+import { releaseLayoutStatus, useLayoutStatusStore } from "@/stores/layoutStatusStore";
 import { useCanonicalScopeKey } from "@/services/canonicalData";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -247,12 +247,12 @@ export default function UnifiedAppRoute({ app, active = true }: { app: AppId; ac
     } catch (e) { setError(String(e)); }
   }, [active, app, openLayouts.selected, refreshSaved]);
   useEffect(() => {
-    if (!active) { useLayoutStatusStore.setState({ saved: null }); return; }
+    if (!active) { releaseLayoutStatus(app); return; }
     let saved: IJsonModel | undefined;
     try { saved = readAppLayouts(app)[openLayouts.selected]; } catch { saved = undefined; }
-    useLayoutStatusStore.setState({ saved: sameLayout(saved, wideJson(model)) });
+    useLayoutStatusStore.setState({ app, saved: sameLayout(saved, wideJson(model)) });
   }, [active, app, model, revision, openLayouts.selected, savedNames]);
-  useEffect(() => () => useLayoutStatusStore.setState({ saved: null }), []);
+  useEffect(() => () => releaseLayoutStatus(app), [app]);
   useEffect(() => {
     if (!active) return;
     const openPicker = (event: globalThis.KeyboardEvent) => {

@@ -23,9 +23,9 @@ export interface StripFreshness {
 
 const STRIP_QUOTES = [
   { source: "NIFTY 50", label: "NIFTY 50", hide: "" },
-  { source: "SENSEX", label: "SENSEX", hide: "" },
-  { source: "BANK NIFTY", label: "BANK NIFTY", hide: "max-[1280px]:hidden" },
-  { source: "VIX", label: "INDIA VIX", hide: "max-[1440px]:hidden" },
+  { source: "SENSEX", label: "SENSEX", hide: "max-[1360px]:hidden" },
+  { source: "BANK NIFTY", label: "BANK NIFTY", hide: "max-[1441px]:hidden" },
+  { source: "VIX", label: "INDIA VIX", hide: "max-[1441px]:hidden" },
 ] as const;
 
 export function istClock(at: number): string {
@@ -81,14 +81,13 @@ function Quote({ label, tick, dim, plain, className }: { label: string; tick: Ws
   const change = tick?.change ?? null;
   const pct = tick?.pct ?? null;
   const tone = plain || change === null || change === 0 ? "" : change > 0 ? "text-profit" : "text-loss";
+  const price = ltp === null ? "—" : ltp.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   return (
-    <span className={cn("flex shrink-0 items-baseline gap-1.5 whitespace-nowrap", className)} data-testid="market-strip-quote">
+    <span className={cn("flex shrink-0 items-baseline gap-1.5 whitespace-nowrap", className)} aria-label={`${label}: ${price}`} data-testid="market-strip-quote">
       <span className="text-xs font-medium text-text-secondary">{label}</span>
-      <span className={cn("font-mono text-[13px] tabular-nums", dim ? "text-text-muted" : "text-text-primary")}>
-        {ltp === null ? "—" : ltp.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-      </span>
+      <span className={cn("font-mono text-[13px] tabular-nums", dim ? "text-text-muted" : "text-text-primary")}>{price}</span>
       {change !== null ? (
-        <span className={cn("font-mono text-[13px] tabular-nums max-[1440px]:hidden", dim ? "text-text-muted" : tone)}>{signed(change)}</span>
+        <span className={cn("font-mono text-[13px] tabular-nums max-[1441px]:hidden", dim ? "text-text-muted" : tone)}>{signed(change)}</span>
       ) : null}
       {pct !== null ? (
         <span className={cn("font-mono text-[13px] tabular-nums", dim ? "text-text-muted" : tone)}>{signed(pct)}%</span>
@@ -125,7 +124,7 @@ export default function MarketStrip() {
       >
         <span aria-live="polite">{strip.word}</span>
         {strip.detail ? (
-          <span className={cn("font-mono tabular-nums", !strip.detailAlwaysVisible && "max-[1280px]:hidden")}> · {strip.detail}</span>
+          <span className={cn("font-mono tabular-nums", !strip.detailAlwaysVisible && "max-[1281px]:hidden")}> · {strip.detail}</span>
         ) : null}
       </span>
     </div>

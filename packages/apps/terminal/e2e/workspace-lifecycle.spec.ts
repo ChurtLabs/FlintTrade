@@ -5,7 +5,7 @@ import { openApp, seedExploreDemoSession } from "./helpers";
 // backend preset editor. The endpoint stays UNREGISTERED: any reuse is fatal.
 const LAYOUT_KEY = "flinttrade:app-layouts:v1:terminal";
 
-test("creates, clones, switches, and restores two canonical workspaces", async ({ page, syntheticApi }) => {
+test("opens, saves, duplicates, renames, switches and restores layout tabs", async ({ page, syntheticApi }) => {
   await seedExploreDemoSession(page);
   // Explore probes advisor status and the Mode menu reads
   // Live-arm status. `useAdvisorLlmStatus` refetches on every mount
@@ -47,47 +47,83 @@ test("creates, clones, switches, and restores two canonical workspaces", async (
   await page.goto("/trade");
   await expect(page).toHaveURL("http://localhost:5173/terminal");
   const workspace = page.getByRole("region", { name: "Terminal app", exact: true });
-  const preset = workspace.getByRole("combobox", { name: "Terminal preset", exact: true });
-  const restore = workspace.getByRole("combobox", { name: "Restore saved layout", exact: true });
-  await expect(workspace).toBeVisible();
-  // Layout management opens from the app toolbar and stays open until closed.
-  await workspace.getByRole("button", { name: "Layout", exact: true }).click();
-  await expect(preset.locator("option")).toHaveText(["Choose a layout", "Scalper zone", "Volatility trading", "Classic", "Watchlist first", "Market overview", "Chart focus", "Overview", "Trader", "Market watch", "Option scalper", "Multi chart"]);
-  await preset.selectOption("trader");
-  await page.getByTestId("add-widgets").click();
+  const layouts = page.getByRole("tablist", { name: "Layouts", exact: true });
+  const tab = (name: string) => layouts.getByRole("tab", { name, exact: true });
+  const layoutMenu = page.getByRole("menu");
+  const stored = (name: string) => page.evaluate(([key, layout]) => JSON.parse(localStorage.getItem(key)!)[layout], [LAYOUT_KEY, name] as const);
   const catalogue = page.getByRole("dialog", { name: "Terminal widgets", exact: true });
+  await expect(workspace).toBeVisible();
+  await expect(tab("Default")).toHaveAttribute("aria-selected", "true");
+
+  // The "+" menu lists every preset and opens the choice as a new tab.
+  await page.getByTestId("layout-add").click();
+  await expect(layoutMenu.getByRole("menuitem")).toHaveText(["Scalper zone", "Volatility trading", "Classic", "Watchlist first", "Market overview", "Chart focus", "Overview", "Trader", "Market watch", "Option scalper", "Multi chart", "Save layout as…", "Rename", "Duplicate", "Reset to preset", "Import…", "Export"]);
+  await layoutMenu.getByRole("menuitem", { name: "Trader", exact: true }).click();
+  await expect(tab("Trader")).toHaveAttribute("aria-selected", "true");
+  await page.getByTestId("add-widgets").click();
   await catalogue.getByRole("button", { name: "Add Risk", exact: true }).click();
   await expect(workspace.getByText("Risk", { exact: true }).first()).toBeVisible();
-  await workspace.getByRole("textbox", { name: "Layout name", exact: true }).fill("Trading Desk");
-  await workspace.getByRole("button", { name: "Save layout", exact: true }).click();
+  await expect(page.getByTestId("status-layout")).toHaveText("Layout not saved");
+
+  await page.getByTestId("layout-add").click();
+  await layoutMenu.getByRole("menuitem", { name: "Save layout as…", exact: true }).click();
+  const saveAs = page.getByRole("dialog", { name: "Save layout as", exact: true });
+  await saveAs.getByRole("textbox", { name: "Layout name", exact: true }).fill("Trading Desk");
+  await saveAs.getByRole("button", { name: "Save", exact: true }).click();
   await expect(workspace.getByRole("status")).toHaveText("Saved Trading Desk");
-  const original = await page.evaluate(key => JSON.parse(localStorage.getItem(key)!)["Trading Desk"], LAYOUT_KEY);
+  await expect(tab("Trading Desk")).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByTestId("status-layout")).toHaveText("Layout saved");
+  const original = await stored("Trading Desk");
 
-  // Save-as is the clone owner. Prove identity first, then edit only the copy.
-  await workspace.getByRole("textbox", { name: "Layout name", exact: true }).fill("Trading Desk (Copy)");
-  await workspace.getByRole("button", { name: "Save layout", exact: true }).click();
-  expect(await page.evaluate(key => JSON.parse(localStorage.getItem(key)!)["Trading Desk (Copy)"], LAYOUT_KEY)).toEqual(original);
-  await preset.selectOption("options-scalper");
+  // Duplicate is the clone owner. Prove identity first, then edit only the copy.
+  await tab("Trading Desk").click({ button: "right" });
+  await page.getByRole("menu").getByRole("menuitem", { name: "Duplicate", exact: true }).click();
+  await expect(tab("Trading Desk copy")).toHaveAttribute("aria-selected", "true");
+  expect(await stored("Trading Desk copy")).toEqual(original);
+  await page.getByTestId("add-widgets").click();
+  await catalogue.getByRole("button", { name: "Add Option Chain", exact: true }).click();
   await expect(workspace.getByText("Option Chain", { exact: true }).first()).toBeVisible();
-  await workspace.getByRole("button", { name: "Save layout", exact: true }).click();
-  const copy = await page.evaluate(key => JSON.parse(localStorage.getItem(key)!)["Trading Desk (Copy)"], LAYOUT_KEY);
+  await page.getByTestId("layout-add").click();
+  await layoutMenu.getByRole("menuitem", { name: "Save layout as…", exact: true }).click();
+  await expect(saveAs.getByRole("textbox", { name: "Layout name", exact: true })).toHaveValue("Trading Desk copy");
+  await saveAs.getByRole("button", { name: "Save", exact: true }).click();
+  const copy = await stored("Trading Desk copy");
   expect(copy).not.toEqual(original);
-  expect(await page.evaluate(key => JSON.parse(localStorage.getItem(key)!)["Trading Desk"], LAYOUT_KEY)).toEqual(original);
-  await expect(restore.locator("option")).toHaveText(["Restore layout", "Trading Desk", "Trading Desk (Copy)"]);
+  expect(await stored("Trading Desk")).toEqual(original);
 
-  for (const [name, expected, label] of [["Trading Desk", original, "Risk"], ["Trading Desk (Copy)", copy, "Option Chain"], ["Trading Desk", original, "Risk"]] as const) {
-    await restore.selectOption({ label: name });
+  await tab("Trading Desk copy").focus();
+  await page.keyboard.press("F2");
+  const rename = layouts.getByRole("textbox", { name: "Layout name", exact: true });
+  await rename.fill("Options Desk");
+  await rename.press("Enter");
+  await expect(tab("Options Desk")).toHaveAttribute("aria-selected", "true");
+  expect(await stored("Options Desk")).toEqual(copy);
+  expect(await stored("Trading Desk copy")).toBeUndefined();
+
+  for (const [name, expected, label] of [["Trading Desk", original, "Risk"], ["Options Desk", copy, "Option Chain"], ["Trading Desk", original, "Risk"]] as const) {
+    await tab(name).click();
+    await expect(tab(name)).toHaveAttribute("aria-selected", "true");
     await expect(workspace.getByText(label, { exact: true }).first()).toBeVisible();
-    await expect.poll(() => page.evaluate(key => JSON.parse(localStorage.getItem(key)!).Current, LAYOUT_KEY)).toEqual(expected);
+    await expect.poll(() => stored("Current")).toEqual(expected);
   }
   await page.reload();
   await expect(workspace).toBeVisible();
-  await expect(workspace.getByRole("tab", { name: "Risk", exact: true })).toBeVisible();
+  await expect(layouts.getByRole("tab")).toHaveText(["Default", "Trading Desk", "Options Desk"]);
+  await expect(tab("Trading Desk")).toHaveAttribute("aria-selected", "true");
   const persisted = await page.evaluate(key => JSON.parse(localStorage.getItem(key)!), LAYOUT_KEY);
-  expect(Object.keys(persisted).sort()).toEqual(["Current", "Trading Desk", "Trading Desk (Copy)"]);
+  expect(Object.keys(persisted).sort()).toEqual(["Current", "Default", "Options Desk", "Trader", "Trading Desk"]);
   expect(persisted["Trading Desk"]).toEqual(original);
-  expect(persisted["Trading Desk (Copy)"]).toEqual(copy);
+  expect(persisted["Options Desk"]).toEqual(copy);
   expect(persisted.Current).toEqual(original);
+
+  // Export writes the visible layout; importing it back restores the same panels.
+  await page.getByTestId("layout-add").click();
+  const [download] = await Promise.all([page.waitForEvent("download"), layoutMenu.getByRole("menuitem", { name: "Export", exact: true }).click()]);
+  expect(download.suggestedFilename()).toBe("flinttrade-terminal-layout.json");
+  const exported = await download.path();
+  await page.getByLabel("Import app layout", { exact: true }).setInputFiles(exported);
+  await expect(workspace.getByRole("status")).toHaveText("Layout imported.");
+  await expect(workspace.getByText("Risk", { exact: true }).first()).toBeVisible();
   expect(syntheticApi.callCount("GET", "/ft-api/api/v1/presets/")).toBe(0);
 });
 
@@ -171,25 +207,27 @@ for (const draftMode of ["new", "edit"] as const) {
     await page.goto("/settings#presets");
     await expect(page).toHaveURL("http://localhost:5173/terminal");
     const workspace = page.getByRole("region", { name: "Terminal app", exact: true });
+    const layouts = page.getByRole("tablist", { name: "Layouts", exact: true });
+    const layoutMenu = page.getByRole("menu");
     await expect(workspace).toBeVisible();
-    await workspace.getByRole("button", { name: "Layout", exact: true }).click();
-    const restore = workspace.getByRole("combobox", { name: "Restore saved layout", exact: true });
-    await expect(restore.locator("option")).toHaveText(["Restore layout", "Synthetic saved layout"]);
+    await expect(page.getByTestId("layout-add")).toHaveCount(1);
+    await page.getByTestId("layout-add").click();
+    await expect(layoutMenu.getByRole("menuitem", { name: "Synthetic saved layout", exact: true })).toBeVisible();
     const before = await page.evaluate(key => JSON.parse(localStorage.getItem(key)!)["Synthetic saved layout"], LAYOUT_KEY);
-    if (draftMode === "edit") await restore.selectOption({ label: "Synthetic saved layout" });
-    else await workspace.getByRole("combobox", { name: "Terminal preset", exact: true }).selectOption("trader");
-    const draftName = `Unsaved ${draftMode} browser draft`;
-    await workspace.getByRole("textbox", { name: "Layout name", exact: true }).fill(draftName);
+    const draftTab = draftMode === "edit" ? "Synthetic saved layout" : "Trader";
+    await layoutMenu.getByRole("menuitem", { name: draftTab, exact: true }).click();
+    await expect(layouts.getByRole("tab", { name: draftTab, exact: true })).toHaveAttribute("aria-selected", "true");
     await page.getByTestId("add-widgets").click();
     const catalogue = page.getByRole("dialog", { name: "Terminal widgets", exact: true });
     await catalogue.getByRole("button", { name: "Add Risk", exact: true }).click();
     const expectDraft = async (): Promise<void> => {
       await expect(workspace).toBeVisible();
-      await expect(workspace.getByRole("textbox", { name: "Layout name", exact: true })).toHaveValue(draftName);
+      await expect(layouts.getByRole("tab", { name: draftTab, exact: true })).toHaveAttribute("aria-selected", "true");
+      await expect(page.getByTestId("status-layout")).toHaveText("Layout not saved");
       await expect(workspace.getByText("Risk", { exact: true }).first()).toBeVisible();
       await expect.poll(() => page.evaluate(key => JSON.stringify(JSON.parse(localStorage.getItem(key)!).Current), LAYOUT_KEY)).toContain('"riskdashboard"');
       const saved = await page.evaluate(key => JSON.parse(localStorage.getItem(key)!), LAYOUT_KEY);
-      expect(saved[draftName]).toBeUndefined();
+      expect(JSON.stringify(saved[draftTab])).not.toContain('"riskdashboard"');
       expect(saved["Synthetic saved layout"]).toEqual(before);
       if (draftMode === "edit") expect(JSON.stringify(saved.Current)).toContain('"watchlist"');
     };

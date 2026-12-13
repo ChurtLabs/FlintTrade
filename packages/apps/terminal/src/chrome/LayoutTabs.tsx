@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -47,6 +47,10 @@ export default function LayoutTabs(props: LayoutTabsProps) {
   const [saveAsName, setSaveAsName] = useState("");
   const tabRefs = useRef(new Map<string, HTMLDivElement>());
   const full = tabs.length >= MAX_OPEN_LAYOUTS;
+
+  useEffect(() => {
+    tabRefs.current.get(selected)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [selected, tabs]);
   const current = tabs.includes(focused) ? focused : selected;
 
   function focusTab(name: string) {
@@ -86,7 +90,7 @@ export default function LayoutTabs(props: LayoutTabsProps) {
 
   return (
     <div className="flex h-full min-w-0 flex-1 items-stretch gap-3" data-testid="layout-tabs">
-      <div role="tablist" aria-label="Layouts" className="flex h-full w-0 min-w-0 flex-1 items-stretch overflow-hidden">
+      <div role="tablist" aria-label="Layouts" className="flex h-full w-0 min-w-[140px] flex-1 items-stretch overflow-hidden">
         {tabs.map((name) => {
           const isSelected = name === selected;
           if (renaming === name) {
