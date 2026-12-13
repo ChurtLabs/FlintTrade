@@ -2,5 +2,24 @@
 //!
 //! This crate holds the trading model and its rules. It does no input or
 //! output: brokers, feeds, storage, the clock and models reach it through
-//! traits that other crates implement. Phase 1 of the migration plan fills it
-//! with the market model, indicators, option maths and data-quality filters.
+//! traits or arguments that other crates supply. Phase 1 of the migration
+//! plan fills it with the market model, indicators, option maths, order
+//! maths and data-quality filters, called from Python through `flint-py`
+//! until the native app takes over.
+//!
+//! Three rules hold for everything in here:
+//!
+//! - **No input or output.** No clock, files, network, threads or OS
+//!   randomness, because the web client runs this crate as WebAssembly.
+//!   Today's date and time are always arguments.
+//! - **Codes, not text.** Sides, products, order types and the rest are
+//!   stable codes ([`codes`]). Display text and number formatting (en-IN)
+//!   live in the UI crates, never here.
+//! - **Decimals, not floats, for money.** Prices and quantities are
+//!   [`rust_decimal::Decimal`]; times carry IST explicitly ([`ist`]).
+//!   Floats appear only in statistical maths such as option Greeks.
+
+pub mod codes;
+pub mod ist;
+
+pub use rust_decimal::Decimal;

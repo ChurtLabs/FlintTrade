@@ -589,6 +589,8 @@ jobs:
         run: cargo nextest run --workspace --all-features --locked --no-tests=pass
       - name: cargo-deny
         run: cargo deny --locked check
+      - name: flint-core builds for WebAssembly (no clock, threads, files or OS randomness)
+        run: cargo build -p flint-core --target wasm32-unknown-unknown --locked
 
   # Electron owns desktop process supervision, renderer isolation and native
   # lifecycle. Exercise the complete Electron suite and a hardened Linux

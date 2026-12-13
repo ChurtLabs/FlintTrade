@@ -1,4 +1,5 @@
 [toolchain]
 channel = "1.99.0"                          # Exact stable release; packages/core/ticks pins the same.
 components = ["rustfmt", "clippy"]
+targets = ["wasm32-unknown-unknown"]            # flint-core also runs in the web client.
 profile = "minimal"

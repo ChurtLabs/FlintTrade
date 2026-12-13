@@ -18,7 +18,9 @@ More crates join as the migration reaches them: flint-store, flint-brokers, flin
 
 ## Rules
 
-- `flint-core` does no input or output. Brokers, feeds, storage, the clock and models reach it through traits.
+- `flint-core` does no input or output. Brokers, feeds, storage, the clock and models reach it through traits or arguments. It builds for `wasm32-unknown-unknown`, so it has no threads, files or OS randomness, and "now" is always passed in.
+- `flint-core` holds codes, never display text. Sides, products and order types are stable codes; the UI turns them into words. A test fails if a core type gains a `Display` impl other than an error diagnostic.
+- Prices and quantities inside `flint-core` are `rust_decimal::Decimal`. Times carry IST (UTC+05:30) explicitly. en-IN number and date formatting lives in the UI, never in the core.
 - No `unsafe` code. The workspace forbids it.
 - Money and quantities are integer paise and integer lots at the broker and safety boundary, never `f64`.
 - rustfmt, clippy warnings and cargo-deny findings fail CI.
@@ -30,6 +32,23 @@ cargo xtask check    # what CI runs: fmt, clippy, tests, cargo-deny, cargo-audit
 cargo xtask lint     # fmt --check and clippy only
 cargo xtask test     # cargo-nextest
 cargo xtask fmt      # format everything
+cargo xtask wasm     # build flint-core for WebAssembly
 ```
 
 `cargo xtask check` needs `cargo-nextest`, `cargo-deny` and `cargo-audit` installed. CI runs the `rust-workspace` job in `test.yml` on any change under `crates/`, `apps/` or `xtask/`, and `supply-chain.yml` runs cargo-audit for the workspace with the reviewed allowlist in `supply-chain/cargo-audit-allowlist.yml`.
+
+## Moving Python logic into flint-core
+
+Phase 1 moves FlintTrade's pure logic (sessions, instruments, option maths, order maths and charges, data-quality filters, indicators, broker mapping) into `flint-core`, one module at a time. Each move follows the same steps:
+
+1. Record golden vectors from today's Python: inputs and outputs as JSON under `crates/core/tests/vectors/`, written by a recorder script so they can be recorded again.
+2. Write the Rust module. Its tests replay the vectors and add property tests, and the maths is checked against an independent reference where one exists.
+3. Point the Python callers at Rust through `flint-py`, then delete the Python copy.
+
+Where today's copies disagree with each other, or with an exchange's own rules, the Rust version follows the exchange and the difference goes in the register below. Phase 1 is finished only when the register is empty or each entry is signed off.
+
+### Known-failures register
+
+| Module | What differs | Source of truth | Status |
+| --- | --- | --- | --- |
+| None yet | | | |
