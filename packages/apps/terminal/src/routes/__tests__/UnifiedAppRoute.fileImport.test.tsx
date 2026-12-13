@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { BrowserRouter } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -59,25 +59,24 @@ it("imports the same selected export again after a preset, and again after a ref
   render(<BrowserRouter><UnifiedAppsHost /></BrowserRouter>);
   await screen.findByText("Preferences leaf");
   const app = within(screen.getByRole("region", { name: "Settings app" }));
-  await user.click(app.getByRole("button", { name: "Add widget" }));
+  await user.click(app.getByRole("button", { name: "Add widgets (Shift+W)" }));
   await user.click(screen.getByRole("button", { name: "Add Shared knowledge" }));
   await screen.findByText("Knowledge leaf");
-  fireEvent.click(app.getByRole("button", { name: "Layout" }));
-  await user.click(app.getByRole("button", { name: "Export layout" }));
+  await user.click(app.getByRole("button", { name: "Layouts 1/5" }));
+  await user.click(screen.getByRole("menuitem", { name: "Export" }));
   expect(downloads).toEqual(["flinttrade-settings-layout.json"]);
   const exported = createObjectURL.mock.calls[0][0];
   const file = uploadFile([exported], downloads[0]);
   const input = app.getByLabelText("Import app layout");
-  const preset = app.getByRole("combobox", { name: "Settings preset" });
   for (let selection = 0; selection < 2; selection++) {
-    await user.selectOptions(preset, "default");
+    await user.click(app.getByRole("button", { name: "Layouts 1/5" }));
+    await user.click(screen.getByRole("menuitem", { name: "Reset to preset" }));
     expect(screen.queryByText("Knowledge leaf")).not.toBeInTheDocument();
     // user-event models native same-file change suppression. Do not replace
     // this with fireEvent.change or direct invocation of an import handler.
     await user.upload(input, file);
     expect(await screen.findByText("Knowledge leaf")).toBeVisible();
     expect(app.getByRole("status")).toHaveTextContent("Layout imported.");
-    expect(preset).toHaveValue("");
     expect(app.queryByRole("alert")).not.toBeInTheDocument();
     expect(app.getByLabelText("Import app layout")).toBe(input);
   }
@@ -90,8 +89,6 @@ it("imports the same selected export again after a preset, and again after a ref
   await user.upload(input, file);
   expect(await app.findByRole("status")).toHaveTextContent("Layout imported.");
   expect(app.queryByRole("alert")).not.toBeInTheDocument();
-  expect(preset).toHaveValue("");
-  expect(app.getByTestId("app-execution-scope")).toHaveTextContent("Example · No execution account selected");
   expect(useAuthStore.getState().status).toBe("logged-out");
   expect(useBrokerStore.getState().activeAccountId).toBeNull();
   expect(useModeStore.getState().mode).toBe("explore");

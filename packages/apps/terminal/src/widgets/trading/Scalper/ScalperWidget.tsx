@@ -50,6 +50,7 @@ import type { WidgetProps } from "@/types/widgets";
 import { ScalperControls } from "./ScalperControls";
 import { ScalperChartPanel } from "./ScalperChartPanel";
 import { CancelAllDialog, CloseAllDialog, OrderConfirmModal } from "./ScalperDialogs";
+import { useInstantOrders } from "@/stores/instantOrderStore";
 import { scalperOneClickTitle, scalperOrderBlockCopy, scalperOrdersArmed } from "./exploreGate";
 import { buildOptionSymbol, roundToStrike } from "./helpers";
 import {
@@ -149,7 +150,7 @@ function ScalperWidget(props: WidgetProps) {
   const [slPoints, setSlPoints] = useState("");
   const [targetPoints, setTargetPoints] = useState("");
   const [limitPrice, setLimitPrice] = useState("");
-  const [oneClick, setOneClick] = useState(false);
+  const { on: oneClick, setOn: setOneClick } = useInstantOrders(mode);
   const [note, setNote] = useState("");
   const [interval, setInterval_] = useState<IntervalValue>("5m");
 
@@ -184,7 +185,7 @@ function ScalperWidget(props: WidgetProps) {
 
   useEffect(() => {
     if (!ordersArmed) setOneClick(false);
-  }, [ordersArmed]);
+  }, [ordersArmed, setOneClick]);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const { announceOrder } = useVoiceAlert();
@@ -904,7 +905,7 @@ function ScalperWidget(props: WidgetProps) {
         oneClick={oneClick}
         onOneClickToggle={() => {
           if (!ordersArmed) return;
-          setOneClick((v) => !v);
+          setOneClick(!oneClick);
         }}
         ordersArmed={ordersArmed}
         orderBlockCopy={orderBlockCopy}

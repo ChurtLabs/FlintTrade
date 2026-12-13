@@ -44,7 +44,8 @@ export default function SystemStatusMenu({ compact = false }: { compact?: boolea
           data-tone={summary.tone}
           aria-label={`Status: ${summary.label}`}
           className={cn(
-            "flex h-8 shrink-0 items-center gap-2 rounded-md px-2.5 text-xs font-medium text-text-secondary transition-colors",
+            "flex shrink-0 items-center gap-2 rounded-md px-2.5 text-xs font-medium text-text-secondary transition-colors",
+            compact ? "h-5" : "h-8",
             "hover:bg-surface-hover hover:text-text-primary data-[state=open]:bg-surface-hover data-[state=open]:text-text-primary",
           )}
         >

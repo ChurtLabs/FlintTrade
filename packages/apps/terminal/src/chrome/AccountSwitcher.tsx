@@ -4,11 +4,9 @@
  * Shows all connected accounts from brokerStore. Clicking an account sets it as
  * the active account and invalidates all TanStack Query caches so fresh data
  * loads for the new account context.
- *
- * Placed between the connection status indicator and market status badge in TopBar.
  */
 
-import { useCallback, useId } from "react";
+import { useId } from "react";
 import { Check, ChevronDown, User } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useShallow } from "zustand/react/shallow";
@@ -73,15 +71,13 @@ function statusLabel(status: AccountStatus, incident: OperatorIncident | null, n
 // ---------------------------------------------------------------------------
 
 export default function AccountSwitcher() {
-  const queryClient = useQueryClient();
   const operatorIncident = useOperatorIncident();
   const disconnectedDescriptionId = `${useId()}-disconnected-account`;
 
-  const { accounts, activeAccountId, setActiveAccount } = useBrokerStore(
+  const { accounts, activeAccountId } = useBrokerStore(
     useShallow((s) => ({
       accounts: s.accounts,
       activeAccountId: s.activeAccountId,
-      setActiveAccount: s.setActiveAccount,
     })),
   );
 
@@ -90,16 +86,6 @@ export default function AccountSwitcher() {
     activeAccount?.status === "disconnected" ||
     activeAccount?.status === "error" ||
     activeAccount?.status === "token_expired";
-
-  const handleSwitch = useCallback(
-    (account: BrokerAccount) => {
-      if (isBrokerAccountMatch(account, activeAccountId)) return;
-      setActiveAccount(brokerAccountKey(account));
-      // Invalidate all queries so data refreshes for the new account context
-      void queryClient.invalidateQueries();
-    },
-    [activeAccountId, setActiveAccount, queryClient],
-  );
 
   if (accounts.length === 0) {
     return null;
@@ -143,51 +129,74 @@ export default function AccountSwitcher() {
       )}
 
       <DropdownMenuContent align="end" className="w-56">
-        <div className="px-2 py-1.5">
-          <p className="text-xxs text-text-muted uppercase tracking-wider font-medium">
-            Broker Accounts
-          </p>
-        </div>
-        <DropdownMenuSeparator />
-
-        {accounts.map((account) => {
-          const key = brokerAccountKey(account);
-          const isActive = isBrokerAccountMatch(account, activeAccountId);
-          return (
-            <DropdownMenuItem
-              key={key}
-              onClick={() => handleSwitch(account)}
-              className="flex items-center justify-between gap-2 cursor-pointer"
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <span
-                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${statusColor(
-                    account.status,
-                    operatorIncident,
-                    isConnectedReadBroker(account.broker),
-                  )}`}
-                  aria-hidden="true"
-                />
-                <div className="min-w-0">
-                  <p className="text-xs font-medium text-text-primary truncate">
-                    {account.broker.toUpperCase()} · {account.label}
-                  </p>
-                  <p className="text-xxs text-text-muted">
-                    {statusLabel(account.status, operatorIncident, isConnectedReadBroker(account.broker))}
-                  </p>
-                </div>
-              </div>
-              {isActive && (
-                <Check
-                  size={12}
-                  className="text-accent shrink-0"
-                  aria-label="Active account"
-                />
-              )}
-            </DropdownMenuItem>
-          );
-        })}
+        <AccountMenuItems />
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/** The account list, shared by the switcher and the profile menu. */
+export function AccountMenuItems() {
+  const queryClient = useQueryClient();
+  const operatorIncident = useOperatorIncident();
+  const { accounts, activeAccountId, setActiveAccount } = useBrokerStore(
+    useShallow((s) => ({
+      accounts: s.accounts,
+      activeAccountId: s.activeAccountId,
+      setActiveAccount: s.setActiveAccount,
+    })),
+  );
+  const handleSwitch = (account: BrokerAccount) => {
+    if (isBrokerAccountMatch(account, activeAccountId)) return;
+    setActiveAccount(brokerAccountKey(account));
+    void queryClient.invalidateQueries();
+  };
+  return (
+    <>
+        <div className="px-2 py-1.5">
+        <p className="text-xxs text-text-muted uppercase tracking-wider font-medium">
+          Broker Accounts
+        </p>
+      </div>
+      <DropdownMenuSeparator />
+
+      {accounts.map((account) => {
+        const key = brokerAccountKey(account);
+        const isActive = isBrokerAccountMatch(account, activeAccountId);
+        return (
+          <DropdownMenuItem
+            key={key}
+            onClick={() => handleSwitch(account)}
+            className="flex items-center justify-between gap-2 cursor-pointer"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${statusColor(
+                  account.status,
+                  operatorIncident,
+                  isConnectedReadBroker(account.broker),
+                )}`}
+                aria-hidden="true"
+              />
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-text-primary truncate">
+                  {account.broker.toUpperCase()} · {account.label}
+                </p>
+                <p className="text-xxs text-text-muted">
+                  {statusLabel(account.status, operatorIncident, isConnectedReadBroker(account.broker))}
+                </p>
+              </div>
+            </div>
+            {isActive && (
+              <Check
+                size={12}
+                className="text-accent shrink-0"
+                aria-label="Active account"
+              />
+            )}
+          </DropdownMenuItem>
+        );
+      })}
+    </>
   );
 }
