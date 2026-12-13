@@ -63,6 +63,7 @@ import type { ToolId } from "@/types/widgets";
 import NotificationBell from "@/components/NotificationCentre/NotificationCentre";
 import AccountSwitcher from "./AccountSwitcher";
 import ModeIndicator from "./ModeIndicator";
+import InstantSwitch from "./InstantSwitch";
 import type { TickerMode } from "./TickerMarquee";
 import ToolsDropdown from "./ToolsDropdown";
 import QuickAccessPanel from "./QuickAccessPanel";
@@ -464,6 +465,7 @@ export default function TopBarV2({ tickerMode: tickerModeProp }: TopBarV2Props) 
           <>
             <ModeIndicator />
             <MarketSessionStatus />
+            <InstantSwitch />
             <Button
               variant="ghost"
               size="sm"
@@ -548,6 +550,7 @@ export default function TopBarV2({ tickerMode: tickerModeProp }: TopBarV2Props) 
             )}
             {!hideDeskRibbon && <FullscreenButton />}
             <NotificationBell />
+            <InstantSwitch />
             <Avatar />
           </>
         )}

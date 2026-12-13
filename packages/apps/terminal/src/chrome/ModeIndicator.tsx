@@ -13,8 +13,8 @@
  */
 
 import { useCallback, useState } from "react";
-import { Link } from "react-router";
-import { Compass, FlaskConical, Zap } from "lucide-react";
+import { Link, useNavigate } from "react-router";
+import { ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -31,8 +31,13 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { cn } from "@/lib/utils";
+import { modeHonestyCopy } from "@/lib/modeHonesty";
+import { UNAVAILABLE_SESSION_COPY } from "@/lib/executionScopeLine";
 import { useModeStore } from "@/stores/modeStore";
 import { useAuthStore } from "@/stores/authStore";
 import { useBrokerConnected } from "@/hooks/useBrokerConnected";
@@ -60,13 +65,14 @@ export interface ModeIndicatorProps {
   layaQualifiedForLive?: boolean;
 }
 
-const CHIP_CLASS = {
-  example:
-    "h-7 gap-1 px-2.5 rounded text-xs font-medium font-heading bg-text-muted/15 text-text-secondary border border-text-muted/25 hover:bg-text-muted/25 hover:text-text-secondary",
-  practice:
-    "h-7 gap-1 px-2.5 rounded text-xs font-medium font-heading bg-amber-500/15 text-[var(--color-practice-chip)] border border-amber-500/30 hover:bg-amber-500/25 hover:text-[var(--color-practice-chip)]",
-  live:
-    "h-7 gap-1 px-2.5 rounded text-xs font-medium font-heading bg-profit/20 text-[var(--color-live-chip)] border border-profit/40 hover:bg-profit/30 hover:text-[var(--color-live-chip)]",
+const CHIP_BASE =
+  "h-6 min-w-[104px] justify-start gap-1.5 rounded-[2px] border bg-transparent px-2 text-xs font-semibold hover:bg-surface-hover";
+
+const CHIP_TONE = {
+  example: "border-[var(--color-mode-example)] text-[var(--color-mode-example)] hover:text-[var(--color-mode-example)]",
+  practice: "border-[var(--color-mode-practice)] text-[var(--color-mode-practice)] hover:text-[var(--color-mode-practice)]",
+  live: "border-[var(--color-mode-live)] text-[var(--color-mode-live)] hover:text-[var(--color-mode-live)]",
+  unavailable: "border-dashed border-text-muted text-text-muted hover:text-text-muted",
 } as const;
 
 export default function ModeIndicator({ layaQualifiedForLive }: ModeIndicatorProps = {}) {
@@ -91,13 +97,10 @@ export default function ModeIndicator({ layaQualifiedForLive }: ModeIndicatorPro
 
   const unavailable = mode === "unavailable";
   const chipLabel = operatorModeName(mode);
-  const chipClass = unavailable
-    ? CHIP_CLASS.example
-    : mode === "live"
-      ? CHIP_CLASS.live
-      : mode === "practice"
-        ? CHIP_CLASS.practice
-        : CHIP_CLASS.example;
+  const tone = unavailable ? "unavailable" : mode === "live" || mode === "practice" ? mode : "example";
+  const menuLine = unavailable ? UNAVAILABLE_SESSION_COPY : modeHonestyCopy(mode);
+  const exampleSession = mode === "explore" && token === "demo-user";
+  const navigate = useNavigate();
 
   const switchToPractice = useCallback(async () => {
     setToggleError("");
@@ -178,8 +181,6 @@ export default function ModeIndicator({ layaQualifiedForLive }: ModeIndicatorPro
     setPinError("");
   }, []);
 
-  const ChipIcon = unavailable ? Compass : mode === "live" ? Zap : mode === "practice" ? FlaskConical : Compass;
-
   return (
     <div className="flex items-center gap-2">
       <DropdownMenu>
@@ -189,13 +190,21 @@ export default function ModeIndicator({ layaQualifiedForLive }: ModeIndicatorPro
             variant="ghost"
             data-testid="execution-mode"
             aria-label={`${chipLabel} mode. Open the mode menu.`}
-            className={chipClass}
+            className={cn(CHIP_BASE, CHIP_TONE[tone])}
           >
-            <ChipIcon size={11} aria-hidden="true" />
-            {chipLabel}
+            <span data-mode-dot aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-current" />
+            <span className="flex-1 text-left">{chipLabel}</span>
+            <ChevronDown aria-hidden="true" className="size-3 shrink-0" />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" aria-label="Mode" className="w-64">
+        <DropdownMenuContent align="end" aria-label="Mode" className="w-72">
+          <DropdownMenuLabel data-testid="mode-menu-line" className="text-xs font-normal text-text-secondary">
+            {menuLine}
+          </DropdownMenuLabel>
+          {exampleSession ? (
+            <DropdownMenuItem onSelect={() => navigate("/setup")}>Create account</DropdownMenuItem>
+          ) : null}
+          <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={() => { void selectPractice(); }}>
             Practice
           </DropdownMenuItem>
