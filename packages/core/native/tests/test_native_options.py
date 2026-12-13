@@ -59,14 +59,17 @@ def _live(case: dict[str, Any]) -> bool:
     return case["years"] > 0 and case["vol"] > 0
 
 
-def _recorded(live: float, recorded: float) -> bool:
+def _recorded(live: float, recorded: float, scale: float = 0.0) -> bool:
     """The live Python answer still matches the recorded one.
 
     The recorder and the test can run on different machines, whose maths
     libraries round exp, log and erf differently in the last bits, so the
-    check allows a relative 1e-12 rather than equality.
+    check allows a relative 1e-12 rather than equality. A price is a
+    difference of two terms the size of ``scale`` (the spot, strike or
+    forward), so a far out-of-the-money price near zero also gets 1e-12 of
+    that size.
     """
-    return live == pytest.approx(recorded, rel=1e-12, abs=0.0)
+    return live == pytest.approx(recorded, rel=1e-12, abs=1e-12 * scale)
 
 
 # ---------------------------------------------------------------------------
@@ -79,7 +82,9 @@ def test_screener_greeks(case: dict[str, Any]) -> None:
     flag, args = _flag(case["kind"]), _args(case)
     python_value = _option_value(flag, *args)
     python = _bs_greeks(flag, *args)
-    assert _recorded(python_value, case["value"]) and _recorded(python.delta, case["delta"])  # vectors are current
+    # The vectors are current.
+    assert _recorded(python_value, case["value"], max(case["spot"], case["strike"]))
+    assert _recorded(python.delta, case["delta"])
     rust_value = native.options_black_scholes_price(case["kind"], *args[:4], case["vol"], rate_from=RATE_FROM)
     rust = native.options_black_scholes_greeks(case["kind"], *args[:4], case["vol"], rate_from=RATE_FROM)
     if case["vol"] == 0 and case["years"] > 0:
@@ -128,7 +133,7 @@ def test_portfolio_rho(case: dict[str, Any]) -> None:
 @pytest.mark.parametrize("case", _vectors("payoff_engine.json")["prices"])
 def test_payoff_engine_price(case: dict[str, Any]) -> None:
     python = op._bs_price(_flag(case["kind"]), *_args(case))
-    assert _recorded(python, case["price"])
+    assert _recorded(python, case["price"], max(case["spot"], case["strike"]))
     rust = native.options_black_scholes_price(case["kind"], *_args(case)[:4], case["vol"], rate_from=RATE_FROM)
     if case["vol"] == 0 and case["years"] > 0:
         return  # Register "Zero volatility".
@@ -202,7 +207,7 @@ def test_payoff_engine_curve_before_expiry() -> None:
 @pytest.mark.parametrize("case", _vectors("vol_surface.json")["prices"])
 def test_vol_surface_price(case: dict[str, Any]) -> None:
     python = vs._black76_call(case["forward"], case["strike"], case["years"], case["vol"])
-    assert _recorded(python, case["price"])
+    assert _recorded(python, case["price"], max(case["forward"], case["strike"]))
     if case["vol"] == 0:
         return  # Register "Zero volatility".
     rust = native.options_black76_price(
