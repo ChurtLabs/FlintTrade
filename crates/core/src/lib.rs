@@ -20,6 +20,7 @@
 //!   Floats appear only in statistical maths such as option Greeks.
 
 pub mod codes;
+pub mod data;
 pub mod ist;
 
 pub use rust_decimal::Decimal;

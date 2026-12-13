@@ -1,0 +1,15 @@
+[
+{"exchange":1796623200000000,"received":1796619600000000,"python":"future","expect":"future"},
+{"exchange":1796619605001000,"received":1796619600000000,"python":"future","expect":"future"},
+{"exchange":1796619605000000,"received":1796619600000000,"python":"ok","expect":"ok"},
+{"exchange":1796619604999000,"received":1796619600000000,"python":"ok","expect":"ok"},
+{"exchange":1796619601000000,"received":1796619600000000,"python":"ok","expect":"ok"},
+{"exchange":1796619600000000,"received":1796619600000000,"python":"ok","expect":"ok"},
+{"exchange":1796619599999000,"received":1796619600000000,"python":"ok","expect":"ok"},
+{"exchange":1796619540000000,"received":1796619600000000,"python":"ok","expect":"ok"},
+{"exchange":1796619300001000,"received":1796619600000000,"python":"ok","expect":"ok"},
+{"exchange":1796619300000000,"received":1796619600000000,"python":"ok","expect":"ok"},
+{"exchange":1796619299999000,"received":1796619600000000,"python":"stale","expect":"stale"},
+{"exchange":1796533200000000,"received":1796619600000000,"python":"stale","expect":"stale"},
+{"exchange":null,"received":1796619600000000,"python":"no_exchange_time","expect":"no_exchange_time"}
+]
