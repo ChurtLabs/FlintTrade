@@ -1,0 +1,273 @@
+{
+ "note": "Recorded by scripts/record_core_vectors/instrument.py from today's Python. Do not edit by hand.",
+ "vectors": [
+  {
+   "input": "reliance",
+   "python": "RELIANCE"
+  },
+  {
+   "input": "NIFTY50",
+   "python": "NIFTY"
+  },
+  {
+   "input": "NIFTY_50",
+   "python": "NIFTY"
+  },
+  {
+   "input": "NIFTY-50",
+   "python": "NIFTY"
+  },
+  {
+   "input": "BANK_NIFTY",
+   "python": "BANKNIFTY"
+  },
+  {
+   "input": "TCS",
+   "python": "TCS"
+  },
+  {
+   "input": "  NIFTY  ",
+   "python": "NIFTY"
+  },
+  {
+   "input": "bank-nifty",
+   "python": "BANKNIFTY"
+  },
+  {
+   "input": "Bajaj-Auto",
+   "python": "BAJAJ-AUTO"
+  },
+  {
+   "input": "M&M",
+   "python": "M&M"
+  },
+  {
+   "input": "sensex",
+   "python": "SENSEX"
+  },
+  {
+   "input": "SENSEX_50",
+   "python": "SENSEX50"
+  },
+  {
+   "input": "INDIA-VIX",
+   "python": "INDIAVIX"
+  },
+  {
+   "input": "BSEOIL&GAS",
+   "python": "BSEOIL&GAS"
+  },
+  {
+   "input": "NIFTY 50",
+   "python": "NIFTY 50",
+   "register": "index-names",
+   "rust": "NIFTY"
+  },
+  {
+   "input": "NIFTY BANK",
+   "python": "NIFTY BANK",
+   "register": "index-names",
+   "rust": "BANKNIFTY"
+  },
+  {
+   "input": "NIFTY_BANK",
+   "python": "NIFTY_BANK",
+   "register": "index-names",
+   "rust": "BANKNIFTY"
+  },
+  {
+   "input": "Nifty Fin Service",
+   "python": "NIFTY FIN SERVICE",
+   "register": "index-names",
+   "rust": "FINNIFTY"
+  },
+  {
+   "input": "INDIA VIX",
+   "python": "INDIA VIX",
+   "register": "index-names",
+   "rust": "INDIAVIX"
+  },
+  {
+   "input": "NIFTY MID SELECT",
+   "python": "NIFTY MID SELECT",
+   "register": "index-names",
+   "rust": "MIDCPNIFTY"
+  },
+  {
+   "input": "S&P BSE SENSEX",
+   "python": "S&P BSE SENSEX",
+   "register": "index-names",
+   "rust": "SENSEX"
+  },
+  {
+   "input": "NIFTYBEES",
+   "python": "NIFTYBEES"
+  },
+  {
+   "input": "",
+   "python": ""
+  }
+ ],
+ "index_underlyings": [
+  "BANKEX",
+  "BANKNIFTY",
+  "BSE100",
+  "BSE150MIDCAPINDEX",
+  "BSE200",
+  "BSE250LARGEMIDCAPINDEX",
+  "BSE400MIDSMALLCAPINDEX",
+  "BSE500",
+  "BSEAUTO",
+  "BSECAPITALGOODS",
+  "BSECARBONEX",
+  "BSECONSUMERDURABLES",
+  "BSECPSE",
+  "BSEDOLLEX100",
+  "BSEDOLLEX200",
+  "BSEDOLLEX30",
+  "BSEENERGY",
+  "BSEFASTMOVINGCONSUMERGOODS",
+  "BSEFINANCIALSERVICES",
+  "BSEGREENEX",
+  "BSEHEALTHCARE",
+  "BSEINDIAINFRASTRUCTUREINDEX",
+  "BSEINDUSTRIALS",
+  "BSEINFORMATIONTECHNOLOGY",
+  "BSEIPO",
+  "BSELARGECAP",
+  "BSEMETAL",
+  "BSEMIDCAP",
+  "BSEMIDCAPSELECTINDEX",
+  "BSEOIL&GAS",
+  "BSEPOWER",
+  "BSEPSU",
+  "BSEREALTY",
+  "BSESENSEXNEXT50",
+  "BSESMALLCAP",
+  "BSESMALLCAPSELECTINDEX",
+  "BSESMEIPO",
+  "BSETECK",
+  "BSETELECOM",
+  "FINNIFTY",
+  "HANGSENGBEESNAV",
+  "INDIAVIX",
+  "MIDCPNIFTY",
+  "NIFTY",
+  "NIFTY100",
+  "NIFTY100EQLWGT",
+  "NIFTY100LIQ15",
+  "NIFTY100LOWVOL30",
+  "NIFTY100QUALTY30",
+  "NIFTY200",
+  "NIFTY200QUALTY30",
+  "NIFTY500",
+  "NIFTY50DIVPOINT",
+  "NIFTY50EQLWGT",
+  "NIFTY50PR1XINV",
+  "NIFTY50PR2XLEV",
+  "NIFTY50TR1XINV",
+  "NIFTY50TR2XLEV",
+  "NIFTY50VALUE20",
+  "NIFTYALPHA50",
+  "NIFTYAUTO",
+  "NIFTYCOMMODITIES",
+  "NIFTYCONSUMPTION",
+  "NIFTYCPSE",
+  "NIFTYDIVOPPS50",
+  "NIFTYENERGY",
+  "NIFTYFMCG",
+  "NIFTYFPI",
+  "NIFTYGROWSECT15",
+  "NIFTYGS10YR",
+  "NIFTYGS10YRCLN",
+  "NIFTYGS1115YR",
+  "NIFTYGS15YRPLUS",
+  "NIFTYGS48YR",
+  "NIFTYGS813YR",
+  "NIFTYGSCOMPSITE",
+  "NIFTYINFRA",
+  "NIFTYIT",
+  "NIFTYMEDIA",
+  "NIFTYMETAL",
+  "NIFTYMIDCAP100",
+  "NIFTYMIDCAP150",
+  "NIFTYMIDCAP50",
+  "NIFTYMIDLIQ15",
+  "NIFTYMIDSML400",
+  "NIFTYMNC",
+  "NIFTYNXT50",
+  "NIFTYPHARMA",
+  "NIFTYPSE",
+  "NIFTYPSUBANK",
+  "NIFTYPVTBANK",
+  "NIFTYREALTY",
+  "NIFTYSERVSECTOR",
+  "NIFTYSMLCAP100",
+  "NIFTYSMLCAP250",
+  "NIFTYSMLCAP50",
+  "SENSEX",
+  "SENSEX50"
+ ],
+ "aliases": [
+  {
+   "name": "NIFTY 50",
+   "code": "NIFTY",
+   "python_normalise_base": "NIFTY"
+  },
+  {
+   "name": "NIFTY50",
+   "code": "NIFTY",
+   "python_normalise_base": "NIFTY"
+  },
+  {
+   "name": "NIFTY BANK",
+   "code": "BANKNIFTY",
+   "python_normalise_base": "BANKNIFTY"
+  },
+  {
+   "name": "BANK NIFTY",
+   "code": "BANKNIFTY",
+   "python_normalise_base": "BANKNIFTY"
+  },
+  {
+   "name": "NIFTY FINANCIAL SERVICES",
+   "code": "FINNIFTY",
+   "python_normalise_base": "FINNIFTY"
+  },
+  {
+   "name": "NIFTY FIN SERVICE",
+   "code": "FINNIFTY",
+   "python_normalise_base": "FINNIFTY"
+  },
+  {
+   "name": "NIFTY NEXT 50",
+   "code": "NIFTYNXT50",
+   "python_normalise_base": "NIFTYNXT50"
+  },
+  {
+   "name": "NIFTY MIDCAP SELECT",
+   "code": "MIDCPNIFTY",
+   "python_normalise_base": "MIDCPNIFTY"
+  },
+  {
+   "name": "INDIA VIX",
+   "code": "INDIAVIX",
+   "python_normalise_base": "INDIAVIX"
+  },
+  {
+   "name": "SENSEX",
+   "code": "SENSEX",
+   "python_normalise_base": "SENSEX"
+  },
+  {
+   "name": "BANKEX",
+   "code": "BANKEX",
+   "python_normalise_base": "BANKEX"
+  },
+  {
+   "name": "SENSEX50",
+   "code": "SENSEX50",
+   "python_normalise_base": "SENSEX50"
+  }
+ ]
+}

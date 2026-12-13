@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use time::{Duration, Time};
 
-use crate::codes::{UnknownCode, codes};
+use crate::codes::codes;
 
 codes! {
     /// A venue the session rules know.

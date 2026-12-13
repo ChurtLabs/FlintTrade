@@ -5,8 +5,6 @@
 //! boundaries unchanged. None of these types formats display text: the UI
 //! turns a code into words.
 
-use serde::{Deserialize, Serialize};
-
 /// A code that was not recognised.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnknownCode {
@@ -33,7 +31,7 @@ macro_rules! codes {
         }
     ) => {
         $(#[$meta])*
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, ::serde::Serialize, ::serde::Deserialize)]
         pub enum $name {
             $( $(#[$vmeta])* #[serde(rename = $code)] $variant ),+
         }
@@ -52,17 +50,17 @@ macro_rules! codes {
             ///
             /// # Errors
             ///
-            /// [`UnknownCode`] when `code` is not one of [`Self::ALL`]'s codes.
-            pub fn from_code(code: &str) -> Result<Self, UnknownCode> {
+            /// [`UnknownCode`](crate::codes::UnknownCode) when `code` is not one of [`Self::ALL`]'s codes.
+            pub fn from_code(code: &str) -> Result<Self, $crate::codes::UnknownCode> {
                 match code {
                     $($code => Ok(Self::$variant),)+
-                    _ => Err(UnknownCode { kind: $kind, value: code.to_owned() }),
+                    _ => Err($crate::codes::UnknownCode { kind: $kind, value: code.to_owned() }),
                 }
             }
         }
 
         impl std::str::FromStr for $name {
-            type Err = UnknownCode;
+            type Err = $crate::codes::UnknownCode;
             fn from_str(s: &str) -> Result<Self, Self::Err> {
                 Self::from_code(s)
             }
