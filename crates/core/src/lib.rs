@@ -21,5 +21,6 @@
 
 pub mod codes;
 pub mod ist;
+pub mod session;
 
 pub use rust_decimal::Decimal;

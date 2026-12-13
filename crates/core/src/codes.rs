@@ -70,6 +70,9 @@ macro_rules! codes {
     };
 }
 
+// Other modules declare their own code enums with the same macro.
+pub(crate) use codes;
+
 codes! {
     /// An exchange segment, as FlintTrade names it.
     Exchange, "exchange" {

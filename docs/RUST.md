@@ -48,13 +48,24 @@ Phase 1 moves FlintTrade's pure logic (sessions, instruments, option maths, orde
 2. Write the Rust module. Its tests replay the vectors and add property tests, and the maths is checked against an independent reference where one exists.
 3. Point the Python callers at Rust through `flinttrade-py` (the `flinttrade_native` Python module from `packages/core/native`), then delete the Python copy.
 
-Where today's copies disagree with each other, or with an exchange's own rules, the Rust version follows the exchange and the difference goes in the register below. Phase 1 is finished only when the register is empty or each entry is signed off.
+Where today's copies disagree with each other, or with an exchange's own rules, the Rust version follows the exchange and the difference goes in the register below.
+
+### Sessions
+
+`flinttrade_core::session` ports `flinttrade_engine.market_hours` and the pure part of the scheduler's calendar: standard and special-session hours, the NSE cash phases and closing auction, the dated NFO and BFO close by contract (15:30, 15:40 from 3 Aug 2026, 15:45 from 7 Dec 2026 with expiring index contracts at 15:30), order admission (`session_decision`, `admit_session`, `is_market_open`), the holiday calendar and the runner's window (`session_active`, square-off, `next_open`, `next_close`), the Muhurat notes and deploy freezes. Every function takes the IST instant. Reading a contract symbol stays with the instrument module: the rules take its underlying kind and expiry. `scripts/record_core_vectors/session.py` records the vectors; `packages/core/native/tests/test_native_session.py` checks the bindings against the Python live. Phase 1 is finished only when the register is empty or each entry is signed off.
 
 ### Known-failures register
 
 | Module | What differs | Source of truth | Status |
 | --- | --- | --- | --- |
-| None yet | | | |
+| session | NSE commodity (NCO) internationally referenceable non-agri contracts trade 09:00–23:55 from 2 Nov 2026 to 12 Mar 2027. `market_hours.py`, `safety.py` and the scheduler close NCO at 17:00. The Rust port keeps 17:00 until the instrument module can say which commodities are non-agri. | NSE/COM/76446 (circular 58/2026, 21 Sep 2026) | open |
+| session | MCX non-agri contracts close at 23:55 from 2 Nov 2026 (US winter time); most agri contracts close at 17:00, cotton, cotton oil and kapas at 21:00. `market_hours.py` closes MCX order entry at 23:30 all year, the scheduler runs to 23:55 with square-off at 23:30, and the tick engine closes at 23:30 with square-off at 23:25. Rust keeps `market_hours.py`. Unverified against MCX's own text: only brokers' copies of MCX circular 550/2026 were reachable. | MCX circular 550/2026 | open |
+| session | NCDEX's listed hours (`STANDARD_HOURS`) run 10:00–23:30 while its order gate and the scheduler close at 17:00. Rust keeps both tables as they are. Unverified against NCDEX's own timings. | NCDEX trading hours | open |
+| session | The ordinary pre-open is not modelled: NSE cash runs a call auction 09:00–09:15 and F&O a pre-open 09:00–09:10 with a random close in its last two minutes, but `nse_cash_phase` reports 09:00–09:15 as closed. The tick engine flags 09:00–09:15 as pre-market. Rust follows `market_hours.py`. | NSE FAQ on CAS 2.0 (6 Nov 2026), NSE/FAOP/77356 | open |
+| session | From 7 Dec 2026, market orders cannot be entered, changed or cancelled in the closing auction after 15:36 (limit orders only, 15:36–15:40), but admission reports `auction_entry` for any order 15:31–15:38. | NSE/CMTR/77355; NSE FAQ on CAS 2.0, Q12 | open |
+| session | On a weekday special session (20 Oct 2025; the 29 Oct 2027 projection) admission opens NSE, BSE, CDS and BCD 18:15–19:15, but the scheduler's `get_market_session` keeps 09:15–15:30 for them, so `session_active`, `time_to_square_off` and `should_square_off` disagree with admission during the session. NFO and BFO get 09:15–19:15. Rust follows Python. | `market_hours.py` special sessions | open |
+| session | The tick engine's `SessionTracker` (`packages/core/ticks/src/session.rs`) squares NSE off at 15:25 and MCX at 23:25 and closes NSE at a flat 15:30 on every date; the scheduler squares off NSE at 15:15, NFO and BFO 25 minutes before the dated close, and MCX at 23:30. Its cash phase matches. | `market_hours.py` and the scheduler | open |
+| session | The terminal's `nseSession.ts`: `derivativeContractCloseMin` has no exit case (an index contract whose expiry the calendar does not list stays shut for exits too), checks for expired contracts only from 7 Dec 2026, and shuts a bare stock name from 7 Dec 2026 (Python: 15:45); `resolveNseCashSession` ignores holidays and Muhurat, so the cash chip reads closed through the 8 Nov 2026 session. | `market_hours.py` | open |
 
 ## Golden contracts
 
