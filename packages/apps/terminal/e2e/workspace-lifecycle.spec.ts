@@ -1,5 +1,5 @@
 import { expect, registerExploreAdvisorStatusProbe, registerOperatorStatusProbes, test } from "./fixture-registry";
-import { seedExploreDemoSession } from "./helpers";
+import { openApp, seedExploreDemoSession } from "./helpers";
 
 // Fresh app-scoped presentation layouts replace legacy workspace tabs and the
 // backend preset editor. The endpoint stays UNREGISTERED: any reuse is fatal.
@@ -54,7 +54,7 @@ test("creates, clones, switches, and restores two canonical workspaces", async (
   await workspace.getByRole("button", { name: "Layout", exact: true }).click();
   await expect(preset.locator("option")).toHaveText(["Choose a layout", "Scalper zone", "Volatility trading", "Classic", "Watchlist first", "Market overview", "Chart focus", "Overview", "Trader", "Market watch", "Option scalper", "Multi chart"]);
   await preset.selectOption("trader");
-  await workspace.getByRole("button", { name: "Add widget", exact: true }).click();
+  await page.getByTestId("add-widgets").click();
   const catalogue = page.getByRole("dialog", { name: "Terminal widgets", exact: true });
   await catalogue.getByRole("button", { name: "Add Risk", exact: true }).click();
   await expect(workspace.getByText("Risk", { exact: true }).first()).toBeVisible();
@@ -180,7 +180,7 @@ for (const draftMode of ["new", "edit"] as const) {
     else await workspace.getByRole("combobox", { name: "Terminal preset", exact: true }).selectOption("trader");
     const draftName = `Unsaved ${draftMode} browser draft`;
     await workspace.getByRole("textbox", { name: "Layout name", exact: true }).fill(draftName);
-    await workspace.getByRole("button", { name: "Add widget", exact: true }).click();
+    await page.getByTestId("add-widgets").click();
     const catalogue = page.getByRole("dialog", { name: "Terminal widgets", exact: true });
     await catalogue.getByRole("button", { name: "Add Risk", exact: true }).click();
     const expectDraft = async (): Promise<void> => {
@@ -197,10 +197,9 @@ for (const draftMode of ["new", "edit"] as const) {
 
     // A different app and chrome overlay replace the old manager's views.
     // Preserve the unsaved name/composition and the exact saved source bytes.
-    const apps = page.getByRole("navigation", { name: "Apps", exact: true });
-    await apps.getByRole("link", { name: "Learn", exact: true }).click();
+    await openApp(page, "Learn");
     await expect(workspace).not.toBeVisible();
-    await apps.getByRole("link", { name: "Terminal", exact: true }).click();
+    await openApp(page, "Terminal");
     await expectDraft();
     await page.keyboard.press("Control+,");
     await expect(quickSettings).toBeVisible();
@@ -210,7 +209,7 @@ for (const draftMode of ["new", "edit"] as const) {
     await expectDraft();
 
     for (const dismissal of ["Close", "Escape"] as const) {
-      await workspace.getByRole("button", { name: "Add widget", exact: true }).click();
+      await page.getByTestId("add-widgets").click();
       await expect(catalogue).toBeVisible();
       await expect(catalogue.getByRole("button", { name: "Add Risk", exact: true })).toBeVisible();
       if (dismissal === "Close") await catalogue.getByRole("button", { name: "Close widget catalogue", exact: true }).click();

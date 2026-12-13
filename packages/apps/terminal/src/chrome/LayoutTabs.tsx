@@ -85,8 +85,8 @@ export default function LayoutTabs(props: LayoutTabsProps) {
   }
 
   return (
-    <div className="flex h-full min-w-0 items-stretch gap-3" data-testid="layout-tabs">
-      <div role="tablist" aria-label="Layouts" className="flex h-full min-w-0 items-stretch overflow-hidden">
+    <div className="flex h-full min-w-0 flex-1 items-stretch gap-3" data-testid="layout-tabs">
+      <div role="tablist" aria-label="Layouts" className="flex h-full w-0 min-w-0 flex-1 items-stretch overflow-hidden">
         {tabs.map((name) => {
           const isSelected = name === selected;
           if (renaming === name) {
@@ -108,51 +108,59 @@ export default function LayoutTabs(props: LayoutTabsProps) {
             );
           }
           return (
-            <DropdownMenu key={name} open={menuFor === name} onOpenChange={(open) => setMenuFor(open ? name : null)}>
-              <DropdownMenuTrigger asChild>
-                <div
-                  ref={(node) => { if (node) tabRefs.current.set(name, node); else tabRefs.current.delete(name); }}
-                  role="tab"
-                  aria-selected={isSelected}
-                  tabIndex={name === current ? 0 : -1}
-                  title={name}
-                  data-state={isSelected ? "active" : "inactive"}
-                  onPointerDown={(event) => event.preventDefault()}
-                  onClick={() => { setFocused(name); props.onSelect(name); }}
-                  onKeyDown={(event) => onTabKeyDown(event, name)}
-                  onFocus={() => setFocused(name)}
-                  onContextMenu={(event) => { event.preventDefault(); setMenuFor(name); }}
+            <div
+              key={name}
+              className={cn(
+                "group relative flex h-full min-w-16 items-center",
+                "max-w-[160px] max-[1440px]:max-w-[120px] max-[1280px]:max-w-[96px]",
+                isSelected && "shadow-[inset_0_-2px_0_var(--color-accent)] max-[1280px]:max-w-none",
+              )}
+            >
+              <DropdownMenu open={menuFor === name} onOpenChange={(open) => setMenuFor(open ? name : null)}>
+                <DropdownMenuTrigger asChild>
+                  <div
+                    ref={(node) => { if (node) tabRefs.current.set(name, node); else tabRefs.current.delete(name); }}
+                    role="tab"
+                    aria-selected={isSelected}
+                    tabIndex={name === current ? 0 : -1}
+                    title={name}
+                    data-state={isSelected ? "active" : "inactive"}
+                    onPointerDown={(event) => event.preventDefault()}
+                    onClick={() => { setFocused(name); props.onSelect(name); }}
+                    onKeyDown={(event) => onTabKeyDown(event, name)}
+                    onFocus={() => setFocused(name)}
+                    onContextMenu={(event) => { event.preventDefault(); setMenuFor(name); }}
+                    className={cn(
+                      "flex h-full min-w-0 flex-1 cursor-pointer select-none items-center px-3 text-[13px] font-medium",
+                      tabs.length > 1 && "pr-7",
+                      isSelected ? "text-text-primary" : "text-text-secondary hover:text-text-primary",
+                      focusRing,
+                    )}
+                  >
+                    <span className="min-w-0 truncate">{name}</span>
+                  </div>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" aria-label={`${name} layout`}>
+                  <DropdownMenuItem onSelect={() => startRename(name)}>Rename</DropdownMenuItem>
+                  <DropdownMenuItem disabled={full} onSelect={() => props.onDuplicate(name)}>Duplicate</DropdownMenuItem>
+                  <DropdownMenuItem disabled={tabs.length <= 1} onSelect={() => props.onClose(name)}>Close</DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+              {tabs.length > 1 ? (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  aria-label={`Close ${name}`}
+                  onClick={() => props.onClose(name)}
                   className={cn(
-                    "group relative flex h-full min-w-16 cursor-pointer select-none items-center gap-1 px-3 text-[13px] font-medium",
-                    "max-w-[160px] max-[1440px]:max-w-[120px] max-[1280px]:max-w-[96px]",
-                    isSelected ? "text-text-primary shadow-[inset_0_-2px_0_var(--color-accent)] max-[1280px]:max-w-none" : "text-text-secondary hover:text-text-primary",
-                    focusRing,
+                    "absolute right-1.5 top-1/2 grid size-5 -translate-y-1/2 place-items-center rounded-sm text-text-muted hover:bg-surface-hover hover:text-text-primary",
+                    isSelected ? "visible" : "invisible group-hover:visible group-has-[[role=tab]:focus-visible]:visible",
                   )}
                 >
-                  <span className="min-w-0 truncate">{name}</span>
-                  {tabs.length > 1 ? (
-                    <button
-                      type="button"
-                      tabIndex={-1}
-                      aria-label={`Close ${name}`}
-                      onPointerDown={(event) => event.stopPropagation()}
-                      onClick={(event) => { event.stopPropagation(); props.onClose(name); }}
-                      className={cn(
-                        "grid size-5 shrink-0 place-items-center rounded-sm text-text-muted hover:bg-surface-hover hover:text-text-primary",
-                        isSelected ? "visible" : "invisible group-hover:visible group-focus-visible:visible",
-                      )}
-                    >
-                      <X aria-hidden="true" className="size-3" />
-                    </button>
-                  ) : null}
-                </div>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" aria-label={`${name} layout`}>
-                <DropdownMenuItem onSelect={() => startRename(name)}>Rename</DropdownMenuItem>
-                <DropdownMenuItem disabled={full} onSelect={() => props.onDuplicate(name)}>Duplicate</DropdownMenuItem>
-                <DropdownMenuItem disabled={tabs.length <= 1} onSelect={() => props.onClose(name)}>Close</DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+                  <X aria-hidden="true" className="size-3" />
+                </button>
+              ) : null}
+            </div>
           );
         })}
       </div>
@@ -204,7 +212,7 @@ export default function LayoutTabs(props: LayoutTabsProps) {
       >
         <Plus aria-hidden="true" className="size-3.5" />
         <span className="max-[1280px]:hidden">Widgets</span>
-        <kbd aria-hidden="true" className="font-mono text-xs text-text-muted max-[1440px]:hidden">⇧W</kbd>
+        <kbd aria-hidden="true" data-keys="⇧W" className="font-mono text-xs text-text-muted after:content-[attr(data-keys)] max-[1440px]:hidden" />
       </Button>
       <Dialog open={saveAsOpen} onOpenChange={setSaveAsOpen}>
         <DialogContent className="sm:max-w-sm">

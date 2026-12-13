@@ -67,9 +67,9 @@ function AppMenu() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" aria-label={current ? `${current.name}. Open the app menu.` : "Open the app menu"} className={cn("flex h-7 shrink-0 items-center gap-2 rounded-sm px-1", focusRing)} data-testid="app-menu">
+        <button type="button" aria-label={current ? `FlintTrade ${current.name}, app menu` : "FlintTrade app menu"} className={cn("flex h-7 shrink-0 items-center gap-2 rounded-sm px-1", focusRing)} data-testid="app-menu">
           <LogoIcon size={18} aria-hidden />
-          <span className="text-[13px] font-semibold text-text-primary">FlintTrade</span>
+          <span className="text-[13px] font-semibold text-text-primary">FlintTrade</span>{" "}
           {current ? <span className="text-[13px] font-medium text-text-secondary max-[1440px]:hidden">{current.name}</span> : null}
           <ChevronDown aria-hidden="true" className="size-3 text-text-muted" />
         </button>
@@ -88,6 +88,7 @@ function AppMenu() {
 function ToolsMenu({ onQuickSettings, triggerRef }: { onQuickSettings: () => void; triggerRef: React.RefObject<HTMLButtonElement | null> }) {
   const aiTutorEnabled = useSkillStore((s) => s.helpPrefs.aiTutor);
   const { setToolsExpanded } = useDeskDensityChrome();
+  const paletteOpening = useRef(false);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -97,8 +98,8 @@ function ToolsMenu({ onQuickSettings, triggerRef }: { onQuickSettings: () => voi
           <ChevronDown aria-hidden="true" className="size-3 max-[1280px]:hidden" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" aria-label="Tools" className="w-60">
-        <DropdownMenuItem onSelect={() => emit("flinttrade:open-command-palette")}>Search<DropdownMenuShortcut>{isMac ? "⌘K" : "Ctrl+K"}</DropdownMenuShortcut></DropdownMenuItem>
+      <DropdownMenuContent align="end" aria-label="Tools" className="w-60" onCloseAutoFocus={(event) => { if (paletteOpening.current) { paletteOpening.current = false; event.preventDefault(); } }}>
+        <DropdownMenuItem onSelect={() => { paletteOpening.current = true; emit("flinttrade:open-command-palette"); }}>Search<DropdownMenuShortcut>{isMac ? "⌘K" : "Ctrl+K"}</DropdownMenuShortcut></DropdownMenuItem>
         {aiTutorEnabled ? <DropdownMenuItem onSelect={() => emit(TOGGLE_AI_TUTOR_EVENT)}>Ask AI</DropdownMenuItem> : null}
         <DropdownMenuItem onSelect={() => setToolsExpanded(true)}>Watchlist and desk tools</DropdownMenuItem>
         <DropdownMenuItem onSelect={() => emit("flinttrade:open-linking")}>Linking</DropdownMenuItem>
@@ -184,7 +185,7 @@ export default function TopBarV2({ chromeTarget }: TopBarV2Props) {
       <AppMenu />
       <ModeIndicator />
       <MarketStrip />
-      <div ref={chromeTarget} className="ft-workspace-chrome flex h-full min-w-0 flex-1 items-stretch" />
+      <div ref={chromeTarget} className="ft-workspace-chrome flex h-full min-w-0 flex-[1_0_auto] items-stretch" />
       <ToolsMenu onQuickSettings={openQuickSettings} triggerRef={toolsRef} />
       <InstantSwitch />
       {publicBuild ? null : <NotificationBell />}

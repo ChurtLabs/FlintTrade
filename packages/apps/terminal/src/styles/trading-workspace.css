@@ -98,23 +98,12 @@
 
 @media (max-width: 767px) {
   .ft-workspace .ft-workspace-body { min-height: 36rem; }
-  
-  
-  
-  
-  
-  
-  
-  
-  
+
   .ft-workspace .ft-app-panels { margin: 4px; }
   .ft-workspace .ft-watchlist-search { min-height: 44px; }
-  
 }
 
 /* Compact shared chrome: a stable portal, not a second layout/state owner. */
-
-.ft-workspace .ft-workspace-chrome { min-width: 0; flex: 1; }
 
 .ft-workspace .ft-workspace-body { min-height: 0; }
 
@@ -137,35 +126,14 @@
 }
 
 @media (max-width: 767px) {
-  
-  
-  
-  
-  
-  .ft-workspace .ft-workspace-chrome { flex: 1 0 100%; }
-  
-  
-  
-  
-  
-  
-  
   .ft-workspace .ft-compact-panel { flex: 1; min-width: 0; padding: 0; gap: 4px; font-size: 0; border: 0; }
   .ft-workspace .ft-compact-panel select { width: 100%; min-width: 0; font-size: 12px; padding-inline: 4px; }
-  
-  
-  
-  
-  
 }
 
 /* Saved snapshots share the existing toolbar row, never another header. */
 
 @media (max-width: 767px) {
-  
   .ft-workspace .ft-compact-panel { flex: 0 1 76px; }
-  
-  
 }
 
 /* Captured chooser hierarchy: centred title, preview tiles, labels below.

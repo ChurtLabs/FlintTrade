@@ -7,6 +7,7 @@ import { request as ownedRequest, type Locator, type Page, type Request, type Te
 import { z } from "zod";
 import { test as guardedTest, expect, type HttpMethod, type SyntheticPhasedFixtureRegistry } from "./fixture-registry";
 import { EDGE_PROBE_URLS, PUBLIC_INTERNET_PROBE_URL } from "../src/lib/operatorProbeUrls";
+import { openApp } from "./helpers";
 
 // This journey requires an owned, OS-isolated normal-factory core. It does not
 // supply application API responses or claim provider/native qualification.
@@ -412,7 +413,7 @@ async function addWidget(page: Page, name: string) {
   const app = route.charAt(0).toUpperCase() + route.slice(1);
   const region = page.getByRole("region", { name: app + " app", exact: true });
   await expect(region).toBeVisible();
-  await region.getByRole("button", { name: "Add widget", exact: true }).click();
+  await page.getByTestId("add-widgets").click();
   await page.getByRole("button", { name: "Add " + name, exact: true }).click();
 }
 
@@ -429,7 +430,7 @@ test("installed knowledge reads the normal-factory full catalogue", async ({ pag
     core.register("GET", "/v1/services/connections/tasks/" + requestId, 2);
   });
   await page.goto("/learn");
-  await expect(page.getByRole("navigation", { name: "Apps", exact: true })).toBeVisible();
+  await expect(page.getByTestId("app-menu")).toBeVisible();
   await addWidget(page, "Shared knowledge");
   await page.getByRole("button", { name: "Read procedure risk_management", exact: true }).click();
   await expect(page.getByLabel("Complete procedure body")).toBeVisible();
@@ -446,7 +447,7 @@ test("installed knowledge reads the normal-factory full catalogue", async ({ pag
   await page.getByLabel("Complete procedure body").scrollIntoViewIfNeeded();
   await checkpoint(page, info, "knowledge-compact");
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.getByRole("navigation", { name: "Apps", exact: true }).getByRole("link", { name: "Settings", exact: true }).click();
+  await openApp(page, "Settings");
   await expect(page).toHaveURL(/\/settings$/);
   await expect(page.getByRole("region", { name: "Settings app", exact: true })).toBeVisible();
   await addWidget(page, "Model connections and tasks");
@@ -753,8 +754,7 @@ test("published history leases reach mounted backtest and immutable evidence", a
   expect(beforeLifetime.inputLineage.length).toBeGreaterThan(beforeLifetime.controlsLineage.length);
   await settings.getByRole("button", { name: "Layout", exact: true }).click();
   await settings.getByLabel("Layout name", { exact: true }).fill("Activity retained Settings draft");
-  const apps = page.getByRole("navigation", { name: "Apps", exact: true });
-  await apps.getByRole("link", { name: "Learn", exact: true }).click();
+  await openApp(page, "Learn");
   await expect(settings).not.toBeVisible();
   expect(await retainedControls!.evaluate(element => element.isConnected)).toBe(true);
   const hiddenLifetime = await lifetime.evaluate(observer => observer.observe());
@@ -828,7 +828,7 @@ test("published history leases reach mounted backtest and immutable evidence", a
     { kind: "state", store: "mode", path: "mode", equals: "practice" },
   ];
   await declaredReticle(info, [...leasePredicates, { kind: "text", scope: '[aria-label="Canonical datasets and leases"]', contains: "Release confirmed by exact readback.", visible: true }], "history-lease-reticle");
-  await page.getByRole("navigation", { name: "Apps", exact: true }).getByRole("link", { name: "Testing", exact: true }).click();
+  await openApp(page, "Testing");
   await page.getByRole("tab", { name: "Experiment evidence", exact: true }).click();
   for (const [label, value] of Object.entries({ "History manifest ID": snapshot_id, "History instrument": "test-equity", "History venue": "XNAS", "History interval": "1m", "Backtest strategy": "EMACrossover" })) await page.getByLabel(label, { exact: true }).fill(value);
   await page.getByRole("button", { name: "Run immutable backtest", exact: true }).click();
@@ -853,7 +853,7 @@ test("nine actual app mounts retain layout and context with honest System and lo
   await page.goto("/learn");
   await core.retireNative(nativeShellReads);
   core.nativePhase("first Terminal chart mount", nativeTerminalReads);
-  await page.getByRole("navigation", { name: "Apps", exact: true }).getByRole("link", { name: "Terminal", exact: true }).click();
+  await openApp(page, "Terminal");
   const terminal = page.getByRole("region", { name: "Terminal app", exact: true });
   await expect(terminal).toBeVisible();
   await terminal.getByRole("button", { name: "Layout", exact: true }).click();
@@ -870,10 +870,9 @@ test("nine actual app mounts retain layout and context with honest System and lo
   await expect(terminal.getByTestId("instrument-links")).toContainText("Selection broadcast; execution unchanged");
   await terminal.getByTestId("instrument-links").getByRole("button", { name: /^Instrument links/ }).click();
   const mode = await page.evaluate(() => localStorage.getItem("flinttrade:mode"));
-  const apps = page.getByRole("navigation", { name: "Apps", exact: true });
   await core.retireNative(nativeTerminalReads);
   for (const name of ["Testing", "Portfolio", "Automation", "Reports", "Learn", "Brokers", "Settings", "System"]) {
-    await apps.getByRole("link", { name, exact: true }).click();
+    await openApp(page, name);
     await expect(page).toHaveURL(new RegExp("/" + name.toLowerCase() + "$"));
     await expect(page.getByRole("region", { name: name + " app", exact: true })).toBeVisible();
     if (name === "System") await expect(page.getByRole("region", { name: "Resources", exact: true })).toBeVisible();
@@ -885,7 +884,7 @@ test("nine actual app mounts retain layout and context with honest System and lo
   await checkpoint(page, info, "local-no-model-help");
   await page.keyboard.press("Escape");
   core.nativePhase("Terminal Activity return", nativeTerminalReads);
-  await apps.getByRole("link", { name: "Terminal", exact: true }).click();
+  await openApp(page, "Terminal");
   await expect(terminal).toBeVisible();
   await expect(terminal.getByLabel("Layout name", { exact: true })).toHaveValue("Unsubmitted retained draft");
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem("flinttrade:app-layouts:v1:terminal")!)["Synthetic retained layout"])).toEqual(saved);
@@ -913,7 +912,7 @@ test("learning and training actions refuse without fabricated authority", async 
   const learning = core.rows.find(row => row.path.endsWith("/permissions/preview"));
   expect(learning?.status).toBe(400); expect(learning?.response).toEqual({ error: "invalid_request" });
   await checkpoint(page, info, "learning-refused");
-  await page.getByRole("navigation", { name: "Apps", exact: true }).getByRole("link", { name: "Testing", exact: true }).click();
+  await openApp(page, "Testing");
   await expect(page).toHaveURL(/\/testing$/);
   await page.getByRole("region", { name: "Testing app", exact: true }).getByRole("tab", { name: "Experiment evidence", exact: true }).click();
   for (const [label, value] of Object.entries({ "Training request ID": training.request_id, "Training model": training.payload.model_name, "Training method": training.payload.training_type, "Training format": training.payload.format_type, "Registered remote dataset": training.payload.hf_dataset, "Immutable batch ID": training.lineage.dataset, "Training run ID": training.lineage.run_id })) await page.getByLabel(label, { exact: true }).fill(value);

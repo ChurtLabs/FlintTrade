@@ -106,12 +106,12 @@ test("anonymous public preview saves, restores and safely exchanges app-local la
     await expect(app.locator('[data-app-widget="chart"]')).toHaveCount(4);
     await restore("Three charts");
     await expect(app.locator('[data-app-widget="chart"]')).toHaveCount(3);
-    await app.getByRole("button", { name: "Add widget", exact: true }).click();
+    await page.getByTestId("add-widgets").click();
     await page.getByRole("dialog", { name: "Terminal widgets", exact: true }).getByRole("button", { name: "Add Watchlist", exact: true }).click();
     await expect.poll(async () => (await currentTabs()).map(tab => tab.component).sort()).toEqual(["chart", "chart", "chart", "watchlist"]);
     await save("Charts and watchlist");
     await app.getByRole("tab", { name: "Watchlist", exact: true }).press("Control+Delete");
-    await app.getByRole("button", { name: "Add widget", exact: true }).click();
+    await page.getByTestId("add-widgets").click();
     await page.getByRole("dialog", { name: "Terminal widgets", exact: true }).getByRole("button", { name: "Add Risk", exact: true }).click();
     await expect.poll(async () => (await currentTabs()).map(tab => tab.component).sort()).toEqual(["chart", "chart", "chart", "riskdashboard"]);
     await save("Charts and risk");
