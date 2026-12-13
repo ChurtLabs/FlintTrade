@@ -34,7 +34,22 @@ from flinttrade_core.exceptions import (
     RateLimitError,
     SessionExpired,
 )
+from flinttrade_gateway.brokers._native_map import (
+    EXCHANGES,
+    ORDER_TYPES,
+    PRODUCTS,
+    SIDES,
+    VALIDITIES,
+    BrokerValueRefused,
+    accepts,
+    mapped,
+    mapped_one,
+    outbound_table,
+    read_value,
+)
 from flinttrade_gateway.json_evidence import copy_json_evidence
+
+BROKER = "indmoney"
 
 # ---------------------------------------------------------------------------
 # Constants (doc-grounded)
@@ -49,83 +64,39 @@ ORDER_FEED_WS_URL = "wss://ws-order-updates.indstocks.com/api/v1/ws/trades"
 ALGO_ID_NSE = "99999"
 ALGO_ID_BSE = "9999999999999999"
 
+# The code tables below come from the Rust core (``flinttrade_core::brokers::indmoney``)
+# through ``flinttrade_native.broker_map``; payload builders keep the dictionaries.
+
 # Canonical transaction side -> IndMoney txn_type.
-SIDE_MAP = {
-    "BUY": "BUY",
-    "SELL": "SELL",
-}
+SIDE_MAP = outbound_table(BROKER, "to_side", SIDES)
 
 # Canonical order type -> IndMoney order_type for NORMAL orders. The broker
 # accepts only LIMIT/MARKET here (MARKET is broker-converted to LIMIT at the
-# live price); SL/SL-M are deliberately absent — see to_place_order_payload.
-ORDER_TYPE_MAP = {
-    "MARKET": "MARKET",
-    "LIMIT": "LIMIT",
-}
+# live price); SL/SL-M are refused — see to_place_order_payload.
+ORDER_TYPE_MAP = outbound_table(BROKER, "to_order_type", ORDER_TYPES)
 
 # Canonical product -> IndMoney product.
-PRODUCT_MAP = {
-    "MIS": "INTRADAY",
-    "CNC": "CNC",
-    "NRML": "MARGIN",
-}
+PRODUCT_MAP = outbound_table(BROKER, "to_product", PRODUCTS)
 
 # Canonical validity -> IndMoney validity (normal orders only; smart orders are
 # DAY-only per the smart-orders doc).
-VALIDITY_MAP = {
-    "DAY": "DAY",
-    "IOC": "IOC",
-}
+VALIDITY_MAP = outbound_table(BROKER, "to_validity", VALIDITIES)
 
 # Canonical exchange -> (IndMoney exchange, IndMoney segment) for the order APIs.
 # INDstocks trades NSE/BSE equity and F&O only — no MCX/CDS order endpoints.
 EXCHANGE_SEGMENT_MAP = {
-    "NSE": ("NSE", "EQUITY"),
-    "BSE": ("BSE", "EQUITY"),
-    "NFO": ("NSE", "DERIVATIVE"),
-    "BFO": ("BSE", "DERIVATIVE"),
+    code: (pair[0], pair[1])
+    for code in EXCHANGES
+    if accepts(BROKER, "to_exchange", code)
+    for pair in [mapped(BROKER, "to_exchange", code)]
 }
 
-# Canonical exchange -> scrip-code prefix for the quote/historical REST APIs
-# (format ``SEGMENT_INSTRUMENTTOKEN``, e.g. ``NSE_3045``). Index segments use
-# NIDX/BIDX, not NSE/BSE (marketquote + instruments docs).
-SCRIP_SEGMENT_MAP = {
-    "NSE": "NSE",
-    "BSE": "BSE",
-    "NFO": "NFO",
-    "BFO": "BFO",
-    "NSE_INDEX": "NIDX",
-    "BSE_INDEX": "BIDX",
-}
 
 # FlintTrade stream mode -> IndMoney price-feed WebSocket mode.
 WS_MODE_MAP = {
     "LTP": "ltp",
     "QUOTE": "quote",
     "FULL": "quote",  # quote is the richest documented price-feed mode
-}
-
-# IndMoney product -> canonical product (response parsing).
-PRODUCT_REVERSE_MAP = {
-    "INTRADAY": "MIS",
-    "CNC": "CNC",
-    "MARGIN": "NRML",
-}
-
-# (exchange, segment) -> canonical exchange (response parsing).
-SEGMENT_REVERSE_MAP = {
-    ("NSE", "EQUITY"): "NSE",
-    ("BSE", "EQUITY"): "BSE",
-    ("NSE", "DERIVATIVE"): "NFO",
-    ("BSE", "DERIVATIVE"): "BFO",
-}
-
-# Documented exchange_segment values (trades/holdings payloads) -> canonical.
-EXCHANGE_SEGMENT_REVERSE_MAP = {
-    "NSE_EQ": "NSE",
-    "BSE_EQ": "BSE",
-    "NSE_FNO": "NFO",
-    "BSE_FNO": "BFO",
 }
 
 # Historical interval -> (IndMoney interval label, max fetch range in days).
@@ -240,16 +211,16 @@ def _response_exchange(row: dict[str, Any]) -> str:
     exchange = _response_text(row, "exchange", required=True)
     segment = _response_text(row, "segment", required=True)
     try:
-        return SEGMENT_REVERSE_MAP[(exchange.upper(), segment.upper())]
-    except KeyError:
+        return mapped_one(BROKER, "from_exchange", exchange, segment)
+    except BrokerValueRefused:
         raise BrokerReadResponseInvalid from None
 
 
 def _response_exchange_segment(row: dict[str, Any]) -> str:
     segment = _response_text(row, "exchange_segment", required=True)
     try:
-        return EXCHANGE_SEGMENT_REVERSE_MAP[segment.upper()]
-    except KeyError:
+        return mapped_one(BROKER, "from_exchange_segment", segment)
+    except BrokerValueRefused:
         raise BrokerReadResponseInvalid from None
 
 
@@ -257,8 +228,8 @@ def _response_product(value: object) -> str:
     if type(value) is not str or not value:
         raise BrokerReadResponseInvalid
     try:
-        return PRODUCT_REVERSE_MAP[value.upper()]
-    except KeyError:
+        return mapped_one(BROKER, "from_product", value)
+    except BrokerValueRefused:
         raise BrokerReadResponseInvalid from None
 
 
@@ -397,24 +368,22 @@ def to_scrip_code(exchange: str, security_id: str) -> str:
         IndMoneyMappingError: If *exchange* has no scrip segment mapping.
     """
     try:
-        prefix = SCRIP_SEGMENT_MAP[str(exchange).upper()]
-    except KeyError as exc:
+        return mapped_one(BROKER, "to_scrip_code", str(exchange).upper(), security_id)
+    except BrokerValueRefused as exc:
         raise IndMoneyMappingError(f"No IndMoney scrip segment for exchange {exchange!r}") from exc
-    return f"{prefix}_{security_id}"
 
 
 def from_scrip_code(scrip: str) -> tuple[str, str]:
     """Split a scrip code back into ``(canonical_exchange, security_id)``."""
-    prefix, _, token = str(scrip).partition("_")
-    reverse = {v: k for k, v in SCRIP_SEGMENT_MAP.items()}
-    return reverse.get(prefix.upper(), prefix.upper()), token
+    exchange, token = mapped(BROKER, "from_scrip_code", scrip)
+    return exchange, token
 
 
 def ws_instrument(exchange: str, security_id: str) -> str:
     """Build a price-feed WebSocket instrument token (``SEGMENT:TOKEN``)."""
     try:
-        prefix = SCRIP_SEGMENT_MAP[str(exchange).upper()]
-    except KeyError as exc:
+        prefix, _, _token = mapped_one(BROKER, "to_scrip_code", str(exchange).upper(), security_id).partition("_")
+    except BrokerValueRefused as exc:
         raise IndMoneyMappingError(f"No IndMoney WebSocket segment for exchange {exchange!r}") from exc
     return f"{prefix}:{security_id}"
 
@@ -991,11 +960,10 @@ def extract_smart_order_ids(resp: Any) -> tuple[str, str | None]:
 
 def _reverse_exchange(d: dict[str, Any]) -> str:
     """Reconstruct the canonical exchange from an order/position record."""
-    pair = (str(d.get("exchange", "")).upper(), str(d.get("segment", "")).upper())
-    if pair in SEGMENT_REVERSE_MAP:
-        return SEGMENT_REVERSE_MAP[pair]
-    seg = str(d.get("exchange_segment", "")).upper()
-    return EXCHANGE_SEGMENT_REVERSE_MAP.get(seg, seg or pair[0])
+    exchange, segment = str(d.get("exchange", "")), str(d.get("segment", ""))
+    if exchange.strip() and segment.strip():
+        return mapped_one(BROKER, "from_exchange", exchange, segment)
+    return read_value(BROKER, "from_exchange_segment", d.get("exchange_segment", ""))
 
 
 def _response_identifier(row: dict[str, Any], name: str, *, required: bool = False) -> str | object:
@@ -1032,22 +1000,14 @@ def _response_alias(row: dict[str, Any], *names: str, quantity: bool = False, re
     return values[0]
 
 
-_INDMONEY_ATTEMPT_STATES = {
-    "SUCCESS": "FILLED", "CANCELLED": "CANCELLED", "PARTIALLY FILLED - CANCELLED": "CANCELLED",
-    "EXPIRED": "EXPIRED", "PARTIALLY FILLED - EXPIRED": "EXPIRED", "PARTIALLY FILLED": "PARTIALLY_FILLED",
-    "INITIATED": "ACKNOWLEDGED", "QUEUED": "SUBMITTING", "PROCESSING": "SUBMITTING",
-    "O-PENDING": "WORKING", "SL-PENDING": "WORKING", "PENDING": "WORKING", "MODIFIED": "WORKING",
-    **dict.fromkeys((
-        "CANCEL_PENDING", "CANCEL_REQUESTED", "CANCEL PENDING", "CANCEL REQUESTED", "CANCEL-PENDING",
-        "CANCEL-REQUESTED", "CANCELLATION_PENDING", "CANCELLATION_REQUESTED", "CANCELLATION PENDING",
-        "CANCELLATION REQUESTED",
-    ), "CANCEL_PENDING"),
-}
-
-
 def indmoney_attempt_state(status: object) -> str:
     """Classify exact ordinary REST states; never feed codes or substring guesses."""
-    return _INDMONEY_ATTEMPT_STATES.get(status, "UNKNOWN") if type(status) is str else "UNKNOWN"
+    if type(status) is not str:
+        return "UNKNOWN"
+    try:
+        return mapped_one(BROKER, "attempt_state", status)
+    except BrokerValueRefused:
+        return "UNKNOWN"
 
 
 def from_indmoney_order(d: dict[str, Any]) -> dict[str, Any]:
@@ -1103,10 +1063,10 @@ def from_indmoney_trade(d: dict[str, Any]) -> dict[str, Any]:
         _put_present(result, target, _response_text(d, source))
     exchange = _response_text(d, "exchange_segment")
     if isinstance(exchange, str):
-        result["exchange"] = EXCHANGE_SEGMENT_REVERSE_MAP.get(exchange.upper(), exchange)
+        result["exchange"] = read_value(BROKER, "from_exchange_segment", exchange)
     product = _response_text(d, "product_type")
     if isinstance(product, str):
-        result["product"] = PRODUCT_REVERSE_MAP.get(product, product)
+        result["product"] = read_value(BROKER, "from_product", product)
     _put_present(result, "quantity", _response_quantity_text(d, "quantity"))
     price = _response_number_text(d, "price", empty_absent=True)
     if isinstance(price, str) and Decimal(price) < 0:

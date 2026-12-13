@@ -893,7 +893,7 @@ def test_from_upstox_position_d_disambiguated_by_segment():
     )
     assert equity["product"] == "CNC"
     assert fno["product"] == "NRML"
-    # MTF still maps to NRML regardless of segment (unambiguous code).
+    # Signed off (mtf-read-as-nrml): MTF reads back as MTF, which FlintTrade has.
     mtf = m.from_upstox_position(
         {
             "trading_symbol": "SBIN",
@@ -903,7 +903,7 @@ def test_from_upstox_position_d_disambiguated_by_segment():
             "average_price": 600,
         }
     )
-    assert mtf["product"] == "NRML"
+    assert mtf["product"] == "MTF"
 
 
 def test_from_upstox_d_uses_explicit_segment_field_when_present():

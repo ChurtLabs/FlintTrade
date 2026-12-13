@@ -614,7 +614,7 @@ _ORDER_BOOK_NUMERIC_MAPPING_CASES = [
             "segment": "NSE_EQ",
             "transaction_type": "BUY",
             "order_type": "LIMIT",
-            "product": "CNC",
+            "product": "D",
         },
         id="upstox",
     ),

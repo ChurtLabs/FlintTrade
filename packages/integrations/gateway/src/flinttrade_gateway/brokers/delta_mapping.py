@@ -21,16 +21,15 @@ from urllib.parse import quote_plus
 from flinttrade_core.broker_read_port import BrokerReadResponseInvalid
 from flinttrade_core.exceptions import (
     BrokerError,
-    BrokerInternal,
     CredentialsInvalid,
-    InsufficientFunds,
     InvalidPrice,
     InvalidQuantity,
     InvalidSymbol,
-    OrderRejectedByBroker,
     RateLimitError,
     SessionExpired,
 )
+
+from ._native_map import BrokerValueRefused, error_class, mapped, mapped_one, read_value
 
 BROKER_ID = "deltaexchange"
 USER_AGENT = "FlintTrade-delta-native"
@@ -326,66 +325,52 @@ def _error_fields(payload: Any) -> tuple[str, str]:
 
 
 def map_error(status: int, payload: Any, *, endpoint: str | None = None) -> BrokerError:
-    """Map a Delta HTTP or envelope failure into FlintTrade's taxonomy."""
+    """Map a Delta HTTP or envelope failure into FlintTrade's taxonomy.
+
+    The Rust core classifies the failure (``error_kind``); this picks the
+    exception class and FlintTrade's own sentence for it.
+    """
     code, message = _error_fields(payload)
     message = message or "Delta Exchange API error"
-    lower = f"{code} {message}".lower()
+    kind = mapped_one(BROKER_ID, "error_kind", status, code, message)
     kwargs = {"broker_code": code or str(status), "broker_id": BROKER_ID}
-    if "signatureexpired" in lower or "signature has expired" in lower:
+    if kind == "session_expired":
         return SessionExpired("Delta request signature expired; check the system clock", **kwargs)
-    if status in (401, 403) or "invalid_api_key" in lower or "unauthorized" in lower:
+    if kind == "credentials_invalid":
         return CredentialsInvalid("Delta API key was rejected for this venue", **kwargs)
-    if status == 429 or "rate_limit" in lower or "too many requests" in lower:
+    if kind == "rate_limited":
         return RateLimitError(message, endpoint=endpoint or "delta", broker_code=code or str(status), broker_id=BROKER_ID)
-    if status >= 500:
-        return BrokerInternal(message, **kwargs)
-    if "insufficient" in lower and "margin" in lower:
-        return InsufficientFunds(message, **kwargs)
-    if "size" in lower or "quantity" in lower:
-        return InvalidQuantity(message, **kwargs)
-    if "price" in lower or "tick" in lower:
-        return InvalidPrice(message, **kwargs)
-    if "product" in lower or "symbol" in lower:
-        return InvalidSymbol(message, **kwargs)
-    if status >= 400:
-        return OrderRejectedByBroker(message, **kwargs)
-    return BrokerError(message, **kwargs)
+    return error_class(kind)(message, **kwargs)
 
 
 def product_symbol(raw: Any) -> str:
-    """Strip an optional ``CRYPTO:`` prefix. Quantity is contract size, not coin size."""
-    text = str(raw or "").strip()
-    if ":" in text:
-        _exchange, text = text.split(":", 1)
-        text = text.strip()
-    if not text:
-        raise InvalidSymbol("Delta order is missing a product symbol", broker_id=BROKER_ID)
-    return text
+    """Strip an optional ``CRYPTO:`` prefix (another exchange's prefix is refused).
+
+    Quantity is contract size, not coin size.
+    """
+    try:
+        return mapped_one(BROKER_ID, "symbol", str(raw or ""))
+    except BrokerValueRefused:
+        raise InvalidSymbol("Delta order is missing a product symbol", broker_id=BROKER_ID) from None
 
 
 def contract_size(raw: Any) -> int:
     """Delta order size is an integer contract count."""
     if isinstance(raw, bool) or not isinstance(raw, (int, str)):
         raise InvalidQuantity("Delta order size must be a positive integer contract count", broker_id=BROKER_ID)
-    text = str(raw if raw is not None else "").strip()
-    if not text or any(ch not in "0123456789" for ch in text):
-        raise InvalidQuantity("Delta order size must be a positive integer contract count", broker_id=BROKER_ID)
     try:
-        size = int(text)
-    except ValueError as exc:
-        raise InvalidQuantity("Delta order size must be a positive integer contract count", broker_id=BROKER_ID) from exc
-    if size <= 0:
-        raise InvalidQuantity("Delta order size must be a positive integer contract count", broker_id=BROKER_ID)
-    return size
+        return int(mapped_one(BROKER_ID, "to_quantity", str(raw).strip()))
+    except BrokerValueRefused:
+        raise InvalidQuantity("Delta order size must be a positive integer contract count", broker_id=BROKER_ID) from None
 
 
 def _side(action: Any) -> str:
-    text = str(action or "").strip().lower()
-    if text in {"buy", "b"}:
-        return "buy"
-    if text in {"sell", "s"}:
-        return "sell"
-    raise BrokerError(f"Delta order side {action!r} is not buy or sell", broker_id=BROKER_ID)
+    text = str(action or "").strip().upper()
+    side = {"B": "BUY", "S": "SELL"}.get(text, text)  # FlintTrade's one-letter spellings
+    try:
+        return mapped_one(BROKER_ID, "to_side", side)
+    except BrokerValueRefused:
+        raise BrokerError(f"Delta order side {action!r} is not buy or sell", broker_id=BROKER_ID) from None
 
 
 def _price_text(raw: Any, *, optional: bool = True) -> str:
@@ -422,12 +407,12 @@ def _required_price(raw: Any) -> str:
 
 def time_in_force(validity: Any) -> str:
     """24/7 contracts have no Indian DAY session. DAY and empty map to GTC."""
-    text = str(validity or "").strip().lower()
-    if text in {"", "gtc", "day"}:
-        return "gtc"
-    if text == "ioc":
-        return "ioc"
-    raise BrokerError(f"Delta time in force {validity!r} is not gtc or ioc", broker_id=BROKER_ID)
+    text = str(validity or "").strip().upper()
+    try:
+        # Blank and Delta's own GTC read as FlintTrade's DAY.
+        return mapped_one(BROKER_ID, "to_validity", "DAY" if text in {"", "GTC"} else text)
+    except BrokerValueRefused:
+        raise BrokerError(f"Delta time in force {validity!r} is not gtc or ioc", broker_id=BROKER_ID) from None
 
 
 def candle_resolution(interval: Any) -> str:
@@ -445,14 +430,15 @@ def option_expiry(raw: Any) -> str:
     if not text:
         raise BrokerError("Delta option chain requires an expiry date", broker_id=BROKER_ID)
     if len(text) == 10 and text[2] == "-" and text[5] == "-":
-        return text
-    if len(text) == 10 and text[4] == "-" and text[7] == "-":
-        year, month, day = text.split("-")
-        return f"{day}-{month}-{year}"
+        return text  # already Delta's own form
     if len(text) == 6 and text.isdigit():
-        day, month, year = text[:2], text[2:4], text[4:]
-        return f"{day}-{month}-20{year}"
-    raise BrokerError("Delta option expiry must be DD-MM-YYYY, YYYY-MM-DD, or YYMMDD", broker_id=BROKER_ID)
+        text = f"20{text[4:]}-{text[2:4]}-{text[:2]}"  # DDMMYY, as FlintTrade writes it
+    try:
+        return mapped_one(BROKER_ID, "option_expiry", text)
+    except BrokerValueRefused:
+        raise BrokerError(
+            "Delta option expiry must be DD-MM-YYYY, YYYY-MM-DD, or YYMMDD", broker_id=BROKER_ID
+        ) from None
 
 
 def to_place_payload(
@@ -494,30 +480,25 @@ def to_place_payload(
     if variety != "bracket" and trigger and protection and Decimal(trigger) != Decimal(protection):
         raise BrokerError("Delta stop price aliases conflict", broker_id=BROKER_ID)
     stop_price = trigger or (protection if variety != "bracket" else "")
-    if price_type == "MARKET":
-        payload["order_type"] = "market_order"
-    elif price_type == "LIMIT":
-        if not limit_price:
-            raise InvalidPrice("Delta limit orders require a limit price", broker_id=BROKER_ID)
-        payload["order_type"] = "limit_order"
+    if price_type == "SLM":
+        price_type = "SL-M"
+    try:
+        order_type, stop_order_type = mapped(BROKER_ID, "to_order_type", price_type)
+    except BrokerValueRefused:
+        raise BrokerError(f"Delta does not support price type {price_type!r}", broker_id=BROKER_ID) from None
+    if price_type == "LIMIT" and not limit_price:
+        raise InvalidPrice("Delta limit orders require a limit price", broker_id=BROKER_ID)
+    if price_type == "SL" and (not limit_price or not stop_price):
+        raise InvalidPrice("Delta stop-limit orders require a limit price and a stop price", broker_id=BROKER_ID)
+    if price_type == "SL-M" and not stop_price:
+        raise InvalidPrice("Delta stop-market orders require a stop price", broker_id=BROKER_ID)
+    payload["order_type"] = order_type
+    if order_type == "limit_order":
         payload["limit_price"] = limit_price
-    elif price_type == "SL":
-        if not limit_price or not stop_price:
-            raise InvalidPrice("Delta stop-limit orders require a limit price and a stop price", broker_id=BROKER_ID)
-        payload["order_type"] = "limit_order"
-        payload["limit_price"] = limit_price
-        payload["stop_order_type"] = "stop_loss_order"
+    if stop_order_type:
+        payload["stop_order_type"] = stop_order_type
         payload["stop_price"] = stop_price
         payload["stop_trigger_method"] = "mark_price"
-    elif price_type in {"SL-M", "SLM"}:
-        if not stop_price:
-            raise InvalidPrice("Delta stop-market orders require a stop price", broker_id=BROKER_ID)
-        payload["order_type"] = "market_order"
-        payload["stop_order_type"] = "stop_loss_order"
-        payload["stop_price"] = stop_price
-        payload["stop_trigger_method"] = "mark_price"
-    else:
-        raise BrokerError(f"Delta does not support price type {price_type!r}", broker_id=BROKER_ID)
 
     if variety in {"", "regular"}:
         pass
@@ -693,42 +674,60 @@ def _order_id(raw: Any) -> int:
     return value
 
 
-def _status(state: Any) -> str:
+def _status(state: Any, size: int | None = None, unfilled: int | None = None) -> str:
+    """FlintTrade order status for a Delta ``state``; Rust refuses -> ``UNKNOWN``.
+
+    Without both counts the order shows no fill evidence (one contract, none
+    filled), so a ``closed`` order stays ambiguous.
+    """
     if not isinstance(state, str):
         return "UNKNOWN"
-    return {
-        "open": "OPEN",
-        "pending": "PENDING",
-        "cancelled": "CANCELLED",
-        "canceled": "CANCELLED",
-    }.get(state, "UNKNOWN")
+    evidence = ("1", "1") if size is None or unfilled is None else (str(size), str(unfilled))
+    try:
+        return mapped_one(BROKER_ID, "order_status", state, *evidence)
+    except BrokerValueRefused:
+        return "UNKNOWN"
+
+
+def _attempt_state(state: Any, size: int | None = None, unfilled: int | None = None) -> str:
+    """What the Delta ``state`` says about the placement attempt; ``UNKNOWN`` if Rust refuses.
+
+    Only a ``closed`` order needs its counts (filled or not); a partly filled
+    open order is still working.
+    """
+    if not isinstance(state, str):
+        return "UNKNOWN"
+    known = state == "closed" and size is not None and unfilled is not None
+    evidence = (str(size), str(unfilled)) if known else ("1", "1")
+    try:
+        return mapped_one(BROKER_ID, "attempt_state", state, *evidence)
+    except BrokerValueRefused:
+        return "UNKNOWN"
 
 
 def _price_type(row: Mapping[str, Any]) -> str:
-    if row.get("stop_order_type") and str(row.get("order_type")) == "market_order":
-        return "SL-M"
-    if row.get("stop_order_type"):
-        return "SL"
-    if str(row.get("order_type")) == "market_order":
-        return "MARKET"
-    return "LIMIT" if row.get("order_type") == "limit_order" else "UNKNOWN"
+    """FlintTrade order type for a Delta order row; Rust refuses -> ``UNKNOWN``."""
+    order_type = row.get("order_type")
+    stop = row.get("stop_order_type")
+    try:
+        return mapped_one(
+            BROKER_ID,
+            "from_order_type",
+            "" if order_type is None else str(order_type),
+            str(stop) if stop else "",
+        )
+    except BrokerValueRefused:
+        return "UNKNOWN"
 
 
 def contract_evidence(raw: Any, *, positive: bool = False, signed: bool = False) -> int:
     """Read an exact contract count. Signed position evidence is not an order total."""
     if isinstance(raw, bool) or not isinstance(raw, (int, str)):
         raise BrokerReadResponseInvalid
-    text = str(raw)
-    digits = text[1:] if signed and text.startswith("-") else text
-    if not digits or any(char not in "0123456789" for char in digits):
-        raise BrokerReadResponseInvalid
     try:
-        value = int(text)
-    except ValueError as exc:
-        raise BrokerReadResponseInvalid from exc
-    if (positive and value <= 0) or (not signed and value < 0):
-        raise BrokerReadResponseInvalid
-    return value
+        return int(mapped_one(BROKER_ID, "contracts", str(raw), str(signed).lower(), str(positive).lower()))
+    except BrokerValueRefused:
+        raise BrokerReadResponseInvalid from None
 
 
 def from_order(row: Mapping[str, Any]) -> dict[str, Any]:
@@ -741,9 +740,8 @@ def from_order(row: Mapping[str, Any]) -> dict[str, Any]:
         "symbol": str(row.get("product_symbol") or ""),
         "exchange": "CRYPTO",
         "product": "MARGIN",
-        "action": str(row.get("side") or "").upper(),
+        "action": read_value(BROKER_ID, "from_side", row.get("side") or ""),
         "price_type": _price_type(row),
-        "status": _status(row.get("state")),
         "product_id": row.get("product_id"),
         "raw_status": native.get("state"),
         "quantity_unit": "contracts",
@@ -759,11 +757,9 @@ def from_order(row: Mapping[str, Any]) -> dict[str, Any]:
         if unfilled > size:
             raise BrokerReadResponseInvalid
         result["filled_quantity"] = str(size - unfilled)
-        if row.get("state") == "closed" and unfilled == 0:
-            result["status"] = "COMPLETE"
-    result["attempt_state"] = {
-        "OPEN": "WORKING", "CANCELLED": "CANCELLED", "COMPLETE": "FILLED",
-    }.get(result["status"], "UNKNOWN")
+    known = size is not None and unfilled is not None
+    result["status"] = _status(row.get("state"), size if known else None, unfilled if known else None)
+    result["attempt_state"] = _attempt_state(row.get("state"), size if known else None, unfilled if known else None)
     for field, source in (("price", "limit_price"), ("trigger_price", "stop_price"),
                           ("average_price", "average_fill_price")):
         if source in row and row[source] not in (None, ""):
@@ -797,7 +793,7 @@ def from_fill(row: Mapping[str, Any]) -> dict[str, Any]:
         "orderid": str(row.get("order_id") or ""),
         "symbol": str(row.get("product_symbol") or ""),
         "exchange": "CRYPTO",
-        "action": str(row.get("side") or "").upper(),
+        "action": read_value(BROKER_ID, "from_side", row.get("side") or ""),
         "quantity": str(size),
         "price": str(row.get("price") or "0"),
         "product": str(row.get("fill_type") or ""),

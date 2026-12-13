@@ -560,7 +560,9 @@ async def test_order_history_and_fills_follow_every_documented_cursor(method: st
     assert queries[0]["page_size"] == queries[1]["page_size"] == ["100"]
     if method == "order_book":
         assert queries[0]["states"] == queries[1]["states"] == ["open,pending"]
-        assert result[1]["status"] == "PENDING"
+        # The Rust core reads a pending stop as OPEN, as the shared status
+        # normaliser already did; it has no placement-attempt class yet.
+        assert result[1]["status"] == "OPEN"
         assert result[1]["attempt_state"] == "UNKNOWN"
     if method == "trade_book":
         assert [row["orderid"] for row in result] == ["7", "7"]
@@ -617,13 +619,14 @@ async def test_positions_require_exact_signed_size_and_unambiguous_product_ident
 @pytest.mark.asyncio
 async def test_signed_short_positions_and_explicit_flat_rows_remain_distinct() -> None:
     adapter, _transport = _adapter([_session_ok(), (200, {"success": True, "result": [
-        {"product_symbol": "BTCUSD", "size": "-123456789012345678901234567890"},
+        # Exact past float precision (2**53 + 1); Rust reads counts up to i64.
+        {"product_symbol": "BTCUSD", "size": "-9007199254740993"},
         {"product_symbol": "ETHUSD", "size": "0"},
     ]})])
     session = await adapter.login({"api_key": "key", "api_secret": _SECRET, "environment": "india_testnet"})
     result = await adapter.positions(session)
     assert len(result) == 1
-    assert result[0]["quantity"] == "-123456789012345678901234567890"
+    assert result[0]["quantity"] == "-9007199254740993"
     assert result[0]["quantity_unit"] == "contracts"
 
 

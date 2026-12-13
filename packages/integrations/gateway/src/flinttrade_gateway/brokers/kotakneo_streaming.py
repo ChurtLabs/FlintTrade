@@ -24,6 +24,7 @@ from flinttrade_core.exceptions import BrokerError, BrokerInternal, BrokerTimeou
 from flinttrade_core.models import TickEvent
 
 from . import kotakneo_mapping as M
+from ._native_map import BrokerValueRefused
 from .kotakneo_sdk import (
     canonical_stream_exception,
     make_ws_token,
@@ -185,8 +186,12 @@ def _tick_from_message(message: object, *, fallback_symbol: str | None = None) -
     # v3 SFeed models define ``last_trade_time`` as integer Unix epoch
     # seconds. TickEvent retains those exact seconds as canonical decimal text.
     timestamp_text = str(timestamp)
+    try:
+        # A segment the Rust core does not know is not a tick FlintTrade can place.
+        exchange = (_INDEX_EXCHANGE.get(segment) if kind == "index" else None) or M.exchange_from_segment(segment)
+    except BrokerValueRefused:
+        return None
     if kind == "index":
-        exchange = _INDEX_EXCHANGE.get(segment, M.KOTAK_TO_EXCHANGE.get(segment, segment))
         return TickEvent(symbol=symbol, exchange=exchange, ltp=float(ltp), timestamp=timestamp_text)
     volume = _number(getattr(message, "volume_traded_today", 0), integer=True)
     oi = _number(getattr(message, "open_interest", 0), integer=True)
@@ -194,7 +199,7 @@ def _tick_from_message(message: object, *, fallback_symbol: str | None = None) -
         return None
     return TickEvent(
         symbol=symbol,
-        exchange=M.KOTAK_TO_EXCHANGE.get(segment, segment),
+        exchange=exchange,
         ltp=float(ltp),
         volume=int(volume),
         bid=_level_price(message, "buy"),

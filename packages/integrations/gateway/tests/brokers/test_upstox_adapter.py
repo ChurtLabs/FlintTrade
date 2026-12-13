@@ -2788,7 +2788,7 @@ async def test_mtf_positions_normalise_like_positions():
     adapter = _adapter(MockUpstox())
     session = await _session(adapter)
     rows = await adapter.mtf_positions(session)
-    assert rows[0]["symbol"] == "SBIN" and rows[0]["product"] == "NRML"  # MTF → carry-forward
+    assert rows[0]["symbol"] == "SBIN" and rows[0]["product"] == "MTF"  # MTF reads back as MTF (signed off)
     assert rows[0]["pnl"] == "1200.0"
 
 
