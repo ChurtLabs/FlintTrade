@@ -690,7 +690,7 @@ checks a session token first and the key second.
 | No credential and no key configured | HTTP 401. Only a session token authenticates. |
 
 Order routes read the Mode from the JWT `mode` claim. A request that carries
-only an API key gets HTTP 401 `Authentication required — provide a valid JWT
+only an API key gets HTTP 401 `Authentication required. Provide a valid JWT
 with a mode claim` on `POST /api/v1/orders/place`. A `POST`, `PUT` or `PATCH`
 with a body must send a JSON content type.
 
@@ -842,7 +842,7 @@ Responses.
 | MARKET exit with no live price, or a MARKET exit that carries a last price while no broker is connected | 400 | `status` `error`, `code` `practice_exit_no_live_price`, `message` `No live price for {symbol}. Use a limit exit.` |
 | Option outside market hours | 400 | `message` `Option prices go stale outside market hours. Try again when the market opens.` |
 | LIMIT or stop order, tick capture off | 503 | `message` `Practice LIMIT and stop orders require tick capture to be running`. |
-| No JWT with a `mode` claim | 401 | `message` `Authentication required — provide a valid JWT with a mode claim`. |
+| No JWT with a `mode` claim | 401 | `message` `Authentication required. Provide a valid JWT with a mode claim`. |
 | Example session | 403 | `code` `mode_blocked`. See [Error responses](#7-error-responses). |
 
 Source: `packages/core/data/src/flinttrade_data/sandbox_engine.py` builds the fill message. `packages/core/core/src/flinttrade_core/order_routes.py` returns the Practice refusals from `packages/core/core/src/flinttrade_core/data/order_rules.json`.
@@ -974,7 +974,7 @@ Errors:
 | 401 | `auth_required` | No valid JWT with a `mode` claim. |
 | 403 | `mode_blocked` | Example session. `Order placement disabled for Example.` |
 | 403 | `practice_unsupported` | Practice session. `Advanced orders (basket, split, options-strategy, bracket) are not yet available in Practice mode. Switch to Live with PIN verified, or use single-leg orders which support practice.` |
-| 403 | `live_locked` | Live session without the PIN unlock. `Live mode not unlocked — verify PIN first.` |
+| 403 | `live_locked` | Live session without the PIN unlock. `Live mode not unlocked. Verify PIN first.` |
 | 422 | `oco_unsupported` | `stoploss` and `target` were both sent. Send one. |
 | 422 | `trailing_unsupported` | `trailing_sl` was sent. |
 | 422 | `gtt_unsupported` or `broker_held_unsupported` | See the `variety` field. |
@@ -1055,12 +1055,12 @@ Errors:
 
 | HTTP | `message` |
 |---|---|
-| 400 | `Exit-all requires explicit operator confirmation — send {"confirm": true}. This squares off EVERY open position at market.` |
-| 401 | `Authentication required — provide a valid JWT` |
-| 403 | `This endpoint serves live mode only — forever (GTT), super orders, conditional triggers, and position writes are live-broker constructs. Switch to Live mode first.` for a Practice or Example session. `Live mode not unlocked — verify PIN first` without the PIN unlock. `Order blocked by safety system [<layer>]: <reason>` when SafetySystem blocks the write. |
+| 400 | `Exit-all requires explicit operator confirmation. Send {"confirm": true}. This squares off EVERY open position at market.` |
+| 401 | `Authentication required. Provide a valid JWT` |
+| 403 | `This endpoint serves live mode only. Forever (GTT), super orders, conditional triggers, and position writes are live-broker constructs. Switch to Live mode first.` for a Practice or Example session. `Live mode not unlocked. Verify PIN first` without the PIN unlock. `Order blocked by safety system [<layer>]: <reason>` when SafetySystem blocks the write. |
 | 409 | `Position evidence is ambiguous; no square-off was sent.` or `Square-off stopped because a position is not a reduce-only exit.` |
 | 422 | `gtt_unsupported` |
-| 503 | `Position evidence unavailable; no square-off was sent.` or `Order routing unavailable — choose a native execution account`. While a broker session cannot be started from the terminal, a Live write returns 503. |
+| 503 | `Position evidence unavailable; no square-off was sent.` or `Order routing unavailable. Choose a native execution account`. While a broker session cannot be started from the terminal, a Live write returns 503. |
 
 The route has no `code` field on these refusals. A second exit while one is
 still pending is described under [Order submission](#order-submission).
@@ -1125,8 +1125,8 @@ places neither size. It applies only when the requested quantity is
 greater than the allowed one. A decision with no proof, while the chip
 can stay Ready, is HTTP 409 `decision_model_unverified`.
 `http_status` is not part of the JSON body. A Live JWT without PIN unlock
-on that same proxy is still message-only: HTTP 403 with "Live mode not unlocked —
-verify PIN first". A `code` field is also emitted on
+on that same proxy is still message-only: HTTP 403 with "Live mode not unlocked.
+Verify PIN first". A `code` field is also emitted on
 `mode_guard`-decorated engine routes (brackets and other
 executor-direct paths), on `POST /api/v1/telegram` sample-data refusals,
 on `POST /api/v1/ditto/mirror/start` and
