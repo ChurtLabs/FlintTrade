@@ -590,6 +590,44 @@ jobs:
       - name: cargo-deny
         run: cargo deny --locked check
 
+  # Golden contracts: replay the committed cassettes against today's backend
+  # on a fresh workspace. A Rust route is done when it replays them the same
+  # (docs/RUST.md). Runs when either side of the contract changes.
+  golden-contracts:
+    needs: changed-surfaces
+    if: >-
+      github.event.pull_request.draft != true
+      && (needs.changed-surfaces.outputs.rust == 'true' || needs.changed-surfaces.outputs.python == 'true')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the pinned toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: '3.14' }
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync --frozen
+      - name: Build the recorder
+        run: cargo build --locked --package flinttrade-golden
+      - name: Replay against a fresh backend
+        run: |
+          home="$RUNNER_TEMP/golden-home"
+          mkdir -p "$home/workspace"
+          FLINTTRADE_HOME="$home" FLINTTRADE_WORKSPACE_DIR="$home/workspace" \
+            uv run python scripts/ft.py start > "$RUNNER_TEMP/backend.log" 2>&1 &
+          for _ in $(seq 1 120); do
+            curl -fsS -o /dev/null http://127.0.0.1:5100/v1/auth/status && break
+            sleep 1
+          done
+          # Setup takes any password on a fresh workspace; never a real one.
+          FLINT_GOLDEN_SECRET_PASSWORD="golden-$(openssl rand -hex 12)" \
+            target/debug/flinttrade-golden replay crates/golden/cassettes/first-run.jsonl
+      - name: Backend log
+        if: failure()
+        run: tail -n 200 "$RUNNER_TEMP/backend.log" || true
+
   # Electron owns desktop process supervision, renderer isolation and native
   # lifecycle. Exercise the complete Electron suite and a hardened Linux
   # directory package on every non-draft code change; the weekly workflow
