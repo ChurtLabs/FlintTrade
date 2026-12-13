@@ -454,10 +454,7 @@ def test_admission_uses_circular_limits_and_does_not_split() -> None:
     assert quantity_admission_refusal("NIFTYNXT50", "NFO", 601) == (
         "Max 600 per order for NIFTYNXT50. Place smaller orders."
     )
-    # Within the limit but with no lot size, the quantity cannot be vouched for.
-    assert quantity_admission_refusal("FINNIFTY-OCT2026-FUT", "NFO", 1200) == (
-        "Not placed. The lot size for FINNIFTY isn't verified."
-    )
+    assert quantity_admission_refusal("FINNIFTY-OCT2026-FUT", "NFO", 1200) is None
     assert quantity_admission_refusal("FINNIFTY-OCT2026-FUT", "NFO", 1200, lot_size=60) is None
     assert quantity_admission_refusal("FINNIFTY-OCT2026-FUT", "NFO", 1201) == (
         "Max 1,200 per order for FINNIFTY. Place smaller orders."
@@ -465,7 +462,7 @@ def test_admission_uses_circular_limits_and_does_not_split() -> None:
     assert quantity_admission_refusal("MIDCPNIFTY", "NFO", 2801) == (
         "Max 2,800 per order for MIDCPNIFTY. Place smaller orders."
     )
-    assert quantity_admission_refusal("NIFTYFPI", "NFO", 8500, lot_size=50) is None
+    assert quantity_admission_refusal("NIFTYFPI", "NFO", 8500) is None
 
 
 @pytest.mark.unit
@@ -597,8 +594,7 @@ def test_bse_quantity_one_lot_above_the_limit_is_refused(symbol, name, freeze, l
 
 @pytest.mark.parametrize(("symbol", "name", "freeze", "_lot", "shown"), BSE_CONTRACTS)
 def test_bse_quantity_without_a_lot_size_compares_with_the_raw_limit(symbol, name, freeze, _lot, shown):
-    # Over the raw limit is named first; within it, the missing lot size refuses.
-    assert quantity_admission_refusal(symbol, "BFO", freeze) == f"Not placed. The lot size for {name} isn't verified."
+    assert quantity_admission_refusal(symbol, "BFO", freeze) is None
     assert quantity_admission_refusal(symbol, "BFO", freeze + 1) == (
         f"Max {shown} per order for {name}. Place smaller orders."
     )
@@ -665,3 +661,24 @@ def test_cash_and_crypto_orders_are_not_contract_checked():
     assert quantity_admission_refusal("SBIN", "NSE", 7) is None
     assert quantity_admission_refusal("SBIN", "BSE", 7) is None
     assert quantity_admission_refusal("BTCUSD", "CRYPTO", 3) is None
+
+
+@pytest.mark.unit
+def test_no_lot_size_leaves_only_the_raw_limit_check():
+    """Without a lot size the quantity is compared with the raw limit alone, on every segment."""
+    assert quantity_admission_refusal("CRUDEOIL26DECFUT", "MCX", 100) is None
+    assert quantity_admission_refusal("RELIANCE26DEC261500CE", "NFO", 7) is None
+    assert quantity_admission_refusal("NIFTY 24500 CE", "", 65) is None
+    assert quantity_admission_refusal("SBIN", "NSE_EQ", 7) is None
+    assert quantity_admission_refusal("GUARSEED", "NCDEX", 10) is None
+    # The index limits apply by prefix whatever the segment (kept as the Python).
+    assert quantity_admission_refusal("NIFTYBEES", "NSE", 1801) == (qty_freeze.over_max_refusal("NIFTYBEES", 1800))
+
+
+@pytest.mark.unit
+def test_an_unknown_limit_is_not_a_refusal_on_cash_segments():
+    assert quantity_admission_refusal("SBIN", "NSE", 7, lot_size=1) is None
+    assert quantity_admission_refusal("SBIN", "NSE_EQ", 7, lot_size=1) is None
+    assert quantity_admission_refusal("SBIN", "BSE", 7, lot_size=1) is None
+    assert quantity_admission_refusal("BTCUSD", "CRYPTO", 3, lot_size=1) is None
+    assert quantity_admission_refusal("SBIN", "NSE", 7, lot_size=5) == qty_freeze.lot_multiple_refusal(5)

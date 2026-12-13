@@ -15,6 +15,14 @@ exchange, an index segment, an order type that is not MARKET, LIMIT, SL or
 SL-M, a derivative symbol that is neither an option nor a future) gets one
 block result, so it is never sent on a guess.
 
+Three readings stay as they always were, so callers see today's answers: an
+order with no order type gets only the rows that apply to every order type
+(the broker adapters then send it as MARKET), an order that names no exchange
+gets only the rows for every exchange, and a bare index or commodity name, or a ``FUT`` spelling, on a
+derivatives exchange is read as a future (a modify names its contract that
+way). The rules never read the order's side, so a side other than BUY or SELL
+does not stop them.
+
 It also keeps the broker order budget counter, which holds state, and the
 docs-page generator.
 """
@@ -22,6 +30,7 @@ docs-page generator.
 from __future__ import annotations
 
 import json
+import re
 import threading
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
@@ -202,8 +211,6 @@ def _unreadable(code: str, facts: OrderFacts) -> RuleResult:
             if symbol
             else f"The order names no contract on {exchange}. Order not sent."
         )
-    elif code == "unknown_side":
-        message = "Side must be BUY or SELL. Order not sent."
     elif code == "invalid_decimal":
         message = "A price on this order could not be read. Order not sent."
     else:
@@ -308,6 +315,77 @@ def _text(value: Decimal | None) -> str | None:
 
 
 # ---------------------------------------------------------------------------
+# Readings kept from before the rules moved to Rust
+# ---------------------------------------------------------------------------
+
+# A traded exchange outside the table's NSE, BSE and MCX scopes: the Rust gives
+# it only the rows for every exchange, which is what an order naming no
+# exchange has always had.
+_EVERY_EXCHANGE_ONLY = "CRYPTO"
+_COMMODITY_VENUES = frozenset({"MCX", "NCO"})
+_FUT_TOKEN = re.compile(r"(?:^|[^A-Z])FUT(?:[^A-Z]|$)")
+_SIDES = frozenset({"BUY", "SELL"})
+
+
+def _rules_exchange(exchange: str) -> str:
+    """The exchange to pass to the Rust: an order naming none gets the every-exchange rows."""
+    return exchange if exchange.strip() else _EVERY_EXCHANGE_ONLY
+
+
+@cache
+def _rows_for_every_order_type() -> frozenset[str]:
+    return frozenset(raw["id"] for raw in _table()["rules"] if "all" in raw["scope"]["order_types"])
+
+
+def _rules_order_type(order_type: str) -> str:
+    """An order with no order type is evaluated as MARKET, then kept to the every-type rows."""
+    return order_type if order_type.strip() else "MARKET"
+
+
+def _rules_side(action: str) -> str:
+    """The rules do not read the side; anything but BUY or SELL is evaluated as a BUY."""
+    side = action.strip().upper()
+    return side if side in _SIDES else "BUY"
+
+
+def _is_bare_derivative(symbol: str, exchange: str) -> bool:
+    """A future named without a contract spelling the Rust reads.
+
+    A ``FUT`` spelling (``NIFTY FUT 26 DEC 24``), or a bare index, commodity
+    or currency name (``NIFTY``, ``CRUDEOIL``, ``USDINR``), on a derivatives
+    exchange. On MCX and NCO a name that starts with a commodity (``GOLDM``)
+    counts too. A stock name (``RELIANCE`` on NFO) does not.
+    """
+    name = symbol.strip().upper()
+    if not name:
+        return False
+    try:
+        if native.order_instrument_kind(name, exchange) != "equity":
+            return False
+    except ValueError as refused:
+        if refused.args[0] != "unknown_instrument":
+            return False
+    else:
+        return False
+    if _FUT_TOKEN.search(name):
+        return True
+    compact = "".join(name.split())
+    if native.classify_symbol(compact) in {"index", "commodity", "currency"}:
+        return True
+    if exchange.strip().upper() in _COMMODITY_VENUES:
+        return any(native.classify_symbol(compact[:end]) == "commodity" for end in range(3, len(compact)))
+    return False
+
+
+def _rules_instrument(facts: OrderFacts) -> str | None:
+    if facts.instrument:
+        return facts.instrument
+    if _is_bare_derivative(facts.symbol, _rules_exchange(facts.exchange)):
+        return "future"
+    return None
+
+
+# ---------------------------------------------------------------------------
 # Evaluator
 # ---------------------------------------------------------------------------
 
@@ -316,12 +394,12 @@ def evaluate(facts: OrderFacts, *, on: date | None = None) -> list[RuleResult]:
     """Return every rule result for one order, most serious first."""
     day = on or ist_today()
     try:
-        order_type = native.order_normalise_type(facts.order_type)
+        order_type = native.order_normalise_type(_rules_order_type(facts.order_type))
         found = native.order_rules_evaluate(
             facts.symbol,
-            facts.exchange,
+            _rules_exchange(facts.exchange),
             order_type,
-            facts.action,
+            _rules_side(facts.action),
             day.isoformat(),
             price=_text(facts.price),
             trigger_price=_text(facts.trigger_price),
@@ -329,7 +407,7 @@ def evaluate(facts: OrderFacts, *, on: date | None = None) -> list[RuleResult]:
             broker=facts.broker or "all",
             expiry_day=facts.expiry_day,
             has_stop_loss_or_target=facts.has_stop_loss_or_target,
-            instrument=facts.instrument,
+            instrument=_rules_instrument(facts),
             product=facts.product,
             traded_today=facts.traded_today,
             at_minutes=facts.at_minutes,
@@ -341,17 +419,13 @@ def evaluate(facts: OrderFacts, *, on: date | None = None) -> list[RuleResult]:
         )
     except ValueError as refused:
         return [_unreadable(str(refused.args[0]), facts)]
+    if not facts.order_type.strip():
+        # No order type: only the rows for every order type speak, as before.
+        # No row family mixes typed rows with every-type rows, so dropping the
+        # MARKET rows leaves exactly those results.
+        every_type = _rows_for_every_order_type()
+        found = [result for result in found if result["rule_id"] in every_type]
     return [_render(result, facts.broker_name) for result in found]
-
-
-def names_contract(order: object) -> bool:
-    """Whether *order* names its exchange, symbol and order type.
-
-    A modify that changes only the price or quantity leaves these out: they
-    are unchanged, not blank, so the rules have nothing to read.
-    """
-    facts = facts_from_order(order)
-    return bool(facts.exchange.strip() and facts.symbol.strip() and facts.order_type.strip())
 
 
 def evaluate_order(order: object, *, on: date | None = None, **kwargs: Any) -> list[RuleResult]:
@@ -377,14 +451,19 @@ def stop_loss_limit_price(
     ``flinttrade_core::orders::rules::stop_loss_limit_price``).
 
     Raises:
-        ValueError: The contract, side or tick cannot be read; the only
-            argument is the stable code.
+        ValueError: The contract or tick cannot be read; the only argument
+            is the stable code.
     """
     day = on or ist_today()
+    rules_exchange = _rules_exchange(str(exchange or ""))
+    rules_symbol = symbol
+    if _is_bare_derivative(str(symbol or ""), rules_exchange):
+        # Read as a future, as before; only the underlying scopes option rows.
+        rules_symbol = "".join(str(symbol).upper().split()) + "FUT"
     found = native.order_stop_loss_limit_price(
-        symbol,
-        exchange,
-        str(exit_action).upper(),
+        rules_symbol,
+        rules_exchange,
+        "SELL" if str(exit_action).upper() == "SELL" else "BUY",
         format(trigger, "f"),
         day.isoformat(),
         broker=native.order_rules_broker(str(broker or "")),
@@ -396,16 +475,19 @@ def stop_loss_limit_price(
 
 def market_price_cap(reference: Decimal, action: str, on: date | None = None) -> Decimal:
     """Worst price a simulated market order may fill at (Practice and backtests)."""
-    return Decimal(native.order_market_price_cap(format(reference, "f"), str(action).upper()))
+    side = "BUY" if str(action).upper() == "BUY" else "SELL"
+    return Decimal(native.order_market_price_cap(format(reference, "f"), side))
 
 
 def exit_open_quantity(net_quantity: int, action: str) -> int:
     """Quantity an exit on ``action`` may close: the open size when it opposes the position, else 0.
 
-    Raises:
-        ValueError: ``action`` is not BUY or SELL (``unknown_side``).
+    A side other than BUY or SELL closes nothing.
     """
-    return native.order_exit_open_quantity(int(net_quantity), _code(action).upper())
+    side = _code(action).upper()
+    if side not in _SIDES:
+        return 0
+    return native.order_exit_open_quantity(int(net_quantity), side)
 
 
 def exit_admission(order: object, net_quantity: int) -> tuple[int, list[RuleResult]]:
@@ -416,10 +498,7 @@ def exit_admission(order: object, net_quantity: int) -> tuple[int, list[RuleResu
     than is open; otherwise the ticket's own quantity and no results.
     """
     facts = facts_from_order(order)
-    try:
-        open_quantity = exit_open_quantity(net_quantity, facts.action)
-    except ValueError as refused:
-        return 0, [_unreadable(str(refused.args[0]), facts)]
+    open_quantity = exit_open_quantity(net_quantity, facts.action)
     results = evaluate(replace(facts, exit_only=True, open_quantity=open_quantity))
     if any(result.rule_id == UNREADABLE_RULE_ID for result in results):
         return 0, results
@@ -670,7 +749,6 @@ __all__ = [
     "evaluate_order",
     "exit_admission",
     "exit_open_quantity",
-    "names_contract",
     "facts_from_order",
     "headline",
     "ist_minutes",

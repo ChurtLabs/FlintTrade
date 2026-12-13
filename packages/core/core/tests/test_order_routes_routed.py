@@ -1240,7 +1240,7 @@ def test_kotak_place_route_preserves_mcx_ioc_and_refuses_before_sdk(backend_leas
 
     response = app.test_client().post(
         "/api/v1/orders/kotakneo/place",
-        json={**_LIVE_BODY, "exchange": "MCX", "validity": "IOC"},
+        json={**_LIVE_BODY, "symbol": "CRUDEOIL26DECFUT", "exchange": "MCX", "validity": "IOC"},
         headers=_live_headers(),
     )
 

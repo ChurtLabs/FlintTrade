@@ -358,10 +358,15 @@ def contract_size(raw: Any) -> int:
     """Delta order size is an integer contract count."""
     if isinstance(raw, bool) or not isinstance(raw, (int, str)):
         raise InvalidQuantity("Delta order size must be a positive integer contract count", broker_id=BROKER_ID)
-    try:
-        return int(mapped_one(BROKER_ID, "to_quantity", str(raw).strip()))
-    except BrokerValueRefused:
-        raise InvalidQuantity("Delta order size must be a positive integer contract count", broker_id=BROKER_ID) from None
+    # Kept in Python: an exact count of any length, digits only (the Rust reads
+    # counts up to i64 and takes a leading plus sign).
+    text = str(raw if raw is not None else "").strip()
+    if not text or any(ch not in "0123456789" for ch in text):
+        raise InvalidQuantity("Delta order size must be a positive integer contract count", broker_id=BROKER_ID)
+    size = int(text)
+    if size <= 0:
+        raise InvalidQuantity("Delta order size must be a positive integer contract count", broker_id=BROKER_ID)
+    return size
 
 
 def _side(action: Any) -> str:
@@ -429,16 +434,16 @@ def option_expiry(raw: Any) -> str:
     text = str(raw or "").strip()
     if not text:
         raise BrokerError("Delta option chain requires an expiry date", broker_id=BROKER_ID)
+    # Kept in Python: the date is reordered, not checked as a calendar date.
     if len(text) == 10 and text[2] == "-" and text[5] == "-":
-        return text  # already Delta's own form
+        return text
+    if len(text) == 10 and text[4] == "-" and text[7] == "-":
+        year, month, day = text.split("-")
+        return f"{day}-{month}-{year}"
     if len(text) == 6 and text.isdigit():
-        text = f"20{text[4:]}-{text[2:4]}-{text[:2]}"  # DDMMYY, as FlintTrade writes it
-    try:
-        return mapped_one(BROKER_ID, "option_expiry", text)
-    except BrokerValueRefused:
-        raise BrokerError(
-            "Delta option expiry must be DD-MM-YYYY, YYYY-MM-DD, or YYMMDD", broker_id=BROKER_ID
-        ) from None
+        day, month, year = text[:2], text[2:4], text[4:]
+        return f"{day}-{month}-20{year}"
+    raise BrokerError("Delta option expiry must be DD-MM-YYYY, YYYY-MM-DD, or YYMMDD", broker_id=BROKER_ID)
 
 
 def to_place_payload(
@@ -674,35 +679,20 @@ def _order_id(raw: Any) -> int:
     return value
 
 
-def _status(state: Any, size: int | None = None, unfilled: int | None = None) -> str:
-    """FlintTrade order status for a Delta ``state``; Rust refuses -> ``UNKNOWN``.
+def _status(state: Any) -> str:
+    """FlintTrade order status for a Delta ``state``.
 
-    Without both counts the order shows no fill evidence (one contract, none
-    filled), so a ``closed`` order stays ambiguous.
+    Kept in Python: ``pending`` reads PENDING, and a partly filled open order
+    stays OPEN; ``closed`` is decided by the caller from the counts.
     """
     if not isinstance(state, str):
         return "UNKNOWN"
-    evidence = ("1", "1") if size is None or unfilled is None else (str(size), str(unfilled))
-    try:
-        return mapped_one(BROKER_ID, "order_status", state, *evidence)
-    except BrokerValueRefused:
-        return "UNKNOWN"
-
-
-def _attempt_state(state: Any, size: int | None = None, unfilled: int | None = None) -> str:
-    """What the Delta ``state`` says about the placement attempt; ``UNKNOWN`` if Rust refuses.
-
-    Only a ``closed`` order needs its counts (filled or not); a partly filled
-    open order is still working.
-    """
-    if not isinstance(state, str):
-        return "UNKNOWN"
-    known = state == "closed" and size is not None and unfilled is not None
-    evidence = (str(size), str(unfilled)) if known else ("1", "1")
-    try:
-        return mapped_one(BROKER_ID, "attempt_state", state, *evidence)
-    except BrokerValueRefused:
-        return "UNKNOWN"
+    return {
+        "open": "OPEN",
+        "pending": "PENDING",
+        "cancelled": "CANCELLED",
+        "canceled": "CANCELLED",
+    }.get(state, "UNKNOWN")
 
 
 def _price_type(row: Mapping[str, Any]) -> str:
@@ -724,10 +714,15 @@ def contract_evidence(raw: Any, *, positive: bool = False, signed: bool = False)
     """Read an exact contract count. Signed position evidence is not an order total."""
     if isinstance(raw, bool) or not isinstance(raw, (int, str)):
         raise BrokerReadResponseInvalid
-    try:
-        return int(mapped_one(BROKER_ID, "contracts", str(raw), str(signed).lower(), str(positive).lower()))
-    except BrokerValueRefused:
-        raise BrokerReadResponseInvalid from None
+    # Kept in Python: an exact count of any length (the Rust reads counts up to i64).
+    text = str(raw)
+    digits = text[1:] if signed and text.startswith("-") else text
+    if not digits or any(char not in "0123456789" for char in digits):
+        raise BrokerReadResponseInvalid
+    value = int(text)
+    if (positive and value <= 0) or (not signed and value < 0):
+        raise BrokerReadResponseInvalid
+    return value
 
 
 def from_order(row: Mapping[str, Any]) -> dict[str, Any]:
@@ -742,6 +737,7 @@ def from_order(row: Mapping[str, Any]) -> dict[str, Any]:
         "product": "MARGIN",
         "action": read_value(BROKER_ID, "from_side", row.get("side") or ""),
         "price_type": _price_type(row),
+        "status": _status(row.get("state")),
         "product_id": row.get("product_id"),
         "raw_status": native.get("state"),
         "quantity_unit": "contracts",
@@ -757,9 +753,11 @@ def from_order(row: Mapping[str, Any]) -> dict[str, Any]:
         if unfilled > size:
             raise BrokerReadResponseInvalid
         result["filled_quantity"] = str(size - unfilled)
-    known = size is not None and unfilled is not None
-    result["status"] = _status(row.get("state"), size if known else None, unfilled if known else None)
-    result["attempt_state"] = _attempt_state(row.get("state"), size if known else None, unfilled if known else None)
+        if row.get("state") == "closed" and unfilled == 0:
+            result["status"] = "COMPLETE"
+    result["attempt_state"] = {
+        "OPEN": "WORKING", "CANCELLED": "CANCELLED", "COMPLETE": "FILLED",
+    }.get(result["status"], "UNKNOWN")
     for field, source in (("price", "limit_price"), ("trigger_price", "stop_price"),
                           ("average_price", "average_fill_price")):
         if source in row and row[source] not in (None, ""):

@@ -752,14 +752,7 @@ class SandboxEngine:
                 pos = self._get_position(symbol, exchange, product)
                 net = int(pos["net_qty"]) if pos else 0
                 capped, results = exit_admission(
-                    {
-                        "symbol": symbol,
-                        "exchange": exchange,
-                        "action": action,
-                        "quantity": quantity,
-                        "pricetype": order_type,
-                    },
-                    net,
+                    {"symbol": symbol, "exchange": exchange, "action": action, "quantity": quantity}, net
                 )
                 exit_results = results_payload(results)
                 if capped < 1:

@@ -641,7 +641,7 @@ def test_mtm_latch_blocks_later_normal_router_writes_for_the_breached_selector(*
     adapter = PlacingAdapter()
     router = _router(adapter, write_admission=safety.broker_write_admission, backend_lease_factory=backend_lease_factory)
     request_ctx = _request_ctx()
-    order = SimpleNamespace(symbol="RELIANCE", quantity=1, exchange="NSE", pricetype="MARKET")
+    order = SimpleNamespace(symbol="RELIANCE", quantity=1, exchange="NSE")
     safety_ctx = gate_order(order, request_ctx, "dhan", account_id="acct-1", backend_lease_proof=backend_lease_factory())
 
     with pytest.raises(SafetyBypassError, match="MTM circuit breaker"):
@@ -691,7 +691,7 @@ def test_mtm_latch_does_not_block_a_different_account_selector(*, backend_lease_
     adapter = PlacingAdapter()
     router = _router(adapter, write_admission=safety.broker_write_admission, backend_lease_factory=backend_lease_factory)
     request_ctx = _target_for("dhan", "acct-2").request_ctx
-    order = SimpleNamespace(symbol="RELIANCE", quantity=1, exchange="NSE", pricetype="MARKET")
+    order = SimpleNamespace(symbol="RELIANCE", quantity=1, exchange="NSE")
     safety_ctx = gate_order(order, request_ctx, "dhan", account_id="acct-2", backend_lease_proof=backend_lease_factory())
 
     result = asyncio.run(
@@ -743,7 +743,7 @@ def test_mtm_breach_drains_an_admitted_account_write_before_flattening(*, backen
     adapter = BlockingAdapter()
     router = _router(adapter, write_admission=safety.broker_write_admission, backend_lease_factory=backend_lease_factory)
     request_ctx = _request_ctx()
-    order = SimpleNamespace(symbol="RELIANCE", quantity=1, exchange="NSE", pricetype="MARKET")
+    order = SimpleNamespace(symbol="RELIANCE", quantity=1, exchange="NSE")
     safety_ctx = gate_order(order, request_ctx, "dhan", account_id="acct-1", backend_lease_proof=backend_lease_factory())
     write_errors: list[BaseException] = []
     breach_errors: list[BaseException] = []
@@ -1833,7 +1833,7 @@ def test_kill_activation_drains_admitted_normal_write_before_emergency_sweep(*, 
     kill_switch = KillSwitch(normal_write_drain_timeout=1.0)
     router = _router(adapter, write_admission=kill_switch.broker_write_admission, backend_lease_factory=backend_lease_factory)
     request_ctx = _request_ctx()
-    order = SimpleNamespace(symbol="RELIANCE", quantity=1, exchange="NSE", pricetype="MARKET")
+    order = SimpleNamespace(symbol="RELIANCE", quantity=1, exchange="NSE")
     safety_ctx = gate_order(
         order,
         request_ctx,
@@ -1891,7 +1891,7 @@ def test_normal_context_minted_before_kill_cannot_dispatch_after_sweep(*, backen
     kill_switch = KillSwitch()
     router = _router(adapter, write_admission=kill_switch.broker_write_admission, backend_lease_factory=backend_lease_factory)
     request_ctx = _request_ctx()
-    order = SimpleNamespace(symbol="RELIANCE", quantity=1, exchange="NSE", pricetype="MARKET")
+    order = SimpleNamespace(symbol="RELIANCE", quantity=1, exchange="NSE")
     safety_ctx = gate_order(
         order,
         request_ctx,
@@ -1935,7 +1935,7 @@ def test_l5_refuses_normal_write_before_session_and_generation_admission(*, back
         write_admission=kill_switch.broker_write_admission, backend_lease_proof=backend_lease_factory()
     )
     request_ctx = _request_ctx()
-    order = SimpleNamespace(symbol="RELIANCE", quantity=1, exchange="NSE", pricetype="MARKET")
+    order = SimpleNamespace(symbol="RELIANCE", quantity=1, exchange="NSE")
     safety_ctx = gate_order(order, request_ctx, "dhan", account_id="acct-1", backend_lease_proof=backend_lease_factory())
 
     assert kill_switch.activate(

@@ -52,7 +52,7 @@ def test_capital_is_adjustable():
 def test_reset_clears_positions():
     eng = SandboxEngine(db_path=":memory:", initial_capital=500_000.0)
     try:
-        eng.place_order(symbol="RELIANCE", exchange="NSE", action="BUY", quantity=50, price=100.0)
+        eng.place_order(symbol="NIFTY", exchange="NFO", action="BUY", quantity=50, price=100.0)
         assert eng.get_positions()
         eng.reset()
         assert eng.get_positions() == []

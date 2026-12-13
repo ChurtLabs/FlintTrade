@@ -81,7 +81,7 @@ def _session() -> Session:
 
 
 def _order(symbol: str = "RELIANCE") -> object:
-    return types.SimpleNamespace(symbol=symbol, quantity=10, side="BUY", exchange="NSE", pricetype="MARKET")
+    return types.SimpleNamespace(symbol=symbol, quantity=10, side="BUY", exchange="NSE")
 
 
 def _request_ctx() -> RequestContext:

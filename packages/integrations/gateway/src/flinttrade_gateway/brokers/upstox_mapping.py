@@ -36,6 +36,7 @@ from flinttrade_gateway.brokers._native_map import (
     PRODUCTS,
     SIDES,
     VALIDITIES,
+    BrokerValueRefused,
     outbound_table,
     read_value,
 )
@@ -60,6 +61,17 @@ SIDE_TO_UPSTOX = outbound_table(BROKER, "to_side", SIDES)
 def exchange_from_segment(segment: object) -> str:
     """FlintTrade exchange for an Upstox segment (``NSE_EQ`` ...); blank stays blank."""
     return read_value(BROKER, "from_exchange", segment)
+
+
+def feed_exchange(segment: str) -> str:
+    """Exchange for a market-data key's segment; a segment Rust does not know is kept as sent.
+
+    A tick is a quote, not an order: an unfamiliar segment must not end the stream.
+    """
+    try:
+        return exchange_from_segment(segment)
+    except BrokerValueRefused:
+        return segment
 
 
 def exchange_from_segment_or_code(value: object) -> str:
@@ -426,29 +438,44 @@ def _exchange_of_token(instrument_token: str) -> str:
     return exchange_from_segment(seg)
 
 
+# FlintTrade exchanges whose ``D`` product is carry-forward F&O (NRML), not
+# delivery (CNC). Both NRML and CNC map to Upstox ``D`` on the way out, so the
+# read side disambiguates ``D`` by the instrument's segment.
+_DERIVATIVE_EXCHANGES = frozenset({"NFO", "BFO", "CDS", "BCD", "MCX"})
+
+
 def _product_from_upstox(code: str, exchange: str, segment: str = "") -> str:
     """Map an Upstox product code back to a FlintTrade product.
 
-    Upstox collapses carry-forward F&O (``NRML``) and equity delivery
-    (``CNC``) into ``D``; the Rust core reads ``D`` by the instrument's
-    exchange. When the exchange is blank the Upstox segment names it.
+    ``I``/``MTF``/``CO``/``OCO`` are unambiguous and come from the Rust core,
+    but Upstox collapses both carry-forward F&O (``NRML``) and equity delivery
+    (``CNC``) into ``D``. The forward map therefore cannot be inverted blindly:
+    an F&O ``D`` position read back as ``CNC`` would feed reconciliation the
+    wrong product. Disambiguate ``D`` by the instrument's segment — a
+    derivative exchange, or a segment naming ``_FO``, ``_CD`` or ``_COM``,
+    means ``NRML``; everything else, a blank exchange included, means ``CNC``.
 
     Args:
         code: The Upstox product code from the order/position record.
         exchange: The FlintTrade exchange (resolved from the instrument token).
-        segment: The Upstox segment code (e.g. ``"NSE_FO"``), used when the
-            exchange is blank.
+        segment: The Upstox segment code (e.g. ``"NSE_FO"``), used as a fallback
+            when the exchange alone is ambiguous.
 
     Returns:
         The FlintTrade product name (``MIS``/``CNC``/``NRML``/``MTF``); blank
         stays blank.
 
     Raises:
-        BrokerValueRefused: Rust does not know the product or the exchange.
+        BrokerValueRefused: Rust does not know the product.
     """
     upstox_code = str(code).upper()
-    exch = str(exchange).strip().upper() or exchange_from_segment(segment)
-    return read_value(BROKER, "from_product", upstox_code, exch)
+    if upstox_code != "D":
+        # The exchange plays no part outside ``D``; NSE stands in for it.
+        return read_value(BROKER, "from_product", upstox_code, "NSE")
+    exch = str(exchange).upper()
+    seg = str(segment).upper()
+    is_derivative = exch in _DERIVATIVE_EXCHANGES or any(marker in seg for marker in ("_FO", "_CD", "_COM"))
+    return "NRML" if is_derivative else "CNC"
 
 
 def _acknowledged_ids(

@@ -69,7 +69,7 @@ def test_legacy_order_refuses_oversized_remainder_or_zero_total(counts: dict) ->
 def test_legacy_cancelled_order_retains_exact_partial_and_detached_native_evidence() -> None:
     row = {
         "id": 123, "product_id": 27, "product_symbol": "BTCUSD", "state": "cancelled",
-        "size": "9007199254740993", "unfilled_size": "2",
+        "size": "123456789012345678901234567890", "unfilled_size": "2",
         "reduce_only": False, "client_order_id": "fixture-intent", "created_at": "1725865012000000",
         "stop_order_type": "take_profit_order", "bracket_stop_loss_price": "56000.00",
         "cancellation_reason": "cancelled_by_user", "children": [{"id": 124, "state": "pending"}],
@@ -78,7 +78,7 @@ def test_legacy_cancelled_order_retains_exact_partial_and_detached_native_eviden
     with localcontext() as context:
         context.prec = 6
         result = M.from_order(row)
-    assert result["filled_quantity"] == "9007199254740991"
+    assert result["filled_quantity"] == "123456789012345678901234567888"
     assert result["status"] == "CANCELLED"
     assert result["attempt_state"] == "CANCELLED"
     assert result["exchange"] == "CRYPTO"

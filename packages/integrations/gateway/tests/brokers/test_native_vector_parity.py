@@ -4,13 +4,15 @@ The golden vectors in ``crates/core/tests/vectors/brokers/`` hold, for every
 outbound case, the value today's Python adapter sent (``python``). The
 adapters now take those values from ``flinttrade_native``; this test reads
 them back through each adapter's own tables and functions and checks they
-still equal the recorded Python answer. A case that names a register row is
-a signed-off difference and is checked against the Rust answer instead.
+still equal the recorded Python answer. A case that names a signed-off
+register row is checked against the Rust answer instead; a case whose row is
+still open keeps the Python answer.
 """
 
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -33,6 +35,15 @@ ROOT = Path(__file__).resolve().parents[5]
 VECTORS = ROOT / "crates" / "core" / "tests" / "vectors" / "brokers"
 
 _REFUSED = object()
+
+# Register rows in docs/RUST.md marked signed off, e.g. ``brokers (`dhan-statuses`)``.
+_SIGNED_OFF = frozenset(
+    re.findall(
+        r"^\| brokers \(`([a-z0-9-]+)`\) \|.*\| signed off",
+        (ROOT / "docs" / "RUST.md").read_text("utf-8"),
+        flags=re.MULTILINE,
+    )
+)
 
 
 def _table(table: dict[str, Any], key: Callable[[str], str] = lambda code: code) -> Callable[..., Any]:
@@ -103,10 +114,10 @@ ADAPTERS: dict[str, dict[str, Callable[..., Any]]] = {
     },
     "groww": {
         "to_exchange": _call(groww_mapping.exchange_segment),
-        "to_side": _call(groww_mapping.side),
+        "to_side": _call(lambda code: groww_mapping._request_enum(code, {"BUY", "SELL"}, "transaction_type")),
         "to_product": _call(groww_mapping.product),
         "to_order_type": _call(groww_mapping.order_type),
-        "to_validity": _call(groww_mapping.validity),
+        "to_validity": _call(lambda code: groww_mapping._request_enum(code, {"DAY", "IOC"}, "validity")),
     },
 }
 
@@ -122,7 +133,7 @@ def _as_answer(value: Any) -> Any:
 
 
 def _recorded(case: dict[str, Any], *, membership: bool) -> Any:
-    answer = case["expected"] if "register" in case else case["python"]
+    answer = case["expected"] if case.get("register") in _SIGNED_OFF else case["python"]
     if isinstance(answer, dict):
         return "refused"
     return "accepted" if membership else answer
@@ -137,6 +148,11 @@ def _cases() -> list[tuple[str, str, dict[str, Any]]]:
 
 
 CASES = _cases()
+
+
+def test_the_register_is_read() -> None:
+    assert "brokers-raw-passthrough" in _SIGNED_OFF
+    assert "groww-undocumented-values" not in _SIGNED_OFF
 
 
 def test_every_outbound_op_with_a_table_is_covered() -> None:

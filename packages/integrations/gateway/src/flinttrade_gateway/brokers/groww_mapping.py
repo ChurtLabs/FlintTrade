@@ -32,7 +32,7 @@ from flinttrade_core.exceptions import (
 )
 
 from . import groww_smart_mapping as S
-from ._native_map import BrokerValueRefused, error_class, mapped, mapped_one, status as native_status
+from ._native_map import BrokerValueRefused, error_class, mapped_one, status as native_status
 
 BROKER = "groww"
 
@@ -194,21 +194,33 @@ def _response_number(
 
 
 def _response_exchange(row: dict[str, Any], *, strict_pair: bool = False) -> str | object:
-    """FlintTrade exchange for a Groww (exchange, segment) pair, read by the Rust core.
-
-    Holdings carry no segment; without ``strict_pair`` a missing segment reads
-    as Groww's cash segment.
-    """
     exchange = _response_text(row, "exchange")
     if not strict_pair and exchange is _MISSING:
         return _MISSING
     segment = _response_text(row, "segment")
-    if strict_pair and (exchange is _MISSING or segment is _MISSING):
+    if strict_pair:
+        if exchange is _MISSING or segment is _MISSING:
+            raise BrokerReadResponseInvalid
+        pair = (exchange.upper(), segment.upper())
+        mapped = {
+            ("NSE", "CASH"): "NSE",
+            ("BSE", "CASH"): "BSE",
+            ("NSE", "FNO"): "NFO",
+            ("BSE", "FNO"): "BFO",
+            ("MCX", "COMMODITY"): "MCX",
+        }.get(pair)
+        if mapped is None:
+            raise BrokerReadResponseInvalid
+        return mapped
+    ex = exchange.upper()
+    seg = "" if segment is _MISSING else segment.upper()
+    if ex not in {"NSE", "BSE", "MCX"} or seg not in {"", "CASH", "FNO", "COMMODITY"}:
         raise BrokerReadResponseInvalid
-    try:
-        return mapped_one(BROKER, "from_exchange", exchange, "CASH" if segment is _MISSING else segment)
-    except BrokerValueRefused:
-        raise BrokerReadResponseInvalid from None
+    if seg == "COMMODITY" or ex == "MCX":
+        return "MCX"
+    if seg == "FNO":
+        return "BFO" if ex == "BSE" else "NFO"
+    return ex
 
 
 def _response_trade_id(row: dict[str, Any]) -> str | object:
@@ -230,13 +242,15 @@ def _response_product(row: dict[str, Any]) -> str | object:
     value = _response_text(row, "product")
     if value is _MISSING:
         return _MISSING
+    product_name = value.upper()
     try:
-        return mapped_one(BROKER, "from_product", value)
-    except BrokerValueRefused:
+        return {"MIS": "MIS", "CNC": "CNC", "NRML": "NRML", "MARGIN": "NRML"}[product_name]
+    except KeyError:
         raise BrokerReadResponseInvalid from None
 
 
 def _response_side(value: str) -> str:
+    """FlintTrade side for a Groww transaction type; Rust refuses anything but BUY or SELL."""
     try:
         return mapped_one(BROKER, "from_side", value)
     except BrokerValueRefused:
@@ -393,52 +407,66 @@ def unwrap_fixed_read(payload: Any) -> Any:
     return payload["payload"]
 
 
-def _outbound(op: str, value: Any, field: str) -> list[str]:
-    """Groww's answer for a FlintTrade code; anything Rust refuses is unsupported."""
-    if not isinstance(value, str):
-        raise UnsupportedOrderType(f"Groww requires a supported explicit {field}", broker_id="groww")
-    try:
-        return mapped(BROKER, op, value)
-    except BrokerValueRefused:
-        raise UnsupportedOrderType(f"Groww requires a supported explicit {field}", broker_id="groww") from None
-
-
 def exchange_segment(exchange: Any) -> tuple[str, str]:
-    """Map a FlintTrade exchange to Groww ``(exchange, segment)`` (NSE/BSE cash and F&O)."""
-    groww_exchange, segment = _outbound("to_exchange", exchange, "exchange")
-    return groww_exchange, segment
+    """Map FlintTrade exchange names to Groww ``(exchange, segment)``."""
+    pairs = {
+        "NSE": ("NSE", "CASH"),
+        "NSE_INDEX": ("NSE", "CASH"),
+        "BSE": ("BSE", "CASH"),
+        "BSE_INDEX": ("BSE", "CASH"),
+        "NFO": ("NSE", "FNO"),
+        "NSE_FO": ("NSE", "FNO"),
+        "NSE_FNO": ("NSE", "FNO"),
+        "BFO": ("BSE", "FNO"),
+        "BSE_FO": ("BSE", "FNO"),
+        "BSE_FNO": ("BSE", "FNO"),
+        "MCX": ("MCX", "COMMODITY"),
+        "MCX_FO": ("MCX", "COMMODITY"),
+        "MCX_COM": ("MCX", "COMMODITY"),
+        "COMMODITY": ("MCX", "COMMODITY"),
+    }
+    return pairs[_request_enum(exchange, set(pairs), "exchange")]
 
 
-# Spellings callers already send for FlintTrade's own order types. These are
-# requests, not Groww values, so they are read here before Rust maps the code.
-_ORDER_TYPE_SPELLINGS = {
-    "SLM": "SL-M",
-    "SL_M": "SL-M",
-    "STOP_LOSS_LIMIT": "SL",
-    "STOP_LOSS_MARKET": "SL-M",
-}
+def native_broker_exchange(exchange: Any, segment: Any = "") -> str:
+    ex = _upper(exchange)
+    seg = _upper(segment)
+    if seg == "COMMODITY" or ex == "MCX":
+        return "MCX"
+    if seg == "FNO" and ex == "BSE":
+        return "BFO"
+    if seg == "FNO":
+        return "NFO"
+    return "BSE" if ex == "BSE" else "NSE"
 
 
 def order_type(value: Any) -> str:
-    """Groww order type for a FlintTrade order type (``SL-M`` is ``SL_M``)."""
-    if isinstance(value, str):
-        value = _ORDER_TYPE_SPELLINGS.get(value, value)
-    return _outbound("to_order_type", value, "order_type")[0]
+    mapping = {
+        "MARKET": "MARKET",
+        "LIMIT": "LIMIT",
+        "SL": "SL",
+        "SL-M": "SL_M",
+        "SLM": "SL_M",
+        "SL_M": "SL_M",
+        "STOP_LOSS_LIMIT": "SL",
+        "STOP_LOSS_MARKET": "SL_M",
+    }
+    kind = _request_enum(value, set(mapping), "order_type")
+    return mapping[kind]
+
+
+def reverse_order_type(value: Any) -> str:
+    return {
+        "SL_M": "SL-M",
+        "SLM": "SL-M",
+        "STOP_LOSS_LIMIT": "SL",
+        "STOP_LOSS_MARKET": "SL-M",
+    }.get(_upper(value), _upper(value) or "MARKET")
 
 
 def product(value: Any) -> str:
-    """Groww product for a FlintTrade product (CNC, MIS, NRML)."""
-    return _outbound("to_product", value, "product")[0]
-
-
-def validity(value: Any) -> str:
-    """Groww validity for a FlintTrade validity (DAY only)."""
-    return _outbound("to_validity", value, "validity")[0]
-
-
-def side(value: Any) -> str:
-    """Groww transaction type for a FlintTrade side."""
-    return _outbound("to_side", value, "transaction_type")[0]
+    prod = _request_enum(value, {"MIS", "CNC", "NRML", "MARGIN"}, "product")
+    return "NRML" if prod == "MARGIN" else prod
 
 
 def order_variety(value: Any, *, modification: bool = False) -> str:
@@ -480,19 +508,23 @@ def _refuse_unrepresented_intent(order: Any, *, smart: bool = False) -> None:
             raise OrderError("Groww child or smart trigger intent is not represented by this schema", broker_id="groww")
 
 
+def reverse_product(value: Any) -> str:
+    return {"MIS": "MIS", "CNC": "CNC", "NRML": "NRML", "MARGIN": "NRML"}.get(_upper(value), "CNC")
+
+
 def to_place_order_payload(order: Any) -> dict[str, Any]:
     _refuse_unrepresented_intent(order)
     exchange, segment = exchange_segment(getattr(order, "exchange", None))
-    order_validity = getattr(order, "validity", None)
+    validity = getattr(order, "validity", None)
     payload: dict[str, Any] = {
         "trading_symbol": _request_symbol(getattr(order, "symbol", None)),
         "quantity": _request_quantity(getattr(order, "quantity", None)),
-        "validity": "DAY" if order_validity is None else validity(order_validity),
+        "validity": "DAY" if validity is None else _request_enum(validity, {"DAY", "IOC"}, "validity"),
         "exchange": exchange,
         "segment": segment,
         "product": product(getattr(order, "product", None)),
         "order_type": order_type(getattr(order, "pricetype", None)),
-        "transaction_type": side(getattr(order, "action", None)),
+        "transaction_type": _request_enum(getattr(order, "action", None), {"BUY", "SELL"}, "transaction_type"),
         "order_reference_id": _request_reference(getattr(order, "strategy", None)),
     }
     kind = payload["order_type"]
@@ -534,7 +566,7 @@ def to_smart_order_payload(order: Any) -> dict[str, Any]:
     kind = order_type(getattr(order, "pricetype", None))
     nested_order: dict[str, Any] = {
         "order_type": kind,
-        "transaction_type": side(getattr(order, "action", None)),
+        "transaction_type": _request_enum(getattr(order, "action", None), {"BUY", "SELL"}, "transaction_type"),
     }
     price = _request_decimal(getattr(order, "price", 0), "price", positive=kind in {"LIMIT", "SL"})
     if kind in {"LIMIT", "SL"} or Decimal(str(price)) != 0:
@@ -707,12 +739,13 @@ def to_modify_payload(order_id: str, changes: dict[str, Any], *, segment: str | 
         raise OrderError("Groww segment context conflicts", broker_id="groww")
     if "exchange" in changes and exchange_segment(changes["exchange"])[1] != segment:
         raise OrderError("Groww exchange and segment context conflict", broker_id="groww")
-    if "action" in changes:
-        side(changes["action"])
-    if "validity" in changes:
-        validity(changes["validity"])
-    if "variety" in changes:
-        _request_enum(changes["variety"], {"regular", "amo"}, "variety")
+    for field, choices in {
+        "action": {"BUY", "SELL"},
+        "validity": {"DAY", "IOC"},
+        "variety": {"regular", "amo"},
+    }.items():
+        if field in changes:
+            _request_enum(changes[field], choices, field)
     if "product" in changes:
         product(changes["product"])
     if "symbol" in changes:
@@ -821,10 +854,18 @@ def from_order(row: dict[str, Any]) -> dict[str, Any]:
         order["action"] = order["transaction_type"] = _response_side(action)
     order_kind = _response_text(row, "order_type")
     if order_kind is not _MISSING:
-        try:
-            mapped_kind = mapped_one(BROKER, "from_order_type", order_kind)
-        except BrokerValueRefused:
-            raise BrokerReadResponseInvalid from None
+        mapped_kind = {
+            "MARKET": "MARKET",
+            "LIMIT": "LIMIT",
+            "SL": "SL",
+            "SL-M": "SL-M",
+            "SLM": "SL-M",
+            "SL_M": "SL-M",
+            "STOP_LOSS_LIMIT": "SL",
+            "STOP_LOSS_MARKET": "SL-M",
+        }.get(order_kind.upper())
+        if mapped_kind is None:
+            raise BrokerReadResponseInvalid
         order["pricetype"] = order["order_type"] = mapped_kind
     mapped_product = _response_product(row)
     _put_present(order, "product", mapped_product)
@@ -916,12 +957,8 @@ def split_symbol(raw: str) -> tuple[str, str]:
 
 
 def groww_exchange_symbol(exchange: str, symbol: str) -> str:
-    try:
-        return mapped_one(BROKER, "exchange_symbol", exchange, symbol)
-    except BrokerValueRefused:
-        raise UnsupportedOrderType(
-            "Groww requires a supported explicit exchange and symbol", broker_id="groww"
-        ) from None
+    ex, _segment = exchange_segment(exchange)
+    return f"{ex}_{symbol}"
 
 
 def from_quote(

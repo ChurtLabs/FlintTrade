@@ -71,9 +71,17 @@ def exchange_from_segment(segment: object) -> str:
 
 
 def known_exchange(segment: object) -> str | None:
-    """FlintTrade exchange for a NEO segment, or ``None`` when Rust does not know it."""
+    """FlintTrade exchange for a NEO segment exactly as NEO spells it, or ``None``.
+
+    The emergency paths match the segment case-sensitively, as NEO sends it
+    (``nse_cm``, ``bcs-fo``): ``NSE_CM`` is not a segment there. ``None`` also
+    when Rust does not know the segment.
+    """
+    text = "" if segment is None else str(segment)
+    if text != text.lower():
+        return None
     try:
-        return exchange_from_segment(segment) or None
+        return exchange_from_segment(text) or None
     except BrokerValueRefused:
         return None
 

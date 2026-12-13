@@ -222,7 +222,7 @@ def _session(read_only: bool = False) -> Session:
 
 
 def _order(symbol: str = "RELIANCE") -> object:
-    return types.SimpleNamespace(symbol=symbol, quantity=10, side="BUY", exchange="NSE", pricetype="MARKET")
+    return types.SimpleNamespace(symbol=symbol, quantity=10, side="BUY", exchange="NSE")
 
 
 def _request_ctx(*, intent_source: str | None = None) -> RequestContext:
@@ -537,7 +537,6 @@ async def test_place_order_dispatches_detached_snapshot_after_throttle(*, backen
         quantity=10,
         side="BUY",
         exchange="NSE",
-        pricetype="MARKET",
         metadata={"limits": {"price": "100"}},
     )
     ctx = _mint(order, backend_lease_factory=backend_lease_factory)
@@ -924,9 +923,7 @@ class _ExchangeSpyLimiter:
 
 
 async def _place(router: BrokerRouter, exchange: str, *, backend_lease_factory) -> str:
-    order = types.SimpleNamespace(
-        symbol="NIFTY26DEC24000CE", quantity=65, side="BUY", exchange=exchange, pricetype="LIMIT", price="100"
-    )
+    order = types.SimpleNamespace(symbol="NIFTY26DEC24000CE", quantity=65, side="BUY", exchange=exchange)
     return await router.place_order(
         _request_ctx(),
         adapter_id="dhan",

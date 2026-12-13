@@ -1207,3 +1207,19 @@ def test_reverse_security_id_survives_plain_callable_wrapper() -> None:
 def test_reverse_security_id_fails_closed_when_resolver_is_forward_only() -> None:
     with pytest.raises(m.DhanMappingError, match="no reverse security-id lookup"):
         m.reverse_security_id(lambda _symbol, _exchange: "49081", "49081", "NSE_FNO")
+
+
+def test_order_reads_ignore_the_case_dhan_sends() -> None:
+    row = m.from_dhan_order(
+        {
+            "exchangeSegment": "nse_fno",
+            "productType": "Margin",
+            "orderType": "stop_loss",
+            "transactionType": "sell",
+        }
+    )
+    assert (row["exchange"], row["product"], row["pricetype"], row["action"]) == ("NFO", "NRML", "SL", "SELL")
+    trade = m.from_dhan_trade(
+        {"exchangeSegment": "Nse_Eq", "productType": "intraday", "tradedQuantity": 1, "tradedPrice": 1}
+    )
+    assert (trade["exchange"], trade["product"]) == ("NSE", "MIS")

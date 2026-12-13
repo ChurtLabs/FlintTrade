@@ -128,7 +128,8 @@ def kotak_stack(
     stack.facade = facade
 
     def resolve_symbol(symbol, exchange):
-        assert symbol == "FIXTURE" and exchange in {"NSE", "MCX"}
+        # A derivatives-exchange symbol must read as an option or a future.
+        assert (symbol, exchange) in {("FIXTURE", "NSE"), ("FIXTUREFUT", "MCX")}
         stack.resolved.append((symbol, exchange))
         stack.events.append("resolve")
         # Explicit synthetic identities, never inferred production instruments.
@@ -211,6 +212,9 @@ def kotak_stack(
     source.position_rows = [{
         "symbol": "FIXTURE", "exchange": "NSE", "product": "MIS", "quantity": "10", "net_qty": 10,
         "multiplier": 1, "cross_currency": False,
+    }, {
+        "symbol": "FIXTUREFUT", "exchange": "MCX", "product": "MIS", "quantity": "10", "net_qty": 10,
+        "multiplier": 1, "cross_currency": False,
     }]
     source.order_rows = []
     try:
@@ -279,7 +283,7 @@ def _no_admission(stack, fields):
 
 
 @pytest.mark.parametrize("fields", [
-    pytest.param({"exchange": "MCX", "validity": "IOC"}, id="mcx-ioc"),
+    pytest.param({"symbol": "FIXTUREFUT", "exchange": "MCX", "validity": "IOC"}, id="mcx-ioc"),
     pytest.param({"variety": "bo"}, id="bo"),
     pytest.param({"variety": "co"}, id="co"),
 ])
@@ -294,7 +298,7 @@ def test_unsupported_shape_is_refused_before_reads_admission_and_pinned_sdk(kota
 @pytest.mark.parametrize("fields,wire_changes", [
     pytest.param({}, {}, id="omitted-regular-day"),
     pytest.param({"validity": "IOC"}, {"rt": "IOC"}, id="nse-ioc"),
-    pytest.param({"exchange": "MCX", "validity": "DAY"},
+    pytest.param({"symbol": "FIXTUREFUT", "exchange": "MCX", "validity": "DAY"},
                  {"es": "mcx_fo", "ts": "FIXTURE-MCX-FUT"}, id="mcx-day"),
     pytest.param({"variety": "amo", "validity": "IOC"}, {"am": "YES", "rt": "IOC"}, id="amo-ioc"),
 ])
@@ -400,7 +404,7 @@ def test_original_public_refusal_caller_retains_unchanged_assertions(backend_lea
 
 
 @pytest.mark.parametrize("fields", [
-    pytest.param({"exchange": "MCX", "validity": "IOC"}, id="mcx-ioc"),
+    pytest.param({"symbol": "FIXTUREFUT", "exchange": "MCX", "validity": "IOC"}, id="mcx-ioc"),
     pytest.param({"variety": "bo"}, id="bo"),
     pytest.param({"variety": "co"}, id="co"),
     pytest.param({}, id="ordinary-positive"),
@@ -415,7 +419,7 @@ def test_configured_default_selects_kotak_preflight_without_body_selector(kotak_
 
 
 @pytest.mark.parametrize("fields", [
-    pytest.param({"exchange": "MCX", "validity": "IOC"}, id="mcx-ioc"),
+    pytest.param({"symbol": "FIXTUREFUT", "exchange": "MCX", "validity": "IOC"}, id="mcx-ioc"),
     pytest.param({"variety": "bo"}, id="bo"),
     pytest.param({"variety": "co"}, id="co"),
 ])

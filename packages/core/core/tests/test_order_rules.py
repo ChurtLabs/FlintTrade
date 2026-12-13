@@ -66,9 +66,10 @@ def _effective_from(rule_id: str) -> date:
 
 
 def _in_force(rule_id: str, on: date) -> bool:
-    return bool(native.order_rule_rows(_raw(rule_id)["check"], on.isoformat()) and any(
-        row["id"] == rule_id for row in native.order_rule_rows(_raw(rule_id)["check"], on.isoformat())
-    ))
+    return bool(
+        native.order_rule_rows(_raw(rule_id)["check"], on.isoformat())
+        and any(row["id"] == rule_id for row in native.order_rule_rows(_raw(rule_id)["check"], on.isoformat()))
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -671,7 +672,10 @@ def test_a_name_ending_in_ce_is_not_an_option() -> None:
     assert native.order_instrument_kind("RELIANCE", "NSE") == "equity"
     assert native.order_instrument_kind("NIFTY-Nov2026-24000-CE", "NFO") == "option"
     assert native.order_instrument_kind("CRUDEOIL26DECFUT", "MCX") == "future"
-    assert evaluate_order({"symbol": "CRUDEOIL26DECFUT", "exchange": "MCX", "pricetype": "MARKET"}, broker="kotakneo") == []
+    assert (
+        evaluate_order({"symbol": "CRUDEOIL26DECFUT", "exchange": "MCX", "pricetype": "MARKET"}, broker="kotakneo")
+        == []
+    )
 
 
 @pytest.mark.parametrize(
@@ -694,10 +698,6 @@ def test_a_name_ending_in_ce_is_not_an_option() -> None:
             {"symbol": "RELIANCE", "exchange": "NSE", "pricetype": "BRACKET", "price": "1"},
             "Order type BRACKET is not MARKET, LIMIT, SL or SL-M. Order not sent.",
         ),
-        (
-            {"symbol": "RELIANCE", "exchange": "NSE", "price": "1"},
-            "The order names no order type. Order not sent.",
-        ),
     ],
 )
 def test_an_order_the_rules_cannot_read_is_refused(order: dict, message: str) -> None:
@@ -705,6 +705,60 @@ def test_an_order_the_rules_cannot_read_is_refused(order: dict, message: str) ->
     assert [(r.level, r.source, r.rule_id, r.message) for r in results] == [
         ("block", "FlintTrade", rules.UNREADABLE_RULE_ID, message)
     ]
+
+
+def test_an_order_with_no_order_type_meets_only_the_every_type_rows() -> None:
+    # No order type is read as before: only rows that hold for every order type can apply.
+    blank = {"symbol": NIFTY_CE, "exchange": "NFO", "price": "1"}
+    assert evaluate_order(blank, broker="kotakneo", on=_TODAY) == []
+    typed = {**blank, "pricetype": "MARKET"}
+    assert evaluate_order(typed, broker="kotakneo", on=_TODAY) != []
+    assert evaluate_order({"symbol": "RELIANCE", "exchange": "NSE"}, broker="dhan", on=_TODAY) == []
+
+
+def test_an_order_with_no_exchange_meets_only_the_every_exchange_rows() -> None:
+    order = {"symbol": NIFTY_CE, "pricetype": "MARKET"}
+    assert evaluate_order(order, broker="kotakneo", on=_TODAY) == []
+    practice = evaluate_order(order, broker="practice", broker_name="Practice", on=_TODAY)
+    assert [r.rule_id for r in practice] == ["practice-market-price-cap"]
+
+
+@pytest.mark.parametrize(
+    ("symbol", "exchange"),
+    [
+        ("NIFTY", "NFO"),
+        ("BANKNIFTY", "NFO"),
+        ("SENSEX", "BFO"),
+        ("CRUDEOIL", "MCX"),
+        ("GOLDM", "MCX"),
+        ("NIFTY FUT 26 DEC 26", "NSE_FO"),
+        ("USDINR", "CDS"),
+    ],
+)
+def test_a_bare_index_or_commodity_name_on_a_derivative_exchange_reads_as_a_future(symbol: str, exchange: str) -> None:
+    order = {"symbol": symbol, "exchange": exchange, "pricetype": "LIMIT", "price": "100"}
+    results = evaluate_order(order, broker="kotakneo", on=_TODAY)
+    assert all(r.rule_id != rules.UNREADABLE_RULE_ID for r in results)
+    assert rules.stop_loss_limit_price(symbol, exchange, "SELL", Decimal("100")) < Decimal("100")
+
+
+@pytest.mark.parametrize("side", ["", "HOLD", None])
+def test_an_unknown_side_is_read_as_before(side: object) -> None:
+    order = {"symbol": "RELIANCE", "exchange": "NSE", "pricetype": "MARKET", "side": side}
+    assert evaluate_order(order, broker="dhan", on=_TODAY) == []
+    assert market_price_cap(Decimal("100"), side) == Decimal("97.00")
+    assert rules.stop_loss_limit_price("RELIANCE", "NSE", side, Decimal("100")) > Decimal("100")
+    assert rules.exit_open_quantity(5, side) == 0
+    assert rules.exit_open_quantity(-5, side) == 0
+
+
+def test_no_rule_family_mixes_typed_rows_with_every_type_rows() -> None:
+    # An order with no order type meets the every-type rows only; that reading holds while no
+    # check carries both kinds of row.
+    by_check: dict[str, set[bool]] = {}
+    for row in _RAW_ROWS:
+        by_check.setdefault(row["check"], set()).add("all" in row["scope"]["order_types"])
+    assert all(len(kinds) == 1 for kinds in by_check.values()), by_check
 
 
 def test_traded_exchanges_outside_the_table_get_the_every_exchange_rows() -> None:

@@ -94,14 +94,25 @@ def to_dhan_segment(exchange: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Dhan -> canonical, for response parsing. A value the Rust table does not know
+# Dhan -> canonical, for response parsing. Reads are case-insensitive: the value
+# is upper-cased before the Rust table sees it. A value the table does not know
 # raises BrokerValueRefused (a DataError) with a stable code; blank stays blank.
 # ---------------------------------------------------------------------------
 
 
+def _read(op: str, value: object) -> str:
+    """Map a Dhan value read from an answer, ignoring its case."""
+    return read_value(BROKER, op, "" if value is None else str(value).upper())
+
+
 def exchange_from_segment(segment: object) -> str:
     """Canonical exchange for a Dhan ``exchangeSegment`` (``IDX_I`` is refused)."""
-    return read_value(BROKER, "from_exchange", segment)
+    return _read("from_exchange", segment)
+
+
+def side_from_dhan(side: object) -> str:
+    """Canonical side for a Dhan ``transactionType``."""
+    return _read("from_side", side)
 
 
 def exchange_from_segment_or_code(value: object) -> str:
@@ -120,12 +131,12 @@ def exchange_from_segment_or_code(value: object) -> str:
 
 def order_type_from_dhan(order_type: object) -> str:
     """Canonical order type for a Dhan ``orderType``."""
-    return read_value(BROKER, "from_order_type", order_type)
+    return _read("from_order_type", order_type)
 
 
 def product_from_dhan(product: object) -> str:
     """Canonical product for a Dhan ``productType`` (CO and BO read as MIS)."""
-    return read_value(BROKER, "from_product", product)
+    return _read("from_product", product)
 
 
 class DhanMappingError(ValueError):
@@ -1040,7 +1051,7 @@ def from_dhan_forever_order(d: dict[str, Any]) -> dict[str, Any]:
         "symbol": _response_text_or_empty(d, "tradingSymbol"),
         "instrument_id": _response_text_or_empty(d, "securityId"),
         "exchange": exchange_from_segment(seg),
-        "action": read_value(BROKER, "from_side", _response_text_or_empty(d, "transactionType")),
+        "action": side_from_dhan(_response_text_or_empty(d, "transactionType")),
         "pricetype": order_type_from_dhan(execution_type),
         "broker_order_type": order_type,
         "product": product_from_dhan(product),
@@ -1197,7 +1208,7 @@ def from_dhan_super_order(d: dict[str, Any]) -> dict[str, Any]:
         "symbol": _response_text_or_empty(d, "tradingSymbol"),
         "instrument_id": _response_text_or_empty(d, "securityId"),
         "exchange": exchange_from_segment(seg),
-        "action": read_value(BROKER, "from_side", _response_text_or_empty(d, "transactionType")),
+        "action": side_from_dhan(_response_text_or_empty(d, "transactionType")),
         "pricetype": order_type_from_dhan(order_type),
         "product": product_from_dhan(product),
         "legs": legs,
@@ -1629,7 +1640,7 @@ def from_dhan_order(d: dict[str, Any]) -> dict[str, Any]:
         "symbol": _response_text_or_empty(d, "tradingSymbol"),
         "instrument_id": _response_text_or_empty(d, "securityId"),
         "exchange": exchange_from_segment(seg),
-        "action": read_value(BROKER, "from_side", _response_text_or_empty(d, "transactionType")),
+        "action": side_from_dhan(_response_text_or_empty(d, "transactionType")),
         "pricetype": order_type_from_dhan(_response_text_or_empty(d, "orderType")),
         "product": product_from_dhan(_response_text_or_empty(d, "productType")),
         "option_type": option_type,
@@ -1811,7 +1822,7 @@ def from_dhan_trade(d: dict[str, Any]) -> dict[str, Any]:
         "symbol": _response_text_or_empty(d, "tradingSymbol"),
         "instrument_id": _response_text_or_empty(d, "securityId"),
         "exchange": exchange_from_segment(seg),
-        "action": read_value(BROKER, "from_side", _response_text_or_empty(d, "transactionType")),
+        "action": side_from_dhan(_response_text_or_empty(d, "transactionType")),
         "quantity": _observed_number(d, "tradedQuantity", "quantity", required=True),
         "price": _observed_number(d, "tradedPrice", "price", required=True),
         "product": product_from_dhan(product),

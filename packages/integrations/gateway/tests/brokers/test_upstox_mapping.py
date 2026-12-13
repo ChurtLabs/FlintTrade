@@ -1425,3 +1425,29 @@ def test_map_upstox_error_5xx_and_non_json_body():
     # A non-JSON body still surfaces its text rather than being lost.
     raw = m.map_upstox_error(_StandInApiException(503, b"upstream gateway down", reason="Unavailable"))
     assert "upstream gateway down" in str(raw)
+
+
+@pytest.mark.parametrize(
+    ("exchange", "segment", "product"),
+    [
+        ("NFO", "", "NRML"),
+        ("MCX", "", "NRML"),
+        ("", "NSE_COM", "NRML"),
+        ("", "NCD_FO", "NRML"),
+        ("", "", "CNC"),
+        ("NSE", "NSE_EQ", "CNC"),
+        ("NSE_INDEX", "", "CNC"),
+    ],
+)
+def test_d_product_reads_by_exchange_or_segment_marker(exchange: str, segment: str, product: str) -> None:
+    # A derivative exchange, or a segment naming _FO, _CD or _COM, reads D as NRML;
+    # anything else, a blank exchange included, reads it as CNC.
+    assert m._product_from_upstox("D", exchange, segment) == product
+    assert m._product_from_upstox("d", exchange, segment) == product
+
+
+def test_a_market_data_key_keeps_a_segment_it_does_not_know() -> None:
+    # A quote is not an order: an unfamiliar segment must not end the stream.
+    assert m.feed_exchange("NSE_EQ") == "NSE"
+    assert m.feed_exchange("NSE_XX") == "NSE_XX"
+    assert m.feed_exchange("") == ""

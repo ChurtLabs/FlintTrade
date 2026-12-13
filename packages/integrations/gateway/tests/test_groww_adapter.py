@@ -11,8 +11,7 @@ from uuid import UUID
 
 import pytest
 
-from flinttrade_core.broker_read_port import BrokerReadResponseInvalid
-from flinttrade_core.exceptions import BrokerError, DataError, SessionExpired, UnsupportedOrderType
+from flinttrade_core.exceptions import BrokerError, DataError, SessionExpired
 from flinttrade_core.models import Order
 from flinttrade_engine.safety import SafetyBypassError
 from flinttrade_gateway.brokers._base import Session
@@ -44,8 +43,6 @@ class MockGrowwTransport:
         self.calls: list[dict[str, Any]] = []
         self.expired = False
         self.forbid_market_data = False
-        # Groww documents no commodity segment; a row there is opt-in.
-        self.commodity_orders = False
 
     def __call__(
         self,
@@ -117,13 +114,7 @@ class MockGrowwTransport:
                 "order_status": "OPEN",
             }]
             segment = (params or {}).get("segment")
-            rows = (
-                cash_rows
-                if segment == "CASH"
-                else commodity_rows
-                if segment == "COMMODITY" and self.commodity_orders
-                else []
-            )
+            rows = cash_rows if segment == "CASH" else commodity_rows if segment == "COMMODITY" else []
             return 200, {"status": "SUCCESS", "payload": {"order_list": rows}}
         if path == "/v1/positions/user":
             return 200, {"status": "SUCCESS", "payload": {"positions": [{
@@ -431,9 +422,7 @@ async def test_reconcile_accepts_complete_groww_order_evidence() -> None:
 
 
 @pytest.mark.asyncio
-async def test_mcx_commodity_is_refused_as_undocumented() -> None:
-    # Signed off (groww-undocumented-values): Groww's annexure documents only
-    # NSE/BSE and CASH/FNO, so MCX is neither sent nor read.
+async def test_mcx_commodity_surface_uses_groww_commodity_segment() -> None:
     transport = MockGrowwTransport()
     adapter = _adapter(transport)
     session = await _session(adapter)
@@ -448,13 +437,39 @@ async def test_mcx_commodity_is_refused_as_undocumented() -> None:
         strategy="FlintTest",
     )
 
-    with pytest.raises(UnsupportedOrderType):
-        await adapter.place_order(session, order, _router_token=_ROUTER_TOKEN)
-    assert not any(call["path"] == "/v1/order/create" for call in transport.calls)
+    await adapter.place_order(session, order, _router_token=_ROUTER_TOKEN)
+    await adapter.quotes(session, ["MCX:CRUDEOIL25JANFUT"])
+    ltp = await adapter.ltp(session, ["MCX:CRUDEOIL25JANFUT"])
+    ohlc = await adapter.ohlc(session, ["MCX:CRUDEOIL25JANFUT"])
+    await adapter.historical(session, {
+        "symbol": "CRUDEOIL25JANFUT",
+        "exchange": "MCX",
+        "interval": "5m",
+        "from_date": "2026-07-01 09:15:00",
+        "to_date": "2026-07-01 09:20:00",
+    })
+    orders = await adapter.order_book(session)
 
-    transport.commodity_orders = True
-    with pytest.raises(BrokerReadResponseInvalid):
-        await adapter.order_book(session)
+    place_call = next(call for call in transport.calls if call["path"] == "/v1/order/create")
+    assert place_call["json_body"]["exchange"] == "MCX"
+    assert place_call["json_body"]["segment"] == "COMMODITY"
+    quote_call = next(call for call in transport.calls if call["path"] == "/v1/live-data/quote")
+    assert quote_call["params"] == {
+        "exchange": "MCX",
+        "segment": "COMMODITY",
+        "trading_symbol": "CRUDEOIL25JANFUT",
+    }
+    ltp_call = next(call for call in transport.calls if call["path"] == "/v1/live-data/ltp")
+    assert ltp_call["params"] == {"segment": "COMMODITY", "exchange_symbols": "MCX_CRUDEOIL25JANFUT"}
+    assert ltp == {"MCX:CRUDEOIL25JANFUT": 2905.5}
+    ohlc_call = next(call for call in transport.calls if call["path"] == "/v1/live-data/ohlc")
+    assert ohlc_call["params"] == {"segment": "COMMODITY", "exchange_symbols": "MCX_CRUDEOIL25JANFUT"}
+    assert ohlc[0]["exchange"] == "MCX"
+    assert ohlc[0]["close"] == 2905.5
+    history_call = next(call for call in transport.calls if call["path"] == "/v1/historical/candle/range")
+    assert history_call["params"]["exchange"] == "MCX"
+    assert history_call["params"]["segment"] == "COMMODITY"
+    assert any(order["exchange"] == "MCX" for order in orders)
     list_segments = [
         call["params"]["segment"]
         for call in transport.calls

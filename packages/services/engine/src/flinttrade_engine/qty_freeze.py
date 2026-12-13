@@ -51,8 +51,6 @@ from pathlib import Path
 import duckdb
 import flinttrade_native._native as native
 
-from flinttrade_core.instrument_lots import missing_lot_refusal
-
 logger = logging.getLogger("flinttrade.engine.qty_freeze")
 
 
@@ -158,9 +156,10 @@ LOT_MULTIPLE_REFUSAL = "Quantity must be a multiple of the lot size ({lot})."
 LIMIT_UNKNOWN_REFUSAL = "Not placed. The per-order limit for {symbol} isn't verified."
 QUANTITY_CAP_LABEL = "Lot {lot} · Max {cap} per order"
 
-# Cash and crypto orders carry no lot size or exchange freeze limit, so the
-# contract quantity check does not apply to them.
-_NO_CONTRACT_QUANTITY_CHECK = frozenset({"NSE", "BSE", "CRYPTO"})
+# Cash, crypto and unnamed segments have no exchange freeze limit to look up,
+# so an unknown limit is not a refusal there. The cap and lot checks still
+# apply wherever a limit or lot size is known.
+_NO_FREEZE_SEGMENTS = frozenset({"", "NSE", "BSE", "NSE_EQ", "BSE_EQ", "NSE_CM", "BSE_CM", "CRYPTO"})
 
 
 def format_indian_quantity(value: int) -> str:
@@ -248,9 +247,7 @@ def slice_order_quantities(
     if whole is None:
         return []
     try:
-        return list(
-            native.freeze_slices(str(symbol), whole, _positive_int(lot_size), _positive_int(broker_freeze_qty))
-        )
+        return list(native.freeze_slices(str(symbol), whole, _positive_int(lot_size), _positive_int(broker_freeze_qty)))
     except ValueError:
         return []
 
@@ -263,22 +260,21 @@ def quantity_admission_refusal(
     lot_size: int | None = None,
     broker_freeze_qty: int | None = None,
 ) -> str | None:
-    """Refuse a contract quantity one order may not carry.
+    """Refuse an over-cap quantity first, then a quantity that is not a lot multiple.
 
-    Over the cap comes first, then not a whole number of lots. The visible
-    cap is the freeze rounded down to a whole number of lots. A contract
-    with no known lot size is refused, and so is one with no known freeze
-    limit, except a stock future or option, which passes without one. Cash
-    (NSE, BSE) and crypto orders are not checked here. Nothing here splits
-    the order.
+    The visible cap is the freeze rounded down to a whole number of lots.
+    When the quantity breaks both rules, only the over-max sentence is
+    returned. A missing lot size skips the multiple check and compares with
+    the raw freeze. With a lot size but no known freeze limit, an index,
+    commodity or unreadable contract is refused; a stock future or option
+    passes, and so does an order on a cash, crypto or unnamed segment.
+    Nothing here splits the order.
 
     Returns:
         An operator sentence, or ``None`` when the quantity may continue.
     """
     whole = _positive_int(quantity)
     if whole is None:
-        return None
-    if exchange.strip().upper() in _NO_CONTRACT_QUANTITY_CHECK:
         return None
     refused = native.freeze_admit(str(symbol), whole, _positive_int(lot_size), _positive_int(broker_freeze_qty))
     if refused is None:
@@ -288,9 +284,11 @@ def quantity_admission_refusal(
         return over_max_refusal(symbol, value)
     if code == "lot_multiple" and value is not None:
         return lot_multiple_refusal(value)
-    if code == "lot_unknown":
-        return missing_lot_refusal(str(symbol))
-    return limit_unknown_refusal(symbol)
+    if code == "freeze_unknown" and str(exchange or "").strip().upper() not in _NO_FREEZE_SEGMENTS:
+        return limit_unknown_refusal(symbol)
+    # No lot size known (or no freeze to look up on this segment): the
+    # quantity continues, as it always has.
+    return None
 
 
 # ---------------------------------------------------------------------------
