@@ -583,6 +583,13 @@ jobs:
         run: cargo nextest run --workspace --all-features --locked --no-tests=pass
       - name: cargo-deny
         run: cargo deny --locked check
+      - name: flinttrade-core builds for WebAssembly (no clock, threads, files or OS randomness)
+        # The target is added here, not in rust-toolchain.toml: listing it there makes
+        # rustup reinstall the runner's preinstalled toolchain in every job that builds
+        # Rust, and that reinstall fails on the hosted runners.
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo build -p flinttrade-core --target wasm32-unknown-unknown --locked
 
   # Golden contracts: replay the committed cassettes against today's backend
   # on a fresh workspace. A Rust route is done when it replays them the same

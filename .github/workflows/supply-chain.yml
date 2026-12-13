@@ -135,6 +135,18 @@ jobs:
         run: python scripts/generate-notice.py --check
       - name: dependency provenance (no git/file/tarball deps)
         run: python scripts/check-no-git-deps.py
+      # uv sync builds the tick engine with maturin, which installs the toolchain
+      # pinned in packages/core/ticks/rust-toolchain.toml on first use. Some
+      # hosted runners carry a half-installed copy of that release, and rustup's
+      # in-place repair then fails on a clippy file conflict. Remove any copy and
+      # install it cleanly first.
+      - name: Install the tick engine's pinned Rust toolchain
+        working-directory: packages/core/ticks
+        run: |
+          channel="$(sed -n 's/^channel = "\([^"]*\)".*/\1/p' rust-toolchain.toml)"
+          rustup toolchain uninstall "$channel" || true
+          rustup toolchain install
+          rustup show active-toolchain
       - name: hashed-pip + frozen-lockfile enforcement
         run: |
           uv sync --frozen

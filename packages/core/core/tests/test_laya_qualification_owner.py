@@ -36,7 +36,7 @@ def sidecar(
     Yields:
         Managed runtime and inert HTTP ledger until original runtime cleanup.
     """
-    import urllib.request
+    from urllib import request as urllib_request
 
     from flinttrade_core.laya_runtime import LayaRuntime
     from flinttrade_engine import laya_decision
@@ -71,7 +71,7 @@ def sidecar(
             return None
 
     def transport(request: Any, **_kwargs: Any) -> Response:
-        url = request.full_url if isinstance(request, urllib.request.Request) else request
+        url = request.full_url if isinstance(request, urllib_request.Request) else request
         calls.append(url)
         assert url.startswith("http://127.0.0.1:8000/")
         if url.endswith("/health"):
@@ -87,7 +87,7 @@ def sidecar(
             "side": {"probabilities": {"A": 0.0, "B": 1.0}},
         }})
 
-    monkeypatch.setattr(urllib.request, "urlopen", transport)
+    monkeypatch.setattr(urllib_request, "urlopen", transport)
 
     def spawn(_argv: list[str], _env: dict[str, str]) -> subprocess.Popen[bytes]:
         # Only the external process is inert. Runtime start, hashing, record,
@@ -236,7 +236,7 @@ def test_late_external_response_cannot_survive_retirement(
         operation: Public lifecycle or command operation exercised by this control.
     """
     import threading
-    import urllib.request
+    from urllib import request as urllib_request
     from flinttrade_engine.laya import Proposal, process_laya
 
     owner = mounted_desk.app.config["LAYA_QUALIFICATION_OWNER"]
@@ -245,11 +245,11 @@ def test_late_external_response_cannot_survive_retirement(
     if operation == "decision":
         assert owner.qualify()["qualified"]
     entered, release = threading.Event(), threading.Event()
-    original = urllib.request.urlopen
+    original = urllib_request.urlopen
     outcomes: list[Any] = []
 
     def held(request: Any, **kwargs: Any) -> Any:
-        if isinstance(request, urllib.request.Request) and request.full_url.endswith("/v1/systemone"):
+        if isinstance(request, urllib_request.Request) and request.full_url.endswith("/v1/systemone"):
             entered.set()
             assert release.wait(3)
         return original(request, **kwargs)
@@ -262,7 +262,7 @@ def test_late_external_response_cannot_survive_retirement(
         except ValueError as exc:
             outcomes.append(exc)
 
-    monkeypatch.setattr(urllib.request, "urlopen", held)
+    monkeypatch.setattr(urllib_request, "urlopen", held)
     thread = threading.Thread(target=work)
     thread.start()
     try:
