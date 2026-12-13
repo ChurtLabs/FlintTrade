@@ -18,6 +18,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
 use flinttrade_core::Decimal;
+use flinttrade_core::brokers::{Broker, BrokerMapError, wire};
 use flinttrade_core::codes::{Exchange, OptionKind, OrderType, Product, Side, UnknownCode};
 use flinttrade_core::instrument::contracts::{self, ContractLot, ContractRow};
 use flinttrade_core::instrument::expiry::{self, ExpiryFormat};
@@ -63,6 +64,38 @@ fn opposite_side(code: &str) -> PyResult<&'static str> {
     Side::from_code(code)
         .map(|side| side.opposite().code())
         .map_err(value_error)
+}
+
+fn broker_error(error: &BrokerMapError) -> PyErr {
+    // args: (stable code, broker, refused value)
+    PyValueError::new_err((error.code(), error.broker.code(), error.value.clone()))
+}
+
+fn known_broker(broker: &str) -> PyResult<Broker> {
+    Broker::from_code(broker)
+        .ok_or_else(|| PyValueError::new_err(("unknown_broker", broker.to_owned(), String::new())))
+}
+
+/// The brokers with field mappings, and each one's operations with their
+/// argument counts.
+#[pyfunction]
+fn broker_operations() -> Vec<(&'static str, Vec<(&'static str, usize)>)> {
+    wire::OPERATIONS
+        .iter()
+        .map(|(broker, ops)| (broker.code(), ops.to_vec()))
+        .collect()
+}
+
+/// Runs one broker field mapping: `broker_map("dhan", "to_product", ["MIS"])`
+/// answers `["INTRADAY"]`. Pairs answer two strings; "none" is `""`.
+///
+/// Raises `ValueError` whose args are `(code, broker, value)` when the mapping
+/// refuses the value, with a stable code such as `unknown_status`.
+#[pyfunction]
+fn broker_map(broker: &str, op: &str, args: Vec<String>) -> PyResult<Vec<String>> {
+    let broker = known_broker(broker)?;
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    wire::call(broker, op, &args).map_err(|error| broker_error(&error))
 }
 
 fn instrument_error(error: InstrumentError) -> PyErr {
@@ -336,6 +369,8 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(codes, module)?)?;
     module.add_function(wrap_pyfunction!(exchange_is_quote_only, module)?)?;
     module.add_function(wrap_pyfunction!(opposite_side, module)?)?;
+    module.add_function(wrap_pyfunction!(broker_operations, module)?)?;
+    module.add_function(wrap_pyfunction!(broker_map, module)?)?;
     for function in [
         wrap_pyfunction!(parse_canonical_option, module)?,
         wrap_pyfunction!(parse_canonical_future, module)?,
