@@ -145,8 +145,8 @@ async function openPracticeAgent(page: Page, registry: SyntheticFixtureRegistry)
   const panel = page.getByRole("dialog", { name: "Autonomous Agent" });
   await expect(panel).toBeVisible();
   await expect(panel.getByText(/Practice · simulated money/)).toBeVisible();
-  await expect(page.getByTestId("system-status-bar")).toContainText("Host CPU: Unavailable");
-  await expect(page.getByTestId("system-status-bar")).toContainText("Core: error");
+  await expect(page.getByTestId("system-status-bar")).toContainText("CPU Unavailable");
+  await expect(page.getByTestId("system-status-bar")).toContainText("Core error");
   await expect(page.locator("vite-error-overlay")).toHaveCount(0);
   return panel;
 }
