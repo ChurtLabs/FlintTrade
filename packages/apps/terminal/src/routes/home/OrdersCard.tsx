@@ -50,7 +50,7 @@ export function OrdersCard() {
           >
             <span>
               Orders unavailable
-              {queryUi.isFrozen ? " — displayed orders are frozen" : ""}
+              {queryUi.isFrozen ? ". Displayed orders are frozen" : ""}
             </span>
             <button
               type="button"
@@ -66,8 +66,8 @@ export function OrdersCard() {
         {queryUi.isFrozen && !isError && (
           <p role="status" className="text-xxs text-warning">
             {queryUi.isPaused
-              ? "Offline — displayed orders are frozen"
-              : "Broker disconnected — displayed orders are frozen"}
+              ? "Offline. Displayed orders are frozen"
+              : "Broker disconnected. Displayed orders are frozen"}
           </p>
         )}
 

@@ -415,7 +415,7 @@ def reset_sandbox() -> Response:
         {
             "status": "success",
             "data": {
-                "message": "Practice reset — all Practice trades cleared",
+                "message": "Practice reset. All Practice trades cleared",
                 "backup": backup,
             },
         }

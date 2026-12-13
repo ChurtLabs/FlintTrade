@@ -49,7 +49,7 @@ _WEBHOOK_REGISTRY_LOCK_TIMEOUT_SECONDS = 10.0
 # ------------------------------------------------------------------
 
 
-_EXPLORE_SCHEDULE_WRITE_BLOCKED = "Example schedule — control unavailable"
+_EXPLORE_SCHEDULE_WRITE_BLOCKED = "Example schedule. Control unavailable"
 
 
 def _explore_schedule_write_blocked() -> tuple[Any, int] | None:
@@ -1050,7 +1050,7 @@ def kill_switch_reset() -> tuple[Any, int]:
             logger.exception("Kill switch reset but its audit record could not be persisted")
         else:
             audit_recorded = True
-    message = "Kill switch reset — trading may resume"
+    message = "Kill switch reset. Trading may resume"
     return jsonify(
         {
             "status": "success",
@@ -1640,7 +1640,7 @@ def api_news() -> tuple[Any, int]:
 # ------------------------------------------------------------------
 
 
-_KILL_ALL_RUNTIME_UNAVAILABLE = "Risk runtime unavailable — Kill All disabled."
+_KILL_ALL_RUNTIME_UNAVAILABLE = "Risk runtime unavailable. Kill All disabled."
 
 
 def _ditto_explore_mode() -> tuple[str, str] | None:
@@ -2438,7 +2438,7 @@ def ai_agents_run() -> Response | tuple[Any, int]:
                 "status": "error",
                 "code": "llm_backend_not_agent_run",
                 "message": (
-                    f"'{profile.display_name}' is an LLM backend — chat with it via the "
+                    f"'{profile.display_name}' is an LLM backend. Chat with it via the "
                     "AI advisor (/api/v1/advisor), not the agent-run stream."
                 ),
                 "data": {"backend": backend_id, "kind": str(profile.kind)},
@@ -2679,7 +2679,7 @@ def positions_exit_all() -> tuple[Any, int]:
             {
                 "status": "error",
                 "message": (
-                    'Exit-all requires explicit operator confirmation — send {"confirm": true}. '
+                    'Exit-all requires explicit operator confirmation. Send {"confirm": true}. '
                     "This squares off EVERY open position at market."
                 ),
             }
@@ -3520,7 +3520,7 @@ def reconciliation_run() -> tuple[Any, int]:
         return jsonify(
             {
                 "status": "error",
-                "message": "Reconciliation runner not active — no native broker sessions to reconcile",
+                "message": "Reconciliation runner not active. No native broker sessions to reconcile",
             }
         ), 503
     try:

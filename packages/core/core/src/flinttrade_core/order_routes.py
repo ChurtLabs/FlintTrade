@@ -1746,7 +1746,7 @@ def _dispatch_live_order(
         # An absent configured target is an internal unavailable sentinel, not
         # an invalid supplied account. Explicit IDs were validated by ingress.
         return jsonify(
-            {"status": "error", "message": "Order routing unavailable — choose a native execution account"}
+            {"status": "error", "message": "Order routing unavailable. Choose a native execution account"}
         ), 503
     account_id = _validated_order_account(
         adapter_id, account_id if account_id is not None else body.get("account_id", "default"),
@@ -1763,7 +1763,7 @@ def _dispatch_live_order(
             {
                 "status": "error",
                 "message": (
-                    "Order routing unavailable — workspace.json brokers configuration is "
+                    "Order routing unavailable: workspace.json brokers configuration is "
                     "missing or invalid. Check the startup logs, fix workspace.json, then restart."
                 ),
             }
@@ -2167,7 +2167,7 @@ def _gated_write_dispatch(
             {
                 "status": "error",
                 "message": (
-                    "Order routing unavailable — workspace.json brokers configuration is "
+                    "Order routing unavailable: workspace.json brokers configuration is "
                     "missing or invalid. Check the startup logs, fix workspace.json, then restart."
                 ),
             }
@@ -2309,7 +2309,7 @@ def _dispatch_live_modify(
         return jsonify({"status": "error", "message": "Modify requires an 'orderid'"}), 400
     if not adapter_id:
         return jsonify(
-            {"status": "error", "message": "Order routing unavailable — choose a native execution account"}
+            {"status": "error", "message": "Order routing unavailable. Choose a native execution account"}
         ), 503
     account_id = _validated_order_account(
         adapter_id, account_id if account_id is not None else body.get("account_id", "default"),
@@ -2491,7 +2491,7 @@ def _dispatch_live_cancel(
         # An absent configured target is an internal unavailable sentinel, not
         # an invalid supplied account. Explicit IDs were validated by ingress.
         return jsonify(
-            {"status": "error", "message": "Order routing unavailable — choose a native execution account"}
+            {"status": "error", "message": "Order routing unavailable. Choose a native execution account"}
         ), 503
     account_id = _validated_order_account(
         adapter_id, account_id if account_id is not None else body.get("account_id", "default"),
@@ -2615,7 +2615,7 @@ def _dispatch_order(ft_action: str) -> tuple[Any, int]:
         return jsonify(
             {
                 "status": "error",
-                "message": "Authentication required — provide a valid JWT with a mode claim",
+                "message": "Authentication required. Provide a valid JWT with a mode claim",
             }
         ), 401
 
@@ -2754,7 +2754,7 @@ def _dispatch_order(ft_action: str) -> tuple[Any, int]:
         return jsonify(
             {
                 "status": "error",
-                "message": "Live mode not unlocked — verify PIN first",
+                "message": "Live mode not unlocked. Verify PIN first",
             }
         ), 403
 
@@ -2763,7 +2763,7 @@ def _dispatch_order(ft_action: str) -> tuple[Any, int]:
         return jsonify(
             {
                 "status": "error",
-                "message": "Authentication required — JWT could not be decoded",
+                "message": "Authentication required. JWT could not be decoded",
             }
         ), 401
 
@@ -2794,8 +2794,8 @@ def _dispatch_order(ft_action: str) -> tuple[Any, int]:
                 {
                     "status": "error",
                     "message": (
-                        "Strategy-scoped cancel-all is not supported for native brokers "
-                        "— it would cancel every open order on the account, including "
+                        "Strategy-scoped cancel-all is not supported for native brokers. "
+                        "It would cancel every open order on the account, including "
                         "other strategies' orders. Cancel by tag/segment, or cancel "
                         "orders individually."
                     ),
@@ -2904,7 +2904,7 @@ def _sandbox_dispatch(sandbox: Any, ft_action: str, body: dict[str, Any]) -> dic
             "trigger_id": "",
             "status": "REJECTED",
             "message": (
-                "GTT (Good Till Triggered) orders require live mode — they are not simulated in Practice mode."
+                "GTT (Good Till Triggered) orders require live mode. They are not simulated in Practice mode."
             ),
         }
 
@@ -3425,7 +3425,7 @@ def _dispatch_live_place_from_request(body: dict[str, Any] | None = None) -> tup
         return jsonify(
             {
                 "status": "error",
-                "message": "Authentication required — provide a valid JWT with a mode claim",
+                "message": "Authentication required. Provide a valid JWT with a mode claim",
             }
         ), 401
     if mode not in _VALID_MODES:
@@ -3456,7 +3456,7 @@ def _dispatch_live_place_from_request(body: dict[str, Any] | None = None) -> tup
         return jsonify(
             {
                 "status": "error",
-                "message": "Live mode not unlocked — verify PIN first",
+                "message": "Live mode not unlocked. Verify PIN first",
             }
         ), 403
     live_payload = _decode_request_payload()
@@ -3464,7 +3464,7 @@ def _dispatch_live_place_from_request(body: dict[str, Any] | None = None) -> tup
         return jsonify(
             {
                 "status": "error",
-                "message": "Authentication required — JWT could not be decoded",
+                "message": "Authentication required. JWT could not be decoded",
             }
         ), 401
     adapter_id, account_id = _gated_target(payload_body)
@@ -3601,7 +3601,7 @@ def _decode_routed_live_payload() -> tuple[dict[str, Any] | None, tuple[Any, int
             jsonify(
                 {
                     "status": "error",
-                    "message": "Authentication required — provide a valid JWT",
+                    "message": "Authentication required. Provide a valid JWT",
                 }
             ),
             401,
@@ -3630,7 +3630,7 @@ def _decode_routed_live_payload() -> tuple[dict[str, Any] | None, tuple[Any, int
             jsonify(
                 {
                     "status": "error",
-                    "message": "Live mode not unlocked — verify PIN first",
+                    "message": "Live mode not unlocked. Verify PIN first",
                 }
             ),
             403,
@@ -3887,7 +3887,7 @@ def _require_live_payload(*, require_unlock: bool) -> tuple[dict[str, Any] | Non
             jsonify(
                 {
                     "status": "error",
-                    "message": "Authentication required — provide a valid JWT",
+                    "message": "Authentication required. Provide a valid JWT",
                 }
             ),
             401,
@@ -3904,7 +3904,7 @@ def _require_live_payload(*, require_unlock: bool) -> tuple[dict[str, Any] | Non
                 {
                     "status": "error",
                     "message": (
-                        "This endpoint serves live mode only — forever (GTT), super orders, "
+                        "This endpoint serves live mode only. Forever (GTT), super orders, "
                         "conditional triggers, and position writes are live-broker constructs. "
                         "Switch to Live mode first."
                     ),
@@ -3918,7 +3918,7 @@ def _require_live_payload(*, require_unlock: bool) -> tuple[dict[str, Any] | Non
             jsonify(
                 {
                     "status": "error",
-                    "message": "Live mode not unlocked — verify PIN first",
+                    "message": "Live mode not unlocked. Verify PIN first",
                 }
             ),
             403,
@@ -3977,7 +3977,7 @@ def _gated_verb_write(
 
     if not adapter_id or not account_id:
         return jsonify(
-            {"status": "error", "message": "Order routing unavailable — choose a native execution account"}
+            {"status": "error", "message": "Order routing unavailable. Choose a native execution account"}
         ), 503
     safe_ref = log_ref(ref or "none", kind="ref")
     if kill_switch_gated:
@@ -4000,7 +4000,7 @@ def _gated_verb_write(
             {
                 "status": "error",
                 "message": (
-                    "Order routing unavailable — workspace.json brokers configuration is "
+                    "Order routing unavailable: workspace.json brokers configuration is "
                     "missing or invalid. Check the startup logs, fix workspace.json, then restart."
                 ),
             }
@@ -4400,7 +4400,7 @@ def forever_modify(order_id: str) -> tuple[Any, int]:
         return jsonify({"status": "error", "message": contract_error}), 400
     if not adapter_id or not account_id:
         return jsonify(
-            {"status": "error", "message": "Order routing unavailable — choose a native execution account"}
+            {"status": "error", "message": "Order routing unavailable. Choose a native execution account"}
         ), 503
     try:
         safety = _require_live_safety()
@@ -4503,7 +4503,7 @@ def super_order_modify(order_id: str) -> tuple[Any, int]:
     adapter_id, account_id = _gated_target(body)
     if not adapter_id or not account_id:
         return jsonify(
-            {"status": "error", "message": "Order routing unavailable — choose a native execution account"}
+            {"status": "error", "message": "Order routing unavailable. Choose a native execution account"}
         ), 503
     if adapter_id == "dhan":
         from flinttrade_gateway.brokers import dhan_mapping  # noqa: PLC0415
@@ -4645,7 +4645,7 @@ def trigger_modify(alert_id: str) -> tuple[Any, int]:
     adapter_id, account_id = _gated_target(body)
     if not adapter_id or not account_id:
         return jsonify(
-            {"status": "error", "message": "Order routing unavailable — choose a native execution account"}
+            {"status": "error", "message": "Order routing unavailable. Choose a native execution account"}
         ), 503
     try:
         safety = _require_live_safety()

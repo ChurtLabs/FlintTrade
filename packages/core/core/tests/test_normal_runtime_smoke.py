@@ -398,7 +398,7 @@ async def test_normal_factory_runtime_readiness_refusal_and_clean_stop(
             token=locked_live,
             body={"symbol": "SYNTHETIC", "quantity": 1},
         )
-        assert locked["status"] == 403 and "verify PIN" in locked["body"]["message"], locked
+        assert locked["status"] == 403 and "Verify PIN" in locked["body"]["message"], locked
         replies.append(locked)
         mode_blocked = await asyncio.to_thread(_request, port, "GET", "/api/v1/orders/forever", token=explore)
         assert mode_blocked["status"] == 403 and "live mode only" in mode_blocked["body"]["message"], mode_blocked

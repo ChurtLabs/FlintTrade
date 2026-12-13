@@ -16,7 +16,7 @@ describe("mode honesty copy", () => {
 
   it("gives Live an execution-mode line that does not claim a session is open", () => {
     expect(modeHonestyCopy("live")).toBe(
-      "Live — real-money capable when a broker is Connected. Orders place only on a live session.",
+      "Live. Real-money capable when a broker is Connected. Orders place only on a live session.",
     );
   });
 

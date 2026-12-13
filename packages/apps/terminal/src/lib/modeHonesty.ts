@@ -12,7 +12,7 @@ export const MODE_HONESTY_COPY: Record<AppMode, string> = {
   practice: "Practice. Simulated fills, no real money.",
   // Execution mode only. Live can be selected while the broker is disconnected,
   // so this line must not claim a session is already open.
-  live: "Live — real-money capable when a broker is Connected. Orders place only on a live session.",
+  live: "Live. Real-money capable when a broker is Connected. Orders place only on a live session.",
 };
 
 export function modeHonestyCopy(mode: AppMode): string {

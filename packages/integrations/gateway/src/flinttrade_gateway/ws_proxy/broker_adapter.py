@@ -44,7 +44,7 @@ class AbstractBrokerAdapter(ABC):
     :meth:`subscribe`, :meth:`unsubscribe`, and :meth:`on_tick`.
 
     Args:
-        broker_name: Canonical lower-case broker identifier (e.g. ``"zerodha"``).
+        broker_name: Canonical lower-case broker identifier (e.g. ``"dhan"``).
     """
 
     broker_name: str

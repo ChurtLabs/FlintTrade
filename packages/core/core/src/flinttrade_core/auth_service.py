@@ -462,7 +462,7 @@ class AuthService:
 
         # Validate password strength (basic — zxcvbn on frontend)
         if len(password) < 8:
-            raise ValueError("Password too weak — minimum 8 characters")
+            raise ValueError("Password too weak. Minimum 8 characters")
 
         # Validate PIN (optional — empty string means no PIN)
         if pin and not _is_six_digit_pin(pin):
@@ -814,7 +814,7 @@ class AuthService:
             ValueError: If the new password is too weak.
         """
         if len(new_password) < 8:
-            raise ValueError("Password too weak — minimum 8 characters")
+            raise ValueError("Password too weak. Minimum 8 characters")
 
         password_hash = self._hasher.hash(new_password)
         with self._immediate_write() as db:

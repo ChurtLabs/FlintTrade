@@ -147,7 +147,7 @@ describe("OrdersWidget production query/account state", () => {
       });
     });
     expect(client.getQueryCache().find({ queryKey: SECONDARY_ORDERS_KEY, exact: true })).toBeUndefined();
-    expect(screen.getByText("Broker disconnected — displayed orders are frozen")).toBeInTheDocument();
+    expect(screen.getByText("Broker disconnected. Displayed orders are frozen")).toBeInTheDocument();
     expect(screen.getByLabelText("Cancel order ORDER-1")).toBeDisabled();
     expect(screen.getByLabelText("Modify order ORDER-1")).toBeDisabled();
     expect(mockGetOrderbook).toHaveBeenCalledTimes(1);

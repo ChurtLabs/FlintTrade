@@ -287,7 +287,7 @@ describe("bounded truthful operator order errors", () => {
     const alert = await submit(); assertUnknown(alert); expect(alert).not.toHaveTextContent("ARBITRARY_SECRET");
   });
   it("server text identical to a readiness guard is not proof of a local preflight refusal", async () => {
-    status = 200; fault = { status: "ERROR", message: "Your selected native broker is not available for live writes — its session may still be establishing, may need re-authentication, or may be read-only. Wait a moment, reconnect it, or choose a trading-capable broker session in Settings → Brokers." };
+    status = 200; fault = { status: "ERROR", message: "Your selected native broker is not available for live writes. Its session may still be establishing, may need re-authentication, or may be read-only. Wait a moment, reconnect it, or choose a trading-capable broker session in Settings → Brokers." };
     assertUnknown(await submit());
   });
   it.each([

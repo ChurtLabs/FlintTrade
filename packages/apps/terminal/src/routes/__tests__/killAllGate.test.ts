@@ -20,7 +20,7 @@ function gate(
 describe("killAllGate", () => {
   it("locks the helper copy verbatim", () => {
     expect(RISK_RUNTIME_UNAVAILABLE_HELPER).toBe(
-      "Risk runtime unavailable — Kill All disabled.",
+      "Risk runtime unavailable. Kill All disabled.",
     );
   });
 

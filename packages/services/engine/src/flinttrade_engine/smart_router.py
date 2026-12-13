@@ -378,7 +378,7 @@ class SmartOrderRouter:
 
         if available <= 0:
             result.error = (
-                "no market depth available — refusing depth-aware (medium) routing. "
+                "No market depth available. Refusing depth-aware (medium) routing. "
                 "Use high urgency for an immediate full-size order, or low for TWAP."
             )
             logger.warning(
@@ -394,7 +394,7 @@ class SmartOrderRouter:
             # bound the real slippage. Refuse rather than place chunks blind.
             result.error = (
                 f"order quantity {result.total_quantity} exceeds the visible "
-                f"priced depth — refusing medium routing (slippage cannot be "
+                f"priced depth. Refusing medium routing (slippage cannot be "
                 "bounded). Use low urgency (TWAP) to work a large order over time."
             )
             logger.warning(
@@ -407,7 +407,7 @@ class SmartOrderRouter:
             # The budget is a hard cap, not advisory: refuse rather than place.
             result.error = (
                 f"estimated slippage {slippage_bps:.1f} bps exceeds the "
-                f"{result.slippage_budget_bps} bps budget — order refused. "
+                f"{result.slippage_budget_bps} bps budget. Order refused. "
                 "Raise the budget, reduce the quantity, or use low urgency (TWAP)."
             )
             logger.warning(

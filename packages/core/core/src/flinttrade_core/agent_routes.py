@@ -375,7 +375,7 @@ def authorise_action_center_request(*, require_live_unlock: bool = False) -> tup
         return jsonify(
             {
                 "status": "error",
-                "message": "Authentication required — provide a valid JWT",
+                "message": "Authentication required. Provide a valid JWT",
             }
         ), 401
     return None
@@ -637,7 +637,7 @@ def start_agent() -> tuple[Any, int]:
         return jsonify(
             {
                 "status": "error",
-                "message": "Authentication required — provide a valid JWT",
+                "message": "Authentication required. Provide a valid JWT",
             }
         ), 401
 
@@ -645,7 +645,7 @@ def start_agent() -> tuple[Any, int]:
         return jsonify(
             {
                 "status": "error",
-                "message": "The autonomous agent trades live only — switch to live mode first.",
+                "message": "The autonomous agent trades live only. Switch to live mode first.",
             }
         ), 403
 
@@ -653,7 +653,7 @@ def start_agent() -> tuple[Any, int]:
         return jsonify(
             {
                 "status": "error",
-                "message": "Live mode not unlocked — verify PIN first",
+                "message": "Live mode not unlocked. Verify PIN first",
             }
         ), 403
 
@@ -664,7 +664,7 @@ def start_agent() -> tuple[Any, int]:
             {
                 "status": "error",
                 "message": (
-                    "Order routing unavailable — workspace.json brokers configuration is "
+                    "Order routing unavailable: workspace.json brokers configuration is "
                     "missing or invalid. Check the startup logs, then restart."
                 ),
             }
@@ -692,7 +692,7 @@ def start_agent() -> tuple[Any, int]:
         return jsonify(
             {
                 "status": "error",
-                "message": "Market calendar unavailable — autonomous trading remains disabled.",
+                "message": "Market calendar unavailable. Autonomous trading remains disabled.",
             }
         ), 503
 
@@ -753,7 +753,7 @@ def start_agent() -> tuple[Any, int]:
             return jsonify(
                 {
                     "status": "error",
-                    "message": "An agent session is already running — stop it first.",
+                    "message": "An agent session is already running. Stop it first.",
                 }
             ), 409
         _RUNNER["starting"] = True
@@ -770,7 +770,7 @@ def start_agent() -> tuple[Any, int]:
         return jsonify(
             {
                 "status": "error",
-                "message": "LLM client unavailable — configure a provider in Settings",
+                "message": "LLM client unavailable. Configure a provider in Settings",
             }
         ), 503
 
@@ -1106,7 +1106,7 @@ def _require_auth() -> tuple[Any, int] | None:
         return jsonify(
             {
                 "status": "error",
-                "message": "Authentication required — provide a valid JWT",
+                "message": "Authentication required. Provide a valid JWT",
             }
         ), 401
     return None

@@ -140,8 +140,8 @@ class ContractManager:
         from flinttrade_core.workspace import workspace_dir
 
         mgr = ContractManager(workspace_dir() / "contracts")
-        count = mgr.insert_contracts("zerodha", rows)
-        token = mgr.get_token("NIFTY", "NSE_INDEX", "zerodha")
+        count = mgr.insert_contracts("dhan", rows)
+        token = mgr.get_token("NIFTY", "NSE_INDEX", "dhan")
     """
 
     def __init__(self, contracts_dir: Path) -> None:
@@ -157,7 +157,7 @@ class ContractManager:
         """Return the path to a broker's contract database file.
 
         Args:
-            broker: Canonical broker name (e.g. ``"zerodha"``).
+            broker: Canonical broker name (e.g. ``"dhan"``).
 
         Returns:
             Absolute :class:`~pathlib.Path` to the ``.db`` file.
