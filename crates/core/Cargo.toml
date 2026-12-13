@@ -10,10 +10,13 @@ publish.workspace = true
 [dependencies]
 rust_decimal = { workspace = true }
 serde = { workspace = true }
+# The chart and link-bus contracts read and write JSON; serde_json has no
+# clock, threads or files, so the crate stays WebAssembly-clean.
+serde_json = { workspace = true }
 time = { workspace = true }
 
 [dev-dependencies]
-serde_json = { workspace = true }
+proptest = { workspace = true }
 
 [lints]
 workspace = true

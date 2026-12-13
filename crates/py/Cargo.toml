@@ -24,6 +24,8 @@ extension-module = ["pyo3/extension-module"]
 [dependencies]
 flinttrade-core = { workspace = true }
 pyo3 = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 
 # PyO3's macros expand to unsafe code, which the workspace forbids. This crate
 # keeps every other workspace lint and is the only place unsafe is allowed,

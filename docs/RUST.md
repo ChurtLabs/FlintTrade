@@ -49,11 +49,24 @@ Phase 1 moves FlintTrade's pure logic (sessions, instruments, option maths, orde
 
 Where today's copies disagree with each other, or with an exchange's own rules, the Rust version follows the exchange and the difference goes in the register below. Phase 1 is finished only when the register is empty or each entry is signed off.
 
+### Chart and link-bus contracts
+
+`flinttrade_core::chart` holds the payloads charts read and write: bar series, indicator requests and answers (multi-line outputs by series role, gaps as `null`, at most 2000 bars), the OI overlay, stored drawings (a tagged enum, anchors as a time and a `Decimal` price, style as a colour, width and line-style code; the envelope is version 1) and the saved view and chart preferences. `flinttrade_core::link` holds the link bus: the four colour channel codes, the FDC3 instrument and position contexts and the intent codes. Chart times are whole Unix epoch seconds, read in IST through `flinttrade_core::ist`. Anything the contracts cannot read fails closed with a stable fault code (`contract::Fault`). `scripts/record_core_vectors/chart.py` records the vectors in `crates/core/tests/vectors/chart/` from the Python routes and, through Node, the terminal's TypeScript. The Python callers and the terminal still use their own copies.
+
 ### Known-failures register
 
 | Module | What differs | Source of truth | Status |
 | --- | --- | --- | --- |
-| None yet | | | |
+| chart::drawing (times) | The terminal keeps a drawing anchor time given as text or a business-day object; Rust takes only whole Unix seconds and drops such a drawing when normalising. | Rust: Unix seconds, as the chart's own bars use | open |
+| chart::drawing (version) | The terminal reads stored drawings whatever their `version`; Rust refuses any version but 1. | Rust: the envelope's version | open |
+| chart::drawing (kinds) | The terminal drops unknown drawing kinds without a word; Rust strict reading fails with `unknown_drawing_kind`, and normalising drops and reports them. | Rust | open |
+| chart::drawing (positions) | The terminal does not check a long or short position's target and stop are on the right sides of the entry; Rust answers `position_order`. | Rust | open |
+| chart::layout (range) | The terminal drops a saved view's backward visible range without a word; Rust answers `range_order`. | Rust | open |
+| chart::oi | The OI route leaves a strike's `ce_oi_change` and `pe_oi_change` absent or `null` and `pcr` `null` on the live branch; the terminal's types make them numbers. | Python route; Rust keeps them optional | open |
+| chart::bar | History candles carry `timestamp` as text in Python and the terminal guesses milliseconds above 10^12; `volume` is optional in Python and a number in the terminal. | Rust: whole seconds, `volume` optional | open |
+| chart::indicator | The indicator route answers errors as prose (`unknown indicator: ...`); Rust maps them to codes. | Rust codes; the route's text stays until it moves | open |
+| link (channels) | The terminal treats an unknown channel value as no channel; Rust answers `unknown_channel`. | Rust | open |
+| link (contexts) | The terminal accepts any `exchange` on an instrument context; Rust takes only a known exchange code. `fdc3.position` has no terminal shape yet, so Rust follows FDC3 2.2. | Rust; FDC3 2.2 | open |
 
 ## Golden contracts
 

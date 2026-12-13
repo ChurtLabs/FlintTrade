@@ -18,8 +18,17 @@
 //! - **Decimals, not floats, for money.** Prices and quantities are
 //!   [`rust_decimal::Decimal`]; times carry IST explicitly ([`ist`]).
 //!   Floats appear only in statistical maths such as option Greeks.
+//!
+//! [`chart`] and [`link`] hold the JSON contracts a chart and the link bus
+//! need; [`contract`] has the rules they share (fault codes, prices as
+//! JSON numbers, times as Unix seconds).
 
+#[macro_use]
+pub mod contract;
+
+pub mod chart;
 pub mod codes;
 pub mod ist;
+pub mod link;
 
 pub use rust_decimal::Decimal;
