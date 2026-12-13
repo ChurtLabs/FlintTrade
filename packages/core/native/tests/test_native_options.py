@@ -59,6 +59,16 @@ def _live(case: dict[str, Any]) -> bool:
     return case["years"] > 0 and case["vol"] > 0
 
 
+def _recorded(live: float, recorded: float) -> bool:
+    """The live Python answer still matches the recorded one.
+
+    The recorder and the test can run on different machines, whose maths
+    libraries round exp, log and erf differently in the last bits, so the
+    check allows a relative 1e-12 rather than equality.
+    """
+    return live == pytest.approx(recorded, rel=1e-12, abs=0.0)
+
+
 # ---------------------------------------------------------------------------
 # flinttrade_screener.greeks (local_greeks, gamma_density)
 # ---------------------------------------------------------------------------
@@ -69,7 +79,7 @@ def test_screener_greeks(case: dict[str, Any]) -> None:
     flag, args = _flag(case["kind"]), _args(case)
     python_value = _option_value(flag, *args)
     python = _bs_greeks(flag, *args)
-    assert python_value == case["value"] and python.delta == case["delta"]  # vectors are current
+    assert _recorded(python_value, case["value"]) and _recorded(python.delta, case["delta"])  # vectors are current
     rust_value = native.options_black_scholes_price(case["kind"], *args[:4], case["vol"], rate_from=RATE_FROM)
     rust = native.options_black_scholes_greeks(case["kind"], *args[:4], case["vol"], rate_from=RATE_FROM)
     if case["vol"] == 0 and case["years"] > 0:
@@ -102,7 +112,7 @@ def test_local_greeks_default_rate_is_seven_percent() -> None:
 @pytest.mark.parametrize("case", _vectors("portfolio_rho.json")["cases"])
 def test_portfolio_rho(case: dict[str, Any]) -> None:
     python = _bs_rho(_flag(case["kind"]), *_args(case))
-    assert python == case["rho"]
+    assert _recorded(python, case["rho"])
     if not _live(case):
         assert python == 0.0
         return
@@ -118,7 +128,7 @@ def test_portfolio_rho(case: dict[str, Any]) -> None:
 @pytest.mark.parametrize("case", _vectors("payoff_engine.json")["prices"])
 def test_payoff_engine_price(case: dict[str, Any]) -> None:
     python = op._bs_price(_flag(case["kind"]), *_args(case))
-    assert python == case["price"]
+    assert _recorded(python, case["price"])
     rust = native.options_black_scholes_price(case["kind"], *_args(case)[:4], case["vol"], rate_from=RATE_FROM)
     if case["vol"] == 0 and case["years"] > 0:
         return  # Register "Zero volatility".
@@ -192,7 +202,7 @@ def test_payoff_engine_curve_before_expiry() -> None:
 @pytest.mark.parametrize("case", _vectors("vol_surface.json")["prices"])
 def test_vol_surface_price(case: dict[str, Any]) -> None:
     python = vs._black76_call(case["forward"], case["strike"], case["years"], case["vol"])
-    assert python == case["price"]
+    assert _recorded(python, case["price"])
     if case["vol"] == 0:
         return  # Register "Zero volatility".
     rust = native.options_black76_price(
@@ -205,7 +215,7 @@ def test_vol_surface_price(case: dict[str, Any]) -> None:
 def test_vol_surface_iv(case: dict[str, Any]) -> None:
     forward, strike, years, price = case["forward"], case["strike"], case["years"], case["price"]
     python = vs._black76_iv(price, forward, strike, years)
-    assert python == case["iv"]
+    assert _recorded(python, case["iv"])
     rust, reason = native.options_implied_volatility(
         "CE", price, forward, strike, years, vs._RISK_FREE_RATE, rate_from=RATE_FROM
     )
@@ -243,7 +253,7 @@ def test_tick_engine() -> None:
         python = tick_engine.black_scholes_greeks(
             case["spot"], case["strike"], case["rate"], case["vol"], case["years"], case["kind"] == "CE"
         )
-        assert python.delta == case["delta"]
+        assert _recorded(python.delta, case["delta"])
         if not _live(case):
             continue  # Register "Settled delta".
         rust = native.options_black_scholes_greeks(case["kind"], *_args(case)[:4], case["vol"], rate_from=RATE_FROM)
