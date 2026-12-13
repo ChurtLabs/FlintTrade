@@ -1,0 +1,1477 @@
+{
+ "note": "Recorded by scripts/record_core_vectors/instrument.py from today's Python. Do not edit by hand.",
+ "vectors": [
+  {
+   "name": "three-months-two-sizes",
+   "rows": [
+    {
+     "security_id": "35001",
+     "underlying": "NIFTY",
+     "expiry": "2025-12-30",
+     "lot_size": 75,
+     "class": "FUT"
+    },
+    {
+     "security_id": "35002",
+     "underlying": "NIFTY",
+     "expiry": "2026-01-27",
+     "lot_size": 65,
+     "class": "FUT"
+    },
+    {
+     "security_id": "35003",
+     "underlying": "NIFTY",
+     "expiry": "2026-02-24",
+     "lot_size": 65,
+     "class": "FUT"
+    },
+    {
+     "security_id": "53001",
+     "underlying": "NIFTY",
+     "expiry": "2025-12-30",
+     "lot_size": 75,
+     "class": "FUT"
+    },
+    {
+     "security_id": "53002",
+     "underlying": "NIFTY",
+     "expiry": "2026-01-27",
+     "lot_size": 65,
+     "class": "FUT"
+    },
+    {
+     "security_id": "35101",
+     "underlying": "BANKNIFTY",
+     "expiry": "2025-12-30",
+     "lot_size": 35,
+     "class": "FUT"
+    },
+    {
+     "security_id": "35102",
+     "underlying": "BANKNIFTY",
+     "expiry": "2026-01-27",
+     "lot_size": 30,
+     "class": "FUT"
+    },
+    {
+     "security_id": "1101",
+     "underlying": "SENSEX",
+     "expiry": "2025-12-24",
+     "lot_size": 20,
+     "class": "FUT"
+    },
+    {
+     "security_id": "1201",
+     "underlying": "SENSEX",
+     "expiry": "2026-01-29",
+     "lot_size": 20,
+     "class": "FUT"
+    }
+   ],
+   "python": {
+    "contracts": [
+     {
+      "security_ids": [
+       "35001",
+       "53001"
+      ],
+      "underlying": "NIFTY",
+      "expiry": "2025-12-30",
+      "lot_size": 75,
+      "class": "FUT"
+     },
+     {
+      "security_ids": [
+       "35002",
+       "53002"
+      ],
+      "underlying": "NIFTY",
+      "expiry": "2026-01-27",
+      "lot_size": 65,
+      "class": "FUT"
+     },
+     {
+      "security_ids": [
+       "35003"
+      ],
+      "underlying": "NIFTY",
+      "expiry": "2026-02-24",
+      "lot_size": 65,
+      "class": "FUT"
+     },
+     {
+      "security_ids": [
+       "35101"
+      ],
+      "underlying": "BANKNIFTY",
+      "expiry": "2025-12-30",
+      "lot_size": 35,
+      "class": "FUT"
+     },
+     {
+      "security_ids": [
+       "35102"
+      ],
+      "underlying": "BANKNIFTY",
+      "expiry": "2026-01-27",
+      "lot_size": 30,
+      "class": "FUT"
+     },
+     {
+      "security_ids": [
+       "1101"
+      ],
+      "underlying": "SENSEX",
+      "expiry": "2025-12-24",
+      "lot_size": 20,
+      "class": "FUT"
+     },
+     {
+      "security_ids": [
+       "1201"
+      ],
+      "underlying": "SENSEX",
+      "expiry": "2026-01-29",
+      "lot_size": 20,
+      "class": "FUT"
+     }
+    ],
+    "lookups": [
+     {
+      "as_of": "2025-10-01",
+      "contract_lot_size": {
+       "35001": 75,
+       "35002": 65,
+       "35003": 65,
+       "53001": 75,
+       "40001": null,
+       "50001": null,
+       "1201": 20,
+       " 35001 ": 75,
+       "": null,
+       "99999": null
+      },
+      "near_month_lot_size": {
+       "NIFTY": 75,
+       "nifty": 75,
+       "BANKNIFTY": 35,
+       "SENSEX": 20,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      },
+      "last_listed_lot": {
+       "NIFTY": null,
+       "nifty": null,
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      }
+     },
+     {
+      "as_of": "2025-12-01",
+      "contract_lot_size": {
+       "35001": 75,
+       "35002": 65,
+       "35003": 65,
+       "53001": 75,
+       "40001": null,
+       "50001": null,
+       "1201": 20,
+       " 35001 ": 75,
+       "": null,
+       "99999": null
+      },
+      "near_month_lot_size": {
+       "NIFTY": 75,
+       "nifty": 75,
+       "BANKNIFTY": 35,
+       "SENSEX": 20,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      },
+      "last_listed_lot": {
+       "NIFTY": null,
+       "nifty": null,
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      }
+     },
+     {
+      "as_of": "2025-12-25",
+      "contract_lot_size": {
+       "35001": 75,
+       "35002": 65,
+       "35003": 65,
+       "53001": 75,
+       "40001": null,
+       "50001": null,
+       "1201": 20,
+       " 35001 ": 75,
+       "": null,
+       "99999": null
+      },
+      "near_month_lot_size": {
+       "NIFTY": 75,
+       "nifty": 75,
+       "BANKNIFTY": 35,
+       "SENSEX": 20,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      },
+      "last_listed_lot": {
+       "NIFTY": null,
+       "nifty": null,
+       "BANKNIFTY": null,
+       "SENSEX": [
+        20,
+        "Dec"
+       ],
+       "RELIANCE": null,
+       "FINNIFTY": null
+      }
+     },
+     {
+      "as_of": "2025-12-31",
+      "contract_lot_size": {
+       "35001": null,
+       "35002": 65,
+       "35003": 65,
+       "53001": null,
+       "40001": null,
+       "50001": null,
+       "1201": 20,
+       " 35001 ": null,
+       "": null,
+       "99999": null
+      },
+      "near_month_lot_size": {
+       "NIFTY": 65,
+       "nifty": 65,
+       "BANKNIFTY": 30,
+       "SENSEX": 20,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      },
+      "last_listed_lot": {
+       "NIFTY": [
+        75,
+        "Dec"
+       ],
+       "nifty": [
+        75,
+        "Dec"
+       ],
+       "BANKNIFTY": [
+        35,
+        "Dec"
+       ],
+       "SENSEX": [
+        20,
+        "Dec"
+       ],
+       "RELIANCE": null,
+       "FINNIFTY": null
+      }
+     },
+     {
+      "as_of": "2026-01-28",
+      "contract_lot_size": {
+       "35001": null,
+       "35002": null,
+       "35003": 65,
+       "53001": null,
+       "40001": null,
+       "50001": null,
+       "1201": 20,
+       " 35001 ": null,
+       "": null,
+       "99999": null
+      },
+      "near_month_lot_size": {
+       "NIFTY": 65,
+       "nifty": 65,
+       "BANKNIFTY": null,
+       "SENSEX": 20,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      },
+      "last_listed_lot": {
+       "NIFTY": null,
+       "nifty": null,
+       "BANKNIFTY": null,
+       "SENSEX": [
+        20,
+        "Dec"
+       ],
+       "RELIANCE": null,
+       "FINNIFTY": null
+      }
+     },
+     {
+      "as_of": "2026-03-01",
+      "contract_lot_size": {
+       "35001": null,
+       "35002": null,
+       "35003": null,
+       "53001": null,
+       "40001": null,
+       "50001": null,
+       "1201": null,
+       " 35001 ": null,
+       "": null,
+       "99999": null
+      },
+      "near_month_lot_size": {
+       "NIFTY": null,
+       "nifty": null,
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      },
+      "last_listed_lot": {
+       "NIFTY": null,
+       "nifty": null,
+       "BANKNIFTY": null,
+       "SENSEX": [
+        20,
+        "Jan"
+       ],
+       "RELIANCE": null,
+       "FINNIFTY": null
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "options-and-futures",
+   "rows": [
+    {
+     "security_id": "40001",
+     "underlying": "NIFTY",
+     "expiry": "2025-12-23",
+     "lot_size": 75,
+     "class": "OPT"
+    },
+    {
+     "security_id": "40002",
+     "underlying": "NIFTY",
+     "expiry": "2025-12-30",
+     "lot_size": 75,
+     "class": "OPT"
+    },
+    {
+     "security_id": "35001",
+     "underlying": "NIFTY",
+     "expiry": "2025-12-30",
+     "lot_size": 75,
+     "class": "FUT"
+    },
+    {
+     "security_id": "35002",
+     "underlying": "NIFTY",
+     "expiry": "2026-01-27",
+     "lot_size": 65,
+     "class": "FUT"
+    },
+    {
+     "security_id": "50001",
+     "underlying": "RELIANCE",
+     "expiry": null,
+     "lot_size": 500,
+     "class": "OPT"
+    }
+   ],
+   "python": {
+    "contracts": [
+     {
+      "security_ids": [
+       "40001",
+       "40002"
+      ],
+      "underlying": "NIFTY",
+      "expiry": "2025-12-23",
+      "lot_size": 75,
+      "class": "OPT"
+     },
+     {
+      "security_ids": [
+       "35001"
+      ],
+      "underlying": "NIFTY",
+      "expiry": "2025-12-30",
+      "lot_size": 75,
+      "class": "FUT"
+     },
+     {
+      "security_ids": [
+       "35002"
+      ],
+      "underlying": "NIFTY",
+      "expiry": "2026-01-27",
+      "lot_size": 65,
+      "class": "FUT"
+     },
+     {
+      "security_ids": [
+       "50001"
+      ],
+      "underlying": "RELIANCE",
+      "expiry": null,
+      "lot_size": 500,
+      "class": "OPT"
+     }
+    ],
+    "lookups": [
+     {
+      "as_of": "2025-10-01",
+      "contract_lot_size": {
+       "35001": 75,
+       "35002": 65,
+       "35003": null,
+       "53001": null,
+       "40001": 75,
+       "50001": 500,
+       "1201": null,
+       " 35001 ": 75,
+       "": null,
+       "99999": null
+      },
+      "near_month_lot_size": {
+       "NIFTY": 75,
+       "nifty": 75,
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": 500,
+       "FINNIFTY": null
+      },
+      "last_listed_lot": {
+       "NIFTY": null,
+       "nifty": null,
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      }
+     },
+     {
+      "as_of": "2025-12-01",
+      "contract_lot_size": {
+       "35001": 75,
+       "35002": 65,
+       "35003": null,
+       "53001": null,
+       "40001": 75,
+       "50001": 500,
+       "1201": null,
+       " 35001 ": 75,
+       "": null,
+       "99999": null
+      },
+      "near_month_lot_size": {
+       "NIFTY": 75,
+       "nifty": 75,
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": 500,
+       "FINNIFTY": null
+      },
+      "last_listed_lot": {
+       "NIFTY": null,
+       "nifty": null,
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      }
+     },
+     {
+      "as_of": "2025-12-25",
+      "contract_lot_size": {
+       "35001": 75,
+       "35002": 65,
+       "35003": null,
+       "53001": null,
+       "40001": null,
+       "50001": 500,
+       "1201": null,
+       " 35001 ": 75,
+       "": null,
+       "99999": null
+      },
+      "near_month_lot_size": {
+       "NIFTY": 75,
+       "nifty": 75,
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": 500,
+       "FINNIFTY": null
+      },
+      "last_listed_lot": {
+       "NIFTY": null,
+       "nifty": null,
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      }
+     },
+     {
+      "as_of": "2025-12-31",
+      "contract_lot_size": {
+       "35001": null,
+       "35002": 65,
+       "35003": null,
+       "53001": null,
+       "40001": null,
+       "50001": 500,
+       "1201": null,
+       " 35001 ": null,
+       "": null,
+       "99999": null
+      },
+      "near_month_lot_size": {
+       "NIFTY": 65,
+       "nifty": 65,
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": 500,
+       "FINNIFTY": null
+      },
+      "last_listed_lot": {
+       "NIFTY": [
+        75,
+        "Dec"
+       ],
+       "nifty": [
+        75,
+        "Dec"
+       ],
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      }
+     },
+     {
+      "as_of": "2026-01-28",
+      "contract_lot_size": {
+       "35001": null,
+       "35002": null,
+       "35003": null,
+       "53001": null,
+       "40001": null,
+       "50001": 500,
+       "1201": null,
+       " 35001 ": null,
+       "": null,
+       "99999": null
+      },
+      "near_month_lot_size": {
+       "NIFTY": null,
+       "nifty": null,
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": 500,
+       "FINNIFTY": null
+      },
+      "last_listed_lot": {
+       "NIFTY": null,
+       "nifty": null,
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      }
+     },
+     {
+      "as_of": "2026-03-01",
+      "contract_lot_size": {
+       "35001": null,
+       "35002": null,
+       "35003": null,
+       "53001": null,
+       "40001": null,
+       "50001": 500,
+       "1201": null,
+       " 35001 ": null,
+       "": null,
+       "99999": null
+      },
+      "near_month_lot_size": {
+       "NIFTY": null,
+       "nifty": null,
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": 500,
+       "FINNIFTY": null
+      },
+      "last_listed_lot": {
+       "NIFTY": null,
+       "nifty": null,
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "same-contract-two-sizes",
+   "rows": [
+    {
+     "security_id": "35001",
+     "underlying": "NIFTY",
+     "expiry": "2025-12-30",
+     "lot_size": 75,
+     "class": "FUT"
+    },
+    {
+     "security_id": "53001",
+     "underlying": "NIFTY",
+     "expiry": "2025-12-02",
+     "lot_size": 65,
+     "class": "FUT"
+    }
+   ],
+   "python": {
+    "conflict": {
+     "underlying": "NIFTY",
+     "expiry": "2025-12-30"
+    }
+   }
+  },
+  {
+   "name": "same-id-two-sizes",
+   "rows": [
+    {
+     "security_id": "35001",
+     "underlying": "NIFTY",
+     "expiry": "2025-12-30",
+     "lot_size": 75,
+     "class": "FUT"
+    },
+    {
+     "security_id": "35001",
+     "underlying": "NIFTY",
+     "expiry": "2026-01-27",
+     "lot_size": 65,
+     "class": "FUT"
+    }
+   ],
+   "python": {
+    "conflict": {
+     "underlying": "NIFTY",
+     "expiry": "2026-01-27"
+    }
+   }
+  },
+  {
+   "name": "skipped-rows",
+   "rows": [
+    {
+     "security_id": "35001",
+     "underlying": "NIFTY",
+     "expiry": "2025-12-30",
+     "lot_size": 75,
+     "class": "FUT"
+    },
+    {
+     "security_id": "BANKNIFTY|2026-01|FUT",
+     "underlying": "BANKNIFTY",
+     "expiry": "2026-01-27",
+     "lot_size": 30,
+     "class": "FUT"
+    }
+   ],
+   "python": {
+    "contracts": [
+     {
+      "security_ids": [
+       "35001"
+      ],
+      "underlying": "NIFTY",
+      "expiry": "2025-12-30",
+      "lot_size": 75,
+      "class": "FUT"
+     },
+     {
+      "security_ids": [
+       "BANKNIFTY|2026-01|FUT"
+      ],
+      "underlying": "BANKNIFTY",
+      "expiry": "2026-01-27",
+      "lot_size": 30,
+      "class": "FUT"
+     }
+    ],
+    "lookups": [
+     {
+      "as_of": "2025-10-01",
+      "contract_lot_size": {
+       "35001": 75,
+       "35002": null,
+       "35003": null,
+       "53001": null,
+       "40001": null,
+       "50001": null,
+       "1201": null,
+       " 35001 ": 75,
+       "": null,
+       "99999": null
+      },
+      "near_month_lot_size": {
+       "NIFTY": 75,
+       "nifty": 75,
+       "BANKNIFTY": 30,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      },
+      "last_listed_lot": {
+       "NIFTY": null,
+       "nifty": null,
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      }
+     },
+     {
+      "as_of": "2025-12-01",
+      "contract_lot_size": {
+       "35001": 75,
+       "35002": null,
+       "35003": null,
+       "53001": null,
+       "40001": null,
+       "50001": null,
+       "1201": null,
+       " 35001 ": 75,
+       "": null,
+       "99999": null
+      },
+      "near_month_lot_size": {
+       "NIFTY": 75,
+       "nifty": 75,
+       "BANKNIFTY": 30,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      },
+      "last_listed_lot": {
+       "NIFTY": null,
+       "nifty": null,
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      }
+     },
+     {
+      "as_of": "2025-12-25",
+      "contract_lot_size": {
+       "35001": 75,
+       "35002": null,
+       "35003": null,
+       "53001": null,
+       "40001": null,
+       "50001": null,
+       "1201": null,
+       " 35001 ": 75,
+       "": null,
+       "99999": null
+      },
+      "near_month_lot_size": {
+       "NIFTY": 75,
+       "nifty": 75,
+       "BANKNIFTY": 30,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      },
+      "last_listed_lot": {
+       "NIFTY": null,
+       "nifty": null,
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      }
+     },
+     {
+      "as_of": "2025-12-31",
+      "contract_lot_size": {
+       "35001": null,
+       "35002": null,
+       "35003": null,
+       "53001": null,
+       "40001": null,
+       "50001": null,
+       "1201": null,
+       " 35001 ": null,
+       "": null,
+       "99999": null
+      },
+      "near_month_lot_size": {
+       "NIFTY": null,
+       "nifty": null,
+       "BANKNIFTY": 30,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      },
+      "last_listed_lot": {
+       "NIFTY": [
+        75,
+        "Dec"
+       ],
+       "nifty": [
+        75,
+        "Dec"
+       ],
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      }
+     },
+     {
+      "as_of": "2026-01-28",
+      "contract_lot_size": {
+       "35001": null,
+       "35002": null,
+       "35003": null,
+       "53001": null,
+       "40001": null,
+       "50001": null,
+       "1201": null,
+       " 35001 ": null,
+       "": null,
+       "99999": null
+      },
+      "near_month_lot_size": {
+       "NIFTY": null,
+       "nifty": null,
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      },
+      "last_listed_lot": {
+       "NIFTY": [
+        75,
+        "Dec"
+       ],
+       "nifty": [
+        75,
+        "Dec"
+       ],
+       "BANKNIFTY": [
+        30,
+        "Jan"
+       ],
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      }
+     },
+     {
+      "as_of": "2026-03-01",
+      "contract_lot_size": {
+       "35001": null,
+       "35002": null,
+       "35003": null,
+       "53001": null,
+       "40001": null,
+       "50001": null,
+       "1201": null,
+       " 35001 ": null,
+       "": null,
+       "99999": null
+      },
+      "near_month_lot_size": {
+       "NIFTY": null,
+       "nifty": null,
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      },
+      "last_listed_lot": {
+       "NIFTY": [
+        75,
+        "Dec"
+       ],
+       "nifty": [
+        75,
+        "Dec"
+       ],
+       "BANKNIFTY": [
+        30,
+        "Jan"
+       ],
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "named-month-expiries",
+   "rows": [
+    {
+     "security_id": "35001",
+     "underlying": "NIFTY",
+     "expiry": "2025-12-01",
+     "lot_size": 75,
+     "class": "FUT"
+    },
+    {
+     "security_id": "35002",
+     "underlying": "NIFTY",
+     "expiry": "2026-01-01",
+     "lot_size": 65,
+     "class": "FUT"
+    },
+    {
+     "security_id": "35003",
+     "underlying": "NIFTY",
+     "expiry": null,
+     "lot_size": 65,
+     "class": "FUT"
+    }
+   ],
+   "python": {
+    "contracts": [
+     {
+      "security_ids": [
+       "35001"
+      ],
+      "underlying": "NIFTY",
+      "expiry": "2025-12-01",
+      "lot_size": 75,
+      "class": "FUT"
+     },
+     {
+      "security_ids": [
+       "35002"
+      ],
+      "underlying": "NIFTY",
+      "expiry": "2026-01-01",
+      "lot_size": 65,
+      "class": "FUT"
+     },
+     {
+      "security_ids": [
+       "35003"
+      ],
+      "underlying": "NIFTY",
+      "expiry": null,
+      "lot_size": 65,
+      "class": "FUT"
+     }
+    ],
+    "lookups": [
+     {
+      "as_of": "2025-10-01",
+      "contract_lot_size": {
+       "35001": 75,
+       "35002": 65,
+       "35003": 65,
+       "53001": null,
+       "40001": null,
+       "50001": null,
+       "1201": null,
+       " 35001 ": 75,
+       "": null,
+       "99999": null
+      },
+      "near_month_lot_size": {
+       "NIFTY": 75,
+       "nifty": 75,
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      },
+      "last_listed_lot": {
+       "NIFTY": null,
+       "nifty": null,
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      }
+     },
+     {
+      "as_of": "2025-12-01",
+      "contract_lot_size": {
+       "35001": 75,
+       "35002": 65,
+       "35003": 65,
+       "53001": null,
+       "40001": null,
+       "50001": null,
+       "1201": null,
+       " 35001 ": 75,
+       "": null,
+       "99999": null
+      },
+      "near_month_lot_size": {
+       "NIFTY": 75,
+       "nifty": 75,
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      },
+      "last_listed_lot": {
+       "NIFTY": null,
+       "nifty": null,
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      }
+     },
+     {
+      "as_of": "2025-12-25",
+      "contract_lot_size": {
+       "35001": null,
+       "35002": 65,
+       "35003": 65,
+       "53001": null,
+       "40001": null,
+       "50001": null,
+       "1201": null,
+       " 35001 ": null,
+       "": null,
+       "99999": null
+      },
+      "near_month_lot_size": {
+       "NIFTY": 65,
+       "nifty": 65,
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      },
+      "last_listed_lot": {
+       "NIFTY": [
+        75,
+        "Dec"
+       ],
+       "nifty": [
+        75,
+        "Dec"
+       ],
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      }
+     },
+     {
+      "as_of": "2025-12-31",
+      "contract_lot_size": {
+       "35001": null,
+       "35002": 65,
+       "35003": 65,
+       "53001": null,
+       "40001": null,
+       "50001": null,
+       "1201": null,
+       " 35001 ": null,
+       "": null,
+       "99999": null
+      },
+      "near_month_lot_size": {
+       "NIFTY": 65,
+       "nifty": 65,
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      },
+      "last_listed_lot": {
+       "NIFTY": [
+        75,
+        "Dec"
+       ],
+       "nifty": [
+        75,
+        "Dec"
+       ],
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      }
+     },
+     {
+      "as_of": "2026-01-28",
+      "contract_lot_size": {
+       "35001": null,
+       "35002": null,
+       "35003": 65,
+       "53001": null,
+       "40001": null,
+       "50001": null,
+       "1201": null,
+       " 35001 ": null,
+       "": null,
+       "99999": null
+      },
+      "near_month_lot_size": {
+       "NIFTY": 65,
+       "nifty": 65,
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      },
+      "last_listed_lot": {
+       "NIFTY": null,
+       "nifty": null,
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      }
+     },
+     {
+      "as_of": "2026-03-01",
+      "contract_lot_size": {
+       "35001": null,
+       "35002": null,
+       "35003": 65,
+       "53001": null,
+       "40001": null,
+       "50001": null,
+       "1201": null,
+       " 35001 ": null,
+       "": null,
+       "99999": null
+      },
+      "near_month_lot_size": {
+       "NIFTY": 65,
+       "nifty": 65,
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      },
+      "last_listed_lot": {
+       "NIFTY": null,
+       "nifty": null,
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "expired-agree",
+   "rows": [
+    {
+     "security_id": "35001",
+     "underlying": "NIFTY",
+     "expiry": "2025-10-28",
+     "lot_size": 75,
+     "class": "FUT"
+    },
+    {
+     "security_id": "35002",
+     "underlying": "NIFTY",
+     "expiry": "2025-11-25",
+     "lot_size": 75,
+     "class": "FUT"
+    },
+    {
+     "security_id": "35101",
+     "underlying": "BANKNIFTY",
+     "expiry": "2025-10-28",
+     "lot_size": 35,
+     "class": "FUT"
+    },
+    {
+     "security_id": "35102",
+     "underlying": "BANKNIFTY",
+     "expiry": "2025-11-25",
+     "lot_size": 30,
+     "class": "FUT"
+    }
+   ],
+   "python": {
+    "contracts": [
+     {
+      "security_ids": [
+       "35001"
+      ],
+      "underlying": "NIFTY",
+      "expiry": "2025-10-28",
+      "lot_size": 75,
+      "class": "FUT"
+     },
+     {
+      "security_ids": [
+       "35002"
+      ],
+      "underlying": "NIFTY",
+      "expiry": "2025-11-25",
+      "lot_size": 75,
+      "class": "FUT"
+     },
+     {
+      "security_ids": [
+       "35101"
+      ],
+      "underlying": "BANKNIFTY",
+      "expiry": "2025-10-28",
+      "lot_size": 35,
+      "class": "FUT"
+     },
+     {
+      "security_ids": [
+       "35102"
+      ],
+      "underlying": "BANKNIFTY",
+      "expiry": "2025-11-25",
+      "lot_size": 30,
+      "class": "FUT"
+     }
+    ],
+    "lookups": [
+     {
+      "as_of": "2025-10-01",
+      "contract_lot_size": {
+       "35001": 75,
+       "35002": 75,
+       "35003": null,
+       "53001": null,
+       "40001": null,
+       "50001": null,
+       "1201": null,
+       " 35001 ": 75,
+       "": null,
+       "99999": null
+      },
+      "near_month_lot_size": {
+       "NIFTY": 75,
+       "nifty": 75,
+       "BANKNIFTY": 35,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      },
+      "last_listed_lot": {
+       "NIFTY": null,
+       "nifty": null,
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      }
+     },
+     {
+      "as_of": "2025-12-01",
+      "contract_lot_size": {
+       "35001": null,
+       "35002": null,
+       "35003": null,
+       "53001": null,
+       "40001": null,
+       "50001": null,
+       "1201": null,
+       " 35001 ": null,
+       "": null,
+       "99999": null
+      },
+      "near_month_lot_size": {
+       "NIFTY": null,
+       "nifty": null,
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      },
+      "last_listed_lot": {
+       "NIFTY": [
+        75,
+        "Nov"
+       ],
+       "nifty": [
+        75,
+        "Nov"
+       ],
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      }
+     },
+     {
+      "as_of": "2025-12-25",
+      "contract_lot_size": {
+       "35001": null,
+       "35002": null,
+       "35003": null,
+       "53001": null,
+       "40001": null,
+       "50001": null,
+       "1201": null,
+       " 35001 ": null,
+       "": null,
+       "99999": null
+      },
+      "near_month_lot_size": {
+       "NIFTY": null,
+       "nifty": null,
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      },
+      "last_listed_lot": {
+       "NIFTY": [
+        75,
+        "Nov"
+       ],
+       "nifty": [
+        75,
+        "Nov"
+       ],
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      }
+     },
+     {
+      "as_of": "2025-12-31",
+      "contract_lot_size": {
+       "35001": null,
+       "35002": null,
+       "35003": null,
+       "53001": null,
+       "40001": null,
+       "50001": null,
+       "1201": null,
+       " 35001 ": null,
+       "": null,
+       "99999": null
+      },
+      "near_month_lot_size": {
+       "NIFTY": null,
+       "nifty": null,
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      },
+      "last_listed_lot": {
+       "NIFTY": [
+        75,
+        "Nov"
+       ],
+       "nifty": [
+        75,
+        "Nov"
+       ],
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      }
+     },
+     {
+      "as_of": "2026-01-28",
+      "contract_lot_size": {
+       "35001": null,
+       "35002": null,
+       "35003": null,
+       "53001": null,
+       "40001": null,
+       "50001": null,
+       "1201": null,
+       " 35001 ": null,
+       "": null,
+       "99999": null
+      },
+      "near_month_lot_size": {
+       "NIFTY": null,
+       "nifty": null,
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      },
+      "last_listed_lot": {
+       "NIFTY": [
+        75,
+        "Nov"
+       ],
+       "nifty": [
+        75,
+        "Nov"
+       ],
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      }
+     },
+     {
+      "as_of": "2026-03-01",
+      "contract_lot_size": {
+       "35001": null,
+       "35002": null,
+       "35003": null,
+       "53001": null,
+       "40001": null,
+       "50001": null,
+       "1201": null,
+       " 35001 ": null,
+       "": null,
+       "99999": null
+      },
+      "near_month_lot_size": {
+       "NIFTY": null,
+       "nifty": null,
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      },
+      "last_listed_lot": {
+       "NIFTY": [
+        75,
+        "Nov"
+       ],
+       "nifty": [
+        75,
+        "Nov"
+       ],
+       "BANKNIFTY": null,
+       "SENSEX": null,
+       "RELIANCE": null,
+       "FINNIFTY": null
+      }
+     }
+    ]
+   }
+  }
+ ]
+}

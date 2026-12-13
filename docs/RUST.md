@@ -49,11 +49,24 @@ Phase 1 moves FlintTrade's pure logic (sessions, instruments, option maths, orde
 
 Where today's copies disagree with each other, or with an exchange's own rules, the Rust version follows the exchange and the difference goes in the register below. Phase 1 is finished only when the register is empty or each entry is signed off.
 
+Golden vectors live in `crates/core/tests/vectors/<module>/`, written by `scripts/record_core_vectors/<module>.py` (run it with `uv run python`). Each vector holds today's Python answer under `python`; where Rust deliberately differs it also holds `rust` and the name of its register row. The Rust tests expect `rust` where present and `python` otherwise, and the parity tests in `packages/core/native/tests/` check both halves.
+
+### Modules so far
+
+- **Instruments** (`flinttrade_core::instrument`). An instrument is identified by exchange segment and token. Expiry is a date, strike and tick are decimals, and the kind is a code (`EQ`, `INDEX`, `FUT`, `CE`, `PE`). Lot terms follow MCX's three quantities, which also cover NSE and BSE: lot size, price units per lot, and each broker's quantity convention (`LOTS` or `UNITS`), with dated revisions. Each instrument carries its settlement kind (`CASH` or `DELIVERY`). One index table (`instrument::index`) holds every index code and its exchange spellings. Contract symbols are read in one of two spellings the caller names: canonical (`NIFTY28MAR2420800CE`) or exchange (`NIFTY25APR24500CE` monthly, `NIFTY2541724500CE` weekly). On NSE and BSE cash every symbol is equity, even one ending in `CE` or `PE`. Lot sizes reconciled from instrument-master rows, and lookups over a table the caller loads, are here too; downloading and caching the masters stay in Python. Replaces `symbol_utils.py`, the pure parts of `instrument_lots.py`, and the symbol parts of `symbol_converter.py` and `order_rules.py` once callers move.
+
 ### Known-failures register
 
 | Module | What differs | Source of truth | Status |
 | --- | --- | --- | --- |
-| None yet | | | |
+| instrument (`canonical-impossible-contracts`) | `symbol_utils.parse_option_symbol` and `parse_future_symbol` accept dates that do not exist (`31FEB25`, `99APR25`) and a zero strike. That is how exchange monthly symbols come out wrong: `NIFTY24APR22000CE` reads as a 2022 contract with strike 0, `SENSEX25APR80000CE` as 1980, `CRUDEOIL25APR5000CE` as 2050, and `NIFTY25APR24500CE` as strike 500. `symbol_converter` refuses the impossible dates. Rust refuses them in the canonical spelling and reads exchange symbols only in the exchange spelling. | Exchange contract calendars; NSE, BSE and MCX trading-symbol conventions | open |
+| instrument (`canonical-month-in-name`) | `symbol_utils` splits a contract at the first month abbreviation in a stock's name, so it cannot read `INDIAMART` contracts. Rust tries the later splits. | NSE F&O list | open |
+| instrument (`hyphenated-underlyings`) | `symbol_utils` cannot read contracts on hyphenated underlyings (`BAJAJ-AUTO24APR259000CE`); `symbol_converter.normalise_base` strips hyphens and spaces from every symbol (`BAJAJ-AUTO` becomes `BAJAJAUTO`), and its parser refuses underlyings with digits (`NIFTYNXT50`, `SENSEX50` contracts). Rust keeps the listed spelling. | NSE and BSE symbol lists | open |
+| instrument (`index-names`) | `symbol_utils.normalize_symbol` leaves exchange index names (`NIFTY 50`, `NIFTY BANK`, `NIFTY_BANK`) as they are, so `detect_instrument_type` calls them equity. `symbol_converter.SYMBOL_ALIASES`, `order_rules.underlying_of` and the Dhan and Kotak Neo mappings each keep a different partial index list. Rust has one table: today's `INDEX_UNDERLYINGS` codes, with the exchange names as aliases. | NSE and BSE index names | open |
+| instrument (`segments`) | `symbol_utils.exchange_segment` raises for `NCO`, `MCX_INDEX` and `GLOBAL_INDEX`. Rust gives `COM`, `IDX` and `IDX`. | Exchange segment definitions | open |
+| instrument (weekly symbols) | `symbol_utils` cannot read exchange weekly option symbols (`NIFTY2541724500CE`) and `detect_instrument_type` calls them equity, while `order_rules.instrument_kind` calls them options. Rust reads them in the exchange spelling. | NSE and BSE weekly expiry convention | open |
+| instrument (exchange-blind kinds) | `detect_instrument_type` ignores the exchange, and `order_rules.instrument_kind` calls every non-option symbol on a derivatives segment a future (`ACE` on NFO). Rust's `parse_symbol` reads NSE and BSE cash symbols as equity whatever they end in, and refuses a non-contract on a derivatives segment. | NSE and BSE cash segments list no options | open |
+| instrument (monthly futures) | In `NIFTY25APRFUT`, `symbol_utils` reads `25APR` as day 25 with no year; `instrument_lots` reads it as April 2025. Rust's canonical spelling leaves it unresolved; the exchange spelling reads April 2025. | Exchange `YYMMM` convention | open |
 
 ## Golden contracts
 

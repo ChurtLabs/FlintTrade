@@ -1,0 +1,79 @@
+{
+ "note": "Recorded by scripts/record_core_vectors/instrument.py from today's Python. Do not edit by hand.",
+ "vectors": [
+  {
+   "input": "NSE",
+   "python": "EQ"
+  },
+  {
+   "input": "BSE",
+   "python": "EQ"
+  },
+  {
+   "input": "NFO",
+   "python": "FO"
+  },
+  {
+   "input": "BFO",
+   "python": "FO"
+  },
+  {
+   "input": "CDS",
+   "python": "CD"
+  },
+  {
+   "input": "BCD",
+   "python": "CD"
+  },
+  {
+   "input": "MCX",
+   "python": "COM"
+  },
+  {
+   "input": "NCDEX",
+   "python": "COM"
+  },
+  {
+   "input": "NSE_INDEX",
+   "python": "IDX"
+  },
+  {
+   "input": "BSE_INDEX",
+   "python": "IDX"
+  },
+  {
+   "input": "nse",
+   "python": "EQ"
+  },
+  {
+   "input": " nfo ",
+   "python": "FO"
+  },
+  {
+   "input": "NCO",
+   "python": null,
+   "register": "segments",
+   "rust": "COM"
+  },
+  {
+   "input": "MCX_INDEX",
+   "python": null,
+   "register": "segments",
+   "rust": "IDX"
+  },
+  {
+   "input": "GLOBAL_INDEX",
+   "python": null,
+   "register": "segments",
+   "rust": "IDX"
+  },
+  {
+   "input": "CRYPTO",
+   "python": null
+  },
+  {
+   "input": "UNKNOWN",
+   "python": null
+  }
+ ]
+}
