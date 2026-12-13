@@ -23,6 +23,8 @@ pub mod wire;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
+use crate::options::oi::OiUnit;
+
 /// A broker value that could not be translated.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrokerMapError {
@@ -116,6 +118,24 @@ broker_codes! {
         IndMoney => "indmoney",
         /// Delta Exchange.
         Delta => "deltaexchange",
+    }
+}
+
+/// The unit each broker's market-data feeds (option chain, quotes and the
+/// live stream) give open interest in.
+///
+/// A unit is recorded only where today's adapter or the broker's own API
+/// documentation states it. None does yet: the adapters pass the broker's
+/// `oi` figure through without saying, and the brokers' documentation
+/// describes it only as "open interest". So every feed is
+/// [`OiUnit::Unknown`], and gamma exposure and max pain built on it answer
+/// nothing rather than a guess until the unit is confirmed.
+#[must_use]
+pub const fn oi_unit(broker: Broker) -> OiUnit {
+    match broker {
+        Broker::Dhan | Broker::Upstox | Broker::KotakNeo | Broker::IndMoney | Broker::Delta => {
+            OiUnit::Unknown
+        }
     }
 }
 
@@ -397,6 +417,13 @@ pub(crate) fn forward<T: Copy + PartialEq>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_feed_has_a_documented_oi_unit_yet() {
+        for &broker in Broker::ALL {
+            assert_eq!(oi_unit(broker), OiUnit::Unknown, "{}", broker.code());
+        }
+    }
 
     #[test]
     fn status_keys_fold_separators() {

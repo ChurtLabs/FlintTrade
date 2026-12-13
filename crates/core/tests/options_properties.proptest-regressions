@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 19cced1242fccdd2ea104585a08de57fa7542ba1b066afea77d183afb8e5ddc3 # shrinks to legs = [Leg { kind: Call, side: Buy, quantity: 15, strike: 23400.0, entry_price: 346.75 }, Leg { kind: Call, side: Sell, quantity: 200, strike: 24100.0, entry_price: 0.0 }, Leg { kind: Call, side: Buy, quantity: 15, strike: 24200.0, entry_price: 0.0 }, Leg { kind: Call, side: Buy, quantity: 195, strike: 23900.0, entry_price: 227.18 }]
+cc 6de3b1618a93f827745c9c12c3c94fb48e0d1bc05593aca69a54028cd6401653 # shrinks to kind = Put, (forward, strike, years, rate) = (45963.38566989807, 55669.94601117237, 0.0013698630136986301, 0.09313998022569941), vol = 0.05

@@ -16,8 +16,8 @@
 use super::implied::{self, NoIv};
 use super::normal::{cdf, pdf};
 use super::{
-    Greeks, InputError, OptionKind, Valuation, check_finite, check_strike, check_underlying,
-    check_volatility, direction, intrinsic,
+    Greeks, InputError, OptionKind, RiskFreeRate, Valuation, check_finite, check_strike,
+    check_underlying, check_volatility, direction, intrinsic,
 };
 
 /// One option's terms under Black-76.
@@ -27,7 +27,7 @@ pub struct Black76 {
     forward: f64,
     strike: f64,
     years: f64,
-    rate: f64,
+    rate: RiskFreeRate,
 }
 
 impl Black76 {
@@ -37,20 +37,20 @@ impl Black76 {
     /// # Errors
     ///
     /// [`InputError`] when the forward or strike is not a positive number, or
-    /// the time or rate is not finite.
+    /// the time is not finite.
     pub fn new(
         kind: OptionKind,
         forward: f64,
         strike: f64,
         years: f64,
-        rate: f64,
+        rate: RiskFreeRate,
     ) -> Result<Self, InputError> {
         Ok(Self {
             kind,
             forward: check_underlying(forward)?,
             strike: check_strike(strike)?,
             years: check_finite(years)?,
-            rate: check_finite(rate)?,
+            rate,
         })
     }
 
@@ -78,9 +78,9 @@ impl Black76 {
         self.years
     }
 
-    /// The discount rate.
+    /// The discount rate, with the date it applies from.
     #[must_use]
-    pub const fn rate(&self) -> f64 {
+    pub const fn rate(&self) -> RiskFreeRate {
         self.rate
     }
 
@@ -96,7 +96,7 @@ impl Black76 {
         if self.is_settled() {
             1.0
         } else {
-            (-self.rate * self.years).exp()
+            (-self.rate.rate() * self.years).exp()
         }
     }
 
@@ -131,7 +131,7 @@ impl Black76 {
         if self.is_settled() {
             return Ok(Greeks::settled(self.kind, self.forward, self.strike));
         }
-        let (f, k, t, r) = (self.forward, self.strike, self.years, self.rate);
+        let (f, k, t, r) = (self.forward, self.strike, self.years, self.rate.rate());
         let w = direction(self.kind);
         let d = self.discount();
         let root_t = t.sqrt();
@@ -224,13 +224,14 @@ pub(crate) fn undiscounted_vega(forward: f64, strike: f64, total: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::options::rate::at;
 
     fn call(forward: f64, strike: f64, years: f64, rate: f64) -> Black76 {
-        Black76::new(OptionKind::Call, forward, strike, years, rate).unwrap()
+        Black76::new(OptionKind::Call, forward, strike, years, at(rate)).unwrap()
     }
 
     fn put(forward: f64, strike: f64, years: f64, rate: f64) -> Black76 {
-        Black76::new(OptionKind::Put, forward, strike, years, rate).unwrap()
+        Black76::new(OptionKind::Put, forward, strike, years, at(rate)).unwrap()
     }
 
     #[test]
@@ -246,6 +247,31 @@ mod tests {
         let p = put(49.0, 50.0, 0.3846, 0.05).greeks(0.2).unwrap();
         assert!((p.theta - -0.008_027_991_553_12).abs() < 1e-6);
         assert!((p.rho - -0.011_243_286_001_308_292).abs() < 1e-6);
+    }
+
+    #[test]
+    fn forward_greeks_are_unrounded_closed_forms() {
+        // Signed-off conventions: Black-76 Greeks on the forward, nothing
+        // rounded, vega per volatility point, theta per calendar day.
+        let (f, k, t, r, v) = (24_137.5, 24_000.0, 9.0 / 365.0, 0.0625, 0.137);
+        let c = call(f, k, t, r).greeks(v).unwrap();
+        let p = put(f, k, t, r).greeks(v).unwrap();
+        let d = (-r * t).exp();
+        let s = v * t.sqrt();
+        let d1 = (f / k).ln() / s + s / 2.0;
+        assert!((c.delta - d * cdf(d1)).abs() < 1e-15);
+        // Forward deltas differ by the discount factor, not by 1 as spot
+        // deltas do.
+        assert!((c.delta - p.delta - d).abs() < 1e-15);
+        assert!((c.gamma - d * pdf(d1) / (f * s)).abs() < 1e-18);
+        assert!((c.vega - d * f * pdf(d1) * t.sqrt() / 100.0).abs() < 1e-12);
+        let price = call(f, k, t, r).price(v).unwrap();
+        let yearly = r * price - d * f * pdf(d1) * v / (2.0 * t.sqrt());
+        assert!((c.theta - yearly / 365.0).abs() < 1e-12);
+        // Not snapped to the 2, 4 or 6 places today's Python rounds to.
+        for x in [c.delta, c.gamma, c.vega, c.theta, p.delta] {
+            assert!((x * 1e6 - (x * 1e6).round()).abs() > 1e-9, "{x}");
+        }
     }
 
     #[test]
@@ -282,15 +308,15 @@ mod tests {
     #[test]
     fn refuses_bad_inputs() {
         assert_eq!(
-            Black76::new(OptionKind::Call, 0.0, 100.0, 1.0, 0.0),
+            Black76::new(OptionKind::Call, 0.0, 100.0, 1.0, at(0.0)),
             Err(InputError::NonPositiveUnderlying)
         );
         assert_eq!(
-            Black76::new(OptionKind::Call, 100.0, f64::NAN, 1.0, 0.0),
+            Black76::new(OptionKind::Call, 100.0, f64::NAN, 1.0, at(0.0)),
             Err(InputError::NonPositiveStrike)
         );
         assert_eq!(
-            Black76::new(OptionKind::Call, 100.0, 100.0, f64::INFINITY, 0.0),
+            Black76::new(OptionKind::Call, 100.0, 100.0, f64::INFINITY, at(0.0)),
             Err(InputError::NonFiniteInput)
         );
         assert_eq!(

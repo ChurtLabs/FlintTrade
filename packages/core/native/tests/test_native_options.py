@@ -22,11 +22,18 @@ from typing import Any
 import flinttrade_native._native as native
 import pytest
 from flinttrade_screener import options_payoff as op
+from flinttrade_screener.gex import calculate_gex
+from flinttrade_screener.oi_analysis import OIAnalysis
+from flinttrade_screener.option_chain import OptionChainSnapshot, StrikeData
 from flinttrade_screener import vol_surface as vs
 from flinttrade_screener.greeks import PortfolioGreeks, _bs_greeks, _option_value
 from flinttrade_screener.portfolio_greeks import _bs_rho
 
 pytestmark = pytest.mark.unit
+
+# The date a test rate applies from. It plays no part in the maths; every
+# discounting function takes one because the rate is a dated setting.
+RATE_FROM = "2026-01-01"
 
 VECTORS = Path(__file__).resolve().parents[4] / "crates" / "core" / "tests" / "vectors" / "options"
 
@@ -63,8 +70,8 @@ def test_screener_greeks(case: dict[str, Any]) -> None:
     python_value = _option_value(flag, *args)
     python = _bs_greeks(flag, *args)
     assert python_value == case["value"] and python.delta == case["delta"]  # vectors are current
-    rust_value = native.options_black_scholes_price(case["kind"], *args[:4], case["vol"])
-    rust = native.options_black_scholes_greeks(case["kind"], *args[:4], case["vol"])
+    rust_value = native.options_black_scholes_price(case["kind"], *args[:4], case["vol"], rate_from=RATE_FROM)
+    rust = native.options_black_scholes_greeks(case["kind"], *args[:4], case["vol"], rate_from=RATE_FROM)
     if case["vol"] == 0 and case["years"] > 0:
         # Register "Zero volatility": the copy answers undiscounted intrinsic.
         assert rust_value == pytest.approx(
@@ -87,7 +94,7 @@ def test_screener_greeks(case: dict[str, Any]) -> None:
 
 def test_local_greeks_default_rate_is_seven_percent() -> None:
     python = PortfolioGreeks.local_greeks("CE", 24_000.0, 24_100.0, 7 / 365.0)
-    rust = native.options_black_scholes_greeks("CE", 24_000.0, 24_100.0, 7 / 365.0, 0.07, 0.20)
+    rust = native.options_black_scholes_greeks("CE", 24_000.0, 24_100.0, 7 / 365.0, 0.07, 0.20, rate_from=RATE_FROM)
     assert _rounded(rust["delta"], python.delta, 4)
     assert _rounded(rust["theta"], python.theta, 2)
 
@@ -99,7 +106,7 @@ def test_portfolio_rho(case: dict[str, Any]) -> None:
     if not _live(case):
         assert python == 0.0
         return
-    rust = native.options_black_scholes_greeks(case["kind"], *_args(case)[:4], case["vol"])["rho"]
+    rust = native.options_black_scholes_greeks(case["kind"], *_args(case)[:4], case["vol"], rate_from=RATE_FROM)["rho"]
     assert abs(rust - python) <= 0.5e-4 + 1e-9 * max(case["spot"], case["strike"]) + 1e-9
 
 
@@ -112,7 +119,7 @@ def test_portfolio_rho(case: dict[str, Any]) -> None:
 def test_payoff_engine_price(case: dict[str, Any]) -> None:
     python = op._bs_price(_flag(case["kind"]), *_args(case))
     assert python == case["price"]
-    rust = native.options_black_scholes_price(case["kind"], *_args(case)[:4], case["vol"])
+    rust = native.options_black_scholes_price(case["kind"], *_args(case)[:4], case["vol"], rate_from=RATE_FROM)
     if case["vol"] == 0 and case["years"] > 0:
         return  # Register "Zero volatility".
     # Register "ln epsilon": the copy prices ln(S / K + 1e-9).
@@ -158,7 +165,7 @@ def test_payoff_engine_strategy(strategy: dict[str, Any]) -> None:
     error = math.sqrt(exact * (1 - exact) / op._MC_SAMPLES)
     assert abs(exact - python.pop) <= 4 * error + 2e-3
 
-    greeks = native.options_position_greeks(rust_legs, "SPOT", spot, iv, years, rate)
+    greeks = native.options_position_greeks(rust_legs, "SPOT", spot, iv, years, rate, rate_from=RATE_FROM)
     units = sum(leg[2] for leg in rust_legs)
     assert abs(greeks["delta"] - python.net_delta) <= units * 0.5e-6 + 0.5e-4
     assert abs(greeks["vega"] - python.net_vega) <= units * 0.5e-4 + 0.5e-4
@@ -171,7 +178,9 @@ def test_payoff_engine_curve_before_expiry() -> None:
         years = strategy["days"] / 365.0
         units = sum(leg[2] for leg in rust_legs)
         for price, pnl in strategy["before_expiry"]:
-            rust = native.options_position_value(rust_legs, "SPOT", price, strategy["iv"], years, strategy["rate"])
+            rust = native.options_position_value(
+                rust_legs, "SPOT", price, strategy["iv"], years, strategy["rate"], rate_from=RATE_FROM
+            )
             assert abs(rust - pnl) <= 0.005 + 3e-9 * 25_000 * units
 
 
@@ -187,7 +196,7 @@ def test_vol_surface_price(case: dict[str, Any]) -> None:
     if case["vol"] == 0:
         return  # Register "Zero volatility".
     rust = native.options_black76_price(
-        "CE", case["forward"], case["strike"], case["years"], vs._RISK_FREE_RATE, case["vol"]
+        "CE", case["forward"], case["strike"], case["years"], vs._RISK_FREE_RATE, case["vol"], rate_from=RATE_FROM
     )
     assert rust == pytest.approx(python, rel=1e-12, abs=1e-10 * case["forward"])
 
@@ -197,15 +206,22 @@ def test_vol_surface_iv(case: dict[str, Any]) -> None:
     forward, strike, years, price = case["forward"], case["strike"], case["years"], case["price"]
     python = vs._black76_iv(price, forward, strike, years)
     assert python == case["iv"]
-    rust, reason = native.options_implied_volatility("CE", price, forward, strike, years, vs._RISK_FREE_RATE)
+    rust, reason = native.options_implied_volatility(
+        "CE", price, forward, strike, years, vs._RISK_FREE_RATE, rate_from=RATE_FROM
+    )
 
     def reprice(vol: float) -> float:
-        return native.options_black76_price("CE", forward, strike, years, vs._RISK_FREE_RATE, vol)
+        return native.options_black76_price("CE", forward, strike, years, vs._RISK_FREE_RATE, vol, rate_from=RATE_FROM)
 
     converged = 0.001 < python < 5.0 and abs(reprice(python) - price) < 1e-6
     if converged:
         assert rust is not None
-        vega = native.options_black76_greeks("CE", forward, strike, years, vs._RISK_FREE_RATE, rust)["vega"] * 100
+        vega = (
+            native.options_black76_greeks("CE", forward, strike, years, vs._RISK_FREE_RATE, rust, rate_from=RATE_FROM)[
+                "vega"
+            ]
+            * 100
+        )
         assert abs(rust - python) <= 2e-6 / vega + 1e-7
     elif rust is None:
         # Register "IV with no answer": 0 below intrinsic, about 5.0 above the bound.
@@ -230,7 +246,7 @@ def test_tick_engine() -> None:
         assert python.delta == case["delta"]
         if not _live(case):
             continue  # Register "Settled delta".
-        rust = native.options_black_scholes_greeks(case["kind"], *_args(case)[:4], case["vol"])
+        rust = native.options_black_scholes_greeks(case["kind"], *_args(case)[:4], case["vol"], rate_from=RATE_FROM)
         assert abs(rust["delta"] - python.delta) <= 2e-7
         assert rust["gamma"] == pytest.approx(python.gamma, rel=1e-12)
         assert rust["vega"] == pytest.approx(python.vega, rel=1e-12)
@@ -240,12 +256,18 @@ def test_reference_prices_and_iv() -> None:
     reference = _vectors("reference_black.json")
     for case in reference["prices"]:
         rust = native.options_black76_price(
-            case["kind"], case["forward"], case["strike"], case["years"], case["rate"], case["vol"]
+            case["kind"], case["forward"], case["strike"], case["years"], case["rate"], case["vol"], rate_from=RATE_FROM
         )
         assert rust == pytest.approx(case["price"], rel=1e-10, abs=1e-10 * max(case["forward"], case["strike"]))
     for case in reference["ivs"]:
         rust, reason = native.options_implied_volatility(
-            case["kind"], case["price"], case["forward"], case["strike"], case["years"], case["rate"]
+            case["kind"],
+            case["price"],
+            case["forward"],
+            case["strike"],
+            case["years"],
+            case["rate"],
+            rate_from=RATE_FROM,
         )
         if case["error"] == "AboveMaximumException":
             assert reason == "ABOVE_UPPER_BOUND"
@@ -264,20 +286,94 @@ def test_open_interest_units() -> None:
 
 
 def test_forward_sources_and_refusals() -> None:
-    assert native.options_forward(0.1, 0.0, future=24_150.0, spot=24_000.0) == (24_150.0, "FUTURE")
-    price, source = native.options_forward(0.1, 0.0, quotes=[(24_000.0, 200.0, 150.0)], spot=24_000.0)
+    assert native.options_forward(0.1, 0.0, future=24_150.0, spot=24_000.0, carry_yield=0.0, rate_from=RATE_FROM) == (
+        24_150.0,
+        "FUTURE",
+    )
+    price, source = native.options_forward(
+        0.1, 0.0, quotes=[(24_000.0, 200.0, 150.0)], spot=24_000.0, carry_yield=0.0, rate_from=RATE_FROM
+    )
     assert (price, source) == (24_050.0, "PUT_CALL_PARITY")
-    assert native.options_forward(0.1, 0.07, spot=24_000.0)[1] == "CARRY"
-    assert native.options_forward(0.1, 0.07) is None
+    assert native.options_forward(0.1, 0.07, spot=24_000.0, carry_yield=0.0, rate_from=RATE_FROM)[1] == "CARRY"
+    assert native.options_forward(0.1, 0.07, rate_from=RATE_FROM) is None
+    with pytest.raises(ValueError, match="MISSING_CARRY_YIELD"):
+        native.options_forward(0.1, 0.07, spot=24_000.0, rate_from=RATE_FROM)
     with pytest.raises(ValueError, match="NON_POSITIVE_STRIKE"):
-        native.options_black76_price("CE", 100.0, 0.0, 1.0, 0.0, 0.2)
+        native.options_black76_price("CE", 100.0, 0.0, 1.0, 0.0, 0.2, rate_from=RATE_FROM)
     with pytest.raises(ValueError, match="UNKNOWN_OPTION_KIND"):
-        native.options_black76_price("CALL", 100.0, 100.0, 1.0, 0.0, 0.2)
+        native.options_black76_price("CALL", 100.0, 100.0, 1.0, 0.0, 0.2, rate_from=RATE_FROM)
 
 
 def test_settled_after_the_cut_off() -> None:
     cutoff = 1_798_106_400_000  # 2026-12-24 15:30 IST, in Unix milliseconds
     assert native.options_years_to_expiry(cutoff + 1, cutoff) == 0.0
     assert native.options_years_to_expiry(cutoff - 3_600_000, cutoff) == pytest.approx(1 / (24 * 365))
-    greeks = native.options_black76_greeks("PE", 23_900.0, 24_000.0, 0.0, 0.065, 0.2)
+    greeks = native.options_black76_greeks("PE", 23_900.0, 24_000.0, 0.0, 0.065, 0.2, rate_from=RATE_FROM)
     assert greeks == {"delta": -1.0, "gamma": 0.0, "vega": 0.0, "theta": 0.0, "rho": 0.0, "valuation": "SETTLED"}
+
+
+# ---------------------------------------------------------------------------
+# The dated risk-free rate, open-interest units, GEX and max pain
+# ---------------------------------------------------------------------------
+
+
+def test_rate_is_dated_and_has_no_default() -> None:
+    with pytest.raises(TypeError, match="rate_from"):
+        native.options_black76_price("CE", 100.0, 100.0, 1.0, 0.05, 0.2)  # type: ignore[call-arg]
+    with pytest.raises(ValueError, match="INVALID_RATE_DATE"):
+        native.options_black76_price("CE", 100.0, 100.0, 1.0, 0.05, 0.2, rate_from="13 Dec 2026")
+    with pytest.raises(ValueError, match="NON_FINITE_INPUT"):
+        native.options_black76_price("CE", 100.0, 100.0, 1.0, math.nan, 0.2, rate_from=RATE_FROM)
+
+
+def test_broker_feeds_have_no_documented_oi_unit() -> None:
+    for broker in ("dhan", "upstox", "kotakneo", "indmoney", "deltaexchange"):
+        assert native.options_broker_oi_unit(broker) == "UNKNOWN"
+    with pytest.raises(ValueError, match="UNKNOWN_BROKER"):
+        native.options_broker_oi_unit("nobroker")
+
+
+def _chain() -> list[StrikeData]:
+    rows = []
+    for i, strike in enumerate(range(23_700, 24_400, 100)):
+        rows.append(
+            StrikeData(
+                strike_price=float(strike),
+                ce_oi=400 + 150 * i,
+                pe_oi=1_500 - 180 * i,
+                ce_gamma=0.00031 - 0.00002 * abs(i - 3),
+                pe_gamma=0.00029 - 0.00002 * abs(i - 3),
+            )
+        )
+    return rows
+
+
+def test_gamma_exposure_against_the_screener() -> None:
+    chain, spot, lot = _chain(), 24_013.5, 65
+    python = calculate_gex(OptionChainSnapshot(spot_price=spot, strikes=chain), spot=spot, lot_size=lot)
+    rows = [(s.strike_price, s.ce_gamma, s.pe_gamma, s.ce_oi, s.pe_oi) for s in chain]
+    # The screener's formula assumes contracts.
+    rust = native.options_gamma_exposure(rows, "CONTRACTS", spot, lot)
+    assert rust is not None
+    assert rust["total_net"] == pytest.approx(python.total_net_gex, rel=1e-12)
+    assert rust["total_call"] == pytest.approx(python.total_call_gex, rel=1e-12)
+    for (strike, call, put, net), line in zip(rust["strikes"], python.strikes, strict=True):
+        assert (strike, call, put) == pytest.approx((line.strike_price, line.call_gex, line.put_gex), rel=1e-12)
+        assert net == pytest.approx(line.net_gex, rel=1e-12, abs=1e-6)
+    units = [(k, cg, pg, c * lot, p * lot) for k, cg, pg, c, p in rows]
+    assert native.options_gamma_exposure(units, "UNITS", spot, lot) == rust
+    # Signed-off decision: an unknown unit gives nothing, not a guess.
+    assert native.options_gamma_exposure(rows, "UNKNOWN", spot, lot) is None
+
+
+def test_max_pain_against_the_screener() -> None:
+    chain, lot = _chain(), 65
+    python = OIAnalysis.max_pain(OptionChainSnapshot(strikes=chain))
+    rows = [(s.strike_price, s.ce_oi, s.pe_oi) for s in chain]
+    rust = native.options_max_pain(rows, "CONTRACTS", lot)
+    assert rust is not None
+    assert rust["strike"] == python.max_pain_strike
+    # The screener sums raw open interest; Rust counts units of the underlying.
+    assert rust["payout"] == pytest.approx(python.total_loss_at_max_pain * lot, rel=1e-12)
+    assert native.options_max_pain(rows, "UNKNOWN", lot) is None
+    assert native.options_max_pain([(24_000.0, 0, 0)], "CONTRACTS", lot) is None

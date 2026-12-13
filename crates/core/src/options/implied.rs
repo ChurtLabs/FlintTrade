@@ -141,9 +141,10 @@ pub(crate) fn total_volatility(
 mod tests {
     use super::super::black76::Black76;
     use super::*;
+    use crate::options::rate::at;
 
     fn round_trip(kind: OptionKind, forward: f64, strike: f64, years: f64, rate: f64, vol: f64) {
-        let option = Black76::new(kind, forward, strike, years, rate).unwrap();
+        let option = Black76::new(kind, forward, strike, years, at(rate)).unwrap();
         let price = option.price(vol).unwrap();
         let time_value = price - option.discount() * option.intrinsic();
         match option.implied_volatility(price) {
@@ -175,7 +176,7 @@ mod tests {
 
     #[test]
     fn refuses_impossible_prices() {
-        let call = Black76::new(OptionKind::Call, 110.0, 100.0, 0.5, 0.05).unwrap();
+        let call = Black76::new(OptionKind::Call, 110.0, 100.0, 0.5, at(0.05)).unwrap();
         let d = call.discount();
         assert_eq!(call.implied_volatility(9.0 * d), Err(NoIv::BelowIntrinsic));
         assert_eq!(call.implied_volatility(10.0 * d), Err(NoIv::NoTimeValue));
@@ -186,13 +187,13 @@ mod tests {
         assert_eq!(call.implied_volatility(200.0), Err(NoIv::AboveUpperBound));
         assert_eq!(call.implied_volatility(-1.0), Err(NoIv::InvalidPrice));
         assert_eq!(call.implied_volatility(f64::NAN), Err(NoIv::InvalidPrice));
-        let put = Black76::new(OptionKind::Put, 110.0, 100.0, 0.5, 0.05).unwrap();
+        let put = Black76::new(OptionKind::Put, 110.0, 100.0, 0.5, at(0.05)).unwrap();
         assert_eq!(put.implied_volatility(0.0), Err(NoIv::NoTimeValue));
         assert_eq!(
             put.implied_volatility(100.0 * d),
             Err(NoIv::AboveUpperBound)
         );
-        let settled = Black76::new(OptionKind::Call, 110.0, 100.0, 0.0, 0.05).unwrap();
+        let settled = Black76::new(OptionKind::Call, 110.0, 100.0, 0.0, at(0.05)).unwrap();
         assert_eq!(settled.implied_volatility(12.0), Err(NoIv::Expired));
     }
 
@@ -200,7 +201,7 @@ mod tests {
     fn a_stale_price_far_above_value_is_still_a_real_volatility_or_refused() {
         // A deep out-of-the-money call quoted at almost the whole forward is
         // a valid but huge volatility, never a capped stand-in like 300%.
-        let call = Black76::new(OptionKind::Call, 100.0, 150.0, 7.0 / 365.0, 0.0).unwrap();
+        let call = Black76::new(OptionKind::Call, 100.0, 150.0, 7.0 / 365.0, at(0.0)).unwrap();
         let iv = call.implied_volatility(60.0).unwrap();
         assert!((call.price(iv).unwrap() - 60.0).abs() < 1e-9);
         assert!(iv > 10.0);

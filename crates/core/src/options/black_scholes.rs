@@ -10,8 +10,8 @@
 use super::black76::Black76;
 use super::normal::{cdf, pdf};
 use super::{
-    Greeks, InputError, OptionKind, Valuation, check_finite, check_strike, check_underlying,
-    check_volatility, direction, intrinsic,
+    Greeks, InputError, OptionKind, RiskFreeRate, Valuation, check_finite, check_strike,
+    check_underlying, check_volatility, direction, intrinsic,
 };
 
 /// One option's terms under Black–Scholes.
@@ -21,7 +21,7 @@ pub struct BlackScholes {
     spot: f64,
     strike: f64,
     years: f64,
-    rate: f64,
+    rate: RiskFreeRate,
 }
 
 impl BlackScholes {
@@ -30,20 +30,20 @@ impl BlackScholes {
     /// # Errors
     ///
     /// [`InputError`] when spot or strike is not a positive number, or the
-    /// time or rate is not finite.
+    /// time is not finite.
     pub fn new(
         kind: OptionKind,
         spot: f64,
         strike: f64,
         years: f64,
-        rate: f64,
+        rate: RiskFreeRate,
     ) -> Result<Self, InputError> {
         Ok(Self {
             kind,
             spot: check_underlying(spot)?,
             strike: check_strike(strike)?,
             years: check_finite(years)?,
-            rate: check_finite(rate)?,
+            rate,
         })
     }
 
@@ -59,7 +59,7 @@ impl BlackScholes {
         if self.is_settled() {
             self.spot
         } else {
-            self.spot * (self.rate * self.years).exp()
+            self.spot * (self.rate.rate() * self.years).exp()
         }
     }
 
@@ -101,7 +101,7 @@ impl BlackScholes {
         if self.is_settled() {
             return Ok(Greeks::settled(self.kind, self.spot, self.strike));
         }
-        let (s, k, t, r) = (self.spot, self.strike, self.years, self.rate);
+        let (s, k, t, r) = (self.spot, self.strike, self.years, self.rate.rate());
         let w = direction(self.kind);
         let root_t = t.sqrt();
         let total = volatility * root_t;
@@ -145,12 +145,13 @@ impl BlackScholes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::options::rate::at;
 
     #[test]
     fn hull_textbook_example() {
         // Hull, Example 17.2 (S=49, K=50, r=5%, T=0.3846, sigma=20%):
         // call price about 2.40, delta 0.522, annual theta -4.31.
-        let c = BlackScholes::new(OptionKind::Call, 49.0, 50.0, 0.3846, 0.05).unwrap();
+        let c = BlackScholes::new(OptionKind::Call, 49.0, 50.0, 0.3846, at(0.05)).unwrap();
         assert!((c.price(0.2).unwrap() - 2.4).abs() < 0.01);
         let g = c.greeks(0.2).unwrap();
         assert!((g.delta - 0.522).abs() < 1e-3);
@@ -161,8 +162,8 @@ mod tests {
 
     #[test]
     fn delta_put_call_parity() {
-        let c = BlackScholes::new(OptionKind::Call, 24_000.0, 24_200.0, 0.05, 0.065).unwrap();
-        let p = BlackScholes::new(OptionKind::Put, 24_000.0, 24_200.0, 0.05, 0.065).unwrap();
+        let c = BlackScholes::new(OptionKind::Call, 24_000.0, 24_200.0, 0.05, at(0.065)).unwrap();
+        let p = BlackScholes::new(OptionKind::Put, 24_000.0, 24_200.0, 0.05, at(0.065)).unwrap();
         let (gc, gp) = (c.greeks(0.15).unwrap(), p.greeks(0.15).unwrap());
         assert!((gc.delta - gp.delta - 1.0).abs() < 1e-15);
         assert!((gc.gamma - gp.gamma).abs() < 1e-18);
@@ -170,7 +171,7 @@ mod tests {
 
     #[test]
     fn settles_at_the_cut_off() {
-        let c = BlackScholes::new(OptionKind::Call, 105.0, 100.0, 0.0, 0.07).unwrap();
+        let c = BlackScholes::new(OptionKind::Call, 105.0, 100.0, 0.0, at(0.07)).unwrap();
         assert_eq!(c.price(0.3).unwrap(), 5.0);
         assert_eq!(c.greeks(0.3).unwrap().delta, 1.0);
     }

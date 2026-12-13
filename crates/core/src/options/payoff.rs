@@ -24,8 +24,8 @@ use super::black_scholes::BlackScholes;
 use super::black76::Black76;
 use super::normal::cdf;
 use super::{
-    Greeks, InputError, OptionKind, Valuation, check_finite, check_strike, check_underlying,
-    check_volatility,
+    Greeks, InputError, OptionKind, RiskFreeRate, Valuation, check_finite, check_strike,
+    check_underlying, check_volatility,
 };
 use crate::codes::{Side, codes};
 
@@ -392,7 +392,7 @@ fn leg_price_and_greeks(
     underlying: Underlying,
     volatility: f64,
     years: f64,
-    rate: f64,
+    rate: RiskFreeRate,
 ) -> Result<(f64, Greeks), InputError> {
     let settled = super::expiry::is_settled(years);
     if let Some(kind) = leg.kind.option_kind() {
@@ -428,13 +428,13 @@ fn leg_price_and_greeks(
             if settled {
                 return Ok((spot, flat));
             }
-            let growth = (check_finite(rate)? * years).exp();
+            let growth = (rate.rate() * years).exp();
             let forward = check_underlying(spot * growth)?;
             Ok((
                 forward,
                 Greeks {
                     delta: growth,
-                    theta: -rate * forward / 365.0,
+                    theta: -rate.rate() * forward / 365.0,
                     rho: years * forward / 100.0,
                     ..flat
                 },
@@ -448,13 +448,13 @@ fn leg_price_and_greeks(
 ///
 /// # Errors
 ///
-/// [`InputError`] for an invalid underlying, volatility, time or rate.
+/// [`InputError`] for an invalid underlying, volatility, time.
 pub fn value_before_expiry(
     legs: &[Leg],
     underlying: Underlying,
     volatility: f64,
     years: f64,
-    rate: f64,
+    rate: RiskFreeRate,
 ) -> Result<f64, InputError> {
     legs.iter().try_fold(0.0, |total, leg| {
         let (price, _) = leg_price_and_greeks(leg, underlying, volatility, years, rate)?;
@@ -467,13 +467,13 @@ pub fn value_before_expiry(
 ///
 /// # Errors
 ///
-/// [`InputError`] for an invalid underlying, volatility, time or rate.
+/// [`InputError`] for an invalid underlying, volatility, time.
 pub fn position_greeks(
     legs: &[Leg],
     underlying: Underlying,
     volatility: f64,
     years: f64,
-    rate: f64,
+    rate: RiskFreeRate,
 ) -> Result<Greeks, InputError> {
     let valuation = if super::expiry::is_settled(check_finite(years)?) {
         Valuation::Settled
@@ -505,6 +505,7 @@ pub fn position_greeks(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::options::rate::at;
 
     fn leg(kind: LegKind, side: Side, quantity: u64, strike: f64, entry: f64) -> Leg {
         Leg::new(kind, side, quantity, strike, entry).unwrap()
@@ -595,12 +596,12 @@ mod tests {
             leg(LegKind::Call, Side::Buy, 50, 100.0, 5.0),
             leg(LegKind::Call, Side::Sell, 50, 100.0, 5.0),
         ];
-        let g = position_greeks(&legs, Underlying::Forward(100.0), 0.2, 0.25, 0.05).unwrap();
+        let g = position_greeks(&legs, Underlying::Forward(100.0), 0.2, 0.25, at(0.05)).unwrap();
         assert!(g.delta.abs() < 1e-12 && g.vega.abs() < 1e-12);
         let fut = [leg(LegKind::Future, Side::Sell, 25, 0.0, 100.0)];
-        let g = position_greeks(&fut, Underlying::Forward(103.0), 0.2, 0.25, 0.05).unwrap();
+        let g = position_greeks(&fut, Underlying::Forward(103.0), 0.2, 0.25, at(0.05)).unwrap();
         assert_eq!(g.delta, -25.0);
-        let v = value_before_expiry(&fut, Underlying::Forward(103.0), 0.2, 0.25, 0.05).unwrap();
+        let v = value_before_expiry(&fut, Underlying::Forward(103.0), 0.2, 0.25, at(0.05)).unwrap();
         assert_eq!(v, -75.0);
     }
 
