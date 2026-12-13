@@ -2,11 +2,11 @@
 //!
 //! Tracks NSE/BSE intraday session boundaries, pre-market, post-market,
 //! and squareoff windows using nanosecond-precision Unix timestamps with a
-//! fixed IST offset (UTC+5:30). No external date/time libraries are required.
+//! fixed IST offset (UTC+5:30), taken from `flinttrade_core::ist::IST`.
 //!
 //! # Example
 //! ```
-//! use tick_engine::session::{SessionConfig, SessionTracker};
+//! use flinttrade_backtest::session::{SessionConfig, SessionTracker};
 //!
 //! let mut tracker = SessionTracker::new(SessionConfig::nse_equity());
 //!
@@ -16,12 +16,10 @@
 //! assert!(state.is_market_hours);
 //! ```
 
-use pyo3::prelude::*;
-
 // ---------------------------------------------------------------------------
 // IST offset: UTC+5:30 = 19800 seconds
 // ---------------------------------------------------------------------------
-const IST_OFFSET_SECS: i64 = 5 * 3600 + 30 * 60;
+const IST_OFFSET_SECS: i64 = flinttrade_core::ist::IST.whole_seconds() as i64;
 
 // ---------------------------------------------------------------------------
 // SessionConfig
@@ -32,7 +30,6 @@ const IST_OFFSET_SECS: i64 = 5 * 3600 + 30 * 60;
 /// Defaults to NSE equity hours. Continuous ends 15:15 on CAS names
 /// (as of Aug 2026); `market_close_minutes` remains 15:30 for the CAS
 /// book / non-CAS CTS close. Squareoff defaults to 15:25.
-#[pyclass(get_all, set_all, from_py_object)]
 #[derive(Clone, Debug)]
 pub struct SessionConfig {
     /// Market open in minutes from midnight (IST). NSE = 9*60+15 = 555.
@@ -54,16 +51,7 @@ impl Default for SessionConfig {
     }
 }
 
-#[pymethods]
 impl SessionConfig {
-    #[new]
-    #[pyo3(signature = (
-        market_open_minutes = 555,
-        market_close_minutes = 930,
-        pre_market_start_minutes = 540,
-        post_market_end_minutes = 960,
-        squareoff_buffer_minutes = 5
-    ))]
     pub fn new(
         market_open_minutes: u32,
         market_close_minutes: u32,
@@ -80,19 +68,6 @@ impl SessionConfig {
         }
     }
 
-    fn __repr__(&self) -> String {
-        let open_h = self.market_open_minutes / 60;
-        let open_m = self.market_open_minutes % 60;
-        let close_h = self.market_close_minutes / 60;
-        let close_m = self.market_close_minutes % 60;
-        format!(
-            "SessionConfig({:02}:{:02}–{:02}:{:02} IST)",
-            open_h, open_m, close_h, close_m
-        )
-    }
-}
-
-impl SessionConfig {
     /// NSE equity. Continuous 09:15–15:15; CAS book / non-CAS CTS to 15:30;
     /// post-close ends 16:00 (as of Aug 2026). Squareoff at 15:25.
     pub fn nse_equity() -> Self {
@@ -140,7 +115,6 @@ impl SessionConfig {
 // ---------------------------------------------------------------------------
 
 /// Per-bar session state snapshot.
-#[pyclass(get_all, from_py_object)]
 #[derive(Clone, Debug, Default)]
 pub struct SessionState {
     /// True on the first bar of a new session.
@@ -163,21 +137,6 @@ pub struct SessionState {
     pub session_open_price: f64,
 }
 
-#[pymethods]
-impl SessionState {
-    fn __repr__(&self) -> String {
-        format!(
-            "SessionState(market={}, pre={}, post={}, sq={}, high={:.2}, low={:.2})",
-            self.is_market_hours,
-            self.is_pre_market,
-            self.is_post_market,
-            self.squareoff_triggered,
-            self.session_high,
-            self.session_low,
-        )
-    }
-}
-
 // ---------------------------------------------------------------------------
 // SessionTracker
 // ---------------------------------------------------------------------------
@@ -192,7 +151,7 @@ impl SessionState {
 ///
 /// # Example
 /// ```
-/// use tick_engine::session::{SessionConfig, SessionTracker};
+/// use flinttrade_backtest::session::{SessionConfig, SessionTracker};
 ///
 /// let mut tracker = SessionTracker::new(SessionConfig::nse_equity());
 /// // 2024-01-15 09:15:00 IST = 2024-01-15 03:45:00 UTC = 1705290300 seconds since epoch
@@ -201,7 +160,6 @@ impl SessionState {
 /// assert!(state.is_market_hours);
 /// assert!(state.session_open);
 /// ```
-#[pyclass]
 #[derive(Debug)]
 pub struct SessionTracker {
     config: SessionConfig,
@@ -219,9 +177,7 @@ pub struct SessionTracker {
     in_session: bool,
 }
 
-#[pymethods]
 impl SessionTracker {
-    #[new]
     pub fn new(config: SessionConfig) -> Self {
         Self {
             config,
@@ -247,7 +203,6 @@ impl SessionTracker {
         clippy::too_many_arguments,
         reason = "preserve the established Rust and Python bar-update API"
     )]
-    #[pyo3(signature = (idx, timestamp_ns, open, high, low, close, prev_timestamp_ns=None, next_timestamp_ns=None))]
     pub fn update(
         &mut self,
         idx: usize,
@@ -406,9 +361,7 @@ impl SessionTracker {
     pub fn session_open_price(&self) -> f64 {
         self.session_open_price
     }
-}
 
-impl SessionTracker {
     /// Convert nanosecond timestamp to (IST day index, minutes from midnight).
     fn to_ist_components(timestamp_ns: i64) -> (i64, u32) {
         let ts_secs = timestamp_ns / 1_000_000_000;

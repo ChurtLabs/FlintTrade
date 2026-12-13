@@ -26,9 +26,6 @@
 //! assert result.total_trades == 1
 //! ```
 
-use pyo3::exceptions::PyTypeError;
-use pyo3::prelude::*;
-use pyo3::types::{PyAnyMethods, PyBool};
 use rayon::prelude::*;
 
 use crate::errors::EngineError;
@@ -38,31 +35,6 @@ use crate::metrics::{
 };
 use crate::types::BacktestResult;
 
-macro_rules! strict_numeric {
-    ($name:ident, $inner:ty) => {
-        #[derive(Clone, Copy)]
-        pub(crate) struct $name($inner);
-
-        impl<'a, 'py> pyo3::FromPyObject<'a, 'py> for $name {
-            type Error = PyErr;
-
-            fn extract(obj: pyo3::Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
-                if obj.is_instance_of::<PyBool>() {
-                    return Err(PyTypeError::new_err(
-                        "boolean values are invalid for numeric spread inputs",
-                    ));
-                }
-                Ok(Self(obj.extract()?))
-            }
-        }
-    };
-}
-
-strict_numeric!(StrictF64, f64);
-strict_numeric!(StrictI32, i32);
-strict_numeric!(StrictI64, i64);
-strict_numeric!(StrictUsize, usize);
-
 // ---------------------------------------------------------------------------
 // Option type
 // ---------------------------------------------------------------------------
@@ -70,7 +42,6 @@ strict_numeric!(StrictUsize, usize);
 /// Whether a spread leg is a call or a put.
 ///
 /// Use `OptionType.Call` or `OptionType.Put` when constructing a `LegConfig`.
-#[pyclass(eq, eq_int, from_py_object)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OptionType {
     Call,
@@ -82,7 +53,6 @@ pub enum OptionType {
 // ---------------------------------------------------------------------------
 
 /// Configuration for a single leg of a spread.
-#[pyclass(get_all, from_py_object)]
 #[derive(Clone, Debug)]
 pub struct LegConfig {
     /// `OptionType.Call` or `OptionType.Put`.
@@ -104,43 +74,6 @@ impl LegConfig {
             lot_size,
         }
     }
-}
-
-#[pymethods]
-impl LegConfig {
-    #[new]
-    #[pyo3(
-        signature = (option_type, strike, quantity, lot_size = StrictUsize(50)),
-        text_signature = "(option_type, strike, quantity, lot_size=50)"
-    )]
-    fn py_new(
-        option_type: OptionType,
-        strike: StrictF64,
-        quantity: StrictI32,
-        lot_size: StrictUsize,
-    ) -> Self {
-        Self::new(option_type, strike.0, quantity.0, lot_size.0)
-    }
-
-    #[setter]
-    fn set_option_type(&mut self, option_type: OptionType) {
-        self.option_type = option_type;
-    }
-
-    #[setter]
-    fn set_strike(&mut self, strike: StrictF64) {
-        self.strike = strike.0;
-    }
-
-    #[setter]
-    fn set_quantity(&mut self, quantity: StrictI32) {
-        self.quantity = quantity.0;
-    }
-
-    #[setter]
-    fn set_lot_size(&mut self, lot_size: StrictUsize) {
-        self.lot_size = lot_size.0;
-    }
 
     /// True when the leg is a long position.
     pub fn is_long(&self) -> bool {
@@ -151,17 +84,6 @@ impl LegConfig {
     pub fn is_short(&self) -> bool {
         self.quantity < 0
     }
-
-    fn __repr__(&self) -> String {
-        let cp = match self.option_type {
-            OptionType::Call => "CE",
-            OptionType::Put => "PE",
-        };
-        format!(
-            "LegConfig({} K={:.0} qty={} lot={})",
-            cp, self.strike, self.quantity, self.lot_size
-        )
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -169,7 +91,6 @@ impl LegConfig {
 // ---------------------------------------------------------------------------
 
 /// Configuration for a multi-leg spread backtest.
-#[pyclass(from_py_object)]
 #[derive(Clone, Debug)]
 pub struct SpreadConfig {
     /// Starting capital in INR.
@@ -211,46 +132,10 @@ impl SpreadConfig {
             legs: Vec::new(),
         }
     }
-}
-
-#[pymethods]
-impl SpreadConfig {
-    #[new]
-    #[pyo3(
-        signature = (
-            initial_capital = StrictF64(100_000.0),
-            fees = StrictF64(0.001),
-            max_loss = None,
-            target_profit = None
-        ),
-        text_signature = "(initial_capital=100000.0, fees=0.001, max_loss=None, target_profit=None)"
-    )]
-    fn py_new(
-        initial_capital: StrictF64,
-        fees: StrictF64,
-        max_loss: Option<StrictF64>,
-        target_profit: Option<StrictF64>,
-    ) -> Self {
-        Self::new(
-            initial_capital.0,
-            fees.0,
-            max_loss.map(|value| value.0),
-            target_profit.map(|value| value.0),
-        )
-    }
 
     /// Append a leg to the spread definition.
     pub fn add_leg(&mut self, leg: LegConfig) {
         self.legs.push(leg);
-    }
-
-    fn __repr__(&self) -> String {
-        format!(
-            "SpreadConfig(capital={:.0}, legs={}, max_loss={:?})",
-            self.initial_capital,
-            self.legs.len(),
-            self.max_loss
-        )
     }
 }
 
@@ -338,61 +223,27 @@ impl SpreadPosition {
 /// Runs an O(n) single-pass simulation across aligned premium series for
 /// each leg. Entry and exit decisions are driven by caller-supplied boolean
 /// arrays, supplemented by optional max-loss and target-profit guardrails.
-#[pyclass(from_py_object)]
 #[derive(Clone)]
 pub struct SpreadBacktest {
     name: String,
     config: SpreadConfig,
 }
 
-#[pymethods]
 impl SpreadBacktest {
-    #[new]
     pub fn new(name: String, config: SpreadConfig) -> Self {
         Self { name, config }
     }
 
-    /// Run the spread backtest.
-    ///
-    /// Args:
-    ///     timestamps:    Unix epoch seconds, one per bar.
-    ///     legs_premiums: One Vec per leg, each containing premium values
-    ///                    aligned with `timestamps`. Must have the same number
-    ///                    of inner Vecs as `config.legs`.
-    ///     entries:       True on bars where a new position should open.
-    ///     exits:         True on bars where the open position should close.
-    ///
-    /// Returns:
-    ///     `BacktestResult` with full metrics, equity curve, and P&L.
-    #[pyo3(name = "run")]
-    fn run_py(
-        &self,
-        timestamps: Vec<StrictI64>,
-        legs_premiums: Vec<Vec<StrictF64>>,
-        entries: Vec<bool>,
-        exits: Vec<bool>,
-    ) -> PyResult<BacktestResult> {
-        self.run(
-            timestamps.into_iter().map(|value| value.0).collect(),
-            legs_premiums
-                .into_iter()
-                .map(|series| series.into_iter().map(|value| value.0).collect())
-                .collect(),
-            entries,
-            exits,
-        )
+    /// The backtest's name, as given at construction.
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
-    fn __repr__(&self) -> String {
-        format!(
-            "SpreadBacktest(name='{}', legs={})",
-            self.name,
-            self.config.legs.len()
-        )
+    /// The spread definition this backtest runs.
+    pub fn config(&self) -> &SpreadConfig {
+        &self.config
     }
-}
 
-impl SpreadBacktest {
     /// Run a checked spread backtest from Rust-owned aligned inputs.
     pub fn run(
         &self,
@@ -400,9 +251,9 @@ impl SpreadBacktest {
         legs_premiums: Vec<Vec<f64>>,
         entries: Vec<bool>,
         exits: Vec<bool>,
-    ) -> PyResult<BacktestResult> {
+    ) -> Result<BacktestResult, EngineError> {
         validate_inputs(&self.config, &timestamps, &legs_premiums, &entries, &exits)?;
-        Ok(self.simulate_inner(&timestamps, &legs_premiums, &entries, &exits)?)
+        self.simulate_inner(&timestamps, &legs_premiums, &entries, &exits)
     }
 
     /// Core simulation logic (pure Rust, no PyO3 dependency).
@@ -444,21 +295,19 @@ impl SpreadBacktest {
                     || self.check_max_loss(unrealised)
                     || self.check_target_profit(unrealised));
 
-            if should_exit {
-                if let Some(pos) = position.take() {
-                    let gross_pnl = pos.total_unrealised_pnl()?;
-                    let fees = self.exit_fees(&pos)?;
-                    let net_pnl = checked_spread_arithmetic(gross_pnl - fees)?;
-                    capital = checked_spread_arithmetic(capital + net_pnl)?;
+            if should_exit && let Some(pos) = position.take() {
+                let gross_pnl = pos.total_unrealised_pnl()?;
+                let fees = self.exit_fees(&pos)?;
+                let net_pnl = checked_spread_arithmetic(gross_pnl - fees)?;
+                capital = checked_spread_arithmetic(capital + net_pnl)?;
 
-                    let ret = if prev_equity > 0.0 {
-                        checked_spread_arithmetic(net_pnl / prev_equity)?
-                    } else {
-                        0.0
-                    };
-                    trade_pnls.push(net_pnl);
-                    trade_returns.push(ret);
-                }
+                let ret = if prev_equity > 0.0 {
+                    checked_spread_arithmetic(net_pnl / prev_equity)?
+                } else {
+                    0.0
+                };
+                trade_pnls.push(net_pnl);
+                trade_returns.push(ret);
             }
 
             // Open new position
@@ -899,34 +748,6 @@ pub type RawSpreadBatchItem = (
     Vec<bool>,
     Vec<bool>,
 );
-type PythonSpreadBatchItem = (
-    SpreadBacktest,
-    Vec<StrictI64>,
-    Vec<Vec<StrictF64>>,
-    Vec<bool>,
-    Vec<bool>,
-);
-type PythonRawSpreadBatchItem = (
-    String,
-    SpreadConfig,
-    Vec<StrictI64>,
-    Vec<Vec<StrictF64>>,
-    Vec<bool>,
-    Vec<bool>,
-);
-
-fn numeric_series(values: Vec<StrictF64>) -> Vec<f64> {
-    values.into_iter().map(|value| value.0).collect()
-}
-
-fn numeric_premium_series(values: Vec<Vec<StrictF64>>) -> Vec<Vec<f64>> {
-    values.into_iter().map(numeric_series).collect()
-}
-
-fn numeric_timestamps(values: Vec<StrictI64>) -> Vec<i64> {
-    values.into_iter().map(|value| value.0).collect()
-}
-
 fn validate_spread_batch(items: &[SpreadBatchItem]) -> Result<(), EngineError> {
     for (backtest, timestamps, premiums, entries, exits) in items {
         validate_inputs(&backtest.config, timestamps, premiums, entries, exits)?;
@@ -986,27 +807,28 @@ pub fn run_spreads_batch(items: Vec<SpreadBatchItem>) -> Result<Vec<BacktestResu
     execute_spread_batch(items)
 }
 
-/// Run `SpreadBacktest` items in parallel after ordered extraction and preflight.
+/// Run `SpreadBacktest` items in parallel, validating each one as it is taken
+/// from `items`.
 ///
-/// Each item is `(backtest, timestamps, legs_premiums, entries, exits)`.
-#[pyfunction(name = "run_spreads_batch")]
-#[pyo3(signature = (items), text_signature = "(items)")]
-pub(crate) fn run_spreads_batch_py(items: &Bound<'_, PyAny>) -> PyResult<Vec<BacktestResult>> {
-    let mut extracted = Vec::new();
-    for item in items.try_iter()? {
-        let (backtest, timestamps, premiums, entries, exits): PythonSpreadBatchItem =
-            item?.extract()?;
-        let item = (
-            backtest,
-            numeric_timestamps(timestamps),
-            numeric_premium_series(premiums),
-            entries,
-            exits,
-        );
+/// Each item is `(backtest, timestamps, legs_premiums, entries, exits)`, or
+/// the caller's error for an item it could not build. Items are taken in
+/// order, and each is checked before the next is taken, so the first failure,
+/// whether the caller's or a validation error, is the one returned and no
+/// simulation starts. The Python bindings use this to keep the order in which
+/// they report a bad item.
+pub fn run_spreads_batch_checked<E>(
+    items: impl IntoIterator<Item = Result<SpreadBatchItem, E>>,
+) -> Result<Vec<BacktestResult>, E>
+where
+    E: From<EngineError>,
+{
+    let mut checked = Vec::new();
+    for item in items {
+        let item = item?;
         validate_inputs(&item.0.config, &item.1, &item.2, &item.3, &item.4)?;
-        extracted.push(item);
+        checked.push(item);
     }
-    Ok(execute_spread_batch(extracted)?)
+    Ok(execute_spread_batch(checked)?)
 }
 
 /// Run a batch of spread backtests supplied as raw parameter tuples.
@@ -1020,28 +842,23 @@ pub fn run_batch(items: Vec<RawSpreadBatchItem>) -> Result<Vec<BacktestResult>, 
     execute_raw_spread_batch(items)
 }
 
-/// Run spread backtests supplied as raw parameter tuples.
+/// Run raw spread tuples in parallel, validating each one as it is taken from
+/// `items`; see [`run_spreads_batch_checked`] for the ordering.
 ///
 /// Each item is `(name, config, timestamps, legs_premiums, entries, exits)`.
-#[pyfunction(name = "run_batch")]
-#[pyo3(signature = (items), text_signature = "(items)")]
-pub(crate) fn run_batch_py(items: &Bound<'_, PyAny>) -> PyResult<Vec<BacktestResult>> {
-    let mut extracted = Vec::new();
-    for item in items.try_iter()? {
-        let (name, config, timestamps, premiums, entries, exits): PythonRawSpreadBatchItem =
-            item?.extract()?;
-        let item = (
-            name,
-            config,
-            numeric_timestamps(timestamps),
-            numeric_premium_series(premiums),
-            entries,
-            exits,
-        );
+pub fn run_batch_checked<E>(
+    items: impl IntoIterator<Item = Result<RawSpreadBatchItem, E>>,
+) -> Result<Vec<BacktestResult>, E>
+where
+    E: From<EngineError>,
+{
+    let mut checked = Vec::new();
+    for item in items {
+        let item = item?;
         validate_inputs(&item.1, &item.2, &item.3, &item.4, &item.5)?;
-        extracted.push(item);
+        checked.push(item);
     }
-    Ok(execute_raw_spread_batch(extracted)?)
+    Ok(execute_raw_spread_batch(checked)?)
 }
 
 // ---------------------------------------------------------------------------
@@ -1116,93 +933,6 @@ pub fn iron_condor_config(
     cfg.add_leg(LegConfig::new(OptionType::Put, short_put, -1, lot_size));
     cfg.add_leg(LegConfig::new(OptionType::Put, long_put, 1, lot_size));
     cfg
-}
-
-/// Create a call-and-put straddle configuration at one strike.
-#[pyfunction(name = "straddle_config")]
-#[pyo3(
-    signature = (
-        strike,
-        lot_size = StrictUsize(50),
-        short = true,
-        initial_capital = StrictF64(100_000.0),
-        fees = StrictF64(0.001)
-    ),
-    text_signature = "(strike, lot_size=50, short=True, initial_capital=100000.0, fees=0.001)"
-)]
-pub(crate) fn straddle_config_py(
-    strike: StrictF64,
-    lot_size: StrictUsize,
-    short: bool,
-    initial_capital: StrictF64,
-    fees: StrictF64,
-) -> SpreadConfig {
-    straddle_config(strike.0, lot_size.0, short, initial_capital.0, fees.0)
-}
-
-/// Create a call-and-put strangle configuration at separate strikes.
-#[pyfunction(name = "strangle_config")]
-#[pyo3(
-    signature = (
-        call_strike,
-        put_strike,
-        lot_size = StrictUsize(50),
-        short = true,
-        initial_capital = StrictF64(100_000.0),
-        fees = StrictF64(0.001)
-    ),
-    text_signature = "(call_strike, put_strike, lot_size=50, short=True, initial_capital=100000.0, fees=0.001)"
-)]
-pub(crate) fn strangle_config_py(
-    call_strike: StrictF64,
-    put_strike: StrictF64,
-    lot_size: StrictUsize,
-    short: bool,
-    initial_capital: StrictF64,
-    fees: StrictF64,
-) -> SpreadConfig {
-    strangle_config(
-        call_strike.0,
-        put_strike.0,
-        lot_size.0,
-        short,
-        initial_capital.0,
-        fees.0,
-    )
-}
-
-/// Create a four-leg iron-condor configuration.
-#[pyfunction(name = "iron_condor_config")]
-#[pyo3(
-    signature = (
-        short_call,
-        long_call,
-        short_put,
-        long_put,
-        lot_size = StrictUsize(50),
-        initial_capital = StrictF64(100_000.0),
-        fees = StrictF64(0.001)
-    ),
-    text_signature = "(short_call, long_call, short_put, long_put, lot_size=50, initial_capital=100000.0, fees=0.001)"
-)]
-pub(crate) fn iron_condor_config_py(
-    short_call: StrictF64,
-    long_call: StrictF64,
-    short_put: StrictF64,
-    long_put: StrictF64,
-    lot_size: StrictUsize,
-    initial_capital: StrictF64,
-    fees: StrictF64,
-) -> SpreadConfig {
-    iron_condor_config(
-        short_call.0,
-        long_call.0,
-        short_put.0,
-        long_put.0,
-        lot_size.0,
-        initial_capital.0,
-        fees.0,
-    )
 }
 
 // ---------------------------------------------------------------------------
@@ -1395,9 +1125,11 @@ mod tests {
 
         let error = run_spreads_batch(items).expect_err("invalid object batch was accepted");
 
-        assert!(error
-            .to_string()
-            .contains("legs_premiums[0][1] must be finite and non-negative"));
+        assert!(
+            error
+                .to_string()
+                .contains("legs_premiums[0][1] must be finite and non-negative")
+        );
     }
 
     #[test]
@@ -1414,9 +1146,11 @@ mod tests {
 
         let error = run_batch(items).expect_err("invalid raw batch was accepted");
 
-        assert!(error
-            .to_string()
-            .contains("legs_premiums[0][1] must be finite and non-negative"));
+        assert!(
+            error
+                .to_string()
+                .contains("legs_premiums[0][1] must be finite and non-negative")
+        );
     }
 
     #[test]

@@ -49,7 +49,7 @@ def test_full_plan_covers_every_language_without_duplicate_terminal_typecheck() 
     )
     commands = [list(check.argv) for check in plan]
     assert ["python", "-m", "pytest", "packages/core/core/tests", "tests", "scripts/__tests__"] in commands
-    assert ["cargo", "test", "--manifest-path", "packages/core/ticks/Cargo.toml"] in commands
+    assert ["cargo", "test", "--locked", "-p", "flinttrade-backtest"] in commands
     assert ["python", "-m", "ruff", "check", "packages/", "tests/", "scripts/__tests__/"] in commands
     assert ["pnpm", "--dir", "packages/apps/terminal", "run", "lint"] in commands
     assert ["pnpm", "--dir", "packages/apps/terminal", "run", "build"] in commands

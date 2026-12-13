@@ -10,13 +10,19 @@ rust-toolchain.toml Rust 1.99.0, pinned
 deny.toml           cargo-deny policy: licences, advisories, sources
 crates/
   core/             flinttrade-core: the trading model and its rules, with no input or output
+  backtest/         flinttrade-backtest: the tick engine (bar replay, fills, strategies, metrics, Monte Carlo)
+  backtest-py/      flinttrade-backtest-py: PyO3 bindings, built by packages/core/ticks as tick_engine
   golden/           flinttrade-golden: records and replays golden contracts (temporary)
   py/               flinttrade-py: PyO3 bindings, built by packages/core/native as flinttrade_native
 apps/               flinttrade-desk (the app) and flinttrade-cli, when they land
 xtask/              cargo xtask: build, release and check tasks
 ```
 
-More crates join as the migration reaches them: flinttrade-store, flinttrade-brokers, flinttrade-models, flinttrade-backtest, flinttrade-automation, flinttrade-studio, flinttrade-runtime and flinttrade-ui. The PyO3 tick engine in `packages/core/ticks` keeps its own lock until it moves into flinttrade-backtest.
+More crates join as the migration reaches them: flinttrade-store, flinttrade-brokers, flinttrade-models, flinttrade-automation, flinttrade-studio, flinttrade-runtime and flinttrade-ui. Every crate shares the one `Cargo.lock` and `rust-toolchain.toml` at the root.
+
+### The tick engine
+
+`flinttrade-backtest` is the tick engine as plain Rust: the bar-by-bar simulator, the pairs, options and multi-leg spread strategies, the metrics, the session tracker and Monte Carlo. It has no Python dependency, so `cargo test -p flinttrade-backtest` needs no interpreter. `flinttrade-backtest-py` wraps it for Python as the `tick_engine` module, with the same classes, signatures, reprs and errors as before the move; `packages/core/ticks` is the maturin package that builds it. The engine keeps its own copies of the NSE session clock, the Black-Scholes Greeks and the EMA, unchanged; moving them onto `flinttrade-core`'s sessions, option maths and indicators is a follow-up once those modules land, checked against the engine's tests and the tick_engine Python suite.
 
 ## Rules
 
@@ -41,7 +47,7 @@ cargo xtask wasm     # build flinttrade-core for WebAssembly (run `rustup target
 
 ## Python extensions
 
-Two PyO3 extensions are a required part of FlintTrade: `tick_engine` (`packages/core/ticks`) and `flinttrade_native` (`packages/core/native`, built from `crates/py`). Both are `cp314-abi3` modules built by maturin.
+Two PyO3 extensions are a required part of FlintTrade: `tick_engine` (`packages/core/ticks`, built from `crates/backtest-py`) and `flinttrade_native` (`packages/core/native`, built from `crates/py`). Both are `cp314-abi3` modules built by maturin from the root workspace.
 
 - **Source checkouts.** `uv sync` compiles both, so it needs the pinned toolchain. Their tests import them directly and fail when one is missing. CI installs the toolchain before every Python sync.
 - **Desktop app.** `.github/workflows/native-wheels.yml` builds wheels for macOS (universal2), Windows x64 and Linux x64 and ARM64, and the release workflow packs each set into its installer with a `manifest.json` of SHA-256s and source digests. The installer also records the exact commit those wheels were built from (`source-ref.json`), and the shell checks out only that commit, so the backend source and the extensions always come from the same release and change together when the app updates. The first-launch bootstrap installs a wheel offline only when its source digest matches the checkout, and treats any mismatch, or an installer with no wheels, as a broken install that needs a reinstall; [docs/DESKTOP.md](DESKTOP.md#rust-extensions) has the details. `flinttrade-native-wheels.py` in the bootstrap resources computes the digest.

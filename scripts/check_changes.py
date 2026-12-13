@@ -96,8 +96,9 @@ def classify_paths(paths: Sequence[str], *, full: bool = False) -> dict[str, boo
             continue
         if len(parts) >= 2 and parts[0] in _RUST_WORKSPACE_DIRS:
             select("code", "rust")
-            # The Python backend calls crates/ through flinttrade-py during the
-            # migration, so its tests run on any crate change.
+            # The Python backend calls crates/ through flinttrade-py and
+            # flinttrade-backtest-py (tick_engine) during the migration, so its
+            # tests run on any crate change.
             if parts[0] == "crates":
                 select("python")
             continue

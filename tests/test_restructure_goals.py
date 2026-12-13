@@ -970,8 +970,9 @@ def test_supply_chain_audits_ticks_and_verifies_electron_package() -> None:
     cargo_script = (ROOT / "scripts" / "cargo-audit-with-allowlist.py").read_text(encoding="utf-8")
 
     assert "scripts/cargo-audit-with-allowlist.py" in workflow
-    assert "--manifest-dir packages/core/ticks" in workflow
-    assert "packages/core/ticks/cargo-audit-report.json" in workflow
+    # One Cargo.lock at the root covers every crate, the tick engine included.
+    assert "--manifest-dir . --report cargo-audit-report.json" in workflow
+    assert "--manifest-dir packages/core/ticks" not in workflow
     assert "packages/apps/desktop/src-tauri" not in workflow
     package_workflow = (ROOT / ".github" / "workflows" / "test.yml").read_text(encoding="utf-8")
     assert "electron-desktop-tests:" in package_workflow

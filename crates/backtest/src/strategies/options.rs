@@ -4,7 +4,7 @@
 //! series.  Each bar supplies the underlying spot price and the call/put
 //! premiums for the chosen strikes.  The strategy uses the `Strategy` trait
 //! for tick-by-tick operation and exposes a `run()` method for full
-//! vectorised backtesting from Python.
+//! vectorised backtesting (from Python through `flinttrade-backtest-py`).
 //!
 //! # Black-Scholes Greeks
 //! `delta`, `gamma`, `theta`, `vega`, and `rho` are computed analytically
@@ -31,8 +31,7 @@
 
 use std::f64::consts::PI;
 
-use pyo3::prelude::*;
-
+use crate::errors::EngineError;
 use crate::metrics::{
     avg_win_loss_ratio, max_consecutive_streaks, max_drawdown_frac, omega_ratio, payoff_ratio,
     recovery_factor, sharpe_ratio, sortino_ratio, sqn,
@@ -46,7 +45,6 @@ use super::pairs::Strategy;
 // ---------------------------------------------------------------------------
 
 /// Computed BSM Greeks for one option.
-#[pyclass(get_all, from_py_object)]
 #[derive(Clone, Debug, Default)]
 pub struct Greeks {
     pub delta: f64,
@@ -54,16 +52,6 @@ pub struct Greeks {
     pub theta: f64, // per calendar day
     pub vega: f64,  // per 1% move in IV
     pub rho: f64,
-}
-
-#[pymethods]
-impl Greeks {
-    fn __repr__(&self) -> String {
-        format!(
-            "Greeks(Δ={:.4} Γ={:.4} Θ={:.4} V={:.4} ρ={:.4})",
-            self.delta, self.gamma, self.theta, self.vega, self.rho
-        )
-    }
 }
 
 /// Compute BSM Greeks analytically.
@@ -75,7 +63,6 @@ impl Greeks {
 ///     implied_volatility: Implied volatility (annual, e.g. 0.20 = 20%).
 ///     t: Time to expiry in **years**.
 ///     is_call: true for call, false for put.
-#[pyfunction]
 pub fn black_scholes_greeks(
     spot: f64,
     strike: f64,
@@ -133,7 +120,6 @@ pub fn black_scholes_greeks(
 // ---------------------------------------------------------------------------
 
 /// Which options strategy to backtest.
-#[pyclass(eq, eq_int, from_py_object)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OptionStrategyType {
     /// ATM call + ATM put (same strike).
@@ -147,7 +133,6 @@ pub enum OptionStrategyType {
 // ---------------------------------------------------------------------------
 
 /// Configuration for an options strategy backtest.
-#[pyclass(get_all, set_all, from_py_object)]
 #[derive(Clone, Debug)]
 pub struct OptionsConfig {
     /// Straddle or Strangle.
@@ -180,18 +165,7 @@ impl Default for OptionsConfig {
     }
 }
 
-#[pymethods]
 impl OptionsConfig {
-    #[new]
-    #[pyo3(signature = (
-        strategy_type = OptionStrategyType::Straddle,
-        lot_size = 50,
-        strike_interval = 50.0,
-        short = true,
-        commission = 40.0,
-        slippage_pct = 0.001,
-        risk_free_rate = 0.065
-    ))]
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         strategy_type: OptionStrategyType,
@@ -211,13 +185,6 @@ impl OptionsConfig {
             slippage_pct,
             risk_free_rate,
         }
-    }
-
-    fn __repr__(&self) -> String {
-        format!(
-            "OptionsConfig(type={:?}, lot={}, short={}, commission={:.0})",
-            self.strategy_type, self.lot_size, self.short, self.commission
-        )
     }
 }
 
@@ -245,16 +212,13 @@ struct OptionPosition {
 /// Options strategy (straddle / strangle) with BSM Greeks tracking.
 ///
 /// Supply entry/exit signals as boolean arrays aligned with the bar series.
-#[pyclass]
 pub struct OptionsStrategy {
     name: String,
     config: OptionsConfig,
     position: Option<OptionPosition>,
 }
 
-#[pymethods]
 impl OptionsStrategy {
-    #[new]
     pub fn new(name: String, config: OptionsConfig) -> Self {
         Self {
             name,
@@ -280,17 +244,15 @@ impl OptionsStrategy {
         entries: Vec<bool>,
         exits: Vec<bool>,
         initial_capital: f64,
-    ) -> PyResult<BacktestResult> {
+    ) -> Result<BacktestResult, EngineError> {
         let n = spot_bars.len();
         if call_bars.len() != n || put_bars.len() != n || entries.len() != n || exits.len() != n {
-            return Err(pyo3::exceptions::PyValueError::new_err(
+            return Err(EngineError::invalid_input(
                 "All input arrays must have equal length",
             ));
         }
         if n == 0 {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "bar arrays cannot be empty",
-            ));
+            return Err(EngineError::invalid_input("bar arrays cannot be empty"));
         }
 
         let mut capital = initial_capital;
@@ -336,24 +298,23 @@ impl OptionsStrategy {
             let _ = (call_greeks, put_greeks); // stored for future streaming Greeks output
 
             // Check exit
-            if exits[i] {
-                if let Some(ref pos) = self.position.take() {
-                    let lots = pos.lots;
-                    let lot_size = self.config.lot_size as f64;
+            if exits[i]
+                && let Some(ref pos) = self.position.take()
+            {
+                let lots = pos.lots;
+                let lot_size = self.config.lot_size as f64;
 
-                    let call_exit = self.exit_price(call_prem, true);
-                    let put_exit = self.exit_price(put_prem, false);
+                let call_exit = self.exit_price(call_prem, true);
+                let put_exit = self.exit_price(put_prem, false);
 
-                    let call_pnl =
-                        sign_pnl * (pos.entry_call_premium - call_exit) * lots * lot_size;
-                    let put_pnl = sign_pnl * (pos.entry_put_premium - put_exit) * lots * lot_size;
-                    let pnl = call_pnl + put_pnl - self.config.commission * 2.0 * lots;
+                let call_pnl = sign_pnl * (pos.entry_call_premium - call_exit) * lots * lot_size;
+                let put_pnl = sign_pnl * (pos.entry_put_premium - put_exit) * lots * lot_size;
+                let pnl = call_pnl + put_pnl - self.config.commission * 2.0 * lots;
 
-                    capital += pnl;
-                    let ret = pnl / initial_capital;
-                    trade_pnls.push(pnl);
-                    trade_returns.push(ret);
-                }
+                capital += pnl;
+                let ret = pnl / initial_capital;
+                trade_pnls.push(pnl);
+                trade_returns.push(ret);
             }
 
             // Check entry
@@ -427,15 +388,11 @@ impl OptionsStrategy {
         })
     }
 
-    fn __repr__(&self) -> String {
-        format!(
-            "OptionsStrategy(name='{}', config={:?})",
-            self.name, self.config.strategy_type
-        )
+    /// The strategy's configuration.
+    pub fn config(&self) -> &OptionsConfig {
+        &self.config
     }
-}
 
-impl OptionsStrategy {
     /// ATM strike rounded to the nearest interval.
     fn atm_strike(&self, spot: f64) -> f64 {
         (spot / self.config.strike_interval).round() * self.config.strike_interval
@@ -498,11 +455,7 @@ fn norm_cdf(x: f64) -> f64 {
             + t * (-0.356_563_782
                 + t * (1.781_477_937 + t * (-1.821_255_978 + t * 1.330_274_429))));
     let approx = 1.0 - norm_pdf(x) * poly;
-    if x >= 0.0 {
-        approx
-    } else {
-        1.0 - approx
-    }
+    if x >= 0.0 { approx } else { 1.0 - approx }
 }
 
 /// Standard normal PDF.

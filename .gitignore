@@ -120,7 +120,6 @@ progress.md
 .worktrees/
 qa-*.png
 /apps/
-packages/core/ticks/target/
 /target/
 
 # === Generated audit/report artefacts (CI regenerates and uploads these; never commit) ===

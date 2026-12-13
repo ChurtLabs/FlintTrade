@@ -43,7 +43,7 @@ The Test workflow has no path filter on its pull-request trigger, so every non-d
 | Core API, gateway or execution engine | Python package suites, terminal contracts/tests/build and site contracts |
 | Terminal or shared design system | Terminal checks, Python contracts/package suites, repository/script invariants, site contracts and relevant visual checks |
 | Desktop shell | Desktop checks and package verification, Python/bootstrap suites, repository/script invariants and site contracts |
-| Rust ticks | Rust tests and Python package suites, including binding contracts |
+| Rust tick engine (`crates/backtest`, `crates/backtest-py`, `packages/core/ticks`) | Rust tests and Python package suites, including binding contracts |
 | Dependencies, shared configuration, installation scripts or unknown paths | Every selected surface; dependency assurance also runs |
 
 All repository and Python script tests run in `python-invariants` on every non-draft PR. Documentation guards, install/frozen-lockfile rules, catalogue/count pins and workflow-coverage guards remain present even on docs-only changes.

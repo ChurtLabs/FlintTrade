@@ -24,8 +24,9 @@
 # ---------------------------------------------------------------------------
 # Stage 0: Native builder — compile the Rust extensions into abi3 wheels
 # ---------------------------------------------------------------------------
-# The Rust release matches rust-toolchain.toml and
-# packages/core/ticks/rust-toolchain.toml (tests/test_native_wheels.py).
+# The Rust release matches rust-toolchain.toml (tests/test_native_wheels.py).
+# Both extensions build from the one Cargo workspace: tick_engine from
+# crates/backtest-py and flinttrade_native from crates/py.
 FROM rust:1.99.0-slim-trixie AS rust-toolchain
 
 FROM ghcr.io/astral-sh/uv:python3.14-trixie-slim AS native-builder
@@ -35,8 +36,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=rust-toolchain /usr/local/rustup /usr/local/rustup
 COPY --from=rust-toolchain /usr/local/cargo /usr/local/cargo
-# RUSTUP_TOOLCHAIN selects the copied release and stops rustup fetching the
-# cross-compilation targets the desktop toolchain files list.
+# RUSTUP_TOOLCHAIN selects the copied release, so rustup never fetches
+# another copy of the pinned release.
 ENV RUSTUP_HOME=/usr/local/rustup \
     CARGO_HOME=/usr/local/cargo \
     PATH=/usr/local/cargo/bin:$PATH \

@@ -54,7 +54,7 @@ def build_plan(
               {**pytest_env, "PYTEST_ADDOPTS": ""}),
     ]
     if surfaces.get("rust") and cargo is not None:
-        plan.append(Check("Rust ticks tests", (cargo, "test", "--manifest-path", "packages/core/ticks/Cargo.toml"),
+        plan.append(Check("Rust tick engine tests", (cargo, "test", "--locked", "-p", "flinttrade-backtest"),
                           {"PYO3_PYTHON": python}))
     if surfaces.get("python"):
         plan.append(Check("Python lint", (python, "-m", "ruff", "check", "packages/", "tests/", "scripts/__tests__/")))
@@ -182,7 +182,7 @@ def run_checks(args: Sequence[str], *, runner: ModuleType | SimpleNamespace) -> 
     needs_node = any(surfaces.get(name) for name in ("terminal", "desktop", "site", "dependencies"))
     cargo = runner.shutil.which("cargo")
     if surfaces.get("rust") and cargo is None:
-        runner.info("cargo not found - Rust ticks tests are optional on this host")
+        runner.info("cargo not found - Rust tick engine tests are optional on this host")
     plan = build_plan(surfaces, python=python, python_command=python_command, pnpm=pnpm or ["pnpm"],
                       pytest_env=test_env, cargo=cargo)
     for check in plan:

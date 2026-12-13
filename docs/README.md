@@ -82,7 +82,7 @@ in the repository notice and source headers.
 The repository is a monorepo with 18 package surfaces: 13 Python packages,
 3 applications (`packages/apps/terminal`, `packages/apps/desktop`, and
 `packages/apps/site`), 1 shared TypeScript design-system package, and 1
-Rust/PyO3 package (`packages/core/ticks`). See
+Rust/PyO3 package (`packages/core/ticks`, built from `crates/backtest-py`). See
 [ARCHITECTURE.md](ARCHITECTURE.md) for the package dependency graph and
 [DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md) for the package-by-package map.
 

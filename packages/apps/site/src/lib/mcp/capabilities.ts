@@ -176,8 +176,9 @@ export function recommendTests(changedPaths: string[]): TestRecommendation {
       commands.add('pnpm --filter @flinttrade/terminal typecheck');
       commands.add('pnpm --filter @flinttrade/site typecheck');
     } else if (changedPath.startsWith('packages/core/ticks/')) {
-      reasons.add('Rust/PyO3 tick processing changed.');
-      commands.add('cargo test --manifest-path packages/core/ticks/Cargo.toml');
+      reasons.add('Rust/PyO3 tick engine bindings changed.');
+      commands.add('cargo test -p flinttrade-backtest');
+      commands.add('python scripts/ft.py test-fast packages/core/ticks/tests/ -v');
     } else if (changedPath.startsWith('packages/')) {
       const changedPackage = findPackageForPath(changedPath);
       const packagePath = changedPackage ? packageRoot(changedPackage) : changedPath.split('/').slice(0, 3).join('/');
