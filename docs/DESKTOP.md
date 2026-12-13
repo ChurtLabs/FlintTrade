@@ -41,7 +41,7 @@ file:
 | All platforms | `SHA256SUMS.txt` |
 
 Electron 45 requires macOS 13 (Ventura) or later; macOS 12 (Monterey) is no
-longer supported by the desktop shell. The shell bundles Node 24.22.2. See the [Electron 45 release notes](https://www.electronjs.org/blog/electron-45-0).
+longer supported by the desktop shell. The shell bundles Node 24.23.0. See the [Electron 45 release notes](https://www.electronjs.org/blog/electron-45-0).
 
 The macOS, Windows, Linux and tray assets are generated from the same canonical
 FlintTrade angular `F` and green flint-spark mark used by the terminal and

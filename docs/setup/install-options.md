@@ -178,7 +178,7 @@ Architecture and package map: [Architecture](../ARCHITECTURE.md) and [Developer 
 Each runtime has a floor and a target. The floor is the lowest version that must work. The target is what development and CI exercise. Both are declared once, in the `[requirements]` table of `flint.toml`; `tests/test_minimum_requirements_single_source.py` fails if a manifest disagrees.
 
 - Python's floor and target are the same 3.14 series.
-- Node's floor is 22.23.4 and its target is 24. Electron 45.2.3 bundles Node 24.22.2.
+- Node's floor is 22.23.4 and its target is 24. Electron 45.7.0 bundles Node 24.23.0.
 - Ubuntu 26.04 LTS is the Linux floor because it ships Python 3.14. The Ubuntu floor applies only to Linux source installs.
 - macOS 13+ ships as a universal `.dmg`. Windows 10/11 x64 ships as an `.exe` and through the PowerShell installer, with ARM through emulation.
 - The one-line installer provisions its own Python, Node and pnpm under `~/.flinttrade/tools`. The Python and Node floors apply to source installs and contributors on every platform.
