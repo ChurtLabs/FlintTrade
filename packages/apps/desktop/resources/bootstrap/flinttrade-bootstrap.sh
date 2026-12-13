@@ -462,7 +462,7 @@ tools_python_canonical=$(CDPATH= cd "$tools/python" 2>/dev/null && pwd -P) || {
 }
 "$uv" venv --relocatable --python 3.14.8 "$staging_virtual_environment" \
   --no-project --no-config --managed-python --directory "$candidate"
-"$uv" sync --frozen --all-packages --no-install-package flinttrade-ticks \
+"$uv" sync --frozen --all-packages --no-install-package flinttrade-ticks --no-install-package flinttrade-native \
   --no-config --managed-python --directory "$candidate" --project "$candidate" --no-build-package growwapi
 
 if [ -L "$staging_virtual_environment" ] ||

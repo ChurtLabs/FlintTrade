@@ -566,6 +566,8 @@ try {
         "--all-packages",
         "--no-install-package",
         "flinttrade-ticks",
+        "--no-install-package",
+        "flinttrade-native",
         "--no-build-package",
         "growwapi",
         "--no-config",

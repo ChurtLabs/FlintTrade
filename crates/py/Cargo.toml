@@ -1,0 +1,40 @@
+[package]
+name = "flinttrade-py"
+description = "Python bindings for flinttrade-core, so today's Python backend can call the Rust core during the migration"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "flinttrade_py"
+# cdylib: the Python extension module that maturin builds from
+# packages/core/native. rlib: lets clippy and the rest of the workspace check it.
+crate-type = ["cdylib", "rlib"]
+# A test binary would need libpython at link time; the bindings are tested
+# from Python instead (packages/core/native/tests).
+test = false
+doctest = false
+
+[features]
+default = []
+extension-module = ["pyo3/extension-module"]
+
+[dependencies]
+flinttrade-core = { workspace = true }
+pyo3 = { workspace = true }
+
+# PyO3's macros expand to unsafe code, which the workspace forbids. This crate
+# keeps every other workspace lint and is the only place unsafe is allowed,
+# and only inside PyO3's generated code: no hand-written unsafe blocks.
+[lints.rust]
+unused_must_use = "deny"
+rust_2018_idioms = { level = "deny", priority = -1 }
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+print_stdout = "warn"

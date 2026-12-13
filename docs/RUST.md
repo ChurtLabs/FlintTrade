@@ -10,6 +10,7 @@ rust-toolchain.toml Rust 1.99.0, pinned
 deny.toml           cargo-deny policy: licences, advisories, sources
 crates/
   core/             flinttrade-core: the trading model and its rules, with no input or output
+  py/               flinttrade-py: PyO3 bindings, built by packages/core/native as flinttrade_native
 apps/               flinttrade-desk (the app) and flinttrade-cli, when they land
 xtask/              cargo xtask: build, release and check tasks
 ```
@@ -43,7 +44,7 @@ Phase 1 moves FlintTrade's pure logic (sessions, instruments, option maths, orde
 
 1. Record golden vectors from today's Python: inputs and outputs as JSON under `crates/core/tests/vectors/`, written by a recorder script so they can be recorded again.
 2. Write the Rust module. Its tests replay the vectors and add property tests, and the maths is checked against an independent reference where one exists.
-3. Point the Python callers at Rust through `flinttrade-py`, then delete the Python copy.
+3. Point the Python callers at Rust through `flinttrade-py` (the `flinttrade_native` Python module from `packages/core/native`), then delete the Python copy.
 
 Where today's copies disagree with each other, or with an exchange's own rules, the Rust version follows the exchange and the difference goes in the register below. Phase 1 is finished only when the register is empty or each entry is signed off.
 
