@@ -49,11 +49,27 @@ Phase 1 moves FlintTrade's pure logic (sessions, instruments, option maths, orde
 
 Where today's copies disagree with each other, or with an exchange's own rules, the Rust version follows the exchange and the difference goes in the register below. Phase 1 is finished only when the register is empty or each entry is signed off.
 
+### Option maths
+
+`flinttrade_core::options` replaces six copies: `greeks.py`, `portfolio_greeks.py` (`_bs_rho`), `options_payoff.py` and `vol_surface.py` in the screener, the tick engine's `strategies/options.rs` and the terminal's `optionsMath.ts`. Black-76 on the forward is the model; Black-Scholes on spot is there only so today's callers can be checked. The caller passes the forward (for MCX, the option's own month's future) and the expiry cut-off; the maths never reads the clock. Conventions: Greeks per unit of underlying, vega per volatility point, theta per calendar day (365), rho per rate point. After the cut-off a contract is settled: price is intrinsic, delta 1 or 0, every other Greek 0. Implied volatility answers "no IV" with a reason code rather than a number. Payoffs at expiry are exact (piecewise linear), with unbounded profit or loss marked as such, and probability of profit is the lognormal integral at the forward and the IV. Open interest carries its unit, contracts, units or unknown.
+
+Vectors are recorded with `uv run python scripts/record_core_vectors/options.py`; the independent reference (py_vollib) is recorded from a throwaway environment outside the repository, as that script's docstring shows. The Rust tests also check against the `implied-vol` crate (Jäckel's "Let's be rational"), a dev-dependency only; the production solver is our own so the core's dependency list stays short and the reference stays independent of what it checks.
+
 ### Known-failures register
 
 | Module | What differs | Source of truth | Status |
 | --- | --- | --- | --- |
-| None yet | | | |
+| options | Greeks at or after expiry: `greeks.py`, the tick engine and the terminal return every Greek as 0, delta included | Exchange settlement: delta 1 in the money, 0 out of it; others 0 | open |
+| options | Zero volatility with time left: the Python copies price undiscounted intrinsic and compare spot with strike | Black-76 limit: discounted forward-contract value, comparing the forward with the strike | open |
+| options | `options_payoff._bs_price` takes ln(S/K + 1e-9), shifting prices by about 1e-9 of the strike | Black-76 without the epsilon | open |
+| options | `OptionsPayoffEngine` reads maximum profit and loss off a grid of spot ±30%, never reports a side as unbounded, and finds breakevens by interpolation with a 5.0 tolerance | Exact piecewise-linear payoff: extremes over all prices, `UNBOUNDED` where the slope never turns, exact breakevens | open |
+| options | `OptionsPayoffEngine` probability of profit is 10,000-path Monte Carlo (seed 42), and the share of grid points in profit when days to expiry is 0 or less | Exact lognormal probability at the forward and the IV | open |
+| options | `vol_surface._black76_iv` returns 0 below intrinsic (comparing a discounted price with undiscounted intrinsic) and about 5.0 when it fails to converge; its bracket is 0.1% to 500% | No IV with a reason code; no upper cap | open |
+| options | `vol_surface` takes forward = spot and turns puts into calls with undiscounted parity P + S − K; its docstring says r = 0 while it discounts at 6.5% | Forward from the future, put-call parity or carry (with its source code); puts solved as puts | open |
+| options | Default risk-free rates differ: 0.07 (`PortfolioGreeks.local_greeks`, `EnhancedPortfolioGreeks`), 0.065 (`OptionsPayoffEngine`, `/payoff/analyse`, `vol_surface`, tick engine), 0 (`gamma_density`, terminal `bsGreeks`) | One dated rate passed in by the caller; the maths has no default. Owner to choose the source | open |
+| options | The tick engine and the terminal use the Abramowitz and Stegun normal CDF (error about 7.5e-8); the terminal reports gamma per 1,000 units | Normal CDF to about 1e-15; gamma per unit | open |
+| options | Greeks are spot Greeks in every copy (Black-Scholes delta, theta with the rate term); Python rounds them (delta 4, gamma 6, theta and vega 2 places) | Black-76 forward Greeks, unrounded; rounding belongs to display | open |
+| options | GEX and max pain multiply open interest by lot size, assuming the feed gives contracts | Open interest carries its unit; unknown converts to nothing | open |
 
 ## Golden contracts
 
