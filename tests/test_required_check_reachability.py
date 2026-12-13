@@ -118,6 +118,15 @@ def test_classifier_outputs_reach_each_required_surface():
         assert surface in classifier["outputs"]
 
 
+def test_golden_contracts_run_when_either_side_of_the_contract_changes():
+    jobs = yaml.safe_load(_WORKFLOW_PATH.read_text(encoding="utf-8"))["jobs"]
+    golden = jobs["golden-contracts"]
+    assert golden["needs"] == "changed-surfaces"
+    assert "github.event.pull_request.draft != true" in golden["if"]
+    assert "needs.changed-surfaces.outputs.rust == 'true'" in golden["if"]
+    assert "needs.changed-surfaces.outputs.python == 'true'" in golden["if"]
+
+
 def test_browser_journeys_run_inside_a_terminal_lane():
     jobs = yaml.safe_load(_WORKFLOW_PATH.read_text(encoding="utf-8"))["jobs"]
     assert "terminal-e2e-infra-self-tests" not in jobs

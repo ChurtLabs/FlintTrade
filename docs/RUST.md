@@ -10,6 +10,7 @@ rust-toolchain.toml Rust 1.99.0, pinned
 deny.toml           cargo-deny policy: licences, advisories, sources
 crates/
   core/             flinttrade-core: the trading model and its rules, with no input or output
+  golden/           flinttrade-golden: records and replays golden contracts (temporary)
   py/               flinttrade-py: PyO3 bindings, built by packages/core/native as flinttrade_native
 apps/               flinttrade-desk (the app) and flinttrade-cli, when they land
 xtask/              cargo xtask: build, release and check tasks
@@ -53,3 +54,22 @@ Where today's copies disagree with each other, or with an exchange's own rules, 
 | Module | What differs | Source of truth | Status |
 | --- | --- | --- | --- |
 | None yet | | | |
+
+## Golden contracts
+
+A Rust route replaces a Python one only when it answers the same way. `flinttrade-golden` checks that. It sits in front of a running backend as a reverse proxy, writes every HTTP request and WebSocket session it carries to a cassette (one JSON object per line), and later sends those requests to another backend and reports every response that differs.
+
+```bash
+cargo run -p flinttrade-golden -- record --out /tmp/session.jsonl   # proxy :5199 -> :5100
+cargo run -p flinttrade-golden -- show /tmp/session.jsonl
+cargo run -p flinttrade-golden -- replay crates/golden/cassettes/first-run.jsonl --target http://127.0.0.1:5100
+```
+
+- **Secrets stay out.** Passwords, PINs, API keys and similar request fields become `${secret:<name>}`. Replay reads them from `--secret name=value` or `FLINT_GOLDEN_SECRET_<NAME>`, and skips an exchange whose secret is missing.
+- **Tokens are bound.** A token or cookie a response hands out becomes `${bind:<name>}`, and so does every later use of it. Replay learns the new value from the live response, so a fresh login carries through.
+- **Recovery codes and authenticator seeds are redacted** as `${redacted:<name>}` and match any value on replay.
+- **Values that move are masked** before comparing: dates and times, UUIDs, long hex ids, and numbers under keys like `*_at`, `*_ms`, `timestamp` and `duration*`. Anything else that moves goes in a `golden.toml` beside the cassette, which can `ignore` paths, compare paths by `shape` only, or `skip` a route.
+- **WebSocket sessions** replay their client messages on the recorded timing and pass when the server sends every kind of message it sent when recorded.
+- **Event streams** (`text/event-stream`) pass through the recorder live but are not replayed yet.
+
+`replay` exits 1 when any exchange differs or was skipped; `--allow-skips` lets skips pass. Commit only cassettes recorded on a fresh workspace with made-up details, like `crates/golden/cassettes/first-run.jsonl` (made with `crates/golden/sessions/first-run.sh`). Recordings of a Practice or broker session hold account data: keep them on your own machine and never commit them. The `golden-contracts` job in `test.yml` replays the committed cassettes against today's backend whenever Python or Rust code changes. The tool retires once Python is gone.
