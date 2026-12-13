@@ -17,6 +17,7 @@ import { clearPendingOrderOutcomes } from "@/lib/pendingOrderStore";
 import { purgeAuthenticatedQueryCache } from "@/lib/authenticatedQueryCache";
 import { useBrokerStore } from "@/stores/brokerStore";
 import { useTradingStore } from "@/stores/tradingStore";
+import { useInstantOrderStore } from "@/stores/instantOrderStore";
 
 type AuthStatus =
   | "unknown"
@@ -86,6 +87,7 @@ const IDLE_LOGOUT_THRESHOLD = 30 * 60 * 1000; // 30 min → full logout
 function retireAuthenticatedClientState(): void {
   useBrokerStore.getState?.().resetSessionState?.();
   useTradingStore.getState?.().resetSessionState?.();
+  useInstantOrderStore.getState?.().setOnFor?.(null);
   purgeAuthenticatedQueryCache();
 }
 
