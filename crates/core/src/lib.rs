@@ -21,6 +21,7 @@
 
 pub mod codes;
 pub mod data;
+pub mod indicators;
 pub mod instrument;
 pub mod ist;
 pub mod options;

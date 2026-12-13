@@ -9,6 +9,7 @@
 //! packages/core/native fails if one appears.
 
 mod data;
+mod indicators;
 mod options;
 mod orders;
 mod session;
@@ -356,6 +357,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module.add_function(function)?;
     }
     data::register(module)?;
+    indicators::register(module)?;
     options::register(module)?;
     orders::register(module)?;
     session::register(module)?;
