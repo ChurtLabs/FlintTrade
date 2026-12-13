@@ -1,8 +1,5 @@
 # Practice exits: server-side stop loss, target and trailing stop
 
-Status: built on `feat/practice-exits` (#484). Design PASS and Tester PASS are
-still owed.
-
 ## Goal
 
 In Practice, a position can be protected by a stop loss, a target and a
