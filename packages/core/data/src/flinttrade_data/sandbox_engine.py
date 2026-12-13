@@ -23,19 +23,22 @@ import re
 import threading
 import time
 import uuid
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, fields
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 from flinttrade_core.db import open_sqlite
+from flinttrade_core.index_expiry import contract_expiry_date
 from flinttrade_core.indian_charges import estimate_practice_fill
 from flinttrade_core.instrument_lots import contract_quantity_message
 from flinttrade_core.order_rules import blocking, evaluate_order, exit_admission, headline, results_payload
 from flinttrade_core.restored_fills import RESTORED_FROM_BACKUP
 from flinttrade_core.symbol_utils import parse_future_symbol, parse_option_symbol
 
+from . import practice_exits as px
 from .sandbox_migration import LegacySandboxConflict, migrate_workspace
 from .state_store import IST, ensure_schema, init_capital
 
@@ -284,6 +287,26 @@ def _is_future_position(symbol: str, exchange: str) -> bool:
     }
 
 
+def _option_expiry(symbol: str, exchange: str) -> date | None:
+    """Expiry date of an option position, or ``None`` when it cannot be read."""
+    parts = parse_option_symbol(symbol)
+    if parts is None:
+        return None
+    return contract_expiry_date(parts.expiry, exchange)
+
+
+def _intrinsic_value(option_type: str, strike: float, settlement: float) -> float:
+    """Per-unit value of an option at expiry, to the paisa."""
+    spot = Decimal(str(settlement))
+    strike_value = Decimal(str(strike))
+    value = spot - strike_value if option_type == "CE" else strike_value - spot
+    return float(max(value, Decimal(0)).quantize(Decimal("0.01")))
+
+
+def _practice_today() -> date:
+    return datetime.now(tz=IST).date()
+
+
 # ---------------------------------------------------------------------------
 # SandboxEngine
 # ---------------------------------------------------------------------------
@@ -338,6 +361,8 @@ class SandboxEngine:
                 raise
         else:
             self._init_db()
+        with self._lock:
+            self._conn.executescript(px.EXITS_DDL)
 
     def verify_existing_book(self) -> None:
         """Refuse lost established run history; never seed or migrate it here."""
@@ -613,7 +638,6 @@ class SandboxEngine:
         strategy: str = "",
         instrument_token: str = "",
         price_source: str | None = None,
-        price_age_s: int | None = None,
         exit_only: bool = False,
         fill_price: float | None = None,
     ) -> dict[str, Any]:
@@ -779,10 +803,7 @@ class SandboxEngine:
             complete_price = immediate_fill if immediate_fill is not None else (price if status == "COMPLETE" else None)
             fill_price = complete_price
             fill_time = now if status == "COMPLETE" else None
-            stored_source, stored_age = _fill_provenance(
-                price_source if status == "COMPLETE" else None,
-                price_age_s if status == "COMPLETE" else None,
-            )
+            stored_source = _fill_provenance(price_source if status == "COMPLETE" else None)
 
             self._conn.execute("BEGIN IMMEDIATE")
             try:
@@ -791,8 +812,8 @@ class SandboxEngine:
                        (order_id, symbol, exchange, action, quantity, price,
                         trigger_price, pricetype, product, strategy, status,
                         filled_qty, avg_fill_px, fill_time, price_source,
-                        price_age_s, created_at, updated_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        created_at, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
                         order_id,
                         symbol,
@@ -809,7 +830,6 @@ class SandboxEngine:
                         fill_price,
                         fill_time,
                         stored_source,
-                        stored_age,
                         now,
                         now,
                     ),
@@ -826,7 +846,6 @@ class SandboxEngine:
                         strategy=strategy,
                         traded_at=now,
                         price_source=stored_source,
-                        price_age_s=stored_age,
                     )
                 self._update_used_margin(now)
                 self._conn.execute("COMMIT")
@@ -849,18 +868,12 @@ class SandboxEngine:
             if status == "COMPLETE"
             else f"Practice {order_type} order is pending a matching live tick"
         )
-        if status == "COMPLETE" and stored_source == "last_close" and stored_age is not None:
-            from flinttrade_data.practice_price import last_close_fill_label
-
-            message = last_close_fill_label(reported, stored_age)
         result: dict[str, Any] = {"order_id": order_id, "status": status, "message": message}
         if exit_results:
             result["rule_results"] = exit_results
         if stored_source:
             result["price_source"] = stored_source
             result["price"] = reported
-        if stored_age is not None:
-            result["price_age_s"] = stored_age
         return result
 
     def check_pending_fills(self, latest_ticks: dict[str, float]) -> list[str]:
@@ -1171,6 +1184,7 @@ class SandboxEngine:
         ).fetchall()
 
         restored_contracts = self._restored_contracts()
+        today = _practice_today()
         positions: list[dict[str, Any]] = []
         for r in rows:
             row = {
@@ -1191,6 +1205,10 @@ class SandboxEngine:
                 "updated_at": _format_ts(r[11]),
                 "restored": (r[0], r[1], r[2]) in restored_contracts,
             }
+            expiry = _option_expiry(str(r[0]), str(r[1]))
+            if expiry is not None:
+                row["expiry_date"] = expiry.isoformat()
+                row["expired"] = expiry < today
             if r[12]:
                 row["price_source"] = r[12]
             if r[13] is not None:
@@ -1356,7 +1374,7 @@ class SandboxEngine:
             filled = self.check_pending_fills({identity: ltp})
             if filled:
                 self._mark_position(exchange, symbol, ltp)
-            return filled
+            return filled + self._evaluate_exits(exchange, symbol, ltp)
 
     def square_off_all(self, latest_ticks: dict[str, float]) -> int:
         """Close every open Practice position using explicit current LTPs.
@@ -1441,6 +1459,520 @@ class SandboxEngine:
                 raise
             return len(positions)
 
+    def settle_expired_options(
+        self,
+        settlement_prices: Mapping[str, float],
+        *,
+        today: date | None = None,
+    ) -> dict[str, list[Any]]:
+        """Close every Practice option whose expiry day has passed.
+
+        Each option settles at its intrinsic value from the underlying's
+        settlement price: ``max(0, price - strike)`` for a call and
+        ``max(0, strike - price)`` for a put, so an out-of-the-money option
+        closes at zero. ``settlement_prices`` maps an underlying (for example
+        ``NIFTY``) to that price. Settlement is cash only, including stock
+        options, and no charges are estimated on it.
+
+        An option is settled only after its expiry day (IST). One whose
+        underlying has no settlement price stays open and is listed under
+        ``needs_price``. Pending orders on a settled contract are cancelled.
+        Every change is made in one transaction.
+
+        Returns ``{"settled": [...], "needs_price": [...]}``. Each settled entry
+        has the symbol, exchange, product, quantity, expiry date, settlement
+        price and the per-unit value it closed at.
+        """
+        on = today or _practice_today()
+        prices: dict[str, float] = {}
+        for name, raw in dict(settlement_prices or {}).items():
+            try:
+                price = float(raw)
+            except (TypeError, ValueError, OverflowError):
+                raise ValueError(f"Settlement price for {name} must be a number") from None
+            if not math.isfinite(price) or price <= 0:
+                raise ValueError(f"Settlement price for {name} must be positive")
+            prices[str(name).strip().upper()] = price
+
+        with self._lock:
+            rows = self._conn.execute(
+                """SELECT symbol, exchange, product, net_qty
+                   FROM positions WHERE net_qty != 0
+                   ORDER BY exchange, symbol, product"""
+            ).fetchall()
+            due: list[tuple[str, str, str, int, date, float, float]] = []
+            needs_price: set[str] = set()
+            for symbol, exchange, product, net_qty in rows:
+                parts = parse_option_symbol(str(symbol))
+                expiry = _option_expiry(str(symbol), str(exchange))
+                if parts is None or expiry is None or expiry >= on:
+                    continue
+                settlement = prices.get(parts.underlying)
+                if settlement is None:
+                    needs_price.add(parts.underlying)
+                    continue
+                value = _intrinsic_value(parts.option_type, parts.strike, settlement)
+                due.append((str(symbol), str(exchange), str(product), int(net_qty), expiry, settlement, value))
+
+            settled: list[dict[str, Any]] = []
+            if due:
+                now = time.time()
+                self._conn.execute("BEGIN IMMEDIATE")
+                try:
+                    for symbol, exchange, product, net_qty, expiry, settlement, value in due:
+                        self._conn.execute(
+                            """UPDATE orders SET status = 'CANCELLED', updated_at = ?
+                               WHERE status = 'PENDING' AND symbol = ? AND exchange = ?""",
+                            (now, symbol, exchange),
+                        )
+                        action = "SELL" if net_qty > 0 else "BUY"
+                        quantity = abs(net_qty)
+                        order_id = str(uuid.uuid4())
+                        self._conn.execute(
+                            """INSERT INTO orders
+                               (order_id, symbol, exchange, action, quantity, price,
+                                trigger_price, pricetype, product, strategy, status,
+                                filled_qty, avg_fill_px, fill_time, created_at, updated_at)
+                               VALUES (?, ?, ?, ?, ?, ?, 0.0, 'MARKET', ?, 'EXPIRY',
+                                       'COMPLETE', ?, ?, ?, ?, ?)""",
+                            (order_id, symbol, exchange, action, quantity, value, product,
+                             quantity, value, now, now, now),
+                        )
+                        self._record_trade(
+                            order_id=order_id,
+                            symbol=symbol,
+                            exchange=exchange,
+                            action=action,
+                            quantity=quantity,
+                            price=value,
+                            product=product,
+                            strategy="EXPIRY",
+                            traded_at=now,
+                            estimate_charges=False,
+                        )
+                        settled.append(
+                            {
+                                "symbol": symbol,
+                                "exchange": exchange,
+                                "product": product,
+                                "quantity": net_qty,
+                                "expiry_date": expiry.isoformat(),
+                                "settlement_price": settlement,
+                                "value": value,
+                            }
+                        )
+                    self._update_used_margin(now)
+                    self._record_daily_pnl(now)
+                    self._conn.execute("COMMIT")
+                except BaseException:
+                    self._conn.execute("ROLLBACK")
+                    raise
+            return {"settled": settled, "needs_price": sorted(needs_price)}
+
+    # ------------------------------------------------------------------
+    # Server-side exits
+    # ------------------------------------------------------------------
+
+    def set_leg_exit(
+        self,
+        symbol: str,
+        exchange: str,
+        product: str = "MIS",
+        *,
+        stop: Any = None,
+        target: Any = None,
+        trail: Any = None,
+        mark: float | None = None,
+    ) -> dict[str, Any]:
+        """Set or replace the stop, target and trailing stop on one open position.
+
+        ``mark`` is the live price the levels are checked against. Without
+        one, the last recorded mark is used. One active leg exit exists per
+        position, so setting it again edits it in place.
+
+        Raises:
+            practice_exits.ExitRuleError: With the sentence to show.
+        """
+        leg = _leg_key(exchange, symbol, product)
+        with self._lock:
+            position = self._get_position(leg[1], leg[0], leg[2])
+            net = int(position["net_qty"]) if position else 0
+            if net == 0:
+                raise px.ExitRuleError("no_position")
+            side = 1 if net > 0 else -1
+            live = _positive_or_none(mark)
+            if live is None:
+                live = self._last_mark(str(position["position_id"]))
+            if live is None:
+                raise px.ExitRuleError("no_live_price")
+            levels = px.leg_levels(side=side, mark=live, stop=stop, target=target, trail=trail)
+            now = time.time()
+            existing = self._active_exit_for(px.SCOPE_LEG, [leg])
+            trail_ref = live if levels.trail is not None else None
+            legs_json = json.dumps([list(leg)])
+            if existing is None:
+                exit_id = str(uuid.uuid4())
+                self._conn.execute(
+                    """INSERT INTO exits
+                       (exit_id, scope, legs, side, stop, target, trail, trail_ref,
+                        status, created_at, updated_at)
+                       VALUES (?, 'leg', ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)""",
+                    (exit_id, legs_json, side, levels.stop, levels.target, levels.trail, trail_ref, now, now),
+                )
+            else:
+                exit_id = existing
+                self._conn.execute(
+                    """UPDATE exits SET side = ?, stop = ?, target = ?, trail = ?,
+                           trail_ref = ?, updated_at = ?
+                       WHERE exit_id = ? AND status = 'ACTIVE'""",
+                    (side, levels.stop, levels.target, levels.trail, trail_ref, now, exit_id),
+                )
+            self._conn.commit()
+            return self._exit_dict(exit_id)
+
+    def set_position_exit(
+        self,
+        legs: list[dict[str, Any]],
+        *,
+        stop: Any = None,
+        target: Any = None,
+        trail: Any = None,
+        marks: dict[str, float] | None = None,
+    ) -> dict[str, Any]:
+        """Set or replace a stop, target and trailing stop on combined open P&L.
+
+        ``legs`` lists the positions closed together, each with ``symbol``,
+        ``exchange`` and ``product``. ``stop``, ``target`` and ``trail`` are
+        rupee amounts. ``marks`` maps ``EXCHANGE:SYMBOL`` to a live price;
+        any leg without one uses its last recorded mark.
+
+        Raises:
+            practice_exits.ExitRuleError: With the sentence to show.
+        """
+        keys: list[tuple[str, str, str]] = []
+        for raw in legs or []:
+            if not isinstance(raw, dict):
+                raise px.ExitRuleError("bad_leg")
+            key = _leg_key(raw.get("exchange", ""), raw.get("symbol", ""), raw.get("product", "MIS"))
+            if not key[0] or not key[1]:
+                raise px.ExitRuleError("bad_leg")
+            if key not in keys:
+                keys.append(key)
+        if not keys:
+            raise px.ExitRuleError("no_legs")
+        keys.sort()
+        with self._lock:
+            pnl = 0.0
+            for exchange, symbol, product in keys:
+                position = self._get_position(symbol, exchange, product)
+                net = int(position["net_qty"]) if position else 0
+                if net == 0:
+                    raise px.ExitRuleError("leg_not_open", f"{symbol} has no open position.")
+                live = _positive_or_none((marks or {}).get(f"{exchange}:{symbol}"))
+                if live is None:
+                    live = self._last_mark(str(position["position_id"]))
+                if live is None:
+                    raise px.ExitRuleError("leg_no_price", f"{symbol} needs a live price. Try again when the price updates.")
+                pnl += (live - float(position["avg_price"])) * net
+            levels = px.position_levels(pnl=pnl, stop=stop, target=target, trail=trail)
+            now = time.time()
+            trail_ref = pnl if levels.trail is not None else None
+            existing = self._active_exit_for(px.SCOPE_POSITION, keys)
+            if existing is None:
+                exit_id = str(uuid.uuid4())
+                self._conn.execute(
+                    """INSERT INTO exits
+                       (exit_id, scope, legs, side, stop, target, trail, trail_ref,
+                        status, created_at, updated_at)
+                       VALUES (?, 'position', ?, 0, ?, ?, ?, ?, 'ACTIVE', ?, ?)""",
+                    (
+                        exit_id,
+                        json.dumps([list(key) for key in keys]),
+                        levels.stop,
+                        levels.target,
+                        levels.trail,
+                        trail_ref,
+                        now,
+                        now,
+                    ),
+                )
+            else:
+                exit_id = existing
+                self._conn.execute(
+                    """UPDATE exits SET stop = ?, target = ?, trail = ?, trail_ref = ?, updated_at = ?
+                       WHERE exit_id = ? AND status = 'ACTIVE'""",
+                    (levels.stop, levels.target, levels.trail, trail_ref, now, exit_id),
+                )
+            self._conn.commit()
+            return self._exit_dict(exit_id)
+
+    def cancel_exit(self, exit_id: str) -> dict[str, Any]:
+        """Remove one active exit. A triggered exit cannot be cancelled."""
+        with self._lock:
+            changed = self._conn.execute(
+                """UPDATE exits SET status = 'CANCELLED', updated_at = ?
+                   WHERE exit_id = ? AND status = 'ACTIVE'""",
+                (time.time(), str(exit_id)),
+            ).rowcount
+            self._conn.commit()
+            if changed != 1:
+                raise px.ExitRuleError("not_active")
+            return self._exit_dict(str(exit_id))
+
+    def get_exits(self, *, include_inactive: bool = False) -> list[dict[str, Any]]:
+        """Return exits, active ones first. Exits on flat positions are retired first."""
+        with self._lock:
+            self._retire_flat_exits()
+            where = "" if include_inactive else "WHERE status = 'ACTIVE'"
+            ids = [
+                row[0]
+                for row in self._conn.execute(
+                    f"""SELECT exit_id FROM exits {where}
+                        ORDER BY status = 'ACTIVE' DESC, updated_at DESC"""  # noqa: S608
+                ).fetchall()
+            ]
+            return [self._exit_dict(exit_id) for exit_id in ids]
+
+    def apply_exit_marks(self, marks: dict[str, Any]) -> list[str]:
+        """Check exits against live prices the open terminal reports.
+
+        ``marks`` maps ``EXCHANGE:SYMBOL`` to a live price. Only instruments an
+        active exit watches are used: each one marks its positions and runs the
+        exit check. Pending orders are not filled here; they still need a
+        server tick. Returns the exit order ids placed.
+        """
+        placed: list[str] = []
+        with self._lock:
+            watched = {f"{item['exchange']}:{item['symbol']}" for item in self.exit_instruments()}
+            for key, raw in (marks or {}).items():
+                identity = str(key).strip().upper()
+                price = _positive_or_none(raw)
+                if identity not in watched or price is None or ":" not in identity:
+                    continue
+                exchange, symbol = identity.split(":", 1)
+                self._mark_position(exchange, symbol, price)
+                placed.extend(self._evaluate_exits(exchange, symbol, price))
+        return placed
+
+    def exit_instruments(self) -> list[dict[str, str]]:
+        """Instruments an active exit watches, for live price subscriptions."""
+        with self._lock:
+            seen: list[dict[str, str]] = []
+            for (legs_json,) in self._conn.execute("SELECT legs FROM exits WHERE status = 'ACTIVE'").fetchall():
+                for exchange, symbol, _product in json.loads(legs_json):
+                    item = {"exchange": exchange, "symbol": symbol}
+                    if item not in seen:
+                        seen.append(item)
+            return seen
+
+    def _evaluate_exits(self, exchange: str, symbol: str, ltp: float) -> list[str]:
+        """Check every active exit that watches this instrument at ``ltp``."""
+        rows = self._conn.execute(
+            """SELECT exit_id, scope, legs, side, stop, target, trail, trail_ref
+               FROM exits WHERE status = 'ACTIVE' ORDER BY created_at, exit_id"""
+        ).fetchall()
+        placed: list[str] = []
+        for exit_id, scope, legs_json, side, stop, target, trail, trail_ref in rows:
+            legs = [tuple(leg) for leg in json.loads(legs_json)]
+            if not any(leg[0] == exchange and leg[1] == symbol for leg in legs):
+                continue
+            open_legs: list[tuple[tuple[str, str, str], int, float, float]] = []
+            missing_mark = False
+            for leg in legs:
+                position = self._get_position(leg[1], leg[0], leg[2])
+                net = int(position["net_qty"]) if position else 0
+                if net == 0:
+                    continue
+                if leg[0] == exchange and leg[1] == symbol:
+                    mark = ltp
+                else:
+                    mark = self._last_mark(str(position["position_id"]))
+                if mark is None:
+                    missing_mark = True
+                    continue
+                open_legs.append((leg, net, mark, float(position["avg_price"])))
+            if not open_legs and not missing_mark:
+                self._finish_exit(exit_id, px.STATUS_CLOSED)
+                continue
+            if scope == px.SCOPE_LEG:
+                if not open_legs:
+                    continue
+                (_leg, net, mark, _avg) = open_legs[0]
+                if (1 if net > 0 else -1) != int(side):
+                    self._finish_exit(exit_id, px.STATUS_CLOSED)
+                    continue
+                new_ref = px.leg_trail_ref(int(side), trail_ref, mark) if trail is not None else None
+                reason = px.leg_trigger(
+                    side=int(side), mark=mark, stop=stop, target=target, trail=trail, trail_ref=new_ref
+                )
+                value = mark
+            else:
+                if missing_mark:
+                    continue
+                pnl = sum((mark - avg) * net for _leg, net, mark, avg in open_legs)
+                new_ref = max(trail_ref, pnl) if trail is not None and trail_ref is not None else trail_ref
+                reason = px.position_trigger(pnl=pnl, stop=stop, target=target, trail=trail, trail_ref=new_ref)
+                value = pnl
+            if reason is None:
+                if new_ref != trail_ref:
+                    self._conn.execute(
+                        "UPDATE exits SET trail_ref = ?, updated_at = ? WHERE exit_id = ? AND status = 'ACTIVE'",
+                        (new_ref, time.time(), exit_id),
+                    )
+                    self._conn.commit()
+                continue
+            placed.extend(self._fire_exit(exit_id, reason, value, [(leg, net, mark) for leg, net, mark, _ in open_legs]))
+        return placed
+
+    def _fire_exit(
+        self,
+        exit_id: str,
+        reason: str,
+        value: float,
+        legs: list[tuple[tuple[str, str, str], int, float]],
+    ) -> list[str]:
+        """Close every open leg at its mark and mark the exit triggered, all at once."""
+        now = time.time()
+        order_ids: list[str] = []
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            claimed = self._conn.execute(
+                """UPDATE exits SET status = 'TRIGGERED', reason = ?, trigger_value = ?, updated_at = ?
+                   WHERE exit_id = ? AND status = 'ACTIVE'""",
+                (reason, value, now, exit_id),
+            ).rowcount
+            if claimed != 1:
+                self._conn.execute("ROLLBACK")
+                return []
+            for (exchange, symbol, product), net, mark in legs:
+                # Pending orders on the leg would reopen or over-close it.
+                self._conn.execute(
+                    """UPDATE orders SET status = 'CANCELLED', updated_at = ?
+                       WHERE status = 'PENDING' AND symbol = ? AND exchange = ? AND product = ?""",
+                    (now, symbol, exchange, product),
+                )
+                action = "SELL" if net > 0 else "BUY"
+                quantity = abs(net)
+                order_id = str(uuid.uuid4())
+                self._conn.execute(
+                    """INSERT INTO orders
+                       (order_id, symbol, exchange, action, quantity, price,
+                        trigger_price, pricetype, product, strategy, status,
+                        filled_qty, avg_fill_px, fill_time, price_source, created_at, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?, 0.0, 'MARKET', ?, ?, 'COMPLETE', ?, ?, ?, 'ltp', ?, ?)""",
+                    (
+                        order_id,
+                        symbol,
+                        exchange,
+                        action,
+                        quantity,
+                        mark,
+                        product,
+                        px.EXIT_STRATEGY,
+                        quantity,
+                        mark,
+                        now,
+                        now,
+                        now,
+                    ),
+                )
+                self._record_trade(
+                    order_id=order_id,
+                    symbol=symbol,
+                    exchange=exchange,
+                    action=action,
+                    quantity=quantity,
+                    price=mark,
+                    product=product,
+                    strategy=px.EXIT_STRATEGY,
+                    traded_at=now,
+                    price_source="ltp",
+                )
+                order_ids.append(order_id)
+            self._conn.execute(
+                "UPDATE exits SET exit_order_ids = ? WHERE exit_id = ?",
+                (json.dumps(order_ids), exit_id),
+            )
+            self._update_used_margin(now)
+            self._conn.execute("COMMIT")
+        except BaseException:
+            self._conn.execute("ROLLBACK")
+            raise
+        logger.info("Practice exit %s fired on %s at %.2f: %s", exit_id, reason, value, order_ids)
+        return order_ids
+
+    def _finish_exit(self, exit_id: str, status: str) -> None:
+        self._conn.execute(
+            "UPDATE exits SET status = ?, updated_at = ? WHERE exit_id = ? AND status = 'ACTIVE'",
+            (status, time.time(), exit_id),
+        )
+        self._conn.commit()
+
+    def _retire_flat_exits(self) -> None:
+        """Close active exits whose positions are all flat, or whose leg changed side."""
+        rows = self._conn.execute("SELECT exit_id, scope, legs, side FROM exits WHERE status = 'ACTIVE'").fetchall()
+        for exit_id, scope, legs_json, side in rows:
+            nets = []
+            for exchange, symbol, product in json.loads(legs_json):
+                position = self._get_position(symbol, exchange, product)
+                nets.append(int(position["net_qty"]) if position else 0)
+            flat = all(net == 0 for net in nets)
+            flipped = scope == px.SCOPE_LEG and nets[0] != 0 and (1 if nets[0] > 0 else -1) != int(side)
+            if flat or flipped:
+                self._finish_exit(exit_id, px.STATUS_CLOSED)
+
+    def _active_exit_for(self, scope: str, legs: list[tuple[str, str, str]]) -> str | None:
+        legs_json = json.dumps([list(leg) for leg in legs])
+        row = self._conn.execute(
+            "SELECT exit_id FROM exits WHERE status = 'ACTIVE' AND scope = ? AND legs = ?",
+            (scope, legs_json),
+        ).fetchone()
+        return str(row[0]) if row else None
+
+    def _last_mark(self, position_id: str) -> float | None:
+        row = self._conn.execute(
+            "SELECT ltp FROM mtm WHERE position_id = ? ORDER BY tick_ts DESC, id DESC LIMIT 1",
+            (position_id,),
+        ).fetchone()
+        return _positive_or_none(row[0]) if row else None
+
+    def _exit_dict(self, exit_id: str) -> dict[str, Any]:
+        row = self._conn.execute(
+            """SELECT exit_id, scope, legs, side, stop, target, trail, trail_ref, status,
+                      reason, trigger_value, exit_order_ids, created_at, updated_at
+               FROM exits WHERE exit_id = ?""",
+            (exit_id,),
+        ).fetchone()
+        if row is None:
+            raise px.ExitRuleError("not_found")
+        scope = str(row[1])
+        side = int(row[3])
+        result: dict[str, Any] = {
+            "exit_id": row[0],
+            "scope": scope,
+            "legs": [
+                {"exchange": exchange, "symbol": symbol, "product": product}
+                for exchange, symbol, product in json.loads(row[2])
+            ],
+            "stop": row[4],
+            "target": row[5],
+            "trail": row[6],
+            "status": row[8],
+            "reason": row[9],
+            "trigger_value": row[10],
+            "exit_order_ids": json.loads(row[11] or "[]"),
+            "created_at": _format_ts(row[12]),
+            "updated_at": _format_ts(row[13]),
+        }
+        if scope == px.SCOPE_LEG:
+            result["side"] = "LONG" if side == 1 else "SHORT"
+            result["effective_stop"] = px.leg_effective_stop(side, row[4], row[6], row[7])
+            result["best_price"] = row[7]
+        else:
+            result["best_pnl"] = row[7]
+        return result
+
+
     # ------------------------------------------------------------------
     # Reset
     # ------------------------------------------------------------------
@@ -1466,6 +1998,7 @@ class SandboxEngine:
             now = time.time()
             self._conn.execute("BEGIN IMMEDIATE")
             try:
+                self._conn.execute("DELETE FROM exits")
                 for table in ("mtm", "trades", "orders", "positions", "pnl", "capital"):
                     self._conn.execute(f"DELETE FROM {_validate_table(table)}")  # noqa: S608
                 self._conn.execute(
@@ -1569,6 +2102,7 @@ class SandboxEngine:
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
+                self._conn.execute("DELETE FROM exits")
                 for table in ("mtm", "trades", "orders", "positions", "pnl", "capital", "sandbox_config"):
                     self._conn.execute(f"DELETE FROM {_validate_table(table)}")  # noqa: S608
 
@@ -1934,24 +2468,27 @@ class SandboxEngine:
         strategy: str,
         traded_at: float,
         price_source: str | None = None,
-        price_age_s: int | None = None,
+        estimate_charges: bool = True,
     ) -> None:
-        charges, charges_json = _charges_for_fill(
-            symbol=symbol,
-            exchange=exchange,
-            product=product,
-            action=action,
-            quantity=quantity,
-            price=price,
-            traded_at=traded_at,
-        )
-        source, age = _fill_provenance(price_source, price_age_s)
+        if estimate_charges:
+            charges, charges_json = _charges_for_fill(
+                symbol=symbol,
+                exchange=exchange,
+                product=product,
+                action=action,
+                quantity=quantity,
+                price=price,
+                traded_at=traded_at,
+            )
+        else:
+            charges, charges_json = 0.0, json.dumps({})
+        source = _fill_provenance(price_source)
         self._conn.execute(
             """INSERT INTO trades
                (trade_id, order_id, symbol, exchange, action, quantity, price,
-                product, strategy, price_source, price_age_s, traded_at,
+                product, strategy, price_source, traded_at,
                 charges, charges_json)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 str(uuid.uuid4()),
                 order_id,
@@ -1963,7 +2500,6 @@ class SandboxEngine:
                 product,
                 strategy,
                 source,
-                age,
                 traded_at,
                 charges,
                 charges_json,
@@ -1978,7 +2514,6 @@ class SandboxEngine:
             price=price,
             now=traded_at,
             price_source=source,
-            price_age_s=age,
         )
         self._record_daily_pnl(traded_at)
 
@@ -2115,7 +2650,6 @@ class SandboxEngine:
         price: float,
         now: float,
         price_source: str | None = None,
-        price_age_s: int | None = None,
     ) -> None:
         """Upsert a position row after a fill."""
         notional = quantity * price
@@ -2130,14 +2664,14 @@ class SandboxEngine:
             sell_qty = quantity if action == "SELL" else 0
             sell_value = notional if action == "SELL" else 0.0
 
-            source, age = _fill_provenance(price_source, price_age_s)
+            source = _fill_provenance(price_source)
             self._conn.execute(
                 """INSERT INTO positions
                    (position_id, symbol, exchange, product,
                     net_qty, avg_price, buy_qty, buy_value,
                     sell_qty, sell_value, realised_pnl, unrealised_pnl,
-                    price_source, price_age_s, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.0, 0.0, ?, ?, ?)""",
+                    price_source, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.0, 0.0, ?, ?)""",
                 (
                     pos_id,
                     symbol,
@@ -2150,7 +2684,6 @@ class SandboxEngine:
                     sell_qty,
                     sell_value,
                     source,
-                    age,
                     now,
                 ),
             )
@@ -2201,7 +2734,7 @@ class SandboxEngine:
                        buy_qty = ?, buy_value = ?,
                        sell_qty = ?, sell_value = ?,
                        realised_pnl = ?, unrealised_pnl = ?,
-                       price_source = ?, price_age_s = ?, updated_at = ?
+                       price_source = NULL, price_age_s = NULL, updated_at = ?
                    WHERE position_id = ?""",
                 (
                     new_net_qty,
@@ -2212,12 +2745,6 @@ class SandboxEngine:
                     new_sell_value,
                     new_realised,
                     new_unrealised,
-                    *_kept_position_provenance(
-                        price_source,
-                        price_age_s,
-                        new_net_qty,
-                        existing,
-                    ),
                     now,
                     pos_id,
                 ),
@@ -2326,40 +2853,26 @@ class SandboxEngine:
             pass
 
 
-def _fill_provenance(
-    price_source: str | None,
-    price_age_s: int | None,
-) -> tuple[str | None, int | None]:
-    """Normalise a fill's price tag. Unknown sources are dropped."""
-    source = str(price_source or "").strip().lower()
-    if source == "ltp":
-        return "ltp", None
-    if source != "last_close" or price_age_s is None:
-        return None, None
+def _fill_provenance(price_source: str | None) -> str | None:
+    """Keep the live-price tag on a fill. Any other source is dropped."""
+    return "ltp" if str(price_source or "").strip().lower() == "ltp" else None
+
+
+def _leg_key(exchange: Any, symbol: Any, product: Any) -> tuple[str, str, str]:
+    """Normalised (exchange, symbol, product) for one Practice position."""
+    return (
+        str(exchange or "").strip().upper(),
+        str(symbol or "").strip().upper(),
+        str(product or "").strip().upper() or "MIS",
+    )
+
+
+def _positive_or_none(value: Any) -> float | None:
+    """A finite positive float, or ``None``."""
+    if value is None or isinstance(value, bool):
+        return None
     try:
-        age = int(price_age_s)
-    except (TypeError, ValueError):
-        return None, None
-    if age < 0:
-        return None, None
-    return "last_close", age
-
-
-def _kept_position_provenance(
-    source: str | None,
-    age: int | None,
-    net_qty: int,
-    existing: dict[str, Any] | None,
-) -> tuple[str | None, int | None]:
-    """Keep the last-close marker only while the open position has no live price."""
-    if net_qty == 0 or source == "ltp":
-        return None, None
-    if source == "last_close" and age is not None:
-        return source, age
-    if existing is None:
-        return None, None
-    previous = existing.get("price_source")
-    previous_age = existing.get("price_age_s")
-    if previous == "last_close" and previous_age is not None:
-        return "last_close", int(previous_age)
-    return None, None
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) and number > 0 else None

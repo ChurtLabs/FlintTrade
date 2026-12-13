@@ -5,7 +5,7 @@
  * Verifies rendering, form elements, buy/sell toggle, and capital calculator.
  */
 
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, within, act, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { setInstrumentLotRows } from "@/lib/instrumentLots";
@@ -56,6 +56,10 @@ const mockOpenPositions = vi.hoisted(() => ({
   }>,
 }));
 
+const mockOrderPadPracticeExits = vi.hoisted(() => ({ exits: [] as unknown[] }));
+vi.mock("@/hooks/usePracticeExits", () => ({
+  usePracticeExits: () => ({ exits: mockOrderPadPracticeExits.exits, refetch: () => Promise.resolve() }),
+}));
 vi.mock("@/hooks/usePositions", () => ({
   usePositions: () => ({ data: mockOpenPositions.rows, isFetching: false }),
 }));
@@ -106,6 +110,7 @@ vi.mock("jotai", async () => {
 // ---------------------------------------------------------------------------
 
 import OrderPadWidget, { stepQuantityOnLotGrid } from "../OrderPadWidget";
+import { practiceRefusal } from "@/lib/orderRules";
 import { OrderApiError, placeOrder, getPositionbook, getSymbol, searchSymbol } from "@/services/api";
 import { OrderPreflightRefusal } from "@/services/orderPreflightRefusal";
 import { useOperatorSignalStore } from "@/stores/operatorSignalStore";
@@ -726,6 +731,36 @@ describe("OrderPadWidget", () => {
     expect(acknowledgement).not.toHaveTextContent(/closed|filled/i);
   });
 
+  describe("Practice exits", () => {
+    const held = { symbol: "NIFTY", exchange: "NSE", product: "MIS", quantity: 4, averagePrice: 100, ltp: 101, pnl: 0, pnlPercent: 0 };
+
+    afterEach(() => {
+      mockOrderPadPracticeExits.exits = [];
+      mockOpenPositions.rows = [];
+    });
+
+    it("shows the exit on the open Practice position and offers to edit it", () => {
+      act(() => useModeStore.setState({ mode: "practice" }));
+      mockOpenPositions.rows = [held];
+      mockOrderPadPracticeExits.exits = [{
+        exit_id: "E1", scope: "leg", legs: [{ symbol: "NIFTY", exchange: "NSE", product: "MIS" }],
+        stop: 95, target: null, trail: 2, status: "ACTIVE", reason: null, trigger_value: null,
+        exit_order_ids: [], created_at: "", updated_at: "", side: "LONG", effective_stop: 99, best_price: 101,
+      }];
+      render(<OrderPadWidget {...makeWidgetPanelProps({ params: { symbol: "NIFTY", exchange: "NSE", product: "MIS" } })} />);
+      const row = screen.getByTestId("orderpad-practice-exits");
+      expect(row).toHaveTextContent("SL 95.00 · Trail 2.00 (stop now 99.00)");
+      expect(within(row).getByRole("button", { name: "Edit exits for NIFTY" })).toBeInTheDocument();
+    });
+
+    it("has no exits row in Live", () => {
+      act(() => useModeStore.setState({ mode: "live" }));
+      mockOpenPositions.rows = [held];
+      render(<OrderPadWidget {...makeWidgetPanelProps({ params: { symbol: "NIFTY", exchange: "NSE", product: "MIS" } })} />);
+      expect(screen.queryByTestId("orderpad-practice-exits")).not.toBeInTheDocument();
+    });
+  });
+
   describe("Exit now ticket", () => {
     const held = (quantity: number) => ({
       symbol: "NIFTY", exchange: "NSE", product: "MIS", quantity, averagePrice: 100, ltp: 101, pnl: 0, pnlPercent: 0,
@@ -741,6 +776,24 @@ describe("OrderPadWidget", () => {
       fireEvent.change(screen.getByLabelText("Quantity"), { target: { value: String(quantity) } });
       fireEvent.change(document.getElementById("orderpad-price") as HTMLInputElement, { target: { value: "101" } });
     };
+
+    it("keeps the prefilled position size when the lot lookup lands", async () => {
+      mockGetSymbol.mockResolvedValue({
+        symbol: "NIFTY", name: "NIFTY", exchange: "NSE", instrumenttype: "FUTIDX", lotsize: 75, tick_size: 0.05,
+      });
+      render(<OrderPadWidget {...exitTicket(150)} />);
+      await screen.findByText("Lot 75 · Max 1,800 per order");
+      expect(Number((screen.getByLabelText("Quantity") as HTMLInputElement).value)).toBe(150);
+    });
+
+    it("fills one lot on a plain ticket when the lot lookup lands", async () => {
+      mockGetSymbol.mockResolvedValue({
+        symbol: "NIFTY", name: "NIFTY", exchange: "NSE", instrumenttype: "FUTIDX", lotsize: 75, tick_size: 0.05,
+      });
+      render(<OrderPadWidget {...makeWidgetPanelProps({ params: { symbol: "NIFTY", exchange: "NSE" } })} />);
+      await screen.findByText("Lot 75 · Max 1,800 per order");
+      expect(Number((screen.getByLabelText("Quantity") as HTMLInputElement).value)).toBe(75);
+    });
 
     it("caps the quantity at the open position and says so", async () => {
       mockOpenPositions.rows = [held(4)];
@@ -959,6 +1012,28 @@ describe("OrderPadWidget", () => {
     expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
   });
 
+  it("shows the Practice no-live-price refusal inside the review dialog", async () => {
+    selectedMode.current = "practice";
+    const refusal = practiceRefusal("practice_no_live_price", "NIFTY");
+    mockPlaceOrder.mockRejectedValueOnce(new OrderApiError(
+      refusal,
+      400,
+      { status: "error", message: refusal },
+    ));
+    render(<OrderPadWidget {...defaultProps} />);
+    await screen.findByText("Lot 1 · Max 1,800 per order");
+    fireEvent.click(screen.getByRole("button", { name: /practice buy/i }));
+    fireEvent.click(await screen.findByRole("button", {
+      name: /confirm (simulated practice|example) order/i,
+    }));
+
+    const dialog = screen.getByRole("dialog");
+    const line = await within(dialog).findByRole("alert");
+    expect(line).toHaveTextContent("No live price for NIFTY. Connect a broker.");
+    expect(line).not.toHaveTextContent("{symbol}");
+    expect(screen.queryByTestId("order-pad-status-unknown")).not.toBeInTheDocument();
+  });
+
   // ── Lost submits: one request per intent, locked until a read settles it ──
 
   const LOST_SUBMITS: [string, () => Error][] = [
@@ -1048,7 +1123,7 @@ describe("OrderPadWidget", () => {
     render(<OrderPadWidget {...defaultProps} />);
     await screen.findByText("Lot 1 · Max 1,800 per order");
     await reviewAndConfirmPractice();
-    expect(await screen.findByRole("alert")).toHaveTextContent("Practice order rejected");
+    expect(await within(screen.getByRole("dialog")).findByRole("alert")).toHaveTextContent("Practice order rejected");
     expect(screen.queryByTestId("order-pad-status-unknown")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /practice buy/i })).not.toBeDisabled();
   });
@@ -1069,7 +1144,7 @@ describe("OrderPadWidget", () => {
     render(<OrderPadWidget {...defaultProps} />);
     await screen.findByText("Lot 1 · Max 1,800 per order");
     await reviewAndConfirmPractice(/practice buy/i);
-    expect(await screen.findByRole("alert")).toHaveTextContent(
+    expect(await within(screen.getByRole("dialog")).findByRole("alert")).toHaveTextContent(
       "Not placed. GTT orders aren't supported right now.",
     );
   });
@@ -1082,7 +1157,7 @@ describe("OrderPadWidget", () => {
     render(<OrderPadWidget {...defaultProps} />);
     await screen.findByText("Lot 1 · Max 1,800 per order");
     await reviewAndConfirmPractice(/practice buy/i);
-    expect(await screen.findByRole("alert")).toHaveTextContent(
+    expect(await within(screen.getByRole("dialog")).findByRole("alert")).toHaveTextContent(
       "Not placed. Broker orders for NIFTY are unavailable. Reconcile them before another exit.",
     );
   });
@@ -1491,24 +1566,36 @@ describe("OrderPadWidget F&O lot-size validation", () => {
     expect(mockPlaceOrder).not.toHaveBeenCalled();
   });
 
-  it("warns above the SENSEX freeze value and still opens the review", async () => {
+  it.each([
+    ["SENSEX26DEC85000CE", "SENSEX", 20, 1000, "1,000", "OPTIDX"],
+    ["SENSEX26DECFUT", "SENSEX", 20, 500, "500", "FUTIDX"],
+    ["BANKEX26DEC60000CE", "BANKEX", 30, 900, "900", "OPTIDX"],
+    ["BANKEX26DECFUT", "BANKEX", 30, 600, "600", "FUTIDX"],
+    ["SENSEX5026DEC30000CE", "SENSEX50", 75, 1800, "1,800", "OPTIDX"],
+    ["SENSEX5026DECFUT", "SENSEX50", 75, 1800, "1,800", "FUTIDX"],
+  ])("refuses %s one lot above the BSE freeze value and reviews it at the limit", async (
+    symbol, name, lot, limit, shown, type,
+  ) => {
     mockGetSymbol.mockResolvedValue({
-      symbol: "SENSEX26DEC85000CE", name: "SENSEX", exchange: "BFO",
-      instrumenttype: "OPTIDX", lotsize: 20, tick_size: 0.05,
+      symbol, name, exchange: "BFO", instrumenttype: type, lotsize: lot, tick_size: 0.05,
     });
     render(<OrderPadWidget {...makeWidgetPanelProps({
-      params: { symbol: "SENSEX26DEC85000CE", exchange: "BFO" },
+      params: { symbol, exchange: "BFO" },
     })} />);
-    await screen.findByText("Lot: 20");
+    await screen.findByText(`Lot ${lot} · Max ${shown} per order`);
     fireEvent.click(screen.getByRole("radio", { name: "LIMIT" }));
     fireEvent.change(document.getElementById("orderpad-price") as HTMLInputElement, { target: { value: "200" } });
     const qtyInput = document.getElementById("orderpad-qty") as HTMLInputElement;
-    fireEvent.change(qtyInput, { target: { value: "1000" } });
-    expect(screen.queryByText(/may be 1,000 qty/)).not.toBeInTheDocument();
-    fireEvent.change(qtyInput, { target: { value: "1020" } });
-    expect(
-      await screen.findByText("Max per order for SENSEX may be 1,000 qty. Split if the broker rejects."),
-    ).toHaveAttribute("role", "status");
+
+    fireEvent.change(qtyInput, { target: { value: String(limit + lot) } });
+    fireEvent.click(screen.getByRole("button", { name: /practice buy/i }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(`Max ${shown} per order for ${name}. Place smaller orders.`);
+    expect(alert).toHaveClass("text-loss");
+    expect(screen.queryByRole("dialog", { name: /review practice order/i })).not.toBeInTheDocument();
+    expect(mockPlaceOrder).not.toHaveBeenCalled();
+
+    fireEvent.change(qtyInput, { target: { value: String(limit) } });
     fireEvent.click(screen.getByRole("button", { name: /practice buy/i }));
     expect(await screen.findByRole("dialog", { name: /review practice order/i })).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -1545,36 +1632,6 @@ describe("OrderPadWidget F&O lot-size validation", () => {
     expect(alert.className).not.toMatch(/truncate|line-clamp|overflow-hidden|text-ellipsis/);
     expect(alert.previousElementSibling).toHaveClass("grid", "grid-cols-2");
     expect(mockPlaceOrder).not.toHaveBeenCalled();
-  });
-
-  it("shows the BSE freeze warning on the reserved row and keeps the cap label visible", async () => {
-    mockGetSymbol.mockResolvedValue({
-      symbol: "SENSEX26NOV2680000CE", name: "SENSEX", exchange: "BFO",
-      instrumenttype: "OPTIDX", lotsize: 20, tick_size: 0.05,
-    });
-    render(<OrderPadWidget {...makeWidgetPanelProps({
-      params: { symbol: "SENSEX26NOV2680000CE", exchange: "BFO" },
-    })} />);
-    await screen.findByText("Lot: 20");
-    fireEvent.click(screen.getByRole("radio", { name: "LIMIT" }));
-    fireEvent.change(document.getElementById("orderpad-price") as HTMLInputElement, { target: { value: "200" } });
-    const hint = document.getElementById("orderpad-qty-hint") as HTMLElement;
-    const errorRow = document.getElementById("orderpad-qty-error") as HTMLElement;
-    expect(hint).toHaveClass("min-h-8", "text-xs", "leading-4", "text-text-muted");
-    expect(hint.className).not.toMatch(/truncate|line-clamp|overflow-hidden|text-ellipsis|whitespace-nowrap/);
-    expect(hint).not.toHaveAttribute("title");
-    fireEvent.change(document.getElementById("orderpad-qty") as HTMLInputElement, { target: { value: "1020" } });
-    const warning = "Max per order for SENSEX may be 1,000 qty. Split if the broker rejects.";
-    const status = await screen.findByText(warning);
-    expect(status).toBe(errorRow);
-    expect(status).toHaveAttribute("role", "status");
-    expect(status).toHaveClass("min-h-8", "text-xxs", "text-warning");
-    expect(status).not.toHaveClass("text-loss");
-    expect(status.className).not.toMatch(/truncate|line-clamp|overflow-hidden|text-ellipsis/);
-    expect(hint).toHaveTextContent("Lot: 20");
-    fireEvent.click(screen.getByRole("button", { name: /practice buy/i }));
-    expect(await screen.findByRole("dialog", { name: /review practice order/i })).toBeInTheDocument();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("uses the selected contract freeze quantity ahead of the index table", async () => {

@@ -23,12 +23,13 @@ import json
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime
 from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, Decimal, InvalidOperation
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from flinttrade_core.market_timezone import IST as _IST
 from flinttrade_core.symbol_utils import parse_option_symbol
 
 _TABLE_PATH = Path(__file__).parent / "data" / "order_rules.json"
@@ -86,7 +87,6 @@ _ORDER_TYPE_ALIASES = {
     "STOP_LOSS_MARKET": "SL-M",
 }
 _PAISA = Decimal("0.05")
-_IST = timezone(timedelta(hours=5, minutes=30))
 
 
 def ist_now() -> datetime:
@@ -221,6 +221,19 @@ def load_rules() -> tuple[OrderRule, ...]:
             )
         )
     return tuple(rows)
+
+
+@lru_cache(maxsize=1)
+def table_messages() -> Mapping[str, str]:
+    """Operator sentences kept in the table next to the rules."""
+    return json.loads(_TABLE_PATH.read_text(encoding="utf-8"))["messages"]
+
+
+def practice_refusal(key: str, symbol: object) -> str:
+    """Fill a Practice refusal from the table with the contract's display name."""
+    messages = table_messages()
+    name = str(symbol or "").strip().upper() or messages["practice_symbol_fallback"]
+    return messages[key].format(symbol=name)
 
 
 def table_path() -> Path:

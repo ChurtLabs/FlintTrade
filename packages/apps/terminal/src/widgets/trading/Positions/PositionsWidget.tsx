@@ -51,7 +51,7 @@
  * the figures are frozen and when.
  */
 
-import { useMemo, useState, useCallback, useEffect, useRef, memo } from "react";
+import { Fragment, useMemo, useState, useCallback, useEffect, useId, useRef, memo } from "react";
 import {
   Clock,
   Layers,
@@ -60,6 +60,7 @@ import {
   SquareX,
   AlertTriangle,
   Loader2,
+  ShieldCheck,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -159,6 +160,7 @@ import {
 } from "./positionBook";
 import { SAMPLE_POSITION_BOOK } from "./sampleBook";
 import { StopLossNotFilledChip as SharedStopLossNotFilledChip } from "@/components/orders/StopLossNotFilledChip";
+import { openTicket, TICKET_CLOSED_EVENT, type TicketClosedDetail } from "@/lib/ticketClosed";
 import { contractKeyOf, exitNowTicket, exitTicketQuote, openExitTicket, stopLossNotFilledKeys } from "@/lib/stopLossState";
 import {
   instrumentKind,
@@ -168,6 +170,9 @@ import {
   optionExitConfirmLine,
   optionExitLimitPrice,
 } from "@/lib/orderRules";
+import { PracticeExitDialog, type PracticeExitTarget } from "./PracticeExitDialog";
+import { PracticeExitPriceRelay, useFiredExitNotices, usePracticeExits } from "@/hooks/usePracticeExits";
+import { describeExit, legExitFor, positionExitFor } from "@/lib/practiceExits";
 import NetPositionView from "./NetPositionView";
 import HeatMapView, {
   GROUP_LABELS,
@@ -480,6 +485,65 @@ function openPositionExitTicket(position: PositionRow): void {
   if (ticket) openExitTicket(ticket);
 }
 
+const PRACTICE_EXIT_NO_LIVE_PRICE = "practice_exit_no_live_price";
+
+function orderErrorCode(err: unknown): string | undefined {
+  if (!err || typeof err !== "object" || !("body" in err)) return undefined;
+  const body = err.body;
+  if (!body || typeof body !== "object" || !("code" in body)) return undefined;
+  return typeof body.code === "string" ? body.code : undefined;
+}
+
+function needsLimitExit(err: unknown): boolean {
+  return orderErrorCode(err) === PRACTICE_EXIT_NO_LIVE_PRICE;
+}
+
+function CloseRefusalLine({ refusal, onOpen }: {
+  refusal: { position: PositionRow; message: string };
+  onOpen: () => void;
+}) {
+  return (
+    <span
+      className="flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1"
+      data-testid={"close-refusal-" + refusal.position.symbol}
+    >
+      <OutcomeCopy message={refusal.message} />
+      <LimitExitButton position={refusal.position} onOpen={onOpen} />
+    </span>
+  );
+}
+
+function LimitExitButton({ position, onOpen, returnsFocus = false, onTicketOpened, dialog = false }: {
+  position: PositionRow;
+  onOpen?: () => void;
+  /** The Square off and Exit all dialogs use the 28px control height. */
+  dialog?: boolean;
+  onTicketOpened?: (openerId: string) => void;
+  /** Name this button in the open request so a ticket-closed signal can return focus to it. */
+  returnsFocus?: boolean;
+}) {
+  const id = useId();
+  return (
+    <Button
+      id={returnsFocus ? id : undefined}
+      size="sm"
+      variant="outline"
+      onClick={() => {
+        const ticket = exitNowTicket(position, null);
+        if (ticket && returnsFocus) {
+          openTicket(ticket, id);
+          onTicketOpened?.(id);
+        } else if (ticket) openExitTicket(ticket);
+        onOpen?.();
+      }}
+      aria-label={`Limit exit ${position.symbol}`}
+      className={cn(dialog ? "h-7" : "h-5", "shrink-0 px-1.5 text-xxs")}
+    >
+      Limit exit
+    </Button>
+  );
+}
+
 function SquareOffDialog({
   position,
   openingIdentity,
@@ -493,6 +557,7 @@ function SquareOffDialog({
 }: SquareOffDialogProps) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [limitExit, setLimitExit] = useState(false);
   const [note, setNote] = useState("");
   const [layaNotice, setLayaNotice] = useState<LayaNotice | null>(null);
 
@@ -524,6 +589,7 @@ function SquareOffDialog({
     if (!mutationIdentity) return;
     setIsSubmitting(true);
     setErrorMsg(null);
+    setLimitExit(false);
     setLayaNotice(null);
     try {
       // Same place route as the Order Pad: Laya, then SafetySystem on Live
@@ -566,6 +632,7 @@ function SquareOffDialog({
         // message tells the operator exactly what blocked the square-off.
         setLayaNotice(null);
         setErrorMsg(exitRequestErrorMessage(err));
+        setLimitExit(needsLimitExit(err));
       }
     } finally {
       setIsSubmitting(false);
@@ -632,11 +699,19 @@ function SquareOffDialog({
         )}
         <LayaAdmissionNotice notice={layaNotice} />
         {/* Reserved for the unknown line, so the dialog does not grow or jump. */}
-        <div className="h-6 min-w-0 overflow-hidden flex items-center" data-testid="square-off-outcome-slot">
+        <div
+          className={limitExit
+            ? "min-w-0 flex flex-wrap items-center gap-x-2 gap-y-1"
+            : "h-6 min-w-0 overflow-hidden flex items-center"}
+          data-testid="square-off-outcome-slot"
+        >
           {submitGuard.isUnknown(exitIntent(position).key) ? (
             <OrderStatusUnknownLine clip />
           ) : errorMsg ? (
-            <OutcomeCopy message={errorMsg} clip />
+            <span className={limitExit ? "contents" : "flex min-w-0 items-center gap-2"}>
+              <OutcomeCopy message={errorMsg} clip={!limitExit} />
+              {limitExit && <LimitExitButton position={position} onOpen={onClose} dialog />}
+            </span>
           ) : null}
         </div>
         {!canSubmit && (
@@ -672,6 +747,7 @@ interface ExitAllRowFailure {
   symbol: string;
   notice: LayaNotice | null;
   message: string;
+  limitExit?: PositionRow;
 }
 
 interface ExitAllDialogProps {
@@ -709,6 +785,20 @@ function ExitAllDialog({
   const [liveExitUnknown, setLiveExitUnknown] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [rowFailures, setRowFailures] = useState<ExitAllRowFailure[]>([]);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const ticketOpenerRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    function onTicketClosed(event: Event) {
+      const openerId = (event as CustomEvent<TicketClosedDetail>).detail?.openerId;
+      if (!openerId || openerId !== ticketOpenerRef.current) return;
+      ticketOpenerRef.current = null;
+      const opener = document.getElementById(openerId);
+      (opener ?? headingRef.current)?.focus();
+    }
+    window.addEventListener(TICKET_CLOSED_EVENT, onTicketClosed);
+    return () => window.removeEventListener(TICKET_CLOSED_EVENT, onTicketClosed);
+  }, []);
   const [submittedExits, setSubmittedExits] = useState<string[]>([]);
   const confirmed = confirmText.trim() === "EXIT";
   const openRows = positions.filter((row) => row.quantity !== 0);
@@ -813,6 +903,7 @@ function ExitAllDialog({
               message: notice
                 ? ""
                 : exitRequestErrorMessage(err),
+              ...(needsLimitExit(err) ? { limitExit: position } : {}),
             });
           }
         }
@@ -882,7 +973,7 @@ function ExitAllDialog({
     <Dialog open={open} onOpenChange={close}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Exit all positions?</DialogTitle>
+          <DialogTitle ref={headingRef} tabIndex={-1}>Exit all positions?</DialogTitle>
           <DialogDescription>
             {practice
               ? `This requests an opposite order for every open Practice position (${positionCount}). A refusal is shown on that row.`
@@ -924,12 +1015,22 @@ function ExitAllDialog({
           </p>
         )}
         {rowFailures.map((failure) => (
-          <div key={failure.key} className="space-y-0.5">
+          <div key={failure.key} className="space-y-0.5" data-testid={`exit-all-row-${failure.symbol}`}>
             <p className="text-xs font-medium text-text-primary">{failure.symbol}</p>
             {failure.notice ? (
               <LayaAdmissionNotice notice={failure.notice} />
             ) : (
-              <OutcomeCopy message={failure.message} />
+              <span className="flex min-w-0 items-center gap-2">
+                <OutcomeCopy message={failure.message} />
+                {failure.limitExit && <LimitExitButton
+                  position={failure.limitExit}
+                  dialog
+                  returnsFocus
+                  onTicketOpened={(openerId) => {
+                    ticketOpenerRef.current = openerId;
+                  }}
+                />}
+              </span>
             )}
           </div>
         ))}
@@ -1010,6 +1111,14 @@ function PositionsWidget(props: WidgetProps) {
   const [convertIntent, setConvertIntent] = useState<PositionActionIntent | null>(null);
   const [squareOffIntent, setSquareOffIntent] = useState<PositionActionIntent | null>(null);
   const [exitAllIntent, setExitAllIntent] = useState<ExitAllActionIntent | null>(null);
+  const practiceExitsEnabled = appMode === "practice" && accountReadsEnabled;
+  const { exits: practiceExits, refetch: refetchPracticeExits } = usePracticeExits(practiceExitsEnabled);
+  const [exitTarget, setExitTarget] = useState<PracticeExitTarget | null>(null);
+  const onPracticeExitsChanged = useCallback(() => {
+    void refetchPracticeExits();
+    void refetch();
+  }, [refetchPracticeExits, refetch]);
+  useFiredExitNotices(practiceExitsEnabled, onPracticeExitsChanged);
   const [unexpectedKeys, setUnexpectedKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [flipToast, setFlipToast] = useState<string | null>(null);
   const heldSignsRef = useRef<Map<string, 1 | -1>>(new Map());
@@ -1268,8 +1377,11 @@ function PositionsWidget(props: WidgetProps) {
 
   // ---- Table view ---------------------------------------------------------
 
+  const [closeRefusal, setCloseRefusal] = useState<{ key: string; position: PositionRow; message: string } | null>(null);
+
   const closeReduced = useCallback(async (position: PositionRow) => {
     if (contractHasOpenExit(position, orders) || position.quantity === 0) return;
+    setCloseRefusal(null);
     const product = squareOffProduct(position);
     if (!product || !isSquareOffAllowed()) return;
     const identity = captureAccountAuthority(readIdentityRef.current);
@@ -1306,20 +1418,16 @@ function PositionsWidget(props: WidgetProps) {
       refreshPositions(identity, getCurrentReadIdentity);
     } catch (err) {
       if (!accountAuthorityMatches(identity, getCurrentReadIdentity())) return;
-      const code = err && typeof err === "object" && "body" in err
-        && err.body && typeof err.body === "object" && "code" in err.body
-        && typeof err.body.code === "string"
-        ? err.body.code
-        : undefined;
-      emitNotification({
-        category: "alert",
-        title: "Exit request update",
-        body: orderRefusalMessage(
-          code,
-          position.symbol,
-          exitRequestErrorMessage(err),
-        ),
-      });
+      const message = orderRefusalMessage(
+        orderErrorCode(err),
+        position.symbol,
+        exitRequestErrorMessage(err),
+      );
+      if (needsLimitExit(err)) {
+        setCloseRefusal({ key: positionContractKey(position), position, message });
+        return;
+      }
+      emitNotification({ category: "alert", title: "Exit request update", body: message });
     }
   }, [appMode, getCurrentReadIdentity, isSquareOffAllowed, orders, refreshPositions, submitGuard]);
 
@@ -1352,6 +1460,26 @@ function PositionsWidget(props: WidgetProps) {
             Close
           </Button>
         )}
+        {canSquareOff && appMode === "practice" && position.quantity !== 0 && (() => {
+          const leg = { symbol: position.symbol, exchange: position.exchange, product: position.product || "MIS" };
+          const current = legExitFor(practiceExits, leg);
+          return (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setExitTarget({ scope: "leg", leg, quantity: position.quantity })}
+              aria-label={current ? `Edit exits for ${position.symbol}` : `Set exits for ${position.symbol}`}
+              title={current ? describeExit(current) : "Set a stop loss, target or trailing stop"}
+              data-testid="practice-exit-button"
+              className={cn(
+                "h-5 px-1.5 text-xxs gap-1 hover:bg-surface-hover",
+                current ? "text-accent" : "text-text-muted hover:text-text-primary",
+              )}
+            >
+              <ShieldCheck size={10} aria-hidden="true" /> {current ? "Exits on" : "Exits"}
+            </Button>
+          );
+        })()}
         {canSquareOff && position.quantity !== 0 && (
           <Button
             size="sm"
@@ -1395,6 +1523,7 @@ function PositionsWidget(props: WidgetProps) {
     closeReduced,
     isExplore,
     pendingExitKeys,
+    practiceExits,
     readIdentity,
     submitGuard,
     unexpectedKeys,
@@ -1421,9 +1550,12 @@ function PositionsWidget(props: WidgetProps) {
             {renderRowActions(row)}
           </span>
         ) : renderRowActions(row),
+        below: closeRefusal?.key === positionContractKey(row) ? (
+          <CloseRefusalLine refusal={closeRefusal} onOpen={() => setCloseRefusal(null)} />
+        ) : undefined,
       };
     }),
-    [cancelPendingExitKeys, highlightedKeys, renderRowActions, rows, stopNotFilledKeys, submitGuard],
+    [cancelPendingExitKeys, highlightedKeys, closeRefusal, renderRowActions, rows, stopNotFilledKeys, submitGuard],
   );
 
   const columns = useMemo<ColumnDef<SortedTableFeatures, PositionRow>[]>(
@@ -1663,6 +1795,28 @@ function PositionsWidget(props: WidgetProps) {
               </SelectContent>
             </Select>
           )}
+          {canSquareOff && appMode === "practice" && rows.some((row) => row.quantity !== 0) && (() => {
+            const legs = rows
+              .filter((row) => row.quantity !== 0)
+              .map((row) => ({ symbol: row.symbol, exchange: row.exchange, product: row.product || "MIS" }));
+            const current = positionExitFor(practiceExits, legs);
+            return (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => setExitTarget({ scope: "position", legs })}
+                aria-label={current ? "Edit exit on combined P&L" : "Set exit on combined P&L"}
+                title={current ? describeExit(current) : "Close every open position on a combined P&L level"}
+                data-testid="practice-position-exit-button"
+                className={cn(
+                  "h-5 px-1.5 text-xxs gap-1 hover:bg-surface-hover",
+                  current ? "text-accent" : "text-text-muted hover:text-text-primary",
+                )}
+              >
+                <ShieldCheck size={10} aria-hidden="true" /> {current ? "P&L exit on" : "P&L exit…"}
+              </Button>
+            );
+          })()}
           {canExitAll && rows.some((row) => row.quantity !== 0) && (
             <Button
               size="sm"
@@ -1850,8 +2004,8 @@ function PositionsWidget(props: WidgetProps) {
                 const key = positionRowKey(row.original);
                 const highlighted = highlightedKeys.has(key);
                 return (
+                <Fragment key={row.id}>
                 <TableRow
-                  key={row.id}
                   data-position-key={key}
                   data-highlighted={highlighted ? "true" : undefined}
                   className={`border-t border-border-subtle hover:bg-surface-hover/50 ${
@@ -1867,6 +2021,14 @@ function PositionsWidget(props: WidgetProps) {
                     </TableCell>
                   ))}
                 </TableRow>
+                {closeRefusal?.key === positionContractKey(row.original) && (
+                  <TableRow key={row.id + "-close-refusal"} className="border-0">
+                    <TableCell colSpan={row.getVisibleCells().length} className="px-2 pb-1 pt-0">
+                      <CloseRefusalLine refusal={closeRefusal} onOpen={() => setCloseRefusal(null)} />
+                    </TableCell>
+                  </TableRow>
+                )}
+                </Fragment>
                 );
               })}
             </TableBody>
@@ -1905,6 +2067,20 @@ function PositionsWidget(props: WidgetProps) {
           onClose={() => setSquareOffIntent(null)}
           onSquaredOff={(identity) => refreshPositions(identity, getCurrentReadIdentity)}
           submitGuard={submitGuard}
+        />
+      )}
+
+      {practiceExitsEnabled && (
+        <PracticeExitPriceRelay exits={practiceExits} onFired={onPracticeExitsChanged} />
+      )}
+      {exitTarget && (
+        <PracticeExitDialog
+          target={exitTarget}
+          existing={exitTarget.scope === "leg"
+            ? legExitFor(practiceExits, exitTarget.leg)
+            : positionExitFor(practiceExits, exitTarget.legs)}
+          onClose={() => setExitTarget(null)}
+          onChanged={onPracticeExitsChanged}
         />
       )}
 
