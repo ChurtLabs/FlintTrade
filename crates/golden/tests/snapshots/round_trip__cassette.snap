@@ -1,0 +1,125 @@
+---
+source: crates/golden/tests/round_trip.rs
+expression: "lines.join(\"\\n\")"
+---
+{
+  "seq": 0,
+  "at_ms": 0,
+  "type": "http",
+  "request": {
+    "method": "POST",
+    "path": "/api/auth/login",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "json": {
+        "password": "${secret:password}",
+        "username": "demo"
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": [
+        "application/json"
+      ],
+      "set-cookie": [
+        "session=${bind:cookie.session}; Path=/; HttpOnly"
+      ]
+    },
+    "body": {
+      "json": {
+        "logged_in_at": "<live>",
+        "token": "${bind:token}",
+        "user": "demo"
+      }
+    }
+  }
+}
+{
+  "seq": 1,
+  "at_ms": 0,
+  "type": "http",
+  "request": {
+    "method": "GET",
+    "path": "/api/me",
+    "headers": {
+      "authorization": "Bearer ${bind:token}",
+      "cookie": "session=${bind:cookie.session}; theme=dark"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": [
+        "application/json"
+      ]
+    },
+    "body": {
+      "json": {
+        "request": 1,
+        "server_time": "2026-12-13T09:15:00+05:30",
+        "user": "demo"
+      }
+    }
+  }
+}
+{
+  "seq": 2,
+  "at_ms": 0,
+  "type": "http",
+  "request": {
+    "method": "GET",
+    "path": "/api/quote",
+    "headers": {
+      "authorization": "Bearer ${bind:token}",
+      "cookie": "session=${bind:cookie.session}; theme=dark"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": [
+        "application/json"
+      ]
+    },
+    "body": {
+      "json": {
+        "ltp": "<live>",
+        "symbol": "NIFTY"
+      }
+    }
+  }
+}
+{
+  "seq": 3,
+  "at_ms": 0,
+  "type": "websocket",
+  "path": "/ws",
+  "frames": [
+    {
+      "dir": "client",
+      "at_ms": 0,
+      "body": {
+        "json": {
+          "subscribe": "NIFTY"
+        }
+      }
+    },
+    {
+      "dir": "server",
+      "at_ms": 0,
+      "body": {
+        "json": {
+          "ltp": "<live>",
+          "symbol": "NIFTY",
+          "ts": "<live>",
+          "type": "tick"
+        }
+      }
+    }
+  ],
+  "duration_ms": 0
+}
