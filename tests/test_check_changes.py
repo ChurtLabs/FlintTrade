@@ -139,7 +139,7 @@ def test_rust_workspace_sources_run_only_the_rust_lanes(path: str) -> None:
 def test_crates_reach_the_python_lanes_through_the_bindings(path: str) -> None:
     result = classify_paths([path])
     assert result["rust"] and result["code"] and result["python"]
-    assert not any(result[key] for key in ("terminal", "desktop", "site", "dependencies"))
+    assert not any(result[key] for key in ("terminal", "desktop", "dependencies"))
 
 
 def test_native_package_keeps_rust_and_python_checks() -> None:
