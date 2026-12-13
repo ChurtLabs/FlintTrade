@@ -33,7 +33,7 @@ cargo xtask check    # what CI runs: fmt, clippy, tests, cargo-deny, cargo-audit
 cargo xtask lint     # fmt --check and clippy only
 cargo xtask test     # cargo-nextest
 cargo xtask fmt      # format everything
-cargo xtask wasm     # build flinttrade-core for WebAssembly
+cargo xtask wasm     # build flinttrade-core for WebAssembly (run `rustup target add wasm32-unknown-unknown` once first)
 ```
 
 `cargo xtask check` needs `cargo-nextest`, `cargo-deny` and `cargo-audit` installed. CI runs the `rust-workspace` job in `test.yml` on any change under `crates/`, `apps/` or `xtask/`, and `supply-chain.yml` runs cargo-audit for the workspace with the reviewed allowlist in `supply-chain/cargo-audit-allowlist.yml`.
