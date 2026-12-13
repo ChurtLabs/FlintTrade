@@ -22,6 +22,7 @@
 pub mod codes;
 pub mod instrument;
 pub mod ist;
+pub mod options;
 pub mod orders;
 pub mod session;
 

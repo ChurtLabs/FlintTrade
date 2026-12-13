@@ -26,6 +26,9 @@ time = { version = "=0.3.55", default-features = false, features = ["std", "serd
 pyo3 = { version = "=0.30.1", features = ["abi3-py314"] }
 # Property tests only (dev-dependency); no fork or timeout, so no temp files.
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
+# An independent Black-76 price and implied-volatility reference (Jäckel's
+# "Let's be rational"), for flinttrade-core's tests only.
+implied-vol = { version = "=2.1.0", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

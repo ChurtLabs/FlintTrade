@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 19cced1242fccdd2ea104585a08de57fa7542ba1b066afea77d183afb8e5ddc3 # shrinks to legs = [Leg { kind: Call, side: Buy, quantity: 15, strike: 23400.0, entry_price: 346.75 }, Leg { kind: Call, side: Sell, quantity: 200, strike: 24100.0, entry_price: 0.0 }, Leg { kind: Call, side: Buy, quantity: 15, strike: 24200.0, entry_price: 0.0 }, Leg { kind: Call, side: Buy, quantity: 195, strike: 23900.0, entry_price: 227.18 }]
