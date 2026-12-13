@@ -17,7 +17,9 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 // The packaged bootstrap installs the prebuilt Rust extensions that ship beside
-// its resources only when they were built from the checkout's own Rust sources.
+// its resources. The shell checks out the exact commit they were built from, so
+// a wheel built from other sources, or no wheels at all, is a broken install;
+// only a developer build may start without them.
 const sourceResources = path.resolve(import.meta.dirname, "..", "resources", "bootstrap");
 const rootPackage = path.resolve(import.meta.dirname, "..", "..", "..", "..", "package.json");
 const pinnedPackageManager = (JSON.parse(readFileSync(rootPackage, "utf8")) as { packageManager: string })
@@ -166,13 +168,16 @@ exit 0
     return wheels;
   };
 
-  const runBootstrap = () => {
+  const runBootstrap = (development?: "0" | "1") => {
     rmSync(uvLog, { force: true });
     rmSync(pythonLog, { force: true });
     rmSync(path.join(candidate, ".venv"), { force: true, recursive: true });
     return spawnSync("/bin/sh", [script, candidate, uv, node, pnpm, tools, pinnedPnpmVersion], {
       encoding: "utf8",
-      env: { PATH: "/usr/bin:/bin" },
+      env: {
+        PATH: "/usr/bin:/bin",
+        ...(development === undefined ? {} : { FLINTTRADE_DESKTOP_DEVELOPMENT: development }),
+      },
     });
   };
 
@@ -204,22 +209,28 @@ exit 0
     expect(readdirSync(candidate).filter((entry) => entry.startsWith(".venv.flinttrade-"))).toEqual([]);
   });
 
-  it("skips an extension built from other Rust sources and still builds", () => {
-    writeBundle();
-    const changed = path.join(candidate, "crates", "core", "src", "lib.rs");
-    const original = readFileSync(changed);
-    writeFileSync(changed, "// a newer core\n");
-    try {
-      const result = runBootstrap();
-      expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
-      expect(result.stderr).toContain("flinttrade-native: this shell's prebuilt extension was built from other Rust sources");
-      const installs = pipInstalls();
-      expect(installs).toHaveLength(1);
-      expect(installs[0]).toContain("flinttrade_ticks-");
-    } finally {
-      writeFileSync(changed, original);
-    }
-  });
+  it.each(["0", "1"] as const)(
+    "refuses a checkout whose Rust sources differ from the ones the wheels were built from (developer build %s)",
+    (development) => {
+      writeBundle();
+      const changed = path.join(candidate, "crates", "core", "src", "lib.rs");
+      const original = readFileSync(changed);
+      writeFileSync(changed, "// a newer core\n");
+      try {
+        const result = runBootstrap(development);
+        expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(68);
+        expect(result.stderr).toContain("native wheel source mismatch (flinttrade-native)");
+        expect(result.stderr).toContain(
+          "FlintTrade install is broken: the app's Rust extensions do not match the FlintTrade release it runs.",
+        );
+        expect(pipInstalls()).toEqual([]);
+        expect(existsSync(path.join(candidate, ".venv"))).toBe(false);
+        expect(readdirSync(candidate).filter((entry) => entry.startsWith(".venv.flinttrade-"))).toEqual([]);
+      } finally {
+        writeFileSync(changed, original);
+      }
+    },
+  );
 
   it("refuses a bundled wheel that differs from the release record", () => {
     const wheels = writeBundle();
@@ -232,11 +243,27 @@ exit 0
     expect(readdirSync(candidate).filter((entry) => entry.startsWith(".venv.flinttrade-"))).toEqual([]);
   });
 
-  it("warns and builds without extensions when the app carries none", () => {
+  it.each([undefined, "0"] as const)(
+    "refuses to build when a release shell carries no extensions (developer flag %s)",
+    (development) => {
+      rmSync(path.join(resources, "native-wheels"), { force: true, recursive: true });
+      const result = runBootstrap(development);
+      expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(68);
+      expect(result.stderr).toContain(
+        "FlintTrade install is broken: the app carries no prebuilt Rust extensions. Reinstall the FlintTrade app.",
+      );
+      expect(pipInstalls()).toEqual([]);
+      expect(existsSync(path.join(candidate, ".venv"))).toBe(false);
+    },
+  );
+
+  it("warns and builds without extensions only in a developer build", () => {
     rmSync(path.join(resources, "native-wheels"), { force: true, recursive: true });
-    const result = runBootstrap();
+    const result = runBootstrap("1");
     expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
-    expect(result.stderr).toContain("carries no prebuilt Rust extensions");
+    expect(result.stderr).toContain(
+      "WARNING: this developer build of FlintTrade carries no prebuilt Rust extensions; the backend starts without them.",
+    );
     expect(pipInstalls()).toEqual([]);
   });
 });

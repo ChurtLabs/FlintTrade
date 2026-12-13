@@ -114,6 +114,10 @@
         "to": "install/flinttrade-install.ps1"
       },
       {
+        "from": "dist/source-ref.json",
+        "to": "source-ref.json"
+      },
+      {
         "from": "resources/icons/32x32.png",
         "to": "icons/tray.png"
       },

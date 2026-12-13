@@ -9,6 +9,7 @@ const rootIndex = process.argv.indexOf("--root");
 const manifestIndex = process.argv.indexOf("--manifest");
 const repositoryIndex = process.argv.indexOf("--repository");
 const branchIndex = process.argv.indexOf("--branch");
+const revisionIndex = process.argv.indexOf("--revision");
 const atomicHelperIndex = process.argv.indexOf("--atomic-helper");
 const atomicSha256Index = process.argv.indexOf("--atomic-sha256");
 const atomicProtocolIndex = process.argv.indexOf("--atomic-protocol");
@@ -17,6 +18,7 @@ const rootArgument = rootIndex < 0 ? undefined : process.argv[rootIndex + 1];
 const manifestArgument = manifestIndex < 0 ? undefined : process.argv[manifestIndex + 1];
 const repositoryArgument = repositoryIndex < 0 ? undefined : process.argv[repositoryIndex + 1];
 const branchArgument = branchIndex < 0 ? undefined : process.argv[branchIndex + 1];
+const revisionArgument = revisionIndex < 0 ? undefined : process.argv[revisionIndex + 1];
 const atomicHelperArgument = atomicHelperIndex < 0 ? undefined : process.argv[atomicHelperIndex + 1];
 const atomicSha256Argument = atomicSha256Index < 0 ? undefined : process.argv[atomicSha256Index + 1];
 const atomicProtocolArgument = atomicProtocolIndex < 0 ? undefined : process.argv[atomicProtocolIndex + 1];
@@ -29,12 +31,15 @@ if (
   !atomicHelperArgument ||
   !atomicSha256Argument ||
   !atomicProtocolArgument ||
+  !revisionArgument ||
+  !/^[0-9a-f]{40}$/.test(revisionArgument) ||
   !/^[0-9a-f]{64}$/.test(atomicSha256Argument) ||
   !["posix", "windows-source-fs"].includes(atomicProtocolArgument)
 ) {
   throw new Error(
     "usage: bootstrap-probe --root <clean-root> --manifest <tool-manifest.json> " +
-    "--atomic-helper <absolute-path> --atomic-sha256 <digest> --atomic-protocol <posix|windows-source-fs>",
+    "--atomic-helper <absolute-path> --atomic-sha256 <digest> --atomic-protocol <posix|windows-source-fs> " +
+    "--revision <commit>",
   );
 }
 const root = path.resolve(rootArgument);
@@ -66,6 +71,8 @@ const controller = createFirstRunBootstrap({
     toolsRoot: path.join(root, "tools"),
     workspace: path.join(root, "workspace"),
   },
+  // The probe pins the exact commit to bootstrap, as the packaged shell does.
+  pinnedSource: { commit: revisionArgument, tag: null },
   platform: process.platform,
   singletonAuthorised: true,
   ...(repositoryArgument && branchArgument
@@ -73,7 +80,6 @@ const controller = createFirstRunBootstrap({
         repository: {
           archiveBaseUrl: "https://invalid.local/archive",
           branch: branchArgument,
-          commitMetadataUrl: "https://invalid.local/commit",
           gitUrl: path.resolve(repositoryArgument),
         },
       }

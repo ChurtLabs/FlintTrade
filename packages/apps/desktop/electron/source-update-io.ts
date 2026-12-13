@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 
-import { REPO_API_ROOT, REPO_ARCHIVE_ROOT, REPO_GIT_URL } from "../../../core/design-system/src/repository";
+import { REPO_ARCHIVE_ROOT, REPO_GIT_URL } from "../../../core/design-system/src/repository";
 import { redactBootstrapText, type BootstrapDependencies, type FileSystemIdentity } from "./bootstrap";
 import {
   CandidateHealthLeaseRetentionError,
@@ -31,15 +31,12 @@ import {
   type SourcePromotionFileSystem,
 } from "./source-promotion";
 import {
-  resolveExactSourceRevision,
   validateActiveSourceProvenance,
   type ActiveSourceIdentity,
-  type ExactSourceRevision,
   type ExpectedSourceProvenance,
   type SourceProvenanceRequest,
-  type SourceRevisionRepository,
-  type SourceRevisionRequest,
 } from "./source-provenance";
+import type { PinnedSourceRef } from "./source-ref";
 import type {
   SourceUpdateEvent,
   SourceUpdaterCleanupBoundary,
@@ -85,13 +82,16 @@ const EVENT_PHASES = new Set<SourceUpdateEvent["phase"]>([
   "update-unavailable",
 ]);
 
-export const FLINTTRADE_SOURCE_REPOSITORY: Readonly<SourceRevisionRepository> = Object.freeze({
+/**
+ * Where the managed source comes from. `branch` is only the history a clone
+ * carries and the branch configuration the hardened inspection expects; the
+ * revision is always the exact commit the shell was built from.
+ */
+export const FLINTTRADE_SOURCE_REPOSITORY = Object.freeze({
   archiveAllowedHosts: Object.freeze(["codeload.github.com"]),
   archiveBaseUrl: REPO_ARCHIVE_ROOT,
   branch: "main",
-  commitMetadataUrl: `${REPO_API_ROOT}/commits/main`,
   gitOrigin: REPO_GIT_URL,
-  metadataAllowedHosts: Object.freeze(["api.github.com"]),
 });
 
 type LeaseState =
@@ -184,12 +184,10 @@ export interface SourceUpdaterProvenanceOptions {
   validate?: ProvenanceImplementation;
 }
 
-type RevisionImplementation = (request: SourceRevisionRequest) => Promise<ExactSourceRevision>;
 
 export interface SourceUpdaterRevisionResolverOptions {
-  dependencies: Pick<BootstrapDependencies, "command" | "download">;
-  platform: NodeJS.Platform;
-  resolve?: RevisionImplementation;
+  /** The commit this shell was built from, or why it could not be read. */
+  pinnedSource: PinnedSourceRef | { error: string };
 }
 
 function cancellation(message: string): DOMException {
@@ -1667,18 +1665,20 @@ export function createSourceUpdaterProvenance(
   };
 }
 
+/**
+ * The source updater's only target is the commit this shell was built from. It
+ * never asks the network for a branch head: an installed app moves to newer
+ * source only by updating itself to a release that records a newer commit.
+ */
 export function createSourceUpdaterRevisionResolver(
   options: SourceUpdaterRevisionResolverOptions,
 ): SourceUpdaterRevisionBoundary {
-  const resolve = options.resolve ?? resolveExactSourceRevision;
+  const pinned = options.pinnedSource;
   return {
-    resolve(signal) {
-      return resolve({
-        dependencies: options.dependencies,
-        platform: options.platform,
-        repository: FLINTTRADE_SOURCE_REPOSITORY,
-        signal,
-      });
+    async resolve(signal) {
+      if (signal.aborted) throw cancellation("Source revision resolution was cancelled.");
+      if ("error" in pinned) throw new Error(pinned.error);
+      return { provenance: "git", revision: pinned.commit };
     },
   };
 }

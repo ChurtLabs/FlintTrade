@@ -66,6 +66,22 @@ const repositoryIndex = process.argv.indexOf("--repository");
 const branchIndex = process.argv.indexOf("--branch");
 const repository = repositoryIndex < 0 ? null : process.argv[repositoryIndex + 1];
 const branch = branchIndex < 0 ? null : process.argv[branchIndex + 1];
+// The probe bootstraps one exact commit, as the packaged shell does: --revision,
+// else the head of --branch in --repository, else this checkout's HEAD.
+const revisionIndex = process.argv.indexOf("--revision");
+const revision = revisionIndex >= 0
+  ? process.argv[revisionIndex + 1]
+  : (() => {
+      const resolved = spawnSync(
+        "git",
+        repository && branch
+          ? ["-C", path.resolve(repository), "rev-parse", "--verify", `refs/heads/${branch}^{commit}`]
+          : ["-C", packageRoot, "rev-parse", "--verify", "HEAD^{commit}"],
+        { encoding: "utf8" },
+      );
+      if (resolved.status !== 0) throw new Error("Bootstrap probe could not resolve the commit to bootstrap.");
+      return resolved.stdout.trim();
+    })();
 const output = path.join(root, "bootstrap-probe.mjs");
 await build({
   bundle: true,
@@ -97,6 +113,7 @@ if (process.platform === "win32") {
     path.join(nativeRoot, "flinttrade-job-supervisor.exe"),
   );
 }
+probeArgs.push("--revision", revision);
 if (repository && branch) probeArgs.push("--repository", repository, "--branch", branch);
 const result = spawnSync(
   process.execPath,

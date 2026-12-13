@@ -141,7 +141,8 @@ describe("UpdatesSection state", () => {
     expect(screen.getByRole("heading", { name: "Electron shell" })).toBeInTheDocument();
     expect(await screen.findByText(SOURCE_CURRENT.slice(0, 12))).toHaveAttribute("title", SOURCE_CURRENT);
     expect(screen.getByText("v0.6.0-beta.13")).toBeInTheDocument();
-    expect(screen.getByText(/stages a sibling checkout, builds the terminal, and verifies isolated health/i)).toBeInTheDocument();
+    expect(screen.getByText(/stages a sibling checkout of that exact commit, builds the terminal, and verifies isolated health/i)).toBeInTheDocument();
+    expect(screen.getByText(/follows the FlintTrade release this app was installed with/i)).toBeInTheDocument();
     expect(screen.getByText(/packaged installer handoff/i)).toBeInTheDocument();
     expect(mockGetUpdateState).toHaveBeenCalledWith("source");
     expect(mockGetUpdateState).toHaveBeenCalledWith("shell");
@@ -221,7 +222,7 @@ describe("UpdatesSection state", () => {
 });
 
 describe("UpdatesSection source/runtime flow", () => {
-  it("checks trusted main, then stages, builds, health-checks and restarts", async () => {
+  it("checks the release source, then stages, builds, health-checks and restarts", async () => {
     mockCheckSource.mockResolvedValue(
       snapshot("source", "available", {
         attempt: 1,
@@ -276,14 +277,14 @@ describe("UpdatesSection source/runtime flow", () => {
   });
 
   it("surfaces a redacted check failure and allows retry", async () => {
-    mockCheckSource.mockRejectedValueOnce(new Error("Could not resolve trusted main."));
+    mockCheckSource.mockRejectedValueOnce(new Error("Could not read the source this app was built from."));
     const user = userEvent.setup();
     render(<UpdatesSection />);
     await screen.findByText(SOURCE_CURRENT.slice(0, 12));
 
     await user.click(screen.getByRole("button", { name: "Check source update" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Could not resolve trusted main.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not read the source this app was built from.");
     expect(screen.getByRole("button", { name: "Check source update" })).toBeEnabled();
   });
 

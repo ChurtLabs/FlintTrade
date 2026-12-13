@@ -475,8 +475,9 @@ tools_python_canonical=$(CDPATH= cd "$tools/python" 2>/dev/null && pwd -P) || {
 "$uv" venv --relocatable --python 3.14.8 "$staging_virtual_environment" \
   --no-project --no-config --managed-python --directory "$candidate"
 # A user's machine has no Rust compiler, so the two Rust extensions are never
-# built here. The release ships prebuilt abi3 wheels beside these resources;
-# install the ones built from exactly this checkout's Rust sources.
+# built here. The release ships prebuilt abi3 wheels beside these resources,
+# built from the same commit the shell checks out (source-ref.json). Install
+# them; a wheel built from other sources means the install is broken.
 "$uv" sync --frozen --all-packages --no-install-package flinttrade-ticks --no-install-package flinttrade-native \
   --no-config --managed-python --directory "$candidate" --project "$candidate" --no-build-package growwapi
 
@@ -490,11 +491,19 @@ if [ -e "$native_resources" ] || [ -L "$native_resources" ]; then
   fi
   printf 'FLINTTRADE_BOOTSTRAP_PHASE\tsyncing-python\t60\tInstalling the prebuilt Rust extensions\n'
   native_selection="$swap_parent/native-selection"
+  native_status=0
   "$staged_python" -I -S "$native_helper" select --manifest "$native_manifest" --source-root "$candidate" \
-    > "$native_selection" || {
+    > "$native_selection" || native_status=$?
+  if [ "$native_status" -eq 3 ]; then
+    rm -f -- "$native_selection"
+    printf '%s\n' "FlintTrade install is broken: the app's Rust extensions do not match the FlintTrade release it runs. Reinstall the FlintTrade app." >&2
+    exit 68
+  fi
+  if [ "$native_status" -ne 0 ]; then
+    rm -f -- "$native_selection"
     printf '%s\n' "Refusing the bundled Rust extensions because they failed verification." >&2
     exit 68
-  }
+  fi
   while IFS= read -r native_package; do
     [ -n "$native_package" ] || continue
     "$uv" pip install --python "$staged_python" --no-deps --no-index --offline --no-config "$native_package"
@@ -504,8 +513,13 @@ if [ -e "$native_resources" ] || [ -L "$native_resources" ]; then
     printf '%s\n' "Refusing the installed Rust extensions because they do not import." >&2
     exit 68
   }
+elif [ "${FLINTTRADE_DESKTOP_DEVELOPMENT-}" = 1 ]; then
+  # Only a developer build of the shell, run from a source checkout, may start
+  # the backend without the extensions.
+  printf '%s\n' "WARNING: this developer build of FlintTrade carries no prebuilt Rust extensions; the backend starts without them." >&2
 else
-  printf '%s\n' "WARNING: this FlintTrade app carries no prebuilt Rust extensions; the backend starts without them." >&2
+  printf '%s\n' "FlintTrade install is broken: the app carries no prebuilt Rust extensions. Reinstall the FlintTrade app." >&2
+  exit 68
 fi
 
 if [ -L "$staging_virtual_environment" ] ||

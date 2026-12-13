@@ -6,10 +6,13 @@ FlintTrade's Python backend imports two Rust extensions built with maturin:
 release workflow builds one abi3 wheel of each for the shell's platform and
 ships them beside the bootstrap resources, in ``native-wheels/``.
 
-The shell builds whatever source it acquires, which can be newer than the shell.
-Each wheel is therefore bound to a digest of the Rust and Python inputs it was
-built from. The bootstrap installs a wheel only when the checkout's inputs give
-the same digest, so a wheel never runs against sources it was not built from.
+The shell checks out exactly the FlintTrade commit it was built from
+(``source-ref.json``), and release CI builds the wheels from that same commit.
+Each wheel is bound to a digest of the Rust and Python inputs it was built from,
+and the bootstrap installs it only when the checkout's inputs give the same
+digest, so a wheel never runs against sources it was not built from. Because the
+source is pinned, a digest that does not match means the install is broken, and
+the bootstrap stops rather than starting the backend without the extensions.
 
 Subcommands:
 
@@ -17,9 +20,9 @@ Subcommands:
 ``select``    (bootstrap) print the verified wheel paths to install, one per line.
 ``check``     (bootstrap) import every module whose wheel ``select`` would install.
 
-Exit status: 0 success, 2 a manifest or wheel failed verification (the bootstrap
-stops), 64 usage error. A package whose inputs do not match is reported on
-stderr and skipped, not treated as an error.
+Exit status: 0 success, 2 a manifest or wheel failed verification, 3 a wheel was
+built from other sources than the checkout (both stop the bootstrap), 64 usage
+error.
 
 Deliberately carries NO shebang and stays non-executable: every caller spawns it
 with an explicit interpreter (the staged virtual environment's Python with
@@ -81,6 +84,16 @@ _DIGEST = re.compile(r"^[0-9a-f]{64}$")
 
 class VerificationError(Exception):
     """A manifest or wheel is not what the release recorded."""
+
+
+class SourceMismatchError(Exception):
+    """A wheel was built from other Rust sources than the checkout it would run with."""
+
+
+SOURCE_MISMATCH_MESSAGE = (
+    "this FlintTrade install is broken: its prebuilt Rust extensions were built from other sources "
+    "than the FlintTrade release it runs. Reinstall the FlintTrade app."
+)
 
 
 def _normalised_bytes(path: Path) -> bytes:
@@ -213,8 +226,9 @@ def _load_manifest(path: Path) -> list[dict[str, str]]:
 
 
 def select(manifest_path: Path, source_root: Path) -> list[tuple[dict[str, str], Path]]:
-    """Return the verified wheels whose inputs match the checkout under ``source_root``."""
+    """Return every verified wheel; each must be built from the checkout under ``source_root``."""
     selected: list[tuple[dict[str, str], Path]] = []
+    mismatched: list[str] = []
     for entry in _load_manifest(manifest_path):
         wheel = manifest_path.parent / entry["file"]
         try:
@@ -226,13 +240,11 @@ def select(manifest_path: Path, source_root: Path) -> list[tuple[dict[str, str],
         if _file_sha256(wheel) != entry["sha256"]:
             raise VerificationError(f"{entry['name']}: the bundled wheel does not match its recorded SHA-256")
         if inputs_digest(source_root, entry["name"]) != entry["inputsDigest"]:
-            print(
-                f"{entry['name']}: this shell's prebuilt extension was built from other Rust sources "
-                "than this checkout, so it is not installed. Update the FlintTrade app to get a matching one.",
-                file=sys.stderr,
-            )
+            mismatched.append(entry["name"])
             continue
         selected.append((entry, wheel))
+    if mismatched:
+        raise SourceMismatchError(", ".join(mismatched))
     return selected
 
 
@@ -260,6 +272,9 @@ def _main(argv: list[str]) -> int:
     except VerificationError as error:
         print(f"native wheel verification failed: {error}", file=sys.stderr)
         return 2
+    except SourceMismatchError as error:
+        print(f"native wheel source mismatch ({error}): {SOURCE_MISMATCH_MESSAGE}", file=sys.stderr)
+        return 3
     if arguments.command == "select":
         for _entry, wheel in chosen:
             print(wheel.resolve())

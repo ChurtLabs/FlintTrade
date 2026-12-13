@@ -2,8 +2,9 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 
-import { REPO_API_ROOT, REPO_ARCHIVE_ROOT, REPO_GIT_URL, isAcceptedGitUrl } from "../../../core/design-system/src/repository";
+import { REPO_ARCHIVE_ROOT, REPO_GIT_URL, isAcceptedGitUrl } from "../../../core/design-system/src/repository";
 import type { DesktopPaths } from "./paths";
+import { MISSING_SOURCE_REF_MESSAGE, describePinnedSourceRef, type PinnedSourceRef } from "./source-ref";
 import { inspectHardenedGitCheckout } from "./git-source-inspection";
 import {
   createSourceOperationCoordinator,
@@ -16,7 +17,6 @@ import type { BootstrapPhase, createBootstrapState } from "./state";
 export const BOOTSTRAP_MARKER = ".flinttrade-bootstrap-complete.json";
 export const SOURCE_INPUTS_RECORD = ".flinttrade-source-inputs.json";
 const REPOSITORY_URL = REPO_GIT_URL;
-const MAIN_COMMIT_URL = `${REPO_API_ROOT}/commits/main`;
 const ARCHIVE_BASE_URL = REPO_ARCHIVE_ROOT;
 const COMMIT_PATTERN = /^[0-9a-f]{40}$/;
 const DIGEST_PATTERN = /^[0-9a-f]{64}$/;
@@ -193,6 +193,13 @@ export interface BootstrapOptions {
   bootIdentity: string;
   bootstrapResources: string;
   dependencies: BootstrapDependencies;
+  /**
+   * A developer build of the shell (bundle-electron.mjs --dev). Only then may a
+   * shell that carries no prebuilt Rust extensions build its source without
+   * them. Never set for a packaged release.
+   */
+  developmentBuild?: boolean;
+  /** The exact revision of an update candidate; set by the source updater only. */
   expectedRevision?: string;
   heartbeatIntervalMs?: number;
   manifest: BootstrapToolManifest;
@@ -202,10 +209,17 @@ export interface BootstrapOptions {
   platform: NodeJS.Platform;
   singletonAuthorised: boolean;
   operationCoordinator?: SourceOperationCoordinator;
+  /**
+   * The FlintTrade commit this shell was built from (resources/source-ref.json).
+   * First launch checks out exactly this commit; there is no branch fallback.
+   */
+  pinnedSource?: PinnedSourceRef;
+  /** Why the shell could not read its recorded source; first launch fails with it. */
+  pinnedSourceError?: string;
   repository?: {
     archiveBaseUrl: string;
+    /** Transport only: the branch whose history is cloned before the exact commit is checked out. */
     branch: string;
-    commitMetadataUrl: string;
     gitUrl: string;
   };
   state: ReturnType<typeof createBootstrapState>;
@@ -320,13 +334,6 @@ interface ToolVerificationMarker {
 
 const TOOL_VERIFICATION_MARKER = ".flinttrade-tool-verified.json";
 
-const metadataPolicy: DownloadPolicy = Object.freeze({
-  allowedHosts: ["api.github.com"],
-  idleTimeoutMs: 30_000,
-  label: "GitHub commit metadata",
-  maxBytes: 1024 * 1024,
-  totalTimeoutMs: 2 * 60_000,
-});
 const sourceArchivePolicy: DownloadPolicy = Object.freeze({
   allowedHosts: ["codeload.github.com"],
   idleTimeoutMs: 60_000,
@@ -457,10 +464,13 @@ export function createFirstRunBootstrap(options: BootstrapOptions) {
     Object.freeze({
       archiveBaseUrl: ARCHIVE_BASE_URL,
       branch: "main",
-      commitMetadataUrl: MAIN_COMMIT_URL,
       gitUrl: REPOSITORY_URL,
     });
-  const expectedRevision = options.expectedRevision ? requireCommit(options.expectedRevision) : null;
+  // An update candidate names its revision; first launch runs the commit the
+  // shell was built from. Neither ever resolves a branch head.
+  const firstRun = options.expectedRevision === undefined;
+  const pinnedRevision = options.expectedRevision ?? options.pinnedSource?.commit;
+  const expectedRevision = pinnedRevision ? requireCommit(pinnedRevision) : null;
   const operationCoordinator = options.operationCoordinator ?? createSourceOperationCoordinator();
   let currentAbort: AbortController | null = null;
   let currentPromise: Promise<BootstrapResult> | null = null;
@@ -919,22 +929,8 @@ export function createFirstRunBootstrap(options: BootstrapOptions) {
     signal: AbortSignal,
     candidate: TemporaryDirectoryReservation,
   ): Promise<SourceIdentity> => {
-    await publish(
-      attempt,
-      "cloning-source",
-      expectedRevision ? "Acquiring the exact source archive" : "Resolving the public main archive",
-      12,
-    );
-    let revision = expectedRevision;
-    if (!revision) {
-      const metadataReceipt = await dependencies.download.text(
-        repository.commitMetadataUrl,
-        signal,
-        metadataPolicy,
-      );
-      const metadata = JSON.parse(metadataReceipt.content) as { sha?: unknown };
-      revision = requireCommit(typeof metadata.sha === "string" ? metadata.sha : "");
-    }
+    await publish(attempt, "cloning-source", "Acquiring the exact source archive", 12);
+    const revision = requirePinnedRevision();
     assertAttempt(attempt, signal);
     const downloadDirectory = path.join(desktopPaths.sourceRoot, ".downloads");
     const archive = uniqueDownloadPath(
@@ -980,10 +976,16 @@ export function createFirstRunBootstrap(options: BootstrapOptions) {
     };
   };
 
+  const requirePinnedRevision = (): string => {
+    if (!expectedRevision) throw new Error(options.pinnedSourceError ?? MISSING_SOURCE_REF_MESSAGE);
+    return expectedRevision;
+  };
+
   const acquireSource = async (
     attempt: number,
     signal: AbortSignal,
   ): Promise<AcquiredSource> => {
+    const revision = requirePinnedRevision();
     const acquireFreshArchive = async (): Promise<AcquiredSource> => {
       const candidate = await dependencies.fileSystem.reserveTemporaryDirectory(
         desktopPaths.sourceRoot,
@@ -1003,13 +1005,20 @@ export function createFirstRunBootstrap(options: BootstrapOptions) {
       env: { GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" },
       timeoutMs: 15_000,
     });
-    if (!expectedRevision) {
+    if (firstRun) {
       await reserveRetainedFirstRunAttempt();
       assertAttempt(attempt, signal);
     }
     if (gitProbe.exitCode !== 0) return acquireFreshArchive();
 
-    await publish(attempt, "cloning-source", "Cloning the public source checkout", 12);
+    await publish(
+      attempt,
+      "cloning-source",
+      firstRun && options.pinnedSource
+        ? `Cloning FlintTrade ${describePinnedSourceRef(options.pinnedSource)}`
+        : "Cloning the public source checkout",
+      12,
+    );
     const candidate = await dependencies.fileSystem.reserveTemporaryDirectory(
       desktopPaths.sourceRoot,
       `${path.basename(desktopPaths.activeSource)}.candidate-${attempt}`,
@@ -1025,29 +1034,24 @@ export function createFirstRunBootstrap(options: BootstrapOptions) {
       return acquireFreshArchive();
     }
     await dependencies.fileSystem.assertDirectoryIdentity(candidate.path, candidate.identity);
-    if (expectedRevision) {
-      await dependencies.fileSystem.assertDirectoryIdentity(candidate.path, candidate.identity);
-      const checkout = await runCommand(attempt, signal, {
-        args: ["checkout", "--detach", expectedRevision],
-        command: "git",
-        cwd: candidate.path,
-        env: { GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" },
-        timeoutMs: 5 * 60_000,
-      });
-      if (checkout.exitCode !== 0) {
-        return acquireFreshArchive();
-      }
-      await dependencies.fileSystem.assertDirectoryIdentity(candidate.path, candidate.identity);
+    // The clone carries the branch's history; the checkout is always the exact
+    // pinned commit, detached. A commit the clone cannot reach is taken from the
+    // exact-commit archive instead, never from the branch head.
+    const checkout = await runCommand(attempt, signal, {
+      args: ["checkout", "--detach", revision],
+      command: "git",
+      cwd: candidate.path,
+      env: { GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" },
+      timeoutMs: 5 * 60_000,
+    });
+    if (checkout.exitCode !== 0) {
+      return acquireFreshArchive();
     }
+    await dependencies.fileSystem.assertDirectoryIdentity(candidate.path, candidate.identity);
     await validateRepositoryShape(candidate.path);
-    const identity = await readGitIdentity(
-      attempt,
-      signal,
-      candidate.path,
-      expectedRevision ? { revision: expectedRevision } : undefined,
-    );
-    if (expectedRevision && identity.revision !== expectedRevision) {
-      throw new Error("Cloned source does not match the requested update revision.");
+    const identity = await readGitIdentity(attempt, signal, candidate.path, { revision });
+    if (identity.revision !== revision) {
+      throw new Error("The checked-out source HEAD is not the commit this FlintTrade app was built from.");
     }
     await dependencies.fileSystem.assertDirectoryIdentity(candidate.path, candidate.identity);
     return { candidate: candidate.path, candidateIdentity: candidate.identity, identity };
@@ -1268,6 +1272,9 @@ export function createFirstRunBootstrap(options: BootstrapOptions) {
     };
     await publish(attempt, "syncing-python", "Starting the packaged source build", 44);
     const common = [candidate, tools.uv, tools.node, tools.pnpm, desktopPaths.toolsRoot, manifest.pnpm.version];
+    // Always set, so an inherited variable can never relax a release build:
+    // only a developer build may build its source without the Rust extensions.
+    const environment = { FLINTTRADE_DESKTOP_DEVELOPMENT: options.developmentBuild === true ? "1" : "0" };
     const invocation: Omit<CommandInvocation, "signal"> =
       options.platform === "win32"
         ? {
@@ -1296,12 +1303,14 @@ export function createFirstRunBootstrap(options: BootstrapOptions) {
               (() => {
                 throw new Error("Trusted absolute Windows PowerShell is unavailable.");
               })(),
+            env: environment,
             onOutput: phaseOutput,
             timeoutMs: 90 * 60_000,
           }
         : {
             args: [script, ...common],
             command: "/bin/sh",
+            env: environment,
             onOutput: phaseOutput,
             timeoutMs: 90 * 60_000,
           };

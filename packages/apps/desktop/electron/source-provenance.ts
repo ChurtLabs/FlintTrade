@@ -4,10 +4,8 @@ import path from "node:path";
 import {
   BOOTSTRAP_MARKER,
   SOURCE_INPUTS_RECORD,
-  redactBootstrapText,
   type BootstrapDependencies,
   type BootstrapProvenance,
-  type DownloadPolicy,
   type FileSystemDirectoryMetadata,
   type FileSystemIdentity,
   type SourceTreeEntry,
@@ -15,7 +13,6 @@ import {
 } from "./bootstrap";
 import { isAcceptedGitUrl } from "../../../core/design-system/src/repository";
 import { inspectHardenedGitCheckout } from "./git-source-inspection";
-import { SourceOperationLeaseRetentionError } from "./source-operation";
 
 const COMMIT_PATTERN = /^[0-9a-f]{40}$/;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
@@ -59,27 +56,6 @@ type ProvenanceFileSystem = Pick<
 export interface SourceProvenanceDependencies {
   command: Pick<BootstrapDependencies["command"], "run">;
   fileSystem: ProvenanceFileSystem;
-}
-
-export interface SourceRevisionDependencies {
-  command: Pick<BootstrapDependencies["command"], "run">;
-  download: Pick<BootstrapDependencies["download"], "text">;
-}
-
-export interface SourceRevisionRepository {
-  archiveAllowedHosts: readonly string[];
-  archiveBaseUrl: string;
-  branch: string;
-  commitMetadataUrl: string;
-  gitOrigin: string;
-  metadataAllowedHosts: readonly string[];
-}
-
-export interface SourceRevisionRequest {
-  dependencies: SourceRevisionDependencies;
-  platform: NodeJS.Platform;
-  repository: SourceRevisionRepository;
-  signal: AbortSignal;
 }
 
 export type ExactSourceRevision =
@@ -259,14 +235,6 @@ const ARCHIVE_MARKER_FIELDS_V3 = Object.freeze([
   "frontendOutputIndexSha256",
   "packageManager",
 ]);
-const SOURCE_REVISION_METADATA_POLICY = Object.freeze({
-  idleTimeoutMs: 30_000,
-  label: "FlintTrade source revision metadata",
-  maxBytes: 1024 * 1024,
-  totalTimeoutMs: 2 * 60_000,
-});
-const SAFE_BRANCH_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
-
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -663,58 +631,6 @@ async function selectedMarker(request: SourceProvenanceRequest): Promise<{
   };
 }
 
-function nullDevice(platform: NodeJS.Platform): string {
-  return platform === "win32" ? "NUL" : "/dev/null";
-}
-
-function trustedGitWorkingDirectory(): string {
-  return path.dirname(process.execPath);
-}
-
-function gitEnvironment(platform: NodeJS.Platform, ceiling?: string): NodeJS.ProcessEnv {
-  return {
-    ...(ceiling ? { GIT_CEILING_DIRECTORIES: ceiling } : {}),
-    GIT_CONFIG_GLOBAL: nullDevice(platform),
-    GIT_CONFIG_NOSYSTEM: "1",
-    GIT_CONFIG_SYSTEM: nullDevice(platform),
-    GIT_TERMINAL_PROMPT: "0",
-  };
-}
-
-function safeBranch(value: string): string {
-  const components = value.split("/");
-  if (
-    !SAFE_BRANCH_PATTERN.test(value) ||
-    value.includes("..") ||
-    value.includes("//") ||
-    value.includes("@{") ||
-    value.endsWith(".") ||
-    value.endsWith("/") ||
-    value.endsWith(".lock") ||
-    components.some((component) => component === "" || component.startsWith("."))
-  ) {
-    throw new Error("The configured source branch is not a safe exact Git ref.");
-  }
-  return value;
-}
-
-function trustedHosts(values: readonly string[], label: string): string[] {
-  if (values.length === 0) throw new Error(`${label} does not configure any trusted hosts.`);
-  const result = values.map((value) => value.toLowerCase());
-  if (
-    result.some(
-      (value, index) =>
-        value !== values[index] ||
-        !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(value) ||
-        value.includes(".."),
-    ) ||
-    new Set(result).size !== result.length
-  ) {
-    throw new Error(`${label} contains an invalid or duplicate trusted host.`);
-  }
-  return result;
-}
-
 function trustedHttpsUrl(
   value: string,
   allowedHosts: readonly string[] | null,
@@ -739,151 +655,6 @@ function trustedHttpsUrl(
     throw new Error(`${label} is not a trusted credential-free HTTPS URL.`);
   }
   return parsed;
-}
-
-function archiveUrl(base: URL, revision: string): string {
-  const resolved = new URL(base.toString());
-  resolved.pathname = `${resolved.pathname.replace(/\/+$/, "")}/${revision}`;
-  return resolved.toString();
-}
-
-function exactRemoteRevision(stdout: string, ref: string): string {
-  const match = /^([0-9a-f]{40})\t([^\r\n]+)\n?$/.exec(stdout);
-  if (!match || match[2] !== ref) {
-    throw new Error("Git did not return one exact commit for the configured branch ref.");
-  }
-  return match[1]!;
-}
-
-function cancellationError(): DOMException {
-  return new DOMException("Source revision resolution was cancelled.", "AbortError");
-}
-
-function assertNotCancelled(signal: AbortSignal): void {
-  if (signal.aborted) throw cancellationError();
-}
-
-function metadataPolicy(allowedHosts: readonly string[]): DownloadPolicy {
-  return { ...SOURCE_REVISION_METADATA_POLICY, allowedHosts };
-}
-
-async function archiveFallback(
-  request: SourceRevisionRequest,
-  metadataUrl: URL,
-  metadataAllowedHosts: readonly string[],
-  archiveBase: URL,
-): Promise<ExactSourceRevision> {
-  assertNotCancelled(request.signal);
-  let receipt: Awaited<ReturnType<SourceRevisionDependencies["download"]["text"]>>;
-  try {
-    receipt = await request.dependencies.download.text(
-      metadataUrl.toString(),
-      request.signal,
-      metadataPolicy(metadataAllowedHosts),
-    );
-  } catch (error) {
-    assertNotCancelled(request.signal);
-    const detail = redactBootstrapText(error instanceof Error ? error.message : String(error));
-    throw new Error(`Trusted source metadata resolution failed: ${detail}`);
-  }
-  assertNotCancelled(request.signal);
-  const finalUrl = trustedHttpsUrl(receipt.finalUrl, metadataAllowedHosts, "The final source metadata URL", false);
-  if (receipt.origin !== finalUrl.origin) {
-    throw new Error("The source metadata receipt origin does not match its trusted final URL.");
-  }
-  const contentDigest = createHash("sha256").update(receipt.content).digest("hex");
-  if (
-    receipt.bytes !== Buffer.byteLength(receipt.content) ||
-    !SHA256_PATTERN.test(receipt.sha256) ||
-    receipt.sha256 !== contentDigest
-  ) {
-    throw new Error("The source metadata receipt does not match its exact downloaded content.");
-  }
-  const metadata = parseJsonObject(receipt.content, "The source revision metadata");
-  const revision = requireCommit(metadata.sha, "The source metadata revision");
-  return {
-    archiveOrigin: archiveBase.origin,
-    archiveUrl: archiveUrl(archiveBase, revision),
-    provenance: "github-archive",
-    revision,
-  };
-}
-
-export async function resolveExactSourceRevision(request: SourceRevisionRequest): Promise<ExactSourceRevision> {
-  assertNotCancelled(request.signal);
-  const branch = safeBranch(request.repository.branch);
-  const metadataAllowedHosts = trustedHosts(
-    request.repository.metadataAllowedHosts,
-    "The source metadata policy",
-  );
-  const archiveAllowedHosts = trustedHosts(request.repository.archiveAllowedHosts, "The source archive policy");
-  const gitOriginUrl = trustedHttpsUrl(request.repository.gitOrigin, null, "The configured Git origin", true);
-  if (!gitOriginUrl.pathname.endsWith(".git")) throw new Error("The configured Git origin is not an exact repository URL.");
-  const metadataUrl = trustedHttpsUrl(
-    request.repository.commitMetadataUrl,
-    metadataAllowedHosts,
-    "The configured source metadata URL",
-    true,
-  );
-  let decodedMetadataPath: string;
-  try {
-    decodedMetadataPath = decodeURIComponent(metadataUrl.pathname);
-  } catch {
-    throw new Error("The configured source metadata URL has an invalid encoded path.");
-  }
-  if (!decodedMetadataPath.endsWith(`/commits/${branch}`)) {
-    throw new Error("The configured source metadata URL is not bound to the exact source branch.");
-  }
-  const archiveBase = trustedHttpsUrl(
-    request.repository.archiveBaseUrl,
-    archiveAllowedHosts,
-    "The configured source archive URL",
-    true,
-  );
-  const ref = `refs/heads/${branch}`;
-  const gitCwd = trustedGitWorkingDirectory();
-  let gitResult: Awaited<ReturnType<SourceRevisionDependencies["command"]["run"]>>;
-  try {
-    gitResult = await request.dependencies.command.run({
-      args: [
-        "--no-optional-locks",
-        "--no-replace-objects",
-        `--git-dir=${nullDevice(request.platform)}`,
-        "-c",
-        "protocol.allow=never",
-        "-c",
-        "protocol.https.allow=always",
-        "ls-remote",
-        "--exit-code",
-        "--refs",
-        request.repository.gitOrigin,
-        ref,
-      ],
-      command: "git",
-      cwd: gitCwd,
-      env: gitEnvironment(request.platform, gitCwd),
-      signal: request.signal,
-      timeoutMs: 30_000,
-    });
-  } catch (error) {
-    throw new SourceOperationLeaseRetentionError(
-      "Git source revision resolution rejected without proving command containment.",
-      { cause: error },
-    );
-  }
-  assertNotCancelled(request.signal);
-  if (!gitResult.contained) {
-    throw new SourceOperationLeaseRetentionError(
-      "Git source revision resolution could not prove command containment.",
-    );
-  }
-  if (gitResult.stdoutTruncated || gitResult.stderrTruncated) {
-    throw new Error("Git source revision resolution returned truncated output.");
-  }
-  if (gitResult.exitCode === 0) {
-    return { provenance: "git", revision: exactRemoteRevision(gitResult.stdout, ref) };
-  }
-  return archiveFallback(request, metadataUrl, metadataAllowedHosts, archiveBase);
 }
 
 async function validateGit(

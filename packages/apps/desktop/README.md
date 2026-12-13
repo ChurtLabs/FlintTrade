@@ -57,7 +57,10 @@ only.
 - Window close hides to the tray. Explicit quit drains the backend before
   releasing its process containment.
 - Source/runtime updates and Electron-shell installer updates are separate
-  operations and separate renderer actions.
+  operations and separate renderer actions. The source is pinned to the commit
+  the shell was built from (`source-ref.json`, written by every bundle), so the
+  source only moves when the shell updates to a release that records a new
+  commit.
 
 ## Development
 

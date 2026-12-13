@@ -121,7 +121,7 @@ def test_digest_ignores_build_output_and_line_endings(tmp_path: Path) -> None:
     assert after["flinttrade-native"] != before["flinttrade-native"]
 
 
-def test_select_returns_matching_wheels_and_skips_other_sources(tmp_path: Path) -> None:
+def test_select_returns_the_wheels_built_from_this_source(tmp_path: Path) -> None:
     source, wheels = _bundle(tmp_path)
     manifest = json.loads((wheels / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["schemaVersion"] == 1
@@ -133,13 +133,18 @@ def test_select_returns_matching_wheels_and_skips_other_sources(tmp_path: Path) 
         path.name for path in wheels.glob("*.whl")
     )[::-1]
 
+
+def test_select_reports_a_broken_install_when_any_wheel_comes_from_other_sources(tmp_path: Path) -> None:
+    """The app runs the exact source it was built from, so a mismatch is a broken install, never a skip."""
+    source, wheels = _bundle(tmp_path)
     (source / "packages/core/ticks/src/lib.rs").write_text("// newer\n", encoding="utf-8")
+
     result = _run("select", "--manifest", wheels / "manifest.json", "--source-root", source)
-    assert result.returncode == 0, result.stderr
-    assert [Path(line).name for line in result.stdout.splitlines()] == [
-        "flinttrade_native-0.0.1-cp314-abi3-linux_x86_64.whl"
-    ]
-    assert "flinttrade-ticks: this shell's prebuilt extension was built from other Rust sources" in result.stderr
+    assert result.returncode == 3
+    assert result.stdout == ""
+    assert "native wheel source mismatch (flinttrade-ticks)" in result.stderr
+    assert "this FlintTrade install is broken" in result.stderr
+    assert "Reinstall the FlintTrade app." in result.stderr
 
 
 @pytest.mark.parametrize("tamper", ["wheel", "missing", "manifest-file", "manifest-module", "link"])
@@ -250,7 +255,13 @@ def test_desktop_release_ships_verified_wheels_for_every_installer() -> None:
     else:
         pytest.fail("the installers are not built after the wheels are downloaded")
 
+    # The installers record the exact commit the wheels were built from, and
+    # first launch checks out only that commit.
+    assert build["env"]["FLINTTRADE_SOURCE_COMMIT"] == "${{ needs.validate.outputs.source_sha }}"
+    assert build["env"]["FLINTTRADE_SOURCE_TAG"] == "${{ inputs.tag }}"
+
     package = json.loads((ROOT / "packages/apps/desktop/package.json").read_text(encoding="utf-8"))["build"]
+    assert {"from": "dist/source-ref.json", "to": "source-ref.json"} in package["extraResources"]
     for platform, source in (
         ("mac", "dist/native-wheels/darwin-universal"),
         ("win", "dist/native-wheels/win32-x64"),
