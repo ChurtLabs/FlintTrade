@@ -144,8 +144,10 @@ If the site is unreachable, the same desktop installer runs repo-direct. Swap
 
 The installed shell builds the hash-verified, integrity-locked source on first
 launch (progress on the splash; needs internet), creates the OS workspace, and
-opens Setup only after the source guardian is healthy. Source/runtime updates
-are staged and health-proved separately from Electron-shell installer updates.
+opens Setup only after the source guardian is healthy. The app runs the
+FlintTrade source of the release it was installed with; newer source arrives
+when the app updates to a new release, after which the shell stages and
+health-proves that release's source before switching to it.
 Manual downloads and per-OS caveats are covered in [DESKTOP.md](DESKTOP.md).
 
 The matching desktop uninstall is in [Uninstall](#13-uninstall).

@@ -261,7 +261,9 @@ bundle integrity but does not provide Developer ID trust or notarisation. Only
 release CI can use complete Apple distribution-signing and notarisation secret
 sets.
 
-First launch uses system Git or the official HTTPS archive fallback, verifies
+First launch checks out the exact commit the installer records in
+`source-ref.json` (never a branch head) with system Git or the official HTTPS
+archive of that commit, verifies
 pinned tool distributions, provisions Python 3.14 with `uv`, installs from the
 frozen Python and pnpm locks, installs the prebuilt Rust extensions the app
 carries, builds the terminal, and starts the source guardian only after
