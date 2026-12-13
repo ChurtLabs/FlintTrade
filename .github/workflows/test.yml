@@ -564,6 +564,32 @@ jobs:
         env:
           PYO3_PYTHON: python3.14
 
+  # The Cargo workspace at the root (crates/, apps/, xtask/): the required
+  # Rust lane from the migration plan. rust-toolchain.toml pins 1.99.0, and
+  # rustfmt, clippy warnings and cargo-deny findings all fail the job.
+  # cargo-audit runs in supply-chain.yml with the reviewed allowlist.
+  rust-workspace:
+    needs: changed-surfaces
+    if: github.event.pull_request.draft != true && needs.changed-surfaces.outputs.rust == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the pinned toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-nextest@0.9.152,cargo-deny@0.22.3
+      - name: rustfmt
+        run: cargo fmt --all --check
+      - name: clippy (warnings are errors)
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - name: Tests
+        run: cargo nextest run --workspace --all-features --locked --no-tests=pass
+      - name: cargo-deny
+        run: cargo deny --locked check
+
   # Electron owns desktop process supervision, renderer isolation and native
   # lifecycle. Exercise the complete Electron suite and a hardened Linux
   # directory package on every non-draft code change; the weekly workflow

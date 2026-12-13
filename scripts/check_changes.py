@@ -24,6 +24,10 @@ _PYTHON_PACKAGES = {
     "services/journal", "services/screener", "integrations/gateway", "integrations/webhooks",
 }
 _DOCUMENTATION_PACKAGES = _PYTHON_PACKAGES | {"apps/terminal", "apps/desktop", "apps/site", "core/design-system"}
+# The Cargo workspace at the root (crates/, apps/, xtask/) and its policy
+# files. A Cargo.toml or Cargo.lock change still selects every surface.
+_RUST_WORKSPACE_DIRS = {"crates", "apps", "xtask"}
+_RUST_WORKSPACE_FILES = {"deny.toml", "rustfmt.toml"}
 _TERMINAL_CONTRACT_INPUTS = {
     "docs/INVENTORY.md", "packages/apps/site/src/app/globals.css",
 }
@@ -89,6 +93,12 @@ def classify_paths(paths: Sequence[str], *, full: bool = False) -> dict[str, boo
             continue
         if path.startswith("packages/core/design-system/"):
             select("code", "python", "terminal", "site")
+            continue
+        if len(parts) >= 2 and parts[0] in _RUST_WORKSPACE_DIRS:
+            select("code", "rust")
+            continue
+        if path in _RUST_WORKSPACE_FILES:
+            select("rust", "dependencies")
             continue
         if len(parts) >= 4 and parts[0] == "packages" and "/".join(parts[1:3]) in _PYTHON_PACKAGES:
             package = "/".join(parts[1:3])
