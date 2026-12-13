@@ -26,7 +26,7 @@ class _SequenceIndicator:
 
 
 class _SequenceMACD:
-    """Return predetermined MACD histogram tuples, mimicking StreamingMACD.update."""
+    """Return predetermined MACD histogram tuples, mimicking MacdState.update."""
 
     def __init__(self, histograms: list[float]) -> None:
         self._values = iter(histograms)
@@ -659,10 +659,10 @@ class TestLiveSignalPipeline:
         assert emissions == [(2, signal_type)]
 
     @pytest.mark.unit
-    def test_macd_state_uses_streaming_macd_with_configured_periods(self) -> None:
-        """The MACD path must consume StreamingMACD from flinttrade_indicators."""
+    def test_macd_state_uses_the_core_macd_with_configured_periods(self) -> None:
+        """The MACD path runs the Rust core's MacdState with the configured periods."""
         from flinttrade_ai.signal_pipeline import LiveSignalPipeline
-        from flinttrade_indicators.streaming import StreamingMACD
+        from flinttrade_native import MacdState
 
         pipeline = LiveSignalPipeline(
             instruments=["NSE:TEST"],
@@ -672,53 +672,47 @@ class TestLiveSignalPipeline:
 
         state = pipeline._get_or_create_state("NSE", "TEST")
 
-        assert isinstance(state.macd, StreamingMACD)
-        assert state.macd.fast_period == 5
-        assert state.macd.slow_period == 10
-        assert state.macd.signal_period == 3
+        assert isinstance(state.macd, MacdState)
+        reference = MacdState(5, 10, 3)
+        prices = [100.0 - i * 0.3 for i in range(20)] + [94.0 + i * 1.5 for i in range(20)]
+        assert [state.macd.update(p) for p in prices] == [reference.update(p) for p in prices]
+        with pytest.raises(ValueError, match="bad_parameter"):
+            MacdState(10, 5, 3)
 
     @pytest.mark.unit
-    def test_streaming_macd_matches_chained_ema_reference_exactly(self) -> None:
-        """StreamingMACD must reproduce the previous hand-rolled three-EMA chain bit-for-bit.
+    def test_core_macd_matches_chained_ema_reference_exactly(self) -> None:
+        """MacdState reproduces a chain of three EMA states bit for bit.
 
-        The retired implementation fed the fast/slow EMA difference into a third
-        StreamingEMA only once both were warm, and emitted histogram = macd - signal
-        only once the signal EMA was warm.  StreamingMACD performs the identical
-        operations in the identical order, so every value must match exactly.
+        The signal EMA takes the fast/slow EMA difference only once both are
+        warm, and the histogram is macd - signal only once the signal EMA is
+        warm; every value must match exactly.
         """
-        from flinttrade_ai.signal_pipeline import LiveSignalPipeline
-        from flinttrade_indicators.streaming import StreamingEMA, StreamingMACD
+        from flinttrade_native import EmaState, MacdState
 
-        pipeline = LiveSignalPipeline(
-            instruments=["NSE:TEST"],
-            indicators=[{"name": "MACD", "params": {"fast": 5, "slow": 10, "signal": 3}}],
-            thresholds={},
-        )
-        reference_fast = StreamingEMA(period=5)
-        reference_slow = StreamingEMA(period=10)
-        reference_signal = StreamingEMA(period=3)
+        macd = MacdState(5, 10, 3)
+        reference_fast = EmaState(5)
+        reference_slow = EmaState(10)
+        reference_signal = EmaState(3)
         prices = [100.0 - i * 0.3 for i in range(20)] + [94.0 + i * 1.5 for i in range(40)]
 
         for price in prices:
-            pipeline.process_tick("NSE", "TEST", price)
-            state = pipeline._states[("NSE", "TEST")]
-            assert isinstance(state.macd, StreamingMACD)
+            macd_value, signal_value, histogram = macd.update(price)
 
             fast_val = reference_fast.update(price)
             slow_val = reference_slow.update(price)
             if fast_val is None or slow_val is None:
-                assert state.macd.histogram is None
+                assert (macd_value, signal_value, histogram) == (None, None, None)
                 continue
             macd_line = fast_val - slow_val
             signal_line = reference_signal.update(macd_line)
             if signal_line is None:
-                assert state.macd.macd == macd_line
-                assert state.macd.histogram is None
+                assert macd_value == macd_line
+                assert histogram is None
                 continue
 
-            assert state.macd.macd == macd_line
-            assert state.macd.signal == signal_line
-            assert state.macd.histogram == macd_line - signal_line
+            assert macd_value == macd_line
+            assert signal_value == signal_line
+            assert histogram == macd_line - signal_line
 
     @pytest.mark.parametrize("indicator", ["EMA_Cross", "MACD"])
     def test_first_nonzero_indicator_sample_seeds_side_without_emitting(self, indicator: str) -> None:

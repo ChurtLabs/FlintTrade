@@ -1,16 +1,11 @@
 [project]
 name = "flinttrade-indicators"
 version = "0.0.1"
-description = "Technical analysis indicators — pure-NumPy batch (110 exports), streaming classes, Pine Script conversion"
+description = "Seasonality, signal and statistics helpers and Pine Script conversion (the indicators themselves are in flinttrade-native)"
 requires-python = ">=3.14"
 dependencies = [
     "numpy==2.5.4",
-    "pydantic==2.14.1",
-    "numba==0.68.1; extra == 'numba'",
 ]
-
-[project.optional-dependencies]
-numba = ["numba==0.68.1"]
 
 [build-system]
 requires = ["hatchling"]

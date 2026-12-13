@@ -27,6 +27,7 @@ import math
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
+import flinttrade_native
 from flask import Blueprint, jsonify, request
 
 from .multi_timeframe import MultiTimeframeAnalyser, make_sample_mtf_data
@@ -52,6 +53,47 @@ _UNUSABLE_BARS_MESSAGE = "No usable bars: each bar needs a 'close' and a 'timest
 # ---------------------------------------------------------------------------
 # POST /ft-api/v1/indicators/vwap
 # ---------------------------------------------------------------------------
+
+
+_VWAP_BAND_KEYS = ("vwap", "upper_1", "upper_2", "upper_3", "lower_1", "lower_2", "lower_3")
+
+
+def _vwap_bands(bars: list[dict[str, Any]], *, session_reset: bool) -> dict[str, list[Any]]:
+    """VWAP and its 1, 2 and 3 sigma bands from the Rust core.
+
+    A session starts where the date part of ``timestamp`` changes (when
+    ``session_reset``). Bars with no volume yet give ``None`` (an index
+    symbol's VWAP is undefined). Raises ``ValueError`` for a bar missing a
+    required key or a value that is not a number.
+    """
+    required = {"timestamp", "high", "low", "close", "volume"}
+    missing = required - bars[0].keys()
+    if missing:
+        raise ValueError(f"OHLCV bars missing required keys: {sorted(missing)}")
+    timestamps = [str(bar["timestamp"]) for bar in bars]
+    days = [stamp[:10] for stamp in timestamps]
+    anchors = [session_reset and i > 0 and days[i] != days[i - 1] for i in range(len(bars))]
+    try:
+        outputs = flinttrade_native.indicator(
+            "vwap_bands",
+            [float(bar["close"]) for bar in bars],
+            high=[float(bar["high"]) for bar in bars],
+            low=[float(bar["low"]) for bar in bars],
+            volume=[float(bar["volume"]) for bar in bars],
+            anchors=anchors,
+        )
+    except (KeyError, TypeError) as exc:
+        raise ValueError(str(exc)) from exc
+    vwap, sigma = outputs["vwap"], outputs["sigma"]
+
+    def band(k: float) -> list[float]:
+        return [v + k * s for v, s in zip(vwap, sigma, strict=True)]
+
+    series = (vwap, band(1.0), band(2.0), band(3.0), band(-1.0), band(-2.0), band(-3.0))
+    data: dict[str, list[Any]] = {"timestamps": timestamps}
+    for key, values in zip(_VWAP_BAND_KEYS, series, strict=True):
+        data[key] = [None if math.isnan(v) else v for v in values]
+    return data
 
 
 @analytics_bp.route("/indicators/vwap", methods=["POST"])
@@ -87,8 +129,6 @@ def indicators_vwap() -> Any:
 
             {"status": "error", "message": "..."}
     """
-    from flinttrade_indicators.vwap_bands import calculate_vwap_bands  # noqa: PLC0415
-
     body = request.get_json(silent=True) or {}
     bars = body.get("bars")
     session_reset = bool(body.get("session_reset", True))
@@ -102,22 +142,12 @@ def indicators_vwap() -> Any:
         return jsonify({"status": "error", "message": "'bars' must be a non-empty list"}), 400
 
     try:
-        result = calculate_vwap_bands(bars, session_reset=session_reset)
+        data = _vwap_bands(bars, session_reset=session_reset)
     except ValueError:
         return jsonify({"status": "error", "message": "Invalid request"}), 400
     except Exception as exc:
         logger.exception("VWAP calculation failed: %s", exc)
         return jsonify({"status": "error", "message": "VWAP calculation failed"}), 500
-
-    # An all-zero-volume session (index symbols) makes VWAP undefined —
-    # NaN would serialise as literal ``NaN``, which is invalid JSON that
-    # browsers reject. Sanitise to null so callers can fall back honestly.
-    data = result.model_dump()
-    for key, values in data.items():
-        if isinstance(values, list):
-            data[key] = [
-                None if isinstance(v, float) and math.isnan(v) else v for v in values
-            ]
 
     return jsonify({"status": "success", "data": data})
 

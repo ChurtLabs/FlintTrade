@@ -783,14 +783,17 @@ class TestNewIndicators:
         upper, mid, lower = donchian_channel(highs, lows, period=5)
         assert len(upper) == len(mid) == len(lower) == 30
 
-    def test_donchian_channel_leading_zeros(self) -> None:
+    def test_donchian_channel_warm_up_is_nan(self) -> None:
+        import math
+
         from flinttrade_backtest.strategies._indicators import donchian_channel
 
         highs = [100.0] * 10
         lows = [90.0] * 10
         upper, mid, lower = donchian_channel(highs, lows, period=5)
-        # First period-1=4 values are 0.0
-        assert upper[:4] == [0.0, 0.0, 0.0, 0.0]
+        # The first period-1=4 values have too little history.
+        assert all(math.isnan(v) for v in upper[:4] + mid[:4] + lower[:4])
+        assert (upper[4], mid[4], lower[4]) == (100.0, 95.0, 90.0)
 
     def test_donchian_channel_correct_values(self) -> None:
         from flinttrade_backtest.strategies._indicators import donchian_channel
@@ -847,18 +850,23 @@ class TestNewIndicators:
         # chikou[15] = closes[5]
         assert chikou[15] == pytest.approx(closes[5])
 
-    def test_ichimoku_leading_zeros(self) -> None:
+    def test_ichimoku_warm_up_is_nan(self) -> None:
+        import math
+
         from flinttrade_backtest.strategies._indicators import ichimoku
 
         n = 60
         closes = [100.0] * n
         highs = [101.0] * n
         lows = [99.0] * n
-        tenkan, _, _, _, _ = ichimoku(highs, lows, closes, tenkan_period=9)
-        # First 8 values (indices 0-7) must be 0.0
-        assert tenkan[:8] == [0.0] * 8
-        # Index 8 onward should be non-zero
-        assert tenkan[8] != 0.0
+        tenkan, kijun, span_a, span_b, chikou = ichimoku(highs, lows, closes, tenkan_period=9)
+        # First 8 values (indices 0-7) have too little history.
+        assert all(math.isnan(v) for v in tenkan[:8])
+        assert tenkan[8] == 100.0
+        # The spans stand at each bar as computed 26 bars before; the lagging
+        # line is the close 26 bars before.
+        assert all(math.isnan(v) for v in span_a[:51]) and span_a[51] == 100.0
+        assert math.isnan(chikou[25]) and chikou[26] == 100.0
 
     def test_donchian_channel_exported_in_all(self) -> None:
         import flinttrade_backtest.strategies._indicators as ind

@@ -24,6 +24,7 @@ is set up by ``create_flask_app()`` in packages/core/core/src/app.py.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import math
 import re
@@ -1782,7 +1783,7 @@ def oi_profile_endpoint() -> Any:
             seq = data.get(key)
             if isinstance(seq, list) and len(seq) == n_strikes:
                 data[key] = [seq[i] for i in keep]
-    data.update({
+    overlay = {
         "underlying": symbol,
         "expiry": expiry,
         "spot_price": spot,
@@ -1795,7 +1796,17 @@ def oi_profile_endpoint() -> Any:
         "total_ce_oi": total_ce_oi,
         "total_pe_oi": total_pe_oi,
         "pcr": (total_pe_oi / total_ce_oi) if total_ce_oi else None,
-    })
+    }
+    # The chart's OI overlay contract and the candle series are written by the
+    # Rust core (flinttrade_native.chart_parse), which refuses what the chart
+    # cannot read; the other keys stay as calculated.
+    try:
+        data.update(json.loads(flinttrade_native.chart_parse("oi_profile", json.dumps(overlay))))
+        if data.get("futures_ohlcv"):
+            data["futures_ohlcv"] = json.loads(flinttrade_native.chart_parse("bars", json.dumps(data["futures_ohlcv"])))
+    except ValueError as exc:
+        logger.warning("OIProfile: answer refused by the chart contract: %s", exc)
+        return jsonify({"status": "error", "message": "OI profile could not be built"}), 500
 
     return jsonify({
         "status": "success",

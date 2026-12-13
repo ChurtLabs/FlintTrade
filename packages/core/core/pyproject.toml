@@ -54,6 +54,9 @@ migration = [
     "pyarrow==26.0.0",
 ]
 
+[tool.uv.sources]
+flinttrade-native = { workspace = true }
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"

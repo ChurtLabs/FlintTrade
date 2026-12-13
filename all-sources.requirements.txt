@@ -1228,7 +1228,6 @@ numba==0.68.1 \
     --hash=sha256:f2170303a731542b5c16501a08b2b1cbb4596e5bb9ba6a661b65ed953e59b8a6
     # via
     #   flinttrade-ditto
-    #   flinttrade-indicators
     #   py-vollib-vectorized
     #   vectorbt
 numpy==2.5.4 \
@@ -1626,7 +1625,6 @@ pydantic==2.14.1 \
     #   flinttrade-ditto
     #   flinttrade-engine
     #   flinttrade-gateway
-    #   flinttrade-indicators
     #   flinttrade-journal
     #   flinttrade-screener
     #   flinttrade-webhooks

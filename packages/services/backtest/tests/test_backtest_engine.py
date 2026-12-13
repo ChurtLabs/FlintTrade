@@ -6,6 +6,7 @@ DO NOT RUN — written for pytest. All tests use synthetic data.
 from __future__ import annotations
 
 import json
+import math
 import os
 from typing import Any
 
@@ -573,7 +574,9 @@ class TestStrategies:
         values = [1.0, 2.0, 3.0, 4.0, 5.0]
         result = ema(values, 3)
         assert len(result) == 5
-        assert result[-1] > result[0]
+        # Seeded with the SMA of the first three values; NaN before that.
+        assert all(math.isnan(v) for v in result[:2])
+        assert result[2:] == pytest.approx([2.0, 3.0, 4.0])
 
     def test_indicator_sma(self):
         from flinttrade_backtest.strategies import sma
