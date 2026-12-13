@@ -152,15 +152,14 @@ core/historical:
     - "src/flinttrade_historical/pipeline.py | local DuckDB storage for supplied and free-data bars"
     - "src/flinttrade_historical/expiry_tracker.py | monthly + weekly expiry calendar for NSE F&O / MCX"
 core/indicators:
-  language: Python (optional Numba)
-  purpose: "110 exported indicator functions and streaming classes: pure-NumPy batch indicators, pure-Python streaming variants (optional Numba on 3 batch kernels), and Pine Script conversion."
+  language: Python
+  purpose: "Seasonality, signal and statistics helpers and Pine Script conversion. The technical indicators themselves are in the Rust core (flinttrade-native)."
   shell_note: false
   entry_points:
-    - "src/flinttrade_indicators/trend.py | SMA, EMA, MACD, ADX"
-    - "src/flinttrade_indicators/momentum.py | RSI, Stochastic, ROC, MFI"
-    - "src/flinttrade_indicators/oscillators.py | CCI, Williams %R, TRIX"
-    - "src/flinttrade_indicators/volatility.py | ATR, Bollinger Bands, Keltner Channels"
-    - "src/flinttrade_indicators/volume.py | OBV, Chaikin, VWAP"
+    - "src/flinttrade_indicators/seasonality.py | monthly, weekday and day-of-month return statistics"
+    - "src/flinttrade_indicators/signals.py | crossover, crossunder, pivot high and low, exrem, flip, valuewhen"
+    - "src/flinttrade_indicators/statistics.py | regression slope, correlation, beta, variance, forecast, median, mode"
+    - "src/flinttrade_indicators/pine_converter.py | Pine Script to Python source"
 core/native:
   language: Rust + PyO3
   purpose: "flinttrade-core, FlintTrade's Rust core, as a Python extension module so the Python backend can call it during the migration."

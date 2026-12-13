@@ -683,16 +683,19 @@ class TestATRIndicator:
         result = atr(highs, lows, closes, period=14)
         assert len(result) == n
 
-    def test_atr_leading_zeros(self):
+    def test_atr_warm_up_is_nan(self):
+        import math
+
         from flinttrade_backtest.strategies._indicators import atr
         n = 20
         highs = [float(i + 2) for i in range(n)]
         lows = [float(i) for i in range(n)]
         closes = [float(i + 1) for i in range(n)]
         result = atr(highs, lows, closes, period=14)
-        # First 13 values (indices 0..12) should be 0.0
+        # Wilder's ATR has no value before its 14th true range.
         for v in result[:13]:
-            assert v == 0.0
+            assert math.isnan(v)
+        assert result[13] == pytest.approx(2.0)
 
     def test_atr_positive_after_warmup(self):
         from flinttrade_backtest.strategies._indicators import atr

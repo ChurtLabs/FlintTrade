@@ -6,7 +6,7 @@ requires-python = ">=3.14"
 dependencies = [
     "flinttrade-core",
     "flinttrade-screener",
-    "flinttrade-indicators",
+    "flinttrade-native",
     "httpx==0.28.1",
     "pydantic==2.14.1",
     "flask==3.1.3",
@@ -29,6 +29,9 @@ ml = [
 rag = [
     "pypdf==6.21.4",
 ]
+
+[tool.uv.sources]
+flinttrade-native = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]

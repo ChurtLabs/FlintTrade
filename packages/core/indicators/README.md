@@ -1,18 +1,17 @@
 # Indicators
 
-> 110 exported indicator functions and streaming classes: pure-NumPy batch indicators, pure-Python streaming variants (optional Numba on 3 batch kernels), and Pine Script conversion.
+> Seasonality, signal and statistics helpers and Pine Script conversion. The technical indicators themselves are in the Rust core (flinttrade-native).
 
 **Part of [FlintTrade](https://github.com/ChurtLabs/FlintTrade):** Open-source self-hosted trading software for manual, automated, algorithmic, and AI-assisted workflows.
 
-**Language:** Python (optional Numba)
+**Language:** Python
 
 ## Public surface
 
-- `src/flinttrade_indicators/trend.py`: SMA, EMA, MACD, ADX
-- `src/flinttrade_indicators/momentum.py`: RSI, Stochastic, ROC, MFI
-- `src/flinttrade_indicators/oscillators.py`: CCI, Williams %R, TRIX
-- `src/flinttrade_indicators/volatility.py`: ATR, Bollinger Bands, Keltner Channels
-- `src/flinttrade_indicators/volume.py`: OBV, Chaikin, VWAP
+- `src/flinttrade_indicators/seasonality.py`: monthly, weekday and day-of-month return statistics
+- `src/flinttrade_indicators/signals.py`: crossover, crossunder, pivot high and low, exrem, flip, valuewhen
+- `src/flinttrade_indicators/statistics.py`: regression slope, correlation, beta, variance, forecast, median, mode
+- `src/flinttrade_indicators/pine_converter.py`: Pine Script to Python source
 
 (See the source for the full surface.)
 

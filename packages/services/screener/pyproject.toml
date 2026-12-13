@@ -6,6 +6,7 @@ requires-python = ">=3.14"
 dependencies = [
     "flinttrade-core",
     "flinttrade-indicators",
+    "flinttrade-native",
     "numpy==2.5.4",
     "pydantic==2.14.1",
     "httpx==0.28.1",
@@ -21,6 +22,9 @@ greeks = [
 nse = [
     "nsepython==2.101",
 ]
+
+[tool.uv.sources]
+flinttrade-native = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]

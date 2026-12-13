@@ -1,7 +1,7 @@
 """Tests for packages/core/core/src/indicators_routes.py (Flask Blueprint).
 
-Mocks the indicator functions from flinttrade_indicators so tests
-run without TA-Lib or Numba installed.
+The route computes with FlintTrade's Rust core (``flinttrade_native``), so
+these tests run the real indicators.
 
 Run with:
     python -m pytest packages/core/core/tests/test_indicators_routes.py -v --import-mode=importlib
@@ -10,11 +10,7 @@ Run with:
 from __future__ import annotations
 
 import importlib
-import sys
-import types
-from unittest.mock import MagicMock
 
-import numpy as np
 import pytest
 from flask import Flask
 
@@ -47,157 +43,8 @@ def _sample_bars(n: int = 30) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
-# Fixtures — install a fake flinttrade_indicators module tree
+# Fixtures
 # ---------------------------------------------------------------------------
-
-_FAKE_MODULES: dict[str, types.ModuleType] = {}
-
-
-def _build_fake_indicators_modules() -> dict[str, types.ModuleType]:
-    """Build a tree of fake indicator modules to inject into sys.modules.
-
-    This prevents the real flinttrade_indicators from being loaded,
-    which would require TA-Lib / Numba.  It also provides the
-    ``streaming`` sub-module that flinttrade_ai.signal_pipeline imports.
-    """
-    # Main module
-    mod = types.ModuleType("flinttrade_indicators")
-    mod.__path__ = []  # Make it look like a package
-
-    # Single-array indicators
-    for name in ("ema", "sma", "dema", "wma", "hull", "rsi", "atr", "cci", "williams_r", "obv", "parabolic_sar"):
-        setattr(mod, name, MagicMock(return_value=np.full(30, 105.0)))
-
-    mod.vwap = MagicMock(return_value=np.full(30, 105.0))
-    mod.vwma = MagicMock(return_value=np.full(30, 105.0))
-
-    mod.macd = MagicMock(
-        return_value=(
-            np.full(30, 1.0),
-            np.full(30, 0.5),
-            np.full(30, 0.5),
-        )
-    )
-    mod.bollinger_bands = MagicMock(
-        return_value=(
-            np.full(30, 110.0),
-            np.full(30, 105.0),
-            np.full(30, 100.0),
-        )
-    )
-    mod.keltner_channels = MagicMock(
-        return_value=(
-            np.full(30, 110.0),
-            np.full(30, 105.0),
-            np.full(30, 100.0),
-        )
-    )
-    mod.supertrend = MagicMock(
-        return_value=(
-            np.full(30, 105.0),
-            np.full(30, True),
-        )
-    )
-
-    def _fake_periodic(*args) -> np.ndarray:
-        """Single-line fake: NaN warm-up of ``period`` bars, then the period value.
-
-        The route passes the parsed period as the last positional argument,
-        so the output depends on the period — letting tests assert that a
-        ``_20`` suffix actually reached the indicator function.
-        """
-        n = len(args[0])
-        period = int(args[-1])
-        out = np.full(n, float(period))
-        out[: min(period, n)] = np.nan
-        return out
-
-    # New single-line indicators with a period argument
-    for name in (
-        "alma",
-        "kama",
-        "tema",
-        "t3",
-        "trima",
-        "mcginley_dynamic",
-        "mfi",
-        "cmf",
-        "roc",
-        "mom",
-        "trix",
-        "chop",
-        "historical_volatility",
-    ):
-        setattr(mod, name, MagicMock(side_effect=_fake_periodic))
-
-    # New single-line indicators without a period argument
-    for name in ("ad", "pvt", "awesome_oscillator", "coppock_curve"):
-        setattr(mod, name, MagicMock(return_value=np.full(30, 105.0)))
-
-    # New three-line band indicators (upper, middle, lower)
-    for name in ("donchian_channels", "moving_average_envelopes", "starc_bands"):
-        setattr(
-            mod,
-            name,
-            MagicMock(
-                return_value=(
-                    np.full(30, 110.0),
-                    np.full(30, 105.0),
-                    np.full(30, 100.0),
-                )
-            ),
-        )
-
-    # New two-line indicators (pairs of arrays)
-    for name in ("chandelier_exit", "stoch_rsi", "vortex", "kst", "fisher_transform"):
-        setattr(
-            mod,
-            name,
-            MagicMock(
-                return_value=(
-                    np.full(30, 1.0),
-                    np.full(30, 0.5),
-                )
-            ),
-        )
-
-    mod.squeeze_momentum = MagicMock(
-        return_value=(
-            np.full(30, 1.0),
-            np.full(30, True),
-        )
-    )
-
-    # Streaming sub-module (imported by flinttrade_ai.signal_pipeline)
-    streaming = types.ModuleType("flinttrade_indicators.streaming")
-    streaming.StreamingEMA = MagicMock
-    streaming.StreamingRSI = MagicMock
-    mod.streaming = streaming
-
-    # Pine converter sub-module (imported by pine/compile endpoint)
-    pine = types.ModuleType("flinttrade_indicators.pine_converter")
-    pine.PineConverter = MagicMock
-    mod.pine_converter = pine
-
-    return {
-        "flinttrade_indicators": mod,
-        "flinttrade_indicators.streaming": streaming,
-        "flinttrade_indicators.pine_converter": pine,
-    }
-
-
-@pytest.fixture(autouse=True)
-def _fake_indicators_module():
-    """Inject fake indicator modules into sys.modules for every test."""
-    fakes = _build_fake_indicators_modules()
-    originals = {key: sys.modules.get(key) for key in fakes}
-    sys.modules.update(fakes)
-    yield fakes["flinttrade_indicators"]
-    for key, orig in originals.items():
-        if orig is not None:
-            sys.modules[key] = orig
-        else:
-            sys.modules.pop(key, None)
 
 
 @pytest.fixture()
@@ -324,7 +171,7 @@ class TestIndicatorsCompute:
         resp = client.post(
             "/api/v1/indicators/compute",
             json={
-                "bars": _sample_bars(),
+                "bars": _sample_bars(120),
                 "indicators": names,
             },
         )
@@ -333,7 +180,7 @@ class TestIndicatorsCompute:
         for name in names:
             values = data[name]
             assert isinstance(values, list), name
-            assert len(values) == 30, name
+            assert len(values) == 120, name
             assert values[0] is None, name  # leading warm-up bar
             assert values[-1] is not None, name  # computed once warmed up
 
@@ -343,7 +190,7 @@ class TestIndicatorsCompute:
         resp = client.post(
             "/api/v1/indicators/compute",
             json={
-                "bars": _sample_bars(),
+                "bars": _sample_bars(120),
                 "indicators": names,
             },
         )
@@ -351,7 +198,7 @@ class TestIndicatorsCompute:
         data = resp.get_json()["data"]
         for name in names:
             assert isinstance(data[name], list), name
-            assert len(data[name]) == 30, name
+            assert len(data[name]) == 120, name
 
     def test_donchian_channels_multiline(self, client):
         """Donchian Channels return upper/middle/lower sub-arrays."""
@@ -399,7 +246,7 @@ class TestIndicatorsCompute:
         resp = client.post(
             "/api/v1/indicators/compute",
             json={
-                "bars": _sample_bars(),
+                "bars": _sample_bars(120),
                 "indicators": [name],
             },
         )
@@ -407,7 +254,7 @@ class TestIndicatorsCompute:
         payload = resp.get_json()["data"][name]
         assert set(payload) == keys
         for line in payload.values():
-            assert len(line) == 30
+            assert len(line) == 120
 
     def test_squeeze_momentum_multiline(self, client):
         """Squeeze Momentum returns a momentum array plus boolean squeeze flags."""
@@ -426,7 +273,7 @@ class TestIndicatorsCompute:
         assert all(isinstance(flag, bool) for flag in squeeze["squeeze_on"])
 
     def test_alma_period_suffix_changes_output(self, client):
-        """The parsed period suffix is forwarded to the indicator function."""
+        """The parsed period suffix is forwarded to the indicator."""
         resp = client.post(
             "/api/v1/indicators/compute",
             json={
@@ -436,11 +283,10 @@ class TestIndicatorsCompute:
         )
         assert resp.status_code == 200
         data = resp.get_json()["data"]
-        # The fake emits NaN for the first ``period`` bars, so a period of
-        # 10 warms up mid-series while 50 exceeds the 30-bar window.
-        assert data["alma_10"] != data["alma_50"]
-        assert data["alma_10"][10] == 10.0
-        assert all(v is None for v in data["alma_50"])
+        # A period of 10 warms up at the tenth bar; 50 exceeds the 30 bars.
+        assert data["alma_10"][8] is None
+        assert data["alma_10"][9] is not None
+        assert data["alma_50"] == {"error": "indicator calculation failed"}
 
     def test_fixed_name_with_suffix_is_unknown(self, client):
         """Fixed-parameter names are exact-match; a suffixed form is unknown."""
@@ -453,3 +299,63 @@ class TestIndicatorsCompute:
         )
         assert resp.status_code == 200
         assert "error" in resp.get_json()["data"]["kst_9"]
+
+    def test_parabolic_sar_answers_values(self, client):
+        """Parabolic SAR answers one value per bar (it used to fail every time)."""
+        resp = client.post(
+            "/api/v1/indicators/compute",
+            json={"bars": _sample_bars(), "indicators": ["parabolic_sar"]},
+        )
+        assert resp.status_code == 200
+        sar = resp.get_json()["data"]["parabolic_sar"]
+        assert isinstance(sar, list)
+        assert len(sar) == 30
+        assert sar[-1] is not None
+
+    def test_vwap_restarts_at_the_session_open(self, client):
+        """VWAP restarts at 09:15 IST; before that it runs on from the day before."""
+        # 2026-12-07 09:10 IST and one-minute bars across the open.
+        bars = _sample_bars(10)
+        for i, bar in enumerate(bars):
+            bar["time"] = 1_765_078_800 + i * 60
+        resp = client.post(
+            "/api/v1/indicators/compute",
+            json={"bars": bars, "indicators": ["vwap"]},
+        )
+        assert resp.status_code == 200
+        vwap = resp.get_json()["data"]["vwap"]
+        opening = bars[5]  # 09:15
+        typical = (opening["high"] + opening["low"] + opening["close"]) / 3
+        assert vwap[5] == pytest.approx(typical)
+        assert vwap[4] != pytest.approx((bars[4]["high"] + bars[4]["low"] + bars[4]["close"]) / 3)
+
+    @pytest.mark.parametrize(
+        "bars",
+        [
+            [{"time": 1_700_000_000, "open": "100", "high": 101, "low": 99, "close": 100}],
+            [{"time": 1_700_000_000.5, "open": 100, "high": 101, "low": 99, "close": 100}],
+        ],
+    )
+    def test_bars_must_be_numbers_and_whole_seconds(self, client, bars):
+        resp = client.post("/api/v1/indicators/compute", json={"bars": bars, "indicators": ["ema_5"]})
+        assert resp.status_code == 400
+        assert "Invalid bar data" in resp.get_json()["message"]
+
+    def test_bars_out_of_order_or_range_are_refused_with_the_code(self, client):
+        bars = _sample_bars(3)
+        bars[1]["high"] = bars[1]["low"] - 1
+        resp = client.post("/api/v1/indicators/compute", json={"bars": bars, "indicators": ["ema_5"]})
+        assert resp.status_code == 400
+        assert "bar_range" in resp.get_json()["message"]
+        bars = _sample_bars(3)[::-1]
+        resp = client.post("/api/v1/indicators/compute", json={"bars": bars, "indicators": ["ema_5"]})
+        assert resp.status_code == 400
+        assert "times_not_ascending" in resp.get_json()["message"]
+
+    def test_every_route_name_has_a_core_code(self):
+        from flinttrade_core.indicators_routes import ROUTE_NAMES  # noqa: PLC0415
+
+        import flinttrade_native  # noqa: PLC0415
+
+        codes = set(flinttrade_native.indicator_codes()[0])
+        assert {code for _, _, code, _, _ in ROUTE_NAMES} <= codes

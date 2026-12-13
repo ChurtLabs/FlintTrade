@@ -1,21 +1,134 @@
 """Indicators blueprint — /api/v1/indicators/* endpoints.
 
 Computes technical indicators (EMA, SMA, MACD, Bollinger Bands, etc.) over
-OHLCV bar series supplied by the frontend.
+OHLCV bar series supplied by the frontend. The indicators are FlintTrade's
+Rust core (``flinttrade_native.indicator``); the request and the answer are
+read and written through its chart contracts (``flinttrade_native.chart_*``).
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 from typing import Any
 
-import numpy as np
+import flinttrade_native
 from flask import Blueprint, jsonify, request
 
 logger = logging.getLogger("flinttrade")
 
 indicators_bp = Blueprint("indicators", __name__, url_prefix="/api/v1")
+
+# IST is UTC+05:30; a session VWAP restarts at 09:15 IST.
+_IST_OFFSET_SECONDS = 19_800
+
+# The names the route answers, in the order they are matched. Each row is
+# (name, exact, core code, period parameter or None, default period).
+# A name that is not exact also matches with a ``_<period>`` suffix, as
+# ``ema_20`` does; an exact name takes the core's defaults.
+ROUTE_NAMES: tuple[tuple[str, bool, str, str | None, int], ...] = (
+    # --- trend ---
+    ("ema", False, "ema", "period", 20),
+    ("sma", False, "sma", "period", 20),
+    ("dema", False, "dema", "period", 20),
+    ("wma", False, "wma", "period", 20),
+    ("hull", False, "hull", "period", 20),
+    ("alma", False, "alma", "period", 9),
+    ("kama", False, "kama", "period", 10),
+    # "tema"/"t3"/"trima"/"trix" share a leading "t" but none is a prefix of
+    # another, so matching by prefix cannot shadow here.
+    ("tema", False, "tema", "period", 20),
+    ("t3", False, "t3", "period", 5),
+    ("trima", False, "trima", "period", 20),
+    ("mcginley_dynamic", False, "mcginley_dynamic", "period", 14),
+    # Before the "mom" oscillator below, and distinct from it anyway.
+    ("moving_average_envelopes", False, "moving_average_envelopes", "period", 20),
+    ("vwap", False, "vwap", None, 0),
+    ("supertrend", False, "supertrend", None, 0),
+    ("parabolic_sar", False, "parabolic_sar", None, 0),
+    # --- momentum ---
+    ("rsi", False, "rsi", "period", 14),
+    ("macd", True, "macd", None, 0),
+    ("williams_r", False, "williams_r", "period", 14),
+    ("cci", False, "cci", "period", 20),
+    # The suffix sets the RSI period; the stochastic window and the %K/%D
+    # smoothing keep their defaults.
+    ("stoch_rsi", False, "stoch_rsi", "rsi_period", 14),
+    ("mfi", False, "mfi", "period", 14),
+    ("cmf", False, "cmf", "period", 20),
+    ("roc", False, "roc", "period", 12),
+    ("trix", False, "trix", "period", 18),
+    ("mom", False, "mom", "period", 10),
+    ("awesome_oscillator", True, "awesome_oscillator", None, 0),
+    ("squeeze_momentum", True, "squeeze_momentum", None, 0),
+    ("vortex", False, "vortex", "period", 14),
+    ("chop", False, "chop", "period", 14),
+    ("fisher_transform", False, "fisher_transform", "period", 9),
+    ("kst", True, "kst", None, 0),
+    ("coppock_curve", True, "coppock_curve", None, 0),
+    # --- volatility ---
+    ("bollinger_bands", False, "bollinger_bands", "period", 20),
+    ("atr", False, "atr", "period", 14),
+    ("keltner_channels", False, "keltner_channels", "ema_period", 20),
+    ("donchian_channels", False, "donchian_channels", "period", 20),
+    ("chandelier_exit", False, "chandelier_exit", "period", 22),
+    ("starc_bands", True, "starc_bands", None, 0),
+    ("historical_volatility", False, "historical_volatility", "period", 10),
+    # --- volume ---
+    ("obv", True, "obv", None, 0),
+    ("vwma", False, "vwma", "period", 20),
+    ("ad", True, "ad", None, 0),
+    ("pvt", True, "pvt", None, 0),
+)
+
+
+def _match(key: str) -> tuple[str, str | None, int] | None:
+    for name, exact, code, parameter, default in ROUTE_NAMES:
+        if key == name if exact else key.startswith(name):
+            return code, parameter, default
+    return None
+
+
+def _parse_period(name: str, default: int) -> int:
+    parts = name.rsplit("_", 1)
+    if len(parts) == 2:
+        try:
+            return int(parts[1])
+        except ValueError:
+            pass
+    return default
+
+
+def _gaps(values: list[float]) -> list[float | None]:
+    """NaN (too little history) becomes ``null``."""
+    return [None if math.isnan(v) else v for v in values]
+
+
+def _answer(code: str, outputs: dict[str, list[Any]]) -> Any:
+    """The core's named outputs in the route's answer shape."""
+    if code == "supertrend":
+        values, up = outputs["values"], outputs["uptrend"]
+        return {
+            "up": [v if u and not math.isnan(v) else None for v, u in zip(values, up, strict=True)],
+            "down": [v if not u and not math.isnan(v) else None for v, u in zip(values, up, strict=True)],
+        }
+    if "values" in outputs:
+        return _gaps(outputs["values"])
+    return {
+        role: [bool(v) for v in series] if series and isinstance(series[0], bool) else _gaps(series)
+        for role, series in outputs.items()
+    }
+
+
+def _session_anchors(times: list[int]) -> list[bool]:
+    """Where a session VWAP restarts: 09:15 IST, or a new day."""
+    minutes = [((t + _IST_OFFSET_SECONDS) // 60) % 1440 for t in times]
+    return flinttrade_native.session_anchors(minutes)
+
+
+def _error(message: str) -> tuple[Any, int]:
+    return jsonify({"status": "error", "message": message}), 400
 
 
 @indicators_bp.route("/indicators/compute", methods=["POST"])
@@ -25,7 +138,7 @@ def indicators_compute() -> tuple[Any, int]:
     Request JSON:
         bars (list[dict]): OHLCV bars, each with keys
             ``time`` (int, Unix seconds), ``open``, ``high``, ``low``,
-            ``close`` (float), ``volume`` (float, optional).
+            ``close`` (number), ``volume`` (number, optional), oldest first.
         indicators (list[str]): Indicator names such as ``"ema_20"``,
             ``"macd"``, ``"bollinger_bands_20"``, ``"atr_14"``.
 
@@ -33,15 +146,16 @@ def indicators_compute() -> tuple[Any, int]:
             ema, sma, dema, wma, hull, alma, kama, tema, t3, trima,
             mcginley_dynamic, moving_average_envelopes, rsi, williams_r,
             cci, stoch_rsi (suffix sets the RSI period; the stochastic
-            window and %K/%D smoothing keep package defaults), mfi, cmf,
+            window and %K/%D smoothing keep their defaults), mfi, cmf,
             roc, mom, trix, vortex, chop, fisher_transform,
             bollinger_bands, atr, keltner_channels, donchian_channels,
             chandelier_exit, historical_volatility, vwma.
 
-            Fixed-parameter names (exact match, package defaults): macd,
+            Fixed-parameter names (exact match, defaults): macd,
             starc_bands, kst, coppock_curve, awesome_oscillator,
-            squeeze_momentum, obv, ad, pvt.  vwap, supertrend and
-            parabolic_sar also use fixed defaults.
+            squeeze_momentum, obv, ad, pvt.  vwap (restarting at 09:15
+            IST each session), supertrend and parabolic_sar also use
+            fixed defaults.
 
     Returns:
         JSON with ``status`` and ``data`` mapping each indicator name to
@@ -53,110 +167,39 @@ def indicators_compute() -> tuple[Any, int]:
         KST, Fisher Transform, Squeeze Momentum) return a dict of named
         sub-arrays.
     """
-    from flinttrade_indicators import (  # noqa: PLC0415
-        ad,
-        alma,
-        atr,
-        awesome_oscillator,
-        bollinger_bands,
-        cci,
-        chandelier_exit,
-        chop,
-        cmf,
-        coppock_curve,
-        dema,
-        donchian_channels,
-        ema,
-        fisher_transform,
-        historical_volatility,
-        hull,
-        kama,
-        keltner_channels,
-        kst,
-        macd,
-        mcginley_dynamic,
-        mfi,
-        mom,
-        moving_average_envelopes,
-        obv,
-        parabolic_sar,
-        pvt,
-        roc,
-        rsi,
-        sma,
-        squeeze_momentum,
-        starc_bands,
-        stoch_rsi,
-        supertrend,
-        t3,
-        tema,
-        trima,
-        trix,
-        vortex,
-        vwap,
-        vwma,
-        williams_r,
-        wma,
-    )
-
     body = request.get_json(silent=True) or {}
     raw_bars = body.get("bars")
     raw_indicators = body.get("indicators")
 
     if not isinstance(raw_bars, list) or len(raw_bars) == 0:
-        return jsonify(
-            {
-                "status": "error",
-                "message": "bars must be a non-empty list.",
-            }
-        ), 400
+        return _error("bars must be a non-empty list.")
 
     if not isinstance(raw_indicators, list) or len(raw_indicators) == 0:
-        return jsonify(
-            {
-                "status": "error",
-                "message": "indicators must be a non-empty list of strings.",
-            }
-        ), 400
+        return _error("indicators must be a non-empty list of strings.")
 
-    if len(raw_bars) > 2000:
-        return jsonify(
-            {
-                "status": "error",
-                "message": "Maximum 2000 bars per request.",
-            }
-        ), 400
+    if len(raw_bars) > flinttrade_native.CHART_INDICATOR_MAX_BARS:
+        return _error(f"Maximum {flinttrade_native.CHART_INDICATOR_MAX_BARS} bars per request.")
 
-    # Validate and unpack bars
+    # Read the bars as the chart contract: whole Unix seconds, numeric
+    # prices, high and low containing open and close, times ascending.
     try:
-        # opens is validated for presence but not needed for indicator calcs
-        _ = [float(b["open"]) for b in raw_bars]
-        highs = np.array([float(b["high"]) for b in raw_bars], dtype=np.float64)
-        lows = np.array([float(b["low"]) for b in raw_bars], dtype=np.float64)
-        closes = np.array([float(b["close"]) for b in raw_bars], dtype=np.float64)
-        volumes = np.array([float(b.get("volume", 0) or 0) for b in raw_bars], dtype=np.float64)
-        _ = [int(b["time"]) for b in raw_bars]  # validate time field exists
-    except (KeyError, TypeError, ValueError) as exc:
+        bars_text = flinttrade_native.chart_parse("indicator_bars", json.dumps(raw_bars))
+    except (TypeError, ValueError) as exc:
         logger.debug("Invalid bar data in indicators/compute: %s", exc)
-        return jsonify(
-            {
-                "status": "error",
-                "message": "Invalid bar data. Ensure each bar has numeric open/high/low/close and int time fields.",
-            }
-        ), 400
+        return _error("Invalid bar data. Ensure each bar has numeric open/high/low/close and int time fields.")
+    verdict = flinttrade_native.chart_validate("indicator_bars", bars_text)
+    if verdict != "ok":
+        logger.debug("Bars refused in indicators/compute: %s", verdict)
+        return _error(f"Invalid bar series ({verdict}).")
+    bars = json.loads(bars_text)
 
-    def _to_list(arr: np.ndarray) -> list:
-        """Convert numpy array to JSON-serialisable list (NaN -> None)."""
-        return [None if math.isnan(v) else float(v) for v in arr]
-
-    def _parse_period(name: str, default: int) -> int:
-        parts = name.rsplit("_", 1)
-        if len(parts) == 2:
-            try:
-                return int(parts[1])
-            except ValueError:
-                pass
-        return default
+    series: dict[str, Any] = {
+        "close": [float(b["close"]) for b in bars],
+        "high": [float(b["high"]) for b in bars],
+        "low": [float(b["low"]) for b in bars],
+        "volume": [float(b.get("volume") or 0) for b in bars],
+    }
+    anchors = _session_anchors([int(b["time"]) for b in bars])
 
     result: dict[str, object] = {}
 
@@ -166,246 +209,38 @@ def indicators_compute() -> tuple[Any, int]:
             continue
 
         key = ind_name.lower().strip()
+        matched = _match(key)
+        if matched is None:
+            result[ind_name] = {"error": f"unknown indicator: {ind_name!r}"}
+            continue
+        code, parameter, default = matched
+        params: dict[str, Any] = {} if parameter is None else {parameter: _parse_period(key, default)}
         try:
-            # --- trend ---
-            if key.startswith("ema"):
-                period = _parse_period(key, 20)
-                result[ind_name] = _to_list(ema(closes, period))
-
-            elif key.startswith("sma"):
-                period = _parse_period(key, 20)
-                result[ind_name] = _to_list(sma(closes, period))
-
-            elif key.startswith("dema"):
-                period = _parse_period(key, 20)
-                result[ind_name] = _to_list(dema(closes, period))
-
-            elif key.startswith("wma"):
-                period = _parse_period(key, 20)
-                result[ind_name] = _to_list(wma(closes, period))
-
-            elif key.startswith("hull"):
-                period = _parse_period(key, 20)
-                result[ind_name] = _to_list(hull(closes, period))
-
-            elif key.startswith("alma"):
-                period = _parse_period(key, 9)
-                result[ind_name] = _to_list(alma(closes, period))
-
-            elif key.startswith("kama"):
-                period = _parse_period(key, 10)
-                result[ind_name] = _to_list(kama(closes, period))
-
-            # "tema"/"t3"/"trima"/"trix" share a leading "t" but none is a
-            # prefix of another, so plain startswith cannot shadow here.
-            elif key.startswith("tema"):
-                period = _parse_period(key, 20)
-                result[ind_name] = _to_list(tema(closes, period))
-
-            elif key.startswith("t3"):
-                period = _parse_period(key, 5)
-                result[ind_name] = _to_list(t3(closes, period))
-
-            elif key.startswith("trima"):
-                period = _parse_period(key, 20)
-                result[ind_name] = _to_list(trima(closes, period))
-
-            elif key.startswith("mcginley_dynamic"):
-                period = _parse_period(key, 14)
-                result[ind_name] = _to_list(mcginley_dynamic(closes, period))
-
-            # Checked before the "mom" oscillator below, and distinct from it
-            # anyway ("moving…" does not start with "mom").
-            elif key.startswith("moving_average_envelopes"):
-                period = _parse_period(key, 20)
-                upper, middle, lower = moving_average_envelopes(closes, period)
-                result[ind_name] = {
-                    "upper": _to_list(upper),
-                    "middle": _to_list(middle),
-                    "lower": _to_list(lower),
-                }
-
-            elif key.startswith("vwap"):
-                result[ind_name] = _to_list(vwap(highs, lows, closes, volumes))
-
-            elif key.startswith("supertrend"):
-                st_vals, st_dir = supertrend(highs, lows, closes)
-                # Split into up (uptrend values) and down (downtrend values)
-                up_arr = np.where(st_dir, st_vals, np.nan)
-                down_arr = np.where(~st_dir, st_vals, np.nan)
-                result[ind_name] = {
-                    "up": _to_list(up_arr),
-                    "down": _to_list(down_arr),
-                }
-
-            elif key.startswith("parabolic_sar"):
-                result[ind_name] = _to_list(parabolic_sar(highs, lows))
-
-            # --- momentum ---
-            elif key.startswith("rsi"):
-                period = _parse_period(key, 14)
-                result[ind_name] = _to_list(rsi(closes, period))
-
-            elif key == "macd":
-                m_line, m_signal, m_hist = macd(closes)
-                result[ind_name] = {
-                    "line": _to_list(m_line),
-                    "signal": _to_list(m_signal),
-                    "histogram": _to_list(m_hist),
-                }
-
-            elif key.startswith("williams_r"):
-                period = _parse_period(key, 14)
-                result[ind_name] = _to_list(williams_r(highs, lows, closes, period))
-
-            elif key.startswith("cci"):
-                period = _parse_period(key, 20)
-                result[ind_name] = _to_list(cci(highs, lows, closes, period))
-
-            elif key.startswith("stoch_rsi"):
-                # Suffix sets the RSI period; stochastic window and %K/%D
-                # smoothing keep package defaults.
-                period = _parse_period(key, 14)
-                stoch_k, stoch_d = stoch_rsi(closes, period)
-                result[ind_name] = {
-                    "k": _to_list(stoch_k),
-                    "d": _to_list(stoch_d),
-                }
-
-            elif key.startswith("mfi"):
-                period = _parse_period(key, 14)
-                result[ind_name] = _to_list(mfi(highs, lows, closes, volumes, period))
-
-            elif key.startswith("cmf"):
-                period = _parse_period(key, 20)
-                result[ind_name] = _to_list(cmf(highs, lows, closes, volumes, period))
-
-            elif key.startswith("roc"):
-                period = _parse_period(key, 12)
-                result[ind_name] = _to_list(roc(closes, period))
-
-            elif key.startswith("trix"):
-                period = _parse_period(key, 18)
-                result[ind_name] = _to_list(trix(closes, period))
-
-            elif key.startswith("mom"):
-                period = _parse_period(key, 10)
-                result[ind_name] = _to_list(mom(closes, period))
-
-            elif key == "awesome_oscillator":
-                result[ind_name] = _to_list(awesome_oscillator(highs, lows))
-
-            elif key == "squeeze_momentum":
-                sq_mom, sq_on = squeeze_momentum(highs, lows, closes)
-                result[ind_name] = {
-                    "momentum": _to_list(sq_mom),
-                    "squeeze_on": [bool(v) for v in sq_on],
-                }
-
-            elif key.startswith("vortex"):
-                period = _parse_period(key, 14)
-                vi_plus, vi_minus = vortex(highs, lows, closes, period)
-                result[ind_name] = {
-                    "plus": _to_list(vi_plus),
-                    "minus": _to_list(vi_minus),
-                }
-
-            elif key.startswith("chop"):
-                period = _parse_period(key, 14)
-                result[ind_name] = _to_list(chop(highs, lows, closes, period))
-
-            elif key.startswith("fisher_transform"):
-                period = _parse_period(key, 9)
-                fisher_line, fisher_signal = fisher_transform(highs, lows, period)
-                result[ind_name] = {
-                    "fisher": _to_list(fisher_line),
-                    "signal": _to_list(fisher_signal),
-                }
-
-            elif key == "kst":
-                kst_line, kst_signal = kst(closes)
-                result[ind_name] = {
-                    "line": _to_list(kst_line),
-                    "signal": _to_list(kst_signal),
-                }
-
-            elif key == "coppock_curve":
-                result[ind_name] = _to_list(coppock_curve(closes))
-
-            # --- volatility ---
-            elif key.startswith("bollinger_bands"):
-                period = _parse_period(key, 20)
-                upper, middle, lower = bollinger_bands(closes, period)
-                result[ind_name] = {
-                    "upper": _to_list(upper),
-                    "middle": _to_list(middle),
-                    "lower": _to_list(lower),
-                }
-
-            elif key.startswith("atr"):
-                period = _parse_period(key, 14)
-                result[ind_name] = _to_list(atr(highs, lows, closes, period))
-
-            elif key.startswith("keltner_channels"):
-                period = _parse_period(key, 20)
-                upper, middle, lower = keltner_channels(highs, lows, closes, ema_period=period)
-                result[ind_name] = {
-                    "upper": _to_list(upper),
-                    "middle": _to_list(middle),
-                    "lower": _to_list(lower),
-                }
-
-            elif key.startswith("donchian_channels"):
-                period = _parse_period(key, 20)
-                upper, middle, lower = donchian_channels(highs, lows, period)
-                result[ind_name] = {
-                    "upper": _to_list(upper),
-                    "middle": _to_list(middle),
-                    "lower": _to_list(lower),
-                }
-
-            elif key.startswith("chandelier_exit"):
-                period = _parse_period(key, 22)
-                long_stop, short_stop = chandelier_exit(highs, lows, closes, period)
-                result[ind_name] = {
-                    "long": _to_list(long_stop),
-                    "short": _to_list(short_stop),
-                }
-
-            elif key == "starc_bands":
-                upper, middle, lower = starc_bands(highs, lows, closes)
-                result[ind_name] = {
-                    "upper": _to_list(upper),
-                    "middle": _to_list(middle),
-                    "lower": _to_list(lower),
-                }
-
-            elif key.startswith("historical_volatility"):
-                period = _parse_period(key, 10)
-                result[ind_name] = _to_list(historical_volatility(closes, period))
-
-            # --- volume ---
-            elif key == "obv":
-                result[ind_name] = _to_list(obv(closes, volumes))
-
-            elif key.startswith("vwma"):
-                period = _parse_period(key, 20)
-                result[ind_name] = _to_list(vwma(closes, volumes, period))
-
-            elif key == "ad":
-                result[ind_name] = _to_list(ad(highs, lows, closes, volumes))
-
-            elif key == "pvt":
-                result[ind_name] = _to_list(pvt(closes, volumes))
-
-            else:
-                result[ind_name] = {"error": f"unknown indicator: {ind_name!r}"}
-
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("Indicator %r error: %s", ind_name, exc)
+            outputs = flinttrade_native.indicator(
+                code,
+                series["close"],
+                high=series["high"],
+                low=series["low"],
+                volume=series["volume"],
+                anchors=anchors if code == "vwap" else None,
+                **params,
+            )
+            result[ind_name] = _answer(code, dict(outputs))
+        except ValueError as exc:
+            # The core refuses with a stable code (too_short, bad_period, ...).
+            logger.warning("Indicator %r refused: %s", ind_name, exc)
             result[ind_name] = {"error": "indicator calculation failed"}
 
-    return jsonify({"status": "success", "data": result}), 200
+    # Write the answer through the chart contract, and check every series
+    # covers the request's bars.
+    answer_text = flinttrade_native.chart_parse("indicator_response", json.dumps(result))
+    pair = f'{{"request":{{"bars":{bars_text},"indicators":[]}},"response":{answer_text}}}'
+    verdict = flinttrade_native.chart_validate("indicator_response", pair)
+    if verdict != "ok":
+        logger.error("Indicator answer broke the chart contract: %s", verdict)
+        return jsonify({"status": "error", "message": "indicator calculation failed"}), 500
+
+    return jsonify({"status": "success", "data": json.loads(answer_text)}), 200
 
 
 # ---------------------------------------------------------------------------

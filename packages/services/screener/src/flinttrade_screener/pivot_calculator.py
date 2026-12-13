@@ -2,7 +2,9 @@
 
 Computes support and resistance levels from a prior session's high, low,
 and close (and optionally open) using the Standard, Fibonacci, Woodie,
-Camarilla, and DeMark methods.
+Camarilla, and DeMark methods. The levels come from FlintTrade's Rust core
+(``flinttrade_native.pivot_levels``) unrounded; this module rounds them to two
+places for display.
 
 Endpoint (registered via pivot_routes.py):
     POST /ft-api/v1/pivots/calculate
@@ -21,6 +23,7 @@ import logging
 from enum import StrEnum
 from typing import Any
 
+import flinttrade_native
 from pydantic import BaseModel, model_validator
 
 logger = logging.getLogger("flinttrade.screener.pivot_calculator")
@@ -169,19 +172,10 @@ class PivotCalculator:
             ValueError: If ``high < low``.
         """
         if high < low:
-            raise ValueError(
-                f"high ({high}) must be greater than or equal to low ({low})"
-            )
+            raise ValueError(f"high ({high}) must be greater than or equal to low ({low})")
 
-        dispatch = {
-            PivotMethod.STANDARD: PivotCalculator._standard,
-            PivotMethod.FIBONACCI: PivotCalculator._fibonacci,
-            PivotMethod.WOODIE: PivotCalculator._woodie,
-            PivotMethod.CAMARILLA: PivotCalculator._camarilla,
-            PivotMethod.DEMARK: PivotCalculator._demark,
-        }
-        fn = dispatch[method]
-        return fn(high, low, close, open_price)
+        levels = flinttrade_native.pivot_levels(high, low, close, open_price, method=PivotMethod(method).value)
+        return PivotLevels(**levels)
 
     @staticmethod
     def all_methods(
@@ -201,130 +195,4 @@ class PivotCalculator:
         Returns:
             Dict mapping method name string to :class:`PivotLevels`.
         """
-        return {
-            method.value: PivotCalculator.calculate(
-                high, low, close, open_price, method
-            )
-            for method in PivotMethod
-        }
-
-    # ------------------------------------------------------------------
-    # Private method implementations
-    # ------------------------------------------------------------------
-
-    @staticmethod
-    def _standard(
-        high: float, low: float, close: float, _open: float | None
-    ) -> PivotLevels:
-        """Compute Standard (floor trader) pivot levels."""
-        pivot = (high + low + close) / 3
-        rng = high - low
-        r1 = 2 * pivot - low
-        r2 = pivot + rng
-        r3 = high + 2 * (pivot - low)
-        s1 = 2 * pivot - high
-        s2 = pivot - rng
-        s3 = low - 2 * (high - pivot)
-        return PivotLevels(
-            method=PivotMethod.STANDARD,
-            pivot=pivot,
-            r1=r1, r2=r2, r3=r3,
-            s1=s1, s2=s2, s3=s3,
-        )
-
-    @staticmethod
-    def _fibonacci(
-        high: float, low: float, close: float, _open: float | None
-    ) -> PivotLevels:
-        """Compute Fibonacci pivot levels."""
-        pivot = (high + low + close) / 3
-        rng = high - low
-        r1 = pivot + 0.382 * rng
-        r2 = pivot + 0.618 * rng
-        r3 = pivot + rng
-        s1 = pivot - 0.382 * rng
-        s2 = pivot - 0.618 * rng
-        s3 = pivot - rng
-        return PivotLevels(
-            method=PivotMethod.FIBONACCI,
-            pivot=pivot,
-            r1=r1, r2=r2, r3=r3,
-            s1=s1, s2=s2, s3=s3,
-        )
-
-    @staticmethod
-    def _woodie(
-        high: float, low: float, close: float, _open: float | None
-    ) -> PivotLevels:
-        """Compute Woodie pivot levels (close-weighted)."""
-        pivot = (high + low + 2 * close) / 4
-        rng = high - low
-        r1 = 2 * pivot - low
-        r2 = pivot + rng
-        r3 = r1 + rng
-        s1 = 2 * pivot - high
-        s2 = pivot - rng
-        s3 = s1 - rng
-        return PivotLevels(
-            method=PivotMethod.WOODIE,
-            pivot=pivot,
-            r1=r1, r2=r2, r3=r3,
-            s1=s1, s2=s2, s3=s3,
-        )
-
-    @staticmethod
-    def _camarilla(
-        high: float, low: float, close: float, _open: float | None
-    ) -> PivotLevels:
-        """Compute Camarilla pivot levels (4 levels each side)."""
-        pivot = (high + low + close) / 3
-        rng = high - low
-        r1 = close + rng * (1.1 / 12)
-        r2 = close + rng * (1.1 / 6)
-        r3 = close + rng * (1.1 / 4)
-        r4 = close + rng * (1.1 / 2)
-        s1 = close - rng * (1.1 / 12)
-        s2 = close - rng * (1.1 / 6)
-        s3 = close - rng * (1.1 / 4)
-        s4 = close - rng * (1.1 / 2)
-        return PivotLevels(
-            method=PivotMethod.CAMARILLA,
-            pivot=pivot,
-            r1=r1, r2=r2, r3=r3, r4=r4,
-            s1=s1, s2=s2, s3=s3, s4=s4,
-        )
-
-    @staticmethod
-    def _demark(
-        high: float, low: float, close: float, open_price: float | None
-    ) -> PivotLevels:
-        """Compute DeMark pivot levels (open-price conditional).
-
-        If ``open_price`` is not supplied it defaults to ``close``, which
-        triggers the ``C == O`` branch (``X = H + L + 2C``).
-        """
-        op = open_price if open_price is not None else close
-
-        if close < op:
-            x = high + 2 * low + close
-        elif close > op:
-            x = 2 * high + low + close
-        else:
-            x = high + low + 2 * close
-
-        pivot = x / 4
-        half_x = x / 2
-        r1 = half_x - low
-        s1 = half_x - high
-        rng = high - low
-        # Extensions use the standard formula from the DeMark pivot
-        r2 = pivot + rng
-        r3 = r1 + rng
-        s2 = pivot - rng
-        s3 = s1 - rng
-        return PivotLevels(
-            method=PivotMethod.DEMARK,
-            pivot=pivot,
-            r1=r1, r2=r2, r3=r3,
-            s1=s1, s2=s2, s3=s3,
-        )
+        return {method.value: PivotCalculator.calculate(high, low, close, open_price, method) for method in PivotMethod}

@@ -4,6 +4,7 @@ version = "0.0.1"
 description = "Framework, native broker reader, config, workspace, models, exceptions, auth"
 requires-python = ">=3.14"
 dependencies = [
+    "flinttrade-native",
     "filelock==4.3.3",
     "httpx==0.28.1",
     "pydantic==2.14.1",
@@ -48,6 +49,9 @@ migration = [
     "duckdb==1.5.6",
     "pyarrow==26.0.0",
 ]
+
+[tool.uv.sources]
+flinttrade-native = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]
