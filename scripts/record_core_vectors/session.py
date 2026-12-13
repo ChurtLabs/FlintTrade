@@ -25,19 +25,30 @@ Encodings used in the files:
 - a session decision is ``phase|order_entry|order_close|square_off|reason``,
   where the two instants are times on the decision's own date and an empty
   field means none.
+
+Where Rust deliberately differs from today's Python (the owner's sign-off of
+13 Dec 2026: the pre-open, the closing auction's market-order cut-off and
+the runner's window on a weekday special session), a file also holds
+``rust``: a list of ``{"register", "pointer", "value"}`` entries, each the
+Rust answer at that JSON pointer of the file and the name of its register
+row. The Rust answers come from a signed-off reference built here on top of
+today's Python (``signed_off``), not from Rust.
 """
 
 from __future__ import annotations
 
 import json
 import sys
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
 from flinttrade_core.symbol_utils import detect_instrument_type
 from flinttrade_engine import market_hours as mh
-from flinttrade_engine.scheduler import IST, TimeScheduler
+from flinttrade_engine.scheduler import IST, TimeScheduler, _calendar_exchange
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "crates" / "core" / "tests" / "vectors" / "session"
@@ -125,6 +136,187 @@ CALENDAR_PAYLOAD = [
     },
     {"date": "2026-12-07", "description": "Settlement holiday", "holiday_type": "SETTLEMENT_HOLIDAY"},
 ]
+
+
+# ---------------------------------------------------------------------------
+# The owner's sign-off of 13 Dec 2026: where Rust deliberately differs
+# ---------------------------------------------------------------------------
+
+#: Register rows (docs/RUST.md) for the deliberate differences.
+PRE_OPEN = "session (pre-open)"
+CLOSING_AUCTION = "session (closing auction)"
+WEEKDAY_SPECIAL = "session (weekday special session)"
+
+#: NSE's revised pre-open applies from this date (NSE's FAQs on the
+#: pre-open session for the cash and F&O segments, Q2).
+PRE_OPEN_REVISION = date(2026, 9, 7)
+
+_PYTHON_SESSION_DECISION = mh.session_decision
+_PYTHON_NSE_CASH_PHASE = mh.nse_cash_phase
+
+
+def signed_cash_phase(minutes_from_midnight: int, on: date) -> str:
+    """The cash phase with the pre-open and the auction's reference minute.
+
+    From 7 Sep 2026: pre-open order entry 09:00-09:10, matching 09:10-09:12,
+    buffer 09:12-09:15. From 7 Dec 2026: the reference price 15:30-15:31
+    (NSE's FAQ on CAS 2.0, Q12).
+    """
+    minute = minutes_from_midnight
+    if on >= PRE_OPEN_REVISION and 9 * 60 <= minute < 9 * 60 + 15:
+        if minute < 9 * 60 + 10:
+            return "pre-open"
+        return "pre-open-matching" if minute < 9 * 60 + 12 else "pre-open-buffer"
+    if on >= mh._CAS_REVISION and minute == 15 * 60 + 30:
+        return "cas-reference"
+    return _PYTHON_NSE_CASH_PHASE(minute, on)
+
+
+def _pre_open_entry(at: datetime) -> str | None:
+    """Pre-open order entry: market orders to 09:05, limit orders to 09:08."""
+    clock = at.time().replace(tzinfo=None)
+    if at.date() < PRE_OPEN_REVISION or not time(9, 0) <= clock < time(9, 15):
+        return None
+    if clock < time(9, 5):
+        return "pre_open"
+    return "limit_only" if clock < time(9, 8) else "closed"
+
+
+def signed_session_decision(
+    exchange: str,
+    at: datetime,
+    symbol: str | None = None,
+    expiry_calendar: Any = None,
+    risk_increasing: bool = True,
+    *,
+    apply_special: bool = True,
+) -> mh.SessionDecision:
+    """Today's decision with the signed-off cash pre-open and auction.
+
+    No F&O contract is marked as in the pre-open here, so F&O is unchanged.
+    """
+    decision = _PYTHON_SESSION_DECISION(
+        exchange,
+        at,
+        symbol=symbol,
+        expiry_calendar=expiry_calendar,
+        risk_increasing=risk_increasing,
+        apply_special=apply_special,
+    )
+    if decision.exchange not in {"NSE", "BSE"}:
+        return decision
+    instant = at.astimezone(IST)
+    day = instant.date()
+    clock = instant.time().replace(tzinfo=None)
+    special = mh.is_special_session(day, exchange=decision.exchange) if apply_special else None
+    if special is not None and day == date(2026, 11, 8):
+        return decision
+    phase = signed_cash_phase(clock.hour * 60 + clock.minute, day)
+    entry, reason = decision.order_entry, decision.reason
+    if special is None:
+        pre_open = _pre_open_entry(instant)
+        if pre_open is not None:
+            entry, reason = pre_open, ("pre_open_closed" if pre_open == "closed" else "pre_open")
+        elif day >= mh._CAS_REVISION and time(15, 36) <= clock < time(15, 38):
+            entry = "limit_only"
+    return replace(decision, phase=phase, order_entry=entry, reason=reason)
+
+
+class SignedOffScheduler(TimeScheduler):
+    """The scheduler with the runner's window following admission on a
+    weekday special session: the session's own open and close."""
+
+    def get_market_session(
+        self,
+        exchange: str,
+        *,
+        on: date | None = None,
+        symbol: str | None = None,
+        expiry_calendar: Any = None,
+        risk_increasing: bool = True,
+    ) -> tuple[time, time] | None:
+        found = super().get_market_session(
+            exchange, on=on, symbol=symbol, expiry_calendar=expiry_calendar, risk_increasing=risk_increasing
+        )
+        key = exchange.strip().upper()
+        if found is None or on is None or on.weekday() >= 5:
+            return found
+        day = self._calendar_days.get(on)
+        if day is not None and any(
+            s.exchange == _calendar_exchange(key) and s.matches(symbol) for s in day.open_sessions
+        ):
+            return found
+        special = mh.is_special_session(on, exchange=key)
+        if special is None:
+            return found
+        close = found[1] if key in {"NFO", "BFO"} else special.close_time
+        return special.open_time, close
+
+
+def signed_market_open(exchange: str, at: datetime, **options: Any) -> bool:
+    """Admission with pre-open and limit-only entry counted as open."""
+    from flinttrade_engine.safety import is_market_open
+
+    if is_market_open(exchange, at, **options):
+        return True
+    decision = mh.admit_session(exchange, at, **options)
+    return decision.order_entry in {"pre_open", "limit_only"}
+
+
+@contextmanager
+def signed_off() -> Iterator[None]:
+    """Today's Python answering as the signed-off rules do."""
+    mh.session_decision = signed_session_decision
+    mh.nse_cash_phase = signed_cash_phase
+    try:
+        yield
+    finally:
+        mh.session_decision = _PYTHON_SESSION_DECISION
+        mh.nse_cash_phase = _PYTHON_NSE_CASH_PHASE
+
+
+def _differences(python: Any, rust: Any, pointer: str = "") -> Iterator[tuple[str, Any]]:
+    """JSON pointers where the signed-off answer differs, with its value."""
+    if isinstance(python, dict) and isinstance(rust, dict) and python.keys() == rust.keys():
+        for key in python:
+            yield from _differences(python[key], rust[key], f"{pointer}/{key}")
+    elif isinstance(python, list) and isinstance(rust, list) and len(python) == len(rust):
+        for index, (left, right) in enumerate(zip(python, rust, strict=True)):
+            yield from _differences(left, right, f"{pointer}/{index}")
+    elif python != rust:
+        yield pointer, rust
+
+
+def with_rust(python: Any, rust: Any, register_of: Callable[[str], str]) -> Any:
+    """``python`` with the signed-off answers that differ listed under ``rust``."""
+    overrides = [
+        {"register": register_of(pointer), "pointer": pointer, "value": value}
+        for pointer, value in _differences(python, rust)
+    ]
+    if not overrides:
+        return python
+    assert isinstance(python, dict)
+    return {**python, "rust": overrides}
+
+
+def _weekday_special(day: date, exchange: str) -> bool:
+    return day.weekday() < 5 and mh.is_special_session(day, exchange=exchange) is not None
+
+
+def _grid_register(grid: dict[str, Any]) -> Callable[[str], str]:
+    def register(pointer: str) -> str:
+        _, _, row, column = pointer.split("/")
+        d, t, e = grid["rows"][int(row)][:3]
+        day = date.fromisoformat(grid["dates"][d])
+        if int(column) >= 6 or _weekday_special(day, grid["exchanges"][e]):
+            return WEEKDAY_SPECIAL
+        return PRE_OPEN if time.fromisoformat(grid["times"][t]) < time(12, 0) else CLOSING_AUCTION
+
+    return register
+
+
+def _phase_register(pointer: str) -> str:
+    return PRE_OPEN if int(pointer.rsplit("/", 1)[1]) < 12 * 60 else CLOSING_AUCTION
 
 
 def _times() -> list[time]:
@@ -335,14 +527,15 @@ def _runner(scheduler: TimeScheduler, exchange: str, at: datetime, symbol: str |
     ]
 
 
-def record_grid(scheduler: TimeScheduler) -> dict[str, Any]:
+def record_grid(scheduler: TimeScheduler, is_market_open: Callable[..., bool] | None = None) -> dict[str, Any]:
     """Every exchange at every grid instant, with no contract.
 
     Row: [date, time, exchange, decision, admit, market_open, session_active,
     time_to_square_off, should_square_off, next_open, next_close], where date,
     time and exchange index the lists beside the rows.
     """
-    from flinttrade_engine.safety import is_market_open
+    if is_market_open is None:
+        from flinttrade_engine.safety import is_market_open
 
     times = _times()
     rows = []
@@ -600,15 +793,32 @@ def _write(name: str, payload: Any) -> None:
     print(f"{path.relative_to(ROOT)}: {len(text) // 1024} KiB", file=sys.stderr)
 
 
+def _signed_scheduler() -> SignedOffScheduler:
+    scheduler = SignedOffScheduler()
+    scheduler.set_holidays(CALENDAR_PAYLOAD, year="2026")
+    return scheduler
+
+
 def main() -> None:
     scheduler = _scheduler()
+    signed = _signed_scheduler()
     calendar = calendar_record(scheduler)
     _write("calendar", {"payload": CALENDAR_PAYLOAD, "calendar": calendar, **SYMBOLS})
-    _write("hours", record_hours(scheduler))
-    _write("phases", record_phases())
+    hours = record_hours(scheduler)
+    phases = record_phases()
+    grid = record_grid(scheduler)
+    contracts = record_contracts(scheduler)
+    with signed_off():
+        signed_hours = record_hours(signed)
+        signed_phases = record_phases()
+        signed_grid = record_grid(signed, signed_market_open)
+        signed_contracts = record_contracts(signed)
+    _write("hours", with_rust(hours, signed_hours, lambda _pointer: WEEKDAY_SPECIAL))
+    _write("phases", with_rust(phases, signed_phases, _phase_register))
     _write("contract_close", record_contract_close())
-    _write("grid", record_grid(scheduler))
-    _write("contracts", record_contracts(scheduler))
+    _write("grid", with_rust(grid, signed_grid, _grid_register(grid)))
+    assert signed_contracts == contracts, "no signed-off change reaches the contract grid"
+    _write("contracts", contracts)
     _write("muhurat", record_muhurat())
     _write("deploy", record_deploy(scheduler))
 

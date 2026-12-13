@@ -3,7 +3,9 @@
 The inputs come from the golden vectors in ``crates/core/tests/vectors/session``
 (recorded by ``scripts/record_core_vectors/session.py``). Each one is asked of
 both ``flinttrade_engine.market_hours`` (with the scheduler's calendar) and
-the Rust bindings, live, and the answers must match.
+the Rust bindings, live, and the answers must match, except where a file's
+``rust`` list records a deliberate difference (the owner's sign-off of
+13 Dec 2026): there Rust must give the recorded answer.
 """
 
 from __future__ import annotations
@@ -29,6 +31,29 @@ VECTORS = Path(__file__).resolve().parents[4] / "crates" / "core" / "tests" / "v
 @cache
 def _load(name: str) -> Any:
     return json.loads((VECTORS / f"{name}.json").read_text(encoding="utf-8"))
+
+
+#: Register rows (docs/RUST.md) a vector may name where Rust differs.
+REGISTER = {"session (pre-open)", "session (closing auction)", "session (weekday special session)"}
+
+
+@cache
+def _rust(name: str) -> dict[str, Any]:
+    """The recorded Rust answers by JSON pointer, where Rust deliberately differs."""
+    vectors = _load(name)
+    entries = vectors.get("rust", []) if isinstance(vectors, dict) else []
+    assert {entry["register"] for entry in entries} <= REGISTER
+    return {entry["pointer"]: entry["value"] for entry in entries}
+
+
+def _clock(value: str | None) -> str:
+    return "" if value is None else datetime.fromisoformat(value).time().isoformat()
+
+
+def _encoded(decision: tuple[Any, ...]) -> str:
+    """A native decision in the vectors' ``phase|entry|close|square_off|reason`` form."""
+    _exchange, phase, entry, close, square_off, reason = decision
+    return "|".join([phase or "", entry, _clock(close), _clock(square_off), reason])
 
 
 def _contract(symbol: str | None) -> tuple[str, str | None]:
@@ -138,20 +163,28 @@ def test_special_sessions() -> None:
 def test_market_sessions_and_trading_days() -> None:
     scheduler = _scheduler()
     calendar = _native_calendar()
-    for row in _load("hours")["market_session"]:
+    rust = _rust("hours")
+    for index, row in enumerate(_load("hours")["market_session"]):
         on = date.fromisoformat(row["date"])
         options = {"symbol": row["symbol"], "risk_increasing": row["risk_increasing"]}
         found = scheduler.get_market_session(row["exchange"], on=on, **options)
         expected = None if found is None else (found[0].isoformat(), found[1].isoformat())
+        pointer = f"/market_session/{index}/session"
+        if pointer in rust:
+            expected = None if rust[pointer] is None else tuple(rust[pointer])
+        elif expected is not None:
+            expected = tuple(rust.get(f"{pointer}/{part}", value) for part, value in enumerate(expected))
         native = calendar.market_session(row["exchange"], row["date"], contract=_contract(row["symbol"]), **options)
         assert native == expected, row
 
 
 def test_phases() -> None:
+    rust = _rust("phases")
     for day in ("2026-08-03", "2026-12-06", "2026-12-07", "2027-03-01"):
         on = date.fromisoformat(day)
         for minute in range(24 * 60):
-            assert flinttrade_native.session_nse_cash_phase(minute, day) == mh.nse_cash_phase(minute, on)
+            expected = rust.get(f"/cash/{day}/{minute}", mh.nse_cash_phase(minute, on))
+            assert flinttrade_native.session_nse_cash_phase(minute, day) == expected, (day, minute)
     for minute in range(24 * 60):
         assert flinttrade_native.session_muhurat_equity_phase(minute) == mh.muhurat_equity_phase(minute)
     for at, _ in _load("phases")["auction"]:
@@ -186,36 +219,59 @@ def test_contract_closes() -> None:
         )
 
 
-def _check_runner(exchange: str, at: datetime, symbol: str | None) -> None:
+def _check_runner(exchange: str, at: datetime, symbol: str | None, rust: dict[int, Any] | None = None) -> None:
+    """Runner answers against the Python, or against ``rust`` (by grid column)."""
+    rust = rust or {}
     scheduler = _scheduler()
     calendar = _native_calendar()
     text = at.isoformat()
     contract = _contract(symbol)
-    assert calendar.session_active(exchange, text, symbol, contract, None, False) == scheduler.session_active(
-        exchange, at=at, symbol=symbol, risk_increasing=False
-    )
+    active = rust.get(6, scheduler.session_active(exchange, at=at, symbol=symbol, risk_increasing=False))
+    assert calendar.session_active(exchange, text, symbol, contract, None, False) == bool(active)
     remaining = scheduler.time_to_square_off(exchange, at=at, symbol=symbol)
-    assert calendar.time_to_square_off(exchange, text, symbol, contract) == (
-        None if remaining is None else int(remaining.total_seconds())
-    )
-    assert calendar.should_square_off(exchange, text, symbol, contract) == scheduler.should_square_off(
-        exchange, at=at, symbol=symbol
-    )
+    seconds = rust.get(7, None if remaining is None else int(remaining.total_seconds()))
+    assert calendar.time_to_square_off(exchange, text, symbol, contract) == seconds
+    square_off = rust.get(8, scheduler.should_square_off(exchange, at=at, symbol=symbol))
+    assert calendar.should_square_off(exchange, text, symbol, contract) == bool(square_off)
+
+
+@cache
+def _grid_rust() -> dict[int, dict[int, Any]]:
+    by_row: dict[int, dict[int, Any]] = {}
+    for pointer, value in _rust("grid").items():
+        _, _, row, column = pointer.split("/")
+        by_row.setdefault(int(row), {})[int(column)] = value
+    return by_row
+
+
+def _grid_overrides(index: int) -> dict[int, Any]:
+    """The recorded Rust answers for one grid row, by column."""
+    return _grid_rust().get(index, {})
 
 
 def test_grid() -> None:
     grid = _load("grid")
     calendar = _native_calendar()
     scheduler = _scheduler()
-    for row in grid["rows"]:
+    for index, row in enumerate(grid["rows"]):
         day, clock = grid["dates"][row[0]], grid["times"][row[1]]
         exchange = grid["exchanges"][row[2]]
         at = datetime.combine(date.fromisoformat(day), time.fromisoformat(clock), tzinfo=IST)
         text = at.isoformat()
-        assert flinttrade_native.session_decision(exchange, text) == _decision(mh.session_decision(exchange, at))
-        assert calendar.admit(exchange, text) == _decision(mh.admit_session(exchange, at, market_calendar=scheduler))
-        assert calendar.is_market_open(exchange, text) == is_market_open(exchange, at, market_calendar=scheduler)
-        _check_runner(exchange, at, None)
+        rust = _grid_overrides(index)
+        decision = flinttrade_native.session_decision(exchange, text)
+        if 3 in rust:
+            assert _encoded(decision) == rust[3], row
+        else:
+            assert decision == _decision(mh.session_decision(exchange, at))
+        admitted = calendar.admit(exchange, text)
+        if 4 in rust:
+            assert _encoded(admitted) == rust[4], row
+        else:
+            assert admitted == _decision(mh.admit_session(exchange, at, market_calendar=scheduler))
+        expected_open = rust.get(5, is_market_open(exchange, at, market_calendar=scheduler))
+        assert calendar.is_market_open(exchange, text) == bool(expected_open), row
+        _check_runner(exchange, at, None, rust)
 
 
 def test_contract_grid() -> None:
@@ -268,11 +324,19 @@ def _next_reference(exchange: str, at: datetime) -> tuple[str | None, str | None
 def test_next_open_and_close() -> None:
     grid = _load("grid")
     calendar = _native_calendar()
-    for row in grid["rows"][::7]:
+    for index in range(0, len(grid["rows"]), 7):
+        row = grid["rows"][index]
         day, clock = grid["dates"][row[0]], grid["times"][row[1]]
         exchange = grid["exchanges"][row[2]]
         at = datetime.combine(date.fromisoformat(day), time.fromisoformat(clock), tzinfo=IST)
-        expected = _next_reference(exchange, at)
+        rust = _grid_overrides(index)
+        reference = _next_reference(exchange, at)
+        expected = tuple(
+            None if value is None else datetime.fromisoformat(value).replace(tzinfo=IST).isoformat()
+            for value in (rust.get(9, row[9]), rust.get(10, row[10]))
+        )
+        if 9 not in rust and 10 not in rust:
+            assert expected == reference, (exchange, at)
         assert (calendar.next_open(exchange, at.isoformat()), calendar.next_close(exchange, at.isoformat())) == (
             expected
         ), (exchange, at)
@@ -344,6 +408,55 @@ def test_deploy_freeze() -> None:
         assert flinttrade_native.session_deploy_frozen(exchanges, at.isoformat()) == scheduler.is_deploy_frozen(
             exchanges, at=at
         )
+
+
+def test_pre_open_and_auction_entry() -> None:
+    """The signed-off pre-open and closing-auction windows (NSE's FAQs)."""
+    calendar = _native_calendar()
+    pre_open = {
+        "08:59": None,
+        "09:00": "pre_open",
+        "09:04": "pre_open",
+        "09:05": "limit_only",
+        "09:07": "limit_only",
+        "09:08": "closed",
+        "09:14": "closed",
+        "09:15": None,
+    }
+    for clock, entry in pre_open.items():
+        text = f"2026-12-08T{clock}:00+05:30"
+        assert flinttrade_native.session_pre_open_order_entry(text) == entry, clock
+        future = calendar.admit("NFO", text, "NIFTY29DEC26FUT", ("index", "2026-12-29"), None, True, True)
+        option = calendar.admit("NFO", text, "NIFTY29DEC2624000CE", ("index", "2026-12-29"), None, True, False)
+        if entry is not None:
+            assert future[2] == entry, clock
+            assert option[2] == "closed", clock
+    assert flinttrade_native.session_pre_open_order_entry("2026-09-04T09:01:00+05:30") is None
+    auction = {"15:30": "closed", "15:31": "auction_entry", "15:36": "limit_only", "15:38": "closed"}
+    for clock, entry in auction.items():
+        text = f"2026-12-08T{clock}:00+05:30"
+        assert flinttrade_native.session_cash_auction_entry(text) == entry, clock
+        assert calendar.admit("NSE", text)[2] == entry, clock
+        assert calendar.is_market_open("NSE", text) == (entry != "closed"), clock
+
+
+def test_nco_non_agri_winter_close() -> None:
+    """NCO non-agri contracts trade to 23:55 from 2 Nov 2026 to 12 Mar 2027."""
+    calendar = _native_calendar()
+    non_agri = ("commodity_non_agri", "2027-03-19")
+    for day, close in (
+        ("2026-10-30", "17:00:00"),
+        ("2026-11-02", "23:55:00"),
+        ("2027-03-12", "23:55:00"),
+        ("2027-03-15", "17:00:00"),
+    ):
+        assert flinttrade_native.session_contract_close("NCO", day, non_agri) == close, day
+    assert flinttrade_native.session_contract_close("NCO", "2026-12-08", ("commodity_agri", None)) == "17:00:00"
+    assert flinttrade_native.session_contract_close("NCO", "2026-12-08", ("other", None)) == "17:00:00"
+    assert calendar.market_session("NCO", "2026-12-08", contract=non_agri) == ("09:00:00", "23:55:00")
+    assert calendar.is_market_open("NCO", "2026-12-08T23:30:00+05:30", contract=non_agri)
+    assert not calendar.is_market_open("NCO", "2026-12-08T23:30:00+05:30")
+    assert calendar.is_market_open("MCX", "2026-12-08T23:40:00+05:30", contract=non_agri) is False
 
 
 def test_instants_in_other_offsets_are_read_as_the_same_moment() -> None:

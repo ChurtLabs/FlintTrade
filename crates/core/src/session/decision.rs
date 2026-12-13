@@ -4,8 +4,10 @@ use serde::{Deserialize, Serialize};
 use time::{Date, Time, Weekday};
 
 use super::calendar::Calendar;
-use super::hours::{FNO_OPEN, Instrument, derivative_contract_close};
-use super::phase::{CashPhase, cash_auction_order_entry, muhurat_equity_phase, nse_cash_phase};
+use super::hours::{FNO_OPEN, Instrument, commodity_close, derivative_contract_close};
+use super::phase::{
+    CashPhase, cash_auction_entry, muhurat_equity_phase, nse_cash_phase, pre_open_order_entry,
+};
 use super::special::{MUHURAT_2026, SpecialSession, special_session};
 use super::venue::{Venue, hm};
 use super::{at_clock, minutes_of};
@@ -17,8 +19,13 @@ use crate::ist::IstDateTime;
 pub enum OrderEntry {
     /// Orders are taken.
     Open,
-    /// Cash closing-auction order entry, 15:31–15:38 from 7 Dec 2026.
+    /// Pre-open order entry: market and limit orders.
+    PreOpen,
+    /// Cash closing-auction order entry: market and limit orders.
     AuctionEntry,
+    /// Pre-open or closing-auction order entry for limit orders only; a
+    /// market order cannot be entered, changed or cancelled.
+    LimitOnly,
     /// No orders.
     Closed,
 }
@@ -29,15 +36,23 @@ impl OrderEntry {
     pub const fn code(self) -> &'static str {
         match self {
             Self::Open => "open",
+            Self::PreOpen => "pre_open",
             Self::AuctionEntry => "auction_entry",
+            Self::LimitOnly => "limit_only",
             Self::Closed => "closed",
         }
     }
 
-    /// Open, or open for the closing auction.
+    /// Some order is taken: open, the pre-open or the closing auction.
     #[must_use]
     pub const fn accepts_orders(self) -> bool {
-        matches!(self, Self::Open | Self::AuctionEntry)
+        !matches!(self, Self::Closed)
+    }
+
+    /// A market order may be entered, changed or cancelled.
+    #[must_use]
+    pub const fn accepts_market_orders(self) -> bool {
+        matches!(self, Self::Open | Self::PreOpen | Self::AuctionEntry)
     }
 }
 
@@ -55,6 +70,11 @@ pub enum Reason {
     SpecialSession,
     /// Inside ordinary hours.
     WithinHours,
+    /// Pre-open order entry.
+    PreOpen,
+    /// Pre-open order entry has closed: matching and the buffer before the
+    /// open.
+    PreOpenClosed,
     /// Outside the hours that apply.
     OutsideHours,
     /// Cash closing-auction order entry.
@@ -83,6 +103,8 @@ impl Reason {
             Self::UnknownExchange => "unknown_exchange",
             Self::SpecialSession => "special_session",
             Self::WithinHours => "within_hours",
+            Self::PreOpen => "pre_open",
+            Self::PreOpenClosed => "pre_open_closed",
             Self::OutsideHours => "outside_hours",
             Self::AuctionEntry => "auction_entry",
             Self::AuctionClosed => "auction_closed",
@@ -138,6 +160,14 @@ fn cash_phase(day: Date, current: Time, special: Option<&SpecialSession>) -> Cas
     }
 }
 
+/// The answer inside the pre-open: entry with its reason, or closed.
+const fn pre_open(entry: OrderEntry) -> (OrderEntry, Reason) {
+    match entry {
+        OrderEntry::Closed => (OrderEntry::Closed, Reason::PreOpenClosed),
+        entry => (entry, Reason::PreOpen),
+    }
+}
+
 fn window(open: Time, close: Time, current: Time, inclusive: bool) -> bool {
     open <= current
         && if inclusive {
@@ -165,7 +195,7 @@ fn square_off_instant(
     } else if let Some(special) = special {
         special.close
     } else {
-        schedule.close
+        commodity_close(venue, day, instrument.contract).unwrap_or(schedule.close)
     };
     Some(super::shift(
         at_clock(day, close),
@@ -219,13 +249,17 @@ pub fn session_decision(
             ),
         ),
         _ if venue.is_cash() => {
-            let entry = match cash_auction_order_entry(at) {
-                Some(true) => (OrderEntry::AuctionEntry, Reason::AuctionEntry),
-                Some(false) => (OrderEntry::Closed, Reason::AuctionClosed),
-                None => open_or(
-                    window(hm(9, 15), hm(15, 30), current, false),
-                    Reason::WithinHours,
-                ),
+            let entry = if let Some(entry) = pre_open_order_entry(at) {
+                pre_open(entry)
+            } else {
+                match cash_auction_entry(at) {
+                    Some(OrderEntry::Closed) => (OrderEntry::Closed, Reason::AuctionClosed),
+                    Some(entry) => (entry, Reason::AuctionEntry),
+                    None => open_or(
+                        window(hm(9, 15), hm(15, 30), current, false),
+                        Reason::WithinHours,
+                    ),
+                }
             };
             (Some(at_clock(day, hm(15, 30))), entry)
         }
@@ -244,19 +278,26 @@ pub fn session_decision(
                             window(special.open, special.close, current, true),
                             Reason::SpecialSession,
                         ),
-                        None => {
-                            open_or(window(FNO_OPEN, close, current, false), Reason::WithinHours)
-                        }
+                        None => match pre_open_order_entry(at) {
+                            Some(entry) if instrument.pre_open => pre_open(entry),
+                            _ => open_or(
+                                window(FNO_OPEN, close, current, false),
+                                Reason::WithinHours,
+                            ),
+                        },
                     };
                     (Some(at_clock(day, close)), entry)
                 }
             }
         }
         _ => match venue.gate_hours() {
-            Some((open, close)) => (
-                Some(at_clock(day, close)),
-                open_or(window(open, close, current, false), Reason::WithinHours),
-            ),
+            Some((open, close)) => {
+                let close = commodity_close(venue, day, instrument.contract).unwrap_or(close);
+                (
+                    Some(at_clock(day, close)),
+                    open_or(window(open, close, current, false), Reason::WithinHours),
+                )
+            }
             None => return SessionDecision::UNKNOWN_EXCHANGE,
         },
     };

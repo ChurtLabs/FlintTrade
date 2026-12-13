@@ -264,7 +264,8 @@ def order_status_codes() -> list[tuple[str, bool]]: ...
 
 # Market sessions. Dates are ISO strings, times "HH:MM:SS", instants RFC 3339
 # with their offset. A contract is (kind, expiry): kind is "segment",
-# "unreadable", "equity", "index" or "other".
+# "unreadable", "equity", "index", "commodity_non_agri", "commodity_agri" or
+# "other". pre_open says the exchange takes the contract in its F&O pre-open.
 Contract = tuple[str, str | None]
 #: (date, kind, open, close, exchanges, pre_open)
 Special = tuple[str, str, str, str, list[str], str | None]
@@ -282,6 +283,8 @@ def session_upcoming(from_: str, limit: int) -> list[Special]: ...
 def session_nse_cash_phase(minutes: int, on: str) -> str: ...
 def session_muhurat_equity_phase(minutes: int) -> str: ...
 def session_cash_auction_order_entry(at: str) -> bool | None: ...
+def session_cash_auction_entry(at: str) -> str | None: ...
+def session_pre_open_order_entry(at: str) -> str | None: ...
 def session_contract_close(
     exchange: str,
     on: str,
@@ -301,6 +304,7 @@ def session_decision(
     expiry_calendar: list[str] | None = None,
     risk_increasing: bool = True,
     apply_special: bool = True,
+    pre_open: bool = False,
 ) -> Decision: ...
 def session_fo_state(at: str, sessions: list[SuppliedSpecial] | None, exchange: str = "NFO") -> str: ...
 def session_muhurat_amo_note(
@@ -328,6 +332,7 @@ class SessionCalendar:
         contract: Contract | None = None,
         expiry_calendar: list[str] | None = None,
         risk_increasing: bool = True,
+        pre_open: bool = False,
     ) -> Decision: ...
     def is_market_open(
         self,
@@ -337,6 +342,7 @@ class SessionCalendar:
         contract: Contract | None = None,
         expiry_calendar: list[str] | None = None,
         risk_increasing: bool = True,
+        pre_open: bool = False,
     ) -> bool: ...
     def session_active(
         self,

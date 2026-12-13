@@ -5,7 +5,9 @@
 //! instants as RFC 3339 strings with their offset (any offset is read as the
 //! same moment in IST; instants come back in IST). A contract is
 //! `(kind, expiry)`, where kind is `segment`, `unreadable`, `equity`,
-//! `index` or `other`: what the instrument module reads from the symbol.
+//! `index`, `commodity_non_agri`, `commodity_agri` or `other`: what the
+//! instrument module reads from the symbol. `pre_open` says the exchange
+//! takes the contract in its F&O pre-open (the caller decides).
 //! Exchanges are read the way today's Python reads each function's
 //! argument: exactly, or trimmed and upper-cased.
 
@@ -15,6 +17,7 @@ use time::format_description::well_known::Rfc3339;
 use time::macros::format_description;
 use time::{Date, OffsetDateTime, Time};
 
+use flinttrade_core::instrument::symbol::CommodityClass;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::session::{
     self as core, Calendar, Contract, DeploySegment, Instrument, SessionDecision, SpecialSession,
@@ -92,6 +95,8 @@ fn contract(value: &PyContract) -> PyResult<Contract> {
         "unreadable" => Contract::Unreadable,
         "equity" => listed(Underlying::Equity),
         "index" => listed(Underlying::Index),
+        "commodity_non_agri" => listed(Underlying::Commodity(CommodityClass::NonAgri)),
+        "commodity_agri" => listed(Underlying::Commodity(CommodityClass::Agri)),
         "other" => listed(Underlying::Other),
         other => return Err(bad("contract kind", other)),
     })
@@ -152,6 +157,7 @@ struct Query {
     contract: Contract,
     expiry_calendar: Option<Vec<Date>>,
     risk_increasing: bool,
+    pre_open: bool,
 }
 
 impl Query {
@@ -160,6 +166,22 @@ impl Query {
         contract_value: Option<PyContract>,
         expiry_calendar: Option<Vec<String>>,
         risk_increasing: bool,
+    ) -> PyResult<Self> {
+        Self::with_pre_open(
+            symbol,
+            contract_value,
+            expiry_calendar,
+            risk_increasing,
+            false,
+        )
+    }
+
+    fn with_pre_open(
+        symbol: Option<String>,
+        contract_value: Option<PyContract>,
+        expiry_calendar: Option<Vec<String>>,
+        risk_increasing: bool,
+        pre_open: bool,
     ) -> PyResult<Self> {
         Ok(Self {
             symbol,
@@ -170,6 +192,7 @@ impl Query {
                 .unwrap_or(Contract::Segment),
             expiry_calendar: dates(expiry_calendar)?,
             risk_increasing,
+            pre_open,
         })
     }
 
@@ -179,6 +202,7 @@ impl Query {
             contract: self.contract,
             expiry_calendar: self.expiry_calendar.as_deref(),
             risk_increasing: self.risk_increasing,
+            pre_open: self.pre_open,
         }
     }
 }
@@ -249,6 +273,20 @@ fn session_cash_auction_order_entry(at: &str) -> PyResult<Option<bool>> {
     Ok(core::cash_auction_order_entry(parse_instant(at)?))
 }
 
+/// Closing-auction order entry code (`auction_entry`, `limit_only` or
+/// `closed`), or None outside the auction.
+#[pyfunction]
+fn session_cash_auction_entry(at: &str) -> PyResult<Option<&'static str>> {
+    Ok(core::cash_auction_entry(parse_instant(at)?).map(core::OrderEntry::code))
+}
+
+/// Pre-open order entry code (`pre_open`, `limit_only` or `closed`), or
+/// None outside the pre-open.
+#[pyfunction]
+fn session_pre_open_order_entry(at: &str) -> PyResult<Option<&'static str>> {
+    Ok(core::pre_open_order_entry(parse_instant(at)?).map(core::OrderEntry::code))
+}
+
 /// The close (`HH:MM:SS`) for one contract, or None when it stays shut.
 /// The exchange is trimmed and upper-cased; an unknown one is shut.
 #[pyfunction]
@@ -297,7 +335,8 @@ fn session_authoritative_expiry(
 /// The admission answer before holidays, with the built-in special sessions:
 /// `(exchange, phase, order_entry, order_close, square_off, reason)`.
 #[pyfunction]
-#[pyo3(signature = (exchange, at, symbol=None, contract=None, expiry_calendar=None, risk_increasing=true, apply_special=true))]
+#[pyo3(signature = (exchange, at, symbol=None, contract=None, expiry_calendar=None, risk_increasing=true, apply_special=true, pre_open=false))]
+#[allow(clippy::too_many_arguments)]
 fn session_decision(
     exchange: &str,
     at: &str,
@@ -306,10 +345,11 @@ fn session_decision(
     expiry_calendar: Option<Vec<String>>,
     risk_increasing: bool,
     apply_special: bool,
+    pre_open: bool,
 ) -> PyResult<PyDecision> {
     let name = exchange.trim().to_uppercase();
     let at = parse_instant(at)?;
-    let query = Query::new(symbol, contract, expiry_calendar, risk_increasing)?;
+    let query = Query::with_pre_open(symbol, contract, expiry_calendar, risk_increasing, pre_open)?;
     let Some(venue) = Venue::parse(exchange) else {
         return Ok(unknown(name));
     };
@@ -490,7 +530,8 @@ impl SessionCalendar {
     }
 
     /// The admission answer with weekends and holidays.
-    #[pyo3(signature = (exchange, at, symbol=None, contract=None, expiry_calendar=None, risk_increasing=true))]
+    #[pyo3(signature = (exchange, at, symbol=None, contract=None, expiry_calendar=None, risk_increasing=true, pre_open=false))]
+    #[allow(clippy::too_many_arguments)]
     fn admit(
         &self,
         exchange: &str,
@@ -499,9 +540,11 @@ impl SessionCalendar {
         contract: Option<PyContract>,
         expiry_calendar: Option<Vec<String>>,
         risk_increasing: bool,
+        pre_open: bool,
     ) -> PyResult<PyDecision> {
         let at = parse_instant(at)?;
-        let query = Query::new(symbol, contract, expiry_calendar, risk_increasing)?;
+        let query =
+            Query::with_pre_open(symbol, contract, expiry_calendar, risk_increasing, pre_open)?;
         let name = exchange.trim().to_uppercase();
         Ok(self
             .ask(exchange, &query, |calendar, venue, instrument| {
@@ -515,7 +558,8 @@ impl SessionCalendar {
 
     /// Whether a new order is accepted. The exchange code must be exact,
     /// except that any spelling of DELTA is open.
-    #[pyo3(signature = (exchange, at, symbol=None, contract=None, expiry_calendar=None, risk_increasing=true))]
+    #[pyo3(signature = (exchange, at, symbol=None, contract=None, expiry_calendar=None, risk_increasing=true, pre_open=false))]
+    #[allow(clippy::too_many_arguments)]
     fn is_market_open(
         &self,
         exchange: &str,
@@ -524,9 +568,11 @@ impl SessionCalendar {
         contract: Option<PyContract>,
         expiry_calendar: Option<Vec<String>>,
         risk_increasing: bool,
+        pre_open: bool,
     ) -> PyResult<bool> {
         let at = parse_instant(at)?;
-        let query = Query::new(symbol, contract, expiry_calendar, risk_increasing)?;
+        let query =
+            Query::with_pre_open(symbol, contract, expiry_calendar, risk_increasing, pre_open)?;
         if Venue::parse(exchange) == Some(Venue::Delta) {
             return Ok(true);
         }
@@ -647,6 +693,8 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(session_nse_cash_phase, module)?)?;
     module.add_function(wrap_pyfunction!(session_muhurat_equity_phase, module)?)?;
     module.add_function(wrap_pyfunction!(session_cash_auction_order_entry, module)?)?;
+    module.add_function(wrap_pyfunction!(session_cash_auction_entry, module)?)?;
+    module.add_function(wrap_pyfunction!(session_pre_open_order_entry, module)?)?;
     module.add_function(wrap_pyfunction!(session_contract_close, module)?)?;
     module.add_function(wrap_pyfunction!(session_authoritative_expiry, module)?)?;
     module.add_function(wrap_pyfunction!(session_decision, module)?)?;

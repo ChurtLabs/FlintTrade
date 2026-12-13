@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use time::{Date, Duration, Time};
 
 use super::decision::{is_weekend as weekend, session_decision};
-use super::hours::{Contract, Instrument};
+use super::hours::{Contract, Instrument, commodity_close};
 use super::special::{SpecialSession, builtin_special_sessions, special_session};
 use super::venue::{Venue, hm};
 use super::{CAS_REVISION, at_clock, shift};
@@ -170,11 +170,15 @@ impl Calendar {
     ///   on the plain holiday list is closed.
     /// - A weekend opens only for a special session with a published
     ///   pre-open.
+    /// - A weekday special session for the venue gives its own open and
+    ///   close, as order admission does.
     /// - CDS cross-currency pairs close at 19:30.
+    /// - An NCO non-agri contract closes at its class's winter close
+    ///   ([`commodity_close`]).
     /// - NFO and BFO close as [`session_decision`] does at noon that day,
     ///   and do not trade when it has no close.
     ///
-    /// The open and close are the runner's: MCX runs to 23:55.
+    /// Otherwise the open and close are the runner's: MCX runs to 23:55.
     #[must_use]
     pub fn market_session(
         &self,
@@ -208,9 +212,15 @@ impl Calendar {
             special.pre_open?;
             return Some((special.open, special.close));
         }
+        let special = special_session(&self.specials, on, Some(venue));
+        let open = special.map_or(schedule.open, |special| special.open);
         let mut close = schedule.close;
-        if venue == Venue::Cds && is_cross_currency(instrument.symbol) {
+        if let Some(special) = special {
+            close = special.close;
+        } else if venue == Venue::Cds && is_cross_currency(instrument.symbol) {
             close = hm(19, 30);
+        } else if let Some(class_close) = commodity_close(venue, on, instrument.contract) {
+            close = class_close;
         }
         if venue.is_equity_derivatives() {
             let noon = at_clock(on, hm(12, 0));
@@ -218,7 +228,7 @@ impl Calendar {
                 .order_close?
                 .time();
         }
-        Some((schedule.open, close))
+        Some((open, close))
     }
 
     /// Whether `venue` has a session on `on` for this instrument.
@@ -246,8 +256,9 @@ impl Calendar {
 
     /// The session (today's or yesterday's) that `at` falls inside.
     ///
-    /// The close is inclusive, except for NFO and BFO from 7 Dec 2026, when
-    /// the published close is the first instant orders are refused.
+    /// The close is inclusive, except for NFO and BFO from 7 Dec 2026 outside
+    /// a special session, when the published close is the first instant
+    /// orders are refused.
     fn active_window(
         &self,
         venue: Venue,
@@ -257,7 +268,9 @@ impl Calendar {
         [0, -1].into_iter().find_map(|offset| {
             let on = at.date().checked_add(Duration::days(offset))?;
             let (opens, closes) = self.session_instants(venue, on, instrument)?;
-            let exclusive = venue.is_equity_derivatives() && on >= CAS_REVISION;
+            let exclusive = venue.is_equity_derivatives()
+                && on >= CAS_REVISION
+                && special_session(&self.specials, on, Some(venue)).is_none();
             let before_close = if exclusive { at < closes } else { at <= closes };
             (opens <= at && before_close).then_some((opens, closes))
         })
@@ -296,6 +309,7 @@ impl Calendar {
             contract,
             expiry_calendar: None,
             risk_increasing: false,
+            pre_open: false,
         };
         let (_, closes) = self.active_window(venue, at, &exit)?;
         let remaining = shift(closes, -schedule.square_off_lead()).as_offset() - at.as_offset();

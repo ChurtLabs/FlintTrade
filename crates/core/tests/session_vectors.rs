@@ -3,7 +3,9 @@
 //!
 //! The recorder's docstring describes the encodings: instants are the IST
 //! wall clock, times are `HH:MM:SS`, and a decision is
-//! `phase|order_entry|order_close|square_off|reason`.
+//! `phase|order_entry|order_close|square_off|reason`. Where Rust
+//! deliberately differs, a file's `rust` list gives the Rust answer at a
+//! JSON pointer and its register row, and the tests expect that answer.
 
 use std::path::Path;
 
@@ -21,11 +23,40 @@ use flinttrade_core::session::{
     special_session, standard_hours, upcoming_sessions,
 };
 
+/// Register rows (docs/RUST.md) a vector may name where Rust differs.
+const REGISTER: &[&str] = &[
+    "session (pre-open)",
+    "session (closing auction)",
+    "session (weekday special session)",
+];
+
+/// A vector file with the Rust answers put in where Rust deliberately
+/// differs from today's Python.
 fn load(name: &str) -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/vectors/session")
         .join(format!("{name}.json"));
-    serde_json::from_str(&std::fs::read_to_string(&path).expect("read vectors")).expect("parse")
+    let mut vectors: Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).expect("read vectors"))
+            .expect("parse");
+    let overrides = vectors
+        .as_object_mut()
+        .and_then(|object| object.remove("rust"));
+    for entry in overrides
+        .as_ref()
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let register = entry["register"].as_str().expect("register");
+        assert!(
+            REGISTER.contains(&register),
+            "unknown register row {register}"
+        );
+        let pointer = entry["pointer"].as_str().expect("pointer");
+        *vectors.pointer_mut(pointer).expect("pointer into the file") = entry["value"].clone();
+    }
+    vectors
 }
 
 fn date(value: &Value) -> Date {
@@ -254,6 +285,7 @@ fn market_sessions_match_the_scheduler() {
             contract: contract(&row["contract"]),
             expiry_calendar: None,
             risk_increasing: row["risk_increasing"].as_bool().unwrap(),
+            pre_open: false,
         };
         let on = date(&row["date"]);
         let session = venue.and_then(|venue| calendar.market_session(venue, on, &instrument));
@@ -313,6 +345,7 @@ fn contract_closes_match() {
             contract,
             expiry_calendar,
             risk_increasing,
+            pre_open: false,
         };
         let close = venue.and_then(|venue| {
             derivative_contract_close(&specials, venue, on, &instrument, apply_special)
@@ -452,6 +485,7 @@ fn contracts_match() {
             contract: contract(&contracts[index(3)]),
             expiry_calendar: (row[4] == 1).then_some(&listed[..]),
             risk_increasing: row[5] == 1,
+            pre_open: false,
         };
         assert_eq!(
             encode(&session_decision(&builtin, venue, at, &instrument, true)),

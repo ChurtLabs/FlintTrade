@@ -48,20 +48,51 @@ crate::codes::codes! {
     }
 }
 
+crate::codes::codes! {
+    /// Which trading-hours class a commodity underlying belongs to.
+    ///
+    /// SEBI sets commodity trading hours by class (SEBI/HO/CDMRD/DMP/CIR/P/2018/146),
+    /// and the exchanges' circulars name the class, not the contracts: NSE's
+    /// winter hours (NSE/COM/76446) are for "internationally reference-able
+    /// non-agri commodities".
+    CommodityClass, "commodity class" {
+        /// Bullion, base metals and energy: non-agricultural, priced against
+        /// international benchmarks.
+        NonAgri => "NON_AGRI",
+        /// Agricultural.
+        Agri => "AGRI",
+    }
+}
+
 const CURRENCIES: &[&str] = &["USDINR", "EURINR", "GBPINR", "JPYINR", "USDCHF", "EURUSD"];
-const COMMODITIES: &[&str] = &[
-    "GOLD",
-    "SILVER",
-    "CRUDE",
-    "CRUDEOIL",
-    "COPPER",
-    "ZINC",
-    "LEAD",
-    "ALUMINIUM",
-    "NATURALGAS",
-    "COTTON",
-    "PEPPER",
+
+/// The commodity underlyings FlintTrade knows, with their class.
+const COMMODITIES: &[(&str, CommodityClass)] = &[
+    ("GOLD", CommodityClass::NonAgri),
+    ("SILVER", CommodityClass::NonAgri),
+    ("CRUDE", CommodityClass::NonAgri),
+    ("CRUDEOIL", CommodityClass::NonAgri),
+    ("COPPER", CommodityClass::NonAgri),
+    ("ZINC", CommodityClass::NonAgri),
+    ("LEAD", CommodityClass::NonAgri),
+    ("ALUMINIUM", CommodityClass::NonAgri),
+    ("NATURALGAS", CommodityClass::NonAgri),
+    ("COTTON", CommodityClass::Agri),
+    ("PEPPER", CommodityClass::Agri),
 ];
+
+/// The class of a commodity underlying (`GOLD`, `CRUDEOIL`), read the way
+/// [`classify_symbol`] reads a bare name; `None` for anything that is not a
+/// commodity FlintTrade knows. A caller must not guess a class for an
+/// unknown commodity.
+#[must_use]
+pub fn commodity_class(underlying: &str) -> Option<CommodityClass> {
+    let value = normalise_symbol(underlying);
+    COMMODITIES
+        .iter()
+        .find(|(name, _)| *name == value)
+        .map(|&(_, class)| class)
+}
 
 /// When a contract expires, as far as its symbol says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -477,7 +508,7 @@ pub fn classify_symbol(symbol: &str) -> SymbolClass {
         SymbolClass::Index
     } else if CURRENCIES.contains(&value.as_str()) {
         SymbolClass::Currency
-    } else if COMMODITIES.contains(&value.as_str()) {
+    } else if COMMODITIES.iter().any(|(name, _)| *name == value) {
         SymbolClass::Commodity
     } else {
         SymbolClass::Equity
@@ -582,6 +613,34 @@ mod tests {
 
     fn dec(text: &str) -> Decimal {
         text.parse().unwrap()
+    }
+
+    #[test]
+    fn commodity_classes() {
+        for name in [
+            "GOLD",
+            "silver",
+            "CRUDEOIL",
+            "NATURALGAS",
+            "COPPER",
+            "ALUMINIUM",
+        ] {
+            assert_eq!(
+                commodity_class(name),
+                Some(CommodityClass::NonAgri),
+                "{name}"
+            );
+            assert_eq!(classify_symbol(name), SymbolClass::Commodity, "{name}");
+        }
+        for name in ["COTTON", "PEPPER"] {
+            assert_eq!(commodity_class(name), Some(CommodityClass::Agri), "{name}");
+        }
+        for name in ["RELIANCE", "NIFTY", "USDINR", "ELECMBL", ""] {
+            assert_eq!(commodity_class(name), None, "{name}");
+        }
+        for class in CommodityClass::ALL {
+            assert_eq!(CommodityClass::from_code(class.code()), Ok(*class));
+        }
     }
 
     #[test]

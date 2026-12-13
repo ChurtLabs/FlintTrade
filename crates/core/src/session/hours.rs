@@ -1,11 +1,13 @@
 //! Opening and closing times by venue, date and contract.
 
 use serde::{Deserialize, Serialize};
+use time::macros::date;
 use time::{Date, Time};
 
 use super::special::{SpecialSession, special_session};
 use super::venue::{Venue, hm};
 use super::{CAS_REVISION, FNO_AUCTION_START};
+use crate::instrument::symbol::CommodityClass;
 
 /// What the session rules need to know about an underlying.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -15,7 +17,11 @@ pub enum Underlying {
     Equity,
     /// An index.
     Index,
-    /// Anything else, such as a commodity or a currency pair.
+    /// A commodity whose class the instrument module knows
+    /// ([`crate::instrument::symbol::commodity_class`]).
+    Commodity(CommodityClass),
+    /// Anything else, such as a currency pair or a commodity of unknown
+    /// class.
     Other,
 }
 
@@ -62,6 +68,13 @@ pub struct Instrument<'a> {
     pub expiry_calendar: Option<&'a [Date]>,
     /// A new order that adds risk, rather than an exit.
     pub risk_increasing: bool,
+    /// On NFO and BFO, whether the exchange takes this contract in its
+    /// pre-open: only futures are, the near-month one, and the next month's
+    /// too in the last five trading days before the near-month expiry
+    /// (NSE's FAQ on the F&O pre-open, Q1, Q3 and Q5). The caller, who has
+    /// the futures expiry calendar, decides. Ignored for cash, where every
+    /// security is in the pre-open.
+    pub pre_open: bool,
 }
 
 impl Instrument<'_> {
@@ -71,6 +84,7 @@ impl Instrument<'_> {
         contract: Contract::Segment,
         expiry_calendar: None,
         risk_increasing: true,
+        pre_open: false,
     };
 }
 
@@ -84,6 +98,36 @@ pub const FNO_CLOSE_REVISED: Time = hm(15, 45);
 pub const FNO_EXPIRING_INDEX_CLOSE: Time = hm(15, 30);
 /// F&O open.
 pub const FNO_OPEN: Time = hm(9, 15);
+
+/// First and last session dates of NSE's 2026–27 winter hours for its
+/// commodity segment (NSE/COM/76446, circular 58/2026, 21 Sep 2026).
+pub const NCO_WINTER_2026: (Date, Date) = (date!(2026 - 11 - 02), date!(2027 - 03 - 12));
+
+/// NCO's close for internationally reference-able non-agri commodities in
+/// [`NCO_WINTER_2026`].
+pub const NCO_NON_AGRI_WINTER_CLOSE: Time = hm(23, 55);
+
+/// The close a commodity contract's class sets on `on`, when it differs from
+/// the venue's own.
+///
+/// NCO non-agri contracts trade 09:00–23:55 from 2 Nov 2026 to 12 Mar 2027
+/// (NSE/COM/76446). Every other NCO contract, an NCO contract whose class is
+/// unknown, the NCO segment as a whole, and every other date keep the
+/// venue's 17:00 close. MCX is unchanged: its own circular has not been
+/// checked.
+#[must_use]
+pub fn commodity_close(venue: Venue, on: Date, contract: Contract) -> Option<Time> {
+    let non_agri = matches!(
+        contract,
+        Contract::Listed {
+            underlying: Underlying::Commodity(CommodityClass::NonAgri),
+            ..
+        }
+    );
+    let (first, last) = NCO_WINTER_2026;
+    (venue == Venue::Nco && non_agri && (first..=last).contains(&on))
+        .then_some(NCO_NON_AGRI_WINTER_CLOSE)
+}
 
 /// The NFO and BFO segment close for a session date.
 #[must_use]
@@ -150,7 +194,8 @@ pub fn authoritative_expiry(
 ///   its symbol stays shut.
 /// - A special session (Muhurat included) wins over the ordinary close,
 ///   unless `apply_special` is false.
-/// - Any venue other than NFO and BFO takes its [`standard_hours`] close.
+/// - Any venue other than NFO and BFO takes its [`standard_hours`] close, or
+///   the [`commodity_close`] for its class.
 /// - Before 7 Dec 2026 every NFO and BFO contract takes the segment close.
 /// - From 7 Dec 2026 (SEBI HO/47/11/11(3)2025-MRD-POD2/I/23843/2026
 ///   sections 4.2.4 and 4.2.5; NSE/FAOP/77356): stock derivatives close at
@@ -177,6 +222,9 @@ pub fn derivative_contract_close(
         return Some(special.close);
     }
     if !venue.is_equity_derivatives() {
+        if let Some(close) = commodity_close(venue, on, contract) {
+            return Some(close);
+        }
         return standard_hours(venue, on).map(|(_, close)| close);
     }
     if on < CAS_REVISION {
@@ -190,7 +238,7 @@ pub fn derivative_contract_close(
             ..
         } => Some(FNO_CLOSE_REVISED),
         Contract::Listed {
-            underlying: Underlying::Other,
+            underlying: Underlying::Other | Underlying::Commodity(_),
             ..
         } => None,
         Contract::Listed {
