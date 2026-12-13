@@ -59,7 +59,7 @@ def test_revision_window_keeps_both_sizes_and_rejects_one_conflict() -> None:
     assert scalper_lot_label("BANKNIFTY", rows, as_of=_AS_OF) == "30 · Sep expiry"
     assert scalper_lot_label("SENSEX", rows, as_of=_AS_OF) == "20 · Sep expiry"
     assert lot_size_from_master("FINNIFTY", rows, as_of=_AS_OF) is None
-    with pytest.raises(ValueError, match="disagrees on the lot size for NIFTY 2026-10-27"):
+    with pytest.raises(ValueError, match="disagree on the lot size for NIFTY 2026-10-27"):
         lot_size_for_contract("13", [*nifty, clash], as_of=_AS_OF)
 
 

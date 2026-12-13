@@ -31,6 +31,7 @@ from dataclasses import asdict
 from datetime import UTC, date, timedelta
 from typing import Any
 
+import flinttrade_native
 from flask import Blueprint, current_app, jsonify, request
 
 from . import broker_registry_reads as broker_reads
@@ -133,12 +134,10 @@ def _authoritative_expiry_date(expiry: Any) -> date | None:
         except (ValueError, TypeError):
             return None
 
-    from .symbol_converter import parse_expiry_date  # noqa: PLC0415
-
     cleaned = value.replace("-", "").replace(" ", "").upper()
     try:
-        return parse_expiry_date(cleaned)
-    except (ValueError, TypeError):
+        return date.fromisoformat(flinttrade_native.parse_expiry(cleaned, ["DDMMMYY"]))
+    except ValueError:
         return None
 
 

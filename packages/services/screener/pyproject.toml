@@ -5,6 +5,7 @@ description = "Option chain, OI analysis, PCR, max pain, portfolio Greeks, IV su
 requires-python = ">=3.14"
 dependencies = [
     "flinttrade-core",
+    "flinttrade-native",
     "flinttrade-indicators",
     "numpy==2.5.4",
     "pydantic==2.14.1",

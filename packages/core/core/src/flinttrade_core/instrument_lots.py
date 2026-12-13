@@ -18,6 +18,12 @@ from the public masters; otherwise the shipped excerpt is used. Contracts whose
 expiry is before today (IST) are dropped. A month with no unexpired row
 stays unverified for orders. The index line may name the last listed size
 when every retained contract agrees, and stays ``—`` when they do not.
+
+The lot rules themselves (reconciling the masters, dropping expired
+contracts, choosing the near month, the last listed size) are
+``flinttrade_core::instrument::contracts`` in Rust, reached through
+``flinttrade_native``. This module reads the master columns, loads and
+caches the masters, and words the desk's labels and refusals.
 """
 
 from __future__ import annotations
@@ -31,6 +37,8 @@ from decimal import Decimal, InvalidOperation
 from functools import lru_cache
 from pathlib import Path
 from zoneinfo import ZoneInfo
+
+import flinttrade_native
 
 _FIXTURE_PATH = Path(__file__).parent / "data" / "instrument_lot_fixture.json"
 
@@ -173,13 +181,8 @@ def future_index_rows(as_of: date) -> tuple[dict[str, object], ...]:
     return tuple(rows)
 
 
-def _resolve_as_of(as_of: date | None) -> date:
-    return today_ist() if as_of is None else as_of
-
-
-def _unexpired(contracts: tuple[ContractLot, ...], as_of: date) -> tuple[ContractLot, ...]:
-    """Drop contracts whose expiry date is before ``as_of``."""
-    return tuple(contract for contract in contracts if contract.expiry is None or contract.expiry >= as_of)
+def _resolve_as_of(as_of: date | None) -> str:
+    return (today_ist() if as_of is None else as_of).isoformat()
 
 
 def _cell(row: Mapping[str, object], *names: str) -> str:
@@ -255,16 +258,17 @@ def _security_id(row: Mapping[str, object], fallback: str) -> str:
     return found or fallback
 
 
-def contracts_from_rows(
-    rows: list[Mapping[str, object]] | tuple[Mapping[str, object], ...],
-) -> tuple[ContractLot, ...]:
-    """Reconcile master rows into one record per listed contract.
+_Row = tuple[str, str, str | None, int, str]
+_Rows = list[Mapping[str, object]] | tuple[Mapping[str, object], ...]
 
-    Raises:
-        ValueError: The same contract has two lot sizes. A later expiry of
-            the same underlying is a different contract and is kept.
+
+def _native_rows(rows: _Rows) -> list[_Row]:
+    """Master rows as ``(security id, underlying, ISO expiry, lot size, class)``.
+
+    Rows with no underlying or no whole positive lot are skipped. A row with
+    no id is named by its contract, so it still counts towards that contract.
     """
-    grouped: dict[str, list[tuple[str, str, date | None, int, str]]] = {}
+    read: list[_Row] = []
     for row in rows:
         underlying = _underlying(row)
         lot = _lot_units(row)
@@ -272,42 +276,33 @@ def contracts_from_rows(
             continue
         expiry = _expiry(row)
         kind = _kind(row)
-        key = _contract_key(underlying, expiry, kind)
-        security_id = _security_id(row, key)
-        grouped.setdefault(key, []).append((security_id, underlying, expiry, lot, kind))
+        security_id = _security_id(row, _contract_key(underlying, expiry, kind))
+        read.append((security_id, underlying, None if expiry is None else expiry.isoformat(), lot, kind))
+    return read
 
-    contracts: list[ContractLot] = []
-    seen_ids: dict[str, int] = {}
-    for items in grouped.values():
-        sizes = {item[3] for item in items}
-        underlying, expiry = items[0][1], items[0][2]
-        when = expiry.isoformat() if expiry is not None else "undated"
-        if len(sizes) > 1:
-            raise ValueError(f"Scrip master disagrees on the lot size for {underlying} {when}")
-        ids: list[str] = []
-        for security_id, _name, _when, lot, _series in items:
-            previous = seen_ids.get(security_id)
-            if previous is not None and previous != lot:
-                raise ValueError(f"Scrip master disagrees on the lot size for {underlying} {when}")
-            seen_ids[security_id] = lot
-            if security_id not in ids:
-                ids.append(security_id)
-        _, underlying, expiry, lot, kind = items[0]
-        contracts.append(
-            ContractLot(
-                security_ids=tuple(ids),
-                underlying=underlying,
-                expiry=expiry,
-                lot_size=lot,
-                kind=kind,
-            )
+
+def contracts_from_rows(rows: _Rows) -> tuple[ContractLot, ...]:
+    """Reconcile master rows into one record per listed contract.
+
+    Raises:
+        ValueError: The same contract has two lot sizes. A later expiry of
+            the same underlying is a different contract and is kept.
+    """
+    return tuple(
+        ContractLot(
+            security_ids=tuple(security_ids),
+            underlying=underlying,
+            expiry=None if expiry is None else date.fromisoformat(expiry),
+            lot_size=lot_size,
+            kind=kind,
         )
-    return tuple(contracts)
+        for security_ids, underlying, expiry, lot_size, kind in flinttrade_native.reconcile_contracts(
+            _native_rows(rows)
+        )
+    )
 
 
-def lot_sizes_from_rows(
-    rows: list[Mapping[str, object]] | tuple[Mapping[str, object], ...],
-) -> dict[str, int]:
+def lot_sizes_from_rows(rows: _Rows) -> dict[str, int]:
     """Map each instrument token or security id to its contract lot size.
 
     Raises:
@@ -365,29 +360,20 @@ def active_rows() -> tuple[dict[str, object], ...]:
     return load_fixture_rows()
 
 
-def _source(
-    rows: list[Mapping[str, object]] | tuple[Mapping[str, object], ...] | None,
-    *,
-    as_of: date | None = None,
-) -> tuple[ContractLot, ...]:
-    loaded = active_rows() if rows is None else rows
-    return _unexpired(contracts_from_rows(tuple(loaded)), _resolve_as_of(as_of))
+def _loaded_rows(rows: _Rows | None) -> list[_Row]:
+    return _native_rows(active_rows() if rows is None else rows)
 
 
 def lot_size_for_contract(
     security_id: str,
-    rows: list[Mapping[str, object]] | tuple[Mapping[str, object], ...] | None = None,
+    rows: _Rows | None = None,
     *,
     as_of: date | None = None,
 ) -> int | None:
     """Lot size of one contract, addressed by instrument token or security id."""
-    token = security_id.strip()
-    if not token:
+    if not security_id.strip():
         return None
-    for contract in _source(rows, as_of=as_of):
-        if token in contract.security_ids:
-            return contract.lot_size
-    return None
+    return flinttrade_native.contract_lot_size(_loaded_rows(rows), security_id, _resolve_as_of(as_of))
 
 
 def _plain_strike(strike: str | float) -> str:
@@ -420,7 +406,7 @@ def desk_contract_name(symbol: str) -> str:
 
 def _listed_symbol(
     security_id: str,
-    rows: list[Mapping[str, object]] | tuple[Mapping[str, object], ...] | None,
+    rows: _Rows | None,
 ) -> str:
     """Trading symbol for a security id, including a contract that has expired."""
     token = security_id.strip()
@@ -454,7 +440,7 @@ def missing_lot_refusal(symbol: str) -> str:
 def contract_quantity_message(
     security_id: str,
     quantity: int,
-    rows: list[Mapping[str, object]] | tuple[Mapping[str, object], ...] | None = None,
+    rows: _Rows | None = None,
     *,
     as_of: date | None = None,
     contract: str = "",
@@ -475,25 +461,13 @@ def contract_quantity_message(
     return None
 
 
-def _underlying_contracts(underlying: str, contracts: tuple[ContractLot, ...]) -> list[ContractLot]:
-    key = underlying.strip().upper().replace(" ", "")
-    mine = [contract for contract in contracts if contract.underlying == key and contract.expiry is not None]
-    futures = [contract for contract in mine if contract.kind == "FUT"]
-    chosen = futures or mine
-    chosen.sort(key=lambda contract: contract.expiry or date.min)
-    return chosen
-
-
-def _loaded_contracts(
-    rows: list[Mapping[str, object]] | tuple[Mapping[str, object], ...] | None,
-) -> tuple[ContractLot, ...]:
-    loaded = active_rows() if rows is None else rows
-    return contracts_from_rows(tuple(loaded))
+def _month_label(expiry: str) -> str:
+    return _MONTH_LABELS[date.fromisoformat(expiry).month]
 
 
 def last_listed_lot(
     underlying: str,
-    rows: list[Mapping[str, object]] | tuple[Mapping[str, object], ...] | None = None,
+    rows: _Rows | None = None,
     *,
     as_of: date | None = None,
 ) -> tuple[int, str] | None:
@@ -505,26 +479,16 @@ def last_listed_lot(
     ``None``. The size is not invented, and it does not make an expired
     security id placeable: :func:`lot_size_for_contract` still refuses it.
     """
-    day = _resolve_as_of(as_of)
-    expired = [
-        contract
-        for contract in _underlying_contracts(underlying, _loaded_contracts(rows))
-        if contract.expiry is not None and contract.expiry < day
-    ]
-    if not expired:
+    found = flinttrade_native.last_listed_lot(_loaded_rows(rows), underlying, _resolve_as_of(as_of))
+    if found is None:
         return None
-    sizes = {contract.lot_size for contract in expired}
-    if len(sizes) != 1:
-        return None
-    month = expired[-1].month_label
-    if month is None:
-        return None
-    return expired[-1].lot_size, month
+    lot, expiry = found
+    return lot, _month_label(expiry)
 
 
 def lot_size_from_master(
     underlying: str,
-    rows: list[Mapping[str, object]] | tuple[Mapping[str, object], ...] | None = None,
+    rows: _Rows | None = None,
     *,
     as_of: date | None = None,
 ) -> int | None:
@@ -535,20 +499,12 @@ def lot_size_from_master(
     :func:`lot_size_for_contract`. An expired contract is not a current size:
     :func:`last_listed_lot` is display-only.
     """
-    contracts = _source(rows, as_of=as_of)
-    dated = _underlying_contracts(underlying, contracts)
-    if dated:
-        return dated[0].lot_size
-    key = underlying.strip().upper().replace(" ", "")
-    undated = [contract for contract in contracts if contract.underlying == key and contract.expiry is None]
-    if not undated:
-        return None
-    return undated[0].lot_size
+    return flinttrade_native.near_month_lot_size(_loaded_rows(rows), underlying, _resolve_as_of(as_of))
 
 
 def scalper_lot_label(
     underlying: str,
-    rows: list[Mapping[str, object]] | tuple[Mapping[str, object], ...] | None = None,
+    rows: _Rows | None = None,
     *,
     as_of: date | None = None,
 ) -> str | None:
@@ -557,21 +513,13 @@ def scalper_lot_label(
     When the next month uses a different size, both are named. ``None`` when
     the master has no dated contract for the underlying.
     """
-    chosen = _underlying_contracts(underlying, _source(rows, as_of=as_of))
-    if not chosen:
+    live = flinttrade_native.live_contracts(_loaded_rows(rows), underlying, _resolve_as_of(as_of))
+    if not live:
         return None
-    shown = [chosen[0]]
-    if len(chosen) > 1 and chosen[1].lot_size != chosen[0].lot_size:
-        shown.append(chosen[1])
-    parts: list[str] = []
-    for contract in shown:
-        month = contract.month_label
-        if month is None or contract.expiry is None:
-            continue
-        parts.append(f"{contract.lot_size} · {month} expiry")
-    if not parts:
-        return None
-    return ", ".join(parts)
+    shown = live[:1]
+    if len(live) > 1 and live[1][0] != live[0][0]:
+        shown.append(live[1])
+    return ", ".join(f"{lot} · {_month_label(expiry)} expiry" for lot, expiry in shown)
 
 
 _INDEX_UNDERLYINGS = ("NIFTY", "BANKNIFTY", "SENSEX")
@@ -579,7 +527,7 @@ _MISSING_LOT = "\u2014"
 
 
 def index_lot_line(
-    rows: list[Mapping[str, object]] | tuple[Mapping[str, object], ...] | None = None,
+    rows: _Rows | None = None,
     *,
     as_of: date | None = None,
     underlyings: tuple[str, ...] = _INDEX_UNDERLYINGS,

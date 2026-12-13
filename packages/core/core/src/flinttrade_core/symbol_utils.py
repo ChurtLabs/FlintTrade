@@ -1,7 +1,13 @@
-"""FlintTrade symbol spelling, derivative decomposition and expiry dates.
+"""Today's symbol readers, kept only for the order path.
 
-These utilities operate on exchange naming conventions; broker instrument
-identity still comes from the native instrument catalogue.
+Symbols and expiries are read by ``flinttrade_core::instrument`` in Rust,
+through ``flinttrade_native`` (``parse_symbol``, ``parse_canonical_option``,
+``parse_canonical_future``, ``classify_symbol``, ``normalise_symbol``,
+``parse_expiry`` and the rest). The functions left here serve only code that
+places orders or decides whether an order is admitted: order rules, the
+Practice engine and its prices and charges, contract expiry, the market-hours
+contract close and the lot refusal wording. They move to Rust with that code,
+and this module is deleted then. Do not add callers.
 """
 
 from __future__ import annotations
@@ -9,7 +15,6 @@ from __future__ import annotations
 import calendar
 from dataclasses import dataclass
 from datetime import date
-from decimal import Decimal
 from typing import Literal
 
 ExpiryFormat = Literal["DDMMMYY", "YYMMDD", "ISO"]
@@ -238,24 +243,6 @@ def parse_future_symbol(symbol: str) -> FutureParts | None:
     return FutureParts(underlying, expiry + year)
 
 
-def build_option_symbol(
-    underlying: str,
-    expiry: str,
-    strike: float,
-    option_type: Literal["CE", "PE"],
-) -> str:
-    """Render a decimal strike without trailing zeroes or exponent notation."""
-    amount = format(Decimal(str(strike)), "f")
-    if "." in amount:
-        amount = amount.rstrip("0").rstrip(".")
-    return "".join((underlying.upper(), expiry.upper(), amount, option_type.upper()))
-
-
-def build_future_symbol(underlying: str, expiry: str) -> str:
-    """Render the supplied contract components with the futures suffix."""
-    return "".join((underlying.upper(), expiry.upper(), "FUT"))
-
-
 def detect_instrument_type(
     symbol: str,
 ) -> Literal["equity", "option", "future", "index", "currency", "commodity"]:
@@ -272,21 +259,6 @@ def detect_instrument_type(
     if value in _COMMODITY_NAMES:
         return "commodity"
     return "equity"
-
-
-def exchange_segment(exchange: str) -> Literal["EQ", "FO", "CD", "COM", "IDX"]:
-    """Return an exchange's cash, derivative, currency, commodity or index segment."""
-    value = exchange.strip().upper()
-    for segment, exchanges in (
-        ("EQ", ("NSE", "BSE")),
-        ("FO", ("NFO", "BFO")),
-        ("CD", ("CDS", "BCD")),
-        ("COM", ("MCX", "NCDEX")),
-        ("IDX", ("NSE_INDEX", "BSE_INDEX")),
-    ):
-        if value in exchanges:
-            return segment
-    raise ValueError(f"Unknown exchange: {exchange!r}")
 
 
 def parse_expiry(
