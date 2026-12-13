@@ -49,11 +49,21 @@ Phase 1 moves FlintTrade's pure logic (sessions, instruments, option maths, orde
 
 Where today's copies disagree with each other, or with an exchange's own rules, the Rust version follows the exchange and the difference goes in the register below. Phase 1 is finished only when the register is empty or each entry is signed off.
 
+### Moved so far
+
+**Order maths (`flinttrade_core::orders`).** Order rules (`rules`), tick rounding (`tick`), statutory charges (`charges`), freeze limits and whole-lot splitting (`freeze`), static lot sizes (`lots`), contract expiry weekdays (`expiry`) and the typed order status (`status`). `order_rules.json` and `indian_charges.json` stay where the Python and the terminal read them; the crate embeds them by relative path with `include_str!`, and `scripts/check_changes.py` runs the Rust checks when either changes. The freeze, lot and expiry tables, which were Python dictionaries, are JSON under `crates/core/data/orders/`, and a parity test checks they still equal the Python ones. Vectors: `scripts/record_core_vectors/orders.py` writes `crates/core/tests/vectors/orders/`. Rule results carry the message template and typed values; filling in words and rupee signs is the caller's job. The Python callers still use the Python copies until `flinttrade_native` ships in the Docker image and the desktop app.
+
 ### Known-failures register
 
 | Module | What differs | Source of truth | Status |
 | --- | --- | --- | --- |
-| None yet | | | |
+| orders::rules | Refuses an unknown exchange, an index segment (`NSE_INDEX` and the like), a blank or unknown order type (`BRACKET`), and a derivatives-exchange symbol that is neither an option nor a future (`RELIANCE` on NFO). The Python guesses future or equity and evaluates. | Fail closed (plan, Phase 1) | open |
+| orders::charges | Refuses an unknown exchange and CDS (the Python charges NSE equity-futures rates; the table has no currency rates), `NSE_INDEX` (Python: NSE cash), a bare derivative symbol (`GOLD` on MCX, `NIFTY` on NFO; Python: futures), an unknown product (Python: delivery) and a missing rate row (Python: zero). | Fail closed; the exchange and SEBI rate tables | open |
+| orders::charges | Each component is rounded per fill to the paisa, half up, as the Python does. Contract notes are understood to round STT to the whole rupee per note; kept as the Python until confirmed against the STT rules. | STT rules and a broker contract note | open |
+| orders::freeze | Refuses a quantity below one, and any quantity when the lot size or freeze limit is unknown (a stock F&O contract with no broker freeze quantity). The Python lets these through. Needs an owner decision: it blocks stock F&O orders until brokers send a freeze quantity. | Fail closed; NSE freeze circular | open |
+| orders::freeze | The index freeze limits apply by symbol prefix with no exchange or date: `NIFTY` also matches `NIFTYBEES`, and the table effective 2026-12-01 applies before that day. Kept as the Python. | NSE/FAOP/77683 and the BSE notices | open |
+| orders::rules | The Practice market-price cap is rounded to the paisa, not to the contract's tick, so a simulated fill can sit off the tick grid. Kept as the Python. | Exchange tick size | open |
+| orders::rules | A strike with a decimal point can be read as a date: `NIFTY26DEC24500.5CE` gives expiry 2024-12-26. Kept as the Python. | Exchange contract specification | open |
 
 ## Golden contracts
 
