@@ -104,9 +104,9 @@ REPOS.md
 # === Design-system scratch (AI-generated mockup specs, not consumer-facing) ===
 # The actual living design system is the shared package at
 # packages/core/design-system/ (tokens, brand primitives, React UI kit),
-# consumed by apps/terminal and apps/site. The standalone /design-system/
-# folder is a scratchpad for AI-generated design-rule outputs and should
-# not ship with the public repo.
+# consumed by apps/terminal and by the website in the FlintTrade-Website repository.
+# The standalone /design-system/ folder is a scratchpad for AI-generated
+# design-rule outputs and should not ship with the public repo.
 /design-system/
 
 # === Planning files (session-specific) ===
@@ -119,7 +119,10 @@ progress.md
 *.tar.gz
 .worktrees/
 qa-*.png
-/apps/
+# Root apps/ holds Rust apps only; anything else there is scratch.
+/apps/*
+!/apps/desk-spike/
+/apps/desk-spike/target/
 packages/core/ticks/target/
 /target/
 

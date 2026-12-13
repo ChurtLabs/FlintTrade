@@ -225,9 +225,20 @@ def test_blueprint_baseline_matches_dumper_output() -> None:
     assert actual == expected
 
 
+#: Restructure targets that later left this repository. The dated baseline keeps
+#: them as history; they are no longer packages here.
+_PACKAGES_MOVED_OUT = {
+    # The website moved to the FlintTrade-Website repository.
+    "packages/apps/site",
+}
+
+
 def test_package_baseline_targets_cover_current_package_paths() -> None:
     flint = tomllib.loads((ROOT / "flint.toml").read_text(encoding="utf-8"))
     expected_paths = {entry["path"] for entry in flint["packages"].values()}
+    assert not expected_paths & _PACKAGES_MOVED_OUT
+    for moved in _PACKAGES_MOVED_OUT:
+        assert not (ROOT / moved).exists(), f"{moved} moved out of this repository"
 
     with (BASELINES / "packages-2026-05-23.csv").open(encoding="utf-8", newline="") as handle:
         rows = list(csv.DictReader(handle))
@@ -239,7 +250,7 @@ def test_package_baseline_targets_cover_current_package_paths() -> None:
             if target.startswith("packages/"):
                 actual_paths.add(target)
 
-    assert actual_paths == expected_paths
+    assert actual_paths == expected_paths | _PACKAGES_MOVED_OUT
 
 
 def test_operator_data_inventory_tracks_current_storage_engines() -> None:

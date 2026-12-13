@@ -21,9 +21,9 @@ repeated. Run ``scripts/check-site-url-consistency.py`` afterwards — it names
 every file that still disagrees.
 ``tests/test_site_url_single_source.py`` holds the same invariant in CI.
 
-Regenerate the public site afterwards so the generated MDX picks up the doc
-edits. The command printed at the end of the run uses the pnpm version from the
-root package.json packageManager field.
+The website itself lives in the FlintTrade-Website repository. It builds its docs
+from this repository, so its next build picks up the doc edits. Its own origin
+defaults live in that repository and move there.
 
 Usage:
     python scripts/apply-site-url.py https://flinttrade.dev
@@ -47,17 +47,8 @@ _checker = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_checker)
 
 
-def pinned_pnpm_version() -> str:
-    """The pnpm version from the root package.json ``packageManager`` field."""
-    package_manager = str(json.loads((ROOT / "package.json").read_text(encoding="utf-8")).get("packageManager", ""))
-    pin = package_manager.split("+", 1)[0]
-    if not pin.startswith("pnpm@"):
-        raise SystemExit("apply-site-url: root package.json must pin pnpm in its packageManager field")
-    return pin.removeprefix("pnpm@")
-
-
-def regenerate_site_command() -> str:
-    return f"npx --yes pnpm@{pinned_pnpm_version()} --dir packages/apps/site run generate:content"
+_REPOSITORY = json.loads((ROOT / "packages/core/design-system/src/repository.json").read_text(encoding="utf-8"))
+WEBSITE_REPOSITORY = f"https://github.com/{_REPOSITORY['canonical_owner']}/FlintTrade-Website"
 
 
 def _rewrite(path: Path, old_url: str, new_url: str) -> int:
@@ -117,7 +108,7 @@ def main() -> int:
             )
         print(f"\napply-site-url: {old_url} -> {new_url} ({total} replacement(s) across "
               f"{len(_checker.SITE_URL_FILES)} file(s), plus {_checker.SITE_URL_AUTHORITY})")
-        print(f"Regenerate the site content so the published docs follow: {regenerate_site_command()}")
+        print(f"The website rebuilds its docs from this repository; move its own origin defaults in {WEBSITE_REPOSITORY}.")
 
     result = subprocess.run(
         [sys.executable, str(ROOT / "scripts/check-site-url-consistency.py")], check=False

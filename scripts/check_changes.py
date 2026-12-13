@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from pathlib import Path, PurePosixPath
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-SURFACES = ("code", "python", "terminal", "desktop", "rust", "site", "docs", "dependencies")
+SURFACES = ("code", "python", "terminal", "desktop", "rust", "docs", "dependencies")
 _INERT = {".gitignore", ".gitattributes", ".editorconfig", ".github/workflows/status-report.yml"}
 _DEPENDENCY_NAMES = {
     "pyproject.toml", "package.json", "Cargo.toml", "Cargo.lock", "uv.lock", "pnpm-lock.yaml",
@@ -23,14 +23,12 @@ _PYTHON_PACKAGES = {
     "services/ai", "services/automation", "services/backtest", "services/ditto", "services/engine",
     "services/journal", "services/screener", "integrations/gateway", "integrations/webhooks",
 }
-_DOCUMENTATION_PACKAGES = _PYTHON_PACKAGES | {"apps/terminal", "apps/desktop", "apps/site", "core/design-system"}
+_DOCUMENTATION_PACKAGES = _PYTHON_PACKAGES | {"apps/terminal", "apps/desktop", "core/design-system"}
 # The Cargo workspace at the root (crates/, apps/, xtask/) and its policy
 # files. A Cargo.toml or Cargo.lock change still selects every surface.
 _RUST_WORKSPACE_DIRS = {"crates", "apps", "xtask"}
 _RUST_WORKSPACE_FILES = {"deny.toml", "rustfmt.toml"}
-_TERMINAL_CONTRACT_INPUTS = {
-    "docs/INVENTORY.md", "packages/apps/site/src/app/globals.css",
-}
+_TERMINAL_CONTRACT_INPUTS = {"docs/INVENTORY.md"}
 
 
 def classify_paths(paths: Sequence[str], *, full: bool = False) -> dict[str, bool]:
@@ -53,15 +51,14 @@ def classify_paths(paths: Sequence[str], *, full: bool = False) -> dict[str, boo
         if not parts or path.startswith(("/", "\\")) or ".." in parts or "\\" in path:
             return dict.fromkeys(SURFACES, True)
         if path in _TERMINAL_CONTRACT_INPUTS:
-            # Terminal source contracts also inspect the shared catalogue and
-            # the site's design-system imports.
-            select("python", "terminal", "site")
+            # Terminal source contracts also inspect the shared catalogue.
+            select("python", "terminal")
         if path in _INERT or path.startswith((".local/", ".github/ISSUE_TEMPLATE/")):
             if path.startswith(".github/workflows/"):
                 select("dependencies")
             continue
         if path in {"notice", "notice.generated", "LICENSE"}:
-            select("dependencies", "site")
+            select("dependencies")
             continue
         if parts[-1] in _DEPENDENCY_NAMES or ".cargo" in parts:
             return dict.fromkeys(SURFACES, True)
@@ -74,25 +71,22 @@ def classify_paths(paths: Sequence[str], *, full: bool = False) -> dict[str, boo
         if path.startswith(("docs/", "flinttrade-design/")) or (
             path.endswith(".md") and (parts[0] != "packages" or package_readme)
         ):
-            select("docs", "site")
-            continue
-        if path.startswith("packages/apps/site/"):
-            select("docs", "site")
+            select("docs")
             continue
         if path.startswith("packages/apps/terminal/"):
             # Python contracts inspect terminal API clients and fixtures.
-            select("code", "python", "terminal", "site")
+            select("code", "python", "terminal")
             continue
         if path.startswith("packages/apps/desktop/"):
             # Desktop bootstrap helpers and their subprocess tests are Python.
-            select("code", "python", "desktop", "site")
+            select("code", "python", "desktop")
             # Packaged install resources participate in frozen-install and
             # provenance assurance, even when the lockfiles do not change.
             if path.startswith(("packages/apps/desktop/resources/", "packages/apps/desktop/scripts/")):
                 select("dependencies")
             continue
         if path.startswith("packages/core/design-system/"):
-            select("code", "python", "terminal", "site")
+            select("code", "python", "terminal")
             continue
         if len(parts) >= 2 and parts[0] in _RUST_WORKSPACE_DIRS:
             select("code", "rust")
@@ -110,9 +104,7 @@ def classify_paths(paths: Sequence[str], *, full: bool = False) -> dict[str, boo
             if package in {"core/native", "core/ticks"}:
                 select("rust")
             if package in {"core/core", "integrations/gateway", "services/engine"}:
-                select("terminal", "site")
-            if package == "services/ai":
-                select("site")
+                select("terminal")
             continue
         # Root tests, configuration, CI, install scripts and new packages can
         # affect contracts across languages; a guess here could hide a failure.
