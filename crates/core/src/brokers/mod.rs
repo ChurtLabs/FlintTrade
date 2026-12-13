@@ -136,9 +136,12 @@ broker_codes! {
 #[must_use]
 pub const fn oi_unit(broker: Broker) -> OiUnit {
     match broker {
-        Broker::Dhan | Broker::Upstox | Broker::KotakNeo | Broker::IndMoney | Broker::Delta => {
-            OiUnit::Unknown
-        }
+        Broker::Dhan
+        | Broker::Upstox
+        | Broker::KotakNeo
+        | Broker::IndMoney
+        | Broker::Delta
+        | Broker::Groww => OiUnit::Unknown,
     }
 }
 
