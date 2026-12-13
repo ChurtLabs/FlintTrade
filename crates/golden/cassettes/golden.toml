@@ -6,3 +6,11 @@
 [[rule]]
 route = "GET /api/v1/health"
 shape = ["cpu", "disk", "memory", "network"]
+
+# Market timings describe today in IST: a weekend, a holiday or a trading day
+# (open, closing, pre-open or after hours), and the special sessions still to
+# come. Compare the fields and their kinds, not the day the replay runs on.
+[[rule]]
+route = "GET /api/v1/market/timings"
+ignore = ["open", "close", "pre_open", "expiring_index_close", "order_entry", "phase", "reason"]
+shape = ["special_sessions"]
