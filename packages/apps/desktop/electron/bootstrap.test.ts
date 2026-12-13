@@ -40,6 +40,7 @@ import {
 import { createNodeBootstrapDependencies, setDurabilityFsyncForTesting } from "./bootstrap-io";
 import { createBootstrapQuitGate } from "./bootstrap-shutdown";
 import { SourceOperationLeaseRetentionError } from "./source-operation";
+import type { PinnedSourceRef } from "./source-ref";
 import { createBootstrapState } from "./state";
 
 // This suite pays ~45-60 fsync barriers per controller.start() through the
@@ -182,6 +183,38 @@ async function writeRepositoryShape(
   );
   for (const file of ["pyproject.toml", "uv.lock", "pnpm-lock.yaml"]) await writeFile(path.join(root, file), file);
   await writeFile(path.join(root, "packages", "apps", "terminal", "package.json"), '{"name":"@flinttrade/terminal"}');
+}
+
+// A real fixture repository with fixed identity and dates, so its commit is the
+// same wherever it is created and a test can pin the shell to it in advance.
+async function commitRealFixtureRepository(
+  root: string,
+  platform: "darwin" | "win32",
+  swapFilter: boolean,
+): Promise<string> {
+  await writeRepositoryShape(root, false, platform);
+  await writeFile(path.join(root, ".gitignore"), ".venv/\nnode_modules/\npackages/apps/terminal/dist/\n");
+  if (swapFilter) await writeFile(path.join(root, ".gitattributes"), "uv.lock filter=swapped\n");
+  const run = (args: string[]): string => {
+    const result = spawnSync("git", args, {
+      cwd: root,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        GIT_AUTHOR_DATE: "2026-01-01T00:00:00+05:30",
+        GIT_COMMITTER_DATE: "2026-01-01T00:00:00+05:30",
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_CONFIG_NOSYSTEM: "1",
+      },
+    });
+    if (result.error) throw result.error;
+    if (result.status !== 0) throw new Error(result.stderr);
+    return result.stdout.trim();
+  };
+  run(["init", "--initial-branch=main"]);
+  run(["add", "--", "."]);
+  run(["-c", "user.name=FlintTrade Test", "-c", "user.email=flinttrade@example.invalid", "commit", "-m", "fixture"]);
+  return run(["rev-parse", "HEAD"]);
 }
 
 async function crashLeaseOwner(input: {
@@ -385,6 +418,7 @@ interface FixtureOptions {
   boundary?: BootstrapBoundary;
   commandRejection?: "git-probe";
   destinationAppearance?: "empty-directory" | "file" | "non-empty-directory" | "symlink";
+  developmentBuild?: boolean;
   expectedRevision?: string;
   finalLogFailure?: "once" | "permanent";
   gitAvailable?: boolean;
@@ -400,6 +434,9 @@ interface FixtureOptions {
   nonIgnoredUntracked?: boolean;
   outputLogFailure?: boolean;
   outputSecrets?: boolean;
+  /** The commit the shell records; null models a shell without a source record. */
+  pinnedSource?: PinnedSourceRef | null;
+  pinnedSourceError?: string;
   platform?: "darwin" | "win32";
   realAppendParentSyncFailure?: boolean;
   realDurableDirectorySyncFailure?: boolean;
@@ -460,6 +497,18 @@ async function fixture(options: FixtureOptions = {}) {
     options.realGitInspection === true ||
     options.realGitSwapFilter === true ||
     options.touchTrackedDuringBuild === true;
+  // The shell pins the commit it was built from; a real fixture repository's
+  // commit is computed in advance from identical content.
+  const pinnedCommit = useRealGitInspection
+    ? await (async () => {
+        const scratch = await mkdtemp(path.join(tmpdir(), "flinttrade-pin-"));
+        try {
+          return await commitRealFixtureRepository(scratch, platform, options.realGitSwapFilter === true);
+        } finally {
+          await rm(scratch, { force: true, recursive: true });
+        }
+      })()
+    : revision;
   const target = platform === "win32" ? "win32-x64" : "darwin-arm64";
   const nodeDependencies = createNodeBootstrapDependencies(platform, {
     operationLeaseTarget: path.join(sourceRoot, ".flinttrade-bootstrap-operation.lock"),
@@ -526,14 +575,7 @@ async function fixture(options: FixtureOptions = {}) {
             return { contained: true, exitCode: 1, stderr: "clone failed", stdout: "" };
           }
           if (useRealGitInspection) {
-            await writeRepositoryShape(candidate, false, platform);
-            await writeFile(
-              path.join(candidate, ".gitignore"),
-              ".venv/\nnode_modules/\npackages/apps/terminal/dist/\n",
-            );
-            if (options.realGitSwapFilter) {
-              await writeFile(path.join(candidate, ".gitattributes"), "uv.lock filter=swapped\n");
-            }
+            await commitRealFixtureRepository(candidate, platform, options.realGitSwapFilter === true);
             const run = (args: string[]): void => {
               const result = spawnSync("git", args, {
                 cwd: candidate,
@@ -543,9 +585,6 @@ async function fixture(options: FixtureOptions = {}) {
               if (result.error) throw result.error;
               if (result.status !== 0) throw new Error(result.stderr);
             };
-            run(["init", "--initial-branch=main"]);
-            run(["add", "--", "."]);
-            run(["-c", "user.name=FlintTrade Test", "-c", "user.email=flinttrade@example.invalid", "commit", "-m", "fixture"]);
             run(["remote", "add", "origin", originState.url]);
             run(["config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main"]);
             run(["config", "remote.origin.tagOpt", "--no-tags"]);
@@ -951,7 +990,12 @@ async function fixture(options: FixtureOptions = {}) {
     bootIdentity: "test-boot",
     bootstrapResources: path.resolve(import.meta.dirname, "..", "resources", "bootstrap"),
     dependencies,
+    ...(options.developmentBuild ? { developmentBuild: true } : {}),
     ...(options.expectedRevision ? { expectedRevision: options.expectedRevision } : {}),
+    ...(options.pinnedSource === null
+      ? {}
+      : { pinnedSource: options.pinnedSource ?? { commit: pinnedCommit, tag: "v0.0.1" } }),
+    ...(options.pinnedSourceError ? { pinnedSourceError: options.pinnedSourceError } : {}),
     heartbeatIntervalMs: 5,
     manifest,
     ...(options.boundary ||
@@ -1238,6 +1282,66 @@ describe("first-run source bootstrap", () => {
     });
     expect(test.downloads).toContain(`${REPO_ARCHIVE_ROOT}/${revision}`);
     expect(await exists(test.activeSource)).toBe(true);
+  });
+
+  it("checks out the commit this app was built from on first launch and never asks for a branch head", async () => {
+    const test = await fixture();
+
+    await expect(test.controller.start()).resolves.toMatchObject({ ok: true, provenance: "git", revision });
+    expect(test.calls).toContainEqual(
+      expect.objectContaining({ args: ["checkout", "--detach", revision], command: "git" }),
+    );
+    expect(test.downloads.some((url) => new URL(url).hostname === "api.github.com" || new URL(url).pathname.includes("/commits/"))).toBe(false);
+    expect(test.state.getSnapshot().message ?? "").not.toMatch(/\bmain\b/);
+  });
+
+  it.each([
+    ["no recorded source", undefined, /does not record the FlintTrade release/],
+    ["an unreadable recorded source", "The recorded FlintTrade source is malformed.", /recorded FlintTrade source is malformed/],
+  ] as const)("refuses to start with %s instead of following a branch", async (_label, pinnedSourceError, message) => {
+    const test = await fixture({ pinnedSource: null, ...(pinnedSourceError ? { pinnedSourceError } : {}) });
+
+    await expect(test.controller.start()).resolves.toMatchObject({ ok: false, error: expect.stringMatching(message) });
+    expect(test.calls.some((call) => call.command === "git" && call.args[0] === "clone")).toBe(false);
+    expect(test.downloads.some((url) => url.startsWith(REPO_ARCHIVE_ROOT))).toBe(false);
+    expect(await exists(test.activeSource)).toBe(false);
+  });
+
+  it("takes the exact-commit archive when the clone cannot reach the pinned commit", async () => {
+    const test = await fixture();
+    const originalRun = test.dependencies.command.run;
+    test.dependencies.command.run = async (invocation) => {
+      if (invocation.command === "git" && invocation.args[0] === "checkout") {
+        return { contained: true, exitCode: 128, stderr: "reference is not a tree", stdout: "", stderrTruncated: false, stdoutTruncated: false };
+      }
+      return originalRun(invocation);
+    };
+
+    await expect(test.controller.start()).resolves.toMatchObject({ ok: true, provenance: "github-archive", revision });
+    expect(test.downloads).toContain(`${REPO_ARCHIVE_ROOT}/${revision}`);
+    expect(test.downloads.some((url) => url.endsWith("/main.zip") || url.endsWith("/main"))).toBe(false);
+  });
+
+  it("refuses a checkout whose HEAD is not the pinned commit", async () => {
+    const test = await fixture({ pinnedSource: { commit: "b".repeat(40), tag: "v0.0.2" } });
+
+    await expect(test.controller.start()).resolves.toMatchObject({
+      error: expect.stringMatching(/HEAD|revision|commit/i),
+      ok: false,
+    });
+    expect(test.builtCandidates).toHaveLength(0);
+    expect(await exists(test.activeSource)).toBe(false);
+  });
+
+  it.each([
+    [false, "0"],
+    [true, "1"],
+  ] as const)("tells the build script whether this is a developer build (%s)", async (developmentBuild, flag) => {
+    const test = await fixture(developmentBuild ? { developmentBuild } : {});
+
+    await expect(test.controller.start()).resolves.toMatchObject({ ok: true });
+    const buildCall = test.calls.find((call) => call.command === "/bin/sh");
+    expect(buildCall?.env?.FLINTTRADE_DESKTOP_DEVELOPMENT).toBe(flag);
   });
 
   it("rejects an archive whose extracted repository shape is incomplete", async () => {

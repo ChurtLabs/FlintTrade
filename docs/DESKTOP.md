@@ -49,17 +49,28 @@ public site.
 
 ![FlintTrade app icon in the locally built macOS DMG](screenshots/13-desktop-dmg-icon.png)
 
-The installer contains Electron, the local splash, bootstrap resources and
-licence notices. It does not contain a frozen Python backend, a prebuilt
-terminal, or a separately downloaded runtime payload. The shell builds an
-inspectable source checkout on first launch.
+The installer contains Electron, the local splash, bootstrap resources,
+prebuilt wheels of the two Rust extensions (`tick_engine` and
+`flinttrade_native`) and licence notices. It does not contain a frozen Python
+backend, a prebuilt terminal, or a separately downloaded runtime payload. The
+shell builds an inspectable source checkout on first launch.
+
+Each installer records the exact FlintTrade commit it was built from, and the
+release tag naming it, in `resources/source-ref.json`. The shell runs that
+commit and nothing else: it never follows `main` or any other branch, so the
+backend source, the terminal and the prebuilt Rust extensions always come from
+the same release. Newer backend source arrives only with an app update.
 
 The shell and application runtime therefore have separate update lifecycles:
 
-- **Source/runtime update:** stage and build a sibling source checkout, health
-  prove it against an isolated temporary workspace, drain the current backend,
-  atomically promote the candidate, and retain one last-known-good checkout for
-  rollback.
+- **Source/runtime update:** move the managed source to the commit recorded
+  in `source-ref.json`: stage and build a sibling checkout of that exact commit,
+  health prove it against an isolated temporary workspace, drain the current
+  backend, atomically promote the candidate, and retain one last-known-good
+  checkout for rollback. After the shell updates to a new release, it runs this
+  automatically in the background on its next launch; until it succeeds, the
+  previous release keeps running with the extensions it was built with. With the
+  source already at the recorded commit there is nothing to update.
 - **Electron shell update:** select a newer release on the current stable or
   prerelease channel only when its canonical platform installer and
   `SHA256SUMS.txt` are present, cryptographically verify the installer's GitHub
@@ -89,13 +100,19 @@ launch it:
    `master_password` file in the platform workspace;
 2. resolves the managed source at `~/.flinttrade/src/FlintTrade` and tools at
    `~/.flinttrade/tools` (under the current user's home on every platform);
-3. acquires the official source with system Git, or uses the official HTTPS
-   archive fallback when Git is unavailable;
+3. acquires the official source at the exact commit recorded in
+   `source-ref.json` with system Git (a detached checkout, refused unless `HEAD`
+   is that commit), or uses the official HTTPS archive of that same commit when
+   Git is unavailable or the clone cannot reach it. A shell without a valid
+   record stays on the splash and asks for a reinstall instead of choosing a
+   source itself;
 4. provisions checksum-verified pinned `uv`, Node 22, and pnpm distributions
    into the managed tools directory regardless of system Node availability; `uv`
    then provisions Python 3.14. The pnpm version is the one in the root
    `package.json` `packageManager` field;
-5. runs the frozen Python and JavaScript installs, then builds the terminal;
+5. runs the frozen Python and JavaScript installs, installs the prebuilt Rust
+   extensions (see [Rust extensions](#rust-extensions)), then builds the
+   terminal;
 6. promotes the completed candidate only after all build steps pass;
 7. starts `packaging/desktop_backend.py` from the managed virtual environment
    and waits for both `FLINTTRADE_BACKEND_READY port=<n>` and a successful
@@ -117,6 +134,28 @@ The application source and user data are separate:
 `FLINTTRADE_WORKSPACE_DIR` and `FLINTTRADE_HOME` remain explicit advanced
 overrides. Source promotion, rollback, shell update and ordinary uninstall do
 not mutate the workspace.
+
+### Rust extensions
+
+A user's machine has no Rust compiler, so the frozen sync skips the two Rust
+packages and the bootstrap installs the wheels the installer carries in
+`resources/native-wheels/`. Release CI writes a `manifest.json` beside them
+that records each wheel's SHA-256 and a digest of the Rust and Python sources
+it was built from. The bootstrap:
+
+- refuses the whole candidate when a wheel or the manifest has been altered;
+- installs a wheel offline, with no index and no dependencies, only when its
+  source digest matches the checkout being built, then checks it imports;
+- fails the build with "FlintTrade install is broken" when any wheel was built
+  from other Rust sources than the checkout. The checkout is the commit the
+  wheels were built from, so a mismatch means the installer itself is wrong;
+  the remedy is to reinstall the app, and the active source is left untouched;
+- fails the same way when the shell carries no wheels at all.
+
+Only a developer build (`pnpm --filter @flinttrade/desktop dev`, which bundles
+with `--dev`) may start without wheels: it warns and leaves the backend on its
+Python paths. The developer flag is fixed when the shell is bundled; a release
+bundle cannot turn it on.
 
 ## Desktop lifecycle
 
@@ -367,8 +406,17 @@ site serves — see [`scripts/install/`](../scripts/install/).
 ## Build and verify locally
 
 Shell development requires Git and Node 22.23.4 or newer. Use the pnpm version in
-the root `package.json` `packageManager` field; Rust is needed only for the optional `core/ticks` package,
-not for Electron packaging.
+the root `package.json` `packageManager` field. Rust is not needed for Electron
+packaging; a local package carries no Rust wheels unless
+`packages/apps/desktop/dist/native-wheels/<platform>/` holds a set made by
+`.github/workflows/native-wheels.yml` from the same commit, and a package
+without them refuses to bootstrap on first launch.
+
+Every bundle writes `dist/source-ref.json` from the repository's `HEAD`, so a
+local shell runs the commit it was built from; that commit must be pushed for
+the shell to fetch it. `FLINTTRADE_SOURCE_COMMIT` may name the commit
+explicitly but must equal `HEAD`, and `FLINTTRADE_SOURCE_TAG` adds a release
+tag.
 
 These lines run unchanged in bash, zsh and Windows PowerShell:
 
@@ -420,9 +468,17 @@ the minimum glibc of the published binary — raising the runner would raise
 the floor for every user. The jobs that compile nothing (`validate`,
 `publish`, `electron-desktop-suite`) track the supported floor instead.
 
-Each job installs the frozen JavaScript workspace, verifies the bootstrap tool
-manifest, bundles Electron, builds the installer and verifies the packaged
-security contract. Publication refuses an existing non-empty release, creates
+Before the matrix, `native-wheels.yml` builds the two Rust extension wheels
+(`cp314-abi3`) for each platform from the same commit, installs them in a
+clean environment and checks they import. Each build job downloads its
+platform's set into the installer. Each job installs the frozen JavaScript
+workspace, verifies the bootstrap tool manifest, bundles Electron with
+`FLINTTRADE_SOURCE_COMMIT` and `FLINTTRADE_SOURCE_TAG` set to the validated
+release commit and tag, builds the installer and verifies the packaged
+security contract, which fails when `source-ref.json` does not name that commit
+and tag, or when the wheels are missing, differ from their manifest or were not
+built from that commit. The wheels ship inside the
+installers only; they are not release assets and are never published to PyPI. Publication refuses an existing non-empty release, creates
 `SHA256SUMS.txt`, attests each asset's provenance, and rechecks the exact
 five-asset set. The in-app updater fetches attestations by exact installer
 digest and requires the `desktop-release.yml` `workflow_dispatch` identity at

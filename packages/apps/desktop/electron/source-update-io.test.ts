@@ -24,8 +24,8 @@ import {
   createSourceUpdaterProvenance,
   createSourceUpdaterRevisionResolver,
 } from "./source-update-io";
-import { REPO_GIT_URL } from "../../../core/design-system/src/repository";
-import type { ActiveSourceIdentity, ExactSourceRevision } from "./source-provenance";
+import { REPO_ARCHIVE_ROOT, REPO_GIT_URL } from "../../../core/design-system/src/repository";
+import type { ActiveSourceIdentity } from "./source-provenance";
 import type { SourceUpdateEvent } from "./source-updater";
 
 const operationId = "12345678-1234-4123-8123-123456789abc";
@@ -2043,21 +2043,23 @@ describe("source update production I/O", () => {
     })).rejects.toThrow(/aliases changed/i);
   });
 
-  it("resolves revisions through the fixed exact FlintTrade repository configuration", async () => {
-    const layout = await temporaryLayout();
-    const exact: ExactSourceRevision = { provenance: "git", revision };
-    const resolve = vi.fn(async () => exact);
-    const dependencies = { command: { run: vi.fn() }, download: { text: vi.fn() } } as unknown as BootstrapDependencies;
-    const adapter = createSourceUpdaterRevisionResolver({ dependencies, platform: process.platform, resolve });
-    const signal = new AbortController().signal;
-    await expect(adapter.resolve(signal)).resolves.toEqual(exact);
-    expect(resolve).toHaveBeenCalledWith({ dependencies, platform: process.platform, repository: FLINTTRADE_SOURCE_REPOSITORY, signal });
-    expect(FLINTTRADE_SOURCE_REPOSITORY).toMatchObject({
+  it("resolves only the commit the shell was built from and never asks for a branch head", async () => {
+    const pinned = createSourceUpdaterRevisionResolver({ pinnedSource: { commit: revision, tag: "v1.2.3" } });
+    await expect(pinned.resolve(new AbortController().signal)).resolves.toEqual({ provenance: "git", revision });
+
+    const unrecorded = createSourceUpdaterRevisionResolver({ pinnedSource: { error: "no recorded source" } });
+    await expect(unrecorded.resolve(new AbortController().signal)).rejects.toThrow("no recorded source");
+
+    const cancelled = new AbortController();
+    cancelled.abort();
+    await expect(pinned.resolve(cancelled.signal)).rejects.toMatchObject({ name: "AbortError" });
+
+    expect(FLINTTRADE_SOURCE_REPOSITORY).toEqual({
       archiveAllowedHosts: ["codeload.github.com"],
+      archiveBaseUrl: REPO_ARCHIVE_ROOT,
       branch: "main",
       gitOrigin: REPO_GIT_URL,
-      metadataAllowedHosts: ["api.github.com"],
     });
-    expect(layout.root).toBeTruthy();
+    expect(JSON.stringify(FLINTTRADE_SOURCE_REPOSITORY)).not.toMatch(/commits|api\.github\.com/);
   });
 });

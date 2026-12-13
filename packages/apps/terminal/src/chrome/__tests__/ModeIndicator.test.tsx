@@ -15,6 +15,8 @@ import { useConnectionStore } from "@/stores/connectionStore";
 import ModeIndicator, { ENROL_AUTHENTICATOR_LINK } from "../ModeIndicator";
 import { CREATE_A_PIN } from "../liveLockReasons";
 import { pendingLiveAcknowledgement, recordLiveAcknowledgement } from "@/lib/liveAcknowledgement";
+import { modeHonestyCopy } from "@/lib/modeHonesty";
+import { UNAVAILABLE_SESSION_COPY } from "@/lib/executionScopeLine";
 
 function LocationProbe() {
   const location = useLocation();
@@ -656,5 +658,42 @@ describe("ModeIndicator", () => {
       expect(useModeStore.getState().mode).toBe("live");
       expect(useAuthStore.getState().token).toBe("stale-live-jwt");
     });
+  });
+});
+
+describe("ModeIndicator menu first line", () => {
+  beforeEach(() => {
+    resetStore();
+    vi.restoreAllMocks();
+  });
+
+  it.each(["explore", "practice", "live"] as const)("opens with the %s mode line from modeHonesty", async (mode) => {
+    resetStore(mode);
+    render(<ModeIndicator />);
+    await openMenu();
+    expect(screen.getByTestId("mode-menu-line")).toHaveTextContent(modeHonestyCopy(mode));
+  });
+
+  it("opens with the unconfirmed session line when the mode is unavailable", async () => {
+    useModeStore.setState({ mode: "unavailable" });
+    render(<ModeIndicator />);
+    await openMenu();
+    expect(screen.getByTestId("mode-menu-line")).toHaveTextContent(UNAVAILABLE_SESSION_COPY);
+  });
+
+  it("offers Create account to an example session", async () => {
+    resetStore("explore");
+    useAuthStore.setState({ token: "demo-user" });
+    render(<ModeIndicator />);
+    await openMenu();
+    expect(screen.getByRole("menuitem", { name: "Create account" })).toBeInTheDocument();
+  });
+
+  it("keeps a fixed chip width with a mode dot", () => {
+    resetStore("practice");
+    render(<ModeIndicator />);
+    const chip = screen.getByTestId("execution-mode");
+    expect(chip.className).toContain("min-w-[104px]");
+    expect(chip.querySelector("[data-mode-dot]")).not.toBeNull();
   });
 });

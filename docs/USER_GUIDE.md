@@ -144,8 +144,10 @@ If the site is unreachable, the same desktop installer runs repo-direct. Swap
 
 The installed shell builds the hash-verified, integrity-locked source on first
 launch (progress on the splash; needs internet), creates the OS workspace, and
-opens Setup only after the source guardian is healthy. Source/runtime updates
-are staged and health-proved separately from Electron-shell installer updates.
+opens Setup only after the source guardian is healthy. The app runs the
+FlintTrade source of the release it was installed with; newer source arrives
+when the app updates to a new release, after which the shell stages and
+health-proves that release's source before switching to it.
 Manual downloads and per-OS caveats are covered in [DESKTOP.md](DESKTOP.md).
 
 The matching desktop uninstall is in [Uninstall](#13-uninstall).
@@ -170,7 +172,7 @@ distribution-signing and notarisation secrets.
 
 When you are changing terminal code, run the Vite dev server alongside the
 backend instead of the built UI. It requires Python 3.14+, Node.js 22.23.4+, Git,
-and optionally Rust for `core/ticks`.
+and Rust 1.99.0, because `uv sync` compiles the two Rust extensions.
 
 ```bash
 python scripts/ft.py setup

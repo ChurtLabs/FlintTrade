@@ -36,6 +36,7 @@ import { createDesktopLifecycle } from "./lifecycle";
 import { createNativeNotificationRelay } from "./notifications";
 import { resolveDesktopPaths } from "./paths";
 import { createSourceOperationCoordinator } from "./source-operation";
+import { SOURCE_REF_FILE, alignSourceWithPinnedRelease, loadPinnedSourceRef } from "./source-ref";
 import { createSourceUpdateRuntime } from "./source-update-runtime";
 import { createGithubShellAttestationVerifier } from "./shell-attestation";
 import { createGithubShellReleaseSource, createNodeShellInstallerHandoff } from "./shell-update-io";
@@ -155,6 +156,17 @@ if (!hasSingleInstanceLock) {
       }
     : posixAtomicPromoter;
   if (bootstrapManifest.schemaVersion !== 1) throw new Error("Unsupported bootstrap tool manifest schema.");
+  // The exact FlintTrade commit this shell was built from. It is the only
+  // source the shell checks out, and the source moves only when the app updates
+  // to a release that records a newer commit. A missing or invalid record fails
+  // first launch on the splash rather than falling back to a branch.
+  const sourceRefLoad = loadPinnedSourceRef(() => readFileSync(
+    app.isPackaged
+      ? path.join(process.resourcesPath, SOURCE_REF_FILE)
+      : path.join(appRoot, "dist", SOURCE_REF_FILE),
+    "utf8",
+  ));
+  const pinnedSource = sourceRefLoad.ok ? sourceRefLoad.ref : undefined;
 
   const bootstrapState = createBootstrapState();
   const backendState = createBackendState();
@@ -173,9 +185,11 @@ if (!hasSingleInstanceLock) {
     bootIdentity,
     bootstrapResources,
     dependencies: bootstrapDependencies,
+    ...(development ? { developmentBuild: true } : {}),
     manifest: bootstrapManifest,
     operationCoordinator: sourceOperationCoordinator,
     paths: desktopPaths,
+    ...(sourceRefLoad.ok ? { pinnedSource: sourceRefLoad.ref } : { pinnedSourceError: sourceRefLoad.error }),
     platform: process.platform,
     singletonAuthorised: hasSingleInstanceLock,
     state: bootstrapState,
@@ -225,9 +239,11 @@ if (!hasSingleInstanceLock) {
     bootstrapResources,
     coordinator: sourceOperationCoordinator,
     dependencies: bootstrapDependencies,
+    ...(development ? { developmentBuild: true } : {}),
     lifecycle: backendRuntime.sourceLifecycle,
     manifest: bootstrapManifest,
     paths: desktopPaths,
+    pinnedSource: sourceRefLoad.ok ? sourceRefLoad.ref : { error: sourceRefLoad.error },
     platform: process.platform,
     singletonAuthorised: hasSingleInstanceLock,
     state: sourceUpdateState,
@@ -395,6 +411,14 @@ if (!hasSingleInstanceLock) {
         // it before the user runs a manual check, instead of "Not reported".
         if (result.revision !== undefined) sourceUpdateState.noteCurrentVersion(result.revision);
         await backendRuntime.startAfterBootstrap(result);
+        // After an app update the source still holds the previous release; move
+        // it to this shell's release in the background, with the usual health
+        // proof and rollback. The previous release keeps running until then.
+        void alignSourceWithPinnedRelease({
+          activeRevision: result.revision,
+          pinnedSource,
+          updater: sourceUpdateRuntime.updater,
+        });
         return true;
       } catch {
         lifecycle!.markBackendFailed();

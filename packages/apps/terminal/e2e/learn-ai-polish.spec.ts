@@ -1,5 +1,5 @@
 import { expect, test } from "./fixture-registry";
-import { seedExploreDemoSession } from "./helpers";
+import { openApp, seedExploreDemoSession } from "./helpers";
 import { registerExampleDeskReads } from "./visual/desk-mocks";
 
 test.beforeEach(async ({ page, syntheticApi }) => {
@@ -31,7 +31,7 @@ test("Learn teaches built-in Practice and its Trade link preserves the selected 
   const mode = await page.evaluate(() => JSON.parse(localStorage.getItem("flinttrade:mode") ?? "{}").state.mode);
   expect(mode).toBe("explore");
   // Review is the Reports app's docked widget, not a Terminal modal.
-  await page.getByRole("navigation", { name: "Apps", exact: true }).getByRole("link", { name: "Reports", exact: true }).click();
+  await openApp(page, "Reports");
   await expect(page).toHaveURL(/\/reports$/);
   const reports = page.getByRole("region", { name: "Reports app", exact: true });
   await expect(reports.getByRole("tab", { name: "Log", exact: true })).toBeVisible();

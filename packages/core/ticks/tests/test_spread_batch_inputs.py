@@ -8,32 +8,23 @@ from collections.abc import Callable, Iterator
 
 import pytest
 
-try:
-    from tick_engine import (
-        LegConfig,
-        OptionType,
-        SpreadBacktest,
-        SpreadConfig,
-        iron_condor_config,
-        run_batch,
-        run_spreads_batch,
-        straddle_config,
-        strangle_config,
-    )
-
-    TICK_ENGINE_AVAILABLE = True
-except ImportError:
-    TICK_ENGINE_AVAILABLE = False
-
-pytestmark = pytest.mark.skipif(
-    not TICK_ENGINE_AVAILABLE,
-    reason="tick_engine Rust extension not built - run `maturin develop` in packages/core/ticks/",
+# The extension is a required part of FlintTrade: `uv sync` builds it, and a
+# missing build fails here instead of skipping.
+from tick_engine import (
+    LegConfig,
+    OptionType,
+    SpreadBacktest,
+    SpreadConfig,
+    iron_condor_config,
+    run_batch,
+    run_spreads_batch,
+    straddle_config,
+    strangle_config,
 )
 
 BatchInput = tuple[str, list[int], list[list[float]], list[bool], list[bool]]
 BatchRunner = Callable[[list[BatchInput]], list[object]]
-# Quoted so collection still skips when the optional extension is not built.
-ConfiguredBatchRunner = Callable[["SpreadConfig", list[list[float]]], list[object]]
+ConfiguredBatchRunner = Callable[[SpreadConfig, list[list[float]]], list[object]]
 
 
 def _config() -> SpreadConfig:

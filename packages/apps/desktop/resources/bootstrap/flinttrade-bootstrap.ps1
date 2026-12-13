@@ -11,6 +11,10 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+# The prebuilt Rust extensions sit beside this directory in the packaged app.
+$bootstrapResources = $PSScriptRoot
+$nativeResources = Join-Path (Split-Path -Parent $bootstrapResources) "native-wheels"
+
 function Invoke-Checked {
     param([string]$FilePath, [string[]]$Arguments)
     & $FilePath @Arguments
@@ -577,6 +581,59 @@ try {
         "--project",
         $Candidate
     )
+    # A user's machine has no Rust compiler, so the two Rust extensions are never
+    # built here. The release ships prebuilt abi3 wheels beside these resources,
+    # built from the same commit the shell checks out (source-ref.json). Install
+    # them; a wheel built from other sources means the install is broken.
+    $nativeHelper = Join-Path $bootstrapResources "flinttrade-native-wheels.py"
+    $nativeManifest = Join-Path $nativeResources "manifest.json"
+    $stagedPython = Join-Path (Join-Path $stagingVirtualEnvironmentPath "Scripts") "python.exe"
+    $nativeResourcesItem = Get-Item -LiteralPath $nativeResources -Force -ErrorAction SilentlyContinue
+    if ($null -ne $nativeResourcesItem) {
+        if (
+            -not $nativeResourcesItem.PSIsContainer -or
+            ($nativeResourcesItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or
+            -not (Test-Path -LiteralPath $nativeHelper -PathType Leaf)
+        ) {
+            throw "Refusing the bundled Rust extensions because their resources are linked or incomplete."
+        }
+        Write-Output "FLINTTRADE_BOOTSTRAP_PHASE`tsyncing-python`t60`tInstalling the prebuilt Rust extensions"
+        $nativeSelection = @(
+            & $stagedPython -I -S $nativeHelper select --manifest $nativeManifest --source-root $Candidate
+        )
+        if ($LASTEXITCODE -eq 3) {
+            throw "FlintTrade install is broken: the app's Rust extensions do not match the FlintTrade release it runs. Reinstall the FlintTrade app."
+        }
+        if ($LASTEXITCODE -ne 0) {
+            throw "Refusing the bundled Rust extensions because they failed verification."
+        }
+        foreach ($nativePackage in $nativeSelection) {
+            if ([string]::IsNullOrWhiteSpace($nativePackage)) {
+                continue
+            }
+            Invoke-Checked $Uv @(
+                "pip",
+                "install",
+                "--python",
+                $stagedPython,
+                "--no-deps",
+                "--no-index",
+                "--offline",
+                "--no-config",
+                $nativePackage.Trim()
+            )
+        }
+        & $stagedPython -I $nativeHelper check --manifest $nativeManifest --source-root $Candidate
+        if ($LASTEXITCODE -ne 0) {
+            throw "Refusing the installed Rust extensions because they do not import."
+        }
+    } elseif ($env:FLINTTRADE_DESKTOP_DEVELOPMENT -eq "1") {
+        # Only a developer build of the shell, run from a source checkout, may
+        # start the backend without the extensions.
+        Write-BootstrapWarning "This developer build of FlintTrade carries no prebuilt Rust extensions; the backend starts without them."
+    } else {
+        throw "FlintTrade install is broken: the app carries no prebuilt Rust extensions. Reinstall the FlintTrade app."
+    }
     Assert-OrdinaryWindowsDirectoryTree `
         $stagingVirtualEnvironmentPath `
         "Refusing a linked entry in the staged virtual environment."

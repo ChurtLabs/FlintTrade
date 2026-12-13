@@ -33,7 +33,7 @@ Linux, macOS and Windows are all supported for development. CI covers every plat
 |---|---|---|
 | Python | `>=3.14` | [uv](https://docs.astral.sh/uv/): the interpreter and all Python dependencies |
 | Node.js | `>=22.23.4` (development target 24) | [pnpm](https://pnpm.io/): the repo pins the package manager |
-| Rust | `1.99.0`, pinned in `rust-toolchain.toml` | [rustup](https://rustup.rs/): the Cargo workspace ([docs/RUST.md](docs/RUST.md)) and the `core/ticks` PyO3 tick engine |
+| Rust | `1.99.0`, pinned in `rust-toolchain.toml` | [rustup](https://rustup.rs/): the Cargo workspace ([docs/RUST.md](docs/RUST.md)) and the two PyO3 extensions that `uv sync` compiles |
 
 The `[requirements]` table in [`flint.toml`](flint.toml) declares every version floor and target. `tests/test_minimum_requirements_single_source.py` fails, naming the file and value, when a tracked surface disagrees.
 
@@ -64,12 +64,7 @@ pnpm install
 
 Configure brokers, the LLM, notifications and storage in the app's Setup and Settings screens. Copy `.env.example` to `.env` only for Docker or systemd server deployments, or to exercise env fallbacks on purpose.
 
-The Rust tick engine is needed only for changes to it:
-
-```bash
-cd packages/core/ticks
-cargo build --release
-```
+`uv sync` compiles the two Rust extensions, `tick_engine` (`packages/core/ticks`) and `flinttrade_native` (`packages/core/native`), into the virtual environment, so it needs the pinned Rust toolchain. Both are required: their tests fail, not skip, when an extension is missing. After changing Rust code, run `uv sync` again to rebuild them.
 
 User preferences live in `workspace.json` under the FlintTrade home, generated from defaults on first run. [`workspace.example.json`](workspace.example.json) is a commented reference; secrets appear as `_ref` placeholders, never real values.
 

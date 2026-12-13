@@ -15,17 +15,13 @@ import {
 import { createNodeBootstrapDependencies } from "./bootstrap-io";
 import { inspectHardenedGitCheckout } from "./git-source-inspection";
 import {
-  resolveExactSourceRevision,
   sourceContentIdentityKey,
   validateActiveSourceProvenance,
   type SourceProvenanceDependencies,
   type SourceProvenanceRequest,
-  type SourceRevisionDependencies,
-  type SourceRevisionRequest,
 } from "./source-provenance";
 import {
   ACCEPTED_REPOSITORY_IDENTITIES,
-  REPO_API_ROOT,
   REPO_ARCHIVE_ROOT,
   REPO_GIT_URL,
   REPO_NAME,
@@ -43,8 +39,6 @@ const candidateSource = path.join(sourceRoot, "FlintTrade.update-12345678-1234-4
 const lastKnownGoodSource = path.join(sourceRoot, "FlintTrade.last-known-good");
 const packageManager = "pnpm@10.34.5+sha512.fixture";
 const toolchain = Object.freeze({ node: "22.23.1", pnpm: "10.34.5", uv: "0.11.16" });
-const commitMetadataUrl = `${REPO_API_ROOT}/commits/main`;
-const archiveBaseUrl = REPO_ARCHIVE_ROOT;
 const bootstrapResources = path.resolve(import.meta.dirname, "..", "resources", "bootstrap");
 const REQUIRED_REAL_GIT_PATHS = Object.freeze([
   "package.json",
@@ -1470,203 +1464,5 @@ describe("active source provenance", () => {
     const test = fixture({ provenance: "github-archive", ...differences });
 
     await expect(validateActiveSourceProvenance(test.request)).rejects.toThrow(message);
-  });
-});
-
-interface RevisionFixtureOptions {
-  archiveAllowedHosts?: readonly string[];
-  branch?: string;
-  gitContained?: boolean;
-  gitExitCode?: number;
-  gitStderrTruncated?: boolean;
-  gitStdout?: string;
-  gitStdoutTruncated?: boolean;
-  metadataContent?: string;
-  metadataError?: Error;
-  metadataFinalUrl?: string;
-  metadataOrigin?: string;
-  metadataSha256?: string;
-}
-
-function revisionFixture(options: RevisionFixtureOptions = {}) {
-  const metadataContent = options.metadataContent ?? JSON.stringify({ sha: revision });
-  const command = vi.fn<SourceRevisionDependencies["command"]["run"]>(async () => ({
-    contained: options.gitContained ?? true,
-    exitCode: options.gitExitCode ?? 0,
-    stderr: options.gitExitCode ? "git unavailable" : "",
-    stderrTruncated: options.gitStderrTruncated ?? false,
-    stdout: options.gitStdout ?? `${revision}\trefs/heads/main\n`,
-    stdoutTruncated: options.gitStdoutTruncated ?? false,
-  }));
-  const downloadText = vi.fn<SourceRevisionDependencies["download"]["text"]>(
-    async (_url, _signal, _policy) => {
-      if (options.metadataError) throw options.metadataError;
-      const finalUrl = options.metadataFinalUrl ?? commitMetadataUrl;
-      return {
-        bytes: Buffer.byteLength(metadataContent),
-        content: metadataContent,
-        finalUrl,
-        origin: options.metadataOrigin ?? new URL(finalUrl).origin,
-        sha256: options.metadataSha256 ?? sha256(metadataContent),
-      };
-    },
-  );
-  const dependencies: SourceRevisionDependencies = {
-    command: { run: command },
-    download: { text: downloadText },
-  };
-  const controller = new AbortController();
-  const request: SourceRevisionRequest = {
-    dependencies,
-    platform: "darwin",
-    repository: {
-      archiveAllowedHosts: options.archiveAllowedHosts ?? ["codeload.github.com"],
-      archiveBaseUrl,
-      branch: options.branch ?? "main",
-      commitMetadataUrl,
-      gitOrigin,
-      metadataAllowedHosts: ["api.github.com"],
-    },
-    signal: controller.signal,
-  };
-  return { command, controller, downloadText, request };
-}
-
-describe("exact source revision resolution", () => {
-  it("resolves one exact configured branch revision with a contained, sanitised Git invocation", async () => {
-    const test = revisionFixture();
-
-    await expect(resolveExactSourceRevision(test.request)).resolves.toEqual({ provenance: "git", revision });
-    expect(test.command).toHaveBeenCalledOnce();
-    expect(test.command).toHaveBeenCalledWith({
-      args: [
-        "--no-optional-locks",
-        "--no-replace-objects",
-        "--git-dir=/dev/null",
-        "-c",
-        "protocol.allow=never",
-        "-c",
-        "protocol.https.allow=always",
-        "ls-remote",
-        "--exit-code",
-        "--refs",
-        gitOrigin,
-        "refs/heads/main",
-      ],
-      command: "git",
-      cwd: path.dirname(process.execPath),
-      env: {
-        GIT_CEILING_DIRECTORIES: path.dirname(process.execPath),
-        GIT_CONFIG_GLOBAL: "/dev/null",
-        GIT_CONFIG_NOSYSTEM: "1",
-        GIT_CONFIG_SYSTEM: "/dev/null",
-        GIT_TERMINAL_PROMPT: "0",
-      },
-      signal: test.controller.signal,
-      timeoutMs: 30_000,
-    });
-    expect(test.downloadText).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    ["abbreviated object", `abc123\trefs/heads/main\n`],
-    ["wrong ref", `${revision}\trefs/heads/other\n`],
-    ["multiple results", `${revision}\trefs/heads/main\n${"1".repeat(40)}\trefs/heads/main\n`],
-  ])("rejects a successful Git response with an inexact %s", async (_label, gitStdout) => {
-    const test = revisionFixture({ gitStdout });
-
-    await expect(resolveExactSourceRevision(test.request)).rejects.toThrow(/Git|revision|ref|exact/i);
-    expect(test.downloadText).not.toHaveBeenCalled();
-  });
-
-  it.each(["stdout", "stderr"] as const)(
-    "rejects a successful exact Git revision when %s was truncated",
-    async (stream) => {
-      const test = revisionFixture({
-        ...(stream === "stdout" ? { gitStdoutTruncated: true } : { gitStderrTruncated: true }),
-      });
-
-      await expect(resolveExactSourceRevision(test.request)).rejects.toThrow(/truncat|incomplete|output/i);
-      expect(test.downloadText).not.toHaveBeenCalled();
-    },
-  );
-
-  it("falls back to trusted commit metadata and returns the commit-pinned archive identity", async () => {
-    const redirectedMetadataUrl = "https://api.github.com/repository-metadata/resolved-main";
-    const test = revisionFixture({ gitExitCode: 127, metadataFinalUrl: redirectedMetadataUrl });
-
-    await expect(resolveExactSourceRevision(test.request)).resolves.toEqual({
-      archiveOrigin,
-      archiveUrl: `${archiveBaseUrl}/${revision}`,
-      provenance: "github-archive",
-      revision,
-    });
-    expect(test.downloadText).toHaveBeenCalledWith(
-      commitMetadataUrl,
-      test.controller.signal,
-      expect.objectContaining({
-        allowedHosts: ["api.github.com"],
-        label: "FlintTrade source revision metadata",
-        maxBytes: 1024 * 1024,
-      }),
-    );
-  });
-
-  it("does not downgrade a command-containment failure to the archive fallback", async () => {
-    const test = revisionFixture({ gitContained: false, gitExitCode: 1 });
-
-    const resolution = resolveExactSourceRevision(test.request);
-    await expect(resolution).rejects.toThrow(/containment/i);
-    await expect(resolution).rejects.toBeInstanceOf(SourceOperationLeaseRetentionError);
-    expect(test.downloadText).not.toHaveBeenCalled();
-  });
-
-  it("does not downgrade a rejected Git command runner to the archive fallback", async () => {
-    const test = revisionFixture();
-    test.command.mockRejectedValueOnce(new Error("command runner rejected"));
-
-    await expect(resolveExactSourceRevision(test.request)).rejects.toBeInstanceOf(
-      SourceOperationLeaseRetentionError,
-    );
-    expect(test.downloadText).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    [
-      "foreign metadata redirect",
-      { gitExitCode: 127, metadataFinalUrl: "https://example.test/commit", metadataOrigin: "https://example.test" },
-      /metadata|origin|host|trusted/i,
-    ],
-    ["non-commit metadata", { gitExitCode: 127, metadataContent: "{\"sha\":\"abc123\"}" }, /commit|revision/i],
-    ["metadata content mismatch", { gitExitCode: 127, metadataSha256: "4".repeat(64) }, /metadata|content/i],
-    ["metadata transport failure", { gitExitCode: 127, metadataError: new Error("offline") }, /metadata|offline/i],
-  ] as const)("fails closed after a %s", async (_label, differences, message) => {
-    const test = revisionFixture(differences);
-
-    await expect(resolveExactSourceRevision(test.request)).rejects.toThrow(message);
-  });
-
-  it("rejects an unsafe configured branch before invoking Git or metadata", async () => {
-    const test = revisionFixture({ branch: "main --upload-pack=malicious" });
-
-    await expect(resolveExactSourceRevision(test.request)).rejects.toThrow(/branch|ref/i);
-    expect(test.command).not.toHaveBeenCalled();
-    expect(test.downloadText).not.toHaveBeenCalled();
-  });
-
-  it("rejects an untrusted archive host before accepting metadata fallback", async () => {
-    const test = revisionFixture({ archiveAllowedHosts: ["example.test"], gitExitCode: 127 });
-
-    await expect(resolveExactSourceRevision(test.request)).rejects.toThrow(/archive|host|trusted/i);
-    expect(test.downloadText).not.toHaveBeenCalled();
-  });
-
-  it("honours cancellation before any Git or metadata operation", async () => {
-    const test = revisionFixture();
-    test.controller.abort();
-
-    await expect(resolveExactSourceRevision(test.request)).rejects.toMatchObject({ name: "AbortError" });
-    expect(test.command).not.toHaveBeenCalled();
-    expect(test.downloadText).not.toHaveBeenCalled();
   });
 });

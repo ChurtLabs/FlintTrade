@@ -16,17 +16,9 @@ from __future__ import annotations
 import math
 import pytest
 
-try:
-    from tick_engine import Bar, SimulationResult, TickSimulator, Trade  # type: ignore[import]  # noqa: F401
-
-    TICK_ENGINE_AVAILABLE = True
-except ImportError:
-    TICK_ENGINE_AVAILABLE = False
-
-pytestmark = pytest.mark.skipif(
-    not TICK_ENGINE_AVAILABLE,
-    reason="tick_engine Rust extension not built — run `maturin develop` in packages/core/ticks/",
-)
+# The extension is a required part of FlintTrade: `uv sync` builds it, and a
+# missing build fails here instead of skipping.
+from tick_engine import Bar, SimulationResult, TickSimulator, Trade  # noqa: F401
 
 
 # ---------------------------------------------------------------------------

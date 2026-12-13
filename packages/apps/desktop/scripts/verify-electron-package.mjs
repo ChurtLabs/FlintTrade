@@ -23,6 +23,7 @@ const SOURCE_BOOTSTRAP_FILES = [
   "checksums/uv-0.13.1-sha256.sum",
   "flinttrade-bootstrap.ps1",
   "flinttrade-bootstrap.sh",
+  "flinttrade-native-wheels.py",
   "flinttrade-safe-rmtree.py",
   "git-common/objects/.flinttrade-empty",
   "git-common/refs/.flinttrade-empty",
@@ -123,6 +124,105 @@ for (const resource of SOURCE_BOOTSTRAP_FILES) {
   const packaged = readFileSync(path.join(resourcesDirectory, "bootstrap", resource));
   const source = readFileSync(path.join(packageRoot, "resources", "bootstrap", resource));
   assert.deepEqual(packaged, source, `The packaged bootstrap resource differs from tracked source: ${resource}.`);
+}
+
+// The exact FlintTrade commit the shell runs (electron/source-ref.ts). It is the
+// commit this package was bundled from, so it names the same sources as the
+// bootstrap resources and the Rust wheels beside them. Release CI also passes
+// the commit and tag it validated.
+const sourceRefPath = path.join(resourcesDirectory, "source-ref.json");
+assert.ok(existsSync(sourceRefPath), "The installer does not record the FlintTrade source it runs.");
+assert.equal(lstatSync(sourceRefPath).isFile(), true, "The packaged source record is not an ordinary file.");
+assert.deepEqual(
+  readFileSync(sourceRefPath),
+  readFileSync(path.join(packageRoot, "dist", "source-ref.json")),
+  "The packaged source record differs from the one this bundle wrote.",
+);
+const sourceRef = JSON.parse(readFileSync(sourceRefPath, "utf8"));
+assert.deepEqual(Object.keys(sourceRef).sort(), ["commit", "schemaVersion", "tag"], "The source record has unexpected fields.");
+assert.equal(sourceRef.schemaVersion, 1, "The source record has an unsupported schema.");
+assert.match(sourceRef.commit, /^[0-9a-f]{40}$/, "The source record does not name a full commit.");
+assert.ok(
+  sourceRef.tag === null || /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/.test(sourceRef.tag),
+  "The source record names an invalid release tag.",
+);
+const checkoutHead = spawnSync("git", ["rev-parse", "--verify", "HEAD^{commit}"], {
+  cwd: repositoryRoot,
+  encoding: "utf8",
+});
+assert.equal(checkoutHead.status, 0, "The packaging checkout has no readable HEAD commit.");
+assert.equal(
+  sourceRef.commit,
+  checkoutHead.stdout.trim(),
+  "The source record does not name the commit this package was built from.",
+);
+if ((process.env.FLINTTRADE_SOURCE_COMMIT ?? "") !== "") {
+  assert.equal(sourceRef.commit, process.env.FLINTTRADE_SOURCE_COMMIT, "The source record names another commit than the release.");
+  assert.equal(
+    sourceRef.tag,
+    (process.env.FLINTTRADE_SOURCE_TAG ?? "") === "" ? null : process.env.FLINTTRADE_SOURCE_TAG,
+    "The source record names another tag than the release.",
+  );
+}
+
+// The prebuilt Rust extensions. Release CI sets FLINTTRADE_REQUIRE_NATIVE_WHEELS
+// so an installer cannot ship without them. Local and smoke packages may omit
+// them to test packaging, but such a package refuses to build its source on
+// first launch: only a developer build (bundle-electron.mjs --dev) starts the
+// backend without the extensions.
+const nativeWheelsDirectory = path.join(resourcesDirectory, "native-wheels");
+const requireNativeWheels = process.env.FLINTTRADE_REQUIRE_NATIVE_WHEELS === "1";
+if (requireNativeWheels || existsSync(nativeWheelsDirectory)) {
+  assert.ok(existsSync(nativeWheelsDirectory), "The installer carries no prebuilt Rust extension wheels.");
+  const manifest = JSON.parse(readFileSync(path.join(nativeWheelsDirectory, "manifest.json"), "utf8"));
+  assert.equal(manifest.schemaVersion, 1, "The native wheel manifest has an unsupported schema.");
+  assert.deepEqual(
+    manifest.packages.map(({ name }) => name).sort(),
+    ["flinttrade-native", "flinttrade-ticks"],
+    "The native wheel manifest does not list exactly the two Rust extensions.",
+  );
+  assert.deepEqual(
+    walkManagedFiles(nativeWheelsDirectory).sort(),
+    ["manifest.json", ...manifest.packages.map(({ file }) => file)].sort(),
+    "The packaged native wheels contain missing or unexpected files.",
+  );
+  const platformTag =
+    process.platform === "darwin"
+      ? /[-.]macosx_\d+_\d+_universal2\.whl$/
+      : process.platform === "win32"
+        ? /-win_amd64\.whl$/
+        : new RegExp(
+            `[-.](?:manylinux_\\d+_\\d+|manylinux\\d+|linux)_${process.arch === "arm64" ? "aarch64" : "x86_64"}\\.whl$`,
+          );
+  for (const entry of manifest.packages) {
+    const prefix = `${entry.name.replace("-", "_")}-`;
+    assert.ok(entry.file.startsWith(prefix), `The ${entry.name} wheel has an unexpected name: ${entry.file}.`);
+    assert.match(entry.file, /-cp314-abi3-/, `The ${entry.name} wheel is not a cp314 abi3 build: ${entry.file}.`);
+    assert.match(entry.file, platformTag, `The ${entry.name} wheel is for another platform: ${entry.file}.`);
+    assert.match(entry.inputsDigest, /^[0-9a-f]{64}$/, `The ${entry.name} wheel has no source digest.`);
+    const digest = createHash("sha256").update(readFileSync(path.join(nativeWheelsDirectory, entry.file))).digest("hex");
+    assert.equal(digest, entry.sha256, `The packaged ${entry.name} wheel differs from its manifest.`);
+  }
+  // The wheels must be built from the very sources the shell will check out:
+  // the bootstrap refuses the install otherwise. The checkout is at that commit.
+  const helperCheck = spawnSync(
+    process.platform === "win32" ? "python" : "python3",
+    [
+      "-I",
+      path.join(packageRoot, "resources", "bootstrap", "flinttrade-native-wheels.py"),
+      "select",
+      "--manifest",
+      path.join(nativeWheelsDirectory, "manifest.json"),
+      "--source-root",
+      repositoryRoot,
+    ],
+    { encoding: "utf8" },
+  );
+  assert.equal(
+    helperCheck.status,
+    0,
+    `The packaged Rust wheels were not built from the recorded source commit: ${helperCheck.stderr}`,
+  );
 }
 
 for (const installer of ["flinttrade-install.sh", "flinttrade-install.ps1"]) {

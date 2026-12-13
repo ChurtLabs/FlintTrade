@@ -1,0 +1,146 @@
+name: Native Wheels
+
+# Builds FlintTrade's two Rust extensions as prebuilt abi3 wheels (cp314-abi3):
+# flinttrade-ticks (module tick_engine) and flinttrade-native (module
+# flinttrade_native). A user's machine has no Rust compiler, so the desktop
+# release ships these wheels inside each installer and the packaged bootstrap
+# installs them (packages/apps/desktop/resources/bootstrap/flinttrade-native-wheels.py).
+#
+# One leg per desktop installer. Each leg uploads its wheels with a
+# manifest.json that binds every wheel to its SHA-256 and to a digest of the
+# Rust and Python sources it was built from. Nothing is published here.
+#
+# Triggers: desktop-release.yml calls this workflow for the release commit, and
+# the weekly cross-platform run calls it so a macOS or Windows build break
+# surfaces before a release. The macOS and Windows legs never run on a push or
+# pull request (tests/test_workflow_policy.py).
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: 'Commit to build the wheels from.'
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Commit to build the wheels from (blank for the dispatched commit).'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: wheels ${{ matrix.label }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macos-universal
+            runner: macos-14
+            # One universal2 wheel per package serves Apple silicon and Intel.
+            build_args: --target universal2-apple-darwin
+          - label: windows-x64
+            runner: windows-latest
+            build_args: ''
+          - label: linux-x64
+            runner: ubuntu-26.04
+            build_args: ''
+          - label: linux-arm64
+            runner: ubuntu-26.04-arm
+            build_args: ''
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: '3.14' }
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      # Both rust-toolchain.toml files pin the same release. The tick engine's
+      # also lists the four desktop targets, so installing from it gives the
+      # macOS leg both Apple targets. Remove any half-installed copy first: some
+      # hosted images carry one and rustup's in-place repair then fails.
+      - name: Install the pinned Rust toolchain and desktop targets
+        run: |
+          set -euo pipefail
+          channel="$(sed -n 's/^channel = "\([^"]*\)".*/\1/p' rust-toolchain.toml)"
+          ticks_channel="$(sed -n 's/^channel = "\([^"]*\)".*/\1/p' packages/core/ticks/rust-toolchain.toml)"
+          if [[ "$channel" != "$ticks_channel" ]]; then
+            echo "The workspace pins Rust $channel but the tick engine pins $ticks_channel." >&2
+            exit 1
+          fi
+          rustup toolchain uninstall "$channel" || true
+          (cd packages/core/ticks && rustup toolchain install)
+          rustup toolchain install
+          rustup show active-toolchain
+
+      - name: Build both wheels
+        env:
+          BUILD_ARGS: ${{ matrix.build_args }}
+        run: |
+          set -euo pipefail
+          settings=()
+          if [[ -n "$BUILD_ARGS" ]]; then
+            settings=(--config-setting "build-args=$BUILD_ARGS")
+          fi
+          rm -rf dist-native
+          for package in packages/core/ticks packages/core/native; do
+            uv build --wheel --python 3.14 --out-dir dist-native ${settings[@]+"${settings[@]}"} "$package"
+          done
+          ls -l dist-native
+
+      - name: Confirm the macOS wheels carry both architectures
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          for archive in dist-native/*.whl; do
+            scratch="$(mktemp -d)"
+            unzip -q "$archive" -d "$scratch"
+            library="$(find "$scratch" -name '*.so' -print -quit)"
+            archs="$(lipo -archs "$library")"
+            echo "$archive: $archs"
+            [[ " $archs " == *" x86_64 "* && " $archs " == *" arm64 "* ]] || {
+              echo "$archive is not a universal2 build." >&2
+              exit 1
+            }
+          done
+
+      - name: Install both wheels into a clean environment and import them
+        run: |
+          set -euo pipefail
+          uv venv --python 3.14 "$RUNNER_TEMP/native-smoke"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            python_path="$RUNNER_TEMP/native-smoke/Scripts/python.exe"
+          else
+            python_path="$RUNNER_TEMP/native-smoke/bin/python"
+          fi
+          for archive in dist-native/*.whl; do
+            uv pip install --python "$python_path" --no-deps --no-index --offline "$archive"
+          done
+          "$python_path" -I -c "import flinttrade_native, tick_engine; assert flinttrade_native.codes(); tick_engine.TickSimulator(); print('both extensions import')"
+
+      - name: Record the wheel manifest
+        env:
+          PLATFORM_LABEL: ${{ matrix.label }}
+        run: |
+          python packages/apps/desktop/resources/bootstrap/flinttrade-native-wheels.py manifest \
+            --source-root . --wheel-dir dist-native --platform "$PLATFORM_LABEL"
+          cat dist-native/manifest.json
+
+      - name: Upload the wheels
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flinttrade-native-wheels-${{ matrix.label }}
+          path: dist-native/*
+          if-no-files-found: error

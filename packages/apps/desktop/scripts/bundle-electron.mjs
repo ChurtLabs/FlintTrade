@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 
 import { build } from "esbuild";
 
+import { writeSourceRef } from "./write-source-ref.mjs";
+
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const distDirectory = resolve(packageRoot, "dist");
 const development = process.argv.includes("--dev");
@@ -67,6 +69,9 @@ function posixAtomicPromoterIdentity() {
 const atomicPromoter = posixAtomicPromoterIdentity();
 
 mkdirSync(distDirectory, { recursive: true });
+// The exact FlintTrade commit this shell runs (electron/source-ref.ts).
+const sourceRef = writeSourceRef().record;
+console.log(`Pinned the desktop source to ${sourceRef.tag ?? "untagged"} ${sourceRef.commit}.`);
 
 await build({
   entryPoints: [resolve(packageRoot, "electron/main.ts")],
