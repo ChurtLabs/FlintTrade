@@ -134,45 +134,68 @@ def last_listed_lot(rows: list[_Row], underlying: str, as_of: str) -> tuple[int,
 # (kind "CE"/"PE"/"FUT", side "BUY"/"SELL", quantity in units, strike,
 # entry price). Greeks are per unit: vega per volatility point, theta per
 # calendar day, rho per rate point; "valuation" is "LIVE" or "SETTLED".
+# The risk-free rate (the 91-day Treasury bill yield) has no default: pass
+# it with rate_from, the ISO date it applies from. Open-interest units are
+# "CONTRACTS", "UNITS" or "UNKNOWN"; an unknown unit gives None.
 # Refusals raise ValueError with a stable code.
 
 _Leg = tuple[str, str, int, float, float]
 
 def options_black76_price(
-    kind: str, forward: float, strike: float, years: float, rate: float, volatility: float
+    kind: str, forward: float, strike: float, years: float, rate: float, volatility: float, *, rate_from: str
 ) -> float: ...
 def options_black76_greeks(
-    kind: str, forward: float, strike: float, years: float, rate: float, volatility: float
+    kind: str, forward: float, strike: float, years: float, rate: float, volatility: float, *, rate_from: str
 ) -> dict[str, float | str]: ...
 def options_black_scholes_price(
-    kind: str, spot: float, strike: float, years: float, rate: float, volatility: float
+    kind: str, spot: float, strike: float, years: float, rate: float, volatility: float, *, rate_from: str
 ) -> float: ...
 def options_black_scholes_greeks(
-    kind: str, spot: float, strike: float, years: float, rate: float, volatility: float
+    kind: str, spot: float, strike: float, years: float, rate: float, volatility: float, *, rate_from: str
 ) -> dict[str, float | str]: ...
 def options_implied_volatility(
-    kind: str, price: float, forward: float, strike: float, years: float, rate: float
+    kind: str, price: float, forward: float, strike: float, years: float, rate: float, *, rate_from: str
 ) -> tuple[float | None, str | None]: ...
 def options_normal_cdf(x: float) -> float: ...
 def options_forward(
     years: float,
     rate: float,
     *,
+    rate_from: str,
     future: float | None = None,
     quotes: list[tuple[float, float, float]] = ...,
     spot: float | None = None,
-    carry_yield: float = 0.0,
+    carry_yield: float | None = None,
 ) -> tuple[float, str] | None: ...
 def options_years_to_expiry(valuation_ms: int, cutoff_ms: int) -> float: ...
 def options_open_interest(value: int, unit: str, lot_size: int) -> tuple[str | None, int | None]: ...
+def options_broker_oi_unit(broker: str) -> str: ...
+def options_gamma_exposure(
+    chain: list[tuple[float, float, float, int, int]], oi_unit: str, spot: float, lot_size: int
+) -> dict[str, object] | None: ...
+def options_max_pain(chain: list[tuple[float, int, int]], oi_unit: str, lot_size: int) -> dict[str, object] | None: ...
 def options_payoff_at_expiry(legs_in: list[_Leg], prices: list[float]) -> list[float]: ...
 def options_payoff_summary(legs_in: list[_Leg]) -> dict[str, object]: ...
 def options_probability_of_profit(legs_in: list[_Leg], forward: float, volatility: float, years: float) -> float: ...
 def options_position_value(
-    legs_in: list[_Leg], underlying_kind: str, underlying_price: float, volatility: float, years: float, rate: float
+    legs_in: list[_Leg],
+    underlying_kind: str,
+    underlying_price: float,
+    volatility: float,
+    years: float,
+    rate: float,
+    *,
+    rate_from: str,
 ) -> float: ...
 def options_position_greeks(
-    legs_in: list[_Leg], underlying_kind: str, underlying_price: float, volatility: float, years: float, rate: float
+    legs_in: list[_Leg],
+    underlying_kind: str,
+    underlying_price: float,
+    volatility: float,
+    years: float,
+    rate: float,
+    *,
+    rate_from: str,
 ) -> dict[str, float | str]: ...
 
 # Order maths (flinttrade_core::orders). Prices, rupees and rates are decimal

@@ -14,9 +14,10 @@
 //!   with `q` the dividend or carry yield.
 //!
 //! [`choose`] takes them in that order: a future first, then parity, then
-//! carry.
+//! carry. With a future or a chain the rate only discounts; only carry grows
+//! spot at the rate.
 
-use super::{InputError, check_finite, check_strike, check_underlying};
+use super::{InputError, RiskFreeRate, check_finite, check_strike, check_underlying};
 use crate::codes::codes;
 
 codes! {
@@ -72,16 +73,13 @@ pub fn from_future(price: f64) -> Result<Forward, InputError> {
 /// [`InputError`] when spot is not positive or another input is not finite.
 pub fn from_carry(
     spot: f64,
-    rate: f64,
+    rate: RiskFreeRate,
     carry_yield: f64,
     years: f64,
 ) -> Result<Forward, InputError> {
     let spot = check_underlying(spot)?;
-    let (rate, carry_yield, years) = (
-        check_finite(rate)?,
-        check_finite(carry_yield)?,
-        check_finite(years)?,
-    );
+    let rate = rate.rate();
+    let (carry_yield, years) = (check_finite(carry_yield)?, check_finite(years)?);
     let price = if years > 0.0 {
         spot * ((rate - carry_yield) * years).exp()
     } else {
@@ -94,13 +92,18 @@ pub fn from_carry(
 }
 
 /// The synthetic future from put-call parity, `F = K + (C - P) exp(r T)`, at
-/// the strike whose call and put prices are closest. Quotes with a missing
+/// the strike whose call and put prices are closest. The rate only undoes the
+/// discount on `C - P`. Quotes with a missing
 /// (zero or negative) or non-finite price are skipped. `None` when no strike
 /// has both prices, or the result is not a positive number.
 #[must_use]
-pub fn from_put_call_parity(quotes: &[ParityQuote], rate: f64, years: f64) -> Option<Forward> {
+pub fn from_put_call_parity(
+    quotes: &[ParityQuote],
+    rate: RiskFreeRate,
+    years: f64,
+) -> Option<Forward> {
     let growth = if years > 0.0 {
-        (rate * years).exp()
+        (rate.rate() * years).exp()
     } else {
         1.0
     };
@@ -133,7 +136,7 @@ pub fn choose(
     future: Option<f64>,
     quotes: &[ParityQuote],
     spot: Option<f64>,
-    rate: f64,
+    rate: RiskFreeRate,
     carry_yield: f64,
     years: f64,
 ) -> Option<Forward> {
@@ -148,6 +151,7 @@ mod tests {
     use super::super::OptionKind;
     use super::super::black76::Black76;
     use super::*;
+    use crate::options::rate::at;
 
     #[test]
     fn parity_recovers_the_forward_used_to_price_the_chain() {
@@ -156,7 +160,7 @@ mod tests {
             .map(|i| {
                 let strike = 23_800.0 + 100.0 * f64::from(i);
                 let price = |kind| {
-                    Black76::new(kind, forward, strike, years, rate)
+                    Black76::new(kind, forward, strike, years, at(rate))
                         .unwrap()
                         .price(0.13)
                         .unwrap()
@@ -168,7 +172,7 @@ mod tests {
                 }
             })
             .collect();
-        let got = from_put_call_parity(&quotes, rate, years).unwrap();
+        let got = from_put_call_parity(&quotes, at(rate), years).unwrap();
         assert_eq!(got.source, ForwardSource::PutCallParity);
         assert!((got.price - forward).abs() < 1e-8);
     }
@@ -187,19 +191,19 @@ mod tests {
                 put: 5.0,
             },
         ];
-        let got = from_put_call_parity(&quotes, 0.0, 0.1).unwrap();
+        let got = from_put_call_parity(&quotes, at(0.0), 0.1).unwrap();
         assert!((got.price - 108.0).abs() < 1e-12);
-        assert_eq!(from_put_call_parity(&quotes[..1], 0.0, 0.1), None);
+        assert_eq!(from_put_call_parity(&quotes[..1], at(0.0), 0.1), None);
     }
 
     #[test]
     fn carry() {
-        let f = from_carry(100.0, 0.07, 0.02, 0.5).unwrap();
+        let f = from_carry(100.0, at(0.07), 0.02, 0.5).unwrap();
         assert!((f.price - 100.0 * 0.025_f64.exp()).abs() < 1e-12);
         assert_eq!(f.source, ForwardSource::Carry);
-        assert_eq!(from_carry(100.0, 0.07, 0.0, 0.0).unwrap().price, 100.0);
+        assert_eq!(from_carry(100.0, at(0.07), 0.0, 0.0).unwrap().price, 100.0);
         assert_eq!(
-            from_carry(-1.0, 0.07, 0.0, 1.0),
+            from_carry(-1.0, at(0.07), 0.0, 1.0),
             Err(InputError::NonPositiveUnderlying)
         );
     }
@@ -211,11 +215,11 @@ mod tests {
             call: 4.0,
             put: 3.0,
         }];
-        let pick = |future| choose(future, &quotes, Some(99.0), 0.0, 0.0, 0.1).unwrap();
+        let pick = |future| choose(future, &quotes, Some(99.0), at(0.0), 0.0, 0.1).unwrap();
         assert_eq!(pick(Some(101.5)).source, ForwardSource::Future);
         assert_eq!(pick(None).source, ForwardSource::PutCallParity);
-        let carry = choose(Some(f64::NAN), &[], Some(99.0), 0.0, 0.0, 0.1).unwrap();
+        let carry = choose(Some(f64::NAN), &[], Some(99.0), at(0.0), 0.0, 0.1).unwrap();
         assert_eq!(carry.source, ForwardSource::Carry);
-        assert_eq!(choose(None, &[], None, 0.0, 0.0, 0.1), None);
+        assert_eq!(choose(None, &[], None, at(0.0), 0.0, 0.1), None);
     }
 }

@@ -16,8 +16,13 @@ use flinttrade_core::options::black76::Black76;
 use flinttrade_core::options::implied::NoIv;
 use flinttrade_core::options::normal;
 use flinttrade_core::options::payoff::{self, Extreme, Leg, LegKind, Underlying};
-use flinttrade_core::options::{Greeks, Valuation};
+use flinttrade_core::options::{Greeks, RiskFreeRate, Valuation};
 use serde_json::Value;
+
+/// A dated rate for the vectors; the date plays no part in the maths.
+fn rf(rate: f64) -> RiskFreeRate {
+    RiskFreeRate::new(rate, time::macros::date!(2026 - 01 - 01)).expect("finite rate")
+}
 
 fn vectors(name: &str) -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -46,7 +51,7 @@ fn spot_option(case: &Value) -> BlackScholes {
         num(case, "spot"),
         num(case, "strike"),
         num(case, "years"),
-        num(case, "rate"),
+        rf(num(case, "rate")),
     )
     .expect("terms")
 }
@@ -273,14 +278,14 @@ fn payoff_engine_strategies() {
             let point = point.as_array().unwrap();
             let (price, pnl) = (point[0].as_f64().unwrap(), point[1].as_f64().unwrap());
             let on_spot =
-                payoff::value_before_expiry(&legs, Underlying::Spot(price), iv, years, rate)
+                payoff::value_before_expiry(&legs, Underlying::Spot(price), iv, years, rf(rate))
                     .unwrap();
             let on_forward = payoff::value_before_expiry(
                 &legs,
                 Underlying::Forward(price * (rate * years).exp()),
                 iv,
                 years,
-                rate,
+                rf(rate),
             )
             .unwrap();
             let units: u64 = legs.iter().map(Leg::quantity).sum();
@@ -337,7 +342,7 @@ fn payoff_engine_strategies() {
         );
         // Net Greeks: the copy rounds each leg before summing.
         let greeks =
-            payoff::position_greeks(&legs, Underlying::Spot(spot), iv, years, rate).unwrap();
+            payoff::position_greeks(&legs, Underlying::Spot(spot), iv, years, rf(rate)).unwrap();
         #[allow(clippy::cast_precision_loss)]
         let units = legs.iter().map(Leg::quantity).sum::<u64>() as f64;
         assert!((greeks.delta - num(strategy, "net_delta")).abs() <= units * 0.5e-6 + 0.5e-4);
@@ -361,7 +366,7 @@ fn vol_surface_black76_prices() {
             num(case, "forward"),
             num(case, "strike"),
             num(case, "years"),
-            rate,
+            rf(rate),
         )
         .unwrap();
         if num(case, "vol") == 0.0 {
@@ -390,7 +395,7 @@ fn vol_surface_bisection_iv() {
             num(case, "forward"),
             num(case, "strike"),
             num(case, "years"),
-            rate,
+            rf(rate),
         )
         .unwrap();
         let price = num(case, "price");
@@ -451,7 +456,7 @@ fn vol_surface_chain_puts_use_undiscounted_parity() {
     for (i, row) in list(chain, "strikes").iter().enumerate() {
         let strike = num(row, "strike");
         for (kind, key) in [(OptionKind::Call, "ce_ltp"), (OptionKind::Put, "pe_ltp")] {
-            let option = Black76::new(kind, forward, strike, years, rate).unwrap();
+            let option = Black76::new(kind, forward, strike, years, rf(rate)).unwrap();
             let iv = option.implied_volatility(num(row, key)).unwrap();
             // Prices are rounded to the paisa, so allow that much volatility.
             let vega = option.greeks(vol).unwrap().vega * 100.0;
@@ -524,7 +529,7 @@ fn terminal_copy() {
             num(case, "spot"),
             num(case, "strike"),
             num(case, "years"),
-            rate,
+            rf(rate),
         )
         .unwrap()
         .greeks(num(case, "vol"))
@@ -551,7 +556,7 @@ fn reference_black76_prices_and_greeks() {
             num(case, "forward"),
             num(case, "strike"),
             num(case, "years"),
-            num(case, "rate"),
+            rf(num(case, "rate")),
         )
         .unwrap();
         let vol = num(case, "vol");
@@ -583,7 +588,7 @@ fn reference_implied_volatility() {
             num(case, "forward"),
             num(case, "strike"),
             num(case, "years"),
-            num(case, "rate"),
+            rf(num(case, "rate")),
         )
         .unwrap();
         let price = num(case, "price");
@@ -667,7 +672,7 @@ fn implied_vol_crate_reference() {
                 for &vol in &[0.03, 0.1, 0.2, 0.45, 1.2] {
                     for &kind in OptionKind::ALL {
                         let is_call = kind == OptionKind::Call;
-                        let option = Black76::new(kind, forward, strike, years, 0.0).unwrap();
+                        let option = Black76::new(kind, forward, strike, years, rf(0.0)).unwrap();
                         let ours = option.price(vol).unwrap();
                         let theirs = PriceBlackScholes::builder()
                             .forward(forward)

@@ -14,7 +14,10 @@
 //!   parity on the chain, or from spot and carry, and records which.
 //! - [`expiry`] turns a valuation moment and the contract's expiry cut-off,
 //!   both passed in, into years. Nothing here reads the clock.
-//! - [`oi`] carries open interest with its unit, which may be unknown.
+//! - [`rate`] carries the risk-free rate (the 91-day Treasury bill yield) with
+//!   the date it applies from. It is always passed in.
+//! - [`oi`] carries open interest with its unit, which may be unknown, and
+//!   gives gamma exposure and max pain only when the unit is known.
 //! - [`payoff`] gives the exact payoff at expiry of a multi-leg position, its
 //!   maximum profit and loss (which may be unbounded), its breakevens and its
 //!   probability of profit.
@@ -22,8 +25,10 @@
 //! # Conventions
 //!
 //! - Volatility, rates and carry are decimals per year (`0.15` is 15%),
-//!   continuously compounded. The rate is always an argument: this module has
-//!   no default rate, because today's copies default to 0, 6.5% and 7%.
+//!   continuously compounded. The rate is always a [`RiskFreeRate`] argument:
+//!   this module has no default rate, because today's copies default to 0,
+//!   6.5% and 7%. Where the future or put-call parity gives the forward, the
+//!   rate only discounts.
 //! - Time is in years of 365 calendar days, from the valuation moment to the
 //!   contract's expiry cut-off.
 //! - Prices are per unit of the underlying, not per lot.
@@ -46,8 +51,10 @@ pub mod implied;
 pub mod normal;
 pub mod oi;
 pub mod payoff;
+pub mod rate;
 
 pub use crate::codes::OptionKind;
+pub use rate::RiskFreeRate;
 
 use crate::codes::codes;
 
