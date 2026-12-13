@@ -8,6 +8,7 @@
 //! No hand-written `unsafe` lives here: a source test in
 //! packages/core/native fails if one appears.
 
+mod orders;
 mod session;
 
 use pyo3::exceptions::PyValueError;
@@ -352,6 +353,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     ] {
         module.add_function(function)?;
     }
+    orders::register(module)?;
     session::register(module)?;
     Ok(())
 }

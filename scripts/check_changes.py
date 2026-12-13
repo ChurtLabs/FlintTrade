@@ -28,6 +28,12 @@ _DOCUMENTATION_PACKAGES = _PYTHON_PACKAGES | {"apps/terminal", "apps/desktop", "
 # files. A Cargo.toml or Cargo.lock change still selects every surface.
 _RUST_WORKSPACE_DIRS = {"crates", "apps", "xtask"}
 _RUST_WORKSPACE_FILES = {"deny.toml", "rustfmt.toml"}
+# Tables the Rust core embeds from the Python package at build time
+# (crates/core/src/orders/), so a change to them must run the Rust checks.
+_RUST_EMBEDDED_TABLES = {
+    "packages/core/core/src/flinttrade_core/data/order_rules.json",
+    "packages/core/core/src/flinttrade_core/data/indian_charges.json",
+}
 _TERMINAL_CONTRACT_INPUTS = {"docs/INVENTORY.md"}
 
 
@@ -101,7 +107,7 @@ def classify_paths(paths: Sequence[str], *, full: bool = False) -> dict[str, boo
         if len(parts) >= 4 and parts[0] == "packages" and "/".join(parts[1:3]) in _PYTHON_PACKAGES:
             package = "/".join(parts[1:3])
             select("code", "python")
-            if package in {"core/native", "core/ticks"}:
+            if package in {"core/native", "core/ticks"} or path in _RUST_EMBEDDED_TABLES:
                 select("rust")
             if package in {"core/core", "integrations/gateway", "services/engine"}:
                 select("terminal")

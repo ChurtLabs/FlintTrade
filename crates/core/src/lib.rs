@@ -22,6 +22,7 @@
 pub mod codes;
 pub mod instrument;
 pub mod ist;
+pub mod orders;
 pub mod session;
 
 pub use rust_decimal::Decimal;
