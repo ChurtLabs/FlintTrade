@@ -33,7 +33,6 @@ dependencies = [
     # optional: a missing install exits 2 as ModuleNotFoundError. pyarrow
     # stays in the migration extra.
     "pyrage==1.4.0",
-    "flinttrade-native",
 ]
 
 [tool.uv.sources]
@@ -53,9 +52,6 @@ migration = [
     "duckdb==1.5.6",
     "pyarrow==26.0.0",
 ]
-
-[tool.uv.sources]
-flinttrade-native = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]
