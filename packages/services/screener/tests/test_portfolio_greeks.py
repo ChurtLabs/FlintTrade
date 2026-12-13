@@ -13,8 +13,14 @@ All tests use synthetic data — no API calls required.
 
 from __future__ import annotations
 
+from datetime import date
+
 import numpy as np
 import pytest
+from flinttrade_core.risk_free_rate import RiskFreeRate
+
+# A dated test rate; production reads the 91-day T-bill setting.
+_RATE = RiskFreeRate(0.05, date(2026, 1, 1))
 
 
 # ---------------------------------------------------------------------------
@@ -429,12 +435,30 @@ class TestEnhancedPortfolioGreeks:
         }
         result = epg.calculate_enhanced(
             positions,
-            spot=24000.0,
+            forward=24000.0,
             time_to_expiry=7 / 365,
+            rate=_RATE,
             greeks_override=override,
         )
-        # Rho should be non-zero when spot and tte provided
+        # Rho should be non-zero when the forward, the time and the rate are given
+        assert result.rho_available
         assert result.net_rho != 0.0
+        # Black-76 on the forward: the rate only discounts, so rho = -T x price x units
+        from flinttrade_native.options import options_black76_price
+        price = options_black76_price("CE", 24000.0, 24000.0, 7 / 365, _RATE.rate, 0.15, rate_from=_RATE.rate_from)
+        assert result.net_rho == pytest.approx(-(7 / 365) * price / 100 * 75, rel=1e-9)
+
+    def test_rho_not_available_without_rate(self):
+        from flinttrade_screener.portfolio_greeks import EnhancedPortfolioGreeks
+        from flinttrade_core.models import OptionGreek
+
+        epg = EnhancedPortfolioGreeks(client=None)
+        positions = [_make_position("NIFTY26MAR2524000CE", "BUY", "CE", lots=1, lot_size=75)]
+        override = {"NIFTY26MAR2524000CE": OptionGreek(delta=0.5, gamma=0.01, theta=-5.0, vega=10.0, iv=15.0)}
+        result = epg.calculate_enhanced(positions, forward=24000.0, time_to_expiry=7 / 365,
+                                        greeks_override=override)
+        assert not result.rho_available
+        assert result.net_rho == 0.0
 
     def test_attribute_pnl_via_static_method(self):
         from flinttrade_screener.portfolio_greeks import EnhancedPortfolioGreeks
@@ -489,19 +513,27 @@ class TestEnhancedPortfolioGreeks:
 
 
 def test_local_call_put_delta_parity_and_rate_sensitivity():
-    from flinttrade_screener.greeks import PortfolioGreeks, _option_value
-    from flinttrade_screener.portfolio_greeks import _bs_rho
+    import math
 
-    call = PortfolioGreeks.local_greeks("CE", 100, 100, 0.25, 0.05, 0.2)
-    put = PortfolioGreeks.local_greeks("PE", 100, 100, 0.25, 0.05, 0.2)
-    assert call.delta - put.delta == pytest.approx(1)
+    from flinttrade_native.options import options_black76_price
+    from flinttrade_screener.greeks import PortfolioGreeks
+
+    call = PortfolioGreeks.local_greeks("CE", 100, 100, 0.25, _RATE, 0.2)
+    put = PortfolioGreeks.local_greeks("PE", 100, 100, 0.25, _RATE, 0.2)
+    # Black-76 on the forward: call delta - put delta is the discount factor
+    assert call.delta - put.delta == pytest.approx(math.exp(-_RATE.rate * 0.25))
     assert call.gamma == put.gamma
+
+    def value(forward: float) -> float:
+        return options_black76_price("CE", forward, 100, 0.25, _RATE.rate, 0.2, rate_from=_RATE.rate_from)
+
     shift = 0.001
-    difference = (_option_value("c", 100 + shift, 100, 0.25, 0.05, 0.2)
-                  - _option_value("c", 100 - shift, 100, 0.25, 0.05, 0.2)) / (2 * shift)
+    difference = (value(100 + shift) - value(100 - shift)) / (2 * shift)
     assert call.delta == pytest.approx(difference, abs=0.0001)
-    assert _bs_rho("c", 100, 100, 0.25, 0.05, 0.2) > 0
-    assert _bs_rho("p", 100, 100, 0.25, 0.05, 0.2) < 0
+    # With the forward held, the rate only discounts: rho = -T x price, per rate point
+    assert call.rho == pytest.approx(-0.25 * value(100) / 100, rel=1e-9)
+    assert call.rho < 0
+    assert put.rho < 0
 
 
 def test_client_cannot_reintroduce_implicit_greek_fetch():

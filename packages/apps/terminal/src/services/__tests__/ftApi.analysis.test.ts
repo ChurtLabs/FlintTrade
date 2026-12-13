@@ -60,6 +60,22 @@ describe("Gamma Density API validation", () => {
     await expect(getGammaDensityData("NIFTY", "NFO", "2099-07-30")).resolves.toEqual(payload);
   });
 
+  it("accepts a not-available intraday density with its reason code", async () => {
+    const base = validGammaDensityPayload();
+    const payload = {
+      ...base,
+      peak_intraday_strike: null,
+      intraday_unavailable_reason: "RATE_NOT_SET",
+      strikes: base.strikes.map((row) => ({ ...row, density_intraday: null })),
+    };
+    helperMocks.post.mockResolvedValue(payload);
+
+    const result = await getGammaDensityData("NIFTY", "NFO", "2099-07-30");
+    expect(result.strikes.every((row) => row.density_intraday === null)).toBe(true);
+    expect(result.intraday_unavailable_reason).toBe("RATE_NOT_SET");
+    expect(result.peak_intraday_strike).toBeNull();
+  });
+
   it.each([
     ["string DTE", (payload: ReturnType<typeof validGammaDensityPayload>) => {
       (payload as Record<string, unknown>).dte_days = "7";

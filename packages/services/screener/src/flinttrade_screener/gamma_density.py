@@ -1,8 +1,8 @@
 """Gamma Density analytics (DP2).
 
 Computes the "Gamma Density" view (inspired by Vtrender's Gamma Density chart),
-ported natively onto FlintTrade's own option-chain snapshot and Black-Scholes
-greeks — no broker call, no external ``opengreeks`` dependency:
+ported natively onto FlintTrade's own option-chain snapshot and the native
+Black-76 Greeks — no broker call, no external ``opengreeks`` dependency:
 
   * **Density (Γ×OI)** — per-strike dealer gamma exposure = option gamma × open
     interest, summed across CE and PE legs. The headline curve.
@@ -13,9 +13,11 @@ Two horizons are returned so the UI can show side-by-side panels:
 
   * **To Expiry** — density from the snapshot's own greeks (computed at the
     chain's days-to-expiry horizon). The terminal pin/gravity view.
-  * **Intraday** — density from gamma recomputed at a one-trading-day horizon
-    (per-strike IV, FlintTrade's :func:`_bs_greeks`). Sharpens the ATM gamma
-    wall — today's hedging pressure.
+  * **Intraday** — density from gamma recomputed at a one-day horizon
+    (per-strike IV, Black-76 on the forward from put-call parity on the same
+    chain, discounted at the dated 91-day Treasury bill rate). Sharpens the
+    ATM gamma wall — today's hedging pressure. Without a rate or a forward
+    the intraday density is ``None`` with a reason code.
 
 Reuses :class:`OptionChainSnapshot` (already carries per-strike OI, IV and
 gamma) so there is no extra broker fetch beyond the single option-chain call the
@@ -28,14 +30,15 @@ import math
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from .greeks import _bs_greeks
+from flinttrade_native.options import options_black76_greeks, options_forward, options_years_from_days
 
-# Calendar days per year — the standard expected-move annualisation factor, so
-# ``spot * iv * sqrt(1/365)`` is the 1-day 1σ move.
-_DAYS_PER_YEAR = 365.0
+from flinttrade_core.risk_free_rate import RATE_NOT_SET, RiskFreeRate
 
-# Intraday gamma horizon: one calendar day in years (capped at real DTE).
-_INTRADAY_T_YEARS = 1.0 / _DAYS_PER_YEAR
+# Intraday gamma horizon: one calendar day in years (capped at real DTE), so
+# ``spot * iv * sqrt(1 day)`` is the 1-day 1σ move.
+_INTRADAY_T_YEARS = options_years_from_days(1.0)
+
+FORWARD_UNAVAILABLE = "FORWARD_UNAVAILABLE"
 
 # Fallback IV (decimal) used only if no strike carries a usable IV.
 _FALLBACK_IV = 0.15
@@ -49,7 +52,7 @@ class GammaDensityStrike:
     ce_oi: int = 0
     pe_oi: int = 0
     iv: float = 0.0  # blended strike IV, percent
-    density_intraday: float = 0.0
+    density_intraday: float | None = 0.0  # None when the intraday view is unavailable
     density_expiry: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
@@ -87,6 +90,11 @@ class GammaDensityResult:
     intraday_band: ExpectedMoveBand = field(default_factory=ExpectedMoveBand)
     expiry_band: ExpectedMoveBand = field(default_factory=ExpectedMoveBand)
     strikes: list[GammaDensityStrike] = field(default_factory=list)
+    forward: float | None = None
+    forward_source: str | None = None
+    rate: float | None = None
+    rate_applies_from: str | None = None
+    intraday_unavailable_reason: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serialisable dictionary."""
@@ -102,6 +110,11 @@ class GammaDensityResult:
             "intraday_band": self.intraday_band.to_dict(),
             "expiry_band": self.expiry_band.to_dict(),
             "strikes": [s.to_dict() for s in self.strikes],
+            "forward": self.forward,
+            "forward_source": self.forward_source,
+            "rate": self.rate,
+            "rate_applies_from": self.rate_applies_from,
+            "intraday_unavailable_reason": self.intraday_unavailable_reason,
         }
 
 
@@ -129,7 +142,8 @@ def calculate_gamma_density(
     snapshot: Any,
     spot: float,
     dte_days: float,
-    risk_free_rate: float = 0.0,
+    rate: RiskFreeRate | None,
+    rate_reason: str | None = None,
 ) -> GammaDensityResult:
     """Calculate the gamma density surface from an option-chain snapshot.
 
@@ -139,7 +153,9 @@ def calculate_gamma_density(
         spot: Current spot price of the underlying.
         dte_days: Calendar days to expiry (used for the to-expiry horizon and
             both expected-move bands).
-        risk_free_rate: Annualised risk-free rate as a decimal (e.g. 0.065).
+        rate: The dated risk-free rate (91-day Treasury bill yield), or None
+            when it is not set.
+        rate_reason: The code saying why there is no rate.
 
     Returns:
         A :class:`GammaDensityResult` with per-strike density at both horizons,
@@ -156,7 +172,7 @@ def calculate_gamma_density(
         )
 
     atm_strike = float(getattr(snapshot, "atm_strike", 0.0) or 0.0)
-    t_years = max(dte_days / _DAYS_PER_YEAR, 0.0)
+    t_years = options_years_from_days(dte_days)
     t_intraday = min(t_years, _INTRADAY_T_YEARS) if t_years > 0 else _INTRADAY_T_YEARS
 
     # ATM IV (decimal): the ATM strike's blended IV, else the median usable IV.
@@ -170,6 +186,28 @@ def calculate_gamma_density(
                 atm_iv_dec = blended
     if atm_iv_dec is None:
         atm_iv_dec = sorted(usable_ivs)[len(usable_ivs) // 2] if usable_ivs else _FALLBACK_IV
+
+    # Intraday gamma is Black-76 on the forward from put-call parity.
+    forward: float | None = None
+    source: str | None = None
+    intraday_reason: str | None = None
+    if rate is None:
+        intraday_reason = rate_reason or RATE_NOT_SET
+    else:
+        quotes = [
+            (float(getattr(s, "strike_price", 0.0)), float(getattr(s, "ce_ltp", 0.0) or 0.0),
+             float(getattr(s, "pe_ltp", 0.0) or 0.0))
+            for s in strikes
+        ]
+        chosen = options_forward(t_intraday, rate.rate, rate_from=rate.rate_from, quotes=quotes)
+        if chosen is None:
+            intraday_reason = FORWARD_UNAVAILABLE
+        else:
+            forward, source = chosen
+
+    def intraday_gamma(kind: str, at: float, dated: RiskFreeRate, strike: float, iv: float) -> float:
+        return float(options_black76_greeks(kind, at, strike, t_intraday, dated.rate, iv,
+                                            rate_from=dated.rate_from)["gamma"])
 
     density_strikes: list[GammaDensityStrike] = []
     max_intraday = 0.0
@@ -192,14 +230,15 @@ def calculate_gamma_density(
         # Intraday density: recompute gamma at a 1-day horizon with strike IV.
         ce_iv_dec = (getattr(s, "ce_iv", 0.0) or 0.0) / 100.0 or atm_iv_dec
         pe_iv_dec = (getattr(s, "pe_iv", 0.0) or 0.0) / 100.0 or atm_iv_dec
-        ce_g_intra = _bs_greeks("c", spot, k, t_intraday, risk_free_rate, ce_iv_dec).gamma
-        pe_g_intra = _bs_greeks("p", spot, k, t_intraday, risk_free_rate, pe_iv_dec).gamma
-        density_intraday = ce_g_intra * ce_oi + pe_g_intra * pe_oi
+        density_intraday: float | None = None
+        if forward is not None and rate is not None:
+            density_intraday = (intraday_gamma("CE", forward, rate, k, ce_iv_dec) * ce_oi
+                                + intraday_gamma("PE", forward, rate, k, pe_iv_dec) * pe_oi)
 
         if density_expiry > max_expiry:
             max_expiry = density_expiry
             peak_expiry_strike = k
-        if density_intraday > max_intraday:
+        if density_intraday is not None and density_intraday > max_intraday:
             max_intraday = density_intraday
             peak_intraday_strike = k
 
@@ -211,7 +250,7 @@ def calculate_gamma_density(
             ce_oi=ce_oi,
             pe_oi=pe_oi,
             iv=round(blended_pct * 100, 2) if blended_pct is not None else 0.0,
-            density_intraday=round(density_intraday, 4),
+            density_intraday=None if density_intraday is None else round(density_intraday, 4),
             density_expiry=round(density_expiry, 4),
         ))
 
@@ -227,4 +266,9 @@ def calculate_gamma_density(
         intraday_band=_expected_move_band(spot, atm_iv_dec, _INTRADAY_T_YEARS),
         expiry_band=_expected_move_band(spot, atm_iv_dec, t_years),
         strikes=density_strikes,
+        forward=forward,
+        forward_source=source,
+        rate=None if rate is None else rate.rate,
+        rate_applies_from=None if rate is None else rate.rate_from,
+        intraday_unavailable_reason=intraday_reason,
     )
