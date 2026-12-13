@@ -34,6 +34,9 @@ struct Fake {
     session: String,
     /// When set, `/api/me` reports a different user: a contract change.
     changed: bool,
+    /// How long the WebSocket waits before answering a subscription: a
+    /// backend slower than the one recorded.
+    tick_delay: std::time::Duration,
     calls: AtomicU64,
 }
 
@@ -100,6 +103,7 @@ async fn fake_handle(fake: Arc<Fake>, mut request: Request<Incoming>) -> Respons
         ("GET", "/ws") => {
             let key = request.headers().get("sec-websocket-key").unwrap().clone();
             let upgrade = hyper::upgrade::on(&mut request);
+            let tick_delay = fake.tick_delay;
             tokio::spawn(async move {
                 let upgraded = upgrade.await.unwrap();
                 let mut socket = tokio_tungstenite::WebSocketStream::from_raw_socket(
@@ -117,6 +121,7 @@ async fn fake_handle(fake: Arc<Fake>, mut request: Request<Incoming>) -> Respons
                         "ltp": (now_nanos() % 100_000) as f64 / 4.0,
                         "ts": now_nanos() as u64,
                     });
+                    tokio::time::sleep(tick_delay).await;
                     let _ = socket.send(Message::text(tick.to_string())).await;
                 }
             });
@@ -136,11 +141,16 @@ async fn fake_handle(fake: Arc<Fake>, mut request: Request<Incoming>) -> Respons
 }
 
 async fn start_fake(changed: bool) -> SocketAddr {
+    start_fake_with(changed, std::time::Duration::ZERO).await
+}
+
+async fn start_fake_with(changed: bool, tick_delay: std::time::Duration) -> SocketAddr {
     let seed = now_nanos();
     let fake = Arc::new(Fake {
         token: format!("tok{seed:x}"),
         session: format!("ses{:x}", seed.wrapping_mul(31)),
         changed,
+        tick_delay,
         calls: AtomicU64::new(0),
     });
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -316,6 +326,20 @@ async fn a_recorded_session_replays_the_same_against_a_fresh_backend() {
     .unwrap();
     insta::assert_snapshot!("replay_changed", report.render());
     assert_eq!(report.differs(), 1);
+
+    // A fresh backend that answers the WebSocket more slowly than the
+    // recorded one did is still the same contract.
+    let slow = start_fake_with(false, std::time::Duration::from_millis(100)).await;
+    let report = replay(
+        &exchanges,
+        &ReplayOptions {
+            target: format!("http://{slow}"),
+            ..options.clone()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.differs(), 0, "{}", report.render());
 
     let without_secret = replay(
         &exchanges,
