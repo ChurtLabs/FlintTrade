@@ -1,3 +1,4 @@
+import { useInstantOrderStore } from "@/stores/instantOrderStore";
 /**
  * authStore.test.ts
  *
@@ -727,5 +728,41 @@ describe("authStore — session-bound PIN re-auth (D6)", () => {
     useAuthStore.getState().setPinRequired();
     useAuthStore.getState().setLoggedOut();
     expect(useAuthStore.getState().reauthToken).toBeNull();
+  });
+});
+
+describe("authStore instant-order reset", () => {
+  it("resets Live Instant to Off on idle PIN lock and keeps it Off after unlock", () => {
+    useAuthStore.getState().setLoggedIn("live-jwt", "nav", "");
+    useInstantOrderStore.setState({ onFor: "live" });
+
+    useAuthStore.setState({ lastActivity: Date.now() - 6 * 60 * 1000 });
+    useAuthStore.getState().checkIdle();
+
+    expect(useAuthStore.getState().status).toBe("pin-required");
+    expect(useInstantOrderStore.getState().onFor).toBeNull();
+
+    useAuthStore.getState().setLoggedIn("live-jwt-2", "nav", "");
+    expect(useInstantOrderStore.getState().onFor).toBeNull();
+  });
+
+  it("resets Live Instant to Off on manual PIN lock", () => {
+    useAuthStore.getState().setLoggedIn("live-jwt", "nav", "");
+    useInstantOrderStore.setState({ onFor: "live" });
+
+    useAuthStore.getState().setPinRequired();
+
+    expect(useAuthStore.getState().status).toBe("pin-required");
+    expect(useInstantOrderStore.getState().onFor).toBeNull();
+  });
+
+  it("resets Live Instant to Off on logout", () => {
+    useAuthStore.getState().setLoggedIn("live-jwt", "nav", "");
+    useInstantOrderStore.setState({ onFor: "live" });
+
+    useAuthStore.getState().setLoggedOut();
+
+    expect(useAuthStore.getState().status).toBe("logged-out");
+    expect(useInstantOrderStore.getState().onFor).toBeNull();
   });
 });

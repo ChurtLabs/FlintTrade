@@ -184,7 +184,7 @@ async function measure(page: Page) {
         };
       })(),
       niftyLabels: [...document.querySelectorAll("[aria-label^='NIFTY 50:']")].map(el => el.getAttribute("aria-label") ?? ""),
-      exampleChip: document.querySelector("[data-testid='feed-freshness-chip']")?.textContent?.trim() ?? "",
+      exampleChip: document.querySelector("[data-testid='market-strip-freshness']")?.textContent?.trim() ?? "",
       devicePixelRatio: window.devicePixelRatio,
       candleFill: (() => {
         const workspace = document.querySelector("[data-tour-target='chart']");
@@ -220,7 +220,7 @@ async function measure(page: Page) {
         const root = document.querySelector("[data-testid='app-layout']") ?? document.body;
         const small: { text: string; fontSize: number; className: string }[] = [];
         for (const el of root.querySelectorAll("*")) {
-          if (el.closest("[data-testid='ticker-strip'], [data-testid='feed-freshness-chip'], .ft-text-overline, .text-xxs, .sr-only, svg")) continue;
+          if (el.closest("[data-testid='ticker-strip'], [data-testid='market-strip-freshness'], .ft-text-overline, .text-xxs, .sr-only, svg")) continue;
           const direct = [...el.childNodes].some(node => node.nodeType === Node.TEXT_NODE && (node.textContent ?? "").trim());
           if (!direct) continue;
           const cs = getComputedStyle(el);
@@ -376,7 +376,7 @@ for (const width of [1440, 2560] as const) {
       expect(faint, "ticker text below 4.5:1").toEqual([]);
       expect(report.help.inFooter, "Help covers the desk instead of sitting in the footer").toBe(true);
       expect(report.help.fixed, "Help is still position fixed").toBe(false);
-      expect(report.exampleChip, "Example chip").toBe("Example");
+      expect(report.exampleChip, "Example chip").toBe("Example data");
       expect(report.niftyLabels.length, "NIFTY is on the tape").toBeGreaterThan(0);
       expect(report.niftyLabels.every(label => /^NIFTY 50: \d/.test(label)), `ticker price missing: ${report.niftyLabels.join(" | ")}`).toBe(true);
       expect(report.devicePixelRatio, "desk is at 100% scaling").toBe(1);

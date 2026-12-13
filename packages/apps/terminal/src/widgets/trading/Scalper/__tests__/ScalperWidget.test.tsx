@@ -140,6 +140,7 @@ vi.mock("@/lib/orderSubmitGuard", async (importOriginal) => {
 
 import ScalperWidget from "../ScalperWidget";
 import { submitOrderOnce, UNKNOWN_SUBMIT_SETTLE_MS } from "@/lib/orderSubmitGuard";
+import { useInstantOrderStore } from "@/stores/instantOrderStore";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -162,6 +163,10 @@ function render(ui: React.ReactElement, options?: Parameters<typeof rtlRender>[1
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
+
+beforeEach(() => {
+  useInstantOrderStore.setState({ onFor: null });
+});
 
 describe("ScalperWidget", () => {
   beforeEach(() => {
@@ -404,6 +409,15 @@ describe("ScalperWidget", () => {
     // Click again to turn off
     fireEvent.click(screen.getByTitle(/one-click on/i));
     expect(screen.getByTitle(/one-click off/i)).toBeInTheDocument();
+  });
+
+  it("mirrors the shared Instant state in both directions", () => {
+    useInstantOrderStore.setState({ onFor: "live" });
+    render(<ScalperWidget {...defaultProps} />);
+    expect(screen.getByTitle(/one-click on/i)).toHaveTextContent("1-CLICK ON");
+
+    fireEvent.click(screen.getByTitle(/one-click on/i));
+    expect(useInstantOrderStore.getState().onFor).toBeNull();
   });
 
   it("clicking Increase Lot increments the lot display span", () => {
