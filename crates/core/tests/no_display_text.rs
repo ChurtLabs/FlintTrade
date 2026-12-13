@@ -11,6 +11,7 @@ use std::path::Path;
 const DIAGNOSTICS: &[&str] = &[
     "UnknownCode",
     "BrokerMapError",
+    "ContractError",
     "InstrumentError",
     "OrderError",
 ];

@@ -1,0 +1,60 @@
+[
+ {
+  "name": "empty",
+  "payload": {
+   "indicator_sets": {},
+   "layout": {},
+   "layouts": {},
+   "theme": {},
+   "user_id": "desk-1"
+  }
+ },
+ {
+  "name": "saved",
+  "payload": {
+   "indicator_sets": {
+    "scalping": [
+     {
+      "name": "EMA",
+      "params": {
+       "period": 9
+      }
+     },
+     {
+      "name": "VWAP"
+     }
+    ]
+   },
+   "layout": {
+    "panels": [
+     {
+      "widget": "chart"
+     }
+    ]
+   },
+   "layouts": {
+    "default": {
+     "panels": [
+      {
+       "widget": "chart"
+      }
+     ]
+    },
+    "intraday": {
+     "panels": [
+      {
+       "channel": "fdc3.channel.blue",
+       "widget": "chart"
+      }
+     ]
+    }
+   },
+   "theme": {
+    "background": "#0a0a0f",
+    "density": "pro",
+    "upColor": "#22c55e"
+   },
+   "user_id": "desk-1"
+  }
+ }
+]

@@ -8,6 +8,7 @@
 //! No hand-written `unsafe` lives here: a source test in
 //! packages/core/native fails if one appears.
 
+mod chart;
 mod data;
 mod indicators;
 mod options;
@@ -391,6 +392,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     ] {
         module.add_function(function)?;
     }
+    chart::register(module)?;
     data::register(module)?;
     indicators::register(module)?;
     options::register(module)?;
