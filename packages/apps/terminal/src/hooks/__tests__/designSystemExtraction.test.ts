@@ -24,15 +24,8 @@ describe("design-system extraction contract", () => {
     expect(terminalCss).toContain('@source "../../../core/design-system/src/components/**/*.{ts,tsx}"');
   });
 
-  it("has site consume shared tokens, glass, and cinematic CSS from core", () => {
-    const siteCss = readRepoFile("packages/apps/site/src/app/globals.css");
-
-    expect(siteCss).toContain("@import '@flinttrade/design-system/tokens.css'");
-    expect(siteCss).toContain("@import '@flinttrade/design-system/glass.css'");
-    expect(siteCss).toContain("@import '@flinttrade/design-system/cinematic.css'");
-    expect(siteCss).toContain("@source '../../../../core/design-system/src/**/*.{ts,tsx,css}'");
-    expect(siteCss).toContain("@source '../../../../core/design-system/src/components/**/*.{ts,tsx}'");
-  });
+  // The website, the design system's other consumer, lives in
+  // the FlintTrade-Website repository and checks its own imports there.
 
   it("keeps shared font imports out of design-system token CSS", () => {
     const tokensCss = readRepoFile("packages/core/design-system/src/tokens.css");

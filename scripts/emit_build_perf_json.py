@@ -56,7 +56,6 @@ def _entry(name: str, source: Path, outputs: list[Path], log: Path) -> dict[str,
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--terminal-log", type=Path, required=True)
-    parser.add_argument("--site-log", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
 
@@ -66,12 +65,6 @@ def main() -> int:
             Path("packages/apps/terminal"),
             [Path("packages/apps/terminal/dist/assets")],
             args.terminal_log,
-        ),
-        "site": _entry(
-            "site",
-            Path("packages/apps/site"),
-            [Path("packages/apps/site/.next/static")],
-            args.site_log,
         ),
         "captured_at": datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
         "captured_by": "scripts/capture-build-perf-baseline.sh",

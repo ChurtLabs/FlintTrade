@@ -30,7 +30,6 @@ _POWERSHELL_SCRIPTS = (
 )
 _PYTHON_SCRIPTS = (
     "scripts/ft.py",
-    "scripts/apply-site-url.py",
 )
 _COMPOSE_FILES = ("docker-compose.yml",)
 _BOOTSTRAP_FILES = (
@@ -158,10 +157,3 @@ def test_ft_runner_reads_package_manager(tmp_path: Path, monkeypatch: pytest.Mon
     module = _load("scripts/ft.py", "ft_under_test")
     monkeypatch.setattr(module, "REPO_ROOT", _checkout(tmp_path))
     assert module.pinned_pnpm_version() == "7.6.5"
-
-
-@pytest.mark.unit
-def test_apply_site_url_reads_package_manager(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    module = _load("scripts/apply-site-url.py", "apply_site_url_under_test")
-    monkeypatch.setattr(module, "ROOT", _checkout(tmp_path))
-    assert "pnpm@7.6.5 " in module.regenerate_site_command()

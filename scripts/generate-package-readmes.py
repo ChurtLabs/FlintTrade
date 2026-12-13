@@ -64,12 +64,6 @@ def test_command(pkg_path: str, language: str) -> str:
     Returns:
         A newline-separated command block, safe to paste into any shell.
     """
-    if pkg_path == "apps/site":
-        return (
-            "pnpm --filter @flinttrade/site typecheck\n"
-            "pnpm --filter @flinttrade/site test\n"
-            "pnpm --filter @flinttrade/site build"
-        )
     if pkg_path == "apps/terminal":
         return (
             "pnpm --filter @flinttrade/terminal test:base\n"
@@ -132,8 +126,6 @@ def render_readme(pkg_name: str, info: dict[str, object]) -> str:
         title = "Tick Engine"
     if pkg_name == "services/backtest":
         title = "Backtest Engine"
-    if pkg_name == "apps/site":
-        title = "@flinttrade/site"
     if pkg_name == "apps/terminal":
         title = "Terminal"
     if pkg_name == "core/design-system":
