@@ -150,7 +150,7 @@ describe("PositionsWidget production query/account state", () => {
       });
     });
     expect(client.getQueryCache().find({ queryKey: SECONDARY_POSITIONS_KEY, exact: true })).toBeUndefined();
-    expect(screen.getByText("Broker disconnected — displayed positions are frozen")).toBeInTheDocument();
+    expect(screen.getByText("Broker disconnected. Displayed positions are frozen")).toBeInTheDocument();
     expect(screen.queryByLabelText("Square off RELIANCE")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Convert RELIANCE")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Exit all positions")).not.toBeInTheDocument();

@@ -67,7 +67,7 @@ export function nativeActiveWriteTargetIsUnconfirmed(mode: string, apiKey = ""):
 }
 
 export const NATIVE_TARGET_NOT_READY_MESSAGE =
-  "Your selected native broker is not available for live writes — its session may still "
+  "Your selected native broker is not available for live writes. Its session may still "
   + "be establishing, may need re-authentication, or may be read-only. Wait a moment, "
   + "reconnect it, or choose a trading-capable broker session in Settings → Brokers.";
 

@@ -36,14 +36,14 @@ def get_intervals_endpoint() -> tuple[Any, int]:
     """Return the supported candle intervals for a broker.
 
     Query parameters:
-        broker (str, optional): Broker identifier, e.g. ``zerodha``.
+        broker (str, optional): Broker identifier, e.g. ``dhan``.
             When omitted all known broker → interval mappings are returned.
         brokers (str, optional): Comma-separated broker list.  When provided
             returns the *intersection* of supported intervals so that data can
             be fetched from every listed broker.
 
     Returns:
-        JSON ``{"status": "success", "broker": "zerodha",
+        JSON ``{"status": "success", "broker": "dhan",
         "intervals": ["1m", "3m", ...]}``
 
         or, when no broker is supplied:

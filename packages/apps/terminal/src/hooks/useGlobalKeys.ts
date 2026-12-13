@@ -32,7 +32,7 @@ interface GlobalKeyHandlers {
 const handledTradingKeyEvents = new WeakSet<KeyboardEvent>();
 
 function reportTradingActionFailure(title: string, err: unknown): void {
-  const body = err instanceof Error ? err.message : "Unknown error — check the broker connection.";
+  const body = err instanceof Error ? err.message : "Unknown error. Check the broker connection.";
   console.error(`[GlobalKeys] ${title}:`, err);
   // Surface the failure to the operator — a silent failed emergency exit is
   // worse than no hotkey at all (the trader believes they are flat).

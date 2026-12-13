@@ -138,7 +138,7 @@ export function PositionsCard() {
           >
             <span>
               Positions unavailable
-              {queryUi.isFrozen ? " — displayed positions are frozen" : ""}
+              {queryUi.isFrozen ? ". Displayed positions are frozen" : ""}
             </span>
             <button
               type="button"
@@ -154,8 +154,8 @@ export function PositionsCard() {
         {queryUi.isFrozen && !isError && (
           <p role="status" className="text-xxs text-warning">
             {queryUi.isPaused
-              ? "Offline — displayed positions are frozen"
-              : "Broker disconnected — displayed positions are frozen"}
+              ? "Offline. Displayed positions are frozen"
+              : "Broker disconnected. Displayed positions are frozen"}
           </p>
         )}
 

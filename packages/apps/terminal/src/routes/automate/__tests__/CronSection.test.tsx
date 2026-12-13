@@ -73,7 +73,7 @@ vi.mock("@/stores/modeStore", () => ({
 // ---------------------------------------------------------------------------
 
 const SAMPLE_SCHEDULE_PAUSE_UNAVAILABLE =
-  "Example schedule — control unavailable";
+  "Example schedule. Control unavailable";
 
 const ACTIVE_JOB = {
   name: "post_market_analysis",

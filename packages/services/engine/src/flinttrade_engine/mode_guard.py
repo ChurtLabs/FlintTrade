@@ -145,7 +145,7 @@ def require_live_unlocked(view: Callable[..., Any]) -> Callable[..., Any]:
                     {
                         "status": "error",
                         "message": (
-                            "Authentication required — provide a valid JWT with a mode claim."
+                            "Authentication required. Provide a valid JWT with a mode claim."
                         ),
                         "code": "auth_required",
                     }
@@ -200,7 +200,7 @@ def require_live_unlocked(view: Callable[..., Any]) -> Callable[..., Any]:
                     jsonify(
                         {
                             "status": "error",
-                            "message": "Live mode not unlocked — verify PIN first.",
+                            "message": "Live mode not unlocked. Verify PIN first.",
                             "code": "live_locked",
                         }
                     ),

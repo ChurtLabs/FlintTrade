@@ -208,6 +208,24 @@ describe("useGlobalKeys", () => {
     });
   });
 
+  it("gives a plain fallback when an exit-all failure carries no message", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    mockExitAllPositions.mockImplementationOnce(() => {
+      throw "refused";
+    });
+    renderHook(() => useGlobalKeys({}));
+
+    fireKey("x");
+
+    await waitFor(() => {
+      expect(mockEmitNotification).toHaveBeenCalledWith({
+        category: "order",
+        title: "Exit all positions failed",
+        body: "Unknown error. Check the broker connection.",
+      });
+    });
+  });
+
   it.each([
     ["a dropped connection", () => new TypeError("Failed to fetch")],
     ["an HTTP 500 after the broker accepted it", () => Object.assign(new Error("Internal Server Error"), { status: 500, body: null })],

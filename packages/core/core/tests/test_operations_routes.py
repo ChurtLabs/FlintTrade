@@ -1535,7 +1535,7 @@ class TestKillSwitchGatedWrites:
 
             payload = response.get_json()
             assert response.status_code == 200
-            assert payload["message"] == "Kill switch reset — trading may resume"
+            assert payload["message"] == "Kill switch reset. Trading may resume"
             assert payload["data"]["audit_recorded"] is False
             assert safety.l5_kill.is_active is False
         finally:
@@ -2619,7 +2619,7 @@ class TestDittoRuntimeActions:
             body = resp.get_json()
             assert body["status"] == "error"
             assert body["code"] == "mode_blocked"
-            assert body["message"] == "Risk runtime unavailable — Kill All disabled."
+            assert body["message"] == "Risk runtime unavailable. Kill All disabled."
             assert runtime.kill_calls == []
         finally:
             flask_app.config["DITTO_RUNTIME"] = original
@@ -2636,7 +2636,7 @@ class TestDittoRuntimeActions:
             )
             assert resp.status_code == 403
             assert resp.get_json()["code"] == "mode_blocked"
-            assert resp.get_json()["message"] == "Risk runtime unavailable — Kill All disabled."
+            assert resp.get_json()["message"] == "Risk runtime unavailable. Kill All disabled."
             assert runtime.kill_calls == []
         finally:
             flask_app.config["DITTO_RUNTIME"] = original

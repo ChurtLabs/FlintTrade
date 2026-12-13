@@ -29,7 +29,7 @@ describe("ModeHonestyBar", () => {
   it("renders the Live line", () => {
     render(<ModeHonestyBar mode="live" />);
     expect(screen.getByTestId("mode-honesty-bar")).toHaveTextContent(
-      "Live — real-money capable when a broker is Connected. Orders place only on a live session.",
+      "Live. Real-money capable when a broker is Connected. Orders place only on a live session.",
     );
   });
 

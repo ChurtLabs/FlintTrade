@@ -698,7 +698,7 @@ class LatencyTracker:
     Example::
 
         tracker = LatencyTracker()
-        tracker.record_order_latency("ZERODHA", "NIFTY", 42.5)
+        tracker.record_order_latency("DHAN", "NIFTY", 42.5)
         stats = tracker.get_stats()
     """
 
@@ -715,7 +715,7 @@ class LatencyTracker:
         """Record an order round-trip latency measurement.
 
         Args:
-            broker: Broker identifier (e.g. ``"ZERODHA"``).
+            broker: Broker identifier (e.g. ``"DHAN"``).
             symbol: Instrument symbol.
             latency_ms: Round-trip latency in milliseconds.
         """

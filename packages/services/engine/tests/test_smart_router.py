@@ -333,7 +333,7 @@ def test_medium_urgency_refuses_without_depth() -> None:
     )
     result = asyncio.run(router.route("NIFTY25FUT", "NFO", 500, "BUY", urgency="medium"))
     assert result.child_orders == []
-    assert "no market depth" in result.error
+    assert "No market depth" in result.error
     base.route_order.assert_not_awaited()
 
 

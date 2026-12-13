@@ -270,7 +270,7 @@ redirect (HTTP 308) to `/demo-app/welcome`.
 |---|---|
 | **Practice** | Simulated fills, no real money. Mode line: `Practice. Simulated fills, no real money.` Order review: `Confirm places this simulated order.` Review confirm: **Confirm simulation**. Submit labels: **Practice Buy** / **Practice Sell**. |
 | **Connected (read)** | Broker status for a native Dhan or Kotak Neo account after a read check succeeds. It is not a session claim, not a Mode, and not in the Mode menu. Broker-connect helper copy may describe that read check as API smoke. For Neo the terminal shows `Read only. Live orders can't be sent to the broker.` |
-| **Live** | Real orders on a live broker session. Mode line: `Live — real-money capable when a broker is Connected. Orders place only on a live session.` Submit label: **Place BUY Order** / **Place SELL Order**. |
+| **Live** | Real orders on a live broker session. Mode line: `Live. Real-money capable when a broker is Connected. Orders place only on a live session.` Submit label: **Place BUY Order** / **Place SELL Order**. |
 | **Example** | Sample data. The chip reads **Example** for claim `explore`, including **Try with example data**, which has no JWT payload. A JWT whose `mode` is missing or not `explore`, `practice`, or `live` reads **Unavailable**, never Example. The signed-in name is **Guest**. Mode line: `Example data. No broker is connected and no orders are sent.` Welcome and sign-in offer **Try with example data**. Submit labels: **Example Buy** / **Example Sell**. Review confirm: **Continue**. That confirm records a sample fill: `Example order placed`, with an id starting `SAMPLE-`. |
 | **Unavailable** | The session mode could not be confirmed. The chip reads **Unavailable**. Orders stay blocked. Sign in again or reload. |
 
@@ -374,7 +374,7 @@ September 2026 consultation stays out of the UI.
 **Mode line.** One line under the TopBar, always, owned by the active
 label. Example data reads `Example data. No broker is connected and no orders are sent.`
 Practice reads `Practice. Simulated fills, no real money.`
-Live reads `Live — real-money capable when a broker is Connected. Orders place only on a live session.`
+Live reads `Live. Real-money capable when a broker is Connected. Orders place only on a live session.`
 Widgets identify illustrative and fallback figures with Sample/Example source labels.
 Mode is not provenance. A figure that stays fabricated in Practice and Live,
 such as benchmark index returns, keeps the Example chip. An incident strip,
@@ -1088,7 +1088,7 @@ In **Practice**, an open position can carry exits that the server watches:
 - On a **Positions** row, choose **Exits** (or **Exits on** when one is set).
   **Stop loss** and **Target** are prices. **Trailing stop (points)** follows
   the best price since it was set by that distance. Leave a field empty to
-  skip it. **Set exits** saves; **Remove exits** removes them.
+  skip it. **Set exits** saves, or **Save exits** when editing; **Remove exits** removes them.
 - In the **Positions** header, **P&L exit…** closes every open position
   together on combined open P&L. **Max loss (₹)**, **Target (₹)** and
   **Trailing stop (₹)** are rupee amounts.
@@ -1101,8 +1101,7 @@ strategy `EXIT`. An exit fires once. It still holds after a restart. A
 position closed by hand retires its exit. The desk says
 `Practice · INFY closed on its trailing stop.`
 
-Exits fire on live prices that reach the server: tick capture, the open
-terminal, or the server price feed. To keep them working while FlintTrade is
+Exits fire on live prices from the open terminal or the server price feed. To keep them working while FlintTrade is
 closed, open **Settings → Practice → Server price feed for exits**, choose an
 account, how long (up to 24 hours), how often and the most reads, and choose
 **Turn on**. The server reads only the instruments an active exit watches,
@@ -1836,7 +1835,7 @@ With example data, Automation → Schedules shows one Example marker for
 the view. Seeded jobs do not carry a second chip
 once Pause is gated. Seeded example jobs show a muted sample status,
 not a production-looking Active badge. **Pause** on
-those jobs is disabled, with title helper `Example schedule — control unavailable`. Practice and Live keep
+those jobs is disabled, with title helper `Example schedule. Control unavailable`. Practice and Live keep
 Pause/Resume for real jobs.
 
 ### Monitors

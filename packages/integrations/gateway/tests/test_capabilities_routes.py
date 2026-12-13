@@ -50,6 +50,22 @@ class TestCapabilitiesRoute:
         assert data["count"] == len(data["brokers"])
         assert data["count"] > 0
 
+    def test_list_contains_only_native_brokers(self, client) -> None:  # type: ignore[no-untyped-def]
+        """The full list names the native adapters and nothing else."""
+        from flinttrade_gateway.brokers.native_factory import NATIVE_ADAPTER_SPECS
+
+        data = client.get("/api/v1/broker/capabilities").get_json()
+        assert sorted(b["broker_name"] for b in data["brokers"]) == sorted(NATIVE_ADAPTER_SPECS)
+        assert data["count"] == 6
+
+    def test_unserved_broker_returns_404(self, client) -> None:  # type: ignore[no-untyped-def]
+        """A broker without a native adapter is not served."""
+        response = client.get("/api/v1/broker/capabilities?broker=zerodha")
+        assert response.status_code == 404
+        data = response.get_json()
+        assert data["status"] == "error"
+        assert "zerodha" not in data["known_brokers"]
+
     def test_known_broker_returns_caps(self, client) -> None:  # type: ignore[no-untyped-def]
         """Known broker returns its capabilities record."""
         response = client.get("/api/v1/broker/capabilities?broker=kotakneo")

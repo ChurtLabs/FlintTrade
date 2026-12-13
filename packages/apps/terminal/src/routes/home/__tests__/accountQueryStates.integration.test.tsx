@@ -179,7 +179,7 @@ describe("account query card states with production stores and provenance", () =
     expect(client.getQueryCache().find({ queryKey: SECONDARY_ORDERS_KEY, exact: true })).toBeUndefined();
     expect(screen.getByText("NIFTY")).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent(
-      "Broker disconnected — displayed orders are frozen",
+      "Broker disconnected. Displayed orders are frozen",
     );
     expect(mockGetOrderbook).toHaveBeenCalledTimes(1);
   });
@@ -204,7 +204,7 @@ describe("account query card states with production stores and provenance", () =
     expect(client.getQueryCache().find({ queryKey: SECONDARY_POSITIONS_KEY, exact: true })).toBeUndefined();
     expect(screen.getByText("RELIANCE")).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent(
-      "Broker disconnected — displayed positions are frozen",
+      "Broker disconnected. Displayed positions are frozen",
     );
     expect(mockGetPositionbook).toHaveBeenCalledTimes(1);
   });
