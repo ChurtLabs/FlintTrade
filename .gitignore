@@ -119,7 +119,10 @@ progress.md
 *.tar.gz
 .worktrees/
 qa-*.png
-/apps/
+# Root apps/ holds Rust apps only; anything else there is scratch.
+/apps/*
+!/apps/desk-spike/
+/apps/desk-spike/target/
 packages/core/ticks/target/
 /target/
 

@@ -5,7 +5,7 @@ resolver = "3"
 members = ["crates/*", "xtask"]
 # The PyO3 tick engine keeps its own lock until Phase 1 moves it into
 # flint-backtest.
-exclude = ["packages/core/ticks"]
+exclude = ["packages/core/ticks", "apps/desk-spike"]
 
 [workspace.package]
 version = "0.0.0"

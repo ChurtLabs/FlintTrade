@@ -11,6 +11,7 @@ deny.toml           cargo-deny policy: licences, advisories, sources
 crates/
   core/             flint-core: the trading model and its rules, with no input or output
 apps/               flint-desk (the app) and flint-cli, when they land
+  desk-spike/       Phase 0 toolkit spike, outside the workspace with its own lock; see its README
 xtask/              cargo xtask: build, release and check tasks
 ```
 
