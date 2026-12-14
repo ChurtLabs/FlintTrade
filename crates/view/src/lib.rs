@@ -1,0 +1,22 @@
+//! What the desk and the web client share, with no UI code.
+//!
+//! flinttrade-core holds codes, decimals and IST times and never formats
+//! them. This crate turns them into what a person reads, once, so the native
+//! desk and the web client say the same thing in the same way:
+//!
+//! - [`en_in`]: the en-IN formatter. Lakh and crore grouping, the ₹ sign,
+//!   dates as 13 Dec 2026 and 24-hour IST times. One fixed locale needs no
+//!   CLDR data, which keeps the web build small.
+//! - [`words`]: every English word the app shows for a code, and the
+//!   trading glossary, in one module.
+//! - [`model`]: view models that panels draw from, such as the top bar and
+//!   the order confirmation.
+//! - [`wire`]: the gateway's message types between the engine and a client.
+//!
+//! Like the core, this crate does no input or output and builds for
+//! WebAssembly, because the web client runs it in the browser.
+
+pub mod en_in;
+pub mod model;
+pub mod wire;
+pub mod words;

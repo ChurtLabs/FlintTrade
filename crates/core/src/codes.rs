@@ -184,6 +184,29 @@ codes! {
     }
 }
 
+codes! {
+    /// The app's trading mode. The Mode chip shows it on every screen.
+    ///
+    /// The codes are the ones the order routes use today; Demo keeps the
+    /// code `explore` it has always had.
+    Mode, "mode" {
+        /// Synthetic market data, simulated orders, no broker.
+        Demo => "explore",
+        /// Real market data, simulated fills at real prices.
+        Practice => "practice",
+        /// Real orders through the safety chain.
+        Live => "live",
+    }
+}
+
+impl Mode {
+    /// Whether orders in this mode reach a broker.
+    #[must_use]
+    pub const fn sends_to_broker(self) -> bool {
+        matches!(self, Self::Live)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,6 +232,7 @@ mod tests {
         round_trip(OrderType::ALL, OrderType::code, OrderType::from_code);
         round_trip(Product::ALL, Product::code, Product::from_code);
         round_trip(OptionKind::ALL, OptionKind::code, OptionKind::from_code);
+        round_trip(Mode::ALL, Mode::code, Mode::from_code);
     }
 
     #[test]

@@ -16,6 +16,7 @@ publish = false
 [workspace.dependencies]
 flinttrade-core = { path = "crates/core" }
 flinttrade-backtest = { path = "crates/backtest" }
+flinttrade-view = { path = "crates/view" }
 # flinttrade-core builds for wasm32-unknown-unknown, so these stay free of the
 # clock, threads, files and OS randomness: no default features where that
 # would pull any of them in.

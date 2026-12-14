@@ -543,6 +543,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "flinttrade-view"
+version = "0.0.0"
+dependencies = [
+ "flinttrade-core",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+ "time",
+]
+
+[[package]]
 name = "foldhash"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

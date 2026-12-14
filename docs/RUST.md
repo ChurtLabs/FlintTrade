@@ -16,6 +16,7 @@ crates/
   host/             flinttrade-host: the process on port 5100, in front of Flask until the app is one process (temporary)
   py/               flinttrade-py: PyO3 bindings, built by packages/core/native as flinttrade_native
   store/            flinttrade-store: the workspace on disk, the vault and every other database, snapshots and restore
+  view/             flinttrade-view: what the desk and the web client share, with no UI code: words, the en-IN formatter, view models, gateway messages
 apps/               flinttrade-desk (the app) and flinttrade-cli, when they land
   desk-spike/       Phase 0 toolkit spike, outside the workspace with its own lock; see its README
 xtask/              cargo xtask: build, release and check tasks
@@ -70,11 +71,22 @@ The DuckDB files and the Parquet export join the crate next. The command moves i
 
 `ft.py dev` still runs Flask directly behind Vite. `scripts/host_smoke.py` checks a fresh install through the host: the document's nonce, an asset, the missing-asset 404, the PIN, and enrolling and then requiring the authenticator. The `golden-contracts` job runs it and replays the cassettes through the host.
 
+### Words, numbers and view models
+
+`flinttrade-view` is the crate with no UI code that the desk and the web client share, so both say the same thing in the same way. It builds for WebAssembly like the core.
+
+- **`words`.** Every English word the app shows for a code: the Mode chip (Demo, Practice, Live), order statuses, the longer names of products and order types for tooltips, and the trading glossary. BUY and SELL, MIS, CNC, NRML and MTF, and MARKET, LIMIT, SL and SL-M are shown as the exchange writes them. Each function matches every variant, so a new code cannot reach the screen unnamed.
+- **`en_in`.** The en-IN formatter: lakh and crore grouping (12,34,56,789), the ₹ sign, signed changes, percentages, lakh and crore abbreviations, dates as 13 Dec 2026 and 24-hour IST times. Rounding is half away from zero. `scripts/record_view_vectors/en_in.mjs` records `crates/view/tests/vectors/en_in.json` from Node's `Intl` en-IN formatting as an independent reference, and the Rust replays it. It departs from `Intl` on purpose in two places: a value that rounds to zero never shows a minus, and September is Sep, as contract months are written.
+- **`model`.** View models a panel draws from, already in words: the top bar (Mode chip, Live lock, market, feed, IST clock), quote rows, and the order confirmation, which always repeats side, lots, price and product.
+- **`wire`.** The gateway's messages between the engine and a client, as JSON with prices as decimal text.
+
+The core's `Mode` code keeps `explore` for Demo, as the order routes write it today.
+
 ## Rules
 
 - `flinttrade-core` does no input or output. Brokers, feeds, storage, the clock and models reach it through traits or arguments. It builds for `wasm32-unknown-unknown`, so it has no threads, files or OS randomness, and "now" is always passed in.
 - `flinttrade-core` holds codes, never display text. Sides, products and order types are stable codes; the UI turns them into words. A test fails if a core type gains a `Display` impl other than an error diagnostic.
-- Prices and quantities inside `flinttrade-core` are `rust_decimal::Decimal`. Times carry IST (UTC+05:30) explicitly. en-IN number and date formatting lives in the UI, never in the core.
+- Prices and quantities inside `flinttrade-core` are `rust_decimal::Decimal`. Times carry IST (UTC+05:30) explicitly. en-IN number and date formatting lives in `flinttrade-view`, never in the core.
 - No `unsafe` code. The workspace forbids it.
 - Money and quantities are integer paise and integer lots at the broker and safety boundary, never `f64`.
 - rustfmt, clippy warnings and cargo-deny findings fail CI.
@@ -86,7 +98,7 @@ cargo xtask check    # what CI runs: fmt, clippy, tests, cargo-deny, cargo-audit
 cargo xtask lint     # fmt --check and clippy only
 cargo xtask test     # cargo-nextest
 cargo xtask fmt      # format everything
-cargo xtask wasm     # build flinttrade-core for WebAssembly (run `rustup target add wasm32-unknown-unknown` once first)
+cargo xtask wasm     # build flinttrade-core and flinttrade-view for WebAssembly (run `rustup target add wasm32-unknown-unknown` once first)
 ```
 
 `cargo xtask check` needs `cargo-nextest`, `cargo-deny` and `cargo-audit` installed. CI runs the `rust-workspace` job in `test.yml` on any change under `crates/`, `apps/` or `xtask/`, and `supply-chain.yml` runs cargo-audit for the workspace with the reviewed allowlist in `supply-chain/cargo-audit-allowlist.yml`.
