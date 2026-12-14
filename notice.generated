@@ -7,6 +7,6 @@ supply-chain/licence-allowlist.yml for the compatibility policy.
 - uv.lock: present (sha256: 7fffddd127a717ffc1f321d2e4697e5700b34be35cfe4704d224967bbc9f2fb0)
 - requirements.lock: present (sha256: 90660e8293a6aed1507b5da9d851d6f7192df418e6ebdaff98da29c0df1392db)
 - broker-sdk-build.lock: present (sha256: 8d2f42f75df4c03b709fad24102394a2aa0d6e35778fdeb3b899a2f28e46ff6b)
-- pnpm-lock.yaml: present (sha256: 9b593e2eaf15930acb6990ed6d2fcd00fd1e5f3c7911a9b83d64f8307d79e07a)
+- pnpm-lock.yaml: present (sha256: b8895fb5bc1bccb0d292bb6b8e56d4c4d491bba4e39cf946bf1c36b9e4c2e7ca)
 - brokers.lock: present (sha256: cec05a8f0e01dbf2bf05bcb83f49aae3d2f00b11679599cf68e7af7eddb453b7)
 - supply-chain/audit-tooling.lock: present (sha256: 8251e08ff28e95108b7fc29e1aea83ed51478b1538badc12c875038cbb37ddd6)
