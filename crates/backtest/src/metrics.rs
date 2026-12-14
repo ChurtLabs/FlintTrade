@@ -18,7 +18,7 @@
 ///
 /// # Example
 /// ```
-/// use tick_engine::metrics::sharpe_ratio;
+/// use flinttrade_backtest::metrics::sharpe_ratio;
 /// let r = sharpe_ratio(&[0.01, -0.005, 0.02, 0.008, -0.003]);
 /// assert!(r > 0.0);
 /// ```
@@ -43,7 +43,7 @@ pub fn sharpe_ratio(returns: &[f64]) -> f64 {
 ///
 /// # Example
 /// ```
-/// use tick_engine::metrics::sortino_ratio;
+/// use flinttrade_backtest::metrics::sortino_ratio;
 /// let r = sortino_ratio(&[0.01, -0.005, 0.02, 0.008, -0.003]);
 /// assert!(r > 0.0);
 /// ```
@@ -76,7 +76,7 @@ pub fn sortino_ratio(returns: &[f64]) -> f64 {
 ///
 /// # Example
 /// ```
-/// use tick_engine::metrics::omega_ratio;
+/// use flinttrade_backtest::metrics::omega_ratio;
 /// let r = omega_ratio(&[0.02, -0.01, 0.03, -0.005, 0.01]);
 /// assert!(r > 1.0);
 /// ```
@@ -101,7 +101,7 @@ pub fn omega_ratio(returns: &[f64]) -> f64 {
 ///
 /// # Example
 /// ```
-/// use tick_engine::metrics::sqn;
+/// use flinttrade_backtest::metrics::sqn;
 /// let r = sqn(&[0.01, 0.02, -0.005, 0.015, 0.008]);
 /// assert!(r > 0.0);
 /// ```
@@ -126,7 +126,7 @@ pub fn sqn(returns: &[f64]) -> f64 {
 ///
 /// # Example
 /// ```
-/// use tick_engine::metrics::payoff_ratio;
+/// use flinttrade_backtest::metrics::payoff_ratio;
 /// let r = payoff_ratio(&[0.02, -0.01, 0.04, -0.005]);
 /// assert!(r > 0.0);
 /// ```
@@ -155,7 +155,7 @@ pub fn payoff_ratio(returns: &[f64]) -> f64 {
 ///
 /// # Example
 /// ```
-/// use tick_engine::metrics::recovery_factor;
+/// use flinttrade_backtest::metrics::recovery_factor;
 /// assert_eq!(recovery_factor(5000.0, 2000.0), 2.5);
 /// ```
 pub fn recovery_factor(net_profit: f64, max_drawdown_abs: f64) -> f64 {
@@ -175,7 +175,7 @@ pub fn recovery_factor(net_profit: f64, max_drawdown_abs: f64) -> f64 {
 ///
 /// # Example
 /// ```
-/// use tick_engine::metrics::max_consecutive_streaks;
+/// use flinttrade_backtest::metrics::max_consecutive_streaks;
 /// // W L W W L
 /// let pnls = [10.0_f64, -5.0, 8.0, 12.0, -3.0];
 /// let (w, l) = max_consecutive_streaks(&pnls);
@@ -224,7 +224,7 @@ pub fn avg_win_loss_ratio(pnls: &[f64]) -> f64 {
 ///
 /// # Example
 /// ```
-/// use tick_engine::metrics::max_drawdown_frac;
+/// use flinttrade_backtest::metrics::max_drawdown_frac;
 /// let eq = [100.0_f64, 110.0, 105.0, 90.0, 95.0, 112.0];
 /// let dd = max_drawdown_frac(&eq);
 /// assert!((dd - (110.0 - 90.0) / 110.0).abs() < 1e-10);

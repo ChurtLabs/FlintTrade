@@ -51,13 +51,17 @@ PACKAGES: dict[str, dict[str, object]] = {
     "flinttrade-ticks": {
         "module": "tick_engine",
         "inputs": (
-            "packages/core/ticks/.cargo/config.toml",
-            "packages/core/ticks/Cargo.lock",
-            "packages/core/ticks/Cargo.toml",
+            ".cargo/config.toml",
+            "Cargo.lock",
+            "Cargo.toml",
+            "crates/backtest/Cargo.toml",
+            "crates/backtest/src",
+            "crates/backtest-py",
+            "crates/core/Cargo.toml",
+            "crates/core/src",
             "packages/core/ticks/pyproject.toml",
             "packages/core/ticks/python",
-            "packages/core/ticks/rust-toolchain.toml",
-            "packages/core/ticks/src",
+            "rust-toolchain.toml",
         ),
     },
     "flinttrade-native": {

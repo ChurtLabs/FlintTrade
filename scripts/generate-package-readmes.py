@@ -50,6 +50,11 @@ def link_from_package(pkg_path: str, target: str) -> str:
     return posixpath.relpath(target, posixpath.join("packages", pkg_path))
 
 
+# Python packages whose Rust extension maturin builds from the root Cargo
+# workspace, with the crate that holds the Rust logic and its tests.
+_WORKSPACE_BINDINGS = {"core/native": "flinttrade-core", "core/ticks": "flinttrade-backtest"}
+
+
 def test_command(pkg_path: str, language: str) -> str:
     """Return the package's test command block.
 
@@ -71,13 +76,12 @@ def test_command(pkg_path: str, language: str) -> str:
         )
     if pkg_path == "core/design-system":
         return "cd packages/core/design-system\nnpx tsc --noEmit"
-    if pkg_path == "core/native":
-        # The bindings are built from the root Cargo workspace (crates/py).
-        return "cargo test -p flinttrade-core\nuv run pytest packages/core/native/tests -q"
+    if pkg_path in _WORKSPACE_BINDINGS:
+        # The bindings are built from the root Cargo workspace (crates/).
+        crate = _WORKSPACE_BINDINGS[pkg_path]
+        return f"cargo test -p {crate}\nuv run pytest packages/{pkg_path}/tests -q"
     if language.startswith("Python"):
         return f"python -m pytest packages/{pkg_path}/tests/ -v --import-mode=importlib"
-    if language == "Rust + PyO3":
-        return f"cd packages/{pkg_path}\ncargo test"
     return f"# See packages/{pkg_path}/ for test instructions"
 
 
@@ -96,10 +100,8 @@ def install_command(pkg_path: str, language: str) -> str:
     """
     if language.startswith("TypeScript"):
         return "pnpm install"
-    if pkg_path == "core/native":
+    if pkg_path in _WORKSPACE_BINDINGS:
         return "uv sync --frozen"
-    if language == "Rust + PyO3":
-        return f"uv pip install -e packages/{pkg_path}\ncd packages/{pkg_path}\ncargo test"
     return f"uv pip install -e packages/{pkg_path}"
 
 

@@ -135,13 +135,13 @@ jobs:
         run: python scripts/generate-notice.py --check
       - name: dependency provenance (no git/file/tarball deps)
         run: python scripts/check-no-git-deps.py
-      # uv sync builds the tick engine with maturin, which installs the toolchain
-      # pinned in packages/core/ticks/rust-toolchain.toml on first use. Some
-      # hosted runners carry a half-installed copy of that release, and rustup's
-      # in-place repair then fails on a clippy file conflict. Remove any copy and
-      # install it cleanly first.
-      - name: Install the tick engine's pinned Rust toolchain
-        working-directory: packages/core/ticks
+      # uv sync builds both Rust extensions (tick_engine and flinttrade_native)
+      # with maturin, which installs the toolchain pinned in the root
+      # rust-toolchain.toml on first use. Some hosted runners carry a
+      # half-installed copy of that release, and rustup's in-place repair then
+      # fails on a clippy file conflict. Remove any copy and install it cleanly
+      # first.
+      - name: Install the pinned Rust toolchain for the Rust extensions
         run: |
           channel="$(sed -n 's/^channel = "\([^"]*\)".*/\1/p' rust-toolchain.toml)"
           rustup toolchain uninstall "$channel" || true
@@ -163,11 +163,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
         with:
-          toolchain: stable    # cargo-audit 0.22.x needs a newer compiler than tick-engine's pinned MSRV.
+          toolchain: stable    # cargo-audit 0.22.x needs a newer compiler than the workspace's pinned MSRV.
           rustflags: ""
       - run: cargo install cargo-audit --locked --version 0.22.2
-      - name: cargo audit (tick engine)
-        run: python scripts/cargo-audit-with-allowlist.py --manifest-dir packages/core/ticks --report packages/core/ticks/cargo-audit-report.json
+      # One Cargo.lock covers every crate, the tick engine (flinttrade-backtest
+      # and its bindings) included.
       - name: cargo audit (workspace)
         run: python scripts/cargo-audit-with-allowlist.py --manifest-dir . --report cargo-audit-report.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -175,7 +175,6 @@ jobs:
         with:
           name: cargo-audit-reports
           path: |
-            packages/core/ticks/cargo-audit-report.json
             cargo-audit-report.json
 
   node-audit:

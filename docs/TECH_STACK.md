@@ -19,7 +19,7 @@ such as `^19.2.8` or `>=3.0` is a permitted range, not the exact installed versi
 | Which JavaScript packages does each app require? | The [terminal](../packages/apps/terminal/package.json), [desktop](../packages/apps/desktop/package.json), and [design-system](../packages/core/design-system/package.json) manifests. |
 | Which JavaScript versions are resolved? | [pnpm-lock.yaml](../pnpm-lock.yaml), including each workspace importer; shared overrides live in [pnpm-workspace.yaml](../pnpm-workspace.yaml). |
 | Which Python versions are resolved? | [uv.lock](../uv.lock). [requirements.lock](../requirements.lock) is its frozen export for the pip installation path. Each package's `pyproject.toml` declares its direct requirements. |
-| Which Rust versions are resolved? | [Cargo.toml](../packages/core/ticks/Cargo.toml) and [Cargo.lock](../packages/core/ticks/Cargo.lock). |
+| Which Rust versions are resolved? | The root [Cargo.toml](../Cargo.toml) `[workspace.dependencies]` and [Cargo.lock](../Cargo.lock); [rust-toolchain.toml](../rust-toolchain.toml) pins the toolchain. |
 | Which package manager is used? | The root [package.json](../package.json) `packageManager` field pins pnpm. Installer tool downloads have separate verified pins in the [bootstrap manifest](../packages/apps/desktop/resources/bootstrap/tool-manifest.json). |
 
 The terminal's **Settings → About** shows selected frontend dependency requirements and
@@ -81,7 +81,7 @@ the normal workspace; it must already be available when explicitly selected.
 |---|---|---|
 | Desktop | Electron provides the sandboxed native window, tray, and local source lifecycle. Electron Builder creates installers; archive and signature libraries support verified bootstrap/update handling. | [Desktop package](../packages/apps/desktop/package.json) |
 | Website | Next.js 16 and React 19 serve the public site. Fumadocs renders repository docs; MCP libraries expose the read-only documentation/contribution interface. | Its own repository, [ChurtLabs/FlintTrade-Website](https://github.com/ChurtLabs/FlintTrade-Website) |
-| Tick engine | Rust with PyO3 exposes the native engine to Python. Rayon provides parallel processing; thiserror defines Rust errors. | [Tick engine crate](../packages/core/ticks/Cargo.toml) |
+| Tick engine | Plain Rust engine; PyO3 bindings expose it to Python as `tick_engine`. Rayon provides parallel processing; thiserror defines Rust errors. | [Engine crate](../crates/backtest/Cargo.toml) and [bindings crate](../crates/backtest-py/Cargo.toml) |
 
 The desktop shell and the managed source checkout update separately. Updating
 JavaScript or Python source dependencies does not update an already installed

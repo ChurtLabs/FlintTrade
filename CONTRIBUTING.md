@@ -64,7 +64,7 @@ pnpm install
 
 Configure brokers, the LLM, notifications and storage in the app's Setup and Settings screens. Copy `.env.example` to `.env` only for Docker or systemd server deployments, or to exercise env fallbacks on purpose.
 
-`uv sync` compiles the two Rust extensions, `tick_engine` (`packages/core/ticks`) and `flinttrade_native` (`packages/core/native`), into the virtual environment, so it needs the pinned Rust toolchain. Both are required: their tests fail, not skip, when an extension is missing. After changing Rust code, run `uv sync` again to rebuild them.
+`uv sync` compiles the two Rust extensions, `tick_engine` (`packages/core/ticks`, from `crates/backtest-py`) and `flinttrade_native` (`packages/core/native`, from `crates/py`), into the virtual environment, so it needs the toolchain pinned in `rust-toolchain.toml`. Both are required: their tests fail, not skip, when an extension is missing. After changing Rust code, run `uv sync` again to rebuild them.
 
 User preferences live in `workspace.json` under the FlintTrade home, generated from defaults on first run. [`workspace.example.json`](workspace.example.json) is a commented reference; secrets appear as `_ref` placeholders, never real values.
 
@@ -122,8 +122,7 @@ pnpm --filter @flinttrade/terminal build
 ```
 
 ```bash
-cd packages/core/ticks
-cargo build --release
+cargo build --release --workspace
 ```
 
 The terminal build runs `tsc --noEmit`, then `vite build`. Changes under `packages/apps/terminal/` need a clean build before commit.
@@ -137,7 +136,7 @@ CI runs on GitHub Actions. Read [CI](docs/CI.md) before adding or editing a work
 - **Every job sets `timeout-minutes`.** Typical values: lint 10, tests 30, cross-platform 45.
 - **Least-privilege permissions.** Workflows default to `contents: read`; a job adds only what it needs.
 - **`concurrency` with `cancel-in-progress: true`** on push and PR workflows.
-- **`test.yml` runs on docs edits.** `python-tests`, `node-core-tests` and `secrets-check` always run. Widget shards, Rust ticks and Electron desktop gate on the `changed-surfaces` classifier.
+- **`test.yml` runs on docs edits.** `python-tests`, `node-core-tests` and `secrets-check` always run. Widget shards, the Rust lanes (`rust-ticks-tests` for the tick engine and `rust-workspace`) and Electron desktop gate on the `changed-surfaces` classifier.
 
 ## Commits and pull requests
 

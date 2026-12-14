@@ -10,6 +10,10 @@ description = "High-performance tick-level backtesting simulator for FlintTrade 
 license = { text = "AGPL-3.0" }
 
 [tool.maturin]
+# The engine is flinttrade-backtest (crates/backtest) and these bindings are
+# flinttrade-backtest-py (crates/backtest-py), both in the root Cargo
+# workspace with its one Cargo.lock and rust-toolchain.toml.
+manifest-path = "../../../crates/backtest-py/Cargo.toml"
 features = ["extension-module"]
 python-source = "python"
 module-name = "tick_engine"

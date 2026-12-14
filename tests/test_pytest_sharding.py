@@ -247,13 +247,16 @@ def test_randomisation_and_xdist_keep_consistent_shard_collection(shard_project:
     )
     assert set(another_seed) == set(shard_nodeids)
     assert another_seed != shard_nodeids
+    # Load xdist by its installed entry-point name, as an autoloaded run does:
+    # pytest-randomly only registers its seed hand-off to xdist workers when a
+    # plugin named "xdist" is present, and from 5.1 workers always read it.
     result = _run_pytest(
         shard_project,
         *shard_args,
         "-n",
         "2",
         "-q",
-        plugins=("pytest_randomly", "xdist.plugin"),
+        plugins=("pytest_randomly", "xdist"),
     )
     assert result.returncode == pytest.ExitCode.OK, result.stdout
     assert f"{len(shard_nodeids)} passed" in result.stdout

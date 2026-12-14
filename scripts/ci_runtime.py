@@ -72,11 +72,15 @@ def verify(tool: str, expected: str, output: Path | None) -> int:
 
 
 def native_inputs() -> dict:
-    crate = ROOT / "packages/core/ticks"
-    paths = [crate / name for name in ["Cargo.toml", "Cargo.lock", "pyproject.toml"]]
-    paths += sorted((crate / "src").rglob("*.rs"))
-    paths += sorted((crate / "python").rglob("*.py"))
-    return {"files": {p.relative_to(crate).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths},
+    # The tick engine is flinttrade-backtest-py over flinttrade-backtest and
+    # flinttrade-core in the root Cargo workspace, built by packages/core/ticks.
+    package = ROOT / "packages/core/ticks"
+    paths = [ROOT / name for name in ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "packages/core/ticks/pyproject.toml"]]
+    for crate in ("core", "backtest", "backtest-py"):
+        paths.append(ROOT / "crates" / crate / "Cargo.toml")
+        paths += sorted((ROOT / "crates" / crate / "src").rglob("*.rs"))
+    paths += sorted((package / "python").rglob("*.py"))
+    return {"files": {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths},
             "uv_lock_sha256": hashlib.sha256((ROOT / "uv.lock").read_bytes()).hexdigest(),
             "builder_constraint_sha256": hashlib.sha256((ROOT / "tools/acceptance/native-build.txt").read_bytes()).hexdigest()}
 
@@ -88,7 +92,7 @@ def native_admission(inputs: Path, wheel: Path) -> None:
     if os.environ.get("HOME") != "/run/test/home":
         raise RuntimeError("Authorised isolated runner required")
     paths = [ROOT / "scripts/ci_runtime.py",
-             *[ROOT / "packages/core/ticks" / name for name in native_inputs()["files"]],
+             *[ROOT / name for name in native_inputs()["files"]],
              ROOT / "uv.lock", ROOT / "tools/acceptance/native-build.txt",
              ROOT / ".venv/pyvenv.cfg", inputs, wheel]
     for path in paths:

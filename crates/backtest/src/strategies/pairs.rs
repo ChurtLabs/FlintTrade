@@ -20,8 +20,7 @@
 //! print(result)
 //! ```
 
-use pyo3::prelude::*;
-
+use crate::errors::EngineError;
 use crate::metrics::{
     avg_win_loss_ratio, max_consecutive_streaks, max_drawdown_frac, omega_ratio, payoff_ratio,
     recovery_factor, sharpe_ratio, sortino_ratio, sqn,
@@ -47,7 +46,6 @@ pub trait Strategy {
 /// Maintains a rolling window of prices for both legs and computes the
 /// hedge ratio via simple linear regression. The Z-score of the residual
 /// series triggers entries and exits.
-#[pyclass]
 pub struct PairsStrategy {
     /// Display name / identifier.
     name: String,
@@ -76,10 +74,7 @@ pub struct PairsStrategy {
     hedge_ratio: f64,
 }
 
-#[pymethods]
 impl PairsStrategy {
-    #[new]
-    #[pyo3(signature = (name, entry_z=2.0, exit_z=0.5, lookback=20, lot_size=1.0, commission=20.0, slippage_pct=0.001))]
     pub fn new(
         name: String,
         entry_z: f64,
@@ -116,18 +111,16 @@ impl PairsStrategy {
         leg1_bars: Vec<[f64; 6]>,
         leg2_bars: Vec<[f64; 6]>,
         initial_capital: f64,
-    ) -> PyResult<BacktestResult> {
+    ) -> Result<BacktestResult, EngineError> {
         if leg1_bars.len() != leg2_bars.len() {
-            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+            return Err(EngineError::invalid_input(format!(
                 "leg1_bars ({}) and leg2_bars ({}) must have equal length",
                 leg1_bars.len(),
                 leg2_bars.len()
             )));
         }
         if leg1_bars.is_empty() {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "bar lists cannot be empty",
-            ));
+            return Err(EngineError::invalid_input("bar lists cannot be empty"));
         }
 
         let n = leg1_bars.len();
@@ -236,15 +229,21 @@ impl PairsStrategy {
         })
     }
 
-    fn __repr__(&self) -> String {
-        format!(
-            "PairsStrategy(name='{}', entry_z={:.1}, exit_z={:.1}, lookback={})",
-            self.name, self.entry_z, self.exit_z, self.lookback
-        )
+    /// Entry Z-score threshold.
+    pub fn entry_z(&self) -> f64 {
+        self.entry_z
     }
-}
 
-impl PairsStrategy {
+    /// Exit Z-score threshold.
+    pub fn exit_z(&self) -> f64 {
+        self.exit_z
+    }
+
+    /// Lookback window in bars.
+    pub fn lookback(&self) -> usize {
+        self.lookback
+    }
+
     fn reset_state(&mut self) {
         self.leg1_prices.clear();
         self.leg2_prices.clear();
