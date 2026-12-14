@@ -218,7 +218,8 @@ exit 0
       try {
         const result = runBootstrap(development);
         expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(68);
-        expect(result.stderr).toContain("native wheel source mismatch (flinttrade-native)");
+        // Both wheels build from the shared core crate, so both are refused.
+        expect(result.stderr).toContain("native wheel source mismatch (flinttrade-ticks, flinttrade-native)");
         expect(result.stderr).toContain(
           "FlintTrade install is broken: the app's Rust extensions do not match the FlintTrade release it runs.",
         );
