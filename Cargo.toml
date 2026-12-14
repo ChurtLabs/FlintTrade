@@ -47,6 +47,11 @@ todo = "deny"
 unimplemented = "deny"
 print_stdout = "warn"
 
+# DuckDB is C++ built from source by flinttrade-store; without debug info its
+# objects are a fraction of the size, which keeps local and CI builds small.
+[profile.dev.package.libduckdb-sys]
+debug = false
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

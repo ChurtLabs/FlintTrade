@@ -7,53 +7,14 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
 
 use flinttrade_store::databases::{self, Engine, Row, SchemaObject};
-use flinttrade_store::{Database, DatabaseError, Workspace, WorkspaceLease};
+use flinttrade_store::{Database, DatabaseError};
+
+mod common;
+use common::{Sample, recorded_counts, sample, tree};
 use rusqlite::Connection;
 use rusqlite::types::Value;
-
-fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/workspace")
-}
-
-fn copy_tree(from: &Path, to: &Path) {
-    fs::create_dir_all(to).expect("mkdir");
-    for entry in fs::read_dir(from).expect("read_dir") {
-        let entry = entry.expect("entry");
-        let target = to.join(entry.file_name());
-        if entry.file_type().expect("type").is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else {
-            fs::copy(entry.path(), &target).expect("copy");
-        }
-    }
-}
-
-/// A private copy of the sample workspace and its lease.
-struct Sample {
-    _dir: tempfile::TempDir,
-    root: PathBuf,
-    lease: WorkspaceLease,
-}
-
-fn sample() -> Sample {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let root = dir.path().join("workspace");
-    copy_tree(&fixtures().join("sample"), &root);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).expect("chmod");
-    }
-    let lease = WorkspaceLease::acquire(&Workspace::at(&root).expect("workspace")).expect("lease");
-    Sample {
-        _dir: dir,
-        root,
-        lease,
-    }
-}
 
 fn sqlite_files() -> Vec<&'static databases::KnownDatabase> {
     databases::catalogue()
@@ -92,9 +53,7 @@ fn dump(database: &Database) -> Dump {
 #[test]
 fn every_sqlite_file_opens_with_its_owners_checks_and_reads_back_whole() {
     let sample = sample();
-    let counts: BTreeMap<String, BTreeMap<String, usize>> =
-        serde_json::from_str(&fs::read_to_string(fixtures().join("rows.json")).expect("rows.json"))
-            .expect("rows.json parses");
+    let counts = recorded_counts();
     let files = sqlite_files();
     assert!(files.len() >= 30, "{} SQLite files", files.len());
     for known in files {
@@ -278,26 +237,12 @@ fn unknown_missing_and_duckdb_files_are_refused() {
 }
 
 /// Every file under `root` and its bytes.
-fn tree(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
-    let mut files = BTreeMap::new();
-    let mut pending = vec![root.to_path_buf()];
-    while let Some(dir) = pending.pop() {
-        for entry in fs::read_dir(&dir).expect("read_dir") {
-            let path = entry.expect("entry").path();
-            if path.is_dir() {
-                pending.push(path);
-            } else {
-                files.insert(path.clone(), fs::read(&path).expect("read"));
-            }
-        }
-    }
-    files
-}
 
 #[test]
 fn checking_a_workspace_reports_every_database_and_writes_nothing() {
     use databases::Finding;
 
+    let counts = recorded_counts();
     let sample = sample();
     Connection::open(sample.root.join("security.db"))
         .expect("open")
@@ -307,6 +252,10 @@ fn checking_a_workspace_reports_every_database_and_writes_nothing() {
         .expect("create")
         .execute_batch("CREATE TABLE note (body TEXT)")
         .expect("unknown database");
+    duckdb::Connection::open(sample.root.join("shortcuts.duckdb"))
+        .expect("open shortcuts")
+        .execute_batch("CREATE TABLE extra (a INTEGER)")
+        .expect("add a table");
     fs::write(
         sample.root.join("credentials.db"),
         b"SQLite format 3\0 stand-in",
@@ -327,16 +276,25 @@ fn checking_a_workspace_reports_every_database_and_writes_nothing() {
     for known in databases::catalogue() {
         let finding = &findings[&known.sample];
         match (known.engine, known.sample.as_str()) {
-            (Engine::Duckdb, _) => assert_eq!(finding, &Finding::DuckdbNotChecked),
+            (Engine::Duckdb, "shortcuts.duckdb") => assert!(
+                matches!(finding, Finding::Refused { code: "store_database_schema_mismatch", detail }
+                    if detail.contains("table extra is not expected")),
+                "{finding:?}"
+            ),
             (Engine::Sqlite, "security.db") => assert!(
                 matches!(finding, Finding::Refused { code: "store_database_schema_mismatch", detail }
                     if detail.contains("table security_ip_bans is missing")),
                 "{finding:?}"
             ),
-            (Engine::Sqlite, path) => {
-                assert!(
-                    matches!(finding, Finding::Matches { .. }),
-                    "{path}: {finding:?}"
+            (_, path) => {
+                let expected = &counts[path];
+                assert_eq!(
+                    finding,
+                    &Finding::Matches {
+                        tables: expected.len(),
+                        rows: expected.values().sum(),
+                    },
+                    "{path}"
                 );
             }
         }
