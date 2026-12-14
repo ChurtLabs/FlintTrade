@@ -71,6 +71,11 @@ jobs:
         with:
           python-version: "3.14"
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      # `uv run` below builds flinttrade-native and flinttrade-ticks with
+      # maturin at the same time. Install the pinned toolchain first, or their
+      # two rustup installs race over the same download and the build fails.
+      - name: Install the pinned Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install
       - name: Propagate the bumped version across the release contract
         run: |
           set -euo pipefail
