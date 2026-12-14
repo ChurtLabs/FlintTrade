@@ -1,4 +1,5 @@
-//! `flinttrade-store`: take, list, check and restore workspace snapshots.
+//! `flinttrade-store`: take, list, check and restore workspace snapshots,
+//! and check a workspace's databases.
 //!
 //! Stop FlintTrade first: every command claims the workspace the way the
 //! backend does and refuses while anything else is using it. This command
@@ -10,12 +11,13 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use flinttrade_store::databases::{self, Finding};
 use flinttrade_store::{Snapshot, Workspace, WorkspaceLease};
 
 #[derive(Parser)]
 #[command(
     name = "flinttrade-store",
-    about = "Take, list, check and restore FlintTrade workspace snapshots"
+    about = "Take, list, check and restore FlintTrade workspace snapshots, and check a workspace's databases"
 )]
 struct Cli {
     /// The workspace to use; by default the one the backend would use.
@@ -46,12 +48,15 @@ enum Command {
         /// The snapshot's name, as `list` shows it.
         name: String,
     },
+    /// Check every database in the workspace against the schemas FlintTrade
+    /// writes, read-only. Best run on a copy of the workspace.
+    Check,
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match run(cli) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => code,
         Err(error) => {
             eprintln!("flinttrade-store: {error}");
             ExitCode::FAILURE
@@ -59,7 +64,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
+fn run(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
     let workspace = match cli.workspace {
         Some(path) => Workspace::at(path)?,
         None => Workspace::resolve()?,
@@ -95,6 +100,31 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 );
             }
         }
+        Command::Check => return Ok(check(&lease)?),
     }
-    Ok(())
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Print one line per database file; fail when the store would refuse any.
+fn check(lease: &WorkspaceLease) -> Result<ExitCode, databases::DatabaseError> {
+    let mut failed = 0;
+    for (path, finding) in databases::check_workspace(lease)? {
+        match finding {
+            Finding::Matches { tables, rows } => {
+                println!("ok       {path}\t{tables} tables, {rows} rows");
+            }
+            Finding::Refused { code, detail } => {
+                failed += 1;
+                println!("refused  {path}\t{code}: {detail}");
+            }
+            Finding::DuckdbNotChecked => println!("duckdb   {path}\tknown, not checked yet"),
+            Finding::Vault => println!("vault    {path}\tchecked when opened with its password"),
+            Finding::Unknown => println!("unknown  {path}\tnot a database FlintTrade keeps today"),
+        }
+    }
+    Ok(if failed == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
 }
