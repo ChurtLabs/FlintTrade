@@ -11,6 +11,8 @@
 //!   trading glossary, in one module.
 //! - [`model`]: view models that panels draw from, such as the top bar and
 //!   the order confirmation.
+//! - [`theme`]: the desk's look as data. Five colour themes, six text
+//!   sizes, five link colours, the typefaces and the corner radii.
 //! - [`wire`]: the gateway's message types between the engine and a client.
 //!
 //! Like the core, this crate does no input or output and builds for
@@ -18,5 +20,6 @@
 
 pub mod en_in;
 pub mod model;
+pub mod theme;
 pub mod wire;
 pub mod words;
