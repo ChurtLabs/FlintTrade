@@ -661,13 +661,20 @@ def test_unavailable_inputs_cannot_carry_coerced_retirement() -> None:
 def test_calculation_has_no_io_no_authority_and_does_not_mutate_inputs() -> None:
     """Keep the risk calculation pure, authority-free and non-mutating."""
     import sys
+    import threading
 
     policy, inputs, latch = sample()
     events = []
     active = True
+    # Audit hooks see every thread in the process. Count only this thread, the
+    # one the calculation runs on, so a background thread left by an earlier
+    # test in the same worker can't be mistaken for the calculation's I/O.
+    caller = threading.get_ident()
 
     def observe(event, args):
-        if active and (event == "open" or event.startswith(("socket.", "sqlite3.", "subprocess.", "os."))):
+        if not active or threading.get_ident() != caller:
+            return
+        if event == "open" or event.startswith(("socket.", "sqlite3.", "subprocess.", "os.")):
             events.append(event)
 
     sys.addaudithook(observe)
