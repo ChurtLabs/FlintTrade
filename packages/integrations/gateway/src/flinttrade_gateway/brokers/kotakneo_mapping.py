@@ -17,14 +17,17 @@ this module does not decode the retired JSON frame protocol.
 
 from __future__ import annotations
 
+import decimal
 import math
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from typing import Any
 
+import flinttrade_native
+from flinttrade_native import tagged
+
 from flinttrade_core.broker_read_port import BrokerReadResponseInvalid
-from flinttrade_core.exceptions import BrokerError
 
 from ._native_map import (
     EXCHANGES,
@@ -295,27 +298,11 @@ def _response_number_text(
     raise BrokerReadResponseInvalid
 
 
-def _response_exchange(row: dict[str, Any], *names: str) -> str:
-    segment = _response_text(row, *names, required=True)
-    try:
-        return mapped_one(BROKER, "from_exchange", segment)
-    except BrokerValueRefused:
-        raise BrokerReadResponseInvalid from None
-
-
 def _response_identifier(row: dict[str, Any], name: str) -> str:
     value = _response_text(row, name, required=True)
     if value != value.strip() or not value.isprintable() or any(character.isspace() for character in value):
         raise BrokerReadResponseInvalid
     return value
-
-
-def _response_product(row: dict[str, Any], name: str = "prod") -> str:
-    value = _response_text(row, name, required=True)
-    try:
-        return product_from_kotak(value)
-    except BrokerValueRefused:
-        raise BrokerReadResponseInvalid from None
 
 
 def _put_present(target: dict[str, Any], name: str, value: object) -> None:
@@ -1303,112 +1290,32 @@ def kotak_attempt_state(status: object) -> str:
     }.get(status.strip().upper(), "UNKNOWN")
 
 
+def _native_read(kind: str, record: Any) -> Any:
+    """Run one Kotak Neo read in the Rust core (``flinttrade_core::brokers::kotakneo_reads``).
+
+    The record crosses as tagged JSON, so Rust sees the Python types the read
+    checks; objects it leaves alone come back as the same objects. A refusal
+    raises ``BrokerReadResponseInvalid``, as the Python read did.
+    """
+    text, objects = tagged.encode(record)
+    try:
+        answer = flinttrade_native.kotakneo_read(kind, text)
+    except ValueError as error:
+        if error.args and error.args[0] == "decimal_overflow":
+            raise decimal.Overflow([decimal.Overflow]) from None
+        raise BrokerReadResponseInvalid from None
+    return tagged.decode(answer, objects)
+
+
 def from_kotak_order(d: dict[str, Any]) -> dict[str, Any]:
     """Normalise a NEO order-report / order-history record.
 
     Both surfaces share the terse OMS vocabulary (``Order_report.md`` /
     ``Order_history.md``); history rows carry ``exchTmstp``+``dclQty`` where the
     report uses ``ordDtTm``+``dscQty``, so each field falls back across both.
+    The Rust core reads it (``flinttrade_core::brokers::kotakneo_reads``).
     """
-    d = _response_record(d)
-    # Reconcile true aliases only. Order/exchange/fill event times are distinct
-    # observations, sym may omit trdSym's series suffix, and ordSt is not the
-    # envelope's stat success flag.
-    for names in (("vldt", "ordDur"), ("exOrdId", "exchOrdId")):
-        observed = [_response_text(d, name, empty_absent=True) for name in names]
-        populated = [value for value in observed if value is not _MISSING]
-        if len(set(populated)) > 1:
-            raise BrokerReadResponseInvalid from None
-    for name in ("exOrdId", "exchOrdId"):
-        value = _response_text(d, name, empty_absent=True)
-        if value is not _MISSING and value != "NA":
-            _response_identifier(d, name)
-    disclosures: list[Decimal] = []
-    for name in ("dscQty", "dclQty"):
-        number = _response_decimal(d, name, empty_absent=True)
-        if isinstance(number, Decimal):
-            if number < 0 or number != number.to_integral_value():
-                raise BrokerReadResponseInvalid from None
-            disclosures.append(number)
-    if len(set(disclosures)) > 1:
-        raise BrokerReadResponseInvalid from None
-    side = _response_text(d, "trnsTp", required=True).upper()
-    price_type = _response_text(d, "prcTp", required=True).upper()
-    broker_product = _response_text(d, "prod", required=True).upper()
-    try:
-        action = side_from_kotak(side)
-        canonical_price_type = order_type_from_kotak(price_type)
-        canonical_product = product_from_kotak(broker_product)
-    except BrokerValueRefused:
-        raise BrokerReadResponseInvalid from None
-    quantities: dict[str, Decimal] = {}
-    for name in ("qty", "fldQty"):
-        number = _response_decimal(d, name, empty_absent=True)
-        if isinstance(number, Decimal):
-            if number < 0 or number != number.to_integral_value():
-                raise BrokerReadResponseInvalid from None
-            quantities[name] = number
-    if "qty" in quantities and "fldQty" in quantities and quantities["fldQty"] > quantities["qty"]:
-        raise BrokerReadResponseInvalid from None
-    order = {
-        "orderid": _response_identifier(d, "nOrdNo"),
-        "status": _response_text(d, "ordSt", "stat", required=True),
-        "symbol": _response_text(d, "trdSym", "sym", required=True),
-        "exchange": _response_exchange(d, "exSeg"),
-        "action": action,
-        "pricetype": canonical_price_type,
-        "product": canonical_product,
-        "broker_product": broker_product,
-    }
-    order["attempt_state"] = kotak_attempt_state(order["status"])
-    if broker_product == "BO":
-        order["variety"] = "bracket"
-    elif broker_product == "CO":
-        order["variety"] = "cover"
-    if "ordGenTp" in d:
-        raw_generation = d["ordGenTp"]
-        if (type(raw_generation) is not str or raw_generation != raw_generation.strip()
-                or not raw_generation.isprintable()):
-            raise BrokerReadResponseInvalid
-        generation = raw_generation.upper()
-        if generation not in {"", "NA", "--", "AMO"}:
-            raise BrokerReadResponseInvalid
-        order["amo"] = generation == "AMO"
-        if broker_product not in {"BO", "CO"}:
-            order["variety"] = "amo" if order["amo"] else "regular"
-    for field, value in {
-        "timestamp": _response_text(d, "ordDtTm", "exchTmstp", "flDtTm", empty_absent=True),
-        "validity": _response_text(d, "vldt", "ordDur", empty_absent=True),
-        "disclosed_quantity": _response_number_text(d, "dscQty", "dclQty", empty_absent=True),
-        "tag": _response_text(d, "GuiOrdId"),
-        "correlation_id": _response_text(d, "GuiOrdId"),
-        "broker_account_id": _response_text(d, "actId", "accountId"),
-        "broker_exchange_segment": _response_text(d, "exSeg"),
-        "created_at": _response_text(d, "ordDtTm"),
-        "updated_at": _response_text(d, "flDtTm"),
-        "exchange_time": _response_text(d, "exchTmstp"),
-    }.items():
-        _put_present(order, field, value)
-    rejection = _response_text(d, "rejRsn")
-    if rejection is not _MISSING:
-        order["rejection_reason"] = "" if rejection in {"--", "NA"} else rejection
-    exchange_order_id = _response_text(d, "exOrdId", "exchOrdId", empty_absent=True)
-    if exchange_order_id is not _MISSING:
-        order["exchange_order_id"] = "" if exchange_order_id == "NA" else exchange_order_id
-    for field, source_field in {
-        "quantity": "qty",
-        "filled_quantity": "fldQty",
-        "price": "prc",
-        "trigger_price": "trgPrc",
-        "average_price": "avgPrc",
-    }.items():
-        _put_present(order, field, _response_number_text(d, source_field, empty_absent=True))
-    order["broker_fields"] = _broker_fields(d, (
-        "nOrdNo", "exOrdId", "exchOrdId", "actId", "accountId", "usrId", "brkClnt", "GuiOrdId", "exSeg",
-        "ordDtTm", "ordEntTm", "exCfmTm", "exchTmstp", "flDtTm", "flDt", "flTm", "exTm",
-        "hsUpTm", "updRecvTm", "boeSec", "uSec", "ordGenTp", "qty", "fldQty", "prod", "prcTp", "tok",
-    ))
-    return order
+    return _native_read("order", d)
 
 
 def order_history_rows(resp: Any) -> list[dict[str, Any]]:
@@ -1416,18 +1323,10 @@ def order_history_rows(resp: Any) -> list[dict[str, Any]]:
 
     The SDK returns ``{"data": {"stat": "Ok", "stCode": 200, "data": [rows]}}``
     (``Order_history.md``); some gateway builds skip the outer wrapper. Rows are
-    the order's state transitions, OMS-newest-first.
+    the order's state transitions, OMS-newest-first. Any envelope the facade
+    would refuse, or a provider rejection, raises ``BrokerReadResponseInvalid``.
     """
-    try:
-        envelope = validate_read_envelope(resp, operation="order_history")
-    except BrokerError:
-        # The helper's standalone contract is response validation. The actual
-        # facade/adapter validate first and retain typed session/provider errors.
-        raise BrokerReadResponseInvalid from None
-    rows = envelope["data"]
-    if type(rows) is dict:
-        rows = rows["data"]
-    return [_response_record(row) for row in rows]
+    return _native_read("order_history", resp)
 
 
 def _broker_fields(row: dict[str, Any], names: tuple[str, ...]) -> dict[str, Any]:
@@ -1453,30 +1352,6 @@ def _broker_fields(row: dict[str, Any], names: tuple[str, ...]) -> dict[str, Any
     return {name: detached(row[name]) for name in names if name in row}
 
 
-_ACCOUNT_FIELDS = ("actId", "usrId")
-
-
-def _response_account(row: dict[str, Any], expected: str | None) -> str | None:
-    """Validate every supplied account/client alias before optional projection."""
-    values = [_response_identifier(row, name) for name in _ACCOUNT_FIELDS if name in row]
-    if expected is not None:
-        expected = _response_identifier({"account": expected}, "account")
-    if not values:
-        return None
-    if any(value != values[0] for value in values) or expected is not None and values[0] != expected:
-        raise BrokerReadResponseInvalid from None
-    return values[0]
-
-
-_TRADE_FIELDS = (
-    "nOrdNo", "flId", "flLeg", "exOrdId", "exSeg", "trdSym", "sym", "trnsTp", "prod", "rptTp",
-    "fldQty", "qty", "avgPrc", "flPrc", "tok", "actId", "usrId", "flDt", "flTm", "exTm", "flDtTm",
-    "ordDtTm", "hsUpTm", "updRecvTm", "boeSec", "uSec", "lotSz", "brdLtQty", "multiplier",
-    "genNum", "genDen", "prcNum", "prcDen", "precision", "it", "optTp", "exp", "expDt", "stkPrc",
-    "prcTp", "ordDur", "ordGenTp", "GuiOrdId", "prc",
-)
-
-
 def from_kotak_trade(d: dict[str, Any], *, order_evidence: list[dict] | None = None,
                     expected_account_id: str | None = None) -> dict[str, Any]:
     """Preserve day-fill observations; qty/avgPrc are not order/fill aliases.
@@ -1498,84 +1373,7 @@ def from_kotak_trade(d: dict[str, Any], *, order_evidence: list[dict] | None = N
         BrokerReadResponseInvalid: Supplied evidence is malformed, conflicts,
             or identifies a different account or exact order instrument.
     """
-    d = _response_record(d)
-    account = _response_account(d, expected_account_id)
-    side = _response_text(d, "trnsTp", required=True).upper()
-    try:
-        action = side_from_kotak(side)
-    except BrokerValueRefused:
-        raise BrokerReadResponseInvalid from None
-    if "rptTp" in d and _response_text(d, "rptTp", required=True) != "fill":
-        raise BrokerReadResponseInvalid from None
-    for name in ("fldQty", "qty", "flLeg", "lotSz", "brdLtQty", "precision", "updRecvTm", "boeSec", "uSec"):
-        if name in d:
-            number = _response_decimal(d, name, required=True)
-            if number < 0 or number != number.to_integral_value() or name == "fldQty" and number == 0:
-                raise BrokerReadResponseInvalid from None
-    for name in ("avgPrc", "flPrc", "multiplier", "genNum", "genDen", "prcNum", "prcDen", "stkPrc"):
-        if name in d and _response_decimal(d, name, required=True) < 0:
-            raise BrokerReadResponseInvalid from None
-    trade = {
-        "orderid": _response_identifier(d, "nOrdNo"),
-        "symbol": _response_text(d, "trdSym", "sym", required=True),
-        "exchange": _response_exchange(d, "exSeg"),
-        "action": action,
-        "quantity": _response_number_text(d, "fldQty", required=True),
-        "price": _response_number_text(d, "avgPrc", "flPrc", required=True),
-        "product": _response_product(d),
-        "timestamp": _response_text(d, "flDtTm", "exTm", required=True),
-        "broker_exchange_segment": _response_text(d, "exSeg", required=True),
-        "broker_product_type": _response_text(d, "prod", required=True),
-    }
-    for target, source in (("fill_id", "flId"), ("exchange_order_id", "exOrdId")):
-        if source in d:
-            trade[target] = _response_identifier(d, source)
-    if "flLeg" in d:
-        trade["fill_leg"] = _response_number_text(d, "flLeg", required=True)
-    if account is not None:
-        trade["broker_account_id"] = account
-    for target, source in (
-        ("trade_date", "flDt"), ("fill_time", "flTm"),
-        ("exchange_time", "exTm"), ("created_at", "ordDtTm"), ("updated_at", "hsUpTm"),
-    ):
-        _put_present(trade, target, _response_text(d, source, empty_absent=True))
-    if "tok" in d and d["tok"] != "":
-        try:
-            trade["instrument_id"] = canonical_instrument_token(d["tok"])
-        except KotakNeoMappingError:
-            raise BrokerReadResponseInvalid from None
-    trade["broker_fields"] = _broker_fields(d, _TRADE_FIELDS)
-    if order_evidence is not None:
-        if type(order_evidence) is not list:
-            raise BrokerReadResponseInvalid from None
-        matches = []
-        for item in order_evidence:
-            row = _response_record(item)
-            if _response_identifier(row, "nOrdNo") == trade["orderid"]:
-                matches.append(row)
-        if len(matches) > 1:
-            raise BrokerReadResponseInvalid from None
-        if matches:
-            row = matches[0]
-            if (_response_text(row, "exSeg", required=True) != trade["broker_exchange_segment"]
-                    or _response_text(row, "trdSym", required=True) != trade["symbol"]):
-                raise BrokerReadResponseInvalid from None
-            join_account = expected_account_id if expected_account_id is not None else account
-            observed_account = _response_account(row, join_account)
-            if observed_account is not None and join_account is None:
-                raise BrokerReadResponseInvalid from None
-            if "prod" in row and row["prod"] not in ("", None) and row["prod"] != trade["broker_product_type"]:
-                raise BrokerReadResponseInvalid from None
-            try:
-                token = canonical_instrument_token(row.get("tok"))
-            except KotakNeoMappingError:
-                raise BrokerReadResponseInvalid from None
-            if trade.get("instrument_id", token) != token:
-                raise BrokerReadResponseInvalid from None
-            trade["instrument_id"] = token
-            trade["instrument_resolution"] = {"source": "same_order_report", "broker_fields": _broker_fields(
-                row, ("nOrdNo", "trdSym", "exSeg", "tok", "prod", *_ACCOUNT_FIELDS))}
-    return trade
+    return _native_read("trade", [d, order_evidence, expected_account_id])
 
 
 def _ratio(num: Any, den: Any) -> float:
@@ -1589,20 +1387,6 @@ def _ratio(num: Any, den: Any) -> float:
 def _fmt_qty(value: float) -> str:
     """Format a quantity as an integer string (positions are whole units)."""
     return str(int(round(value)))
-
-
-def _kotak_open_future(symbol: str, exchange: str) -> bool:
-    """True for a future, not an option or an equity line.
-
-    Neo has no settlement price. The open-leg average is the net-worth
-    fallback, so only this row is marked ``mark_source`` ``fallback``.
-    """
-    compact = "".join(symbol.strip().upper().split())
-    if any(character.isdigit() for character in compact) and compact.endswith(("CE", "PE")):
-        return False
-    if compact.endswith("FUT"):
-        return True
-    return exchange.strip().upper() in {"NFO", "BFO", "MCX", "CDS"}
 
 
 def from_kotak_position(d: dict[str, Any]) -> dict[str, Any]:
@@ -1637,81 +1421,7 @@ def from_kotak_position(d: dict[str, Any]) -> dict[str, Any]:
     carry average when the open leg is carry-forward. That average is not the
     daily settlement, so a carried future can recount MTM already in the ledger.
     """
-    d = _response_record(d)
-    quantity_names = ("cfBuyQty", "flBuyQty", "cfSellQty", "flSellQty")
-    quantities = {name: _response_decimal(d, name, required=True) for name in quantity_names}
-    if any(number < 0 or number != number.to_integral_value() for number in quantities.values()):
-        raise BrokerReadResponseInvalid
-    buy_qty = quantities["cfBuyQty"] + quantities["flBuyQty"]
-    sell_qty = quantities["cfSellQty"] + quantities["flSellQty"]
-    net_qty = buy_qty - sell_qty
-    position: dict[str, Any] = {
-        "symbol": _response_text(d, "trdSym", "sym", required=True),
-        "exchange": _response_exchange(d, "exSeg"),
-        "product": _response_product(d),
-        "quantity": str(int(net_qty)),
-        "buy_quantity": str(int(buy_qty)),
-        "sell_quantity": str(int(sell_qty)),
-        "day_buy_quantity": str(int(quantities["flBuyQty"])),
-        "day_sell_quantity": str(int(quantities["flSellQty"])),
-        "carry_forward_buy_quantity": str(int(quantities["cfBuyQty"])),
-        "carry_forward_sell_quantity": str(int(quantities["cfSellQty"])),
-    }
-    amount_names = ("cfBuyAmt", "buyAmt", "cfSellAmt", "sellAmt")
-    amounts = {name: _response_decimal(d, name) for name in amount_names}
-    if not all(value is not _MISSING for value in amounts.values()):
-        return position
-    quantity_amount_pairs = (
-        (quantities["cfBuyQty"], amounts["cfBuyAmt"]),
-        (quantities["flBuyQty"], amounts["buyAmt"]),
-        (quantities["cfSellQty"], amounts["cfSellAmt"]),
-        (quantities["flSellQty"], amounts["sellAmt"]),
-    )
-    if any(amount < 0 or (quantity == 0 and amount != 0) for quantity, amount in quantity_amount_pairs):
-        raise BrokerReadResponseInvalid
-    factor_names = ("genNum", "genDen", "prcNum", "prcDen", "multiplier", "precision")
-    factors = {name: _response_decimal(d, name) for name in factor_names}
-    if not all(value is not _MISSING for value in factors.values()):
-        return position
-    if any(factors[name] <= 0 for name in ("genNum", "genDen", "prcNum", "prcDen", "multiplier")):
-        raise BrokerReadResponseInvalid
-    precision_value = factors["precision"]
-    if precision_value != precision_value.to_integral_value() or not 0 <= precision_value <= 8:
-        raise BrokerReadResponseInvalid
-    precision = int(precision_value)
-    unit_factor = (
-        factors["multiplier"]
-        * factors["genNum"]
-        / factors["genDen"]
-        * factors["prcNum"]
-        / factors["prcDen"]
-    )
-    if not unit_factor.is_finite() or unit_factor == 0:
-        raise BrokerReadResponseInvalid
-    buy_amount = amounts["cfBuyAmt"] + amounts["buyAmt"]
-    sell_amount = amounts["cfSellAmt"] + amounts["sellAmt"]
-    if (buy_qty == 0 and buy_amount != 0) or (sell_qty == 0 and sell_amount != 0):
-        raise BrokerReadResponseInvalid
-    buy_avg = buy_amount / (buy_qty * unit_factor) if buy_qty else Decimal(0)
-    sell_avg = sell_amount / (sell_qty * unit_factor) if sell_qty else Decimal(0)
-    average = buy_avg if buy_qty > sell_qty else sell_avg if sell_qty > buy_qty else Decimal(0)
-    realised = min(buy_qty, sell_qty) * (sell_avg - buy_avg) * unit_factor
-    if not realised:
-        realised = Decimal(0)
-    position.update(
-        {
-            "average_price": f"{average:.{precision}f}",
-            "pnl": f"{realised:.2f}",
-            "buy_avg": f"{buy_avg:.{precision}f}",
-            "sell_avg": f"{sell_avg:.{precision}f}",
-            "accounting_complete": True,
-        }
-    )
-    # The open-leg average is not the daily settlement. An open future is
-    # marked approximate. Do not use upldPrc or carried value ÷ qty yet.
-    if net_qty != 0 and _kotak_open_future(str(position["symbol"]), str(position["exchange"])):
-        position["mark_source"] = "fallback"
-    return position
+    return _native_read("position", d)
 
 
 def from_kotak_holding(d: dict[str, Any]) -> dict[str, Any]:
@@ -1722,19 +1432,7 @@ def from_kotak_holding(d: dict[str, Any]) -> dict[str, Any]:
     the previous-day close, so it is surfaced only as ``close_price``. A live
     quote must supply LTP; aggregate ``mktValue`` is never treated as a price.
     """
-    d = _response_record(d)
-    holding = {
-        "symbol": _response_text(d, "displaySymbol", "symbol", "trdSym", required=True),
-        "exchange": _response_exchange(d, "exchangeSegment", "exSeg"),
-        "quantity": _response_number_text(d, "quantity", "sellableQuantity", required=True),
-    }
-    for field, value in {
-        "average_price": _response_number_text(d, "averagePrice", "avgPrc"),
-        "close_price": _response_number_text(d, "closingPrice"),
-        "pnl": _response_number_text(d, "unrealisedGainLoss", "pnl"),
-    }.items():
-        _put_present(holding, field, value)
-    return holding
+    return _native_read("holding", d)
 
 
 def from_kotak_scrip(rec: dict[str, Any]) -> dict[str, Any]:
@@ -1818,49 +1516,7 @@ def to_limits_params(segment: str = "ALL", exchange: str = "ALL", product: str =
 
 def from_kotak_margin(resp: dict[str, Any]) -> dict[str, Any]:
     """Normalise a NEO ``margin_required`` response into FlintTrade margin fields."""
-    envelope = _response_record(resp)
-    data = _response_record(envelope.get("data"))
-    status = _response_text(data, "stat", required=True)
-    status_code = data.get("stCode")
-    if status.lower() != "ok" or isinstance(status_code, bool) or type(status_code) is not int:
-        raise BrokerReadResponseInvalid
-    if status_code != 200:
-        raise BrokerReadResponseInvalid
-    order_margin = _response_decimal(data, "ordMrgn", required=True)
-    additional_margin = _response_decimal(data, "reqdMrgn", required=True)
-    available_cash = _response_decimal(data, "avlCash", required=True)
-    insufficient = _response_decimal(data, "insufFund", required=True)
-    if any(number < 0 for number in (order_margin, additional_margin, available_cash, insufficient)):
-        raise BrokerReadResponseInvalid
-    rms_validated = _response_text(data, "rmsVldtd", required=True)
-    if rms_validated not in {"OK", "NOT_OK"}:
-        raise BrokerReadResponseInvalid
-
-    def exact_amount(number: Decimal) -> str:
-        # Preserve cent-compatible legacy formatting, never round a finer observation.
-        integer, _, fraction = format(number, "f").partition(".")
-        return integer + "." + fraction.rstrip("0").ljust(2, "0")
-
-    result = {
-        "required_margin": exact_amount(order_margin),
-        "order_margin": exact_amount(order_margin),
-        "provider_additional_margin": exact_amount(additional_margin),
-        "available_balance": exact_amount(available_cash),
-        "insufficient_balance": exact_amount(insufficient),
-        "rms_validated": rms_validated,
-    }
-    for native, target in (
-        ("totMrgnUsd", "total_used_margin"), ("mrgnUsd", "used_margin"), ("avlMrgn", "available_margin"),
-    ):
-        if native in data:
-            optional = _response_decimal(data, native, required=True)
-            if optional < 0:
-                raise BrokerReadResponseInvalid
-            result[target] = exact_amount(optional)
-    result["broker_fields"] = _broker_fields(data, (
-        "stat", "stCode", "ordMrgn", "reqdMrgn", "avlCash", "insufFund", "rmsVldtd", "totMrgnUsd", "mrgnUsd", "avlMrgn",
-    ))
-    return result
+    return _native_read("margin", resp)
 
 
 def to_quote_tokens(resolved: list[tuple[str, str]]) -> list[dict[str, str]]:

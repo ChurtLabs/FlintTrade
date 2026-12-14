@@ -19,6 +19,8 @@ pub mod dhan_reads;
 pub mod groww;
 pub mod indmoney;
 pub mod kotakneo;
+pub mod kotakneo_reads;
+pub mod reads;
 pub mod upstox;
 pub mod wire;
 
