@@ -1,0 +1,268 @@
+{
+ "action_center.duckdb": {
+  "approval_requests": 2
+ },
+ "activity.db": {
+  "active_sessions": 2,
+  "activity_log": 2,
+  "login_activity": 2
+ },
+ "ai_sessions.sqlite": {
+  "messages": 3,
+  "messages_fts": 3,
+  "messages_fts_config": 1,
+  "messages_fts_content": 3,
+  "messages_fts_data": 5,
+  "messages_fts_docsize": 3,
+  "messages_fts_idx": 3,
+  "sessions": 1
+ },
+ "api_analyzer.duckdb": {
+  "api_calls": 2
+ },
+ "artifact-adoptions.sqlite": {
+  "events": 2,
+  "model_authority": 1,
+  "transitions": 1
+ },
+ "auth.db": {
+  "account": 1,
+  "account_session": 1,
+  "backup_codes": 8,
+  "login_attempts": 2,
+  "sqlite_sequence": 1
+ },
+ "auth_state.sqlite": {
+  "otp_requests": 1,
+  "rate_limit_events": 2,
+  "revoked_jtis": 2
+ },
+ "backtest-results/experiments.sqlite3": {
+  "accesses": 0,
+  "experiments": 1,
+  "model_authority": 1,
+  "outcomes": 1,
+  "suites": 0,
+  "trials": 1
+ },
+ "contracts/dhan.db": {
+  "_meta": 0,
+  "instruments": 3
+ },
+ "daily_pnl_state.sqlite": {
+  "daily_pnl_state": 2
+ },
+ "data/ditto_accounts.sqlite": {
+  "native_copy_accounts": 2
+ },
+ "data/expiry_tracker.duckdb": {
+  "_migrations": 2,
+  "download_metadata": 1,
+  "expired_option_chains": 4
+ },
+ "data/fii_dii.duckdb": {
+  "fii_dii_flows": 2
+ },
+ "data/flint.duckdb": {
+  "audit": 0,
+  "chart_prefs_indicators": 1,
+  "chart_prefs_layout": 1,
+  "chart_prefs_theme": 1,
+  "daily_summary": 0,
+  "flinttrade_storage_metadata": 5,
+  "history_manifests": 1,
+  "ohlcv_15m": 0,
+  "ohlcv_1d": 2,
+  "ohlcv_1h": 0,
+  "ohlcv_1m": 0,
+  "ohlcv_5m": 2,
+  "ticks": 0,
+  "trades": 1
+ },
+ "data/historify_queue.db": {
+  "historify_queue": 2,
+  "sqlite_sequence": 1
+ },
+ "emergency_intents.sqlite": {
+  "emergency_episode_targets": 0,
+  "emergency_episodes": 1,
+  "emergency_intents": 1,
+  "sqlite_sequence": 2
+ },
+ "error_log.duckdb": {
+  "error_log": 2
+ },
+ "execution-sessions/autonomy.sqlite": {
+  "commands": 1,
+  "model_authority": 1,
+  "runs": 1
+ },
+ "execution-sessions/registry.sqlite": {
+  "model_authority": 1,
+  "session_history": 1,
+  "sessions": 1
+ },
+ "execution-sessions/paper-nifty-run-01/runs.sqlite": {
+  "agent_run_events": 0,
+  "agent_runs": 1,
+  "sqlite_sequence": 0
+ },
+ "execution-sessions/paper-nifty-run-01/state.sqlite": {
+  "capital": 1,
+  "exits": 0,
+  "mtm": 0,
+  "orders": 1,
+  "pnl": 1,
+  "positions": 1,
+  "sandbox_config": 1,
+  "sandbox_migrations": 0,
+  "sqlite_sequence": 0,
+  "trades": 1
+ },
+ "journal.sqlite": {
+  "daily_notes": 1,
+  "journal_entries": 2,
+  "journal_fts": 2,
+  "journal_fts_config": 1,
+  "journal_fts_content": 2,
+  "journal_fts_data": 4,
+  "journal_fts_docsize": 2,
+  "journal_fts_idx": 2,
+  "journal_screenshots": 1,
+  "journal_tags": 3
+ },
+ "knowledge/memory.sqlite": {
+  "events": 2,
+  "metadata": 1,
+  "receipts": 0
+ },
+ "latency_log.duckdb": {
+  "latency_log": 3
+ },
+ "learning-consent/consent.sqlite": {
+  "documents": 2,
+  "events": 0
+ },
+ "operational/incidents.sqlite": {
+  "channels": 0,
+  "deliveries": 3,
+  "delivery_events": 3,
+  "incidents": 2,
+  "model_authority": 1,
+  "sqlite_sequence": 2
+ },
+ "order-lifecycle.sqlite3": {
+  "broker_order_observations": 0,
+  "dispatch_attempts": 2,
+  "dispatch_items": 0,
+  "dispatch_resolution_revisions": 0,
+  "dispatch_resolutions": 0,
+  "holding_generation_observations": 0,
+  "holding_observations": 0,
+  "ledger_health": 0,
+  "order_events": 1,
+  "orders_current": 1,
+  "pending_native_writer_manifests": 0,
+  "position_generation_observations": 0,
+  "position_observations": 0,
+  "snapshot_generation_manifests": 0,
+  "snapshot_generations": 0,
+  "sqlite_sequence": 1
+ },
+ "order_exposure_reservations.sqlite": {
+  "order_exposure_reservations": 2
+ },
+ "portfolio-evidence/evidence.sqlite": {
+  "portfolio_evidence": 2,
+  "portfolio_evidence_batches": 1
+ },
+ "post_market_reports.duckdb": {
+  "daily_reports": 1
+ },
+ "practice/exit_feed.sqlite": {
+  "grant_row": 1
+ },
+ "practice_agent_runs.sqlite": {
+  "agent_run_events": 2,
+  "agent_runs": 1,
+  "sqlite_sequence": 1
+ },
+ "protection.sqlite": {
+  "attempts": 1,
+  "grants": 1,
+  "model_authority": 1
+ },
+ "qty_freeze.duckdb": {
+  "blocked_orders": 1,
+  "freeze_limits": 6
+ },
+ "rag/flinttrade_vectors.sqlite": {
+  "collections": 1,
+  "items": 3
+ },
+ "sandbox/state.sqlite": {
+  "capital": 1,
+  "exits": 0,
+  "mtm": 0,
+  "orders": 3,
+  "pnl": 1,
+  "positions": 1,
+  "sandbox_config": 1,
+  "sandbox_migrations": 0,
+  "sqlite_sequence": 0,
+  "trades": 2
+ },
+ "screener_cache.duckdb": {
+  "stock_fundamentals": 3
+ },
+ "security.db": {
+  "mcp_tool_counters": 0,
+  "security_404s": 2,
+  "security_counters": 3,
+  "security_events": 1,
+  "security_invalid_api_keys": 1,
+  "security_ip_bans": 1,
+  "sqlite_sequence": 1
+ },
+ "service-usage/usage.sqlite": {
+  "attempts": 0,
+  "budget_history": 1,
+  "budgets": 1,
+  "metadata": 1,
+  "quota_members": 0,
+  "tariffs": 0,
+  "task_control_history": 0,
+  "task_controls": 0,
+  "task_receipts": 1
+ },
+ "shortcuts.duckdb": {
+  "shortcuts": 2
+ },
+ "ticks.duckdb": {
+  "audit": 2,
+  "daily_summary": 1,
+  "flinttrade_storage_metadata": 5,
+  "ticks": 3,
+  "trades": 2
+ },
+ "totp_auth.duckdb": {
+  "backup_codes": 10,
+  "totp_secrets": 1
+ },
+ "traffic_log.duckdb": {
+  "traffic_log": 3
+ },
+ "training-jobs.sqlite": {
+  "cancellations": 1,
+  "events": 2,
+  "jobs": 1,
+  "model_authority": 1
+ },
+ "watchlist.db": {
+  "watchlist": 3
+ },
+ "webhook_secrets.db": {
+  "webhook_nonces": 2,
+  "webhooks": 2
+ }
+}
