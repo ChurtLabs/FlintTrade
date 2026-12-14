@@ -1,0 +1,243 @@
+[
+ {
+  "adapter": "openalgo",
+  "setup": {
+   "base_url": "http://127.0.0.1:5000"
+  },
+  "normalised": "{\"base_url\":\"http://127.0.0.1:5000\"}"
+ },
+ {
+  "adapter": "openalgo",
+  "setup": {
+   "base_url": "HTTPS://Bridge.Example.IN:8443/",
+   "ws_port": 8765
+  },
+  "normalised": "{\"base_url\":\"https://bridge.example.in:8443\",\"ws_port\":8765}"
+ },
+ {
+  "adapter": "openalgo",
+  "setup": {
+   "ws_port": 1,
+   "base_url": "http://[::1]:5000"
+  },
+  "normalised": "{\"base_url\":\"http://[::1]:5000\",\"ws_port\":1}"
+ },
+ {
+  "adapter": "openalgo",
+  "setup": {
+   "base_url": "http://[2001:DB8:0:0:0:0:0:1]"
+  },
+  "normalised": "{\"base_url\":\"http://[2001:db8::1]\"}"
+ },
+ {
+  "adapter": "openalgo",
+  "setup": {
+   "base_url": "http://host.example."
+  },
+  "normalised": "{\"base_url\":\"http://host.example.\"}"
+ },
+ {
+  "adapter": "openalgo",
+  "setup": {
+   "base_url": "HTTP://Example.COM:0080/"
+  },
+  "normalised": "{\"base_url\":\"http://example.com:0080\"}"
+ },
+ {
+  "adapter": "openalgo",
+  "setup": {
+   "base_url": "https://[::FFFF:1.2.3.4]"
+  },
+  "normalised": "{\"base_url\":\"https://[::ffff:1.2.3.4]\"}"
+ },
+ {
+  "adapter": "openalgo",
+  "setup": {
+   "base_url": "http://[::ffff:0:1.2.3.4]"
+  },
+  "normalised": "{\"base_url\":\"http://[::ffff:0:102:304]\"}"
+ },
+ {
+  "adapter": "openalgo",
+  "setup": {
+   "base_url": "http://[1:0:0:2:0:0:0:3]"
+  },
+  "normalised": "{\"base_url\":\"http://[1:0:0:2::3]\"}"
+ },
+ {
+  "adapter": "openalgo",
+  "setup": {
+   "base_url": "http://[::1:2:3:4:5:6:7]"
+  },
+  "normalised": "{\"base_url\":\"http://[0:1:2:3:4:5:6:7]\"}"
+ },
+ {
+  "adapter": "openalgo",
+  "setup": {
+   "base_url": "http://[::]"
+  },
+  "normalised": "{\"base_url\":\"http://[::]\"}"
+ },
+ {
+  "adapter": "openalgo",
+  "setup": {
+   "base_url": "http://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.in"
+  },
+  "normalised": null
+ },
+ {
+  "adapter": "openalgo",
+  "setup": {
+   "base_url": "http://abcdefghi.abcdefghi.abcdefghi.abcdefghi.abcdefghi.abcdefghi.abcdefghi.abcdefghi.abcdefghi.abcdefghi.abcdefghi.abcdefghi.abcdefghi.abcdefghi.abcdefghi.abcdefghi.abcdefghi.abcdefghi.abcdefghi.abcdefghi.abcdefghi.abcdefghi.abcdefghi.abcdefghi.abcdefghi.abcdefghi"
+  },
+  "normalised": null
+ },
+ {
+  "adapter": "openalgo",
+  "setup": {
+   "base_url": "http://a-b.c-d.in:65535"
+  },
+  "normalised": "{\"base_url\":\"http://a-b.c-d.in:65535\"}"
+ },
+ {
+  "adapter": "openalgo",
+  "setup": {
+   "base_url": "http://x.in:65536"
+  },
+  "normalised": null
+ },
+ {
+  "adapter": "openalgo",
+  "setup": {
+   "base_url": "http://x.in:0"
+  },
+  "normalised": null
+ },
+ {
+  "adapter": "openalgo",
+  "setup": {
+   "base_url": "http://x.in:"
+  },
+  "normalised": null
+ },
+ {
+  "adapter": "openalgo",
+  "setup": {
+   "base_url": "http://x.in/path"
+  },
+  "normalised": null
+ },
+ {
+  "adapter": "openalgo",
+  "setup": {
+   "base_url": "http://user@x.in"
+  },
+  "normalised": null
+ },
+ {
+  "adapter": "openalgo",
+  "setup": {
+   "base_url": "http://x%41.in"
+  },
+  "normalised": null
+ },
+ {
+  "adapter": "openalgo",
+  "setup": {
+   "base_url": "ftp://x.in"
+  },
+  "normalised": null
+ },
+ {
+  "adapter": "openalgo",
+  "setup": {
+   "base_url": "http://x.in?q=1"
+  },
+  "normalised": null
+ },
+ {
+  "adapter": "openalgo",
+  "setup": {
+   "base_url": "http://-x.in"
+  },
+  "normalised": null
+ },
+ {
+  "adapter": "openalgo",
+  "setup": {
+   "base_url": "http://x..in"
+  },
+  "normalised": null
+ },
+ {
+  "adapter": "openalgo",
+  "setup": {
+   "base_url": "http://x.in",
+   "ws_port": true
+  },
+  "normalised": null
+ },
+ {
+  "adapter": "openalgo",
+  "setup": {
+   "base_url": "http://x.in",
+   "ws_port": 70000
+  },
+  "normalised": null
+ },
+ {
+  "adapter": "openalgo",
+  "setup": {
+   "base_url": "http://x.in",
+   "extra": 1
+  },
+  "normalised": null
+ },
+ {
+  "adapter": "openalgo",
+  "setup": {
+   "base_url": "http://é.in"
+  },
+  "normalised": null
+ },
+ {
+  "adapter": "openalgo",
+  "setup": {
+   "base_url": "http://[::1"
+  },
+  "normalised": null
+ },
+ {
+  "adapter": "openalgo",
+  "setup": {
+   "base_url": "http://[::1]x"
+  },
+  "normalised": null
+ },
+ {
+  "adapter": "openalgo",
+  "setup": {
+   "base_url": "http://[fe80::1%eth0]"
+  },
+  "normalised": null
+ },
+ {
+  "adapter": "openalgo",
+  "setup": {
+   "base_url": 5
+  },
+  "normalised": null
+ },
+ {
+  "adapter": "openalgo",
+  "setup": [],
+  "normalised": null
+ },
+ {
+  "adapter": "dhan",
+  "setup": {
+   "base_url": "http://127.0.0.1:5000"
+  },
+  "normalised": null
+ }
+]

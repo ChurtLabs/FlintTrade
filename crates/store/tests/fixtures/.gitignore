@@ -1,0 +1,6 @@
+# The store's test fixtures are databases on purpose; the repository-wide
+# rules that keep local databases out of git do not apply here.
+!*.db
+!*.sqlite
+!*.sqlite3
+!*.duckdb

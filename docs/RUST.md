@@ -39,7 +39,11 @@ cargo run -p flinttrade-store -- verify <name>
 cargo run -p flinttrade-store -- restore <name>
 ```
 
-The vault, every SQLite schema and the DuckDB store join the crate next, each reading and writing the files today's Python code writes, unchanged. The command moves into `flinttrade-cli` when that app lands.
+**Vault.** `flinttrade_store::vault` reads and writes `credentials.db`, the encrypted broker credential vault, exactly as `flinttrade_gateway.credentials` does: the same tables and schema checks, the same Fernet tokens (a key per row from PBKDF2-HMAC-SHA256 with 390,000 rounds, AES-128-CBC, HMAC-SHA256) holding the text `json.dumps` writes, and the same selector versions, so Rust and Python can take turns on one vault and a write from either is a stale write to the other. Opening a vault older than schema 4 first decrypts every stored credential with the password, then snapshots the workspace, then migrates in one transaction: schemas 0 and 1 are split into the accounts kept and a quarantine of rows whose identity cannot be used, byte for byte as Python splits them, schema 2 gains the account ledger and schema 3 its audit outbox. Two steps stay with the account enrolment code, which has not moved yet: upgrading a schema-3 vault with an enrolled account, and writing to an enrolled vault. The store refuses both (`credential_vault_ledger_upgrade_unsupported`, `credential_conflict`). The vault's files must be private to the user (0600 in a 0700 folder); on Windows the folder's ACL is not checked yet. Older vaults can hold a reserved bridge adapter id; it is recognised so they open, and nothing reads, writes or lists credentials under it.
+
+`scripts/record_store_fixtures/vault.py` records vaults at every schema from today's Python, with what Python makes of each, under `crates/store/tests/fixtures/vault/`; `crates/store/tests/vault.rs` checks Rust opens and migrates each one to the same rows, schema and quarantine records. `rust-written.db` there is written by the Rust tests (`FLINTTRADE_RECORD_FIXTURES=1`), and `packages/integrations/gateway/tests/test_credentials_rust_vault.py` checks Python reads it.
+
+Every other SQLite schema and the DuckDB store join the crate next, each reading and writing the files today's Python code writes, unchanged. The command moves into `flinttrade-cli` when that app lands.
 
 ## Rules
 
