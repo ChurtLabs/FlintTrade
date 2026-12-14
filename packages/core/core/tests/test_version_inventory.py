@@ -69,6 +69,9 @@ def _install_metadata(monkeypatch, root: Path, *, missing=(), direct_url=None, v
             (dist_info / "direct_url.json").write_text(direct_url, encoding="utf-8")
         distributions[name] = metadata.PathDistribution(dist_info)
     requested = []
+    # Flask's test client reads werkzeug's real version once per process. Let
+    # it do so now, before werkzeug (an inventory package) can be faked away.
+    Flask(__name__).test_client()
 
     def distribution(name):
         requested.append(name)
