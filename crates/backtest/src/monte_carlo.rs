@@ -6,7 +6,7 @@
 //!
 //! # Example
 //! ```
-//! use tick_engine::monte_carlo::{simulate, confidence_intervals};
+//! use flinttrade_backtest::monte_carlo::{simulate, confidence_intervals};
 //! use std::collections::HashMap;
 //!
 //! let daily_returns = vec![0.001, -0.002, 0.003, 0.0015, -0.001];
@@ -66,11 +66,7 @@ impl Xoshiro256 {
         // Upper 53 bits give a value in [0, 1); add 0.5 ulp so minimum is
         // ~1.1e-16 rather than 0, which avoids ln(0) in Box-Muller.
         let bits = (self.next_u64() >> 11) as f64 * (1.0 / (1u64 << 53) as f64);
-        if bits == 0.0 {
-            f64::MIN_POSITIVE
-        } else {
-            bits
-        }
+        if bits == 0.0 { f64::MIN_POSITIVE } else { bits }
     }
 
     /// Standard normal sample via Box-Muller transform.
@@ -127,7 +123,7 @@ fn std_dev(values: &[f64], mean_val: f64) -> f64 {
 ///
 /// # Example
 /// ```
-/// use tick_engine::monte_carlo::simulate;
+/// use flinttrade_backtest::monte_carlo::simulate;
 ///
 /// let returns = vec![0.001, -0.002, 0.003, 0.0015, -0.001];
 /// let paths = simulate(&returns, 500, 100).unwrap();
@@ -181,7 +177,7 @@ pub fn simulate(
 ///
 /// # Example
 /// ```
-/// use tick_engine::monte_carlo::{simulate, confidence_intervals};
+/// use flinttrade_backtest::monte_carlo::{simulate, confidence_intervals};
 ///
 /// let returns = vec![0.001, -0.002, 0.003];
 /// let paths = simulate(&returns, 200, 50).unwrap();
@@ -245,7 +241,7 @@ pub fn confidence_intervals(paths: &[Vec<f64>], levels: &[f64]) -> HashMap<Strin
 ///
 /// # Example
 /// ```
-/// use tick_engine::monte_carlo::simulate_correlated;
+/// use flinttrade_backtest::monte_carlo::simulate_correlated;
 ///
 /// let r1 = vec![0.001, 0.002, -0.001, 0.0015];
 /// let r2 = vec![-0.001, 0.003, 0.0005, -0.0005];

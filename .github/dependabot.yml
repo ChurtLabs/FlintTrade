@@ -45,9 +45,9 @@ updates:
       py-minor-patch:
         update-types: ["minor", "patch"]
 
-  # Rust/PyO3 ticks crate.
+  # The root Cargo workspace (crates/, xtask/), tick engine included.
   - package-ecosystem: "cargo"
-    directory: "/packages/core/ticks"
+    directory: "/"
     schedule:
       interval: "weekly"
       day: "thursday"

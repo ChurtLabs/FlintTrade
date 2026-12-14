@@ -123,7 +123,6 @@ qa-*.png
 /apps/*
 !/apps/desk-spike/
 /apps/desk-spike/target/
-packages/core/ticks/target/
 /target/
 
 # === Generated audit/report artefacts (CI regenerates and uploads these; never commit) ===

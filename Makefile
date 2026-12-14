@@ -130,19 +130,18 @@ dev: ## Start terminal dev server + FlintTrade backend
 # Testing and quality
 # ======================================================================
 
-test: ## Run all tests (Python + Rust ticks crate)
+test: ## Run all tests (Python + the Rust tick engine, flinttrade-backtest)
 	@# ft.py expands packages/*/*/tests in Python (no shell glob) and runs the
-	@# Rust ticks crate afterwards when cargo is present.
+	@# Rust tick engine (flinttrade-backtest) afterwards when cargo is present.
 	@"$(PYTHON)" scripts/ft.py test
 
-ticks-test: ## Run the Rust ticks-crate tests (skipped when cargo is absent)
-	@# Portable manifest path (cargo accepts forward slashes on Windows too);
-	@# guarded on cargo presence so a Python-only contributor's `make test`
+ticks-test: ## Run the Rust tick engine (flinttrade-backtest) tests (skipped when cargo is absent)
+	@# The engine is a root Cargo workspace member; guarded on cargo presence so a Python-only contributor's `make test`
 	@# does not hard-fail. A real test failure still propagates (no `|| echo`).
 	@if command -v cargo >/dev/null 2>&1; then \
-		cargo test --manifest-path packages/core/ticks/Cargo.toml; \
+		cargo test --locked -p flinttrade-backtest; \
 	else \
-		echo "cargo not found — skipping Rust ticks tests"; \
+		echo "cargo not found — skipping the Rust tick engine tests"; \
 	fi
 
 test-fast: ## Run tests, stop on first failure

@@ -45,15 +45,19 @@ jobs:
             runner: macos-14
             # One universal2 wheel per package serves Apple silicon and Intel.
             build_args: --target universal2-apple-darwin
+            rust_targets: aarch64-apple-darwin x86_64-apple-darwin
           - label: windows-x64
             runner: windows-latest
             build_args: ''
+            rust_targets: ''
           - label: linux-x64
             runner: ubuntu-26.04
             build_args: ''
+            rust_targets: ''
           - label: linux-arm64
             runner: ubuntu-26.04-arm
             build_args: ''
+            rust_targets: ''
     defaults:
       run:
         shell: bash
@@ -67,22 +71,25 @@ jobs:
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
-      # Both rust-toolchain.toml files pin the same release. The tick engine's
-      # also lists the four desktop targets, so installing from it gives the
-      # macOS leg both Apple targets. Remove any half-installed copy first: some
-      # hosted images carry one and rustup's in-place repair then fails.
+      # Both extensions build from the root Cargo workspace, pinned by the one
+      # rust-toolchain.toml. The macOS leg also needs both Apple targets for
+      # its universal2 wheels; the other legs build for their host. The targets
+      # are added here, not listed in rust-toolchain.toml, so the jobs that
+      # only build for the host never download them. Remove any half-installed
+      # copy first: some hosted images carry one and rustup's in-place repair
+      # then fails.
       - name: Install the pinned Rust toolchain and desktop targets
+        env:
+          RUST_TARGETS: ${{ matrix.rust_targets }}
         run: |
           set -euo pipefail
           channel="$(sed -n 's/^channel = "\([^"]*\)".*/\1/p' rust-toolchain.toml)"
-          ticks_channel="$(sed -n 's/^channel = "\([^"]*\)".*/\1/p' packages/core/ticks/rust-toolchain.toml)"
-          if [[ "$channel" != "$ticks_channel" ]]; then
-            echo "The workspace pins Rust $channel but the tick engine pins $ticks_channel." >&2
-            exit 1
-          fi
           rustup toolchain uninstall "$channel" || true
-          (cd packages/core/ticks && rustup toolchain install)
           rustup toolchain install
+          if [[ -n "$RUST_TARGETS" ]]; then
+            # shellcheck disable=SC2086 # a space-separated list of targets
+            rustup target add --toolchain "$channel" $RUST_TARGETS
+          fi
           rustup show active-toolchain
 
       - name: Build both wheels

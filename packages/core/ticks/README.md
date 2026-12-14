@@ -1,6 +1,6 @@
 # Tick Engine
 
-> Tick-processing engine: Rust core with Python bindings.
+> The tick engine, flinttrade-backtest, as the tick_engine Python extension module: tick-level backtests, strategies, metrics and Monte Carlo.
 
 **Part of [FlintTrade](https://github.com/ChurtLabs/FlintTrade):** Open-source self-hosted trading software for manual, automated, algorithmic, and AI-assisted workflows.
 
@@ -8,9 +8,9 @@
 
 ## Public surface
 
-- `src/lib.rs`: PyO3 module entry
-- `src/types.rs`: core Tick / Signal / BacktestResult types
-- `Cargo.toml`: crate metadata and dependencies
+- `python/tick_engine/__init__.py`: the Python module (tick_engine)
+- `../../../crates/backtest-py/src/lib.rs`: PyO3 bindings over flinttrade-backtest
+- `../../../crates/backtest/src/lib.rs`: flinttrade-backtest, the engine itself
 
 (See the source for the full surface.)
 
@@ -19,9 +19,7 @@
 This package is part of the FlintTrade monorepo. Install via the workspace from the repo root:
 
 ```bash
-uv pip install -e packages/core/ticks
-cd packages/core/ticks
-cargo test
+uv sync --frozen
 ```
 
 If you only want to use the package in isolation, the package's `pyproject.toml`,
@@ -31,8 +29,8 @@ root workspace.
 ## Tests
 
 ```bash
-cd packages/core/ticks
-cargo test
+cargo test -p flinttrade-backtest
+uv run pytest packages/core/ticks/tests -q
 ```
 
 Run one command per line. They work unchanged in bash, zsh and Windows

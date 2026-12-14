@@ -67,11 +67,25 @@ def _bundle(tmp_path: Path) -> tuple[Path, Path]:
     return source, wheels
 
 
-def test_inputs_cover_every_crate_each_wheel_builds_from() -> None:
+@pytest.mark.parametrize(
+    ("package", "directory", "bindings"),
+    [
+        ("flinttrade-ticks", "packages/core/ticks", "crates/backtest-py"),
+        ("flinttrade-native", "packages/core/native", "crates/py"),
+    ],
+)
+def test_inputs_cover_every_crate_each_wheel_builds_from(package: str, directory: str, bindings: str) -> None:
     """A change to any crate a wheel links must change that wheel's digest."""
     helper = _helper()
-    native_inputs = set(helper.PACKAGES["flinttrade-native"]["inputs"])
-    pending = [ROOT / "crates" / "py"]
+    inputs = set(helper.PACKAGES[package]["inputs"])
+    maturin = tomllib.loads((ROOT / directory / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["maturin"]
+    assert maturin["manifest-path"] == f"../../../{bindings}/Cargo.toml"
+    assert {f"{directory}/pyproject.toml", f"{directory}/python"} <= inputs
+    # One Cargo workspace builds both wheels: its manifest, lock, toolchain and
+    # Cargo configuration reach every wheel.
+    assert {"Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/config.toml"} <= inputs
+    workspace = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["dependencies"]
+    pending = [ROOT / bindings]
     seen: set[Path] = set()
     while pending:
         crate = pending.pop()
@@ -79,22 +93,14 @@ def test_inputs_cover_every_crate_each_wheel_builds_from() -> None:
             continue
         seen.add(crate)
         relative = crate.relative_to(ROOT).as_posix()
-        assert relative in native_inputs or {f"{relative}/Cargo.toml", f"{relative}/src"} <= native_inputs, relative
+        assert relative in inputs or {f"{relative}/Cargo.toml", f"{relative}/src"} <= inputs, relative
         manifest = tomllib.loads((crate / "Cargo.toml").read_text(encoding="utf-8"))
-        workspace = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["dependencies"]
         for name, spec in manifest.get("dependencies", {}).items():
             if isinstance(spec, dict) and spec.get("workspace"):
                 spec = workspace[name]
             if isinstance(spec, dict) and "path" in spec:
                 pending.append((ROOT / spec["path"]).resolve())
-        assert not (crate / "build.rs").exists() or relative in native_inputs
-    maturin = tomllib.loads((ROOT / "packages/core/native/pyproject.toml").read_text(encoding="utf-8"))["tool"][
-        "maturin"
-    ]
-    assert maturin["manifest-path"] == "../../../crates/py/Cargo.toml"
-
-    ticks = tomllib.loads((ROOT / "packages/core/ticks/Cargo.toml").read_text(encoding="utf-8"))
-    assert not [spec for spec in ticks["dependencies"].values() if isinstance(spec, dict) and "path" in spec]
+        assert not (crate / "build.rs").exists() or relative in inputs
     for details in helper.PACKAGES.values():
         for entry in details["inputs"]:
             assert (ROOT / entry).exists(), entry
@@ -115,10 +121,22 @@ def test_digest_ignores_build_output_and_line_endings(tmp_path: Path) -> None:
     lib.write_bytes(lib.read_bytes().replace(b"\n", b"\r\n"))
     assert {name: helper.inputs_digest(source, name) for name in helper.PACKAGES} == before
 
+    # flinttrade-core reaches both wheels; each binding crate reaches only its own.
     lib.write_bytes(lib.read_bytes() + b"// changed\n")
     after = {name: helper.inputs_digest(source, name) for name in helper.PACKAGES}
-    assert after["flinttrade-ticks"] == before["flinttrade-ticks"]
+    assert after["flinttrade-ticks"] != before["flinttrade-ticks"]
     assert after["flinttrade-native"] != before["flinttrade-native"]
+
+    for bindings, changed, unchanged in (
+        ("crates/backtest-py/src/lib.rs", "flinttrade-ticks", "flinttrade-native"),
+        ("crates/py/src/lib.rs", "flinttrade-native", "flinttrade-ticks"),
+    ):
+        previous = {name: helper.inputs_digest(source, name) for name in helper.PACKAGES}
+        path = source / bindings
+        path.write_bytes(path.read_bytes() + b"// changed\n")
+        current = {name: helper.inputs_digest(source, name) for name in helper.PACKAGES}
+        assert current[changed] != previous[changed]
+        assert current[unchanged] == previous[unchanged]
 
 
 def test_select_returns_the_wheels_built_from_this_source(tmp_path: Path) -> None:
@@ -137,7 +155,7 @@ def test_select_returns_the_wheels_built_from_this_source(tmp_path: Path) -> Non
 def test_select_reports_a_broken_install_when_any_wheel_comes_from_other_sources(tmp_path: Path) -> None:
     """The app runs the exact source it was built from, so a mismatch is a broken install, never a skip."""
     source, wheels = _bundle(tmp_path)
-    (source / "packages/core/ticks/src/lib.rs").write_text("// newer\n", encoding="utf-8")
+    (source / "crates/backtest/src/lib.rs").write_text("// newer\n", encoding="utf-8")
 
     result = _run("select", "--manifest", wheels / "manifest.json", "--source-root", source)
     assert result.returncode == 3
@@ -283,14 +301,29 @@ def test_docker_builds_both_extensions_without_shipping_rust() -> None:
         assert toolchain not in runtime
     assert 'python -c "import tick_engine, flinttrade_native"' in runtime
 
-    channels = {
-        tomllib.loads((ROOT / path).read_text(encoding="utf-8"))["toolchain"]["channel"]
-        for path in ("rust-toolchain.toml", "packages/core/ticks/rust-toolchain.toml")
-    }
-    assert len(channels) == 1
-    (channel,) = channels
+    channel = tomllib.loads((ROOT / "rust-toolchain.toml").read_text(encoding="utf-8"))["toolchain"]["channel"]
     assert f"FROM rust:{channel}-slim-trixie AS rust-toolchain" in dockerfile
     assert f"RUSTUP_TOOLCHAIN={channel}" in native
     ignored = (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
     for pattern in ("target", "**/target", ".venv", "**/*.so", "**/*.pyd"):
         assert pattern in ignored
+
+
+def test_one_cargo_lock_and_one_toolchain_build_every_extension() -> None:
+    """Both extensions build from the root Cargo workspace, with its one lock and toolchain file."""
+    tracked = subprocess.run(
+        ["git", "ls-files", "--", "*Cargo.lock", "*rust-toolchain.toml", "*rust-toolchain"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    # The desk spike is a separate experiment with its own lock and toolchain.
+    assert sorted(tracked) == [
+        "Cargo.lock",
+        "apps/desk-spike/Cargo.lock",
+        "apps/desk-spike/rust-toolchain.toml",
+        "rust-toolchain.toml",
+    ]
+    workspace = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]
+    assert workspace.get("exclude", []) == ["apps/desk-spike"]

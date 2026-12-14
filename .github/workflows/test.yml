@@ -130,14 +130,13 @@ jobs:
         with: { python-version: '3.14' }
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       # uv sync builds both Rust extensions (tick_engine and flinttrade_native)
-      # with maturin, and their tests fail rather than skip when one is missing.
+      # from the root Cargo workspace with maturin, and their tests fail rather than skip when one is missing.
       # Install the pinned toolchain cleanly first: some hosted images carry a
       # half-installed copy that rustup's in-place repair cannot fix.
       - name: Install the pinned Rust toolchain for the Rust extensions
         run: |
-          channel="$(sed -n 's/^channel = "\([^"]*\)".*/\1/p' packages/core/ticks/rust-toolchain.toml)"
+          channel="$(sed -n 's/^channel = "\([^"]*\)".*/\1/p' rust-toolchain.toml)"
           rustup toolchain uninstall "$channel" || true
-          (cd packages/core/ticks && rustup toolchain install)
           rustup toolchain install
           rustup show active-toolchain
       # SC-07: hash-verified install only. uv sync --frozen installs the locked
@@ -264,15 +263,14 @@ jobs:
       - if: steps.classify.outputs.python == 'true'
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       # uv sync builds both Rust extensions (tick_engine and flinttrade_native)
-      # with maturin, and their tests fail rather than skip when one is missing.
+      # from the root Cargo workspace with maturin, and their tests fail rather than skip when one is missing.
       # Install the pinned toolchain cleanly first: some hosted images carry a
       # half-installed copy that rustup's in-place repair cannot fix.
       - if: steps.classify.outputs.python == 'true'
         name: Install the pinned Rust toolchain for the Rust extensions
         run: |
-          channel="$(sed -n 's/^channel = "\([^"]*\)".*/\1/p' packages/core/ticks/rust-toolchain.toml)"
+          channel="$(sed -n 's/^channel = "\([^"]*\)".*/\1/p' rust-toolchain.toml)"
           rustup toolchain uninstall "$channel" || true
-          (cd packages/core/ticks && rustup toolchain install)
           rustup toolchain install
           rustup show active-toolchain
       - if: steps.classify.outputs.python == 'true'
@@ -339,15 +337,14 @@ jobs:
       - if: steps.classify.outputs.python == 'true'
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       # uv sync builds both Rust extensions (tick_engine and flinttrade_native)
-      # with maturin, and their tests fail rather than skip when one is missing.
+      # from the root Cargo workspace with maturin, and their tests fail rather than skip when one is missing.
       # Install the pinned toolchain cleanly first: some hosted images carry a
       # half-installed copy that rustup's in-place repair cannot fix.
       - if: steps.classify.outputs.python == 'true'
         name: Install the pinned Rust toolchain for the Rust extensions
         run: |
-          channel="$(sed -n 's/^channel = "\([^"]*\)".*/\1/p' packages/core/ticks/rust-toolchain.toml)"
+          channel="$(sed -n 's/^channel = "\([^"]*\)".*/\1/p' rust-toolchain.toml)"
           rustup toolchain uninstall "$channel" || true
-          (cd packages/core/ticks && rustup toolchain install)
           rustup toolchain install
           rustup show active-toolchain
       - if: steps.classify.outputs.python == 'true'
@@ -567,10 +564,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: python scripts/check_local.py --secrets
 
-  # The Rust ticks crate (tick-level backtest simulator) carries real unit tests
-  # that no other job runs — cargo audit (supply-chain.yml) checks advisories,
-  # not behaviour. This lane compiles and runs them. paths-ignore skips the
-  # whole workflow on doc-only pushes; on a code push this is a per-push Rust
+  # The tick engine (flinttrade-backtest, the tick-level backtest simulator)
+  # carries real unit tests; cargo audit (supply-chain.yml) checks advisories,
+  # not behaviour. The engine is plain Rust in the root workspace, so these
+  # tests need no Python; its bindings (flinttrade-backtest-py, the tick_engine
+  # module) are tested from Python in the Python lanes. The job keeps its name
+  # because it is a required status check. paths-ignore skips the whole
+  # workflow on doc-only pushes; on a code push this is a per-push Rust
   # compile, kept cheap by the cargo cache.
   rust-ticks-tests:
     needs: changed-surfaces
@@ -579,19 +579,11 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
+      - name: Install the pinned toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: packages/core/ticks
-      # PyO3 links these tests to libpython3.14. The shared-library package
-      # ships only the versioned soname; python3.14-dev adds the linker name
-      # in the interpreter library directory.
-      - name: Install the Python 3.14 linker library
-        run: sudo apt-get install -y --no-install-recommends python3.14-dev
-      - name: Test the ticks crate
-        run: cargo test --manifest-path packages/core/ticks/Cargo.toml
-        env:
-          PYO3_PYTHON: python3.14
+      - name: Test the tick engine (flinttrade-backtest)
+        run: cargo test --locked -p flinttrade-backtest
 
   # The Cargo workspace at the root (crates/, apps/, xtask/): the required
   # Rust lane from the migration plan. rust-toolchain.toml pins 1.99.0, and
