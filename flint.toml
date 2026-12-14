@@ -70,6 +70,7 @@ core = { path = "packages/core/core", lang = "python", description = "Framework,
 data = { path = "packages/core/data", lang = "python", description = "Tick storage and processing, audit logs, sandbox state" }
 historical = { path = "packages/core/historical", lang = "python", description = "Historical data download, merge, DuckDB/Parquet, free NSE data" }
 indicators = { path = "packages/core/indicators", lang = "python", description = "Pure-NumPy batch indicators (110 exports) + pure-Python streaming classes (optional Numba on 3 kernels) + Pine Script conversion" }
+native = { path = "packages/core/native", lang = "rust", description = "flinttrade-core, the Rust core, as a Python extension module during the migration (PyO3, built from crates/py)" }
 ticks = { path = "packages/core/ticks", lang = "rust", description = "High-performance tick processing engine — Rust core with Python bindings via PyO3" }
 design-system = { path = "packages/core/design-system", lang = "typescript", description = "Shared FlintTrade design tokens, primitives, motion helpers, and UI kit" }
 engine = { path = "packages/services/engine", lang = "python", description = "Strategy execution, order routing, safety layers, kill switches" }
@@ -85,7 +86,7 @@ terminal = { path = "packages/apps/terminal", lang = "react", description = "Tra
 desktop = { path = "packages/apps/desktop", lang = "typescript", description = "Electron 45 shell — verified local-source bootstrap, guardian supervision, close-to-tray runtime and four-installer delivery" }
 
 [groups]
-core = ["core", "data", "historical", "indicators", "ticks", "design-system"]
+core = ["core", "data", "historical", "indicators", "native", "ticks", "design-system"]
 services = ["engine", "screener", "backtest", "ai", "ditto", "automation", "journal"]
 integrations = ["gateway", "webhooks"]
 apps = ["terminal", "desktop"]

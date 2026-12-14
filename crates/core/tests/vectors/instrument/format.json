@@ -1,0 +1,64 @@
+{
+ "note": "Recorded by scripts/record_core_vectors/instrument.py from today's Python. Do not edit by hand.",
+ "options": [
+  {
+   "underlying": "NIFTY",
+   "expiry": "24APR25",
+   "strike": "22000.0",
+   "kind": "CE",
+   "python": "NIFTY24APR2522000CE"
+  },
+  {
+   "underlying": "USDINR",
+   "expiry": "24APR25",
+   "strike": "83.5",
+   "kind": "PE",
+   "python": "USDINR24APR2583.5PE"
+  },
+  {
+   "underlying": "nifty",
+   "expiry": "24apr25",
+   "strike": "500.0",
+   "kind": "ce",
+   "python": "NIFTY24APR25500CE"
+  },
+  {
+   "underlying": "USDINR",
+   "expiry": "28MAR24",
+   "strike": "85.5",
+   "kind": "CE",
+   "python": "USDINR28MAR2485.5CE"
+  },
+  {
+   "underlying": "BANKNIFTY",
+   "expiry": "27FEB25",
+   "strike": "45000.25",
+   "kind": "PE",
+   "python": "BANKNIFTY27FEB2545000.25PE"
+  },
+  {
+   "underlying": "CRUDEOIL",
+   "expiry": "17APR25",
+   "strike": "5000",
+   "kind": "CE",
+   "python": "CRUDEOIL17APR255000CE"
+  }
+ ],
+ "futures": [
+  {
+   "underlying": "NIFTY",
+   "expiry": "24APR25",
+   "python": "NIFTY24APR25FUT"
+  },
+  {
+   "underlying": "gold",
+   "expiry": "24apr25",
+   "python": "GOLD24APR25FUT"
+  },
+  {
+   "underlying": "CRUDEOIL",
+   "expiry": "APR25",
+   "python": "CRUDEOILAPR25FUT"
+  }
+ ]
+}

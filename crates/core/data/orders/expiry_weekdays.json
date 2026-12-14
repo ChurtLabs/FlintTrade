@@ -1,0 +1,5 @@
+{
+ "version": 1,
+ "notes": "Weekday on which each derivatives segment's contracts expire, Monday = 0. NSE derivatives expire on Tuesday and BSE derivatives on Thursday; a monthly contract expires on the last such weekday of its month, and a trading holiday moves expiry to the previous trading day. Today's Python copy is flinttrade_core.index_expiry.EXPIRY_WEEKDAY_BY_EXCHANGE.",
+ "weekdays": {"NFO": 1, "NSE_FNO": 1, "BFO": 3, "BSE_FNO": 3}
+}

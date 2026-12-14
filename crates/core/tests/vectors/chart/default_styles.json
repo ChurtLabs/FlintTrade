@@ -1,0 +1,154 @@
+[
+ {
+  "kind": "hline",
+  "style": {
+   "color": "#eab308",
+   "lineWidth": 1,
+   "lineStyle": "dashed"
+  }
+ },
+ {
+  "kind": "vline",
+  "style": {
+   "color": "#64748b",
+   "lineWidth": 1,
+   "lineStyle": "dotted"
+  }
+ },
+ {
+  "kind": "trendline",
+  "style": {
+   "color": "#3b82f6",
+   "lineWidth": 1,
+   "lineStyle": "solid"
+  }
+ },
+ {
+  "kind": "ray",
+  "style": {
+   "color": "#f97316",
+   "lineWidth": 1,
+   "lineStyle": "solid"
+  }
+ },
+ {
+  "kind": "extended_line",
+  "style": {
+   "color": "#60a5fa",
+   "lineWidth": 1,
+   "lineStyle": "solid"
+  }
+ },
+ {
+  "kind": "parallel_channel",
+  "style": {
+   "color": "#38bdf8",
+   "lineWidth": 1,
+   "lineStyle": "solid"
+  }
+ },
+ {
+  "kind": "fib",
+  "style": {
+   "color": "#38bdf8",
+   "lineWidth": 1,
+   "lineStyle": "dashed"
+  }
+ },
+ {
+  "kind": "fib_extension",
+  "style": {
+   "color": "#22c55e",
+   "lineWidth": 1,
+   "lineStyle": "dashed"
+  }
+ },
+ {
+  "kind": "long_position",
+  "style": {
+   "color": "#22c55e",
+   "lineWidth": 1,
+   "lineStyle": "dashed"
+  }
+ },
+ {
+  "kind": "short_position",
+  "style": {
+   "color": "#ef4444",
+   "lineWidth": 1,
+   "lineStyle": "dashed"
+  }
+ },
+ {
+  "kind": "rect",
+  "style": {
+   "color": "#8b5cf6",
+   "lineWidth": 1,
+   "lineStyle": "dotted"
+  }
+ },
+ {
+  "kind": "circle",
+  "style": {
+   "color": "#06b6d4",
+   "lineWidth": 1,
+   "lineStyle": "solid"
+  }
+ },
+ {
+  "kind": "brush",
+  "style": {
+   "color": "#f97316",
+   "lineWidth": 2,
+   "lineStyle": "solid"
+  }
+ },
+ {
+  "kind": "elliott_impulse",
+  "style": {
+   "color": "#facc15",
+   "lineWidth": 1,
+   "lineStyle": "solid"
+  }
+ },
+ {
+  "kind": "elliott_correction",
+  "style": {
+   "color": "#a855f7",
+   "lineWidth": 1,
+   "lineStyle": "solid"
+  }
+ },
+ {
+  "kind": "measure",
+  "style": {
+   "color": "#22c55e",
+   "lineWidth": 1,
+   "lineStyle": "dotted"
+  }
+ },
+ {
+  "kind": "text",
+  "style": {
+   "color": "#facc15",
+   "lineWidth": 1,
+   "lineStyle": "solid"
+  }
+ },
+ {
+  "kind": "callout",
+  "style": {
+   "color": "#f97316",
+   "lineWidth": 1,
+   "lineStyle": "solid"
+  }
+ },
+ {
+  "kind": "price_label",
+  "style": {
+   "color": "#38bdf8",
+   "lineWidth": 1,
+   "lineStyle": "solid"
+  }
+ }
+]

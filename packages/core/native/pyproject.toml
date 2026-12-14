@@ -1,0 +1,29 @@
+[build-system]
+requires = ["maturin>=1.16.0,<2"]
+build-backend = "maturin"
+
+[project]
+name = "flinttrade-native"
+version = "0.0.1"
+requires-python = ">=3.14"
+description = "flinttrade-core, FlintTrade's Rust core, for the Python backend during the migration (Rust/PyO3)"
+license = { text = "AGPL-3.0" }
+
+[tool.maturin]
+manifest-path = "../../../crates/py/Cargo.toml"
+features = ["extension-module"]
+python-source = "python"
+module-name = "flinttrade_native._native"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = [
+    "--import-mode=importlib",
+    "--strict-markers",
+    "-ra",
+]
+markers = [
+    "unit: fast, isolated unit test (default; runs on every commit)",
+    "integration: touches DB or mocked external services (PR gate)",
+    "slow: long-running test >1s (nightly or via --run-slow)",
+]

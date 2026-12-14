@@ -15,6 +15,7 @@ members = [
     "flinttrade-historical",
     "flinttrade-indicators",
     "flinttrade-journal",
+    "flinttrade-native",
     "flinttrade-screener",
     "flinttrade-ticks",
     "flinttrade-webhooks",
@@ -1267,6 +1268,11 @@ requires-dist = [
     { name = "flinttrade-data", editable = "packages/core/data" },
     { name = "pydantic", specifier = "==2.14.1" },
 ]
+
+[[package]]
+name = "flinttrade-native"
+version = "0.0.1"
+source = { editable = "packages/core/native" }
 
 [[package]]
 name = "flinttrade-screener"

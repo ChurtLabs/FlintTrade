@@ -1247,7 +1247,12 @@ exit 0
     const powershell = readFileSync(powershellScript, "utf8");
     const combined = `${posix}\n${powershell}`;
 
-    expect(combined).toContain("sync --frozen --all-packages --no-install-package flinttrade-ticks");
+    // The Rust extensions need a compiler, which a user's machine does not
+    // have, so the bootstrap skips them until releases ship prebuilt wheels.
+    expect(posix).toContain(
+      "sync --frozen --all-packages --no-install-package flinttrade-ticks --no-install-package flinttrade-native",
+    );
+    expect(powershell).toContain('"flinttrade-native",');
     for (const argument of ['"sync",', '"--frozen",', '"--all-packages",', '"--no-install-package",']) {
       expect(powershell).toContain(argument);
     }
