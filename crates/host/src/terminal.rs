@@ -413,20 +413,25 @@ mod tests {
     #[test]
     fn nonce_joins_every_script_without_one() {
         let (_dir, terminal) = build();
-        let html = terminal.index_html("abc").expect("html");
+        let fresh = nonce().expect("nonce");
+        let html = terminal.index_html(&fresh).expect("html");
         assert_eq!(
             html,
-            "<html><script nonce=\"abc\" type=\"module\" src=\"/assets/a.js\"></script><SCRIPT nonce=\"x\"></SCRIPT></html>"
+            format!(
+                "<html><script nonce=\"{fresh}\" type=\"module\" src=\"/assets/a.js\"></script><SCRIPT nonce=\"x\"></SCRIPT></html>"
+            )
         );
     }
 
     #[test]
     fn csp_matches_flask() {
-        assert_eq!(
-            csp("n"),
-            "default-src 'self'; script-src 'self' 'strict-dynamic' 'nonce-n'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' ws: wss: http: https:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; report-uri /csp-report"
-        );
         let first = nonce().expect("nonce");
+        assert_eq!(
+            csp(&first),
+            format!(
+                "default-src 'self'; script-src 'self' 'strict-dynamic' 'nonce-{first}'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' ws: wss: http: https:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; report-uri /csp-report"
+            )
+        );
         assert_eq!(first.len(), 22);
         assert_ne!(first, nonce().expect("nonce"));
     }
