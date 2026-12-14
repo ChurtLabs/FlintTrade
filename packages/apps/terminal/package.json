@@ -85,7 +85,7 @@
     "@babel/eslint-parser": "8.1.5",
     "@playwright/test": "1.65.2",
     "@reticlehq/react": "3.10.11",
-    "@reticlehq/vite-plugin": "3.10.11",
+    "@reticlehq/vite-plugin": "4.2.0",
     "@sentry/react": "11.25.0",
     "@tailwindcss/vite": "4.3.5",
     "@tanstack/react-query-devtools": "5.108.7",
