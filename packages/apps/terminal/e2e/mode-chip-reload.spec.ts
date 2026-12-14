@@ -45,10 +45,10 @@ async function expectUnavailableDesk(page: Page): Promise<void> {
   await expect(chip).toBeVisible({ timeout: 15_000 });
   await expect(chip).toHaveText("Unavailable");
   await expect(chip).not.toHaveText(/Example|Sample|Connected/);
-  await expect(page.getByTestId("app-execution-scope")).toHaveText(UNAVAILABLE_SCOPE);
+  await expect(page.getByTestId("status-mode")).toHaveText("Unavailable");
 
   const terminal = page.getByRole("region", { name: "Terminal app", exact: true });
-  await terminal.getByRole("button", { name: "Add widget", exact: true }).click();
+  await page.getByTestId("add-widgets").click();
   await page.getByRole("textbox", { name: "Search widgets" }).fill("Scalper");
   await page.getByRole("button", { name: "Add Scalper", exact: true }).click();
   const blocked = page.getByText(UNAVAILABLE_ORDERS);

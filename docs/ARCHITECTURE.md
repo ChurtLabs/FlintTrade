@@ -15,9 +15,10 @@ Native adapter code exists for Dhan, Upstox, Kotak Neo, INDmoney, Groww, and Del
 - [9. Infrastructure and deployment](#9-infrastructure-and-deployment)
 - [10. Where to read more](#10-where-to-read-more)
 
-> Reflects `v0.0.1`. 18 package surfaces (13 Python + 3 apps: React
-> terminal, Electron desktop shell, Next.js site + 1 shared TypeScript
-> design-system package + 1 Rust/PyO3 tick engine).
+> Reflects `v0.0.1`. 17 package surfaces (13 Python + 2 apps: React
+> terminal and Electron desktop shell + 1 shared TypeScript design-system
+> package + 1 Rust/PyO3 tick engine). The public website lives in its own
+> repository, [ChurtLabs/FlintTrade-Website](https://github.com/ChurtLabs/FlintTrade-Website).
 > Run `python scripts/ft.py test` and terminal Vitest locally for the current
 > test counts.
 
@@ -118,9 +119,6 @@ flowchart TD
     terminal --> historical
     terminal --> designSystem[design-system]
 
-    site --> designSystem
-    site --> docs[docs/]
-
     engine --> core
     engine --> data
     engine --> gateway
@@ -157,9 +155,10 @@ flowchart TD
 
 Solid arrows point from dependent to dependency. The dashed desktop edges are
 runtime orchestration, not JavaScript or Python package imports. Runtime code lives under
-`packages/{apps,core,integrations,services}`. The public site and terminal
-both consume the shared design-system package; the site also consumes
-repository docs and package READMEs to generate its pages, docs MCP, and
+`packages/{apps,core,integrations,services}`. The terminal consumes the
+shared design-system package. The public website, in [ChurtLabs/FlintTrade-Website](https://github.com/ChurtLabs/FlintTrade-Website), builds from a
+checkout of this repository: it consumes the design-system package, the
+repository docs and the package READMEs to generate its pages, docs MCP, and
 llms files.
 
 ---

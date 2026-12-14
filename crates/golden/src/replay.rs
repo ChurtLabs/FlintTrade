@@ -153,14 +153,18 @@ pub async fn replay(exchanges: &[Exchange], options: &Options) -> Result<Report>
                 path,
                 headers,
                 frames,
-                duration_ms,
+                duration_ms: _,
             } => {
                 let label = format!("WS {path}");
                 let verdict = if options.rules.skips("WS", path) {
                     Verdict::Ignored
                 } else {
-                    let wait = Duration::from_millis(*duration_ms).min(options.websocket_wait);
-                    replay_websocket(&base, &env, path, headers, frames, wait).await
+                    // Wait the full allowance, not the recorded duration: a
+                    // fresh backend may answer more slowly than the recorded
+                    // one did. The replay stops early once every recorded
+                    // message kind has arrived.
+                    replay_websocket(&base, &env, path, headers, frames, options.websocket_wait)
+                        .await
                 };
                 Outcome {
                     seq: exchange.seq,
@@ -442,9 +446,19 @@ async fn replay_websocket(
         tx
     };
     let deadline = Duration::from_millis(last_send) + wait;
+    let expected: BTreeSet<String> = frames
+        .iter()
+        .filter(|frame| frame.dir == Direction::Server)
+        .map(|frame| frame_signature(&frame.body))
+        .collect();
     let receiver = async {
         let mut seen = BTreeSet::new();
         loop {
+            // Every recorded kind has arrived, so nothing later can change
+            // the verdict: stop instead of waiting out the allowance.
+            if expected.is_subset(&seen) {
+                break;
+            }
             let left = deadline.saturating_sub(opened.elapsed());
             match tokio::time::timeout(left, rx.next()).await {
                 Ok(Some(Ok(message))) => {
@@ -466,11 +480,6 @@ async fn replay_websocket(
     let (mut tx, seen) = tokio::join!(sender, receiver);
     let _ = tx.close().await;
 
-    let expected: BTreeSet<String> = frames
-        .iter()
-        .filter(|frame| frame.dir == Direction::Server)
-        .map(|frame| frame_signature(&frame.body))
-        .collect();
     let lost: Vec<&String> = expected.difference(&seen).collect();
     if lost.is_empty() {
         Verdict::Same

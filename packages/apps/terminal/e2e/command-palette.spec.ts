@@ -15,7 +15,8 @@ import { test, expect, type Page } from '@playwright/test';
 import { seedExploreDemoSession } from './helpers';
 
 async function openCommandPalette(page: Page) {
-  await page.getByRole('button', { name: /Search/i }).click();
+  await page.getByTestId('tools-btn').click();
+  await page.getByRole('menuitem', { name: /^Search/ }).click();
   const palette = page.getByRole('dialog', { name: 'Command palette' });
   await expect(palette).toBeVisible({ timeout: 5_000 });
   return palette;

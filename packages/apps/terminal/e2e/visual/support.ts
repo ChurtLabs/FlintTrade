@@ -129,7 +129,7 @@ export async function settle(page: Page, ready: () => Promise<boolean>): Promise
 
 export function dynamicMasks(page: Page): Locator[] {
   return [
-    page.getByRole("region", { name: "Market indices" }),
+    page.getByTestId("market-strip"),
     page.getByRole("region", { name: "Ticker prices" }),
     page.getByLabel("Current time in IST"),
     page.locator("canvas"),

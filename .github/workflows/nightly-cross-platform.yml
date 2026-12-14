@@ -50,6 +50,11 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: '3.14' }
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      # uv sync builds flinttrade-native and flinttrade-ticks with maturin at
+      # the same time. Install the pinned toolchain first, or their two rustup
+      # installs race over the same download and the build fails.
+      - name: Install the pinned Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install
       - run: uv sync --frozen          # SC-07: hash-verified install
       - run: uv run python -m pytest packages/*/*/tests/ tests/ -n auto -q --tb=short --import-mode=importlib --timeout=60 --timeout-method=thread --durations=20
 
@@ -75,6 +80,11 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: '3.14' }
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      # uv sync builds flinttrade-native and flinttrade-ticks with maturin at
+      # the same time. Install the pinned toolchain first, or their two rustup
+      # installs race over the same download and the build fails.
+      - name: Install the pinned Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install
       - run: uv sync --frozen          # SC-07: hash-verified install
       - run: uv run python -m pytest packages/*/*/tests/ tests/ -n auto -q --tb=short --import-mode=importlib --timeout=60 --timeout-method=thread --durations=20 -k "not resource_module"
 
@@ -89,6 +99,11 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: '3.14' }
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      # uv sync builds flinttrade-native and flinttrade-ticks with maturin at
+      # the same time. Install the pinned toolchain first, or their two rustup
+      # installs race over the same download and the build fails.
+      - name: Install the pinned Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install
       - run: uv sync --frozen          # SC-07: hash-verified install
       - run: uv run python -m pytest packages/*/*/tests/ tests/ -n auto -q --tb=short --import-mode=importlib --timeout=60 --timeout-method=thread --durations=20
 
@@ -113,6 +128,11 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: '3.14' }
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      # uv sync builds flinttrade-native and flinttrade-ticks with maturin at
+      # the same time. Install the pinned toolchain first, or their two rustup
+      # installs race over the same download and the build fails.
+      - name: Install the pinned Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install
       - run: uv sync --frozen
       - run: uv run python -m pytest packages/*/*/tests/ tests/ -n auto -q --tb=short --import-mode=importlib --timeout=60 --timeout-method=thread --durations=20
 

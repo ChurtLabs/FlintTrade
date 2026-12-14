@@ -1171,7 +1171,7 @@ def cmd_setup(_args: list[str]) -> int:
 
     pnpm = pnpm_argv()
     if pnpm is None:
-        warn("No Node toolchain found; the terminal, site and desktop packages were skipped.")
+        warn("No Node toolchain found; the terminal, desktop and design-system packages were skipped.")
         warn("Install Node 22.23.4+ from https://nodejs.org/ and re-run setup.")
     else:
         info("Installing the pnpm workspace...")

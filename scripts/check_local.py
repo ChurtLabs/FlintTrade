@@ -76,9 +76,6 @@ def build_plan(
             # The build script already runs tsc --noEmit; do not run it twice.
             Check("Terminal typecheck and build", (*pnpm, "--dir", "packages/apps/terminal", "run", "build")),
         ])
-    if surfaces.get("site"):
-        for script in ("test", "typecheck", "build"):
-            plan.append(Check(f"Site {script}", (*pnpm, "--dir", "packages/apps/site", "run", script)))
     if surfaces.get("desktop"):
         for script in ("typecheck", "test:electron"):
             plan.append(Check(f"Desktop {script}", (*pnpm, "--dir", "packages/apps/desktop", "run", script)))
@@ -179,7 +176,7 @@ def run_checks(args: Sequence[str], *, runner: ModuleType | SimpleNamespace) -> 
         return 2
     python = python_command[0]
     pnpm = runner.pnpm_argv()
-    needs_node = any(surfaces.get(name) for name in ("terminal", "desktop", "site", "dependencies"))
+    needs_node = any(surfaces.get(name) for name in ("terminal", "desktop", "dependencies"))
     cargo = runner.shutil.which("cargo")
     if surfaces.get("rust") and cargo is None:
         runner.info("cargo not found - Rust tick engine tests are optional on this host")

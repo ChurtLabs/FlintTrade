@@ -116,3 +116,9 @@ export function saveAppLayout(app: AppId, name: string, layout: IJsonModel): voi
   const saved = readAppLayouts(app);
   localStorage.setItem(`${APP_LAYOUT_NAMESPACE}:${app}`, JSON.stringify({ ...saved, [name]: layout }));
 }
+export function removeAppLayout(app: AppId, name: string): void {
+  const saved = readAppLayouts(app);
+  if (!(name in saved)) return;
+  delete saved[name];
+  localStorage.setItem(`${APP_LAYOUT_NAMESPACE}:${app}`, JSON.stringify(saved));
+}

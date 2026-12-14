@@ -40,7 +40,7 @@ def test_full_plan_covers_every_language_without_duplicate_terminal_typecheck() 
     """An exhaustive success must cover the complete gate, including scripts tests."""
     checks = _load_checks()
     plan = checks.build_plan(
-        {key: True for key in ("code", "python", "terminal", "desktop", "rust", "site", "docs", "dependencies")},
+        {key: True for key in ("code", "python", "terminal", "desktop", "rust", "docs", "dependencies")},
         python="python",
         python_command=["python", "-m", "pytest", "packages/core/core/tests", "tests", "scripts/__tests__"],
         pnpm=["pnpm"],
@@ -58,8 +58,8 @@ def test_full_plan_covers_every_language_without_duplicate_terminal_typecheck() 
     assert len(terminal_tests) == 1
     assert "--maxWorkers=1" in terminal_tests[0]
     assert "--no-file-parallelism" in terminal_tests[0]
-    for script in ("test", "typecheck", "build"):
-        assert ["pnpm", "--dir", "packages/apps/site", "run", script] in commands
+    # The website is checked in the FlintTrade-Website repository, not here.
+    assert not any("packages/apps/site" in command for command in commands)
     for script in ("typecheck", "test:electron"):
         assert ["pnpm", "--dir", "packages/apps/desktop", "run", script] in commands
     assert ["python", "scripts/check_local.py", "--secrets"] in commands
@@ -71,7 +71,7 @@ def test_docs_plan_keeps_repository_invariants_without_package_suites() -> None:
     """Documentation feedback must retain repository guards without the full Python tree."""
     checks = _load_checks()
     plan = checks.build_plan(
-        {"docs": True, "site": True},
+        {"docs": True},
         python="python",
         python_command=["python", "-m", "pytest", "tests", "scripts/__tests__"],
         pnpm=["pnpm"],
@@ -82,7 +82,7 @@ def test_docs_plan_keeps_repository_invariants_without_package_suites() -> None:
     assert ["python", "-m", "pytest", "tests", "scripts/__tests__"] in commands
     assert not any("packages/core/core/tests" in command or command[0] == "cargo" for command in commands)
     assert not any("packages/apps/terminal" in command or "packages/apps/desktop" in command for command in commands)
-    assert ["pnpm", "--dir", "packages/apps/site", "run", "test"] in commands
+    assert not any(command[0] == "pnpm" for command in commands)
 
 
 @pytest.mark.unit
@@ -193,7 +193,7 @@ def _runner(monkeypatch, surfaces, *, changes=(), command_exit=0, pnpm=("pnpm",)
 @pytest.mark.unit
 def test_dry_run_prints_the_plan_and_checks_worktree_without_running_commands(monkeypatch, capsys) -> None:
     """Planning must include unsaved-to-Git changes and cannot claim a passing gate."""
-    checks, runner, calls, diff_calls = _runner(monkeypatch, {"docs": True, "site": True}, changes=["README.md"])
+    checks, runner, calls, diff_calls = _runner(monkeypatch, {"docs": True}, changes=["README.md"])
     assert checks.run_checks(["--base", "main", "--dry-run", "--workers", "0"], runner=runner) == 0
     assert not calls
     assert diff_calls == [{"base": "main", "include_worktree": True, "root": ROOT}]
@@ -262,7 +262,7 @@ def test_failed_check_retains_exit_code_and_stops_later_suites(monkeypatch, caps
 @pytest.mark.unit
 def test_affected_success_does_not_claim_full_verification(monkeypatch, capsys) -> None:
     """A frontend/docs feedback pass must leave the exhaustive push gate explicit."""
-    checks, runner, calls, _ = _runner(monkeypatch, {"docs": True, "site": True})
+    checks, runner, calls, _ = _runner(monkeypatch, {"docs": True})
     assert checks.run_checks(["--workers", "0"], runner=runner) == 0
     assert any("pytest" in command for command in calls)
     assert all("packages/core/core/tests" not in command for command in calls)

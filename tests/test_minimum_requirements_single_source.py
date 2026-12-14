@@ -86,7 +86,6 @@ def test_every_node_engines_field_declares_the_flint_toml_floor() -> None:
         "package.json",
         "packages/apps/desktop/package.json",
         "packages/apps/terminal/package.json",
-        "packages/apps/site/package.json",
         "packages/core/design-system/package.json",
     ):
         manifest = _REPO_ROOT / relative

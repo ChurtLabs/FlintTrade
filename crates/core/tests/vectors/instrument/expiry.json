@@ -1,0 +1,388 @@
+{
+ "note": "Recorded by scripts/record_core_vectors/instrument.py from today's Python. Do not edit by hand.",
+ "vectors": [
+  {
+   "input": "28MAR24",
+   "formats": [
+    "DDMMMYY",
+    "YYMMDD",
+    "ISO"
+   ],
+   "python": "2024-03-28"
+  },
+  {
+   "input": "240328",
+   "formats": [
+    "DDMMMYY",
+    "YYMMDD",
+    "ISO"
+   ],
+   "python": "2024-03-28"
+  },
+  {
+   "input": "2024-03-28",
+   "formats": [
+    "DDMMMYY",
+    "YYMMDD",
+    "ISO"
+   ],
+   "python": "2024-03-28"
+  },
+  {
+   "input": " 03jan25 ",
+   "formats": [
+    "DDMMMYY",
+    "YYMMDD",
+    "ISO"
+   ],
+   "python": "2025-01-03"
+  },
+  {
+   "input": "3APR25",
+   "formats": [
+    "DDMMMYY",
+    "YYMMDD",
+    "ISO"
+   ],
+   "python": "2025-04-03"
+  },
+  {
+   "input": "20240328",
+   "formats": [
+    "DDMMMYY",
+    "YYMMDD",
+    "ISO"
+   ],
+   "python": "2024-03-28"
+  },
+  {
+   "input": "2024-W13-4",
+   "formats": [
+    "DDMMMYY",
+    "YYMMDD",
+    "ISO"
+   ],
+   "python": "2024-03-28"
+  },
+  {
+   "input": "2024W134",
+   "formats": [
+    "DDMMMYY",
+    "YYMMDD",
+    "ISO"
+   ],
+   "python": "2024-03-28"
+  },
+  {
+   "input": "2024-W13",
+   "formats": [
+    "DDMMMYY",
+    "YYMMDD",
+    "ISO"
+   ],
+   "python": "2024-03-25"
+  },
+  {
+   "input": "2024W13",
+   "formats": [
+    "DDMMMYY",
+    "YYMMDD",
+    "ISO"
+   ],
+   "python": "2024-03-25"
+  },
+  {
+   "input": "2020-W53-7",
+   "formats": [
+    "DDMMMYY",
+    "YYMMDD",
+    "ISO"
+   ],
+   "python": "2021-01-03"
+  },
+  {
+   "input": "690101",
+   "formats": [
+    "DDMMMYY",
+    "YYMMDD",
+    "ISO"
+   ],
+   "python": "1969-01-01"
+  },
+  {
+   "input": "681231",
+   "formats": [
+    "DDMMMYY",
+    "YYMMDD",
+    "ISO"
+   ],
+   "python": "2068-12-31"
+  },
+  {
+   "input": "000101",
+   "formats": [
+    "DDMMMYY",
+    "YYMMDD",
+    "ISO"
+   ],
+   "python": "2000-01-01"
+  },
+  {
+   "input": "29FEB24",
+   "formats": [
+    "DDMMMYY",
+    "YYMMDD",
+    "ISO"
+   ],
+   "python": "2024-02-29"
+  },
+  {
+   "input": "29FEB25",
+   "formats": [
+    "DDMMMYY",
+    "YYMMDD",
+    "ISO"
+   ],
+   "python": null
+  },
+  {
+   "input": "",
+   "formats": [
+    "DDMMMYY",
+    "YYMMDD",
+    "ISO"
+   ],
+   "python": null
+  },
+  {
+   "input": "28XXX24",
+   "formats": [
+    "DDMMMYY",
+    "YYMMDD",
+    "ISO"
+   ],
+   "python": null
+  },
+  {
+   "input": "9903AA",
+   "formats": [
+    "DDMMMYY",
+    "YYMMDD",
+    "ISO"
+   ],
+   "python": null
+  },
+  {
+   "input": "not-a-date",
+   "formats": [
+    "DDMMMYY",
+    "YYMMDD",
+    "ISO"
+   ],
+   "python": null
+  },
+  {
+   "input": "32JAN24",
+   "formats": [
+    "DDMMMYY",
+    "YYMMDD",
+    "ISO"
+   ],
+   "python": null
+  },
+  {
+   "input": "0MAR24",
+   "formats": [
+    "DDMMMYY",
+    "YYMMDD",
+    "ISO"
+   ],
+   "python": null
+  },
+  {
+   "input": "28MAR2024",
+   "formats": [
+    "DDMMMYY",
+    "YYMMDD",
+    "ISO"
+   ],
+   "python": null
+  },
+  {
+   "input": "2024-03-28T00:00",
+   "formats": [
+    "DDMMMYY",
+    "YYMMDD",
+    "ISO"
+   ],
+   "python": null
+  },
+  {
+   "input": "24-03-28",
+   "formats": [
+    "DDMMMYY",
+    "YYMMDD",
+    "ISO"
+   ],
+   "python": null
+  },
+  {
+   "input": "2024-0328",
+   "formats": [
+    "DDMMMYY",
+    "YYMMDD",
+    "ISO"
+   ],
+   "python": null
+  },
+  {
+   "input": "2024W13-4",
+   "formats": [
+    "DDMMMYY",
+    "YYMMDD",
+    "ISO"
+   ],
+   "python": null
+  },
+  {
+   "input": "2024-W134",
+   "formats": [
+    "DDMMMYY",
+    "YYMMDD",
+    "ISO"
+   ],
+   "python": null
+  },
+  {
+   "input": "2024-W53",
+   "formats": [
+    "DDMMMYY",
+    "YYMMDD",
+    "ISO"
+   ],
+   "python": null
+  },
+  {
+   "input": "2024-W00-1",
+   "formats": [
+    "DDMMMYY",
+    "YYMMDD",
+    "ISO"
+   ],
+   "python": null
+  },
+  {
+   "input": "2024-W13-8",
+   "formats": [
+    "DDMMMYY",
+    "YYMMDD",
+    "ISO"
+   ],
+   "python": null
+  },
+  {
+   "input": "0000-01-01",
+   "formats": [
+    "DDMMMYY",
+    "YYMMDD",
+    "ISO"
+   ],
+   "python": null
+  },
+  {
+   "input": "0001-01-01",
+   "formats": [
+    "DDMMMYY",
+    "YYMMDD",
+    "ISO"
+   ],
+   "python": "0001-01-01"
+  },
+  {
+   "input": "9999-12-31",
+   "formats": [
+    "DDMMMYY",
+    "YYMMDD",
+    "ISO"
+   ],
+   "python": "9999-12-31"
+  },
+  {
+   "input": "2024-02-30",
+   "formats": [
+    "DDMMMYY",
+    "YYMMDD",
+    "ISO"
+   ],
+   "python": null
+  },
+  {
+   "input": "2024-3-28",
+   "formats": [
+    "DDMMMYY",
+    "YYMMDD",
+    "ISO"
+   ],
+   "python": null
+  },
+  {
+   "input": "240328",
+   "formats": [
+    "DDMMMYY"
+   ],
+   "python": null
+  },
+  {
+   "input": "2024-03-28",
+   "formats": [
+    "DDMMMYY"
+   ],
+   "python": null
+  },
+  {
+   "input": "28MAR24",
+   "formats": [
+    "YYMMDD",
+    "ISO"
+   ],
+   "python": null
+  },
+  {
+   "input": "240328",
+   "formats": [
+    "ISO",
+    "YYMMDD"
+   ],
+   "python": "2024-03-28"
+  },
+  {
+   "input": "20240328",
+   "formats": [
+    "YYMMDD"
+   ],
+   "python": null
+  }
+ ],
+ "format": [
+  {
+   "date": "2024-03-28",
+   "python": "28MAR24"
+  },
+  {
+   "date": "2025-01-03",
+   "python": "03JAN25"
+  },
+  {
+   "date": "2024-12-26",
+   "python": "26DEC24"
+  },
+  {
+   "date": "2099-11-09",
+   "python": "09NOV99"
+  },
+  {
+   "date": "2000-02-29",
+   "python": "29FEB00"
+  }
+ ]
+}

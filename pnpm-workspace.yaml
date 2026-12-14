@@ -1,7 +1,6 @@
 packages:
   - packages/core/design-system
   - packages/apps/terminal
-  - packages/apps/site
   - packages/apps/desktop
 
 # This file is the ONLY place pnpm settings live. From pnpm 10 onwards .npmrc is
@@ -152,7 +151,7 @@ overrides:
   # GHSA-mrhx-c7xc-m3w5: oversized collection validation can exhaust memory,
   # patched in zod >=4.6.6. There is no patched 3.x release. Reticle's range
   # is ^3.25.0 || ^4.0.0, so the 3.25.76 copy moves onto the 4.6.7 line the
-  # terminal and the site already depend on.
+  # terminal already depends on.
   'zod@<4.6.6': 4.6.7
   # Eight HIGH name-injection / ReDoS advisories on the 0.8 line that
   # electron-builder's plist@3.1.0 still requests. 0.8.15 is the patched

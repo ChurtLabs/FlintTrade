@@ -1,0 +1,1331 @@
+{
+ "broker": "deltaexchange",
+ "recorder": "scripts/record_core_vectors/brokers.py",
+ "register": {
+  "brokers-raw-passthrough": "A broker value the adapter does not know is passed through as if it were a FlintTrade code; Rust refuses it.",
+  "delta-order-type": "A Delta stop of any kind (take-profit included) or an unknown order type with a stop reads as SL; Rust accepts only stop_loss_order on a limit or market order.",
+  "delta-symbol-prefix": "Any 'EXCHANGE:' prefix is stripped from a Delta symbol; Rust accepts only CRYPTO:."
+ },
+ "cases": [
+  {
+   "op": "to_side",
+   "args": [
+    "BUY"
+   ],
+   "python": [
+    "buy"
+   ],
+   "expected": [
+    "buy"
+   ]
+  },
+  {
+   "op": "to_side",
+   "args": [
+    "SELL"
+   ],
+   "python": [
+    "sell"
+   ],
+   "expected": [
+    "sell"
+   ]
+  },
+  {
+   "op": "from_side",
+   "args": [
+    "buy"
+   ],
+   "python": [
+    "BUY"
+   ],
+   "expected": [
+    "BUY"
+   ]
+  },
+  {
+   "op": "from_side",
+   "args": [
+    "sell"
+   ],
+   "python": [
+    "SELL"
+   ],
+   "expected": [
+    "SELL"
+   ]
+  },
+  {
+   "op": "from_side",
+   "args": [
+    "BUY"
+   ],
+   "python": [
+    "BUY"
+   ],
+   "expected": {
+    "error": "unknown_side"
+   },
+   "register": "brokers-raw-passthrough"
+  },
+  {
+   "op": "from_side",
+   "args": [
+    "b"
+   ],
+   "python": [
+    "B"
+   ],
+   "expected": {
+    "error": "unknown_side"
+   },
+   "register": "brokers-raw-passthrough"
+  },
+  {
+   "op": "from_side",
+   "args": [
+    ""
+   ],
+   "python": [
+    ""
+   ],
+   "expected": {
+    "error": "unknown_side"
+   },
+   "register": "brokers-raw-passthrough"
+  },
+  {
+   "op": "to_order_type",
+   "args": [
+    "MARKET"
+   ],
+   "python": [
+    "market_order",
+    ""
+   ],
+   "expected": [
+    "market_order",
+    ""
+   ]
+  },
+  {
+   "op": "to_order_type",
+   "args": [
+    "LIMIT"
+   ],
+   "python": [
+    "limit_order",
+    ""
+   ],
+   "expected": [
+    "limit_order",
+    ""
+   ]
+  },
+  {
+   "op": "to_order_type",
+   "args": [
+    "SL"
+   ],
+   "python": [
+    "limit_order",
+    "stop_loss_order"
+   ],
+   "expected": [
+    "limit_order",
+    "stop_loss_order"
+   ]
+  },
+  {
+   "op": "to_order_type",
+   "args": [
+    "SL-M"
+   ],
+   "python": [
+    "market_order",
+    "stop_loss_order"
+   ],
+   "expected": [
+    "market_order",
+    "stop_loss_order"
+   ]
+  },
+  {
+   "op": "from_order_type",
+   "args": [
+    "limit_order",
+    ""
+   ],
+   "python": [
+    "LIMIT"
+   ],
+   "expected": [
+    "LIMIT"
+   ]
+  },
+  {
+   "op": "from_order_type",
+   "args": [
+    "limit_order",
+    "stop_loss_order"
+   ],
+   "python": [
+    "SL"
+   ],
+   "expected": [
+    "SL"
+   ]
+  },
+  {
+   "op": "from_order_type",
+   "args": [
+    "limit_order",
+    "take_profit_order"
+   ],
+   "python": [
+    "SL"
+   ],
+   "expected": {
+    "error": "unsupported_order_type"
+   },
+   "register": "delta-order-type"
+  },
+  {
+   "op": "from_order_type",
+   "args": [
+    "market_order",
+    ""
+   ],
+   "python": [
+    "MARKET"
+   ],
+   "expected": [
+    "MARKET"
+   ]
+  },
+  {
+   "op": "from_order_type",
+   "args": [
+    "market_order",
+    "stop_loss_order"
+   ],
+   "python": [
+    "SL-M"
+   ],
+   "expected": [
+    "SL-M"
+   ]
+  },
+  {
+   "op": "from_order_type",
+   "args": [
+    "market_order",
+    "take_profit_order"
+   ],
+   "python": [
+    "SL-M"
+   ],
+   "expected": {
+    "error": "unsupported_order_type"
+   },
+   "register": "delta-order-type"
+  },
+  {
+   "op": "from_order_type",
+   "args": [
+    "stop_order",
+    ""
+   ],
+   "python": {
+    "refused": "UNKNOWN"
+   },
+   "expected": {
+    "error": "unknown_order_type"
+   }
+  },
+  {
+   "op": "from_order_type",
+   "args": [
+    "stop_order",
+    "stop_loss_order"
+   ],
+   "python": [
+    "SL"
+   ],
+   "expected": {
+    "error": "unknown_order_type"
+   },
+   "register": "delta-order-type"
+  },
+  {
+   "op": "from_order_type",
+   "args": [
+    "stop_order",
+    "take_profit_order"
+   ],
+   "python": [
+    "SL"
+   ],
+   "expected": {
+    "error": "unknown_order_type"
+   },
+   "register": "delta-order-type"
+  },
+  {
+   "op": "from_order_type",
+   "args": [
+    "",
+    ""
+   ],
+   "python": {
+    "refused": "UNKNOWN"
+   },
+   "expected": {
+    "error": "unknown_order_type"
+   }
+  },
+  {
+   "op": "from_order_type",
+   "args": [
+    "",
+    "stop_loss_order"
+   ],
+   "python": [
+    "SL"
+   ],
+   "expected": {
+    "error": "unknown_order_type"
+   },
+   "register": "delta-order-type"
+  },
+  {
+   "op": "from_order_type",
+   "args": [
+    "",
+    "take_profit_order"
+   ],
+   "python": [
+    "SL"
+   ],
+   "expected": {
+    "error": "unknown_order_type"
+   },
+   "register": "delta-order-type"
+  },
+  {
+   "op": "to_validity",
+   "args": [
+    "DAY"
+   ],
+   "python": [
+    "gtc"
+   ],
+   "expected": [
+    "gtc"
+   ]
+  },
+  {
+   "op": "to_validity",
+   "args": [
+    "IOC"
+   ],
+   "python": [
+    "ioc"
+   ],
+   "expected": [
+    "ioc"
+   ]
+  },
+  {
+   "op": "to_validity",
+   "args": [
+    "GTT"
+   ],
+   "python": {
+    "refused": "BrokerError"
+   },
+   "expected": {
+    "error": "unsupported_validity"
+   }
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "open",
+    "10",
+    "10"
+   ],
+   "python": [
+    "OPEN"
+   ],
+   "expected": [
+    "OPEN"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "open",
+    "10",
+    "6"
+   ],
+   "python": [
+    "PARTIALLY_FILLED"
+   ],
+   "expected": [
+    "PARTIALLY_FILLED"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "pending",
+    "10",
+    "10"
+   ],
+   "python": [
+    "OPEN"
+   ],
+   "expected": [
+    "OPEN"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "cancelled",
+    "10",
+    "4"
+   ],
+   "python": [
+    "CANCELLED"
+   ],
+   "expected": [
+    "CANCELLED"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "canceled",
+    "10",
+    "10"
+   ],
+   "python": [
+    "CANCELLED"
+   ],
+   "expected": [
+    "CANCELLED"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "closed",
+    "10",
+    "0"
+   ],
+   "python": [
+    "COMPLETE"
+   ],
+   "expected": [
+    "COMPLETE"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "closed",
+    "10",
+    "3"
+   ],
+   "python": {
+    "refused": "UNKNOWN"
+   },
+   "expected": {
+    "error": "ambiguous_status"
+   }
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "Open",
+    "10",
+    "10"
+   ],
+   "python": {
+    "refused": "UNKNOWN"
+   },
+   "expected": {
+    "error": "unknown_status"
+   }
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "filled",
+    "10",
+    "0"
+   ],
+   "python": {
+    "refused": "UNKNOWN"
+   },
+   "expected": {
+    "error": "unknown_status"
+   }
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "",
+    "10",
+    "10"
+   ],
+   "python": {
+    "refused": "UNKNOWN"
+   },
+   "expected": {
+    "error": "unknown_status"
+   }
+  },
+  {
+   "op": "attempt_state",
+   "args": [
+    "open",
+    "10",
+    "10"
+   ],
+   "python": [
+    "WORKING"
+   ],
+   "expected": [
+    "WORKING"
+   ]
+  },
+  {
+   "op": "attempt_state",
+   "args": [
+    "pending",
+    "10",
+    "10"
+   ],
+   "python": {
+    "refused": "UNKNOWN"
+   },
+   "expected": {
+    "error": "unknown_status"
+   }
+  },
+  {
+   "op": "attempt_state",
+   "args": [
+    "cancelled",
+    "10",
+    "4"
+   ],
+   "python": [
+    "CANCELLED"
+   ],
+   "expected": [
+    "CANCELLED"
+   ]
+  },
+  {
+   "op": "attempt_state",
+   "args": [
+    "closed",
+    "10",
+    "0"
+   ],
+   "python": [
+    "FILLED"
+   ],
+   "expected": [
+    "FILLED"
+   ]
+  },
+  {
+   "op": "attempt_state",
+   "args": [
+    "closed",
+    "10",
+    "3"
+   ],
+   "python": {
+    "refused": "UNKNOWN"
+   },
+   "expected": {
+    "error": "ambiguous_status"
+   }
+  },
+  {
+   "op": "attempt_state",
+   "args": [
+    "weird",
+    "10",
+    "10"
+   ],
+   "python": {
+    "refused": "UNKNOWN"
+   },
+   "expected": {
+    "error": "unknown_status"
+   }
+  },
+  {
+   "op": "symbol",
+   "args": [
+    "BTCUSD"
+   ],
+   "python": [
+    "BTCUSD"
+   ],
+   "expected": [
+    "BTCUSD"
+   ]
+  },
+  {
+   "op": "symbol",
+   "args": [
+    "CRYPTO:BTCUSD"
+   ],
+   "python": [
+    "BTCUSD"
+   ],
+   "expected": [
+    "BTCUSD"
+   ]
+  },
+  {
+   "op": "symbol",
+   "args": [
+    " CRYPTO: ETHUSD "
+   ],
+   "python": [
+    "ETHUSD"
+   ],
+   "expected": [
+    "ETHUSD"
+   ]
+  },
+  {
+   "op": "symbol",
+   "args": [
+    "NSE:BTCUSD"
+   ],
+   "python": [
+    "BTCUSD"
+   ],
+   "expected": {
+    "error": "bad_instrument"
+   },
+   "register": "delta-symbol-prefix"
+  },
+  {
+   "op": "symbol",
+   "args": [
+    ""
+   ],
+   "python": {
+    "refused": "InvalidSymbol"
+   },
+   "expected": {
+    "error": "bad_instrument"
+   }
+  },
+  {
+   "op": "symbol",
+   "args": [
+    "CRYPTO:"
+   ],
+   "python": {
+    "refused": "InvalidSymbol"
+   },
+   "expected": {
+    "error": "bad_instrument"
+   }
+  },
+  {
+   "op": "contracts",
+   "args": [
+    "5",
+    "false",
+    "true"
+   ],
+   "python": [
+    "5"
+   ],
+   "expected": [
+    "5"
+   ]
+  },
+  {
+   "op": "contracts",
+   "args": [
+    "5",
+    "true",
+    "false"
+   ],
+   "python": [
+    "5"
+   ],
+   "expected": [
+    "5"
+   ]
+  },
+  {
+   "op": "contracts",
+   "args": [
+    "5",
+    "false",
+    "false"
+   ],
+   "python": [
+    "5"
+   ],
+   "expected": [
+    "5"
+   ]
+  },
+  {
+   "op": "contracts",
+   "args": [
+    "0",
+    "false",
+    "true"
+   ],
+   "python": {
+    "refused": "BrokerReadResponseInvalid"
+   },
+   "expected": {
+    "error": "bad_quantity"
+   }
+  },
+  {
+   "op": "contracts",
+   "args": [
+    "0",
+    "true",
+    "false"
+   ],
+   "python": [
+    "0"
+   ],
+   "expected": [
+    "0"
+   ]
+  },
+  {
+   "op": "contracts",
+   "args": [
+    "0",
+    "false",
+    "false"
+   ],
+   "python": [
+    "0"
+   ],
+   "expected": [
+    "0"
+   ]
+  },
+  {
+   "op": "contracts",
+   "args": [
+    "-5",
+    "false",
+    "true"
+   ],
+   "python": {
+    "refused": "BrokerReadResponseInvalid"
+   },
+   "expected": {
+    "error": "bad_quantity"
+   }
+  },
+  {
+   "op": "contracts",
+   "args": [
+    "-5",
+    "true",
+    "false"
+   ],
+   "python": [
+    "-5"
+   ],
+   "expected": [
+    "-5"
+   ]
+  },
+  {
+   "op": "contracts",
+   "args": [
+    "-5",
+    "false",
+    "false"
+   ],
+   "python": {
+    "refused": "BrokerReadResponseInvalid"
+   },
+   "expected": {
+    "error": "bad_quantity"
+   }
+  },
+  {
+   "op": "contracts",
+   "args": [
+    "5.0",
+    "false",
+    "true"
+   ],
+   "python": {
+    "refused": "BrokerReadResponseInvalid"
+   },
+   "expected": {
+    "error": "bad_quantity"
+   }
+  },
+  {
+   "op": "contracts",
+   "args": [
+    "5.0",
+    "true",
+    "false"
+   ],
+   "python": {
+    "refused": "BrokerReadResponseInvalid"
+   },
+   "expected": {
+    "error": "bad_quantity"
+   }
+  },
+  {
+   "op": "contracts",
+   "args": [
+    "5.0",
+    "false",
+    "false"
+   ],
+   "python": {
+    "refused": "BrokerReadResponseInvalid"
+   },
+   "expected": {
+    "error": "bad_quantity"
+   }
+  },
+  {
+   "op": "contracts",
+   "args": [
+    "",
+    "false",
+    "true"
+   ],
+   "python": {
+    "refused": "BrokerReadResponseInvalid"
+   },
+   "expected": {
+    "error": "bad_quantity"
+   }
+  },
+  {
+   "op": "contracts",
+   "args": [
+    "",
+    "true",
+    "false"
+   ],
+   "python": {
+    "refused": "BrokerReadResponseInvalid"
+   },
+   "expected": {
+    "error": "bad_quantity"
+   }
+  },
+  {
+   "op": "contracts",
+   "args": [
+    "",
+    "false",
+    "false"
+   ],
+   "python": {
+    "refused": "BrokerReadResponseInvalid"
+   },
+   "expected": {
+    "error": "bad_quantity"
+   }
+  },
+  {
+   "op": "contracts",
+   "args": [
+    "+5",
+    "false",
+    "true"
+   ],
+   "python": {
+    "refused": "BrokerReadResponseInvalid"
+   },
+   "expected": {
+    "error": "bad_quantity"
+   }
+  },
+  {
+   "op": "contracts",
+   "args": [
+    "+5",
+    "true",
+    "false"
+   ],
+   "python": {
+    "refused": "BrokerReadResponseInvalid"
+   },
+   "expected": {
+    "error": "bad_quantity"
+   }
+  },
+  {
+   "op": "contracts",
+   "args": [
+    "+5",
+    "false",
+    "false"
+   ],
+   "python": {
+    "refused": "BrokerReadResponseInvalid"
+   },
+   "expected": {
+    "error": "bad_quantity"
+   }
+  },
+  {
+   "op": "option_expiry",
+   "args": [
+    "2026-03-07"
+   ],
+   "python": [
+    "07-03-2026"
+   ],
+   "expected": [
+    "07-03-2026"
+   ]
+  },
+  {
+   "op": "option_expiry",
+   "args": [
+    "2025-12-31"
+   ],
+   "python": [
+    "31-12-2025"
+   ],
+   "expected": [
+    "31-12-2025"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "401",
+    "UDAPI100050",
+    "Invalid token used to access API"
+   ],
+   "python": [
+    "credentials_invalid"
+   ],
+   "expected": [
+    "credentials_invalid"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "403",
+    "",
+    "Forbidden"
+   ],
+   "python": [
+    "credentials_invalid"
+   ],
+   "expected": [
+    "credentials_invalid"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "429",
+    "",
+    "Too many requests"
+   ],
+   "python": [
+    "rate_limited"
+   ],
+   "expected": [
+    "rate_limited"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "",
+    "Rate limit exceeded for this endpoint"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "order_rejected"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "UDAPI1004",
+    "Insufficient funds in your account"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "order_rejected"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "",
+    "Margin exceeds available limit"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "order_rejected"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "",
+    "Quantity should be a multiple of lot size"
+   ],
+   "python": [
+    "invalid_quantity"
+   ],
+   "expected": [
+    "invalid_quantity"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "",
+    "Order size is too large"
+   ],
+   "python": [
+    "invalid_quantity"
+   ],
+   "expected": [
+    "invalid_quantity"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "",
+    "Price is outside the circuit limits"
+   ],
+   "python": [
+    "invalid_price"
+   ],
+   "expected": [
+    "invalid_price"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "",
+    "Invalid tick size for price"
+   ],
+   "python": [
+    "invalid_quantity"
+   ],
+   "expected": [
+    "invalid_quantity"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "",
+    "Invalid product symbol"
+   ],
+   "python": [
+    "invalid_symbol"
+   ],
+   "expected": [
+    "invalid_symbol"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "",
+    "Order rejected"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "order_rejected"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "500",
+    "",
+    "Internal server error"
+   ],
+   "python": [
+    "broker_internal"
+   ],
+   "expected": [
+    "broker_internal"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "502",
+    "",
+    ""
+   ],
+   "python": [
+    "broker_internal"
+   ],
+   "expected": [
+    "broker_internal"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "302",
+    "",
+    "Moved"
+   ],
+   "python": [
+    "unclassified"
+   ],
+   "expected": [
+    "unclassified"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "invalid_api_key",
+    "Key not valid"
+   ],
+   "python": [
+    "credentials_invalid"
+   ],
+   "expected": [
+    "credentials_invalid"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "401",
+    "SignatureExpired",
+    "Signature has expired"
+   ],
+   "python": [
+    "session_expired"
+   ],
+   "expected": [
+    "session_expired"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "TokenException",
+    "Session expired"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "order_rejected"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "UserException",
+    "User blocked"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "order_rejected"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "OrderException",
+    "Required margin exceeds available margin"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "order_rejected"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "OrderException",
+    "Order not allowed"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "order_rejected"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "InputException",
+    "Bad input"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "order_rejected"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "RequestValidationException",
+    "Missing field"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "order_rejected"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "DataException",
+    "No data"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "order_rejected"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "504",
+    "GatewayTimeoutException",
+    "Timed out"
+   ],
+   "python": [
+    "broker_internal"
+   ],
+   "expected": [
+    "broker_internal"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "503",
+    "NetworkException",
+    "Network down"
+   ],
+   "python": [
+    "broker_internal"
+   ],
+   "expected": [
+    "broker_internal"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "503",
+    "ServiceUnavailableException",
+    "Unavailable"
+   ],
+   "python": [
+    "broker_internal"
+   ],
+   "expected": [
+    "broker_internal"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "GeneralException",
+    "Something went wrong"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "order_rejected"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "404",
+    "",
+    "Not found"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "order_rejected"
+   ]
+  }
+ ]
+}

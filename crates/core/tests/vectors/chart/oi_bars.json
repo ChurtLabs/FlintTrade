@@ -1,0 +1,46 @@
+[
+ {
+  "input": {
+   "latestTime": 1765079100,
+   "totalCeOi": 1250000,
+   "totalPeOi": 980000
+  },
+  "terminal": {
+   "time": 1765079100,
+   "value": 21.6,
+   "color": "rgba(239,68,68,0.55)"
+  }
+ },
+ {
+  "input": {
+   "latestTime": 1765079100,
+   "totalCeOi": 640000,
+   "totalPeOi": 1150000
+  },
+  "terminal": {
+   "time": 1765079100,
+   "value": 44.34782608695652,
+   "color": "rgba(34,197,94,0.55)"
+  }
+ },
+ {
+  "input": {
+   "latestTime": 1765079100,
+   "totalCeOi": 500000,
+   "totalPeOi": 500000
+  },
+  "terminal": {
+   "time": 1765079100,
+   "value": 0,
+   "color": "rgba(239,68,68,0.55)"
+  }
+ },
+ {
+  "input": {
+   "latestTime": 1765079100,
+   "totalCeOi": 0,
+   "totalPeOi": 0
+  },
+  "terminal": null
+ }
+]

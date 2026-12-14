@@ -318,6 +318,12 @@ def test_one_cargo_lock_and_one_toolchain_build_every_extension() -> None:
         text=True,
         check=True,
     ).stdout.split()
-    assert sorted(tracked) == ["Cargo.lock", "rust-toolchain.toml"]
+    # The desk spike is a separate experiment with its own lock and toolchain.
+    assert sorted(tracked) == [
+        "Cargo.lock",
+        "apps/desk-spike/Cargo.lock",
+        "apps/desk-spike/rust-toolchain.toml",
+        "rust-toolchain.toml",
+    ]
     workspace = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]
-    assert "exclude" not in workspace
+    assert workspace.get("exclude", []) == ["apps/desk-spike"]

@@ -32,6 +32,9 @@ export const ARCHIVE_GENERATED_SOURCE_ROOTS = Object.freeze([
   ".venv",
   "node_modules",
   "packages/apps/desktop/node_modules",
+  // The website moved to the FlintTrade-Website repository, but a source tree
+  // bootstrapped from an earlier revision still holds the site's install
+  // output. Keep accepting it so a newer shell can verify that tree.
   "packages/apps/site/node_modules",
   "packages/apps/terminal/node_modules",
   "packages/apps/terminal/dist",

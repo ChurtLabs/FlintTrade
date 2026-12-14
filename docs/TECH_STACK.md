@@ -1,8 +1,9 @@
 # Technology Stack and Dependencies
 
 FlintTrade combines a React trading terminal, a Python backend, a Rust tick
-engine, an Electron desktop shell, and a Next.js documentation site. This guide
-explains what the main dependencies do and where to find their versions.
+engine, and an Electron desktop shell. The Next.js documentation website lives
+in its own repository, [ChurtLabs/FlintTrade-Website](https://github.com/ChurtLabs/FlintTrade-Website). This guide explains what
+the main dependencies do and where to find their versions.
 
 ## Where versions come from
 
@@ -15,7 +16,7 @@ such as `^19.2.8` or `>=3.0` is a permitted range, not the exact installed versi
 |---|---|
 | Which FlintTrade release is this? | [VERSION](../VERSION); this is separate from dependency versions. |
 | Which Python and Node versions are supported? | [flint.toml](../flint.toml), `[requirements]`: supported minimums and development targets are separate. See [Compatibility](COMPATIBILITY.md). |
-| Which JavaScript packages does each app require? | The [terminal](../packages/apps/terminal/package.json), [desktop](../packages/apps/desktop/package.json), [site](../packages/apps/site/package.json), and [design-system](../packages/core/design-system/package.json) manifests. |
+| Which JavaScript packages does each app require? | The [terminal](../packages/apps/terminal/package.json), [desktop](../packages/apps/desktop/package.json), and [design-system](../packages/core/design-system/package.json) manifests. |
 | Which JavaScript versions are resolved? | [pnpm-lock.yaml](../pnpm-lock.yaml), including each workspace importer; shared overrides live in [pnpm-workspace.yaml](../pnpm-workspace.yaml). |
 | Which Python versions are resolved? | [uv.lock](../uv.lock). [requirements.lock](../requirements.lock) is its frozen export for the pip installation path. Each package's `pyproject.toml` declares its direct requirements. |
 | Which Rust versions are resolved? | The root [Cargo.toml](../Cargo.toml) `[workspace.dependencies]` and [Cargo.lock](../Cargo.lock); [rust-toolchain.toml](../rust-toolchain.toml) pins the toolchain. |
@@ -34,7 +35,7 @@ revision and may be newer than an installed app.
 | Dependency | What FlintTrade uses it for |
 |---|---|
 | React 19 and React DOM | Rendering the terminal routes, widgets, forms, and shared design-system components. |
-| TypeScript and Vite 8 | Static checking, development server, and production terminal bundling. TypeScript is a build tool; the site can use a different compiler version from the terminal. |
+| TypeScript and Vite 8 | Static checking, development server, and production terminal bundling. TypeScript is a build tool; the website, built in its own repository, can use a different compiler version from the terminal. |
 | Tailwind CSS 4, Radix UI, shadcn/ui patterns | Styling, design tokens, and accessible interactive primitives. shadcn components are owned source files, not a single runtime package with one version. |
 | FlexLayout 0.11 and FINOS FDC3 2 | Dockable panels and saved workspaces; in-process symbol linking and widget intents. |
 | Lightweight Charts 5 | Price charts through FlintTrade's shared chart runtime and theme. [TradingView attribution](REFERENCES.md) is also visible in About. |
@@ -79,7 +80,7 @@ the normal workspace; it must already be available when explicitly selected.
 | Surface | Dependencies and purpose | Direct requirements |
 |---|---|---|
 | Desktop | Electron provides the sandboxed native window, tray, and local source lifecycle. Electron Builder creates installers; archive and signature libraries support verified bootstrap/update handling. | [Desktop package](../packages/apps/desktop/package.json) |
-| Website | Next.js 16 and React 19 serve the public site. Fumadocs renders repository docs; MCP libraries expose the read-only documentation/contribution interface. | [Site package](../packages/apps/site/package.json) |
+| Website | Next.js 16 and React 19 serve the public site. Fumadocs renders repository docs; MCP libraries expose the read-only documentation/contribution interface. | Its own repository, [ChurtLabs/FlintTrade-Website](https://github.com/ChurtLabs/FlintTrade-Website) |
 | Tick engine | Plain Rust engine; PyO3 bindings expose it to Python as `tick_engine`. Rayon provides parallel processing; thiserror defines Rust errors. | [Engine crate](../crates/backtest/Cargo.toml) and [bindings crate](../crates/backtest-py/Cargo.toml) |
 
 The desktop shell and the managed source checkout update separately. Updating

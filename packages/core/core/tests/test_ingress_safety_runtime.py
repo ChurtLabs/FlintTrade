@@ -36,7 +36,7 @@ def exact_egress_latch(monkeypatch):
     import httpx
     import requests.adapters
     import socket
-    import urllib.request
+    from urllib import request as urllib_request
     import hashlib
     from pathlib import Path
 
@@ -101,7 +101,7 @@ def exact_egress_latch(monkeypatch):
 
     monkeypatch.setattr(socket.socket, "connect", guarded_connect)
     monkeypatch.setattr(socket.socket, "connect_ex", guarded_connect_ex)
-    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(urllib_request, "urlopen", urlopen)
     monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", requests_send)
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", sync_http)
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", async_http)

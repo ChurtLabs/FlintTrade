@@ -50,8 +50,8 @@ python_requires = ">=3.14"
 python_target = "3.14"
 # The supported Node floor is 22.23.4. jsdom 30 accepts Node from 22.22.2;
 # source installs and per-push lanes stay on 22.23.4 or newer. Node 22 is in
-# maintenance, so the target stays on the 24 line. Electron 45.2.3 bundles
-# Node 24.22.2.
+# maintenance, so the target stays on the 24 line. Electron 45.7.0 bundles
+# Node 24.23.0.
 node_requires = ">=22.23.4"
 node_target = "24"
 # Ubuntu 26.04 LTS ships Python 3.14. os_requires is the Linux source-install
@@ -83,14 +83,13 @@ journal = { path = "packages/services/journal", lang = "python", description = "
 gateway = { path = "packages/integrations/gateway", lang = "python", description = "Direct broker connections, adapter pattern, encrypted credentials, WebSocket bridge" }
 webhooks = { path = "packages/integrations/webhooks", lang = "python", description = "Generic HMAC-signed custom webhooks" }
 terminal = { path = "packages/apps/terminal", lang = "react", description = "Trading UI — manual orders, automation, option-chain views, OI analysis, DOM, charts" }
-site = { path = "packages/apps/site", lang = "nextjs", description = "Documentation and MCP reference site" }
 desktop = { path = "packages/apps/desktop", lang = "typescript", description = "Electron 45 shell — verified local-source bootstrap, guardian supervision, close-to-tray runtime and four-installer delivery" }
 
 [groups]
 core = ["core", "data", "historical", "indicators", "native", "ticks", "design-system"]
 services = ["engine", "screener", "backtest", "ai", "ditto", "automation", "journal"]
 integrations = ["gateway", "webhooks"]
-apps = ["terminal", "site", "desktop"]
+apps = ["terminal", "desktop"]
 
 # [infra] — external test-only dependencies, not bundled with FlintTrade.
 # OpenClaw was formerly a git submodule under infra/. It is

@@ -1291,7 +1291,7 @@ describe("first-run source bootstrap", () => {
     expect(test.calls).toContainEqual(
       expect.objectContaining({ args: ["checkout", "--detach", revision], command: "git" }),
     );
-    expect(test.downloads.some((url) => url.includes("api.github.com") || url.includes("/commits/"))).toBe(false);
+    expect(test.downloads.some((url) => new URL(url).hostname === "api.github.com" || new URL(url).pathname.includes("/commits/"))).toBe(false);
     expect(test.state.getSnapshot().message ?? "").not.toMatch(/\bmain\b/);
   });
 

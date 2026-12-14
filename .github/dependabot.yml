@@ -17,7 +17,7 @@ updates:
       github-actions:
         patterns: ["*"]
 
-  # JavaScript/TypeScript pnpm workspace (terminal, site, desktop, design-system).
+  # JavaScript/TypeScript pnpm workspace (terminal, desktop, design-system).
   - package-ecosystem: "npm"
     directory: "/"
     schedule:

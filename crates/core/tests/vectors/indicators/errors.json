@@ -1,0 +1,23 @@
+{
+  "cases": [
+    {"code": "sma", "series": "synthetic", "params": {"period": 0}, "python": "ValueError"},
+    {"code": "ema", "series": "synthetic", "params": {"period": 0}, "python": "ValueError"},
+    {"code": "rma", "series": "synthetic", "params": {"period": 0}, "python": "ZeroDivisionError"},
+    {"code": "wma", "series": "synthetic", "params": {"period": 0}, "python": "ValueError"},
+    {"code": "dema", "series": "synthetic", "params": {"period": 0}, "python": "ValueError"},
+    {"code": "tema", "series": "synthetic", "params": {"period": 0}, "python": "ValueError"},
+    {"code": "hull", "series": "synthetic", "params": {"period": 0}, "python": "ValueError"},
+    {"code": "trima", "series": "synthetic", "params": {"period": 0}, "python": "ValueError"},
+    {"code": "alma", "series": "synthetic", "params": {"period": 0}, "python": "ValueError"},
+    {"code": "vwma", "series": "synthetic", "params": {"period": 0}, "python": "ok"},
+    {"code": "moving_average_envelopes", "series": "synthetic", "params": {"period": 0}, "python": "ValueError"},
+    {"code": "rsi", "series": "synthetic", "params": {"period": 0}, "python": "ok"},
+    {"code": "atr", "series": "synthetic", "params": {"period": 0}, "python": "ok"},
+    {"code": "bollinger_bands", "series": "synthetic", "params": {"period": 0}, "python": "ValueError"},
+    {"code": "historical_volatility", "series": "synthetic", "params": {"period": 0}, "python": "ok"},
+    {"code": "adx", "series": "synthetic", "params": {"period": 0}, "python": "ZeroDivisionError"},
+    {"code": "supertrend", "series": "synthetic", "params": {"period": 0}, "python": "ok"},
+    {"code": "macd", "series": "synthetic", "params": {"fast": 26, "slow": 12, "signal": 9}, "python": "ok"},
+    {"code": "macd", "series": "synthetic", "params": {"fast": 12, "slow": 12, "signal": 9}, "python": "ok"}
+  ]
+}

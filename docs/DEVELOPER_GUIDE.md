@@ -29,13 +29,13 @@ contract, see [API.md](API.md). For CI behaviour, see [CI.md](CI.md).
 
 ## 1. Repository layout
 
-FlintTrade is a monorepo with 18 package surfaces: 13 Python packages, 3
-applications (React terminal, Electron desktop shell, Next.js site), 1 shared
-TypeScript design-system package, and 1 Rust package with Python bindings.
+FlintTrade is a monorepo with 17 package surfaces: 13 Python packages, 2
+applications (React terminal and Electron desktop shell), 1 shared TypeScript
+design-system package, and 1 Rust package with Python bindings. The public
+website lives in its own repository, [ChurtLabs/FlintTrade-Website](https://github.com/ChurtLabs/FlintTrade-Website).
 
 | Package | Language | Purpose | Tests |
 |---|---|---|---|
-| `site` | TypeScript / Next.js | Public website, generated documentation, contribution pages, and read-only docs MCP | `packages/apps/site/src/**/*.test.ts` |
 | `terminal` | TypeScript / React | User-facing single-page application; FlexLayout workspace, home widgets, routes, and tools | `packages/apps/terminal/**/*.test.ts(x)` |
 | `desktop` | TypeScript / Electron 45 | Sandboxed native shell; verifies tools, builds managed local source, supervises its guardian, and loads only the selected loopback origin | `packages/apps/desktop/electron/*.test.ts` |
 | `design-system` | TypeScript / React | Shared brand tokens, layers, motion, primitives, and FlintTrade UI contracts | type-checked by app builds |
@@ -155,7 +155,7 @@ unmocked `/ft-api` call still fails the fixture.
 Reticle does not judge these pictures. Reticle reads network, app state,
 and the console. It cannot see contrast, spacing, or clipping. The procedure
 is [RETICLE.md](../RETICLE.md). When a change is visible in the running
-terminal or site, verify that flow with Reticle before calling the work done.
+terminal, verify that flow with Reticle before calling the work done.
 Report an unknown verdict as unknown.
 
 The lane is advisory. `.github/workflows/visual-a11y.yml` writes diffs and
@@ -229,16 +229,15 @@ uv build --wheel --out-dir dist-native packages/core/native  # a flinttrade_nati
 Release CI builds the same wheels for every desktop platform in
 `.github/workflows/native-wheels.yml`; see [Rust workspace](RUST.md).
 
-### Site
+### Website
 
-```bash
-pnpm --filter @flinttrade/site typecheck
-pnpm --filter @flinttrade/site test
-pnpm --filter @flinttrade/site build
-```
-
-The site build regenerates the docs index, package index, version metadata,
-llms files, and the read-only docs MCP content from repository source files.
+The public website lives in [ChurtLabs/FlintTrade-Website](https://github.com/ChurtLabs/FlintTrade-Website). It builds from a
+checkout of this repository: its build turns the docs, package READMEs and
+`VERSION` here into the docs pages, package index, llms files and read-only
+docs MCP content, and reads the design-system package and the terminal demo.
+To check a docs change before it merges, make that clone's `.flinttrade` a
+symbolic link to your FlintTrade checkout and build the site there, as its
+README describes.
 
 ### Desktop
 

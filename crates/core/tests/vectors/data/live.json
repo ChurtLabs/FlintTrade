@@ -1,0 +1,13 @@
+[
+{"last":1796621460000000,"now":1796621400000000,"python":"future","expect":"future","differs":""},
+{"last":1796621405001000,"now":1796621400000000,"python":"future","expect":"future","differs":""},
+{"last":1796621405000000,"now":1796621400000000,"python":"ok","expect":"ok","differs":""},
+{"last":1796621400000000,"now":1796621400000000,"python":"ok","expect":"ok","differs":""},
+{"last":1796621399000000,"now":1796621400000000,"python":"ok","expect":"ok","differs":""},
+{"last":1796621280001000,"now":1796621400000000,"python":"ok","expect":"ok","differs":""},
+{"last":1796621280000000,"now":1796621400000000,"python":"ok","expect":"ok","differs":""},
+{"last":1796621279999000,"now":1796621400000000,"python":"stale","expect":"stale","differs":""},
+{"last":1796617800000000,"now":1796621400000000,"python":"stale","expect":"stale","differs":""},
+{"last":1796668190000000,"now":1796668210000000,"python":"stale","expect":"ok","differs":"previous_session"},
+{"last":null,"now":1796621400000000,"python":"no_exchange_time","expect":"no_exchange_time","differs":""}
+]

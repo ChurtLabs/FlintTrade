@@ -26,6 +26,7 @@ untracked scratch notes, build output and vendored trees are never scanned.
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -421,44 +422,42 @@ def test_every_per_os_setup_page_documents_uninstall(page: str, command: str) ->
 # ---------------------------------------------------------------------------
 # MDX-compiled docs must not use angle-bracket autolinks.
 #
-# The public site converts a fixed list of docs (declared in
-# packages/apps/site/scripts/generate-content.mjs) into MDX pages. MDX has no
-# markdown autolink syntax: `<http://127.0.0.1:5100>` is parsed as a JSX tag
-# named `http` with a namespace separator, and the compiler fails the whole
-# site build with "Unexpected character `/` (U+002F) before local name". This
-# broke the first Vercel deploy of the Windows-install branch — README.md may
-# keep autolinks (GitHub renders them; it is not MDX-compiled), but every doc
-# the generator maps must spell URLs bare or as [text](url) links.
+# The public website (the FlintTrade-Website repository) builds from this repository
+# and converts the docs under docs/, ROADMAP.md, DISCLAIMER.md and the package
+# READMEs into MDX pages. MDX has no markdown autolink syntax:
+# `<http://127.0.0.1:5100>` is parsed as a JSX tag named `http` with a namespace
+# separator, and the compiler fails the whole site build with "Unexpected
+# character `/` (U+002F) before local name". This broke the first Vercel deploy
+# of the Windows-install branch. README.md may keep autolinks (GitHub renders
+# them; the site does not compile it), but every doc the site may compile must
+# spell URLs bare or as [text](url) links. The generator's list of docs lives in
+# the website repository, so this guard covers every doc it could map.
 # ---------------------------------------------------------------------------
 _AUTOLINK_RE = re.compile(r"<https?://[^>]+>")
-_GENERATOR = _REPO_ROOT / "packages" / "apps" / "site" / "scripts" / "generate-content.mjs"
-_GENERATOR_DOC_RE = re.compile(r"\[\s*'(docs/[^']+\.md)'")
+_SITE_COMPILED_PATTERNS = ("docs/*.md", "docs/*.mdx", "docs/**/*.md", "docs/**/*.mdx",
+                           "ROADMAP.md", "DISCLAIMER.md", "packages/*/*/README.md")
 
 
 def _site_compiled_docs() -> tuple[Path, ...]:
-    """Return every repo doc the site generator converts into an MDX page.
-
-    Read from the generator source itself so a newly mapped doc is covered
-    automatically instead of the list here going stale.
+    """Return every tracked doc the website may convert into an MDX page.
 
     Returns:
-        Absolute paths of the mapped docs that exist in the repo.
+        Absolute paths of the tracked docs, read from ``git ls-files``.
     """
-    text = _GENERATOR.read_text(encoding="utf-8")
-    return tuple(
-        _REPO_ROOT / rel for rel in _GENERATOR_DOC_RE.findall(text) if (_REPO_ROOT / rel).is_file()
-    )
+    listed = subprocess.run(
+        ["git", "ls-files", "-z", "--", *_SITE_COMPILED_PATTERNS],
+        cwd=_REPO_ROOT, check=True, capture_output=True,
+    ).stdout
+    return tuple(sorted(_REPO_ROOT / os.fsdecode(name) for name in listed.split(b"\0") if name))
 
 
 @pytest.mark.unit
-def test_generator_doc_mapping_is_readable() -> None:
-    """The generator must exist and map at least the known core docs."""
-    assert _GENERATOR.is_file(), "site content generator moved — update _GENERATOR"
+def test_site_compiled_doc_set_covers_the_core_docs() -> None:
+    """The doc set must include the docs the site is known to compile."""
     mapped = {path.relative_to(_REPO_ROOT).as_posix() for path in _site_compiled_docs()}
-    assert "docs/USER_GUIDE.md" in mapped, (
-        "generate-content.mjs no longer maps docs/USER_GUIDE.md — the parser regex in this "
-        "guard has probably gone stale; fix _GENERATOR_DOC_RE rather than deleting the test"
-    )
+    for required in ("docs/USER_GUIDE.md", "docs/setup/windows.md", "ROADMAP.md", "DISCLAIMER.md",
+                     "packages/apps/terminal/README.md"):
+        assert required in mapped, f"{required} must stay covered by the MDX autolink guard"
 
 
 @pytest.mark.unit

@@ -79,10 +79,11 @@ in the repository notice and source headers.
 
 ## Where the source code lives
 
-The repository is a monorepo with 18 package surfaces: 13 Python packages,
-3 applications (`packages/apps/terminal`, `packages/apps/desktop`, and
-`packages/apps/site`), 1 shared TypeScript design-system package, and 1
-Rust/PyO3 package (`packages/core/ticks`, built from `crates/backtest-py`). See
+The repository is a monorepo with 17 package surfaces: 13 Python packages,
+2 applications (`packages/apps/terminal` and `packages/apps/desktop`), 1 shared
+TypeScript design-system package, and 1 Rust/PyO3 package
+(`packages/core/ticks`, built from `crates/backtest-py`). The public website lives in its own repository,
+[ChurtLabs/FlintTrade-Website](https://github.com/ChurtLabs/FlintTrade-Website), and publishes these docs. See
 [ARCHITECTURE.md](ARCHITECTURE.md) for the package dependency graph and
 [DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md) for the package-by-package map.
 

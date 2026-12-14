@@ -15,7 +15,6 @@ PACKAGE_JSONS = [
     "package.json",
     "packages/core/design-system/package.json",
     "packages/apps/terminal/package.json",
-    "packages/apps/site/package.json",
     "packages/apps/desktop/package.json",
 ]
 
@@ -33,7 +32,6 @@ PYPROJECT_GLOB = "packages/*/*/pyproject.toml"
 # (lockfile, crate) pairs kept in step with CARGO_MANIFESTS for --locked builds.
 CARGO_LOCKS: list[tuple[str, str]] = []
 TICK_ENGINE_INIT = "packages/core/ticks/python/tick_engine/__init__.py"
-SITE_GENERATOR = "packages/apps/site/scripts/generate-content.mjs"
 RELEASE_NOTES_DIR = "docs/releases"
 
 
@@ -57,7 +55,6 @@ CURRENT_TAG_FILES = [
     "docs/setup/macos.md",
     "docs/setup/QUICKSTART.md",
     "docs/setup/windows.md",
-    "packages/apps/site/src/app/page.tsx",
 ]
 
 INSTALLER_POLICY_FILES = [
@@ -65,7 +62,6 @@ INSTALLER_POLICY_FILES = [
     "docs/DESKTOP.md",
     "docs/setup/macos.md",
     "docs/setup/windows.md",
-    "packages/apps/site/src/app/page.tsx",
     "Makefile",
     ".github/workflows/desktop-release.yml",
 ]
@@ -188,12 +184,6 @@ def main() -> int:
 
     if not (ROOT / release_note).exists():
         failures.append(f"missing current release note: {release_note}")
-
-    site_generator = (ROOT / SITE_GENERATOR).read_text(encoding="utf-8")
-    if release_note not in site_generator:
-        failures.append(f"site docs generator does not include {release_note}")
-    if "const releasePages = releaseDocs.map" not in site_generator:
-        failures.append("site docs generator must derive release sidebar pages from releaseDocs")
 
     for path in CURRENT_TAG_FILES:
         text = (ROOT / path).read_text(encoding="utf-8")
