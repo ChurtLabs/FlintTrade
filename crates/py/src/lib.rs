@@ -11,11 +11,13 @@
 mod chart;
 mod data;
 mod dhan_reads;
+mod groww_reads;
 mod indicators;
 mod kotakneo_reads;
 mod options;
 mod orders;
 mod session;
+mod upstox_reads;
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -419,6 +421,8 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     data::register(module)?;
     dhan_reads::register(module)?;
     kotakneo_reads::register(module)?;
+    upstox_reads::register(module)?;
+    groww_reads::register(module)?;
     indicators::register(module)?;
     options::register(module)?;
     orders::register(module)?;

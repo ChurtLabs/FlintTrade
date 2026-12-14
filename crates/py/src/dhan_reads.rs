@@ -37,11 +37,13 @@ fn answer(read: DhanRead, mut record: Map<String, Value>) -> Value {
     ordered(record, read.fields())
 }
 
-fn read_error(code: &str, detail: &Value) -> PyErr {
+pub(crate) fn read_error(code: &str, detail: &Value) -> PyErr {
     PyValueError::new_err((code.to_owned(), detail.to_string()))
 }
 
-fn detail(error: &ReadError) -> Value {
+/// The JSON detail a read error crosses with (the Upstox and Groww reads
+/// raise the same way).
+pub(crate) fn detail(error: &ReadError) -> Value {
     match error {
         ReadError::Refused(refusal) => json!({ "value": refusal.value }),
         ReadError::Rejection {
@@ -53,8 +55,12 @@ fn detail(error: &ReadError) -> Value {
             "broker_message": broker_message,
             "message": message,
         }),
-        ReadError::IntText(id) => json!({ "id": id }),
-        ReadError::Invalid | ReadError::Overflow => json!({}),
+        ReadError::IntText(id) | ReadError::Utf8(id) => json!({ "id": id }),
+        ReadError::FloatOverflow(detail) => detail.clone(),
+        ReadError::NewIntText(digits) => json!({ "digits": digits }),
+        ReadError::Invalid | ReadError::Overflow | ReadError::Memory | ReadError::NoAttribute => {
+            json!({})
+        }
     }
 }
 

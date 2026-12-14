@@ -1,7 +1,8 @@
 //! What the broker read ports share: Python values as tagged JSON, Python's
 //! decimal arithmetic and text tests, and the read error.
 //!
-//! The gateway's account reads (`dhan_reads`, `kotakneo_reads`) normalise
+//! The gateway's account reads (`dhan_reads`, `kotakneo_reads`,
+//! `upstox_reads`, `groww_reads`) normalise
 //! Python objects, not JSON text, and must answer as the Python reads did for
 //! every input, broken ones included. So a record crosses as a `serde_json`
 //! value standing for a Python value. An object with the key `"$py"` is a tag:
@@ -44,6 +45,19 @@ pub enum ReadError {
     /// An int too long for Python to write as decimal text
     /// (`int_text_limit`); carries the int tag's `id`.
     IntText(Value),
+    /// A whole number the read made that is too long for Python to write as
+    /// decimal text (`int_text_limit`); carries its digit count.
+    NewIntText(usize),
+    /// Text with an unpaired surrogate that Python encodes as UTF-8
+    /// (`utf8_text`); carries the str tag's `id`.
+    Utf8(Value),
+    /// An int too large for a float (`float_overflow`): `{"id": n}` for an int
+    /// tag with an `id`, else `{"int": "<digits>"}`.
+    FloatOverflow(Value),
+    /// A whole number with more digits than a read builds (`memory_error`).
+    Memory,
+    /// A record without the `get` Python calls on it (`no_attribute`).
+    NoAttribute,
     /// Dhan answered `status: failure` (`dhan_api_rejection`). The code and
     /// message are Dhan's own when they are text, else `""`; `message` is
     /// the raw message (or remarks) for the Python side's error text.
@@ -65,7 +79,11 @@ impl ReadError {
             Self::Invalid => "broker_read_response_invalid",
             Self::Refused(error) => error.code(),
             Self::Overflow => "decimal_overflow",
-            Self::IntText(_) => "int_text_limit",
+            Self::IntText(_) | Self::NewIntText(_) => "int_text_limit",
+            Self::Utf8(_) => "utf8_text",
+            Self::FloatOverflow(_) => "float_overflow",
+            Self::Memory => "memory_error",
+            Self::NoAttribute => "no_attribute",
             Self::Rejection { .. } => "dhan_api_rejection",
         }
     }

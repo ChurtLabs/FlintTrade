@@ -8,6 +8,8 @@ logic here so the adapter stays a thin orchestration layer.
 from __future__ import annotations
 
 import csv
+import decimal
+import json
 import math
 import re
 from calendar import monthrange
@@ -16,6 +18,9 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from io import StringIO
 from typing import Any
+
+import flinttrade_native
+from flinttrade_native import tagged
 
 from flinttrade_core.broker_read_port import BrokerReadResponseInvalid
 from flinttrade_core.exceptions import (
@@ -32,7 +37,7 @@ from flinttrade_core.exceptions import (
 )
 
 from . import groww_smart_mapping as S
-from ._native_map import BrokerValueRefused, error_class, mapped_one, status as native_status
+from ._native_map import error_class, mapped_one
 
 BROKER = "groww"
 
@@ -121,18 +126,6 @@ def _request_alias(changes: dict[str, Any], names: tuple[str, ...], convert: Any
     return values[0]
 
 
-def _response_quantity(row: dict[str, Any], name: str) -> int | float | str | object:
-    value = _response_number(row, name, empty_absent=True)
-    if value is _MISSING:
-        return value
-    if type(value) is str and _DECIMAL_TEXT.fullmatch(value) is None:
-        raise BrokerReadResponseInvalid from None
-    number = Decimal(str(value))
-    if number < 0 or number != number.to_integral_value():
-        raise BrokerReadResponseInvalid from None
-    return value
-
-
 def _response_record(value: object) -> dict[str, Any]:
     if type(value) is not dict or any(type(key) is not str for key in value):
         raise BrokerReadResponseInvalid
@@ -193,70 +186,6 @@ def _response_number(
     return _MISSING
 
 
-def _response_exchange(row: dict[str, Any], *, strict_pair: bool = False) -> str | object:
-    exchange = _response_text(row, "exchange")
-    if not strict_pair and exchange is _MISSING:
-        return _MISSING
-    segment = _response_text(row, "segment")
-    if strict_pair:
-        if exchange is _MISSING or segment is _MISSING:
-            raise BrokerReadResponseInvalid
-        pair = (exchange.upper(), segment.upper())
-        mapped = {
-            ("NSE", "CASH"): "NSE",
-            ("BSE", "CASH"): "BSE",
-            ("NSE", "FNO"): "NFO",
-            ("BSE", "FNO"): "BFO",
-            ("MCX", "COMMODITY"): "MCX",
-        }.get(pair)
-        if mapped is None:
-            raise BrokerReadResponseInvalid
-        return mapped
-    ex = exchange.upper()
-    seg = "" if segment is _MISSING else segment.upper()
-    if ex not in {"NSE", "BSE", "MCX"} or seg not in {"", "CASH", "FNO", "COMMODITY"}:
-        raise BrokerReadResponseInvalid
-    if seg == "COMMODITY" or ex == "MCX":
-        return "MCX"
-    if seg == "FNO":
-        return "BFO" if ex == "BSE" else "NFO"
-    return ex
-
-
-def _response_trade_id(row: dict[str, Any]) -> str | object:
-    if "groww_trade_id" in row:
-        primary = row["groww_trade_id"]
-        if type(primary) is not str:
-            raise BrokerReadResponseInvalid
-        if primary:
-            if not primary.strip():
-                raise BrokerReadResponseInvalid
-            return primary.encode("utf-8").decode("utf-8")
-    secondary = _response_text(row, "exchange_trade_id")
-    if secondary is not _MISSING and not secondary.strip():
-        raise BrokerReadResponseInvalid
-    return secondary
-
-
-def _response_product(row: dict[str, Any]) -> str | object:
-    value = _response_text(row, "product")
-    if value is _MISSING:
-        return _MISSING
-    product_name = value.upper()
-    try:
-        return {"MIS": "MIS", "CNC": "CNC", "NRML": "NRML", "MARGIN": "NRML"}[product_name]
-    except KeyError:
-        raise BrokerReadResponseInvalid from None
-
-
-def _response_side(value: str) -> str:
-    """FlintTrade side for a Groww transaction type; Rust refuses anything but BUY or SELL."""
-    try:
-        return mapped_one(BROKER, "from_side", value)
-    except BrokerValueRefused:
-        raise BrokerReadResponseInvalid from None
-
-
 def _put_present(target: dict[str, Any], name: str, value: object) -> None:
     if value is not _MISSING:
         target[name] = value
@@ -302,12 +231,6 @@ def _market_timestamp(value: object) -> str:
     if type(value) is float and math.isfinite(value):
         return str(value)
     raise BrokerReadResponseInvalid from None
-
-
-def _required_response(value: object) -> Any:
-    if value is _MISSING:
-        raise BrokerReadResponseInvalid
-    return value
 
 
 def _text(value: Any) -> str:
@@ -810,143 +733,68 @@ def extract_order_id(payload: Any, *, expected_family: str | None = None) -> str
     return values[0]
 
 
-def from_order(row: dict[str, Any]) -> dict[str, Any]:
-    row = _response_record(row)
-    quantity = _response_quantity(row, "quantity")
-    filled_quantity = _response_quantity(row, "filled_quantity")
-    remaining_quantity = _response_quantity(row, "remaining_quantity")
-    counts = {
-        name: int(Decimal(str(value)))
-        for name, value in {"total": quantity, "filled": filled_quantity, "remaining": remaining_quantity}.items()
-        if value is not _MISSING
-    }
-    if "total" in counts and counts.get("filled", 0) + counts.get("remaining", 0) > counts["total"]:
+def _native_read(kind: str, record: Any) -> Any:
+    """Run one Groww read in the Rust core (``flinttrade_core::brokers::groww_reads``).
+
+    The record crosses as tagged JSON, so Rust sees the Python types the read
+    checks; objects it leaves alone come back as the same objects. Each error
+    code becomes the exception the Python read raised.
+    """
+    text, objects = tagged.encode(record)
+    try:
+        answer = flinttrade_native.groww_read(kind, text)
+    except ValueError as error:
+        code, detail_text = error.args
+        detail = json.loads(detail_text)
+        if code == "decimal_overflow":
+            raise decimal.Overflow([decimal.Overflow]) from None
+        if code == "int_text_limit":
+            # Python's own ValueError, for the int or one with as many digits.
+            str(objects[detail["id"]] if "id" in detail else 10 ** (detail["digits"] - 1))
+        if code == "utf8_text":
+            objects[detail["id"]].encode("utf-8")  # Python's own UnicodeEncodeError
+        if code == "float_overflow":
+            # Python's own OverflowError.
+            float(objects[detail["id"]] if "id" in detail else int(detail["int"]))
+        if code == "no_attribute":
+            raise AttributeError(f"{type(record).__name__!r} object has no attribute 'get'") from None
+        if code == "memory_error":
+            raise MemoryError from None
         raise BrokerReadResponseInvalid from None
-    status = _response_text(row, "order_status", "status", required=True)
-    canonical_status = _status(
-        status,
-        quantity=counts.get("total", 0) if "total" in counts else 0,
-        filled_quantity=counts.get("filled", 0) if "total" in counts else 0,
-    )
-    order: dict[str, Any] = {"status": canonical_status, "raw_status": status}
-    for field, value in {
-        "orderid": _response_text(row, "groww_order_id", "order_id"),
-        "symbol": _response_text(row, "trading_symbol"),
-        "exchange": _response_exchange(row, strict_pair=True) if "exchange" in row or "segment" in row else _MISSING,
-        "quantity": quantity,
-        "filled_quantity": filled_quantity,
-        "remaining_quantity": remaining_quantity,
-        "price": _response_number(row, "price", empty_absent=True),
-        "trigger_price": _response_number(row, "trigger_price", empty_absent=True),
-        "average_price": _response_number(
-            row,
-            "average_fill_price",
-            "average_price",
-            empty_absent=True,
-        ),
-        "order_timestamp": _response_text(row, "created_at", "order_date_time"),
-        "order_reference_id": _response_text(row, "order_reference_id"),
-        "remark": _response_text(row, "remark"),
-    }.items():
-        _put_present(order, field, value)
-    action = _response_text(row, "transaction_type")
-    if action is not _MISSING:
-        order["action"] = order["transaction_type"] = _response_side(action)
-    order_kind = _response_text(row, "order_type")
-    if order_kind is not _MISSING:
-        mapped_kind = {
-            "MARKET": "MARKET",
-            "LIMIT": "LIMIT",
-            "SL": "SL",
-            "SL-M": "SL-M",
-            "SLM": "SL-M",
-            "SL_M": "SL-M",
-            "STOP_LOSS_LIMIT": "SL",
-            "STOP_LOSS_MARKET": "SL-M",
-        }.get(order_kind.upper())
-        if mapped_kind is None:
-            raise BrokerReadResponseInvalid
-        order["pricetype"] = order["order_type"] = mapped_kind
-    mapped_product = _response_product(row)
-    _put_present(order, "product", mapped_product)
-    return order
+    return tagged.decode(answer, objects)
+
+
+def from_order(row: dict[str, Any]) -> dict[str, Any]:
+    """Normalise a Groww order-book row (in ``flinttrade_core::brokers::groww_reads``)."""
+    return _native_read("order", row)
 
 
 def from_trade(row: dict[str, Any]) -> dict[str, Any]:
-    row = _response_record(row)
-    trade = {
-        "tradeid": _response_trade_id(row),
-        "symbol": _response_text(row, "trading_symbol", required=True),
-        "exchange": _required_response(_response_exchange(row, strict_pair=True)),
-        "action": _response_side(_response_text(row, "transaction_type", required=True)),
-        "quantity": _response_number(row, "quantity", required=True),
-        "price": _response_number(row, "price", "average_price", required=True),
-        "product": _required_response(_response_product(row)),
-        "timestamp": _response_text(row, "trade_date_time", "created_at", required=True),
-    }
-    _put_present(trade, "orderid", _response_text(row, "groww_order_id"))
-    return trade
+    """Normalise a Groww trade row (in ``flinttrade_core::brokers::groww_reads``).
+
+    A row with neither trade id answers the module's ``_MISSING`` marker as
+    its ``tradeid``, as the Python read did.
+    """
+    return _native_read("trade", [row, _MISSING])
 
 
 def from_position(row: dict[str, Any]) -> dict[str, Any]:
-    row = _response_record(row)
-    if "quantity" in row:
-        quantity = _response_number(row, "quantity", required=True)
-    else:
-        credit = _response_number(row, "credit_quantity", required=True)
-        debit = _response_number(row, "debit_quantity", required=True)
-        try:
-            result = Decimal(str(credit)) - Decimal(str(debit))
-        except InvalidOperation:
-            raise BrokerReadResponseInvalid from None
-        if not result.is_finite():
-            raise BrokerReadResponseInvalid
-        if type(credit) is int and type(debit) is int:
-            quantity = int(result)
-        elif type(credit) is float or type(debit) is float:
-            quantity = float(result)
-            if not math.isfinite(quantity):
-                raise BrokerReadResponseInvalid
-        else:
-            quantity = str(result)
-    position: dict[str, Any] = {"quantity": quantity}
-    for field, value in {
-        "symbol": _response_text(row, "trading_symbol"),
-        "exchange": _response_exchange(row, strict_pair=True),
-        "product": _response_product(row),
-        "average_price": _response_number(row, "average_price", "net_price"),
-        "ltp": _response_number(row, "ltp", "last_price"),
-        "pnl": _response_number(row, "pnl", "realised_pnl", "unrealised_pnl"),
-    }.items():
-        _put_present(position, field, value)
-    return position
+    """Normalise a Groww position row (in ``flinttrade_core::brokers::groww_reads``).
+
+    Without ``quantity`` the net is ``credit_quantity - debit_quantity``: an
+    int for two ints, a float when either is a float, else decimal text.
+    """
+    return _native_read("position", row)
 
 
 def from_holding(row: dict[str, Any]) -> dict[str, Any]:
-    row = _response_record(row)
-    holding: dict[str, Any] = {"quantity": _response_number(row, "quantity", required=True)}
-    for field, value in {
-        "symbol": _response_text(row, "trading_symbol"),
-        "exchange": _response_exchange(row),
-        "product": _response_product(row),
-        "average_price": _response_number(row, "average_price"),
-        "ltp": _response_number(row, "ltp", "last_price"),
-        "isin": _response_text(row, "isin"),
-    }.items():
-        _put_present(holding, field, value)
-    return holding
+    """Normalise a Groww holding row (in ``flinttrade_core::brokers::groww_reads``)."""
+    return _native_read("holding", row)
 
 
 def from_funds(row: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "availablecash": _float(row.get("clear_cash")),
-        "available_cash": _float(row.get("clear_cash")),
-        "total_balance": _float(row.get("clear_cash")) + _float(row.get("collateral_available")),
-        "used_margin": _float(row.get("net_margin_used")),
-        "collateral": _float(row.get("collateral_available")),
-        "brokerage_and_charges": _float(row.get("brokerage_and_charges")),
-        "raw": row,
-    }
+    """Normalise Groww's margin payload (in ``flinttrade_core::brokers::groww_reads``)."""
+    return _native_read("funds", row)
 
 
 def split_symbol(raw: str) -> tuple[str, str]:
@@ -1126,11 +974,3 @@ def option_chain_rows(payload: Any) -> dict[str, Any]:
 
 def parse_instruments_csv(text: str) -> list[dict[str, str]]:
     return list(csv.DictReader(StringIO(text)))
-
-
-def _status(value: Any, *, quantity: float = 0.0, filled_quantity: float = 0.0) -> str:
-    """FlintTrade status for a documented Groww status; anything else is ``UNKNOWN``."""
-    try:
-        return native_status(BROKER, value, quantity, filled_quantity)
-    except BrokerValueRefused:
-        return "UNKNOWN"

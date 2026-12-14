@@ -43,7 +43,7 @@ fn answer(read: DhanRead, input: &Value) -> Value {
                     out.insert("broker_code".to_owned(), broker_code);
                     out.insert("broker_message".to_owned(), broker_message);
                 }
-                ReadError::Invalid | ReadError::Overflow | ReadError::IntText(_) => {}
+                _ => {}
             }
             Value::Object(out)
         }

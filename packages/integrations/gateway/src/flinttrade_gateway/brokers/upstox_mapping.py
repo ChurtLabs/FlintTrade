@@ -11,6 +11,7 @@ MarketQuoteV3Api / TradeProfitAndLossApi query parameters).
 
 from __future__ import annotations
 
+import decimal
 import json
 import math
 import unicodedata
@@ -19,6 +20,9 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 from urllib.parse import urlencode
+
+import flinttrade_native
+from flinttrade_native import tagged
 
 from flinttrade_core.broker_read_port import BrokerReadResponseInvalid
 from flinttrade_core.exceptions import (
@@ -236,13 +240,8 @@ def _num(value: Any, default: float = 0.0) -> float:
         return default
     try:
         return float(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return default
-
-
-def _present_order_number(record: dict[str, Any], key: str) -> str | None:
-    value = _response_number(record, key)
-    return None if value is _RESPONSE_MISSING else value
 
 
 def _request_quantity(value: Any, field: str = "quantity", *, minimum: int = 1) -> int:
@@ -322,7 +321,11 @@ def _market_protection(value: Any) -> int:
 
 
 def to_place_order_v3_params(
-    order: Any, instrument_token: str, *, tag: str | None = None, market_protection: int | None = None,
+    order: Any,
+    instrument_token: str,
+    *,
+    tag: str | None = None,
+    market_protection: int | None = None,
 ) -> dict[str, Any]:
     """Translate an ``iceberg`` (sliced) ``Order`` into ``PlaceOrderV3Request`` kwargs.
 
@@ -348,7 +351,9 @@ def to_place_order_v3_params(
 
 
 def to_multi_order_params(
-    orders_with_tokens: list[tuple[Any, str]], *, tag: str | None = None,
+    orders_with_tokens: list[tuple[Any, str]],
+    *,
+    tag: str | None = None,
     market_protection_by_index: dict[int, int] | None = None,
 ) -> list[dict[str, Any]]:
     """Translate a basket of ``(Order, instrument_token)`` pairs into the Upstox
@@ -400,17 +405,43 @@ def to_margin_instrument(order: Any, instrument_token: str) -> dict[str, Any]:
     }
 
 
+def _native_read(kind: str, record: Any) -> Any:
+    """Run one Upstox read in the Rust core (``flinttrade_core::brokers::upstox_reads``).
+
+    The record crosses as tagged JSON, so Rust sees the Python types the read
+    checks; objects it leaves alone come back as the same objects. Each error
+    code becomes the exception the Python read raised.
+    """
+    text, objects = tagged.encode(record)
+    try:
+        answer = flinttrade_native.upstox_read(kind, text)
+    except ValueError as error:
+        code, detail_text = error.args
+        detail = json.loads(detail_text)
+        if code == "broker_read_response_invalid":
+            raise BrokerReadResponseInvalid from None
+        if code == "decimal_overflow":
+            raise decimal.Overflow([decimal.Overflow]) from None
+        if code == "int_text_limit":
+            # Python's own ValueError, for the int or one with as many digits.
+            str(objects[detail["id"]] if "id" in detail else 10 ** (detail["digits"] - 1))
+        if code == "float_overflow":
+            # Python's own OverflowError.
+            float(objects[detail["id"]] if "id" in detail else int(detail["int"]))
+        if code == "memory_error":
+            raise MemoryError from None
+        raise BrokerValueRefused(code, BROKER, str(detail.get("value", ""))) from None
+    return tagged.decode(answer, objects)
+
+
 def from_upstox_margin(resp: dict[str, Any]) -> dict[str, Any]:
-    """Normalise an Upstox ``post_margin`` response into FlintTrade margin fields."""
-    data = resp.get("data", resp) if isinstance(resp, dict) else {}
-    if not isinstance(data, dict):
-        data = {}
-    return {
-        "required_margin": str(data.get("required_margin", 0)),
-        "final_margin": str(data.get("final_margin", 0)),
-        "available_balance": "0",  # Upstox margin response carries no balance; merge from funds()
-        "extra": data,
-    }
+    """Normalise an Upstox ``post_margin`` response into FlintTrade margin fields.
+
+    The margin answer carries no balance (``available_balance`` is ``"0"``;
+    merge it from ``funds()``). The Rust core reads it
+    (``flinttrade_core::brokers::upstox_reads``).
+    """
+    return _native_read("margin", resp)
 
 
 def to_modify_order_params(order_id: str, changes: dict[str, Any]) -> dict[str, Any]:
@@ -479,7 +510,11 @@ def _product_from_upstox(code: str, exchange: str, segment: str = "") -> str:
 
 
 def _acknowledged_ids(
-    resp: dict[str, Any], *, plural_field: str, singular_field: str, kind: str,
+    resp: dict[str, Any],
+    *,
+    plural_field: str,
+    singular_field: str,
+    kind: str,
 ) -> list[str]:
     """Validate every placement acknowledgement ID, never infer execution."""
     if type(resp) is not dict or any(type(key) is not str for key in resp):
@@ -531,101 +566,18 @@ def canonical_order_id(value: Any) -> str:
 
 
 def from_upstox_order(d: dict[str, Any]) -> dict[str, Any]:
-    """Normalise an Upstox order-book record."""
-    d = _response_record(d)
-    instrument_token = _response_text_or_empty(d, "instrument_token")
-    exchange = _response_text_or_empty(d, "exchange") or _exchange_of_token(instrument_token)
-    quantity = _response_quantity(d, "quantity")
-    filled_quantity = _response_quantity(d, "filled_quantity")
-    pending_quantity = _response_quantity(d, "pending_quantity")
-    if isinstance(quantity, str):
-        total = int(Decimal(quantity))
-        known_parts = [int(Decimal(value)) for value in (filled_quantity, pending_quantity) if isinstance(value, str)]
-        if sum(known_parts) > total:
-            raise BrokerReadResponseInvalid from None
-    if pending_quantity is _RESPONSE_MISSING and isinstance(quantity, str) and isinstance(filled_quantity, str):
-        pending_quantity = str(int(Decimal(quantity)) - int(Decimal(filled_quantity)))
-    order_type = _response_text_or_empty(d, "order_type")
-    product = _response_text_or_empty(d, "product")
-    order = {
-        "orderid": _response_text_or_empty(d, "order_id"),
-        "status": _response_text_or_empty(d, "status"),
-        "symbol": _response_text_or_empty(d, "trading_symbol", "tradingsymbol"),
-        "exchange": exchange,
-        "segment": _response_text_or_empty(d, "segment"),
-        "instrument_token": instrument_token,
-        "tag": _response_text_or_empty(d, "tag"),
-        "action": _response_text_or_empty(d, "transaction_type"),
-        "pricetype": order_type_from_upstox(order_type),
-        "product": _product_from_upstox(product, exchange, _response_text_or_empty(d, "segment")),
-    }
-    if pending_quantity is not _RESPONSE_MISSING:
-        order["pending_quantity"] = pending_quantity
-    if instrument_token:
-        order["instrument_id"] = instrument_token
-    _put_response_number(order, "quantity", quantity)
-    _put_response_number(order, "filled_quantity", filled_quantity)
-    for field in ("price", "trigger_price", "average_price"):
-        value = _present_order_number(d, field)
-        if value is not None:
-            order[field] = value
-    disclosed_quantity = _present_order_number(d, "disclosed_quantity")
-    if disclosed_quantity is None:
-        disclosed_quantity = _present_order_number(d, "disclosedQuantity")
-    if disclosed_quantity is not None:
-        order["disclosed_quantity"] = disclosed_quantity
-    return order
+    """Normalise an Upstox order-book record (in ``flinttrade_core::brokers::upstox_reads``)."""
+    return _native_read("order", d)
 
 
 def from_upstox_position(d: dict[str, Any]) -> dict[str, Any]:
-    """Normalise an Upstox position record."""
-    d = _response_record(d)
-    instrument_token = _response_text_or_empty(d, "instrument_token")
-    exchange = _response_text_or_empty(d, "exchange") or _exchange_of_token(instrument_token)
-    quantity = _response_number(d, "quantity", required=True)
-    product = _response_text_or_empty(d, "product")
-    segment = _response_text_or_empty(d, "segment")
-    option_type = _response_text_or_empty(d, "instrument_type", "option_type").strip().upper()
-    position = {
-        "symbol": _response_text_or_empty(d, "trading_symbol", "tradingsymbol"),
-        "exchange": exchange,
-        "segment": segment,
-        "instrument_token": instrument_token,
-        "product": _product_from_upstox(product, exchange, segment),
-        "quantity": quantity,
-        "multiplier": d.get("multiplier"),
-        "fx_rate": d.get("fx_rate", d.get("reference_rate")),
-        "close_price": d.get("close_price"),
-        "option_type": option_type,
-        "expiry": _response_text_or_empty(d, "expiry", "expiry_date"),
-        "underlying": _response_text_or_empty(d, "underlying", "underlying_symbol"),
-    }
-    if instrument_token:
-        position["instrument_id"] = instrument_token
-    for field, source_fields in {
-        "overnight_quantity": ("overnight_quantity",),
-        "day_buy_quantity": ("day_buy_quantity",),
-        "day_sell_quantity": ("day_sell_quantity",),
-        "average_price": ("average_price", "buy_price"),
-        "ltp": ("last_price",),
-        "pnl": ("pnl",),
-    }.items():
-        _put_response_number(position, field, _response_number(d, *source_fields))
-    if "strike_price" in d and d["strike_price"] is not None:
-        _response_number(d, "strike_price", required=True)
-        position["strike_price"] = d["strike_price"]
-    if "close_price" in d and d["close_price"] is not None:
-        _response_number(d, "close_price", required=True)
-        position["previous_close_trusted"] = True
-    overnight = _response_number(d, "overnight_quantity")
-    day_buy = _response_number(d, "day_buy_quantity")
-    day_sell = _response_number(d, "day_sell_quantity")
-    if all(value is not _RESPONSE_MISSING for value in (overnight, day_buy, day_sell)):
-        if Decimal(quantity) != Decimal(overnight) + Decimal(day_buy) - Decimal(day_sell):
-            raise BrokerReadResponseInvalid from None
-        position["_emergency_accounting_complete"] = True
-        position["accounting_complete"] = True
-    return position
+    """Normalise an Upstox position record (in ``flinttrade_core::brokers::upstox_reads``).
+
+    Product ``D`` reads as NRML on a derivative exchange or segment, else CNC;
+    with the overnight and both day quantities given, the net quantity must
+    add up and the answer is marked ``accounting_complete``.
+    """
+    return _native_read("position", d)
 
 
 _TERMINAL_ORDER_STATUSES = frozenset({"cancelled", "canceled", "complete", "completed", "filled", "rejected"})
@@ -752,60 +704,13 @@ def to_emergency_reducing_payload(position: dict[str, Any], *, tag: str) -> dict
 
 
 def from_upstox_holding(d: dict[str, Any]) -> dict[str, Any]:
-    """Normalise an Upstox holding record."""
-    d = _response_record(d)
-    instrument_token = _response_text_or_empty(d, "instrument_token")
-    exchange = _response_text_or_empty(d, "exchange") or _exchange_of_token(instrument_token)
-    product = _response_text_or_empty(d, "product")
-    holding = {
-        "symbol": _response_text_or_empty(d, "trading_symbol", "tradingsymbol"),
-        "exchange": exchange,
-        "product": _product_from_upstox(product, exchange, _response_text_or_empty(d, "segment")),
-        "quantity": _response_number(d, "quantity", required=True),
-        "multiplier": d.get("multiplier"),
-        "fx_rate": d.get("fx_rate", d.get("reference_rate")),
-        "close_price": d.get("close_price"),
-    }
-    if instrument_token:
-        holding["instrument_id"] = instrument_token
-    for field, source_fields in {
-        "average_price": ("average_price",),
-        "ltp": ("last_price",),
-        "pnl": ("pnl",),
-        "t1_quantity": ("t1_quantity",),
-    }.items():
-        _put_response_number(holding, field, _response_number(d, *source_fields))
-    if "close_price" in d and d["close_price"] is not None:
-        _response_number(d, "close_price", required=True)
-        holding["previous_close_trusted"] = True
-    return holding
+    """Normalise an Upstox holding record (in ``flinttrade_core::brokers::upstox_reads``)."""
+    return _native_read("holding", d)
 
 
 def from_upstox_trade(d: dict[str, Any]) -> dict[str, Any]:
-    """Normalise an Upstox trade record."""
-    d = _response_record(d)
-    instrument_token = _response_text_or_empty(d, "instrument_token")
-    exchange = _response_text_or_empty(d, "exchange") or _exchange_of_token(instrument_token)
-    product = _response_text_or_empty(d, "product")
-    trade = {
-        "orderid": _response_text_or_empty(d, "order_id"),
-        "symbol": _response_text_or_empty(d, "trading_symbol", "tradingsymbol"),
-        "exchange": exchange,
-        "action": _response_text_or_empty(d, "transaction_type"),
-        "quantity": _response_number(d, "quantity", required=True),
-        "price": _response_number(d, "average_price", "price", required=True),
-        "product": _product_from_upstox(
-            product,
-            exchange,
-            _response_text_or_empty(d, "segment"),
-        ),
-        "timestamp": _response_text_or_empty(d, "exchange_timestamp", "order_timestamp"),
-        "multiplier": d.get("multiplier"),
-        "fx_rate": d.get("fx_rate", d.get("reference_rate")),
-    }
-    if instrument_token:
-        trade["instrument_id"] = instrument_token
-    return trade
+    """Normalise an Upstox trade record (in ``flinttrade_core::brokers::upstox_reads``)."""
+    return _native_read("trade", d)
 
 
 def from_upstox_funds(resp: dict[str, Any]) -> dict[str, Any]:
@@ -813,36 +718,9 @@ def from_upstox_funds(resp: dict[str, Any]) -> dict[str, Any]:
 
     V3 returns an ``available_to_trade`` breakdown. V2-shaped responses remain
     accepted for legacy callers, but never provide inferred opening capital.
+    The Rust core reads it (``flinttrade_core::brokers::upstox_reads``).
     """
-    data = resp.get("data", resp) if isinstance(resp, dict) else {}
-    available_to_trade = data.get("available_to_trade") if isinstance(data, dict) else None
-    if isinstance(available_to_trade, dict):
-        cash_available = available_to_trade.get("cash_available_to_trade", {})
-        pledge_available = available_to_trade.get("pledge_available_to_trade", {})
-        cash_available = cash_available if isinstance(cash_available, dict) else {}
-        pledge_available = pledge_available if isinstance(pledge_available, dict) else {}
-        cash_margin = cash_available.get("margin_used", {})
-        pledge_margin = pledge_available.get("margin_used", {})
-        cash_margin = cash_margin if isinstance(cash_margin, dict) else {}
-        pledge_margin = pledge_margin if isinstance(pledge_margin, dict) else {}
-        cash = cash_available.get("cash", {})
-        cash = cash if isinstance(cash, dict) else {}
-        available = available_to_trade.get("total", 0)
-        used = _num(cash_margin.get("total", 0)) + _num(pledge_margin.get("total", 0))
-        opening_risk_capital = cash.get("opening_balance", 0)
-    else:
-        equity = data.get("equity", {}) if isinstance(data, dict) else {}
-        equity = equity if isinstance(equity, dict) else {}
-        available = equity.get("available_margin", 0)
-        used = equity.get("used_margin", 0)
-        opening_risk_capital = 0
-    return {
-        "available_balance": str(available),
-        "used_margin": str(used),
-        "total_balance": str(_num(available) + _num(used)),
-        "opening_risk_capital": str(opening_risk_capital),
-        "extra": data,
-    }
+    return _native_read("funds", resp)
 
 
 # ---------------------------------------------------------------------------
@@ -1131,7 +1009,10 @@ def _gtt_number(value: Any, field: str) -> float:
 
 
 def _gtt_rules(
-    order: Any, side: str = "BUY", *, market_protection_by_strategy: dict[str, int] | None = None,
+    order: Any,
+    side: str = "BUY",
+    *,
+    market_protection_by_strategy: dict[str, int] | None = None,
 ) -> tuple[str, list[dict[str, Any]]]:
     """Build the GTT rule list from an ``Order``'s trigger/leg prices.
 
@@ -1196,7 +1077,9 @@ def _gtt_rules(
         )
     protection = {} if market_protection_by_strategy is None else market_protection_by_strategy
     strategies = {rule["strategy"] for rule in rules}
-    if type(protection) is not dict or any(type(strategy) is not str or strategy not in strategies for strategy in protection):
+    if type(protection) is not dict or any(
+        type(strategy) is not str or strategy not in strategies for strategy in protection
+    ):
         raise UpstoxMappingError("Upstox market_protection_by_strategy must address an existing GTT strategy")
     for rule in rules:
         if rule["strategy"] in protection:
@@ -1205,7 +1088,10 @@ def _gtt_rules(
 
 
 def to_gtt_place_params(
-    order: Any, instrument_token: str, *, market_protection_by_strategy: dict[str, int] | None = None,
+    order: Any,
+    instrument_token: str,
+    *,
+    market_protection_by_strategy: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     """Translate a ``gtt`` ``Order`` into Upstox ``GttPlaceOrderRequest`` kwargs."""
     side = str(order.action).upper()
@@ -1226,7 +1112,10 @@ def to_gtt_place_params(
 
 
 def to_gtt_modify_params(
-    gtt_order_id: str, changes: dict[str, Any], *, market_protection_by_strategy: dict[str, int] | None = None,
+    gtt_order_id: str,
+    changes: dict[str, Any],
+    *,
+    market_protection_by_strategy: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     """Translate modify ``changes`` into Upstox ``GttModifyOrderRequest`` kwargs.
 
@@ -1269,9 +1158,7 @@ def to_gtt_modify_params(
     gtt_type, rules = _gtt_rules(_Changes, side=side, market_protection_by_strategy=market_protection_by_strategy)
     requested_type = str(changes.get("type", gtt_type)).upper()
     if requested_type != gtt_type:
-        raise UpstoxMappingError(
-            f"Upstox GTT type {requested_type!r} does not match the supplied {gtt_type} rule set"
-        )
+        raise UpstoxMappingError(f"Upstox GTT type {requested_type!r} does not match the supplied {gtt_type} rule set")
     return {
         "type": gtt_type,
         "quantity": quantity,
@@ -1451,7 +1338,8 @@ def from_upstox_multi_order(resp: dict[str, Any]) -> dict[str, Any]:
     if summary is not None:
         summary = _multi_record(summary, "summary")
         counts = {
-            field: _multi_count(summary[field]) for field in ("total", "success", "error", "payload_error")
+            field: _multi_count(summary[field])
+            for field in ("total", "success", "error", "payload_error")
             if field in summary and summary[field] is not None
         }
     if "total" in counts and any(count > counts["total"] for field, count in counts.items() if field != "total"):
@@ -1708,7 +1596,7 @@ def from_upstox_option_greeks(resp: dict[str, Any]) -> list[dict[str, Any]]:
             raise BrokerReadResponseInvalid from None
         try:
             parsed = float(value)
-        except (TypeError, ValueError, OverflowError):
+        except TypeError, ValueError, OverflowError:
             raise BrokerReadResponseInvalid from None
         if not math.isfinite(parsed):
             raise BrokerReadResponseInvalid from None
@@ -1795,28 +1683,11 @@ def from_upstox_expiries(resp: dict[str, Any]) -> list[str]:
 
 
 def from_upstox_trade_history(resp: dict[str, Any]) -> list[dict[str, Any]]:
-    """Normalise the historical trade rows (``/v2/charges/historical-trades``)."""
-    rows = resp.get("data", []) if isinstance(resp, dict) else []
-    out: list[dict[str, Any]] = []
-    for d in rows if isinstance(rows, list) else []:
-        if not isinstance(d, dict):
-            continue
-        out.append(
-            {
-                "trade_id": str(d.get("trade_id", "")),
-                "symbol": d.get("symbol", d.get("scrip_name", "")),
-                "exchange": d.get("exchange", ""),
-                "segment": d.get("segment", ""),
-                "action": d.get("transaction_type", ""),
-                "quantity": str(d.get("quantity", 0)),
-                "price": str(d.get("price", 0)),
-                "amount": str(d.get("amount", 0)),
-                "trade_date": str(d.get("trade_date", "")),
-                "isin": str(d.get("isin", "")),
-                "instrument_token": str(d.get("instrument_token", "")),
-            }
-        )
-    return out
+    """Normalise the historical trade rows (``/v2/charges/historical-trades``).
+
+    The Rust core reads them (``flinttrade_core::brokers::upstox_reads``).
+    """
+    return _native_read("trade_history", resp)
 
 
 def from_upstox_pnl_rows(resp: dict[str, Any]) -> list[dict[str, Any]]:
@@ -2000,9 +1871,7 @@ def _leg(side: dict[str, Any]) -> dict[str, Any]:
     gk = side.get("option_greeks", {}) if isinstance(side.get("option_greeks"), dict) else {}
     greek_values = tuple(gk.get(name) for name in ("iv", "delta", "gamma", "theta", "vega"))
     greeks_complete = all(
-        value not in (None, "")
-        and not isinstance(value, bool)
-        and math.isfinite(_num(value, default=math.nan))
+        value not in (None, "") and not isinstance(value, bool) and math.isfinite(_num(value, default=math.nan))
         for value in greek_values
     )
     mapped = {
@@ -2116,10 +1985,7 @@ def to_option_chain_dict(
         elif candidate_spot != spot_price:
             raise UpstoxMappingError("Upstox option chain rows do not have a consistent spot identity")
 
-        if any(
-            side in row and not isinstance(row[side], dict)
-            for side in ("call_options", "put_options")
-        ):
+        if any(side in row and not isinstance(row[side], dict) for side in ("call_options", "put_options")):
             raise UpstoxMappingError("Upstox option chain leg is not an object")
         call = _leg(row.get("call_options", {}) if isinstance(row.get("call_options"), dict) else {})
         put = _leg(row.get("put_options", {}) if isinstance(row.get("put_options"), dict) else {})
@@ -2205,7 +2071,7 @@ def _parse_error_body(body: Any) -> tuple[str, str]:
     if isinstance(body, (bytes, bytearray)):
         try:
             payload = json.loads(body.decode("utf-8", "replace"))
-        except (ValueError, UnicodeDecodeError):
+        except ValueError, UnicodeDecodeError:
             return "", body.decode("utf-8", "replace").strip()
     elif isinstance(body, str):
         try:
@@ -2242,7 +2108,7 @@ def map_upstox_error(exc: BaseException) -> BrokerError:
     status = getattr(exc, "status", None)
     try:
         status_code = int(status) if status is not None else 0
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         status_code = 0
     error_code, message = _parse_error_body(getattr(exc, "body", None))
     if not message:
