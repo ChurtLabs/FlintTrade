@@ -11,7 +11,7 @@ dependencies = [
     "websockets==17.4",
     "cryptography==50.0.2",
     "dhanhq==2.3.0",
-    "upstox-python-sdk==2.31.0",
+    "upstox-python-sdk==2.32.0",
     "kotakneoapi==3.0.13",
     # uv installs this hash-locked backend before building the Git-pinned SDK
     # without isolation; pip-only paths consume the equivalent dedicated lock.

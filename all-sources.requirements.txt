@@ -2168,7 +2168,7 @@ tzlocal==5.4.4 \
     # via
     #   apscheduler
     #   dateparser
-upstox-python-sdk @ git+https://github.com/upstox/upstox-python.git@e3989085d2bf377831bde08dd683fe03c6d3414c
+upstox-python-sdk @ git+https://github.com/upstox/upstox-python.git@0516eb00c5081b6156ec75d762e49f0aa3305376
     # via flinttrade-gateway
 urllib3==2.8.0 \
     --hash=sha256:0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3 \
