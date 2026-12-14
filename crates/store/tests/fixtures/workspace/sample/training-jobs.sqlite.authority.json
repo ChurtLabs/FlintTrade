@@ -1,0 +1,1 @@
+{"id": "76fd270e-6047-4fd5-a7df-66a375f97fa0", "schema": ["CREATE TABLE cancellations(job TEXT PRIMARY KEY)", "CREATE TABLE events(seq INTEGER PRIMARY KEY, job TEXT NOT NULL, body TEXT NOT NULL)", "CREATE TABLE jobs(id TEXT PRIMARY KEY, identity TEXT NOT NULL, lineage TEXT NOT NULL)", "CREATE TABLE model_authority(id TEXT PRIMARY KEY)"]}
