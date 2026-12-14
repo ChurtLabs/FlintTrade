@@ -314,7 +314,9 @@ impl PyDecimal {
         self.coeff == [0]
     }
 
-    fn adjusted(&self) -> i64 {
+    /// `self.adjusted()`: the exponent of the most significant digit (zero
+    /// counts as one digit).
+    pub(crate) fn adjusted(&self) -> i64 {
         self.exp + len_i64(&self.coeff) - 1
     }
 
