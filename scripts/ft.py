@@ -1561,7 +1561,7 @@ def cmd_test(args: list[str]) -> int:
 
     cargo = shutil.which("cargo")
     if cargo is None:
-        info("cargo not found - skipping Rust ticks tests")
+        info("cargo not found - skipping the Rust tick engine (flinttrade-backtest) tests")
         return 0
     # PyO3 searches the ambient PATH when PYO3_PYTHON is unset. The task runner
     # can itself be launched from another tool's older virtualenv, so that search
@@ -1570,7 +1570,7 @@ def cmd_test(args: list[str]) -> int:
     # interpreter instead of allowing PATH order to choose it implicitly.
     python = resolve_python()
     return run(
-        [cargo, "test", "--manifest-path", "packages/core/ticks/Cargo.toml"],
+        [cargo, "test", "--locked", "-p", "flinttrade-backtest"],
         env=rust_test_env(python),
         check=False,
     )

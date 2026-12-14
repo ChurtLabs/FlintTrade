@@ -3,9 +3,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "xtask"]
-# The PyO3 tick engine keeps its own lock until Phase 1 moves it into
-# flinttrade-backtest.
-exclude = ["packages/core/ticks", "apps/desk-spike"]
+# The desk spike keeps its own lock.
+exclude = ["apps/desk-spike"]
 
 [workspace.package]
 version = "0.0.0"
@@ -16,6 +15,7 @@ publish = false
 
 [workspace.dependencies]
 flinttrade-core = { path = "crates/core" }
+flinttrade-backtest = { path = "crates/backtest" }
 # flinttrade-core builds for wasm32-unknown-unknown, so these stay free of the
 # clock, threads, files and OS randomness: no default features where that
 # would pull any of them in.
@@ -31,6 +31,9 @@ proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 # An independent Black-76 price and implied-volatility reference (Jäckel's
 # "Let's be rational"), for flinttrade-core's tests only.
 implied-vol = { version = "=2.1.0", default-features = false }
+# flinttrade-backtest only: parallel spread batches and its error type.
+rayon = "=1.12.0"
+thiserror = "=2.0.21"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

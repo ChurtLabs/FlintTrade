@@ -39,8 +39,8 @@ def test_previous_inert_paths_stay_non_code_but_licence_checks_run(path: str) ->
     "new-unknown.file", "pyproject.toml", "uv.lock", "pnpm-lock.yaml", "package.json",
     "scripts/ft.py", "infra/scripts/install.sh", "tests/conftest.py", "conftest.py",
     ".github/workflows/test.yml", "packages/services/ai/pyproject.toml",
-    "packages/core/ticks/.cargo/audit.toml", "packages/core/ticks/.cargo/config.toml",
-    "packages/core/ticks/rust-toolchain.toml", "packages/apps/terminal/.npmrc",
+    ".cargo/config.toml", "packages/core/ticks/pyproject.toml",
+    "rust-toolchain.toml", "packages/apps/terminal/.npmrc",
 ])
 def test_uncertain_or_shared_changes_run_every_surface(path: str) -> None:
     assert all(classify_paths([path]).values())
@@ -123,8 +123,11 @@ def test_design_system_reaches_its_consuming_app() -> None:
     assert result["terminal"]
 
 
-def test_rust_keeps_python_binding_checks() -> None:
-    result = classify_paths(["packages/core/ticks/src/lib.rs"])
+@pytest.mark.parametrize("path", [
+    "packages/core/ticks/python/tick_engine/__init__.py", "packages/core/native/python/flinttrade_native/__init__.py",
+])
+def test_rust_keeps_python_binding_checks(path: str) -> None:
+    result = classify_paths([path])
     assert result["rust"] and result["python"]
 
 
@@ -135,7 +138,9 @@ def test_rust_workspace_sources_run_only_the_rust_lanes(path: str) -> None:
     assert not any(result[key] for key in ("python", "terminal", "desktop", "dependencies"))
 
 
-@pytest.mark.parametrize("path", ["crates/core/src/lib.rs", "crates/py/src/lib.rs"])
+@pytest.mark.parametrize("path", [
+    "crates/core/src/lib.rs", "crates/py/src/lib.rs", "crates/backtest/src/lib.rs", "crates/backtest-py/src/lib.rs",
+])
 def test_crates_reach_the_python_lanes_through_the_bindings(path: str) -> None:
     result = classify_paths([path])
     assert result["rust"] and result["code"] and result["python"]

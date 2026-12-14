@@ -18,9 +18,11 @@ PACKAGE_JSONS = [
     "packages/apps/desktop/package.json",
 ]
 
-CARGO_MANIFESTS = [
-    "packages/core/ticks/Cargo.toml",
-]
+# The Rust crates live in the root Cargo workspace at version 0.0.0
+# ([workspace.package]); none carries the release version. The tick engine's
+# release version is its wheel's (packages/core/ticks/pyproject.toml) and its
+# __version__ (TICK_ENGINE_INIT).
+CARGO_MANIFESTS: list[str] = []
 
 # Every version surface is listed here once. scripts/apply-version.py writes
 # exactly these files and this checker reads them back.
@@ -28,9 +30,7 @@ VERSION_FILE = "VERSION"
 FLINT_TOML = "flint.toml"
 PYPROJECT_GLOB = "packages/*/*/pyproject.toml"
 # (lockfile, crate) pairs kept in step with CARGO_MANIFESTS for --locked builds.
-CARGO_LOCKS = [
-    ("packages/core/ticks/Cargo.lock", "tick-engine"),
-]
+CARGO_LOCKS: list[tuple[str, str]] = []
 TICK_ENGINE_INIT = "packages/core/ticks/python/tick_engine/__init__.py"
 RELEASE_NOTES_DIR = "docs/releases"
 

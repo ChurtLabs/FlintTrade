@@ -1,21 +1,15 @@
-//! Shared data types for tick-engine.
-//!
-//! Defines the core `Tick`, `Signal`, and `BacktestResult` types used by all
-//! strategies and the Python bindings.
+//! The shared `Tick`, `Signal` and `BacktestResult` classes.
 
+use flinttrade_backtest::types::{BacktestResult, Signal, Tick};
 use pyo3::prelude::*;
-
-// ---------------------------------------------------------------------------
-// Tick — single price event
-// ---------------------------------------------------------------------------
 
 /// A single price tick with OHLCV fields.
 ///
 /// Timestamps are Unix epoch **seconds** (i64). Strategies receive ticks
 /// one at a time via `Strategy::on_tick`.
-#[pyclass(get_all, from_py_object)]
+#[pyclass(name = "Tick", get_all, from_py_object)]
 #[derive(Clone, Debug)]
-pub struct Tick {
+pub struct PyTick {
     /// Unix timestamp in seconds.
     pub timestamp: i64,
     pub open: f64,
@@ -25,18 +19,24 @@ pub struct Tick {
     pub volume: f64,
 }
 
+impl From<Tick> for PyTick {
+    fn from(tick: Tick) -> Self {
+        PyTick {
+            timestamp: tick.timestamp,
+            open: tick.open,
+            high: tick.high,
+            low: tick.low,
+            close: tick.close,
+            volume: tick.volume,
+        }
+    }
+}
+
 #[pymethods]
-impl Tick {
+impl PyTick {
     #[new]
     pub fn new(timestamp: i64, open: f64, high: f64, low: f64, close: f64, volume: f64) -> Self {
-        Tick {
-            timestamp,
-            open,
-            high,
-            low,
-            close,
-            volume,
-        }
+        Tick::new(timestamp, open, high, low, close, volume).into()
     }
 
     fn __repr__(&self) -> String {
@@ -47,17 +47,13 @@ impl Tick {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Signal — output of Strategy::on_tick
-// ---------------------------------------------------------------------------
-
 /// Trading signal produced by a strategy.
 ///
 /// Positive `qty` means buy/long; negative `qty` means sell/short.
 /// A `qty` of `0` with `close_position = true` exits the current position.
-#[pyclass(get_all, from_py_object)]
+#[pyclass(name = "Signal", get_all, from_py_object)]
 #[derive(Clone, Debug)]
-pub struct Signal {
+pub struct PySignal {
     /// Symbol this signal applies to (e.g. "NIFTY", "RELIANCE").
     pub symbol: String,
     /// Signed quantity. Positive = buy; negative = sell.
@@ -68,17 +64,23 @@ pub struct Signal {
     pub close_position: bool,
 }
 
+impl From<Signal> for PySignal {
+    fn from(signal: Signal) -> Self {
+        PySignal {
+            symbol: signal.symbol,
+            qty: signal.qty,
+            price: signal.price,
+            close_position: signal.close_position,
+        }
+    }
+}
+
 #[pymethods]
-impl Signal {
+impl PySignal {
     #[new]
     #[pyo3(signature = (symbol, qty, price = 0.0, close_position = false))]
     pub fn new(symbol: String, qty: f64, price: f64, close_position: bool) -> Self {
-        Signal {
-            symbol,
-            qty,
-            price,
-            close_position,
-        }
+        Signal::new(symbol, qty, price, close_position).into()
     }
 
     fn __repr__(&self) -> String {
@@ -89,14 +91,10 @@ impl Signal {
     }
 }
 
-// ---------------------------------------------------------------------------
-// BacktestResult — full run output
-// ---------------------------------------------------------------------------
-
 /// Outcome of a complete strategy backtest run.
-#[pyclass(get_all, from_py_object)]
+#[pyclass(name = "BacktestResult", get_all, from_py_object)]
 #[derive(Clone, Debug)]
-pub struct BacktestResult {
+pub struct PyBacktestResult {
     /// Strategy identifier supplied at construction time.
     pub strategy_name: String,
     /// Final net P&L (INR).
@@ -129,8 +127,30 @@ pub struct BacktestResult {
     pub avg_win_loss_ratio: f64,
 }
 
+impl From<BacktestResult> for PyBacktestResult {
+    fn from(result: BacktestResult) -> Self {
+        PyBacktestResult {
+            strategy_name: result.strategy_name,
+            total_pnl: result.total_pnl,
+            sharpe_ratio: result.sharpe_ratio,
+            sortino_ratio: result.sortino_ratio,
+            max_drawdown: result.max_drawdown,
+            win_rate: result.win_rate,
+            total_trades: result.total_trades,
+            equity_curve: result.equity_curve,
+            omega_ratio: result.omega_ratio,
+            sqn: result.sqn,
+            payoff_ratio: result.payoff_ratio,
+            recovery_factor: result.recovery_factor,
+            max_consecutive_wins: result.max_consecutive_wins,
+            max_consecutive_losses: result.max_consecutive_losses,
+            avg_win_loss_ratio: result.avg_win_loss_ratio,
+        }
+    }
+}
+
 #[pymethods]
-impl BacktestResult {
+impl PyBacktestResult {
     fn __repr__(&self) -> String {
         format!(
             "BacktestResult({} pnl={:.2}, sharpe={:.3}, dd={:.2}%, wr={:.1}%, trades={})",

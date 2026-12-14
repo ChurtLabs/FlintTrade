@@ -1,10 +1,18 @@
-//! Error types for tick-engine.
+//! Error types for the backtest engine.
 
 use thiserror::Error;
 
-/// All errors that can be produced by the tick-engine.
+/// All errors that can be produced by the backtest engine.
+///
+/// The Python bindings raise every variant as `ValueError` with this
+/// diagnostic as its message, so the wording is part of today's Python API.
 #[derive(Debug, Error)]
 pub enum EngineError {
+    /// Invalid aligned input to a simulator or strategy run. The message is
+    /// the whole diagnostic.
+    #[error("{message}")]
+    InvalidInput { message: String },
+
     #[error("input length mismatch: expected {expected}, got {got}")]
     LengthMismatch { expected: usize, got: usize },
 
@@ -28,8 +36,11 @@ pub enum EngineError {
     SimulationError { reason: String },
 }
 
-impl From<EngineError> for pyo3::PyErr {
-    fn from(e: EngineError) -> pyo3::PyErr {
-        pyo3::exceptions::PyValueError::new_err(e.to_string())
+impl EngineError {
+    /// Shorthand for [`EngineError::InvalidInput`].
+    pub fn invalid_input(message: impl Into<String>) -> Self {
+        Self::InvalidInput {
+            message: message.into(),
+        }
     }
 }

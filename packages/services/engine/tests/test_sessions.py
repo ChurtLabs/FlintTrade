@@ -383,7 +383,7 @@ class TestCasRevisionBoundary:
             (15 * 60 + 45, date(2026, 12, 7), "transition"),
             (15 * 60 + 50, date(2026, 12, 7), "post-close"),
         )
-        source = _repo_file("packages/core/ticks/src/session.rs").read_text(encoding="utf-8")
+        source = _repo_file("crates/backtest/src/session.rs").read_text(encoding="utf-8")
         for minutes, on, phase in vectors:
             assert nse_cash_phase(minutes, on=on) == phase
             minute = minutes % 60
@@ -393,7 +393,7 @@ class TestCasRevisionBoundary:
 
     def test_undated_rust_phase_is_frozen_and_has_no_production_import(self) -> None:
         """The short Rust helper is the 3 Aug 2026 clock, and nothing else calls it."""
-        session = _repo_file("packages/core/ticks/src/session.rs").read_text(encoding="utf-8")
+        session = _repo_file("crates/backtest/src/session.rs").read_text(encoding="utf-8")
         assert "FROZEN" in session
         assert "3 Aug 2026" in session
         bare = re.compile(r"\bnse_cash_phase\b(?!_on)")

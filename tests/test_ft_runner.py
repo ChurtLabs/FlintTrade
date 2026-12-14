@@ -479,7 +479,7 @@ def test_cmd_test_pins_rust_build_to_the_resolved_python(monkeypatch: pytest.Mon
     monkeypatch.setattr(ft, "run", _record)
 
     assert ft.cmd_test([]) == 0
-    assert calls[0][0] == ["/usr/bin/cargo", "test", "--manifest-path", "packages/core/ticks/Cargo.toml"]
+    assert calls[0][0] == ["/usr/bin/cargo", "test", "--locked", "-p", "flinttrade-backtest"]
     assert calls[0][1] is not None
     assert calls[0][1]["PYO3_PYTHON"] == expected_python
     assert calls[0][2] is False
@@ -1535,7 +1535,7 @@ def test_test_command_keeps_rust_when_pytest_options_do_not_select_a_subset(
     monkeypatch.setattr(ft.shutil, "which", lambda name: "cargo" if name == "cargo" else None)
     monkeypatch.setattr(ft, "run", lambda argv, **kwargs: calls.append(list(argv)) or 0)
     assert ft.cmd_test(options) == 0
-    assert calls == [["cargo", "test", "--manifest-path", "packages/core/ticks/Cargo.toml"]]
+    assert calls == [["cargo", "test", "--locked", "-p", "flinttrade-backtest"]]
 
 
 @pytest.mark.unit

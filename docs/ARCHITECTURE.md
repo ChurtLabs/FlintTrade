@@ -224,7 +224,7 @@ stops from 15:38, when that entry can already have closed at random.
 Equity derivatives are not in the auction. The Muhurat
 session still overrides the ordinary clock. The clock helpers
 (`packages/apps/terminal/src/lib/market.ts` and
-`packages/core/ticks/src/session.rs`) must not treat a flat NSE
+`crates/backtest/src/session.rs`) must not treat a flat NSE
 09:15–15:30 window as "open until 15:30". Closing-price copy is not
 "VWAP last 30 min".
 

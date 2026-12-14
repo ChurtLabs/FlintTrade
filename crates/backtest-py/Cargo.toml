@@ -1,0 +1,43 @@
+[package]
+name = "flinttrade-backtest-py"
+description = "Python bindings for flinttrade-backtest, built by packages/core/ticks as the tick_engine module"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+# The module maturin builds is tick_engine (packages/core/ticks/pyproject.toml),
+# the name today's Python callers import.
+name = "tick_engine"
+# cdylib: the Python extension module. rlib: lets clippy and the rest of the
+# workspace check it.
+crate-type = ["cdylib", "rlib"]
+# A test binary would need libpython at link time; the bindings are tested
+# from Python instead (packages/core/ticks/tests). The engine's own tests live
+# in flinttrade-backtest and need no Python.
+test = false
+doctest = false
+
+[features]
+default = []
+extension-module = ["pyo3/extension-module"]
+
+[dependencies]
+flinttrade-backtest = { workspace = true }
+pyo3 = { workspace = true }
+
+# PyO3's macros expand to unsafe code, which the workspace forbids. This crate
+# keeps every other workspace lint and is the only other place unsafe is
+# allowed, and only inside PyO3's generated code: no hand-written unsafe blocks.
+[lints.rust]
+unused_must_use = "deny"
+rust_2018_idioms = { level = "deny", priority = -1 }
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+print_stdout = "warn"

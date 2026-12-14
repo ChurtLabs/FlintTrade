@@ -43,7 +43,7 @@ website lives in its own repository, [ChurtLabs/FlintTrade-Website](https://gith
 | `data` | Python | Tick recorder, audit logger, trade logger, SQLite sandbox state, DuckDB analytics storage | `packages/core/data/tests/` |
 | `historical` | Python | OHLCV downloader (OpenChart, yfinance), DuckDB pipeline, expiry manager, instrument metadata | `packages/core/historical/tests/` |
 | `indicators` | Python | Pure-NumPy batch indicators (110 exports; no TA-Lib) + streaming classes (optional Numba on 3 kernels) + PineTS (Pine Script conversion) | `packages/core/indicators/tests/` |
-| `ticks` | Rust + PyO3 | High-performance tick processing engine, Python-callable via wheel | `packages/core/ticks/tests/` (cargo) |
+| `ticks` | Rust + PyO3 | Python package for the tick engine; the engine is `crates/backtest` and its bindings `crates/backtest-py` | `packages/core/ticks/tests/`, `cargo test -p flinttrade-backtest` |
 | `webhooks` | Python | Generic HMAC-signed custom webhooks, alerter | `packages/integrations/webhooks/tests/` |
 | `ai` | Python | LLM client (multi-provider), optional RAG/vector store, signals, sentiment, MCP bridge, advisor | `packages/services/ai/tests/` |
 | `automation` | Python | Cron manager, Telegram bot with kill-switch, post-market analysis | `packages/services/automation/tests/` |
@@ -192,12 +192,12 @@ source promotion/rollback, guardian protocol and recovery, tray/hotkey/native
 notifications, source updates and shell-installer handoff. They do not move
 trading or broker authority out of Python.
 
-### Rust (ticks)
+### Rust (tick engine)
 
-From `packages/core/ticks/`:
+From the repository root:
 
 ```bash
-cargo test
+cargo test -p flinttrade-backtest
 ```
 
 `uv sync` builds both Rust extensions into the virtual environment; run it

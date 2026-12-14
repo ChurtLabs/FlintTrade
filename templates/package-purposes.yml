@@ -169,11 +169,11 @@ core/native:
     - "../../../crates/core/src/lib.rs | flinttrade-core itself"
 core/ticks:
   language: Rust + PyO3
-  purpose: "Tick-processing engine: Rust core with Python bindings."
+  purpose: "The tick engine, flinttrade-backtest, as the tick_engine Python extension module: tick-level backtests, strategies, metrics and Monte Carlo."
   entry_points:
-    - "src/lib.rs | PyO3 module entry"
-    - "src/types.rs | core Tick / Signal / BacktestResult types"
-    - "Cargo.toml | crate metadata and dependencies"
+    - "python/tick_engine/__init__.py | the Python module (tick_engine)"
+    - "../../../crates/backtest-py/src/lib.rs | PyO3 bindings over flinttrade-backtest"
+    - "../../../crates/backtest/src/lib.rs | flinttrade-backtest, the engine itself"
 integrations/gateway:
   language: Python
   purpose: "Native gateway with six broker adapters, a safety-gated router, encrypted credentials and local tick dispatch. Native broker HTTP and network capture remain unavailable."

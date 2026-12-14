@@ -44,13 +44,12 @@ const NATIVE_INPUT_FILES = [
   "packages/core/native/pyproject.toml",
   "packages/core/native/python/flinttrade_native/__init__.py",
   "rust-toolchain.toml",
-  "packages/core/ticks/.cargo/config.toml",
-  "packages/core/ticks/Cargo.lock",
-  "packages/core/ticks/Cargo.toml",
+  "crates/backtest/Cargo.toml",
+  "crates/backtest/src/lib.rs",
+  "crates/backtest-py/Cargo.toml",
+  "crates/backtest-py/src/lib.rs",
   "packages/core/ticks/pyproject.toml",
   "packages/core/ticks/python/tick_engine/__init__.py",
-  "packages/core/ticks/rust-toolchain.toml",
-  "packages/core/ticks/src/lib.rs",
 ];
 const WHEELS = [
   "flinttrade_ticks-0.0.1-cp314-abi3-linux_x86_64.whl",
@@ -219,7 +218,8 @@ exit 0
       try {
         const result = runBootstrap(development);
         expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(68);
-        expect(result.stderr).toContain("native wheel source mismatch (flinttrade-native)");
+        // Both wheels build from the shared core crate, so both are refused.
+        expect(result.stderr).toContain("native wheel source mismatch (flinttrade-ticks, flinttrade-native)");
         expect(result.stderr).toContain(
           "FlintTrade install is broken: the app's Rust extensions do not match the FlintTrade release it runs.",
         );
