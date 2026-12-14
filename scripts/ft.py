@@ -780,7 +780,79 @@ def cmd_start(_args: list[str]) -> int:
     info(f"  Backend: {BACKEND_URL}")
     info("")
     provision_workspace(python, env)
-    return run([python, "-m", "flinttrade_core.app"], env=env, check=False)
+    backend = [python, "-m", "flinttrade_core.app"]
+    host = rust_host_binary()
+    if host is None:
+        return run(backend, env=env, check=False)
+    return run([str(host), *rust_host_args(), "--", *backend], env=env, check=False)
+
+
+RUST_HOST_PACKAGE = "flinttrade-host"
+"""The temporary Rust host that owns the public port while routes move to Rust."""
+
+
+def _loopback_host(host: str) -> bool:
+    """Whether ``host`` names this machine only (the Rust host refuses others)."""
+    import ipaddress  # noqa: PLC0415
+
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def rust_host_binary() -> Path | None:
+    """Build the Rust host and return its path, or None to run Flask directly.
+
+    The host serves the React terminal and passes everything else to Flask,
+    which it starts as its child on a private loopback port. Flask keeps the
+    workspace lock, so a second start still stops exactly where it did before.
+
+    Flask runs directly, with a note, when ``FLINTTRADE_RUST_HOST=0`` is set,
+    when the backend is exposed beyond this machine (behind the host every
+    caller would look local, so the host only ever listens on loopback), or
+    when no host has been built and it cannot be built here (no cargo, or a
+    checkout without the host's source).
+    """
+    if os.environ.get("FLINTTRADE_RUST_HOST", "").strip() == "0":
+        info("  Host: Flask directly (FLINTTRADE_RUST_HOST=0)")
+        return None
+    if not _loopback_host(BACKEND_HOST):
+        info(f"  Host: Flask directly, because {BACKEND_HOST} is not a loopback address")
+        return None
+    target = Path(os.environ.get("CARGO_TARGET_DIR") or REPO_ROOT / "target")
+    binary = target / "release" / ("flinttrade-host.exe" if os.name == "nt" else "flinttrade-host")
+    cargo = shutil.which("cargo")
+    source = REPO_ROOT / "crates" / "host" / "Cargo.toml"
+    if cargo is not None and source.is_file():
+        code = run(
+            [cargo, "build", "--locked", "--release", "-p", RUST_HOST_PACKAGE],
+            cwd=REPO_ROOT,
+            check=False,
+            quiet=True,
+        )
+        if code != 0:
+            fail(f"Building the Rust host failed (exit {code}); the error is above.")
+            raise SystemExit(code)
+    if binary.is_file():
+        return binary
+    if cargo is None:
+        info("  Host: Flask directly, because cargo is not installed and no Rust host is built")
+    else:
+        info("  Host: Flask directly, because this checkout has no Rust host source and none is built")
+    return None
+
+
+def rust_host_args() -> list[str]:
+    """The Rust host's own arguments: where it listens and the terminal build."""
+    host = "127.0.0.1" if BACKEND_HOST == "localhost" else BACKEND_HOST
+    args = ["--listen", f"{host}:{BACKEND_PORT}"]
+    dist = os.environ.get("FLINTTRADE_FRONTEND_DIST")
+    if not dist:
+        dist = str(REPO_ROOT / "packages" / "apps" / "terminal" / "dist")
+    return [*args, "--dist", dist]
 
 
 def cmd_stop(args: list[str]) -> int:
