@@ -15,6 +15,7 @@
 
 pub mod delta;
 pub mod dhan;
+pub mod dhan_reads;
 pub mod groww;
 pub mod indmoney;
 pub mod kotakneo;
