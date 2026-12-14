@@ -33,7 +33,7 @@
     },
     "upstox": {
       "package": "upstox-python-sdk",
-      "version": "2.31.0",
+      "version": "2.32.0",
       "source": "https://github.com/ChurtLabs/FlintTrade/blob/076f446775f0ca59ec8e80a2c2d1c43b6189833b/brokers.lock",
       "historical_activation_is_current_verification": false,
       "pinned_public_sdk_inspection": "metadata and public schema/signature inspection only; no import or broker call"
