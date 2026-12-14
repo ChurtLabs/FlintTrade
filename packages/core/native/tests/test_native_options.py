@@ -253,7 +253,8 @@ def test_vol_surface_iv(case: dict[str, Any]) -> None:
 
 
 def test_tick_engine() -> None:
-    tick_engine = pytest.importorskip("tick_engine")
+    import tick_engine  # built by uv sync; a missing extension fails rather than skips
+
     for case in _vectors("tick_engine.json")["cases"]:
         python = tick_engine.black_scholes_greeks(
             case["spot"], case["strike"], case["rate"], case["vol"], case["years"], case["kind"] == "CE"
