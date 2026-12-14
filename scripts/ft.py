@@ -813,7 +813,8 @@ def rust_host_binary() -> Path | None:
     Flask runs directly, with a note, when ``FLINTTRADE_RUST_HOST=0`` is set,
     when the backend is exposed beyond this machine (behind the host every
     caller would look local, so the host only ever listens on loopback), or
-    when cargo is missing and no host has been built.
+    when no host has been built and it cannot be built here (no cargo, or a
+    checkout without the host's source).
     """
     if os.environ.get("FLINTTRADE_RUST_HOST", "").strip() == "0":
         info("  Host: Flask directly (FLINTTRADE_RUST_HOST=0)")
@@ -824,7 +825,8 @@ def rust_host_binary() -> Path | None:
     target = Path(os.environ.get("CARGO_TARGET_DIR") or REPO_ROOT / "target")
     binary = target / "release" / ("flinttrade-host.exe" if os.name == "nt" else "flinttrade-host")
     cargo = shutil.which("cargo")
-    if cargo is not None:
+    source = REPO_ROOT / "crates" / "host" / "Cargo.toml"
+    if cargo is not None and source.is_file():
         code = run(
             [cargo, "build", "--locked", "--release", "-p", RUST_HOST_PACKAGE],
             cwd=REPO_ROOT,
@@ -836,7 +838,10 @@ def rust_host_binary() -> Path | None:
             raise SystemExit(code)
     if binary.is_file():
         return binary
-    info("  Host: Flask directly, because cargo is not installed and no Rust host is built")
+    if cargo is None:
+        info("  Host: Flask directly, because cargo is not installed and no Rust host is built")
+    else:
+        info("  Host: Flask directly, because this checkout has no Rust host source and none is built")
     return None
 
 

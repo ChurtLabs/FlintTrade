@@ -1721,6 +1721,20 @@ def test_start_runs_flask_directly_without_cargo_or_a_build(
 
 
 @pytest.mark.unit
+def test_start_runs_flask_directly_without_the_host_source(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A checkout with only the scripts (no crates/host) starts on Flask, with no build."""
+    monkeypatch.delenv("FLINTTRADE_RUST_HOST", raising=False)
+    monkeypatch.setattr(ft, "BACKEND_HOST", "127.0.0.1")
+    monkeypatch.setattr(ft, "REPO_ROOT", tmp_path / "checkout")
+    monkeypatch.setenv("CARGO_TARGET_DIR", str(tmp_path / "target"))
+    monkeypatch.setattr(ft.shutil, "which", lambda name: "/usr/bin/cargo" if name == "cargo" else None)
+    monkeypatch.setattr(ft, "run", lambda *a, **k: pytest.fail("no build without the host source"))
+    assert ft.rust_host_binary() is None
+
+
+@pytest.mark.unit
 def test_start_builds_and_uses_the_host(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """With cargo present the host is built in release and then run."""
     monkeypatch.delenv("FLINTTRADE_RUST_HOST", raising=False)
