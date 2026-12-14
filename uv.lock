@@ -1206,7 +1206,7 @@ requires-dist = [
     { name = "packaging", specifier = "==26.4" },
     { name = "pydantic", specifier = "==2.14.1" },
     { name = "setuptools", specifier = "==84.1.0" },
-    { name = "upstox-python-sdk", git = "https://github.com/upstox/upstox-python.git?rev=e3989085d2bf377831bde08dd683fe03c6d3414c" },
+    { name = "upstox-python-sdk", git = "https://github.com/upstox/upstox-python.git?rev=0516eb00c5081b6156ec75d762e49f0aa3305376" },
     { name = "websockets", specifier = "==17.4" },
     { name = "wheel", specifier = "==0.48.0" },
 ]
@@ -3580,8 +3580,8 @@ wheels = [
 
 [[package]]
 name = "upstox-python-sdk"
-version = "2.31.0"
-source = { git = "https://github.com/upstox/upstox-python.git?rev=e3989085d2bf377831bde08dd683fe03c6d3414c#e3989085d2bf377831bde08dd683fe03c6d3414c" }
+version = "2.32.0"
+source = { git = "https://github.com/upstox/upstox-python.git?rev=0516eb00c5081b6156ec75d762e49f0aa3305376#0516eb00c5081b6156ec75d762e49f0aa3305376" }
 dependencies = [
     { name = "certifi" },
     { name = "protobuf" },
