@@ -2,19 +2,21 @@
 //!
 //! [`view`] reads a [`Value`] as the Python type it stands for, and the
 //! helpers here give the Python text operations the reads use: `str.strip`,
-//! `str.isspace`, `repr(float)` and the Unicode decimal digits `Decimal()`
-//! reads.
+//! `str.isspace`, `str.isprintable`, `str.isdigit`, `repr(float)` and the
+//! Unicode decimal digits `Decimal()` reads.
 
 use std::borrow::Cow;
 
 use serde_json::{Map, Value};
 
+use super::unicode::{NOT_PRINTABLE, PY_DIGITS};
+
 /// The key that marks a tag object.
-pub(super) const TAG: &str = "$py";
+pub(crate) const TAG: &str = "$py";
 
 /// The Python type a tagged JSON value stands for.
 #[derive(Debug, Clone, Copy)]
-pub(super) enum Py<'a> {
+pub(crate) enum Py<'a> {
     None,
     Bool(bool),
     /// An int; `None` for one whose decimal text Python refuses to write,
@@ -32,13 +34,13 @@ pub(super) enum Py<'a> {
 
 /// An int's decimal text.
 #[derive(Debug, Clone, Copy)]
-pub(super) enum IntText<'a> {
+pub(crate) enum IntText<'a> {
     Small(i128),
     Big(&'a str),
 }
 
 impl IntText<'_> {
-    pub(super) fn text(self) -> Cow<'static, str> {
+    pub(crate) fn text(self) -> Cow<'static, str> {
         match self {
             Self::Small(value) => Cow::Owned(value.to_string()),
             Self::Big(text) => Cow::Owned(text.to_owned()),
@@ -48,7 +50,7 @@ impl IntText<'_> {
 
 /// A Python dict: a JSON object (keys are text) or a tagged list of pairs.
 #[derive(Debug, Clone, Copy)]
-pub(super) enum Dict<'a> {
+pub(crate) enum Dict<'a> {
     Plain(&'a Map<String, Value>),
     Items(&'a [Value]),
 }
@@ -63,7 +65,7 @@ fn escaped(key: &str) -> Cow<'_, str> {
 
 impl<'a> Dict<'a> {
     /// `d.get(key)` for a text key; `None` when the key is absent.
-    pub(super) fn get(self, key: &str) -> Option<&'a Value> {
+    pub(crate) fn get(self, key: &str) -> Option<&'a Value> {
         match self {
             Self::Plain(map) => map.get(escaped(key).as_ref()),
             Self::Items(items) => items.iter().find_map(|pair| match pair.as_array() {
@@ -74,12 +76,12 @@ impl<'a> Dict<'a> {
     }
 
     /// `key in d`.
-    pub(super) fn contains(self, key: &str) -> bool {
+    pub(crate) fn contains(self, key: &str) -> bool {
         self.get(key).is_some()
     }
 
     /// Whether every key is a `str`.
-    pub(super) fn text_keys(self) -> bool {
+    pub(crate) fn text_keys(self) -> bool {
         match self {
             Self::Plain(_) => true,
             Self::Items(items) => items.iter().all(|pair| {
@@ -103,7 +105,7 @@ impl<'a> Dict<'a> {
 }
 
 /// The Python type `value` stands for.
-pub(super) fn view(value: &Value) -> Py<'_> {
+pub(crate) fn view(value: &Value) -> Py<'_> {
     match value {
         Value::Null => Py::None,
         Value::Bool(b) => Py::Bool(*b),
@@ -147,7 +149,7 @@ fn tagged<'a>(map: &'a Map<String, Value>, tag: &str, value: &'a Value) -> Py<'a
 }
 
 /// A float as a tagged JSON value.
-pub(super) fn float_value(f: f64) -> Value {
+pub(crate) fn float_value(f: f64) -> Value {
     if f.is_finite() {
         return serde_json::Number::from_f64(f).map_or(Value::Null, Value::Number);
     }
@@ -165,7 +167,7 @@ pub(super) fn float_value(f: f64) -> Value {
 }
 
 /// `{"$py": "str_of", "value": value}`: Python's `str()` of a value left to Python.
-pub(super) fn str_of(value: &Value) -> Value {
+pub(crate) fn str_of(value: &Value) -> Value {
     let mut map = Map::new();
     map.insert(TAG.to_owned(), Value::from("str_of"));
     map.insert("value".to_owned(), value.clone());
@@ -175,7 +177,7 @@ pub(super) fn str_of(value: &Value) -> Value {
 /// Whether the exact JSON-evidence copy accepts `value`: `None`, `str`,
 /// `bool`, `int`, finite `float`, and lists and text-keyed dicts of those,
 /// with at most 64 containers on a branch (`ancestors` counts those above).
-pub(super) fn json_evidence(value: &Value, ancestors: usize) -> bool {
+pub(crate) fn json_evidence(value: &Value, ancestors: usize) -> bool {
     match view(value) {
         Py::None | Py::Bool(_) | Py::Int(..) | Py::Str(_) | Py::BadStr => true,
         Py::Float(f) => f.is_finite(),
@@ -198,17 +200,43 @@ pub(super) fn json_evidence(value: &Value, ancestors: usize) -> bool {
 }
 
 /// Python's `str.isspace` for one character.
-pub(super) fn is_py_space(c: char) -> bool {
+pub(crate) fn is_py_space(c: char) -> bool {
     c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
 }
 
+/// Whether `c` falls in one of `table`'s inclusive ranges.
+fn in_ranges(table: &[(u32, u32)], c: char) -> bool {
+    let code = u32::from(c);
+    table
+        .binary_search_by(|&(start, end)| {
+            if end < code {
+                std::cmp::Ordering::Less
+            } else if start > code {
+                std::cmp::Ordering::Greater
+            } else {
+                std::cmp::Ordering::Equal
+            }
+        })
+        .is_ok()
+}
+
+/// Python's `str.isprintable()` (true for empty text).
+pub(crate) fn is_printable(text: &str) -> bool {
+    !text.chars().any(|c| in_ranges(NOT_PRINTABLE, c))
+}
+
+/// Python's `str.isdigit` for one character.
+pub(crate) fn is_py_digit(c: char) -> bool {
+    in_ranges(PY_DIGITS, c)
+}
+
 /// Python's `str.strip()`.
-pub(super) fn py_strip(text: &str) -> &str {
+pub(crate) fn py_strip(text: &str) -> &str {
     text.trim_matches(is_py_space)
 }
 
 /// `not text.strip()`.
-pub(super) fn is_blank(text: &str) -> bool {
+pub(crate) fn is_blank(text: &str) -> bool {
     py_strip(text).is_empty()
 }
 
@@ -225,7 +253,7 @@ const DIGIT_ZEROS: &[u32] = &[
 ];
 
 /// The value of a Unicode decimal digit, as `Decimal()` reads it.
-pub(super) fn decimal_digit(c: char) -> Option<u8> {
+pub(crate) fn decimal_digit(c: char) -> Option<u8> {
     let code = u32::from(c);
     DIGIT_ZEROS
         .iter()
@@ -235,7 +263,7 @@ pub(super) fn decimal_digit(c: char) -> Option<u8> {
 
 /// Python's `repr(float)` (also its `str`): the shortest text that reads
 /// back as the same double, fixed between 1e-4 and 1e16, else `1e+16`.
-pub(super) fn float_repr(f: f64) -> String {
+pub(crate) fn float_repr(f: f64) -> String {
     if f.is_nan() {
         return "nan".to_owned();
     }
@@ -302,6 +330,26 @@ mod tests {
         ] {
             assert_eq!(float_repr(f), text);
         }
+    }
+
+    #[test]
+    fn python_printable_and_digit_tests() {
+        assert!(is_printable(""));
+        assert!(is_printable("A b\u{0924}\u{00e9}"));
+        for text in [
+            "\u{7}",
+            "\u{a0}",
+            "\u{ad}",
+            "\u{2028}",
+            "\u{3000}",
+            "\u{e000}",
+            "\u{378}",
+            "\u{10ffff}",
+        ] {
+            assert!(!is_printable(text), "{text:?}");
+        }
+        assert!(is_py_digit('7') && is_py_digit('\u{b2}') && is_py_digit('\u{0662}'));
+        assert!(!is_py_digit('x') && !is_py_digit('\u{2155}') && !is_py_digit('\u{4e00}'));
     }
 
     #[test]

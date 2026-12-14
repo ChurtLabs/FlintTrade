@@ -8,84 +8,30 @@
 //!
 //! # Values
 //!
-//! Input and output are `serde_json` values standing for Python values, since
-//! the gateway reads Python objects, not JSON text. An object with the key
-//! `"$py"` is a tag:
-//!
-//! - `{"$py": "float", "value": "nan" | "inf" | "-inf"}`: a float that is not finite;
-//! - `{"$py": "int", "value": "<digits>"}`: an int beyond 64 bits; without
-//!   `value`, an int whose decimal text Python refuses to write;
-//! - `{"$py": "str", ...}`: text holding an unpaired surrogate;
-//! - `{"$py": "dict", "items": [[key, value], ...]}`: a dict with a key that is not text;
-//! - `{"$py": "foreign", ...}`: any other object, which no read looks inside.
-//!
-//! A real key spelt `$py` followed by any number of `$` crosses with one more
-//! `$`. Tags may carry an `id` that the Python side uses to give back the very
-//! object; the reads copy a tag they pass through unchanged. One tag appears
-//! only in answers: `{"$py": "str_of", "value": ...}`, Python's `str()` of a
-//! list, dict or foreign object, which the Python side writes.
-//! `flinttrade_native.tagged` writes and reads this form.
+//! Input and output are `serde_json` values standing for Python values, in the
+//! tagged form [`super::reads`] describes. One tag appears only in these
+//! answers: `{"$py": "str_of", "value": ...}`, Python's `str()` of a list,
+//! dict or foreign object, which the Python side writes.
 //!
 //! # Numbers
 //!
 //! The reads accept what Python's `decimal.Decimal` accepts and add the way
-//! its default context does (28 digits, half-even, an overflow refused), so
-//! the arithmetic lives in `pydecimal`, not in `rust_decimal`: see there.
+//! its default context does (28 digits, half-even, an overflow refused), with
+//! the shared Python-decimal arithmetic in [`super::reads`], not `rust_decimal`.
 //!
 //! Nothing here talks to Dhan or decides whether an order is sent.
-
-mod pydecimal;
-mod pyvalue;
 
 use std::cmp::Ordering;
 
 use serde_json::{Map, Value};
 
-use self::pydecimal::{Parsed, PyDecimal};
-use self::pyvalue::{
+pub use super::reads::ReadError;
+use super::reads::pydecimal::{Parsed, PyDecimal};
+use super::reads::pyvalue::{
     Dict, Py, float_repr, float_value, is_blank, json_evidence, py_strip, str_of, view,
 };
 use super::{BrokerMapError, dhan};
 use crate::codes::Exchange;
-
-/// Why a Dhan record could not be read.
-#[derive(Debug, Clone, PartialEq)]
-pub enum ReadError {
-    /// The answer is malformed (`broker_read_response_invalid`).
-    Invalid,
-    /// A Dhan value the mapping does not know; carries the mapping's code.
-    Refused(BrokerMapError),
-    /// A sum passed the decimal context's exponent range (`decimal_overflow`).
-    Overflow,
-    /// An int too long for Python to write as decimal text
-    /// (`int_text_limit`); carries the int tag's `id`.
-    IntText(Value),
-    /// Dhan answered `status: failure` (`dhan_api_rejection`). The code and
-    /// message are Dhan's own when they are text, else `""`; `message` is
-    /// the raw message (or remarks) for the Python side's error text.
-    Rejection {
-        /// `remarks.error_code`.
-        broker_code: Value,
-        /// `remarks.error_message`, or the remarks themselves.
-        broker_message: Value,
-        /// The value Python's error text is made from.
-        message: Value,
-    },
-}
-
-impl ReadError {
-    /// The stable code for this error.
-    #[must_use]
-    pub const fn code(&self) -> &'static str {
-        match self {
-            Self::Invalid => "broker_read_response_invalid",
-            Self::Refused(error) => error.code(),
-            Self::Overflow => "decimal_overflow",
-            Self::IntText(_) => "int_text_limit",
-            Self::Rejection { .. } => "dhan_api_rejection",
-        }
-    }
-}
 
 /// A normalised record, or why it could not be read.
 pub type ReadResult = Result<Map<String, Value>, ReadError>;

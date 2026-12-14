@@ -13,6 +13,7 @@ mod data;
 mod dhan_reads;
 mod feed;
 mod indicators;
+mod kotakneo_reads;
 mod options;
 mod orders;
 mod session;
@@ -419,6 +420,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     data::register(module)?;
     dhan_reads::register(module)?;
     feed::register(module)?;
+    kotakneo_reads::register(module)?;
     indicators::register(module)?;
     options::register(module)?;
     orders::register(module)?;
