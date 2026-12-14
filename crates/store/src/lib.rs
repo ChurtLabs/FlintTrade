@@ -11,10 +11,13 @@
 //! so the two can take turns on one workspace during the move.
 
 pub mod lease;
+pub mod pyjson;
 pub mod snapshot;
 pub mod sqlite;
+pub mod vault;
 pub mod workspace;
 
 pub use lease::{LeaseError, WorkspaceLease};
 pub use snapshot::{Restored, Snapshot, SnapshotError, SnapshotFile, SnapshotKind};
+pub use vault::{Vault, VaultError};
 pub use workspace::{Workspace, WorkspaceError};

@@ -1,0 +1,2487 @@
+{
+ "password": "fixture-password-Ω",
+ "vaults": {
+  "v0": {
+   "accounts": [
+    {
+     "account_id": "1100223344",
+     "adapter_id": "dhan",
+     "broker": "dhan",
+     "created_at": "2024-01-15T10:00:00",
+     "is_primary": false,
+     "label": "Legacy 0 ₹"
+    },
+    {
+     "account_id": "U-1",
+     "adapter_id": "upstox",
+     "broker": "upstox",
+     "created_at": "2024-02-15T10:00:00",
+     "is_primary": true,
+     "label": "Legacy 1 ₹"
+    }
+   ],
+   "after": {
+    "schema": [
+     [
+      "table",
+      "account_audit_outbox",
+      "account_audit_outbox",
+      "CREATE TABLE account_audit_outbox (\n    operation_id TEXT NOT NULL PRIMARY KEY,\n    event_id TEXT NOT NULL UNIQUE,\n    body TEXT NOT NULL CHECK(typeof(body)='text'),\n    delivered INTEGER NOT NULL CHECK(typeof(delivered)='integer' AND delivered IN (0,1)),\n    mac TEXT NOT NULL CHECK(typeof(mac)='text' AND length(mac)=64)\n)"
+     ],
+     [
+      "table",
+      "account_operations",
+      "account_operations",
+      "CREATE TABLE account_operations (\n        operation_id TEXT NOT NULL PRIMARY KEY,\n        body TEXT NOT NULL CHECK(typeof(body)='text'),\n        request_mac TEXT NOT NULL CHECK(typeof(request_mac)='text' AND length(request_mac)=64),\n        private_salt BLOB, private_cipher BLOB,\n        plan_salt BLOB, plan_cipher BLOB,\n        mac TEXT NOT NULL CHECK(typeof(mac)='text' AND length(mac)=64),\n        CHECK((private_salt IS NULL AND private_cipher IS NULL) OR\n              (typeof(private_salt)='blob' AND length(private_salt)=16 AND typeof(private_cipher)='blob')),\n        CHECK((plan_salt IS NULL AND plan_cipher IS NULL) OR\n              (typeof(plan_salt)='blob' AND length(plan_salt)=16 AND typeof(plan_cipher)='blob'))\n    )"
+     ],
+     [
+      "table",
+      "account_store_head",
+      "account_store_head",
+      "CREATE TABLE account_store_head (\n        singleton INTEGER PRIMARY KEY CHECK(singleton=1),\n        body TEXT NOT NULL CHECK(typeof(body)='text'),\n        mac TEXT NOT NULL CHECK(typeof(mac)='text' AND length(mac)=64)\n    )"
+     ],
+     [
+      "table",
+      "account_store_key",
+      "account_store_key",
+      "CREATE TABLE account_store_key (\n        singleton INTEGER PRIMARY KEY CHECK(singleton=1),\n        salt BLOB NOT NULL CHECK(typeof(salt)='blob' AND length(salt)=16),\n        encrypted_creds BLOB NOT NULL CHECK(typeof(encrypted_creds)='blob')\n    )"
+     ],
+     [
+      "table",
+      "accounts",
+      "accounts",
+      "CREATE TABLE \"accounts\" (\n    account_id TEXT NOT NULL, adapter_id TEXT NOT NULL,\n    broker TEXT NOT NULL, label TEXT NOT NULL, salt BLOB NOT NULL,\n    encrypted_creds BLOB NOT NULL, is_primary INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL,\n    PRIMARY KEY(adapter_id, account_id)\n)"
+     ],
+     [
+      "table",
+      "broker_selector_setup",
+      "broker_selector_setup",
+      "CREATE TABLE broker_selector_setup (\n        adapter_id TEXT NOT NULL, account_id TEXT NOT NULL,\n        present INTEGER NOT NULL CHECK(typeof(present)='integer' AND present IN (0,1)),\n        setup_json TEXT,\n        CHECK((present=0 AND setup_json IS NULL) OR (present=1 AND typeof(setup_json)='text')),\n        PRIMARY KEY(adapter_id, account_id)\n    )"
+     ],
+     [
+      "table",
+      "credential_quarantine",
+      "credential_quarantine",
+      "CREATE TABLE credential_quarantine (\n    quarantine_id TEXT NOT NULL PRIMARY KEY,\n    source_vault_incarnation TEXT NOT NULL,\n    source_schema_version INTEGER NOT NULL\n        CHECK(typeof(source_schema_version)='integer' AND source_schema_version IN (0,1)),\n    source_table TEXT NOT NULL CHECK(source_table IN ('accounts','broker_selector_setup')),\n    source_rowid INTEGER NOT NULL CHECK(typeof(source_rowid)='integer'),\n    row_generation INTEGER NOT NULL\n        CHECK(typeof(row_generation)='integer' AND row_generation BETWEEN 1 AND 9223372036854775807),\n    reason TEXT NOT NULL CHECK(reason IN ('legacy_identity_invalid','legacy_role_unresolved',\n        'legacy_identity_collision','reserved_openalgo_default')),\n    provenance TEXT NOT NULL CHECK(provenance IN ('legacy_pre_workspace_authority','legacy_interim_candidate',\n        'legacy_interim_writer','managed')),\n    raw_record BLOB NOT NULL CHECK(typeof(raw_record)='blob'),\n    UNIQUE(source_vault_incarnation,source_schema_version,source_table,source_rowid)\n)"
+     ],
+     [
+      "table",
+      "credential_selector_versions",
+      "credential_selector_versions",
+      "CREATE TABLE credential_selector_versions (\n        adapter_id TEXT NOT NULL, account_id TEXT NOT NULL,\n        generation INTEGER NOT NULL CHECK(typeof(generation)='integer' AND generation BETWEEN 1 AND 9223372036854775807),\n        present INTEGER NOT NULL CHECK(typeof(present)='integer' AND present IN (0,1)),\n        origin TEXT NOT NULL CHECK(origin IN ('legacy_pre_workspace_authority','legacy_interim_candidate',\n                                             'legacy_interim_writer','managed')),\n        PRIMARY KEY(adapter_id, account_id)\n    )"
+     ],
+     [
+      "table",
+      "credential_vault_metadata",
+      "credential_vault_metadata",
+      "CREATE TABLE credential_vault_metadata (\n        singleton INTEGER PRIMARY KEY CHECK(singleton=1),\n        schema_version INTEGER NOT NULL CHECK(typeof(schema_version)='integer' AND schema_version=4),\n        vault_incarnation TEXT NOT NULL,\n        account_enrolled INTEGER NOT NULL CHECK(typeof(account_enrolled)='integer' AND account_enrolled IN (0,1))\n    )"
+     ],
+     [
+      "index",
+      "idx_accounts_account_id",
+      "accounts",
+      "CREATE INDEX idx_accounts_account_id ON accounts(account_id)"
+     ],
+     [
+      "index",
+      "sqlite_autoindex_account_audit_outbox_1",
+      "account_audit_outbox",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_account_audit_outbox_2",
+      "account_audit_outbox",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_account_operations_1",
+      "account_operations",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_accounts_1",
+      "accounts",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_broker_selector_setup_1",
+      "broker_selector_setup",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_credential_quarantine_1",
+      "credential_quarantine",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_credential_quarantine_2",
+      "credential_quarantine",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_credential_selector_versions_1",
+      "credential_selector_versions",
+      null
+     ]
+    ],
+    "tables": {
+     "account_audit_outbox": [],
+     "account_operations": [],
+     "account_store_head": [],
+     "account_store_key": [
+      {
+       "encrypted_creds": [
+        "masked",
+        null
+       ],
+       "salt": [
+        "masked",
+        null
+       ],
+       "singleton": [
+        "integer",
+        1
+       ]
+      }
+     ],
+     "accounts": [
+      {
+       "account_id": [
+        "text",
+        "1100223344"
+       ],
+       "adapter_id": [
+        "text",
+        "dhan"
+       ],
+       "broker": [
+        "text",
+        "dhan"
+       ],
+       "created_at": [
+        "text",
+        "2024-01-15T10:00:00"
+       ],
+       "encrypted_creds": [
+        "blob",
+        "Z0FBQUFBQnJINk80dUpaUm1Kb3k1Z0lHMGxicEdLS3oyTFZHY2dwSVB6TEg4WlpwTGQ4VGhxVzEyWTROQWIyOXJHNFlmUVprSjZGNGhtU2FVWW1DeTFSN0h2WE9BNm8tU1JsamVHWVFtS2NFTm9LR3NydGl1S2ZzZUhNZmxEbDZiRnNyUVRyU2tvUkg="
+       ],
+       "is_primary": [
+        "integer",
+        0
+       ],
+       "label": [
+        "text",
+        "Legacy 0 ₹"
+       ],
+       "salt": [
+        "blob",
+        "9FPmbaIoOPz2sObqdYLumw=="
+       ]
+      },
+      {
+       "account_id": [
+        "text",
+        "U-1"
+       ],
+       "adapter_id": [
+        "text",
+        "upstox"
+       ],
+       "broker": [
+        "text",
+        "upstox"
+       ],
+       "created_at": [
+        "text",
+        "2024-02-15T10:00:00"
+       ],
+       "encrypted_creds": [
+        "blob",
+        "Z0FBQUFBQnJINk80eGd3RmlxOVhpWnhMTWJla0Q2QTFvS0JfSjE4SkZ1dXZpUUpBczlMRDQ5X05idG1rdFBJUmV1MG1HeHhHdy1EWjJBVjBhYV9qdHVLcHE1ZFFQZEVBV2NOazJYbTRPMTVuazc1RVJ1OHdfVXc9"
+       ],
+       "is_primary": [
+        "integer",
+        1
+       ],
+       "label": [
+        "text",
+        "Legacy 1 ₹"
+       ],
+       "salt": [
+        "blob",
+        "et7WON5BGU+jZ0bOT9T78g=="
+       ]
+      }
+     ],
+     "broker_selector_setup": [],
+     "credential_quarantine": [
+      {
+       "provenance": [
+        "text",
+        "legacy_pre_workspace_authority"
+       ],
+       "quarantine_id": [
+        "masked",
+        null
+       ],
+       "raw_record": [
+        "blob",
+        "WzEsW1siYWNjb3VudF9pZCIsInRleHQiLCJZbUZrSUdGalkzUT0iXSxbImJyb2tlciIsInRleHQiLCJaR2hoYmc9PSJdLFsibGFiZWwiLCJ0ZXh0IiwiVEdWbllXTjVJRElnNG9LNSJdLFsic2FsdCIsImJsb2IiLCJpWmV3Q1hseG1rcnVhT285T3V1YW5BPT0iXSxbImVuY3J5cHRlZF9jcmVkcyIsImJsb2IiLCJaMEZCUVVGQlFuSklOazgwYVdKUmNtdDJZV2wxZGxCME5GOVRZVU56TmxsNU5VOWFXREprVkV0WWIycEZYMmxCTWtsU2FFRkRSR05HWVRaUU1WVTBkMjVHUkRaSllqRklNREY2VjFFd2RVdENaVWhHVW5jMk1uSktaM1pVWjB4QllubEdNVEJGT1VoUVh6UXlkMXAyUzNoQ1NHVmFia2hvWVRBdE5Ha3hXbXBSTm05TGRYSnRZMWR5WDNNPSJdLFsiaXNfcHJpbWFyeSIsImludGVnZXIiLDBdLFsiY3JlYXRlZF9hdCIsInRleHQiLCJNakF5TkMwd015MHhOVlF4TURvd01Eb3dNQT09Il1dLG51bGxd"
+       ],
+       "reason": [
+        "text",
+        "legacy_identity_invalid"
+       ],
+       "row_generation": [
+        "integer",
+        1
+       ],
+       "source_rowid": [
+        "integer",
+        3
+       ],
+       "source_schema_version": [
+        "integer",
+        0
+       ],
+       "source_table": [
+        "text",
+        "accounts"
+       ],
+       "source_vault_incarnation": [
+        "masked",
+        null
+       ]
+      },
+      {
+       "provenance": [
+        "text",
+        "legacy_pre_workspace_authority"
+       ],
+       "quarantine_id": [
+        "masked",
+        null
+       ],
+       "raw_record": [
+        "blob",
+        "WzEsW1siYWNjb3VudF9pZCIsInRleHQiLCJXQzA1Il0sWyJicm9rZXIiLCJ0ZXh0IiwiYm05MFlXSnliMnRsY2c9PSJdLFsibGFiZWwiLCJ0ZXh0IiwiVEdWbllXTjVJRE1nNG9LNSJdLFsic2FsdCIsImJsb2IiLCIrc2tLL3hjcDhqVEh1ZmQ3YjRYSTJBPT0iXSxbImVuY3J5cHRlZF9jcmVkcyIsImJsb2IiLCJaMEZCUVVGQlFuSklOazgwTlRWTGJUZzJhVGg1UjFCUVYwdG1VVkE1VFhwTFltaDJlWHBCTTBGVE9IcG5jVzVWT1Vwak9WTnRUVVIzZG5SUVkyZzNVMlpKU1VobFlXczJabVZsUWw5UU4zTTVVRmhIWjJkSk5HdzJhVE5CUzJWd1RHcGlORUZTWlVJNFVFNTVkVmRIZFZwYU5GaENUVVU5Il0sWyJpc19wcmltYXJ5IiwiaW50ZWdlciIsMV0sWyJjcmVhdGVkX2F0IiwidGV4dCIsIk1qQXlOQzB3TkMweE5WUXhNRG93TURvd01BPT0iXV0sbnVsbF0="
+       ],
+       "reason": [
+        "text",
+        "legacy_role_unresolved"
+       ],
+       "row_generation": [
+        "integer",
+        1
+       ],
+       "source_rowid": [
+        "integer",
+        4
+       ],
+       "source_schema_version": [
+        "integer",
+        0
+       ],
+       "source_table": [
+        "text",
+        "accounts"
+       ],
+       "source_vault_incarnation": [
+        "masked",
+        null
+       ]
+      },
+      {
+       "provenance": [
+        "text",
+        "legacy_pre_workspace_authority"
+       ],
+       "quarantine_id": [
+        "masked",
+        null
+       ],
+       "raw_record": [
+        "blob",
+        "WzEsW1siYWNjb3VudF9pZCIsInRleHQiLCJXUzB5Il0sWyJicm9rZXIiLCJ0ZXh0IiwiUW1Ga1gwSnliMnRsY2c9PSJdLFsibGFiZWwiLCJ0ZXh0IiwiVEdWbllXTjVJRFFnNG9LNSJdLFsic2FsdCIsImJsb2IiLCIzVW1CVWQzVUxyZmRwVTJFZGRWcE1BPT0iXSxbImVuY3J5cHRlZF9jcmVkcyIsImJsb2IiLCJaMEZCUVVGQlFuSklOazgwTFRKUU1qRk5PRGt6VkcxUFNqTkRkbFpTU2xsVE9EQk5VM1p6ZDIxWGNVVTBRM2R4YVd4ek1HNVFaMnBRT1VkWGFGbG1RVk14ZDI1SVJqRnRSVFJVWlVrMWEyNUVXRGhYY1d3eFZtNXRXa2xyV1Y5dVFWTlNVV1pUWlROeFRtOWxWMUJqUmxCcVVTMUZZMk05Il0sWyJpc19wcmltYXJ5IiwiaW50ZWdlciIsMF0sWyJjcmVhdGVkX2F0IiwidGV4dCIsIk1qQXlOQzB3TlMweE5WUXhNRG93TURvd01BPT0iXV0sbnVsbF0="
+       ],
+       "reason": [
+        "text",
+        "legacy_identity_invalid"
+       ],
+       "row_generation": [
+        "integer",
+        1
+       ],
+       "source_rowid": [
+        "integer",
+        5
+       ],
+       "source_schema_version": [
+        "integer",
+        0
+       ],
+       "source_table": [
+        "text",
+        "accounts"
+       ],
+       "source_vault_incarnation": [
+        "masked",
+        null
+       ]
+      }
+     ],
+     "credential_selector_versions": [
+      {
+       "account_id": [
+        "text",
+        "1100223344"
+       ],
+       "adapter_id": [
+        "text",
+        "dhan"
+       ],
+       "generation": [
+        "integer",
+        1
+       ],
+       "origin": [
+        "text",
+        "legacy_pre_workspace_authority"
+       ],
+       "present": [
+        "integer",
+        1
+       ]
+      },
+      {
+       "account_id": [
+        "text",
+        "U-1"
+       ],
+       "adapter_id": [
+        "text",
+        "upstox"
+       ],
+       "generation": [
+        "integer",
+        1
+       ],
+       "origin": [
+        "text",
+        "legacy_pre_workspace_authority"
+       ],
+       "present": [
+        "integer",
+        1
+       ]
+      }
+     ],
+     "credential_vault_metadata": [
+      {
+       "account_enrolled": [
+        "integer",
+        0
+       ],
+       "schema_version": [
+        "integer",
+        4
+       ],
+       "singleton": [
+        "integer",
+        1
+       ],
+       "vault_incarnation": [
+        "masked",
+        null
+       ]
+      }
+     ]
+    },
+    "user_version": 4
+   },
+   "credentials": {
+    "dhan:1100223344": {
+     "account": "1100223344",
+     "row": 0
+    },
+    "upstox:U-1": {
+     "account": "U-1",
+     "row": 1
+    }
+   },
+   "from": 0,
+   "incarnation": null,
+   "incarnation_kept": false,
+   "quarantine": [
+    [
+     "legacy_identity_invalid",
+     "legacy_pre_workspace_authority",
+     1
+    ],
+    [
+     "legacy_identity_invalid",
+     "legacy_pre_workspace_authority",
+     1
+    ],
+    [
+     "legacy_role_unresolved",
+     "legacy_pre_workspace_authority",
+     1
+    ]
+   ],
+   "states": {
+    "dhan:1100223344": {
+     "credential_present": true,
+     "generation": 1,
+     "origin": "legacy_pre_workspace_authority",
+     "present": true,
+     "setup_present": false
+    },
+    "upstox:U-1": {
+     "credential_present": true,
+     "generation": 1,
+     "origin": "legacy_pre_workspace_authority",
+     "present": true,
+     "setup_present": false
+    }
+   }
+  },
+  "v0-adapter": {
+   "accounts": [
+    {
+     "account_id": "A1",
+     "adapter_id": "dhan",
+     "broker": "dhan",
+     "created_at": "2024-01-15T10:00:00",
+     "is_primary": false,
+     "label": "Legacy 0 ₹"
+    },
+    {
+     "account_id": "A2",
+     "adapter_id": "upstox",
+     "broker": "upstox",
+     "created_at": "2024-02-15T10:00:00",
+     "is_primary": true,
+     "label": "Legacy 1 ₹"
+    }
+   ],
+   "after": {
+    "schema": [
+     [
+      "table",
+      "account_audit_outbox",
+      "account_audit_outbox",
+      "CREATE TABLE account_audit_outbox (\n    operation_id TEXT NOT NULL PRIMARY KEY,\n    event_id TEXT NOT NULL UNIQUE,\n    body TEXT NOT NULL CHECK(typeof(body)='text'),\n    delivered INTEGER NOT NULL CHECK(typeof(delivered)='integer' AND delivered IN (0,1)),\n    mac TEXT NOT NULL CHECK(typeof(mac)='text' AND length(mac)=64)\n)"
+     ],
+     [
+      "table",
+      "account_operations",
+      "account_operations",
+      "CREATE TABLE account_operations (\n        operation_id TEXT NOT NULL PRIMARY KEY,\n        body TEXT NOT NULL CHECK(typeof(body)='text'),\n        request_mac TEXT NOT NULL CHECK(typeof(request_mac)='text' AND length(request_mac)=64),\n        private_salt BLOB, private_cipher BLOB,\n        plan_salt BLOB, plan_cipher BLOB,\n        mac TEXT NOT NULL CHECK(typeof(mac)='text' AND length(mac)=64),\n        CHECK((private_salt IS NULL AND private_cipher IS NULL) OR\n              (typeof(private_salt)='blob' AND length(private_salt)=16 AND typeof(private_cipher)='blob')),\n        CHECK((plan_salt IS NULL AND plan_cipher IS NULL) OR\n              (typeof(plan_salt)='blob' AND length(plan_salt)=16 AND typeof(plan_cipher)='blob'))\n    )"
+     ],
+     [
+      "table",
+      "account_store_head",
+      "account_store_head",
+      "CREATE TABLE account_store_head (\n        singleton INTEGER PRIMARY KEY CHECK(singleton=1),\n        body TEXT NOT NULL CHECK(typeof(body)='text'),\n        mac TEXT NOT NULL CHECK(typeof(mac)='text' AND length(mac)=64)\n    )"
+     ],
+     [
+      "table",
+      "account_store_key",
+      "account_store_key",
+      "CREATE TABLE account_store_key (\n        singleton INTEGER PRIMARY KEY CHECK(singleton=1),\n        salt BLOB NOT NULL CHECK(typeof(salt)='blob' AND length(salt)=16),\n        encrypted_creds BLOB NOT NULL CHECK(typeof(encrypted_creds)='blob')\n    )"
+     ],
+     [
+      "table",
+      "accounts",
+      "accounts",
+      "CREATE TABLE \"accounts\" (\n    account_id TEXT NOT NULL, adapter_id TEXT NOT NULL,\n    broker TEXT NOT NULL, label TEXT NOT NULL, salt BLOB NOT NULL,\n    encrypted_creds BLOB NOT NULL, is_primary INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL,\n    PRIMARY KEY(adapter_id, account_id)\n)"
+     ],
+     [
+      "table",
+      "broker_selector_setup",
+      "broker_selector_setup",
+      "CREATE TABLE broker_selector_setup (\n        adapter_id TEXT NOT NULL, account_id TEXT NOT NULL,\n        present INTEGER NOT NULL CHECK(typeof(present)='integer' AND present IN (0,1)),\n        setup_json TEXT,\n        CHECK((present=0 AND setup_json IS NULL) OR (present=1 AND typeof(setup_json)='text')),\n        PRIMARY KEY(adapter_id, account_id)\n    )"
+     ],
+     [
+      "table",
+      "credential_quarantine",
+      "credential_quarantine",
+      "CREATE TABLE credential_quarantine (\n    quarantine_id TEXT NOT NULL PRIMARY KEY,\n    source_vault_incarnation TEXT NOT NULL,\n    source_schema_version INTEGER NOT NULL\n        CHECK(typeof(source_schema_version)='integer' AND source_schema_version IN (0,1)),\n    source_table TEXT NOT NULL CHECK(source_table IN ('accounts','broker_selector_setup')),\n    source_rowid INTEGER NOT NULL CHECK(typeof(source_rowid)='integer'),\n    row_generation INTEGER NOT NULL\n        CHECK(typeof(row_generation)='integer' AND row_generation BETWEEN 1 AND 9223372036854775807),\n    reason TEXT NOT NULL CHECK(reason IN ('legacy_identity_invalid','legacy_role_unresolved',\n        'legacy_identity_collision','reserved_openalgo_default')),\n    provenance TEXT NOT NULL CHECK(provenance IN ('legacy_pre_workspace_authority','legacy_interim_candidate',\n        'legacy_interim_writer','managed')),\n    raw_record BLOB NOT NULL CHECK(typeof(raw_record)='blob'),\n    UNIQUE(source_vault_incarnation,source_schema_version,source_table,source_rowid)\n)"
+     ],
+     [
+      "table",
+      "credential_selector_versions",
+      "credential_selector_versions",
+      "CREATE TABLE credential_selector_versions (\n        adapter_id TEXT NOT NULL, account_id TEXT NOT NULL,\n        generation INTEGER NOT NULL CHECK(typeof(generation)='integer' AND generation BETWEEN 1 AND 9223372036854775807),\n        present INTEGER NOT NULL CHECK(typeof(present)='integer' AND present IN (0,1)),\n        origin TEXT NOT NULL CHECK(origin IN ('legacy_pre_workspace_authority','legacy_interim_candidate',\n                                             'legacy_interim_writer','managed')),\n        PRIMARY KEY(adapter_id, account_id)\n    )"
+     ],
+     [
+      "table",
+      "credential_vault_metadata",
+      "credential_vault_metadata",
+      "CREATE TABLE credential_vault_metadata (\n        singleton INTEGER PRIMARY KEY CHECK(singleton=1),\n        schema_version INTEGER NOT NULL CHECK(typeof(schema_version)='integer' AND schema_version=4),\n        vault_incarnation TEXT NOT NULL,\n        account_enrolled INTEGER NOT NULL CHECK(typeof(account_enrolled)='integer' AND account_enrolled IN (0,1))\n    )"
+     ],
+     [
+      "index",
+      "idx_accounts_account_id",
+      "accounts",
+      "CREATE INDEX idx_accounts_account_id ON accounts(account_id)"
+     ],
+     [
+      "index",
+      "sqlite_autoindex_account_audit_outbox_1",
+      "account_audit_outbox",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_account_audit_outbox_2",
+      "account_audit_outbox",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_account_operations_1",
+      "account_operations",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_accounts_1",
+      "accounts",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_broker_selector_setup_1",
+      "broker_selector_setup",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_credential_quarantine_1",
+      "credential_quarantine",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_credential_quarantine_2",
+      "credential_quarantine",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_credential_selector_versions_1",
+      "credential_selector_versions",
+      null
+     ]
+    ],
+    "tables": {
+     "account_audit_outbox": [],
+     "account_operations": [],
+     "account_store_head": [],
+     "account_store_key": [
+      {
+       "encrypted_creds": [
+        "masked",
+        null
+       ],
+       "salt": [
+        "masked",
+        null
+       ],
+       "singleton": [
+        "integer",
+        1
+       ]
+      }
+     ],
+     "accounts": [
+      {
+       "account_id": [
+        "text",
+        "A1"
+       ],
+       "adapter_id": [
+        "text",
+        "dhan"
+       ],
+       "broker": [
+        "text",
+        "dhan"
+       ],
+       "created_at": [
+        "text",
+        "2024-01-15T10:00:00"
+       ],
+       "encrypted_creds": [
+        "blob",
+        "Z0FBQUFBQnJINk80S1JBRFlHTGJsTk9GNEdQVzlsX3ZwdUJRTmhZRVl2TXZNanFBcmFhTUppQ2pWcm1pdmRkeXJxVjZYLTcyaUtqOVdzNl9DbGpDZ3k4cVh5bHpPcDB2eTFqYTNlZHh6WlA2MFdidHZpTWVqZ2M9"
+       ],
+       "is_primary": [
+        "integer",
+        0
+       ],
+       "label": [
+        "text",
+        "Legacy 0 ₹"
+       ],
+       "salt": [
+        "blob",
+        "lh64ua2bjVT2rHanucJgcA=="
+       ]
+      },
+      {
+       "account_id": [
+        "text",
+        "A2"
+       ],
+       "adapter_id": [
+        "text",
+        "upstox"
+       ],
+       "broker": [
+        "text",
+        "upstox"
+       ],
+       "created_at": [
+        "text",
+        "2024-02-15T10:00:00"
+       ],
+       "encrypted_creds": [
+        "blob",
+        "Z0FBQUFBQnJINk80b2s4bUVsVXdpLVVwNkc5S21xaFlMa2ZCVWZsVkdrbG9TQllYX1g2OEpReHBWWmhwdUJuQXdzZDlzakNoVGRBSjVQWkVfY0xQU2VyeWtxdGhDTWJMbXQ3WXFHYlc0Mk9xeFdJQWM3UHVXTlE9"
+       ],
+       "is_primary": [
+        "integer",
+        1
+       ],
+       "label": [
+        "text",
+        "Legacy 1 ₹"
+       ],
+       "salt": [
+        "blob",
+        "U4sWScV0TdVyZTN1fvzdZQ=="
+       ]
+      }
+     ],
+     "broker_selector_setup": [],
+     "credential_quarantine": [
+      {
+       "provenance": [
+        "text",
+        "legacy_pre_workspace_authority"
+       ],
+       "quarantine_id": [
+        "masked",
+        null
+       ],
+       "raw_record": [
+        "blob",
+        "WzEsW1siYWNjb3VudF9pZCIsInRleHQiLCJRVE09Il0sWyJhZGFwdGVyX2lkIiwidGV4dCIsImVtVnliMlJvWVE9PSJdLFsiYnJva2VyIiwidGV4dCIsIlpHaGhiZz09Il0sWyJsYWJlbCIsInRleHQiLCJUR1ZuWVdONUlESWc0b0s1Il0sWyJzYWx0IiwiYmxvYiIsInVhdTk3d1V6YmdBWVZCK3FybmIxRVE9PSJdLFsiZW5jcnlwdGVkX2NyZWRzIiwiYmxvYiIsIlowRkJRVUZCUW5KSU5rODBWVFYxWm14c05qZGFVVzh3VEdkVFFVVnllR1JsUVVNd1JIUmhjeTF1WW1kNlZXSTNURUYyYVZsa05tSm9VbTl4YWpabFJsWk9iQzFqU201VWFVRmxkVkE1TTA1UlZFUXdlVEZMV2s1TFkxUXdjMkpTVERsVlFWbDNhVjh4T0dvdFZVOUtRVE00TFhsZloxVTkiXSxbImlzX3ByaW1hcnkiLCJpbnRlZ2VyIiwwXSxbImNyZWF0ZWRfYXQiLCJ0ZXh0IiwiTWpBeU5DMHdNeTB4TlZReE1Eb3dNRG93TUE9PSJdXSxudWxsXQ=="
+       ],
+       "reason": [
+        "text",
+        "legacy_role_unresolved"
+       ],
+       "row_generation": [
+        "integer",
+        1
+       ],
+       "source_rowid": [
+        "integer",
+        3
+       ],
+       "source_schema_version": [
+        "integer",
+        0
+       ],
+       "source_table": [
+        "text",
+        "accounts"
+       ],
+       "source_vault_incarnation": [
+        "masked",
+        null
+       ]
+      },
+      {
+       "provenance": [
+        "text",
+        "legacy_pre_workspace_authority"
+       ],
+       "quarantine_id": [
+        "masked",
+        null
+       ],
+       "raw_record": [
+        "blob",
+        "WzEsW1siYWNjb3VudF9pZCIsInRleHQiLCJaR1ZtWVhWc2RBPT0iXSxbImFkYXB0ZXJfaWQiLCJ0ZXh0IiwiYjNCbGJtRnNaMjg9Il0sWyJicm9rZXIiLCJ0ZXh0IiwiYjNCbGJtRnNaMjg9Il0sWyJsYWJlbCIsInRleHQiLCJUR1ZuWVdONUlETWc0b0s1Il0sWyJzYWx0IiwiYmxvYiIsIk1vSTFvQjNKWmZuems2WFY0bmNqdVE9PSJdLFsiZW5jcnlwdGVkX2NyZWRzIiwiYmxvYiIsIlowRkJRVUZCUW5KSU5rODBPVXBXUlhGVE5HNHRaM2xWWlMxWFZtUlVTMXBXV1RKc1EzTm5kREkzUjAwM2QwTldSMDk1TVdVMExVVmZOblJYVlVoMGNYSlRiRkl3T1hOUVIzUm5iMkZCV0hWbU5HTnBPRWR0UzNCVllYcFhkbEJoVldkaFEwSnlVMEpqVFhSUk0wUkRlWE13ZEVKQ2QwcDNkbVZUZFZob1ppMWxlVWxuWVhFMldrc3pMVkU9Il0sWyJpc19wcmltYXJ5IiwiaW50ZWdlciIsMV0sWyJjcmVhdGVkX2F0IiwidGV4dCIsIk1qQXlOQzB3TkMweE5WUXhNRG93TURvd01BPT0iXV0sbnVsbF0="
+       ],
+       "reason": [
+        "text",
+        "reserved_openalgo_default"
+       ],
+       "row_generation": [
+        "integer",
+        1
+       ],
+       "source_rowid": [
+        "integer",
+        4
+       ],
+       "source_schema_version": [
+        "integer",
+        0
+       ],
+       "source_table": [
+        "text",
+        "accounts"
+       ],
+       "source_vault_incarnation": [
+        "masked",
+        null
+       ]
+      },
+      {
+       "provenance": [
+        "text",
+        "legacy_pre_workspace_authority"
+       ],
+       "quarantine_id": [
+        "masked",
+        null
+       ],
+       "raw_record": [
+        "blob",
+        "WzEsW1siYWNjb3VudF9pZCIsInRleHQiLCJRVFU9Il0sWyJhZGFwdGVyX2lkIiwidGV4dCIsIlRtOTBJRlpoYkdsayJdLFsiYnJva2VyIiwidGV4dCIsIlpHaGhiZz09Il0sWyJsYWJlbCIsInRleHQiLCJUR1ZuWVdONUlEUWc0b0s1Il0sWyJzYWx0IiwiYmxvYiIsIml2K1JzbUVpZHNDOWNZMStEckpVYmc9PSJdLFsiZW5jcnlwdGVkX2NyZWRzIiwiYmxvYiIsIlowRkJRVUZCUW5KSU5rODBjVWxsV2pGeFZYVjVURWxHT1c5SGFHeHVZMjAzZERoQ2VsOW9Uamt6VXpkd1QyWmhNR2Q0UVUxUFUwSk9NRWh0YTNWbVlqUk5ibTlyZWpCb1NHUnJRbUpHWTBONFZYWnJTR3BYTXpJMU1UWlpVMGRwUTBkNGVWbEhjWE5zYVVnM1RtMTVWekZQWlZNMVVrMDkiXSxbImlzX3ByaW1hcnkiLCJpbnRlZ2VyIiwwXSxbImNyZWF0ZWRfYXQiLCJ0ZXh0IiwiTWpBeU5DMHdOUzB4TlZReE1Eb3dNRG93TUE9PSJdXSxudWxsXQ=="
+       ],
+       "reason": [
+        "text",
+        "legacy_identity_invalid"
+       ],
+       "row_generation": [
+        "integer",
+        1
+       ],
+       "source_rowid": [
+        "integer",
+        5
+       ],
+       "source_schema_version": [
+        "integer",
+        0
+       ],
+       "source_table": [
+        "text",
+        "accounts"
+       ],
+       "source_vault_incarnation": [
+        "masked",
+        null
+       ]
+      }
+     ],
+     "credential_selector_versions": [
+      {
+       "account_id": [
+        "text",
+        "A1"
+       ],
+       "adapter_id": [
+        "text",
+        "dhan"
+       ],
+       "generation": [
+        "integer",
+        1
+       ],
+       "origin": [
+        "text",
+        "legacy_pre_workspace_authority"
+       ],
+       "present": [
+        "integer",
+        1
+       ]
+      },
+      {
+       "account_id": [
+        "text",
+        "A2"
+       ],
+       "adapter_id": [
+        "text",
+        "upstox"
+       ],
+       "generation": [
+        "integer",
+        1
+       ],
+       "origin": [
+        "text",
+        "legacy_pre_workspace_authority"
+       ],
+       "present": [
+        "integer",
+        1
+       ]
+      }
+     ],
+     "credential_vault_metadata": [
+      {
+       "account_enrolled": [
+        "integer",
+        0
+       ],
+       "schema_version": [
+        "integer",
+        4
+       ],
+       "singleton": [
+        "integer",
+        1
+       ],
+       "vault_incarnation": [
+        "masked",
+        null
+       ]
+      }
+     ]
+    },
+    "user_version": 4
+   },
+   "credentials": {
+    "dhan:A1": {
+     "account": "A1",
+     "row": 0
+    },
+    "upstox:A2": {
+     "account": "A2",
+     "row": 1
+    }
+   },
+   "from": 0,
+   "incarnation": null,
+   "incarnation_kept": false,
+   "quarantine": [
+    [
+     "legacy_identity_invalid",
+     "legacy_pre_workspace_authority",
+     1
+    ],
+    [
+     "legacy_role_unresolved",
+     "legacy_pre_workspace_authority",
+     1
+    ],
+    [
+     "reserved_openalgo_default",
+     "legacy_pre_workspace_authority",
+     1
+    ]
+   ],
+   "states": {
+    "dhan:A1": {
+     "credential_present": true,
+     "generation": 1,
+     "origin": "legacy_pre_workspace_authority",
+     "present": true,
+     "setup_present": false
+    },
+    "upstox:A2": {
+     "credential_present": true,
+     "generation": 1,
+     "origin": "legacy_pre_workspace_authority",
+     "present": true,
+     "setup_present": false
+    }
+   }
+  },
+  "v1": {
+   "accounts": [
+    {
+     "account_id": "1100223344",
+     "adapter_id": "dhan",
+     "broker": "dhan",
+     "created_at": "2025-03-01T09:15:00+05:30",
+     "is_primary": false,
+     "label": "Dhan"
+    }
+   ],
+   "after": {
+    "schema": [
+     [
+      "table",
+      "account_audit_outbox",
+      "account_audit_outbox",
+      "CREATE TABLE account_audit_outbox (\n    operation_id TEXT NOT NULL PRIMARY KEY,\n    event_id TEXT NOT NULL UNIQUE,\n    body TEXT NOT NULL CHECK(typeof(body)='text'),\n    delivered INTEGER NOT NULL CHECK(typeof(delivered)='integer' AND delivered IN (0,1)),\n    mac TEXT NOT NULL CHECK(typeof(mac)='text' AND length(mac)=64)\n)"
+     ],
+     [
+      "table",
+      "account_operations",
+      "account_operations",
+      "CREATE TABLE account_operations (\n        operation_id TEXT NOT NULL PRIMARY KEY,\n        body TEXT NOT NULL CHECK(typeof(body)='text'),\n        request_mac TEXT NOT NULL CHECK(typeof(request_mac)='text' AND length(request_mac)=64),\n        private_salt BLOB, private_cipher BLOB,\n        plan_salt BLOB, plan_cipher BLOB,\n        mac TEXT NOT NULL CHECK(typeof(mac)='text' AND length(mac)=64),\n        CHECK((private_salt IS NULL AND private_cipher IS NULL) OR\n              (typeof(private_salt)='blob' AND length(private_salt)=16 AND typeof(private_cipher)='blob')),\n        CHECK((plan_salt IS NULL AND plan_cipher IS NULL) OR\n              (typeof(plan_salt)='blob' AND length(plan_salt)=16 AND typeof(plan_cipher)='blob'))\n    )"
+     ],
+     [
+      "table",
+      "account_store_head",
+      "account_store_head",
+      "CREATE TABLE account_store_head (\n        singleton INTEGER PRIMARY KEY CHECK(singleton=1),\n        body TEXT NOT NULL CHECK(typeof(body)='text'),\n        mac TEXT NOT NULL CHECK(typeof(mac)='text' AND length(mac)=64)\n    )"
+     ],
+     [
+      "table",
+      "account_store_key",
+      "account_store_key",
+      "CREATE TABLE account_store_key (\n        singleton INTEGER PRIMARY KEY CHECK(singleton=1),\n        salt BLOB NOT NULL CHECK(typeof(salt)='blob' AND length(salt)=16),\n        encrypted_creds BLOB NOT NULL CHECK(typeof(encrypted_creds)='blob')\n    )"
+     ],
+     [
+      "table",
+      "accounts",
+      "accounts",
+      "CREATE TABLE \"accounts\" (\n    account_id TEXT NOT NULL, adapter_id TEXT NOT NULL,\n    broker TEXT NOT NULL, label TEXT NOT NULL, salt BLOB NOT NULL,\n    encrypted_creds BLOB NOT NULL, is_primary INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL,\n    PRIMARY KEY(adapter_id, account_id)\n)"
+     ],
+     [
+      "table",
+      "broker_selector_setup",
+      "broker_selector_setup",
+      "CREATE TABLE broker_selector_setup (\n        adapter_id TEXT NOT NULL, account_id TEXT NOT NULL,\n        present INTEGER NOT NULL CHECK(typeof(present)='integer' AND present IN (0,1)),\n        setup_json TEXT,\n        CHECK((present=0 AND setup_json IS NULL) OR (present=1 AND typeof(setup_json)='text')),\n        PRIMARY KEY(adapter_id, account_id)\n    )"
+     ],
+     [
+      "table",
+      "credential_quarantine",
+      "credential_quarantine",
+      "CREATE TABLE credential_quarantine (\n    quarantine_id TEXT NOT NULL PRIMARY KEY,\n    source_vault_incarnation TEXT NOT NULL,\n    source_schema_version INTEGER NOT NULL\n        CHECK(typeof(source_schema_version)='integer' AND source_schema_version IN (0,1)),\n    source_table TEXT NOT NULL CHECK(source_table IN ('accounts','broker_selector_setup')),\n    source_rowid INTEGER NOT NULL CHECK(typeof(source_rowid)='integer'),\n    row_generation INTEGER NOT NULL\n        CHECK(typeof(row_generation)='integer' AND row_generation BETWEEN 1 AND 9223372036854775807),\n    reason TEXT NOT NULL CHECK(reason IN ('legacy_identity_invalid','legacy_role_unresolved',\n        'legacy_identity_collision','reserved_openalgo_default')),\n    provenance TEXT NOT NULL CHECK(provenance IN ('legacy_pre_workspace_authority','legacy_interim_candidate',\n        'legacy_interim_writer','managed')),\n    raw_record BLOB NOT NULL CHECK(typeof(raw_record)='blob'),\n    UNIQUE(source_vault_incarnation,source_schema_version,source_table,source_rowid)\n)"
+     ],
+     [
+      "table",
+      "credential_selector_versions",
+      "credential_selector_versions",
+      "CREATE TABLE credential_selector_versions (\n        adapter_id TEXT NOT NULL, account_id TEXT NOT NULL,\n        generation INTEGER NOT NULL CHECK(typeof(generation)='integer' AND generation BETWEEN 1 AND 9223372036854775807),\n        present INTEGER NOT NULL CHECK(typeof(present)='integer' AND present IN (0,1)),\n        origin TEXT NOT NULL CHECK(origin IN ('legacy_pre_workspace_authority','legacy_interim_candidate',\n                                             'legacy_interim_writer','managed')),\n        PRIMARY KEY(adapter_id, account_id)\n    )"
+     ],
+     [
+      "table",
+      "credential_vault_metadata",
+      "credential_vault_metadata",
+      "CREATE TABLE credential_vault_metadata (\n        singleton INTEGER PRIMARY KEY CHECK(singleton=1),\n        schema_version INTEGER NOT NULL CHECK(typeof(schema_version)='integer' AND schema_version=4),\n        vault_incarnation TEXT NOT NULL,\n        account_enrolled INTEGER NOT NULL CHECK(typeof(account_enrolled)='integer' AND account_enrolled IN (0,1))\n    )"
+     ],
+     [
+      "index",
+      "idx_accounts_account_id",
+      "accounts",
+      "CREATE INDEX idx_accounts_account_id ON accounts(account_id)"
+     ],
+     [
+      "index",
+      "sqlite_autoindex_account_audit_outbox_1",
+      "account_audit_outbox",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_account_audit_outbox_2",
+      "account_audit_outbox",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_account_operations_1",
+      "account_operations",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_accounts_1",
+      "accounts",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_broker_selector_setup_1",
+      "broker_selector_setup",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_credential_quarantine_1",
+      "credential_quarantine",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_credential_quarantine_2",
+      "credential_quarantine",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_credential_selector_versions_1",
+      "credential_selector_versions",
+      null
+     ]
+    ],
+    "tables": {
+     "account_audit_outbox": [],
+     "account_operations": [],
+     "account_store_head": [],
+     "account_store_key": [
+      {
+       "encrypted_creds": [
+        "masked",
+        null
+       ],
+       "salt": [
+        "masked",
+        null
+       ],
+       "singleton": [
+        "integer",
+        1
+       ]
+      }
+     ],
+     "accounts": [
+      {
+       "account_id": [
+        "text",
+        "1100223344"
+       ],
+       "adapter_id": [
+        "text",
+        "dhan"
+       ],
+       "broker": [
+        "text",
+        "dhan"
+       ],
+       "created_at": [
+        "text",
+        "2025-03-01T09:15:00+05:30"
+       ],
+       "encrypted_creds": [
+        "blob",
+        "Z0FBQUFBQnJINk8zVlctVFRONG50RGFrb0tiVEx0dG5CdkIwQThjWDQ4RXR3bHhrNXQyRUQ5V3Naem44aXpsbzRVQ3ZYT0MwbWxubF9Yc1FkVXBUWWVfc0VGQ2ZMXzBQN0VndTVpU093eFloOXoxM3JJSVpSS2hUY3hNcnRQd25BLTNuTEZPNTdqUW05WExCMUFCcHBhcVlTRGZDR19uamZPV2ZOOUh0RG1KWE0wREFsWUI3bDVXRjgxNFBfODRWc1hKbUpkbzJuUnFpRDFkMG04XzMtYkVTQ3IxcUpuZlFRWklFZDA3Sm1uaXNYMkY5WEF6eTNGMD0="
+       ],
+       "is_primary": [
+        "integer",
+        0
+       ],
+       "label": [
+        "text",
+        "Dhan"
+       ],
+       "salt": [
+        "blob",
+        "im5ogGts42kgSDKwtFklmw=="
+       ]
+      }
+     ],
+     "broker_selector_setup": [
+      {
+       "account_id": [
+        "text",
+        "default"
+       ],
+       "adapter_id": [
+        "text",
+        "openalgo"
+       ],
+       "present": [
+        "integer",
+        0
+       ],
+       "setup_json": [
+        "null",
+        null
+       ]
+      },
+      {
+       "account_id": [
+        "text",
+        "other"
+       ],
+       "adapter_id": [
+        "text",
+        "openalgo"
+       ],
+       "present": [
+        "integer",
+        1
+       ],
+       "setup_json": [
+        "text",
+        "{\"base_url\":\"https://bridge.example.in\"}"
+       ]
+      }
+     ],
+     "credential_quarantine": [
+      {
+       "provenance": [
+        "text",
+        "managed"
+       ],
+       "quarantine_id": [
+        "masked",
+        null
+       ],
+       "raw_record": [
+        "blob",
+        "WzEsW1siYWNjb3VudF9pZCIsInRleHQiLCJaR1ZtWVhWc2RBPT0iXSxbImFkYXB0ZXJfaWQiLCJ0ZXh0IiwiYjNCbGJtRnNaMjg9Il0sWyJicm9rZXIiLCJ0ZXh0IiwiWkdoaGJnPT0iXSxbImxhYmVsIiwidGV4dCIsIlFuSnBaR2RsIl0sWyJzYWx0IiwiYmxvYiIsIklPc0JTUU9henpiTHF5U1poWGFNTEE9PSJdLFsiZW5jcnlwdGVkX2NyZWRzIiwiYmxvYiIsIlowRkJRVUZCUW5KSU5rODBVRzgxTUdwaFpWOUNYMFJVV0c1NU9EVnVRV013ZFdablRrdHViRmRvUkZVd09HaG9hbXhTTldZelpIRm5ZME5pT1VsdWRrbHVRVFpwZUdOV0xUQnJPSE5tY0hoRU5XSjNTemQyTmxKWVVFOUtRa000VUhjOVBRPT0iXSxbImlzX3ByaW1hcnkiLCJpbnRlZ2VyIiwwXSxbImNyZWF0ZWRfYXQiLCJ0ZXh0IiwiTWpBeU5TMHdNeTB3TVZRd09Ub3hOVG93TUNzd05Ub3pNQT09Il1dLFtbImFkYXB0ZXJfaWQiLCJ0ZXh0IiwiYjNCbGJtRnNaMjg9Il0sWyJhY2NvdW50X2lkIiwidGV4dCIsIlpHVm1ZWFZzZEE9PSJdLFsiZ2VuZXJhdGlvbiIsImludGVnZXIiLDVdLFsicHJlc2VudCIsImludGVnZXIiLDFdLFsib3JpZ2luIiwidGV4dCIsImJXRnVZV2RsWkE9PSJdXV0="
+       ],
+       "reason": [
+        "text",
+        "reserved_openalgo_default"
+       ],
+       "row_generation": [
+        "integer",
+        1
+       ],
+       "source_rowid": [
+        "integer",
+        2
+       ],
+       "source_schema_version": [
+        "integer",
+        1
+       ],
+       "source_table": [
+        "text",
+        "accounts"
+       ],
+       "source_vault_incarnation": [
+        "masked",
+        null
+       ]
+      },
+      {
+       "provenance": [
+        "text",
+        "managed"
+       ],
+       "quarantine_id": [
+        "masked",
+        null
+       ],
+       "raw_record": [
+        "blob",
+        "WzEsW1siYWRhcHRlcl9pZCIsInRleHQiLCJiM0JsYm1Gc1oyOD0iXSxbImFjY291bnRfaWQiLCJ0ZXh0IiwiWkdWbVlYVnNkQT09Il0sWyJwcmVzZW50IiwiaW50ZWdlciIsMV0sWyJzZXR1cF9qc29uIiwidGV4dCIsImV5SmlZWE5sWDNWeWJDSTZJbWgwZEhBNkx5OHhNamN1TUM0d0xqRTZOVEF3TUNJc0luZHpYM0J2Y25RaU9qZzNOalY5Il1dLFtbImFkYXB0ZXJfaWQiLCJ0ZXh0IiwiYjNCbGJtRnNaMjg9Il0sWyJhY2NvdW50X2lkIiwidGV4dCIsIlpHVm1ZWFZzZEE9PSJdLFsiZ2VuZXJhdGlvbiIsImludGVnZXIiLDVdLFsicHJlc2VudCIsImludGVnZXIiLDFdLFsib3JpZ2luIiwidGV4dCIsImJXRnVZV2RsWkE9PSJdXV0="
+       ],
+       "reason": [
+        "text",
+        "reserved_openalgo_default"
+       ],
+       "row_generation": [
+        "integer",
+        1
+       ],
+       "source_rowid": [
+        "integer",
+        1
+       ],
+       "source_schema_version": [
+        "integer",
+        1
+       ],
+       "source_table": [
+        "text",
+        "broker_selector_setup"
+       ],
+       "source_vault_incarnation": [
+        "masked",
+        null
+       ]
+      }
+     ],
+     "credential_selector_versions": [
+      {
+       "account_id": [
+        "text",
+        "1100223344"
+       ],
+       "adapter_id": [
+        "text",
+        "dhan"
+       ],
+       "generation": [
+        "integer",
+        3
+       ],
+       "origin": [
+        "text",
+        "managed"
+       ],
+       "present": [
+        "integer",
+        1
+       ]
+      },
+      {
+       "account_id": [
+        "text",
+        "default"
+       ],
+       "adapter_id": [
+        "text",
+        "openalgo"
+       ],
+       "generation": [
+        "integer",
+        6
+       ],
+       "origin": [
+        "text",
+        "managed"
+       ],
+       "present": [
+        "integer",
+        0
+       ]
+      },
+      {
+       "account_id": [
+        "text",
+        "other"
+       ],
+       "adapter_id": [
+        "text",
+        "openalgo"
+       ],
+       "generation": [
+        "integer",
+        1
+       ],
+       "origin": [
+        "text",
+        "legacy_interim_writer"
+       ],
+       "present": [
+        "integer",
+        1
+       ]
+      }
+     ],
+     "credential_vault_metadata": [
+      {
+       "account_enrolled": [
+        "integer",
+        0
+       ],
+       "schema_version": [
+        "integer",
+        4
+       ],
+       "singleton": [
+        "integer",
+        1
+       ],
+       "vault_incarnation": [
+        "masked",
+        null
+       ]
+      }
+     ]
+    },
+    "user_version": 4
+   },
+   "credentials": {
+    "dhan:1100223344": {
+     "access_token": "tok-é-₹",
+     "client_id": "1100223344",
+     "nested": {
+      "lots": [
+       1,
+       2.5,
+       null,
+       true
+      ],
+      "x": -0.0
+     }
+    }
+   },
+   "from": 1,
+   "incarnation": "384bdd4b-929f-4ead-b171-d8351c9eb9b0",
+   "incarnation_kept": true,
+   "quarantine": [
+    [
+     "reserved_openalgo_default",
+     "managed",
+     1
+    ],
+    [
+     "reserved_openalgo_default",
+     "managed",
+     1
+    ]
+   ],
+   "states": {
+    "dhan:1100223344": {
+     "credential_present": true,
+     "generation": 3,
+     "origin": "managed",
+     "present": true,
+     "setup_present": false
+    },
+    "openalgo:default": {
+     "credential_present": false,
+     "generation": 6,
+     "origin": "managed",
+     "present": false,
+     "setup_present": false
+    },
+    "openalgo:other": {
+     "credential_present": false,
+     "generation": 1,
+     "origin": "legacy_interim_writer",
+     "present": true,
+     "setup_present": true
+    }
+   }
+  },
+  "v2": {
+   "accounts": [
+    {
+     "account_id": "1100223344",
+     "adapter_id": "dhan",
+     "broker": "dhan",
+     "created_at": "2026-12-14T08:07:19.705964+00:00",
+     "is_primary": false,
+     "label": "Dhan main"
+    },
+    {
+     "account_id": "UP-77",
+     "adapter_id": "upstox",
+     "broker": "upstox",
+     "created_at": "2026-12-14T08:07:19.831093+00:00",
+     "is_primary": false,
+     "label": "Upstox ₹ é"
+    }
+   ],
+   "after": {
+    "schema": [
+     [
+      "table",
+      "account_audit_outbox",
+      "account_audit_outbox",
+      "CREATE TABLE account_audit_outbox (\n    operation_id TEXT NOT NULL PRIMARY KEY,\n    event_id TEXT NOT NULL UNIQUE,\n    body TEXT NOT NULL CHECK(typeof(body)='text'),\n    delivered INTEGER NOT NULL CHECK(typeof(delivered)='integer' AND delivered IN (0,1)),\n    mac TEXT NOT NULL CHECK(typeof(mac)='text' AND length(mac)=64)\n)"
+     ],
+     [
+      "table",
+      "account_operations",
+      "account_operations",
+      "CREATE TABLE account_operations (\n        operation_id TEXT NOT NULL PRIMARY KEY,\n        body TEXT NOT NULL CHECK(typeof(body)='text'),\n        request_mac TEXT NOT NULL CHECK(typeof(request_mac)='text' AND length(request_mac)=64),\n        private_salt BLOB, private_cipher BLOB,\n        plan_salt BLOB, plan_cipher BLOB,\n        mac TEXT NOT NULL CHECK(typeof(mac)='text' AND length(mac)=64),\n        CHECK((private_salt IS NULL AND private_cipher IS NULL) OR\n              (typeof(private_salt)='blob' AND length(private_salt)=16 AND typeof(private_cipher)='blob')),\n        CHECK((plan_salt IS NULL AND plan_cipher IS NULL) OR\n              (typeof(plan_salt)='blob' AND length(plan_salt)=16 AND typeof(plan_cipher)='blob'))\n    )"
+     ],
+     [
+      "table",
+      "account_store_head",
+      "account_store_head",
+      "CREATE TABLE account_store_head (\n        singleton INTEGER PRIMARY KEY CHECK(singleton=1),\n        body TEXT NOT NULL CHECK(typeof(body)='text'),\n        mac TEXT NOT NULL CHECK(typeof(mac)='text' AND length(mac)=64)\n    )"
+     ],
+     [
+      "table",
+      "account_store_key",
+      "account_store_key",
+      "CREATE TABLE account_store_key (\n        singleton INTEGER PRIMARY KEY CHECK(singleton=1),\n        salt BLOB NOT NULL CHECK(typeof(salt)='blob' AND length(salt)=16),\n        encrypted_creds BLOB NOT NULL CHECK(typeof(encrypted_creds)='blob')\n    )"
+     ],
+     [
+      "table",
+      "accounts",
+      "accounts",
+      "CREATE TABLE \"accounts\" (\n    account_id TEXT NOT NULL, adapter_id TEXT NOT NULL,\n    broker TEXT NOT NULL, label TEXT NOT NULL, salt BLOB NOT NULL,\n    encrypted_creds BLOB NOT NULL, is_primary INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL,\n    PRIMARY KEY(adapter_id, account_id)\n)"
+     ],
+     [
+      "table",
+      "broker_selector_setup",
+      "broker_selector_setup",
+      "CREATE TABLE broker_selector_setup (\n        adapter_id TEXT NOT NULL, account_id TEXT NOT NULL,\n        present INTEGER NOT NULL CHECK(typeof(present)='integer' AND present IN (0,1)),\n        setup_json TEXT,\n        CHECK((present=0 AND setup_json IS NULL) OR (present=1 AND typeof(setup_json)='text')),\n        PRIMARY KEY(adapter_id, account_id)\n    )"
+     ],
+     [
+      "table",
+      "credential_quarantine",
+      "credential_quarantine",
+      "CREATE TABLE credential_quarantine (\n    quarantine_id TEXT NOT NULL PRIMARY KEY,\n    source_vault_incarnation TEXT NOT NULL,\n    source_schema_version INTEGER NOT NULL\n        CHECK(typeof(source_schema_version)='integer' AND source_schema_version IN (0,1)),\n    source_table TEXT NOT NULL CHECK(source_table IN ('accounts','broker_selector_setup')),\n    source_rowid INTEGER NOT NULL CHECK(typeof(source_rowid)='integer'),\n    row_generation INTEGER NOT NULL\n        CHECK(typeof(row_generation)='integer' AND row_generation BETWEEN 1 AND 9223372036854775807),\n    reason TEXT NOT NULL CHECK(reason IN ('legacy_identity_invalid','legacy_role_unresolved',\n        'legacy_identity_collision','reserved_openalgo_default')),\n    provenance TEXT NOT NULL CHECK(provenance IN ('legacy_pre_workspace_authority','legacy_interim_candidate',\n        'legacy_interim_writer','managed')),\n    raw_record BLOB NOT NULL CHECK(typeof(raw_record)='blob'),\n    UNIQUE(source_vault_incarnation,source_schema_version,source_table,source_rowid)\n)"
+     ],
+     [
+      "table",
+      "credential_selector_versions",
+      "credential_selector_versions",
+      "CREATE TABLE credential_selector_versions (\n        adapter_id TEXT NOT NULL, account_id TEXT NOT NULL,\n        generation INTEGER NOT NULL CHECK(typeof(generation)='integer' AND generation BETWEEN 1 AND 9223372036854775807),\n        present INTEGER NOT NULL CHECK(typeof(present)='integer' AND present IN (0,1)),\n        origin TEXT NOT NULL CHECK(origin IN ('legacy_pre_workspace_authority','legacy_interim_candidate',\n                                             'legacy_interim_writer','managed')),\n        PRIMARY KEY(adapter_id, account_id)\n    )"
+     ],
+     [
+      "table",
+      "credential_vault_metadata",
+      "credential_vault_metadata",
+      "CREATE TABLE credential_vault_metadata (\n        singleton INTEGER PRIMARY KEY CHECK(singleton=1),\n        schema_version INTEGER NOT NULL CHECK(typeof(schema_version)='integer' AND schema_version=4),\n        vault_incarnation TEXT NOT NULL,\n        account_enrolled INTEGER NOT NULL CHECK(typeof(account_enrolled)='integer' AND account_enrolled IN (0,1))\n    )"
+     ],
+     [
+      "index",
+      "idx_accounts_account_id",
+      "accounts",
+      "CREATE INDEX idx_accounts_account_id ON accounts(account_id)"
+     ],
+     [
+      "index",
+      "sqlite_autoindex_account_audit_outbox_1",
+      "account_audit_outbox",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_account_audit_outbox_2",
+      "account_audit_outbox",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_account_operations_1",
+      "account_operations",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_accounts_1",
+      "accounts",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_broker_selector_setup_1",
+      "broker_selector_setup",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_credential_quarantine_1",
+      "credential_quarantine",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_credential_quarantine_2",
+      "credential_quarantine",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_credential_selector_versions_1",
+      "credential_selector_versions",
+      null
+     ]
+    ],
+    "tables": {
+     "account_audit_outbox": [],
+     "account_operations": [],
+     "account_store_head": [],
+     "account_store_key": [
+      {
+       "encrypted_creds": [
+        "masked",
+        null
+       ],
+       "salt": [
+        "masked",
+        null
+       ],
+       "singleton": [
+        "integer",
+        1
+       ]
+      }
+     ],
+     "accounts": [
+      {
+       "account_id": [
+        "text",
+        "1100223344"
+       ],
+       "adapter_id": [
+        "text",
+        "dhan"
+       ],
+       "broker": [
+        "text",
+        "dhan"
+       ],
+       "created_at": [
+        "text",
+        "2026-12-14T08:07:19.705964+00:00"
+       ],
+       "encrypted_creds": [
+        "blob",
+        "Z0FBQUFBQnJINk8zUmdjaUEtd3FmM0FBVU9kTXZWZ1puTndDSjJ6bG5CNEVDWWl5X2xOcFhnSHBnWUFFNm1aRmFhNzN0RGJtQTB0U1M4ajRxRGNVWHdYOGtZXy15TUUtMjlHcG5rMXc1Qy1xdk1yZjdGVWhWYVVWNVg3U3FrVGRKc3JBa3RiZmZTckp2MmNPdWROQlZIZWkwMFgtU2FzQ3dsLWVEOWFZTUtReUkwc3JnNjI1RXBNb2UwR2pJZ05sZGstNGtLZEQzN2NWRXVvN21hV3FGdGFLcG1OOUpydkI5bTlqcVdSZkR2NldCODJXbkJpak1GUT0="
+       ],
+       "is_primary": [
+        "integer",
+        0
+       ],
+       "label": [
+        "text",
+        "Dhan main"
+       ],
+       "salt": [
+        "blob",
+        "EE+LpnWghndFNFf81GqKWA=="
+       ]
+      },
+      {
+       "account_id": [
+        "text",
+        "UP-77"
+       ],
+       "adapter_id": [
+        "text",
+        "upstox"
+       ],
+       "broker": [
+        "text",
+        "upstox"
+       ],
+       "created_at": [
+        "text",
+        "2026-12-14T08:07:19.831093+00:00"
+       ],
+       "encrypted_creds": [
+        "blob",
+        "Z0FBQUFBQnJINk8zLWl6Zm9ydmxzMTVJaWhNS1RZOFRvZ3dZdDBMVDJtSVBhM0x1TDZTRmV6YWZDNm1UcURKMmEyM2pXbzJ2MVZpWWN2SzdUVGp4SnNSeGNldlNjUDd5QW1fUnhtVFpEcFE1QzFoVkFpNTZxM1hWU3Z6TTAyZ1gyMUlFUEtwYTBubHI3QnFhSUt0WHNYdE9KY3VJWUFBOTlnPT0="
+       ],
+       "is_primary": [
+        "integer",
+        0
+       ],
+       "label": [
+        "text",
+        "Upstox ₹ é"
+       ],
+       "salt": [
+        "blob",
+        "DawYbmsdO/LnAaALME/Ppg=="
+       ]
+      }
+     ],
+     "broker_selector_setup": [
+      {
+       "account_id": [
+        "text",
+        "G1"
+       ],
+       "adapter_id": [
+        "text",
+        "groww"
+       ],
+       "present": [
+        "integer",
+        0
+       ],
+       "setup_json": [
+        "null",
+        null
+       ]
+      }
+     ],
+     "credential_quarantine": [],
+     "credential_selector_versions": [
+      {
+       "account_id": [
+        "text",
+        "1100223344"
+       ],
+       "adapter_id": [
+        "text",
+        "dhan"
+       ],
+       "generation": [
+        "integer",
+        2
+       ],
+       "origin": [
+        "text",
+        "managed"
+       ],
+       "present": [
+        "integer",
+        1
+       ]
+      },
+      {
+       "account_id": [
+        "text",
+        "UP-77"
+       ],
+       "adapter_id": [
+        "text",
+        "upstox"
+       ],
+       "generation": [
+        "integer",
+        1
+       ],
+       "origin": [
+        "text",
+        "managed"
+       ],
+       "present": [
+        "integer",
+        1
+       ]
+      },
+      {
+       "account_id": [
+        "text",
+        "G1"
+       ],
+       "adapter_id": [
+        "text",
+        "groww"
+       ],
+       "generation": [
+        "integer",
+        2
+       ],
+       "origin": [
+        "text",
+        "managed"
+       ],
+       "present": [
+        "integer",
+        0
+       ]
+      }
+     ],
+     "credential_vault_metadata": [
+      {
+       "account_enrolled": [
+        "integer",
+        0
+       ],
+       "schema_version": [
+        "integer",
+        4
+       ],
+       "singleton": [
+        "integer",
+        1
+       ],
+       "vault_incarnation": [
+        "masked",
+        null
+       ]
+      }
+     ]
+    },
+    "user_version": 4
+   },
+   "credentials": {
+    "dhan:1100223344": {
+     "access_token": "tok-é-₹",
+     "client_id": "1100223344",
+     "nested": {
+      "lots": [
+       1,
+       2.5,
+       null,
+       true
+      ],
+      "x": -0.0
+     }
+    },
+    "upstox:UP-77": {
+     "api_key": "k-1",
+     "api_secret": "s\u0000\u001f\"\\/"
+    }
+   },
+   "from": 2,
+   "incarnation": "942e3bd9-7fd6-46c0-b661-7fbec3a92d2f",
+   "incarnation_kept": true,
+   "quarantine": [],
+   "states": {
+    "dhan:1100223344": {
+     "credential_present": true,
+     "generation": 2,
+     "origin": "managed",
+     "present": true,
+     "setup_present": false
+    },
+    "groww:G1": {
+     "credential_present": false,
+     "generation": 2,
+     "origin": "managed",
+     "present": false,
+     "setup_present": false
+    },
+    "upstox:UP-77": {
+     "credential_present": true,
+     "generation": 1,
+     "origin": "managed",
+     "present": true,
+     "setup_present": false
+    }
+   }
+  },
+  "v3": {
+   "accounts": [
+    {
+     "account_id": "1100223344",
+     "adapter_id": "dhan",
+     "broker": "dhan",
+     "created_at": "2026-12-14T08:07:19.705964+00:00",
+     "is_primary": false,
+     "label": "Dhan main"
+    },
+    {
+     "account_id": "UP-77",
+     "adapter_id": "upstox",
+     "broker": "upstox",
+     "created_at": "2026-12-14T08:07:19.831093+00:00",
+     "is_primary": false,
+     "label": "Upstox ₹ é"
+    }
+   ],
+   "after": {
+    "schema": [
+     [
+      "table",
+      "account_audit_outbox",
+      "account_audit_outbox",
+      "CREATE TABLE account_audit_outbox (\n    operation_id TEXT NOT NULL PRIMARY KEY,\n    event_id TEXT NOT NULL UNIQUE,\n    body TEXT NOT NULL CHECK(typeof(body)='text'),\n    delivered INTEGER NOT NULL CHECK(typeof(delivered)='integer' AND delivered IN (0,1)),\n    mac TEXT NOT NULL CHECK(typeof(mac)='text' AND length(mac)=64)\n)"
+     ],
+     [
+      "table",
+      "account_operations",
+      "account_operations",
+      "CREATE TABLE account_operations (\n        operation_id TEXT NOT NULL PRIMARY KEY,\n        body TEXT NOT NULL CHECK(typeof(body)='text'),\n        request_mac TEXT NOT NULL CHECK(typeof(request_mac)='text' AND length(request_mac)=64),\n        private_salt BLOB, private_cipher BLOB,\n        plan_salt BLOB, plan_cipher BLOB,\n        mac TEXT NOT NULL CHECK(typeof(mac)='text' AND length(mac)=64),\n        CHECK((private_salt IS NULL AND private_cipher IS NULL) OR\n              (typeof(private_salt)='blob' AND length(private_salt)=16 AND typeof(private_cipher)='blob')),\n        CHECK((plan_salt IS NULL AND plan_cipher IS NULL) OR\n              (typeof(plan_salt)='blob' AND length(plan_salt)=16 AND typeof(plan_cipher)='blob'))\n    )"
+     ],
+     [
+      "table",
+      "account_store_head",
+      "account_store_head",
+      "CREATE TABLE account_store_head (\n        singleton INTEGER PRIMARY KEY CHECK(singleton=1),\n        body TEXT NOT NULL CHECK(typeof(body)='text'),\n        mac TEXT NOT NULL CHECK(typeof(mac)='text' AND length(mac)=64)\n    )"
+     ],
+     [
+      "table",
+      "account_store_key",
+      "account_store_key",
+      "CREATE TABLE account_store_key (\n        singleton INTEGER PRIMARY KEY CHECK(singleton=1),\n        salt BLOB NOT NULL CHECK(typeof(salt)='blob' AND length(salt)=16),\n        encrypted_creds BLOB NOT NULL CHECK(typeof(encrypted_creds)='blob')\n    )"
+     ],
+     [
+      "table",
+      "accounts",
+      "accounts",
+      "CREATE TABLE \"accounts\" (\n    account_id TEXT NOT NULL, adapter_id TEXT NOT NULL,\n    broker TEXT NOT NULL, label TEXT NOT NULL, salt BLOB NOT NULL,\n    encrypted_creds BLOB NOT NULL, is_primary INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL,\n    PRIMARY KEY(adapter_id, account_id)\n)"
+     ],
+     [
+      "table",
+      "broker_selector_setup",
+      "broker_selector_setup",
+      "CREATE TABLE broker_selector_setup (\n        adapter_id TEXT NOT NULL, account_id TEXT NOT NULL,\n        present INTEGER NOT NULL CHECK(typeof(present)='integer' AND present IN (0,1)),\n        setup_json TEXT,\n        CHECK((present=0 AND setup_json IS NULL) OR (present=1 AND typeof(setup_json)='text')),\n        PRIMARY KEY(adapter_id, account_id)\n    )"
+     ],
+     [
+      "table",
+      "credential_quarantine",
+      "credential_quarantine",
+      "CREATE TABLE credential_quarantine (\n    quarantine_id TEXT NOT NULL PRIMARY KEY,\n    source_vault_incarnation TEXT NOT NULL,\n    source_schema_version INTEGER NOT NULL\n        CHECK(typeof(source_schema_version)='integer' AND source_schema_version IN (0,1)),\n    source_table TEXT NOT NULL CHECK(source_table IN ('accounts','broker_selector_setup')),\n    source_rowid INTEGER NOT NULL CHECK(typeof(source_rowid)='integer'),\n    row_generation INTEGER NOT NULL\n        CHECK(typeof(row_generation)='integer' AND row_generation BETWEEN 1 AND 9223372036854775807),\n    reason TEXT NOT NULL CHECK(reason IN ('legacy_identity_invalid','legacy_role_unresolved',\n        'legacy_identity_collision','reserved_openalgo_default')),\n    provenance TEXT NOT NULL CHECK(provenance IN ('legacy_pre_workspace_authority','legacy_interim_candidate',\n        'legacy_interim_writer','managed')),\n    raw_record BLOB NOT NULL CHECK(typeof(raw_record)='blob'),\n    UNIQUE(source_vault_incarnation,source_schema_version,source_table,source_rowid)\n)"
+     ],
+     [
+      "table",
+      "credential_selector_versions",
+      "credential_selector_versions",
+      "CREATE TABLE credential_selector_versions (\n        adapter_id TEXT NOT NULL, account_id TEXT NOT NULL,\n        generation INTEGER NOT NULL CHECK(typeof(generation)='integer' AND generation BETWEEN 1 AND 9223372036854775807),\n        present INTEGER NOT NULL CHECK(typeof(present)='integer' AND present IN (0,1)),\n        origin TEXT NOT NULL CHECK(origin IN ('legacy_pre_workspace_authority','legacy_interim_candidate',\n                                             'legacy_interim_writer','managed')),\n        PRIMARY KEY(adapter_id, account_id)\n    )"
+     ],
+     [
+      "table",
+      "credential_vault_metadata",
+      "credential_vault_metadata",
+      "CREATE TABLE credential_vault_metadata (\n        singleton INTEGER PRIMARY KEY CHECK(singleton=1),\n        schema_version INTEGER NOT NULL CHECK(typeof(schema_version)='integer' AND schema_version=4),\n        vault_incarnation TEXT NOT NULL,\n        account_enrolled INTEGER NOT NULL CHECK(typeof(account_enrolled)='integer' AND account_enrolled IN (0,1))\n    )"
+     ],
+     [
+      "index",
+      "idx_accounts_account_id",
+      "accounts",
+      "CREATE INDEX idx_accounts_account_id ON accounts(account_id)"
+     ],
+     [
+      "index",
+      "sqlite_autoindex_account_audit_outbox_1",
+      "account_audit_outbox",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_account_audit_outbox_2",
+      "account_audit_outbox",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_account_operations_1",
+      "account_operations",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_accounts_1",
+      "accounts",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_broker_selector_setup_1",
+      "broker_selector_setup",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_credential_quarantine_1",
+      "credential_quarantine",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_credential_quarantine_2",
+      "credential_quarantine",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_credential_selector_versions_1",
+      "credential_selector_versions",
+      null
+     ]
+    ],
+    "tables": {
+     "account_audit_outbox": [],
+     "account_operations": [],
+     "account_store_head": [],
+     "account_store_key": [
+      {
+       "encrypted_creds": [
+        "masked",
+        null
+       ],
+       "salt": [
+        "masked",
+        null
+       ],
+       "singleton": [
+        "integer",
+        1
+       ]
+      }
+     ],
+     "accounts": [
+      {
+       "account_id": [
+        "text",
+        "1100223344"
+       ],
+       "adapter_id": [
+        "text",
+        "dhan"
+       ],
+       "broker": [
+        "text",
+        "dhan"
+       ],
+       "created_at": [
+        "text",
+        "2026-12-14T08:07:19.705964+00:00"
+       ],
+       "encrypted_creds": [
+        "blob",
+        "Z0FBQUFBQnJINk8zUmdjaUEtd3FmM0FBVU9kTXZWZ1puTndDSjJ6bG5CNEVDWWl5X2xOcFhnSHBnWUFFNm1aRmFhNzN0RGJtQTB0U1M4ajRxRGNVWHdYOGtZXy15TUUtMjlHcG5rMXc1Qy1xdk1yZjdGVWhWYVVWNVg3U3FrVGRKc3JBa3RiZmZTckp2MmNPdWROQlZIZWkwMFgtU2FzQ3dsLWVEOWFZTUtReUkwc3JnNjI1RXBNb2UwR2pJZ05sZGstNGtLZEQzN2NWRXVvN21hV3FGdGFLcG1OOUpydkI5bTlqcVdSZkR2NldCODJXbkJpak1GUT0="
+       ],
+       "is_primary": [
+        "integer",
+        0
+       ],
+       "label": [
+        "text",
+        "Dhan main"
+       ],
+       "salt": [
+        "blob",
+        "EE+LpnWghndFNFf81GqKWA=="
+       ]
+      },
+      {
+       "account_id": [
+        "text",
+        "UP-77"
+       ],
+       "adapter_id": [
+        "text",
+        "upstox"
+       ],
+       "broker": [
+        "text",
+        "upstox"
+       ],
+       "created_at": [
+        "text",
+        "2026-12-14T08:07:19.831093+00:00"
+       ],
+       "encrypted_creds": [
+        "blob",
+        "Z0FBQUFBQnJINk8zLWl6Zm9ydmxzMTVJaWhNS1RZOFRvZ3dZdDBMVDJtSVBhM0x1TDZTRmV6YWZDNm1UcURKMmEyM2pXbzJ2MVZpWWN2SzdUVGp4SnNSeGNldlNjUDd5QW1fUnhtVFpEcFE1QzFoVkFpNTZxM1hWU3Z6TTAyZ1gyMUlFUEtwYTBubHI3QnFhSUt0WHNYdE9KY3VJWUFBOTlnPT0="
+       ],
+       "is_primary": [
+        "integer",
+        0
+       ],
+       "label": [
+        "text",
+        "Upstox ₹ é"
+       ],
+       "salt": [
+        "blob",
+        "DawYbmsdO/LnAaALME/Ppg=="
+       ]
+      }
+     ],
+     "broker_selector_setup": [
+      {
+       "account_id": [
+        "text",
+        "G1"
+       ],
+       "adapter_id": [
+        "text",
+        "groww"
+       ],
+       "present": [
+        "integer",
+        0
+       ],
+       "setup_json": [
+        "null",
+        null
+       ]
+      }
+     ],
+     "credential_quarantine": [],
+     "credential_selector_versions": [
+      {
+       "account_id": [
+        "text",
+        "1100223344"
+       ],
+       "adapter_id": [
+        "text",
+        "dhan"
+       ],
+       "generation": [
+        "integer",
+        2
+       ],
+       "origin": [
+        "text",
+        "managed"
+       ],
+       "present": [
+        "integer",
+        1
+       ]
+      },
+      {
+       "account_id": [
+        "text",
+        "UP-77"
+       ],
+       "adapter_id": [
+        "text",
+        "upstox"
+       ],
+       "generation": [
+        "integer",
+        1
+       ],
+       "origin": [
+        "text",
+        "managed"
+       ],
+       "present": [
+        "integer",
+        1
+       ]
+      },
+      {
+       "account_id": [
+        "text",
+        "G1"
+       ],
+       "adapter_id": [
+        "text",
+        "groww"
+       ],
+       "generation": [
+        "integer",
+        2
+       ],
+       "origin": [
+        "text",
+        "managed"
+       ],
+       "present": [
+        "integer",
+        0
+       ]
+      }
+     ],
+     "credential_vault_metadata": [
+      {
+       "account_enrolled": [
+        "integer",
+        0
+       ],
+       "schema_version": [
+        "integer",
+        4
+       ],
+       "singleton": [
+        "integer",
+        1
+       ],
+       "vault_incarnation": [
+        "masked",
+        null
+       ]
+      }
+     ]
+    },
+    "user_version": 4
+   },
+   "credentials": {
+    "dhan:1100223344": {
+     "access_token": "tok-é-₹",
+     "client_id": "1100223344",
+     "nested": {
+      "lots": [
+       1,
+       2.5,
+       null,
+       true
+      ],
+      "x": -0.0
+     }
+    },
+    "upstox:UP-77": {
+     "api_key": "k-1",
+     "api_secret": "s\u0000\u001f\"\\/"
+    }
+   },
+   "from": 3,
+   "incarnation": "942e3bd9-7fd6-46c0-b661-7fbec3a92d2f",
+   "incarnation_kept": true,
+   "quarantine": [],
+   "states": {
+    "dhan:1100223344": {
+     "credential_present": true,
+     "generation": 2,
+     "origin": "managed",
+     "present": true,
+     "setup_present": false
+    },
+    "groww:G1": {
+     "credential_present": false,
+     "generation": 2,
+     "origin": "managed",
+     "present": false,
+     "setup_present": false
+    },
+    "upstox:UP-77": {
+     "credential_present": true,
+     "generation": 1,
+     "origin": "managed",
+     "present": true,
+     "setup_present": false
+    }
+   }
+  },
+  "v4": {
+   "accounts": [
+    {
+     "account_id": "1100223344",
+     "adapter_id": "dhan",
+     "broker": "dhan",
+     "created_at": "2026-12-14T08:07:19.705964+00:00",
+     "is_primary": false,
+     "label": "Dhan main"
+    },
+    {
+     "account_id": "UP-77",
+     "adapter_id": "upstox",
+     "broker": "upstox",
+     "created_at": "2026-12-14T08:07:19.831093+00:00",
+     "is_primary": false,
+     "label": "Upstox ₹ é"
+    }
+   ],
+   "after": {
+    "schema": [
+     [
+      "table",
+      "account_audit_outbox",
+      "account_audit_outbox",
+      "CREATE TABLE account_audit_outbox (\n    operation_id TEXT NOT NULL PRIMARY KEY,\n    event_id TEXT NOT NULL UNIQUE,\n    body TEXT NOT NULL CHECK(typeof(body)='text'),\n    delivered INTEGER NOT NULL CHECK(typeof(delivered)='integer' AND delivered IN (0,1)),\n    mac TEXT NOT NULL CHECK(typeof(mac)='text' AND length(mac)=64)\n)"
+     ],
+     [
+      "table",
+      "account_operations",
+      "account_operations",
+      "CREATE TABLE account_operations (\n        operation_id TEXT NOT NULL PRIMARY KEY,\n        body TEXT NOT NULL CHECK(typeof(body)='text'),\n        request_mac TEXT NOT NULL CHECK(typeof(request_mac)='text' AND length(request_mac)=64),\n        private_salt BLOB, private_cipher BLOB,\n        plan_salt BLOB, plan_cipher BLOB,\n        mac TEXT NOT NULL CHECK(typeof(mac)='text' AND length(mac)=64),\n        CHECK((private_salt IS NULL AND private_cipher IS NULL) OR\n              (typeof(private_salt)='blob' AND length(private_salt)=16 AND typeof(private_cipher)='blob')),\n        CHECK((plan_salt IS NULL AND plan_cipher IS NULL) OR\n              (typeof(plan_salt)='blob' AND length(plan_salt)=16 AND typeof(plan_cipher)='blob'))\n    )"
+     ],
+     [
+      "table",
+      "account_store_head",
+      "account_store_head",
+      "CREATE TABLE account_store_head (\n        singleton INTEGER PRIMARY KEY CHECK(singleton=1),\n        body TEXT NOT NULL CHECK(typeof(body)='text'),\n        mac TEXT NOT NULL CHECK(typeof(mac)='text' AND length(mac)=64)\n    )"
+     ],
+     [
+      "table",
+      "account_store_key",
+      "account_store_key",
+      "CREATE TABLE account_store_key (\n        singleton INTEGER PRIMARY KEY CHECK(singleton=1),\n        salt BLOB NOT NULL CHECK(typeof(salt)='blob' AND length(salt)=16),\n        encrypted_creds BLOB NOT NULL CHECK(typeof(encrypted_creds)='blob')\n    )"
+     ],
+     [
+      "table",
+      "accounts",
+      "accounts",
+      "CREATE TABLE \"accounts\" (\n    account_id TEXT NOT NULL, adapter_id TEXT NOT NULL,\n    broker TEXT NOT NULL, label TEXT NOT NULL, salt BLOB NOT NULL,\n    encrypted_creds BLOB NOT NULL, is_primary INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL,\n    PRIMARY KEY(adapter_id, account_id)\n)"
+     ],
+     [
+      "table",
+      "broker_selector_setup",
+      "broker_selector_setup",
+      "CREATE TABLE broker_selector_setup (\n        adapter_id TEXT NOT NULL, account_id TEXT NOT NULL,\n        present INTEGER NOT NULL CHECK(typeof(present)='integer' AND present IN (0,1)),\n        setup_json TEXT,\n        CHECK((present=0 AND setup_json IS NULL) OR (present=1 AND typeof(setup_json)='text')),\n        PRIMARY KEY(adapter_id, account_id)\n    )"
+     ],
+     [
+      "table",
+      "credential_quarantine",
+      "credential_quarantine",
+      "CREATE TABLE credential_quarantine (\n    quarantine_id TEXT NOT NULL PRIMARY KEY,\n    source_vault_incarnation TEXT NOT NULL,\n    source_schema_version INTEGER NOT NULL\n        CHECK(typeof(source_schema_version)='integer' AND source_schema_version IN (0,1)),\n    source_table TEXT NOT NULL CHECK(source_table IN ('accounts','broker_selector_setup')),\n    source_rowid INTEGER NOT NULL CHECK(typeof(source_rowid)='integer'),\n    row_generation INTEGER NOT NULL\n        CHECK(typeof(row_generation)='integer' AND row_generation BETWEEN 1 AND 9223372036854775807),\n    reason TEXT NOT NULL CHECK(reason IN ('legacy_identity_invalid','legacy_role_unresolved',\n        'legacy_identity_collision','reserved_openalgo_default')),\n    provenance TEXT NOT NULL CHECK(provenance IN ('legacy_pre_workspace_authority','legacy_interim_candidate',\n        'legacy_interim_writer','managed')),\n    raw_record BLOB NOT NULL CHECK(typeof(raw_record)='blob'),\n    UNIQUE(source_vault_incarnation,source_schema_version,source_table,source_rowid)\n)"
+     ],
+     [
+      "table",
+      "credential_selector_versions",
+      "credential_selector_versions",
+      "CREATE TABLE credential_selector_versions (\n        adapter_id TEXT NOT NULL, account_id TEXT NOT NULL,\n        generation INTEGER NOT NULL CHECK(typeof(generation)='integer' AND generation BETWEEN 1 AND 9223372036854775807),\n        present INTEGER NOT NULL CHECK(typeof(present)='integer' AND present IN (0,1)),\n        origin TEXT NOT NULL CHECK(origin IN ('legacy_pre_workspace_authority','legacy_interim_candidate',\n                                             'legacy_interim_writer','managed')),\n        PRIMARY KEY(adapter_id, account_id)\n    )"
+     ],
+     [
+      "table",
+      "credential_vault_metadata",
+      "credential_vault_metadata",
+      "CREATE TABLE credential_vault_metadata (\n        singleton INTEGER PRIMARY KEY CHECK(singleton=1),\n        schema_version INTEGER NOT NULL CHECK(typeof(schema_version)='integer' AND schema_version=4),\n        vault_incarnation TEXT NOT NULL,\n        account_enrolled INTEGER NOT NULL CHECK(typeof(account_enrolled)='integer' AND account_enrolled IN (0,1))\n    )"
+     ],
+     [
+      "index",
+      "idx_accounts_account_id",
+      "accounts",
+      "CREATE INDEX idx_accounts_account_id ON accounts(account_id)"
+     ],
+     [
+      "index",
+      "sqlite_autoindex_account_audit_outbox_1",
+      "account_audit_outbox",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_account_audit_outbox_2",
+      "account_audit_outbox",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_account_operations_1",
+      "account_operations",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_accounts_1",
+      "accounts",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_broker_selector_setup_1",
+      "broker_selector_setup",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_credential_quarantine_1",
+      "credential_quarantine",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_credential_quarantine_2",
+      "credential_quarantine",
+      null
+     ],
+     [
+      "index",
+      "sqlite_autoindex_credential_selector_versions_1",
+      "credential_selector_versions",
+      null
+     ]
+    ],
+    "tables": {
+     "account_audit_outbox": [],
+     "account_operations": [],
+     "account_store_head": [],
+     "account_store_key": [
+      {
+       "encrypted_creds": [
+        "masked",
+        null
+       ],
+       "salt": [
+        "masked",
+        null
+       ],
+       "singleton": [
+        "integer",
+        1
+       ]
+      }
+     ],
+     "accounts": [
+      {
+       "account_id": [
+        "text",
+        "1100223344"
+       ],
+       "adapter_id": [
+        "text",
+        "dhan"
+       ],
+       "broker": [
+        "text",
+        "dhan"
+       ],
+       "created_at": [
+        "text",
+        "2026-12-14T08:07:19.705964+00:00"
+       ],
+       "encrypted_creds": [
+        "blob",
+        "Z0FBQUFBQnJINk8zUmdjaUEtd3FmM0FBVU9kTXZWZ1puTndDSjJ6bG5CNEVDWWl5X2xOcFhnSHBnWUFFNm1aRmFhNzN0RGJtQTB0U1M4ajRxRGNVWHdYOGtZXy15TUUtMjlHcG5rMXc1Qy1xdk1yZjdGVWhWYVVWNVg3U3FrVGRKc3JBa3RiZmZTckp2MmNPdWROQlZIZWkwMFgtU2FzQ3dsLWVEOWFZTUtReUkwc3JnNjI1RXBNb2UwR2pJZ05sZGstNGtLZEQzN2NWRXVvN21hV3FGdGFLcG1OOUpydkI5bTlqcVdSZkR2NldCODJXbkJpak1GUT0="
+       ],
+       "is_primary": [
+        "integer",
+        0
+       ],
+       "label": [
+        "text",
+        "Dhan main"
+       ],
+       "salt": [
+        "blob",
+        "EE+LpnWghndFNFf81GqKWA=="
+       ]
+      },
+      {
+       "account_id": [
+        "text",
+        "UP-77"
+       ],
+       "adapter_id": [
+        "text",
+        "upstox"
+       ],
+       "broker": [
+        "text",
+        "upstox"
+       ],
+       "created_at": [
+        "text",
+        "2026-12-14T08:07:19.831093+00:00"
+       ],
+       "encrypted_creds": [
+        "blob",
+        "Z0FBQUFBQnJINk8zLWl6Zm9ydmxzMTVJaWhNS1RZOFRvZ3dZdDBMVDJtSVBhM0x1TDZTRmV6YWZDNm1UcURKMmEyM2pXbzJ2MVZpWWN2SzdUVGp4SnNSeGNldlNjUDd5QW1fUnhtVFpEcFE1QzFoVkFpNTZxM1hWU3Z6TTAyZ1gyMUlFUEtwYTBubHI3QnFhSUt0WHNYdE9KY3VJWUFBOTlnPT0="
+       ],
+       "is_primary": [
+        "integer",
+        0
+       ],
+       "label": [
+        "text",
+        "Upstox ₹ é"
+       ],
+       "salt": [
+        "blob",
+        "DawYbmsdO/LnAaALME/Ppg=="
+       ]
+      }
+     ],
+     "broker_selector_setup": [
+      {
+       "account_id": [
+        "text",
+        "G1"
+       ],
+       "adapter_id": [
+        "text",
+        "groww"
+       ],
+       "present": [
+        "integer",
+        0
+       ],
+       "setup_json": [
+        "null",
+        null
+       ]
+      }
+     ],
+     "credential_quarantine": [],
+     "credential_selector_versions": [
+      {
+       "account_id": [
+        "text",
+        "1100223344"
+       ],
+       "adapter_id": [
+        "text",
+        "dhan"
+       ],
+       "generation": [
+        "integer",
+        2
+       ],
+       "origin": [
+        "text",
+        "managed"
+       ],
+       "present": [
+        "integer",
+        1
+       ]
+      },
+      {
+       "account_id": [
+        "text",
+        "UP-77"
+       ],
+       "adapter_id": [
+        "text",
+        "upstox"
+       ],
+       "generation": [
+        "integer",
+        1
+       ],
+       "origin": [
+        "text",
+        "managed"
+       ],
+       "present": [
+        "integer",
+        1
+       ]
+      },
+      {
+       "account_id": [
+        "text",
+        "G1"
+       ],
+       "adapter_id": [
+        "text",
+        "groww"
+       ],
+       "generation": [
+        "integer",
+        2
+       ],
+       "origin": [
+        "text",
+        "managed"
+       ],
+       "present": [
+        "integer",
+        0
+       ]
+      }
+     ],
+     "credential_vault_metadata": [
+      {
+       "account_enrolled": [
+        "integer",
+        0
+       ],
+       "schema_version": [
+        "integer",
+        4
+       ],
+       "singleton": [
+        "integer",
+        1
+       ],
+       "vault_incarnation": [
+        "masked",
+        null
+       ]
+      }
+     ]
+    },
+    "user_version": 4
+   },
+   "credentials": {
+    "dhan:1100223344": {
+     "access_token": "tok-é-₹",
+     "client_id": "1100223344",
+     "nested": {
+      "lots": [
+       1,
+       2.5,
+       null,
+       true
+      ],
+      "x": -0.0
+     }
+    },
+    "upstox:UP-77": {
+     "api_key": "k-1",
+     "api_secret": "s\u0000\u001f\"\\/"
+    }
+   },
+   "from": 4,
+   "incarnation": "942e3bd9-7fd6-46c0-b661-7fbec3a92d2f",
+   "incarnation_kept": true,
+   "quarantine": [],
+   "states": {
+    "dhan:1100223344": {
+     "credential_present": true,
+     "generation": 2,
+     "origin": "managed",
+     "present": true,
+     "setup_present": false
+    },
+    "groww:G1": {
+     "credential_present": false,
+     "generation": 2,
+     "origin": "managed",
+     "present": false,
+     "setup_present": false
+    },
+    "upstox:UP-77": {
+     "credential_present": true,
+     "generation": 1,
+     "origin": "managed",
+     "present": true,
+     "setup_present": false
+    }
+   }
+  }
+ }
+}
