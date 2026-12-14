@@ -13,7 +13,7 @@
 //! catalogue's. Upgrading an older layout stays with the Python owner until
 //! that service moves to Rust, so an older file is refused, never changed.
 //! Rows are read and written generically; typed access arrives with each
-//! service. DuckDB files are named here and opened in a later change.
+//! service. DuckDB files are named here and opened by [`crate::DuckDatabase`].
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -116,6 +116,54 @@ pub struct KnownDatabase {
     pub user_version: Option<i64>,
     /// The SQLite schema, ordered by name; empty for DuckDB.
     pub schema: Vec<SchemaObject>,
+    /// The DuckDB schema; empty for SQLite.
+    pub duckdb: DuckdbSchema,
+}
+
+/// A DuckDB file's schema as `duckdb_columns()`, `duckdb_sequences()` and
+/// `duckdb_indexes()` report it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DuckdbSchema {
+    /// Each column, ordered by table and position.
+    pub columns: Vec<DuckdbColumn>,
+    /// Each sequence, ordered by name.
+    pub sequences: Vec<DuckdbSequence>,
+    /// Each index, ordered by name.
+    pub indexes: Vec<DuckdbIndex>,
+}
+
+/// One column of a DuckDB table.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct DuckdbColumn {
+    /// The table.
+    pub table: String,
+    /// The column.
+    pub name: String,
+    /// Its type, as DuckDB names it.
+    pub data_type: String,
+    /// Its position in the table, from 1.
+    pub index: i64,
+}
+
+/// One DuckDB sequence.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct DuckdbSequence {
+    /// Its name.
+    pub name: String,
+    /// The statement DuckDB reports for it. Its `START` clause carries the
+    /// sequence's current value, so it is left out when two are compared.
+    pub sql: String,
+}
+
+/// One DuckDB index.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct DuckdbIndex {
+    /// Its name.
+    pub name: String,
+    /// The table it indexes.
+    pub table: String,
+    /// The statement that made it.
+    pub sql: Option<String>,
 }
 
 impl KnownDatabase {
@@ -173,6 +221,10 @@ struct RawFile {
     #[serde(default)]
     user_version: Option<i64>,
     schema: Vec<serde_json::Value>,
+    #[serde(default)]
+    sequences: Vec<(String, String)>,
+    #[serde(default)]
+    indexes: Vec<(String, String, Option<String>)>,
 }
 
 fn parse(text: &str) -> Result<Vec<KnownDatabase>, String> {
@@ -180,22 +232,52 @@ fn parse(text: &str) -> Result<Vec<KnownDatabase>, String> {
     raw.files
         .into_iter()
         .map(|file| {
-            let schema = if file.engine == Engine::Sqlite {
-                file.schema
-                    .into_iter()
-                    .map(|row| {
-                        serde_json::from_value::<(String, String, String, Option<String>)>(row)
-                            .map(|(kind, name, table, sql)| SchemaObject {
-                                kind,
-                                name,
-                                table,
-                                sql,
+            let (schema, duckdb) = match file.engine {
+                Engine::Sqlite => (
+                    file.schema
+                        .into_iter()
+                        .map(|row| {
+                            serde_json::from_value::<(String, String, String, Option<String>)>(row)
+                                .map(|(kind, name, table, sql)| SchemaObject {
+                                    kind,
+                                    name,
+                                    table,
+                                    sql,
+                                })
+                                .map_err(|error| format!("{}: {error}", file.path))
+                        })
+                        .collect::<Result<Vec<_>, _>>()?,
+                    DuckdbSchema::default(),
+                ),
+                Engine::Duckdb => (
+                    Vec::new(),
+                    DuckdbSchema {
+                        columns: file
+                            .schema
+                            .into_iter()
+                            .map(|row| {
+                                serde_json::from_value::<(String, String, String, i64)>(row)
+                                    .map(|(table, name, data_type, index)| DuckdbColumn {
+                                        table,
+                                        name,
+                                        data_type,
+                                        index,
+                                    })
+                                    .map_err(|error| format!("{}: {error}", file.path))
                             })
-                            .map_err(|error| format!("{}: {error}", file.path))
-                    })
-                    .collect::<Result<Vec<_>, _>>()?
-            } else {
-                Vec::new()
+                            .collect::<Result<Vec<_>, _>>()?,
+                        sequences: file
+                            .sequences
+                            .into_iter()
+                            .map(|(name, sql)| DuckdbSequence { name, sql })
+                            .collect(),
+                        indexes: file
+                            .indexes
+                            .into_iter()
+                            .map(|(name, table, sql)| DuckdbIndex { name, table, sql })
+                            .collect(),
+                    },
+                ),
             };
             Ok(KnownDatabase {
                 path: file.path,
@@ -207,6 +289,7 @@ fn parse(text: &str) -> Result<Vec<KnownDatabase>, String> {
                 markers: file.markers,
                 user_version: file.user_version,
                 schema,
+                duckdb,
             })
         })
         .collect()
@@ -236,9 +319,18 @@ pub enum DatabaseError {
     /// The path is not one the catalogue names.
     #[error("{0} is not a database FlintTrade keeps")]
     Unknown(String),
-    /// The file is a DuckDB database, which this module does not open yet.
+    /// The file is a DuckDB database, opened with [`crate::DuckDatabase`].
     #[error("{0} is a DuckDB database")]
     NotSqlite(String),
+    /// The file is a SQLite database, opened with [`Database`].
+    #[error("{0} is a SQLite database")]
+    NotDuckdb(String),
+    /// A DuckDB file opened read-only was asked to write.
+    #[error("{0} is open read-only")]
+    ReadOnly(String),
+    /// A Parquet export or import was refused.
+    #[error("{0}")]
+    Parquet(String),
     /// The file does not exist.
     #[error("{0} does not exist")]
     Missing(String),
@@ -264,6 +356,9 @@ pub enum DatabaseError {
     /// SQLite failed.
     #[error(transparent)]
     Sqlite(#[from] rusqlite::Error),
+    /// DuckDB failed.
+    #[error(transparent)]
+    Duckdb(#[from] duckdb::Error),
     /// The file system failed.
     #[error(transparent)]
     Io(#[from] std::io::Error),
@@ -276,11 +371,14 @@ impl DatabaseError {
         match self {
             Self::Unknown(_) => "store_database_unknown",
             Self::NotSqlite(_) => "store_database_not_sqlite",
+            Self::NotDuckdb(_) => "store_database_not_duckdb",
+            Self::ReadOnly(_) => "store_database_read_only",
+            Self::Parquet(_) => "store_parquet_refused",
             Self::Missing(_) => "store_database_missing",
             Self::Marker { .. } => "store_database_marker_invalid",
             Self::Schema { .. } => "store_database_schema_mismatch",
             Self::Exists(_) => "store_database_exists",
-            Self::Sqlite(_) | Self::Io(_) => "store_operation_failed",
+            Self::Sqlite(_) | Self::Duckdb(_) | Self::Io(_) => "store_operation_failed",
         }
     }
 }
@@ -572,7 +670,7 @@ fn authority_marker(relative: &str) -> String {
     }
 }
 
-fn check_markers(root: &Path, relative: &str, known: &KnownDatabase) -> Result<()> {
+pub(crate) fn check_markers(root: &Path, relative: &str, known: &KnownDatabase) -> Result<()> {
     // Only files with one copy per workspace have markers, so each is a fixed path.
     for marker in &known.markers {
         if !root.join(marker).is_file() {
@@ -821,24 +919,21 @@ const DUCKDB_MAGIC: &[u8; 4] = b"DUCK";
 /// What [`check_workspace`] found for one database file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Finding {
-    /// A SQLite file the catalogue names, with the owner's markers, schema
-    /// and `user_version` exactly as FlintTrade writes them.
+    /// A file the catalogue names, with the owner's markers and schema (and
+    /// for SQLite, `user_version`) exactly as FlintTrade writes them.
     Matches {
         /// Its tables.
         tables: usize,
         /// Its rows across every table.
         rows: usize,
     },
-    /// A SQLite file the catalogue names that the store would refuse.
+    /// A file the catalogue names that the store would refuse.
     Refused {
         /// The error's code.
         code: &'static str,
         /// What is wrong.
         detail: String,
     },
-    /// A DuckDB file the catalogue names; DuckDB files are checked in a
-    /// later change.
-    DuckdbNotChecked,
     /// The credential vault, which is checked when it is opened with its
     /// password ([`crate::Vault`]).
     Vault,
@@ -869,7 +964,23 @@ pub fn check_workspace(lease: &WorkspaceLease) -> Result<Vec<(String, Finding)>>
             (None, Engine::Sqlite) if relative == crate::vault::VAULT_FILE => Finding::Vault,
             (None, _) => Finding::Unknown,
             (Some(known), Engine::Duckdb) if known.engine == Engine::Duckdb => {
-                Finding::DuckdbNotChecked
+                match crate::DuckDatabase::open_read_only(lease, &relative) {
+                    Ok(database) => {
+                        let tables = database.tables()?;
+                        let mut rows = 0;
+                        for table in &tables {
+                            rows += usize::try_from(database.count(table)?).unwrap_or_default();
+                        }
+                        Finding::Matches {
+                            tables: tables.len(),
+                            rows,
+                        }
+                    }
+                    Err(error) => Finding::Refused {
+                        code: error.code(),
+                        detail: error.to_string(),
+                    },
+                }
             }
             (Some(_), _) => match Database::open_read_only(lease, &relative) {
                 Ok(database) => {

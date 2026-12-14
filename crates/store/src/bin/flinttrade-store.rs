@@ -117,7 +117,6 @@ fn check(lease: &WorkspaceLease) -> Result<ExitCode, databases::DatabaseError> {
                 failed += 1;
                 println!("refused  {path}\t{code}: {detail}");
             }
-            Finding::DuckdbNotChecked => println!("duckdb   {path}\tknown, not checked yet"),
             Finding::Vault => println!("vault    {path}\tchecked when opened with its password"),
             Finding::Unknown => println!("unknown  {path}\tnot a database FlintTrade keeps today"),
         }

@@ -8,6 +8,7 @@ and instrument resolution; keep them in lock-step with ``DHAN_CAPABILITIES``.
 
 from __future__ import annotations
 
+import decimal
 import json
 import math
 import time
@@ -18,6 +19,7 @@ from types import SimpleNamespace
 from typing import Any, Callable
 
 import flinttrade_native
+from flinttrade_native import tagged
 
 from flinttrade_core.broker_read_port import BrokerReadResponseInvalid
 from flinttrade_gateway.brokers._native_map import (
@@ -1697,329 +1699,71 @@ def _option_contract_identity(d: dict[str, Any]) -> tuple[str, str, float | None
     )
 
 
+def _native_read(kind: str, record: Any) -> dict[str, Any]:
+    """Run one Dhan read in the Rust core (``flinttrade_core::brokers::dhan_reads``).
+
+    The record crosses as tagged JSON, so Rust sees the Python types the read
+    checks; objects it leaves alone come back as the same objects. Each error
+    code becomes the exception the Python read raised.
+    """
+    text, objects = tagged.encode(record)
+    try:
+        answer = flinttrade_native.dhan_read(kind, text)
+    except ValueError as error:
+        code, detail_text = error.args
+        detail = tagged.decode(detail_text, objects)
+        if code == "broker_read_response_invalid":
+            raise BrokerReadResponseInvalid from None
+        if code == "decimal_overflow":
+            raise decimal.Overflow([decimal.Overflow]) from None
+        if code == "int_text_limit":
+            str(objects[detail["id"]])  # raises Python's own ValueError
+        if code == "dhan_api_rejection":
+            raise DhanApiRejection(
+                detail["broker_code"],
+                detail["broker_message"],
+                str(detail["message"] or record),
+            ) from None
+        raise BrokerValueRefused(code, BROKER, detail.get("value", "")) from None
+    return tagged.decode(answer, objects)
+
+
 def from_dhan_order(d: dict[str, Any]) -> dict[str, Any]:
     """Normalise a Dhan order-book record."""
-    d = _response_record(d, field="order")
-    seg = _response_text_or_empty(d, "exchangeSegment")
-    option_type, expiry, strike_price, underlying = _option_contract_identity(d)
-    order = {
-        "orderid": _response_text_or_empty(d, "orderId"),
-        "exchange_order_id": _response_text_or_empty(d, "exchangeOrderId"),
-        "correlation_id": _response_text_or_empty(d, "correlationId"),
-        "status": _response_text_or_empty(d, "orderStatus"),
-        "symbol": _response_text_or_empty(d, "tradingSymbol"),
-        "instrument_id": _response_text_or_empty(d, "securityId"),
-        "exchange": exchange_from_segment(seg),
-        "action": side_from_dhan(_response_text_or_empty(d, "transactionType")),
-        "pricetype": order_type_from_dhan(_response_text_or_empty(d, "orderType")),
-        "product": product_from_dhan(_response_text_or_empty(d, "productType")),
-        "option_type": option_type,
-        "expiry": expiry,
-        "underlying": underlying,
-        "leg_name": _response_text_or_empty(d, "legName"),
-        "remarks": _response_text_or_empty(d, "omsErrorDescription", "remarks", "Remarks"),
-    }
-    if strike_price is not None:
-        order["strike_price"] = strike_price
-    for field, source_fields in {
-        "quantity": ("quantity",),
-        "filled_quantity": ("filledQty", "tradedQty"),
-        "price": ("price",),
-        "trigger_price": ("triggerPrice",),
-        "average_price": ("averageTradedPrice",),
-        "disclosed_quantity": ("disclosedQuantity", "disclosed_quantity"),
-    }.items():
-        _put_present(order, field, _response_number(d, *source_fields))
-    return order
+    return _native_read("order", d)
 
 
 def from_dhan_position(d: dict[str, Any]) -> dict[str, Any]:
-    """Normalise a Dhan position record."""
-    d = _response_record(d, field="position")
-    seg = _response_text(d, "exchangeSegment", required=True)
-    trading_symbol = _response_text(d, "tradingSymbol", required=True)
-    product = _response_text(d, "productType", required=True)
-    net_quantity = _response_number(d, "netQty", required=True)
-    option_type, expiry, strike_price, underlying = _option_contract_identity(d)
-    position = {
-        "symbol": trading_symbol,
-        "exchange": exchange_from_segment(seg),
-        "product": product_from_dhan(product),
-        "quantity": net_quantity,
-        "multiplier": d.get("multiplier"),
-        "fx_rate": d.get("rbiReferenceRate", d.get("referenceRate")),
-        "close_price": d.get("closePrice"),
-        "option_type": option_type,
-        "expiry": expiry,
-        "underlying": underlying,
-    }
-    if strike_price is not None:
-        position["strike_price"] = strike_price
-    _put_present(position, "instrument_id", _response_text(d, "securityId"))
-    for field, source_fields in {
-        "average_price": ("costPrice", "buyAvg"),
-        "ltp": ("lastTradedPrice", "ltp"),
-        "buy_quantity": ("buyQty",),
-        "sell_quantity": ("sellQty",),
-        "buy_avg": ("buyAvg",),
-        "sell_avg": ("sellAvg",),
-        "day_buy_quantity": ("dayBuyQty",),
-        "day_sell_quantity": ("daySellQty",),
-        "carry_forward_buy_quantity": ("carryForwardBuyQty",),
-        "carry_forward_sell_quantity": ("carryForwardSellQty",),
-    }.items():
-        _put_present(position, field, _response_number(d, *source_fields))
-    if "crossCurrency" in d and d["crossCurrency"] is not None:
-        if type(d["crossCurrency"]) is not bool:
-            raise BrokerReadResponseInvalid from None
-        position["cross_currency"] = d["crossCurrency"]
-    realised = _response_number(d, "realizedProfit")
-    unrealised = _response_number(d, "unrealizedProfit")
-    if realised is not _RESPONSE_MISSING and unrealised is not _RESPONSE_MISSING:
-        pnl = _response_decimal(realised) + _response_decimal(unrealised)
-        if not pnl.is_finite():
-            raise BrokerReadResponseInvalid from None
-        pnl_text = str(pnl)
-        position["pnl"] = f"{pnl_text}.0" if pnl == pnl.to_integral_value() and "." not in pnl_text else pnl_text
-    carry_buy = _response_number(d, "carryForwardBuyQty")
-    carry_sell = _response_number(d, "carryForwardSellQty")
-    day_buy = _response_number(d, "dayBuyQty")
-    day_sell = _response_number(d, "daySellQty")
-    if carry_buy is not _RESPONSE_MISSING and carry_sell is not _RESPONSE_MISSING:
-        position["overnight_quantity"] = str(_response_decimal(carry_buy) - _response_decimal(carry_sell))
-    accounting = (carry_buy, carry_sell, day_buy, day_sell, net_quantity)
-    if all(value is not _RESPONSE_MISSING for value in accounting):
-        if _response_decimal(net_quantity) != (
-            _response_decimal(carry_buy)
-            - _response_decimal(carry_sell)
-            + _response_decimal(day_buy)
-            - _response_decimal(day_sell)
-        ):
-            raise BrokerReadResponseInvalid from None
-        position["accounting_complete"] = True
-    _attach_dhan_futures_settlement(d, position, net_quantity)
-    return position
+    """Normalise a Dhan position record.
 
-
-def _attach_dhan_futures_settlement(d: dict[str, Any], position: dict[str, Any], net_quantity: Any) -> None:
-    """Record the futures mark base for net worth.
-
-    Dhan's positions payload has no settlement price and no previous close.
-    ``buyAvg`` / ``sellAvg`` are the mark-to-market average; ``costPrice`` is
-    the actual cost. The fund limit's ``sodLimit`` is the start-of-day
-    balance, so earlier days' futures MTM are already in the ledger
-    (``futures_mtm_in_ledger`` on funds). A carried future marks from the
-    MTM average. A same-day future's MTM average is the trade average.
-
-    Fallback: when that MTM average is absent, use ``costPrice``. That is
-    the actual cost, not the daily settlement, and can recount MTM already
-    in the start-of-day balance. ``mark_source`` is ``avg`` for the MTM
-    average and ``fallback`` for ``costPrice``. Practice never sets it.
+    Futures on NFO, BFO, CDS and MCX carry a mark base for net worth:
+    ``settlement_price`` from Dhan's mark-to-market average (``buyAvg`` or
+    ``sellAvg``, ``mark_source`` ``avg``) or, without it, ``costPrice``
+    (``mark_source`` ``fallback``), which is the actual cost rather than the
+    daily settlement. Dhan's positions carry no settlement price.
     """
-    option_type = str(position.get("option_type") or "").upper()
-    if option_type in {"CE", "PE", "CALL", "PUT"}:
-        return
-    if position.get("exchange") not in {"NFO", "BFO", "CDS", "MCX"}:
-        return
-    try:
-        net = _response_decimal(net_quantity)
-    except BrokerReadResponseInvalid:
-        return
-    if net > 0:
-        mtm_field = "buyAvg"
-    elif net < 0:
-        mtm_field = "sellAvg"
-    else:
-        return
-    mtm = _response_number(d, mtm_field)
-    if mtm is not _RESPONSE_MISSING:
-        position["settlement_price"] = mtm
-        position["mark_source"] = "avg"
-        return
-    cost = _response_number(d, "costPrice")
-    if cost is not _RESPONSE_MISSING:
-        # costPrice is not the daily settlement. Net worth treats this as
-        # approximate. Do not derive a settlement from carried value ÷ qty.
-        position["settlement_price"] = cost
-        position["mark_source"] = "fallback"
+    return _native_read("position", d)
 
 
 def from_dhan_holding(d: dict[str, Any]) -> dict[str, Any]:
     """Normalise a Dhan holding record."""
-    d = _response_record(d, field="holding")
-    raw_exchange = _response_text(d, "exchange", "exchangeSegment", required=True)
-    total_quantity = _response_number(d, "totalQty", required=True)
-    holding = {
-        "symbol": _response_text(d, "tradingSymbol", required=True),
-        "exchange": exchange_from_segment_or_code(raw_exchange),
-        "quantity": total_quantity,
-        "multiplier": d.get("multiplier"),
-        "fx_rate": d.get("rbiReferenceRate", d.get("referenceRate")),
-        "close_price": d.get("closePrice"),
-    }
-    _put_present(holding, "instrument_id", _response_text(d, "securityId"))
-    raw_product = _response_text(d, "productType")
-    if raw_product is not _RESPONSE_MISSING:
-        holding["product"] = product_from_dhan(raw_product)
-    for field, source_fields in {
-        "average_price": ("avgCostPrice",),
-        "ltp": ("lastTradedPrice",),
-        "pnl": ("unrealizedProfit", "pnl"),
-        "settled_quantity": ("dpQty",),
-        "t1_quantity": ("t1Qty",),
-    }.items():
-        _put_present(holding, field, _response_number(d, *source_fields))
-    if "crossCurrency" in d and d["crossCurrency"] is not None:
-        if type(d["crossCurrency"]) is not bool:
-            raise BrokerReadResponseInvalid from None
-        holding["cross_currency"] = d["crossCurrency"]
-    settled_quantity = _response_number(d, "dpQty")
-    t1_quantity = _response_number(d, "t1Qty")
-    if settled_quantity is not _RESPONSE_MISSING and t1_quantity is not _RESPONSE_MISSING:
-        if _response_decimal(total_quantity) != _response_decimal(settled_quantity) + _response_decimal(t1_quantity):
-            raise BrokerReadResponseInvalid from None
-        holding["accounting_complete"] = True
-    return holding
+    return _native_read("holding", d)
 
 
 def from_dhan_trade(d: dict[str, Any]) -> dict[str, Any]:
     """Normalise a Dhan trade-book record."""
-    d = _response_record(d, field="trade")
-    seg = _response_text_or_empty(d, "exchangeSegment")
-    product = _response_text_or_empty(d, "productType")
-    trade = {
-        "orderid": _response_text_or_empty(d, "orderId"),
-        "symbol": _response_text_or_empty(d, "tradingSymbol"),
-        "instrument_id": _response_text_or_empty(d, "securityId"),
-        "exchange": exchange_from_segment(seg),
-        "action": side_from_dhan(_response_text_or_empty(d, "transactionType")),
-        "quantity": _observed_number(d, "tradedQuantity", "quantity", required=True),
-        "price": _observed_number(d, "tradedPrice", "price", required=True),
-        "product": product_from_dhan(product),
-        "timestamp": _response_text_or_empty(d, "exchangeTime", "createTime"),
-        "multiplier": d.get("multiplier"),
-        "fx_rate": d.get("rbiReferenceRate", d.get("referenceRate")),
-    }
-    quantity = _response_decimal(trade["quantity"])
-    if quantity < 0 or quantity != quantity.to_integral_value() or _response_decimal(trade["price"]) < 0:
-        raise BrokerReadResponseInvalid from None
-    text_fields = {
-        "fill_id": "exchangeTradeId",
-        "exchange_order_id": "exchangeOrderId",
-        "broker_account_id": "dhanClientId",
-        "broker_exchange_segment": "exchangeSegment",
-        "broker_product_type": "productType",
-        "created_at": "createTime",
-        "updated_at": "updateTime",
-        "exchange_time": "exchangeTime",
-        "expiry": "drvExpiryDate",
-    }
-    for target, native in text_fields.items():
-        _put_present(
-            trade,
-            target,
-            _response_text(
-                d,
-                native,
-                required=native == "dhanClientId" and native in d,
-            ),
-        )
-    raw_right = _response_text(d, "drvOptionType")
-    if type(raw_right) is str:
-        rights = {"CALL": "CE", "PUT": "PE", "CE": "CE", "PE": "PE", "NA": ""}
-        if raw_right not in rights:
-            raise BrokerReadResponseInvalid from None
-        trade["option_type"] = rights[raw_right]
-    _put_present(trade, "strike_price", _observed_number(d, "drvStrikePrice"))
-    numeric_fields = (
-        "sebiTax",
-        "stt",
-        "brokerageCharges",
-        "serviceTax",
-        "exchangeTransactionCharges",
-        "stampDuty",
-        "multiplier",
-        "rbiReferenceRate",
-        "referenceRate",
-    )
-    for native in numeric_fields:
-        if native in d:
-            _response_decimal(d[native])
-    if "crossCurrency" in d and d["crossCurrency"] is not None:
-        if type(d["crossCurrency"]) is not bool:
-            raise BrokerReadResponseInvalid from None
-        trade["cross_currency"] = d["crossCurrency"]
-    for native in ("customSymbol", "isin", "instrument", "orderType"):
-        _response_text(d, native)
-    evidence_fields = (
-        *text_fields.values(),
-        *numeric_fields,
-        "orderId",
-        "securityId",
-        "tradingSymbol",
-        "transactionType",
-        "orderType",
-        "tradedQuantity",
-        "quantity",
-        "tradedPrice",
-        "price",
-        "drvOptionType",
-        "drvStrikePrice",
-        "crossCurrency",
-        "customSymbol",
-        "isin",
-        "instrument",
-    )
-    trade["broker_fields"] = _response_json_copy({key: d[key] for key in evidence_fields if key in d})
-    return trade
+    return _native_read("trade", d)
 
 
 def from_dhan_funds(resp: Any) -> dict[str, Any]:
-    """Normalise the Dhan fund-limit response."""
-    d = unwrap(resp)
-    if not isinstance(d, dict):
-        return {
-            "available_balance": "0",
-            "used_margin": "0",
-            "total_balance": "0",
-            "opening_risk_capital": "0",
-        }
-    # Dhan's API uses the (sic) spelling "availabelBalance".
-    available = d.get("availabelBalance", d.get("availableBalance", 0))
-    used = d.get("utilizedAmount", 0)
-    total = d.get("sodLimit", available)
-    # Net-worth cash is the running ledger, not availabelBalance and not
-    # sodLimit. availabelBalance is what is left to trade. sodLimit is the
-    # start-of-day balance and already includes earlier days' futures MTM,
-    # but it does not move when today's option premium is paid.
-    # availabelBalance + utilizedAmount keeps blocked margin inside the
-    # figure and follows today's cash debits and credits.
-    # futures_mtm_in_ledger is true because that start-of-day MTM is in the
-    # ledger. Positions have no settlement field; the mark base is attached
-    # in ``_attach_dhan_futures_settlement``.
-    ledger = _dhan_money(available) + _dhan_money(used)
-    return {
-        "available_balance": str(available),
-        "used_margin": str(used),
-        "total_balance": str(total),
-        "opening_risk_capital": str(d.get("sodLimit", 0)),
-        "ledger_balance": str(ledger),
-        "futures_mtm_in_ledger": True,
-        "extra": d,
-    }
+    """Normalise the Dhan fund-limit response.
 
-
-def _dhan_money(value: Any) -> Decimal:
-    """Finite decimal for a fund-limit amount, or 0 when the value is unusable."""
-    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
-        return Decimal(0)
-    try:
-        number = Decimal(str(value).strip())
-    except InvalidOperation, ValueError:
-        return Decimal(0)
-    if not number.is_finite():
-        return Decimal(0)
-    return number
+    ``ledger_balance`` is the running cash ledger, ``availabelBalance``
+    (Dhan's spelling) plus ``utilizedAmount``; ``futures_mtm_in_ledger`` is
+    true because ``sodLimit`` already holds earlier days' futures MTM.
+    Raises :class:`DhanApiRejection` for ``status: failure``.
+    """
+    return _native_read("funds", resp)
 
 
 # ---------------------------------------------------------------------------
