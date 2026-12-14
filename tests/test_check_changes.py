@@ -147,6 +147,22 @@ def test_native_package_keeps_rust_and_python_checks() -> None:
     assert result["rust"] and result["python"]
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "packages/core/core/src/flinttrade_core/data/order_rules.json",
+        "packages/core/core/src/flinttrade_core/data/indian_charges.json",
+    ],
+)
+def test_tables_the_rust_core_embeds_run_the_rust_checks(path: str) -> None:
+    result = classify_paths([path])
+    assert result["rust"] and result["python"] and result["terminal"]
+
+
+def test_other_core_data_files_do_not_run_the_rust_checks() -> None:
+    assert not classify_paths(["packages/core/core/src/flinttrade_core/data/other.json"])["rust"]
+
+
 @pytest.mark.parametrize("path", ["deny.toml", "rustfmt.toml"])
 def test_rust_policy_files_reach_rust_and_dependency_checks(path: str) -> None:
     result = classify_paths([path])

@@ -1,0 +1,14 @@
+{
+ "version": 1,
+ "notes": "Built-in contract multipliers (units per lot) used only when the broker's instrument master has no row for the underlying. NIFTY, BANKNIFTY and SENSEX are not here: their sizes come only from the instrument master, so an order sized from this table alone fails closed for them. Today's Python copy is the static part of flinttrade_screener.lot_sizes.FALLBACK_LOT_SIZES; a test in packages/core/native keeps the two equal until Python calls this table.",
+ "lots": {
+  "FINNIFTY": 60, "MIDCPNIFTY": 120, "NIFTYNXT50": 25,
+  "BANKEX": 30, "SENSEX50": 75,
+  "USDINR": 1000, "EURINR": 1000, "GBPINR": 1000, "JPYINR": 1000, "USDINR-SFX": 1000,
+  "GOLD": 100, "GOLDM": 10, "GOLDPETAL": 1, "SILVER": 30, "SILVERM": 5, "SILVERMIC": 1,
+  "CRUDEOIL": 100, "CRUDEOILM": 10, "NATURALGAS": 1250,
+  "COPPER": 2500, "COPPERM": 250, "ZINC": 5000, "ZINCMINI": 1000, "LEAD": 5000, "LEADMINI": 1000,
+  "NICKEL": 1500, "NICKELMINI": 100, "ALUMINIUM": 5000, "ALUMINI": 1000,
+  "MENTHAOIL": 360, "COTTON": 25
+ }
+}

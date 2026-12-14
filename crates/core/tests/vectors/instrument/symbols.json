@@ -1,0 +1,1195 @@
+{
+ "note": "Recorded by scripts/record_core_vectors/instrument.py from today's Python. Do not edit by hand.",
+ "vectors": [
+  {
+   "symbol": "NIFTY28MAR2420800CE",
+   "python": {
+    "option": {
+     "underlying": "NIFTY",
+     "expiry": "28MAR24",
+     "strike": "20800",
+     "kind": "CE"
+    },
+    "future": null,
+    "class": "option",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "option"
+    }
+   }
+  },
+  {
+   "symbol": "NIFTY24APR25500CE",
+   "python": {
+    "option": {
+     "underlying": "NIFTY",
+     "expiry": "24APR25",
+     "strike": "500",
+     "kind": "CE"
+    },
+    "future": null,
+    "class": "option",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "option"
+    }
+   }
+  },
+  {
+   "symbol": "BANKNIFTY24MAR2545000PE",
+   "python": {
+    "option": {
+     "underlying": "BANKNIFTY",
+     "expiry": "24MAR25",
+     "strike": "45000",
+     "kind": "PE"
+    },
+    "future": null,
+    "class": "option",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "option"
+    }
+   }
+  },
+  {
+   "symbol": "nifty24apr25500ce",
+   "python": {
+    "option": {
+     "underlying": "NIFTY",
+     "expiry": "24APR25",
+     "strike": "500",
+     "kind": "CE"
+    },
+    "future": null,
+    "class": "option",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "option"
+    }
+   }
+  },
+  {
+   "symbol": " FINNIFTY30DEC2423500PE ",
+   "python": {
+    "option": {
+     "underlying": "FINNIFTY",
+     "expiry": "30DEC24",
+     "strike": "23500",
+     "kind": "PE"
+    },
+    "future": null,
+    "class": "option",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "option"
+    }
+   }
+  },
+  {
+   "symbol": "MIDCPNIFTY27FEB2512000CE",
+   "python": {
+    "option": {
+     "underlying": "MIDCPNIFTY",
+     "expiry": "27FEB25",
+     "strike": "12000",
+     "kind": "CE"
+    },
+    "future": null,
+    "class": "option",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "option"
+    }
+   }
+  },
+  {
+   "symbol": "NIFTYNXT5027FEB2565000PE",
+   "python": {
+    "option": {
+     "underlying": "NIFTYNXT50",
+     "expiry": "27FEB25",
+     "strike": "65000",
+     "kind": "PE"
+    },
+    "future": null,
+    "class": "option",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "option"
+    }
+   }
+  },
+  {
+   "symbol": "SENSEX50SEP2475000CE",
+   "python": {
+    "option": {
+     "underlying": "SENSEX50",
+     "expiry": "SEP24",
+     "strike": "75000",
+     "kind": "CE"
+    },
+    "future": null,
+    "class": "option",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "option"
+    }
+   }
+  },
+  {
+   "symbol": "SENSEX5024APR2580000CE",
+   "python": {
+    "option": {
+     "underlying": "SENSEX50",
+     "expiry": "24APR25",
+     "strike": "80000",
+     "kind": "CE"
+    },
+    "future": null,
+    "class": "option",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "option"
+    }
+   }
+  },
+  {
+   "symbol": "SENSEX24APR2580000CE",
+   "python": {
+    "option": {
+     "underlying": "SENSEX",
+     "expiry": "24APR25",
+     "strike": "80000",
+     "kind": "CE"
+    },
+    "future": null,
+    "class": "option",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "option"
+    }
+   }
+  },
+  {
+   "symbol": "BANKEX24APR2558000PE",
+   "python": {
+    "option": {
+     "underlying": "BANKEX",
+     "expiry": "24APR25",
+     "strike": "58000",
+     "kind": "PE"
+    },
+    "future": null,
+    "class": "option",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "option"
+    }
+   }
+  },
+  {
+   "symbol": "BSEPOWER24APR25500CE",
+   "python": {
+    "option": {
+     "underlying": "BSEPOWER",
+     "expiry": "24APR25",
+     "strike": "500",
+     "kind": "CE"
+    },
+    "future": null,
+    "class": "option",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "option"
+    }
+   }
+  },
+  {
+   "symbol": "BSEOIL&GAS24APR251000CE",
+   "python": {
+    "option": {
+     "underlying": "BSEOIL&GAS",
+     "expiry": "24APR25",
+     "strike": "1000",
+     "kind": "CE"
+    },
+    "future": null,
+    "class": "option",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "option"
+    }
+   }
+  },
+  {
+   "symbol": "M&M24APR252500CE",
+   "python": {
+    "option": {
+     "underlying": "M&M",
+     "expiry": "24APR25",
+     "strike": "2500",
+     "kind": "CE"
+    },
+    "future": null,
+    "class": "option",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "option"
+    }
+   }
+  },
+  {
+   "symbol": "M&MFIN24APR25300CE",
+   "python": {
+    "option": {
+     "underlying": "M&MFIN",
+     "expiry": "24APR25",
+     "strike": "300",
+     "kind": "CE"
+    },
+    "future": null,
+    "class": "option",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "option"
+    }
+   }
+  },
+  {
+   "symbol": "RELIANCE30JAN252900CE",
+   "python": {
+    "option": {
+     "underlying": "RELIANCE",
+     "expiry": "30JAN25",
+     "strike": "2900",
+     "kind": "CE"
+    },
+    "future": null,
+    "class": "option",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "option"
+    }
+   }
+  },
+  {
+   "symbol": "3APR25FUT",
+   "python": {
+    "option": null,
+    "future": null,
+    "class": "equity",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   }
+  },
+  {
+   "symbol": "NIFTY3APR2524500CE",
+   "python": {
+    "option": {
+     "underlying": "NIFTY",
+     "expiry": "3APR25",
+     "strike": "24500",
+     "kind": "CE"
+    },
+    "future": null,
+    "class": "option",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "option"
+    }
+   }
+  },
+  {
+   "symbol": "NIFTY24APR25500.50CE",
+   "python": {
+    "option": {
+     "underlying": "NIFTY",
+     "expiry": "24APR25",
+     "strike": "500.5",
+     "kind": "CE"
+    },
+    "future": null,
+    "class": "option",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "option"
+    }
+   }
+  },
+  {
+   "symbol": "USDINR24APR2583.5CE",
+   "python": {
+    "option": {
+     "underlying": "USDINR",
+     "expiry": "24APR25",
+     "strike": "83.5",
+     "kind": "CE"
+    },
+    "future": null,
+    "class": "option",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "option"
+    }
+   }
+  },
+  {
+   "symbol": "USDINR28MAR2485.50PE",
+   "python": {
+    "option": {
+     "underlying": "USDINR",
+     "expiry": "28MAR24",
+     "strike": "85.5",
+     "kind": "PE"
+    },
+    "future": null,
+    "class": "option",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "option"
+    }
+   }
+  },
+  {
+   "symbol": "CRUDEOIL17APR255000CE",
+   "python": {
+    "option": {
+     "underlying": "CRUDEOIL",
+     "expiry": "17APR25",
+     "strike": "5000",
+     "kind": "CE"
+    },
+    "future": null,
+    "class": "option",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "option"
+    }
+   }
+  },
+  {
+   "symbol": "GOLDM25APR2575000PE",
+   "python": {
+    "option": {
+     "underlying": "GOLDM",
+     "expiry": "25APR25",
+     "strike": "75000",
+     "kind": "PE"
+    },
+    "future": null,
+    "class": "option",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "option"
+    }
+   }
+  },
+  {
+   "symbol": "NIFTY28MAR24FUT",
+   "python": {
+    "option": null,
+    "future": {
+     "underlying": "NIFTY",
+     "expiry": "28MAR24"
+    },
+    "class": "future",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   }
+  },
+  {
+   "symbol": "NIFTY24APRFUT",
+   "python": {
+    "option": null,
+    "future": {
+     "underlying": "NIFTY",
+     "expiry": "24APR"
+    },
+    "class": "future",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   }
+  },
+  {
+   "symbol": "NIFTY24APR25FUT",
+   "python": {
+    "option": null,
+    "future": {
+     "underlying": "NIFTY",
+     "expiry": "24APR25"
+    },
+    "class": "future",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   }
+  },
+  {
+   "symbol": "NIFTYSEP24FUT",
+   "python": {
+    "option": null,
+    "future": {
+     "underlying": "NIFTY",
+     "expiry": "SEP24"
+    },
+    "class": "future",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   }
+  },
+  {
+   "symbol": "NIFTYAPRFUT",
+   "python": {
+    "option": null,
+    "future": {
+     "underlying": "NIFTY",
+     "expiry": "APR"
+    },
+    "class": "future",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   }
+  },
+  {
+   "symbol": "GOLD24APR25FUT",
+   "python": {
+    "option": null,
+    "future": {
+     "underlying": "GOLD",
+     "expiry": "24APR25"
+    },
+    "class": "future",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   }
+  },
+  {
+   "symbol": "BANKNIFTY27FEB25FUT",
+   "python": {
+    "option": null,
+    "future": {
+     "underlying": "BANKNIFTY",
+     "expiry": "27FEB25"
+    },
+    "class": "future",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   }
+  },
+  {
+   "symbol": "RELIANCE",
+   "python": {
+    "option": null,
+    "future": null,
+    "class": "equity",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   }
+  },
+  {
+   "symbol": "TCS",
+   "python": {
+    "option": null,
+    "future": null,
+    "class": "equity",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   }
+  },
+  {
+   "symbol": "ACE",
+   "python": {
+    "option": null,
+    "future": null,
+    "class": "equity",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   }
+  },
+  {
+   "symbol": "SPACE",
+   "python": {
+    "option": null,
+    "future": null,
+    "class": "equity",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   }
+  },
+  {
+   "symbol": "PRINCE",
+   "python": {
+    "option": null,
+    "future": null,
+    "class": "equity",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   }
+  },
+  {
+   "symbol": "GRACE",
+   "python": {
+    "option": null,
+    "future": null,
+    "class": "equity",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   }
+  },
+  {
+   "symbol": "REPCOHOME",
+   "python": {
+    "option": null,
+    "future": null,
+    "class": "equity",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   }
+  },
+  {
+   "symbol": "BAJAJ-AUTO",
+   "python": {
+    "option": null,
+    "future": null,
+    "class": "equity",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   }
+  },
+  {
+   "symbol": "M&M",
+   "python": {
+    "option": null,
+    "future": null,
+    "class": "equity",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   }
+  },
+  {
+   "symbol": "360ONE",
+   "python": {
+    "option": null,
+    "future": null,
+    "class": "equity",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   }
+  },
+  {
+   "symbol": "TATAMOTORS",
+   "python": {
+    "option": null,
+    "future": null,
+    "class": "equity",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   }
+  },
+  {
+   "symbol": "SEPC",
+   "python": {
+    "option": null,
+    "future": null,
+    "class": "equity",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   }
+  },
+  {
+   "symbol": "NIFTYBEES",
+   "python": {
+    "option": null,
+    "future": null,
+    "class": "equity",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   }
+  },
+  {
+   "symbol": "NIFTY",
+   "python": {
+    "option": null,
+    "future": null,
+    "class": "index",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   }
+  },
+  {
+   "symbol": "NIFTY50",
+   "python": {
+    "option": null,
+    "future": null,
+    "class": "index",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   }
+  },
+  {
+   "symbol": "NIFTY_50",
+   "python": {
+    "option": null,
+    "future": null,
+    "class": "index",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   }
+  },
+  {
+   "symbol": "BANKEX",
+   "python": {
+    "option": null,
+    "future": null,
+    "class": "index",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   }
+  },
+  {
+   "symbol": "SENSEX50",
+   "python": {
+    "option": null,
+    "future": null,
+    "class": "index",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   }
+  },
+  {
+   "symbol": "INDIAVIX",
+   "python": {
+    "option": null,
+    "future": null,
+    "class": "index",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   }
+  },
+  {
+   "symbol": "USDINR",
+   "python": {
+    "option": null,
+    "future": null,
+    "class": "currency",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   }
+  },
+  {
+   "symbol": "CRUDEOIL",
+   "python": {
+    "option": null,
+    "future": null,
+    "class": "commodity",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   }
+  },
+  {
+   "symbol": "GOLD",
+   "python": {
+    "option": null,
+    "future": null,
+    "class": "commodity",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   }
+  },
+  {
+   "symbol": "NIFTY25APR24500CE",
+   "python": {
+    "option": {
+     "underlying": "NIFTY",
+     "expiry": "25APR24",
+     "strike": "500",
+     "kind": "CE"
+    },
+    "future": null,
+    "class": "option",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "option"
+    }
+   }
+  },
+  {
+   "symbol": "NIFTY24APR22000CE",
+   "python": {
+    "option": {
+     "underlying": "NIFTY",
+     "expiry": "24APR22",
+     "strike": "0",
+     "kind": "CE"
+    },
+    "future": null,
+    "class": "option",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "option"
+    }
+   },
+   "register": "canonical-impossible-contracts",
+   "rust": {
+    "option": null,
+    "future": null,
+    "class": "equity"
+   }
+  },
+  {
+   "symbol": "SENSEX25APR80000CE",
+   "python": {
+    "option": {
+     "underlying": "SENSEX",
+     "expiry": "25APR80",
+     "strike": "0",
+     "kind": "CE"
+    },
+    "future": null,
+    "class": "option",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "option"
+    }
+   },
+   "register": "canonical-impossible-contracts",
+   "rust": {
+    "option": null,
+    "future": null,
+    "class": "equity"
+   }
+  },
+  {
+   "symbol": "CRUDEOIL25APR5000CE",
+   "python": {
+    "option": {
+     "underlying": "CRUDEOIL",
+     "expiry": "25APR50",
+     "strike": "0",
+     "kind": "CE"
+    },
+    "future": null,
+    "class": "option",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "option"
+    }
+   },
+   "register": "canonical-impossible-contracts",
+   "rust": {
+    "option": null,
+    "future": null,
+    "class": "equity"
+   }
+  },
+  {
+   "symbol": "NIFTY2541724500CE",
+   "python": {
+    "option": null,
+    "future": null,
+    "class": "equity",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "option"
+    }
+   }
+  },
+  {
+   "symbol": "SENSEX2541580000CE",
+   "python": {
+    "option": null,
+    "future": null,
+    "class": "equity",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "option"
+    }
+   }
+  },
+  {
+   "symbol": "NIFTY25APRFUT",
+   "python": {
+    "option": null,
+    "future": {
+     "underlying": "NIFTY",
+     "expiry": "25APR"
+    },
+    "class": "future",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   }
+  },
+  {
+   "symbol": "CRUDEOIL25APRFUT",
+   "python": {
+    "option": null,
+    "future": {
+     "underlying": "CRUDEOIL",
+     "expiry": "25APR"
+    },
+    "class": "future",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   }
+  },
+  {
+   "symbol": "NIFTY31FEB2522000CE",
+   "python": {
+    "option": {
+     "underlying": "NIFTY",
+     "expiry": "31FEB25",
+     "strike": "22000",
+     "kind": "CE"
+    },
+    "future": null,
+    "class": "option",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "option"
+    }
+   },
+   "register": "canonical-impossible-contracts",
+   "rust": {
+    "option": null,
+    "future": null,
+    "class": "equity"
+   }
+  },
+  {
+   "symbol": "NIFTY99APR2522000CE",
+   "python": {
+    "option": {
+     "underlying": "NIFTY",
+     "expiry": "99APR25",
+     "strike": "22000",
+     "kind": "CE"
+    },
+    "future": null,
+    "class": "option",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "option"
+    }
+   },
+   "register": "canonical-impossible-contracts",
+   "rust": {
+    "option": null,
+    "future": null,
+    "class": "equity"
+   }
+  },
+  {
+   "symbol": "NIFTY24APR250CE",
+   "python": {
+    "option": {
+     "underlying": "NIFTY",
+     "expiry": "24APR25",
+     "strike": "0",
+     "kind": "CE"
+    },
+    "future": null,
+    "class": "option",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "option"
+    }
+   },
+   "register": "canonical-impossible-contracts",
+   "rust": {
+    "option": null,
+    "future": null,
+    "class": "equity"
+   }
+  },
+  {
+   "symbol": "NIFTY24APR2522000.CE",
+   "python": {
+    "option": null,
+    "future": null,
+    "class": "equity",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   }
+  },
+  {
+   "symbol": "NIFTY24APR25.5CE",
+   "python": {
+    "option": null,
+    "future": null,
+    "class": "equity",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "option"
+    }
+   }
+  },
+  {
+   "symbol": "NIFTY24APR2522000XE",
+   "python": {
+    "option": null,
+    "future": null,
+    "class": "equity",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   }
+  },
+  {
+   "symbol": "NIFTY24APR2FUT",
+   "python": {
+    "option": null,
+    "future": null,
+    "class": "equity",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   }
+  },
+  {
+   "symbol": "NIFTY0424APR25500CE",
+   "python": {
+    "option": null,
+    "future": null,
+    "class": "equity",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "option"
+    }
+   }
+  },
+  {
+   "symbol": "CE",
+   "python": {
+    "option": null,
+    "future": null,
+    "class": "equity",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   }
+  },
+  {
+   "symbol": "",
+   "python": {
+    "option": null,
+    "future": null,
+    "class": "equity",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   }
+  },
+  {
+   "symbol": "INDIAMART24APR252000CE",
+   "python": {
+    "option": null,
+    "future": null,
+    "class": "equity",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "option"
+    }
+   },
+   "register": "canonical-month-in-name",
+   "rust": {
+    "option": {
+     "underlying": "INDIAMART",
+     "expiry": "24APR25",
+     "strike": "2000",
+     "kind": "CE"
+    },
+    "future": null,
+    "class": "option"
+   }
+  },
+  {
+   "symbol": "INDIAMART24APR25FUT",
+   "python": {
+    "option": null,
+    "future": null,
+    "class": "equity",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   },
+   "register": "canonical-month-in-name",
+   "rust": {
+    "option": null,
+    "future": {
+     "underlying": "INDIAMART",
+     "expiry": "24APR25"
+    },
+    "class": "future"
+   }
+  },
+  {
+   "symbol": "BAJAJ-AUTO24APR259000CE",
+   "python": {
+    "option": null,
+    "future": null,
+    "class": "equity",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "option"
+    }
+   },
+   "register": "hyphenated-underlyings",
+   "rust": {
+    "option": {
+     "underlying": "BAJAJ-AUTO",
+     "expiry": "24APR25",
+     "strike": "9000",
+     "kind": "CE"
+    },
+    "future": null,
+    "class": "option"
+   }
+  },
+  {
+   "symbol": "BAJAJ-AUTO24APR25FUT",
+   "python": {
+    "option": null,
+    "future": null,
+    "class": "equity",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   },
+   "register": "hyphenated-underlyings",
+   "rust": {
+    "option": null,
+    "future": {
+     "underlying": "BAJAJ-AUTO",
+     "expiry": "24APR25"
+    },
+    "class": "future"
+   }
+  },
+  {
+   "symbol": "NIFTY 50",
+   "python": {
+    "option": null,
+    "future": null,
+    "class": "equity",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   },
+   "register": "index-names",
+   "rust": {
+    "option": null,
+    "future": null,
+    "class": "index"
+   }
+  },
+  {
+   "symbol": "NIFTY BANK",
+   "python": {
+    "option": null,
+    "future": null,
+    "class": "equity",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   },
+   "register": "index-names",
+   "rust": {
+    "option": null,
+    "future": null,
+    "class": "index"
+   }
+  },
+  {
+   "symbol": "NIFTY_BANK",
+   "python": {
+    "option": null,
+    "future": null,
+    "class": "equity",
+    "order_rules_kind": {
+     "NSE": "equity",
+     "NFO": "future"
+    }
+   },
+   "register": "index-names",
+   "rust": {
+    "option": null,
+    "future": null,
+    "class": "index"
+   }
+  }
+ ]
+}

@@ -1,0 +1,1966 @@
+{
+ "broker": "upstox",
+ "recorder": "scripts/record_core_vectors/brokers.py",
+ "register": {
+  "brokers-raw-passthrough": "A broker value the adapter does not know is passed through as if it were a FlintTrade code; Rust refuses it.",
+  "mtf-read-as-nrml": "Kotak Neo and Upstox read product MTF back as NRML; Rust reads MTF, which FlintTrade has.",
+  "oms-open-pending": "Kotak Neo and Upstox 'open pending' falls to UNKNOWN; Rust maps it to OPEN, as the Kotak adapter's own active set does.",
+  "shared-status-aliases": "The shared status normaliser accepts every broker's aliases for every broker (Kotak 'partial', Upstox 'traded'); Rust accepts only each broker's own documented statuses."
+ },
+ "cases": [
+  {
+   "op": "to_exchange",
+   "args": [
+    "NSE"
+   ],
+   "python": [
+    "NSE_EQ"
+   ],
+   "expected": [
+    "NSE_EQ"
+   ]
+  },
+  {
+   "op": "to_exchange",
+   "args": [
+    "BSE"
+   ],
+   "python": [
+    "BSE_EQ"
+   ],
+   "expected": [
+    "BSE_EQ"
+   ]
+  },
+  {
+   "op": "to_exchange",
+   "args": [
+    "NFO"
+   ],
+   "python": [
+    "NSE_FO"
+   ],
+   "expected": [
+    "NSE_FO"
+   ]
+  },
+  {
+   "op": "to_exchange",
+   "args": [
+    "BFO"
+   ],
+   "python": [
+    "BSE_FO"
+   ],
+   "expected": [
+    "BSE_FO"
+   ]
+  },
+  {
+   "op": "to_exchange",
+   "args": [
+    "MCX"
+   ],
+   "python": [
+    "MCX_FO"
+   ],
+   "expected": [
+    "MCX_FO"
+   ]
+  },
+  {
+   "op": "to_exchange",
+   "args": [
+    "CDS"
+   ],
+   "python": [
+    "NCD_FO"
+   ],
+   "expected": [
+    "NCD_FO"
+   ]
+  },
+  {
+   "op": "to_exchange",
+   "args": [
+    "BCD"
+   ],
+   "python": [
+    "BCD_FO"
+   ],
+   "expected": [
+    "BCD_FO"
+   ]
+  },
+  {
+   "op": "to_exchange",
+   "args": [
+    "NCDEX"
+   ],
+   "python": {
+    "refused": "KeyError"
+   },
+   "expected": {
+    "error": "unsupported_exchange"
+   }
+  },
+  {
+   "op": "to_exchange",
+   "args": [
+    "NCO"
+   ],
+   "python": {
+    "refused": "KeyError"
+   },
+   "expected": {
+    "error": "unsupported_exchange"
+   }
+  },
+  {
+   "op": "to_exchange",
+   "args": [
+    "NSE_INDEX"
+   ],
+   "python": [
+    "NSE_INDEX"
+   ],
+   "expected": [
+    "NSE_INDEX"
+   ]
+  },
+  {
+   "op": "to_exchange",
+   "args": [
+    "BSE_INDEX"
+   ],
+   "python": [
+    "BSE_INDEX"
+   ],
+   "expected": [
+    "BSE_INDEX"
+   ]
+  },
+  {
+   "op": "to_exchange",
+   "args": [
+    "MCX_INDEX"
+   ],
+   "python": {
+    "refused": "KeyError"
+   },
+   "expected": {
+    "error": "unsupported_exchange"
+   }
+  },
+  {
+   "op": "to_exchange",
+   "args": [
+    "GLOBAL_INDEX"
+   ],
+   "python": {
+    "refused": "KeyError"
+   },
+   "expected": {
+    "error": "unsupported_exchange"
+   }
+  },
+  {
+   "op": "to_exchange",
+   "args": [
+    "CRYPTO"
+   ],
+   "python": {
+    "refused": "KeyError"
+   },
+   "expected": {
+    "error": "unsupported_exchange"
+   }
+  },
+  {
+   "op": "from_exchange",
+   "args": [
+    "NSE_EQ"
+   ],
+   "python": [
+    "NSE"
+   ],
+   "expected": [
+    "NSE"
+   ]
+  },
+  {
+   "op": "from_exchange",
+   "args": [
+    "BSE_EQ"
+   ],
+   "python": [
+    "BSE"
+   ],
+   "expected": [
+    "BSE"
+   ]
+  },
+  {
+   "op": "from_exchange",
+   "args": [
+    "NSE_FO"
+   ],
+   "python": [
+    "NFO"
+   ],
+   "expected": [
+    "NFO"
+   ]
+  },
+  {
+   "op": "from_exchange",
+   "args": [
+    "BSE_FO"
+   ],
+   "python": [
+    "BFO"
+   ],
+   "expected": [
+    "BFO"
+   ]
+  },
+  {
+   "op": "from_exchange",
+   "args": [
+    "NCD_FO"
+   ],
+   "python": [
+    "CDS"
+   ],
+   "expected": [
+    "CDS"
+   ]
+  },
+  {
+   "op": "from_exchange",
+   "args": [
+    "BCD_FO"
+   ],
+   "python": [
+    "BCD"
+   ],
+   "expected": [
+    "BCD"
+   ]
+  },
+  {
+   "op": "from_exchange",
+   "args": [
+    "MCX_FO"
+   ],
+   "python": [
+    "MCX"
+   ],
+   "expected": [
+    "MCX"
+   ]
+  },
+  {
+   "op": "from_exchange",
+   "args": [
+    "NSE_INDEX"
+   ],
+   "python": [
+    "NSE_INDEX"
+   ],
+   "expected": [
+    "NSE_INDEX"
+   ]
+  },
+  {
+   "op": "from_exchange",
+   "args": [
+    "BSE_INDEX"
+   ],
+   "python": [
+    "BSE_INDEX"
+   ],
+   "expected": [
+    "BSE_INDEX"
+   ]
+  },
+  {
+   "op": "from_exchange",
+   "args": [
+    "NSE_COM"
+   ],
+   "python": [
+    "NSE_COM"
+   ],
+   "expected": {
+    "error": "unknown_exchange"
+   },
+   "register": "brokers-raw-passthrough"
+  },
+  {
+   "op": "from_exchange",
+   "args": [
+    ""
+   ],
+   "python": [
+    ""
+   ],
+   "expected": {
+    "error": "unknown_exchange"
+   },
+   "register": "brokers-raw-passthrough"
+  },
+  {
+   "op": "from_exchange",
+   "args": [
+    "x"
+   ],
+   "python": [
+    "x"
+   ],
+   "expected": {
+    "error": "unknown_exchange"
+   },
+   "register": "brokers-raw-passthrough"
+  },
+  {
+   "op": "from_exchange",
+   "args": [
+    "UNKNOWN"
+   ],
+   "python": {
+    "refused": "UNKNOWN"
+   },
+   "expected": {
+    "error": "unknown_exchange"
+   },
+   "register": "brokers-raw-passthrough"
+  },
+  {
+   "op": "from_instrument_key",
+   "args": [
+    "NSE_EQ|INE848E01016"
+   ],
+   "python": [
+    "NSE",
+    "INE848E01016"
+   ],
+   "expected": [
+    "NSE",
+    "INE848E01016"
+   ]
+  },
+  {
+   "op": "from_instrument_key",
+   "args": [
+    "NSE_FO|43919"
+   ],
+   "python": [
+    "NFO",
+    "43919"
+   ],
+   "expected": [
+    "NFO",
+    "43919"
+   ]
+  },
+  {
+   "op": "from_instrument_key",
+   "args": [
+    "MCX_FO|253461"
+   ],
+   "python": [
+    "MCX",
+    "253461"
+   ],
+   "expected": [
+    "MCX",
+    "253461"
+   ]
+  },
+  {
+   "op": "from_instrument_key",
+   "args": [
+    "NSE_INDEX|Nifty 50"
+   ],
+   "python": [
+    "NSE_INDEX",
+    "Nifty 50"
+   ],
+   "expected": [
+    "NSE_INDEX",
+    "Nifty 50"
+   ]
+  },
+  {
+   "op": "from_instrument_key",
+   "args": [
+    "XX|1"
+   ],
+   "python": [
+    "XX",
+    "1"
+   ],
+   "expected": {
+    "error": "unknown_exchange"
+   },
+   "register": "brokers-raw-passthrough"
+  },
+  {
+   "op": "to_side",
+   "args": [
+    "BUY"
+   ],
+   "python": [
+    "BUY"
+   ],
+   "expected": [
+    "BUY"
+   ]
+  },
+  {
+   "op": "to_side",
+   "args": [
+    "SELL"
+   ],
+   "python": [
+    "SELL"
+   ],
+   "expected": [
+    "SELL"
+   ]
+  },
+  {
+   "op": "from_side",
+   "args": [
+    "BUY"
+   ],
+   "python": [
+    "BUY"
+   ],
+   "expected": [
+    "BUY"
+   ]
+  },
+  {
+   "op": "from_side",
+   "args": [
+    "SELL"
+   ],
+   "python": [
+    "SELL"
+   ],
+   "expected": [
+    "SELL"
+   ]
+  },
+  {
+   "op": "from_side",
+   "args": [
+    "buy"
+   ],
+   "python": [
+    "buy"
+   ],
+   "expected": {
+    "error": "unknown_side"
+   },
+   "register": "brokers-raw-passthrough"
+  },
+  {
+   "op": "from_side",
+   "args": [
+    ""
+   ],
+   "python": [
+    ""
+   ],
+   "expected": {
+    "error": "unknown_side"
+   },
+   "register": "brokers-raw-passthrough"
+  },
+  {
+   "op": "to_product",
+   "args": [
+    "MIS"
+   ],
+   "python": [
+    "I"
+   ],
+   "expected": [
+    "I"
+   ]
+  },
+  {
+   "op": "to_product",
+   "args": [
+    "CNC"
+   ],
+   "python": [
+    "D"
+   ],
+   "expected": [
+    "D"
+   ]
+  },
+  {
+   "op": "to_product",
+   "args": [
+    "NRML"
+   ],
+   "python": [
+    "D"
+   ],
+   "expected": [
+    "D"
+   ]
+  },
+  {
+   "op": "to_product",
+   "args": [
+    "MTF"
+   ],
+   "python": {
+    "refused": "KeyError"
+   },
+   "expected": {
+    "error": "unsupported_product"
+   }
+  },
+  {
+   "op": "from_product",
+   "args": [
+    "I",
+    "NSE"
+   ],
+   "python": [
+    "MIS"
+   ],
+   "expected": [
+    "MIS"
+   ]
+  },
+  {
+   "op": "from_product",
+   "args": [
+    "I",
+    "NFO"
+   ],
+   "python": [
+    "MIS"
+   ],
+   "expected": [
+    "MIS"
+   ]
+  },
+  {
+   "op": "from_product",
+   "args": [
+    "I",
+    "MCX"
+   ],
+   "python": [
+    "MIS"
+   ],
+   "expected": [
+    "MIS"
+   ]
+  },
+  {
+   "op": "from_product",
+   "args": [
+    "D",
+    "NSE"
+   ],
+   "python": [
+    "CNC"
+   ],
+   "expected": [
+    "CNC"
+   ]
+  },
+  {
+   "op": "from_product",
+   "args": [
+    "D",
+    "NFO"
+   ],
+   "python": [
+    "NRML"
+   ],
+   "expected": [
+    "NRML"
+   ]
+  },
+  {
+   "op": "from_product",
+   "args": [
+    "D",
+    "MCX"
+   ],
+   "python": [
+    "NRML"
+   ],
+   "expected": [
+    "NRML"
+   ]
+  },
+  {
+   "op": "from_product",
+   "args": [
+    "MTF",
+    "NSE"
+   ],
+   "python": [
+    "NRML"
+   ],
+   "expected": [
+    "MTF"
+   ],
+   "register": "mtf-read-as-nrml"
+  },
+  {
+   "op": "from_product",
+   "args": [
+    "MTF",
+    "NFO"
+   ],
+   "python": [
+    "NRML"
+   ],
+   "expected": [
+    "MTF"
+   ],
+   "register": "mtf-read-as-nrml"
+  },
+  {
+   "op": "from_product",
+   "args": [
+    "MTF",
+    "MCX"
+   ],
+   "python": [
+    "NRML"
+   ],
+   "expected": [
+    "MTF"
+   ],
+   "register": "mtf-read-as-nrml"
+  },
+  {
+   "op": "from_product",
+   "args": [
+    "CO",
+    "NSE"
+   ],
+   "python": [
+    "MIS"
+   ],
+   "expected": [
+    "MIS"
+   ]
+  },
+  {
+   "op": "from_product",
+   "args": [
+    "CO",
+    "NFO"
+   ],
+   "python": [
+    "MIS"
+   ],
+   "expected": [
+    "MIS"
+   ]
+  },
+  {
+   "op": "from_product",
+   "args": [
+    "CO",
+    "MCX"
+   ],
+   "python": [
+    "MIS"
+   ],
+   "expected": [
+    "MIS"
+   ]
+  },
+  {
+   "op": "from_product",
+   "args": [
+    "OCO",
+    "NSE"
+   ],
+   "python": [
+    "MIS"
+   ],
+   "expected": [
+    "MIS"
+   ]
+  },
+  {
+   "op": "from_product",
+   "args": [
+    "OCO",
+    "NFO"
+   ],
+   "python": [
+    "MIS"
+   ],
+   "expected": [
+    "MIS"
+   ]
+  },
+  {
+   "op": "from_product",
+   "args": [
+    "OCO",
+    "MCX"
+   ],
+   "python": [
+    "MIS"
+   ],
+   "expected": [
+    "MIS"
+   ]
+  },
+  {
+   "op": "from_product",
+   "args": [
+    "d",
+    "NSE"
+   ],
+   "python": [
+    "CNC"
+   ],
+   "expected": [
+    "CNC"
+   ]
+  },
+  {
+   "op": "from_product",
+   "args": [
+    "d",
+    "NFO"
+   ],
+   "python": [
+    "NRML"
+   ],
+   "expected": [
+    "NRML"
+   ]
+  },
+  {
+   "op": "from_product",
+   "args": [
+    "d",
+    "MCX"
+   ],
+   "python": [
+    "NRML"
+   ],
+   "expected": [
+    "NRML"
+   ]
+  },
+  {
+   "op": "from_product",
+   "args": [
+    "X",
+    "NSE"
+   ],
+   "python": [
+    "X"
+   ],
+   "expected": {
+    "error": "unknown_product"
+   },
+   "register": "brokers-raw-passthrough"
+  },
+  {
+   "op": "from_product",
+   "args": [
+    "X",
+    "NFO"
+   ],
+   "python": [
+    "X"
+   ],
+   "expected": {
+    "error": "unknown_product"
+   },
+   "register": "brokers-raw-passthrough"
+  },
+  {
+   "op": "from_product",
+   "args": [
+    "X",
+    "MCX"
+   ],
+   "python": [
+    "X"
+   ],
+   "expected": {
+    "error": "unknown_product"
+   },
+   "register": "brokers-raw-passthrough"
+  },
+  {
+   "op": "from_product",
+   "args": [
+    "",
+    "NSE"
+   ],
+   "python": [
+    ""
+   ],
+   "expected": {
+    "error": "unknown_product"
+   },
+   "register": "brokers-raw-passthrough"
+  },
+  {
+   "op": "from_product",
+   "args": [
+    "",
+    "NFO"
+   ],
+   "python": [
+    ""
+   ],
+   "expected": {
+    "error": "unknown_product"
+   },
+   "register": "brokers-raw-passthrough"
+  },
+  {
+   "op": "from_product",
+   "args": [
+    "",
+    "MCX"
+   ],
+   "python": [
+    ""
+   ],
+   "expected": {
+    "error": "unknown_product"
+   },
+   "register": "brokers-raw-passthrough"
+  },
+  {
+   "op": "to_order_type",
+   "args": [
+    "MARKET"
+   ],
+   "python": [
+    "MARKET"
+   ],
+   "expected": [
+    "MARKET"
+   ]
+  },
+  {
+   "op": "to_order_type",
+   "args": [
+    "LIMIT"
+   ],
+   "python": [
+    "LIMIT"
+   ],
+   "expected": [
+    "LIMIT"
+   ]
+  },
+  {
+   "op": "to_order_type",
+   "args": [
+    "SL"
+   ],
+   "python": [
+    "SL"
+   ],
+   "expected": [
+    "SL"
+   ]
+  },
+  {
+   "op": "to_order_type",
+   "args": [
+    "SL-M"
+   ],
+   "python": [
+    "SL-M"
+   ],
+   "expected": [
+    "SL-M"
+   ]
+  },
+  {
+   "op": "from_order_type",
+   "args": [
+    "MARKET"
+   ],
+   "python": [
+    "MARKET"
+   ],
+   "expected": [
+    "MARKET"
+   ]
+  },
+  {
+   "op": "from_order_type",
+   "args": [
+    "LIMIT"
+   ],
+   "python": [
+    "LIMIT"
+   ],
+   "expected": [
+    "LIMIT"
+   ]
+  },
+  {
+   "op": "from_order_type",
+   "args": [
+    "SL"
+   ],
+   "python": [
+    "SL"
+   ],
+   "expected": [
+    "SL"
+   ]
+  },
+  {
+   "op": "from_order_type",
+   "args": [
+    "SL-M"
+   ],
+   "python": [
+    "SL-M"
+   ],
+   "expected": [
+    "SL-M"
+   ]
+  },
+  {
+   "op": "from_order_type",
+   "args": [
+    "SLM"
+   ],
+   "python": [
+    "SLM"
+   ],
+   "expected": {
+    "error": "unknown_order_type"
+   },
+   "register": "brokers-raw-passthrough"
+  },
+  {
+   "op": "from_order_type",
+   "args": [
+    "market"
+   ],
+   "python": [
+    "market"
+   ],
+   "expected": {
+    "error": "unknown_order_type"
+   },
+   "register": "brokers-raw-passthrough"
+  },
+  {
+   "op": "from_order_type",
+   "args": [
+    ""
+   ],
+   "python": [
+    ""
+   ],
+   "expected": {
+    "error": "unknown_order_type"
+   },
+   "register": "brokers-raw-passthrough"
+  },
+  {
+   "op": "to_validity",
+   "args": [
+    "DAY"
+   ],
+   "python": [
+    "DAY"
+   ],
+   "expected": [
+    "DAY"
+   ]
+  },
+  {
+   "op": "to_validity",
+   "args": [
+    "IOC"
+   ],
+   "python": [
+    "IOC"
+   ],
+   "expected": [
+    "IOC"
+   ]
+  },
+  {
+   "op": "to_validity",
+   "args": [
+    "GTT"
+   ],
+   "python": {
+    "refused": "UpstoxMappingError"
+   },
+   "expected": {
+    "error": "unsupported_validity"
+   }
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "open",
+    "0",
+    "0"
+   ],
+   "python": [
+    "OPEN"
+   ],
+   "expected": [
+    "OPEN"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "open",
+    "10",
+    "4"
+   ],
+   "python": [
+    "PARTIALLY_FILLED"
+   ],
+   "expected": [
+    "PARTIALLY_FILLED"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "open pending",
+    "0",
+    "0"
+   ],
+   "python": {
+    "refused": "UNKNOWN"
+   },
+   "expected": [
+    "OPEN"
+   ],
+   "register": "oms-open-pending"
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "open pending",
+    "10",
+    "4"
+   ],
+   "python": {
+    "refused": "UNKNOWN"
+   },
+   "expected": [
+    "PARTIALLY_FILLED"
+   ],
+   "register": "oms-open-pending"
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "put order req received",
+    "0",
+    "0"
+   ],
+   "python": [
+    "OPEN"
+   ],
+   "expected": [
+    "OPEN"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "put order req received",
+    "10",
+    "4"
+   ],
+   "python": [
+    "PARTIALLY_FILLED"
+   ],
+   "expected": [
+    "PARTIALLY_FILLED"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "validation pending",
+    "0",
+    "0"
+   ],
+   "python": [
+    "OPEN"
+   ],
+   "expected": [
+    "OPEN"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "validation pending",
+    "10",
+    "4"
+   ],
+   "python": [
+    "PARTIALLY_FILLED"
+   ],
+   "expected": [
+    "PARTIALLY_FILLED"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "after market order req received",
+    "0",
+    "0"
+   ],
+   "python": [
+    "OPEN"
+   ],
+   "expected": [
+    "OPEN"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "after market order req received",
+    "10",
+    "4"
+   ],
+   "python": [
+    "PARTIALLY_FILLED"
+   ],
+   "expected": [
+    "PARTIALLY_FILLED"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "trigger pending",
+    "0",
+    "0"
+   ],
+   "python": [
+    "TRIGGER_PENDING"
+   ],
+   "expected": [
+    "TRIGGER_PENDING"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "trigger pending",
+    "10",
+    "4"
+   ],
+   "python": [
+    "TRIGGER_PENDING"
+   ],
+   "expected": [
+    "TRIGGER_PENDING"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "modify pending",
+    "0",
+    "0"
+   ],
+   "python": [
+    "MODIFICATION_PENDING"
+   ],
+   "expected": [
+    "MODIFICATION_PENDING"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "modify pending",
+    "10",
+    "4"
+   ],
+   "python": [
+    "MODIFICATION_PENDING"
+   ],
+   "expected": [
+    "MODIFICATION_PENDING"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "modify validation pending",
+    "0",
+    "0"
+   ],
+   "python": [
+    "MODIFICATION_PENDING"
+   ],
+   "expected": [
+    "MODIFICATION_PENDING"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "modify validation pending",
+    "10",
+    "4"
+   ],
+   "python": [
+    "MODIFICATION_PENDING"
+   ],
+   "expected": [
+    "MODIFICATION_PENDING"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "cancel pending",
+    "0",
+    "0"
+   ],
+   "python": [
+    "CANCEL_PENDING"
+   ],
+   "expected": [
+    "CANCEL_PENDING"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "cancel pending",
+    "10",
+    "4"
+   ],
+   "python": [
+    "CANCEL_PENDING"
+   ],
+   "expected": [
+    "CANCEL_PENDING"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "complete",
+    "0",
+    "0"
+   ],
+   "python": [
+    "COMPLETE"
+   ],
+   "expected": [
+    "COMPLETE"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "complete",
+    "10",
+    "4"
+   ],
+   "python": [
+    "COMPLETE"
+   ],
+   "expected": [
+    "COMPLETE"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "completed",
+    "0",
+    "0"
+   ],
+   "python": [
+    "COMPLETE"
+   ],
+   "expected": [
+    "COMPLETE"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "completed",
+    "10",
+    "4"
+   ],
+   "python": [
+    "COMPLETE"
+   ],
+   "expected": [
+    "COMPLETE"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "filled",
+    "0",
+    "0"
+   ],
+   "python": [
+    "COMPLETE"
+   ],
+   "expected": [
+    "COMPLETE"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "filled",
+    "10",
+    "4"
+   ],
+   "python": [
+    "COMPLETE"
+   ],
+   "expected": [
+    "COMPLETE"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "cancelled",
+    "0",
+    "0"
+   ],
+   "python": [
+    "CANCELLED"
+   ],
+   "expected": [
+    "CANCELLED"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "cancelled",
+    "10",
+    "4"
+   ],
+   "python": [
+    "CANCELLED"
+   ],
+   "expected": [
+    "CANCELLED"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "canceled",
+    "0",
+    "0"
+   ],
+   "python": [
+    "CANCELLED"
+   ],
+   "expected": [
+    "CANCELLED"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "canceled",
+    "10",
+    "4"
+   ],
+   "python": [
+    "CANCELLED"
+   ],
+   "expected": [
+    "CANCELLED"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "rejected",
+    "0",
+    "0"
+   ],
+   "python": [
+    "REJECTED"
+   ],
+   "expected": [
+    "REJECTED"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "rejected",
+    "10",
+    "4"
+   ],
+   "python": [
+    "REJECTED"
+   ],
+   "expected": [
+    "REJECTED"
+   ]
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "not cancelled",
+    "0",
+    "0"
+   ],
+   "python": {
+    "refused": "UNKNOWN"
+   },
+   "expected": {
+    "error": "unknown_status"
+   }
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "not cancelled",
+    "10",
+    "4"
+   ],
+   "python": {
+    "refused": "UNKNOWN"
+   },
+   "expected": {
+    "error": "unknown_status"
+   }
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "not modified",
+    "0",
+    "0"
+   ],
+   "python": {
+    "refused": "UNKNOWN"
+   },
+   "expected": {
+    "error": "unknown_status"
+   }
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "not modified",
+    "10",
+    "4"
+   ],
+   "python": {
+    "refused": "UNKNOWN"
+   },
+   "expected": {
+    "error": "unknown_status"
+   }
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "modified",
+    "0",
+    "0"
+   ],
+   "python": {
+    "refused": "UNKNOWN"
+   },
+   "expected": {
+    "error": "unknown_status"
+   }
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "modified",
+    "10",
+    "4"
+   ],
+   "python": {
+    "refused": "UNKNOWN"
+   },
+   "expected": {
+    "error": "unknown_status"
+   }
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "traded",
+    "0",
+    "0"
+   ],
+   "python": [
+    "COMPLETE"
+   ],
+   "expected": {
+    "error": "unknown_status"
+   },
+   "register": "shared-status-aliases"
+  },
+  {
+   "op": "order_status",
+   "args": [
+    "traded",
+    "10",
+    "4"
+   ],
+   "python": [
+    "COMPLETE"
+   ],
+   "expected": {
+    "error": "unknown_status"
+   },
+   "register": "shared-status-aliases"
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "401",
+    "UDAPI100050",
+    "Invalid token used to access API"
+   ],
+   "python": [
+    "session_expired"
+   ],
+   "expected": [
+    "session_expired"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "403",
+    "",
+    "Forbidden"
+   ],
+   "python": [
+    "session_expired"
+   ],
+   "expected": [
+    "session_expired"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "429",
+    "",
+    "Too many requests"
+   ],
+   "python": [
+    "rate_limited"
+   ],
+   "expected": [
+    "rate_limited"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "",
+    "Rate limit exceeded for this endpoint"
+   ],
+   "python": [
+    "rate_limited"
+   ],
+   "expected": [
+    "rate_limited"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "UDAPI1004",
+    "Insufficient funds in your account"
+   ],
+   "python": [
+    "insufficient_funds"
+   ],
+   "expected": [
+    "insufficient_funds"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "",
+    "Margin exceeds available limit"
+   ],
+   "python": [
+    "insufficient_funds"
+   ],
+   "expected": [
+    "insufficient_funds"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "",
+    "Quantity should be a multiple of lot size"
+   ],
+   "python": [
+    "invalid_quantity"
+   ],
+   "expected": [
+    "invalid_quantity"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "",
+    "Order size is too large"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "order_rejected"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "",
+    "Price is outside the circuit limits"
+   ],
+   "python": [
+    "invalid_price"
+   ],
+   "expected": [
+    "invalid_price"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "",
+    "Invalid tick size for price"
+   ],
+   "python": [
+    "invalid_price"
+   ],
+   "expected": [
+    "invalid_price"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "",
+    "Invalid product symbol"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "order_rejected"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "",
+    "Order rejected"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "order_rejected"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "500",
+    "",
+    "Internal server error"
+   ],
+   "python": [
+    "unclassified"
+   ],
+   "expected": [
+    "unclassified"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "502",
+    "",
+    ""
+   ],
+   "python": [
+    "unclassified"
+   ],
+   "expected": [
+    "unclassified"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "302",
+    "",
+    "Moved"
+   ],
+   "python": [
+    "unclassified"
+   ],
+   "expected": [
+    "unclassified"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "invalid_api_key",
+    "Key not valid"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "order_rejected"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "401",
+    "SignatureExpired",
+    "Signature has expired"
+   ],
+   "python": [
+    "session_expired"
+   ],
+   "expected": [
+    "session_expired"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "TokenException",
+    "Session expired"
+   ],
+   "python": [
+    "session_expired"
+   ],
+   "expected": [
+    "session_expired"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "UserException",
+    "User blocked"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "order_rejected"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "OrderException",
+    "Required margin exceeds available margin"
+   ],
+   "python": [
+    "insufficient_funds"
+   ],
+   "expected": [
+    "insufficient_funds"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "OrderException",
+    "Order not allowed"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "order_rejected"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "InputException",
+    "Bad input"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "order_rejected"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "RequestValidationException",
+    "Missing field"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "order_rejected"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "DataException",
+    "No data"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "order_rejected"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "504",
+    "GatewayTimeoutException",
+    "Timed out"
+   ],
+   "python": [
+    "unclassified"
+   ],
+   "expected": [
+    "unclassified"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "503",
+    "NetworkException",
+    "Network down"
+   ],
+   "python": [
+    "unclassified"
+   ],
+   "expected": [
+    "unclassified"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "503",
+    "ServiceUnavailableException",
+    "Unavailable"
+   ],
+   "python": [
+    "unclassified"
+   ],
+   "expected": [
+    "unclassified"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "400",
+    "GeneralException",
+    "Something went wrong"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "order_rejected"
+   ]
+  },
+  {
+   "op": "error_kind",
+   "args": [
+    "404",
+    "",
+    "Not found"
+   ],
+   "python": [
+    "order_rejected"
+   ],
+   "expected": [
+    "order_rejected"
+   ]
+  }
+ ]
+}

@@ -450,6 +450,9 @@ def test_deprecated_open_alias_maps_to_the_runner_session() -> None:
     allowed = {
         Path("packages/services/engine/src/flinttrade_engine/scheduler.py"),
         Path("packages/services/engine/tests/test_session_decision.py"),
+        # These call flinttrade_native.SessionCalendar.is_market_open, not the alias.
+        Path("packages/services/engine/src/flinttrade_engine/sessions.py"),
+        Path("packages/core/native/tests/test_native_session.py"),
     }
     offenders: list[str] = []
     for base in (root / "packages", root / "tests"):
