@@ -13,6 +13,7 @@ crates/
   backtest/         flinttrade-backtest: the tick engine (bar replay, fills, strategies, metrics, Monte Carlo)
   backtest-py/      flinttrade-backtest-py: PyO3 bindings, built by packages/core/ticks as tick_engine
   golden/           flinttrade-golden: records and replays golden contracts (temporary)
+  host/             flinttrade-host: the process on port 5100, in front of Flask until the app is one process (temporary)
   py/               flinttrade-py: PyO3 bindings, built by packages/core/native as flinttrade_native
   store/            flinttrade-store: the workspace on disk, its SQLite databases, snapshots and restore
 apps/               flinttrade-desk (the app) and flinttrade-cli, when they land
@@ -44,6 +45,19 @@ cargo run -p flinttrade-store -- restore <name>
 `scripts/record_store_fixtures/vault.py` records vaults at every schema from today's Python, with what Python makes of each, under `crates/store/tests/fixtures/vault/`; `crates/store/tests/vault.rs` checks Rust opens and migrates each one to the same rows, schema and quarantine records. `rust-written.db` there is written by the Rust tests (`FLINTTRADE_RECORD_FIXTURES=1`), and `packages/integrations/gateway/tests/test_credentials_rust_vault.py` checks Python reads it.
 
 Every other SQLite schema and the DuckDB store join the crate next, each reading and writing the files today's Python code writes, unchanged. The command moves into `flinttrade-cli` when that app lands.
+
+### The host
+
+`flinttrade-host` is what listens on port 5100 now. `ft.py start` builds it (`cargo build --release -p flinttrade-host`) and runs it with Flask as its child: the host picks a free loopback port for Flask, serves the React terminal's build itself, and passes every other request, event stream and WebSocket upgrade to Flask unchanged, `Host` and authorisation headers included. As each route moves to Rust, the host answers it instead, and Phase 10 removes the host and Flask together.
+
+- **The terminal.** The host serves `packages/apps/terminal/dist` (or `FLINTTRADE_FRONTEND_DIST`) the way Flask's fallback does: the document gets a fresh nonce in every `<script>` tag and the matching Content-Security-Policy, files get `no-cache` with an ETag and Last-Modified, and a missing file under `assets/` or `fonts/` gets the same JSON 404. Any other path, a client-side route included, goes to Flask, so the routes Flask owns keep answering.
+- **The lock stays with Flask.** Flask still takes both workspace locks when it starts, so a second `ft.py start` on the same workspace stops exactly where it did before; the host exits with Flask's exit code. The plan had the host take the lock; moving it would mean changing how Python hands the lock over, which is security-critical and not needed while Flask runs, so the lock moves when Flask goes.
+- **Loopback only.** Behind the host every caller reaches Flask from 127.0.0.1, so the host refuses to listen anywhere else. When `FLINTTRADE_BACKEND_HOST` is not a loopback address, `ft.py start` runs Flask directly, as before. `FLINTTRADE_RUST_HOST=0` does the same, and so does a machine with no cargo and no built host.
+- **Broker callbacks.** Flask is told the public port for OAuth redirects and postbacks (`FLINTTRADE_OAUTH_REDIRECT_URI`, `FLINTTRADE_NATIVE_POSTBACK_BASE_URL`) unless they are already set.
+- **Stopping.** SIGTERM or Ctrl+C stops new connections, sends SIGTERM to Flask and kills it after 30 seconds (`--stop-grace`). Idle connections to Flask close after a second, so they never hold up its shutdown.
+- **hyper, not axum.** The host is plain hyper 1 for now, on the HTTP stack `flinttrade-golden` already pins; axum joins when the first route is ported.
+
+`ft.py dev` still runs Flask directly behind Vite. `scripts/host_smoke.py` checks a fresh install through the host: the document's nonce, an asset, the missing-asset 404, the PIN, and enrolling and then requiring the authenticator. The `golden-contracts` job runs it and replays the cassettes through the host.
 
 ## Rules
 

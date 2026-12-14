@@ -1684,3 +1684,65 @@ def test_bootstrap_loader_rolls_back_registration_when_execution_fails(
 
     assert sys.modules[module_name] is unrelated
     assert f"{module_name}_1" not in sys.modules
+
+
+# ---------------------------------------------------------------------------
+# The Rust host in front of Flask
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_start_runs_flask_directly_when_the_host_is_switched_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``FLINTTRADE_RUST_HOST=0`` keeps the previous start, with no cargo build."""
+    monkeypatch.setenv("FLINTTRADE_RUST_HOST", "0")
+    monkeypatch.setattr(ft, "run", lambda *a, **k: pytest.fail("no build when switched off"))
+    assert ft.rust_host_binary() is None
+
+
+@pytest.mark.unit
+def test_start_runs_flask_directly_beyond_loopback(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Behind the host every caller looks local, so an exposed backend skips it."""
+    monkeypatch.delenv("FLINTTRADE_RUST_HOST", raising=False)
+    monkeypatch.setattr(ft, "BACKEND_HOST", "0.0.0.0")  # noqa: S104 - the case under test
+    monkeypatch.setattr(ft, "run", lambda *a, **k: pytest.fail("no build beyond loopback"))
+    assert ft.rust_host_binary() is None
+
+
+@pytest.mark.unit
+def test_start_runs_flask_directly_without_cargo_or_a_build(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """With no cargo and nothing built, start still works, on Flask alone."""
+    monkeypatch.delenv("FLINTTRADE_RUST_HOST", raising=False)
+    monkeypatch.setattr(ft, "BACKEND_HOST", "127.0.0.1")
+    monkeypatch.setenv("CARGO_TARGET_DIR", str(tmp_path))
+    monkeypatch.setattr(ft.shutil, "which", lambda name: None)
+    assert ft.rust_host_binary() is None
+
+
+@pytest.mark.unit
+def test_start_builds_and_uses_the_host(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """With cargo present the host is built in release and then run."""
+    monkeypatch.delenv("FLINTTRADE_RUST_HOST", raising=False)
+    monkeypatch.setattr(ft, "BACKEND_HOST", "localhost")
+    monkeypatch.setattr(ft, "BACKEND_PORT", 5100)
+    monkeypatch.setenv("CARGO_TARGET_DIR", str(tmp_path))
+    monkeypatch.delenv("FLINTTRADE_FRONTEND_DIST", raising=False)
+    built: list[list[str]] = []
+
+    def fake_run(argv, **_kwargs):
+        built.append(list(argv))
+        binary = tmp_path / "release" / ("flinttrade-host.exe" if os.name == "nt" else "flinttrade-host")
+        binary.parent.mkdir(parents=True, exist_ok=True)
+        binary.write_text("")
+        return 0
+
+    monkeypatch.setattr(ft.shutil, "which", lambda name: "/usr/bin/cargo" if name == "cargo" else None)
+    monkeypatch.setattr(ft, "run", fake_run)
+    binary = ft.rust_host_binary()
+    assert binary is not None and binary.parent == tmp_path / "release"
+    assert built == [["/usr/bin/cargo", "build", "--locked", "--release", "-p", "flinttrade-host"]]
+    args = ft.rust_host_args()
+    assert args[:2] == ["--listen", "127.0.0.1:5100"]
+    assert args[2] == "--dist"
+    assert Path(args[3]) == ft.REPO_ROOT / "packages" / "apps" / "terminal" / "dist"
