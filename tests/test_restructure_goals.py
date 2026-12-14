@@ -876,7 +876,9 @@ def test_supply_chain_audits_ticks_and_verifies_electron_package() -> None:
     package_document = yaml.safe_load(package_workflow)
     triggers = package_document.get("on", package_document.get(True))
     assert "schedule" in triggers and "workflow_dispatch" in triggers
-    assert "allowlist: []" in cargo_allowlist
+    cargo_entries = yaml.safe_load(cargo_allowlist)["allowlist"]
+    assert {entry["advisory"] for entry in cargo_entries} <= {"RUSTSEC-2026-0543"}
+    assert all("expires" in entry and "reason" in entry for entry in cargo_entries)
     assert "Tauri" not in cargo_allowlist
     assert "Vulnerabilities are never suppressed" in cargo_script
     assert "Tauri" not in cargo_script

@@ -134,7 +134,6 @@ pub const fn order_status(value: OrderStatus) -> &'static str {
     }
 }
 
-/// The trading glossary: one spelling for each term, on every panel.
 /// A colour theme's name, as the theme picker shows it.
 #[must_use]
 pub const fn theme(value: ThemeId) -> &'static str {
@@ -173,6 +172,7 @@ pub const fn link_colour(value: LinkColour) -> &'static str {
     }
 }
 
+/// The trading glossary: one spelling for each term, on every panel.
 pub mod glossary {
     /// The price at which an option can be exercised.
     pub const STRIKE: &str = "Strike";

@@ -1,0 +1,316 @@
+//! A Python value as the gateway sends it: tagged JSON (see the module above).
+//!
+//! [`view`] reads a [`Value`] as the Python type it stands for, and the
+//! helpers here give the Python text operations the reads use: `str.strip`,
+//! `str.isspace`, `repr(float)` and the Unicode decimal digits `Decimal()`
+//! reads.
+
+use std::borrow::Cow;
+
+use serde_json::{Map, Value};
+
+/// The key that marks a tag object.
+pub(super) const TAG: &str = "$py";
+
+/// The Python type a tagged JSON value stands for.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Py<'a> {
+    None,
+    Bool(bool),
+    /// An int; `None` for one whose decimal text Python refuses to write,
+    /// with its tag's `id`.
+    Int(Option<IntText<'a>>, &'a Value),
+    Float(f64),
+    Str(&'a str),
+    /// Text with an unpaired surrogate: a `str` whose characters Rust cannot read.
+    BadStr,
+    List,
+    Dict(Dict<'a>),
+    /// Any other object: never equal to, or an instance of, a built-in type.
+    Foreign,
+}
+
+/// An int's decimal text.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum IntText<'a> {
+    Small(i128),
+    Big(&'a str),
+}
+
+impl IntText<'_> {
+    pub(super) fn text(self) -> Cow<'static, str> {
+        match self {
+            Self::Small(value) => Cow::Owned(value.to_string()),
+            Self::Big(text) => Cow::Owned(text.to_owned()),
+        }
+    }
+}
+
+/// A Python dict: a JSON object (keys are text) or a tagged list of pairs.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Dict<'a> {
+    Plain(&'a Map<String, Value>),
+    Items(&'a [Value]),
+}
+
+/// A real key spelt `$py` and any number of `$` crosses with one more `$`.
+fn escaped(key: &str) -> Cow<'_, str> {
+    match key.strip_prefix(TAG) {
+        Some(rest) if rest.bytes().all(|b| b == b'$') => Cow::Owned(format!("{key}$")),
+        _ => Cow::Borrowed(key),
+    }
+}
+
+impl<'a> Dict<'a> {
+    /// `d.get(key)` for a text key; `None` when the key is absent.
+    pub(super) fn get(self, key: &str) -> Option<&'a Value> {
+        match self {
+            Self::Plain(map) => map.get(escaped(key).as_ref()),
+            Self::Items(items) => items.iter().find_map(|pair| match pair.as_array() {
+                Some(kv) if kv.len() == 2 && kv[0].as_str() == Some(key) => Some(&kv[1]),
+                _ => None,
+            }),
+        }
+    }
+
+    /// `key in d`.
+    pub(super) fn contains(self, key: &str) -> bool {
+        self.get(key).is_some()
+    }
+
+    /// Whether every key is a `str`.
+    pub(super) fn text_keys(self) -> bool {
+        match self {
+            Self::Plain(_) => true,
+            Self::Items(items) => items.iter().all(|pair| {
+                pair.as_array()
+                    .and_then(|kv| kv.first())
+                    .is_some_and(|key| matches!(view(key), Py::Str(_) | Py::BadStr))
+            }),
+        }
+    }
+
+    /// Every value, in order.
+    fn values(self) -> Vec<&'a Value> {
+        match self {
+            Self::Plain(map) => map.values().collect(),
+            Self::Items(items) => items
+                .iter()
+                .filter_map(|pair| pair.as_array().and_then(|kv| kv.get(1)))
+                .collect(),
+        }
+    }
+}
+
+/// The Python type `value` stands for.
+pub(super) fn view(value: &Value) -> Py<'_> {
+    match value {
+        Value::Null => Py::None,
+        Value::Bool(b) => Py::Bool(*b),
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Py::Int(Some(IntText::Small(i128::from(i))), value)
+            } else if let Some(u) = n.as_u64() {
+                Py::Int(Some(IntText::Small(i128::from(u))), value)
+            } else {
+                Py::Float(n.as_f64().unwrap_or(f64::NAN))
+            }
+        }
+        Value::String(s) => Py::Str(s),
+        Value::Array(_) => Py::List,
+        Value::Object(map) => match map.get(TAG) {
+            None => Py::Dict(Dict::Plain(map)),
+            Some(tag) => tagged(map, tag.as_str().unwrap_or_default(), value),
+        },
+    }
+}
+
+fn tagged<'a>(map: &'a Map<String, Value>, tag: &str, value: &'a Value) -> Py<'a> {
+    match tag {
+        "float" => match map.get("value").and_then(Value::as_str) {
+            Some("nan") => Py::Float(f64::NAN),
+            Some("inf") => Py::Float(f64::INFINITY),
+            Some("-inf") => Py::Float(f64::NEG_INFINITY),
+            _ => Py::Foreign,
+        },
+        "int" => match map.get("value").and_then(Value::as_str) {
+            Some(text) => Py::Int(Some(IntText::Big(text)), value),
+            None => Py::Int(None, value),
+        },
+        "str" => Py::BadStr,
+        "dict" => match map.get("items").and_then(Value::as_array) {
+            Some(items) => Py::Dict(Dict::Items(items)),
+            None => Py::Foreign,
+        },
+        _ => Py::Foreign,
+    }
+}
+
+/// A float as a tagged JSON value.
+pub(super) fn float_value(f: f64) -> Value {
+    if f.is_finite() {
+        return serde_json::Number::from_f64(f).map_or(Value::Null, Value::Number);
+    }
+    let name = if f.is_nan() {
+        "nan"
+    } else if f > 0.0 {
+        "inf"
+    } else {
+        "-inf"
+    };
+    let mut map = Map::new();
+    map.insert(TAG.to_owned(), Value::from("float"));
+    map.insert("value".to_owned(), Value::from(name));
+    Value::Object(map)
+}
+
+/// `{"$py": "str_of", "value": value}`: Python's `str()` of a value left to Python.
+pub(super) fn str_of(value: &Value) -> Value {
+    let mut map = Map::new();
+    map.insert(TAG.to_owned(), Value::from("str_of"));
+    map.insert("value".to_owned(), value.clone());
+    Value::Object(map)
+}
+
+/// Whether the exact JSON-evidence copy accepts `value`: `None`, `str`,
+/// `bool`, `int`, finite `float`, and lists and text-keyed dicts of those,
+/// with at most 64 containers on a branch (`ancestors` counts those above).
+pub(super) fn json_evidence(value: &Value, ancestors: usize) -> bool {
+    match view(value) {
+        Py::None | Py::Bool(_) | Py::Int(..) | Py::Str(_) | Py::BadStr => true,
+        Py::Float(f) => f.is_finite(),
+        Py::List => {
+            ancestors < 64
+                && value.as_array().is_some_and(|items| {
+                    items.iter().all(|item| json_evidence(item, ancestors + 1))
+                })
+        }
+        Py::Dict(dict) => {
+            ancestors < 64
+                && dict.text_keys()
+                && dict
+                    .values()
+                    .into_iter()
+                    .all(|item| json_evidence(item, ancestors + 1))
+        }
+        Py::Foreign => false,
+    }
+}
+
+/// Python's `str.isspace` for one character.
+pub(super) fn is_py_space(c: char) -> bool {
+    c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
+}
+
+/// Python's `str.strip()`.
+pub(super) fn py_strip(text: &str) -> &str {
+    text.trim_matches(is_py_space)
+}
+
+/// `not text.strip()`.
+pub(super) fn is_blank(text: &str) -> bool {
+    py_strip(text).is_empty()
+}
+
+/// The first code point of each run of ten Unicode decimal digits (category
+/// Nd), as Python 3.14's Unicode 16.0 database lists them.
+const DIGIT_ZEROS: &[u32] = &[
+    0x30, 0x660, 0x6f0, 0x7c0, 0x966, 0x9e6, 0xa66, 0xae6, 0xb66, 0xbe6, 0xc66, 0xce6, 0xd66,
+    0xde6, 0xe50, 0xed0, 0xf20, 0x1040, 0x1090, 0x17e0, 0x1810, 0x1946, 0x19d0, 0x1a80, 0x1a90,
+    0x1b50, 0x1bb0, 0x1c40, 0x1c50, 0xa620, 0xa8d0, 0xa900, 0xa9d0, 0xa9f0, 0xaa50, 0xabf0, 0xff10,
+    0x104a0, 0x10d30, 0x10d40, 0x11066, 0x110f0, 0x11136, 0x111d0, 0x112f0, 0x11450, 0x114d0,
+    0x11650, 0x116c0, 0x116d0, 0x116da, 0x11730, 0x118e0, 0x11950, 0x11bf0, 0x11c50, 0x11d50,
+    0x11da0, 0x11f50, 0x16130, 0x16a60, 0x16ac0, 0x16b50, 0x16d70, 0x1ccf0, 0x1d7ce, 0x1d7d8,
+    0x1d7e2, 0x1d7ec, 0x1d7f6, 0x1e140, 0x1e2f0, 0x1e4f0, 0x1e5f1, 0x1e950, 0x1fbf0,
+];
+
+/// The value of a Unicode decimal digit, as `Decimal()` reads it.
+pub(super) fn decimal_digit(c: char) -> Option<u8> {
+    let code = u32::from(c);
+    DIGIT_ZEROS
+        .iter()
+        .find(|&&zero| (zero..zero + 10).contains(&code))
+        .and_then(|&zero| u8::try_from(code - zero).ok())
+}
+
+/// Python's `repr(float)` (also its `str`): the shortest text that reads
+/// back as the same double, fixed between 1e-4 and 1e16, else `1e+16`.
+pub(super) fn float_repr(f: f64) -> String {
+    if f.is_nan() {
+        return "nan".to_owned();
+    }
+    if f.is_infinite() {
+        return if f > 0.0 { "inf" } else { "-inf" }.to_owned();
+    }
+    let sci = format!("{f:e}");
+    let (mantissa, exponent) = sci.split_once('e').unwrap_or((&sci, "0"));
+    let exponent: i64 = exponent.parse().unwrap_or(0);
+    let (sign, mantissa) = match mantissa.strip_prefix('-') {
+        Some(rest) => ("-", rest),
+        None => ("", mantissa),
+    };
+    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
+    let count = i64::try_from(digits.len()).unwrap_or(i64::MAX);
+    let point = exponent + 1;
+    let body = if -4 < point && point <= 16 {
+        if point <= 0 {
+            format!(
+                "0.{}{digits}",
+                "0".repeat(usize::try_from(-point).unwrap_or(0))
+            )
+        } else if point >= count {
+            format!(
+                "{digits}{}.0",
+                "0".repeat(usize::try_from(point - count).unwrap_or(0))
+            )
+        } else {
+            let split = usize::try_from(point).unwrap_or(0);
+            format!("{}.{}", &digits[..split], &digits[split..])
+        }
+    } else {
+        let (first, rest) = digits.split_at(1);
+        let fraction = if rest.is_empty() {
+            String::new()
+        } else {
+            format!(".{rest}")
+        };
+        let mark = if exponent < 0 { '-' } else { '+' };
+        format!("{first}{fraction}e{mark}{:02}", exponent.unsigned_abs())
+    };
+    format!("{sign}{body}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn floats_print_as_python_repr() {
+        for (f, text) in [
+            (0.0, "0.0"),
+            (-0.0, "-0.0"),
+            (1.0, "1.0"),
+            (120.5, "120.5"),
+            (1e16, "1e+16"),
+            (1e15, "1000000000000000.0"),
+            (1.5e-5, "1.5e-05"),
+            (0.0001, "0.0001"),
+            (0.1, "0.1"),
+            (1e300, "1e+300"),
+            (-2.5e-300, "-2.5e-300"),
+            (123_456_789.123, "123456789.123"),
+        ] {
+            assert_eq!(float_repr(f), text);
+        }
+    }
+
+    #[test]
+    fn python_whitespace_and_digits() {
+        assert_eq!(py_strip("\u{1c} 7\u{3000}"), "7");
+        assert!(is_blank("\u{1f}\t"));
+        assert_eq!(decimal_digit('\u{0667}'), Some(7));
+        assert_eq!(decimal_digit('\u{ff19}'), Some(9));
+        assert_eq!(decimal_digit('x'), None);
+        assert_eq!(decimal_digit('\u{2155}'), None);
+    }
+}
