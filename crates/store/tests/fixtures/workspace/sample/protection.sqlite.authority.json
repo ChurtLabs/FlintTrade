@@ -1,0 +1,1 @@
+{"id": "b11b670b-f07b-404f-a15b-2d5f88cf0c87", "schema": ["CREATE TABLE attempts(id TEXT PRIMARY KEY, run_id TEXT NOT NULL, revision INTEGER NOT NULL,\n body TEXT NOT NULL, state TEXT NOT NULL, order_id TEXT)", "CREATE TABLE grants(run_id TEXT PRIMARY KEY, revision INTEGER NOT NULL, value TEXT NOT NULL)", "CREATE TABLE model_authority(id TEXT PRIMARY KEY)"]}
