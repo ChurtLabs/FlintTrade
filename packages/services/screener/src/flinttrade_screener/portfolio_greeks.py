@@ -11,13 +11,14 @@ from collections import Counter
 from dataclasses import asdict, dataclass, field
 from typing import NamedTuple
 
+import flinttrade_native
 import numpy as np
 from numpy.typing import NDArray
 
 from flinttrade_core.models import OptionGreek
-from flinttrade_core.symbol_utils import parse_option_symbol
+from flinttrade_core.risk_free_rate import RiskFreeRate
 
-from .greeks import OptionPosition, PortfolioGreeks, PortfolioGreeksResult, PositionGreeks, _option_value
+from .greeks import OptionPosition, PortfolioGreeks, PortfolioGreeksResult, PositionGreeks, black76_greek
 
 
 @dataclass
@@ -28,6 +29,7 @@ class PositionGreeksEx(PositionGreeks):
 @dataclass
 class PortfolioGreeksResultEx(PortfolioGreeksResult):
     net_rho: float = 0.0
+    rho_available: bool = False
     positions: list[PositionGreeksEx] = field(default_factory=list)  # type: ignore[assignment]
 
 
@@ -101,35 +103,34 @@ def max_pain_enhanced(strikes: list[float], ce_oi: list[int], pe_oi: list[int], 
     return MaxPainResult(max(surface, key=surface.get), surface, min(surface, key=surface.get))
 
 
-def _bs_rho(flag: str, S: float, K: float, T: float, r: float, sigma: float) -> float:
-    """Central rate sensitivity of local option value, per percentage point."""
-    if min(S, K, T, sigma) <= 0:
-        return 0.0
-    step = 1e-5
-    lower = _option_value(flag, S, K, T, r - step, sigma)
-    upper = _option_value(flag, S, K, T, r + step, sigma)
-    return round((upper - lower) / (2 * step * 100), 4)
-
-
 class EnhancedPortfolioGreeks(PortfolioGreeks):
     """Extend supplied position sensitivities with local rate sensitivity."""
 
-    def calculate_enhanced(self, positions: list[OptionPosition], spot: float | None = None,
-                           time_to_expiry: float | None = None, risk_free_rate: float = 0.07,
+    def calculate_enhanced(self, positions: list[OptionPosition], forward: float | None = None,
+                           time_to_expiry: float | None = None, rate: RiskFreeRate | None = None,
                            greeks_override: dict[str, OptionGreek] | None = None) -> PortfolioGreeksResultEx:
+        """Aggregate the observations and add Black-76 rho per rate point.
+
+        Rho needs the forward, the time to the cut-off and the dated rate; with
+        any of them missing it stays 0 and ``rho_available`` is False.
+        """
         base = self.calculate(positions, greeks_override)
         enhanced = []
+        rho_available = forward is not None and time_to_expiry is not None and rate is not None
         for observation in base.positions:
             rate_exposure = 0.0
-            contract = parse_option_symbol(observation.symbol)
-            if contract is not None and spot is not None and time_to_expiry is not None:
-                value = _bs_rho("c" if observation.option_type.upper() == "CE" else "p", spot, contract.strike,
-                                time_to_expiry, risk_free_rate, observation.iv / 100 if observation.iv > 0 else 0.2)
+            # Positions carry FlintTrade's canonical spelling (NIFTY28MAR2420800CE).
+            contract = flinttrade_native.parse_canonical_option(observation.symbol)
+            if contract is not None and forward is not None and time_to_expiry is not None and rate is not None:
+                strike = float(contract[2])
+                value = black76_greek(observation.option_type, forward, strike, time_to_expiry, rate,
+                                      observation.iv / 100 if observation.iv > 0 else 0.2).rho
                 rate_exposure = value * observation.quantity * (1 if observation.action.upper() == "BUY" else -1)
             enhanced.append(PositionGreeksEx(**asdict(observation), rho=rate_exposure))
         return PortfolioGreeksResultEx(net_delta=base.net_delta, net_gamma=base.net_gamma,
                                        net_theta=base.net_theta, net_vega=base.net_vega, positions=enhanced,
-                                       net_rho=round(math.fsum(position.rho for position in enhanced), 4))
+                                       net_rho=math.fsum(position.rho for position in enhanced),
+                                       rho_available=rho_available)
 
     @staticmethod
     def attribute_pnl(result: PortfolioGreeksResult | PortfolioGreeksResultEx, spot_move: float,

@@ -403,3 +403,28 @@ def test_charge_rates_are_not_defined_outside_the_shared_table() -> None:
             if token in text:
                 offenders.append(f"{path.relative_to(_ROOT)} contains {token}")
     assert offenders == []
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("symbol", "exchange", "product", "code"),
+    [
+        ("USDINR26DECFUT", "CDS", "NRML", "unknown_exchange"),
+        ("NIFTY", "NSE_INDEX", "MIS", "quote_only"),
+        ("GOLD", "MCX", "NRML", "unknown_instrument"),
+        ("NIFTY", "NFO", "NRML", "unknown_instrument"),
+        ("RELIANCE", "NSE", "BO", "unknown_product"),
+    ],
+)
+def test_a_fill_the_table_cannot_price_is_refused(symbol: str, exchange: str, product: str, code: str) -> None:
+    """No other exchange's rates are borrowed for a fill the table does not cover."""
+    from flinttrade_core.indian_charges import ChargesRefused, classify_fill, estimate_practice_fill
+
+    with pytest.raises(ChargesRefused) as refused:
+        classify_fill(symbol, exchange, product)
+    assert refused.value.code == code
+    with pytest.raises(ChargesRefused) as refused:
+        estimate_practice_fill(
+            symbol=symbol, exchange=exchange, product=product, action="BUY", quantity=1, price="100", on=_ON
+        )
+    assert refused.value.code == code

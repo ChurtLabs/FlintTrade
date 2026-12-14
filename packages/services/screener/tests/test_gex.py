@@ -1,6 +1,8 @@
 """Tests for GEX (Gamma Exposure) calculation module.
 
 All tests use synthetic data — no API calls or broker connections required.
+The synthetic chains state their open interest in contracts; a chain whose
+unit is unknown (every live broker feed for now) answers "not available".
 """
 
 from __future__ import annotations
@@ -44,6 +46,7 @@ def _make_chain(
         spot_price=spot,
         atm_strike=spot,
         strikes=strikes,
+        oi_unit="CONTRACTS",
     )
 
 
@@ -84,6 +87,7 @@ class TestGEXFormula:
             spot_price=24000,
             atm_strike=24000,
             strikes=[strike],
+            oi_unit="CONTRACTS",
         )
         result = calculate_gex(chain, spot=24000, lot_size=75)
         assert len(result.strikes) == 1
@@ -183,26 +187,30 @@ class TestGEXSentiment:
 
 
 class TestGEXEdgeCases:
-    """Edge case handling for GEX calculation."""
+    """Edge case handling for GEX calculation: no answer rather than a zero."""
 
     def test_empty_chain_returns_empty_result(self):
-        from flinttrade_screener.gex import calculate_gex
-        empty = OptionChainSnapshot()
+        from flinttrade_screener.gex import NO_STRIKES, calculate_gex
+        empty = OptionChainSnapshot(oi_unit="CONTRACTS")
         result = calculate_gex(empty, spot=24000, lot_size=75)
         assert result.strikes == []
-        assert result.total_net_gex == 0.0
+        assert result.total_net_gex is None
+        assert not result.available
+        assert result.unavailable_reason == NO_STRIKES
 
     def test_zero_spot_returns_empty_result(self):
-        from flinttrade_screener.gex import calculate_gex
+        from flinttrade_screener.gex import NO_STRIKES, calculate_gex
         chain = _make_chain()
         result = calculate_gex(chain, spot=0, lot_size=75)
-        assert result.total_net_gex == 0.0
+        assert result.total_net_gex is None
+        assert result.unavailable_reason == NO_STRIKES
 
     def test_zero_lot_size_returns_empty_result(self):
-        from flinttrade_screener.gex import calculate_gex
+        from flinttrade_screener.gex import NO_LOT_SIZE, calculate_gex
         chain = _make_chain()
         result = calculate_gex(chain, spot=24000, lot_size=0)
-        assert result.total_net_gex == 0.0
+        assert result.total_net_gex is None
+        assert result.unavailable_reason == NO_LOT_SIZE
 
     def test_zero_gamma_strikes_produce_zero_gex(self):
         from flinttrade_screener.gex import calculate_gex
@@ -210,6 +218,40 @@ class TestGEXEdgeCases:
             strike_price=24000, ce_gamma=0.0, pe_gamma=0.0,
             ce_oi=50000, pe_oi=40000,
         )
-        chain = OptionChainSnapshot(strikes=[strike], spot_price=24000)
+        chain = OptionChainSnapshot(strikes=[strike], spot_price=24000, oi_unit="CONTRACTS")
         result = calculate_gex(chain, spot=24000, lot_size=75)
         assert result.total_net_gex == pytest.approx(0.0)
+
+    def test_unknown_oi_unit_is_not_available(self):
+        """A feed whose OI unit is unknown gives no GEX, not a guess or a zero."""
+        from flinttrade_screener.gex import OI_UNIT_UNKNOWN, calculate_gex
+        chain = _make_chain()
+        chain.oi_unit = "UNKNOWN"
+        result = calculate_gex(chain, spot=24000, lot_size=75)
+        assert not result.available
+        assert result.unavailable_reason == OI_UNIT_UNKNOWN
+        assert result.total_call_gex is None
+        assert result.total_put_gex is None
+        assert result.total_net_gex is None
+        assert not result.is_long_gamma
+        assert not result.is_short_gamma
+        assert all(s.net_gex is None for s in result.strikes)
+        # The OI walls do not depend on the unit.
+        assert result.oi_walls
+        assert result.top_gamma_strikes == []
+
+    def test_default_snapshot_unit_is_unknown(self):
+        assert OptionChainSnapshot().oi_unit == "UNKNOWN"
+
+    def test_oi_in_units_needs_no_lot_size_multiplier(self):
+        """OI already in units is not multiplied by the lot size again."""
+        from flinttrade_screener.gex import calculate_gex
+        contracts = _make_chain()
+        units = _make_chain()
+        units.oi_unit = "UNITS"
+        for s in units.strikes:
+            s.ce_oi *= 75
+            s.pe_oi *= 75
+        a = calculate_gex(contracts, spot=24000, lot_size=75)
+        b = calculate_gex(units, spot=24000, lot_size=75)
+        assert b.total_net_gex == pytest.approx(a.total_net_gex, rel=1e-12)

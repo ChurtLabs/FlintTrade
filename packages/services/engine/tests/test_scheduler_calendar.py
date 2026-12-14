@@ -287,18 +287,16 @@ def test_muhurat_2026_fo_window_is_open_without_a_broker_calendar() -> None:
     assert not scheduler.session_active("NFO", at=datetime(2026, 11, 8, 18, 30, tzinfo=IST))
 
 
-def test_missing_muhurat_record_fails_closed(monkeypatch) -> None:
+def test_missing_muhurat_record_fails_closed() -> None:
+    """A weekend with no special-session record has no session at all."""
     from flinttrade_engine.scheduler import TimeScheduler
 
-    monkeypatch.setattr(
-        "flinttrade_engine.market_hours.is_special_session",
-        lambda *_args, **_kwargs: None,
-    )
     scheduler = TimeScheduler()
-    assert scheduler.get_market_session("NFO", on=date(2026, 11, 8)) is None
+    # Sunday 15 Nov 2026 carries no special-session record.
+    assert scheduler.get_market_session("NFO", on=date(2026, 11, 15)) is None
     assert not scheduler.session_active(
         "NFO",
-        at=datetime(2026, 11, 8, 15, 0, tzinfo=IST),
+        at=datetime(2026, 11, 15, 15, 0, tzinfo=IST),
     )
 
 

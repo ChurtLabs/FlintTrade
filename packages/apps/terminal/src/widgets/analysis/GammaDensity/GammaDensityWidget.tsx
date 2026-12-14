@@ -129,6 +129,20 @@ function getThemeColor(varName: string, fallback: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(varName).trim() || fallback;
 }
 
+/** Display text for the backend's "not available" codes (codes stay codes until here). */
+const UNAVAILABLE_TEXT: Record<string, string> = {
+  OI_UNIT_UNKNOWN: "the broker feed does not say whether open interest is in contracts or units",
+  NO_LOT_SIZE: "no lot size is known for this contract",
+  NO_STRIKES: "the option chain has no usable strikes",
+  RATE_NOT_SET: "the 91-day T-bill rate is not set",
+  RATE_INVALID: "the 91-day T-bill rate setting is not valid",
+  FORWARD_UNAVAILABLE: "no forward price could be taken from the chain",
+};
+
+function unavailableText(reason: string | null | undefined): string {
+  return (reason && UNAVAILABLE_TEXT[reason]) || "this chain cannot give an answer";
+}
+
 function fmtGEX(v: number): string {
   const abs = Math.abs(v);
   const sign = v < 0 ? "-" : "+";
@@ -289,8 +303,11 @@ function GammaDensityWidget(props: WidgetProps) {
     const xMax = Math.max(...strikes);
     const yMax = Math.max(
       1,
-      ...rows.map((r) => Math.max(r.density_intraday, r.density_expiry)),
+      ...rows.map((r) => Math.max(r.density_intraday ?? 0, r.density_expiry)),
     ) * 1.1;
+    const intradayRows = rows.flatMap((r) =>
+      r.density_intraday === null ? [] : [{ strike: r.strike, density: r.density_intraday }],
+    );
     const tickEvery = Math.max(1, Math.ceil(rows.length / 5));
     return {
       xDomain: [xMin, xMax] as const,
@@ -304,12 +321,14 @@ function GammaDensityWidget(props: WidgetProps) {
           color: "#f59e0b",
           points: rows.map((r) => ({ x: r.strike, y: r.density_expiry, label: `${INR.format(r.strike)} · to-expiry ${r.density_expiry.toFixed(0)}` })),
         },
-        {
-          id: "intraday",
-          label: "Intraday",
-          color: "#0ea5e9",
-          points: rows.map((r) => ({ x: r.strike, y: r.density_intraday, label: `${INR.format(r.strike)} · intraday ${r.density_intraday.toFixed(0)}` })),
-        },
+        ...(intradayRows.length
+          ? [{
+              id: "intraday",
+              label: "Intraday",
+              color: "#0ea5e9",
+              points: intradayRows.map((r) => ({ x: r.strike, y: r.density, label: `${INR.format(r.strike)} · intraday ${r.density.toFixed(0)}` })),
+            }]
+          : []),
       ],
     };
   }, [densityData, view]);
@@ -333,7 +352,7 @@ function GammaDensityWidget(props: WidgetProps) {
     areaLayout: Partial<Layout>;
   }>(() => {
     const empty = { barData: [], areaData: [], barLayout: {}, areaLayout: {} };
-    if (view !== "exposure" || !exposureData.strikes.length) return empty;
+    if (view !== "exposure" || exposureData.available === false || !exposureData.strikes.length) return empty;
 
     const strikes = exposureData.strikes.map((s) => s.strike);
     const callGex = exposureData.strikes.map((s) => s.call_gex);
@@ -394,8 +413,8 @@ function GammaDensityWidget(props: WidgetProps) {
     };
 
     // Net GEX — split into above-zero (green) and below-zero (red) fills.
-    const positiveY = netGex.map((v) => (v >= 0 ? v : 0));
-    const negativeY = netGex.map((v) => (v < 0 ? v : 0));
+    const positiveY = netGex.map((v) => (v !== null && v >= 0 ? v : 0));
+    const negativeY = netGex.map((v) => (v !== null && v < 0 ? v : 0));
 
     const areaData: Data[] = [
       {
@@ -450,6 +469,8 @@ function GammaDensityWidget(props: WidgetProps) {
   }, [exposureData, view]);
 
   const dealerIsLong = exposureData.dealer_zone?.toLowerCase().includes("long") ?? false;
+  const totalNetGex = exposureData.net_gex;
+  const exposureAvailable = exposureData.available !== false && totalNetGex !== null;
   const hasExposureStrikes = exposureData.strikes.length > 0;
 
   const subtitle = isDensityView
@@ -548,7 +569,11 @@ function GammaDensityWidget(props: WidgetProps) {
           <div className="flex-1 min-h-0">
             <div className="flex items-center gap-4 mb-1 text-xxs">
               <span className="flex items-center gap-1.5"><span className="w-3 h-2 rounded bg-amber-500 inline-block" /><span className="text-text-muted">To Expiry</span></span>
-              <span className="flex items-center gap-1.5"><span className="w-3 h-2 rounded bg-sky-500 inline-block" /><span className="text-text-muted">Intraday</span></span>
+              {chartState.series.some((line) => line.id === "intraday") ? (
+                <span className="flex items-center gap-1.5"><span className="w-3 h-2 rounded bg-sky-500 inline-block" /><span className="text-text-muted">Intraday</span></span>
+              ) : (
+                <span className="text-text-muted">Intraday not available: {unavailableText(densityData.intraday_unavailable_reason)}</span>
+              )}
               <span className="flex items-center gap-1.5"><span className="w-3 h-2 rounded border border-green-500 inline-block" /><span className="text-text-muted">±1σ zone</span></span>
             </div>
             <div className="rounded-md border border-border-default bg-surface-card/40 p-2">
@@ -572,7 +597,11 @@ function GammaDensityWidget(props: WidgetProps) {
         ) : (
           <div className="flex-1 flex items-center justify-center text-text-muted">No density data</div>
         )
-      ) : hasExposureStrikes ? (
+      ) : !exposureAvailable ? (
+        <div className="flex-1 flex items-center justify-center text-text-muted text-center px-4">
+          GEX not available: {unavailableText(exposureData.unavailable_reason)}
+        </div>
+      ) : hasExposureStrikes && totalNetGex !== null ? (
         <div className="flex-1 min-h-0 flex flex-col">
           {/* Call GEX vs Put GEX per strike */}
           <div className="flex-1 min-h-0">
@@ -588,8 +617,8 @@ function GammaDensityWidget(props: WidgetProps) {
           <div className="flex-none bg-surface-card border-t border-border-default px-3 py-1.5 flex items-center gap-4 flex-wrap">
             <div className="flex items-center gap-1.5">
               <span className="text-text-muted uppercase tracking-wide">Net GEX</span>
-              <span className={`font-mono tabular-nums font-semibold ${exposureData.net_gex >= 0 ? "text-profit" : "text-loss"}`}>
-                {fmtGEX(exposureData.net_gex)}
+              <span className={`font-mono tabular-nums font-semibold ${totalNetGex >= 0 ? "text-profit" : "text-loss"}`}>
+                {fmtGEX(totalNetGex)}
               </span>
             </div>
 

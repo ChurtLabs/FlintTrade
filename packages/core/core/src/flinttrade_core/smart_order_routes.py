@@ -236,7 +236,7 @@ class GatedChildExecutor:
                 if reason:
                     raise SmartRouteAbort(reason)
             try:
-                from flinttrade_engine.market_hours import symbol_expiry_context  # noqa: PLC0415
+                from flinttrade_engine.sessions import symbol_expiry_context  # noqa: PLC0415
 
                 admission = portfolio_state.admission_for(0)
                 results = self._safety.check_order(
@@ -669,7 +669,7 @@ def start_smart_route() -> tuple[Any, int]:
             }
         ), 503
     try:
-        from flinttrade_engine.market_hours import symbol_expiry_context  # noqa: PLC0415
+        from flinttrade_engine.sessions import symbol_expiry_context  # noqa: PLC0415
 
         admission = portfolio_state.admission_for(0)
         parent_results = safety.check_order(

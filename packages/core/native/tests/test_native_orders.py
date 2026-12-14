@@ -1,11 +1,11 @@
-"""The Rust order maths give today's Python answers over the golden vectors.
+"""The Rust order maths give the recorded answers over the golden vectors.
 
-Inputs come from ``crates/core/tests/vectors/orders/`` (recorded by
-``scripts/record_core_vectors/orders.py``); every answer is checked against
-the live Python function, not only the recorded one, so a Python change that
-was not re-recorded shows up here too.
+Inputs and answers come from ``crates/core/tests/vectors/orders/``, recorded
+from the Python copies before they were deleted. Every caller now reaches
+these functions through ``flinttrade_native``, so the vectors are the record
+of what the Python answered.
 
-Where the Rust refuses an input the Python guesses at (an unknown exchange, a
+Where the Rust refuses an input the Python guessed at (an unknown exchange, a
 derivative symbol that spells neither an option nor a future, a quantity the
 freeze or lot size cannot vouch for), the test names the case and checks the
 refusal code. Those cases are rows in the known-failures register in
@@ -23,15 +23,13 @@ from typing import Any
 
 import flinttrade_native._native as native
 import pytest
-from flinttrade_core import index_expiry, indian_charges
 from flinttrade_core import order_rules as rules
-from flinttrade_engine import qty_freeze
-from flinttrade_gateway import reconciliation
-from flinttrade_screener import lot_sizes
 
 pytestmark = pytest.mark.unit
 
-VECTORS = Path(__file__).resolve().parents[4] / "crates" / "core" / "tests" / "vectors" / "orders"
+ROOT = Path(__file__).resolve().parents[4]
+VECTORS = ROOT / "crates" / "core" / "tests" / "vectors" / "orders"
+TABLES = ROOT / "packages" / "core" / "core" / "src" / "flinttrade_core" / "data"
 
 
 @cache
@@ -44,59 +42,54 @@ def _code(error: ValueError) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Tables: the embedded copies hold what the Python holds
+# Tables: the embedded copies hold what the recorded answers need
 # ---------------------------------------------------------------------------
 
 
-def test_freeze_tables_match_the_python() -> None:
+def test_freeze_tables_hold_the_index_limits() -> None:
     tables = native.freeze_tables()
-    assert tables["nse_index"] == qty_freeze._NSE_INDEX_FREEZE
-    assert tables["bse_index_options"] == qty_freeze._BSE_OPTION_FREEZE
-    assert tables["bse_index_futures"] == qty_freeze._BSE_FUTURE_FREEZE
+    assert set(tables) == {"nse_index", "bse_index_options", "bse_index_futures"}
+    for case in _vectors("freeze.json")["resolve"]:
+        if case["broker_freeze_qty"] is None and case["freeze"] is not None:
+            assert native.freeze_quantity(case["symbol"], None) == case["freeze"], case
 
 
-def test_lot_table_matches_the_static_python_table() -> None:
-    expected = {
-        symbol: lot
-        for symbol, lot in lot_sizes.FALLBACK_LOT_SIZES.items()
-        if symbol not in lot_sizes._MASTER_UNDERLYINGS
-    }
-    assert native.lot_sizes() == expected
+def test_lot_table_answers_the_recorded_lookups() -> None:
+    table = native.lot_sizes()
+    for case in _vectors("lots.json")["lookups"]:
+        assert table.get(case["symbol"].strip().upper()) == case["lot_size"], case
 
 
-def test_expiry_weekdays_match_the_python() -> None:
-    assert native.expiry_weekdays() == index_expiry.EXPIRY_WEEKDAY_BY_EXCHANGE
+def test_expiry_weekdays_match_the_recording() -> None:
+    assert native.expiry_weekdays() == _vectors("expiry.json")["weekdays"]
 
 
-def test_charge_rates_match_the_python() -> None:
-    def as_text(rate: indian_charges.ChargeRate) -> dict[str, str | None]:
-        return {
-            "exchange": rate.exchange,
-            "segment": rate.segment,
-            "component": rate.component,
-            "side": rate.side,
-            "basis": rate.basis,
-            "rate": str(rate.rate),
-            "per_contract_inr": str(rate.per_contract_inr),
-            "effective_from": rate.effective_from.isoformat(),
-            "effective_to": rate.effective_to.isoformat() if rate.effective_to else None,
-            "citation": rate.citation,
-        }
-
+def test_charge_rates_match_the_shared_table() -> None:
+    table = json.loads((TABLES / "indian_charges.json").read_text(encoding="utf-8"))["rates"]
     rust = native.charges_rates()
-    python = [as_text(rate) for rate in indian_charges.load_rates()]
-    assert len(rust) == len(python)
-    for found, expected in zip(rust, python, strict=True):
+    assert len(rust) == len(table)
+    for found, expected in zip(rust, table, strict=True):
+        for key in ("exchange", "segment", "component", "side", "basis", "citation", "effective_from"):
+            assert found[key] == str(expected[key]), (key, expected)
+        assert found["effective_to"] == expected.get("effective_to")
         # Same values; the Rust may write a rate with fewer trailing zeros.
-        assert {**found, "rate": None, "per_contract_inr": None} == {**expected, "rate": None, "per_contract_inr": None}
-        assert Decimal(found["rate"]) == Decimal(expected["rate"])
-        assert Decimal(found["per_contract_inr"]) == Decimal(expected["per_contract_inr"])
+        assert Decimal(found["rate"]) == Decimal(str(expected["rate"]))
+        assert Decimal(found["per_contract_inr"]) == Decimal(str(expected["per_contract_inr"]))
 
 
-def test_status_aliases_match_the_python() -> None:
-    assert dict(native.order_status_aliases()) == reconciliation._ORDER_STATUS_ALIASES
+def test_charge_rate_lookup_picks_the_row_in_force() -> None:
+    sebi = native.charges_rate("ANY", "any", "sebi", "buy", "2026-12-14")
+    assert sebi is not None and Decimal(sebi["rate"]) == Decimal("0.000001")
+    stt = native.charges_rate("NSE", "equity_options", "stt", "sell", "2026-12-14")
+    assert stt is not None and stt["segment"] == "equity_options"
+    with pytest.raises(ValueError, match="unknown_exchange"):
+        native.charges_rate("CDS", "any", "sebi", "buy", "2026-12-14")
+
+
+def test_status_codes_cover_the_recorded_answers() -> None:
     codes = dict(native.order_status_codes())
-    assert set(reconciliation._ORDER_STATUS_ALIASES.values()) <= set(codes)
+    assert {case["status"] for case in _vectors("status.json")["cases"]} <= set(codes)
+    assert set(dict(native.order_status_aliases()).values()) <= set(codes)
     assert {code for code, terminal in codes.items() if terminal} == {
         "COMPLETE",
         "CANCELLED",
@@ -106,8 +99,9 @@ def test_status_aliases_match_the_python() -> None:
     }
 
 
-def test_rule_ids_match_the_python_table() -> None:
-    assert native.order_rule_ids() == [row.id for row in rules.load_rules()]
+def test_rule_ids_match_the_table() -> None:
+    table = json.loads((TABLES / "order_rules.json").read_text(encoding="utf-8"))
+    assert native.order_rule_ids() == [row["id"] for row in table["rules"]]
 
 
 # ---------------------------------------------------------------------------
@@ -167,21 +161,22 @@ def _evaluate(facts: dict[str, Any], on: str) -> list[dict[str, str]]:
 
 
 @pytest.mark.parametrize("section", ["cases", "extra_cases"])
-def test_rules_match_the_python(section: str) -> None:
+def test_rules_match_the_recording(section: str) -> None:
     cases = _vectors("rules.json")[section]
     if section == "cases":
         assert len(cases) == 37
     for case in cases:
-        python = rules.results_payload(
+        # Through the order_rules adapter every caller uses, and straight.
+        adapter = rules.results_payload(
             rules.evaluate(rules.facts_from_order(case["order"], **case["context"]), on=date.fromisoformat(case["on"]))
         )
-        assert _evaluate(case["facts"], case["on"]) == python == case["expected"], case["name"]
+        assert _evaluate(case["facts"], case["on"]) == adapter == case["expected"], case["name"]
 
 
-def test_stop_loss_limits_match_the_python() -> None:
+def test_stop_loss_limits_match_the_recording() -> None:
     for case in _vectors("rules.json")["stop_loss_limits"]:
         extra = {key: case[key] for key in ("broker", "product") if key in case}
-        python = rules.stop_loss_limit_price(
+        adapter = rules.stop_loss_limit_price(
             case["symbol"],
             case["exchange"],
             case["exit_action"],
@@ -199,13 +194,13 @@ def test_stop_loss_limits_match_the_python() -> None:
             tick=case["tick"],
             **extra,
         )
-        assert rust == str(python), case
+        assert rust == str(adapter) == case["limit"], case
 
 
-def test_market_price_caps_match_the_python() -> None:
+def test_market_price_caps_match_the_recording() -> None:
     for case in _vectors("rules.json")["market_price_caps"]:
-        python = rules.market_price_cap(Decimal(case["reference"]), case["action"])
-        assert native.order_market_price_cap(case["reference"], case["action"]) == str(python)
+        adapter = rules.market_price_cap(Decimal(case["reference"]), case["action"])
+        assert native.order_market_price_cap(case["reference"], case["action"]) == str(adapter) == case["cap"]
 
 
 FAIL_CLOSED_KINDS = {("RELIANCE", "NFO"), ("", "NFO"), ("NIFTY", "NSE_INDEX")}
@@ -214,18 +209,17 @@ FAIL_CLOSED_KINDS = {("RELIANCE", "NFO"), ("", "NFO"), ("NIFTY", "NSE_INDEX")}
 def test_instrument_kinds_match_or_fail_closed() -> None:
     for case in _vectors("rules.json")["classify"]:
         symbol, exchange = case["symbol"], case["exchange"]
-        python = rules.instrument_kind(symbol, exchange)
         if (symbol, exchange) in FAIL_CLOSED_KINDS:
             with pytest.raises(ValueError) as refused:
                 native.order_instrument_kind(symbol, exchange)
             assert _code(refused.value) in {"unknown_instrument", "quote_only"}
         else:
-            assert native.order_instrument_kind(symbol, exchange) == python
+            assert native.order_instrument_kind(symbol, exchange) == case["kind"]
 
 
 def test_order_types_match_or_fail_closed() -> None:
     for case in _vectors("rules.json")["order_types"]:
-        python = rules.normalise_order_type(case["raw"])
+        python = case["normalised"]
         if python in {"MARKET", "LIMIT", "SL", "SL-M"}:
             assert native.order_normalise_type(case["raw"]) == python
         else:
@@ -233,9 +227,9 @@ def test_order_types_match_or_fail_closed() -> None:
                 native.order_normalise_type(case["raw"])
 
 
-def test_exit_open_quantities_match_the_python() -> None:
+def test_exit_open_quantities_match_the_recording() -> None:
     for case in _vectors("rules.json")["exit_open_quantities"]:
-        python = rules.exit_open_quantity(case["net_quantity"], case["action"])
+        python = case["open_quantity"]
         side = case["action"].upper()
         if side in {"BUY", "SELL"}:
             assert native.order_exit_open_quantity(case["net_quantity"], side) == python
@@ -275,30 +269,22 @@ def test_tick_rounding_refuses_a_bad_tick(tick: str, code: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _breakdown(result: indian_charges.ChargeBreakdown) -> dict[str, str]:
-    return {
-        "stt": str(result.stt),
-        "exchange_charges": str(result.exchange_charges),
-        "exchange": result.exchange_label.removesuffix(" transaction"),
-        "sebi_fee": str(result.sebi_fee),
-        "stamp_duty": str(result.stamp_duty),
-        "gst": str(result.gst),
-        "brokerage": str(result.brokerage),
-        "total": str(result.total),
-    }
+def _recorded(expected: dict[str, str]) -> dict[str, str]:
+    found = {key: value for key, value in expected.items() if key != "exchange_label"}
+    found["exchange"] = expected["exchange_label"].removesuffix(" transaction")
+    return found
 
 
-def test_charge_legs_match_the_python() -> None:
+def _same_money(rust: dict[str, str], expected: dict[str, str]) -> bool:
+    recorded = _recorded(expected)
+    return rust.keys() == recorded.keys() and all(
+        rust[key] == recorded[key] if key == "exchange" else Decimal(rust[key]) == Decimal(recorded[key])
+        for key in recorded
+    )
+
+
+def test_charge_legs_match_the_recording() -> None:
     for case in _vectors("charges.json")["legs"]:
-        python = indian_charges.calculate_leg(
-            exchange=case["exchange"],
-            segment=case["segment"],
-            trade_value=Decimal(case["trade_value"]),
-            is_buy=case["is_buy"],
-            on=date.fromisoformat(case["on"]),
-            brokerage=Decimal(case["brokerage"]),
-            contracts=case["contracts"],
-        )
         rust = native.charges_leg(
             case["exchange"],
             case["segment"],
@@ -308,7 +294,7 @@ def test_charge_legs_match_the_python() -> None:
             brokerage=case["brokerage"],
             contracts=case["contracts"],
         )
-        assert rust == _breakdown(python), case
+        assert _same_money(rust, case["expected"]), case
 
 
 # Python falls back to NSE rates or equity futures for these; Rust refuses.
@@ -324,7 +310,7 @@ FAIL_CLOSED_FILLS = {
 def test_fill_classification_matches_or_fails_closed() -> None:
     for case in _vectors("charges.json")["classify"]:
         key = (case["symbol"], case["exchange"])
-        python = indian_charges.classify_fill(case["symbol"], case["exchange"], case["product"])
+        python = (case["rate_exchange"], case["segment"])
         if key in FAIL_CLOSED_FILLS:
             with pytest.raises(ValueError) as refused:
                 native.charges_classify_fill(case["symbol"], case["exchange"], case["product"])
@@ -350,26 +336,24 @@ def test_practice_fills_match_or_fail_closed() -> None:
                 native.charges_practice_fill(*args)
             assert _code(refused.value) == FAIL_CLOSED_FILLS[key]
             continue
-        python = indian_charges.estimate_practice_fill(
-            symbol=case["symbol"],
-            exchange=case["exchange"],
-            product=case["product"],
-            action=case["action"],
-            quantity=case["quantity"],
-            price=Decimal(case["price"]),
-            on=date.fromisoformat(case["on"]),
-        )
-        assert native.charges_practice_fill(*args) == _breakdown(python), case
+        assert _same_money(native.charges_practice_fill(*args), case["expected"]), case
 
 
-def test_exercise_stt_matches_the_python() -> None:
+def test_exercise_stt_matches_the_recording() -> None:
     for case in _vectors("charges.json")["exercise_stt"]:
-        python = indian_charges.option_exercise_stt(
-            segment=case["segment"],
-            settlement_value=Decimal(case["settlement_value"]),
-            on=date.fromisoformat(case["on"]),
+        rust = native.charges_exercise_stt(case["segment"], case["settlement_value"], case["on"])
+        assert Decimal(rust) == Decimal(case["stt"]), case
+
+
+def test_break_even_points_match_the_recording() -> None:
+    for case in _vectors("charges.json")["break_even"]:
+        rust = native.charges_break_even(
+            case["statutory_round_trip"], case["spread"], case["brokerage"], case["lot_size"]
         )
-        assert native.charges_exercise_stt(case["segment"], case["settlement_value"], case["on"]) == str(python)
+        # The Python divided to 28 significant digits; compare to 20 places.
+        assert round(Decimal(rust), 20) == round(Decimal(case["points"]), 20), case
+    with pytest.raises(ValueError, match="invalid_lot_size"):
+        native.charges_break_even("1", "1", "1", 0)
 
 
 # ---------------------------------------------------------------------------
@@ -377,32 +361,28 @@ def test_exercise_stt_matches_the_python() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_freeze_quantities_match_the_python() -> None:
+def test_freeze_quantities_match_the_recording() -> None:
     freeze = _vectors("freeze.json")
     for case in freeze["resolve"]:
-        python = qty_freeze.resolve_freeze_quantity(case["symbol"], case["broker_freeze_qty"])
-        assert native.freeze_quantity(case["symbol"], case["broker_freeze_qty"]) == python
+        assert native.freeze_quantity(case["symbol"], case["broker_freeze_qty"]) == case["freeze"], case
     for case in freeze["placeable"]:
-        python = qty_freeze.max_placeable_quantity(case["symbol"], case["lot_size"] or 0, case["broker_freeze_qty"])
-        assert native.freeze_max_placeable(case["symbol"], case["lot_size"], case["broker_freeze_qty"]) == python
+        found = native.freeze_max_placeable(case["symbol"], case["lot_size"], case["broker_freeze_qty"])
+        assert found == case["placeable"], case
 
 
-def test_freeze_slices_match_the_python() -> None:
+def test_freeze_slices_match_the_recording() -> None:
     for case in _vectors("freeze.json")["slices"]:
-        python = qty_freeze.slice_order_quantities(
-            case["symbol"], case["quantity"], case["lot_size"] or 0, case["broker_freeze_qty"]
-        )
         try:
             rust = native.freeze_slices(case["symbol"], case["quantity"], case["lot_size"], case["broker_freeze_qty"])
         except ValueError:
-            # The Python answers [] for anything it cannot slice.
+            # The Python answered [] for anything it could not slice.
             rust = []
-        assert rust == python, case
+        assert rust == case["slices"], case
         if rust:
             assert sum(rust) == case["quantity"]
 
 
-# The Python lets these through without knowing the quantity is valid. An
+# The Python let these through without knowing the quantity was valid. An
 # unknown freeze passes on stock F&O, as in the Python, until NSE's freeze
 # file is loaded daily; it is refused on every other contract.
 FAIL_CLOSED_ADMISSION = {"not_positive", "lot_unknown", "freeze_unknown"}
@@ -411,23 +391,18 @@ FAIL_CLOSED_ADMISSION = {"not_positive", "lot_unknown", "freeze_unknown"}
 def test_quantity_admission_matches_or_fails_closed() -> None:
     for case in _vectors("freeze.json")["admission"]:
         symbol, quantity, lot, broker = case["symbol"], case["quantity"], case["lot_size"], case["broker_freeze_qty"]
-        python = qty_freeze.quantity_admission_refusal(symbol, "", quantity, lot_size=lot, broker_freeze_qty=broker)
         rust = native.freeze_admit(symbol, quantity, lot, broker)
         if rust is not None and rust[0] == "freeze_unknown":
             assert native.freeze_contract_underlying(symbol) != "stock", case
-        if python is None:
+        if case["outcome"] == "allow":
             assert rust is None or rust[0] in FAIL_CLOSED_ADMISSION, case
-        elif rust is not None and rust[0] == "over_max":
-            assert python == qty_freeze.over_max_refusal(symbol, rust[1]), case
         else:
-            assert rust is not None and rust[0] == "lot_multiple", case
-            assert python == qty_freeze.lot_multiple_refusal(rust[1]), case
+            assert rust == (case["outcome"], case["value"]), case
 
 
 def test_stock_contracts_pass_without_a_known_freeze() -> None:
     assert native.freeze_contract_underlying("RELIANCE26DEC261500CE") == "stock"
     assert native.freeze_admit("RELIANCE26DEC261500CE", 500, 500, None) is None
-    assert qty_freeze.quantity_admission_refusal("RELIANCE26DEC261500CE", "", 500, lot_size=500) is None
     for symbol, underlying in [("SENSEX", "other"), ("BSEPOWER26DECFUT", "index"), ("CRUDEOIL26DECFUT", "other")]:
         assert native.freeze_contract_underlying(symbol) == underlying, symbol
         assert native.freeze_admit(symbol, 100, 100, None) == ("freeze_unknown", None), symbol
@@ -478,16 +453,7 @@ def test_commodity_futures_may_price_below_zero() -> None:
 
 def test_stt_is_rounded_per_fill_to_the_paisa() -> None:
     def stt(value: str) -> str:
-        rust = native.charges_leg("NSE", "equity_intraday", value, "SELL", "2026-12-14")
-        python = indian_charges.calculate_leg(
-            exchange="NSE",
-            segment="equity_intraday",
-            trade_value=Decimal(value),
-            is_buy=False,
-            on=date(2026, 12, 14),
-        )
-        assert rust["stt"] == str(python.stt), value
-        return rust["stt"]
+        return native.charges_leg("NSE", "equity_intraday", value, "SELL", "2026-12-14")["stt"]
 
     # Half a paisa rounds up, per fill: two fills of 20 owe 2 paise, one of 40 owes 1.
     assert stt("20") == "0.01"
@@ -495,21 +461,16 @@ def test_stt_is_rounded_per_fill_to_the_paisa() -> None:
     assert stt("40") == "0.01"
 
 
-def test_lot_lookups_match_the_python() -> None:
+def test_lot_lookups_match_the_recording() -> None:
     for case in _vectors("lots.json")["lookups"]:
-        assert native.lot_size(case["symbol"]) == lot_sizes.get_lot_size_sync(case["symbol"])
+        assert native.lot_size(case["symbol"]) == case["lot_size"], case
 
 
-def test_contract_expiry_dates_match_the_python() -> None:
+def test_contract_expiry_dates_match_the_recording() -> None:
     for case in _vectors("expiry.json")["contract_expiry"]:
-        python = index_expiry.contract_expiry_date(case["expiry"], case["exchange"])
-        rust = native.contract_expiry_date(case["expiry"], case["exchange"])
-        assert rust == (python.isoformat() if python else None), case
+        assert native.contract_expiry_date(case["expiry"], case["exchange"]) == case["date"], case
 
 
-def test_order_statuses_match_the_python() -> None:
+def test_order_statuses_match_the_recording() -> None:
     for case in _vectors("status.json")["cases"]:
-        python = reconciliation.normalise_order_status(
-            case["raw"], quantity=case["quantity"], filled_quantity=case["filled_quantity"]
-        )
-        assert native.order_status(case["raw"], case["quantity"], case["filled_quantity"]) == python, case
+        assert native.order_status(case["raw"], case["quantity"], case["filled_quantity"]) == case["status"], case

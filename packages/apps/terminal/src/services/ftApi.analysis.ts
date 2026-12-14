@@ -263,7 +263,9 @@ function normaliseGammaDensityData(value: unknown): ProvenancedGammaDensityData 
       ce_oi: requireGammaInteger(strike.ce_oi, `strike row ${index} ce_oi`),
       pe_oi: requireGammaInteger(strike.pe_oi, `strike row ${index} pe_oi`),
       iv: requireGammaNumber(strike.iv, `strike row ${index} iv`, Number.MIN_VALUE),
-      density_intraday: requireGammaNumber(strike.density_intraday, `strike row ${index} density_intraday`, 0),
+      density_intraday: strike.density_intraday === null
+        ? null
+        : requireGammaNumber(strike.density_intraday, `strike row ${index} density_intraday`, 0),
       density_expiry: requireGammaNumber(strike.density_expiry, `strike row ${index} density_expiry`, 0),
     };
   });
@@ -288,6 +290,9 @@ function normaliseGammaDensityData(value: unknown): ProvenancedGammaDensityData 
     dte_days: requireGammaNumber(row.dte_days, "dte_days", Number.MIN_VALUE),
     peak_intraday_strike: peakIntraday,
     peak_expiry_strike: peakExpiry,
+    ...(typeof row.intraday_unavailable_reason === "string"
+      ? { intraday_unavailable_reason: row.intraday_unavailable_reason }
+      : {}),
     intraday_band: normaliseGammaBand(row.intraday_band, "intraday", spot),
     expiry_band: normaliseGammaBand(row.expiry_band, "expiry", spot),
     strikes,

@@ -4,6 +4,7 @@ version = "0.0.1"
 description = "5-layer safety system, order router, scheduler, strategy registry, position sizer, sandbox executor"
 requires-python = ">=3.14"
 dependencies = [
+    "flinttrade-native",
     "flinttrade-core",
     "flinttrade-data",
     "pydantic==2.14.1",
@@ -11,6 +12,9 @@ dependencies = [
     "duckdb==2.0.1",
     "watchdog==6.0.0",
 ]
+
+[tool.uv.sources]
+flinttrade-native = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]

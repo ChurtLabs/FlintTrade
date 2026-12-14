@@ -296,10 +296,14 @@ class TestMarketHours:
         assert "MCX" in result.reason
         assert "Market closed" in result.reason
 
-    def test_market_hours_dict_has_all_tradeable(self):
-        from flinttrade_engine.safety import MARKET_HOURS, _TRADEABLE_EXCHANGES
+    def test_every_tradeable_exchange_has_session_hours(self):
+        from flinttrade_engine.safety import _TRADEABLE_EXCHANGES
+        from flinttrade_engine.sessions import admit_session
+
+        noon = datetime(2026, 12, 8, 12, 0, tzinfo=IST)
         for exch in _TRADEABLE_EXCHANGES:
-            assert exch in MARKET_HOURS, f"{exch} missing from MARKET_HOURS"
+            reason = admit_session(exch, noon).reason
+            assert reason in {"within_hours", "always_open"}, f"{exch} missing from the session rules"
 
 
 # ======================================================================

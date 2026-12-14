@@ -146,7 +146,7 @@ GLOBAL_INDEX = { name = "Foreign + IFSC Indices (reference feed)", hours = "24/7
 
 # NSE and BSE equity derivatives hours by session date (IST, both dates
 # inclusive). These are labels. Order admission, the scheduler, Practice and the
-# terminal clock read the same windows from market_hours.py and nseSession.ts,
+# terminal clock read the same windows from flinttrade_native (Rust session rules) and nseSession.ts,
 # always for the date being traded or simulated.
 [[exchanges.fno_sessions]]
 until = "2026-08-02"

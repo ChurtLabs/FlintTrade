@@ -11,7 +11,7 @@ use rust_decimal::Decimal;
 use rust_decimal::prelude::ToPrimitive;
 use serde::{Deserialize, Serialize};
 
-use crate::contract::{ContractError, Fault, price, price_nullable};
+use crate::contract::{ContractError, Fault, price, price_nullable, price_opt};
 
 /// One strike of the OI profile.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,9 +55,10 @@ pub struct OiProfile {
     /// At-the-money strike.
     #[serde(with = "price")]
     pub atm_strike: Decimal,
-    /// Max-pain strike.
-    #[serde(with = "price")]
-    pub max_pain_strike: Decimal,
+    /// Max-pain strike; `null` when max pain cannot be worked out (no OI, no
+    /// lot size, or OI in units the route cannot tell).
+    #[serde(with = "price_opt")]
+    pub max_pain_strike: Option<Decimal>,
     /// Strikes, nearest the money when the request windowed them.
     pub strikes: Vec<OiStrike>,
     /// Call OI over the whole chain.
@@ -166,6 +167,16 @@ mod tests {
             let strike: OiStrike = parse(text).unwrap();
             assert_eq!(to_json(&strike), text);
         }
+    }
+
+    #[test]
+    fn max_pain_may_be_null_but_must_be_present() {
+        let text = r#"{"underlying":"NIFTY","expiry":"26DEC2026","spot_price":24000,"atm_strike":24000,"max_pain_strike":null,"strikes":[],"total_ce_oi":0,"total_pe_oi":0,"pcr":null}"#;
+        let profile: OiProfile = parse(text).unwrap();
+        assert_eq!(profile.max_pain_strike, None);
+        assert_eq!(to_json(&profile), text);
+        let missing = text.replace(r#""max_pain_strike":null,"#, "");
+        assert!(parse::<OiProfile>(&missing).is_err());
     }
 
     #[test]

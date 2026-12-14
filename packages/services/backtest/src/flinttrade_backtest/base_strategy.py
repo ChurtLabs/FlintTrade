@@ -78,144 +78,49 @@ Signal = StrategySignal
 
 
 class _IndicatorProxy:
-    """Thin wrapper that resolves indicator functions at call time.
+    """Indicator helpers for strategies: FlintTrade's Rust core.
 
-    Prefers ``packages.indicators`` (TA-Lib / Numba), falls back to the
-    lightweight pure-Python implementations in ``strategies.py``.
+    Each method is the matching helper in ``strategies._indicators`` (standard
+    definitions; NaN while an indicator has too little history), resolved at
+    call time so this module does not import the strategies package.
     """
 
     @staticmethod
     def ema(values: list[float], period: int) -> list[float]:
-        """Exponential Moving Average.
+        """Exponential Moving Average, seeded with the SMA of the first ``period`` values."""
+        from .strategies import _indicators  # noqa: PLC0415
 
-        Args:
-            values: Price series (newest last).
-            period: EMA period.
-
-        Returns:
-            EMA series of the same length.
-        """
-        try:
-            from flinttrade_indicators import ema as _ema  # type: ignore[import]
-            return list(_ema(values, period))
-        except ImportError:
-            pass
-        # Pure-Python fallback
-        if len(values) < period:
-            return [0.0] * len(values)
-        k = 2.0 / (period + 1)
-        result = [0.0] * len(values)
-        result[period - 1] = sum(values[:period]) / period
-        for i in range(period, len(values)):
-            result[i] = values[i] * k + result[i - 1] * (1 - k)
-        return result
+        return _indicators.ema(values, period)
 
     @staticmethod
     def sma(values: list[float], period: int) -> list[float]:
-        """Simple Moving Average.
+        """Simple Moving Average."""
+        from .strategies import _indicators  # noqa: PLC0415
 
-        Args:
-            values: Price series.
-            period: SMA period.
-
-        Returns:
-            SMA series; values before ``period`` are 0.0.
-        """
-        result = [0.0] * len(values)
-        for i in range(period - 1, len(values)):
-            result[i] = sum(values[i - period + 1 : i + 1]) / period
-        return result
+        return _indicators.sma(values, period)
 
     @staticmethod
     def rsi(values: list[float], period: int = 14) -> list[float]:
-        """Relative Strength Index.
+        """Wilder's Relative Strength Index."""
+        from .strategies import _indicators  # noqa: PLC0415
 
-        Args:
-            values: Price series.
-            period: RSI period (default 14).
-
-        Returns:
-            RSI series; values before ``period`` are 0.0.
-        """
-        if len(values) < period + 1:
-            return [0.0] * len(values)
-        result = [0.0] * len(values)
-        gains, losses = [], []
-        for i in range(1, period + 1):
-            diff = values[i] - values[i - 1]
-            gains.append(max(0.0, diff))
-            losses.append(max(0.0, -diff))
-        avg_gain = sum(gains) / period
-        avg_loss = sum(losses) / period
-        for i in range(period, len(values)):
-            if i > period:
-                diff = values[i] - values[i - 1]
-                avg_gain = (avg_gain * (period - 1) + max(0.0, diff)) / period
-                avg_loss = (avg_loss * (period - 1) + max(0.0, -diff)) / period
-            rs = avg_gain / avg_loss if avg_loss > 0 else float("inf")
-            result[i] = 100 - 100 / (1 + rs)
-        return result
+        return _indicators.rsi(values, period)
 
     @staticmethod
-    def atr(
-        highs: list[float], lows: list[float], closes: list[float], period: int = 14
-    ) -> list[float]:
-        """Average True Range.
+    def atr(highs: list[float], lows: list[float], closes: list[float], period: int = 14) -> list[float]:
+        """Wilder's Average True Range."""
+        from .strategies import _indicators  # noqa: PLC0415
 
-        Args:
-            highs: Bar highs series.
-            lows: Bar lows series.
-            closes: Bar closes series.
-            period: ATR period (default 14).
-
-        Returns:
-            ATR series; values before ``period`` are 0.0.
-        """
-        if len(closes) < 2:
-            return [0.0] * len(closes)
-        trs = [0.0]
-        for i in range(1, len(closes)):
-            tr = max(
-                highs[i] - lows[i],
-                abs(highs[i] - closes[i - 1]),
-                abs(lows[i] - closes[i - 1]),
-            )
-            trs.append(tr)
-        result = [0.0] * len(closes)
-        if len(trs) >= period:
-            result[period - 1] = sum(trs[:period]) / period
-            for i in range(period, len(closes)):
-                result[i] = (result[i - 1] * (period - 1) + trs[i]) / period
-        return result
+        return _indicators.atr(highs, lows, closes, period)
 
     @staticmethod
     def bollinger_bands(
         values: list[float], period: int = 20, num_std: float = 2.0
     ) -> tuple[list[float], list[float], list[float]]:
-        """Bollinger Bands.
+        """Bollinger Bands (population deviation): ``(upper, middle, lower)``."""
+        from .strategies import _indicators  # noqa: PLC0415
 
-        Args:
-            values: Price series.
-            period: Lookback period (default 20).
-            num_std: Standard deviations for bands (default 2.0).
-
-        Returns:
-            Tuple of (upper, middle, lower) lists.
-        """
-        import math
-        n = len(values)
-        upper = [0.0] * n
-        middle = [0.0] * n
-        lower = [0.0] * n
-        for i in range(period - 1, n):
-            window = values[i - period + 1 : i + 1]
-            mean = sum(window) / period
-            variance = sum((v - mean) ** 2 for v in window) / period
-            std = math.sqrt(variance)
-            middle[i] = mean
-            upper[i] = mean + num_std * std
-            lower[i] = mean - num_std * std
-        return upper, middle, lower
+        return _indicators.bollinger_bands(values, period, num_std)
 
 
 # Global indicator instance — strategies access as ``self.indicators.ema(...)``

@@ -6,6 +6,7 @@ DO NOT RUN — written for pytest. All tests use synthetic data.
 from __future__ import annotations
 
 import json
+import math
 import os
 from typing import Any
 
@@ -439,6 +440,28 @@ class TestDataConnector:
         issues = validate_bars(bars)
         assert any("open" in i for i in issues)
 
+    def test_validate_bars_refuses_a_close_outside_the_range(self):
+        from flinttrade_backtest.data_connector import validate_bars
+        bars = [{"timestamp": "2025-01-01", "open": 95, "high": 100, "low": 90, "close": 100.5, "volume": 100}]
+        assert any("range" in i for i in validate_bars(bars))
+
+    def test_validate_bars_refuses_repeated_and_backward_times(self):
+        from flinttrade_backtest.data_connector import validate_bars
+        bar = {"open": 95, "high": 100, "low": 90, "close": 96, "volume": 100}
+        repeated = [{"timestamp": "2025-01-01T09:15:00+05:30", **bar}, {"timestamp": "2025-01-01T03:45:00Z", **bar}]
+        assert any("not ascending" in i for i in validate_bars(repeated))
+        ordered = [{"timestamp": "2025-01-01 09:15:00", **bar}, {"timestamp": "2025-01-01T09:20:00+05:30", **bar}]
+        assert validate_bars(ordered) == []
+
+    def test_normalize_bar_lets_a_commodity_future_price_below_zero(self):
+        import pytest
+
+        from flinttrade_backtest.data_connector import normalize_bar
+        raw = {"timestamp": "2020-04-20", "open": -10, "high": 5, "low": -40, "close": -37.63, "volume": 100}
+        assert normalize_bar({**raw, "exchange": "MCX", "symbol": "CRUDEOIL19MAY20FUT"})["close"] == -37.63
+        with pytest.raises(ValueError, match="positive"):
+            normalize_bar(raw)
+
     def test_validate_bars_high_less_than_low(self):
         from flinttrade_backtest.data_connector import validate_bars
         bars = [{"timestamp": "2025-01-01", "open": 100, "high": 90, "low": 100, "close": 95, "volume": 100}]
@@ -551,7 +574,9 @@ class TestStrategies:
         values = [1.0, 2.0, 3.0, 4.0, 5.0]
         result = ema(values, 3)
         assert len(result) == 5
-        assert result[-1] > result[0]
+        # Seeded with the SMA of the first three values; NaN before that.
+        assert all(math.isnan(v) for v in result[:2])
+        assert result[2:] == pytest.approx([2.0, 3.0, 4.0])
 
     def test_indicator_sma(self):
         from flinttrade_backtest.strategies import sma

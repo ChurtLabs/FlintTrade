@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from typing import Any
 
+import flinttrade_native
 from flask import Blueprint, jsonify, request
 
 from .chart_prefs import ChartPreferences
@@ -63,6 +65,17 @@ def _load_payload(user_id: str) -> dict[str, Any]:
     }
 
 
+def _answer(user_id: str) -> tuple[Any, int]:
+    """Answer with the stored preferences, written by the Rust core's chart
+    preferences contract (``flinttrade_native.chart_parse``)."""
+    try:
+        data = json.loads(flinttrade_native.chart_parse("preferences", json.dumps(_load_payload(user_id))))
+    except ValueError as exc:
+        logger.warning("Stored chart preferences refused by the chart contract: %s", exc)
+        return jsonify({"status": "error", "message": "chart preferences could not be read"}), 500
+    return jsonify({"status": "success", "data": data}), 200
+
+
 def _as_dict(value: Any, field: str) -> tuple[dict[str, Any] | None, tuple[Any, int] | None]:
     if value is None:
         return None, None
@@ -92,7 +105,7 @@ def chart_preferences() -> tuple[Any, int]:
     prefs = _store()
 
     if request.method == "GET":
-        return jsonify({"status": "success", "data": _load_payload(user_id)}), 200
+        return _answer(user_id)
 
     body = request.get_json(silent=True)
     if not isinstance(body, dict):
@@ -148,4 +161,4 @@ def chart_preferences() -> tuple[Any, int]:
     if not any(key in body for key in handled_keys):
         prefs.save_layout(user_id, "default", body)
 
-    return jsonify({"status": "success", "data": _load_payload(user_id)}), 200
+    return _answer(user_id)

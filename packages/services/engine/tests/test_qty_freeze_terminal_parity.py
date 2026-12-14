@@ -1,8 +1,9 @@
-"""The terminal's freeze tables must equal the engine's, which the order path enforces."""
+"""The terminal's freeze tables must equal the Rust core's, which the order path enforces."""
 
 import re
 from pathlib import Path
 
+import flinttrade_native._native as native
 import pytest
 
 from flinttrade_engine import qty_freeze
@@ -20,13 +21,13 @@ def _terminal_table(name: str) -> dict[str, int]:
 @pytest.mark.parametrize(
     ("terminal", "engine"),
     [
-        ("NSE_INDEX_FREEZE_QUANTITY", qty_freeze._NSE_INDEX_FREEZE),
-        ("BSE_OPTION_FREEZE_QUANTITY", qty_freeze._BSE_OPTION_FREEZE),
-        ("BSE_FUTURE_FREEZE_QUANTITY", qty_freeze._BSE_FUTURE_FREEZE),
+        ("NSE_INDEX_FREEZE_QUANTITY", "nse_index"),
+        ("BSE_OPTION_FREEZE_QUANTITY", "bse_index_options"),
+        ("BSE_FUTURE_FREEZE_QUANTITY", "bse_index_futures"),
     ],
 )
-def test_terminal_freeze_table_matches_the_engine(terminal: str, engine: dict[str, int]) -> None:
-    assert _terminal_table(terminal) == engine
+def test_terminal_freeze_table_matches_the_engine(terminal: str, engine: str) -> None:
+    assert _terminal_table(terminal) == native.freeze_tables()[engine]
 
 
 @pytest.mark.unit

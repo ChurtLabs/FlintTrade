@@ -1149,7 +1149,7 @@ def _market_calendar() -> Any:
 
 def _expiry_context(order: Any) -> tuple[str, ...] | None:
     """Expiry dates for admission: the date written on the contract symbol."""
-    from flinttrade_engine.market_hours import symbol_expiry_context  # noqa: PLC0415
+    from flinttrade_engine.sessions import symbol_expiry_context  # noqa: PLC0415
 
     return symbol_expiry_context(getattr(order, "symbol", None))
 

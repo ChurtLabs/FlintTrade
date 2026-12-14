@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 import math
-import re
 import struct
 import time
 from datetime import date, datetime, timedelta, timezone
@@ -20,66 +19,63 @@ from types import SimpleNamespace
 from typing import Any, Callable
 
 from flinttrade_core.broker_read_port import BrokerReadResponseInvalid
+from flinttrade_gateway.brokers._native_map import (
+    EXCHANGES,
+    ORDER_TYPES,
+    PRODUCTS,
+    SIDES,
+    VALIDITIES,
+    BrokerValueRefused,
+    mapped_one,
+    outbound_table,
+    read_value,
+)
 from flinttrade_gateway.json_evidence import copy_json_evidence
 
-# Canonical order type -> Dhan order_type.
-ORDER_TYPE_MAP = {
-    "MARKET": "MARKET",
-    "LIMIT": "LIMIT",
-    "SL": "STOP_LOSS",
-    "SLM": "STOP_LOSS_MARKET",
-}
+BROKER = "dhan"
 
-# Canonical product -> Dhan productType. Note Dhan uses INTRADAY/MARGIN (not
-# MIS/NRML); MTF is equity-only (never F&O/commodity/currency — see the skill's
-# Product-Type Rules).
-PRODUCT_MAP = {
-    "MIS": "INTRADAY",
-    "CNC": "CNC",
-    "NRML": "MARGIN",
-    "MTF": "MTF",
-}
+# The code tables below come from the Rust core (``flinttrade_core::brokers::dhan``)
+# through ``flinttrade_native.broker_map``; this module keeps the dictionary
+# shape payload builders already use.
+
+# Canonical order type -> Dhan order_type. The key for SL-M is "SLM", the
+# spelling :func:`_norm_pricetype` produces.
+ORDER_TYPE_MAP = outbound_table(
+    BROKER,
+    "to_order_type",
+    ORDER_TYPES,
+    key=lambda code: "SLM" if code == "SL-M" else code,
+)
+
+# Canonical product -> Dhan productType (INTRADAY/MARGIN, not MIS/NRML).
+PRODUCT_MAP = outbound_table(BROKER, "to_product", PRODUCTS)
 
 # Canonical validity -> Dhan validity. GTT maps to Dhan's "forever order" family.
-VALIDITY_MAP = {
-    "DAY": "DAY",
-    "IOC": "IOC",
-    "GTT": "FOREVER",
-}
+VALIDITY_MAP = outbound_table(BROKER, "to_validity", VALIDITIES)
 
 # Canonical transaction side -> Dhan transaction_type.
-SIDE_MAP = {
-    "BUY": "BUY",
-    "SELL": "SELL",
-}
+SIDE_MAP = outbound_table(BROKER, "to_side", SIDES)
 
-# Canonical exchange -> Dhan exchange_segment. Dhan collapses cash/derivative/
-# currency/commodity/index into segment codes (NSE_EQ, NSE_FNO, MCX_COMM, IDX_I …).
-EXCHANGE_SEGMENT_MAP = {
-    "NSE": "NSE_EQ",
-    "BSE": "BSE_EQ",
-    "NFO": "NSE_FNO",
-    "BFO": "BSE_FNO",
-    "CDS": "NSE_CURRENCY",
-    "BCD": "BSE_CURRENCY",
-    "MCX": "MCX_COMM",
-    "NSE_INDEX": "IDX_I",
-    "BSE_INDEX": "IDX_I",
-}
+# Canonical exchange -> Dhan exchange_segment (NSE_EQ, NSE_FNO, MCX_COMM, IDX_I ...).
+EXCHANGE_SEGMENT_MAP = outbound_table(BROKER, "to_exchange", EXCHANGES)
 
-# Index underlying -> (security_id, segment). The security master is the
-# authoritative source; this is a fast-path index for the common underlyings
-# (skill "Instrument Resolution Rules"). Treat as a cache, not the source of truth.
-INDEX_SECURITY_IDS = {
-    "NIFTY": ("13", "IDX_I"),
-    "NIFTY 50": ("13", "IDX_I"),
-    "BANKNIFTY": ("25", "IDX_I"),
-    "BANK NIFTY": ("25", "IDX_I"),
-    "FINNIFTY": ("27", "IDX_I"),
-    "MIDCPNIFTY": ("442", "IDX_I"),
-    "SENSEX": ("51", "IDX_I"),
-}
-INDEX_SYMBOLS = frozenset({*INDEX_SECURITY_IDS, "BANKEX"})
+# Dhan has no fixed index security id for BANKEX; it is still an index name.
+_INDEX_WITHOUT_FIXED_ID = frozenset({"BANKEX"})
+
+
+def index_security_id(name: str) -> str:
+    """Dhan's fixed security id for an index underlying, or ``""`` when none.
+
+    The security master is the authoritative source; this is the fast path for
+    the common underlyings (``NIFTY``, ``NIFTY 50``, ``BANKNIFTY`` ...).
+    """
+    return mapped_one(BROKER, "index_security_id", str(name).strip().upper())
+
+
+def is_index_symbol(name: str) -> bool:
+    """Whether *name* is an index underlying Dhan trades derivatives on."""
+    key = str(name).strip().upper()
+    return bool(index_security_id(key)) or key in _INDEX_WITHOUT_FIXED_ID
 
 
 def to_dhan_segment(exchange: str) -> str:
@@ -98,33 +94,49 @@ def to_dhan_segment(exchange: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Reverse maps (Dhan -> canonical) for response parsing
+# Dhan -> canonical, for response parsing. Reads are case-insensitive: the value
+# is upper-cased before the Rust table sees it. A value the table does not know
+# raises BrokerValueRefused (a DataError) with a stable code; blank stays blank.
 # ---------------------------------------------------------------------------
 
-SEGMENT_TO_EXCHANGE = {
-    "NSE_EQ": "NSE",
-    "BSE_EQ": "BSE",
-    "NSE_FNO": "NFO",
-    "BSE_FNO": "BFO",
-    "NSE_CURRENCY": "CDS",
-    "BSE_CURRENCY": "BCD",
-    "MCX_COMM": "MCX",
-    "IDX_I": "NSE_INDEX",
-}
-DHAN_TO_ORDER_TYPE = {
-    "MARKET": "MARKET",
-    "LIMIT": "LIMIT",
-    "STOP_LOSS": "SL",
-    "STOP_LOSS_MARKET": "SL-M",
-}
-DHAN_TO_PRODUCT = {
-    "INTRADAY": "MIS",
-    "CNC": "CNC",
-    "MARGIN": "NRML",
-    "MTF": "MTF",
-    "CO": "MIS",
-    "BO": "MIS",
-}
+
+def _read(op: str, value: object) -> str:
+    """Map a Dhan value read from an answer, ignoring its case."""
+    return read_value(BROKER, op, "" if value is None else str(value).upper())
+
+
+def exchange_from_segment(segment: object) -> str:
+    """Canonical exchange for a Dhan ``exchangeSegment`` (``IDX_I`` is refused)."""
+    return _read("from_exchange", segment)
+
+
+def side_from_dhan(side: object) -> str:
+    """Canonical side for a Dhan ``transactionType``."""
+    return _read("from_side", side)
+
+
+def exchange_from_segment_or_code(value: object) -> str:
+    """Canonical exchange for a Dhan segment, or a FlintTrade exchange Dhan trades.
+
+    Some Dhan answers (holdings) and internal callers name the exchange itself
+    (``NSE``) rather than a segment (``NSE_EQ``). A FlintTrade code Dhan has a
+    segment for is kept; anything else goes to the Rust segment read, which
+    refuses it.
+    """
+    text = "" if value is None else str(value).strip().upper()
+    if text in EXCHANGE_SEGMENT_MAP:
+        return text
+    return exchange_from_segment(text)
+
+
+def order_type_from_dhan(order_type: object) -> str:
+    """Canonical order type for a Dhan ``orderType``."""
+    return _read("from_order_type", order_type)
+
+
+def product_from_dhan(product: object) -> str:
+    """Canonical product for a Dhan ``productType`` (CO and BO read as MIS)."""
+    return _read("from_product", product)
 
 
 class DhanMappingError(ValueError):
@@ -133,25 +145,21 @@ class DhanMappingError(ValueError):
 
 STATIC_IP_REJECTED = "Dhan rejected the order. Send it from your registered static IP."
 STATIC_IP_OR_SEGMENT = "Dhan rejected the order. Check static IP and segment activation."
-_IP_TEXT = re.compile(r"\bIP(?:v[46])?s?\b", re.IGNORECASE)
-_DH_9XX = re.compile(r"DH-9\d\d")
+_REJECTION_SENTENCES = {
+    "static_ip": STATIC_IP_REJECTED,
+    "static_ip_or_segment": STATIC_IP_OR_SEGMENT,
+}
 
 
 def dhan_rejection_reason(code: object, message: object) -> str | None:
     """Plain sentence for a Dhan API rejection, or ``None`` to show Dhan's text alone.
 
-    Any DH-9xx whose message names the IP is a static-IP rejection. A bare
-    DH-903 points at static IP or segment activation. A bare DH-905 is an
-    input error and gets no static-IP sentence.
+    The Rust core classifies the rejection: any DH-9xx whose message names the
+    IP is a static-IP rejection, a bare DH-903 points at static IP or segment
+    activation, and a bare DH-905 is an input error with no static-IP sentence.
     """
-    code_text = str(code or "").strip().upper()
-    if not _DH_9XX.fullmatch(code_text):
-        return None
-    if _IP_TEXT.search(str(message or "")):
-        return STATIC_IP_REJECTED
-    if code_text == "DH-903":
-        return STATIC_IP_OR_SEGMENT
-    return None
+    kind = mapped_one(BROKER, "rejection", "" if code is None else code, "" if message is None else message)
+    return _REJECTION_SENTENCES.get(kind)
 
 
 class DhanApiRejection(DhanMappingError):
@@ -1042,11 +1050,11 @@ def from_dhan_forever_order(d: dict[str, Any]) -> dict[str, Any]:
         "order_flag": order_flag,
         "symbol": _response_text_or_empty(d, "tradingSymbol"),
         "instrument_id": _response_text_or_empty(d, "securityId"),
-        "exchange": SEGMENT_TO_EXCHANGE.get(seg, seg),
-        "action": _response_text_or_empty(d, "transactionType"),
-        "pricetype": DHAN_TO_ORDER_TYPE.get(execution_type, execution_type),
+        "exchange": exchange_from_segment(seg),
+        "action": side_from_dhan(_response_text_or_empty(d, "transactionType")),
+        "pricetype": order_type_from_dhan(execution_type),
         "broker_order_type": order_type,
-        "product": DHAN_TO_PRODUCT.get(product, product),
+        "product": product_from_dhan(product),
         "broker_product": product,
         "leg_name": _response_text_or_empty(d, "legName"),
         "created_at": _response_text_or_empty(d, "createTime"),
@@ -1199,10 +1207,10 @@ def from_dhan_super_order(d: dict[str, Any]) -> dict[str, Any]:
         "status": _response_text_or_empty(d, "orderStatus"),
         "symbol": _response_text_or_empty(d, "tradingSymbol"),
         "instrument_id": _response_text_or_empty(d, "securityId"),
-        "exchange": SEGMENT_TO_EXCHANGE.get(seg, seg),
-        "action": _response_text_or_empty(d, "transactionType"),
-        "pricetype": DHAN_TO_ORDER_TYPE.get(order_type, order_type),
-        "product": DHAN_TO_PRODUCT.get(product, product),
+        "exchange": exchange_from_segment(seg),
+        "action": side_from_dhan(_response_text_or_empty(d, "transactionType")),
+        "pricetype": order_type_from_dhan(order_type),
+        "product": product_from_dhan(product),
         "legs": legs,
         "leg_details_valid": leg_details_valid,
         "option_type": option_type,
@@ -1502,7 +1510,7 @@ ORDER_UPDATE_PRODUCT = {
     "I": "MIS",
     "M": "NRML",
     "F": "MTF",
-    "V": "MIS",  # CO normalises to intraday, matching DHAN_TO_PRODUCT
+    "V": "MIS",  # CO normalises to intraday, as the Rust from_product does
     "B": "MIS",  # BO likewise
 }
 ORDER_UPDATE_SIDE = {"B": "BUY", "S": "SELL"}
@@ -1594,10 +1602,12 @@ def _option_contract_identity(d: dict[str, Any]) -> tuple[str, str, float | None
     trading_symbol = _response_text_or_empty(d, "tradingSymbol")
     symbol_parts = trading_symbol.split("-")
     symbol_option_type = symbol_parts[-1].upper() if symbol_parts else ""
-    option_type = {"CALL": "CE", "CE": "CE", "PUT": "PE", "PE": "PE"}.get(
-        raw_option_type or symbol_option_type,
-        "",
-    )
+    if raw_option_type:
+        # An option kind Dhan sends must be one Rust knows; FUT or XX is refused.
+        option_type = mapped_one(BROKER, "from_option_kind", raw_option_type)
+    else:
+        # No drvOptionType: only a CE/PE suffix on the trading symbol marks an option.
+        option_type = symbol_option_type if symbol_option_type in {"CE", "PE"} else ""
     underlying = ""
     if len(symbol_parts) >= 4 and symbol_parts[-1].upper() in {"CE", "PE"}:
         underlying = "-".join(symbol_parts[:-3])
@@ -1629,16 +1639,10 @@ def from_dhan_order(d: dict[str, Any]) -> dict[str, Any]:
         "status": _response_text_or_empty(d, "orderStatus"),
         "symbol": _response_text_or_empty(d, "tradingSymbol"),
         "instrument_id": _response_text_or_empty(d, "securityId"),
-        "exchange": SEGMENT_TO_EXCHANGE.get(seg, seg),
-        "action": _response_text_or_empty(d, "transactionType"),
-        "pricetype": DHAN_TO_ORDER_TYPE.get(
-            _response_text_or_empty(d, "orderType"),
-            _response_text_or_empty(d, "orderType"),
-        ),
-        "product": DHAN_TO_PRODUCT.get(
-            _response_text_or_empty(d, "productType"),
-            _response_text_or_empty(d, "productType"),
-        ),
+        "exchange": exchange_from_segment(seg),
+        "action": side_from_dhan(_response_text_or_empty(d, "transactionType")),
+        "pricetype": order_type_from_dhan(_response_text_or_empty(d, "orderType")),
+        "product": product_from_dhan(_response_text_or_empty(d, "productType")),
         "option_type": option_type,
         "expiry": expiry,
         "underlying": underlying,
@@ -1669,8 +1673,8 @@ def from_dhan_position(d: dict[str, Any]) -> dict[str, Any]:
     option_type, expiry, strike_price, underlying = _option_contract_identity(d)
     position = {
         "symbol": trading_symbol,
-        "exchange": SEGMENT_TO_EXCHANGE.get(seg, seg),
-        "product": DHAN_TO_PRODUCT.get(product, product),
+        "exchange": exchange_from_segment(seg),
+        "product": product_from_dhan(product),
         "quantity": net_quantity,
         "multiplier": d.get("multiplier"),
         "fx_rate": d.get("rbiReferenceRate", d.get("referenceRate")),
@@ -1777,7 +1781,7 @@ def from_dhan_holding(d: dict[str, Any]) -> dict[str, Any]:
     total_quantity = _response_number(d, "totalQty", required=True)
     holding = {
         "symbol": _response_text(d, "tradingSymbol", required=True),
-        "exchange": SEGMENT_TO_EXCHANGE.get(raw_exchange, raw_exchange),
+        "exchange": exchange_from_segment_or_code(raw_exchange),
         "quantity": total_quantity,
         "multiplier": d.get("multiplier"),
         "fx_rate": d.get("rbiReferenceRate", d.get("referenceRate")),
@@ -1786,7 +1790,7 @@ def from_dhan_holding(d: dict[str, Any]) -> dict[str, Any]:
     _put_present(holding, "instrument_id", _response_text(d, "securityId"))
     raw_product = _response_text(d, "productType")
     if raw_product is not _RESPONSE_MISSING:
-        holding["product"] = DHAN_TO_PRODUCT.get(raw_product, raw_product)
+        holding["product"] = product_from_dhan(raw_product)
     for field, source_fields in {
         "average_price": ("avgCostPrice",),
         "ltp": ("lastTradedPrice",),
@@ -1817,11 +1821,11 @@ def from_dhan_trade(d: dict[str, Any]) -> dict[str, Any]:
         "orderid": _response_text_or_empty(d, "orderId"),
         "symbol": _response_text_or_empty(d, "tradingSymbol"),
         "instrument_id": _response_text_or_empty(d, "securityId"),
-        "exchange": SEGMENT_TO_EXCHANGE.get(seg, seg),
-        "action": _response_text_or_empty(d, "transactionType"),
+        "exchange": exchange_from_segment(seg),
+        "action": side_from_dhan(_response_text_or_empty(d, "transactionType")),
         "quantity": _observed_number(d, "tradedQuantity", "quantity", required=True),
         "price": _observed_number(d, "tradedPrice", "price", required=True),
-        "product": DHAN_TO_PRODUCT.get(product, product),
+        "product": product_from_dhan(product),
         "timestamp": _response_text_or_empty(d, "exchangeTime", "createTime"),
         "multiplier": d.get("multiplier"),
         "fx_rate": d.get("rbiReferenceRate", d.get("referenceRate")),
@@ -2365,19 +2369,17 @@ SCRIP_MASTER_URLS = {
     "detailed": "https://images.dhan.co/api-data/api-scrip-master-detailed.csv",
 }
 
-# (EXCH_ID, SEGMENT letter) -> canonical exchange. Segment letters per
-# instruments.md: C currency, D derivatives, E equity, M commodity, I index.
-_SCRIP_EXCHANGE = {
-    ("NSE", "E"): "NSE",
-    ("NSE", "D"): "NFO",
-    ("NSE", "C"): "CDS",
-    ("NSE", "I"): "NSE_INDEX",
-    ("BSE", "E"): "BSE",
-    ("BSE", "D"): "BFO",
-    ("BSE", "C"): "BCD",
-    ("BSE", "I"): "BSE_INDEX",
-    ("MCX", "M"): "MCX",
-}
+def _scrip_exchange(exchange_id: str, segment: str) -> str | None:
+    """Canonical exchange for a scrip-master (EXCH_ID, SEGMENT letter), or ``None``.
+
+    Segment letters per instruments.md: C currency, D derivatives, E equity,
+    M commodity, I index. The pairs come from the Rust core; a pair it does not
+    know is not a tradable row here.
+    """
+    try:
+        return mapped_one(BROKER, "from_master_exchange", exchange_id, segment)
+    except BrokerValueRefused:
+        return None
 
 
 def _scrip_field(row: dict[str, Any], *names: str) -> str:
@@ -2500,7 +2502,7 @@ class _ScripMasterSecurityResolver:
 
         native_exchange = field("SEM_EXM_EXCH_ID", "EXCH_ID")
         native_segment = field("SEM_SEGMENT", "SEGMENT")
-        if _SCRIP_EXCHANGE.get((native_exchange, native_segment)) != exchange:
+        if _scrip_exchange(native_exchange, native_segment) != exchange:
             raise DhanMappingError("Dhan contract native exchange/segment mismatch")
         instrument = field("SEM_INSTRUMENT_NAME", "INSTRUMENT")
         expiry = field("SEM_EXPIRY_DATE", "SM_EXPIRY_DATE", required=exchange in {"NFO", "BFO"})
@@ -2625,7 +2627,7 @@ def reverse_security_id(
     """
     raw_security_id = str(security_id).strip()
     raw_exchange = str(exchange_segment).upper().strip()
-    exchange = SEGMENT_TO_EXCHANGE.get(raw_exchange, raw_exchange)
+    exchange = exchange_from_segment_or_code(raw_exchange)
     if not raw_security_id or not exchange:
         raise DhanMappingError("Dhan reverse security lookup needs security_id and exchange")
 
@@ -2714,7 +2716,7 @@ def build_security_resolver(
             continue
         exch = _scrip_field(row, "SEM_EXM_EXCH_ID", "EXCH_ID").upper()
         seg = _scrip_field(row, "SEM_SEGMENT", "SEGMENT").upper()[:1]
-        exchange = _SCRIP_EXCHANGE.get((exch, seg))
+        exchange = _scrip_exchange(exch, seg)
         if exchange is None:
             continue
         identity = _scrip_security_identity(row, sec_id, exchange)

@@ -2037,7 +2037,7 @@ class UpstoxAdapter(BrokerAdapter):
                 if not symbol:
                     # Fall back to the key itself ("SEGMENT|ISIN-or-name").
                     seg, _, name = key.partition("|")
-                    symbol, exchange = name or key, M.UPSTOX_TO_EXCHANGE.get(seg, seg)
+                    symbol, exchange = name or key, M.feed_exchange(seg)
                 yield TickEvent(
                     symbol=symbol,
                     exchange=exchange,

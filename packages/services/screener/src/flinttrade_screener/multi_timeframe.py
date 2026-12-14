@@ -45,11 +45,9 @@ from __future__ import annotations
 import logging
 import math
 
+import flinttrade_native
 import numpy as np
 from pydantic import BaseModel, Field
-
-from flinttrade_indicators.momentum import macd as _macd, rsi as _rsi
-from flinttrade_indicators.trend import ema as _ema
 
 logger = logging.getLogger("flinttrade.screener.multi_timeframe")
 
@@ -57,14 +55,14 @@ logger = logging.getLogger("flinttrade.screener.multi_timeframe")
 # Constants
 # ---------------------------------------------------------------------------
 
-_MIN_BARS: int = 30       # minimum bars required to produce any signal
-_EMA_FAST: int = 20       # fast EMA for trend & position check
-_EMA_SLOW: int = 50       # slow EMA for trend check
+_MIN_BARS: int = 30  # minimum bars required to produce any signal
+_EMA_FAST: int = 20  # fast EMA for trend & position check
+_EMA_SLOW: int = 50  # slow EMA for trend check
 _RSI_PERIOD: int = 14
 _MACD_FAST: int = 12
 _MACD_SLOW: int = 26
 _MACD_SIGNAL: int = 9
-_CONFLUENCE_THRESHOLD: float = 0.5   # fraction to declare overall direction
+_CONFLUENCE_THRESHOLD: float = 0.5  # fraction to declare overall direction
 
 
 # ---------------------------------------------------------------------------
@@ -85,7 +83,7 @@ class TimeframeSignal(BaseModel):
     """
 
     timeframe: str
-    trend: str        # "bullish" | "bearish" | "neutral"
+    trend: str  # "bullish" | "bearish" | "neutral"
     rsi: float
     macd_histogram: float
     ema_position: str  # "above" | "below"
@@ -159,7 +157,10 @@ class MultiTimeframeAnalyser:
             if len(bars) < _MIN_BARS:
                 logger.warning(
                     "Symbol %s, timeframe %s: only %d bars (min %d) — skipping",
-                    symbol, tf, len(bars), _MIN_BARS,
+                    symbol,
+                    tf,
+                    len(bars),
+                    _MIN_BARS,
                 )
                 continue
 
@@ -193,12 +194,13 @@ class MultiTimeframeAnalyser:
         Returns:
             TimeframeSignal for this timeframe.
         """
-        close = np.array([float(b["close"]) for b in bars], dtype=np.float64)
+        closes = [float(b["close"]) for b in bars]
+        close = np.array(closes, dtype=np.float64)
         n = len(close)
 
         # --- EMA20 & EMA50 (trend + position) ---
-        ema20_series = _ema(close, _EMA_FAST) if n >= _EMA_FAST else np.full(n, math.nan)
-        ema50_series = _ema(close, _EMA_SLOW) if n >= _EMA_SLOW else np.full(n, math.nan)
+        ema20_series = flinttrade_native.indicator("ema", closes, period=_EMA_FAST)["values"]
+        ema50_series = flinttrade_native.indicator("ema", closes, period=_EMA_SLOW)["values"]
 
         last_ema20 = self._last_valid(ema20_series)
         last_ema50 = self._last_valid(ema50_series)
@@ -210,7 +212,7 @@ class MultiTimeframeAnalyser:
         rsi_val = math.nan
         if n >= _RSI_PERIOD + 2:
             try:
-                rsi_series = _rsi(close, _RSI_PERIOD)
+                rsi_series = flinttrade_native.indicator("rsi", closes, period=_RSI_PERIOD)["values"]
                 rsi_val = self._last_valid(rsi_series)
             except Exception as exc:
                 logger.debug("RSI failed for %s: %s", timeframe, exc)
@@ -219,7 +221,9 @@ class MultiTimeframeAnalyser:
         macd_hist_val = math.nan
         if n >= _MACD_SLOW + _MACD_SIGNAL:
             try:
-                _, _, hist = _macd(close, _MACD_FAST, _MACD_SLOW, _MACD_SIGNAL)
+                hist = flinttrade_native.indicator(
+                    "macd", closes, fast=_MACD_FAST, slow=_MACD_SLOW, signal=_MACD_SIGNAL
+                )["histogram"]
                 macd_hist_val = self._last_valid(hist)
             except Exception as exc:
                 logger.debug("MACD failed for %s: %s", timeframe, exc)
@@ -246,19 +250,19 @@ class MultiTimeframeAnalyser:
         )
 
     @staticmethod
-    def _last_valid(arr: np.ndarray) -> float:
-        """Return the last non-NaN value in an array, or NaN if none.
+    def _last_valid(values: list[float]) -> float:
+        """Return the last finite value in a series, or NaN if none.
 
         Args:
-            arr: Numpy array, possibly containing NaN values.
+            values: Indicator values, NaN where there is too little history.
 
         Returns:
             Last finite float, or ``math.nan``.
         """
-        finite_mask = np.isfinite(arr)
-        if not np.any(finite_mask):
-            return math.nan
-        return float(arr[np.where(finite_mask)[0][-1]])
+        for value in reversed(values):
+            if math.isfinite(value):
+                return float(value)
+        return math.nan
 
     @staticmethod
     def _classify_trend(ema_fast: float, ema_slow: float) -> str:
@@ -315,7 +319,7 @@ class MultiTimeframeAnalyser:
         mean_px = float(np.mean(close))
         if mean_px <= 0.0:
             return 0.0
-        scale = mean_px * 0.005   # 0.5% of mean price
+        scale = mean_px * 0.005  # 0.5% of mean price
         return float(min(math.tanh(abs(macd_histogram) / scale), 1.0))
 
     @staticmethod
@@ -405,14 +409,16 @@ def make_sample_mtf_data(
             high = max(open_, close) + abs(rng.standard_normal()) * spread * 0.5
             low = min(open_, close) - abs(rng.standard_normal()) * spread * 0.5
             volume = rng.uniform(1_000, 50_000)
-            bars.append({
-                "timestamp": f"2025-01-{(i % 28) + 1:02d}T{(i % 24):02d}:00:00",
-                "open": round(open_, 2),
-                "high": round(high, 2),
-                "low": round(low, 2),
-                "close": round(close, 2),
-                "volume": round(volume, 0),
-            })
+            bars.append(
+                {
+                    "timestamp": f"2025-01-{(i % 28) + 1:02d}T{(i % 24):02d}:00:00",
+                    "open": round(open_, 2),
+                    "high": round(high, 2),
+                    "low": round(low, 2),
+                    "close": round(close, 2),
+                    "volume": round(volume, 0),
+                }
+            )
         result[tf] = bars
 
     return result

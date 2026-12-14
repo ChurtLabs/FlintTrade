@@ -2,9 +2,10 @@
 //!
 //! Every answer depends on the venue, the contract and the IST date, and
 //! every function takes the instant it is asked about: nothing here reads
-//! the clock. The rules are ported from today's Python
-//! (`flinttrade_engine.market_hours` and the scheduler's calendar), and
-//! golden vectors recorded from it keep the two in step.
+//! the clock. The rules were ported from the engine's Python market hours
+//! and the scheduler's calendar, which now call them through
+//! `flinttrade_native`; golden vectors recorded from the Python copy before
+//! the cut-over pin the answers.
 //!
 //! Dated changes:
 //!

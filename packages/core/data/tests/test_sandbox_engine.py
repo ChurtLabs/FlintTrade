@@ -269,7 +269,7 @@ class TestPlaceBuyOrder:
 
     def test_buy_order_rejected_when_insufficient_capital(self, engine: SandboxEngine) -> None:
         # Price * qty > initial_capital
-        result = engine.place_order("NIFTY", "NSE_INDEX", "BUY", 1000, 50_000.0)
+        result = engine.place_order("RELIANCE", "NSE", "BUY", 1000, 50_000.0)
         assert result["status"] == "REJECTED"
         assert "Insufficient capital" in result["message"]
 
@@ -615,6 +615,18 @@ class TestPracticeCharges:
         assert history[0]["net_pnl"] == pytest.approx(history[0]["gross_pnl"] - history[0]["charges"])
         assert engine.get_capital()["estimated_charges"] == pytest.approx(float(expected.total))
         assert engine.get_pnl()["net"] == pytest.approx(engine.get_pnl()["gross"] - engine.get_pnl()["charges"])
+
+    def test_a_fill_the_table_cannot_price_records_no_charges(self) -> None:
+        """A currency fill keeps no borrowed NSE charges, and shows no estimate."""
+        import json
+
+        from flinttrade_data.sandbox_engine import _charges_for_fill
+
+        total, payload = _charges_for_fill(
+            symbol="USDINR26DECFUT", exchange="CDS", product="NRML", action="BUY", quantity=1, price=84.0
+        )
+        assert total == 0.0
+        assert json.loads(payload) == {"unavailable": "unknown_exchange"}
 
     def test_practice_fill_uses_the_named_contracts_lot(
         self, engine: SandboxEngine, monkeypatch: pytest.MonkeyPatch

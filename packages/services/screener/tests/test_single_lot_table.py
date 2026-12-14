@@ -1,8 +1,9 @@
 """Guard: FlintTrade keeps exactly one built-in lot table.
 
 Contract sizes come from the instrument master where it lists a contract and
-from ``flinttrade_screener.lot_sizes.FALLBACK_LOT_SIZES`` otherwise. Every
-other module reads that lookup. A second hand-written table drifts (the old
+from ``flinttrade_screener.lot_sizes.FALLBACK_LOT_SIZES`` otherwise, which is
+the Rust core's static lot table (``flinttrade_native._native.lot_sizes``). Every other
+module reads that lookup. A second hand-written table drifts (the old
 option-chain copy fed the Greeks a stale FINNIFTY size), so these tests fail
 the moment one reappears.
 """
@@ -42,13 +43,27 @@ def _python_sources() -> list[Path]:
     ]
 
 
-def test_only_one_python_lot_table_literal() -> None:
+def test_no_python_lot_table_literal() -> None:
     found = []
     for path in _python_sources():
         text = path.read_text(encoding="utf-8", errors="ignore")
         for match in _LOT_TABLE_LITERAL.finditer(text):
             found.append(f"{path.relative_to(REPO_ROOT)}:{match.group('name')}")
-    assert found == ["packages/services/screener/src/flinttrade_screener/lot_sizes.py:FALLBACK_LOT_SIZES"]
+    assert found == []
+
+
+def test_fallback_lot_table_is_the_rust_table() -> None:
+    import flinttrade_native._native as native
+
+    from flinttrade_screener.lot_sizes import FALLBACK_LOT_SIZES
+
+    from flinttrade_screener.lot_sizes import _MASTER_UNDERLYINGS
+
+    table = dict(native.lot_sizes())
+    assert {key: value for key, value in FALLBACK_LOT_SIZES.items() if key not in table} == {
+        key: value for key, value in FALLBACK_LOT_SIZES.items() if key in _MASTER_UNDERLYINGS
+    }
+    assert all(FALLBACK_LOT_SIZES[key] == value for key, value in table.items())
 
 
 def test_option_chain_has_no_lot_table() -> None:

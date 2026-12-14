@@ -428,6 +428,23 @@ class BracketOrderService:
                 error=str(exc),
             )
 
+        # Price the stop-loss leg before anything is sent. The Rust core refuses
+        # a contract or tick it cannot read; finding that out after the entry
+        # fills would leave the position unprotected, so the bracket is refused
+        # here instead.
+        stop_limit: Decimal | None = None
+        if stoploss is not None:
+            try:
+                stop_limit = stop_loss_limit_price(symbol, exchange, exit_action, Decimal(str(stoploss)))
+            except ValueError as exc:
+                return BracketResult(
+                    success=False,
+                    bracket=None,
+                    message="Stop-loss limit price could not be set",
+                    error=str(exc),
+                    leg_outcomes=leg_outcomes(entry="absent", **{exit_leg: "absent"}),
+                )
+
         try:
             entry_order_id = self._place_leg(entry_order, principal)
         except BracketLegOutcomeUnknown as exc:
@@ -461,7 +478,7 @@ class BracketOrderService:
                     pricetype=PriceType.SL,
                     product=Product(product),
                     quantity=str(quantity),
-                    price=str(stop_loss_limit_price(symbol, exchange, exit_action, Decimal(str(stoploss)))),
+                    price=str(stop_limit),
                     trigger_price=str(stoploss),
                     strategy=strategy,
                 )
@@ -952,7 +969,7 @@ def build_gated_leg_dispatchers(app: Flask) -> tuple[PlaceLegFn, CancelLegFn]:
                 logger.error("Bracket portfolio safety state is unavailable: %s", type(exc).__name__)
                 raise BracketOrderError("Order safety state unavailable; no order was sent") from exc
 
-            from flinttrade_engine.market_hours import symbol_expiry_context  # noqa: PLC0415
+            from flinttrade_engine.sessions import symbol_expiry_context  # noqa: PLC0415
 
             admission = portfolio_state.admission_for(0)
             results = safety.check_order(

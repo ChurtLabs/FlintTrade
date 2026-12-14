@@ -9,9 +9,16 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 
+from flinttrade_native.options import options_max_pain
+
 from .option_chain import OptionChainSnapshot, StrikeData
 
 logger = logging.getLogger("flinttrade.screener.oi_analysis")
+
+MAX_PAIN_OI_UNIT_UNKNOWN = "OI_UNIT_UNKNOWN"
+MAX_PAIN_NO_LOT_SIZE = "NO_LOT_SIZE"
+MAX_PAIN_NO_OI = "NO_OPEN_INTEREST"
+MAX_PAIN_NOT_COMPUTABLE = "NOT_COMPUTABLE"
 
 
 @dataclass
@@ -45,12 +52,23 @@ class PCRResult:
 
 @dataclass
 class MaxPainResult:
-    """Max Pain calculation result."""
+    """Max Pain calculation result.
 
-    max_pain_strike: float = 0.0
-    total_loss_at_max_pain: float = 0.0
+    ``max_pain_strike`` and ``total_loss_at_max_pain`` are ``None`` when there
+    is no answer (an unknown open-interest unit, no lot size, no open
+    interest), with the code in ``unavailable_reason``. Losses are in price
+    times units of the underlying.
+    """
+
+    max_pain_strike: float | None = None
+    total_loss_at_max_pain: float | None = None
     # Loss at each strike for visualisation
     strike_losses: list[dict[str, float]] = field(default_factory=list)
+    unavailable_reason: str | None = None
+
+    @property
+    def available(self) -> bool:
+        return self.max_pain_strike is not None
 
 
 @dataclass
@@ -114,7 +132,7 @@ class OIAnalysis:
 
         oi = OIAnalysis()
         pcr = oi.pcr(snapshot)
-        max_pain = oi.max_pain(snapshot)
+        max_pain = oi.max_pain(snapshot, lot_size=65)
         sr = oi.support_resistance(snapshot)
     """
 
@@ -147,51 +165,38 @@ class OIAnalysis:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def max_pain(snapshot: OptionChainSnapshot) -> MaxPainResult:
-        """Calculate the Max Pain strike.
+    def max_pain(snapshot: OptionChainSnapshot, lot_size: int | None) -> MaxPainResult:
+        """Calculate the Max Pain strike with the native core.
 
-        Max Pain = strike where total loss for all option buyers is maximum.
-        At each hypothetical expiry price (each strike):
-        - CE buyer loss = max(0, strike - expiry) * OI for all CE strikes
-        - PE buyer loss = max(0, expiry - strike) * OI for all PE strikes
-        The strike with the MINIMUM total loss for writers (= max loss for buyers)
-        is the max pain point. Convention: the strike where total intrinsic
-        value payout by writers is minimized.
+        Max Pain is the strike where the intrinsic value owed to all option
+        holders at expiry is least, trying each listed strike as the
+        settlement price (ties go to the first strike in the chain). Open
+        interest is read in ``snapshot.oi_unit``; an unknown unit or a
+        missing lot size gives no answer rather than a guess.
         """
         strikes = snapshot.strikes
-        if not strikes or sum(s.ce_oi + s.pe_oi for s in strikes) <= 0:
-            return MaxPainResult()
-
-        strike_losses: list[dict[str, float]] = []
-        min_loss = float("inf")
-        max_pain_strike = 0.0
-
-        for candidate in strikes:
-            expiry_price = candidate.strike_price
-            total_loss = 0.0
-
-            for s in strikes:
-                # Call buyer intrinsic at expiry
-                ce_intrinsic = max(0, expiry_price - s.strike_price)
-                total_loss += ce_intrinsic * s.ce_oi
-
-                # Put buyer intrinsic at expiry
-                pe_intrinsic = max(0, s.strike_price - expiry_price)
-                total_loss += pe_intrinsic * s.pe_oi
-
-            strike_losses.append({
-                "strike": candidate.strike_price,
-                "total_loss": total_loss,
-            })
-
-            if total_loss < min_loss:
-                min_loss = total_loss
-                max_pain_strike = candidate.strike_price
-
+        if not strikes:
+            return MaxPainResult(unavailable_reason=MAX_PAIN_NO_OI)
+        if lot_size is None or lot_size <= 0:
+            return MaxPainResult(unavailable_reason=MAX_PAIN_NO_LOT_SIZE)
+        rows = [(s.strike_price, s.ce_oi, s.pe_oi) for s in strikes]
+        try:
+            pain = options_max_pain(rows, snapshot.oi_unit, lot_size)
+        except (OverflowError, ValueError):  # negative open interest, an unknown unit code
+            return MaxPainResult(unavailable_reason=MAX_PAIN_NOT_COMPUTABLE)
+        if pain is None:
+            if snapshot.oi_unit == "UNKNOWN":
+                return MaxPainResult(unavailable_reason=MAX_PAIN_OI_UNIT_UNKNOWN)
+            if sum(s.ce_oi + s.pe_oi for s in strikes) <= 0:
+                return MaxPainResult(unavailable_reason=MAX_PAIN_NO_OI)
+            return MaxPainResult(unavailable_reason=MAX_PAIN_NOT_COMPUTABLE)
         return MaxPainResult(
-            max_pain_strike=max_pain_strike,
-            total_loss_at_max_pain=min_loss,
-            strike_losses=strike_losses,
+            max_pain_strike=float(pain["strike"]),  # type: ignore[arg-type]
+            total_loss_at_max_pain=float(pain["payout"]),  # type: ignore[arg-type]
+            strike_losses=[
+                {"strike": strike, "total_loss": payout}
+                for strike, payout in pain["payouts"]  # type: ignore[attr-defined]
+            ],
         )
 
     # ------------------------------------------------------------------

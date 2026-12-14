@@ -16,6 +16,8 @@ import logging
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
+import flinttrade_native
+
 from flinttrade_core.broker_client import BrokerClient
 
 from .downloader import resolve_maybe_awaitable
@@ -74,11 +76,9 @@ class ExpiryInfo:
 
 def _parse_expiry_date(exp_str: str) -> date:
     """Parse historical and official native broker expiry strings to a date."""
-    from flinttrade_core.symbol_utils import parse_expiry
-
     text = str(exp_str or "").strip()
     try:
-        return parse_expiry(text, formats=("YYMMDD", "ISO"))
+        return date.fromisoformat(flinttrade_native.parse_expiry(text, ["YYMMDD", "ISO"]))
     except ValueError:
         try:
             return datetime.strptime(text.upper(), "%d-%b-%y").date()

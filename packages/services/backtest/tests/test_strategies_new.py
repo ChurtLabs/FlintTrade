@@ -107,12 +107,14 @@ class TestIndicators:
         vals = list(range(1, 21))  # 1..20
         result = ema(vals, 5)
         assert len(result) == 20
-        assert result[-1] > result[0]
+        assert result[4] == 3.0  # SMA of 1..5 seeds the EMA
+        assert result[-1] > result[4]
 
     def test_sma_period_larger_than_data(self):
         from flinttrade_backtest.strategies._indicators import sma
         result = sma([1.0, 2.0], 10)
-        assert result == [0.0, 0.0]
+        assert len(result) == 2
+        assert all(v != v for v in result)  # NaN: too little history
 
     def test_rsi_range(self):
         from flinttrade_backtest.strategies._indicators import rsi
@@ -120,7 +122,8 @@ class TestIndicators:
         random.seed(1)
         closes = [100.0 + random.uniform(-2, 2) for _ in range(50)]
         result = rsi(closes, 14)
-        assert all(0 <= v <= 100 for v in result)
+        assert all(v != v for v in result[:14])  # NaN during warm-up
+        assert all(0 <= v <= 100 for v in result[14:])
 
     def test_bollinger_bands_upper_above_lower(self):
         from flinttrade_backtest.strategies._indicators import bollinger_bands
@@ -133,10 +136,11 @@ class TestIndicators:
 
     def test_macd_histogram_zero_cross(self):
         from flinttrade_backtest.strategies._indicators import macd
-        # Rising then falling prices produce MACD sign change
-        closes = [float(i) for i in range(1, 80)] + [float(80 - i) for i in range(40)]
+        # Accelerating then falling prices produce a MACD sign change. (A
+        # straight ramp gives a flat MACD, so its histogram is exactly zero.)
+        closes = [i * i / 40 for i in range(1, 80)] + [156.0 - 3 * i for i in range(40)]
         _, _, hist = macd(closes, 12, 26, 9)
-        signs = [1 if h > 0 else -1 for h in hist if h != 0]
+        signs = [1 if h > 0 else -1 for h in hist if h == h and h != 0]
         assert 1 in signs and -1 in signs  # both positive and negative histogram
 
     def test_supertrend_returns_correct_length(self):

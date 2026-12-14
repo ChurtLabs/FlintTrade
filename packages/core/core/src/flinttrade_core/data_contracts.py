@@ -103,20 +103,53 @@ def finite_number(value: Any, field: str, *, positive: bool = False) -> float:
     return float(value)
 
 
-def validate_ohlcv(value: dict[str, Any]) -> dict[str, Any]:
-    """Validate one whole bar, never invent absent volume or open interest."""
-    result: dict[str, Any] = {"timestamp": timestamp(value.get("timestamp")).isoformat()}
-    for key in ("open", "high", "low", "close"):
-        result[key] = finite_number(value.get(key), key, positive=True)
-    if not result["low"] <= min(result["open"], result["close"]) <= max(result["open"], result["close"]) <= result["high"]:
-        raise DataIntegrityError("incoherent OHLC range")
-    for key in ("volume", "oi"):
+#: This contract's wording of each bar fault code.
+_BAR_FAULT_TEXT = {
+    "not_finite": "invalid OHLC, volume or oi value",
+    "price_not_positive": "non-positive price",
+    "high_below_low": "incoherent OHLC range",
+    "open_outside_range": "incoherent OHLC range",
+    "close_outside_range": "incoherent OHLC range",
+    "volume_negative": "negative volume",
+    "oi_negative": "negative oi",
+}
+
+
+def validate_ohlcv(value: dict[str, Any], *, exchange: str | None = None, symbol: str | None = None) -> dict[str, Any]:
+    """Validate one whole bar, never invent absent volume or open interest.
+
+    The bar check and the bar time follow the market-data filters
+    (``flinttrade_core.market_data``): a time without a zone is the IST wall
+    clock, and ``exchange`` and ``symbol``, when they name a commodity future,
+    let its prices be at or below zero.
+    """
+    from flinttrade_core import market_data  # noqa: PLC0415
+
+    raw_time = value.get("timestamp")
+    observed = market_data.parse_instant(raw_time) if type(raw_time) is str else None
+    if observed is None:
+        raise DataIntegrityError("invalid timestamp")
+    result: dict[str, Any] = {"timestamp": observed.astimezone(UTC).isoformat()}
+    for key in ("open", "high", "low", "close", "volume", "oi"):
         number = value.get(key)
-        if number is not None:
-            number = finite_number(number, key)
-            if number < 0:
-                raise DataIntegrityError(f"negative {key}")
-        result[key] = number
+        if number is None and key in ("volume", "oi"):
+            result[key] = None
+            continue
+        if type(number) not in (int, float):
+            raise DataIntegrityError(f"invalid {key}")
+        result[key] = float(number)
+    fault = market_data.bar_fault(
+        result["open"],
+        result["high"],
+        result["low"],
+        result["close"],
+        result["volume"],
+        result["oi"],
+        exchange=exchange,
+        symbol=symbol,
+    )
+    if fault is not None:
+        raise DataIntegrityError(_BAR_FAULT_TEXT[fault])
     published = value.get("published_at")
     result["published_at"] = None if published is None else timestamp(published).isoformat()
     return result

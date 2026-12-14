@@ -43,7 +43,7 @@ def richer_trade(**changes: object) -> dict[str, Any]:
     """
     return {
         "orderid": "OrderAa",
-        "symbol": "SYNTHETIC-OPTION",
+        "symbol": "RELIANCE26DEC1500CE",
         "instrument_id": "TokenAa",
         "exchange": "NFO",
         "action": "BUY",
@@ -614,7 +614,7 @@ def test_contract_revision_raw_tick_units_and_margin_meanings_survive(
         async def instrument_lot_sizes(self, session, request):
             return [
                 {
-                    "symbol": "SYNTHETIC-OPTION",
+                    "symbol": "RELIANCE26DEC1500CE",
                     "exchange": "NFO",
                     "instrument_id": "TokenAa",
                     "lot_size": 1,
@@ -642,13 +642,13 @@ def test_contract_revision_raw_tick_units_and_margin_meanings_survive(
             }
 
     handle = bound(ContractAdapter([]))
-    lot_request = LotSizeRequest("NFO", ("SYNTHETIC-OPTION",))
+    lot_request = LotSizeRequest("NFO", ("RELIANCE26DEC1500CE",))
     lots = asyncio.run(handle.port.lot_sizes(lot_request))
     assert isinstance(lots, BrokerReadSuccess)
     assert getattr(lots.value[0], "source_revision", None) == "synthetic-v1"
     assert lots.value[0].raw_tick_size == "5"
     assert lots.value[0].raw_tick_unit == "unknown"
-    margin_request = MarginRequest("SYNTHETIC-OPTION", "NFO", "SELL", "1", "NRML", "LIMIT", "12.5", "0")
+    margin_request = MarginRequest("RELIANCE26DEC1500CE", "NFO", "SELL", "1", "NRML", "LIMIT", "12.5", "0")
     margin = asyncio.run(handle.port.margin(margin_request))
     assert isinstance(margin, BrokerReadSuccess)
     assert margin.value.provider_additional_margin == "25"
@@ -678,7 +678,7 @@ def test_unique_fills_and_cumulative_high_water_are_not_added_twice(
     resource = adapter.native_records[0]["resources"][0]
     order = {
         "orderid": "OrderAa",
-        "symbol": "SYNTHETIC-OPTION",
+        "symbol": "RELIANCE26DEC1500CE",
         "exchange": "NFO",
         "product": "NRML",
         "action": "BUY",
@@ -723,7 +723,7 @@ def test_actual_base_adapter_history_and_ledger_are_observations_not_paid_alloca
         "orderId": "OrderAa",
         "exchangeOrderId": "ExchangeAa",
         "exchangeTradeId": "FillAa",
-        "tradingSymbol": "SYNTHETIC-OPTION",
+        "tradingSymbol": "RELIANCE26DEC1500CE",
         "securityId": "TokenAa",
         "exchangeSegment": "NSE_FNO",
         "productType": "MARGIN",
@@ -874,7 +874,7 @@ def test_empty_new_day_does_not_resolve_previous_possible_write(
         operation="place_order",
         request_context=handle.context[0],
         payload={
-            "symbol": "SYNTHETIC-OPTION",
+            "symbol": "RELIANCE26DEC1500CE",
             "exchange": "NFO",
             "product": "NRML",
             "action": "BUY",
@@ -1245,7 +1245,7 @@ def test_repaired_dhan_sdk_statement_coverage_reaches_canonical_owner(
         "orderId": "OrderAa",
         "exchangeTradeId": "FillAa",
         "exchangeOrderId": "ExchangeAa",
-        "tradingSymbol": "SYNTHETIC-OPTION",
+        "tradingSymbol": "RELIANCE26DEC1500CE",
         "securityId": "TokenAa",
         "exchangeSegment": "NSE_FNO",
         "productType": "MARGIN",
@@ -1326,7 +1326,7 @@ def test_repaired_kotak_sdk_day_coverage_and_empty_token_reach_canonical_owner(
         "exOrdId": "ExchangeAa",
         "actId": "NativeCase",
         "exSeg": "nse_fo",
-        "trdSym": "SYNTHETIC-OPTION",
+        "trdSym": "RELIANCE26DEC1500CE",
         "trnsTp": "B",
         "prod": "NRML",
         "rptTp": "fill",
@@ -1475,7 +1475,7 @@ def test_contract_and_margin_versions_survive_outage_and_restart(
         async def instrument_lot_sizes(self, session, request):
             return [
                 {
-                    "symbol": "SYNTHETIC-OPTION",
+                    "symbol": "RELIANCE26DEC1500CE",
                     "exchange": "NFO",
                     "instrument_id": "TokenAa",
                     "lot_size": 3,
@@ -1501,8 +1501,8 @@ def test_contract_and_margin_versions_survive_outage_and_restart(
         ledger.refresh_observations(
             handle.owner,
             handle.port,
-            lots=LotSizeRequest("NFO", ("SYNTHETIC-OPTION",)),
-            margin=MarginRequest("SYNTHETIC-OPTION", "NFO", "SELL", "3", "NRML", "LIMIT", "12.50", "0"),
+            lots=LotSizeRequest("NFO", ("RELIANCE26DEC1500CE",)),
+            margin=MarginRequest("RELIANCE26DEC1500CE", "NFO", "SELL", "3", "NRML", "LIMIT", "12.50", "0"),
         )
     )
     assert first.margins[0].estimate_kind == "provider_order_estimate"

@@ -541,7 +541,8 @@ def test_retraining_trains_on_sorted_unique_closed_bars_only(
         for index in range(40)
     ]
     duplicate = {**closed_bars[12], "close": 999.0}
-    forming = {**closed_bars[-1], "timestamp": (now - timedelta(minutes=2)).isoformat()}
+    # Bars open on the 5-minute grid from 09:15, so the 13:00 bar is still forming.
+    forming = {**closed_bars[-1], "timestamp": now.isoformat()}
     future = {**closed_bars[-1], "timestamp": (now + timedelta(minutes=5)).isoformat()}
     source_bars = [future, forming, *reversed(closed_bars), duplicate]
     train_calls = _install_train_stub(monkeypatch, test_accuracy=0.8)

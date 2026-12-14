@@ -1,26 +1,20 @@
-"""The Rust market-data filters against today's Python copies.
+"""The Rust market-data filters against the recorded vectors.
 
-The vectors in ``crates/core/tests/vectors/data`` were recorded by
-``scripts/record_core_vectors/data.py`` from the Python copies of each check.
-This test does two things over them:
-
-- runs the recorder again and checks today's Python still answers exactly
-  as recorded, so a change to a Python copy shows up here until the vectors
-  are recorded again;
-- asks the Rust bindings each question and checks they answer ``expect``,
-  which equals the strictest Python answer except on rows that name a
-  Known-failures register entry in ``docs/RUST.md`` under ``differs``.
+The vectors in ``crates/core/tests/vectors/data`` were recorded from the
+Python copies of each check before the callers moved to
+``flinttrade_native.data_*``; the recorder went with the copies. This test
+asks the Rust bindings each question and checks they answer ``expect``,
+which equals the strictest Python answer except on rows that name a
+Known-failures register entry in ``docs/RUST.md`` under ``differs``.
 """
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import math
 from decimal import Decimal
 from functools import cache
 from pathlib import Path
-from types import ModuleType
 from typing import Any
 
 import flinttrade_native
@@ -30,28 +24,12 @@ pytestmark = pytest.mark.unit
 
 ROOT = Path(__file__).resolve().parents[4]
 VECTORS = ROOT / "crates" / "core" / "tests" / "vectors" / "data"
-RECORDER = ROOT / "scripts" / "record_core_vectors" / "data.py"
 NAMES = ["bars", "sequence", "instants", "ticks", "live", "bar_ready", "grid", "daily"]
 
 
 @cache
 def _load(name: str) -> list[dict[str, Any]]:
     return json.loads((VECTORS / f"{name}.json").read_text(encoding="utf-8"))
-
-
-@cache
-def _recorder() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("record_core_vectors_data", RECORDER)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-@pytest.mark.parametrize("name", NAMES)
-def test_python_still_answers_as_recorded(name: str) -> None:
-    recorded = _recorder().__dict__[f"record_{name}"]()
-    assert json.loads(json.dumps(recorded)) == _load(name)
 
 
 def _register() -> str:
@@ -169,7 +147,7 @@ def test_daily() -> None:
         assert flinttrade_native.data_bar_open(row["at"], 86_400, "09:15") == row["expect"], row
 
 
-def test_limits_match_the_python_constants() -> None:
+def test_callers_read_the_native_limits() -> None:
     from flinttrade_data import tick_recorder
     from flinttrade_data._tick_contracts import MAX_SOURCE_CLOCK_SKEW_SECONDS
     from flinttrade_data.orderflow_aggregator import LIVE_TICK_FRESHNESS_SECONDS

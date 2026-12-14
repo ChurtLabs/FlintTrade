@@ -78,15 +78,20 @@ def test_exchange_segment_map_covers_orderable_exchanges_only() -> None:
 
 
 def test_scrip_segment_map_uses_nidx_bidx_for_indices() -> None:
-    assert m.SCRIP_SEGMENT_MAP["NSE_INDEX"] == "NIDX"
-    assert m.SCRIP_SEGMENT_MAP["BSE_INDEX"] == "BIDX"
-    assert m.SCRIP_SEGMENT_MAP["NFO"] == "NFO"
+    assert m.to_scrip_code("NSE_INDEX", "13") == "NIDX_13"
+    assert m.to_scrip_code("BSE_INDEX", "1") == "BIDX_1"
+    assert m.to_scrip_code("NFO", "35001") == "NFO_35001"
 
 
 def test_every_advertised_indmoney_exchange_has_a_scrip_mapping() -> None:
     """Drift guard: each exchange in BROKER_CATALOG must be quotable."""
     advertised = BROKER_CATALOG["indmoney"].exchanges
-    missing = [e for e in advertised if e not in m.SCRIP_SEGMENT_MAP]
+    missing = []
+    for exchange in advertised:
+        try:
+            m.to_scrip_code(exchange, "1")
+        except m.IndMoneyMappingError:
+            missing.append(exchange)
     assert not missing, f"IndMoney exchanges with no scrip-segment mapping: {missing}"
 
 

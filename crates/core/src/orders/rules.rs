@@ -14,9 +14,11 @@
 //! template, and the values for the template's placeholders as numbers. The
 //! UI writes the words; nothing here formats text.
 //!
-//! Unlike the Python, an unknown exchange or order type, an index segment, or
-//! a derivative symbol that spells neither an option nor a future is an
-//! [`OrderError`], never a guess.
+//! An exchange that is not a FlintTrade exchange code, an unknown order type,
+//! an index segment, or a derivative symbol that spells neither an option nor
+//! a future is an [`OrderError`], never a guess. An exchange FlintTrade trades
+//! that the table does not scope (NCDEX, NCO, CRYPTO) gets only the rows for
+//! every exchange.
 
 use std::sync::OnceLock;
 
@@ -553,6 +555,29 @@ pub fn exchange_family(exchange: &str) -> Result<VenueFamily, OrderError> {
     }
 }
 
+/// The exchange family whose rows apply to an order on `exchange`.
+///
+/// `None` for an exchange FlintTrade trades that the table does not scope
+/// (NCDEX, NCO, CRYPTO): only the rows for every exchange apply there.
+///
+/// # Errors
+///
+/// [`OrderError::QuoteOnly`] for an index segment and
+/// [`OrderError::UnknownExchange`] for anything that is not a FlintTrade
+/// exchange code.
+pub fn rule_venue(exchange: &str) -> Result<Option<VenueFamily>, OrderError> {
+    match exchange_family(exchange) {
+        Ok(family) => Ok(Some(family)),
+        Err(OrderError::UnknownExchange(_)) => {
+            match Exchange::from_code(exchange.trim().to_uppercase().as_str()) {
+                Ok(code) if !code.is_quote_only() => Ok(None),
+                _ => Err(OrderError::UnknownExchange(exchange.to_owned())),
+            }
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// Maps a broker or engine spelling onto MARKET, LIMIT, SL or SL-M.
 ///
 /// # Errors
@@ -603,9 +628,10 @@ fn strike_then_side(name: &str) -> bool {
 ///
 /// [`OrderError::UnknownInstrument`] when a derivatives-exchange symbol
 /// spells neither, [`OrderError::QuoteOnly`] on an index segment, and
-/// [`OrderError::UnknownExchange`] for an exchange the table does not cover.
+/// [`OrderError::UnknownExchange`] for anything that is not a FlintTrade
+/// exchange code (see [`rule_venue`]).
 pub fn instrument_kind(symbol: &str, exchange: &str) -> Result<InstrumentKind, OrderError> {
-    exchange_family(exchange)?;
+    rule_venue(exchange)?;
     let name = symbol.trim().to_uppercase();
     let venue = exchange.trim().to_uppercase();
     if !DERIVATIVE_VENUES.contains(&venue.as_str()) {
@@ -864,7 +890,7 @@ fn minutes(hhmm: &str) -> Option<u32> {
 // ---------------------------------------------------------------------------
 
 struct Context {
-    venue: VenueFamily,
+    venue: Option<VenueFamily>,
     kind: InstrumentKind,
     expiry_day: bool,
     sign: PriceSign,
@@ -884,7 +910,7 @@ pub fn order_price_sign(exchange: &str, kind: InstrumentKind) -> PriceSign {
 }
 
 fn context(facts: &OrderFacts, on: Date) -> Result<Context, OrderError> {
-    let venue = exchange_family(&facts.exchange)?;
+    let venue = rule_venue(&facts.exchange)?;
     let kind = match facts.instrument {
         Some(kind) => kind,
         None => instrument_kind(&facts.symbol, &facts.exchange)?,
@@ -905,7 +931,10 @@ fn context(facts: &OrderFacts, on: Date) -> Result<Context, OrderError> {
 }
 
 fn scope_matches(row: &Rule, facts: &OrderFacts, context: &Context, order_type: OrderType) -> bool {
-    if row.exchange.is_some_and(|family| family != context.venue) {
+    if row
+        .exchange
+        .is_some_and(|family| Some(family) != context.venue)
+    {
         return false;
     }
     if row.broker != "all" && row.broker != facts.broker {
@@ -1313,6 +1342,31 @@ mod tests {
             instrument_kind("RELIANCE", "NSE"),
             Ok(InstrumentKind::Equity)
         );
+    }
+
+    #[test]
+    fn traded_exchanges_outside_the_table_get_the_every_exchange_rows() {
+        for exchange in ["CRYPTO", "NCO", "ncdex"] {
+            assert_eq!(rule_venue(exchange), Ok(None), "{exchange}");
+        }
+        assert_eq!(rule_venue("BFO"), Ok(Some(VenueFamily::Bse)));
+        for exchange in ["", "XYZ", "BSE_INDEX", "GLOBAL_INDEX"] {
+            assert!(rule_venue(exchange).is_err(), "{exchange}");
+        }
+        let on = time::macros::date!(2026 - 11 - 22);
+        let mut facts = OrderFacts::new("BTCUSD", "CRYPTO", OrderType::Market, Side::Buy);
+        facts.broker = "practice".to_owned();
+        let ids: Vec<&str> = evaluate(&facts, on)
+            .expect("crypto")
+            .iter()
+            .map(|result| result.rule_id)
+            .collect();
+        assert_eq!(ids, ["practice-market-price-cap"]);
+        let facts = OrderFacts::new("GOLD", "NCO", OrderType::Limit, Side::Buy);
+        assert!(matches!(
+            evaluate(&facts, on),
+            Err(OrderError::UnknownInstrument { .. })
+        ));
     }
 
     fn d(text: &str) -> Decimal {

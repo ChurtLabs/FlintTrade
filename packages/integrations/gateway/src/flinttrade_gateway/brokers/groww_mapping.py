@@ -21,20 +21,20 @@ from flinttrade_core.broker_read_port import BrokerReadResponseInvalid
 from flinttrade_core.exceptions import (
     BrokerError,
     DataError,
-    InsufficientFunds,
     InvalidPrice,
     InvalidQuantity,
     InvalidSymbol,
-    MarketClosed,
     OrderError,
     OrderRejectedByBroker,
     RateLimitError,
     SessionExpired,
     UnsupportedOrderType,
 )
-from flinttrade_gateway.reconciliation import normalise_order_status
 
 from . import groww_smart_mapping as S
+from ._native_map import BrokerValueRefused, error_class, mapped_one, status as native_status
+
+BROKER = "groww"
 
 BASE_URL = "https://api.groww.in"
 _MISSING = object()
@@ -249,6 +249,14 @@ def _response_product(row: dict[str, Any]) -> str | object:
         raise BrokerReadResponseInvalid from None
 
 
+def _response_side(value: str) -> str:
+    """FlintTrade side for a Groww transaction type; Rust refuses anything but BUY or SELL."""
+    try:
+        return mapped_one(BROKER, "from_side", value)
+    except BrokerValueRefused:
+        raise BrokerReadResponseInvalid from None
+
+
 def _put_present(target: dict[str, Any], name: str, value: object) -> None:
     if value is not _MISSING:
         target[name] = value
@@ -315,7 +323,7 @@ def _float(value: Any, default: float = 0.0) -> float:
         if value in (None, ""):
             return default
         return float(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return default
 
 
@@ -324,7 +332,7 @@ def _int(value: Any, default: int = 0) -> int:
         if value in (None, ""):
             return default
         return int(float(value))
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return default
 
 
@@ -338,7 +346,7 @@ def _present_order_number(row: dict[str, Any], key: str, *, integral: bool = Fal
         return value
     try:
         return int(float(value)) if integral else float(value)
-    except (TypeError, ValueError, OverflowError):
+    except TypeError, ValueError, OverflowError:
         return value
 
 
@@ -353,49 +361,27 @@ def _error_fields(payload: Any) -> tuple[str, str]:
     return code, message
 
 
-def _is_market_data_endpoint(endpoint: str | None) -> bool:
-    value = _text(endpoint).lower()
-    return any(
-        marker in value
-        for marker in (
-            "/live-data/",
-            "/historical/",
-            "/option-chain/",
-            "/instruments/",
-            "instrument.csv",
-        )
-    )
-
-
 def map_error(status: int, payload: Any, *, endpoint: str | None = None) -> BrokerError:
-    """Map a Groww HTTP/envelope failure into FlintTrade's taxonomy."""
+    """Map a Groww HTTP/envelope failure into FlintTrade's taxonomy.
+
+    The Rust core classifies the failure (``error_kind``); this picks the
+    exception class and FlintTrade's own sentence for it.
+    """
     code, message = _error_fields(payload)
     message = message or "Groww API error"
-    lower = message.lower()
+    kind = mapped_one(BROKER, "error_kind", status, message, _text(endpoint))
     kwargs = {"broker_code": code or str(status), "broker_id": "groww"}
-    if (
-        status in (401, 403)
-        and _is_market_data_endpoint(endpoint)
-        and ("forbidden" in lower or "authentication required" in lower or "access denied" in lower)
-    ):
+    if kind == "data_error":
         return DataError("Groww market-data access is not enabled for this API key", **kwargs)
-    if status == 401 or "unauthor" in lower or "expired" in lower or "invalid token" in lower:
+    if kind == "session_expired":
         return SessionExpired("Groww access token is invalid or expired", **kwargs)
-    if status == 403:
-        return BrokerError(message, **kwargs)
-    if status == 429 or "rate limit" in lower:
+    if kind == "rate_limited":
         return RateLimitError(message, endpoint="groww", broker_code=code or str(status), broker_id="groww")
-    if "margin" in lower or "fund" in lower or "balance" in lower:
-        return InsufficientFunds(message, **kwargs)
-    if "quantity" in lower or "lot" in lower:
-        return InvalidQuantity(message, **kwargs)
-    if "price" in lower or "circuit" in lower:
-        return InvalidPrice(message, **kwargs)
-    if "symbol" in lower or "instrument" in lower or "scrip" in lower:
-        return InvalidSymbol(message, **kwargs)
-    if "market" in lower and ("closed" in lower or "hour" in lower):
-        return MarketClosed(message, **kwargs)
-    return OrderRejectedByBroker(message, **kwargs)
+    if kind == "broker_internal":
+        # Groww's 5xx answers stay a rejected order until the register's
+        # groww-server-error row is signed off.
+        return OrderRejectedByBroker(message, **kwargs)
+    return error_class(kind)(message, **kwargs)
 
 
 def unwrap(payload: Any) -> Any:
@@ -837,9 +823,11 @@ def from_order(row: dict[str, Any]) -> dict[str, Any]:
     if "total" in counts and counts.get("filled", 0) + counts.get("remaining", 0) > counts["total"]:
         raise BrokerReadResponseInvalid from None
     status = _response_text(row, "order_status", "status", required=True)
-    canonical_status = _status(status)
-    if canonical_status == "OPEN" and "total" in counts and 0 < counts.get("filled", 0) < counts["total"]:
-        canonical_status = "PARTIALLY_FILLED"
+    canonical_status = _status(
+        status,
+        quantity=counts.get("total", 0) if "total" in counts else 0,
+        filled_quantity=counts.get("filled", 0) if "total" in counts else 0,
+    )
     order: dict[str, Any] = {"status": canonical_status, "raw_status": status}
     for field, value in {
         "orderid": _response_text(row, "groww_order_id", "order_id"),
@@ -863,7 +851,7 @@ def from_order(row: dict[str, Any]) -> dict[str, Any]:
         _put_present(order, field, value)
     action = _response_text(row, "transaction_type")
     if action is not _MISSING:
-        order["action"] = order["transaction_type"] = action.upper()
+        order["action"] = order["transaction_type"] = _response_side(action)
     order_kind = _response_text(row, "order_type")
     if order_kind is not _MISSING:
         mapped_kind = {
@@ -890,7 +878,7 @@ def from_trade(row: dict[str, Any]) -> dict[str, Any]:
         "tradeid": _response_trade_id(row),
         "symbol": _response_text(row, "trading_symbol", required=True),
         "exchange": _required_response(_response_exchange(row, strict_pair=True)),
-        "action": _response_text(row, "transaction_type", required=True).upper(),
+        "action": _response_side(_response_text(row, "transaction_type", required=True)),
         "quantity": _response_number(row, "quantity", required=True),
         "price": _response_number(row, "price", "average_price", required=True),
         "product": _required_response(_response_product(row)),
@@ -1141,8 +1129,8 @@ def parse_instruments_csv(text: str) -> list[dict[str, str]]:
 
 
 def _status(value: Any, *, quantity: float = 0.0, filled_quantity: float = 0.0) -> str:
-    return normalise_order_status(
-        value,
-        quantity=quantity,
-        filled_quantity=filled_quantity,
-    )
+    """FlintTrade status for a documented Groww status; anything else is ``UNKNOWN``."""
+    try:
+        return native_status(BROKER, value, quantity, filled_quantity)
+    except BrokerValueRefused:
+        return "UNKNOWN"

@@ -123,6 +123,70 @@ def test_payoff_analyse_engine_error(client):
     assert body["status"] == "error"
 
 
+def test_payoff_analyse_native_with_dated_rate_and_future(client):
+    """The real engine: Black-76 Greeks on the future, the request's dated rate."""
+    resp = client.post(
+        "/api/v1/payoff/analyse",
+        json={"legs": [_LEG], "spot": 24000.0, "iv": 0.18, "days_to_expiry": 7,
+              "future_price": 24050.0, "risk_free_rate": 0.06, "rate_applies_from": "2026-06-01"},
+    )
+    assert resp.status_code == 200
+    data = resp.get_json()["data"]
+    assert data["forward"] == 24050.0
+    assert data["forward_source"] == "FUTURE"
+    assert data["rate"] == 0.06
+    assert data["rate_applies_from"] == "2026-06-01"
+    assert 0 < data["net_delta"] < 1
+    assert data["net_rho"] is not None
+    assert data["max_profit"] is None
+    assert data["max_profit_kind"] == "UNBOUNDED"
+    assert data["breakevens"] == [24150.0]
+
+
+def test_payoff_analyse_without_forward_is_not_available(client):
+    resp = client.post(
+        "/api/v1/payoff/analyse",
+        json={"legs": [_LEG], "spot": 24000.0, "iv": 0.18, "days_to_expiry": 7,
+              "risk_free_rate": 0.06, "rate_applies_from": "2026-06-01"},
+    )
+    assert resp.status_code == 200
+    data = resp.get_json()["data"]
+    assert data["net_delta"] is None
+    assert data["pop"] is None
+    assert data["greeks_unavailable_reason"] == "FORWARD_UNAVAILABLE"
+    assert data["pop_unavailable_reason"] == "FORWARD_UNAVAILABLE"
+    assert data["net_premium"] == -150.0
+
+
+@pytest.mark.parametrize(
+    ("extra", "code"),
+    [
+        ({"risk_free_rate": 0.06}, "RATE_INVALID"),
+        ({"risk_free_rate": float("nan"), "rate_applies_from": "2026-06-01"}, "RATE_INVALID"),
+        ({"interest_rate": 0.06}, "RATE_UNDATED"),
+    ],
+)
+def test_payoff_analyse_refuses_an_undated_or_bad_rate(client, extra, code):
+    resp = client.post(
+        "/api/v1/payoff/analyse",
+        json={"legs": [_LEG], "spot": 24000.0, "future_price": 24050.0, **extra},
+    )
+    assert resp.status_code == 400
+    assert resp.get_json()["code"] == code
+
+
+def test_payoff_analyse_native_refusal_is_a_coded_400(client):
+    resp = client.post(
+        "/api/v1/payoff/analyse",
+        json={"legs": [_LEG], "spot": 24000.0, "iv": -0.2, "future_price": 24050.0,
+              "risk_free_rate": 0.06, "rate_applies_from": "2026-06-01"},
+    )
+    assert resp.status_code == 400
+    body = resp.get_json()
+    assert body["status"] == "error"
+    assert body["code"]
+
+
 # ---------------------------------------------------------------------------
 # POST /ft-api/v1/payoff/curve
 # ---------------------------------------------------------------------------

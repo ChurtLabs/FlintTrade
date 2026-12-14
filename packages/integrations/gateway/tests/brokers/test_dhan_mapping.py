@@ -61,11 +61,14 @@ def test_to_dhan_segment_is_case_insensitive_and_raises_on_unknown() -> None:
 
 def test_index_security_ids_match_skill_table() -> None:
     # From the DhanHQ skill "Instrument Resolution Rules" quick-reference table.
-    assert m.INDEX_SECURITY_IDS["NIFTY 50"] == ("13", "IDX_I")
-    assert m.INDEX_SECURITY_IDS["BANKNIFTY"] == ("25", "IDX_I")
-    assert m.INDEX_SECURITY_IDS["FINNIFTY"] == ("27", "IDX_I")
-    assert m.INDEX_SECURITY_IDS["MIDCPNIFTY"] == ("442", "IDX_I")
-    assert m.INDEX_SECURITY_IDS["SENSEX"] == ("51", "IDX_I")
+    assert m.index_security_id("NIFTY 50") == "13"
+    assert m.index_security_id("BANKNIFTY") == "25"
+    assert m.index_security_id("FINNIFTY") == "27"
+    assert m.index_security_id("MIDCPNIFTY") == "442"
+    assert m.index_security_id("SENSEX") == "51"
+    assert m.index_security_id("RELIANCE") == ""
+    assert m.is_index_symbol("BANKEX")
+    assert not m.is_index_symbol("RELIANCE")
 
 
 def test_every_advertised_dhan_exchange_has_a_segment_mapping() -> None:
@@ -1204,3 +1207,19 @@ def test_reverse_security_id_survives_plain_callable_wrapper() -> None:
 def test_reverse_security_id_fails_closed_when_resolver_is_forward_only() -> None:
     with pytest.raises(m.DhanMappingError, match="no reverse security-id lookup"):
         m.reverse_security_id(lambda _symbol, _exchange: "49081", "49081", "NSE_FNO")
+
+
+def test_order_reads_ignore_the_case_dhan_sends() -> None:
+    row = m.from_dhan_order(
+        {
+            "exchangeSegment": "nse_fno",
+            "productType": "Margin",
+            "orderType": "stop_loss",
+            "transactionType": "sell",
+        }
+    )
+    assert (row["exchange"], row["product"], row["pricetype"], row["action"]) == ("NFO", "NRML", "SL", "SELL")
+    trade = m.from_dhan_trade(
+        {"exchangeSegment": "Nse_Eq", "productType": "intraday", "tradedQuantity": 1, "tradedPrice": 1}
+    )
+    assert (trade["exchange"], trade["product"]) == ("NSE", "MIS")

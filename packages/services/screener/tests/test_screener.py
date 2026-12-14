@@ -6,8 +6,13 @@ DO NOT RUN — written for pytest. All tests use synthetic data, no API calls.
 from __future__ import annotations
 
 import os
+from datetime import date
 
 import pytest
+from flinttrade_core.risk_free_rate import RiskFreeRate
+
+# A dated test rate; production reads the 91-day T-bill setting.
+RATE = RiskFreeRate(0.05, date(2026, 1, 1))
 
 
 # ======================================================================
@@ -47,7 +52,8 @@ def _make_strikes(
     return strikes
 
 
-def _make_snapshot(center: float = 24000, **kwargs):
+def _make_snapshot(center: float = 24000, oi_unit: str = "CONTRACTS", **kwargs):
+    """A synthetic chain; its open interest is in contracts unless told otherwise."""
     from flinttrade_screener.option_chain import OptionChainSnapshot
     strikes = _make_strikes(center=center, **kwargs)
     return OptionChainSnapshot(
@@ -56,6 +62,7 @@ def _make_snapshot(center: float = 24000, **kwargs):
         spot_price=center,
         atm_strike=center,
         strikes=strikes,
+        oi_unit=oi_unit,
     )
 
 
@@ -146,37 +153,40 @@ class TestPCR:
 
 
 class TestMaxPain:
-    """Test Max Pain algorithm."""
+    """Test Max Pain (native core); payouts are price x units."""
 
     def test_max_pain_returns_strike(self):
         from flinttrade_screener.oi_analysis import OIAnalysis
         snap = _make_snapshot()
-        result = OIAnalysis.max_pain(snap)
+        result = OIAnalysis.max_pain(snap, lot_size=1)
+        assert result.available
         assert result.max_pain_strike > 0
         assert result.total_loss_at_max_pain >= 0
 
     def test_max_pain_near_atm(self):
         from flinttrade_screener.oi_analysis import OIAnalysis
         snap = _make_snapshot(center=24000)
-        result = OIAnalysis.max_pain(snap)
+        result = OIAnalysis.max_pain(snap, lot_size=1)
         # Max pain should be near ATM when OI is symmetric
         assert abs(result.max_pain_strike - 24000) <= 500
 
     def test_max_pain_strike_losses_count(self):
         from flinttrade_screener.oi_analysis import OIAnalysis
         snap = _make_snapshot(count=5)
-        result = OIAnalysis.max_pain(snap)
+        result = OIAnalysis.max_pain(snap, lot_size=1)
         assert len(result.strike_losses) == len(snap.strikes)
 
     def test_max_pain_empty_chain(self):
-        from flinttrade_screener.oi_analysis import OIAnalysis
+        from flinttrade_screener.oi_analysis import MAX_PAIN_NO_OI, OIAnalysis
         from flinttrade_screener.option_chain import OptionChainSnapshot
-        empty = OptionChainSnapshot()
-        result = OIAnalysis.max_pain(empty)
-        assert result.max_pain_strike == 0
+        empty = OptionChainSnapshot(oi_unit="CONTRACTS")
+        result = OIAnalysis.max_pain(empty, lot_size=1)
+        assert result.max_pain_strike is None
+        assert not result.available
+        assert result.unavailable_reason == MAX_PAIN_NO_OI
 
     def test_max_pain_all_zero_oi_is_unavailable(self):
-        from flinttrade_screener.oi_analysis import OIAnalysis
+        from flinttrade_screener.oi_analysis import MAX_PAIN_NO_OI, OIAnalysis
         from flinttrade_screener.option_chain import OptionChainSnapshot, StrikeData
 
         snapshot = OptionChainSnapshot(
@@ -186,18 +196,20 @@ class TestMaxPain:
                 StrikeData(strike_price=23900.0, ce_oi=0, pe_oi=0),
                 StrikeData(strike_price=24000.0, ce_oi=0, pe_oi=0),
             ],
+            oi_unit="CONTRACTS",
         )
 
-        result = OIAnalysis.max_pain(snapshot)
+        result = OIAnalysis.max_pain(snapshot, lot_size=1)
 
-        assert result.max_pain_strike == 0.0
-        assert result.total_loss_at_max_pain == 0.0
+        assert result.max_pain_strike is None
+        assert result.total_loss_at_max_pain is None
         assert result.strike_losses == []
+        assert result.unavailable_reason == MAX_PAIN_NO_OI
 
     def test_max_pain_is_minimum_loss(self):
         from flinttrade_screener.oi_analysis import OIAnalysis
         snap = _make_snapshot()
-        result = OIAnalysis.max_pain(snap)
+        result = OIAnalysis.max_pain(snap, lot_size=1)
         all_losses = [sl["total_loss"] for sl in result.strike_losses]
         assert result.total_loss_at_max_pain == min(all_losses)
 
@@ -210,10 +222,35 @@ class TestMaxPain:
             StrikeData(strike_price=24000, ce_oi=5000, pe_oi=5000, ce_ltp=200, pe_ltp=200),
             StrikeData(strike_price=24500, ce_oi=100000, pe_oi=1000, ce_ltp=10, pe_ltp=500),
         ]
-        snap = OptionChainSnapshot(underlying="NIFTY", strikes=strikes, spot_price=24000, atm_strike=24000)
-        result = OIAnalysis.max_pain(snap)
+        snap = OptionChainSnapshot(underlying="NIFTY", strikes=strikes, spot_price=24000, atm_strike=24000,
+                                   oi_unit="CONTRACTS")
+        result = OIAnalysis.max_pain(snap, lot_size=1)
         # Max pain should be around 24000 where both sides lose least
         assert result.max_pain_strike == 24000
+
+    def test_max_pain_payouts_scale_with_lot_size(self):
+        from flinttrade_screener.oi_analysis import OIAnalysis
+        snap = _make_snapshot()
+        one = OIAnalysis.max_pain(snap, lot_size=1)
+        lots = OIAnalysis.max_pain(snap, lot_size=65)
+        assert lots.max_pain_strike == one.max_pain_strike
+        assert lots.total_loss_at_max_pain == pytest.approx(one.total_loss_at_max_pain * 65)
+
+    def test_max_pain_unknown_oi_unit_is_unavailable(self):
+        """Every live feed's OI unit is unknown for now: no answer, not a zero."""
+        from flinttrade_screener.oi_analysis import MAX_PAIN_OI_UNIT_UNKNOWN, OIAnalysis
+        snap = _make_snapshot(oi_unit="UNKNOWN")
+        result = OIAnalysis.max_pain(snap, lot_size=65)
+        assert not result.available
+        assert result.max_pain_strike is None
+        assert result.total_loss_at_max_pain is None
+        assert result.unavailable_reason == MAX_PAIN_OI_UNIT_UNKNOWN
+
+    def test_max_pain_without_lot_size_is_unavailable(self):
+        from flinttrade_screener.oi_analysis import MAX_PAIN_NO_LOT_SIZE, OIAnalysis
+        result = OIAnalysis.max_pain(_make_snapshot(), lot_size=None)
+        assert result.unavailable_reason == MAX_PAIN_NO_LOT_SIZE
+        assert OIAnalysis.max_pain(_make_snapshot(), lot_size=0).unavailable_reason == MAX_PAIN_NO_LOT_SIZE
 
 
 # ======================================================================
@@ -382,8 +419,8 @@ class TestPortfolioGreeks:
     def test_local_greeks_fallback(self):
         from flinttrade_screener.greeks import PortfolioGreeks
         g = PortfolioGreeks.local_greeks(
-            option_type="CE", spot=24000, strike=24000,
-            time_to_expiry=7 / 365, iv=0.15,
+            option_type="CE", forward=24000, strike=24000,
+            time_to_expiry=7 / 365, rate=RATE, iv=0.15,
         )
         assert g.delta > 0  # ATM CE delta ~0.5
         assert g.delta < 1.0
@@ -393,27 +430,29 @@ class TestPortfolioGreeks:
     def test_local_greeks_pe(self):
         from flinttrade_screener.greeks import PortfolioGreeks
         g = PortfolioGreeks.local_greeks(
-            option_type="PE", spot=24000, strike=24000,
-            time_to_expiry=7 / 365, iv=0.15,
+            option_type="PE", forward=24000, strike=24000,
+            time_to_expiry=7 / 365, rate=RATE, iv=0.15,
         )
         assert g.delta < 0  # ATM PE delta ~-0.5
 
     def test_local_greeks_deep_itm(self):
         from flinttrade_screener.greeks import PortfolioGreeks
         g = PortfolioGreeks.local_greeks(
-            option_type="CE", spot=24000, strike=22000,
-            time_to_expiry=30 / 365, iv=0.15,
+            option_type="CE", forward=24000, strike=22000,
+            time_to_expiry=30 / 365, rate=RATE, iv=0.15,
         )
         assert g.delta > 0.9  # Deep ITM CE → delta near 1.0
 
     def test_local_greeks_zero_time(self):
         from flinttrade_screener.greeks import PortfolioGreeks
         g = PortfolioGreeks.local_greeks(
-            option_type="CE", spot=24000, strike=24000,
-            time_to_expiry=0, iv=0.15,
+            option_type="CE", forward=24100, strike=24000,
+            time_to_expiry=0, rate=RATE, iv=0.15,
         )
-        # Should not crash with T=0
+        # Settled at the cut-off: an in-the-money call's delta is 1
         assert g.iv > 0
+        assert g.delta == 1.0
+        assert g.gamma == 0.0
 
     def test_expiry_times(self):
         from flinttrade_screener.greeks import EXPIRY_TIMES

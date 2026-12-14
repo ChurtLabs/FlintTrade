@@ -1,11 +1,11 @@
-//! Broker field mappings: golden vectors recorded from today's Python
-//! adapters, and properties that hold for every broker.
+//! Broker field mappings: golden vectors recorded from the Python adapters
+//! before they moved to this crate, and properties that hold for every broker.
 //!
-//! The vectors live in `tests/vectors/brokers/<broker>.json`, written by
-//! `scripts/record_core_vectors/brokers.py`. Each case holds what the Python
-//! adapter answered and what the Rust port answers (`expected`); they differ
-//! only on cases that name a row of the Known-failures register in
-//! docs/RUST.md.
+//! The vectors live in `tests/vectors/brokers/<broker>.json`. Their recorder
+//! ran the Python copies, which are gone, so the files are fixed. Each case
+//! holds what the Python adapter answered and what the Rust port answers
+//! (`expected`); they differ only on cases that name a row of the
+//! Known-failures register in docs/RUST.md.
 
 use std::path::Path;
 

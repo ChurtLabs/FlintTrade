@@ -31,14 +31,15 @@ _BacktestStrategyMixin and processes bars sequentially through on_bar().
 from __future__ import annotations
 
 import logging
+import math
 from typing import Any
-
-import numpy as np
 
 from flinttrade_backtest.strategies import _BacktestStrategyMixin
 from flinttrade_core.models import OHLCV, Order, Quote
 from flinttrade_engine.strategy import BaseStrategy
 from flinttrade_screener.lot_sizes import FALLBACK_LOT_SIZES, missing_lot_refusal
+
+from ._indicators import dema, ema, supertrend
 
 logger = logging.getLogger("flinttrade.backtest.strategies.ema_supertrend_dema")
 
@@ -178,28 +179,25 @@ class EMASuperTrendDEMA(BaseStrategy, _BacktestStrategyMixin):
         if n < self.ema_slow + 1:
             return
 
-        closes = np.array(self._closes, dtype=np.float64)
-        highs = np.array(self._highs, dtype=np.float64)
-        lows = np.array(self._lows, dtype=np.float64)
-
-        # -- Compute indicators --
-        from flinttrade_indicators.trend import dema, ema, supertrend
-
-        ema_fast_vals = ema(closes, self.ema_fast)
-        ema_slow_vals = ema(closes, self.ema_slow)
-        st_vals, st_direction = supertrend(highs, lows, closes, self.st_period, self.st_multiplier)
-        dema_vals = dema(closes, self.dema_period)
+        # -- Compute indicators (FlintTrade's Rust core) --
+        ema_fast_vals = ema(self._closes, self.ema_fast)
+        ema_slow_vals = ema(self._closes, self.ema_slow)
+        st_vals, st_direction = supertrend(self._highs, self._lows, self._closes, self.st_period, self.st_multiplier)
+        dema_vals = dema(self._closes, self.dema_period)
 
         cur = n - 1  # current bar index
         prev = cur - 1
 
         # Guard against NaN in any indicator
         if any(
-            np.isnan(v)
+            math.isnan(v)
             for v in [
-                ema_fast_vals[cur], ema_fast_vals[prev],
-                ema_slow_vals[cur], ema_slow_vals[prev],
-                st_vals[cur], dema_vals[cur],
+                ema_fast_vals[cur],
+                ema_fast_vals[prev],
+                ema_slow_vals[cur],
+                ema_slow_vals[prev],
+                st_vals[cur],
+                dema_vals[cur],
             ]
         ):
             return

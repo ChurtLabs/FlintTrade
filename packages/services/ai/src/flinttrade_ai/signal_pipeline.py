@@ -22,7 +22,7 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import uuid4
 
-from flinttrade_indicators.streaming import StreamingEMA, StreamingMACD, StreamingRSI
+from flinttrade_native import EmaState, MacdState, RsiState
 
 from .signal_models import SignalConfig, SignalEvent, normalise_instrument_identity, now_iso
 
@@ -116,10 +116,12 @@ class _InstrumentState:
     """Per-instrument streaming indicator state."""
 
     def __init__(self, config: SignalConfig) -> None:
-        self.rsi: StreamingRSI | None = None
-        self.ema_fast: StreamingEMA | None = None
-        self.ema_slow: StreamingEMA | None = None
-        self.macd: StreamingMACD | None = None
+        self.rsi: RsiState | None = None
+        self.ema_fast: EmaState | None = None
+        self.ema_slow: EmaState | None = None
+        self.macd: MacdState | None = None
+        self.rsi_period = 0
+        self.ema_periods = (0, 0)
         self.rsi_zone: Literal["OVERSOLD", "NEUTRAL", "OVERBOUGHT"] | None = None
         self.prev_ema_fast: float | None = None
         self.prev_ema_slow: float | None = None
@@ -140,19 +142,21 @@ class _InstrumentState:
 
             if name == "RSI":
                 period = int(params.get("period", 14))
-                self.rsi = StreamingRSI(period=period)
+                self.rsi = RsiState(period)
+                self.rsi_period = period
 
             elif name == "EMA_Cross":
                 fast = int(params.get("fast", 9))
                 slow = int(params.get("slow", 21))
-                self.ema_fast = StreamingEMA(period=fast)
-                self.ema_slow = StreamingEMA(period=slow)
+                self.ema_fast = EmaState(fast)
+                self.ema_slow = EmaState(slow)
+                self.ema_periods = (fast, slow)
 
             elif name == "MACD":
                 fast = int(params.get("fast", 12))
                 slow = int(params.get("slow", 26))
                 sig = int(params.get("signal", 9))
-                self.macd = StreamingMACD(fast_period=fast, slow_period=slow, signal_period=sig)
+                self.macd = MacdState(fast, slow, sig)
 
 
 class LiveSignalPipeline:
@@ -291,7 +295,7 @@ class LiveSignalPipeline:
                         value=rsi_val,
                         threshold=oversold,
                         confidence=min(1.0, (oversold - rsi_val) / oversold + 0.5),
-                        message=f"{symbol} RSI({state.rsi.period}) = {rsi_val:.1f} "
+                        message=f"{symbol} RSI({state.rsi_period}) = {rsi_val:.1f} "
                         f"below oversold threshold {oversold:.0f}",
                     )
                 elif entered_zone and zone == "OVERBOUGHT":
@@ -304,7 +308,7 @@ class LiveSignalPipeline:
                         value=rsi_val,
                         threshold=overbought,
                         confidence=min(1.0, (rsi_val - overbought) / (100 - overbought) + 0.5),
-                        message=f"{symbol} RSI({state.rsi.period}) = {rsi_val:.1f} "
+                        message=f"{symbol} RSI({state.rsi_period}) = {rsi_val:.1f} "
                         f"above overbought threshold {overbought:.0f}",
                     )
 
@@ -338,7 +342,7 @@ class LiveSignalPipeline:
                         value=spread_pct,
                         threshold=bullish_threshold,
                         confidence=0.65,
-                        message=f"{symbol} EMA({state.ema_fast.period}) crossed above EMA({state.ema_slow.period})",
+                        message=f"{symbol} EMA({state.ema_periods[0]}) crossed above EMA({state.ema_periods[1]})",
                     )
                     state.prev_ema_fast = fast_val
                     state.prev_ema_slow = slow_val
@@ -356,7 +360,7 @@ class LiveSignalPipeline:
                         value=spread_pct,
                         threshold=bearish_threshold,
                         confidence=0.65,
-                        message=f"{symbol} EMA({state.ema_fast.period}) crossed below EMA({state.ema_slow.period})",
+                        message=f"{symbol} EMA({state.ema_periods[0]}) crossed below EMA({state.ema_periods[1]})",
                     )
                     state.prev_ema_fast = fast_val
                     state.prev_ema_slow = slow_val

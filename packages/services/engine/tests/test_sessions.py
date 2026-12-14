@@ -1,12 +1,8 @@
-"""Tests for market_hours -- special trading sessions and market hours lookup.
+"""The session rules as the Python callers see them (flinttrade_engine.sessions).
 
-Covers:
-- SpecialTradingSession dataclass
-- Standard exchange hours
-- Muhurat Trading detection
-- get_market_hours with special session override
-- Dynamic session registration
-- Upcoming session listing
+The rules are flinttrade-core's (``flinttrade_native``); these tests keep the
+behaviour the callers rely on: standard and special-session hours, Muhurat,
+the NSE cash phases and the dated F&O closes.
 """
 
 from __future__ import annotations
@@ -15,66 +11,63 @@ import re
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 
+import flinttrade_native
 import pytest
 
-from flinttrade_engine.market_hours import (
-    SPECIAL_SESSIONS,
-    STANDARD_HOURS,
-    SpecialTradingSession,
-    add_special_session,
-    derivative_contract_close,
-    fo_session_state,
-    get_market_hours,
-    get_standard_hours,
-    is_special_session,
-    list_upcoming_sessions,
-    muhurat_amo_note,
-    muhurat_equity_phase,
-    muhurat_funds_note,
-    nse_cash_phase,
+from flinttrade_engine.sessions import (
+    contract_close as derivative_contract_close,
+    market_hours as get_market_hours,
+    session_exchanges,
+    special_session,
+    standard_hours,
+    upcoming_sessions,
 )
 
 _IST = timezone(timedelta(hours=5, minutes=30))
+_TODAY = date(2026, 12, 8)
 
 
-# ---------------------------------------------------------------------------
-# SpecialTradingSession dataclass
-# ---------------------------------------------------------------------------
+def get_standard_hours(exchange: str, on: date = _TODAY) -> tuple[time, time]:
+    return standard_hours(exchange, on)
 
 
-class TestSpecialTradingSession:
-    def test_creates_frozen_instance(self) -> None:
-        session = SpecialTradingSession(
-            session_date=date(2025, 10, 20),
-            name="Muhurat Trading 2025",
-            open_time=time(18, 15),
-            close_time=time(19, 15),
-        )
-        assert session.session_date == date(2025, 10, 20)
-        assert session.name == "Muhurat Trading 2025"
-        assert session.open_time == time(18, 15)
-        assert session.close_time == time(19, 15)
-        assert session.exchanges == ()
+def is_special_session(on: date, exchange: str | None = None):  # noqa: ANN201
+    return special_session(on, exchange)
 
-    def test_frozen_raises_on_mutation(self) -> None:
-        session = SpecialTradingSession(
-            session_date=date(2025, 10, 20),
-            name="Test",
-            open_time=time(18, 0),
-            close_time=time(19, 0),
-        )
-        with pytest.raises(AttributeError):
-            session.name = "Changed"  # type: ignore[misc]
 
-    def test_custom_exchanges(self) -> None:
-        session = SpecialTradingSession(
-            session_date=date(2025, 10, 20),
-            name="MCX Special",
-            open_time=time(18, 0),
-            close_time=time(20, 0),
-            exchanges=("MCX",),
-        )
-        assert session.exchanges == ("MCX",)
+def list_upcoming_sessions(from_date: date, limit: int = 10):  # noqa: ANN201
+    return upcoming_sessions(from_date, limit)
+
+
+def nse_cash_phase(minutes: int, on: date) -> str:
+    return flinttrade_native.session_nse_cash_phase(minutes, on.isoformat())
+
+
+def muhurat_equity_phase(minutes: int) -> str:
+    return flinttrade_native.session_muhurat_equity_phase(minutes)
+
+
+#: The built-in 8 Nov 2026 sessions, as a caller supplies them.
+SPECIAL_SESSIONS = [
+    (on, open_t, close_t, exchanges, pre_open)
+    for on, _kind, open_t, close_t, exchanges, pre_open in flinttrade_native.session_upcoming("2026-11-08", 3)
+]
+
+
+def fo_session_state(at: datetime, sessions, exchange: str = "NFO") -> str:  # noqa: ANN001
+    return flinttrade_native.session_fo_state(at.isoformat(), sessions, exchange)
+
+
+def muhurat_amo_note(at: datetime, sessions, exchange: str = "NFO"):  # noqa: ANN001, ANN201
+    return flinttrade_native.session_muhurat_amo_note(at.isoformat(), sessions, exchange)
+
+
+def muhurat_funds_note(at: datetime, sessions, exchange: str = "NFO") -> bool:  # noqa: ANN001
+    return flinttrade_native.session_muhurat_funds_note(at.isoformat(), sessions, exchange)
+
+
+def _hm(hour: int, minute: int) -> int:
+    return hour * 60 + minute
 
 
 # ---------------------------------------------------------------------------
@@ -99,18 +92,27 @@ class TestStandardHours:
         assert close_t == time(17, 0)
 
     def test_all_exchanges_present(self) -> None:
-        # NCO (NSE Commodities), MCX_INDEX (commodity indices), and
-        # GLOBAL_INDEX (world reference feeds) were added in the broker
-        # v2.0.0.7 sync; keep this list in lock-step with STANDARD_HOURS
-        # so any future addition trips the assertion.
+        # Keep this list in lock-step with the session rules so any future
+        # addition trips the assertion.
         expected = {
-            "NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX",
-            "NCO", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "GLOBAL_INDEX",
+            "NSE",
+            "BSE",
+            "NFO",
+            "BFO",
+            "CDS",
+            "BCD",
+            "MCX",
+            "NCDEX",
+            "NCO",
+            "NSE_INDEX",
+            "BSE_INDEX",
+            "MCX_INDEX",
+            "GLOBAL_INDEX",
         }
-        assert set(STANDARD_HOURS.keys()) == expected
+        assert set(session_exchanges()) == expected
 
     def test_unknown_exchange_raises(self) -> None:
-        with pytest.raises(ValueError, match="Unknown exchange"):
+        with pytest.raises(ValueError, match="exchange"):
             get_standard_hours("INVALID")
 
     @pytest.mark.parametrize("exchange", ["NFO", "BFO"])
@@ -125,17 +127,6 @@ class TestStandardHours:
     )
     def test_fno_standard_hours_follow_the_session_date(self, exchange: str, on: date, close: time) -> None:
         assert get_standard_hours(exchange, on) == (time(9, 15), close)
-
-    def test_fno_standard_hours_default_to_today_in_ist(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        from flinttrade_engine import market_hours
-
-        class _Clock(datetime):
-            @classmethod
-            def now(cls, tz=None):  # noqa: ANN001, ANN206
-                return datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc).astimezone(tz)
-
-        monkeypatch.setattr(market_hours, "datetime", _Clock)
-        assert get_standard_hours("NFO") == (time(9, 15), time(15, 45))
 
 
 class TestNseCashPhase:
@@ -158,7 +149,7 @@ class TestNseCashPhase:
 
     def test_phase_requires_the_session_date(self) -> None:
         with pytest.raises(TypeError):
-            nse_cash_phase(15 * 60 + 20)  # type: ignore[call-arg]
+            flinttrade_native.session_nse_cash_phase(15 * 60 + 20)  # type: ignore[call-arg]
 
 
 # ---------------------------------------------------------------------------
@@ -170,14 +161,14 @@ class TestIsSpecialSession:
     def test_muhurat_2025_detected(self) -> None:
         session = is_special_session(date(2025, 10, 20))
         assert session is not None
-        assert "Muhurat" in session.name
+        assert session.kind == "muhurat"
         assert session.open_time == time(18, 15)
         assert session.close_time == time(19, 15)
 
     def test_muhurat_2026_detected(self) -> None:
         session = is_special_session(date(2026, 11, 8))
         assert session is not None
-        assert "2026" in session.name
+        assert session.session_date.year == 2026
         assert session.open_time == time(14, 20)
         assert session.close_time == time(15, 40)
         assert session.pre_open_time == time(14, 5)
@@ -197,7 +188,8 @@ class TestIsSpecialSession:
     def test_muhurat_2027_detected(self) -> None:
         session = is_special_session(date(2027, 10, 29))
         assert session is not None
-        assert "2027" in session.name
+        assert session.kind == "muhurat"
+        assert session.session_date.year == 2027
 
     def test_normal_day_returns_none(self) -> None:
         assert is_special_session(date(2025, 6, 15)) is None
@@ -265,34 +257,6 @@ class TestGetMarketHours:
 
 
 # ---------------------------------------------------------------------------
-# add_special_session
-# ---------------------------------------------------------------------------
-
-
-class TestAddSpecialSession:
-    def test_dynamic_registration(self) -> None:
-        custom_date = date(2030, 1, 1)
-        # Ensure no session exists before
-        assert is_special_session(custom_date) is None
-
-        session = SpecialTradingSession(
-            session_date=custom_date,
-            name="New Year Special",
-            open_time=time(10, 0),
-            close_time=time(12, 0),
-            exchanges=("NSE", "BSE"),
-        )
-        add_special_session(session)
-
-        found = is_special_session(custom_date)
-        assert found is not None
-        assert found.name == "New Year Special"
-
-        # Clean up
-        SPECIAL_SESSIONS.remove(session)
-
-
-# ---------------------------------------------------------------------------
 # list_upcoming_sessions
 # ---------------------------------------------------------------------------
 
@@ -356,42 +320,23 @@ class TestMuhurat2026Window:
         assert fo_session_state(_at(15, 0), None, "NFO") == "absent"
         assert fo_session_state(_at(15, 0), [], "NFO") == "absent"
         assert muhurat_amo_note(_at(14, 0), []) is None
-        assert muhurat_funds_note(_at(15, 0), []) is None
+        assert muhurat_funds_note(_at(15, 0), []) is False
 
     def test_amo_and_funds_notes_follow_the_window(self) -> None:
-        early = muhurat_amo_note(_at(14, 0), SPECIAL_SESSIONS)
-        assert early is not None
-        assert "14:02 IST, 3 minutes before pre-open" in early
-        assert "14:16 IST, 4 minutes before the 14:20 normal open" in early
-        assert "14:03 IST, 2 minutes before the 14:05 equity pre-open" in early
-
-        at_pre_cutoff = muhurat_amo_note(_at(14, 2), SPECIAL_SESSIONS)
-        assert at_pre_cutoff is not None
-        assert "3 minutes before pre-open" in at_pre_cutoff
-
-        after_pre_cutoff = muhurat_amo_note(_at(14, 3), SPECIAL_SESSIONS)
-        assert after_pre_cutoff is not None
-        assert "pre-open have closed" in after_pre_cutoff
-        assert "until 14:16 IST" in after_pre_cutoff
-
-        normal_only = muhurat_amo_note(_at(14, 10), SPECIAL_SESSIONS)
-        assert normal_only is not None
-        assert "Equity after-market orders for the Muhurat session have closed" in normal_only
-        assert "until 14:16 IST" in normal_only
-
-        closed_collection = muhurat_amo_note(_at(14, 17), SPECIAL_SESSIONS)
-        assert closed_collection == "After-market orders for the Muhurat session have closed. F&O opens at 14:20 IST."
+        # (stage, open, pre-open, equity cut-off, F&O pre-open cut-off, F&O normal cut-off)
+        cutoffs = (_hm(14, 20), _hm(14, 5), _hm(14, 3), _hm(14, 2), _hm(14, 16))
+        assert muhurat_amo_note(_at(14, 0), SPECIAL_SESSIONS) == ("collecting", *cutoffs)
+        assert muhurat_amo_note(_at(14, 2), SPECIAL_SESSIONS) == ("collecting", *cutoffs)
+        assert muhurat_amo_note(_at(14, 3), SPECIAL_SESSIONS) == ("fo_pre_open_closed", *cutoffs)
+        assert muhurat_amo_note(_at(14, 10), SPECIAL_SESSIONS) == ("equity_closed", *cutoffs)
+        assert muhurat_amo_note(_at(14, 17), SPECIAL_SESSIONS) == ("closed", *cutoffs)
 
         assert muhurat_amo_note(_at(15, 0), SPECIAL_SESSIONS) is None
         assert muhurat_amo_note(_at(16, 0), SPECIAL_SESSIONS) is None
 
-        funds = muhurat_funds_note(_at(15, 0), SPECIAL_SESSIONS)
-        assert funds is not None
-        assert "6 November 2026" in funds
-        assert "not included in available funds" in funds
-        assert "settlement holiday" in funds
-        assert muhurat_funds_note(_at(14, 0), SPECIAL_SESSIONS) is None
-        assert muhurat_funds_note(_at(15, 41), SPECIAL_SESSIONS) is None
+        assert muhurat_funds_note(_at(15, 0), SPECIAL_SESSIONS) is True
+        assert muhurat_funds_note(_at(14, 0), SPECIAL_SESSIONS) is False
+        assert muhurat_funds_note(_at(15, 41), SPECIAL_SESSIONS) is False
 
 
 # ---------------------------------------------------------------------------
@@ -412,7 +357,9 @@ class TestCasRevisionBoundary:
     def test_dec_7_uses_the_revised_cash_phases(self) -> None:
         on = date(2026, 12, 7)
         assert nse_cash_phase(15 * 60 + 29, on=on) == "continuous"
-        assert nse_cash_phase(15 * 60 + 30, on=on) == "cas"
+        # The first closing-auction minute is the reference-price minute.
+        assert nse_cash_phase(15 * 60 + 30, on=on) == "cas-reference"
+        assert nse_cash_phase(15 * 60 + 31, on=on) == "cas"
         assert nse_cash_phase(15 * 60 + 39, on=on) == "cas"
         assert nse_cash_phase(15 * 60 + 40, on=on) == "matching"
         assert nse_cash_phase(15 * 60 + 44, on=on) == "matching"
@@ -422,11 +369,15 @@ class TestCasRevisionBoundary:
         assert nse_cash_phase(16 * 60, on=on) == "closed"
 
     def test_revision_vectors_match_the_rust_session_clock(self) -> None:
-        """The dated Python and Rust clocks share one revision table."""
+        """The session rules and the tick clock share one revision table.
+
+        The tick clock has no reference-price minute, so it reads the
+        session rules' ``cas-reference`` as ``cas``.
+        """
         vectors = (
             (15 * 60 + 20, date(2026, 12, 6), "cas"),
             (15 * 60 + 20, date(2026, 12, 7), "continuous"),
-            (15 * 60 + 30, date(2026, 12, 7), "cas"),
+            (15 * 60 + 30, date(2026, 12, 7), "cas-reference"),
             (15 * 60 + 40, date(2026, 12, 7), "matching"),
             (15 * 60 + 44, date(2026, 12, 7), "matching"),
             (15 * 60 + 45, date(2026, 12, 7), "transition"),
@@ -436,7 +387,8 @@ class TestCasRevisionBoundary:
         for minutes, on, phase in vectors:
             assert nse_cash_phase(minutes, on=on) == phase
             minute = minutes % 60
-            rust_call = f'nse_cash_phase_on(15 * 60 + {minute}, {on.year}, {on.month}, {on.day}), "{phase}"'
+            tick_phase = "cas" if phase == "cas-reference" else phase
+            rust_call = f'nse_cash_phase_on(15 * 60 + {minute}, {on.year}, {on.month}, {on.day}), "{tick_phase}"'
             assert rust_call in source
 
     def test_undated_rust_phase_is_frozen_and_has_no_production_import(self) -> None:
@@ -455,6 +407,9 @@ class TestCasRevisionBoundary:
             if path.relative_to(root).parts[0] == "crates":
                 continue
             if path.name == "session.rs":
+                continue
+            # flinttrade-core's own dated clock shares the name; it is not the tick helper.
+            if path.relative_to(root).parts[:2] == ("crates", "core"):
                 continue
             text = path.read_text(encoding="utf-8", errors="ignore")
             if bare.search(text):
@@ -555,23 +510,18 @@ class TestCasRevisionBoundary:
             )
             is None
         )
-        assert (
-            derivative_contract_close(
-                "NFO",
-                date(2026, 12, 11),
-                symbol="NIFTY10DEC2624000CE",
-                risk_increasing=False,
-            )
-            == time(15, 45)
-        )
+        assert derivative_contract_close(
+            "NFO",
+            date(2026, 12, 11),
+            symbol="NIFTY10DEC2624000CE",
+            risk_increasing=False,
+        ) == time(15, 45)
 
     def test_every_listed_index_closes_at_1530_on_its_expiry_day(self) -> None:
-        from flinttrade_core.symbol_utils import INDEX_UNDERLYINGS, detect_instrument_type
-
         session = date(2026, 12, 10)
         earlier = date(2026, 12, 9)
-        for name in sorted(INDEX_UNDERLYINGS):
-            assert detect_instrument_type(name) == "index"
+        for name in flinttrade_native.index_codes():
+            assert flinttrade_native.classify_symbol(name) == "index"
             symbol = f"{name}10DEC26FUT"
             assert derivative_contract_close("NFO", session, symbol=symbol) == time(15, 30), name
             assert derivative_contract_close("BFO", session, symbol=symbol) == time(15, 30), name

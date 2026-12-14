@@ -4,6 +4,7 @@ version = "0.0.1"
 description = "Option chain, OI analysis, PCR, max pain, portfolio Greeks, IV surface, market scanner"
 requires-python = ">=3.14"
 dependencies = [
+    "flinttrade-native",
     "flinttrade-core",
     "flinttrade-indicators",
     "numpy==2.5.4",
@@ -21,6 +22,9 @@ greeks = [
 nse = [
     "nsepython==2.101",
 ]
+
+[tool.uv.sources]
+flinttrade-native = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]

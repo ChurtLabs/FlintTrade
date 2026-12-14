@@ -150,6 +150,20 @@ fn underlying_contracts<'a>(
     chosen
 }
 
+/// The dated contracts of an underlying that have not expired by `as_of`,
+/// futures only when it has any, soonest first.
+///
+/// The front two are what a lot label names when a revision makes the next
+/// month's size differ.
+#[must_use]
+pub fn live_contracts<'a>(
+    contracts: &'a [ContractLot],
+    underlying: &str,
+    as_of: Date,
+) -> Vec<&'a ContractLot> {
+    underlying_contracts(underlying, unexpired(contracts, as_of))
+}
+
 /// The near-month lot size of an underlying as of `as_of`.
 ///
 /// Only the front contract: a later expiry may carry another size. An
@@ -160,7 +174,7 @@ pub fn near_month_lot_size(
     underlying: &str,
     as_of: Date,
 ) -> Option<u64> {
-    if let Some(front) = underlying_contracts(underlying, unexpired(contracts, as_of)).first() {
+    if let Some(front) = live_contracts(contracts, underlying, as_of).first() {
         return Some(front.lot_size);
     }
     let key = underlying_key(underlying);
@@ -336,6 +350,19 @@ mod tests {
             None,
             "the expired sizes disagree"
         );
+        let live: Vec<(u64, Option<Date>)> =
+            live_contracts(&contracts, "nifty", date!(2025 - 12 - 01))
+                .iter()
+                .map(|contract| (contract.lot_size, contract.expiry))
+                .collect();
+        assert_eq!(
+            live,
+            [
+                (75, Some(date!(2025 - 12 - 30))),
+                (65, Some(date!(2026 - 01 - 27)))
+            ]
+        );
+        assert!(live_contracts(&contracts, "NIFTY", date!(2026 - 01 - 28)).is_empty());
 
         let clash = [
             row("1", "NIFTY", Some(date!(2025 - 12 - 30)), 75, "FUT"),

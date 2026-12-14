@@ -68,12 +68,15 @@ def _make_bars(n: int = 100) -> list[dict[str, float | int]]:
     closes = 100.0 + np.cumsum(rng.normal(0, 1, n))
     bars: list[dict[str, float | int]] = []
     for i, c in enumerate(closes):
-        high = c + abs(rng.normal(0, 0.5))
-        low = c - abs(rng.normal(0, 0.5))
+        # High and low must contain the open and the close, as the chart
+        # contract checks.
+        o = c - 0.1
+        high = max(o, c) + abs(rng.normal(0, 0.5))
+        low = min(o, c) - abs(rng.normal(0, 0.5))
         bars.append(
             {
                 "time": 1_700_000_000 + i * 60,
-                "open": float(c - 0.1),
+                "open": float(o),
                 "high": float(high),
                 "low": float(low),
                 "close": float(c),

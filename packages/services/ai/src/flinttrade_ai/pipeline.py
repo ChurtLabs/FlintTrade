@@ -6,9 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import math
 import os
-import re
 import shutil
 import tempfile
 import threading
@@ -18,12 +16,13 @@ from datetime import UTC, date, datetime, time as wall_time, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from flinttrade_core import market_data
+
 from .signal_models import normalise_instrument_identity
 
 logger = logging.getLogger("flinttrade.ai.pipeline")
 
 _IST = timezone(timedelta(hours=5, minutes=30))
-_INTERVAL_PATTERN = re.compile(r"(?P<count>[1-9][0-9]*)(?P<unit>[mhd])", re.IGNORECASE)
 
 MarketSessionProvider = Callable[
     [str, str, date],
@@ -126,47 +125,17 @@ def resolve_effective_session(
 
 
 def _parse_bar_timestamp(value: object) -> datetime | None:
-    if isinstance(value, datetime):
-        parsed = value
-    elif isinstance(value, bool):
-        return None
-    elif isinstance(value, int | float):
-        epoch = float(value)
-        if not math.isfinite(epoch):
-            return None
-        if abs(epoch) >= 100_000_000_000:
-            epoch /= 1000.0
-        try:
-            return datetime.fromtimestamp(epoch, tz=UTC)
-        except (OSError, OverflowError, ValueError):
-            return None
-    elif isinstance(value, str) and value.strip():
-        text = value.strip()
-        try:
-            parsed = datetime.fromisoformat(text[:-1] + "+00:00" if text.endswith(("Z", "z")) else text)
-        except ValueError:
-            return None
-    else:
-        return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=_IST)
-    return parsed.astimezone(UTC)
+    """A bar time as a UTC instant, read by the market-data time convention."""
+    parsed = market_data.parse_instant(value)
+    return None if parsed is None else parsed.astimezone(UTC)
 
 
 def _interval_duration(value: str) -> timedelta | None:
-    raw_value = value.strip()
-    if raw_value == "D":
-        return timedelta(days=1)
-    match = _INTERVAL_PATTERN.fullmatch(raw_value)
-    if match is None:
+    """The bar interval, or None for a code the market-data filters do not know."""
+    try:
+        return timedelta(seconds=market_data.bar_interval_seconds(value.strip()))
+    except ValueError:
         return None
-    count = int(match.group("count"))
-    unit = match.group("unit").lower()
-    if unit == "m":
-        return timedelta(minutes=count)
-    if unit == "h":
-        return timedelta(hours=count)
-    return timedelta(days=count)
 
 
 def _temporary_model_path(target: Path) -> Path:
@@ -327,30 +296,34 @@ def _bar_closes_at(
     symbol: str,
     market_session_provider: MarketSessionProvider | None,
 ) -> datetime | None:
-    """Return a source bar's effective UTC close, or ``None`` if unknown."""
-    if interval > timedelta(days=1):
-        return timestamp + interval
-    if interval == timedelta(days=1):
+    """Return a source bar's effective UTC close, or ``None`` if unknown.
+
+    The end is the market-data filters' (``flinttrade_core.market_data.bar_end``):
+    a bar cut short by the session close ends at the close.
+    """
+    if interval >= timedelta(days=1):
         session = _session_for_date(
             market_session_provider,
             exchange,
             symbol,
             timestamp.astimezone(_IST).date(),
         )
-        return session.closes_at.astimezone(UTC) if session is not None else None
-
-    session = resolve_effective_session(
-        market_session_provider,
-        exchange,
-        symbol,
-        timestamp,
-    )
+    else:
+        session = resolve_effective_session(
+            market_session_provider,
+            exchange,
+            symbol,
+            timestamp,
+        )
     if session is None:
         return None
-    closes_at = timestamp + interval
-    if closes_at > session.closes_at.astimezone(UTC):
+    seconds = int(interval.total_seconds())
+    session_open = session.opens_at.strftime("%H:%M:%S")
+    if interval < timedelta(days=1) and timestamp >= session.closes_at:
+        # A bar covers [open, end): one opening at the close is not in the session.
         return None
-    return closes_at
+    end = market_data.bar_end(timestamp, seconds, session_open, session.closes_at)
+    return end.astimezone(UTC)
 
 
 def _filter_closed_bars(
@@ -811,13 +784,6 @@ class SignalPipeline:
         if interval is None:
             logger.warning("Skipping %s: unsupported bar interval %r", instrument, self.interval)
             return None
-        if parsed > now_utc:
-            logger.warning(
-                "Skipping %s: latest bar timestamp %s is in the future",
-                instrument,
-                parsed.isoformat(),
-            )
-            return None
         closes_at = _bar_closes_at(
             parsed,
             interval=interval,
@@ -825,16 +791,26 @@ class SignalPipeline:
             symbol=symbol,
             market_session_provider=self._market_session_provider,
         )
-        if closes_at is None or closes_at > now_utc:
+        if closes_at is None:
+            # No session holds the bar, so it never closes.
+            fault: str | None = "future" if parsed > now_utc else "incomplete"
+        else:
+            fault = market_data.bar_ready_fault(parsed, closes_at, int(interval.total_seconds()), now_utc)
+        if fault == "future":
+            logger.warning(
+                "Skipping %s: latest bar timestamp %s is in the future",
+                instrument,
+                parsed.isoformat(),
+            )
+            return None
+        if fault == "incomplete":
             logger.debug(
                 "Skipping %s: latest bar interval at %s has not closed",
                 instrument,
                 parsed.isoformat(),
             )
             return None
-        max_age = interval * (4 if interval >= timedelta(days=1) else 2) + timedelta(minutes=1)
-        age = now_utc - parsed
-        if age > max_age:
+        if fault is not None:
             logger.warning(
                 "Skipping %s: latest bar timestamp %s is outside the freshness window",
                 instrument,

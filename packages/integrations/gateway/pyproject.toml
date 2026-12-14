@@ -4,6 +4,7 @@ version = "0.0.1"
 description = "Broker adapter interfaces, encrypted credential storage, routing metadata, and WebSocket bridge"
 requires-python = ">=3.14"
 dependencies = [
+    "flinttrade-native",
     "flinttrade-core",
     "flinttrade-engine",
     "pydantic==2.14.1",
@@ -42,3 +43,6 @@ markers = [
     "slow: long-running test >1s (nightly or via --run-slow)",
 ]
 pythonpath = ["src", "../.."]
+
+[tool.uv.sources]
+flinttrade-native = { workspace = true }

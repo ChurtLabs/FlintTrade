@@ -700,11 +700,11 @@ class KotakNeoAdapter(BrokerAdapter):
 
             trading_symbol = self._emergency_identifier(raw.get("trdSym"), label="trading symbol")
             exchange_segment = self._emergency_identifier(raw.get("exSeg"), label="order exchange segment")
-            exchange = M.KOTAK_TO_EXCHANGE.get(exchange_segment)
+            exchange = M.known_exchange(exchange_segment)
             if exchange is None:
                 raise BrokerError("Kotak Neo emergency order exchange segment is unsupported")
             side = self._emergency_identifier(raw.get("trnsTp"), label="order side").upper()
-            action = M.KOTAK_TO_SIDE.get(side)
+            action = M.side_from_kotak(side) if M.accepts(M.BROKER, "from_side", side) else None
             if action is None:
                 raise BrokerError("Kotak Neo emergency order side is unsupported")
             quantity = self._emergency_integer(raw.get("qty"), label="order quantity")
@@ -781,7 +781,7 @@ class KotakNeoAdapter(BrokerAdapter):
 
             trading_symbol = self._emergency_identifier(raw.get("trdSym"), label="position trading symbol")
             exchange_segment = self._emergency_identifier(raw.get("exSeg"), label="position exchange segment")
-            exchange = M.KOTAK_TO_EXCHANGE.get(exchange_segment)
+            exchange = M.known_exchange(exchange_segment)
             if exchange is None:
                 raise BrokerError("Kotak Neo emergency position exchange segment is unsupported")
             broker_product = self._emergency_identifier(raw.get("prod"), label="position product").upper()
@@ -1079,7 +1079,7 @@ class KotakNeoAdapter(BrokerAdapter):
         if "symbol" in changes and "exchange" in changes:
             order = SimpleNamespace(
                 symbol=changes["symbol"], exchange=changes["exchange"], action=changes.get("action", ""),
-                product=changes.get("product", ""), pricetype=M.KOTAK_TO_ORDER_TYPE[params["order_type"]],
+                product=changes.get("product", ""), pricetype=M.order_type_from_kotak(params["order_type"]),
                 quantity=params["quantity"], price=params["price"], trigger_price=params["trigger_price"],
                 disclosed_quantity=params["disclosed_quantity"], validity=params["validity"],
                 variety=changes.get("variety", "regular"),
@@ -1498,7 +1498,7 @@ class KotakNeoAdapter(BrokerAdapter):
             or reducing_quantity != abs(expected_quantity)
             or lot_size <= 0
             or reducing_quantity % lot_size
-            or M.KOTAK_TO_EXCHANGE.get(exchange_segment) != exchange
+            or M.known_exchange(exchange_segment) != exchange
             or broker_product not in _EMERGENCY_POSITION_PRODUCTS
             or broker_product != product
             or str(payload.get("action") or "").upper() != expected_action

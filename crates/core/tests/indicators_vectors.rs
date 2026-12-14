@@ -1,7 +1,7 @@
-//! Replays the indicator vectors recorded from today's Python by
-//! `scripts/record_core_vectors/indicators.py`, and checks the port against
-//! TA-Lib, an independent reference recorded by the same script (TA-Lib is
-//! never a dependency; only its numbers are kept).
+//! Replays the indicator vectors recorded from the Python indicator copies
+//! (since removed; the vectors stay as the record of their numbers), and
+//! checks the port against TA-Lib, an independent reference recorded at the
+//! same time (TA-Lib is never a dependency; only its numbers are kept).
 
 use std::collections::BTreeMap;
 use std::fs;

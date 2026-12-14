@@ -185,8 +185,9 @@ def _tick_from_message(message: object, *, fallback_symbol: str | None = None) -
     # v3 SFeed models define ``last_trade_time`` as integer Unix epoch
     # seconds. TickEvent retains those exact seconds as canonical decimal text.
     timestamp_text = str(timestamp)
+    # A quote is not an order: a segment NEO does not spell as one is kept as sent.
+    exchange = (_INDEX_EXCHANGE.get(segment) if kind == "index" else None) or M.known_exchange(segment) or segment
     if kind == "index":
-        exchange = _INDEX_EXCHANGE.get(segment, M.KOTAK_TO_EXCHANGE.get(segment, segment))
         return TickEvent(symbol=symbol, exchange=exchange, ltp=float(ltp), timestamp=timestamp_text)
     volume = _number(getattr(message, "volume_traded_today", 0), integer=True)
     oi = _number(getattr(message, "open_interest", 0), integer=True)
@@ -194,7 +195,7 @@ def _tick_from_message(message: object, *, fallback_symbol: str | None = None) -
         return None
     return TickEvent(
         symbol=symbol,
-        exchange=M.KOTAK_TO_EXCHANGE.get(segment, segment),
+        exchange=exchange,
         ltp=float(ltp),
         volume=int(volume),
         bid=_level_price(message, "buy"),

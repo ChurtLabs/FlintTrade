@@ -26,9 +26,11 @@ from typing import Any
 
 from flask import Blueprint, current_app, jsonify, request
 
+from flinttrade_core.risk_free_rate import rate_from_request
+
 from . import broker_registry_reads as broker_reads
 from .correlation import CorrelationEngine, make_sample_returns
-from .options_payoff import OptionLeg, OptionsPayoffEngine
+from .options_payoff import OptionLeg, OptionsPayoffEngine, net_premium
 from .regime_detector import RegimeDetector
 
 logger = logging.getLogger("flinttrade.screener.payoff_routes")
@@ -82,6 +84,11 @@ def _legs_from_body(body: dict[str, Any]) -> list[OptionLeg]:
     return legs
 
 
+def _optional_float(body: dict[str, Any], key: str) -> float | None:
+    value = body.get(key)
+    return None if value is None else float(value)
+
+
 # ---------------------------------------------------------------------------
 # POST /ft-api/v1/payoff/analyse
 # ---------------------------------------------------------------------------
@@ -98,10 +105,16 @@ def payoff_analyse() -> Any:
             lots (int): Number of lots.
             premium (float): Entry premium per unit.
             lot_size (int, optional): Lot size (default 1).
-        spot (float): Current spot price.
+        spot (float): Current spot price (the charted curve's centre).
         iv (float, optional): Implied volatility as decimal (default 0.20).
-        days_to_expiry (int, optional): Calendar days to expiry (default 30).
-        risk_free_rate (float, optional): Risk-free rate as decimal (default 0.065).
+        days_to_expiry (float, optional): Calendar days to expiry (default 30).
+        future_price (float, optional): Price of the future expiring with the
+            options; the forward the Greeks and probability of profit use.
+        carry_yield (float, optional): Dividend or carry yield, to carry spot
+            forward at the rate when no future price is given.
+        risk_free_rate (float, optional) with rate_applies_from (ISO date):
+            a dated rate to use instead of the workspace's 91-day T-bill
+            setting. A rate without its date is refused.
 
     Returns:
         JSON::
@@ -111,15 +124,20 @@ def payoff_analyse() -> Any:
               "data": {
                 "legs": [...],
                 "points": [{"spot": f, "pnl": f}, ...],
-                "max_profit": float | null,
+                "max_profit": float | null,      // null when unbounded
+                "max_profit_kind": "FINITE" | "UNBOUNDED",
                 "max_loss": float | null,
+                "max_loss_kind": "FINITE" | "UNBOUNDED",
                 "breakevens": [float, ...],
                 "net_premium": float,
-                "net_delta": float,
-                "net_gamma": float,
-                "net_theta": float,
-                "net_vega": float,
-                "pop": float
+                "forward": float | null,
+                "forward_source": "FUTURE" | "CARRY" | null,
+                "rate": float | null,
+                "rate_applies_from": str | null,
+                "net_delta": float | null, ... "net_rho": float | null,
+                "greeks_unavailable_reason": str | null,
+                "pop": float | null,
+                "pop_unavailable_reason": str | null
               }
             }
     """
@@ -133,10 +151,18 @@ def payoff_analyse() -> Any:
     if not legs:
         return jsonify({"status": "error", "message": "At least one leg is required"}), 400
 
-    spot = float(body.get("spot", 24000.0))
-    iv = float(body.get("iv", 0.20))
-    days_to_expiry = int(body.get("days_to_expiry", 30))
-    risk_free_rate = float(body.get("risk_free_rate", 0.065))
+    try:
+        spot = float(body.get("spot", 24000.0))
+        iv = float(body.get("iv", 0.20))
+        days_to_expiry = float(body.get("days_to_expiry", 30))
+        future_price = _optional_float(body, "future_price")
+        carry_yield = _optional_float(body, "carry_yield")
+    except (TypeError, ValueError):
+        return jsonify({"status": "error", "message": "Invalid request"}), 400
+    try:
+        reading = rate_from_request(body)
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": "Invalid request", "code": str(exc)}), 400
 
     try:
         result = _payoff_engine.calculate(
@@ -144,8 +170,14 @@ def payoff_analyse() -> Any:
             spot=spot,
             iv=iv,
             days_to_expiry=days_to_expiry,
-            risk_free_rate=risk_free_rate,
+            rate=reading.rate,
+            rate_reason=reading.reason,
+            future_price=future_price,
+            carry_yield=carry_yield,
         )
+    except ValueError as exc:
+        # The native maths refuses an input with a stable code.
+        return jsonify({"status": "error", "message": "Invalid request", "code": str(exc)}), 400
     except Exception as exc:
         logger.exception("Payoff analysis failed: %s", exc)
         return jsonify({"status": "error", "message": "Payoff calculation failed"}), 500
@@ -207,10 +239,7 @@ def payoff_curve() -> Any:
 
     try:
         points = _payoff_engine.payoff_at_expiry(legs, spot_range=spot_range, n_points=n_points)
-        net_premium = sum(
-            (1 if leg.side == "SELL" else -1) * leg.premium * leg.quantity
-            for leg in legs
-        )
+        premium = net_premium(legs)
     except Exception as exc:
         logger.exception("Payoff curve failed: %s", exc)
         return jsonify({"status": "error", "message": "Curve calculation failed"}), 500
@@ -219,7 +248,7 @@ def payoff_curve() -> Any:
         "status": "success",
         "data": {
             "points": [p.model_dump() for p in points],
-            "net_premium": round(net_premium, 2),
+            "net_premium": premium,
         },
     })
 

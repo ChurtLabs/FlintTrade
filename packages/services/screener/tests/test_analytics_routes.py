@@ -43,35 +43,90 @@ def client(app):
 # ---------------------------------------------------------------------------
 
 
-def test_vwap_ok(client):
-    """200 with VWAP bands on valid bars."""
-    vwap_result = MagicMock()
-    vwap_result.model_dump.return_value = {
-        "timestamps": ["2026-04-19T09:15:00"],
-        "vwap": [22470.0],
-        "upper_1": [22480.0],
-        "lower_1": [22460.0],
-    }
-    # vwap_bands is imported lazily inside the handler; patch the source module
-    with patch(
-        "flinttrade_indicators.vwap_bands.calculate_vwap_bands",
-        return_value=vwap_result,
-    ):
-        resp = client.post("/v1/indicators/vwap", json={"bars": _BARS})
-    assert resp.status_code == 200
+def _vwap(client, bars, **body):
+    resp = client.post("/v1/indicators/vwap", json={"bars": bars, **body})
+    assert resp.status_code == 200, resp.get_json()
     assert resp.get_json()["status"] == "success"
+    return resp.get_json()["data"]
+
+
+def _session(day: str, start: float, count: int = 25) -> list[dict]:
+    bars = []
+    for i in range(count):
+        close = start + 3.0 * ((i * 7) % 5 - 2) + i
+        bars.append(
+            {
+                "timestamp": f"{day}T{9 + (15 + 5 * i) // 60:02d}:{(15 + 5 * i) % 60:02d}:00",
+                "high": close + 4.0,
+                "low": close - 3.5,
+                "close": close,
+                "volume": 1000.0 + 37 * i,
+            }
+        )
+    return bars
+
+
+def test_vwap_ok(client):
+    """200 with VWAP bands on valid bars; flat prices give zero-width bands."""
+    data = _vwap(client, _BARS)
+    assert set(data) == {"timestamps", "vwap", "upper_1", "upper_2", "upper_3", "lower_1", "lower_2", "lower_3"}
+    assert data["timestamps"][0] == "2026-04-19T09:15:00"
+    typical = (22500.0 + 22450.0 + 22480.0) / 3
+    for key in ("vwap", "upper_1", "upper_3", "lower_1", "lower_3"):
+        assert data[key][-1] == pytest.approx(typical)
 
 
 def test_vwap_no_bars_uses_sample(client):
     """200 with sample data when bars not provided (falls back to _make_sample_vwap_bars)."""
-    vwap_result = MagicMock()
-    vwap_result.model_dump.return_value = {"vwap": [22000.0]}
-    with patch(
-        "flinttrade_indicators.vwap_bands.calculate_vwap_bands",
-        return_value=vwap_result,
-    ):
-        resp = client.post("/v1/indicators/vwap", json={})
+    resp = client.post("/v1/indicators/vwap", json={})
     assert resp.status_code == 200
+    data = resp.get_json()["data"]
+    assert len(data["vwap"]) == len(data["timestamps"]) > 0
+
+
+def test_vwap_bands_are_ordered_and_symmetric(client):
+    bars = _session("2026-04-20", 22_400.0)
+    data = _vwap(client, bars)
+    for i in range(len(bars)):
+        v = data["vwap"][i]
+        assert data["lower_3"][i] <= data["lower_2"][i] <= data["lower_1"][i] <= v
+        assert v <= data["upper_1"][i] <= data["upper_2"][i] <= data["upper_3"][i]
+        assert data["upper_1"][i] - v == pytest.approx(v - data["lower_1"][i])
+        # VWAP is cumulative: it stays inside the session's range so far.
+        assert min(b["low"] for b in bars[: i + 1]) <= v <= max(b["high"] for b in bars[: i + 1])
+
+
+def test_vwap_restarts_each_date_unless_told_not_to(client):
+    bars = _session("2026-04-20", 22_400.0) + _session("2026-04-21", 22_600.0)
+    reset = _vwap(client, bars)
+    running = _vwap(client, bars, session_reset=False)
+    first = bars[25]
+    typical = (first["high"] + first["low"] + first["close"]) / 3
+    assert reset["vwap"][25] == pytest.approx(typical)
+    assert running["vwap"][25] != pytest.approx(typical, rel=1e-4)
+    assert running["vwap"][:25] == reset["vwap"][:25]
+
+
+def test_vwap_with_no_volume_is_null(client):
+    """An index has no volume: VWAP is undefined, answered as null (never NaN)."""
+    bars = [dict(bar, volume=0.0) for bar in _BARS[:3]]
+    data = _vwap(client, bars)
+    assert data["vwap"] == [None, None, None]
+    assert data["upper_1"] == [None, None, None]
+
+
+@pytest.mark.parametrize(
+    "bars",
+    [
+        [{"timestamp": "2026-04-19T09:15:00", "high": 100.0, "close": 99.0, "volume": 1000.0}],
+        [{"high": 100.0, "low": 99.0, "close": 99.5, "volume": 500.0}],
+        [{"timestamp": "2026-04-19T09:15:00", "high": "x", "low": 99.0, "close": 99.5, "volume": 500.0}],
+    ],
+)
+def test_vwap_unreadable_bars_are_refused(client, bars):
+    resp = client.post("/v1/indicators/vwap", json={"bars": bars})
+    assert resp.status_code == 400
+    assert resp.get_json() == {"status": "error", "message": "Invalid request"}
 
 
 # ---------------------------------------------------------------------------

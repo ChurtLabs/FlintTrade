@@ -247,10 +247,11 @@ export function useOIOverlay({
 
       // Max pain as a dashed price line on the MAIN price scale, hung off an
       // invisible carrier series (see createMaxPainCarrierSeriesOptions).
-      if (Number.isFinite(profile.max_pain_strike)) {
+      const maxPain = profile.max_pain_strike;
+      if (typeof maxPain === "number" && Number.isFinite(maxPain)) {
         const carrier = lightweightLineRuntime.addLineSeries(chart, createMaxPainCarrierSeriesOptions());
-        carrier.setData([{ time: latestTime, value: profile.max_pain_strike }]);
-        carrier.createPriceLine(createMaxPainPriceLineSpec(profile.max_pain_strike));
+        carrier.setData([{ time: latestTime, value: maxPain }]);
+        carrier.createPriceLine(createMaxPainPriceLineSpec(maxPain));
         maxPainSeriesRef.current = carrier;
       }
     } catch {

@@ -225,7 +225,10 @@ class TestGEXEndpoint:
             {"symbol": "NIFTY", "exchange": "NSE_INDEX", "expiry": expiry},
         )]
 
-    def test_zero_net_gex_is_neutral(self, app, client):
+    def test_zero_net_gex_is_neutral(self, app, client, monkeypatch):
+        from flinttrade_screener import analysis_routes
+
+        monkeypatch.setattr(analysis_routes, "_chain_oi_unit", lambda _chain: "CONTRACTS")
         payload = _chain_payload()
         for row in payload["strikes"]:
             row["ce_oi"] = 0
@@ -284,7 +287,10 @@ class TestGEXEndpoint:
         assert response.status_code == 200
         assert body["is_sample_data"] is False
         assert body["lot_size"] == 250
-        assert body["data"]["available"] is True
+        # The lot size is resolved, but a live feed's OI unit is unknown.
+        assert body["data"]["available"] is False
+        assert body["data"]["unavailable_reason"] == "OI_UNIT_UNKNOWN"
+        assert body["data"]["net_gex"] is None
 
     def test_known_index_lot_size_requires_authoritative_metadata(self, app, client):
         payload = _chain_payload()
@@ -302,7 +308,9 @@ class TestGEXEndpoint:
 
         assert body["is_sample_data"] is True
         assert body["lot_size"] == lot_size_from_master("NIFTY")
-        assert body["data"]["available"] is True
+        # The chain is live, and its OI unit unknown: no GEX rather than a guess.
+        assert body["data"]["available"] is False
+        assert body["data"]["unavailable_reason"] == "OI_UNIT_UNKNOWN"
         assert body["data"]["strikes"]
 
 
@@ -417,12 +425,12 @@ class TestVolSurfaceEndpoint:
     def test_live_volsurface_derives_exact_dte_from_expiry(self, app, client, expiry_form):
         from datetime import date, timedelta
 
-        from flinttrade_screener.symbol_converter import format_expiry_date
+        from flinttrade_native import format_expiry
 
         registry = _ConnectedRegistry()
         app.config["REGISTRY"] = registry
         future = date.today() + timedelta(days=23)
-        expiry = future.isoformat() if expiry_form == "iso" else format_expiry_date(future)
+        expiry = future.isoformat() if expiry_form == "iso" else format_expiry(future.isoformat())
 
         _, body = _post(client, "/api/v1/volsurface", {
             "symbol": "NIFTY",
@@ -437,12 +445,12 @@ class TestVolSurfaceEndpoint:
     def test_live_volsurface_preserves_distinct_dte_for_multiple_expiries(self, app, client):
         from datetime import date, timedelta
 
-        from flinttrade_screener.symbol_converter import format_expiry_date
+        from flinttrade_native import format_expiry
 
         registry = _ConnectedRegistry()
         app.config["REGISTRY"] = registry
         near_expiry = (date.today() + timedelta(days=11)).isoformat()
-        far_expiry = format_expiry_date(date.today() + timedelta(days=37))
+        far_expiry = format_expiry((date.today() + timedelta(days=37)).isoformat())
 
         _, body = _post(client, "/api/v1/volsurface", {
             "symbol": "NIFTY",
@@ -951,10 +959,10 @@ class TestDaysToExpiry:
         from datetime import date, timedelta
 
         from flinttrade_screener.analysis_routes import _days_to_expiry
-        from flinttrade_screener.symbol_converter import format_expiry_date
+        from flinttrade_native import format_expiry
 
         future = date.today() + timedelta(days=30)
-        assert _days_to_expiry(format_expiry_date(future)) == 30
+        assert _days_to_expiry(format_expiry(future.isoformat())) == 30
 
     def test_accepts_iso_form_the_expiry_api_returns(self):
         # getExpiry emits ISO YYYY-MM-DD; this is what the live Greeks-heatmap
@@ -972,10 +980,10 @@ class TestDaysToExpiry:
         from datetime import date, timedelta
 
         from flinttrade_screener.analysis_routes import _days_to_expiry
-        from flinttrade_screener.symbol_converter import format_expiry_date
+        from flinttrade_native import format_expiry
 
         future = date.today() + timedelta(days=10)
-        dashed = format_expiry_date(future)  # e.g. 16JUN26
+        dashed = format_expiry(future.isoformat())  # e.g. 16JUN26
         dashed = f"{dashed[:2]}-{dashed[2:5]}-{dashed[5:]}"  # 16-JUN-26
         assert _days_to_expiry(dashed) == 10
 
@@ -1091,8 +1099,21 @@ class TestLiveOptionChain:
         assert body["data"]["strikes"]
 
     def test_maxpain_uses_live_chain(self, app, client):
+        # Live feeds do not document their OI unit yet: max pain is not available.
         _, body = self._post_with_client(app, client, "/api/v1/maxpain")
         assert body["is_sample_data"] is False
+        assert body["data"]["available"] is False
+        assert body["data"]["unavailable_reason"] == "OI_UNIT_UNKNOWN"
+        assert body["data"]["oi_unit"] == "UNKNOWN"
+        assert body["data"]["max_pain_strike"] is None
+
+    def test_maxpain_uses_live_chain_with_a_known_oi_unit(self, app, client, monkeypatch):
+        from flinttrade_screener import analysis_routes
+
+        monkeypatch.setattr(analysis_routes, "_chain_oi_unit", lambda _chain: "CONTRACTS")
+        _, body = self._post_with_client(app, client, "/api/v1/maxpain")
+        assert body["is_sample_data"] is False
+        assert body["data"]["available"] is True
         assert body["data"]["max_pain_strike"] > 0
 
     def test_ivsmile_uses_live_chain(self, app, client):
@@ -1415,7 +1436,31 @@ class TestOptionChainTruthfulness:
         assert response.status_code == 200
         assert body["is_sample_data"] is False
         assert body["data"]["available"] is False
-        assert body["data"]["max_pain_strike"] == 0.0
+        assert body["data"]["unavailable_reason"] == "OI_UNIT_UNKNOWN"
+        assert body["data"]["max_pain_strike"] is None
+        assert body["data"]["strike_losses"] == []
+
+    def test_explicit_zero_oi_with_known_unit_is_no_open_interest(self, app, client, monkeypatch):
+        from flinttrade_screener import analysis_routes
+
+        monkeypatch.setattr(analysis_routes, "_chain_oi_unit", lambda _chain: "CONTRACTS")
+        payload = _chain_payload()
+        for row in payload["strikes"]:
+            row["ce_oi"] = 0
+            row["pe_oi"] = 0
+        self._configure_registry(app, payload)
+
+        response, body = _post(
+            client,
+            "/api/v1/maxpain",
+            {"symbol": "NIFTY", "exchange": "NFO", "expiry": _future_expiry()},
+        )
+
+        assert response.status_code == 200
+        assert body["is_sample_data"] is False
+        assert body["data"]["available"] is False
+        assert body["data"]["unavailable_reason"] == "NO_OPEN_INTEREST"
+        assert body["data"]["max_pain_strike"] is None
         assert body["data"]["strike_losses"] == []
 
     def test_oi_profile_zero_call_total_has_unavailable_pcr(self, app, client):
@@ -1874,8 +1919,9 @@ class TestGammaDensityRoute:
         assert body["is_sample_data"] is False
         assert body["data"]["dte_days"] == 12.0
 
-    @pytest.mark.parametrize("value", ["garbage", "nan", float("nan"), float("inf"), True])
+    @pytest.mark.parametrize("value", ["garbage", "nan", float("nan"), float("inf"), True, 0.0612])
     def test_invalid_interest_rate_returns_controlled_400(self, client, value):
+        # A bare rate has no date; the dated setting (or a dated rate) is required.
         response, body = _post(
             client,
             "/api/v1/gammadensity",
@@ -1884,7 +1930,36 @@ class TestGammaDensityRoute:
 
         assert response.status_code == 400
         assert body["status"] == "error"
+        assert body["code"] == "RATE_UNDATED"
         assert "NaN" not in response.get_data(as_text=True)
+
+    @pytest.mark.parametrize(
+        ("rate", "applies_from"),
+        [("garbage", "2026-01-01"), (float("nan"), "2026-01-01"), (float("inf"), "2026-01-01"),
+         (True, "2026-01-01"), (0.06, None), (0.06, "01-01-2026"), (None, "2026-01-01")],
+    )
+    def test_invalid_dated_rate_returns_controlled_400(self, client, rate, applies_from):
+        response, body = _post(
+            client,
+            "/api/v1/gammadensity",
+            {"risk_free_rate": rate, "rate_applies_from": applies_from, "expiry": _future_expiry()},
+        )
+
+        assert response.status_code == 400
+        assert body["status"] == "error"
+        assert body["code"] == "RATE_INVALID"
+        assert "NaN" not in response.get_data(as_text=True)
+
+    def test_dated_rate_in_request_is_used(self, client):
+        response, body = _post(
+            client,
+            "/api/v1/gammadensity",
+            {"risk_free_rate": 0.055, "rate_applies_from": "2026-06-01", "expiry": _future_expiry()},
+        )
+
+        assert response.status_code == 200
+        assert body["data"]["rate"] == 0.055
+        assert body["data"]["rate_applies_from"] == "2026-06-01"
 
 
 @pytest.mark.parametrize(
