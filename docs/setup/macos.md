@@ -157,7 +157,8 @@ available only through release CI when its complete secret sets are supplied.
 ## Source development
 
 Requires Python `>=3.14`, Node.js `>=22.23.4`, `uv`, pnpm, Git, and
-optionally Rust for `core/ticks`. Those floors come from `[requirements]` in
+Rust 1.99.0 through rustup (`uv sync` compiles the two Rust extensions).
+Those floors come from `[requirements]` in
 `flint.toml`, which is the single source of truth for them.
 
 The pnpm version is the one in the `packageManager` field of the root

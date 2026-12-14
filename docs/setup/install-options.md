@@ -131,7 +131,7 @@ Output lands in `packages/apps/desktop/release/electron/`. Local macOS packages 
 
 ## Run from source
 
-For work on FlintTrade itself. This path needs git, Python 3.14+, Node 22.23.4+, `uv` and `pnpm`.
+For work on FlintTrade itself. This path needs git, Python 3.14+, Node 22.23.4+, `uv`, `pnpm` and Rust 1.99.0 through rustup, because `uv sync` compiles the two Rust extensions (`tick_engine` and `flinttrade_native`).
 
 ```bash
 git clone https://github.com/ChurtLabs/FlintTrade.git

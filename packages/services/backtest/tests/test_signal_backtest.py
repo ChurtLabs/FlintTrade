@@ -6,9 +6,9 @@ Covers:
 - EMA crossover signal generation.
 - Fail-closed behaviour when the flinttrade-ticks wheel is absent (simulated
   by monkeypatching, so these tests run everywhere).
-- Byte-equivalence between the pure-Python engine and the Rust tick_engine —
-  skipped cleanly when the wheel is not installed (the desktop bootstrap
-  excludes it via `uv sync --no-install-package flinttrade-ticks`).
+- Byte-equivalence between the pure-Python engine and the Rust tick_engine.
+  The extension is required: `uv sync` builds it, so these fail rather than
+  skip when it is missing.
 """
 
 from __future__ import annotations
@@ -32,11 +32,6 @@ from flinttrade_backtest.signal_backtest import (
 )
 
 pytestmark = pytest.mark.unit
-
-_TICKS = pytest.mark.skipif(
-    not is_tick_engine_available(),
-    reason="flinttrade-ticks wheel not installed (excluded by the desktop bootstrap)",
-)
 
 
 # ---------------------------------------------------------------------------
@@ -299,12 +294,14 @@ class TestFailClosed:
 
 
 # ---------------------------------------------------------------------------
-# Byte-equivalence against the Rust engine (skips when the wheel is absent)
+# Byte-equivalence against the Rust engine (required; never skipped)
 # ---------------------------------------------------------------------------
 
 
-@_TICKS
 class TestRustEquivalence:
+    def test_the_extension_is_installed(self) -> None:
+        assert is_tick_engine_available()
+
     def test_random_walk_signals_byte_equal(self) -> None:
         bars = make_random_walk_bars(500, seed=42)
         signals = make_random_signals(500, seed=7)

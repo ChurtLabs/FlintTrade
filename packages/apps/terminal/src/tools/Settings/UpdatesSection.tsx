@@ -278,7 +278,7 @@ function DesktopUpdatesSection() {
         applyLabel="Stage, verify and restart"
         checkLabel="Check source update"
         currentLabel="Current revision"
-        description="Electron checks trusted main, stages a sibling checkout, builds the terminal, and verifies isolated health before it restarts onto the promoted source."
+        description="The source follows the FlintTrade release this app was installed with. Electron stages a sibling checkout of that exact commit, builds the terminal, and verifies isolated health before it restarts onto the promoted source; newer source arrives with the next app update."
         flow={flows.source}
         icon={<GitBranch size={18} />}
         onApply={() => void run("source", "apply", applySourceUpdate)}

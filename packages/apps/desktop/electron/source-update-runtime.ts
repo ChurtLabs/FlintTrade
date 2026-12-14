@@ -21,6 +21,7 @@ import {
 } from "./source-update-io";
 import { createSourceUpdater, type SourceUpdater, type SourceUpdaterLifecycle } from "./source-updater";
 import type { DesktopPaths } from "./paths";
+import type { PinnedSourceRef } from "./source-ref";
 import { sourceContentIdentityKey } from "./source-provenance";
 import type { createUpdateState } from "./state";
 import {
@@ -88,10 +89,14 @@ export interface SourceUpdateRuntimeOptions {
   bootstrapResources: string;
   coordinator: SourceOperationCoordinator;
   dependencies: BootstrapDependencies;
+  /** A developer build (bundle-electron.mjs --dev); see BootstrapOptions.developmentBuild. */
+  developmentBuild?: boolean;
   isolationRoot?: string;
   lifecycle: SourceUpdaterLifecycle;
   manifest: BootstrapToolManifest;
   paths: DesktopPaths;
+  /** The commit this shell was built from: the only revision the updater moves to. */
+  pinnedSource: PinnedSourceRef | { error: string };
   platform: NodeJS.Platform;
   singletonAuthorised: boolean;
   state: SourceUpdateState;
@@ -260,6 +265,7 @@ export function createSourceUpdateRuntime(options: SourceUpdateRuntimeOptions): 
       bootIdentity: options.bootIdentity,
       bootstrapResources: options.bootstrapResources,
       dependencies: sourceUpdateIdentityDependencies,
+      ...(options.developmentBuild === true ? { developmentBuild: true } : {}),
       manifest: options.manifest,
       paths: options.paths,
       platform: options.platform,
@@ -285,10 +291,7 @@ export function createSourceUpdateRuntime(options: SourceUpdateRuntimeOptions): 
     operationLease,
     promotion,
     provenance,
-    revisionResolver: createSourceUpdaterRevisionResolver({
-      dependencies: options.dependencies,
-      platform: options.platform,
-    }),
+    revisionResolver: createSourceUpdaterRevisionResolver({ pinnedSource: options.pinnedSource }),
     sourceRoot: options.paths.sourceRoot,
     state: options.state,
     platform: options.platform,

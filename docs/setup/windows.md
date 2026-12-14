@@ -141,7 +141,8 @@ not cross-platform proof.
 ## Source development (advanced)
 
 Requires: Python `>=3.14`, Node.js `>=22.23.4`, `uv`, pnpm, Git, and
-optionally Rust. Those floors come from `[requirements]` in `flint.toml`, which
+Rust 1.99.0 through rustup with the MSVC build tools (`uv sync` compiles the
+two Rust extensions). Those floors come from `[requirements]` in `flint.toml`, which
 is the single source of truth for them.
 `make` is **not** required and is not available on Windows — use
 `python scripts/ft.py <target>` instead.

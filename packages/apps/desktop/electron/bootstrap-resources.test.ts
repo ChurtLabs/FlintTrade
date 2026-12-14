@@ -201,6 +201,9 @@ exit 0
         expect(() =>
           execFileSync("/bin/sh", [posixScript, candidate, uv, node, pnpm, tools, "12.11.2"], {
             env: {
+              // This fixture carries no prebuilt Rust extensions, which only a
+              // developer build accepts; release installs refuse to build.
+              FLINTTRADE_DESKTOP_DEVELOPMENT: "1",
               PATH: "/usr/bin:/bin",
               UV_PROJECT_ENVIRONMENT: poisonedUvTarget,
               UV_WORKING_DIR: poisonedUvTarget,
@@ -218,7 +221,7 @@ exit 0
           writeFileSync(configurationPath, currentConfiguration.replace(/^uv = .+$/m, `uv = ${previousUv}`));
           const rebuilt = spawnSync(
             "/bin/sh", [posixScript, candidate, uv, node, pnpm, tools, "12.11.2"],
-            { encoding: "utf8", env: { PATH: "/usr/bin:/bin" } },
+            { encoding: "utf8", env: { FLINTTRADE_DESKTOP_DEVELOPMENT: "1", PATH: "/usr/bin:/bin" } },
           );
           expect(rebuilt.status, `${rebuilt.stdout}\n${rebuilt.stderr}`).toBe(0);
           expect(readFileSync(configurationPath, "utf8")).toContain("\nuv = 0.13.1\n");
@@ -227,6 +230,7 @@ exit 0
         expect(() =>
           execFileSync("/bin/sh", [posixScript, candidate, uv, node, pnpm, tools, "12.11.2"], {
             env: {
+              FLINTTRADE_DESKTOP_DEVELOPMENT: "1",
               PATH: "/usr/bin:/bin",
               UV_PROJECT_ENVIRONMENT: poisonedUvTarget,
               UV_WORKING_DIR: poisonedUvTarget,
@@ -246,6 +250,7 @@ exit 0
           {
             encoding: "utf8",
             env: {
+              FLINTTRADE_DESKTOP_DEVELOPMENT: "1",
               PATH: "/usr/bin:/bin",
               FLINTTRADE_TEST_INVALID_STAGED_CONFIG: "1",
               UV_PROJECT_ENVIRONMENT: poisonedUvTarget,
@@ -264,7 +269,7 @@ exit 0
           const retainedConfiguration = readFileSync(configurationPath);
           const refused = spawnSync(
             "/bin/sh", [posixScript, candidate, uv, node, pnpm, tools, "12.11.2"],
-            { encoding: "utf8", env: { PATH: "/usr/bin:/bin", FLINTTRADE_TEST_STAGED_UV_VERSION: stagedUv } },
+            { encoding: "utf8", env: { FLINTTRADE_DESKTOP_DEVELOPMENT: "1", PATH: "/usr/bin:/bin", FLINTTRADE_TEST_STAGED_UV_VERSION: stagedUv } },
           );
           expect(refused.status).not.toBe(0);
           expect(`${refused.stdout}\n${refused.stderr}`).toContain("Refusing staged .venv");
@@ -277,6 +282,7 @@ exit 0
           {
             encoding: "utf8",
             env: {
+              FLINTTRADE_DESKTOP_DEVELOPMENT: "1",
               PATH: "/usr/bin:/bin",
               FLINTTRADE_TEST_FAIL_PNPM_INSTALL: "1",
               UV_PROJECT_ENVIRONMENT: poisonedUvTarget,
@@ -300,6 +306,7 @@ exit 0
           {
             encoding: "utf8",
             env: {
+              FLINTTRADE_DESKTOP_DEVELOPMENT: "1",
               PATH: "/usr/bin:/bin",
               FLINTTRADE_TEST_OCCUPY_FINAL: poisonedUvTarget,
             },
@@ -1248,7 +1255,8 @@ exit 0
     const combined = `${posix}\n${powershell}`;
 
     // The Rust extensions need a compiler, which a user's machine does not
-    // have, so the bootstrap skips them until releases ship prebuilt wheels.
+    // have, so the sync skips them and the bootstrap then installs the
+    // prebuilt wheels the app carries (bootstrap-native-wheels.test.ts).
     expect(posix).toContain(
       "sync --frozen --all-packages --no-install-package flinttrade-ticks --no-install-package flinttrade-native",
     );

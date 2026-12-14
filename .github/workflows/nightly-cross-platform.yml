@@ -153,6 +153,14 @@ jobs:
       - run: pnpm --filter @flinttrade/terminal run lint
       - run: pnpm --filter @flinttrade/terminal exec vitest run
 
+  # The prebuilt Rust extension wheels the desktop installers ship, built and
+  # import-checked on every desktop platform so a macOS or Windows build break
+  # surfaces here before a release needs them.
+  native-wheels:
+    uses: ./.github/workflows/native-wheels.yml
+    with:
+      ref: ${{ github.sha }}
+
   desktop-electron-package-smoke:
     strategy:
       fail-fast: false
