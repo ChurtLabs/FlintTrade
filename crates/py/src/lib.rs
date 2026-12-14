@@ -10,6 +10,7 @@
 
 mod chart;
 mod data;
+mod feed;
 mod indicators;
 mod options;
 mod orders;
@@ -415,6 +416,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     }
     chart::register(module)?;
     data::register(module)?;
+    feed::register(module)?;
     indicators::register(module)?;
     options::register(module)?;
     orders::register(module)?;

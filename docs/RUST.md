@@ -13,6 +13,7 @@ crates/
   backtest/         flinttrade-backtest: the tick engine (bar replay, fills, strategies, metrics, Monte Carlo)
   backtest-py/      flinttrade-backtest-py: PyO3 bindings, built by packages/core/ticks as tick_engine
   golden/           flinttrade-golden: records and replays golden contracts (temporary)
+  host/             flinttrade-host: the process on port 5100, in front of Flask until the app is one process (temporary)
   py/               flinttrade-py: PyO3 bindings, built by packages/core/native as flinttrade_native
   store/            flinttrade-store: the workspace on disk, the vault and every other database, snapshots and restore
 apps/               flinttrade-desk (the app) and flinttrade-cli, when they land
@@ -57,6 +58,19 @@ cargo run -p flinttrade-store -- --workspace <copy> check
 ```
 
 The command moves into `flinttrade-cli` when that app lands.
+
+### The host
+
+`flinttrade-host` is what listens on port 5100 now. `ft.py start` builds it (`cargo build --release -p flinttrade-host`) and runs it with Flask as its child: the host picks a free loopback port for Flask, serves the React terminal's build itself, and passes every other request, event stream and WebSocket upgrade to Flask unchanged, `Host` and authorisation headers included. As each route moves to Rust, the host answers it instead, and Phase 10 removes the host and Flask together.
+
+- **The terminal.** The host serves `packages/apps/terminal/dist` (or `FLINTTRADE_FRONTEND_DIST`) the way Flask's fallback does: the document gets a fresh nonce in every `<script>` tag and the matching Content-Security-Policy, files get `no-cache` with an ETag and Last-Modified, and a missing file under `assets/` or `fonts/` gets the same JSON 404. Any other path, a client-side route included, goes to Flask, so the routes Flask owns keep answering.
+- **The lock stays with Flask.** Flask still takes both workspace locks when it starts, so a second `ft.py start` on the same workspace stops exactly where it did before; the host exits with Flask's exit code. The plan had the host take the lock; moving it would mean changing how Python hands the lock over, which is security-critical and not needed while Flask runs, so the lock moves when Flask goes.
+- **Loopback only.** Behind the host every caller reaches Flask from 127.0.0.1, so the host refuses to listen anywhere else. When `FLINTTRADE_BACKEND_HOST` is not a loopback address, `ft.py start` runs Flask directly, as before. `FLINTTRADE_RUST_HOST=0` does the same, and so does a machine with no cargo and no built host.
+- **Broker callbacks.** Flask is told the public port for OAuth redirects and postbacks (`FLINTTRADE_OAUTH_REDIRECT_URI`, `FLINTTRADE_NATIVE_POSTBACK_BASE_URL`) unless they are already set.
+- **Stopping.** SIGTERM or Ctrl+C stops new connections, sends SIGTERM to Flask and kills it after 30 seconds (`--stop-grace`). Idle connections to Flask close after a second, so they never hold up its shutdown.
+- **hyper, not axum.** The host is plain hyper 1 for now, on the HTTP stack `flinttrade-golden` already pins; axum joins when the first route is ported.
+
+`ft.py dev` still runs Flask directly behind Vite. `scripts/host_smoke.py` checks a fresh install through the host: the document's nonce, an asset, the missing-asset 404, the PIN, and enrolling and then requiring the authenticator. The `golden-contracts` job runs it and replays the cassettes through the host.
 
 ## Rules
 
@@ -104,6 +118,8 @@ Golden vectors live in `crates/core/tests/vectors/<module>/`, written by `script
 ### Broker field mappings
 
 `flinttrade_core::brokers` holds one module per broker FlintTrade serves (Dhan, Upstox, Kotak Neo, INDmoney, Delta Exchange, Groww). Each translates FlintTrade's codes to and from the broker's own field values: exchange and segment, side, product, order type, validity, option kind, order status, instrument tokens and keys, quantities and error kinds. Every `to_*` and `from_*` function is total and fails closed: an unknown broker value is a `BrokerMapError` with a stable code, never a guess. Instrument data such as lot size is an argument. Quantities go to every broker in units, and a derivative quantity must be a whole number of lots. `brokers::wire` is the string boundary that `flinttrade_native.broker_map` and the vector tests use. Vectors are recorded by `scripts/record_core_vectors/brokers.py` into `crates/core/tests/vectors/brokers/`. A case where Rust deliberately differs from today's adapter names its register row below.
+
+`brokers::dhan_feed` reads Dhan's binary live feed: the Ticker, Quote and Full packets (response codes 2, 4 and 8, and the request-code spellings 15 and 17) and the 20- and 200-level depth frames (41 bid, 51 ask). Prices come out as decimals: a feed price is a single-precision float rounded half to even, on its exact value, to two places, and a depth price keeps every digit of its shortest form. A packet whose price is not a finite decimal is dropped (`dhan-feed-non-finite`). The gateway's `decode_dhan_tick` and `iter_dhan_depth_messages` call `flinttrade_native.dhan_decode_tick` and `dhan_decode_depth`, which hand back the same dicts as before. Vectors were recorded from the Python decoder by `scripts/record_core_vectors/dhan_feed.py` into `crates/core/tests/vectors/feed/dhan.json`.
 
 Groww reads and writes only the values in its API annexure (NSE/BSE with CASH/FNO, CNC/MIS/NRML, LIMIT/MARKET/SL/SL_M, DAY); MCX and IOC are refused until Groww documents them. Open interest carries its unit per broker feed (`oi_unit`): contracts, units or unknown, and every feed is unknown until its broker documents it.
 
@@ -168,6 +184,7 @@ Phase and admission codes follow NSE's FAQs: pre-open 09:00–09:10 (market and 
 | brokers (`brokers-raw-passthrough`) | Delta Exchange and Groww (and other adapters' fallbacks; a Groww side such as `B`): a broker value the adapter does not know is passed through as if it were a FlintTrade code. Rust refuses it. | The broker's API documentation | signed off 13 Dec 2026 |
 | brokers (`delta-order-type`) | Delta Exchange: any stop (take-profit included), or an unknown order type with a stop, reads as SL. Rust accepts only `stop_loss_order` on a limit or market order. | Delta Exchange API documentation | signed off 13 Dec 2026 |
 | brokers (`delta-symbol-prefix`) | Delta Exchange: any `EXCHANGE:` prefix is stripped from a symbol. Rust accepts only `CRYPTO:`. | FlintTrade's own symbol format | signed off 13 Dec 2026 |
+| brokers (`dhan-feed-non-finite`) | Dhan live feed: a price that is infinite, not a number, or too large or too precise for a decimal is passed on as a float (`inf`, `nan`, `3.4e+38`). Rust drops the tick or the depth message that holds it, since no price can be read from it. | Fail closed: a price is a decimal | open (new with the feed port) |
 | brokers (`dhan-index-segment`) | Dhan: `IDX_I` is read back as NSE_INDEX, BSE indices too. Rust refuses `IDX_I` as ambiguous and reads indices from the scrip master's exchange and segment. | Dhan scrip master and API documentation | signed off 13 Dec 2026 |
 | brokers (`dhan-option-kind-blank`) | Dhan: an unrecognised `drvOptionType` silently becomes blank (not an option). Rust refuses it. | Dhan scrip master | signed off 13 Dec 2026 |
 | brokers (`dhan-statuses`) | Dhan: `PART_TRADED` and `CONFIRM` fall to UNKNOWN in the shared status normaliser. Rust maps them to PARTIALLY_FILLED and TRIGGER_PENDING. | Dhan API documentation | signed off 13 Dec 2026 |

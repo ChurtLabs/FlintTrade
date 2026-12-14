@@ -812,6 +812,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "flinttrade-host"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "base64",
+ "bytes",
+ "clap",
+ "getrandom 0.3.4",
+ "http",
+ "http-body-util",
+ "httpdate",
+ "hyper",
+ "hyper-util",
+ "regex",
+ "rustix",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "flinttrade-py"
 version = "0.0.0"
 dependencies = [
@@ -1027,6 +1047,7 @@ dependencies = [
  "http",
  "http-body",
  "pin-project-lite",
+ "tokio",
 ]
 
 [[package]]
