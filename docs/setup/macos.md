@@ -157,7 +157,7 @@ available only through release CI when its complete secret sets are supplied.
 ## Source development
 
 Requires Python `>=3.14`, Node.js `>=22.23.4`, `uv`, pnpm, Git, and
-Rust 1.99.0 through rustup (`uv sync` compiles the two Rust extensions).
+Rust 1.100.1 through rustup (`uv sync` compiles the two Rust extensions).
 Those floors come from `[requirements]` in
 `flint.toml`, which is the single source of truth for them.
 

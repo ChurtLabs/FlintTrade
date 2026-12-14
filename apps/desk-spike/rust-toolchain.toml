@@ -1,5 +1,4 @@
-# GPUI Kit 0.13 needs Rust 1.100. The main workspace stays on the plan's
-# 1.99.0 until the toolkit decision; see README.md.
+# GPUI Kit 0.13 needs Rust 1.100. The main workspace uses the same 1.100.1.
 [toolchain]
 channel = "1.100.1"
 components = ["rustfmt", "clippy"]
