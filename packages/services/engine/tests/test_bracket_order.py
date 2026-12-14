@@ -397,6 +397,22 @@ class TestValidation:
         assert place_leg.calls == []
         assert cancel_leg.calls == []
 
+    def test_a_stop_loss_limit_the_core_cannot_price_sends_nothing(self, monkeypatch: pytest.MonkeyPatch):
+        """The stop-loss leg is priced before the entry, so a refusal leaves no open position."""
+        from flinttrade_engine import bracket_order
+
+        def _refuse(*_args: object, **_kwargs: object) -> object:
+            raise ValueError("contract_unreadable")
+
+        monkeypatch.setattr(bracket_order, "stop_loss_limit_price", _refuse)
+        svc, place_leg, cancel_leg = _svc()
+        result = svc.place_bracket(entry=_entry(), stoploss=22000.0, principal=PRINCIPAL)
+        assert not result.success
+        assert result.bracket is None
+        assert result.error == "contract_unreadable"
+        assert place_leg.calls == []
+        assert cancel_leg.calls == []
+
 
 # ---------------------------------------------------------------------------
 # Placement through the gated dispatcher
