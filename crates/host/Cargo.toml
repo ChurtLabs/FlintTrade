@@ -1,0 +1,32 @@
+[package]
+name = "flinttrade-host"
+description = "The temporary host on port 5100: serves the React terminal and passes every other request to the Flask backend it runs as a child, until the app becomes one process"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = "1.0.105"
+base64 = "0.23.1"
+bytes = "1.12.2"
+clap = { version = "4.6.10", features = ["derive", "env"] }
+getrandom = { version = "0.3.4", features = ["std"] }
+http = "1.6.0"
+http-body-util = "0.1.5"
+httpdate = "1.0.3"
+hyper = { version = "1.13.1", features = ["server", "client", "http1"] }
+hyper-util = { version = "0.1.22", features = ["tokio", "client-legacy", "http1"] }
+regex = "1.13.2"
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "time", "sync", "fs", "io-util", "signal", "process"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.6", default-features = false, features = ["std", "process"] }
+
+[dev-dependencies]
+http-body-util = { version = "0.1.5", features = ["channel"] }
+tempfile = "3.27.0"

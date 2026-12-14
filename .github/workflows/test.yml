@@ -610,13 +610,13 @@ jobs:
         run: cargo nextest run --workspace --all-features --locked --no-tests=pass
       - name: cargo-deny
         run: cargo deny --locked check
-      - name: flinttrade-core builds for WebAssembly (no clock, threads, files or OS randomness)
+      - name: flinttrade-core and flinttrade-view build for WebAssembly (no clock, threads, files or OS randomness)
         # The target is added here, not in rust-toolchain.toml: listing it there makes
         # rustup reinstall the runner's preinstalled toolchain in every job that builds
         # Rust, and that reinstall fails on the hosted runners.
         run: |
           rustup target add wasm32-unknown-unknown
-          cargo build -p flinttrade-core --target wasm32-unknown-unknown --locked
+          cargo build -p flinttrade-core -p flinttrade-view --target wasm32-unknown-unknown --locked
 
   # Golden contracts: replay the committed cassettes against today's backend
   # on a fresh workspace. A Rust route is done when it replays them the same
@@ -637,9 +637,13 @@ jobs:
         with: { python-version: '3.14' }
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv sync --frozen
-      - name: Build the recorder
-        run: cargo build --locked --package flinttrade-golden
-      - name: Replay against a fresh backend
+      - name: Build the recorder and the Rust host
+        # ft.py start runs the backend behind the Rust host; building it here
+        # keeps that build out of the start-up wait below.
+        run: |
+          cargo build --locked --package flinttrade-golden
+          cargo build --locked --release --package flinttrade-host
+      - name: Replay against a fresh backend behind the host
         run: |
           home="$RUNNER_TEMP/golden-home"
           mkdir -p "$home/workspace"
@@ -649,12 +653,33 @@ jobs:
             curl -fsS -o /dev/null http://127.0.0.1:5100/v1/auth/status && break
             sleep 1
           done
+          grep -q FLINTTRADE_HOST_READY "$RUNNER_TEMP/backend.log"
           # Setup takes any password on a fresh workspace; never a real one.
           FLINT_GOLDEN_SECRET_PASSWORD="golden-$(openssl rand -hex 12)" \
             target/debug/flinttrade-golden replay crates/golden/cassettes/first-run.jsonl
+      - name: Terminal, PIN and authenticator through the host
+        # A second fresh workspace, because the smoke creates its own operator.
+        # The stand-in build checks the host's own document handling; the
+        # terminal's real build is the same files served the same way.
+        run: |
+          home="$RUNNER_TEMP/smoke-home"
+          dist="$RUNNER_TEMP/smoke-dist"
+          mkdir -p "$home/workspace" "$dist/assets"
+          printf '%s' '<!doctype html><html><head><script type="module" src="/assets/app.js"></script></head><body></body></html>' > "$dist/index.html"
+          printf '%s' 'export {};' > "$dist/assets/app.js"
+          FLINTTRADE_HOME="$home" FLINTTRADE_WORKSPACE_DIR="$home/workspace" \
+            FLINTTRADE_BACKEND_PORT=5101 FLINTTRADE_FRONTEND_DIST="$dist" \
+            uv run python scripts/ft.py start > "$RUNNER_TEMP/smoke-backend.log" 2>&1 &
+          for _ in $(seq 1 120); do
+            curl -fsS -o /dev/null http://127.0.0.1:5101/v1/auth/status && break
+            sleep 1
+          done
+          uv run python scripts/host_smoke.py --base http://127.0.0.1:5101
       - name: Backend log
         if: failure()
-        run: tail -n 200 "$RUNNER_TEMP/backend.log" || true
+        run: |
+          tail -n 200 "$RUNNER_TEMP/backend.log" || true
+          tail -n 200 "$RUNNER_TEMP/smoke-backend.log" || true
 
   # Electron owns desktop process supervision, renderer isolation and native
   # lifecycle. Exercise the complete Electron suite and a hardened Linux

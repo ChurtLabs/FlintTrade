@@ -1,0 +1,1 @@
+{"id": "a01f54ef-b2d7-4ba4-8389-3f34c0a1bafb", "schema": ["CREATE TABLE events(seq INTEGER PRIMARY KEY, transition_id TEXT NOT NULL, body TEXT NOT NULL)", "CREATE TABLE model_authority(id TEXT PRIMARY KEY)", "CREATE TABLE transitions(id TEXT PRIMARY KEY, request TEXT NOT NULL)"]}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import runpy
 import tomllib
@@ -139,7 +140,13 @@ def test_rust_audit_and_broker_licence_policy_match_the_electron_cutover() -> No
     cargo_script = (ROOT / "scripts" / "cargo-audit-with-allowlist.py").read_text(encoding="utf-8")
     licence_policy = yaml.safe_load((ROOT / "supply-chain" / "licence-allowlist.yml").read_text(encoding="utf-8"))
 
-    assert cargo_allowlist == {"allowlist": []}
+    # Only dated, reviewed warnings may be listed: the owner chose on 14 Dec 2026
+    # to allow chrono's unmaintained warning until 31 Mar 2027.
+    for entry in cargo_allowlist["allowlist"]:
+        assert entry["advisory"].startswith("RUSTSEC-")
+        assert entry["kind"] in {"unmaintained", "unsound", "yanked", "notice"}
+        assert entry["reason"].strip() and entry["owner"].strip()
+        assert dt.date.fromisoformat(str(entry["expires"])) <= dt.date(2027, 3, 31)
     assert "tauri" not in cargo_script.lower()
     assert "MIT" in licence_policy["allowlist"]
     assert "LicenseRef-operator-cleared-broker-sdk" not in licence_policy["allowlist"]
