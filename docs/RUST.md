@@ -14,16 +14,32 @@ crates/
   backtest-py/      flinttrade-backtest-py: PyO3 bindings, built by packages/core/ticks as tick_engine
   golden/           flinttrade-golden: records and replays golden contracts (temporary)
   py/               flinttrade-py: PyO3 bindings, built by packages/core/native as flinttrade_native
+  store/            flinttrade-store: the workspace on disk, its SQLite databases, snapshots and restore
 apps/               flinttrade-desk (the app) and flinttrade-cli, when they land
   desk-spike/       Phase 0 toolkit spike, outside the workspace with its own lock; see its README
 xtask/              cargo xtask: build, release and check tasks
 ```
 
-More crates join as the migration reaches them: flinttrade-store, flinttrade-brokers, flinttrade-models, flinttrade-automation, flinttrade-studio, flinttrade-runtime and flinttrade-ui. Every crate shares the one `Cargo.lock` and `rust-toolchain.toml` at the root.
+More crates join as the migration reaches them: flinttrade-brokers, flinttrade-models, flinttrade-automation, flinttrade-studio, flinttrade-runtime and flinttrade-ui. Every crate shares the one `Cargo.lock` and `rust-toolchain.toml` at the root.
 
 ### The tick engine
 
 `flinttrade-backtest` is the tick engine as plain Rust: the bar-by-bar simulator, the pairs, options and multi-leg spread strategies, the metrics, the session tracker and Monte Carlo. It has no Python dependency, so `cargo test -p flinttrade-backtest` needs no interpreter. `flinttrade-backtest-py` wraps it for Python as the `tick_engine` module, with the same classes, signatures, reprs and errors as before the move; `packages/core/ticks` is the maturin package that builds it. The engine keeps its own copies of the NSE session clock, the Black-Scholes Greeks and the EMA, unchanged; moving them onto `flinttrade-core`'s sessions, option maths and indicators is a follow-up once those modules land, checked against the engine's tests and the tick_engine Python suite.
+
+### Storage
+
+`flinttrade-store` owns the workspace on disk. It resolves the workspace exactly as the backend does (`FLINTTRADE_WORKSPACE_DIR`, then `FLINTTRADE_HOME`, then the platform default), claims it with the same two kernel locks the backend holds, `<parent>/.<name>.backend-instance.lock` and `backend_instance.lock`, and opens SQLite databases with the backend's pragmas (WAL, `synchronous` NORMAL or FULL, foreign keys on). While the Python backend is running, the store's commands refuse to touch the workspace, and the backend will not start while one of them holds it.
+
+Before every migration the store takes a snapshot: a copy of every file in the workspace under `snapshots/<tag>-<UTC time>/`, with SQLite databases copied through SQLite's online backup and a `manifest.json` of sizes and SHA-256s. Restoring checks the whole snapshot first and changes nothing if any file is missing or altered; it then puts each file back and moves whatever it replaces, including files the snapshot never had, into `snapshots/.replaced-<UTC time>/`, so a restore never deletes anything. Snapshots leave out `logs/`, lock files and SQLite's `-wal`, `-shm` and `-journal` files.
+
+```bash
+cargo run -p flinttrade-store -- snapshot --tag 0.9.0     # stop FlintTrade first
+cargo run -p flinttrade-store -- list
+cargo run -p flinttrade-store -- verify <name>
+cargo run -p flinttrade-store -- restore <name>
+```
+
+The vault, every SQLite schema and the DuckDB store join the crate next, each reading and writing the files today's Python code writes, unchanged. The command moves into `flinttrade-cli` when that app lands.
 
 ## Rules
 

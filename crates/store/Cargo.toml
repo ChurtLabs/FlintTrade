@@ -1,0 +1,30 @@
+[package]
+name = "flinttrade-store"
+description = "FlintTrade's storage: the workspace, its SQLite, DuckDB and Parquet files and the vault, with snapshots before every migration"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
+# bundled: the same SQLite on every platform, built from source. backup: the
+# online backup API that snapshots a database while it stays consistent.
+rusqlite = { version = "=0.44.0", features = ["bundled", "backup"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "0.11.3"
+thiserror = { workspace = true }
+time = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+# Safe wrappers for the lock checks the backend makes: the calling user's id
+# and opening without following a symbolic link.
+rustix = { version = "1.1.6", features = ["fs", "process"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
