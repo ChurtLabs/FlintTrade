@@ -27,7 +27,7 @@
 # The Rust release matches rust-toolchain.toml (tests/test_native_wheels.py).
 # Both extensions build from the one Cargo workspace: tick_engine from
 # crates/backtest-py and flinttrade_native from crates/py.
-FROM rust:1.99.0-slim-trixie AS rust-toolchain
+FROM rust:1.100.1-slim-trixie AS rust-toolchain
 
 FROM ghcr.io/astral-sh/uv:python3.14-trixie-slim AS native-builder
 
@@ -41,7 +41,7 @@ COPY --from=rust-toolchain /usr/local/cargo /usr/local/cargo
 ENV RUSTUP_HOME=/usr/local/rustup \
     CARGO_HOME=/usr/local/cargo \
     PATH=/usr/local/cargo/bin:$PATH \
-    RUSTUP_TOOLCHAIN=1.99.0
+    RUSTUP_TOOLCHAIN=1.100.1
 
 WORKDIR /src
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./

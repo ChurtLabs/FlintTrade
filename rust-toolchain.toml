@@ -1,4 +1,4 @@
 [toolchain]
-channel = "1.99.0"                          # Exact stable release; the one toolchain file for every crate and Rust extension.
+channel = "1.100.1"                         # Exact stable release; the one toolchain file for every crate and Rust extension.
 components = ["rustfmt", "clippy"]
 profile = "minimal"

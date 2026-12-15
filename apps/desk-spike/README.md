@@ -26,8 +26,8 @@ its drawings are saved to a file and restored on the next start.
   memory at the synthetic price. It has no broker, no network and no link to
   FlintTrade's order path.
 - **Not part of the main workspace.** The spike keeps its own `Cargo.lock`
-  and its own toolchain file (GPUI Kit 0.13 needs Rust 1.100; the workspace
-  stays on 1.99.0 until the toolkit is chosen).
+  and its own toolchain file. GPUI Kit 0.13 needs Rust 1.100, and the
+  workspace now uses 1.100.1 too.
 
 ## Run it
 
@@ -102,8 +102,8 @@ with GPUI Kit is chosen if the spike passes; otherwise the desk uses egui.
 - Builds and runs on Linux under Xvfb with software rendering. On a 2-core
   runner without a GPU the chart paint costs about 1 ms; frame rate there
   says nothing about real hardware.
-- GPUI Kit 0.13 needs Rust 1.100, one release past the plan's pinned 1.99.0.
-  Choosing GPUI means moving the workspace to 1.100.
+- GPUI Kit 0.13 needs Rust 1.100, one release past the plan's first pin of
+  1.99.0. GPUI was chosen, so the workspace moved to 1.100.1.
 - The lock has 810 crates. `cargo deny` passes (it needed the permissive
   0BSD licence allowed); `cargo audit` reports no vulnerabilities and seven
   unmaintained crates deep in GPUI's tree.
