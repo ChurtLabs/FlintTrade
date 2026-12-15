@@ -40,7 +40,8 @@ and can be recorded again at any time::
 from __future__ import annotations
 
 import json
-from datetime import date, datetime, timedelta, timezone
+from collections.abc import Mapping
+from datetime import UTC, date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -335,7 +336,7 @@ STARTS = [
     ist(2027, 12, 31, 18, 31),
     ist(2028, 2, 28, 12, 0),
     ist(2028, 2, 29, 12, 0, 0, 1),
-    datetime(2026, 12, 14, 22, 0, tzinfo=timezone.utc),
+    datetime(2026, 12, 14, 22, 0, tzinfo=UTC),
 ]
 
 CHAIN = 6
@@ -790,10 +791,46 @@ def attempt(fn: Any) -> Any:
         return error(exc)
 
 
+_SCALARS = (str, int, float, bool, type(None))
+_MAX_PLAIN_DEPTH = 100
+
+
+def _plain_key(key: Any) -> Any:
+    if type(key) in _SCALARS:
+        return key
+    for kind in (bool, str, int, float):
+        if isinstance(key, kind):
+            return kind(key)
+    return str(key)
+
+
+def plain(value: Any, depth: int = 0, active: frozenset[int] = frozenset()) -> Any:
+    """The payload as ``flinttrade_core.market_calendar`` hands it to Rust.
+
+    A tuple or set becomes a list and a mapping a dict; a container that
+    holds itself, or sits too deep, becomes its ``str()``, and so does any
+    other object. Keys that are not plain values become their ``str()``.
+    """
+    if type(value) in _SCALARS:
+        return value
+    for kind in (bool, str, int, float):
+        if isinstance(value, kind):
+            return kind(value)
+    if id(value) in active or depth > _MAX_PLAIN_DEPTH or not isinstance(value, (Mapping, list, tuple, set)):
+        try:
+            return str(value)
+        except Exception:  # noqa: BLE001 - an object whose str() raises reads as no text
+            return ""
+    inner = active | {id(value)}
+    if isinstance(value, Mapping):
+        return {_plain_key(key): plain(item, depth + 1, inner) for key, item in value.items()}
+    return [plain(item, depth + 1, inner) for item in value]
+
+
 def record_calendar() -> list[dict[str, Any]]:
     cases = []
     for payload in PAYLOADS:
-        text, _ = tagged.encode(payload)
+        text, _ = tagged.encode(plain(payload))
         rows = attempt(lambda payload=payload: market_calendar.normalise_market_calendar(payload))
         if isinstance(rows, list):
             rows = json.loads(tagged.encode(rows)[0])
