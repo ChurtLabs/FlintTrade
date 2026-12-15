@@ -1,5 +1,10 @@
-//! The window's contents: the top bar over the dock, and everything the
-//! panels share, or the lock screen while the desk is locked.
+//! The main window's contents: the top bar over the dock, or the lock
+//! screen while the desk is locked, with the quit question over either.
+//!
+//! The market, the account, the look and the lock belong to the running
+//! [`Desk`], so this window can close to the tray and open again on the
+//! same state. As the window is created, before its first frame, it reads
+//! which graphics adapter GPUI draws with (see [`crate::gpu`]).
 
 use std::{
     cell::Cell,
@@ -9,31 +14,29 @@ use std::{
 };
 
 use flinttrade_ui::colour;
-use flinttrade_view::theme::DayResult;
-use gpui_kit::component::dock::{
-    DockArea, DockEvent, DockLayout, DockSkin, PanelInfo, panel_handle, register_panel,
+use flinttrade_view::words::desk;
+use gpui_kit::component::dock::{DockArea, DockEvent, DockLayout, DockSkin, panel_handle};
+use gpui_kit::component::{
+    ActiveTheme as _,
+    button::{Button, ButtonVariants as _},
+    h_flex, v_flex,
 };
-use gpui_kit::*;
+use gpui_kit::{prelude::FluentBuilder as _, *};
 
 use crate::{
-    demo::Account,
-    lock::{DeskLock, Guard, IDLE_CHECK, IDLE_LOCK, LockDesk, LockScreen},
-    look::{self, Appearance},
-    market::Market,
-    options::Options,
-    panels::{
-        SaveRequest,
-        chain::{self, ChainPanel},
-        chart::{self, ChartPanel},
-        order::{self, OrderPanel},
-    },
-    settings::{self, LAYOUT_VERSION, Look},
-    stats::FrameStats,
-    top_bar::{self, TopBarView},
+    app::Desk,
+    gpu,
+    lock::{DeskLock, LockScreen},
+    logbook,
+    look::Appearance,
+    panels::{chain::ChainPanel, chart::ChartPanel, order::OrderPanel},
+    settings::{self, LAYOUT_VERSION},
+    top_bar::TopBarView,
 };
 
-/// The window's root view.
+/// The main window's root view.
 pub struct Workspace {
+    desk: Entity<Desk>,
     dock: Entity<DockArea>,
     top_bar: Entity<TopBarView>,
     desk_lock: Entity<DeskLock>,
@@ -43,66 +46,30 @@ pub struct Workspace {
     focus: FocusHandle,
     appearance: Entity<Appearance>,
     layout_path: PathBuf,
-    /// The look as last applied, so a tick that changes nothing repaints nothing.
-    applied: Appearance,
     _subs: Vec<Subscription>,
-    _idle: Task<()>,
     save_task: Option<Task<()>>,
 }
 
 impl Workspace {
-    /// Builds the desk from `options`, restoring the saved layout and look,
-    /// behind the lock screen when `guard` holds a PIN.
-    pub fn new(
-        options: &Options,
-        guard: Guard,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) -> Self {
-        let today = top_bar::now().date();
-        let market = cx.new(|cx| Market::new(options.seed, today, options.tick, cx));
-        let account = cx.new(|_| Account::default());
-        let look = settings::read_look(&options.layout);
-        let initial = Appearance {
-            look,
-            day: DayResult::None,
-        };
-        look::apply(initial.look, initial.day, cx);
-        let appearance = cx.new(|_| initial);
+    /// Builds the window from the running desk, restoring the saved layout,
+    /// behind the lock screen when the desk is locked.
+    pub fn new(desk: Entity<Desk>, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
+        let gpu = gpu::classify(window.gpu_specs().as_ref(), cfg!(target_os = "macos"));
         let refresh = window.refresh_interval(cx);
-        let stats = cx.new(|_| FrameStats::new(refresh));
-        let save = cx.new(|_| SaveRequest);
+        let d = desk.read(cx);
+        let (market, account, appearance, desk_lock, stats, save) = (
+            d.market.clone(),
+            d.account.clone(),
+            d.appearance.clone(),
+            d.desk_lock.clone(),
+            d.stats.clone(),
+            d.save.clone(),
+        );
+        let options = d.options.clone();
+        let last_input = d.last_input.clone();
         let continuous = options.continuous || options.bench.is_some();
-
-        // The registry rebuilds panels from a saved layout by name.
-        {
-            let (m, a, st, sv) = (
-                market.clone(),
-                appearance.clone(),
-                stats.clone(),
-                save.clone(),
-            );
-            register_panel(cx, chart::NAME, move |bcx, _, cx| {
-                let saved = match &bcx.state().info {
-                    PanelInfo::Panel(v) => Some(v.clone()),
-                    _ => None,
-                };
-                let (m, a, st, sv) = (m.clone(), a.clone(), st.clone(), sv.clone());
-                panel_handle(
-                    cx.new(|cx| ChartPanel::new(m, a, sv, st, continuous, saved.as_ref(), cx)),
-                )
-            });
-            let m = market.clone();
-            register_panel(cx, chain::NAME, move |_, window, cx| {
-                let m = m.clone();
-                panel_handle(cx.new(|cx| ChainPanel::new(m, window, cx)))
-            });
-            let (m, acc) = (market.clone(), account.clone());
-            register_panel(cx, order::NAME, move |_, window, cx| {
-                let (m, acc) = (m.clone(), acc.clone());
-                panel_handle(cx.new(|cx| OrderPanel::new(m, acc, window, cx)))
-            });
-        }
+        desk.update(cx, |d, cx| d.set_gpu(gpu, cx));
+        stats.update(cx, |s, _| s.refresh = refresh);
 
         let (dock, _skin) = DockSkin::dock_area("desk", Some(LAYOUT_VERSION), window, cx);
         let saved = if options.reset_layout {
@@ -113,12 +80,15 @@ impl Workspace {
         let restored =
             saved.is_some_and(|state| dock.update(cx, |d, cx| d.load(state, window, cx)).is_ok());
         if restored {
-            eprintln!("layout: restored from {}", options.layout.display());
+            logbook::note(&format!(
+                "layout: restored from {}",
+                options.layout.display()
+            ));
         } else {
-            eprintln!(
+            logbook::note(&format!(
                 "layout: default (will save to {})",
                 options.layout.display()
-            );
+            ));
             let chart = panel_handle(cx.new(|cx| {
                 ChartPanel::new(
                     market.clone(),
@@ -130,10 +100,18 @@ impl Workspace {
                     cx,
                 )
             }));
-            let chain = panel_handle(cx.new(|cx| ChainPanel::new(market.clone(), window, cx)));
-            let order = panel_handle(
-                cx.new(|cx| OrderPanel::new(market.clone(), account.clone(), window, cx)),
+            let chain = panel_handle(
+                cx.new(|cx| ChainPanel::new(market.clone(), appearance.clone(), window, cx)),
             );
+            let order = panel_handle(cx.new(|cx| {
+                OrderPanel::new(
+                    market.clone(),
+                    account.clone(),
+                    appearance.clone(),
+                    window,
+                    cx,
+                )
+            }));
             let layout = DockLayout::h_split()
                 .child(
                     DockLayout::v_split()
@@ -145,11 +123,11 @@ impl Workspace {
             dock.update(cx, |d, cx| d.set_center(layout, window, cx));
         }
 
-        let desk_lock = cx.new(|_| DeskLock::new(guard));
         let lock_screen = cx.new(|cx| LockScreen::new(desk_lock.clone(), cx));
-        let top_bar = cx.new(|cx| TopBarView::new(appearance.clone(), desk_lock.clone(), cx));
+        let top_bar = cx.new(|cx| TopBarView::new(desk.clone(), cx));
         let focus = cx.focus_handle();
         if desk_lock.read(cx).is_locked() {
+            lock_screen.update(cx, |screen, cx| screen.reset(cx));
             lock_screen.read(cx).focus_handle(cx).focus(window, cx);
         } else {
             focus.focus(window, cx);
@@ -159,54 +137,24 @@ impl Workspace {
                 this.lock_screen.update(cx, |screen, cx| screen.reset(cx));
                 this.lock_screen.read(cx).focus_handle(cx).focus(window, cx);
             } else {
-                this.last_input.set(Instant::now());
                 this.focus.focus(window, cx);
             }
             cx.notify();
         });
-        let last_input = Rc::new(Cell::new(Instant::now()));
-        let idle = cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(IDLE_CHECK).await;
-                let Ok(()) = this.update(cx, |this, cx| {
-                    if this.last_input.get().elapsed() >= IDLE_LOCK {
-                        this.desk_lock.update(cx, |l, cx| l.lock(cx));
-                    }
-                }) else {
-                    break;
-                };
-            }
-        });
-
+        let on_desk = cx.observe(&desk, |_, _, cx| cx.notify());
         let on_dock = cx.subscribe_in(&dock, window, move |this, _, ev: &DockEvent, _, cx| {
             if let DockEvent::LayoutChanged = ev {
                 this.schedule_save(cx);
             }
         });
         let on_panel = cx.observe(&save, move |this, _, cx| this.schedule_save(cx));
-        let on_look = cx.observe(&appearance, |this, appearance, cx| {
-            let now = *appearance.read(cx);
-            this.apply(now, cx);
+        let on_look = cx.observe(&appearance, |_, _, cx| cx.notify());
+
+        // Closing the window hides it to the tray or asks to quit.
+        window.on_window_should_close(cx, {
+            let desk = desk.downgrade();
+            move |_, cx| desk.update(cx, |d, cx| d.main_closing(cx)).unwrap_or(true)
         });
-        // The day's result tints the P&L theme, so follow the book and the price.
-        let day_of = |market: &Entity<Market>, account: &Entity<Account>, cx: &App| {
-            let ltp = flinttrade_ui::chart::decimal(market.read(cx).feed.ltp);
-            account.read(cx).book.day_result(ltp)
-        };
-        let on_tick = {
-            let account = account.clone();
-            cx.observe(&market, move |this, market, cx| {
-                let day = day_of(&market, &account, cx);
-                this.set_day(day, cx);
-            })
-        };
-        let on_account = {
-            let market = market.clone();
-            cx.observe(&account, move |this, account, cx| {
-                let day = day_of(&market, &account, cx);
-                this.set_day(day, cx);
-            })
-        };
 
         if let Some(seconds) = options.bench {
             let stats = stats.clone();
@@ -229,6 +177,7 @@ impl Workspace {
         }
 
         let mut this = Self {
+            desk,
             dock,
             top_bar,
             desk_lock,
@@ -237,9 +186,7 @@ impl Workspace {
             focus,
             appearance,
             layout_path: options.layout.clone(),
-            applied: initial,
-            _subs: vec![on_dock, on_panel, on_look, on_tick, on_account, on_lock],
-            _idle: idle,
+            _subs: vec![on_dock, on_panel, on_look, on_lock, on_desk],
             save_task: None,
         };
         if !restored {
@@ -247,29 +194,6 @@ impl Workspace {
             this.schedule_save(cx);
         }
         this
-    }
-
-    fn set_day(&mut self, day: DayResult, cx: &mut Context<'_, Self>) {
-        self.appearance.update(cx, |a, cx| {
-            if a.day != day {
-                a.day = day;
-                cx.notify();
-            }
-        });
-    }
-
-    /// Installs `now` if it paints differently from what is installed, and
-    /// saves a changed look.
-    fn apply(&mut self, now: Appearance, cx: &mut Context<'_, Self>) {
-        let before = self.applied;
-        if now.look != before.look {
-            save_look(&self.layout_path, now.look);
-        }
-        if now.look != before.look || now.palette() != before.palette() {
-            look::apply(now.look, now.day, cx);
-            cx.notify();
-        }
-        self.applied = now;
     }
 
     /// Writes the layout half a second after the last change.
@@ -280,20 +204,89 @@ impl Workspace {
             cx.background_executor()
                 .timer(Duration::from_millis(500))
                 .await;
-            cx.update(|cx| {
-                let state = dock.read(cx).dump(cx);
-                if let Err(e) = settings::write_json(&path, &state) {
-                    eprintln!("layout: could not save {}: {e}", path.display());
-                }
-            });
+            cx.update(|cx| save_layout(&dock, &path, cx));
         }));
+    }
+
+    /// Writes the layout now, before the window closes or the desk quits.
+    pub fn save_now(&mut self, cx: &mut Context<'_, Self>) {
+        self.save_task = None;
+        save_layout(&self.dock, &self.layout_path, cx);
+    }
+
+    /// The quit question, over the window.
+    fn quit_question(&self, cx: &App) -> impl IntoElement {
+        let theme = cx.theme();
+        let position = self.desk.read(cx).position_open(cx);
+        let note = if position {
+            desk::QUIT_DEMO_POSITION
+        } else {
+            desk::QUIT_DEMO_NOTE
+        };
+        let palette = self.appearance.read(cx).palette();
+        let (keep, quit) = (self.desk.clone(), self.desk.clone());
+        div()
+            .id("quit-question")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(colour::hsla(palette.overlay))
+            // The question takes every click and scroll behind it.
+            .occlude()
+            .child(
+                v_flex()
+                    .id("quit-card")
+                    .w(px(440.))
+                    .p_5()
+                    .gap_3()
+                    .rounded(theme.radius_lg)
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.popover)
+                    .text_color(theme.foreground)
+                    .child(
+                        div()
+                            .text_lg()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(desk::QUIT_QUESTION),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(if position {
+                                theme.warning
+                            } else {
+                                theme.muted_foreground
+                            })
+                            .child(note),
+                    )
+                    .child(
+                        h_flex()
+                            .justify_end()
+                            .gap_2()
+                            .child(
+                                Button::new("keep-running")
+                                    .label(desk::KEEP_RUNNING)
+                                    .on_click(move |_, _, cx| {
+                                        keep.update(cx, |d, cx| d.keep_running(cx));
+                                    }),
+                            )
+                            .child(Button::new("quit").label(desk::QUIT).danger().on_click(
+                                move |_, _, cx| {
+                                    quit.update(cx, |d, cx| d.quit_now(cx));
+                                },
+                            )),
+                    ),
+            )
     }
 }
 
-fn save_look(layout: &std::path::Path, look: Look) {
-    let path = settings::look_path(layout);
-    if let Err(e) = settings::write_json(&path, &look) {
-        eprintln!("look: could not save {}: {e}", path.display());
+fn save_layout(dock: &Entity<DockArea>, path: &std::path::Path, cx: &App) {
+    let state = dock.read(cx).dump(cx);
+    if let Err(e) = settings::write_json(path, &state) {
+        logbook::note(&format!("layout: could not save {}: {e}", path.display()));
     }
 }
 
@@ -345,6 +338,7 @@ impl Render for Workspace {
             .id("desk")
             .key_context("Desk")
             .track_focus(&self.focus)
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -354,17 +348,17 @@ impl Render for Workspace {
             .capture_key_down(move |_, _, _| key())
             .capture_any_mouse_down(move |_, _, _| click())
             .on_mouse_move(move |_, _, _| moved())
-            .on_scroll(move |_, _, _| scrolled())
-            .on_action(cx.listener(|this, _: &LockDesk, _, cx| {
-                this.desk_lock.update(cx, |l, cx| l.lock(cx));
-            }));
+            .on_scroll(move |_, _, _| scrolled());
         // While locked, the panels are not drawn at all, so nothing in them
         // can be seen, clicked or reached with the keyboard.
-        if self.desk_lock.read(cx).is_locked() {
+        let root = if self.desk_lock.read(cx).is_locked() {
             root.child(self.lock_screen.clone())
         } else {
             root.child(self.top_bar.clone())
                 .child(div().flex_1().min_h_0().child(self.dock.clone()))
-        }
+        };
+        root.when(self.desk.read(cx).quit_asked, |this| {
+            this.child(self.quit_question(cx))
+        })
     }
 }
