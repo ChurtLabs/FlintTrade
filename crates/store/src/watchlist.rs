@@ -62,6 +62,15 @@ pub enum WatchlistError {
     Io(#[from] io::Error),
 }
 
+impl WatchlistError {
+    /// Whether SQLite refused the write for a constraint, as Python's
+    /// `sqlite3.IntegrityError`.
+    #[must_use]
+    pub fn is_constraint(&self) -> bool {
+        matches!(self, Self::Sqlite(rusqlite::Error::SqliteFailure(e, _)) if e.code == rusqlite::ErrorCode::ConstraintViolation)
+    }
+}
+
 /// A `Result` with [`WatchlistError`].
 pub type Result<T> = std::result::Result<T, WatchlistError>;
 
