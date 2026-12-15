@@ -34,10 +34,9 @@ journal store has not been initialised.
 from __future__ import annotations
 
 import logging
-import re
-from datetime import date
 from typing import Any
 
+import flinttrade_native as native
 from flask import Blueprint, Response, jsonify, request
 from pydantic import ValidationError
 
@@ -54,13 +53,6 @@ _journal: TradeJournal | None = None
 # the model / store (identity + audit timestamps).
 _IMMUTABLE_KEYS = frozenset({"id", "created_at", "updated_at"})
 
-# Daily-note constraints: the day key is a plain ISO date; the content cap keeps
-# a single note bounded (a pathological PUT is a 400, not a bloating write).
-# ``re.ASCII`` stops ``\d`` matching Unicode digits, and the pattern is applied
-# with ``fullmatch`` (``re.match`` + ``$`` accepts a trailing newline).
-_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
-_MAX_NOTE_CONTENT_CHARS = 100_000
-
 # The single caller-facing sentence for a screenshot the store refuses. The store
 # raises a plain ``ValueError`` for half a dozen distinct faults, and one of them
 # (a decode failure) can carry library detail, so the reason is logged rather
@@ -74,18 +66,11 @@ _SCREENSHOT_REJECTED_MESSAGE = (
 def _valid_note_date(note_date: str) -> bool:
     """Return ``True`` only for a real ASCII ``YYYY-MM-DD`` calendar date.
 
-    The regex alone still admits impossible dates like ``2026-99-99``, so the
-    value is confirmed via :func:`datetime.date.fromisoformat` before any DB
-    write — a bad key would otherwise create a ``daily_notes`` row the
-    frontend can never address.
+    Impossible dates like ``2026-99-99`` are refused before any DB write — a
+    bad key would otherwise create a ``daily_notes`` row the frontend can never
+    address.
     """
-    if not _DATE_RE.fullmatch(note_date):
-        return False
-    try:
-        date.fromisoformat(note_date)
-    except ValueError:
-        return False
-    return True
+    return native.journal_valid_note_date(note_date)
 
 
 def init_journal_routes(journal: TradeJournal) -> None:
@@ -108,10 +93,11 @@ def _err(message: str, code: int) -> tuple[Response, int]:
 
 
 def _int_arg(name: str, default: int, *, lo: int, hi: int) -> int:
-    raw = request.args.get(name)
-    if raw is None:
-        return default
-    return max(lo, min(hi, int(raw)))
+    """An int query argument held between ``lo`` and ``hi``; ``ValueError`` when it is not an int."""
+    value = native.journal_query_int(request.args.get(name), default, lo, hi)
+    if value is None:
+        raise ValueError(name)
+    return value
 
 
 @journal_bp.route("/entries", methods=["GET"])
@@ -126,8 +112,7 @@ def list_entries() -> tuple[Response, int]:
     except (ValueError, TypeError):
         return _err("limit and offset must be integers", 400)
 
-    tags_raw = request.args.get("tags", "")
-    tags = [t.strip() for t in tags_raw.split(",") if t.strip()]
+    tags = native.journal_query_tags(request.args.get("tags", ""))
     filters = JournalFilters(
         start_date=request.args.get("start_date") or None,
         end_date=request.args.get("end_date") or None,
@@ -302,7 +287,7 @@ def put_daily_note(note_date: str) -> tuple[Response, int]:
     content = body.get("content")
     if not isinstance(content, str):
         return _err("content must be a string", 400)
-    if len(content) > _MAX_NOTE_CONTENT_CHARS:
+    if not native.journal_note_fits(content):
         return _err("content exceeds the 100,000-character limit", 400)
     return _ok(journal.upsert_daily_note(note_date, content))
 
@@ -326,7 +311,7 @@ def list_screenshots() -> tuple[Response, int]:
     journal = _get_journal()
     if journal is None:
         return _err("Journal not initialised", 503)
-    include_data = (request.args.get("include_data") or "").strip().lower() in {"1", "true", "yes"}
+    include_data = native.journal_query_flag(request.args.get("include_data"))
     return _ok(journal.list_screenshots(include_data=include_data))
 
 

@@ -203,6 +203,14 @@ Phase and admission codes follow NSE's FAQs: pre-open 09:00–09:10 (market and 
 
 `flinttrade_engine/market_hours.py` is deleted; callers go through `flinttrade_engine.sessions`, a thin adapter over `flinttrade_native`, and the session vector recorder is deleted. Callers pass `pre_open=False` until F&O pre-open eligibility is wired, and the market-timings route answers phase codes.
 
+### Trade journal
+
+Phase 5 moves the trade journal service (`packages/services/journal`) onto Rust. `flinttrade_core::journal` holds its logic: an entry's P&L and checks, the stats, the CSV export, how stored tags and times read back, the tradebook import's reading of a broker row, daily-note previews and route arguments, screenshot data URLs, order execution analytics, the P&L tracker and the trade logger's figures. Money is exact decimal arithmetic on each float's shortest text, and a time without a zone is read as IST. `flinttrade_store::journal` holds the journal's SQLite database (`trade_journal.db`, schema unchanged, DuckDB files still quarantined) and its screenshot files. `flinttrade-py` binds both, the store as `JournalStore`, built without DuckDB.
+
+`TradeJournal`, `OrderAnalytics`, `PnLTracker`, `TradeLogger` and the journal routes keep their import paths, signatures and JSON shapes and call `flinttrade_native` for all logic and storage. Python keeps the pydantic models and their validation messages, the lock, workspace and legacy-file resolution, clock reads, display text, the tracker's optional DuckDB sink and the trade logger's `StorageManager` (DuckDB, `flinttrade_data`), and the Flask routes until Phase 10. The journal only records and reads; it sends no orders.
+
+`scripts/record_core_vectors/journal.py` recorded the vectors from the Python before the cut-over: 473 cases (32 with a register row) in `journal.json` and 108 route exchanges in `routes.json` (34 with the Rust answer under the money row). `crates/core/tests/journal_vectors.rs` replays the cases in Rust, `packages/core/native/tests/test_native_journal.py` through the bindings, and `packages/services/journal/tests/test_journal_route_vectors.py` replays the routes byte for byte.
+
 ### Known-failures register
 
 | Module | What differs | Source of truth | Status |
@@ -302,6 +310,10 @@ Phase and admission codes follow NSE's FAQs: pre-open 09:00–09:10 (market and 
 | session | On a weekday special session (20 Oct 2025; the 29 Oct 2027 projection) admission opens NSE, BSE, CDS and BCD 18:15–19:15, but the scheduler's `get_market_session` keeps 09:15–15:30 for them, so `session_active`, `time_to_square_off` and `should_square_off` disagree with admission during the session. NFO and BFO get 09:15–19:15. Rust follows Python. | `market_hours.py` special sessions | signed off 13 Dec 2026: the runner follows admission |
 | session | The tick engine's `SessionTracker` (`packages/core/ticks/src/session.rs`) squares NSE off at 15:25 and MCX at 23:25 and closes NSE at a flat 15:30 on every date; the scheduler squares off NSE at 15:15, NFO and BFO 25 minutes before the dated close, and MCX at 23:30. Its cash phase matches. | `market_hours.py` and the scheduler | signed off 13 Dec 2026 |
 | session | The terminal's `nseSession.ts`: `derivativeContractCloseMin` has no exit case (an index contract whose expiry the calendar does not list stays shut for exits too), checks for expired contracts only from 7 Dec 2026, and shuts a bare stock name from 7 Dec 2026 (Python: 15:45); `resolveNseCashSession` ignores holidays and Muhurat, so the cash chip reads closed through the 8 Nov 2026 session. | `market_hours.py` | signed off 13 Dec 2026 |
+| journal (`journal-money-decimal`) | P&L, percentages, stats totals, the tracker, the trade logger's summary and slippage are exact decimal arithmetic on each float's shortest text; Python added and multiplied binary floats, so a figure can differ in its last bits (Python `204.50000000000273`, Rust `204.5`). A value that is not finite or does not fit a 96-bit decimal is worked in floats as before. | Exact decimal money (plan) | open (new with the journal port) |
+| journal (`journal-analytics-naive-ist`) | Order analytics read a time without a zone as IST; Python read it in the computer's own zone, so on a UTC host (the Docker image) the hour buckets moved by 5:30. | IST times (plan) | open (new with the journal port) |
+| journal (`journal-import-today-ist`) | The tradebook import's "today" (the day a row without a time is checked for duplicates on) is the IST date; Python used the computer's local date. | IST times (plan) | open (new with the journal port) |
+| journal (`journal-object-text`) | A tradebook row field holding an object only Python can turn into text (one of a caller's own classes, text with an unpaired surrogate) reads as a `TypeError`, so the row is skipped as malformed; Python wrote the object with `str()`. Rows that arrive as JSON cannot hold such objects. | Fail closed | open (new with the journal port) |
 
 ## Golden contracts
 

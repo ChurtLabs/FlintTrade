@@ -36,6 +36,13 @@ The routes file is a sequence of requests against the Flask blueprints with an
 in-memory journal, recorded with ``TZ=Asia/Kolkata``; ids and times the server
 makes are replaced by placeholders so the replay can compare the bodies byte
 for byte.
+After the cut-over, the exchanges whose answer the money row changes also
+hold the Rust journal's answer under ``rust`` (with ``register``), added by
+replaying them against the cut-over journal; the route test checks those
+answers differ from the Python ones only in P&L figures. Recording again
+drops them; add them back with the cut-over journal::
+
+    uv run python scripts/record_core_vectors/journal.py --rust-route-answers
 
 The journal service now calls the Rust port, so this recorder must be run
 against the Python bodies it was written for (git history before the
@@ -1519,7 +1526,7 @@ _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9
 _NOW = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:\+05:30)")
 
 
-def record_routes(scratch: Path) -> None:
+def record_routes(scratch: Path, *, rust_answers: bool = False) -> None:
     from flask import Flask
 
     from flinttrade_journal import journal_routes
@@ -1891,15 +1898,28 @@ def record_routes(scratch: Path) -> None:
 
     journal.close()
     journal_routes.init_journal_routes(None)  # type: ignore[arg-type]
-    (OUT / "routes.json").write_text(
-        json.dumps(
-            {"recorder": "scripts/record_core_vectors/journal.py", "tz": "Asia/Kolkata", "exchanges": exchanges},
-            ensure_ascii=False,
-            indent=1,
+    payload: dict[str, Any] = {"recorder": "scripts/record_core_vectors/journal.py"}
+    if rust_answers:
+        # This run is the cut-over journal: keep the recorded Python answers and
+        # add the Rust one wherever it differs (the money row).
+        recorded = json.loads((OUT / "routes.json").read_text("utf-8"))["exchanges"]
+        if [e["note"] for e in recorded] != [e["note"] for e in exchanges]:
+            raise SystemExit("routes.json does not match this recorder's requests; record it first")
+        for old, new in zip(recorded, exchanges, strict=True):
+            old.pop("register", None)
+            old.pop("rust", None)
+            if new["response"] != old["response"]:
+                old["register"] = MONEY
+                old["rust"] = {"response": new["response"]}
+        exchanges = recorded
+        payload["rust_answers"] = (
+            "Where an exchange names a register row, its rust.response is the Rust journal's answer "
+            "(exact decimal money), taken by replaying the exchanges against the cut-over journal; "
+            "the route test checks it differs from the Python answer only in P&L figures."
         )
-        + "\n",
-        "utf-8",
-    )
+    payload["tz"] = "Asia/Kolkata"
+    payload["exchanges"] = exchanges
+    (OUT / "routes.json").write_text(json.dumps(payload, ensure_ascii=False, indent=1) + "\n", "utf-8")
     print(f"wrote {len(exchanges)} route exchanges")
 
 
@@ -1931,4 +1951,11 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    import sys
+
+    if sys.argv[1:] == ["--rust-route-answers"]:
+        _scratch = ROOT / "target" / "journal-vectors-scratch"
+        _scratch.mkdir(parents=True, exist_ok=True)
+        record_routes(_scratch, rust_answers=True)
+    else:
+        main()

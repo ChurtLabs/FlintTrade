@@ -10,8 +10,12 @@ The same database also holds ``daily_notes`` (one free-text note per IST
 trading day) and ``journal_screenshots`` (trade-log screenshot metadata; the
 image bytes live on disk under the workspace ``journal_screenshots/`` dir).
 
-Storage uses :func:`flinttrade_core.db.open_sqlite`, the same WAL-hardened path
-every other FlintTrade store runs on. Pass ``":memory:"`` for tests.
+The journal's rules (P&L, validation, statistics, CSV, tradebook import,
+screenshot data URLs) live in the Rust core (``flinttrade_core::journal``) and
+its database in the Rust store (``flinttrade_store::journal``), reached through
+``flinttrade_native``. This module keeps the Python shapes callers use: the
+pydantic models, the instance lock and the workspace resolution. Pass
+``":memory:"`` for tests.
 
 Usage::
 
@@ -39,13 +43,8 @@ Usage::
 
 from __future__ import annotations
 
-import base64
-import binascii
 import contextlib
-import csv
 import functools
-import hashlib
-import io
 import json
 import logging
 import os
@@ -53,13 +52,14 @@ import sqlite3
 import threading
 import uuid
 from collections.abc import Callable
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, TypeVar
 
+import flinttrade_native as native
+from flinttrade_native import tagged
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from flinttrade_core.db import open_sqlite
 from flinttrade_core.restored_fills import is_restored_from_backup
 
 logger = logging.getLogger("flinttrade.journal.trade_journal")
@@ -72,13 +72,10 @@ _T = TypeVar("_T")
 def _locked(method: Callable[..., _T]) -> Callable[..., _T]:
     """Serialise a :class:`TradeJournal` method on the instance lock.
 
-    A single sqlite3 connection is shared across Flask's request threads (the
-    journal is one app-wide singleton). ``check_same_thread=False`` avoids the
-    cross-thread open error, but CPython's sqlite3 does NOT serialise the
-    prepare→bind→step cycle, so two threads driving the same connection corrupt
-    each other's statement state (SQLITE_MISUSE, garbage reads). A reentrant
-    lock makes every public operation atomic — and composite methods (update →
-    get, import → list + add) re-acquire it safely.
+    The journal is one app-wide singleton shared across Flask's request
+    threads. The Rust store already takes one call at a time; this reentrant
+    lock makes every composite operation (update → get, import → list + add)
+    atomic as a whole.
     """
 
     @functools.wraps(method)
@@ -88,148 +85,25 @@ def _locked(method: Callable[..., _T]) -> Callable[..., _T]:
 
     return wrapper
 
-# ---------------------------------------------------------------------------
-# Schema DDL
-# ---------------------------------------------------------------------------
-
-# Timestamps are stored as ISO-8601 TEXT; date() parses them for range filters.
-# journal_tags normalises the JSON `tags` column so an exact tag-subset filter is
-# a single indexed query. journal_fts (FTS5) is kept in sync by triggers, so a
-# search reflects the latest write with no manual index maintenance.
-_SCHEMA_STATEMENTS = [
-    """
-    CREATE TABLE IF NOT EXISTS journal_entries (
-        id                  TEXT PRIMARY KEY,
-        symbol              TEXT NOT NULL,
-        exchange            TEXT NOT NULL,
-        side                TEXT NOT NULL,
-        quantity            INTEGER NOT NULL,
-        entry_price         REAL NOT NULL,
-        exit_price          REAL,
-        entry_time          TEXT,
-        exit_time           TEXT,
-        strategy            TEXT,
-        tags                TEXT,
-        notes               TEXT,
-        screenshot_path     TEXT,
-        emotion_before      TEXT,
-        emotion_after       TEXT,
-        setup_quality       INTEGER,
-        execution_quality   INTEGER,
-        pnl                 REAL,
-        pnl_pct             REAL,
-        risk_reward_ratio   REAL,
-        created_at          TEXT NOT NULL,
-        updated_at          TEXT NOT NULL
-    )
-    """,
-    "CREATE INDEX IF NOT EXISTS idx_journal_symbol ON journal_entries (symbol)",
-    "CREATE INDEX IF NOT EXISTS idx_journal_strategy ON journal_entries (strategy)",
-    "CREATE INDEX IF NOT EXISTS idx_journal_entry_time ON journal_entries (entry_time)",
-    """
-    CREATE TABLE IF NOT EXISTS journal_tags (
-        entry_id TEXT NOT NULL,
-        tag      TEXT NOT NULL,
-        PRIMARY KEY (entry_id, tag)
-    )
-    """,
-    "CREATE INDEX IF NOT EXISTS idx_journal_tags_tag ON journal_tags (tag)",
-    """
-    CREATE VIRTUAL TABLE IF NOT EXISTS journal_fts
-    USING fts5(id UNINDEXED, symbol, notes, tags, strategy)
-    """,
-    """
-    CREATE TRIGGER IF NOT EXISTS journal_ai AFTER INSERT ON journal_entries BEGIN
-        INSERT INTO journal_fts(rowid, id, symbol, notes, tags, strategy)
-        VALUES (new.rowid, new.id, new.symbol,
-                COALESCE(new.notes, ''), COALESCE(new.tags, ''), COALESCE(new.strategy, ''));
-    END
-    """,
-    """
-    CREATE TRIGGER IF NOT EXISTS journal_ad AFTER DELETE ON journal_entries BEGIN
-        DELETE FROM journal_fts WHERE rowid = old.rowid;
-    END
-    """,
-    """
-    CREATE TRIGGER IF NOT EXISTS journal_au_after AFTER UPDATE ON journal_entries BEGIN
-        DELETE FROM journal_fts WHERE rowid = new.rowid;
-        INSERT INTO journal_fts(rowid, id, symbol, notes, tags, strategy)
-        VALUES (new.rowid, new.id, new.symbol,
-                COALESCE(new.notes, ''), COALESCE(new.tags, ''), COALESCE(new.strategy, ''));
-    END
-    """,
-    # One free-text note per IST trading day (TradeJournal NotesTab).
-    """
-    CREATE TABLE IF NOT EXISTS daily_notes (
-        date        TEXT PRIMARY KEY,
-        content     TEXT NOT NULL,
-        updated_at  TEXT NOT NULL
-    )
-    """,
-    # Trade-log screenshot metadata; bytes live on disk under the workspace
-    # `journal_screenshots/` directory. The UNIQUE(trade_key, content_sha256)
-    # key makes re-attaching the same image to the same trade idempotent.
-    """
-    CREATE TABLE IF NOT EXISTS journal_screenshots (
-        id              TEXT PRIMARY KEY,
-        trade_key       TEXT NOT NULL,
-        content_sha256  TEXT NOT NULL,
-        content_type    TEXT NOT NULL,
-        size            INTEGER NOT NULL,
-        created_at      TEXT NOT NULL,
-        UNIQUE(trade_key, content_sha256)
-    )
-    """,
-]
 
 # ---------------------------------------------------------------------------
-# Screenshot constants
+# Screenshot refusals
 # ---------------------------------------------------------------------------
 
-# Allowed data-URL content types → on-disk file extension.
-_SCREENSHOT_CONTENT_TYPES: dict[str, str] = {
-    "image/png": "png",
-    "image/jpeg": "jpg",
-    "image/webp": "webp",
-    "image/gif": "gif",
+# The message for each refusal code the Rust store answers.
+_SCREENSHOT_REFUSALS: dict[str, str] = {
+    "trade_key": "trade_key must be a non-empty string of at most 300 characters",
+    "not_data_url": "data_url must be a base64 data URL (data:image/...;base64,...)",
+    "content_type": "Unsupported screenshot type — PNG, JPEG, WebP, or GIF required",
+    "too_large": "Screenshot exceeds the 2 MiB size limit",
+    "base64": "data_url payload is not valid base64",
+    "empty": "Screenshot payload is empty",
 }
 
-_MAX_SCREENSHOT_BYTES = 2 * 1024 * 1024  # 2 MiB decoded
-# Base64 encodes 3 bytes into 4 chars — any payload longer than this must
-# decode to more than 2 MiB, so it can be rejected before decoding.
-_MAX_SCREENSHOT_B64_CHARS = ((_MAX_SCREENSHOT_BYTES + 2) // 3) * 4
-_MAX_TRADE_KEY_CHARS = 300
 
-# ---------------------------------------------------------------------------
-# SQL column allowlist — prevents SQL injection via dynamic SET clauses.
-# Only mutable user-facing columns are listed here.  Computed columns
-# (pnl, pnl_pct, risk_reward_ratio) and immutable columns (id, created_at)
-# are excluded because they are either recomputed by the model validator or
-# must never change after insertion.
-# ---------------------------------------------------------------------------
-
-_ALLOWED_COLUMNS: frozenset[str] = frozenset({
-    "symbol",
-    "exchange",
-    "side",
-    "quantity",
-    "entry_price",
-    "exit_price",
-    "entry_time",
-    "exit_time",
-    "strategy",
-    "tags",
-    "notes",
-    "screenshot_path",
-    "emotion_before",
-    "emotion_after",
-    "setup_quality",
-    "execution_quality",
-    "pnl",
-    "pnl_pct",
-    "risk_reward_ratio",
-    "updated_at",
-})
+def _screenshot_refusal(exc: ValueError) -> ValueError:
+    code = exc.args[0] if exc.args else ""
+    return ValueError(_SCREENSHOT_REFUSALS.get(code, str(code)))
 
 
 # ---------------------------------------------------------------------------
@@ -302,10 +176,10 @@ class JournalEntry(BaseModel):
         Raises:
             ValueError: If side is not ``"BUY"`` or ``"SELL"``.
         """
-        upper = v.upper()
-        if upper not in ("BUY", "SELL"):
+        side = native.journal_side(v)
+        if side is None:
             raise ValueError(f"side must be 'BUY' or 'SELL', got {v!r}")
-        return upper
+        return side
 
     @field_validator("setup_quality", "execution_quality", mode="before")
     @classmethod
@@ -324,7 +198,7 @@ class JournalEntry(BaseModel):
         if v is None:
             return v
         iv = int(v)
-        if not 1 <= iv <= 5:
+        if not native.journal_quality_ok(iv):
             raise ValueError(f"Quality scores must be 1–5, got {v!r}")
         return iv
 
@@ -332,18 +206,17 @@ class JournalEntry(BaseModel):
     def compute_pnl(self) -> JournalEntry:
         """Auto-compute P&L fields when entry and exit prices are available.
 
+        Worked in exact decimals by the Rust core (``0.3 - 0.1`` is ``0.2``);
+        a value that is not finite or does not fit falls back to floats.
+
         Returns:
             Self with pnl and pnl_pct populated if both prices are set.
         """
         if self.exit_price is not None and self.pnl is None:
-            if self.side == "BUY":
-                self.pnl = (self.exit_price - self.entry_price) * self.quantity
-            else:
-                self.pnl = (self.entry_price - self.exit_price) * self.quantity
-
-            entry_value = self.entry_price * self.quantity
-            if entry_value != 0:
-                self.pnl_pct = (self.pnl / entry_value) * 100
+            pnl, pnl_pct = native.journal_entry_pnl(self.side, self.quantity, self.entry_price, self.exit_price)
+            self.pnl = pnl
+            if pnl_pct is not None:
+                self.pnl_pct = pnl_pct
         return self
 
 
@@ -405,6 +278,7 @@ class JournalFilters(BaseModel):
     offset: int = 0
 
 
+
 # ---------------------------------------------------------------------------
 # Helper — row dict ↔ JournalEntry
 # ---------------------------------------------------------------------------
@@ -413,6 +287,53 @@ class JournalFilters(BaseModel):
 _TIMESTAMP_COLS = frozenset(
     {"entry_time", "exit_time", "created_at", "updated_at"}
 )
+
+# Columns an update writes: every column but the id and creation time.
+_UPDATE_COLUMNS = (
+    "symbol",
+    "exchange",
+    "side",
+    "quantity",
+    "entry_price",
+    "exit_price",
+    "entry_time",
+    "exit_time",
+    "strategy",
+    "tags",
+    "notes",
+    "screenshot_path",
+    "emotion_before",
+    "emotion_after",
+    "setup_quality",
+    "execution_quality",
+    "pnl",
+    "pnl_pct",
+    "risk_reward_ratio",
+    "updated_at",
+)
+
+
+def _datetime(parts: tuple[int, int, int, int, int, int, int, int | None]) -> datetime:
+    """A datetime from the parts the Rust core answers."""
+    year, month, day, hour, minute, second, microsecond, offset_us = parts
+    tz = None if offset_us is None else timezone(timedelta(microseconds=offset_us))
+    return datetime(year, month, day, hour, minute, second, microsecond, tzinfo=tz)
+
+
+def _parts(value: datetime) -> tuple[int, int, int, int, int, int, int, int | None]:
+    """The parts the Rust core reads a datetime as."""
+    offset = value.utcoffset()
+    offset_us = None if offset is None else offset // timedelta(microseconds=1)
+    return (
+        value.year,
+        value.month,
+        value.day,
+        value.hour,
+        value.minute,
+        value.second,
+        value.microsecond,
+        offset_us,
+    )
 
 
 def _coerce_timestamp(value: Any) -> datetime | None:
@@ -431,40 +352,31 @@ def _coerce_timestamp(value: Any) -> datetime | None:
         return None
     if isinstance(value, datetime):
         return value if value.tzinfo is not None else value.replace(tzinfo=IST)
-    try:
-        dt = datetime.fromisoformat(str(value))
-    except ValueError:
-        return None
-    return dt if dt.tzinfo is not None else dt.replace(tzinfo=IST)
+    parts = native.journal_stored_time(str(value))
+    return None if parts is None else _datetime(parts)
 
 
 def _to_iso(value: datetime | None) -> str | None:
     """Serialise a datetime to ISO-8601 TEXT for SQLite (``None`` passes through)."""
-    return value.isoformat() if value is not None else None
+    return native.journal_isoformat(_parts(value)) if value is not None else None
 
 
 def _row_to_entry(row: dict[str, Any]) -> JournalEntry:
-    """Convert a SQLite result row dict to a JournalEntry.
+    """Convert a stored row dict to a JournalEntry.
 
     Tags are stored as a JSON array string; this deserialises them back to
     ``list[str]``. Timestamp columns are coerced from ISO-8601 TEXT to
     timezone-aware datetimes.
 
     Args:
-        row: Dictionary produced from a :class:`sqlite3.Row`.
+        row: The row's columns, as the store answers them.
 
     Returns:
         Hydrated :class:`JournalEntry` instance.
     """
     row = dict(row)
     tags_raw = row.get("tags")
-    if isinstance(tags_raw, str) and tags_raw:
-        try:
-            row["tags"] = json.loads(tags_raw)
-        except json.JSONDecodeError:
-            row["tags"] = [t.strip() for t in tags_raw.split(",") if t.strip()]
-    else:
-        row["tags"] = []
+    row["tags"] = json.loads(native.journal_read_tags(tags_raw if isinstance(tags_raw, str) else None))
 
     for col in _TIMESTAMP_COLS:
         if col in row:
@@ -495,7 +407,7 @@ def _entry_to_row(entry: JournalEntry) -> dict[str, Any]:
         "entry_time": _to_iso(entry.entry_time),
         "exit_time": _to_iso(entry.exit_time),
         "strategy": entry.strategy,
-        "tags": json.dumps(entry.tags),
+        "tags": native.journal_write_tags(entry.tags),
         "notes": entry.notes,
         "screenshot_path": entry.screenshot_path,
         "emotion_before": entry.emotion_before,
@@ -513,9 +425,6 @@ def _entry_to_row(entry: JournalEntry) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # TradeJournal
 # ---------------------------------------------------------------------------
-
-_DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-
 
 _DB_NAME = "journal.sqlite"
 _SCREENSHOTS_DIR_NAME = "journal_screenshots"
@@ -671,11 +580,12 @@ def _migrate_legacy_journal_unit(target_db: Path, target_screenshots: Path) -> N
 class TradeJournal:
     """SQLite + FTS5 trade journal with CRUD, stats, search, CSV, and import.
 
-    The journal owns its own ``journal.sqlite`` database (opened via
-    :func:`flinttrade_core.db.open_sqlite`), with ``journal_entries`` +
+    The journal owns its own ``journal.sqlite`` database (opened by the Rust
+    store with the backend's WAL pragmas), with ``journal_entries`` +
     ``journal_tags`` + an FTS5 ``journal_fts`` index. Call :meth:`initialise`
-    once before first use. Pass ``db_path=":memory:"`` for tests, or inject an
-    existing :class:`sqlite3.Connection` via ``connection`` to share one.
+    once before first use. Pass ``db_path=":memory:"`` for tests, or pass an
+    existing :class:`sqlite3.Connection` via ``connection`` to open the file
+    it is connected to.
 
     Args:
         db_path: Path to the journal SQLite file. Defaults to
@@ -683,8 +593,9 @@ class TradeJournal:
             time so an environment override set after import is honoured. An
             explicit path skips the legacy-migration probe. Ignored when
             ``connection`` is supplied.
-        connection: An open :class:`sqlite3.Connection` to use directly
-            (chiefly for tests / an injected in-memory DB).
+        connection: An open :class:`sqlite3.Connection` whose main database
+            file the journal opens (a fresh in-memory journal when it is in
+            memory). The journal closes it on :meth:`close`.
         screenshots_dir: Directory for trade-log screenshot files. Defaults to
             ``journal_screenshots/`` next to the journal SQLite file (i.e.
             inside the FlintTrade workspace). Created lazily on first write.
@@ -705,6 +616,7 @@ class TradeJournal:
         stats = journal.get_stats()
     """
 
+
     def __init__(
         self,
         db_path: str | Path | None = None,
@@ -713,13 +625,14 @@ class TradeJournal:
         screenshots_dir: str | Path | None = None,
     ) -> None:
         resolved_db_path: Path | None = None
+        self._injected: sqlite3.Connection | None = connection
         if connection is not None:
-            self._conn = connection
+            store_path = _connection_file(connection) or _MEMORY_DB
         else:
             resolved_db_path = Path(db_path).expanduser() if db_path is not None else _default_journal_path()
-            self._conn = open_sqlite(str(resolved_db_path))
-        self._conn.row_factory = sqlite3.Row
-        # Serialises the shared connection across Flask request threads (see _locked).
+            store_path = str(resolved_db_path)
+        self._store = native.JournalStore(store_path)
+        # Serialises composite operations across Flask request threads (see _locked).
         self._lock = threading.RLock()
         # Screenshot bytes live on disk next to the SQLite file (workspace dir)
         # unless a directory is injected. Created lazily on first write.
@@ -760,8 +673,10 @@ class TradeJournal:
         return self._screenshots_dir
 
     def close(self) -> None:
-        """Close the underlying SQLite connection."""
-        self._conn.close()
+        """Close the journal database (and an injected connection)."""
+        self._store.close()
+        if self._injected is not None:
+            self._injected.close()
 
     def __enter__(self) -> TradeJournal:
         return self
@@ -780,24 +695,12 @@ class TradeJournal:
 
         Safe to call multiple times (every statement is ``IF NOT EXISTS``).
         """
-        for stmt in _SCHEMA_STATEMENTS:
-            self._conn.execute(stmt)
-        self._conn.commit()
+        self._store.initialise()
         logger.info("TradeJournal schema initialised")
 
     # ------------------------------------------------------------------
     # CRUD
     # ------------------------------------------------------------------
-
-    def _sync_tags(self, entry_id: str, tags: list[str]) -> None:
-        """Replace the normalised ``journal_tags`` rows for an entry."""
-        self._conn.execute("DELETE FROM journal_tags WHERE entry_id = ?", (entry_id,))
-        unique = {t for t in tags if t}
-        if unique:
-            self._conn.executemany(
-                "INSERT OR IGNORE INTO journal_tags (entry_id, tag) VALUES (?, ?)",
-                [(entry_id, t) for t in unique],
-            )
 
     @_locked
     def add_entry(self, entry: JournalEntry) -> str:
@@ -809,15 +712,7 @@ class TradeJournal:
         Returns:
             The ``id`` of the newly created entry (UUID string).
         """
-        row = _entry_to_row(entry)
-        cols = list(row.keys())
-        placeholders = ", ".join(f":{c}" for c in cols)
-        self._conn.execute(
-            f"INSERT INTO journal_entries ({', '.join(cols)}) VALUES ({placeholders})",
-            row,
-        )
-        self._sync_tags(entry.id, entry.tags)
-        self._conn.commit()
+        self._store.add_entry(list(_entry_to_row(entry).items()), entry.tags)
         logger.info("Journal entry added: id=%s symbol=%s", entry.id, entry.symbol)
         return entry.id
 
@@ -831,17 +726,15 @@ class TradeJournal:
         Returns:
             The :class:`JournalEntry`, or ``None`` if not found.
         """
-        row = self._conn.execute(
-            "SELECT * FROM journal_entries WHERE id = :id",
-            {"id": entry_id},
-        ).fetchone()
-        if row is None:
-            return None
-        return _row_to_entry(dict(row))
+        row = self._store.get_entry(entry_id)
+        return None if row is None else _row_to_entry(row)
 
     @_locked
     def list_entries(self, filters: JournalFilters | None = None) -> list[JournalEntry]:
         """List journal entries, optionally filtered.
+
+        Dates compare the stored IST date prefix of the entry time (else the
+        creation time); tags keep entries carrying every requested tag.
 
         Args:
             filters: A :class:`JournalFilters` instance. If ``None``, returns
@@ -852,61 +745,25 @@ class TradeJournal:
         """
         if filters is None:
             filters = JournalFilters()
-
-        clauses: list[str] = []
-        params: list[Any] = []
-
-        # Compare the stored LOCAL (IST) date prefix, falling back to created_at
-        # when entry_time is absent. substr(...,1,10) avoids SQLite date()'s
-        # UTC conversion (which shifted pre-05:30-IST entries a day earlier), and
-        # the COALESCE keeps entries with no entry_time (e.g. manually logged via
-        # the widget) from being silently dropped by every date-range filter.
-        _date_expr = "substr(COALESCE(entry_time, created_at), 1, 10)"
-        if filters.start_date:
-            clauses.append(f"{_date_expr} >= ?")
-            params.append(filters.start_date)
-        if filters.end_date:
-            clauses.append(f"{_date_expr} <= ?")
-            params.append(filters.end_date)
-        if filters.symbol:
-            clauses.append("symbol = ?")
-            params.append(filters.symbol)
-        if filters.strategy:
-            clauses.append("strategy = ?")
-            params.append(filters.strategy)
-        if filters.side:
-            clauses.append("side = ?")
-            params.append(filters.side.upper())
-        if filters.tags:
-            # Exact subset: keep entries carrying EVERY requested tag (SQL,
-            # via the normalised journal_tags table — no Python post-filter).
-            wanted = [t for t in dict.fromkeys(filters.tags) if t]
-            if wanted:
-                marks = ", ".join("?" for _ in wanted)
-                clauses.append(
-                    f"id IN (SELECT entry_id FROM journal_tags WHERE tag IN ({marks}) "
-                    "GROUP BY entry_id HAVING COUNT(DISTINCT tag) = ?)"
-                )
-                params.extend(wanted)
-                params.append(len(wanted))
-
-        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        sql = (
-            f"SELECT * FROM journal_entries {where} "
-            "ORDER BY COALESCE(entry_time, created_at) DESC, id LIMIT ? OFFSET ?"
+        rows = self._store.list_entries(
+            start_date=filters.start_date,
+            end_date=filters.end_date,
+            symbol=filters.symbol,
+            strategy=filters.strategy,
+            tags=filters.tags,
+            side=filters.side,
+            limit=filters.limit,
+            offset=filters.offset,
         )
-        params.append(filters.limit)
-        params.append(filters.offset)
-        rows = self._conn.execute(sql, params).fetchall()
-        return [_row_to_entry(dict(r)) for r in rows]
+        return [_row_to_entry(r) for r in rows]
 
     @_locked
     def update_entry(self, entry_id: str, updates: dict[str, Any]) -> JournalEntry | None:
         """Partially update an existing entry.
 
         Only the keys present in ``updates`` are changed. ``pnl`` and
-        ``pnl_pct`` are recomputed automatically if ``exit_price`` or
-        ``entry_price`` appear in the update dict.
+        ``pnl_pct`` are recomputed automatically if ``exit_price``,
+        ``entry_price``, ``quantity`` or ``side`` appear in the update dict.
 
         Args:
             entry_id: UUID of the entry to update.
@@ -923,27 +780,15 @@ class TradeJournal:
         current_data = existing.model_dump()
         current_data.update(updates)
         # Clear pnl so the model_validator recomputes it when any input to the
-        # P&L formula changes — including `side`, whose flip inverts the sign
-        # (omitting it left a closed BUY→SELL correction showing the old profit).
-        if updates.keys() & {"exit_price", "entry_price", "quantity", "side"}:
+        # P&L formula changes — including `side`, whose flip inverts the sign.
+        if native.journal_update_clears_pnl([k for k in updates if isinstance(k, str)]):
             current_data.pop("pnl", None)
             current_data.pop("pnl_pct", None)
         current_data["updated_at"] = datetime.now(IST)
         updated = JournalEntry.model_validate(current_data)
 
         row = _entry_to_row(updated)
-        # Build SET clause — filter through allowlist to prevent SQL injection,
-        # and exclude immutable columns (id, created_at).
-        set_keys = [k for k in row if k in _ALLOWED_COLUMNS and k not in ("id", "created_at")]
-        set_clause = ", ".join(f"{k} = :{k}" for k in set_keys)
-        update_params = {k: row[k] for k in set_keys}
-        update_params["id"] = row["id"]
-        self._conn.execute(
-            f"UPDATE journal_entries SET {set_clause} WHERE id = :id",
-            update_params,
-        )
-        self._sync_tags(updated.id, updated.tags)
-        self._conn.commit()
+        self._store.update_entry(row["id"], [(k, row[k]) for k in _UPDATE_COLUMNS], updated.tags)
         logger.info("Journal entry updated: id=%s", entry_id)
         return updated
 
@@ -957,14 +802,10 @@ class TradeJournal:
         Returns:
             ``True`` if the row existed and was deleted, ``False`` otherwise.
         """
-        existing = self.get_entry(entry_id)
-        if existing is None:
-            return False
-        self._conn.execute("DELETE FROM journal_tags WHERE entry_id = :id", {"id": entry_id})
-        self._conn.execute("DELETE FROM journal_entries WHERE id = :id", {"id": entry_id})
-        self._conn.commit()
-        logger.info("Journal entry deleted: id=%s", entry_id)
-        return True
+        deleted = self._store.delete_entry(entry_id)
+        if deleted:
+            logger.info("Journal entry deleted: id=%s", entry_id)
+        return deleted
 
     # ------------------------------------------------------------------
     # Full-text search
@@ -976,8 +817,8 @@ class TradeJournal:
 
         Uses the FTS5 ``journal_fts`` index (ranked by relevance). A blank query
         returns nothing; a malformed FTS query (unbalanced quotes, stray
-        operators) yields an empty list rather than raising, so caller input is
-        never a 500.
+        operators) is retried as a quoted phrase and otherwise yields an empty
+        list rather than raising, so caller input is never a 500.
 
         Args:
             query: FTS5 MATCH expression (e.g. ``"breakout"``, ``"nifty OR banknifty"``).
@@ -987,25 +828,7 @@ class TradeJournal:
         Returns:
             Matching :class:`JournalEntry` objects, most-relevant first.
         """
-        term = query.strip()
-        if not term:
-            return []
-        sql = (
-            "SELECT je.* FROM journal_entries je "
-            "JOIN journal_fts f ON f.rowid = je.rowid "
-            "WHERE journal_fts MATCH ? ORDER BY rank LIMIT ? OFFSET ?"
-        )
-        try:
-            rows = self._conn.execute(sql, (term, limit, offset)).fetchall()
-        except sqlite3.OperationalError:
-            # Malformed MATCH syntax — retry as a quoted phrase before giving up.
-            try:
-                phrase = '"' + term.replace('"', '""') + '"'
-                rows = self._conn.execute(sql, (phrase, limit, offset)).fetchall()
-            except sqlite3.OperationalError:
-                logger.warning("Journal FTS query rejected: %r", term)
-                return []
-        return [_row_to_entry(dict(r)) for r in rows]
+        return [_row_to_entry(r) for r in self._store.search(query, limit, offset)]
 
     # ------------------------------------------------------------------
     # Statistics
@@ -1019,6 +842,9 @@ class TradeJournal:
     ) -> JournalStats:
         """Compute aggregated statistics over a date range.
 
+        Restored fills count in the P&L but never in the win rate, the quality
+        averages or a strategy's score.
+
         Args:
             start_date: Earliest entry_time date ``"YYYY-MM-DD"`` (inclusive).
             end_date: Latest entry_time date ``"YYYY-MM-DD"`` (inclusive).
@@ -1027,66 +853,19 @@ class TradeJournal:
             A :class:`JournalStats` instance with win rate, avg P&L, breakdown
             by strategy and day-of-week.
         """
-        filters = JournalFilters(
-            start_date=start_date,
-            end_date=end_date,
-            limit=100_000,
-        )
-        entries = self.list_entries(filters)
-
-        closed = [e for e in entries if e.pnl is not None]
-        # P&L keeps restored fills. Win rate, quality, and strategy scores do not.
-        scored = [e for e in closed if not is_restored_from_backup(e.strategy)]
-        wins = [e for e in scored if (e.pnl or 0) > 0]
-        losses = [e for e in scored if (e.pnl or 0) < 0]
-
-        total_pnl = sum(e.pnl for e in closed)  # type: ignore[misc]
-        avg_pnl = (total_pnl / len(closed)) if closed else 0.0
-        win_rate = (len(wins) / len(scored) * 100) if scored else 0.0
-
-        best = max((e.pnl for e in closed), default=None)
-        worst = min((e.pnl for e in closed), default=None)
-
-        setup_scores = [
-            e.setup_quality for e in entries
-            if e.setup_quality is not None and not is_restored_from_backup(e.strategy)
-        ]
-        exec_scores = [
-            e.execution_quality for e in entries
-            if e.execution_quality is not None and not is_restored_from_backup(e.strategy)
-        ]
-
-        avg_setup = (sum(setup_scores) / len(setup_scores)) if setup_scores else None
-        avg_exec = (sum(exec_scores) / len(exec_scores)) if exec_scores else None
-
-        # By strategy — restored fills are not a strategy result.
-        by_strategy: dict[str, float] = {}
-        for e in scored:
-            key = e.strategy or "Unknown"
-            by_strategy[key] = by_strategy.get(key, 0.0) + (e.pnl or 0.0)
-
-        # By day of week (based on entry_time)
-        by_dow: dict[str, float] = {}
-        for e in closed:
-            if e.entry_time is not None:
-                day_name = _DAY_NAMES[e.entry_time.weekday()]
-                by_dow[day_name] = by_dow.get(day_name, 0.0) + (e.pnl or 0.0)
-
-        return JournalStats(
-            total_entries=len(entries),
-            closed_entries=len(closed),
-            win_count=len(wins),
-            loss_count=len(losses),
-            win_rate=round(win_rate, 2),
-            avg_pnl=round(avg_pnl, 2),
-            total_pnl=round(total_pnl, 2),
-            best_trade_pnl=best,
-            worst_trade_pnl=worst,
-            avg_setup_quality=round(avg_setup, 2) if avg_setup is not None else None,
-            avg_execution_quality=round(avg_exec, 2) if avg_exec is not None else None,
-            by_strategy=by_strategy,
-            by_day_of_week=by_dow,
-        )
+        entries = self.list_entries(JournalFilters(start_date=start_date, end_date=end_date, limit=100_000))
+        stats = native.journal_stats([
+            (
+                e.pnl,
+                is_restored_from_backup(e.strategy),
+                e.strategy,
+                _to_iso(e.entry_time),
+                e.setup_quality,
+                e.execution_quality,
+            )
+            for e in entries
+        ])
+        return JournalStats(**stats)
 
     # ------------------------------------------------------------------
     # Export / Import
@@ -1107,28 +886,9 @@ class TradeJournal:
         Returns:
             UTF-8 CSV string with a header row followed by one data row per entry.
         """
-        filters = JournalFilters(start_date=start_date, end_date=end_date, limit=100_000)
-        entries = self.list_entries(filters)
-
-        fieldnames = [
-            "id", "symbol", "exchange", "side", "quantity",
-            "entry_price", "exit_price", "entry_time", "exit_time",
-            "strategy", "tags", "notes", "screenshot_path",
-            "emotion_before", "emotion_after",
-            "setup_quality", "execution_quality",
-            "pnl", "pnl_pct", "risk_reward_ratio",
-            "created_at", "updated_at",
-        ]
-
-        buf = io.StringIO()
-        writer = csv.DictWriter(buf, fieldnames=fieldnames)
-        writer.writeheader()
-        for entry in entries:
-            row = _entry_to_row(entry)
-            # Tags already JSON-encoded in _entry_to_row
-            writer.writerow({k: row.get(k, "") for k in fieldnames})
-
-        return buf.getvalue()
+        entries = self.list_entries(JournalFilters(start_date=start_date, end_date=end_date, limit=100_000))
+        text, _ = tagged.encode([_entry_to_row(entry) for entry in entries])
+        return native.journal_csv(text)
 
     @_locked
     def import_from_tradebook(self, trades: list[dict[str, Any]]) -> list[str]:
@@ -1136,11 +896,12 @@ class TradeJournal:
 
         Each tradebook trade becomes a :class:`JournalEntry` with the
         qualitative fields (notes, emotions, quality scores) left blank so the
-        trader can fill them in later.
+        trader can fill them in later. A row that is not an object, or whose
+        quantity or price does not read, is skipped, never raised.
 
         Duplicate detection: if an entry already exists for the same
-        ``symbol + side + quantity + entry_price`` on the same calendar day, it
-        is skipped to avoid double-importing.
+        ``symbol + side + quantity + entry_price`` on the same IST calendar
+        day, it is skipped to avoid double-importing.
 
         Args:
             trades: List of dicts in broker tradebook format.  Expected keys:
@@ -1154,68 +915,42 @@ class TradeJournal:
         created_ids: list[str] = []
 
         for trade in trades:
-            # Untrusted input (a webhook / API caller can post arbitrary JSON):
-            # a non-dict row, a null side, or a non-numeric qty/price must skip
-            # this row, never raise — malformed input is a skipped row, not a 500.
-            if not isinstance(trade, dict):
-                logger.warning("Skipping non-object tradebook row: %r", trade)
-                continue
-            try:
-                symbol = str(trade.get("symbol") or "")
-                exchange = str(trade.get("exchange") or "NSE")
-                side = str(trade.get("action") or trade.get("side") or "BUY").upper()
-                quantity = int(trade.get("quantity") or trade.get("qty") or 0)
-                price = float(trade.get("price") or trade.get("trade_price") or 0.0)
-            except (TypeError, ValueError):
-                logger.warning("Skipping malformed tradebook row: %r", trade)
+            text, objects = tagged.encode(trade)
+            read = tagged.decode(native.journal_import_row(text, _parts(datetime.now(IST))), objects)
+            skip = read.get("skip")
+            if skip is not None:
+                logger.warning("Skipping %s tradebook row: %r", skip.replace("_", "-"), trade)
                 continue
 
-            # Parse timestamp from tradebook field names broker uses
-            raw_ts = trade.get("timestamp") or trade.get("time") or trade.get("order_time")
-            entry_time: datetime | None = None
-            if raw_ts:
-                try:
-                    if isinstance(raw_ts, (int, float)):
-                        entry_time = datetime.fromtimestamp(raw_ts, tz=IST)
-                    else:
-                        entry_time = datetime.fromisoformat(str(raw_ts))
-                except (ValueError, OSError):
-                    entry_time = datetime.now(IST)
-
-            if not symbol or quantity == 0 or price == 0.0:
-                logger.warning("Skipping invalid tradebook row: %s", trade)
-                continue
-
-            # Simple duplicate check: same symbol + side + qty + price + day
-            entry_date = entry_time.date() if entry_time else date.today()
             existing = self.list_entries(
                 JournalFilters(
-                    symbol=symbol,
-                    start_date=entry_date.isoformat(),
-                    end_date=entry_date.isoformat(),
-                    side=side,
+                    symbol=read["symbol"],
+                    start_date=read["day"],
+                    end_date=read["day"],
+                    side=read["side"],
                     limit=50,
                 )
             )
-            duplicate = any(
-                e.quantity == quantity and abs(e.entry_price - price) < 0.001
-                for e in existing
-            )
-            if duplicate:
+            if native.journal_is_duplicate(
+                [(str(e.quantity), e.entry_price) for e in existing],
+                str(read["quantity"]),
+                read["price"],
+            ):
                 logger.debug(
                     "Skipping duplicate tradebook import: %s %s qty=%d @ %.2f",
-                    side, symbol, quantity, price,
+                    read["side"], read["symbol"], read["quantity"], read["price"],
                 )
                 continue
 
+            entry_time = read["entry_time"]
             entry = JournalEntry(
-                symbol=symbol,
-                exchange=exchange,
-                side=side,
-                quantity=quantity,
-                entry_price=price,
-                entry_time=entry_time,
-                strategy=trade.get("strategy") or trade.get("product") or "",
+                symbol=read["symbol"],
+                exchange=read["exchange"],
+                side=read["side"],
+                quantity=read["quantity"],
+                entry_price=read["price"],
+                entry_time=None if entry_time is None else _datetime(tuple(entry_time)),
+                strategy=read["strategy"],
                 tags=["imported"],
                 notes=f"Auto-imported from tradebook. OrderID: {trade.get('orderid', 'N/A')}",
             )
@@ -1242,11 +977,11 @@ class TradeJournal:
         Returns:
             ``{"date", "content", "updated_at"}`` or ``None`` if no note exists.
         """
-        row = self._conn.execute(
-            "SELECT date, content, updated_at FROM daily_notes WHERE date = ?",
-            (note_date,),
-        ).fetchone()
-        return dict(row) if row is not None else None
+        note = self._store.daily_note(note_date)
+        if note is None:
+            return None
+        found_date, content, updated_at = note
+        return {"date": found_date, "content": content, "updated_at": updated_at}
 
     @_locked
     def upsert_daily_note(self, note_date: str, content: str) -> dict[str, Any]:
@@ -1263,18 +998,8 @@ class TradeJournal:
             The saved record ``{"date", "content", "updated_at"}`` —
             ``updated_at`` is ``None`` when the note was deleted.
         """
-        if content == "":
-            self._conn.execute("DELETE FROM daily_notes WHERE date = ?", (note_date,))
-            self._conn.commit()
-            return {"date": note_date, "content": "", "updated_at": None}
-        now_iso = datetime.now(IST).isoformat()
-        self._conn.execute(
-            "INSERT INTO daily_notes (date, content, updated_at) VALUES (?, ?, ?) "
-            "ON CONFLICT(date) DO UPDATE SET content = excluded.content, updated_at = excluded.updated_at",
-            (note_date, content, now_iso),
-        )
-        self._conn.commit()
-        return {"date": note_date, "content": content, "updated_at": now_iso}
+        updated_at = self._store.upsert_daily_note(note_date, content)
+        return {"date": note_date, "content": content, "updated_at": updated_at}
 
     @_locked
     def list_daily_notes(self) -> list[dict[str, Any]]:
@@ -1284,17 +1009,9 @@ class TradeJournal:
             One dict per note with ``date``, ``updated_at``, ``word_count``,
             and ``preview`` (first 120 characters of the content).
         """
-        rows = self._conn.execute(
-            "SELECT date, content, updated_at FROM daily_notes ORDER BY date DESC"
-        ).fetchall()
         return [
-            {
-                "date": row["date"],
-                "updated_at": row["updated_at"],
-                "word_count": len(row["content"].split()),
-                "preview": row["content"][:120],
-            }
-            for row in rows
+            {"date": note_date, "updated_at": updated_at, "word_count": word_count, "preview": preview}
+            for note_date, updated_at, word_count, preview in self._store.list_daily_notes()
         ]
 
     # ------------------------------------------------------------------
@@ -1303,8 +1020,7 @@ class TradeJournal:
 
     def _screenshot_path(self, screenshot_id: str, content_type: str) -> Path:
         """Resolve the on-disk file path for a screenshot row."""
-        ext = _SCREENSHOT_CONTENT_TYPES.get(content_type, "bin")
-        return self.screenshots_dir / f"{screenshot_id}.{ext}"
+        return self.screenshots_dir / native.journal_screenshot_file_name(screenshot_id, content_type)
 
     @staticmethod
     def _screenshot_meta_row(record: dict[str, Any]) -> dict[str, Any]:
@@ -1321,41 +1037,8 @@ class TradeJournal:
     def _screenshot_public_row(record: dict[str, Any], blob: bytes) -> dict[str, Any]:
         """Build the API-facing screenshot dict (row fields + re-encoded data URL)."""
         row = TradeJournal._screenshot_meta_row(record)
-        encoded = base64.b64encode(blob).decode("ascii")
-        row["data_url"] = f"data:{record['content_type']};base64,{encoded}"
+        row["data_url"] = native.journal_screenshot_data_url(record["content_type"], blob)
         return row
-
-    @staticmethod
-    def _decode_screenshot_data_url(data_url: str) -> tuple[str, bytes]:
-        """Validate and decode a screenshot data URL.
-
-        Args:
-            data_url: ``data:image/(png|jpeg|webp|gif);base64,<payload>``.
-
-        Returns:
-            ``(content_type, decoded_bytes)``.
-
-        Raises:
-            ValueError: If the prefix, content type, encoding, or decoded size
-                is invalid.
-        """
-        prefix, sep, payload = data_url.partition(";base64,")
-        if not sep or not prefix.startswith("data:"):
-            raise ValueError("data_url must be a base64 data URL (data:image/...;base64,...)")
-        content_type = prefix[len("data:"):]
-        if content_type not in _SCREENSHOT_CONTENT_TYPES:
-            raise ValueError("Unsupported screenshot type — PNG, JPEG, WebP, or GIF required")
-        if len(payload) > _MAX_SCREENSHOT_B64_CHARS:
-            raise ValueError("Screenshot exceeds the 2 MiB size limit")
-        try:
-            blob = base64.b64decode(payload, validate=True)
-        except (binascii.Error, ValueError) as exc:
-            raise ValueError("data_url payload is not valid base64") from exc
-        if not blob:
-            raise ValueError("Screenshot payload is empty")
-        if len(blob) > _MAX_SCREENSHOT_BYTES:
-            raise ValueError("Screenshot exceeds the 2 MiB size limit")
-        return content_type, blob
 
     @_locked
     def add_screenshot(self, trade_key: str, data_url: str) -> tuple[dict[str, Any], bool]:
@@ -1379,50 +1062,17 @@ class TradeJournal:
         Raises:
             ValueError: On any validation failure (maps to HTTP 400).
         """
-        if not isinstance(trade_key, str) or not trade_key or len(trade_key) > _MAX_TRADE_KEY_CHARS:
-            raise ValueError("trade_key must be a non-empty string of at most 300 characters")
+        if not isinstance(trade_key, str) or not native.journal_screenshot_trade_key_ok(trade_key):
+            raise ValueError(_SCREENSHOT_REFUSALS["trade_key"])
         if not isinstance(data_url, str):
             raise ValueError("data_url must be a string")
-        content_type, blob = self._decode_screenshot_data_url(data_url)
-        sha = hashlib.sha256(blob).hexdigest()
-
-        existing = self._conn.execute(
-            "SELECT * FROM journal_screenshots WHERE trade_key = ? AND content_sha256 = ?",
-            (trade_key, sha),
-        ).fetchone()
-        if existing is not None:
-            record = dict(existing)
-            path = self._screenshot_path(record["id"], record["content_type"])
-            if not path.exists():
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(blob)
-            return self._screenshot_public_row(record, blob), False
-
-        record = {
-            "id": str(uuid.uuid4()),
-            "trade_key": trade_key,
-            "content_sha256": sha,
-            "content_type": content_type,
-            "size": len(blob),
-            "created_at": datetime.now(IST).isoformat(),
-        }
-        path = self._screenshot_path(record["id"], content_type)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(blob)
         try:
-            self._conn.execute(
-                "INSERT INTO journal_screenshots (id, trade_key, content_sha256, content_type, size, created_at) "
-                "VALUES (:id, :trade_key, :content_sha256, :content_type, :size, :created_at)",
-                record,
-            )
-            self._conn.commit()
-        except sqlite3.Error:
-            # Keep disk and DB consistent — no orphan file on a failed insert.
-            with contextlib.suppress(OSError):
-                path.unlink(missing_ok=True)
-            raise
-        logger.info("Screenshot added: id=%s trade_key=%s size=%d", record["id"], trade_key, len(blob))
-        return self._screenshot_public_row(record, blob), True
+            record, blob, created = self._store.add_screenshot(self.screenshots_dir, trade_key, data_url)
+        except ValueError as exc:
+            raise _screenshot_refusal(exc) from None
+        if created:
+            logger.info("Screenshot added: id=%s trade_key=%s size=%d", record["id"], trade_key, len(blob))
+        return self._screenshot_public_row(record, blob), created
 
     def list_screenshots(self, include_data: bool = False) -> list[dict[str, Any]]:
         """List all screenshots, newest first — metadata only by default.
@@ -1434,7 +1084,7 @@ class TradeJournal:
         ``include_data=True`` (compatibility shape); :meth:`get_screenshot`
         is the lazy per-image byte path.
 
-        Only the SQLite read holds the store lock; the (potentially large)
+        Only the database read holds the store lock; the (potentially large)
         file reads and base64 encodes run after it is released, so a big
         collection cannot block every other journal request for the duration.
 
@@ -1452,22 +1102,18 @@ class TradeJournal:
             ``include_data`` is ``True``.
         """
         with self._lock:
-            rows = self._conn.execute(
-                "SELECT * FROM journal_screenshots ORDER BY created_at DESC, id"
-            ).fetchall()
-        records = [dict(row) for row in rows]
+            records = self._store.screenshots()
         out: list[dict[str, Any]] = []
         for record in records:
             path = self._screenshot_path(record["id"], record["content_type"])
             if not include_data:
-                if not path.exists():
+                if not native.journal_screenshot_exists(path):
                     logger.warning("Screenshot file missing on disk; skipping row id=%s", record["id"])
                     continue
                 out.append(self._screenshot_meta_row(record))
                 continue
-            try:
-                blob = path.read_bytes()
-            except OSError:
+            blob = native.journal_read_screenshot(path)
+            if blob is None:
                 logger.warning("Screenshot file missing on disk; skipping row id=%s", record["id"])
                 continue
             out.append(self._screenshot_public_row(record, blob))
@@ -1476,7 +1122,7 @@ class TradeJournal:
     def get_screenshot(self, screenshot_id: str) -> dict[str, Any] | None:
         """Fetch one screenshot row with its re-encoded data URL.
 
-        As with :meth:`list_screenshots`, only the SQLite read holds the
+        As with :meth:`list_screenshots`, only the database read holds the
         store lock; the file read and base64 encode run after release.
 
         Args:
@@ -1487,17 +1133,12 @@ class TradeJournal:
             the row does not exist or its file has gone missing on disk.
         """
         with self._lock:
-            row = self._conn.execute(
-                "SELECT * FROM journal_screenshots WHERE id = ?",
-                (screenshot_id,),
-            ).fetchone()
-        if row is None:
+            record = self._store.screenshot(screenshot_id)
+        if record is None:
             return None
-        record = dict(row)
         path = self._screenshot_path(record["id"], record["content_type"])
-        try:
-            blob = path.read_bytes()
-        except OSError:
+        blob = native.journal_read_screenshot(path)
+        if blob is None:
             logger.warning("Screenshot file missing on disk for row id=%s", record["id"])
             return None
         return self._screenshot_public_row(record, blob)
@@ -1512,15 +1153,15 @@ class TradeJournal:
         Returns:
             ``True`` if the row existed and was deleted, ``False`` otherwise.
         """
-        row = self._conn.execute(
-            "SELECT id, content_type FROM journal_screenshots WHERE id = ?",
-            (screenshot_id,),
-        ).fetchone()
-        if row is None:
-            return False
-        self._conn.execute("DELETE FROM journal_screenshots WHERE id = ?", (screenshot_id,))
-        self._conn.commit()
-        with contextlib.suppress(OSError):
-            self._screenshot_path(row["id"], row["content_type"]).unlink(missing_ok=True)
-        logger.info("Screenshot deleted: id=%s", screenshot_id)
-        return True
+        deleted = self._store.delete_screenshot(self.screenshots_dir, screenshot_id)
+        if deleted:
+            logger.info("Screenshot deleted: id=%s", screenshot_id)
+        return deleted
+
+
+def _connection_file(connection: sqlite3.Connection) -> str:
+    """The main database file an open connection is on; ``""`` in memory."""
+    for _seq, name, file in connection.execute("PRAGMA database_list").fetchall():
+        if name == "main":
+            return str(file or "")
+    return ""
