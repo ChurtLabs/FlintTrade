@@ -31,7 +31,7 @@ with the IST offset.
 
 The scheduler, the cron manager and the calendar normaliser now call the Rust
 port, so this recorder must be run against the Python bodies it was written
-for (git history before the cut-over); the fire times come from APScheduler
+for (commit 8ce6261 or the recorder's own commit, before the cut-over); the fire times come from APScheduler
 and can be recorded again at any time::
 
     uv run python scripts/record_core_vectors/schedule.py
@@ -492,8 +492,10 @@ def record_gate() -> dict[str, Any]:
                         }
                     )
     calendars = {
-        name: {"payload": tagged.encode(spec["payload"])[0] if spec["payload"] is not None else None,
-               "holidays": spec["holidays"]}
+        name: {
+            "payload": tagged.encode(spec["payload"])[0] if spec["payload"] is not None else None,
+            "holidays": spec["holidays"],
+        }
         for name, spec in CALENDARS.items()
     }
     return {"calendars": calendars, "cases": cases}
@@ -621,9 +623,13 @@ PAYLOADS: list[Any] = [
     envelope([entry("2026-04-17", "SPECIAL_SESSION", closed=["MCX"], opened=[session("MCX", "18:00", "00:15")])]),
     envelope([entry("2026-04-17", "SPECIAL_SESSION", closed=["MCX"], opened=[session("MCX", "10:00", "23:00")])]),
     envelope([entry("2026-04-17", "SPECIAL_SESSION", closed=["MCX"], opened=[session("MCX", "23:00", "10:00")])]),
-    envelope([entry("2026-04-17", "SPECIAL_SESSION", closed=["MCX"], opened=[session("MCX", "23:00", "11:00:00.000001")])]),
+    envelope(
+        [entry("2026-04-17", "SPECIAL_SESSION", closed=["MCX"], opened=[session("MCX", "23:00", "11:00:00.000001")])]
+    ),
     envelope([entry("2026-04-17", "SPECIAL_SESSION", closed=["MCX"], opened=[session("MCX", "10:00", "10:00")])]),
-    envelope([entry("2026-04-17", "SPECIAL_SESSION", closed=["MCX"], opened=[session("MCX", "10:00:00.5", "10:00:00.7")])]),
+    envelope(
+        [entry("2026-04-17", "SPECIAL_SESSION", closed=["MCX"], opened=[session("MCX", "10:00:00.5", "10:00:00.7")])]
+    ),
     envelope(
         [
             entry(
@@ -668,7 +674,13 @@ PAYLOADS: list[Any] = [
         [
             entry("2026-11-08", "SETTLEMENT_HOLIDAY", description="first"),
             entry("2026-11-08", "SPECIAL_SESSION", closed=["NSE"], opened=[session("NSE", "18:00", "19:00")]),
-            entry("2026-11-08", "TRADING_HOLIDAY", closed=["BSE"], opened=[session("NSE", "18:00", "19:00")], description="third"),
+            entry(
+                "2026-11-08",
+                "TRADING_HOLIDAY",
+                closed=["BSE"],
+                opened=[session("NSE", "18:00", "19:00")],
+                description="third",
+            ),
             entry("2026-11-08", "SETTLEMENT_HOLIDAY", description="fourth"),
         ]
     ),
@@ -755,9 +767,22 @@ PAYLOADS: list[Any] = [
     [],
     ("2026-01-26",),
     {"2026-01-26"},
-    envelope([entry("2026-01-26", "SPECIAL_SESSION", closed=[], opened=[session("NSE", "09:00", "10:00")]), "2026-01-26"]),
-    envelope([entry("2026-01-26", "SPECIAL_SESSION", closed=["NSE"], opened=[session("NSE", "09:00", "10:00")])], year=2027),
-    envelope([entry("2026-05-01", "TRADING_HOLIDAY", closed=["NSE"], opened=[session("MCX", "17:00", "23:55"), session("MCX", "17:00", "23:55")])]),
+    envelope(
+        [entry("2026-01-26", "SPECIAL_SESSION", closed=[], opened=[session("NSE", "09:00", "10:00")]), "2026-01-26"]
+    ),
+    envelope(
+        [entry("2026-01-26", "SPECIAL_SESSION", closed=["NSE"], opened=[session("NSE", "09:00", "10:00")])], year=2027
+    ),
+    envelope(
+        [
+            entry(
+                "2026-05-01",
+                "TRADING_HOLIDAY",
+                closed=["NSE"],
+                opened=[session("MCX", "17:00", "23:55"), session("MCX", "17:00", "23:55")],
+            )
+        ]
+    ),
 ]
 
 EXCHANGES: list[Any] = ["NSE", "BSE", "MCX", "CDS", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "nse ", "", None, "XYZ"]
