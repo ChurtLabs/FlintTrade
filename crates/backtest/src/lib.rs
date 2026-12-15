@@ -37,6 +37,9 @@ pub mod simulator;
 pub mod strategies;
 pub mod types;
 
+#[cfg(test)]
+mod golden_record;
+
 pub use errors::EngineError;
 pub use session::{SessionConfig, SessionState, SessionTracker, nse_cash_phase_on};
 pub use simulator::{Bar, SimulationResult, TickSimulator, Trade};

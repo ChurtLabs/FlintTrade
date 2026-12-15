@@ -275,7 +275,7 @@ impl TickSimulator {
 // Pure Rust helpers
 // ---------------------------------------------------------------------------
 
-fn compute_ema(values: &[f64], period: usize) -> Vec<Option<f64>> {
+pub(crate) fn compute_ema(values: &[f64], period: usize) -> Vec<Option<f64>> {
     let mut result = vec![None; values.len()];
     if values.is_empty() || period == 0 || values.len() < period {
         return result;
