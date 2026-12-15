@@ -34,7 +34,7 @@
 pub mod average;
 pub mod catalogue;
 pub mod momentum;
-mod numeric;
+pub(crate) mod numeric;
 pub mod pivots;
 pub mod trend;
 pub mod volatility;
