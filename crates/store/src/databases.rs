@@ -357,6 +357,7 @@ pub enum DatabaseError {
     #[error(transparent)]
     Sqlite(#[from] rusqlite::Error),
     /// DuckDB failed.
+    #[cfg(feature = "duckdb")]
     #[error(transparent)]
     Duckdb(#[from] duckdb::Error),
     /// The file system failed.
@@ -378,7 +379,9 @@ impl DatabaseError {
             Self::Marker { .. } => "store_database_marker_invalid",
             Self::Schema { .. } => "store_database_schema_mismatch",
             Self::Exists(_) => "store_database_exists",
-            Self::Sqlite(_) | Self::Duckdb(_) | Self::Io(_) => "store_operation_failed",
+            Self::Sqlite(_) | Self::Io(_) => "store_operation_failed",
+            #[cfg(feature = "duckdb")]
+            Self::Duckdb(_) => "store_operation_failed",
         }
     }
 }
@@ -963,6 +966,12 @@ pub fn check_workspace(lease: &WorkspaceLease) -> Result<Vec<(String, Finding)>>
         let finding = match (identify(&relative), engine) {
             (None, Engine::Sqlite) if relative == crate::vault::VAULT_FILE => Finding::Vault,
             (None, _) => Finding::Unknown,
+            #[cfg(not(feature = "duckdb"))]
+            (Some(known), Engine::Duckdb) if known.engine == Engine::Duckdb => Finding::Refused {
+                code: "store_duckdb_unavailable",
+                detail: format!("{relative}: built without DuckDB"),
+            },
+            #[cfg(feature = "duckdb")]
             (Some(known), Engine::Duckdb) if known.engine == Engine::Duckdb => {
                 match crate::DuckDatabase::open_read_only(lease, &relative) {
                     Ok(database) => {

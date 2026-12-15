@@ -8,6 +8,13 @@ use crate::brokers::reads::pyvalue::{
     self, Dict, IntText, Py, decimal_digit, float_repr, is_printable, is_py_space, view,
 };
 
+/// Whether Python's `str.split()` and `str.strip()` treat `c` as
+/// whitespace.
+#[must_use]
+pub fn is_space(c: char) -> bool {
+    is_py_space(c)
+}
+
 /// Python's `str(value)`.
 ///
 /// # Errors

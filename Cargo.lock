@@ -852,6 +852,7 @@ dependencies = [
  "cbc",
  "clap",
  "duckdb",
+ "flinttrade-core",
  "getrandom 0.4.4",
  "hmac",
  "pbkdf2",

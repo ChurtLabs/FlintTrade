@@ -12,7 +12,9 @@ use flinttrade_store::databases::{self, Engine, Row, SchemaObject};
 use flinttrade_store::{Database, DatabaseError};
 
 mod common;
-use common::{Sample, recorded_counts, sample, tree};
+#[cfg(feature = "duckdb")]
+use common::tree;
+use common::{Sample, recorded_counts, sample};
 use rusqlite::Connection;
 use rusqlite::types::Value;
 
@@ -239,6 +241,8 @@ fn unknown_missing_and_duckdb_files_are_refused() {
 /// Every file under `root` and its bytes.
 
 #[test]
+// It adds a table to a DuckDB file, so it needs the DuckDB build.
+#[cfg(feature = "duckdb")]
 fn checking_a_workspace_reports_every_database_and_writes_nothing() {
     use databases::Finding;
 
