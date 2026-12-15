@@ -58,7 +58,11 @@ pub(crate) fn detail(error: &ReadError) -> Value {
         ReadError::IntText(id) | ReadError::Utf8(id) => json!({ "id": id }),
         ReadError::FloatOverflow(detail) => detail.clone(),
         ReadError::NewIntText(digits) => json!({ "digits": digits }),
-        ReadError::Invalid | ReadError::Overflow | ReadError::Memory | ReadError::NoAttribute => {
+        ReadError::Invalid
+        | ReadError::Overflow
+        | ReadError::Memory
+        | ReadError::NoAttribute
+        | ReadError::ApiError => {
             json!({})
         }
     }

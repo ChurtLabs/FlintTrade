@@ -237,6 +237,22 @@ pub(crate) fn py_str(value: &Value) -> Result<Value, ReadError> {
     })
 }
 
+/// Python's truth value (`bool(value)`). A foreign object's own `__bool__`
+/// cannot run here, so it counts as true.
+pub(crate) fn truth(value: &Value) -> bool {
+    match view(value) {
+        Py::None => false,
+        Py::Bool(b) => b,
+        Py::Int(Some(IntText::Small(small)), _) => small != 0,
+        Py::Int(..) | Py::BadStr | Py::Foreign => true,
+        Py::Float(f) => f != 0.0,
+        Py::Str(s) => !s.is_empty(),
+        Py::List => value.as_array().is_some_and(|items| !items.is_empty()),
+        Py::Dict(Dict::Plain(map)) => !map.is_empty(),
+        Py::Dict(Dict::Items(items)) => !items.is_empty(),
+    }
+}
+
 /// Python's `float(text)` for a `str`; `None` where it raises `ValueError`.
 ///
 /// As CPython reads it: other whitespace becomes a space and other decimal
