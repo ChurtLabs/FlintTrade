@@ -12,7 +12,6 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
-import math
 import threading
 import time as _time
 import warnings
@@ -208,59 +207,11 @@ EXCHANGE_SCHEDULES: dict[str, ExchangeSchedule] = {
 }
 
 
-_CALENDAR_EXCHANGE_ALIASES = {
-    "NSE_INDEX": "NSE",
-    "BSE_INDEX": "BSE",
-    "MCX_INDEX": "MCX",
-}
-
-_MAX_CROSS_MIDNIGHT_SESSION_DURATION = timedelta(hours=12)
-
-
 def _as_ist(value: datetime) -> datetime:
     """Interpret naive scheduler values as IST and convert aware values to IST."""
     if value.tzinfo is None or value.utcoffset() is None:
         return value.replace(tzinfo=IST)
     return value.astimezone(IST)
-
-
-def _calendar_exchange(exchange: str) -> str:
-    value = exchange.strip().upper()
-    return _CALENDAR_EXCHANGE_ALIASES.get(value, value)
-
-
-def _calendar_time(value: Any) -> time | None:
-    if isinstance(value, time):
-        return value.replace(tzinfo=None)
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int | float):
-        epoch = float(value)
-        if not math.isfinite(epoch):
-            return None
-        if abs(epoch) >= 100_000_000_000:
-            epoch /= 1000.0
-        try:
-            return datetime.fromtimestamp(epoch, tz=IST).time().replace(tzinfo=None)
-        except (OSError, OverflowError, ValueError):
-            return None
-    if not isinstance(value, str) or not value.strip():
-        return None
-    text = value.strip()
-    try:
-        numeric = float(text)
-    except ValueError:
-        numeric = None
-    if numeric is not None:
-        return _calendar_time(numeric)
-    try:
-        return time.fromisoformat(text).replace(tzinfo=None)
-    except ValueError:
-        try:
-            parsed = datetime.fromisoformat(text[:-1] + "+00:00" if text.endswith(("Z", "z")) else text)
-        except ValueError:
-            return None
-        return _as_ist(parsed).time().replace(tzinfo=None)
 
 
 @dataclass(frozen=True)
@@ -513,57 +464,28 @@ class TimeScheduler:
         exchange: str = "NSE",
     ) -> list[str]:
         """Cache a normalised holiday payload already fetched by another owner."""
-        from flinttrade_core.broker_client import (  # noqa: PLC0415
-            normalise_holiday_dates,
-            normalise_market_calendar,
-        )
+        from flinttrade_core.broker_client import normalise_holiday_dates  # noqa: PLC0415
+        from flinttrade_core.market_calendar import market_calendar_days  # noqa: PLC0415
 
-        calendar_rows = normalise_market_calendar(holidays)
-        replacement_years = (
-            {int(year)} if year is not None else {date.fromisoformat(row["date"]).year for row in calendar_rows}
-        )
+        calendar_days = [
+            (date.fromisoformat(day), closed, day_sessions)
+            for day, closed, day_sessions in market_calendar_days(holidays)
+        ]
+        replacement_years = {int(year)} if year is not None else {day.year for day, _, _ in calendar_days}
         for holiday_date in tuple(self._calendar_days):
             if holiday_date.year in replacement_years:
                 self._calendar_days.pop(holiday_date, None)
-        for row in calendar_rows:
-            holiday_date = date.fromisoformat(row["date"])
+        for holiday_date, closed, day_sessions in calendar_days:
             calendar_day = self._calendar_days.setdefault(holiday_date, _CalendarDay())
-            calendar_day.closed_exchanges.update(
-                _calendar_exchange(exchange_name) for exchange_name in row["closed_exchanges"]
-            )
-            for raw_session in row["open_exchanges"]:
-                session_exchange = _calendar_exchange(str(raw_session.get("exchange") or ""))
-                start = _calendar_time(raw_session.get("start_time"))
-                end = _calendar_time(raw_session.get("end_time"))
-                cross_midnight_duration = (
-                    datetime.combine(date.min + timedelta(days=1), end) - datetime.combine(date.min, start)
-                    if start is not None and end is not None and end < start
-                    else None
-                )
-                if (
-                    start is None
-                    or end is None
-                    or end == start
-                    or (
-                        cross_midnight_duration is not None
-                        and cross_midnight_duration > _MAX_CROSS_MIDNIGHT_SESSION_DURATION
-                    )
-                ):
-                    if session_exchange:
-                        calendar_day.closed_exchanges.add(session_exchange)
-                    continue
-                symbols = {str(raw_session.get("symbol") or "").strip().upper()}
-                raw_symbols = raw_session.get("symbols", [])
-                if isinstance(raw_symbols, list | tuple | set):
-                    symbols.update(str(symbol).strip().upper() for symbol in raw_symbols)
-                symbols.discard("")
+            calendar_day.closed_exchanges.update(closed)
+            for session_exchange, start, end, symbols in day_sessions:
                 session = _SpecialMarketSession(
                     exchange=session_exchange,
-                    start=start,
-                    end=end,
-                    symbols=tuple(sorted(symbols)),
+                    start=time.fromisoformat(start),
+                    end=time.fromisoformat(end),
+                    symbols=tuple(symbols),
                 )
-                if session.exchange and session not in calendar_day.open_sessions:
+                if session not in calendar_day.open_sessions:
                     calendar_day.open_sessions.append(session)
 
         values = normalise_holiday_dates(holidays, exchange=exchange)
@@ -1789,70 +1711,6 @@ class StrategyScheduler:
 # ---------------------------------------------------------------------------
 
 
-def _translate_standard_cron_weekdays(expression: str) -> str:
-    """Translate Sunday-zero cron weekdays to APScheduler's Monday-zero form.
-
-    Named weekdays already have the same meaning in both formats. Numeric
-    terms are expanded before translation so Sunday-containing ranges and
-    stepped expressions retain their standard cron semantics.
-    """
-    if expression == "*":
-        return expression
-
-    translated_terms: list[str] = []
-    for term in expression.split(","):
-        if any(character.isalpha() for character in term):
-            translated_terms.append(term)
-            continue
-
-        base, separator, raw_step = term.partition("/")
-        try:
-            step = int(raw_step) if separator else 1
-        except ValueError as exc:
-            raise ValueError(f"Invalid cron weekday step {raw_step!r}") from exc
-        if step <= 0:
-            raise ValueError("Cron weekday step must be positive")
-
-        if base == "*":
-            standard_days = list(range(0, 7, step))
-        elif "-" in base:
-            raw_start, raw_end = base.split("-", 1)
-            try:
-                start, end = int(raw_start), int(raw_end)
-            except ValueError as exc:
-                raise ValueError(f"Invalid numeric cron weekday term {term!r}") from exc
-            if start > end:
-                raise ValueError(f"Invalid descending cron weekday range {base!r}")
-            standard_days = list(range(start, end + 1, step))
-        else:
-            try:
-                start = int(base)
-            except ValueError as exc:
-                raise ValueError(f"Invalid numeric cron weekday term {term!r}") from exc
-            end = 7 if separator else start
-            standard_days = list(range(start, end + 1, step))
-
-        if not standard_days or any(day < 0 or day > 7 for day in standard_days):
-            raise ValueError(f"Cron weekday values must be between 0 and 7: {term!r}")
-
-        apscheduler_days: list[int] = []
-        for day in standard_days:
-            translated = 6 if day in {0, 7} else day - 1
-            if translated not in apscheduler_days:
-                apscheduler_days.append(translated)
-
-        if (
-            len(apscheduler_days) > 1
-            and not separator
-            and apscheduler_days == list(range(apscheduler_days[0], apscheduler_days[-1] + 1))
-        ):
-            translated_terms.append(f"{apscheduler_days[0]}-{apscheduler_days[-1]}")
-        else:
-            translated_terms.append(",".join(str(day) for day in apscheduler_days))
-
-    return ",".join(translated_terms)
-
-
 @dataclass
 class CronScheduleConfig:
     """Metadata for a cron-scheduled strategy callback.
@@ -2256,20 +2114,7 @@ class CronStrategyScheduler:
         Raises:
             ValueError: If the expression does not have exactly 5 fields.
         """
-        parts = cron_expr.strip().split()
-        if len(parts) != 5:
-            raise ValueError(
-                f"Invalid cron expression {cron_expr!r}: expected 5 fields "
-                f"(minute hour dom month dow), got {len(parts)}"
-            )
-        minute, hour, dom, month, dow = parts
-        return {
-            "minute": minute,
-            "hour": hour,
-            "day": dom,
-            "month": month,
-            "day_of_week": _translate_standard_cron_weekdays(dow),
-        }
+        return dict(flinttrade_native.schedule_parse_standard(cron_expr))
 
     def _make_gated_callback(
         self,
@@ -2310,30 +2155,24 @@ class CronStrategyScheduler:
             now_ist = time_scheduler.now_ist()
             today = now_ist.date()
             exchange = config.exchange
-            symbol = config.symbol or None
-            sched = EXCHANGE_SCHEDULES.get(exchange)
-            if not time_scheduler.session_active(
+            skip = time_scheduler.session_calendar().cron_gate(
                 exchange,
-                at=now_ist,
-                symbol=symbol,
-            ):
-                session = time_scheduler.get_market_session(
-                    exchange,
-                    on=today,
-                    symbol=symbol,
-                )
-                if sched is None:
+                sessions.instant(now_ist),
+                config.symbol or None,
+            )
+            if skip is not None:
+                code, open_text, close_text = skip
+                if code == "unknown_exchange":
                     reason = f"unknown exchange {exchange!r}"
-                elif session is None and today.weekday() >= 5:
+                elif code == "weekend":
                     reason = f"weekend ({today.strftime('%A')})"
-                elif session is None:
+                elif code == "holiday":
                     reason = f"market holiday on {today.isoformat()}"
                 else:
-                    open_t, close_t = session
                     now_t = now_ist.time().replace(tzinfo=None)
                     reason = (
                         f"outside market hours for {exchange} "
-                        f"({open_t.strftime('%H:%M:%S')}-{close_t.strftime('%H:%M:%S')} IST), "
+                        f"({open_text}-{close_text} IST), "
                         f"current={now_t.strftime('%H:%M:%S')}"
                     )
                 config.last_skipped_reason = reason
@@ -2439,11 +2278,11 @@ class CronStrategyScheduler:
 
     @staticmethod
     def _build_cron_trigger(cron_parts: dict[str, str]) -> Any:
-        """Build and validate an APScheduler cron trigger in IST."""
-        import pytz as _pytz
-        from apscheduler.triggers.cron import CronTrigger
+        """Build and validate an APScheduler cron trigger in IST.
 
-        return CronTrigger(
-            timezone=_pytz.timezone(_IST_PYTZ_NAME),
-            **cron_parts,
-        )
+        The fire times are flinttrade-core's port of APScheduler's
+        ``CronTrigger``; APScheduler still runs the job.
+        """
+        from flinttrade_core.cron_trigger import IstCronTrigger  # noqa: PLC0415
+
+        return IstCronTrigger(**cron_parts)
