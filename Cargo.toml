@@ -4,8 +4,8 @@
 resolver = "3"
 members = ["crates/*", "xtask"]
 # The desk and the desk spike keep their own locks, so GPUI stays out of the
-# root workspace.
-exclude = ["apps/desk", "apps/desk-spike"]
+# root workspace; the web spike keeps its own so Dioxus and Leptos do too.
+exclude = ["apps/desk", "apps/desk-spike", "apps/web-spike"]
 
 [workspace.package]
 version = "0.0.0"

@@ -2,12 +2,14 @@
 
 Inputs are typed option positions and caller-supplied native Greek observations.
 No broker endpoint or symbol inference is used to source missing observations.
+The signed exposures and their exact totals come from the native core
+(``flinttrade_core::options::chain::portfolio``).
 """
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass, field
 
+from flinttrade_native.chain import chain_exposures
 from flinttrade_native.options import options_black76_greeks
 
 from flinttrade_core.broker_client import BrokerClient
@@ -67,11 +69,18 @@ class PortfolioGreeksResult:
         return abs(self.net_delta) < 5
 
 
-def apply_position_sign(greek: OptionGreek, position: OptionPosition) -> PositionGreeks:
-    weight = position.sign * position.quantity
-    exposures = {name: getattr(greek, name) * weight for name in ("delta", "gamma", "theta", "vega")}
+def _signed(greek: OptionGreek, position: OptionPosition) -> tuple[float, float, float, float, int]:
+    return greek.delta, greek.gamma, greek.theta, greek.vega, position.sign * position.quantity
+
+
+def _position_greeks(greek: OptionGreek, position: OptionPosition, exposure: dict[str, float]) -> PositionGreeks:
     return PositionGreeks(symbol=position.symbol, option_type=position.option_type, action=position.action,
-                          lots=position.lots, quantity=position.quantity, iv=greek.iv, **exposures)
+                          lots=position.lots, quantity=position.quantity, iv=greek.iv, **exposure)
+
+
+def apply_position_sign(greek: OptionGreek, position: OptionPosition) -> PositionGreeks:
+    exposure = chain_exposures([_signed(greek, position)])["positions"][0]
+    return _position_greeks(greek, position, exposure)
 
 
 EXPIRY_TIMES = {"NFO": (15, 30), "BFO": (15, 30), "CDS": (12, 30), "MCX": (23, 30)}
@@ -106,10 +115,11 @@ class PortfolioGreeks:
                   greeks_override: dict[str, OptionGreek] | None = None) -> PortfolioGreeksResult:
         observations = (greeks_override if greeks_override is not None else
                         self._fetch_greeks(positions) if self._client is not None else {})
-        scaled = [apply_position_sign(observations.get(position.symbol, OptionGreek()), position) for position in positions]
-        totals = {f"net_{name}": math.fsum(getattr(position, name) for position in scaled)
-                  for name in ("delta", "gamma", "theta", "vega")}
-        return PortfolioGreeksResult(positions=scaled, **totals)
+        greeks = [observations.get(position.symbol, OptionGreek()) for position in positions]
+        exposures = chain_exposures([_signed(g, p) for g, p in zip(greeks, positions, strict=True)])
+        scaled = [_position_greeks(g, p, e) for g, p, e in zip(greeks, positions, exposures["positions"], strict=True)]
+        return PortfolioGreeksResult(positions=scaled, net_delta=exposures["net_delta"], net_gamma=exposures["net_gamma"],
+                                     net_theta=exposures["net_theta"], net_vega=exposures["net_vega"])
 
     @staticmethod
     def from_lot_size(underlying: str, lots: int = 1) -> int | None:

@@ -1,0 +1,48 @@
+# Phase 6 web-client spike: the same Demo screen in Dioxus 0.7 and Leptos
+# 0.8, compiled to WebAssembly. Its own workspace and its own lock keep both
+# frameworks out of the root workspace. See README.md.
+[workspace]
+resolver = "3"
+members = ["demo", "dioxus", "leptos"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100.1"
+license = "AGPL-3.0-only"
+publish = false
+
+[workspace.dependencies]
+flinttrade-core = { path = "../../crates/core" }
+flinttrade-view = { path = "../../crates/view" }
+web-spike-demo = { path = "demo" }
+rust_decimal = { version = "=1.43.0", default-features = false, features = ["std"] }
+time = { version = "=0.3.55", default-features = false, features = ["std"] }
+# js-sys 0.3.107 pins wasm-bindgen to exactly 0.2.130, the version of the
+# wasm-bindgen CLI the README installs: the CLI and the library must match.
+js-sys = "=0.3.107"
+gloo-timers = { version = "=0.3.0", features = ["futures"] }
+dioxus = { version = "=0.7.10", features = ["web"] }
+leptos = { version = "=0.8.23", features = ["csr"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+rust_2018_idioms = { level = "deny", priority = -1 }
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+print_stdout = "warn"
+
+# Smallest code: the web client is downloaded on a phone.
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+debug = false
+# No strip: wasm-bindgen needs the target_features section, and it drops
+# the name section itself.

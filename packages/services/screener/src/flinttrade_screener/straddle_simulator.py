@@ -39,6 +39,9 @@ Typical usage::
         {"option_type": "PE", "action": "SELL", "strike": 24000, "premium": 175},
     ]
     pnl = straddle_pnl_curve(spot_range, legs)
+
+The payoffs run in the native core
+(``flinttrade_core::options::chain::straddle``).
 """
 
 from __future__ import annotations
@@ -47,6 +50,12 @@ import logging
 from typing import Any
 
 import numpy as np
+from flinttrade_native.chain import (
+    chain_iron_butterfly,
+    chain_iron_condor,
+    chain_pnl_curve,
+    chain_short_straddle,
+)
 from numpy.typing import NDArray
 
 logger = logging.getLogger("flinttrade.screener.straddle_simulator")
@@ -116,42 +125,23 @@ def simulate_short_straddle(
         >>> r["breakeven_high"]
         24355.0
     """
-    total_premium = call_premium + put_premium
-    max_profit_per_unit = total_premium
-    max_profit = max_profit_per_unit * lot_size
-
-    breakeven_low = strike - total_premium
-    breakeven_high = strike + total_premium
-
-    # P&L at ±adjustment_points from strike
-    spot_up = strike + adjustment_points
-    spot_down = strike - adjustment_points
-    loss_at_plus_n = _short_straddle_pnl_at_expiry(
-        spot_up, strike, call_premium, put_premium, lot_size
-    )
-    loss_at_minus_n = _short_straddle_pnl_at_expiry(
-        spot_down, strike, call_premium, put_premium, lot_size
-    )
-
-    is_atm = abs(spot - strike) / max(spot, 1e-9) <= 0.02
-
+    figures = chain_short_straddle(spot, strike, call_premium, put_premium, lot_size, adjustment_points)
     return {
         "strategy": "short_straddle",
         "strike": strike,
         "call_premium": call_premium,
         "put_premium": put_premium,
-        "total_premium": round(total_premium, 2),
-        "max_profit": round(max_profit, 2),
-        "max_profit_per_unit": round(max_profit_per_unit, 2),
-        "breakeven_low": round(breakeven_low, 2),
-        "breakeven_high": round(breakeven_high, 2),
-        "loss_at_plus_n": round(loss_at_plus_n, 2),
-        "loss_at_minus_n": round(loss_at_minus_n, 2),
+        "total_premium": figures["total_premium"],
+        "max_profit": figures["max_profit"],
+        "max_profit_per_unit": figures["max_profit_per_unit"],
+        "breakeven_low": figures["breakeven_low"],
+        "breakeven_high": figures["breakeven_high"],
+        "loss_at_plus_n": figures["loss_at_plus_n"],
+        "loss_at_minus_n": figures["loss_at_minus_n"],
         "adjustment_points": adjustment_points,
         "lot_size": lot_size,
-        "is_atm": is_atm,
+        "is_atm": figures["is_atm"],
     }
-
 
 # ---------------------------------------------------------------------------
 # Iron condor
@@ -216,24 +206,17 @@ def simulate_iron_condor(
         >>> r["max_profit"]
         5200
     """
-    net_premium = (sell_call_premium - buy_call_premium) + (sell_put_premium - buy_put_premium)
-
-    # Call spread max loss (if spot above buy_call_strike)
-    call_spread_width = buy_call_strike - sell_call_strike
-    max_loss_call_per_unit = call_spread_width - (sell_call_premium - buy_call_premium)
-    max_loss_call = max_loss_call_per_unit * lot_size
-
-    # Put spread max loss (if spot below buy_put_strike)
-    put_spread_width = sell_put_strike - buy_put_strike
-    max_loss_put_per_unit = put_spread_width - (sell_put_premium - buy_put_premium)
-    max_loss_put = max_loss_put_per_unit * lot_size
-
-    # Worst case is the larger of the two wings
-    max_loss = max(max_loss_call, max_loss_put)
-
-    breakeven_low = sell_put_strike - net_premium
-    breakeven_high = sell_call_strike + net_premium
-
+    figures = chain_iron_condor(
+        sell_call_strike,
+        buy_call_strike,
+        sell_put_strike,
+        buy_put_strike,
+        sell_call_premium,
+        buy_call_premium,
+        sell_put_premium,
+        buy_put_premium,
+        lot_size,
+    )
     return {
         "strategy": "iron_condor",
         "spot": spot,
@@ -241,18 +224,11 @@ def simulate_iron_condor(
         "buy_call_strike": buy_call_strike,
         "sell_put_strike": sell_put_strike,
         "buy_put_strike": buy_put_strike,
-        "net_premium": round(net_premium, 2),
-        "max_profit": round(net_premium * lot_size, 2),
-        "max_loss_call": round(max_loss_call, 2),
-        "max_loss_put": round(max_loss_put, 2),
-        "max_loss": round(max_loss, 2),
-        "breakeven_low": round(breakeven_low, 2),
-        "breakeven_high": round(breakeven_high, 2),
+        **figures,
         "profit_zone_low": sell_put_strike,
         "profit_zone_high": sell_call_strike,
         "lot_size": lot_size,
     }
-
 
 # ---------------------------------------------------------------------------
 # Iron butterfly
@@ -314,41 +290,25 @@ def simulate_iron_butterfly(
         >>> r["strategy"]
         'iron_butterfly'
     """
-    net_premium = (
-        (sell_call_premium + sell_put_premium)
-        - (buy_call_premium + buy_put_premium)
+    figures = chain_iron_butterfly(
+        atm_strike,
+        buy_call_strike,
+        buy_put_strike,
+        sell_call_premium,
+        sell_put_premium,
+        buy_call_premium,
+        buy_put_premium,
+        lot_size,
     )
-
-    # Upside max loss: spot settles above buy_call_strike
-    call_wing_width = buy_call_strike - atm_strike
-    max_loss_upside_per_unit = call_wing_width - net_premium
-    max_loss_upside = max_loss_upside_per_unit * lot_size
-
-    # Downside max loss: spot settles below buy_put_strike
-    put_wing_width = atm_strike - buy_put_strike
-    max_loss_downside_per_unit = put_wing_width - net_premium
-    max_loss_downside = max_loss_downside_per_unit * lot_size
-
-    max_loss = max(max_loss_upside, max_loss_downside)
-    breakeven_low = atm_strike - net_premium
-    breakeven_high = atm_strike + net_premium
-
     return {
         "strategy": "iron_butterfly",
         "spot": spot,
         "atm_strike": atm_strike,
         "buy_call_strike": buy_call_strike,
         "buy_put_strike": buy_put_strike,
-        "net_premium": round(net_premium, 2),
-        "max_profit": round(net_premium * lot_size, 2),
-        "max_loss_upside": round(max_loss_upside, 2),
-        "max_loss_downside": round(max_loss_downside, 2),
-        "max_loss": round(max_loss, 2),
-        "breakeven_low": round(breakeven_low, 2),
-        "breakeven_high": round(breakeven_high, 2),
+        **figures,
         "lot_size": lot_size,
     }
-
 
 # ---------------------------------------------------------------------------
 # Generic P&L curve
@@ -407,60 +367,14 @@ def straddle_pnl_curve(
     """
     if spot_range.size == 0 or not legs:
         return np.zeros_like(spot_range)
-
-    total_pnl = np.zeros(len(spot_range), dtype=np.float64)
-
+    curve_legs: list[tuple[bool, bool, float, float, float]] = []
     for leg in legs:
         option_type = str(leg.get("option_type", "CE")).upper()
         action = str(leg.get("action", "SELL")).upper()
         strike = float(leg.get("strike", 0))
         premium = float(leg.get("premium", 0))
         quantity = float(leg.get("quantity", 1) or 1)
-
-        if strike <= 0:
+        if strike <= 0:  # the native curve skips the leg
             logger.warning("Leg has non-positive strike: %s", leg)
-            continue
-
-        if option_type == "CE":
-            intrinsic = np.maximum(0.0, spot_range - strike)
-        else:  # PE
-            intrinsic = np.maximum(0.0, strike - spot_range)
-
-        if action == "SELL":
-            leg_pnl = (premium - intrinsic) * quantity
-        else:  # BUY
-            leg_pnl = (intrinsic - premium) * quantity
-
-        total_pnl += leg_pnl
-
-    return np.round(total_pnl, 2)
-
-
-# ---------------------------------------------------------------------------
-# Private helpers
-# ---------------------------------------------------------------------------
-
-
-def _short_straddle_pnl_at_expiry(
-    spot: float,
-    strike: float,
-    call_premium: float,
-    put_premium: float,
-    lot_size: int,
-) -> float:
-    """Compute short straddle P&L (₹) at a specific spot price at expiry.
-
-    Args:
-        spot:          Spot price at expiry.
-        strike:        Straddle strike.
-        call_premium:  CE premium received per unit.
-        put_premium:   PE premium received per unit.
-        lot_size:      Contract lot size.
-
-    Returns:
-        P&L in ₹.  Positive = profit, negative = loss.
-    """
-    call_loss = max(0.0, spot - strike)
-    put_loss = max(0.0, strike - spot)
-    pnl_per_unit = (call_premium + put_premium) - (call_loss + put_loss)
-    return round(pnl_per_unit * lot_size, 2)
+        curve_legs.append((option_type == "CE", action == "SELL", strike, premium, quantity))
+    return np.asarray(chain_pnl_curve([float(s) for s in spot_range], curve_legs), dtype=np.float64)

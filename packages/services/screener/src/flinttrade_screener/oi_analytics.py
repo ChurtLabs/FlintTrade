@@ -23,6 +23,10 @@ Typical usage::
     analysis = analytics.oi_change_analysis(snapshots)
     levels = analytics.support_resistance_from_oi(snapshots)
     unusual = analytics.unusual_oi_activity(snapshots)
+
+The maths runs in the native core
+(``flinttrade_core::options::chain::analytics``); this module turns its
+answers into the Pydantic models below and the signal codes into labels.
 """
 
 from __future__ import annotations
@@ -30,7 +34,14 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-import numpy as np
+from flinttrade_native.chain import (
+    chain_oi_change_analysis,
+    chain_oi_heatmap,
+    chain_oi_signal,
+    chain_oi_trend,
+    chain_support_resistance_levels,
+    chain_unusual_oi,
+)
 from pydantic import BaseModel, Field, computed_field
 
 logger = logging.getLogger("flinttrade.screener.oi_analytics")
@@ -151,17 +162,17 @@ class OIChangeSignal(BaseModel):
     signal_short: str  # "LB", "SC", "SB", "LU", "N"
 
 
-_SIGNAL_MAP: dict[tuple[str, str], tuple[str, str]] = {
-    # (price_direction, oi_direction): (long_label, short_code)
-    ("up",   "up"):   ("Long Build-up",   "LB"),
-    ("up",   "down"): ("Short Covering",  "SC"),
-    ("down", "up"):   ("Short Build-up",  "SB"),
-    ("down", "down"): ("Long Unwinding",  "LU"),
-    ("flat", "up"):   ("OI Addition",     "OA"),
-    ("flat", "down"): ("OI Reduction",    "OR"),
-    ("up",   "flat"): ("Price Up, No OI", "N"),
-    ("down", "flat"): ("Price Down, No OI", "N"),
-    ("flat", "flat"): ("Neutral",         "N"),
+# The native signal codes as the screener shows them: (label, short code).
+_SIGNAL_LABELS: dict[str, tuple[str, str]] = {
+    "LONG_BUILDUP": ("Long Build-up", "LB"),
+    "SHORT_COVERING": ("Short Covering", "SC"),
+    "SHORT_BUILDUP": ("Short Build-up", "SB"),
+    "LONG_UNWINDING": ("Long Unwinding", "LU"),
+    "OI_ADDITION": ("OI Addition", "OA"),
+    "OI_REDUCTION": ("OI Reduction", "OR"),
+    "PRICE_UP_FLAT_OI": ("Price Up, No OI", "N"),
+    "PRICE_DOWN_FLAT_OI": ("Price Down, No OI", "N"),
+    "NEUTRAL": ("Neutral", "N"),
 }
 
 
@@ -175,8 +186,7 @@ def _classify_signal(price_change: str, oi_change: int) -> tuple[str, str]:
     Returns:
         Tuple of (signal_label, short_code).
     """
-    oi_dir = "up" if oi_change > 0 else ("down" if oi_change < 0 else "flat")
-    return _SIGNAL_MAP.get((price_change, oi_dir), ("Neutral", "N"))
+    return _SIGNAL_LABELS[chain_oi_signal(price_change, oi_change)]
 
 
 class OIChangeAnalysis(BaseModel):
@@ -293,61 +303,14 @@ class OIAnalytics:
         Returns:
             :class:`OIHeatmapData` ready for the frontend heatmap widget.
         """
-        if not chain:
-            return OIHeatmapData(
-                entries=[],
-                max_ce_oi_strike=None,
-                max_pe_oi_strike=None,
-                total_ce_oi=0,
-                total_pe_oi=0,
-                overall_pcr=None,
-            )
-
-        # Select n_strikes centred around spot if given, else top by total OI
-        if spot is not None and spot > 0:
-            sorted_by_dist = sorted(chain, key=lambda s: abs(s.strike - spot))
-            selected = sorted_by_dist[:n_strikes]
-        else:
-            sorted_by_oi = sorted(chain, key=lambda s: s.total_oi, reverse=True)
-            selected = sorted_by_oi[:n_strikes]
-
-        # Sort selected by strike ascending for display
-        selected.sort(key=lambda s: s.strike)
-
-        max_ce = max((s.ce_oi for s in selected), default=1) or 1
-        max_pe = max((s.pe_oi for s in selected), default=1) or 1
-
-        # ATM strike = closest to spot
-        atm_strike: float | None = None
-        if spot is not None and spot > 0 and selected:
-            atm_strike = min(selected, key=lambda s: abs(s.strike - spot)).strike
-
-        entries: list[OIHeatmapEntry] = []
-        for s in selected:
-            entries.append(OIHeatmapEntry(
-                strike=s.strike,
-                ce_oi=s.ce_oi,
-                pe_oi=s.pe_oi,
-                ce_oi_pct=round(s.ce_oi / max_ce * 100.0, 2),
-                pe_oi_pct=round(s.pe_oi / max_pe * 100.0, 2),
-                ce_change=s.ce_change,
-                pe_change=s.pe_change,
-                pcr=round(s.pcr, 4) if s.pcr is not None else None,
-                is_atm=(atm_strike is not None and s.strike == atm_strike),
-            ))
-
-        total_ce = sum(s.ce_oi for s in chain)
-        total_pe = sum(s.pe_oi for s in chain)
-        max_ce_strike = max(chain, key=lambda s: s.ce_oi).strike if total_ce > 0 else None
-        max_pe_strike = max(chain, key=lambda s: s.pe_oi).strike if total_pe > 0 else None
-
+        heatmap = chain_oi_heatmap(chain, n_strikes, spot)
         return OIHeatmapData(
-            entries=entries,
-            max_ce_oi_strike=max_ce_strike,
-            max_pe_oi_strike=max_pe_strike,
-            total_ce_oi=total_ce,
-            total_pe_oi=total_pe,
-            overall_pcr=round(total_pe / total_ce, 4) if total_ce > 0 else None,
+            entries=[OIHeatmapEntry(**entry) for entry in heatmap["entries"]],
+            max_ce_oi_strike=heatmap["max_ce_oi_strike"],
+            max_pe_oi_strike=heatmap["max_pe_oi_strike"],
+            total_ce_oi=heatmap["total_ce_oi"],
+            total_pe_oi=heatmap["total_pe_oi"],
+            overall_pcr=heatmap["overall_pcr"],
         )
 
     # ------------------------------------------------------------------
@@ -380,47 +343,26 @@ class OIAnalytics:
         Returns:
             :class:`OIChangeAnalysis` with per-strike signals and summary.
         """
+        analysis = chain_oi_change_analysis(chain, price_change)
         signals: list[OIChangeSignal] = []
-        long_buildups: list[float] = []
-        short_coverings: list[float] = []
-        short_buildups: list[float] = []
-        long_unwindings: list[float] = []
-        summary: dict[str, int] = {}
-
-        for s in chain:
-            for opt_type, oi_change in (("CE", s.ce_change), ("PE", s.pe_change)):
-                if oi_change is None:
-                    continue
-                label, code = _classify_signal(price_change, oi_change)
-                signals.append(OIChangeSignal(
-                    strike=s.strike,
-                    option_type=opt_type,
-                    oi=s.ce_oi if opt_type == "CE" else s.pe_oi,
-                    oi_change=oi_change,
-                    price_change=price_change,
-                    signal=label,
-                    signal_short=code,
-                ))
-                summary[label] = summary.get(label, 0) + 1
-
-                # Populate convenience lists (CE signals drive the price interpretation)
-                if opt_type == "CE":
-                    if code == "LB":
-                        long_buildups.append(s.strike)
-                    elif code == "SC":
-                        short_coverings.append(s.strike)
-                    elif code == "SB":
-                        short_buildups.append(s.strike)
-                    elif code == "LU":
-                        long_unwindings.append(s.strike)
-
+        for entry in analysis["signals"]:
+            label, code = _SIGNAL_LABELS[entry["signal"]]
+            signals.append(OIChangeSignal(
+                strike=entry["strike"],
+                option_type=entry["option_type"],
+                oi=entry["oi"],
+                oi_change=entry["oi_change"],
+                price_change=price_change,
+                signal=label,
+                signal_short=code,
+            ))
         return OIChangeAnalysis(
             signals=signals,
-            long_buildups=sorted(long_buildups),
-            short_coverings=sorted(short_coverings),
-            short_buildups=sorted(short_buildups),
-            long_unwindings=sorted(long_unwindings),
-            summary=summary,
+            long_buildups=analysis["long_buildups"],
+            short_coverings=analysis["short_coverings"],
+            short_buildups=analysis["short_buildups"],
+            long_unwindings=analysis["long_unwindings"],
+            summary={_SIGNAL_LABELS[signal][0]: count for signal, count in analysis["summary"]},
         )
 
     # ------------------------------------------------------------------
@@ -442,25 +384,7 @@ class OIAnalytics:
         Returns:
             :class:`SupportResistanceLevels` with primary and secondary levels.
         """
-        if not chain:
-            return SupportResistanceLevels(
-                resistance_strike=None,
-                resistance_oi=None,
-                support_strike=None,
-                support_oi=None,
-            )
-
-        ce_sorted = sorted((snapshot for snapshot in chain if snapshot.ce_oi > 0), key=lambda s: s.ce_oi, reverse=True)
-        pe_sorted = sorted((snapshot for snapshot in chain if snapshot.pe_oi > 0), key=lambda s: s.pe_oi, reverse=True)
-
-        return SupportResistanceLevels(
-            resistance_strike=ce_sorted[0].strike if ce_sorted else None,
-            resistance_oi=ce_sorted[0].ce_oi if ce_sorted else None,
-            support_strike=pe_sorted[0].strike if pe_sorted else None,
-            support_oi=pe_sorted[0].pe_oi if pe_sorted else None,
-            secondary_resistance=ce_sorted[1].strike if len(ce_sorted) > 1 else None,
-            secondary_support=pe_sorted[1].strike if len(pe_sorted) > 1 else None,
-        )
+        return SupportResistanceLevels(**chain_support_resistance_levels(chain))
 
     # ------------------------------------------------------------------
     # Unusual OI Activity
@@ -484,47 +408,7 @@ class OIAnalytics:
         Returns:
             List of :class:`UnusualOIEntry` sorted by |z_score| descending.
         """
-        if not chain:
-            return []
-
-        # Collect all OI changes
-        all_changes: list[tuple[float, str, int, int]] = []
-        for s in chain:
-            if s.ce_change not in (None, 0):
-                all_changes.append((s.strike, "CE", s.ce_oi, s.ce_change))
-            if s.pe_change not in (None, 0):
-                all_changes.append((s.strike, "PE", s.pe_oi, s.pe_change))
-
-        if not all_changes:
-            return []
-
-        change_values = np.array([abs(c[3]) for c in all_changes], dtype=float)
-        mean_change = float(np.mean(change_values))
-        std_change = float(np.std(change_values, ddof=1)) if len(change_values) > 1 else 0.0
-
-        unusual: list[UnusualOIEntry] = []
-        for strike, opt_type, oi, oi_change in all_changes:
-            if std_change == 0:
-                z = 0.0
-            else:
-                z = (abs(oi_change) - mean_change) / std_change
-
-            if z < threshold:
-                continue
-
-            pct = (abs(oi_change) / mean_change * 100.0) if mean_change > 0 else 0.0
-            unusual.append(UnusualOIEntry(
-                strike=strike,
-                option_type=opt_type,
-                oi=oi,
-                oi_change=oi_change,
-                change_pct=round(pct, 2),
-                z_score=round(z, 4),
-                direction="addition" if oi_change > 0 else "reduction",
-            ))
-
-        unusual.sort(key=lambda e: abs(e.z_score), reverse=True)
-        return unusual
+        return [UnusualOIEntry(**entry) for entry in chain_unusual_oi(chain, threshold)]
 
     # ------------------------------------------------------------------
     # Multi-session OI Trend
@@ -549,46 +433,10 @@ class OIAnalytics:
             - ``pe_trend``  ("up" | "down" | "flat"): Direction of PE OI.
             - ``pcr_trend`` ("up" | "down" | "flat"): Direction of PCR.
         """
-        if not history:
-            return {"sessions": [], "ce_trend": "flat", "pe_trend": "flat", "pcr_trend": "flat"}
-
-        recent = history[-n_sessions:]
-        sessions: list[OITrendEntry] = []
-        for idx, snap_list in enumerate(recent):
-            total_ce = sum(s.ce_oi for s in snap_list)
-            total_pe = sum(s.pe_oi for s in snap_list)
-            pcr = total_pe / total_ce if total_ce > 0 else None
-            sessions.append(OITrendEntry(
-                session_idx=idx,
-                total_ce_oi=total_ce,
-                total_pe_oi=total_pe,
-                overall_pcr=round(pcr, 4) if pcr is not None else None,
-            ))
-
-        def _trend(observations: list[tuple[int, float]]) -> str:
-            if len(observations) < 2:
-                return "flat"
-            x = np.array([idx for idx, _value in observations], dtype=float)
-            arr = np.array([value for _idx, value in observations], dtype=float)
-            # Simple linear regression slope sign
-            slope = float(np.polyfit(x, arr, 1)[0])
-            if slope > 0:
-                return "up"
-            if slope < 0:
-                return "down"
-            return "flat"
-
-        ce_values = [(s.session_idx, float(s.total_ce_oi)) for s in sessions]
-        pe_values = [(s.session_idx, float(s.total_pe_oi)) for s in sessions]
-        pcr_values = [
-            (s.session_idx, s.overall_pcr)
-            for s in sessions
-            if s.overall_pcr is not None
-        ]
-
+        trend = chain_oi_trend(history, n_sessions)
         return {
-            "sessions": [s.model_dump() for s in sessions],
-            "ce_trend": _trend(ce_values),
-            "pe_trend": _trend(pe_values),
-            "pcr_trend": _trend(pcr_values),
+            "sessions": [OITrendEntry(**session).model_dump() for session in trend["sessions"]],
+            "ce_trend": trend["ce_trend"],
+            "pe_trend": trend["pe_trend"],
+            "pcr_trend": trend["pcr_trend"],
         }

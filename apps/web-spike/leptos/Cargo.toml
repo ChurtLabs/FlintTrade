@@ -1,0 +1,17 @@
+[package]
+name = "web-spike-leptos"
+description = "The spike's Demo screen in Leptos 0.8, client-side rendered."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+flinttrade-core = { workspace = true }
+flinttrade-view = { workspace = true }
+leptos = { workspace = true }
+web-spike-demo = { workspace = true }
+
+[lints]
+workspace = true
