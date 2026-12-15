@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 import duckdb
+import flinttrade_native as native
 
 from flinttrade_core.broker_client import BrokerClient
 from flinttrade_core.market_timezone import IST
@@ -111,36 +112,18 @@ _CHAIN_METHOD_NAMES = ("get_option_chain", "option_chain", "optionchain")
 _CAPTURE_WRITE_LOCK = threading.Lock()
 
 
-def _parse_expiry(expiry: str) -> date | None:
-    """Parse every expiry format accepted by historical capture."""
-    value = expiry.strip().upper()
-    for date_format in ("%Y-%m-%d", "%y%m%d", "%d%b%y"):
-        try:
-            return datetime.strptime(value, date_format).date()
-        except ValueError:
-            continue
-    return None
-
-
 def normalise_expiry(expiry: str) -> str:
-    """Return an ISO expiry when recognised, preserving unknown broker values."""
-    parsed = _parse_expiry(expiry)
-    return parsed.isoformat() if parsed is not None else expiry.strip().upper()
+    """Return an ISO expiry when recognised, preserving unknown broker values.
+
+    Reads ``YYYY-MM-DD``, ``YYMMDD`` and ``DDMONYY`` (after stripping and
+    upper-casing) through the Rust core (``flinttrade_core::history::tracker``).
+    """
+    return native.expiry_tracker_normalise(expiry)
 
 
 def _expiry_aliases(expiry: str) -> tuple[str, ...]:
     """Return canonical and legacy spellings for one expiry date."""
-    raw = expiry.strip().upper()
-    parsed = _parse_expiry(raw)
-    if parsed is None:
-        return (raw,)
-    values = (
-        parsed.isoformat(),
-        parsed.strftime("%y%m%d"),
-        parsed.strftime("%d%b%y").upper(),
-        raw,
-    )
-    return tuple(dict.fromkeys(values))
+    return tuple(native.expiry_tracker_aliases(expiry))
 
 
 # ---------------------------------------------------------------------------
@@ -168,9 +151,10 @@ class SnapshotRateLimiter:
     ) -> None:
         self._max_per_second = max_per_second
         self._max_per_day = max_per_day
-        self._second_timestamps: list[float] = []
-        self._day_count = 0
-        self._day_start = time.time()
+        # The window (calls in the last second, today's count and when the
+        # day started) and its rules live in the Rust core; the lock, the
+        # clock and the sleep stay here.
+        self._window = native.SnapshotRateWindow(max_per_second, max_per_day, time.time())
         self._lock = threading.Lock()
 
     def wait_if_needed(self) -> None:
@@ -180,26 +164,15 @@ class SnapshotRateLimiter:
             RuntimeError: If the daily limit has been reached.
         """
         with self._lock:
-            now = time.time()
-            # Reset daily counter after 24h
-            if now - self._day_start >= 86400:
-                self._day_count = 0
-                self._day_start = now
-            if self._max_per_day > 0 and self._day_count >= self._max_per_day:
-                raise RuntimeError(f"Daily API limit reached ({self._max_per_day} requests)")
-            # Enforce per-second limit
-            self._second_timestamps = [t for t in self._second_timestamps if now - t < 1.0]
-            if len(self._second_timestamps) >= self._max_per_second:
-                sleep_time = 1.0 - (now - self._second_timestamps[0])
-                if sleep_time > 0:
-                    time.sleep(sleep_time)
-            self._second_timestamps.append(time.time())
-            self._day_count += 1
+            sleep_time = self._window.admit(time.time())
+            if sleep_time is not None:
+                time.sleep(sleep_time)
+            self._window.record(time.time())
 
     @property
     def requests_today(self) -> int:
         """Number of requests made since the daily counter last reset."""
-        return self._day_count
+        return self._window.requests_today
 
 
 # ---------------------------------------------------------------------------
@@ -530,7 +503,7 @@ class ExpiryTracker:
             if value not in (None, ""):
                 try:
                     return float(value)
-                except (TypeError, ValueError):
+                except TypeError, ValueError:
                     return default
         return default
 
