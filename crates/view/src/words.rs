@@ -13,6 +13,8 @@
 use flinttrade_core::codes::{Exchange, Mode, OptionKind, OrderType, Product, Side};
 use flinttrade_core::orders::status::OrderStatus;
 
+use crate::theme::{LinkColour, TextSize, ThemeId};
+
 /// The Mode chip's word.
 #[must_use]
 pub const fn mode(value: Mode) -> &'static str {
@@ -132,6 +134,44 @@ pub const fn order_status(value: OrderStatus) -> &'static str {
     }
 }
 
+/// A colour theme's name, as the theme picker shows it.
+#[must_use]
+pub const fn theme(value: ThemeId) -> &'static str {
+    match value {
+        ThemeId::Matte => "Matte",
+        ThemeId::Glass => "Glass",
+        ThemeId::Dark => "Dark",
+        ThemeId::PnlBased => "P&L based",
+        ThemeId::Light => "Light",
+    }
+}
+
+/// A text size's name, as the size setting shows it.
+#[must_use]
+pub const fn text_size(value: TextSize) -> &'static str {
+    match value {
+        TextSize::Compact => "Compact",
+        TextSize::Dense => "Dense",
+        TextSize::Standard => "Standard",
+        TextSize::Comfortable => "Comfortable",
+        TextSize::Relaxed => "Relaxed",
+        TextSize::Spacious => "Spacious",
+    }
+}
+
+/// A link colour's name, as the link menu shows it.
+#[must_use]
+pub const fn link_colour(value: LinkColour) -> &'static str {
+    match value {
+        LinkColour::Blue => "Blue",
+        LinkColour::Orange => "Orange",
+        LinkColour::Purple => "Purple",
+        LinkColour::Green => "Green",
+        LinkColour::Yellow => "Yellow",
+        LinkColour::Unlinked => "Not linked",
+    }
+}
+
 /// The trading glossary: one spelling for each term, on every panel.
 pub mod glossary {
     /// The price at which an option can be exercised.
@@ -203,6 +243,31 @@ pub mod orders {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_look_setting_has_a_distinct_name() {
+        let names: Vec<&str> = ThemeId::ALL.iter().map(|&v| theme(v)).collect();
+        assert!(
+            names
+                .iter()
+                .enumerate()
+                .all(|(i, a)| !names[i + 1..].contains(a))
+        );
+        let names: Vec<&str> = TextSize::ALL.iter().map(|&v| text_size(v)).collect();
+        assert!(
+            names
+                .iter()
+                .enumerate()
+                .all(|(i, a)| !names[i + 1..].contains(a))
+        );
+        let names: Vec<&str> = LinkColour::ALL.iter().map(|&v| link_colour(v)).collect();
+        assert!(
+            names
+                .iter()
+                .enumerate()
+                .all(|(i, a)| !names[i + 1..].contains(a))
+        );
+    }
 
     #[test]
     fn trading_codes_show_as_the_exchange_writes_them() {

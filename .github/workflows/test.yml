@@ -586,7 +586,7 @@ jobs:
         run: cargo test --locked -p flinttrade-backtest
 
   # The Cargo workspace at the root (crates/, apps/, xtask/): the required
-  # Rust lane from the migration plan. rust-toolchain.toml pins 1.99.0, and
+  # Rust lane from the migration plan. rust-toolchain.toml pins 1.100.1, and
   # rustfmt, clippy warnings and cargo-deny findings all fail the job.
   # cargo-audit runs in supply-chain.yml with the reviewed allowlist.
   rust-workspace:
