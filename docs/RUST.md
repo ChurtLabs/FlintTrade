@@ -17,12 +17,13 @@ crates/
   py/               flinttrade-py: PyO3 bindings, built by packages/core/native as flinttrade_native
   store/            flinttrade-store: the workspace on disk, the vault and every other database, snapshots and restore
   view/             flinttrade-view: what the desk and the web client share, with no UI code: words, the en-IN formatter, view models, gateway messages
-apps/               flinttrade-desk (the app) and flinttrade-cli, when they land
+apps/               the apps; flinttrade-cli joins when it lands
+  desk/             flinttrade-desk (the app) and flinttrade-ui (its widgets), Demo only so far, outside the workspace with its own lock; see its README
   desk-spike/       Phase 0 toolkit spike, outside the workspace with its own lock; see its README
 xtask/              cargo xtask: build, release and check tasks
 ```
 
-More crates join as the migration reaches them: flinttrade-brokers, flinttrade-models, flinttrade-automation, flinttrade-studio, flinttrade-runtime and flinttrade-ui. Every crate shares the one `Cargo.lock` and `rust-toolchain.toml` at the root.
+More crates join as the migration reaches them: flinttrade-brokers, flinttrade-models, flinttrade-automation, flinttrade-studio and flinttrade-runtime. Every crate in the workspace shares the one `Cargo.lock` and `rust-toolchain.toml` at the root; the desk under `apps/desk` keeps its own lock so GPUI stays out of it.
 
 ### The tick engine
 
