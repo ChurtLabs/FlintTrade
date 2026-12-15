@@ -13,8 +13,10 @@ crates/
   backtest/         flinttrade-backtest: the tick engine (bar replay, fills, strategies, metrics, Monte Carlo)
   backtest-py/      flinttrade-backtest-py: PyO3 bindings, built by packages/core/ticks as tick_engine
   golden/           flinttrade-golden: records and replays golden contracts (temporary)
+  host/             flinttrade-host: the process on port 5100, in front of Flask until the app is one process (temporary)
   py/               flinttrade-py: PyO3 bindings, built by packages/core/native as flinttrade_native
-  store/            flinttrade-store: the workspace on disk, its SQLite databases, snapshots and restore
+  store/            flinttrade-store: the workspace on disk, the vault and every other database, snapshots and restore
+  view/             flinttrade-view: what the desk and the web client share, with no UI code: words, the en-IN formatter, view models, gateway messages
 apps/               flinttrade-desk (the app) and flinttrade-cli, when they land
   desk-spike/       Phase 0 toolkit spike, outside the workspace with its own lock; see its README
 xtask/              cargo xtask: build, release and check tasks
@@ -37,19 +39,56 @@ cargo run -p flinttrade-store -- snapshot --tag 0.9.0     # stop FlintTrade firs
 cargo run -p flinttrade-store -- list
 cargo run -p flinttrade-store -- verify <name>
 cargo run -p flinttrade-store -- restore <name>
+cargo run -p flinttrade-store -- check                      # see below
 ```
 
 **Vault.** `flinttrade_store::vault` reads and writes `credentials.db`, the encrypted broker credential vault, exactly as `flinttrade_gateway.credentials` does: the same tables and schema checks, the same Fernet tokens (a key per row from PBKDF2-HMAC-SHA256 with 390,000 rounds, AES-128-CBC, HMAC-SHA256) holding the text `json.dumps` writes, and the same selector versions, so Rust and Python can take turns on one vault and a write from either is a stale write to the other. Opening a vault older than schema 4 first decrypts every stored credential with the password, then snapshots the workspace, then migrates in one transaction: schemas 0 and 1 are split into the accounts kept and a quarantine of rows whose identity cannot be used, byte for byte as Python splits them, schema 2 gains the account ledger and schema 3 its audit outbox. Two steps stay with the account enrolment code, which has not moved yet: upgrading a schema-3 vault with an enrolled account, and writing to an enrolled vault. The store refuses both (`credential_vault_ledger_upgrade_unsupported`, `credential_conflict`). The vault's files must be private to the user (0600 in a 0700 folder); on Windows the folder's ACL is not checked yet. Older vaults can hold a reserved bridge adapter id; it is recognised so they open, and nothing reads, writes or lists credentials under it.
 
 `scripts/record_store_fixtures/vault.py` records vaults at every schema from today's Python, with what Python makes of each, under `crates/store/tests/fixtures/vault/`; `crates/store/tests/vault.rs` checks Rust opens and migrates each one to the same rows, schema and quarantine records. `rust-written.db` there is written by the Rust tests (`FLINTTRADE_RECORD_FIXTURES=1`), and `packages/integrations/gateway/tests/test_credentials_rust_vault.py` checks Python reads it.
 
-Every other SQLite schema and the DuckDB store join the crate next, each reading and writing the files today's Python code writes, unchanged. The command moves into `flinttrade-cli` when that app lands.
+**Every other database.** `flinttrade_store::databases` names each of the 46 other database files a workspace holds (32 SQLite, 14 DuckDB; the screener cache sits in `~/.flinttrade` on macOS and Windows today): where it lives, the Python class that owns it, how that class opens it, the marker files it needs beside it and its schema exactly as SQLite stores it. The catalogue, `crates/store/schemas/catalogue.json`, is recorded from today's Python stores by `scripts/record_store_fixtures/workspace.py` and compiled into the crate, and `packages/core/core/tests/test_store_catalogue.py` fails when a Python store's schema changes until it is recorded again. `Database::open` opens a SQLite file with its owner's pragmas, checks its markers as the owner does (the authority marker, a model-evidence database's recorded schema and `model_authority` row, the ledgers' `authority.json`), and refuses it unless its schema and `user_version` are exactly the catalogue's. An older layout is refused and left alone: upgrading it stays with its Python owner until that service moves. Rows are read and written generically, with the table's own constraints and triggers; typed access arrives with each service. `rebuild_into` writes a new file holding the same schema, rows and full-text indexes.
+
+**DuckDB files and Parquet.** `flinttrade_store::DuckDatabase` opens each of the 14 DuckDB files as its owner does, with a plain connection and the same DuckDB release as the Python backend (2.0.1, built from source), and refuses it unless its tables, columns, sequences and indexes are exactly the catalogue's. A sequence's `START` is left out of that comparison, since DuckDB moves it to the sequence's current value. A read-only open changes nothing, not even a write-ahead log a running backend left. Rows are read and written generically. `rebuild_into` copies a file with DuckDB's own `COPY FROM DATABASE`, so the copy holds the same schema and rows and its sequences carry on where the original's stopped. `export_parquet` and `import_parquet` do what the historical pipeline's methods of the same name do, for the five ohlcv tables only: the export writes the nine bar columns in time order, optionally for one symbol or exchange, and the import adds a Parquet file's rows and returns how many the table gained. A path holding a single quote is refused, as Python refuses it.
+
+The same script records a sample workspace with every one of those files, built by today's Python stores with a few rows each, under `crates/store/tests/fixtures/workspace/`. `crates/store/tests/workspace.rs` opens each SQLite file with its owner's checks, reads every row back, rebuilds each into a new file that holds exactly the same schema and rows and opens the same way, and checks that changed schemas, older versions and wrong markers are refused. `crates/store/tests/duckdb.rs` does the same for each DuckDB file and round-trips every ohlcv table through Parquet.
+
+To check a real workspace, stop FlintTrade, copy the workspace and run `check` on the copy. It reads every SQLite and DuckDB database read-only, writes nothing, and prints one line per file: `ok` with its tables and rows, `refused` with the reason, `vault` or `unknown` (not a file FlintTrade keeps today, such as a legacy file or a backup). It exits non-zero when the store would refuse any file. Files under a `storage.fast` folder set in `workspace.json` outside the workspace are not checked.
+
+```bash
+cargo run -p flinttrade-store -- --workspace <copy> check
+```
+
+The command moves into `flinttrade-cli` when that app lands.
+
+### The host
+
+`flinttrade-host` is what listens on port 5100 now. `ft.py start` builds it (`cargo build --release -p flinttrade-host`) and runs it with Flask as its child: the host picks a free loopback port for Flask, serves the React terminal's build itself, and passes every other request, event stream and WebSocket upgrade to Flask unchanged, `Host` and authorisation headers included. As each route moves to Rust, the host answers it instead, and Phase 10 removes the host and Flask together.
+
+- **The terminal.** The host serves `packages/apps/terminal/dist` (or `FLINTTRADE_FRONTEND_DIST`) the way Flask's fallback does: the document gets a fresh nonce in every `<script>` tag and the matching Content-Security-Policy, files get `no-cache` with an ETag and Last-Modified, and a missing file under `assets/` or `fonts/` gets the same JSON 404. Any other path, a client-side route included, goes to Flask, so the routes Flask owns keep answering.
+- **The lock stays with Flask.** Flask still takes both workspace locks when it starts, so a second `ft.py start` on the same workspace stops exactly where it did before; the host exits with Flask's exit code. The plan had the host take the lock; moving it would mean changing how Python hands the lock over, which is security-critical and not needed while Flask runs, so the lock moves when Flask goes.
+- **Loopback only.** Behind the host every caller reaches Flask from 127.0.0.1, so the host refuses to listen anywhere else. When `FLINTTRADE_BACKEND_HOST` is not a loopback address, `ft.py start` runs Flask directly, as before. `FLINTTRADE_RUST_HOST=0` does the same, and so does a machine with no cargo and no built host.
+- **Broker callbacks.** Flask is told the public port for OAuth redirects and postbacks (`FLINTTRADE_OAUTH_REDIRECT_URI`, `FLINTTRADE_NATIVE_POSTBACK_BASE_URL`) unless they are already set.
+- **Stopping.** SIGTERM or Ctrl+C stops new connections, sends SIGTERM to Flask and kills it after 30 seconds (`--stop-grace`). Idle connections to Flask close after a second, so they never hold up its shutdown.
+- **hyper, not axum.** The host is plain hyper 1 for now, on the HTTP stack `flinttrade-golden` already pins; axum joins when the first route is ported.
+
+`ft.py dev` still runs Flask directly behind Vite. `scripts/host_smoke.py` checks a fresh install through the host: the document's nonce, an asset, the missing-asset 404, the PIN, and enrolling and then requiring the authenticator. The `golden-contracts` job runs it and replays the cassettes through the host.
+
+### Words, numbers and view models
+
+`flinttrade-view` is the crate with no UI code that the desk and the web client share, so both say the same thing in the same way. It builds for WebAssembly like the core.
+
+- **`words`.** Every English word the app shows for a code: the Mode chip (Demo, Practice, Live), order statuses, the longer names of products and order types for tooltips, and the trading glossary. BUY and SELL, MIS, CNC, NRML and MTF, and MARKET, LIMIT, SL and SL-M are shown as the exchange writes them. Each function matches every variant, so a new code cannot reach the screen unnamed.
+- **`en_in`.** The en-IN formatter: lakh and crore grouping (12,34,56,789), the ₹ sign, signed changes, percentages, lakh and crore abbreviations, dates as 13 Dec 2026 and 24-hour IST times. Rounding is half away from zero. `scripts/record_view_vectors/en_in.mjs` records `crates/view/tests/vectors/en_in.json` from Node's `Intl` en-IN formatting as an independent reference, and the Rust replays it. It departs from `Intl` on purpose in two places: a value that rounds to zero never shows a minus, and September is Sep, as contract months are written.
+- **`model`.** View models a panel draws from, already in words: the top bar (Mode chip, Live lock, market, feed, IST clock), quote rows, and the order confirmation, which always repeats side, lots, price and product.
+- **`wire`.** The gateway's messages between the engine and a client, as JSON with prices as decimal text.
+
+The core's `Mode` code keeps `explore` for Demo, as the order routes write it today.
 
 ## Rules
 
 - `flinttrade-core` does no input or output. Brokers, feeds, storage, the clock and models reach it through traits or arguments. It builds for `wasm32-unknown-unknown`, so it has no threads, files or OS randomness, and "now" is always passed in.
 - `flinttrade-core` holds codes, never display text. Sides, products and order types are stable codes; the UI turns them into words. A test fails if a core type gains a `Display` impl other than an error diagnostic.
-- Prices and quantities inside `flinttrade-core` are `rust_decimal::Decimal`. Times carry IST (UTC+05:30) explicitly. en-IN number and date formatting lives in the UI, never in the core.
+- Prices and quantities inside `flinttrade-core` are `rust_decimal::Decimal`. Times carry IST (UTC+05:30) explicitly. en-IN number and date formatting lives in `flinttrade-view`, never in the core.
 - No `unsafe` code. The workspace forbids it.
 - Money and quantities are integer paise and integer lots at the broker and safety boundary, never `f64`.
 - rustfmt, clippy warnings and cargo-deny findings fail CI.
@@ -61,7 +100,7 @@ cargo xtask check    # what CI runs: fmt, clippy, tests, cargo-deny, cargo-audit
 cargo xtask lint     # fmt --check and clippy only
 cargo xtask test     # cargo-nextest
 cargo xtask fmt      # format everything
-cargo xtask wasm     # build flinttrade-core for WebAssembly (run `rustup target add wasm32-unknown-unknown` once first)
+cargo xtask wasm     # build flinttrade-core and flinttrade-view for WebAssembly (run `rustup target add wasm32-unknown-unknown` once first)
 ```
 
 `cargo xtask check` needs `cargo-nextest`, `cargo-deny` and `cargo-audit` installed. CI runs the `rust-workspace` job in `test.yml` on any change under `crates/`, `apps/` or `xtask/`, and `supply-chain.yml` runs cargo-audit for the workspace with the reviewed allowlist in `supply-chain/cargo-audit-allowlist.yml`.
@@ -93,6 +132,8 @@ Golden vectors live in `crates/core/tests/vectors/<module>/`, written by `script
 `flinttrade_core::brokers` holds one module per broker FlintTrade serves (Dhan, Upstox, Kotak Neo, INDmoney, Delta Exchange, Groww). Each translates FlintTrade's codes to and from the broker's own field values: exchange and segment, side, product, order type, validity, option kind, order status, instrument tokens and keys, quantities and error kinds. Every `to_*` and `from_*` function is total and fails closed: an unknown broker value is a `BrokerMapError` with a stable code, never a guess. Instrument data such as lot size is an argument. Quantities go to every broker in units, and a derivative quantity must be a whole number of lots. `brokers::wire` is the string boundary that `flinttrade_native.broker_map` and the vector tests use. Vectors are recorded by `scripts/record_core_vectors/brokers.py` into `crates/core/tests/vectors/brokers/`. A case where Rust deliberately differs from today's adapter names its register row below.
 
 `flinttrade_core::brokers::dhan_reads` normalises Dhan's account reads: an order-book row, a position, a holding, a trade-book row and the fund-limit answer. It takes the record as tagged JSON that keeps the Python types (`flinttrade_native.tagged` writes and reads it), checks every number and text field as the gateway did, maps segment, side, product, order type and option kind through `brokers::dhan`, and answers the gateway's fields or an error with a stable code. Prices and quantities keep Dhan's own text; the position P&L, overnight quantity and the accounting checks add with Python's default decimal context, which the module follows exactly because its exponent range and text forms are wider than `rust_decimal`'s. The gateway's `from_dhan_order`, `from_dhan_position`, `from_dhan_holding`, `from_dhan_trade` and `from_dhan_funds` call it through `flinttrade_native.dhan_read`. Vectors: `scripts/record_core_vectors/dhan_reads.py` wrote `crates/core/tests/vectors/brokers/dhan_reads.json` from the Python reads before they were replaced.
+
+`brokers::dhan_feed` reads Dhan's binary live feed: the Ticker, Quote and Full packets (response codes 2, 4 and 8, and the request-code spellings 15 and 17) and the 20- and 200-level depth frames (41 bid, 51 ask). Prices come out as decimals: a feed price is a single-precision float rounded half to even, on its exact value, to two places, and a depth price keeps every digit of its shortest form. A packet whose price is not a finite decimal is dropped (`dhan-feed-non-finite`). The gateway's `decode_dhan_tick` and `iter_dhan_depth_messages` call `flinttrade_native.dhan_decode_tick` and `dhan_decode_depth`, which hand back the same dicts as before. Vectors were recorded from the Python decoder by `scripts/record_core_vectors/dhan_feed.py` into `crates/core/tests/vectors/feed/dhan.json`.
 
 `flinttrade_core::brokers::kotakneo_reads` normalises Kotak Neo's account reads the same way: an order-report or order-history row, the order-history answer (envelope checks included, read into its rows), a trade-report row with its same-order evidence and bound account, a position, a holding and the margin-check answer. Each answer is a tagged `dict` in the key order Python wrote, since that order varies. A position's net line, averages and realised P&L divide and multiply in Python's default decimal context and round half-even to the row's precision as Python's `format` does. The Python-decimal emulation, the tagged-value reader and the error type are shared with the Dhan reads in `brokers::reads`, which also holds Python's `isprintable` and `isdigit` tables (Unicode 16.0, as Python 3.14). The gateway's `from_kotak_order`, `order_history_rows`, `from_kotak_trade`, `from_kotak_position`, `from_kotak_holding` and `from_kotak_margin` call it through `flinttrade_native.kotakneo_read`. Vectors: `scripts/record_core_vectors/kotakneo_reads.py` wrote `crates/core/tests/vectors/brokers/kotakneo_reads.json` from the Python reads before they were replaced.
 
@@ -163,6 +204,7 @@ Phase and admission codes follow NSE's FAQs: pre-open 09:00–09:10 (market and 
 | brokers (`brokers-raw-passthrough`) | Delta Exchange and Groww (and other adapters' fallbacks; a Groww side such as `B`): a broker value the adapter does not know is passed through as if it were a FlintTrade code. Rust refuses it. | The broker's API documentation | signed off 13 Dec 2026 |
 | brokers (`delta-order-type`) | Delta Exchange: any stop (take-profit included), or an unknown order type with a stop, reads as SL. Rust accepts only `stop_loss_order` on a limit or market order. | Delta Exchange API documentation | signed off 13 Dec 2026 |
 | brokers (`delta-symbol-prefix`) | Delta Exchange: any `EXCHANGE:` prefix is stripped from a symbol. Rust accepts only `CRYPTO:`. | FlintTrade's own symbol format | signed off 13 Dec 2026 |
+| brokers (`dhan-feed-non-finite`) | Dhan live feed: a price that is infinite, not a number, or too large or too precise for a decimal is passed on as a float (`inf`, `nan`, `3.4e+38`). Rust drops the tick or the depth message that holds it, since no price can be read from it. | Fail closed: a price is a decimal | open (new with the feed port) |
 | brokers (`dhan-index-segment`) | Dhan: `IDX_I` is read back as NSE_INDEX, BSE indices too. Rust refuses `IDX_I` as ambiguous and reads indices from the scrip master's exchange and segment. | Dhan scrip master and API documentation | signed off 13 Dec 2026 |
 | brokers (`dhan-option-kind-blank`) | Dhan: an unrecognised `drvOptionType` silently becomes blank (not an option). Rust refuses it. | Dhan scrip master | signed off 13 Dec 2026 |
 | brokers (`dhan-reads-builtin-subclass`) | Dhan fund limit: a subclass of a built-in type (an `OrderedDict` envelope or data, an `int` or `str` subclass amount) passes Python's `isinstance` checks and is read as the built-in. Rust treats any such object as foreign: the envelope reads as no data (zero balances) and the amount counts as 0 in the ledger. | Dhan API documentation (plain JSON) | open (new with the Dhan reads port) |

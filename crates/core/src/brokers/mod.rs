@@ -15,6 +15,7 @@
 
 pub mod delta;
 pub mod dhan;
+pub mod dhan_feed;
 pub mod dhan_reads;
 pub mod groww;
 pub mod groww_reads;
