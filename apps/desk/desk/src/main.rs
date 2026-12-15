@@ -1,34 +1,35 @@
 //! FlintTrade's native desk, in Demo.
 //!
 //! One window with a top bar over a dock: a candlestick chart, the option
-//! chain and a scalper's order panel. The market is made up and orders are
-//! simulated in memory. Nothing here touches a network, a broker or
-//! FlintTrade's order path; there is no way to switch to Practice or Live.
-//! When the workspace has a PIN, the desk opens behind a lock screen that
-//! checks FlintTrade's own PIN. See README.md.
+//! chain and a scalper's order panel, and a Settings window. The market is
+//! made up and orders are simulated in memory. Nothing here touches a
+//! network, a broker or FlintTrade's order path; there is no way to switch
+//! to Practice or Live. When the workspace has a PIN, the desk opens behind
+//! a lock screen that checks FlintTrade's own PIN. Closing the window keeps
+//! the desk running in the tray, and quitting asks first. See README.md.
 
+mod app;
 mod demo;
 mod feed;
+mod gpu;
 mod lock;
+mod logbook;
 mod look;
 mod market;
 mod options;
 mod panels;
 mod pin;
 mod settings;
+mod settings_window;
+mod shortcuts;
 mod stats;
 mod top_bar;
+mod tray;
 mod workspace;
 
-use flinttrade_view::words::{self, desk};
 use gpui_kit::*;
 
-use crate::{
-    demo::MODE,
-    lock::{Guard, LOCK_SHORTCUT, LockDesk},
-    options::OptionsError,
-    workspace::Workspace,
-};
+use crate::{app::Desk, lock::Guard, options::OptionsError};
 
 fn main() {
     let options = match options::from_env() {
@@ -42,28 +43,61 @@ fn main() {
             std::process::exit(2);
         }
     };
+    if options.gpu_info {
+        gpu_info();
+        return;
+    }
+    match logbook::init(&options.log) {
+        Ok(path) => logbook::note(&format!("log: writing to {}", path.display())),
+        Err(e) => eprintln!(
+            "log: cannot open {} ({e}); writing to the terminal only",
+            options.log.display()
+        ),
+    }
     // Only reads the workspace: nothing is created or changed.
     let (guard, found) = Guard::from_found(pin::find(options.workspace.as_deref()));
-    eprintln!("{found}");
+    logbook::note(&found);
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
             gpui_kit::init(cx);
-            match KeyBinding::load(LOCK_SHORTCUT, Box::new(LockDesk), None, false, None, cx) {
-                Ok(binding) => cx.bind_keys([binding]),
-                Err(e) => eprintln!("lock: no shortcut ({e})"),
-            }
-            let window_options = WindowOptions {
-                window_bounds: Some(WindowBounds::centered(None, size(px(1440.), px(900.)), cx)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some(format!("{} · {}", desk::APP_NAME, words::mode(MODE)).into()),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            };
-            gpui_kit::open_window(window_options, cx, move |window, cx| {
-                cx.new(|cx| Workspace::new(&options, guard, window, cx))
-            })
-            .detach_and_log_err(cx);
+            Desk::start(options, guard, cx);
         });
+}
+
+/// `--gpu-info`: opens a hidden window, reads which adapter GPUI draws it
+/// with, prints the report and exits. Writes no file.
+fn gpu_info() {
+    gpui_kit::application().run(|cx| {
+        let window_options = WindowOptions {
+            window_bounds: Some(WindowBounds::centered(None, size(px(64.), px(64.)), cx)),
+            show: false,
+            focus: false,
+            ..Default::default()
+        };
+        let opened = cx.open_window(window_options, |window, cx| {
+            let found = gpu::classify(window.gpu_specs().as_ref(), cfg!(target_os = "macos"));
+            #[allow(clippy::print_stdout)]
+            {
+                print!("{}", found.report());
+            }
+            cx.new(|_| Blank)
+        });
+        cx.spawn(async move |cx| {
+            if let Err(e) = opened.await {
+                eprintln!("gpu-info: cannot open a window ({e})");
+            }
+            cx.update(|cx| cx.quit());
+        })
+        .detach();
+    });
+}
+
+/// The hidden window's empty view.
+struct Blank;
+
+impl Render for Blank {
+    fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
+        div()
+    }
 }

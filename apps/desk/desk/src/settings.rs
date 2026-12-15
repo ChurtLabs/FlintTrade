@@ -1,16 +1,18 @@
-//! What the desk keeps between runs: the dock layout and the look.
+//! What the desk keeps between runs: the dock layout, the look and the
+//! desk's own settings.
 //!
-//! Both live in the FlintTrade config folder: `desk-layout.json` holds the
-//! dock (panels, splits, tabs and each panel's own state, such as the
-//! chart's drawings) and `desk-look.json` beside it holds the theme and the
-//! text size. A file that cannot be read is ignored and the default used.
+//! All three live in the FlintTrade config folder: `desk-layout.json` holds
+//! the dock (panels, splits, tabs and each panel's own state, such as the
+//! chart's drawings), `desk-look.json` beside it holds the theme, the text
+//! size and the link colour, and `desk-settings.json` holds the idle lock.
+//! A file that cannot be read is ignored and the default used.
 
 use std::{
     io,
     path::{Path, PathBuf},
 };
 
-use flinttrade_view::theme::{TextSize, ThemeId};
+use flinttrade_view::theme::{LinkColour, TextSize, ThemeId};
 use gpui_kit::component::dock::DockAreaState;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
@@ -18,12 +20,14 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 pub const LAYOUT_FILE: &str = "desk-layout.json";
 /// The look file's name, in the layout file's folder.
 pub const LOOK_FILE: &str = "desk-look.json";
+/// The settings file's name, in the layout file's folder.
+pub const PREFS_FILE: &str = "desk-settings.json";
 
 /// The dock layout's format version. A saved layout of another version is
 /// ignored.
 pub const LAYOUT_VERSION: usize = 1;
 
-/// The theme and the text size.
+/// The theme, the text size and the link colour.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Look {
     /// The colour theme.
@@ -32,6 +36,61 @@ pub struct Look {
     /// The text size.
     #[serde(default)]
     pub text_size: TextSize,
+    /// The colour the panels are linked on. In Demo every panel follows the
+    /// one made-up future, so it only marks the panel tabs.
+    #[serde(default)]
+    pub link_colour: LinkColour,
+}
+
+/// The idle lock's default length, in minutes.
+pub const IDLE_LOCK_DEFAULT: u16 = 15;
+/// The shortest idle lock, in minutes.
+pub const IDLE_LOCK_MIN: u16 = 1;
+/// The longest idle lock, in minutes.
+pub const IDLE_LOCK_MAX: u16 = 120;
+
+/// The desk's own settings, apart from the look.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Prefs {
+    /// Minutes without input before the desk locks itself, from
+    /// [`IDLE_LOCK_MIN`] to [`IDLE_LOCK_MAX`].
+    #[serde(default = "default_idle_minutes")]
+    pub idle_lock_minutes: u16,
+}
+
+const fn default_idle_minutes() -> u16 {
+    IDLE_LOCK_DEFAULT
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self {
+            idle_lock_minutes: IDLE_LOCK_DEFAULT,
+        }
+    }
+}
+
+impl Prefs {
+    /// These settings with every value inside its bounds.
+    #[must_use]
+    pub fn clamped(self) -> Self {
+        Self {
+            idle_lock_minutes: clamp_idle_minutes(i32::from(self.idle_lock_minutes)),
+        }
+    }
+
+    /// The idle lock as a duration.
+    #[must_use]
+    pub fn idle_lock(self) -> std::time::Duration {
+        std::time::Duration::from_secs(u64::from(self.clamped().idle_lock_minutes) * 60)
+    }
+}
+
+/// `minutes` held to [`IDLE_LOCK_MIN`]..=[`IDLE_LOCK_MAX`].
+#[must_use]
+pub fn clamp_idle_minutes(minutes: i32) -> u16 {
+    let clamped = minutes.clamp(i32::from(IDLE_LOCK_MIN), i32::from(IDLE_LOCK_MAX));
+    u16::try_from(clamped).unwrap_or(IDLE_LOCK_DEFAULT)
 }
 
 /// `<config folder>/FlintTrade`, by platform.
@@ -101,6 +160,20 @@ pub fn read_look(layout: &Path) -> Look {
     read_json(&look_path(layout)).unwrap_or_default()
 }
 
+/// The settings file that goes with the layout file `layout`.
+#[must_use]
+pub fn prefs_path(layout: &Path) -> PathBuf {
+    layout.with_file_name(PREFS_FILE)
+}
+
+/// The saved settings with every value inside its bounds, or the defaults.
+#[must_use]
+pub fn read_prefs(layout: &Path) -> Prefs {
+    read_json::<Prefs>(&prefs_path(layout))
+        .unwrap_or_default()
+        .clamped()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -156,12 +229,13 @@ mod tests {
         let look = Look {
             theme: ThemeId::Light,
             text_size: TextSize::Relaxed,
+            link_colour: LinkColour::Orange,
         };
         write_json(&look_path(&layout), &look).expect("write look");
         assert_eq!(read_look(&layout), look);
         let text = std::fs::read_to_string(look_path(&layout)).expect("read");
         assert!(
-            text.contains("\"light\"") && text.contains("\"xl\""),
+            text.contains("\"light\"") && text.contains("\"xl\"") && text.contains("\"orange\""),
             "{text}"
         );
 
@@ -189,6 +263,55 @@ mod tests {
         assert_eq!(read_look(&layout), Look::default());
         std::fs::write(look_path(&layout), "{}").expect("write");
         assert_eq!(read_look(&layout), Look::default());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_look_saved_before_the_link_colour_still_reads() {
+        let dir = scratch("old-look");
+        let layout = dir.join(LAYOUT_FILE);
+        std::fs::create_dir_all(&dir).expect("dir");
+        std::fs::write(
+            look_path(&layout),
+            "{ \"theme\": \"dark\", \"text_size\": \"sm\" }",
+        )
+        .expect("write");
+        let look = read_look(&layout);
+        assert_eq!(look.theme, ThemeId::Dark);
+        assert_eq!(look.text_size, TextSize::Dense);
+        assert_eq!(look.link_colour, LinkColour::Unlinked);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_idle_lock_is_saved_and_held_to_its_bounds() {
+        let dir = scratch("prefs");
+        let layout = dir.join(LAYOUT_FILE);
+        assert_eq!(read_prefs(&layout), Prefs::default());
+        assert_eq!(Prefs::default().idle_lock_minutes, 15);
+        assert_eq!(
+            Prefs::default().idle_lock(),
+            std::time::Duration::from_secs(15 * 60)
+        );
+        let prefs = Prefs {
+            idle_lock_minutes: 42,
+        };
+        write_json(&prefs_path(&layout), &prefs).expect("write");
+        assert_eq!(read_prefs(&layout), prefs);
+        assert!(prefs_path(&layout).ends_with(PREFS_FILE));
+        // Out-of-range values on disk are pulled back inside the bounds.
+        std::fs::write(prefs_path(&layout), "{ \"idle_lock_minutes\": 0 }").expect("write");
+        assert_eq!(read_prefs(&layout).idle_lock_minutes, IDLE_LOCK_MIN);
+        std::fs::write(prefs_path(&layout), "{ \"idle_lock_minutes\": 600 }").expect("write");
+        assert_eq!(read_prefs(&layout).idle_lock_minutes, IDLE_LOCK_MAX);
+        std::fs::write(prefs_path(&layout), "{}").expect("write");
+        assert_eq!(read_prefs(&layout), Prefs::default());
+        std::fs::write(prefs_path(&layout), "not json").expect("write");
+        assert_eq!(read_prefs(&layout), Prefs::default());
+        assert_eq!(clamp_idle_minutes(-5), 1);
+        assert_eq!(clamp_idle_minutes(1), 1);
+        assert_eq!(clamp_idle_minutes(120), 120);
+        assert_eq!(clamp_idle_minutes(121), 120);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

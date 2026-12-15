@@ -25,6 +25,8 @@ from datetime import datetime, timedelta, timezone
 from enum import StrEnum
 from typing import Any, Callable
 
+import flinttrade_native
+
 logger = logging.getLogger("flinttrade.automation.cron")
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -66,84 +68,73 @@ class JobDefinition:
     max_history: int = 50
 
 
-# Default job schedule definitions
-DEFAULT_JOBS: dict[str, dict[str, Any]] = {
-    "health_check_job": {
-        "description": "Verify broker session at 9:10 AM IST",
-        "trigger_type": "cron",
-        "trigger_args": {"hour": 9, "minute": 10, "day_of_week": "mon-fri", "timezone": "Asia/Kolkata"},
-    },
-    "square_off_warning_job": {
-        "description": "Square-off warning at 3:20 PM IST",
-        "trigger_type": "cron",
-        "trigger_args": {"hour": 15, "minute": 20, "day_of_week": "mon-fri", "timezone": "Asia/Kolkata"},
-    },
-    "eod_logout_job": {
-        "description": "SEBI end-of-day session logout at 11:45 PM IST",
-        "trigger_type": "cron",
-        "trigger_args": {"hour": 23, "minute": 45, "day_of_week": "mon-fri", "timezone": "Asia/Kolkata"},
-    },
-    "health_check": {
-        "description": "Check broker/WebSocket health every 5 minutes during market hours",
-        "trigger_type": "interval",
-        "trigger_args": {"minutes": 5},
-    },
-    "backup": {
-        "description": "Daily backup of DuckDB, configs, audit logs at midnight",
-        "trigger_type": "cron",
-        "trigger_args": {"hour": 0, "minute": 0, "timezone": "Asia/Kolkata"},
-    },
-    "post_market_analysis": {
-        "description": "Post-market analysis at 3:45 PM IST after equity close",
-        "trigger_type": "cron",
-        "trigger_args": {"hour": 15, "minute": 45, "timezone": "Asia/Kolkata"},
-    },
-    "mcx_close_check": {
-        "description": "MCX close position check at 11:55 PM IST",
-        "trigger_type": "cron",
-        "trigger_args": {"hour": 23, "minute": 55, "timezone": "Asia/Kolkata"},
-    },
-    "db_optimise_job": {
-        "description": "Nightly DuckDB CHECKPOINT + ANALYZE at 12:30 AM IST",
-        "trigger_type": "cron",
-        "trigger_args": {"hour": 0, "minute": 30, "timezone": "Asia/Kolkata"},
-    },
-    "tick_retention_job": {
-        "description": "Prune ticks older than the retention window at 12:45 AM IST",
-        "trigger_type": "cron",
-        "trigger_args": {"hour": 0, "minute": 45, "timezone": "Asia/Kolkata"},
-    },
-    "overnight_optimise_job": {
-        "description": "Overnight strategy optimisation at 2:00 AM IST (after EOD)",
-        "trigger_type": "cron",
-        "trigger_args": {"hour": 2, "minute": 0, "day_of_week": "mon-fri", "timezone": "Asia/Kolkata"},
-    },
-    "eod_sync_job": {
-        "description": "EOD historical-data delta sync at 6:30 PM IST (after close)",
-        "trigger_type": "cron",
-        "trigger_args": {"hour": 18, "minute": 30, "day_of_week": "mon-fri", "timezone": "Asia/Kolkata"},
-    },
-    "webhook_nonce_gc_job": {
-        "description": "Prune expired webhook replay nonces at 3:00 AM IST",
-        "trigger_type": "cron",
-        "trigger_args": {"hour": 3, "minute": 0, "timezone": "Asia/Kolkata"},
-    },
+_IST_ZONE_NAME = "Asia/Kolkata"
+
+# What each built-in job is for. When it runs is flinttrade-core's
+# ``schedule::BUILTIN_JOBS``; cron jobs run in IST.
+_JOB_DESCRIPTIONS: dict[str, str] = {
+    "health_check_job": "Verify broker session at 9:10 AM IST",
+    "square_off_warning_job": "Square-off warning at 3:20 PM IST",
+    "eod_logout_job": "SEBI end-of-day session logout at 11:45 PM IST",
+    "health_check": "Check broker/WebSocket health every 5 minutes during market hours",
+    "backup": "Daily backup of DuckDB, configs, audit logs at midnight",
+    "post_market_analysis": "Post-market analysis at 3:45 PM IST after equity close",
+    "mcx_close_check": "MCX close position check at 11:55 PM IST",
+    "db_optimise_job": "Nightly DuckDB CHECKPOINT + ANALYZE at 12:30 AM IST",
+    "tick_retention_job": "Prune ticks older than the retention window at 12:45 AM IST",
+    "overnight_optimise_job": "Overnight strategy optimisation at 2:00 AM IST (after EOD)",
+    "eod_sync_job": "EOD historical-data delta sync at 6:30 PM IST (after close)",
+    "webhook_nonce_gc_job": "Prune expired webhook replay nonces at 3:00 AM IST",
 }
 
+
+def _builtin_trigger_args(
+    kind: str, hour: int | None, minute: int | None, weekdays_only: bool | None, minutes: int | None
+) -> dict[str, Any]:
+    if kind == "interval":
+        return {"minutes": minutes}
+    args: dict[str, Any] = {"hour": hour, "minute": minute}
+    if weekdays_only:
+        args["day_of_week"] = "mon-fri"
+    args["timezone"] = _IST_ZONE_NAME
+    return args
+
+
+# Default job schedule definitions
+DEFAULT_JOBS: dict[str, dict[str, Any]] = {
+    name: {
+        "description": _JOB_DESCRIPTIONS[name],
+        "trigger_type": kind,
+        "trigger_args": _builtin_trigger_args(kind, hour, minute, weekdays_only, minutes),
+    }
+    for name, kind, hour, minute, weekdays_only, minutes in flinttrade_native.schedule_builtin_jobs()
+}
 
 # ---------------------------------------------------------------------------
 # Built-in job implementations
 # ---------------------------------------------------------------------------
 
 
+_CRON_FIELDS = frozenset(("year", "month", "day", "week", "day_of_week", "hour", "minute", "second"))
+
+
+def _ist_cron_fields(trigger_args: dict[str, Any]) -> dict[str, Any] | None:
+    """The cron fields of an IST cron job, or ``None`` to leave it to APScheduler.
+
+    Only fields and ``timezone="Asia/Kolkata"`` are taken; a start or end
+    date, jitter or another zone keeps APScheduler's own trigger.
+    """
+    if trigger_args.get("timezone") != _IST_ZONE_NAME:
+        return None
+    fields = {key: value for key, value in trigger_args.items() if key != "timezone"}
+    return fields if set(fields) <= _CRON_FIELDS else None
+
+
 def _is_market_holiday(holidays: set[str] | None = None) -> bool:
     """Check if today is a market holiday."""
     today = datetime.now(IST).date()
-    if today.weekday() >= 5:
-        return True
-    if holidays and today.isoformat() in holidays:
-        return True
-    return False
+    closed = [str(day) for day in holidays or () if isinstance(day, str)]
+    return flinttrade_native.schedule_market_closed(today.isoformat(), closed)
 
 
 def make_health_check_job(
@@ -651,14 +642,14 @@ class CronManager:
 
     def fail_closed_calendar_year(self, year: int) -> set[str]:
         """Treat every date in an unavailable calendar year as a holiday."""
-        if year < 2020 or year > 2050:
+        try:
+            days = flinttrade_native.schedule_fail_closed_year(year)
+        except OverflowError:
+            days = None
+        if days is None:
             raise ValueError("calendar year must be between 2020 and 2050")
-        current = datetime(year, 1, 1, tzinfo=IST)
-        end = datetime(year + 1, 1, 1, tzinfo=IST)
         self._holidays.clear()
-        while current < end:
-            self._holidays.add(current.date().isoformat())
-            current += timedelta(days=1)
+        self._holidays.update(days)
         return self._holidays
 
     def _get_scheduler(self) -> Any:
@@ -1015,7 +1006,16 @@ class CronManager:
             trigger = job.trigger_type
             kwargs = dict(job.trigger_args)
 
-            if trigger == "cron":
+            ist_fields = _ist_cron_fields(kwargs) if trigger == "cron" else None
+
+            if ist_fields is not None:
+                from flinttrade_core.cron_trigger import IstCronTrigger
+
+                scheduler.add_job(
+                    self._run_job, IstCronTrigger(**ist_fields), args=[name],
+                    id=name, replace_existing=True,
+                )
+            elif trigger == "cron":
                 scheduler.add_job(
                     self._run_job, "cron", args=[name],
                     id=name, **kwargs, replace_existing=True,

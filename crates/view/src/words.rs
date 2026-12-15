@@ -314,6 +314,101 @@ pub mod desk {
         so it stays locked. Close the desk and check the workspace.";
     /// The top bar, when the workspace has no PIN and the desk opens unlocked.
     pub const NOT_PIN_LOCKED: &str = "No PIN lock";
+
+    /// The Settings window's title, and its item in the View menu and the tray.
+    pub const SETTINGS: &str = "Settings";
+    /// The Settings button's tooltip in the top bar.
+    pub const SETTINGS_DETAIL: &str =
+        "Theme, text size, link colour, shortcuts, logs and the idle lock.";
+    /// The Settings section for the theme, the text size and the link colour.
+    pub const APPEARANCE: &str = "Appearance";
+    /// The Settings section that lists the keyboard shortcuts.
+    pub const SHORTCUTS: &str = "Shortcuts";
+    /// The Settings section for the desk's log file.
+    pub const LOGS: &str = "Logs";
+    /// The Settings section for the idle lock.
+    pub const PIN_LOCK: &str = "PIN lock";
+    /// The link colour setting's label.
+    pub const LINK_COLOUR: &str = "Link colour";
+    /// Under the link colour picker.
+    pub const LINK_COLOUR_DETAIL: &str = "Panels on the same colour follow the same instrument. \
+        In Demo every panel follows the made-up future, so the colour only marks the panel tabs.";
+    /// Under the appearance pickers: changes apply at once and are saved.
+    pub const APPEARANCE_DETAIL: &str =
+        "Changes apply to the desk at once and are kept for the next start.";
+    /// The shortcut list's first column.
+    pub const KEYS: &str = "Keys";
+    /// The shortcut list's second column.
+    pub const ACTION: &str = "Action";
+    /// Under the shortcut list.
+    pub const SHORTCUTS_DETAIL: &str = "Shortcuts cannot be changed yet.";
+    /// Shortcut: opens Settings.
+    pub const SHORTCUT_SETTINGS: &str = "Open Settings";
+    /// Shortcut: locks the desk.
+    pub const SHORTCUT_LOCK: &str = "Lock the desk (with a PIN)";
+    /// Shortcut: asks to quit the desk.
+    pub const SHORTCUT_QUIT: &str = "Quit the desk (asks first)";
+    /// Shortcut: closes the Settings window.
+    pub const SHORTCUT_CLOSE_SETTINGS: &str = "Close Settings (in Settings)";
+    /// Shortcut on the lock screen: checks the PIN.
+    pub const SHORTCUT_UNLOCK: &str = "Check the PIN (on the lock screen)";
+    /// Shortcut on the lock screen: removes the last digit.
+    pub const SHORTCUT_REMOVE_DIGIT: &str = "Remove the last digit (on the lock screen)";
+    /// Shortcut on the lock screen: clears the digits.
+    pub const SHORTCUT_CLEAR_DIGITS: &str = "Clear the digits (on the lock screen)";
+    /// The log file's label.
+    pub const LOG_FILE: &str = "Log file";
+    /// Under the log file's path.
+    pub const LOG_DETAIL: &str = "The desk notes what it loads, saves and finds here. \
+        PINs and passwords are never written. The file is kept under 1 MB, with one older file beside it.";
+    /// The log file could not be opened, so the desk writes to the terminal only.
+    pub const LOG_UNAVAILABLE: &str =
+        "The desk could not open its log file, so it writes to the terminal only.";
+    /// Copies the log file's path.
+    pub const COPY_PATH: &str = "Copy path";
+    /// The path was copied.
+    pub const PATH_COPIED: &str = "Path copied.";
+    /// Opens the log folder in the file manager.
+    pub const OPEN_FOLDER: &str = "Open folder";
+    /// The idle lock's label.
+    pub const IDLE_LOCK: &str = "Lock when idle after";
+    /// Under the idle lock setting.
+    pub const IDLE_LOCK_DETAIL: &str = "With no key press, click, scroll or pointer move for this long, \
+        the desk locks itself. From 1 to 120 minutes.";
+    /// The idle lock with no PIN: the desk cannot lock.
+    pub const IDLE_LOCK_NO_PIN: &str = "This workspace has no PIN, so the desk does not lock. \
+        Set a PIN in FlintTrade to use the idle lock.";
+    /// Shortens the idle lock.
+    pub const LESS: &str = "Less";
+    /// Lengthens the idle lock.
+    pub const MORE: &str = "More";
+    /// Brings the desk's window back from the tray.
+    pub const SHOW_DESK: &str = "Show desk";
+    /// Quits the desk, in the tray, the View menu and the quit question.
+    pub const QUIT: &str = "Quit";
+    /// The tray icon's tooltip.
+    pub const TRAY_TOOLTIP: &str = "FlintTrade desk";
+    /// The quit question.
+    pub const QUIT_QUESTION: &str = "Quit the desk?";
+    /// Under the quit question, in Demo with nothing open.
+    pub const QUIT_DEMO_NOTE: &str = "The made-up market stops. Your layout and settings are kept.";
+    /// Under the quit question, in Demo with a position open.
+    pub const QUIT_DEMO_POSITION: &str = "A Demo position is open. Demo positions are kept in memory only, \
+        so it will be lost when the desk quits.";
+    /// Closes the quit question and keeps the desk running.
+    pub const KEEP_RUNNING: &str = "Keep running";
+    /// The top bar's notice when the window is drawn without a graphics card.
+    pub const NO_GPU_NOTICE: &str = "Running without a graphics card: the chart may be slow";
+    /// The notice's tooltip.
+    pub const NO_GPU_DETAIL: &str = "The desk is drawn by the processor (software rendering). \
+        Check the graphics driver, or start the desk with --gpu-info to see what was found.";
+}
+
+/// The idle lock's length: `1 minute`, `15 minutes`.
+#[must_use]
+pub fn minutes(count: u16) -> String {
+    let unit = if count == 1 { "minute" } else { "minutes" };
+    format!("{} {unit}", crate::en_in::quantity(i64::from(count)))
 }
 
 #[cfg(test)]
@@ -394,6 +489,45 @@ mod tests {
             desk::PIN_SHARED_NOTE,
             desk::PIN_UNREADABLE,
             desk::NOT_PIN_LOCKED,
+            desk::SETTINGS,
+            desk::SETTINGS_DETAIL,
+            desk::APPEARANCE,
+            desk::SHORTCUTS,
+            desk::LOGS,
+            desk::PIN_LOCK,
+            desk::LINK_COLOUR,
+            desk::LINK_COLOUR_DETAIL,
+            desk::APPEARANCE_DETAIL,
+            desk::KEYS,
+            desk::ACTION,
+            desk::SHORTCUTS_DETAIL,
+            desk::SHORTCUT_SETTINGS,
+            desk::SHORTCUT_LOCK,
+            desk::SHORTCUT_QUIT,
+            desk::SHORTCUT_CLOSE_SETTINGS,
+            desk::SHORTCUT_UNLOCK,
+            desk::SHORTCUT_REMOVE_DIGIT,
+            desk::SHORTCUT_CLEAR_DIGITS,
+            desk::LOG_FILE,
+            desk::LOG_DETAIL,
+            desk::LOG_UNAVAILABLE,
+            desk::COPY_PATH,
+            desk::PATH_COPIED,
+            desk::OPEN_FOLDER,
+            desk::IDLE_LOCK,
+            desk::IDLE_LOCK_DETAIL,
+            desk::IDLE_LOCK_NO_PIN,
+            desk::LESS,
+            desk::MORE,
+            desk::SHOW_DESK,
+            desk::QUIT,
+            desk::TRAY_TOOLTIP,
+            desk::QUIT_QUESTION,
+            desk::QUIT_DEMO_NOTE,
+            desk::QUIT_DEMO_POSITION,
+            desk::KEEP_RUNNING,
+            desk::NO_GPU_NOTICE,
+            desk::NO_GPU_DETAIL,
             glossary::OI,
             glossary::DELTA,
             glossary::AVERAGE_PRICE,
@@ -448,6 +582,77 @@ mod tests {
         assert!(desk::NOT_PIN_LOCKED.chars().count() <= 16);
         // "towards", not "toward".
         assert!(desk::PIN_SHARED_NOTE.contains("towards"));
+    }
+
+    #[test]
+    fn settings_tray_and_quit_words_read_as_one_set() {
+        for sentence in [
+            desk::SETTINGS_DETAIL,
+            desk::LINK_COLOUR_DETAIL,
+            desk::APPEARANCE_DETAIL,
+            desk::SHORTCUTS_DETAIL,
+            desk::LOG_DETAIL,
+            desk::LOG_UNAVAILABLE,
+            desk::PATH_COPIED,
+            desk::IDLE_LOCK_DETAIL,
+            desk::IDLE_LOCK_NO_PIN,
+            desk::QUIT_DEMO_NOTE,
+            desk::QUIT_DEMO_POSITION,
+            desk::NO_GPU_DETAIL,
+        ] {
+            assert!(sentence.ends_with('.'), "{sentence}");
+        }
+        // Headings, labels and the top bar's notice are not sentences.
+        for label in [
+            desk::SETTINGS,
+            desk::APPEARANCE,
+            desk::SHORTCUTS,
+            desk::LOGS,
+            desk::PIN_LOCK,
+            desk::LINK_COLOUR,
+            desk::SHOW_DESK,
+            desk::QUIT,
+            desk::NO_GPU_NOTICE,
+        ] {
+            assert!(!label.ends_with('.'), "{label}");
+        }
+        assert!(desk::QUIT_QUESTION.ends_with('?'));
+        // The Settings sections have distinct names.
+        let sections = [
+            desk::APPEARANCE,
+            desk::SHORTCUTS,
+            desk::LOGS,
+            desk::PIN_LOCK,
+        ];
+        assert!(
+            sections
+                .iter()
+                .enumerate()
+                .all(|(i, a)| !sections[i + 1..].contains(a))
+        );
+        // The quit question says what Demo loses, and never reads as Live.
+        assert!(desk::QUIT_DEMO_POSITION.contains("Demo"));
+        assert!(desk::QUIT_DEMO_POSITION.contains("lost"));
+        for word in [desk::QUIT, desk::KEEP_RUNNING, desk::SHOW_DESK] {
+            for &value in Mode::ALL {
+                assert_ne!(word, mode(value));
+            }
+        }
+        // The logs line promises that PINs are never written.
+        assert!(desk::LOG_DETAIL.contains("PINs"));
+        // The idle lock's bounds are the ones the desk enforces.
+        assert!(desk::IDLE_LOCK_DETAIL.contains("From 1 to 120 minutes"));
+        // Indian English: "colour", never "color".
+        assert!(desk::LINK_COLOUR.contains("colour"));
+    }
+
+    #[test]
+    fn minutes_read_in_words() {
+        assert_eq!(minutes(1), "1 minute");
+        assert_eq!(minutes(15), "15 minutes");
+        assert_eq!(minutes(120), "120 minutes");
+        assert_eq!(minutes(0), "0 minutes");
+        assert_eq!(minutes(1500), "1,500 minutes");
     }
 
     #[test]

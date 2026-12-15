@@ -19,12 +19,15 @@ use time::{Date, OffsetDateTime, Time};
 
 use flinttrade_core::instrument::symbol::CommodityClass;
 use flinttrade_core::ist::IstDateTime;
+use flinttrade_core::schedule::GateSkip;
 use flinttrade_core::session::{
     self as core, Calendar, Contract, DeploySegment, Instrument, SessionDecision, SpecialSession,
     Underlying, Venue,
 };
 
 type PyContract = (String, Option<String>);
+/// `(reason, a, b)` for a skipped cron fire.
+type PyGateSkip = (&'static str, Option<String>, Option<String>);
 /// `(date, kind, open, close, exchanges, pre_open)`.
 type PySpecial = (
     String,
@@ -629,6 +632,36 @@ impl SessionCalendar {
                 calendar.session_active(venue, at, instrument)
             })
             .unwrap_or(false))
+    }
+
+    /// The market-hours gate on a strategy's cron fire: None when it runs,
+    /// else `(reason, a, b)`: `("unknown_exchange", None, None)`,
+    /// `("weekend", date, None)`, `("holiday", date, None)` or
+    /// `("outside_hours", open, close)`.
+    #[pyo3(signature = (exchange, at, symbol=None))]
+    fn cron_gate(
+        &self,
+        exchange: &str,
+        at: &str,
+        symbol: Option<&str>,
+    ) -> PyResult<Option<PyGateSkip>> {
+        let at = parse_instant(at)?;
+        Ok(
+            match flinttrade_core::schedule::gate(&self.calendar, exchange, symbol, at) {
+                Ok(()) => None,
+                Err(skip) => Some(match skip {
+                    GateSkip::UnknownExchange => (skip.code(), None, None),
+                    GateSkip::Weekend { date } | GateSkip::Holiday { date } => {
+                        (skip.code(), Some(format_date(date)), None)
+                    }
+                    GateSkip::OutsideHours { open, close } => (
+                        skip.code(),
+                        Some(format_time(open)),
+                        Some(format_time(close)),
+                    ),
+                }),
+            },
+        )
     }
 
     /// Whole seconds until the intraday square-off, or None.

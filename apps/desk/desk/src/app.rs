@@ -1,0 +1,605 @@
+//! The desk as one running app: what lives as long as the process, not as
+//! long as a window.
+//!
+//! [`Desk`] holds the made-up market, the Demo account, the look, the PIN
+//! lock, the settings and the tray. The main window ([`Workspace`]) and the
+//! Settings window ([`SettingsView`]) are views onto it, so closing the main
+//! window to the tray keeps the market running and the Demo position open,
+//! and **Show desk** opens a new window on the same state, with the saved
+//! layout.
+//!
+//! Closing the main window hides it to the tray when a tray icon is shown.
+//! With `--no-tray`, or when no tray can be shown, closing asks to quit
+//! instead. Quitting always asks first.
+
+use std::{
+    cell::Cell,
+    path::PathBuf,
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+use flinttrade_view::{
+    theme::DayResult,
+    words::{self, desk},
+};
+use gpui_kit::component::dock::{PanelInfo, panel_handle, register_panel};
+use gpui_kit::*;
+
+use crate::{
+    demo::{Account, MODE},
+    gpu::GpuCheck,
+    lock::{DeskLock, Guard, IDLE_CHECK},
+    logbook,
+    look::{self, Appearance},
+    market::Market,
+    options::Options,
+    panels::{
+        SaveRequest,
+        chain::{self, ChainPanel},
+        chart::{self, ChartPanel},
+        order::{self, OrderPanel},
+    },
+    settings::{self, Look, Prefs},
+    settings_window::SettingsView,
+    shortcuts::{self, LockDesk, OpenSettings, QuitDesk},
+    stats::FrameStats,
+    top_bar,
+    tray::{self, Tray, TrayCommand},
+    workspace::Workspace,
+};
+
+/// What closing the main window does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OnClose {
+    /// Hide to the tray; the desk keeps running.
+    HideToTray,
+    /// Ask whether to quit.
+    AskToQuit,
+}
+
+/// What closing the main window does, given whether a tray icon exists and
+/// whether something shows it.
+#[must_use]
+pub const fn on_close(tray: bool, shown: bool) -> OnClose {
+    if tray && shown {
+        OnClose::HideToTray
+    } else {
+        OnClose::AskToQuit
+    }
+}
+
+/// The running desk.
+pub struct Desk {
+    /// The command line.
+    pub options: Options,
+    /// The made-up market.
+    pub market: Entity<Market>,
+    /// The Demo account.
+    pub account: Entity<Account>,
+    /// The look and the day's result.
+    pub appearance: Entity<Appearance>,
+    /// Whether the desk is locked.
+    pub desk_lock: Entity<DeskLock>,
+    /// The chart's frame timing.
+    pub stats: Entity<FrameStats>,
+    /// Asks for the layout to be saved.
+    pub save: Entity<SaveRequest>,
+    /// The idle lock.
+    pub prefs: Prefs,
+    /// The last key press, click, scroll or pointer move, for the idle lock.
+    pub last_input: Rc<Cell<Instant>>,
+    /// What the graphics check found, once the main window is open.
+    pub gpu: Option<GpuCheck>,
+    /// The quit question is showing.
+    pub quit_asked: bool,
+    main: Option<(AnyWindowHandle, WeakEntity<Workspace>)>,
+    opening_main: bool,
+    settings: Option<AnyWindowHandle>,
+    opening_settings: bool,
+    tray: Option<Tray>,
+    tray_shown: bool,
+    applied: Appearance,
+    _subs: Vec<Subscription>,
+    _tasks: Vec<Task<()>>,
+}
+
+/// The running desk, for code that has only the app.
+pub struct DeskHandle(pub Entity<Desk>);
+
+impl Global for DeskHandle {}
+
+impl Desk {
+    /// The running desk.
+    #[must_use]
+    pub fn global(cx: &App) -> Entity<Self> {
+        cx.global::<DeskHandle>().0.clone()
+    }
+
+    /// Starts the desk: the shared state, the shortcuts, the tray and the
+    /// main window.
+    pub fn start(options: Options, guard: Guard, cx: &mut App) {
+        // The tray keeps the desk running with no window open; without a
+        // tray the main window's close handler asks to quit.
+        cx.set_quit_mode(QuitMode::Explicit);
+        shortcuts::bind(cx);
+        let desk = cx.new(|cx| Self::new(options, guard, cx));
+        cx.set_global(DeskHandle(desk.clone()));
+        register_panels(&desk, cx);
+
+        cx.on_action(|_: &OpenSettings, cx| {
+            Self::global(cx).update(cx, |d, cx| d.open_settings(cx));
+        });
+        cx.on_action(|_: &QuitDesk, cx| {
+            Self::global(cx).update(cx, |d, cx| d.ask_quit(cx));
+        });
+        cx.on_action(|_: &LockDesk, cx| {
+            Self::global(cx).update(cx, |d, cx| d.lock(cx));
+        });
+
+        let closed = cx.on_window_closed({
+            let desk = desk.downgrade();
+            move |cx, id| {
+                let _ = desk.update(cx, |d, cx| d.window_closed(id, cx));
+            }
+        });
+        desk.update(cx, |d, cx| {
+            d._subs.push(closed);
+            d.start_tray(cx);
+            d.show_main(cx);
+        });
+    }
+
+    fn new(options: Options, guard: Guard, cx: &mut Context<'_, Self>) -> Self {
+        let today = top_bar::now().date();
+        let market = cx.new(|cx| Market::new(options.seed, today, options.tick, cx));
+        let account = cx.new(|_| Account::default());
+        let look = settings::read_look(&options.layout);
+        let prefs = settings::read_prefs(&options.layout);
+        let initial = Appearance {
+            look,
+            day: DayResult::None,
+        };
+        look::apply(initial.look, initial.day, cx);
+        let appearance = cx.new(|_| initial);
+        let desk_lock = cx.new(|_| DeskLock::new(guard));
+        let stats = cx.new(|_| FrameStats::new(None));
+        let save = cx.new(|_| SaveRequest);
+
+        let on_look = cx.observe(&appearance, |this, appearance, cx| {
+            let now = *appearance.read(cx);
+            this.apply(now, cx);
+        });
+        // The day's result tints the P&L theme, so follow the book and the price.
+        let day_of = |market: &Entity<Market>, account: &Entity<Account>, cx: &App| {
+            let ltp = flinttrade_ui::chart::decimal(market.read(cx).feed.ltp);
+            account.read(cx).book.day_result(ltp)
+        };
+        let on_tick = {
+            let account = account.clone();
+            cx.observe(&market, move |this, market, cx| {
+                let day = day_of(&market, &account, cx);
+                this.set_day(day, cx);
+            })
+        };
+        let on_account = {
+            let market = market.clone();
+            cx.observe(&account, move |this, account, cx| {
+                let day = day_of(&market, &account, cx);
+                this.set_day(day, cx);
+            })
+        };
+        let on_lock = cx.observe(&desk_lock, |this, desk_lock, cx| {
+            if !desk_lock.read(cx).is_locked() {
+                this.last_input.set(Instant::now());
+            }
+            if let Some(tray) = &this.tray {
+                tray.set_lock_enabled(desk_lock.read(cx).has_pin());
+            }
+            cx.notify();
+        });
+
+        // The idle lock runs while the window is hidden too.
+        let idle = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(IDLE_CHECK).await;
+                let Ok(()) = this.update(cx, |this, cx| {
+                    if this.last_input.get().elapsed() >= this.prefs.idle_lock() {
+                        this.desk_lock.update(cx, |l, cx| l.lock(cx));
+                    }
+                }) else {
+                    break;
+                };
+            }
+        });
+
+        Self {
+            options,
+            market,
+            account,
+            appearance,
+            desk_lock,
+            stats,
+            save,
+            prefs,
+            last_input: Rc::new(Cell::new(Instant::now())),
+            gpu: None,
+            quit_asked: false,
+            main: None,
+            opening_main: false,
+            settings: None,
+            opening_settings: false,
+            tray: None,
+            tray_shown: false,
+            applied: initial,
+            _subs: vec![on_look, on_tick, on_account, on_lock],
+            _tasks: vec![idle],
+        }
+    }
+
+    /// What closing the main window does now.
+    #[must_use]
+    pub fn on_close(&self) -> OnClose {
+        on_close(self.tray.is_some(), self.tray_shown)
+    }
+
+    /// Whether a Demo position is open, which quitting would lose.
+    #[must_use]
+    pub fn position_open(&self, cx: &App) -> bool {
+        self.account.read(cx).book.net != 0
+    }
+
+    /// Where the log is written, when it is open.
+    #[must_use]
+    pub fn log_path(&self) -> Option<PathBuf> {
+        logbook::path()
+    }
+
+    /// Notes what the graphics check found, the first time.
+    pub fn set_gpu(&mut self, gpu: GpuCheck, cx: &mut Context<'_, Self>) {
+        if self.gpu.as_ref() != Some(&gpu) {
+            logbook::note(&gpu.line());
+            self.gpu = Some(gpu);
+            cx.notify();
+        }
+    }
+
+    /// Changes the look; it is applied and saved by the observer.
+    pub fn set_look(&mut self, look: Look, cx: &mut Context<'_, Self>) {
+        self.appearance.update(cx, |a, cx| {
+            if a.look != look {
+                a.look = look;
+                cx.notify();
+            }
+        });
+    }
+
+    /// Changes and saves the idle lock.
+    pub fn set_prefs(&mut self, prefs: Prefs, cx: &mut Context<'_, Self>) {
+        let prefs = prefs.clamped();
+        if prefs == self.prefs {
+            return;
+        }
+        self.prefs = prefs;
+        let path = settings::prefs_path(&self.options.layout);
+        if let Err(e) = settings::write_json(&path, &prefs) {
+            logbook::note(&format!("settings: could not save {}: {e}", path.display()));
+        }
+        cx.notify();
+    }
+
+    /// Locks the desk, if a PIN guards it.
+    pub fn lock(&mut self, cx: &mut Context<'_, Self>) {
+        self.desk_lock.update(cx, |l, cx| l.lock(cx));
+    }
+
+    /// Brings the main window to the front, or opens it again from the tray.
+    pub fn show_main(&mut self, cx: &mut Context<'_, Self>) {
+        cx.activate(true);
+        if let Some((handle, _)) = self.main {
+            if window_open(handle, cx) {
+                bring_to_front(handle, cx);
+                return;
+            }
+            self.main = None;
+        }
+        if self.opening_main {
+            return;
+        }
+        self.opening_main = true;
+        let desk = cx.entity();
+        // Opened after this update, since the window's view reads the desk.
+        cx.defer(move |cx| open_main(desk, cx));
+    }
+
+    /// Opens Settings, or brings it to the front.
+    pub fn open_settings(&mut self, cx: &mut Context<'_, Self>) {
+        if let Some(handle) = self.settings {
+            if window_open(handle, cx) {
+                bring_to_front(handle, cx);
+                return;
+            }
+            self.settings = None;
+        }
+        if self.opening_settings {
+            return;
+        }
+        self.opening_settings = true;
+        let desk = cx.entity();
+        cx.defer(move |cx| open_settings(desk, cx));
+    }
+
+    /// Shows the quit question in the main window.
+    pub fn ask_quit(&mut self, cx: &mut Context<'_, Self>) {
+        self.quit_asked = true;
+        self.show_main(cx);
+        cx.notify();
+    }
+
+    /// Closes the quit question; the desk keeps running.
+    pub fn keep_running(&mut self, cx: &mut Context<'_, Self>) {
+        self.quit_asked = false;
+        cx.notify();
+    }
+
+    /// Saves the layout and quits. Only the quit question's Quit button
+    /// calls this.
+    pub fn quit_now(&mut self, cx: &mut Context<'_, Self>) {
+        if let Some((_, workspace)) = &self.main {
+            let _ = workspace.update(cx, |w, cx| w.save_now(cx));
+        }
+        logbook::note("desk: quit");
+        cx.quit();
+    }
+
+    /// The main window is about to close: hide to the tray, or ask to quit.
+    /// Returns whether the window may close.
+    pub fn main_closing(&mut self, cx: &mut Context<'_, Self>) -> bool {
+        match self.on_close() {
+            OnClose::HideToTray => {
+                if let Some((_, workspace)) = self.main.take() {
+                    let _ = workspace.update(cx, |w, cx| w.save_now(cx));
+                }
+                self.quit_asked = false;
+                logbook::note("desk: window closed; still running in the tray");
+                true
+            }
+            OnClose::AskToQuit => {
+                self.quit_asked = true;
+                cx.notify();
+                false
+            }
+        }
+    }
+
+    fn window_closed(&mut self, id: WindowId, cx: &mut Context<'_, Self>) {
+        if self.settings.is_some_and(|h| h.window_id() == id) {
+            self.settings = None;
+        }
+        if self.main.as_ref().is_some_and(|(h, _)| h.window_id() == id) {
+            self.main = None;
+            // Closed without asking (by the system, say) and nothing to come
+            // back from: the desk would run with no way to reach it.
+            if self.on_close() == OnClose::AskToQuit {
+                logbook::note("desk: window closed with no tray; quitting");
+                cx.quit();
+            }
+        }
+    }
+
+    fn start_tray(&mut self, cx: &mut Context<'_, Self>) {
+        if self.options.no_tray {
+            logbook::note("tray: off (--no-tray); closing the window asks to quit");
+            return;
+        }
+        let has_pin = self.desk_lock.read(cx).has_pin();
+        match Tray::start(has_pin) {
+            Ok(t) => self.tray = Some(t),
+            Err(line) => {
+                logbook::note(&format!("{line}; closing the window asks to quit"));
+                return;
+            }
+        }
+        let poll = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(tray::POLL).await;
+                let Ok(()) = this.update(cx, |this, cx| {
+                    let commands = this
+                        .tray
+                        .as_ref()
+                        .map(Tray::take_commands)
+                        .unwrap_or_default();
+                    for command in commands {
+                        this.tray_command(command, cx);
+                    }
+                }) else {
+                    break;
+                };
+            }
+        });
+        // Whether anything shows the icon can change (a desktop extension
+        // turned on or off), so it is asked again now and then.
+        let host = cx.spawn(async move |this, cx| {
+            let mut last = None;
+            loop {
+                let shown = cx.background_executor().spawn(tray::host_present()).await;
+                let Ok(()) = this.update(cx, |this, _| {
+                    this.tray_shown = shown;
+                    if last != Some(shown) {
+                        logbook::note(if shown {
+                            "tray: icon shown; closing the window keeps the desk running there"
+                        } else {
+                            "tray: no tray host found; closing the window asks to quit"
+                        });
+                    }
+                }) else {
+                    break;
+                };
+                last = Some(shown);
+                cx.background_executor()
+                    .timer(Duration::from_secs(30))
+                    .await;
+            }
+        });
+        self._tasks.push(poll);
+        self._tasks.push(host);
+    }
+
+    fn tray_command(&mut self, command: TrayCommand, cx: &mut Context<'_, Self>) {
+        match command {
+            TrayCommand::ShowDesk => self.show_main(cx),
+            TrayCommand::Lock => self.lock(cx),
+            TrayCommand::Settings => self.open_settings(cx),
+            TrayCommand::Quit => self.ask_quit(cx),
+        }
+    }
+
+    fn set_day(&mut self, day: DayResult, cx: &mut Context<'_, Self>) {
+        self.appearance.update(cx, |a, cx| {
+            if a.day != day {
+                a.day = day;
+                cx.notify();
+            }
+        });
+    }
+
+    /// Installs `now` if it paints differently from what is installed, and
+    /// saves a changed look.
+    fn apply(&mut self, now: Appearance, cx: &mut Context<'_, Self>) {
+        let before = self.applied;
+        if now.look != before.look {
+            let path = settings::look_path(&self.options.layout);
+            if let Err(e) = settings::write_json(&path, &now.look) {
+                logbook::note(&format!("look: could not save {}: {e}", path.display()));
+            }
+        }
+        if now.look != before.look || now.palette() != before.palette() {
+            look::apply(now.look, now.day, cx);
+            cx.refresh_windows();
+        }
+        self.applied = now;
+    }
+}
+
+/// The registry rebuilds panels from a saved layout by name.
+fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
+    let d = desk.read(cx);
+    let continuous = d.options.continuous || d.options.bench.is_some();
+    let (m, a, st, sv, acc) = (
+        d.market.clone(),
+        d.appearance.clone(),
+        d.stats.clone(),
+        d.save.clone(),
+        d.account.clone(),
+    );
+    {
+        let (m, a, st, sv) = (m.clone(), a.clone(), st.clone(), sv.clone());
+        register_panel(cx, chart::NAME, move |bcx, _, cx| {
+            let saved = match &bcx.state().info {
+                PanelInfo::Panel(v) => Some(v.clone()),
+                _ => None,
+            };
+            let (m, a, st, sv) = (m.clone(), a.clone(), st.clone(), sv.clone());
+            panel_handle(cx.new(|cx| ChartPanel::new(m, a, sv, st, continuous, saved.as_ref(), cx)))
+        });
+    }
+    {
+        let (m, a) = (m.clone(), a.clone());
+        register_panel(cx, chain::NAME, move |_, window, cx| {
+            let (m, a) = (m.clone(), a.clone());
+            panel_handle(cx.new(|cx| ChainPanel::new(m, a, window, cx)))
+        });
+    }
+    register_panel(cx, order::NAME, move |_, window, cx| {
+        let (m, acc, a) = (m.clone(), acc.clone(), a.clone());
+        panel_handle(cx.new(|cx| OrderPanel::new(m, acc, a, window, cx)))
+    });
+}
+
+/// Whether the window is still open. Unlike updating it, this also holds
+/// while the window is busy, as it is when one of its own key presses or
+/// buttons asks for it.
+fn window_open(handle: AnyWindowHandle, cx: &App) -> bool {
+    cx.windows()
+        .iter()
+        .any(|w| w.window_id() == handle.window_id())
+}
+
+/// Brings an open window to the front once the current update is done.
+fn bring_to_front(handle: AnyWindowHandle, cx: &mut App) {
+    cx.defer(move |cx| {
+        let _ = handle.update(cx, |_, window, _| window.activate_window());
+    });
+}
+
+fn open_main(desk: Entity<Desk>, cx: &mut App) {
+    let window_options = WindowOptions {
+        window_bounds: Some(WindowBounds::centered(None, size(px(1440.), px(900.)), cx)),
+        titlebar: Some(TitlebarOptions {
+            title: Some(format!("{} · {}", desk::APP_NAME, words::mode(MODE)).into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let opened = gpui_kit::open_window(window_options, cx, {
+        let desk = desk.clone();
+        move |window, cx| cx.new(|cx| Workspace::new(desk, window, cx))
+    });
+    cx.spawn(async move |cx| {
+        let result = opened.await;
+        desk.update(cx, |d, cx| {
+            d.opening_main = false;
+            match result {
+                Ok((handle, view)) => d.main = Some((handle, view.downgrade())),
+                Err(e) => {
+                    logbook::note(&format!("desk: cannot open the window ({e})"));
+                    cx.quit();
+                }
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+fn open_settings(desk: Entity<Desk>, cx: &mut App) {
+    let window_options = WindowOptions {
+        window_bounds: Some(WindowBounds::centered(None, size(px(820.), px(600.)), cx)),
+        titlebar: Some(TitlebarOptions {
+            title: Some(format!("{} · {}", desk::SETTINGS, desk::APP_NAME).into()),
+            ..Default::default()
+        }),
+        window_min_size: Some(size(px(640.), px(440.))),
+        ..Default::default()
+    };
+    let opened = gpui_kit::open_window(window_options, cx, {
+        let desk = desk.clone();
+        move |window, cx| cx.new(|cx| SettingsView::new(desk, window, cx))
+    });
+    cx.spawn(async move |cx| {
+        let result = opened.await;
+        desk.update(cx, |d, cx| {
+            d.opening_settings = false;
+            match result {
+                Ok((handle, _)) => d.settings = Some(handle),
+                Err(e) => logbook::note(&format!("settings: cannot open the window ({e})")),
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[::core::prelude::v1::test]
+    fn closing_hides_to_the_tray_only_when_it_can_come_back() {
+        assert_eq!(on_close(true, true), OnClose::HideToTray);
+        // An icon nobody shows, no icon, or --no-tray: ask to quit.
+        assert_eq!(on_close(true, false), OnClose::AskToQuit);
+        assert_eq!(on_close(false, true), OnClose::AskToQuit);
+        assert_eq!(on_close(false, false), OnClose::AskToQuit);
+    }
+}

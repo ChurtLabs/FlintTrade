@@ -1,8 +1,9 @@
 //! The top bar: the app's name, the Mode chip (always Demo here), the Live
-//! lock, whether the market is open, the feed and the IST clock, with the
-//! View menu for the theme and the text size. With a PIN it has a Lock
-//! button (also in the View menu); without one it says the desk is not
-//! locked by a PIN.
+//! lock, whether the market is open, the feed and the IST clock, with a
+//! Settings button and the View menu (a quick theme pick, Settings, Lock and
+//! Quit). With a PIN it has a Lock button; without one it says the desk is
+//! not locked by a PIN. When the window is drawn without a graphics card it
+//! says the chart may be slow.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -11,7 +12,7 @@ use flinttrade_core::session::{Calendar, Instrument, Venue, is_market_open};
 use flinttrade_ui::{colour, widgets::Chip};
 use flinttrade_view::{
     model::{Feed, TopBar},
-    theme::{TextSize, ThemeId},
+    theme::ThemeId,
     words::{self, desk},
 };
 use gpui_kit::component::{
@@ -19,13 +20,14 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
+    tooltip::Tooltip,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 
 use crate::{
+    app::Desk,
     demo::MODE,
-    lock::{DeskLock, LockDesk},
-    look::Appearance,
+    shortcuts::{LockDesk, OpenSettings, QuitDesk},
 };
 
 /// The Live lock stays shut: this desk cannot place a Live order.
@@ -51,19 +53,14 @@ pub fn model(at: IstDateTime) -> TopBar {
 
 /// The top bar.
 pub struct TopBarView {
-    appearance: Entity<Appearance>,
-    desk_lock: Entity<DeskLock>,
+    desk: Entity<Desk>,
     _clock: Task<()>,
-    _lock: Subscription,
+    _subs: Vec<Subscription>,
 }
 
 impl TopBarView {
     /// A top bar that repaints every second for the clock.
-    pub fn new(
-        appearance: Entity<Appearance>,
-        desk_lock: Entity<DeskLock>,
-        cx: &mut Context<'_, Self>,
-    ) -> Self {
+    pub fn new(desk: Entity<Desk>, cx: &mut Context<'_, Self>) -> Self {
         let clock = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
@@ -74,12 +71,13 @@ impl TopBarView {
                 }
             }
         });
+        let desk_lock = desk.read(cx).desk_lock.clone();
         let on_lock = cx.observe(&desk_lock, |_, _, cx| cx.notify());
+        let on_desk = cx.observe(&desk, |_, _, cx| cx.notify());
         Self {
-            appearance,
-            desk_lock,
+            desk,
             _clock: clock,
-            _lock: on_lock,
+            _subs: vec![on_lock, on_desk],
         }
     }
 }
@@ -87,14 +85,14 @@ impl TopBarView {
 impl Render for TopBarView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let bar = model(now());
-        let appearance = *self.appearance.read(cx);
+        let d = self.desk.read(cx);
+        let appearance = *d.appearance.read(cx);
+        let slow_gpu = d.gpu.as_ref().is_some_and(crate::gpu::GpuCheck::is_slow);
         let page = colour::background(appearance.palette().page);
         let theme = cx.theme();
         let muted = theme.muted_foreground;
-        let handle = self.appearance.clone();
-        let has_pin = self.desk_lock.read(cx).has_pin();
-        let desk_lock = self.desk_lock.clone();
-        let menu_lock = self.desk_lock.clone();
+        let app = self.desk.clone();
+        let has_pin = d.desk_lock.read(cx).has_pin();
         let quiet = |text: String| div().text_xs().text_color(muted).child(text);
 
         h_flex()
@@ -130,6 +128,16 @@ impl Render for TopBarView {
             .when(!has_pin, |this| {
                 this.child(quiet(desk::NOT_PIN_LOCKED.into()))
             })
+            .when(slow_gpu, |this| {
+                this.child(
+                    div()
+                        .id("no-gpu")
+                        .text_xs()
+                        .text_color(theme.warning)
+                        .child(desk::NO_GPU_NOTICE)
+                        .tooltip(|window, cx| Tooltip::new(desk::NO_GPU_DETAIL).build(window, cx)),
+                )
+            })
             .child(div().flex_1())
             .child(
                 div()
@@ -138,14 +146,24 @@ impl Render for TopBarView {
                     .child(bar.clock),
             )
             .when(has_pin, |this| {
+                let app = app.clone();
                 this.child(
                     Button::new("lock")
                         .label(desk::LOCK)
                         .xsmall()
                         .ghost()
                         .tooltip(desk::LOCK_DETAIL)
-                        .on_click(move |_, _, cx| desk_lock.update(cx, |l, cx| l.lock(cx))),
+                        .on_click(move |_, _, cx| app.update(cx, |d, cx| d.lock(cx))),
                 )
+            })
+            .child({
+                let app = app.clone();
+                Button::new("settings")
+                    .label(desk::SETTINGS)
+                    .xsmall()
+                    .ghost()
+                    .tooltip(desk::SETTINGS_DETAIL)
+                    .on_click(move |_, _, cx| app.update(cx, |d, cx| d.open_settings(cx)))
             })
             .child(
                 Button::new("view-menu")
@@ -153,47 +171,48 @@ impl Render for TopBarView {
                     .xsmall()
                     .ghost()
                     .dropdown_menu(move |menu, _, cx| {
-                        let current = *handle.read(cx);
+                        let current = app.read(cx).appearance.read(cx).look;
+                        // A quick theme pick; the text size and the link
+                        // colour are in Settings.
                         let mut menu = menu.label(desk::THEME);
                         for &theme in ThemeId::ALL {
-                            let handle = handle.clone();
+                            let app = app.clone();
                             menu = menu.item(
                                 PopupMenuItem::new(words::theme(theme))
-                                    .checked(current.look.theme == theme)
+                                    .checked(current.theme == theme)
                                     .on_click(move |_, _, cx| {
-                                        handle.update(cx, |a, cx| {
-                                            a.look.theme = theme;
-                                            cx.notify();
+                                        app.update(cx, |d, cx| {
+                                            d.set_look(
+                                                crate::settings::Look { theme, ..current },
+                                                cx,
+                                            );
                                         });
                                     }),
                             );
                         }
-                        menu = menu.separator().label(desk::TEXT_SIZE);
-                        for &size in TextSize::ALL {
-                            let handle = handle.clone();
-                            menu = menu.item(
-                                PopupMenuItem::new(words::text_size(size))
-                                    .checked(current.look.text_size == size)
-                                    .on_click(move |_, _, cx| {
-                                        handle.update(cx, |a, cx| {
-                                            a.look.text_size = size;
-                                            cx.notify();
-                                        });
-                                    }),
-                            );
-                        }
+                        // Each action shows its shortcut beside the item.
+                        menu = menu.separator().item({
+                            let app = app.clone();
+                            PopupMenuItem::new(desk::SETTINGS)
+                                .action(Box::new(OpenSettings))
+                                .on_click(move |_, _, cx| {
+                                    app.update(cx, |d, cx| d.open_settings(cx));
+                                })
+                        });
                         if has_pin {
-                            let menu_lock = menu_lock.clone();
-                            // The action shows the shortcut beside the item.
-                            menu = menu.separator().item(
+                            let app = app.clone();
+                            menu = menu.item(
                                 PopupMenuItem::new(desk::LOCK)
                                     .action(Box::new(LockDesk))
-                                    .on_click(move |_, _, cx| {
-                                        menu_lock.update(cx, |l, cx| l.lock(cx));
-                                    }),
+                                    .on_click(move |_, _, cx| app.update(cx, |d, cx| d.lock(cx))),
                             );
                         }
-                        menu
+                        let app = app.clone();
+                        menu.separator().item(
+                            PopupMenuItem::new(desk::QUIT)
+                                .action(Box::new(QuitDesk))
+                                .on_click(move |_, _, cx| app.update(cx, |d, cx| d.ask_quit(cx))),
+                        )
                     }),
             )
     }
