@@ -1826,14 +1826,19 @@ async def test_shutdown_deadline_retains_cancelled_task_until_ordinary_retry(
     stop_task = asyncio.create_task(runtime.stop(timeout=0.02))
     cancellation_waiter = asyncio.create_task(cancellation_started.wait())
     try:
+        # The 0.02s deadline expires in the owners stopped before this one,
+        # each of which still waits for a worker thread. On a busy CI runner
+        # that took over a second, so the window here is generous. The order
+        # check still holds: if shutdown returned first, its task is the one
+        # in ``done``.
         done, _ = await asyncio.wait(
             {stop_task, cancellation_waiter},
-            timeout=1.0,
+            timeout=10.0,
             return_when=asyncio.FIRST_COMPLETED,
         )
         assert cancellation_waiter in done, "shutdown returned before cancelling its retained task"
         with pytest.raises(RuntimeError, match=expected_error):
-            await asyncio.wait_for(stop_task, timeout=1.0)
+            await asyncio.wait_for(stop_task, timeout=10.0)
 
         if owner_kind == "holiday":
             assert runtime._holiday_refresh_task is owned_task
