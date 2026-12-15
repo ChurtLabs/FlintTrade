@@ -4,7 +4,7 @@
 //! All three live in the FlintTrade config folder: `desk-layout.json` holds
 //! the dock (panels, splits, tabs and each panel's own state, such as the
 //! chart's drawings), `desk-look.json` beside it holds the theme, the text
-//! size and the link colour, and `desk-settings.json` holds the idle lock.
+//! size, the link colour and the typefaces, and `desk-settings.json` holds the idle lock.
 //! A file that cannot be read is ignored and the default used.
 
 use std::{
@@ -12,7 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use flinttrade_view::theme::{LinkColour, TextSize, ThemeId};
+use flinttrade_view::theme::{InterfaceFace, LinkColour, NumbersFace, TextSize, ThemeId};
 use gpui_kit::component::dock::DockAreaState;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
@@ -27,7 +27,7 @@ pub const PREFS_FILE: &str = "desk-settings.json";
 /// ignored.
 pub const LAYOUT_VERSION: usize = 1;
 
-/// The theme, the text size and the link colour.
+/// The theme, the text size, the link colour and the typefaces.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Look {
     /// The colour theme.
@@ -40,6 +40,14 @@ pub struct Look {
     /// one made-up future, so it only marks the panel tabs.
     #[serde(default)]
     pub link_colour: LinkColour,
+    /// The typeface for interface text. Looks saved before it was added
+    /// read as the default, Barlow.
+    #[serde(default)]
+    pub interface_face: InterfaceFace,
+    /// The typeface for numbers and tables. Looks saved before it was added
+    /// read as the default, Geist Mono.
+    #[serde(default)]
+    pub numbers_face: NumbersFace,
 }
 
 /// The idle lock's default length, in minutes.
@@ -230,6 +238,8 @@ mod tests {
             theme: ThemeId::Light,
             text_size: TextSize::Relaxed,
             link_colour: LinkColour::Orange,
+            interface_face: InterfaceFace::System,
+            numbers_face: NumbersFace::SystemMono,
         };
         write_json(&look_path(&layout), &look).expect("write look");
         assert_eq!(read_look(&layout), look);
@@ -238,6 +248,19 @@ mod tests {
             text.contains("\"light\"") && text.contains("\"xl\"") && text.contains("\"orange\""),
             "{text}"
         );
+        assert!(
+            text.contains("\"interface_face\": \"system\"")
+                && text.contains("\"numbers_face\": \"system_mono\""),
+            "{text}"
+        );
+        // The shipped faces, the defaults, round-trip too.
+        let shipped = Look {
+            interface_face: InterfaceFace::Barlow,
+            numbers_face: NumbersFace::GeistMono,
+            ..look
+        };
+        write_json(&look_path(&layout), &shipped).expect("write look");
+        assert_eq!(read_look(&layout), shipped);
 
         // Another version's layout is ignored.
         write_json(
@@ -280,6 +303,41 @@ mod tests {
         assert_eq!(look.theme, ThemeId::Dark);
         assert_eq!(look.text_size, TextSize::Dense);
         assert_eq!(look.link_colour, LinkColour::Unlinked);
+        assert_eq!(look.interface_face, InterfaceFace::Barlow);
+        assert_eq!(look.numbers_face, NumbersFace::GeistMono);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_look_saved_before_the_typefaces_still_reads() {
+        let dir = scratch("pre-typeface-look");
+        let layout = dir.join(LAYOUT_FILE);
+        std::fs::create_dir_all(&dir).expect("dir");
+        // Exactly what the previous version wrote.
+        std::fs::write(
+            look_path(&layout),
+            "{\n  \"theme\": \"glass\",\n  \"text_size\": \"lg\",\n  \"link_colour\": \"green\"\n}",
+        )
+        .expect("write");
+        assert_eq!(
+            read_look(&layout),
+            Look {
+                theme: ThemeId::Glass,
+                text_size: TextSize::Comfortable,
+                link_colour: LinkColour::Green,
+                interface_face: InterfaceFace::Barlow,
+                numbers_face: NumbersFace::GeistMono,
+            }
+        );
+        // One face set and the other missing: the missing one is the default.
+        std::fs::write(look_path(&layout), "{ \"numbers_face\": \"system_mono\" }").expect("write");
+        let look = read_look(&layout);
+        assert_eq!(look.interface_face, InterfaceFace::Barlow);
+        assert_eq!(look.numbers_face, NumbersFace::SystemMono);
+        assert_eq!(look.theme, ThemeId::Matte);
+        // An unknown face makes the file unreadable, so the default look is used.
+        std::fs::write(look_path(&layout), "{ \"interface_face\": \"comic\" }").expect("write");
+        assert_eq!(read_look(&layout), Look::default());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

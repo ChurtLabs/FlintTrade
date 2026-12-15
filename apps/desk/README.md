@@ -24,8 +24,11 @@ When the workspace has a PIN, the desk opens behind a **lock screen** and
 shows no panel until FlintTrade's own PIN is entered. See [PIN lock](#pin-lock).
 
 Panels can be dragged, split and tabbed. The layout, the chart's zoom and its
-drawings, the theme, the text size and the link colour are saved and
-restored on the next start.
+drawings, the theme, the text size, the typefaces and the link colour are
+saved and restored on the next start.
+
+The desk ships its own typefaces: Barlow for interface text and Geist Mono
+for numbers. See [Typefaces](#typefaces).
 
 A separate **Settings** window (top bar, View menu, Ctrl+, or Cmd+, on a Mac)
 has four sections. See [Settings](#settings). Closing the main window hides
@@ -109,8 +112,10 @@ One window, opened from the top bar's **Settings**, the View menu, the tray
 menu or Ctrl+, (Cmd+, on a Mac). Escape closes it. Every change applies at
 once and is saved; there is no Save button.
 
-- **Appearance:** theme, text size and link colour. The link colour puts a
-  coloured dot on each panel's title; it is a label only for now, since the
+- **Appearance:** theme, text size, typefaces and link colour. **Interface
+  text** is Barlow or the system font; **Numbers and tables** is Geist Mono
+  or the system monospace font. The link colour puts a coloured dot on each
+  panel's title; it is a label only for now, since the
   panels already share one made-up instrument. The View menu keeps a quick
   theme list.
 - **Shortcuts:** every shortcut, read only. The list comes from one table in
@@ -138,6 +143,40 @@ log never takes more than about 2 MB.
 
 `--log <file>` writes elsewhere. If the file cannot be opened the desk runs
 without one and Settings says so.
+
+## Typefaces
+
+The desk embeds seven font files in its binary (about 1 MB) and registers
+them with GPUI before the first window opens, so it looks the same on every
+computer whether or not the fonts are installed:
+
+- **Barlow** (Regular, Medium, SemiBold, Bold) for interface text: labels,
+  headings, menus and buttons.
+- **Geist Mono** (Regular, Medium, Bold) for numbers: the option chain's
+  cells, the Scalper's price, lots, position, P&L and fills, the chart's
+  axes and price tags, and the clock. Every digit has the same width, so
+  columns of prices line up.
+
+Settings > Appearance can switch either one to the system's own font. The
+choice is the theme's font family and monospace family; the panels read the
+numbers family through `flinttrade_ui::widgets::numbers_family`. If the
+fonts cannot be registered the log says so and the desk uses the system's
+fonts.
+
+The files are TrueType, unchanged from the upstream font projects, in
+`desk/assets/fonts` with [FONTS.md](desk/assets/fonts/FONTS.md) (each file's
+source, version and SHA-256) and the licence in
+[OFL.txt](desk/assets/fonts/OFL.txt). Roboto Flex is not shipped: it is a
+variable font only, and GPUI draws variable fonts at their default weight.
+
+### Licences
+
+The desk's code is AGPL-3.0-only, like the rest of FlintTrade. The bundled
+fonts are under the SIL Open Font License 1.1 (OFL-1.1), which allows
+bundling them with software; the licence text and copyright notices ship
+beside them in `OFL.txt`. `cargo deny` checks the licences of Rust crates
+only, not these files, so a new font needs its licence checked by hand and
+its row added to `FONTS.md`.
 
 ## Tray and quitting
 
@@ -222,7 +261,8 @@ The layout is saved to `desk-layout.json` in FlintTrade's config folder:
 - Linux: `$XDG_CONFIG_HOME/FlintTrade/desk-layout.json`, or
   `~/.config/FlintTrade/desk-layout.json`
 
-The theme, text size and link colour are saved to `desk-look.json`, and the
+The theme, text size, typefaces and link colour are saved to
+`desk-look.json`, and the
 idle-lock time to `desk-settings.json`, beside the layout file (beside the
 `--layout` file when that option is given). `--reset-layout` resets the
 panels only, not the theme. A missing or unreadable file starts from the
@@ -233,7 +273,11 @@ defaults; an idle-lock time outside 1 to 120 minutes is brought back inside.
 `cargo test` covers what does not need a window: the feed's determinism for a
 seed, the option chain's pricing, Demo fills and profit and loss, the
 theme-to-colour mapping and its contrast, saving and restoring the layout,
-the look and the idle-lock time, the chart's saved drawings and axis labels,
+the look (including a look file saved before the typefaces were added) and
+the idle-lock time, the bundled fonts (each file's SHA-256 against
+`FONTS.md`, its family and weight as a font database reads them, the rupee
+sign and equal-width digits in Geist Mono, and the licence), the chart's
+saved drawings and axis labels,
 the command line, the shortcut table against the bound actions, the log
 file's rotation, the tray menu, what closing the window does, and the
 software-renderer check.

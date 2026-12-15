@@ -9,7 +9,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::session::{Calendar, Instrument, Venue, is_market_open};
-use flinttrade_ui::{colour, widgets::Chip};
+use flinttrade_ui::{
+    colour,
+    widgets::{Chip, numbers_family},
+};
 use flinttrade_view::{
     model::{Feed, TopBar},
     theme::ThemeId,
@@ -143,6 +146,7 @@ impl Render for TopBarView {
                 div()
                     .text_sm()
                     .text_color(theme.foreground)
+                    .font_family(numbers_family(cx))
                     .child(bar.clock),
             )
             .when(has_pin, |this| {
