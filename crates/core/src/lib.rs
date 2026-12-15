@@ -37,6 +37,7 @@ pub mod journal;
 pub mod link;
 pub mod options;
 pub mod orders;
+pub mod schedule;
 pub mod session;
 
 pub use rust_decimal::Decimal;

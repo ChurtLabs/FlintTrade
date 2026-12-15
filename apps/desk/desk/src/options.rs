@@ -2,7 +2,7 @@
 
 use std::{path::PathBuf, time::Duration};
 
-use crate::settings;
+use crate::{logbook, settings};
 
 /// The help text.
 pub const USAGE: &str = "\
@@ -16,6 +16,12 @@ FlintTrade's native desk in Demo: a made-up market and simulated fills.
   --seed <n>          seed for the made-up market (default 42)
   --layout <file>     layout file (default: in your config folder)
   --reset-layout      ignore the saved layout and start from the default
+  --workspace <dir>   the FlintTrade workspace whose PIN locks the desk
+                      (default: FLINTTRADE_WORKSPACE_DIR, FLINTTRADE_HOME,
+                      then FlintTrade's own folder)
+  --log <file>        log file (default: desk.log in your log folder)
+  --no-tray           no tray icon: closing the window asks to quit
+  --gpu-info          print the graphics adapter the desk would draw with, exit
   --help              show this text
 ";
 
@@ -34,6 +40,15 @@ pub struct Options {
     pub layout: PathBuf,
     /// Start from the default layout.
     pub reset_layout: bool,
+    /// The workspace whose PIN locks the desk; `None` finds it as
+    /// FlintTrade does.
+    pub workspace: Option<PathBuf>,
+    /// The log file.
+    pub log: PathBuf,
+    /// No tray icon: closing the window asks to quit.
+    pub no_tray: bool,
+    /// Print the graphics adapter and exit.
+    pub gpu_info: bool,
 }
 
 /// Why the options were not read.
@@ -57,7 +72,8 @@ impl std::fmt::Display for OptionsError {
 impl std::error::Error for OptionsError {}
 
 /// Reads the options from `args`, without the program name. `default_layout`
-/// is used when `--layout` is not given.
+/// is used when `--layout` is not given, and `default_log` when `--log` is
+/// not.
 ///
 /// # Errors
 ///
@@ -66,6 +82,7 @@ impl std::error::Error for OptionsError {}
 pub fn parse(
     args: impl IntoIterator<Item = String>,
     default_layout: PathBuf,
+    default_log: PathBuf,
 ) -> Result<Options, OptionsError> {
     let mut o = Options {
         bench: None,
@@ -74,6 +91,10 @@ pub fn parse(
         seed: 42,
         layout: default_layout,
         reset_layout: false,
+        workspace: None,
+        log: default_log,
+        no_tray: false,
+        gpu_info: false,
     };
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
@@ -104,6 +125,10 @@ pub fn parse(
             "--seed" => o.seed = value("--seed")?.parse().map_err(|e| bad("--seed", &e))?,
             "--layout" => o.layout = PathBuf::from(value("--layout")?),
             "--reset-layout" => o.reset_layout = true,
+            "--workspace" => o.workspace = Some(PathBuf::from(value("--workspace")?)),
+            "--log" => o.log = PathBuf::from(value("--log")?),
+            "--no-tray" => o.no_tray = true,
+            "--gpu-info" => o.gpu_info = true,
             "--help" | "-h" => return Err(OptionsError::Help),
             other => return Err(OptionsError::Invalid(format!("unknown option {other}"))),
         }
@@ -117,7 +142,11 @@ pub fn parse(
 ///
 /// As [`parse`].
 pub fn from_env() -> Result<Options, OptionsError> {
-    parse(std::env::args().skip(1), settings::default_layout_path())
+    parse(
+        std::env::args().skip(1),
+        settings::default_layout_path(),
+        logbook::default_log_path(),
+    )
 }
 
 #[cfg(test)]
@@ -128,6 +157,7 @@ mod tests {
         parse(
             args.iter().map(|a| (*a).to_owned()),
             PathBuf::from("default.json"),
+            PathBuf::from("desk.log"),
         )
     }
 
@@ -138,6 +168,9 @@ mod tests {
         assert_eq!(o.seed, 42);
         assert_eq!(o.layout, PathBuf::from("default.json"));
         assert!(o.bench.is_none() && !o.continuous && !o.reset_layout);
+        assert!(o.workspace.is_none());
+        assert_eq!(o.log, PathBuf::from("desk.log"));
+        assert!(!o.no_tray && !o.gpu_info);
     }
 
     #[::core::prelude::v1::test]
@@ -153,6 +186,12 @@ mod tests {
             "--layout",
             "x.json",
             "--reset-layout",
+            "--workspace",
+            "/tmp/ws",
+            "--log",
+            "/tmp/desk.log",
+            "--no-tray",
+            "--gpu-info",
         ])
         .expect("options");
         assert_eq!(o.bench, Some(20.0));
@@ -160,6 +199,9 @@ mod tests {
         assert_eq!(o.seed, 7);
         assert_eq!(o.layout, PathBuf::from("x.json"));
         assert!(o.continuous && o.reset_layout);
+        assert_eq!(o.workspace, Some(PathBuf::from("/tmp/ws")));
+        assert_eq!(o.log, PathBuf::from("/tmp/desk.log"));
+        assert!(o.no_tray && o.gpu_info);
     }
 
     #[::core::prelude::v1::test]
@@ -170,6 +212,8 @@ mod tests {
             &["--seed", "x"],
             &["--tick-ms", "0"],
             &["--bench", "-1"],
+            &["--workspace"],
+            &["--log"],
             &["--live"],
         ] {
             assert!(

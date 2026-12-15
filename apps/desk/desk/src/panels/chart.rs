@@ -18,6 +18,7 @@ pub const NAME: &str = "Chart";
 /// The chart panel.
 pub struct ChartPanel {
     chart: Entity<Chart>,
+    appearance: Entity<Appearance>,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
 }
@@ -49,6 +50,7 @@ impl ChartPanel {
         cx: &mut Context<'_, Self>,
     ) -> Self {
         let look = *appearance.read(cx);
+        let handle = appearance.clone();
         let series = market.read(cx).feed.series();
         let paint_stats = stats.clone();
         let chart = cx.new(|cx| {
@@ -89,6 +91,7 @@ impl ChartPanel {
         });
         Self {
             chart,
+            appearance: handle,
             focus: cx.focus_handle(),
             _subs: vec![on_tick, on_look, on_change],
         }
@@ -112,8 +115,8 @@ impl BasePanel for ChartPanel {
     }
 }
 impl Panel for ChartPanel {
-    fn title(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
-        words::DEMO_INSTRUMENT
+    fn title(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        super::title(words::DEMO_INSTRUMENT, &self.appearance, cx)
     }
     fn tab_name(&self, _: &App) -> Option<SharedString> {
         Some(words::CHART.into())

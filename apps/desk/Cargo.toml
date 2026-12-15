@@ -21,6 +21,23 @@ rust_decimal = { version = "=1.43.0", default-features = false, features = ["ser
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = { version = "=1.0.157", features = ["float_roundtrip"] }
 time = { version = "=0.3.55", default-features = false, features = ["std", "serde", "macros", "parsing", "formatting"] }
+# The PIN lock (desk/src/pin): RustCrypto's PBKDF2-HMAC-SHA256 at the
+# versions flinttrade-store uses, constant-time comparison, wiping the
+# entered PIN, and the same bundled SQLite as flinttrade-store.
+pbkdf2 = { version = "=0.13.0", default-features = false, features = ["hmac"] }
+rusqlite = { version = "=0.44.0", features = ["bundled"] }
+sha2 = { version = "=0.11.3", default-features = false }
+subtle = { version = "=2.6.1", default-features = false }
+zeroize = { version = "=1.9.2", default-features = false }
+# The tray icon. On Linux it uses the pure-Rust StatusNotifierItem backend
+# over D-Bus (no GTK, no system library); on macOS and Windows the native
+# status item and notification-area icon.
+tray-icon = { version = "=0.28.0", default-features = false, features = ["ksni"] }
+# Linux only: asks the session bus whether a tray host will show the icon.
+# The same version and features GPUI and the tray already use.
+zbus = { version = "=5.19.0", default-features = false, features = ["async-io"] }
+# GPUI's own warnings and errors, into the desk's log file.
+log = { version = "=0.4.35", default-features = false, features = ["std"] }
 
 # The same lints as the root workspace.
 [workspace.lints.rust]
@@ -34,6 +51,17 @@ dbg_macro = "deny"
 todo = "deny"
 unimplemented = "deny"
 print_stdout = "warn"
+
+# PBKDF2 runs 390,000 rounds of SHA-256 per PIN; optimise the hash in test
+# and debug builds too, so a check takes well under a second there.
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.dev.package.hmac]
+opt-level = 3
+
+[profile.dev.package.pbkdf2]
+opt-level = 3
 
 [profile.release]
 lto = "thin"
