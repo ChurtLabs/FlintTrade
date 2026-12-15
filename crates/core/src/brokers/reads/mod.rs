@@ -2,7 +2,7 @@
 //! decimal arithmetic and text tests, and the read error.
 //!
 //! The gateway's account reads (`dhan_reads`, `kotakneo_reads`,
-//! `upstox_reads`, `groww_reads`) normalise
+//! `upstox_reads`, `groww_reads`, `indmoney_reads`, `delta_reads`) normalise
 //! Python objects, not JSON text, and must answer as the Python reads did for
 //! every input, broken ones included. So a record crosses as a `serde_json`
 //! value standing for a Python value. An object with the key `"$py"` is a tag:
@@ -58,6 +58,9 @@ pub enum ReadError {
     Memory,
     /// A record without the `get` Python calls on it (`no_attribute`).
     NoAttribute,
+    /// The broker's envelope says the call failed (`api_error`); the Python
+    /// side writes its error text from the answer itself.
+    ApiError,
     /// Dhan answered `status: failure` (`dhan_api_rejection`). The code and
     /// message are Dhan's own when they are text, else `""`; `message` is
     /// the raw message (or remarks) for the Python side's error text.
@@ -84,6 +87,7 @@ impl ReadError {
             Self::FloatOverflow(_) => "float_overflow",
             Self::Memory => "memory_error",
             Self::NoAttribute => "no_attribute",
+            Self::ApiError => "api_error",
             Self::Rejection { .. } => "dhan_api_rejection",
         }
     }

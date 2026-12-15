@@ -14,11 +14,15 @@ LIMIT/MARKET on ``/order``; trigger behaviour lives in the smart-order family).
 
 from __future__ import annotations
 
+import decimal
 import json
 import math
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
+
+import flinttrade_native
+from flinttrade_native import tagged
 
 from flinttrade_core.broker_read_port import BrokerReadResponseInvalid
 from flinttrade_core.exceptions import (
@@ -207,32 +211,6 @@ def _response_number_text(
     raise BrokerReadResponseInvalid
 
 
-def _response_exchange(row: dict[str, Any]) -> str:
-    exchange = _response_text(row, "exchange", required=True)
-    segment = _response_text(row, "segment", required=True)
-    try:
-        return mapped_one(BROKER, "from_exchange", exchange, segment)
-    except BrokerValueRefused:
-        raise BrokerReadResponseInvalid from None
-
-
-def _response_exchange_segment(row: dict[str, Any]) -> str:
-    segment = _response_text(row, "exchange_segment", required=True)
-    try:
-        return mapped_one(BROKER, "from_exchange_segment", segment)
-    except BrokerValueRefused:
-        raise BrokerReadResponseInvalid from None
-
-
-def _response_product(value: object) -> str:
-    if type(value) is not str or not value:
-        raise BrokerReadResponseInvalid
-    try:
-        return mapped_one(BROKER, "from_product", value)
-    except BrokerValueRefused:
-        raise BrokerReadResponseInvalid from None
-
-
 def _put_present(target: dict[str, Any], name: str, value: object) -> None:
     if value is not _MISSING:
         target[name] = value
@@ -294,7 +272,7 @@ def _quote_depth_price(record: dict[str, Any], side: str) -> float | object:
 def _num(value: Any, default: float = 0.0) -> float:
     try:
         return float(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return default
 
 
@@ -408,16 +386,12 @@ def is_smart_order_id(order_id: str) -> bool:
     return str(order_id).startswith("GTT-")
 
 
-def resolve_segment(
-    order_id: str, changes: dict[str, Any] | None = None, *, segment: str | None = None
-) -> str | None:
+def resolve_segment(order_id: str, changes: dict[str, Any] | None = None, *, segment: str | None = None) -> str | None:
     """Reconcile all supplied segment evidence; GTT IDs carry no segment."""
     _request_identity(order_id, "order_id")
     changes = changes or {}
     candidates = []
-    for value in ([segment] if segment is not None else []) + (
-        [changes["segment"]] if "segment" in changes else []
-    ):
+    for value in ([segment] if segment is not None else []) + ([changes["segment"]] if "segment" in changes else []):
         if type(value) is not str or value.upper() not in {"EQUITY", "DERIVATIVE"}:
             raise IndMoneyMappingError("Invalid IndMoney segment")
         candidates.append(value.upper())
@@ -437,9 +411,13 @@ def resolve_segment(
 
 
 def _request_identity(value: object, field: str) -> str:
-    if (type(value) is not str or not value or not value.isprintable()
-            or any(character.isspace() for character in value)
-            or any(character in value for character in "/?#\\")):
+    if (
+        type(value) is not str
+        or not value
+        or not value.isprintable()
+        or any(character.isspace() for character in value)
+        or any(character in value for character in "/?#\\")
+    ):
         raise IndMoneyMappingError(f"{field} must be a canonical nonblank identity")
     return value
 
@@ -509,15 +487,19 @@ def _trailing_requested(order: Any) -> bool:
     flag = getattr(order, "is_tsl", False)
     if type(flag) is not bool:
         raise IndMoneyMappingError("is_tsl must be boolean")
-    steps = [_request_number(value, name, zero=True) for name, value in
-             _order_values(order, "tsl_step_size", "trailing_jump").items()]
+    steps = [
+        _request_number(value, name, zero=True)
+        for name, value in _order_values(order, "tsl_step_size", "trailing_jump").items()
+    ]
     return flag or any(step != 0 for step in steps)
 
 
 def indmoney_execution_effects(order: Any) -> dict[str, Any]:
     """Describe requested/effective semantics, never observed broker execution."""
-    requested = "TRIGGER" if str(getattr(order, "variety", "")).lower() == "trigger" else _norm_pricetype(
-        getattr(order, "pricetype", "MARKET")
+    requested = (
+        "TRIGGER"
+        if str(getattr(order, "variety", "")).lower() == "trigger"
+        else _norm_pricetype(getattr(order, "pricetype", "MARKET"))
     )
     limitations = []
     if requested == "TRIGGER":
@@ -526,8 +508,13 @@ def indmoney_execution_effects(order: Any) -> dict[str, Any]:
         effective, effective_price = "TRIGGER_LIMIT", trigger if price is None else price
     elif requested in ORDER_TYPE_MAP:
         effective = "LIMIT"
-        price = _number_alias(_order_values(order, "price", "limit_price"), "price", "limit_price",
-                              required=requested == "LIMIT", zero=requested == "MARKET")
+        price = _number_alias(
+            _order_values(order, "price", "limit_price"),
+            "price",
+            "limit_price",
+            required=requested == "LIMIT",
+            zero=requested == "MARKET",
+        )
         effective_price = None if requested == "MARKET" else price
         if requested == "MARKET":
             limitations.append("MARKET_TO_LIMIT")
@@ -535,8 +522,13 @@ def indmoney_execution_effects(order: Any) -> dict[str, Any]:
         raise IndMoneyMappingError(f"Unsupported requested type {requested!r}")
     if _trailing_requested(order):
         limitations.append("TSL_IGNORED")
-    return {"requested_type": requested, "effective_type": effective, "effective_limit_price": effective_price,
-            "trailing_active": False, "limitations": limitations}
+    return {
+        "requested_type": requested,
+        "effective_type": effective,
+        "effective_limit_price": effective_price,
+        "trailing_active": False,
+        "limitations": limitations,
+    }
 
 
 def _validated_core(order: Any) -> dict[str, Any]:
@@ -597,8 +589,11 @@ def to_place_order_payload(order: Any, security_id: str, *, algo_id: str | None 
         }
     )
     price = _number_alias(
-        _order_values(order, "price", "limit_price"), "price", "limit_price",
-        required=ptype == "LIMIT", zero=ptype == "MARKET",
+        _order_values(order, "price", "limit_price"),
+        "price",
+        "limit_price",
+        required=ptype == "LIMIT",
+        zero=ptype == "MARKET",
     )
     if payload["order_type"] == "LIMIT":
         payload["limit_price"] = price
@@ -626,10 +621,15 @@ def to_smart_order_payload(order: Any, security_id: str, *, algo_id: str | None 
         raise IndMoneyMappingError(f"Unsupported smart variety {variety!r}")
     if _order_validity(order) != "DAY":
         raise IndMoneyMappingError("Smart validity must be DAY")
-    payload.update({
-        "validity": "DAY", "security_id": _request_identity(security_id, "security_id"),
-        "algo_id": _request_identity(default_algo_id(payload["exchange"]) if algo_id is None else algo_id, "algo_id"),
-    })
+    payload.update(
+        {
+            "validity": "DAY",
+            "security_id": _request_identity(security_id, "security_id"),
+            "algo_id": _request_identity(
+                default_algo_id(payload["exchange"]) if algo_id is None else algo_id, "algo_id"
+            ),
+        }
+    )
     entry = None
     if variety == "trigger":
         if hasattr(order, "limit_price"):
@@ -645,8 +645,13 @@ def to_smart_order_payload(order: Any, security_id: str, *, algo_id: str | None 
         if ptype not in ORDER_TYPE_MAP:
             raise IndMoneyMappingError(f"Unsupported pricetype {ptype!r} for a smart order")
         payload["order_type"] = ptype
-        price = _number_alias(_order_values(order, "price", "limit_price"), "price", "limit_price",
-                              required=ptype == "LIMIT", zero=ptype == "MARKET")
+        price = _number_alias(
+            _order_values(order, "price", "limit_price"),
+            "price",
+            "limit_price",
+            required=ptype == "LIMIT",
+            zero=ptype == "MARKET",
+        )
         if ptype == "LIMIT":
             payload["limit_price"] = entry = price
     legs = {}
@@ -688,12 +693,15 @@ def to_modify_order_payload(order_id: str, changes: dict[str, Any], *, segment: 
         )
     qty = _number_alias(changes, "qty", "quantity", required=True, integer=True)
     limit_price = _number_alias(changes, "limit_price", "price", required=True)
-    return {"order_id": _request_identity(order_id, "order_id"), "segment": seg, "qty": qty,
-            "limit_price": limit_price}
+    return {"order_id": _request_identity(order_id, "order_id"), "segment": seg, "qty": qty, "limit_price": limit_price}
 
 
 def to_smart_modify_payload(
-    order_id: str, changes: dict[str, Any], *, segment: str | None = None, algo_id: str | None = None,
+    order_id: str,
+    changes: dict[str, Any],
+    *,
+    segment: str | None = None,
+    algo_id: str | None = None,
     existing_order_type: str | None = None,
 ) -> dict[str, Any]:
     """Build supplied smart edits, bound to caller-observed immutable type.
@@ -703,9 +711,25 @@ def to_smart_modify_payload(
     Neither an opaque ID nor a requested type establishes existing type.
     """
     allowed = {
-        "order_type", "pricetype", "qty", "quantity", "price", "limit_price", "trigger_price",
-        "trigger_limit_price", "sl_trigger_price", "sl_limit_price", "tgt_trigger_price", "tgt_limit_price",
-        "stop_loss_price", "target_price", "segment", "exchange", "algo_id", "existing_order_type", "variety",
+        "order_type",
+        "pricetype",
+        "qty",
+        "quantity",
+        "price",
+        "limit_price",
+        "trigger_price",
+        "trigger_limit_price",
+        "sl_trigger_price",
+        "sl_limit_price",
+        "tgt_trigger_price",
+        "tgt_limit_price",
+        "stop_loss_price",
+        "target_price",
+        "segment",
+        "exchange",
+        "algo_id",
+        "existing_order_type",
+        "variety",
     }
     if type(changes) is not dict or any(key not in allowed for key in changes):
         raise IndMoneyMappingError("Unsupported smart mutation fields")
@@ -731,7 +755,8 @@ def to_smart_modify_payload(
     if "algo_id" in changes and changes["algo_id"] != algorithm:
         raise IndMoneyMappingError("Conflicting algo_id evidence")
     payload: dict[str, Any] = {
-        "order_id": _request_identity(order_id, "order_id"), "segment": seg,
+        "order_id": _request_identity(order_id, "order_id"),
+        "segment": seg,
         "algo_id": _request_identity(algorithm, "algo_id"),
     }
     if requested:
@@ -838,7 +863,8 @@ def map_error(status_code: int, payload: Any) -> BrokerError:
     message = str(body.get("message") or payload or f"HTTP {status_code}")
     etype = str(body.get("error_type") or body.get("error_code") or "")
     kwargs: dict[str, Any] = {
-        "broker_code": str(body.get("error_code") or etype or status_code), "broker_id": "indmoney",
+        "broker_code": str(body.get("error_code") or etype or status_code),
+        "broker_id": "indmoney",
     }
 
     if status_code == 429:
@@ -926,13 +952,16 @@ def from_indmoney_smart_results(resp: Any) -> list[dict[str, Any]]:
         child_id = _response_alias(child, "order_id", "child_order_id")
         parent_status = _response_text(row, "order_status")
         child_status = _response_text(child, "order_status")
-        results.append({
-            "parent_order_id": None if parent is _MISSING else parent,
-            "parent_status": None if parent_status is _MISSING else parent_status,
-            "child_order_id": None if child_id is _MISSING else child_id,
-            "child_status": None if child_status is _MISSING else child_status,
-            "error": error, "raw": row,
-        })
+        results.append(
+            {
+                "parent_order_id": None if parent is _MISSING else parent,
+                "parent_status": None if parent_status is _MISSING else parent_status,
+                "child_order_id": None if child_id is _MISSING else child_id,
+                "child_status": None if child_status is _MISSING else child_status,
+                "error": error,
+                "raw": row,
+            }
+        )
     return results
 
 
@@ -945,9 +974,12 @@ def extract_smart_order_ids(resp: Any) -> tuple[str, str | None]:
     if len(results) != 1:
         raise IndMoneyMappingError("A single-ID contract cannot represent multiple smart results")
     result = results[0]
-    if (result["parent_order_id"] is None or result["error"] is not None
-            or result["parent_status"] in {"FAILED", "ABORTED", "REJECTED", "ERROR"}
-            or result["child_status"] in {"FAILED", "ABORTED", "REJECTED", "ERROR"}):
+    if (
+        result["parent_order_id"] is None
+        or result["error"] is not None
+        or result["parent_status"] in {"FAILED", "ABORTED", "REJECTED", "ERROR"}
+        or result["child_status"] in {"FAILED", "ABORTED", "REJECTED", "ERROR"}
+    ):
         reason = result["error"] or result["parent_status"]
         raise IndMoneyMappingError(f"Smart-order acknowledgement rejected: {reason}")
     return result["parent_order_id"], result["child_order_id"]
@@ -1010,102 +1042,49 @@ def indmoney_attempt_state(status: object) -> str:
         return "UNKNOWN"
 
 
+def _native_read(kind: str, record: Any) -> Any:
+    """Run one INDmoney read in the Rust core (``flinttrade_core::brokers::indmoney_reads``).
+
+    The record crosses as tagged JSON, so Rust sees the Python types the read
+    checks; objects it leaves alone come back as the same objects. Each error
+    code becomes the exception the Python read raised.
+    """
+    text, objects = tagged.encode(record)
+    try:
+        answer = flinttrade_native.indmoney_read(kind, text)
+    except ValueError as error:
+        code, detail_text = error.args
+        detail = json.loads(detail_text)
+        if code == "broker_read_response_invalid":
+            raise BrokerReadResponseInvalid from None
+        if code == "api_error":
+            # The envelope said the call failed; unwrap writes the error text.
+            unwrap(record)
+        if code == "utf8_text":
+            # Python's own UnicodeEncodeError, for the very text.
+            objects[detail["id"]].encode("utf-8")
+        if code == "int_text_limit":
+            # Python's own ValueError, for the int or one with as many digits.
+            str(objects[detail["id"]] if "id" in detail else 10 ** (detail["digits"] - 1))
+        if code == "float_overflow":
+            # Python's own OverflowError.
+            float(objects[detail["id"]] if "id" in detail else int(detail["int"]))
+        if code == "decimal_overflow":
+            raise decimal.Overflow([decimal.Overflow]) from None
+        if code == "memory_error":
+            raise MemoryError from None
+        raise BrokerValueRefused(code, BROKER, str(detail.get("value", ""))) from None
+    return tagged.decode(answer, objects)
+
+
 def from_indmoney_order(d: dict[str, Any]) -> dict[str, Any]:
     """Normalise an order record without manufacturing quantities or fills."""
-    d = _response_record(d)
-    security_id = _response_identifier(d, "security_id")
-    quantity = _response_alias(d, "requested_qty", "quantity", quantity=True)
-    filled = _response_alias(d, "traded_qty", "filled_quantity", quantity=True)
-    if isinstance(quantity, str) and isinstance(filled, str) and Decimal(filled) > Decimal(quantity):
-        raise BrokerReadResponseInvalid from None
-    status = _response_text(d, "status")
-    if status is _MISSING:
-        raise BrokerReadResponseInvalid from None
-    order = {
-        "orderid": _response_alias(d, "id", "order_id", "orderid", required=True),
-        "status": status,
-        "symbol": _response_text(d, "name", required=True),
-        "exchange": _response_exchange(d),
-        "action": _response_text(d, "txn_type", required=True),
-        "pricetype": _response_text(d, "order_type", required=True),
-        "product": _response_product(_response_text(d, "product", required=True)),
-    }
-    order["attempt_state"] = (
-        "UNKNOWN" if is_smart_order_id(order["orderid"]) or order["pricetype"] in {"GTT", "OCO", "TRIGGER"}
-        else indmoney_attempt_state(status)
-    )
-    _put_present(order, "quantity", quantity)
-    _put_present(order, "filled_quantity", filled)
-    _put_present(order, "instrument_id", security_id)
-    _put_present(order, "security_id", security_id)
-    for field in ("sl_trigger_price", "sl_limit_price", "tgt_trigger_price", "tgt_limit_price"):
-        _put_present(order, field, _response_number_text(d, field, empty_absent=True))
-    for field in ("extra_info", "remarks", "created_at", "updated_at", "validity"):
-        _put_present(order, field, _response_text(d, field))
-    _put_present(order, "exchange_order_id", _response_alias(d, "exch_order_id", "exchange_order_id"))
-    for field, source_field in {
-        "price": "requested_price", "trigger_price": "trigger_price", "trigger_limit_price": "trigger_limit_price",
-        "average_price": "traded_price",
-    }.items():
-        _put_present(order, field, _response_number_text(d, source_field, empty_absent=True))
-    return order
+    return _native_read("order", d)
 
 
 def from_indmoney_trade(d: dict[str, Any]) -> dict[str, Any]:
     """Preserve the historical populated trade schema without coercing evidence."""
-    d = _response_record(d)
-    result: dict[str, Any] = {
-        "orderid": _response_alias(d, "order_id", "orderid", required=True),
-        "symbol": "", "exchange": "", "action": "", "product": "", "timestamp": "",
-    }
-    for target, source in (("symbol", "trading_symbol"), ("action", "transaction_type"),
-                           ("timestamp", "trade_timestamp"), ("trade_id", "trade_id")):
-        _put_present(result, target, _response_text(d, source))
-    exchange = _response_text(d, "exchange_segment")
-    if isinstance(exchange, str):
-        result["exchange"] = read_value(BROKER, "from_exchange_segment", exchange)
-    product = _response_text(d, "product_type")
-    if isinstance(product, str):
-        result["product"] = read_value(BROKER, "from_product", product)
-    _put_present(result, "quantity", _response_quantity_text(d, "quantity"))
-    price = _response_number_text(d, "price", empty_absent=True)
-    if isinstance(price, str) and Decimal(price) < 0:
-        raise BrokerReadResponseInvalid from None
-    _put_present(result, "price", price)
-    return result
-
-
-def _from_indmoney_fill(d: dict[str, Any], *, order_id: str | None = None) -> dict[str, Any]:
-    d = _response_record(d)
-    observed_order = _response_alias(d, "order_id", "orderid")
-    if order_id is not None:
-        try:
-            _request_identity(order_id, "order_id")
-        except IndMoneyMappingError:
-            raise BrokerReadResponseInvalid from None
-        if observed_order is not _MISSING and observed_order != order_id:
-            raise BrokerReadResponseInvalid from None
-    fill_id = _response_quantity_text(d, "fill_id")
-    if not isinstance(fill_id, str):
-        raise BrokerReadResponseInvalid from None
-    exchange_id = _response_alias(d, "exch_order_id", "exchange_order_id", required=True)
-    timestamp = _response_text(d, "trade_date", required=True)
-    result = {
-        "orderid": order_id if order_id is not None else ("" if observed_order is _MISSING else observed_order),
-        "fill_id": int(Decimal(fill_id)), "exchange_order_id": exchange_id, "exch_order_id": exchange_id,
-        "timestamp": timestamp, "trade_date": timestamp,
-        "symbol": "", "exchange": "", "action": "", "product": "",
-    }
-    _put_present(result, "quantity", _response_quantity_text(d, "quantity"))
-    price = _response_number_text(d, "price", empty_absent=True)
-    if isinstance(price, str) and Decimal(price) < 0:
-        raise BrokerReadResponseInvalid from None
-    _put_present(result, "price", price)
-    for name in ("trade_serial_no", "scrip_code", "remarks"):
-        _put_present(result, name, _response_text(d, name))
-    if "scrip_code" in result:
-        result["symbol"] = result["scrip_code"]
-    return result
+    return _native_read("trade", d)
 
 
 def from_indmoney_order_fill(d: dict[str, Any], *, order_id: str) -> dict[str, Any]:
@@ -1114,75 +1093,22 @@ def from_indmoney_order_fill(d: dict[str, Any], *, order_id: str) -> dict[str, A
     The historical populated trade schema remains supported explicitly; it is
     never substituted for current fill/exchange identity or trade_date.
     """
-    d = _response_record(d)
-    if "trade_timestamp" in d and not any(key in d for key in ("fill_id", "exch_order_id", "trade_date")):
-        observed = _response_alias(d, "order_id", "orderid", required=True)
-        if observed != order_id:
-            raise BrokerReadResponseInvalid from None
-        result = from_indmoney_trade(d)
-        quantity = _response_quantity_text(d, "quantity")
-        if quantity is _MISSING:
-            result.pop("quantity", None)
-        else:
-            result["quantity"] = quantity
-        price = _response_number_text(d, "price", empty_absent=True)
-        if price is _MISSING:
-            result.pop("price", None)
-        else:
-            result["price"] = price
-        return result
-    return _from_indmoney_fill(d, order_id=order_id)
+    return _native_read("order_fill", [d, order_id])
 
 
 def from_indmoney_tradebook_row(d: dict[str, Any]) -> dict[str, Any]:
     """Keep segment-level fill IDs separate from unknown order correlation."""
-    return _from_indmoney_fill(d)
+    return _native_read("tradebook_row", d)
 
 
 def from_indmoney_position(d: dict[str, Any], *, product: str = "") -> dict[str, Any]:
     """Normalise an IndMoney position record (``net_positions``/``day_positions``)."""
-    d = _response_record(d)
-    canonical_product = product.upper() if type(product) is str else ""
-    if canonical_product not in {"CNC", "MIS", "NRML"}:
-        raise BrokerReadResponseInvalid
-    security_id = _response_text(d, "security_id")
-    position = {
-        "symbol": _response_text(d, "trading_symbol", required=True),
-        "exchange": _response_exchange_segment(d),
-        "product": canonical_product,
-        "quantity": _response_number_text(d, "net_quantity", required=True),
-    }
-    _put_present(position, "instrument_id", security_id)
-    _put_present(position, "security_id", security_id)
-    for field, source_field in {
-        "average_price": "average_price",
-        "ltp": "last_traded_price",
-        "pnl": "pnl_absolute",
-    }.items():
-        _put_present(position, field, _response_number_text(d, source_field))
-    return position
+    return _native_read("position", [d, product])
 
 
 def from_indmoney_holding(d: dict[str, Any]) -> dict[str, Any]:
     """Normalise an IndMoney demat-holding record."""
-    d = _response_record(d)
-    security_id = _response_text(d, "security_id")
-    holding = {
-        "symbol": _response_text(d, "trading_symbol", required=True),
-        "exchange": _response_exchange_segment(d),
-        "quantity": _response_number_text(d, "quantity", required=True),
-    }
-    _put_present(holding, "instrument_id", security_id)
-    _put_present(holding, "security_id", security_id)
-    _put_present(holding, "isin", _response_text(d, "isin", empty_absent=True))
-    for field, source_field in {
-        "average_price": "average_price",
-        "ltp": "last_traded_price",
-        "pnl": "pnl_absolute",
-        "pnl_percent": "pnl_percent",
-    }.items():
-        _put_present(holding, field, _response_number_text(d, source_field))
-    return holding
+    return _native_read("holding", d)
 
 
 def from_indmoney_funds(resp: Any) -> dict[str, Any]:
@@ -1193,39 +1119,12 @@ def from_indmoney_funds(resp: Any) -> dict[str, Any]:
     documented ``withdrawal_balance`` and the full payload is preserved under
     ``extra`` (callers MUST tolerate missing keys — contract §5).
     """
-    d = unwrap(resp)
-    if not isinstance(d, dict):
-        return {"available_balance": "0", "used_margin": "0", "total_balance": "0", "extra": {}}
-    sod = _num(d.get("sod_balance", 0))
-    withdrawal = _num(d.get("withdrawal_balance", 0))
-    used = round(max(sod - withdrawal, 0.0), 2)
-    return {
-        "available_balance": str(withdrawal),
-        "used_margin": str(used),
-        "total_balance": str(sod),
-        "extra": d,
-    }
+    return _native_read("funds", resp)
 
 
 def from_indmoney_margin(resp: Any) -> dict[str, Any]:
     """Normalise a ``GET /margin`` response into FlintTrade margin fields."""
-    data = unwrap(resp)
-    if not isinstance(data, dict):
-        data = {}
-    total = str(data.get("total_margin", 0))
-    return {
-        "required_margin": total,  # common key across all native adapters
-        "total_margin": total,
-        "span_margin": str(data.get("span_margin", 0)),
-        "exposure_margin": str(data.get("exposure_margin", 0)),
-        "available_balance": str(data.get("available_balance", 0)),
-        "insufficient_balance": str(data.get("insufficient_balance", 0)),
-        "brokerage": str(data.get("brokerage", 0)),
-        "var_margin": str(data.get("var_margin", 0)),
-        "delivery_margin": str(data.get("delivery_margin", 0)),
-        "hedge_benefit": str(data.get("hedge_benefit", 0)),
-        "charges": data.get("charges", {}) or {},
-    }
+    return _native_read("margin", resp)
 
 
 def _depth_levels(rows: Any, side: str) -> list[dict[str, Any]]:
@@ -1448,7 +1347,7 @@ def decode_price_frame(raw: str | bytes) -> dict[str, Any] | None:
             return None
     try:
         frame = json.loads(raw)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
     if not isinstance(frame, dict):
         return None
@@ -1474,7 +1373,7 @@ def decode_order_update(raw: str | bytes) -> dict[str, Any] | None:
             return None
     try:
         frame = json.loads(raw)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
     if not isinstance(frame, dict) or frame.get("type") != "order":
         return None
