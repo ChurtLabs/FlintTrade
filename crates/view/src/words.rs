@@ -11,6 +11,9 @@
 //! for tooltips and settings, never in place of the code on an order.
 
 use flinttrade_core::codes::{Exchange, Mode, OptionKind, OrderType, Product, Side};
+use flinttrade_core::options::chain::positioning::PcrSentiment;
+use flinttrade_core::options::forward::ForwardSource;
+use flinttrade_core::options::implied::NoIv;
 use flinttrade_core::orders::status::OrderStatus;
 
 use crate::theme::{InterfaceFace, LinkColour, NumbersFace, TextSize, ThemeId};
@@ -627,6 +630,190 @@ pub mod desk {
     /// No program to play sounds was found.
     pub const SOUNDS_UNAVAILABLE: &str = "The desk found no way to play sounds on this computer, \
         so it stays quiet. Toasts still show.";
+
+    // The open interest widget.
+
+    /// The open interest widget's view of open interest by strike.
+    pub const OI_BY_STRIKE: &str = "OI by strike";
+    /// The open interest widget's view of the change since the open.
+    pub const OI_CHANGE: &str = "OI change";
+    /// The open interest widget's change by strike through the day.
+    pub const OI_TRACKER: &str = "OI tracker";
+    /// Gamma exposure.
+    pub const GEX: &str = "GEX";
+    /// Total call open interest.
+    pub const CALL_OI: &str = "Call OI";
+    /// Total put open interest.
+    pub const PUT_OI: &str = "Put OI";
+    /// Change in call open interest since the open.
+    pub const CALL_OI_CHANGE: &str = "Call OI change";
+    /// Change in put open interest since the open.
+    pub const PUT_OI_CHANGE: &str = "Put OI change";
+    /// The put-call ratio of open interest.
+    pub const PCR: &str = "PCR";
+    /// The put-call ratio of traded volume.
+    pub const PCR_VOLUME: &str = "PCR (volume)";
+    /// The strike where option writers pay out least at expiry.
+    pub const MAX_PAIN: &str = "Max pain";
+    /// Net gamma exposure over the chain.
+    pub const NET_GEX: &str = "Net GEX";
+    /// The level where net gamma exposure changes sign.
+    pub const GAMMA_FLIP: &str = "Gamma flip";
+    /// No change of sign in the range tried.
+    pub const NO_GAMMA_FLIP: &str = "No flip in range";
+    /// Gamma times open interest, by strike.
+    pub const GAMMA_DENSITY: &str = "Gamma density";
+    /// The strike with the most gamma density.
+    pub const PEAK_GAMMA: &str = "Peak gamma";
+    /// The one-sigma move over one day.
+    pub const EXPECTED_MOVE: &str = "1-day move";
+    /// The strike with the most call open interest.
+    pub const MOST_CALL_OI: &str = "Most call OI";
+    /// The strike with the most put open interest.
+    pub const MOST_PUT_OI: &str = "Most put OI";
+    /// Fewer strikes shown.
+    pub const FEWER_STRIKES: &str = "Fewer strikes";
+    /// More strikes shown.
+    pub const MORE_STRIKES: &str = "More strikes";
+    /// Strikes shown each side of the money.
+    pub const STRIKES_EACH_SIDE: &str = "strikes each side";
+    /// A figure that cannot be worked out.
+    pub const NOT_AVAILABLE: &str = "Not available";
+    /// Why GEX, the gamma flip and max pain are missing.
+    pub const OI_UNIT_UNKNOWN: &str = "The open interest unit is not known, so GEX, the gamma flip \
+        and max pain are not worked out.";
+    /// What the GEX view shows.
+    pub const GEX_DETAIL: &str = "Calls positive, puts negative, in rupees per 1% move. \
+        Above the flip dealers are taken to be long gamma, below it short.";
+    /// The open interest figures' unit as shown.
+    pub const OI_IN_UNITS: &str = "Open interest in units of the underlying.";
+    /// The made-up open interest's source.
+    pub const OI_MADE_UP: &str =
+        "Made-up open interest: seeded and evolving, not from an exchange.";
+    /// The tracker's view of calls.
+    pub const CALLS: &str = "Calls";
+    /// The tracker's view of puts.
+    pub const PUTS: &str = "Puts";
+    /// The tracker's row for the figures now.
+    pub const NOW: &str = "Now";
+    /// What the tracker shows.
+    pub const TRACKER_DETAIL: &str = "Change in open interest since the open, by strike, \
+        every 15 minutes.";
+
+    // The straddle widget.
+
+    /// The at-the-money straddle, whose strike follows the money.
+    pub const ATM_STRADDLE: &str = "ATM straddle";
+    /// A straddle or strangle on two chosen strikes.
+    pub const CUSTOM_STRADDLE: &str = "Custom";
+    /// A call and a put at one strike.
+    pub const STRADDLE: &str = "Straddle";
+    /// A call and a put at two strikes.
+    pub const STRANGLE: &str = "Strangle";
+    /// The combined price of the legs.
+    pub const PREMIUM: &str = "Premium";
+    /// The forward from put-call parity.
+    pub const SYNTHETIC_FUTURE: &str = "Synthetic future";
+    /// At-the-money implied volatility.
+    pub const ATM_IV: &str = "ATM IV";
+    /// IV by strike.
+    pub const IV_SMILE: &str = "IV smile";
+    /// The straddle's premium view.
+    pub const PREMIUM_CHART: &str = "Premium";
+    /// The at-the-money IV through the session.
+    pub const IV_OVER_TIME: &str = "IV over time";
+    /// The 25-delta put's IV less the 25-delta call's.
+    pub const SKEW: &str = "Skew";
+    /// The custom straddle's call strike.
+    pub const CALL_STRIKE: &str = "Call strike";
+    /// The custom straddle's put strike.
+    pub const PUT_STRIKE: &str = "Put strike";
+    /// Selling the legs.
+    pub const SHORT: &str = "Short";
+    /// Buying the legs.
+    pub const LONG: &str = "Long";
+    /// The chosen straddle's profit or loss since the session's first minute.
+    pub const DAY_PNL: &str = "Day P&L";
+    /// What the day P&L means.
+    pub const DAY_PNL_DETAIL: &str = "Marked from the session's first minute, \
+        each leg on the lots shown. Nothing is placed.";
+    /// The change since the session's first minute.
+    pub const SINCE_OPEN: &str = "since the open";
+    /// Call implied volatility.
+    pub const CALL_IV: &str = "Call IV";
+    /// Put implied volatility.
+    pub const PUT_IV: &str = "Put IV";
+    /// The mean of call and put IV.
+    pub const MID_IV: &str = "Mid IV";
+    /// No implied volatility.
+    pub const NO_IV: &str = "No IV";
+    /// How many strikes have no IV: `No IV at 3 strikes`.
+    pub const NO_IV_AT: &str = "No IV at";
+    /// Counts strikes.
+    pub const STRIKES: &str = "strikes";
+    /// The forward the IVs are worked out on.
+    pub const FORWARD_NOTE: &str =
+        "IVs are worked out on the synthetic future from put-call parity.";
+
+    // The depth widget.
+
+    /// The buying side of the book.
+    pub const BID: &str = "Bid";
+    /// The selling side of the book.
+    pub const ASK: &str = "Ask";
+    /// Orders at a price level.
+    pub const ORDERS: &str = "Orders";
+    /// Units bid in the whole book.
+    pub const TOTAL_BID: &str = "Total bid qty";
+    /// Units offered in the whole book.
+    pub const TOTAL_ASK: &str = "Total ask qty";
+    /// The gap between the best ask and the best bid.
+    pub const SPREAD: &str = "Spread";
+    /// The session's first price.
+    pub const OPEN: &str = "Open";
+    /// The session's highest price.
+    pub const HIGH: &str = "High";
+    /// The session's lowest price.
+    pub const LOW: &str = "Low";
+    /// The last price of the session before.
+    pub const PREV_CLOSE: &str = "Prev. close";
+    /// The made-up book's source.
+    pub const DEPTH_MADE_UP: &str =
+        "Made-up order book: five levels a side, rebuilt on every tick.";
+}
+
+/// Why there is no implied volatility, as the straddle widget says it.
+#[must_use]
+pub const fn no_iv(value: NoIv) -> &'static str {
+    match value {
+        NoIv::BelowIntrinsic => "price below intrinsic value",
+        NoIv::NoTimeValue => "no time value left",
+        NoIv::AboveUpperBound => "price above what the option can be worth",
+        NoIv::InvalidPrice => "not a valid price",
+        NoIv::Expired => "expired",
+        NoIv::NoConvergence => "the solver did not settle",
+    }
+}
+
+/// What a put-call ratio of open interest suggests.
+#[must_use]
+pub const fn pcr_sentiment(value: PcrSentiment) -> &'static str {
+    match value {
+        PcrSentiment::Bullish => "Bullish",
+        PcrSentiment::Bearish => "Bearish",
+        PcrSentiment::Neutral => "Neutral",
+        PcrSentiment::Unavailable => "Not available",
+    }
+}
+
+/// Where a forward price came from.
+#[must_use]
+pub const fn forward_source(value: ForwardSource) -> &'static str {
+    match value {
+        ForwardSource::Future => "Future",
+        ForwardSource::PutCallParity => "Put-call parity",
+        ForwardSource::Carry => "Spot and carry",
+    }
 }
 
 /// The idle lock's length: `1 minute`, `15 minutes`.
@@ -1078,6 +1265,124 @@ mod tests {
                 assert_ne!(word, mode(value));
             }
         }
+    }
+
+    #[test]
+    fn options_widget_words_read_as_one_set() {
+        let labels = [
+            desk::OI_BY_STRIKE,
+            desk::OI_CHANGE,
+            desk::OI_TRACKER,
+            desk::GEX,
+            desk::CALL_OI,
+            desk::PUT_OI,
+            desk::CALL_OI_CHANGE,
+            desk::PUT_OI_CHANGE,
+            desk::PCR,
+            desk::PCR_VOLUME,
+            desk::MAX_PAIN,
+            desk::NET_GEX,
+            desk::GAMMA_FLIP,
+            desk::NO_GAMMA_FLIP,
+            desk::GAMMA_DENSITY,
+            desk::PEAK_GAMMA,
+            desk::EXPECTED_MOVE,
+            desk::MOST_CALL_OI,
+            desk::MOST_PUT_OI,
+            desk::FEWER_STRIKES,
+            desk::MORE_STRIKES,
+            desk::STRIKES_EACH_SIDE,
+            desk::NOT_AVAILABLE,
+            desk::CALLS,
+            desk::PUTS,
+            desk::NOW,
+            desk::ATM_STRADDLE,
+            desk::CUSTOM_STRADDLE,
+            desk::STRADDLE,
+            desk::STRANGLE,
+            desk::PREMIUM,
+            desk::SYNTHETIC_FUTURE,
+            desk::ATM_IV,
+            desk::IV_SMILE,
+            desk::PREMIUM_CHART,
+            desk::IV_OVER_TIME,
+            desk::SKEW,
+            desk::CALL_STRIKE,
+            desk::PUT_STRIKE,
+            desk::SHORT,
+            desk::LONG,
+            desk::DAY_PNL,
+            desk::SINCE_OPEN,
+            desk::CALL_IV,
+            desk::PUT_IV,
+            desk::MID_IV,
+            desk::NO_IV,
+            desk::NO_IV_AT,
+            desk::STRIKES,
+            desk::BID,
+            desk::ASK,
+            desk::ORDERS,
+            desk::TOTAL_BID,
+            desk::TOTAL_ASK,
+            desk::SPREAD,
+            desk::OPEN,
+            desk::HIGH,
+            desk::LOW,
+            desk::PREV_CLOSE,
+        ];
+        let sentences = [
+            desk::OI_UNIT_UNKNOWN,
+            desk::GEX_DETAIL,
+            desk::OI_IN_UNITS,
+            desk::OI_MADE_UP,
+            desk::TRACKER_DETAIL,
+            desk::DAY_PNL_DETAIL,
+            desk::FORWARD_NOTE,
+            desk::DEPTH_MADE_UP,
+        ];
+        let reasons: Vec<&str> = NoIv::ALL.iter().map(|&r| no_iv(r)).collect();
+        let moods: Vec<&str> = PcrSentiment::ALL
+            .iter()
+            .map(|&p| pcr_sentiment(p))
+            .collect();
+        let sources: Vec<&str> = ForwardSource::ALL
+            .iter()
+            .map(|&f| forward_source(f))
+            .collect();
+        for word in labels
+            .iter()
+            .chain(sentences.iter())
+            .chain(&reasons)
+            .chain(&moods)
+            .chain(&sources)
+        {
+            assert!(!word.is_empty());
+            assert_eq!(*word, word.trim());
+            for american in ["color", "center", "behavior", "canceled", "gray"] {
+                assert!(!word.to_lowercase().contains(american), "{word}");
+            }
+        }
+        for label in labels.iter().chain(&reasons) {
+            assert!(!label.ends_with('.'), "{label}");
+        }
+        for sentence in sentences {
+            assert!(sentence.ends_with('.'), "{sentence}");
+        }
+        for names in [&reasons, &moods, &sources] {
+            assert!(
+                names
+                    .iter()
+                    .enumerate()
+                    .all(|(i, a)| !names[i + 1..].contains(a))
+            );
+        }
+        // The unknown-unit note names what it holds back.
+        for what in ["GEX", "gamma flip", "max pain"] {
+            assert!(desk::OI_UNIT_UNKNOWN.contains(what), "{what}");
+        }
+        assert!(desk::OI_MADE_UP.starts_with("Made-up"));
+        assert!(desk::DEPTH_MADE_UP.starts_with("Made-up"));
+        assert!(desk::DAY_PNL_DETAIL.contains("Nothing is placed"));
     }
 
     #[test]
