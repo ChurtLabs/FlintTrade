@@ -3,12 +3,14 @@
 // wasm-bindgen glue bundled into one classic script that sets the global
 // `wasm_bindgen` (tools/check.sh does that with esbuild), because jsdom runs
 // classic scripts in the page but not modules.
-// Usage: node tools/check.mjs <glue.js> <app_bg.wasm>
+// Usage: node tools/check.mjs <glue.js> <app_bg.wasm> [snapshot.html]
+// With a third argument it also saves the rendered page, without scripts,
+// as a static HTML file that a browser can open at any width.
 // Needs jsdom from npm. Exits 1 when a check fails.
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 
-const [glue, wasm] = process.argv.slice(2);
+const [glue, wasm, snapshot] = process.argv.slice(2);
 const dom = new JSDOM(
   '<!doctype html><html lang="en-IN"><head></head><body><div id="main"></div></body></html>',
   { runScripts: "dangerously", pretendToBeVisual: true, url: "http://localhost/" },
@@ -21,12 +23,15 @@ const run = (code) => {
   script.textContent = code;
   doc.head.appendChild(script);
 };
-run(readFileSync(glue, "utf8"));
-window.spikeWasm = new Uint8Array(readFileSync(wasm));
-const started = performance.now();
-run("wasm_bindgen.initSync({ module: spikeWasm });");
-
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+window.spikeWasm = new Uint8Array(readFileSync(wasm));
+// dx's release glue starts itself and fetches the .wasm; jsdom has no
+// fetch, so hand it the bytes, which WebAssembly.instantiate takes as is.
+window.fetch = async () => window.spikeWasm;
+run(readFileSync(glue, "utf8"));
+await sleep(100);
+// Plain wasm-bindgen and Trunk glue wait to be started.
+if (!doc.querySelector(".topbar")) run("wasm_bindgen.initSync({ module: spikeWasm });");
 const text = (selector) => doc.querySelector(selector)?.textContent?.trim() ?? "";
 let failed = 0;
 const check = (name, ok, detail = "") => {
@@ -35,7 +40,6 @@ const check = (name, ok, detail = "") => {
 };
 
 for (let i = 0; i < 50 && !doc.querySelector(".ticker"); i += 1) await sleep(20);
-console.log(`first render after ${(performance.now() - started).toFixed(0)} ms (jsdom, not a browser)`);
 await sleep(200);
 const firstTicks = text(".ticks");
 const firstRow = text("tbody tr");
@@ -75,5 +79,10 @@ await sleep(100);
 check("sell asks for SPAN margin", text(".panel dl").includes("SPAN"), text(".panel dl"));
 check("Greeks shown", text("main").includes("Delta"));
 check("payoff table", doc.querySelectorAll(".panel table")[1]?.querySelectorAll("tr").length === 5);
+if (snapshot) {
+  for (const script of doc.querySelectorAll("script")) script.remove();
+  const meta = '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">';
+  writeFileSync(snapshot, `<!doctype html>\n${doc.documentElement.outerHTML.replace("<head>", `<head>${meta}`)}`);
+}
 window.close();
 process.exit(failed ? 1 : 0);

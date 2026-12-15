@@ -1,6 +1,8 @@
 [build]
 target = "index.html"
 dist = "dist"
+# Minify the JS glue in release, as dx does.
+minify = "on_release"
 
 [watch]
 watch = ["src", "../shared", "../demo/src"]
