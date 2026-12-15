@@ -32,7 +32,7 @@ fn answer<E: Copy>(result: Result<(), E>, code: fn(E) -> &'static str) -> &'stat
     result.err().map_or(OK, code)
 }
 
-fn instant(micros: i64) -> PyResult<IstDateTime> {
+pub(crate) fn instant(micros: i64) -> PyResult<IstDateTime> {
     from_unix_micros(micros).ok_or_else(|| PyValueError::new_err("instant out of range"))
 }
 
@@ -40,7 +40,7 @@ fn optional_instant(micros: Option<i64>) -> PyResult<Option<IstDateTime>> {
     micros.map(instant).transpose()
 }
 
-fn interval(seconds: u32) -> PyResult<BarInterval> {
+pub(crate) fn interval(seconds: u32) -> PyResult<BarInterval> {
     BarInterval::from_seconds(seconds)
         .ok_or_else(|| PyValueError::new_err("interval must be 1 to 86400 seconds"))
 }
@@ -181,7 +181,7 @@ fn data_bar_interval_seconds(code: &str) -> PyResult<u32> {
         })
 }
 
-fn wall_time(text: &str) -> PyResult<Time> {
+pub(crate) fn wall_time(text: &str) -> PyResult<Time> {
     let mut parts = text.split(':').map(str::parse::<u8>);
     let mut next = || parts.next().transpose().ok().flatten();
     let (hour, minute, second) = (next(), next(), next().unwrap_or(0));
