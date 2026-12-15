@@ -11,6 +11,11 @@ Flask route can start a job and return immediately.
 The manager is deliberately decoupled from the downloader: ``start()`` takes a
 ``runner`` coroutine factory, so it can be unit-tested with a fake runner and
 re-used for any progress-reporting async download.
+
+Job ids, progress and ETA, the disk-space checks and their messages, and the
+state counts are worked out by the Rust core (``flinttrade_core::history::jobs``
+through ``flinttrade_native``); the threads, the event loop, the clock and the
+disk-usage syscall stay here.
 """
 
 from __future__ import annotations
@@ -25,6 +30,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass
 from typing import Any
 from uuid import uuid4, uuid5
+
+import flinttrade_native as native
 
 logger = logging.getLogger("flinttrade.historical.historify_jobs")
 
@@ -66,9 +73,7 @@ class DownloadJob:
 
     @property
     def progress_pct(self) -> float:
-        if self.total <= 0:
-            return 0.0
-        return round(min(100.0, (self.completed / self.total) * 100.0), 1)
+        return native.historify_progress_pct(self.completed, self.total)
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
@@ -112,11 +117,10 @@ class HistorifyJobManager:
         """Return ``(ok, free_mb)`` for the filesystem holding ``path``."""
         try:
             usage = shutil.disk_usage(path)
-            free_mb = usage.free / (1024 * 1024)
         except OSError as exc:  # pragma: no cover - defensive
             logger.warning("Disk safety check failed for %s: %s", path, exc)
             return True, -1.0  # do not block on an unreadable path
-        return free_mb >= self._min_free_disk_mb, free_mb
+        return native.historify_disk_check(usage.free, self._min_free_disk_mb)
 
     # ------------------------------------------------------------------
     # Job lifecycle
@@ -124,7 +128,7 @@ class HistorifyJobManager:
 
     def _next_id(self) -> str:
         self._counter += 1
-        return f"job-{self._counter}"
+        return native.historify_job_id(self._counter)
 
     def start(
         self,
@@ -142,22 +146,23 @@ class HistorifyJobManager:
             job_id = self._next_id()
             if not self._accepting:
                 job = DownloadJob(
-                    job_id=job_id, status=STATUS_REFUSED, total=total,
-                    error="historical_owner_retired", message="Historical download owner is shutting down",
+                    job_id=job_id,
+                    status=STATUS_REFUSED,
+                    total=total,
+                    error="historical_owner_retired",
+                    message="Historical download owner is shutting down",
                 )
                 self._jobs[job_id] = job
                 return job
             ok, free_mb = self.check_disk_safety(storage_path)
-            if not ok:
+            status, free_disk_mb, message = native.historify_admit(ok, free_mb, self._min_free_disk_mb)
+            if status == STATUS_REFUSED:
                 job = DownloadJob(
                     job_id=job_id,
                     status=STATUS_REFUSED,
                     total=total,
-                    free_disk_mb=round(free_mb, 1),
-                    message=(
-                        f"Refused: only {free_mb:.0f} MB free (need "
-                        f"{self._min_free_disk_mb:.0f} MB). Free up disk and retry."
-                    ),
+                    free_disk_mb=free_disk_mb,
+                    message=message,
                 )
                 self._jobs[job_id] = job
                 return job
@@ -168,8 +173,8 @@ class HistorifyJobManager:
                 total=total,
                 started_at=self._clock(),
                 updated_at=self._clock(),
-                free_disk_mb=round(free_mb, 1),
-                message="Queued",
+                free_disk_mb=free_disk_mb,
+                message=message,
                 storage_path=storage_path,
             )
             self._jobs[job_id] = job
@@ -245,18 +250,19 @@ class HistorifyJobManager:
             if job is None:
                 return
             job.completed = completed
-            if total > 0:
+            # ETA from the average rate since start, and whether this tick
+            # re-checks the disk, decided under the lock.
+            new_total, eta, eta_seconds, recheck = native.historify_tick(
+                job.started_at, now, completed, total, self._recheck_every
+            )
+            if new_total is not None:
                 job.total = total
             job.updated_at = now
-            # ETA from the average rate since start.
-            elapsed = now - (job.started_at or now)
-            if completed > 0 and elapsed > 0 and total > completed:
-                rate = completed / elapsed  # items per second
-                job.eta_seconds = round((total - completed) / rate, 1)
-            elif total > 0 and completed >= total:
-                job.eta_seconds = 0.0
-            # Decide (under the lock) whether this tick re-checks the disk.
-            if self._recheck_every > 0 and completed > 0 and completed % self._recheck_every == 0:
+            if eta == "zero_rate":
+                raise ZeroDivisionError("division by zero")
+            if eta == "seconds":
+                job.eta_seconds = eta_seconds
+            if recheck:
                 recheck_path = job.storage_path
 
         # The disk check (a syscall) runs OUTSIDE the lock. A long backfill that
@@ -265,15 +271,8 @@ class HistorifyJobManager:
         if recheck_path is not None:
             ok, free_mb = self.check_disk_safety(recheck_path)
             if not ok:
-                self._update(
-                    job_id,
-                    status=STATUS_ABORTED,
-                    free_disk_mb=round(free_mb, 1),
-                    message=(
-                        f"Aborted mid-run: only {free_mb:.0f} MB free "
-                        f"(need {self._min_free_disk_mb:.0f} MB). Free up disk and retry."
-                    ),
-                )
+                free_disk_mb, message = native.historify_abort(free_mb, self._min_free_disk_mb)
+                self._update(job_id, status=STATUS_ABORTED, free_disk_mb=free_disk_mb, message=message)
                 raise _DiskAbort(job_id)
 
     def _update(self, job_id: str, **fields: Any) -> None:
@@ -297,10 +296,18 @@ class HistorifyJobManager:
     def diagnostic_observation(self) -> dict[str, Any]:
         """Observe this process's actual registered workers, never their paths."""
         from datetime import UTC, datetime
+
         with self._lock:
             active = sum(thread.is_alive() for thread in self._threads.values())
-            counts = {state: sum(job.status == state for job in self._jobs.values())
-                      for state in (STATUS_QUEUED, STATUS_RUNNING, STATUS_DONE, STATUS_ERROR, STATUS_REFUSED, STATUS_ABORTED)}
-        return {"status": "available", "source": "historify_job_manager", "observed_at": datetime.now(UTC).isoformat(),
-                "measurement": "registered_worker_liveness", "freshness": "observed", "active": active,
-                "states": counts, "coverage": "this_process_registered_history_downloads", "historical_census": "unknown"}
+            counts = dict(native.historify_state_counts([job.status for job in self._jobs.values()]))
+        return {
+            "status": "available",
+            "source": "historify_job_manager",
+            "observed_at": datetime.now(UTC).isoformat(),
+            "measurement": "registered_worker_liveness",
+            "freshness": "observed",
+            "active": active,
+            "states": counts,
+            "coverage": "this_process_registered_history_downloads",
+            "historical_census": "unknown",
+        }

@@ -552,7 +552,7 @@ fn journal_average_per_trade(net: f64, total: usize) -> f64 {
 // The journal database
 // ---------------------------------------------------------------------------
 
-fn sqlite_error(py: Python<'_>, class: &str, message: String) -> PyErr {
+pub(crate) fn sqlite_error(py: Python<'_>, class: &str, message: String) -> PyErr {
     match py
         .import("sqlite3")
         .and_then(|module| module.getattr(class))

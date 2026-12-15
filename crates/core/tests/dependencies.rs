@@ -9,6 +9,7 @@ const ALLOWED: &[&str] = &[
     "rust_decimal", // exact prices and quantities
     "serde",        // codes and values cross the Python and JSON boundaries
     "serde_json",   // embedded exchange tables and chart and link-bus contracts, in memory only
+    "sha2",         // the master contracts' checksum (SHA-256 of the symbol list), pure computation
     "time",         // IST dates and times, with no clock feature
 ];
 

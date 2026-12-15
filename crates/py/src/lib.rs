@@ -16,6 +16,7 @@ mod dhan_reads;
 mod feed;
 mod groww_reads;
 mod history;
+mod history_store;
 mod indicators;
 mod indmoney_reads;
 mod journal;
@@ -442,5 +443,6 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     schedule::register(module)?;
     session::register(module)?;
     history::register(module)?;
+    history_store::register(module)?;
     Ok(())
 }

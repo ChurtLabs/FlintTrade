@@ -333,40 +333,6 @@ pub struct JournalDb {
     connection: Connection,
 }
 
-const SQLITE_HEADER_DUCK_OFFSET: usize = 8;
-
-/// Moves a DuckDB file from before the SQLite move aside, as
-/// `flinttrade_core.db` does, and answers where it went. Anything else is
-/// left alone.
-fn quarantine_duckdb(path: &Path) -> Option<PathBuf> {
-    let mut header = [0_u8; SQLITE_HEADER_DUCK_OFFSET + 4];
-    let mut file = fs::File::open(path).ok()?;
-    io::Read::read_exact(&mut file, &mut header).ok()?;
-    drop(file);
-    if &header[SQLITE_HEADER_DUCK_OFFSET..] != b"DUCK" {
-        return None;
-    }
-    let name = path.file_name()?.to_string_lossy().into_owned();
-    let mut backup = path.with_file_name(format!("{name}.pre-sqlite.bak"));
-    let mut counter = 1;
-    while backup.exists() {
-        backup = path.with_file_name(format!("{name}.pre-sqlite.bak.{counter}"));
-        counter += 1;
-    }
-    fs::rename(path, &backup).ok()?;
-    let backup_name = backup.file_name()?.to_string_lossy().into_owned();
-    for suffix in [".wal", "-wal", "-shm"] {
-        let sidecar = path.with_file_name(format!("{name}{suffix}"));
-        if sidecar.exists() {
-            let _ = fs::rename(
-                &sidecar,
-                backup.with_file_name(format!("{backup_name}{suffix}")),
-            );
-        }
-    }
-    Some(backup)
-}
-
 fn rows(statement: &mut rusqlite::Statement<'_>, params: &[Value]) -> Result<Vec<Row>> {
     let names: Vec<String> = statement.column_names().map(str::to_owned).collect();
     let mut out = Vec::new();
@@ -402,18 +368,8 @@ impl JournalDb {
     ///
     /// When the file cannot be opened or is not a SQLite database.
     pub fn open(path: &Path) -> Result<Self> {
-        let open = || crate::sqlite::open(path, crate::sqlite::OpenOptions::default());
-        let connection = match open() {
-            Ok(connection) => connection,
-            Err(error) if path.as_os_str() != ":memory:" && path.is_file() => {
-                if quarantine_duckdb(path).is_some() {
-                    open()?
-                } else {
-                    return Err(error.into());
-                }
-            }
-            Err(error) => return Err(error.into()),
-        };
+        let connection =
+            crate::sqlite::open_recovering(path, crate::sqlite::OpenOptions::default())?;
         Ok(Self { connection })
     }
 

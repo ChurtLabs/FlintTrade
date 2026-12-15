@@ -23,9 +23,11 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from functools import wraps
 from typing import Any
+
+import flinttrade_native as native
 
 from .pipeline import (
     INTERVAL_TABLES,
@@ -124,6 +126,7 @@ def _serialised_metadata(method):
     def call(self, *args, **kwargs):
         with self.pipeline.borrow_connection():
             return method(self, *args, **kwargs)
+
     return call
 
 
@@ -190,6 +193,7 @@ class OHLCVCache:
         """Lazy-initialised DataPipeline."""
         if self._pipeline is None:
             from .pipeline import app_history_pipeline
+
             self._pipeline = app_history_pipeline() if self._use_app_pipeline else None
             self._borrowed_pipeline = self._pipeline is not None
             if self._pipeline is None:
@@ -229,7 +233,7 @@ class OHLCVCache:
         Returns:
             TTL in seconds.
         """
-        return self._ttl_intraday if interval in _INTRADAY_INTERVALS else self._ttl_daily
+        return self._ttl_intraday if native.ohlcv_cache_is_intraday(interval) else self._ttl_daily
 
     def _is_fresh(self, entry: CacheEntry, interval: str) -> bool:
         """Check if a cache entry is within its TTL.
@@ -244,8 +248,7 @@ class OHLCVCache:
         if entry.last_fetch is None:
             return False
         ttl = self._ttl_for(interval)
-        age = (datetime.now(tz=UTC) - entry.last_fetch).total_seconds()
-        return age < ttl
+        return native.ohlcv_cache_is_fresh(entry.last_fetch, datetime.now(tz=UTC), ttl)
 
     # ------------------------------------------------------------------
     # Meta table operations
@@ -429,11 +432,9 @@ class OHLCVCache:
             # Incremental: only request bars newer than what we have
             fetch_start = start_date
             if entry is not None and entry.head_bar_ts is not None:
-                # Start one second after the last cached bar to avoid duplicates
-                incremental_start = entry.head_bar_ts + timedelta(seconds=1)
-                # But only if the incremental start is within the requested range
-                if incremental_start.date().isoformat() <= end_date:
-                    fetch_start = incremental_start.date().isoformat()
+                # Start on the day of the second after the last cached bar to
+                # avoid duplicates, but only within the requested range.
+                fetch_start = native.ohlcv_cache_fetch_start(entry.head_bar_ts, start_date, end_date)
 
             logger.info(
                 "Cache miss/stale for %s %s %s — fetching %s → %s",
