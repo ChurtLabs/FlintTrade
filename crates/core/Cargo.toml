@@ -15,11 +15,12 @@ serde = { workspace = true }
 # WebAssembly-clean.
 serde_json = { workspace = true }
 time = { workspace = true }
+# The master contracts' checksum (SHA-256 of the symbol list); pure Rust, so
+# the crate stays WebAssembly-clean.
+sha2 = "=0.11.3"
 
 [dev-dependencies]
 implied-vol = { workspace = true }
-# The screenshot vectors hold each payload's SHA-256; tests only.
-sha2 = "=0.11.3"
 proptest = { workspace = true }
 
 [lints]
