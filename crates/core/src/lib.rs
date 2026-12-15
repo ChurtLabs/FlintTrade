@@ -38,6 +38,7 @@ pub mod journal;
 pub mod link;
 pub mod options;
 pub mod orders;
+pub mod scan;
 pub mod schedule;
 pub mod session;
 
