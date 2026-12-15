@@ -1,13 +1,16 @@
 """Implied Volatility analysis — skew, smile, percentile, term structure.
 
 All functions operate on option chain data. No direct API calls — the
-option_chain module handles fetching.
+option_chain module handles fetching. The maths runs in the native core
+(``flinttrade_core::options::chain::smile``).
 """
 
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
+
+from flinttrade_native.chain import chain_iv_percentile, chain_iv_skew, chain_iv_term_structure
 
 from .option_chain import OptionChainSnapshot
 
@@ -126,29 +129,16 @@ class IVAnalysis:
 
         Returns IV for each strike along with moneyness.
         """
-        near = snapshot.strikes_near_atm(num_strikes)
         spot = snapshot.spot_price
-
-        points: list[IVSkewPoint] = []
-        atm_iv = 0.0
-
-        for s in near:
-            moneyness = s.strike_price / spot if spot > 0 else 0.0
-            points.append(IVSkewPoint(
-                strike_price=s.strike_price,
-                ce_iv=s.ce_iv,
-                pe_iv=s.pe_iv,
-                moneyness=moneyness,
-            ))
-            # ATM IV = average of ATM CE and PE IV
-            if s.strike_price == snapshot.atm_strike:
-                atm_iv = (s.ce_iv + s.pe_iv) / 2 if (s.ce_iv + s.pe_iv) > 0 else 0.0
-
+        skew = chain_iv_skew(snapshot.strikes_near_atm(num_strikes), spot, snapshot.atm_strike)
         return IVSkewResult(
             underlying=snapshot.underlying,
             spot_price=spot,
-            atm_iv=atm_iv,
-            points=sorted(points, key=lambda p: p.strike_price),
+            atm_iv=skew["atm_iv"],
+            points=[
+                IVSkewPoint(strike_price=p["strike"], ce_iv=p["ce_iv"], pe_iv=p["pe_iv"], moneyness=p["moneyness"])
+                for p in skew["points"]
+            ],
         )
 
     # ------------------------------------------------------------------
@@ -167,25 +157,15 @@ class IVAnalysis:
         """
         if not history:
             return IVPercentileResult(current_iv=current_iv)
-
-        sorted_hist = sorted(history)
-        count_below = sum(1 for v in sorted_hist if v < current_iv)
-        percentile = (count_below / len(sorted_hist)) * 100
-
-        iv_min = sorted_hist[0]
-        iv_max = sorted_hist[-1]
-        iv_range = iv_max - iv_min
-        iv_rank = ((current_iv - iv_min) / iv_range * 100) if iv_range > 0 else 50.0
-        iv_mean = sum(history) / len(history)
-
+        figures = chain_iv_percentile(current_iv, history)
         return IVPercentileResult(
             current_iv=current_iv,
             iv_history=history,
-            percentile=percentile,
-            iv_rank=iv_rank,
-            iv_min=iv_min,
-            iv_max=iv_max,
-            iv_mean=iv_mean,
+            percentile=figures["percentile"],
+            iv_rank=figures["iv_rank"],
+            iv_min=figures["iv_min"],
+            iv_max=figures["iv_max"],
+            iv_mean=figures["iv_mean"],
         )
 
     # ------------------------------------------------------------------
@@ -202,31 +182,18 @@ class IVAnalysis:
         """
         if not snapshots:
             return IVTermStructure()
-
-        underlying = snapshots[0][2].underlying
-        points: list[IVTermPoint] = []
-
-        for expiry, dte, snap in snapshots:
-            atm = snap.get_strike(snap.atm_strike)
-            if atm:
-                ce_iv = atm.ce_iv
-                pe_iv = atm.pe_iv
-                avg = (ce_iv + pe_iv) / 2 if (ce_iv + pe_iv) > 0 else 0.0
-            else:
-                ce_iv = pe_iv = avg = 0.0
-
-            points.append(IVTermPoint(
-                expiry=expiry,
-                days_to_expiry=dte,
-                atm_ce_iv=ce_iv,
-                atm_pe_iv=pe_iv,
-                avg_iv=avg,
-            ))
-
-        return IVTermStructure(
-            underlying=underlying,
-            points=sorted(points, key=lambda p: p.days_to_expiry),
-        )
+        term = chain_iv_term_structure([(dte, _atm_ivs(snap)) for _expiry, dte, snap in snapshots])
+        points = [
+            IVTermPoint(
+                expiry=snapshots[p["index"]][0],
+                days_to_expiry=snapshots[p["index"]][1],
+                atm_ce_iv=p["atm_ce_iv"],
+                atm_pe_iv=p["atm_pe_iv"],
+                avg_iv=p["avg_iv"],
+            )
+            for p in term["points"]
+        ]
+        return IVTermStructure(underlying=snapshots[0][2].underlying, points=points)
 
     # ------------------------------------------------------------------
     # ATM IV shortcut
@@ -235,7 +202,13 @@ class IVAnalysis:
     @staticmethod
     def atm_iv(snapshot: OptionChainSnapshot) -> float:
         """Get ATM IV as average of ATM CE and PE IV."""
-        atm = snapshot.get_strike(snapshot.atm_strike)
-        if atm and (atm.ce_iv + atm.pe_iv) > 0:
-            return (atm.ce_iv + atm.pe_iv) / 2
-        return 0.0
+        ivs = _atm_ivs(snapshot)
+        if ivs is None:
+            return 0.0
+        return chain_iv_term_structure([(0.0, ivs)])["points"][0]["avg_iv"]
+
+
+def _atm_ivs(snapshot: OptionChainSnapshot) -> tuple[float, float] | None:
+    """The ATM strike's call and put IV, or None when the chain lacks it."""
+    atm = snapshot.get_strike(snapshot.atm_strike)
+    return (atm.ce_iv, atm.pe_iv) if atm else None

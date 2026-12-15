@@ -19,6 +19,9 @@ Candle format (dict):
     }
 
 P&L is expressed in points (not ₹). Multiply by lot_size to get ₹ P&L.
+
+The simulation runs in the native core
+(``flinttrade_core::options::chain::straddle``).
 """
 
 from __future__ import annotations
@@ -26,6 +29,8 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from typing import Any
+
+from flinttrade_native.chain import chain_straddle_pnl
 
 logger = logging.getLogger("flinttrade.screener.straddle_pnl")
 
@@ -96,45 +101,6 @@ class StraddlePnLResult:
         return self.final_pnl * self.lot_size
 
 
-def _estimate_straddle_value(
-    spot: float,
-    strike: float,
-    ce_premium_initial: float,
-    pe_premium_initial: float,
-    initial_spot: float,
-) -> float:
-    """Estimate current straddle premium using intrinsic value proxy.
-
-    When real-time option prices are not available (candle-only simulation),
-    we approximate straddle value using the intrinsic + a time value estimate.
-    The approximation:
-        straddle_value ≈ |spot - strike| + min(ce_premium, pe_premium) * decay
-
-    This is a simplified model suitable for educational/analytical purposes.
-    Real P&L tracking in production should use live option quotes.
-
-    Args:
-        spot: Current spot price.
-        strike: Straddle strike.
-        ce_premium_initial: Initial CE premium received.
-        pe_premium_initial: Initial PE premium received.
-        initial_spot: Spot price at entry.
-
-    Returns:
-        Estimated current straddle value (cost to buy back).
-    """
-    # Intrinsic value of the straddle = |spot - strike|
-    intrinsic = abs(spot - strike)
-
-    # ATM premium as proxy for time value (decays as spot moves away)
-    atm_premium = (ce_premium_initial + pe_premium_initial) / 2.0
-    spot_move = abs(spot - initial_spot)
-    # Simple linear decay as spot moves (rough approximation)
-    time_value_decay = max(0.0, atm_premium - spot_move * 0.5)
-
-    return intrinsic + time_value_decay
-
-
 def simulate_straddle_pnl(
     candles: list[dict[str, Any]],
     strike: float,
@@ -161,103 +127,29 @@ def simulate_straddle_pnl(
     Returns:
         StraddlePnLResult with full P&L series and adjustment events.
     """
-    if not candles or ce_premium <= 0 or pe_premium <= 0:
-        return StraddlePnLResult(
-            initial_premium=ce_premium + pe_premium,
-            lot_size=lot_size,
-            strike=strike,
-        )
-
-    initial_premium = ce_premium + pe_premium
-    initial_spot = float(candles[0].get("open", strike))
-
-    timestamps: list[int] = []
-    pnl_series: list[float] = []
-    adjustments: list[AdjustmentEvent] = []
-
-    # Track last adjustment P&L level for re-hedge trigger
-    last_adjustment_pnl = 0.0
-    current_strike = strike
-    current_premium = initial_premium
-
-    max_pnl = float("-inf")
-    min_pnl = float("inf")
-
-    for candle in candles:
-        ts = int(candle.get("time", 0))
-        close = float(candle.get("close", current_strike))
-        high = float(candle.get("high", close))
-        low = float(candle.get("low", close))
-
-        # Estimate current straddle value using close price
-        current_value = _estimate_straddle_value(
-            spot=close,
-            strike=current_strike,
-            ce_premium_initial=ce_premium,
-            pe_premium_initial=pe_premium,
-            initial_spot=initial_spot,
-        )
-
-        # P&L = premium received - current cost to close
-        pnl = current_premium - current_value
-
-        # Check if high/low triggered adjustment during this candle
-        # (conservative: use the worst of high/low for adverse moves)
-        high_value = _estimate_straddle_value(
-            spot=high,
-            strike=current_strike,
-            ce_premium_initial=ce_premium,
-            pe_premium_initial=pe_premium,
-            initial_spot=initial_spot,
-        )
-        low_value = _estimate_straddle_value(
-            spot=low,
-            strike=current_strike,
-            ce_premium_initial=ce_premium,
-            pe_premium_initial=pe_premium,
-            initial_spot=initial_spot,
-        )
-
-        # Worst intracandle P&L
-        worst_pnl = current_premium - max(high_value, low_value)
-
-        # Check adjustment trigger
-        if adjustment_points > 0:
-            drawdown_from_last = last_adjustment_pnl - worst_pnl
-            if drawdown_from_last >= adjustment_points:
-                # Determine direction from close vs initial spot
-                direction = "UP" if close > initial_spot else "DOWN"
-                adjustments.append(AdjustmentEvent(
-                    timestamp=ts,
-                    trigger_pnl=worst_pnl,
-                    new_strike=round(close / 50) * 50,  # Round to nearest 50 for index
-                    direction=direction,
-                ))
-                # After adjustment: reset to new ATM, recalculate premium
-                current_strike = round(close / 50) * 50
-                # Approximate new premium as reduced value
-                current_premium = max(0.0, current_value * 0.9)
-                last_adjustment_pnl = current_premium - current_value
-
-        timestamps.append(ts)
-        pnl_series.append(round(pnl, 2))
-        max_pnl = max(max_pnl, pnl)
-        min_pnl = min(min_pnl, pnl)
-
-    final_pnl = pnl_series[-1] if pnl_series else 0.0
-    if max_pnl == float("-inf"):
-        max_pnl = 0.0
-    if min_pnl == float("inf"):
-        min_pnl = 0.0
-
+    rows: list[tuple[int, float | None, float | None, float | None]] = []
+    opening: float | None = None
+    if candles and not (ce_premium <= 0 or pe_premium <= 0):
+        first = candles[0]
+        opening = float(first["open"]) if "open" in first else None
+        for candle in candles:
+            close = float(candle["close"]) if "close" in candle else None
+            rows.append((
+                int(candle.get("time", 0)),
+                close,
+                float(candle["high"]) if "high" in candle else None,
+                float(candle["low"]) if "low" in candle else None,
+            ))
+    sim = chain_straddle_pnl(rows, opening, strike, ce_premium, pe_premium, adjustment_points)
+    adjustments = [AdjustmentEvent(**adjustment) for adjustment in sim["adjustments"]]
     return StraddlePnLResult(
-        timestamps=timestamps,
-        pnl_series=pnl_series,
+        timestamps=sim["timestamps"],
+        pnl_series=sim["pnl_series"],
         adjustments=adjustments,
-        max_pnl=round(max_pnl, 2),
-        min_pnl=round(min_pnl, 2),
-        final_pnl=round(final_pnl, 2),
-        initial_premium=initial_premium,
+        max_pnl=sim["max_pnl"],
+        min_pnl=sim["min_pnl"],
+        final_pnl=sim["final_pnl"],
+        initial_premium=sim["initial_premium"],
         lot_size=lot_size,
         adjustment_count=len(adjustments),
         strike=strike,

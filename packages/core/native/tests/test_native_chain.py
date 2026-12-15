@@ -376,3 +376,15 @@ def test_float_open_interest_is_refused() -> None:
     )
     with pytest.raises(TypeError):
         public.chain_pcr([row])
+
+
+def test_one_signal_matches_the_analysis() -> None:
+    seen = 0
+    for case in _cases("analytics.json"):
+        if case["fn"] != "oi_change_analysis":
+            continue
+        for signal in _expected(case)["signals"]:
+            got = public.chain_oi_signal(case["args"]["price_change"], signal["oi_change"])
+            assert got == signal["signal"]
+            seen += 1
+    assert seen > 0

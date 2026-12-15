@@ -234,6 +234,13 @@ fn chain_oi_change_analysis<'py>(
     to_py(py, &got)
 }
 
+/// The signal code for one OI change under a price move (`up`, `down` or
+/// `flat`; anything else reads as neutral).
+#[pyfunction]
+fn chain_oi_signal(price_change: &str, oi_change: i64) -> &'static str {
+    analytics::classify(Direction::from_code(price_change).ok(), oi_change).code()
+}
+
 /// Primary and secondary levels from OI.
 #[pyfunction]
 fn chain_support_resistance_levels(py: Python<'_>, rows: Vec<OiIn>) -> Answer<'_> {
@@ -663,6 +670,7 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(chain_oi_profile, module)?)?;
     module.add_function(wrap_pyfunction!(chain_oi_heatmap, module)?)?;
     module.add_function(wrap_pyfunction!(chain_oi_change_analysis, module)?)?;
+    module.add_function(wrap_pyfunction!(chain_oi_signal, module)?)?;
     module.add_function(wrap_pyfunction!(chain_support_resistance_levels, module)?)?;
     module.add_function(wrap_pyfunction!(chain_unusual_oi, module)?)?;
     module.add_function(wrap_pyfunction!(chain_oi_trend, module)?)?;

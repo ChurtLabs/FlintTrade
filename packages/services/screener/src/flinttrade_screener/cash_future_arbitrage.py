@@ -14,21 +14,22 @@ arbitrage opportunities across many underlyings:
 
 All computation is pure — the caller supplies the observed prices (from the
 connected registry's quotes, or a sample set in demo mode). No broker calls
-live here, so the scanner is fully deterministic and testable.
+live here, so the scanner is fully deterministic and testable. The maths runs
+in the native core (``flinttrade_core::options::chain::basis``).
 """
 
 from __future__ import annotations
 
-import math
 from dataclasses import asdict, dataclass, field
 from typing import Any
+
+from flinttrade_native.chain import chain_arbitrage_scan, chain_cash_future, chain_cross_exchange
 
 # A cash-and-carry only counts as an opportunity once the annualised edge over
 # the funding rate clears this threshold (percentage points) — below it the
 # basis is just normal cost-of-carry, not a tradeable dislocation.
 _DEFAULT_EDGE_THRESHOLD_PCT = 1.0
 
-_DAYS_PER_YEAR = 365.0
 
 
 @dataclass
@@ -90,12 +91,6 @@ class ArbitrageScanResult:
         }
 
 
-def _fair_basis(spot: float, days_to_expiry: int, risk_free_rate: float) -> float:
-    """Theoretical cost-of-carry basis = spot * (e^(r·t) − 1)."""
-    t = max(days_to_expiry, 0) / _DAYS_PER_YEAR
-    return spot * (math.exp(risk_free_rate * t) - 1)
-
-
 def evaluate_cash_future(
     underlying: str,
     spot: float,
@@ -120,41 +115,14 @@ def evaluate_cash_future(
         A :class:`CashFutureOpportunity`, or None if the inputs are unusable
         (non-positive prices).
     """
-    if spot <= 0 or future_price <= 0 or days_to_expiry < 0:
+    figures = chain_cash_future(spot, future_price, days_to_expiry, risk_free_rate, edge_threshold_pct)
+    if figures is None:
         return None
+    return _cash_future(underlying, exchange, days_to_expiry, figures)
 
-    basis = future_price - spot
-    fair = _fair_basis(spot, days_to_expiry, risk_free_rate)
-    mispricing = basis - fair
-    basis_pct = basis / spot * 100.0
 
-    # Annualised return of capturing the *whole* basis to expiry via
-    # cash-and-carry (the raw carry yield), for ranking the dislocation.
-    t = max(days_to_expiry, 1) / _DAYS_PER_YEAR
-    annualised_return_pct = (basis / spot) / t * 100.0
-
-    # Signal: the annualised edge is the carry yield net of the funding rate.
-    edge_pct = annualised_return_pct - risk_free_rate * 100.0
-    if edge_pct >= edge_threshold_pct:
-        signal = "cash_and_carry"  # future rich vs carry → buy spot, sell future
-    elif edge_pct <= -edge_threshold_pct:
-        signal = "reverse"  # future cheap vs carry → sell spot, buy future
-    else:
-        signal = "fair"
-
-    return CashFutureOpportunity(
-        underlying=underlying,
-        exchange=exchange,
-        spot=round(spot, 2),
-        future_price=round(future_price, 2),
-        days_to_expiry=days_to_expiry,
-        basis=round(basis, 2),
-        basis_pct=round(basis_pct, 3),
-        fair_basis=round(fair, 2),
-        mispricing=round(mispricing, 2),
-        annualised_return_pct=round(annualised_return_pct, 2),
-        signal=signal,
-    )
+def _cash_future(underlying: str, exchange: str, days_to_expiry: int, figures: dict[str, Any]) -> CashFutureOpportunity:
+    return CashFutureOpportunity(underlying=underlying, exchange=exchange, days_to_expiry=days_to_expiry, **figures)
 
 
 def evaluate_cross_exchange(
@@ -165,26 +133,21 @@ def evaluate_cross_exchange(
     price_b: float,
 ) -> CrossExchangeOpportunity | None:
     """Evaluate a same-instrument price gap between two exchanges."""
-    if price_a <= 0 or price_b <= 0:
+    figures = chain_cross_exchange(price_a, price_b)
+    if figures is None:
         return None
-    spread = abs(price_a - price_b)
-    mid = (price_a + price_b) / 2.0
-    spread_pct = spread / mid * 100.0 if mid > 0 else 0.0
-    # Buy where cheaper, sell where dearer.
-    if price_a <= price_b:
-        buy_on, sell_on = exchange_a, exchange_b
-    else:
-        buy_on, sell_on = exchange_b, exchange_a
+    return _cross_exchange(symbol, exchange_a, exchange_b, figures)
+
+
+def _cross_exchange(symbol: str, exchange_a: str, exchange_b: str, figures: dict[str, Any]) -> CrossExchangeOpportunity:
+    buy_on_a = figures.pop("buy_on_a")
     return CrossExchangeOpportunity(
         symbol=symbol,
         exchange_a=exchange_a,
-        price_a=round(price_a, 2),
         exchange_b=exchange_b,
-        price_b=round(price_b, 2),
-        spread=round(spread, 2),
-        spread_pct=round(spread_pct, 3),
-        buy_on=buy_on,
-        sell_on=sell_on,
+        buy_on=exchange_a if buy_on_a else exchange_b,
+        sell_on=exchange_b if buy_on_a else exchange_a,
+        **figures,
     )
 
 
@@ -209,39 +172,41 @@ def scan_arbitrage(
         An :class:`ArbitrageScanResult` with both lists ranked by dislocation
         size (absolute annualised edge; absolute spread percentage).
     """
-    cf: list[CashFutureOpportunity] = []
-    for row in cash_future_rows or []:
-        opp = evaluate_cash_future(
-            underlying=str(row.get("underlying", "")),
-            spot=float(row.get("spot", 0) or 0),
-            future_price=float(row.get("future_price", 0) or 0),
-            days_to_expiry=int(row.get("days_to_expiry", 0) or 0),
-            risk_free_rate=risk_free_rate,
-            exchange=str(row.get("exchange", "NFO")),
-            edge_threshold_pct=edge_threshold_pct,
+    cash = [
+        (
+            str(row.get("underlying", "")),
+            float(row.get("spot", 0) or 0),
+            float(row.get("future_price", 0) or 0),
+            int(row.get("days_to_expiry", 0) or 0),
+            str(row.get("exchange", "NFO")),
         )
-        if opp is not None:
-            cf.append(opp)
-    cf.sort(key=lambda o: abs(o.annualised_return_pct - risk_free_rate * 100.0), reverse=True)
-
-    cx: list[CrossExchangeOpportunity] = []
-    for row in cross_exchange_rows or []:
-        opp = evaluate_cross_exchange(
-            symbol=str(row.get("symbol", "")),
-            exchange_a=str(row.get("exchange_a", "")),
-            price_a=float(row.get("price_a", 0) or 0),
-            exchange_b=str(row.get("exchange_b", "")),
-            price_b=float(row.get("price_b", 0) or 0),
+        for row in cash_future_rows or []
+    ]
+    cross = [
+        (
+            str(row.get("symbol", "")),
+            str(row.get("exchange_a", "")),
+            float(row.get("price_a", 0) or 0),
+            str(row.get("exchange_b", "")),
+            float(row.get("price_b", 0) or 0),
         )
-        if opp is not None:
-            cx.append(opp)
-    cx.sort(key=lambda o: o.spread_pct, reverse=True)
-
+        for row in cross_exchange_rows or []
+    ]
+    scan = chain_arbitrage_scan(
+        [(spot, future, days) for _u, spot, future, days, _x in cash],
+        [(price_a, price_b) for _s, _a, price_a, _b, price_b in cross],
+        risk_free_rate,
+        edge_threshold_pct,
+    )
     return ArbitrageScanResult(
         risk_free_rate=risk_free_rate,
         edge_threshold_pct=edge_threshold_pct,
-        cash_future=cf,
-        cross_exchange=cx,
+        cash_future=[
+            _cash_future(cash[i][0], cash[i][4], cash[i][3], figures) for i, figures in scan["cash_future"]
+        ],
+        cross_exchange=[
+            _cross_exchange(cross[i][0], cross[i][1], cross[i][3], figures) for i, figures in scan["cross_exchange"]
+        ],
     )
 
 

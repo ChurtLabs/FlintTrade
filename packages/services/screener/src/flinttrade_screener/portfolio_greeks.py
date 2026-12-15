@@ -1,18 +1,25 @@
 """Local portfolio sensitivities, volatility ranks and payoff surfaces.
 
 The calculations consume supplied observations and mathematical option values.
-They do not fetch broker data or choose live execution targets.
+They do not fetch broker data or choose live execution targets. The maths runs
+in the native core (``flinttrade_core::options::chain::portfolio`` and
+``flinttrade_core::options``).
 """
 from __future__ import annotations
 
-import math
-from bisect import bisect_left
-from collections import Counter
 from dataclasses import asdict, dataclass, field
 from typing import NamedTuple
 
 import flinttrade_native
 import numpy as np
+from flinttrade_native.chain import (
+    chain_exact_total,
+    chain_iv_percentile_series,
+    chain_iv_rank_series,
+    chain_pain_surface,
+    chain_pnl_attribution,
+    chain_portfolio_pcr,
+)
 from numpy.typing import NDArray
 
 from flinttrade_core.models import OptionGreek
@@ -33,27 +40,12 @@ class PortfolioGreeksResultEx(PortfolioGreeksResult):
     positions: list[PositionGreeksEx] = field(default_factory=list)  # type: ignore[assignment]
 
 
-def _history(values: NDArray[np.float64]) -> list[float]:
-    readings = [float(value) for value in values]
-    if any(not math.isfinite(value) for value in readings):
-        raise ValueError("IV history must contain finite readings")
-    return readings
-
-
 def iv_percentile(iv_history: NDArray[np.float64]) -> float:
-    observations = _history(iv_history)
-    if len(observations) < 2:
-        return 0.0
-    current, prior = observations[-1], sorted(observations[:-1])
-    return bisect_left(prior, current) / len(prior)
+    return chain_iv_percentile_series([float(value) for value in iv_history])
 
 
 def iv_rank(iv_history: NDArray[np.float64]) -> float:
-    observations = _history(iv_history)
-    if len(observations) < 2:
-        return 0.0
-    low, high = min(observations), max(observations)
-    return (observations[-1] - low) / (high - low) if high > low else 0.0
+    return chain_iv_rank_series([float(value) for value in iv_history])
 
 
 class GreeksPnlAttribution(NamedTuple):
@@ -66,17 +58,13 @@ class GreeksPnlAttribution(NamedTuple):
 
 def greeks_pnl_attribution(net_delta: float, net_gamma: float, net_theta: float, net_vega: float,
                            spot_move: float, iv_change: float, days: float = 1.0) -> GreeksPnlAttribution:
-    components = (net_delta * spot_move, net_gamma * spot_move ** 2 / 2, net_theta * days, net_vega * iv_change)
-    rounded = [round(value, digits) for value, digits in zip(components, (2, 4, 2, 2), strict=True)]
-    return GreeksPnlAttribution(*rounded, round(math.fsum(components), 2))
+    return GreeksPnlAttribution(*chain_pnl_attribution(net_delta, net_gamma, net_theta, net_vega,
+                                                       spot_move, iv_change, days))
 
 
 def portfolio_pcr(positions: list[OptionPosition]) -> float:
-    totals = Counter()
-    for position in positions:
-        if position.action.upper() == "BUY":
-            totals[position.option_type.upper()] += position.lots
-    return round(totals["PE"] / totals["CE"], 4) if totals["CE"] else 0.0
+    return chain_portfolio_pcr([(position.option_type.upper(), position.action.upper() == "BUY", position.lots)
+                                for position in positions])
 
 
 class MaxPainResult(NamedTuple):
@@ -91,16 +79,8 @@ def max_pain_enhanced(strikes: list[float], ce_oi: list[int], pe_oi: list[int], 
     Field names retain the saved analytics contract: ``max_pain_strike`` is the
     largest payout, and ``min_pain_strike`` the smallest payout.
     """
-    if not strikes:
-        raise ValueError("strikes list must not be empty")
-    if len(strikes) != len(ce_oi) or len(strikes) != len(pe_oi):
-        raise ValueError("Length mismatch between strikes and open-interest observations")
-    prices = np.asarray(strikes, dtype=np.float64)
-    difference = prices[:, None] - prices[None, :]
-    payouts = (np.maximum(difference, 0) @ np.asarray(ce_oi) +
-               np.maximum(-difference, 0) @ np.asarray(pe_oi)) * lot_size
-    surface = {float(price): round(float(payout), 2) for price, payout in zip(prices, payouts, strict=True)}
-    return MaxPainResult(max(surface, key=surface.get), surface, min(surface, key=surface.get))
+    surface = chain_pain_surface(list(strikes), list(ce_oi), list(pe_oi), lot_size)
+    return MaxPainResult(surface["max_pain_strike"], dict(surface["pain_by_strike"]), surface["min_pain_strike"])
 
 
 class EnhancedPortfolioGreeks(PortfolioGreeks):
@@ -129,7 +109,7 @@ class EnhancedPortfolioGreeks(PortfolioGreeks):
             enhanced.append(PositionGreeksEx(**asdict(observation), rho=rate_exposure))
         return PortfolioGreeksResultEx(net_delta=base.net_delta, net_gamma=base.net_gamma,
                                        net_theta=base.net_theta, net_vega=base.net_vega, positions=enhanced,
-                                       net_rho=math.fsum(position.rho for position in enhanced),
+                                       net_rho=chain_exact_total([position.rho for position in enhanced]),
                                        rho_available=rho_available)
 
     @staticmethod
