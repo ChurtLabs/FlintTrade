@@ -16,6 +16,7 @@ mod feed;
 mod groww_reads;
 mod indicators;
 mod indmoney_reads;
+mod journal;
 mod kotakneo_reads;
 mod options;
 mod orders;
@@ -430,6 +431,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     indmoney_reads::register(module)?;
     delta_reads::register(module)?;
     indicators::register(module)?;
+    journal::register(module)?;
     options::register(module)?;
     orders::register(module)?;
     session::register(module)?;

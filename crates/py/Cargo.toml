@@ -23,6 +23,8 @@ extension-module = ["pyo3/extension-module"]
 
 [dependencies]
 flinttrade-core = { workspace = true }
+# The journal database. No DuckDB: the extension needs only the SQLite stores.
+flinttrade-store = { path = "../store", default-features = false }
 pyo3 = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

@@ -837,6 +837,7 @@ name = "flinttrade-py"
 version = "0.0.0"
 dependencies = [
  "flinttrade-core",
+ "flinttrade-store",
  "pyo3",
  "serde",
  "serde_json",
