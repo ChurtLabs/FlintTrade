@@ -11,7 +11,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 
-use crate::market::Market;
+use crate::{look::Appearance, market::Market};
 
 /// The name the layout knows this panel by.
 pub const NAME: &str = "Chain";
@@ -20,6 +20,7 @@ pub const NAME: &str = "Chain";
 pub struct ChainPanel {
     table: Entity<TableState<OptionChain>>,
     expiry: IstDateTime,
+    appearance: Entity<Appearance>,
     focus: FocusHandle,
     _sub: Subscription,
 }
@@ -37,7 +38,12 @@ pub fn title(expiry: IstDateTime) -> String {
 
 impl ChainPanel {
     /// A chain panel on `market`.
-    pub fn new(market: Entity<Market>, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
+    pub fn new(
+        market: Entity<Market>,
+        appearance: Entity<Appearance>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Self {
         let feed = &market.read(cx).feed;
         let chain = OptionChain::new(feed.chain.clone(), feed.ltp, feed.atm_strike);
         let expiry = feed.expiry;
@@ -61,6 +67,7 @@ impl ChainPanel {
         Self {
             table,
             expiry,
+            appearance,
             focus: cx.focus_handle(),
             _sub,
         }
@@ -79,8 +86,8 @@ impl BasePanel for ChainPanel {
     }
 }
 impl Panel for ChainPanel {
-    fn title(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
-        title(self.expiry)
+    fn title(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        super::title(title(self.expiry), &self.appearance, cx)
     }
     fn tab_name(&self, _: &App) -> Option<SharedString> {
         Some(glossary::OPTION_CHAIN.into())

@@ -25,6 +25,7 @@ use gpui_kit::*;
 use crate::{
     demo::{Account, Book, Fill, MODE},
     feed::LOT,
+    look::Appearance,
     market::Market,
 };
 
@@ -38,6 +39,7 @@ pub const MAX_LOTS: u32 = 50;
 pub struct OrderPanel {
     market: Entity<Market>,
     account: Entity<Account>,
+    appearance: Entity<Appearance>,
     lots_input: Entity<InputState>,
     lots: u32,
     focus: FocusHandle,
@@ -89,6 +91,7 @@ impl OrderPanel {
     pub fn new(
         market: Entity<Market>,
         account: Entity<Account>,
+        appearance: Entity<Appearance>,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
@@ -116,6 +119,7 @@ impl OrderPanel {
         Self {
             market,
             account,
+            appearance,
             lots_input,
             lots: 1,
             focus: cx.focus_handle(),
@@ -156,8 +160,12 @@ impl BasePanel for OrderPanel {
     }
 }
 impl Panel for OrderPanel {
-    fn title(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
-        format!("{} · {}", desk::SCALPER, words::mode(MODE))
+    fn title(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        super::title(
+            format!("{} · {}", desk::SCALPER, words::mode(MODE)),
+            &self.appearance,
+            cx,
+        )
     }
     fn tab_name(&self, _: &App) -> Option<SharedString> {
         Some(desk::SCALPER.into())

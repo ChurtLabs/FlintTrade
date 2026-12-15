@@ -20,6 +20,7 @@ mod indmoney_reads;
 mod kotakneo_reads;
 mod options;
 mod orders;
+mod schedule;
 mod session;
 mod upstox_reads;
 
@@ -433,6 +434,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     indicators::register(module)?;
     options::register(module)?;
     orders::register(module)?;
+    schedule::register(module)?;
     session::register(module)?;
     history::register(module)?;
     Ok(())
