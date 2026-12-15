@@ -1,8 +1,10 @@
 //! The window's contents: the top bar over the dock, and everything the
-//! panels share.
+//! panels share, or the lock screen while the desk is locked.
 
 use std::{
+    cell::Cell,
     path::PathBuf,
+    rc::Rc,
     time::{Duration, Instant},
 };
 
@@ -15,6 +17,7 @@ use gpui_kit::*;
 
 use crate::{
     demo::Account,
+    lock::{DeskLock, Guard, IDLE_CHECK, IDLE_LOCK, LockDesk, LockScreen},
     look::{self, Appearance},
     market::Market,
     options::Options,
@@ -33,17 +36,29 @@ use crate::{
 pub struct Workspace {
     dock: Entity<DockArea>,
     top_bar: Entity<TopBarView>,
+    desk_lock: Entity<DeskLock>,
+    lock_screen: Entity<LockScreen>,
+    /// The last key press, click, scroll or pointer move, for the idle lock.
+    last_input: Rc<Cell<Instant>>,
+    focus: FocusHandle,
     appearance: Entity<Appearance>,
     layout_path: PathBuf,
     /// The look as last applied, so a tick that changes nothing repaints nothing.
     applied: Appearance,
     _subs: Vec<Subscription>,
+    _idle: Task<()>,
     save_task: Option<Task<()>>,
 }
 
 impl Workspace {
-    /// Builds the desk from `options`, restoring the saved layout and look.
-    pub fn new(options: &Options, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
+    /// Builds the desk from `options`, restoring the saved layout and look,
+    /// behind the lock screen when `guard` holds a PIN.
+    pub fn new(
+        options: &Options,
+        guard: Guard,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Self {
         let today = top_bar::now().date();
         let market = cx.new(|cx| Market::new(options.seed, today, options.tick, cx));
         let account = cx.new(|_| Account::default());
@@ -130,7 +145,38 @@ impl Workspace {
             dock.update(cx, |d, cx| d.set_center(layout, window, cx));
         }
 
-        let top_bar = cx.new(|cx| TopBarView::new(appearance.clone(), cx));
+        let desk_lock = cx.new(|_| DeskLock::new(guard));
+        let lock_screen = cx.new(|cx| LockScreen::new(desk_lock.clone(), cx));
+        let top_bar = cx.new(|cx| TopBarView::new(appearance.clone(), desk_lock.clone(), cx));
+        let focus = cx.focus_handle();
+        if desk_lock.read(cx).is_locked() {
+            lock_screen.read(cx).focus_handle(cx).focus(window, cx);
+        } else {
+            focus.focus(window, cx);
+        }
+        let on_lock = cx.observe_in(&desk_lock, window, |this, desk_lock, window, cx| {
+            if desk_lock.read(cx).is_locked() {
+                this.lock_screen.update(cx, |screen, cx| screen.reset(cx));
+                this.lock_screen.read(cx).focus_handle(cx).focus(window, cx);
+            } else {
+                this.last_input.set(Instant::now());
+                this.focus.focus(window, cx);
+            }
+            cx.notify();
+        });
+        let last_input = Rc::new(Cell::new(Instant::now()));
+        let idle = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(IDLE_CHECK).await;
+                let Ok(()) = this.update(cx, |this, cx| {
+                    if this.last_input.get().elapsed() >= IDLE_LOCK {
+                        this.desk_lock.update(cx, |l, cx| l.lock(cx));
+                    }
+                }) else {
+                    break;
+                };
+            }
+        });
 
         let on_dock = cx.subscribe_in(&dock, window, move |this, _, ev: &DockEvent, _, cx| {
             if let DockEvent::LayoutChanged = ev {
@@ -185,10 +231,15 @@ impl Workspace {
         let mut this = Self {
             dock,
             top_bar,
+            desk_lock,
+            lock_screen,
+            last_input,
+            focus,
             appearance,
             layout_path: options.layout.clone(),
             applied: initial,
-            _subs: vec![on_dock, on_panel, on_look, on_tick, on_account],
+            _subs: vec![on_dock, on_panel, on_look, on_tick, on_account, on_lock],
+            _idle: idle,
             save_task: None,
         };
         if !restored {
@@ -280,12 +331,40 @@ fn bench_report(frames: &str) -> String {
 impl Render for Workspace {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let page = colour::background(self.appearance.read(cx).palette().page);
-        div()
+        let input = |last: &Rc<Cell<Instant>>| {
+            let last = last.clone();
+            move || last.set(Instant::now())
+        };
+        let (key, click, moved, scrolled) = (
+            input(&self.last_input),
+            input(&self.last_input),
+            input(&self.last_input),
+            input(&self.last_input),
+        );
+        let root = div()
+            .id("desk")
+            .key_context("Desk")
+            .track_focus(&self.focus)
             .size_full()
             .flex()
             .flex_col()
             .bg(page)
-            .child(self.top_bar.clone())
-            .child(div().flex_1().min_h_0().child(self.dock.clone()))
+            // Input anywhere in the window counts against the idle lock. The
+            // capture phase sees keys and clicks before any panel takes them.
+            .capture_key_down(move |_, _, _| key())
+            .capture_any_mouse_down(move |_, _, _| click())
+            .on_mouse_move(move |_, _, _| moved())
+            .on_scroll(move |_, _, _| scrolled())
+            .on_action(cx.listener(|this, _: &LockDesk, _, cx| {
+                this.desk_lock.update(cx, |l, cx| l.lock(cx));
+            }));
+        // While locked, the panels are not drawn at all, so nothing in them
+        // can be seen, clicked or reached with the keyboard.
+        if self.desk_lock.read(cx).is_locked() {
+            root.child(self.lock_screen.clone())
+        } else {
+            root.child(self.top_bar.clone())
+                .child(div().flex_1().min_h_0().child(self.dock.clone()))
+        }
     }
 }

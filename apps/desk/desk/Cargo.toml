@@ -12,10 +12,15 @@ flinttrade-core = { workspace = true }
 flinttrade-ui = { workspace = true }
 flinttrade-view = { workspace = true }
 gpui-kit = { workspace = true }
+pbkdf2 = { workspace = true }
+rusqlite = { workspace = true }
 rust_decimal = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
+subtle = { workspace = true }
 time = { workspace = true }
+zeroize = { workspace = true }
 
 [lints]
 workspace = true

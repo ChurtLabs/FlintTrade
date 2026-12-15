@@ -16,6 +16,9 @@ FlintTrade's native desk in Demo: a made-up market and simulated fills.
   --seed <n>          seed for the made-up market (default 42)
   --layout <file>     layout file (default: in your config folder)
   --reset-layout      ignore the saved layout and start from the default
+  --workspace <dir>   the FlintTrade workspace whose PIN locks the desk
+                      (default: FLINTTRADE_WORKSPACE_DIR, FLINTTRADE_HOME,
+                      then FlintTrade's own folder)
   --help              show this text
 ";
 
@@ -34,6 +37,9 @@ pub struct Options {
     pub layout: PathBuf,
     /// Start from the default layout.
     pub reset_layout: bool,
+    /// The workspace whose PIN locks the desk; `None` finds it as
+    /// FlintTrade does.
+    pub workspace: Option<PathBuf>,
 }
 
 /// Why the options were not read.
@@ -74,6 +80,7 @@ pub fn parse(
         seed: 42,
         layout: default_layout,
         reset_layout: false,
+        workspace: None,
     };
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
@@ -104,6 +111,7 @@ pub fn parse(
             "--seed" => o.seed = value("--seed")?.parse().map_err(|e| bad("--seed", &e))?,
             "--layout" => o.layout = PathBuf::from(value("--layout")?),
             "--reset-layout" => o.reset_layout = true,
+            "--workspace" => o.workspace = Some(PathBuf::from(value("--workspace")?)),
             "--help" | "-h" => return Err(OptionsError::Help),
             other => return Err(OptionsError::Invalid(format!("unknown option {other}"))),
         }
@@ -138,6 +146,7 @@ mod tests {
         assert_eq!(o.seed, 42);
         assert_eq!(o.layout, PathBuf::from("default.json"));
         assert!(o.bench.is_none() && !o.continuous && !o.reset_layout);
+        assert!(o.workspace.is_none());
     }
 
     #[::core::prelude::v1::test]
@@ -153,6 +162,8 @@ mod tests {
             "--layout",
             "x.json",
             "--reset-layout",
+            "--workspace",
+            "/tmp/ws",
         ])
         .expect("options");
         assert_eq!(o.bench, Some(20.0));
@@ -160,6 +171,7 @@ mod tests {
         assert_eq!(o.seed, 7);
         assert_eq!(o.layout, PathBuf::from("x.json"));
         assert!(o.continuous && o.reset_layout);
+        assert_eq!(o.workspace, Some(PathBuf::from("/tmp/ws")));
     }
 
     #[::core::prelude::v1::test]
@@ -170,6 +182,7 @@ mod tests {
             &["--seed", "x"],
             &["--tick-ms", "0"],
             &["--bench", "-1"],
+            &["--workspace"],
             &["--live"],
         ] {
             assert!(
