@@ -14,12 +14,14 @@
 //! into the broker's value, `from_<broker>_<field>` reads it back.
 
 pub mod delta;
+pub mod delta_reads;
 pub mod dhan;
 pub mod dhan_feed;
 pub mod dhan_reads;
 pub mod groww;
 pub mod groww_reads;
 pub mod indmoney;
+pub mod indmoney_reads;
 pub mod kotakneo;
 pub mod kotakneo_reads;
 pub mod reads;

@@ -18,6 +18,9 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, Callable, Mapping
 from urllib.parse import quote_plus
 
+import flinttrade_native
+from flinttrade_native import tagged
+
 from flinttrade_core.broker_read_port import BrokerReadResponseInvalid
 from flinttrade_core.exceptions import (
     BrokerError,
@@ -29,10 +32,11 @@ from flinttrade_core.exceptions import (
     SessionExpired,
 )
 
-from ._native_map import BrokerValueRefused, error_class, mapped, mapped_one, read_value
+from ._native_map import BrokerValueRefused, error_class, mapped, mapped_one
 
 BROKER_ID = "deltaexchange"
 USER_AGENT = "FlintTrade-delta-native"
+
 
 # Documented India sockets are from docs.delta.exchange. Global REST hosts are
 # from the official python-rest-client README. Global websocket hosts are not
@@ -221,7 +225,9 @@ def sign_request(secret: str, method: str, timestamp: str, path: str, query: str
     return hmac.new(secret.encode("utf-8"), message.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
-def signed_headers(*, api_key: str, api_secret: str, method: str, timestamp: str, path: str, query: str, body: str) -> dict[str, str]:
+def signed_headers(
+    *, api_key: str, api_secret: str, method: str, timestamp: str, path: str, query: str, body: str
+) -> dict[str, str]:
     """Headers required on every authenticated Delta request."""
     return {
         "Content-Type": "application/json",
@@ -274,8 +280,11 @@ def _failed(payload: Any) -> bool:
 def operation_evidence(payload: Any, *, operation: str) -> dict[str, Any]:
     """Retain every native outcome separately from dispatcher ACK counts."""
     result = payload.get("result") if isinstance(payload, Mapping) else None
-    lists = {key: deepcopy(value) for key, value in result.items() if isinstance(value, list)} \
-        if isinstance(result, Mapping) else {}
+    lists = (
+        {key: deepcopy(value) for key, value in result.items() if isinstance(value, list)}
+        if isinstance(result, Mapping)
+        else {}
+    )
     errors = []
     for source in (payload, result):
         if isinstance(source, Mapping) and isinstance(source.get("errors"), list):
@@ -285,10 +294,13 @@ def operation_evidence(payload: Any, *, operation: str) -> dict[str, Any]:
         if isinstance(source, Mapping) and source.get("error") not in (None, "", [], {}):
             errors.append(deepcopy(source["error"]))
     return {
-        "operation": operation, "raw_response": deepcopy(payload),
+        "operation": operation,
+        "raw_response": deepcopy(payload),
         "items": deepcopy(result) if isinstance(result, list) else deepcopy(lists.get("orders", [])),
-        "result_lists": lists, "native_errors": errors,
-        "skipped_products": deepcopy(lists.get("skipped_products", [])), "complete": False,
+        "result_lists": lists,
+        "native_errors": errors,
+        "skipped_products": deepcopy(lists.get("skipped_products", [])),
+        "complete": False,
     }
 
 
@@ -339,7 +351,9 @@ def map_error(status: int, payload: Any, *, endpoint: str | None = None) -> Brok
     if kind == "credentials_invalid":
         return CredentialsInvalid("Delta API key was rejected for this venue", **kwargs)
     if kind == "rate_limited":
-        return RateLimitError(message, endpoint=endpoint or "delta", broker_code=code or str(status), broker_id=BROKER_ID)
+        return RateLimitError(
+            message, endpoint=endpoint or "delta", broker_code=code or str(status), broker_id=BROKER_ID
+        )
     return error_class(kind)(message, **kwargs)
 
 
@@ -459,12 +473,22 @@ def to_place_payload(
         raise BrokerError("Delta canonical protection intent requires the bracket resource", broker_id=BROKER_ID)
     if native is None:
         for field in (
-            "native", "post_only", "client_order_id", "stop_order_type", "stop_price", "trail_amount",
-            "stop_trigger_method", "bracket_stop_loss_limit_price", "bracket_take_profit_limit_price",
-            "bracket_stop_trigger_method", "reduce_only",
+            "native",
+            "post_only",
+            "client_order_id",
+            "stop_order_type",
+            "stop_price",
+            "trail_amount",
+            "stop_trigger_method",
+            "bracket_stop_loss_limit_price",
+            "bracket_take_profit_limit_price",
+            "bracket_stop_trigger_method",
+            "reduce_only",
         ):
             if getattr(order, field, None) is not None:
-                raise BrokerError(f"Delta {field} needs explicit native intent, not an unsigned order attribute", broker_id=BROKER_ID)
+                raise BrokerError(
+                    f"Delta {field} needs explicit native intent, not an unsigned order attribute", broker_id=BROKER_ID
+                )
     if native is not None:
         from .delta_order_mapping import to_native_place_payload
 
@@ -532,8 +556,23 @@ def to_edit_payload(order_id: str, changes: Mapping[str, Any]) -> dict[str, Any]
     if not isinstance(changes, Mapping):
         raise BrokerError("Delta order edits must be a mapping", broker_id=BROKER_ID)
     allowed = {
-        "product_id", "product_symbol", "symbol", "price", "limit_price", "quantity", "size", "trigger_price",
-        "stop_price", "trail_amount", "post_only", "mmp", "action", "exchange", "product", "pricetype", "strategy",
+        "product_id",
+        "product_symbol",
+        "symbol",
+        "price",
+        "limit_price",
+        "quantity",
+        "size",
+        "trigger_price",
+        "stop_price",
+        "trail_amount",
+        "post_only",
+        "mmp",
+        "action",
+        "exchange",
+        "product",
+        "pricetype",
+        "strategy",
     }
     unknown = set(changes) - allowed
     if unknown:
@@ -581,15 +620,34 @@ def validate_create_payload(payload: Mapping[str, Any] | None) -> None:
     if not isinstance(payload, Mapping):
         raise BrokerError("Delta create body must be a mapping", broker_id=BROKER_ID)
     allowed = {
-        "product_id", "product_symbol", "size", "side", "order_type", "time_in_force", "limit_price",
-        "stop_order_type", "stop_price", "trail_amount", "stop_trigger_method", "bracket_stop_trigger_method",
-        "bracket_stop_loss_price", "bracket_stop_loss_limit_price", "bracket_take_profit_price",
-        "bracket_take_profit_limit_price", "bracket_trail_amount", "mmp", "post_only", "reduce_only",
-        "client_order_id", "cancel_orders_accepted",
+        "product_id",
+        "product_symbol",
+        "size",
+        "side",
+        "order_type",
+        "time_in_force",
+        "limit_price",
+        "stop_order_type",
+        "stop_price",
+        "trail_amount",
+        "stop_trigger_method",
+        "bracket_stop_trigger_method",
+        "bracket_stop_loss_price",
+        "bracket_stop_loss_limit_price",
+        "bracket_take_profit_price",
+        "bracket_take_profit_limit_price",
+        "bracket_trail_amount",
+        "mmp",
+        "post_only",
+        "reduce_only",
+        "client_order_id",
+        "cancel_orders_accepted",
     }
     unknown = set(payload) - allowed
     if unknown:
-        raise BrokerError(f"Unsupported Delta create fields: {', '.join(sorted(map(str, unknown)))}", broker_id=BROKER_ID)
+        raise BrokerError(
+            f"Unsupported Delta create fields: {', '.join(sorted(map(str, unknown)))}", broker_id=BROKER_ID
+        )
     identities = {"product_id", "product_symbol"}.intersection(payload)
     if len(identities) != 1:
         raise BrokerError("Delta create requires exactly one product identity", broker_id=BROKER_ID)
@@ -627,8 +685,14 @@ def validate_create_payload(payload: Mapping[str, Any] | None) -> None:
     elif {"stop_price", "trail_amount", "stop_trigger_method"}.intersection(payload):
         raise BrokerError("Delta conditional fields require stop_order_type", broker_id=BROKER_ID)
     for field in (
-        "limit_price", "stop_price", "trail_amount", "bracket_stop_loss_price", "bracket_take_profit_price",
-        "bracket_trail_amount", "bracket_stop_loss_limit_price", "bracket_take_profit_limit_price",
+        "limit_price",
+        "stop_price",
+        "trail_amount",
+        "bracket_stop_loss_price",
+        "bracket_take_profit_price",
+        "bracket_trail_amount",
+        "bracket_stop_loss_limit_price",
+        "bracket_take_profit_limit_price",
     ):
         if field in payload:
             _required_price(payload[field])
@@ -679,37 +743,6 @@ def _order_id(raw: Any) -> int:
     return value
 
 
-def _status(state: Any) -> str:
-    """FlintTrade order status for a Delta ``state``.
-
-    Kept in Python: ``pending`` reads PENDING, and a partly filled open order
-    stays OPEN; ``closed`` is decided by the caller from the counts.
-    """
-    if not isinstance(state, str):
-        return "UNKNOWN"
-    return {
-        "open": "OPEN",
-        "pending": "PENDING",
-        "cancelled": "CANCELLED",
-        "canceled": "CANCELLED",
-    }.get(state, "UNKNOWN")
-
-
-def _price_type(row: Mapping[str, Any]) -> str:
-    """FlintTrade order type for a Delta order row; Rust refuses -> ``UNKNOWN``."""
-    order_type = row.get("order_type")
-    stop = row.get("stop_order_type")
-    try:
-        return mapped_one(
-            BROKER_ID,
-            "from_order_type",
-            "" if order_type is None else str(order_type),
-            str(stop) if stop else "",
-        )
-    except BrokerValueRefused:
-        return "UNKNOWN"
-
-
 def contract_evidence(raw: Any, *, positive: bool = False, signed: bool = False) -> int:
     """Read an exact contract count. Signed position evidence is not an order total."""
     if isinstance(raw, bool) or not isinstance(raw, (int, str)):
@@ -725,81 +758,47 @@ def contract_evidence(raw: Any, *, positive: bool = False, signed: bool = False)
     return value
 
 
+def _native_read(kind: str, record: Any) -> Any:
+    """Run one Delta read in the Rust core (``flinttrade_core::brokers::delta_reads``).
+
+    The record crosses as tagged JSON, so Rust sees the Python types the read
+    checks; objects it leaves alone come back as the same objects, and every
+    dict and list comes back new (the read's own copy of the native row). Each
+    error code becomes the exception the Python read raised.
+    """
+    text, objects = tagged.encode(record)
+    try:
+        answer = flinttrade_native.delta_read(kind, text)
+    except ValueError as error:
+        code, detail_text = error.args
+        detail = json.loads(detail_text)
+        if code == "broker_read_response_invalid":
+            raise BrokerReadResponseInvalid from None
+        if code == "int_text_limit":
+            # Python's own ValueError, for the int or one with as many digits.
+            str(objects[detail["id"]] if "id" in detail else 10 ** (detail["digits"] - 1))
+        if code == "memory_error":
+            raise MemoryError from None
+        raise BrokerValueRefused(code, BROKER_ID, str(detail.get("value", ""))) from None
+    return tagged.decode(answer, objects)
+
+
 def from_order(row: Mapping[str, Any]) -> dict[str, Any]:
-    """Normalise observed counts only; preserve detached native execution evidence."""
-    if not isinstance(row, Mapping):
-        raise BrokerReadResponseInvalid
-    native = deepcopy(dict(row))
-    result = {
-        "orderid": str(row.get("id") or ""),
-        "symbol": str(row.get("product_symbol") or ""),
-        "exchange": "CRYPTO",
-        "product": "MARGIN",
-        "action": read_value(BROKER_ID, "from_side", row.get("side") or ""),
-        "price_type": _price_type(row),
-        "status": _status(row.get("state")),
-        "product_id": row.get("product_id"),
-        "raw_status": native.get("state"),
-        "quantity_unit": "contracts",
-        "native": native,
-    }
-    size = contract_evidence(row["size"], positive=True) if "size" in row else None
-    unfilled = contract_evidence(row["unfilled_size"]) if "unfilled_size" in row else None
-    if size is not None:
-        result["quantity"] = str(size)
-    if unfilled is not None:
-        result["remaining_quantity"] = str(unfilled)
-    if size is not None and unfilled is not None:
-        if unfilled > size:
-            raise BrokerReadResponseInvalid
-        result["filled_quantity"] = str(size - unfilled)
-        if row.get("state") == "closed" and unfilled == 0:
-            result["status"] = "COMPLETE"
-    result["attempt_state"] = {
-        "OPEN": "WORKING", "CANCELLED": "CANCELLED", "COMPLETE": "FILLED",
-    }.get(result["status"], "UNKNOWN")
-    for field, source in (("price", "limit_price"), ("trigger_price", "stop_price"),
-                          ("average_price", "average_fill_price")):
-        if source in row and row[source] not in (None, ""):
-            result[field] = str(row[source])
-    return result
+    """Normalise observed counts only; preserve detached native execution evidence.
+
+    ``pending`` reads PENDING and a partly filled open order stays OPEN; a
+    ``closed`` order with nothing unfilled is COMPLETE. An order type the Rust
+    mapping refuses reads ``UNKNOWN``.
+    """
+    return _native_read("order", row)
 
 
 def from_position(row: Mapping[str, Any]) -> dict[str, Any]:
-    if not isinstance(row, Mapping):
-        raise BrokerReadResponseInvalid
-    size = contract_evidence(row.get("size"), signed=True)
-    return {
-        "symbol": str(row.get("product_symbol") or ""),
-        "exchange": "CRYPTO",
-        "product": str(row.get("margin_mode") or "isolated"),
-        "quantity": str(size),
-        "average_price": str(row.get("entry_price") or "0"),
-        "ltp": str(row.get("mark_price") or "0"),
-        "pnl": str(row.get("unrealized_pnl") or "0"),
-        "product_id": row.get("product_id"),
-        "quantity_unit": "contracts",
-        "native": deepcopy(dict(row)),
-    }
+    return _native_read("position", row)
 
 
 def from_fill(row: Mapping[str, Any]) -> dict[str, Any]:
-    if not isinstance(row, Mapping):
-        raise BrokerReadResponseInvalid
-    size = contract_evidence(row.get("size"), positive=True)
-    return {
-        "orderid": str(row.get("order_id") or ""),
-        "symbol": str(row.get("product_symbol") or ""),
-        "exchange": "CRYPTO",
-        "action": read_value(BROKER_ID, "from_side", row.get("side") or ""),
-        "quantity": str(size),
-        "price": str(row.get("price") or "0"),
-        "product": str(row.get("fill_type") or ""),
-        "timestamp": str(row.get("created_at") or ""),
-        "fill_id": row.get("id"),
-        "quantity_unit": "contracts",
-        "native": deepcopy(dict(row)),
-    }
+    return _native_read("fill", row)
 
 
 def from_ticker(row: Mapping[str, Any]) -> dict[str, Any]:
@@ -833,28 +832,13 @@ def _implied_vol(greeks: Mapping[str, Any], quotes: Mapping[str, Any]) -> float:
 def _float(raw: Any) -> float:
     try:
         return float(raw)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return 0.0
 
 
 def funds_from_wallets(rows: Any) -> dict[str, Any]:
     """Project wallet rows without summing mixed assets."""
-    wallets = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
-    chosen: dict[str, Any] = {}
-    for symbol in ("USD", "USDT", "INR"):
-        match = next((row for row in wallets if row.get("asset_symbol") == symbol), None)
-        if match is not None:
-            chosen = match
-            break
-    if not chosen and wallets:
-        chosen = wallets[0]
-    return {
-        "available_balance": str(chosen.get("available_balance") or "0"),
-        "used_margin": str(chosen.get("blocked_margin") or "0"),
-        "total_balance": str(chosen.get("balance") or "0"),
-        "asset_symbol": str(chosen.get("asset_symbol") or ""),
-        "wallets": wallets,
-    }
+    return _native_read("funds", rows)
 
 
 def option_chain_from_tickers(rows: Any, *, underlying: str, expiry: str) -> dict[str, Any]:
