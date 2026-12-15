@@ -1,0 +1,18 @@
+[package]
+name = "web-spike-dioxus"
+description = "The spike's Demo screen in Dioxus 0.7, client-side rendered."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+dioxus = { workspace = true }
+flinttrade-core = { workspace = true }
+flinttrade-view = { workspace = true }
+gloo-timers = { workspace = true }
+web-spike-demo = { workspace = true }
+
+[lints]
+workspace = true
