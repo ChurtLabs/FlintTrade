@@ -232,6 +232,21 @@ The core reproduces the Python's arithmetic (Python and numpy rounding, Neumaier
 
 `scripts/record_core_vectors/chain.py` records 800 vectors from the Python at 8ce6261 into `crates/core/tests/vectors/chain/` (positioning 139, analytics 194, smile 78, straddle 88, basis 130, gamma 71, portfolio 100). `crates/core/tests/chain_vectors.rs` replays them in Rust, `chain_properties.rs` adds property tests, and `packages/core/native/tests/test_native_chain.py` replays them through the bindings.
 
+### Historical maths
+
+Phase 5 moves the historical-data package's maths into `flinttrade_core::history`; the broker calls, the stores and the job queue stay in Python. Nothing reads the clock: dates and instants are arguments.
+
+- `history::intervals` spells each broker's interval choices from its declared minutes and calendar codes, intersects them, and names the canonical download interval (`1d` is `D`) and the intraday ones.
+- `history::chunks` splits a date range into download chunks of at most so many days and picks the chunk results to keep (the first bar for each timestamp, ordered by timestamp). `downloader.plan_download` and `combine_chunks` call it for both downloaders.
+- `history::expiry` reads listed expiries (`YYMMDD`, ISO and the dashed `26-MAR-26` that `strptime` read), orders them by date, picks the nearest, weekly and monthly ones, spells the futures symbol and plans the continuous-futures roll (the contract periods and roll days); `ExpiryManager` fetches each period's bars itself.
+- `history::normalise` is the OHLCV normaliser's row loop over a host trait, so the Python bindings keep Python's own reading of each value (`float()`, `str()`, truth and the errors they raise): column aliases, the IST label, the 15:29:59 intraday cutoff, numbers, forward fill, the bar check and the order.
+- `history::aggregate` groups bars on the market-data grid and merges each group; the high and low follow Python's `max` and `min`, and the volume Python's `sum`, including its compensated float total.
+- `history::manifest` is the history publication's merge: the policy checks, the calendar's expected times, each source's bars, the priority choice, conflicts and coverage. Python validates each part with the data contracts first, and the merge decides when a part's error stops the publication; the document and its digests are still built in Python.
+
+`scripts/record_core_vectors/historical.py` recorded 298 vectors from the Python bodies at commit 8ce6261 into `crates/core/tests/vectors/historical/`. `crates/core/tests/history_vectors.rs` replays them against Rust (the cases whose inputs Rust cannot hold, such as `Decimal` and `datetime` values, are skipped there), and `packages/core/historical/tests/test_history_vectors.py` replays all of them through the Python entry points. `history_properties.rs` checks that chunks cover a range exactly once, that combining is idempotent, that aggregation splits at bar boundaries and composes (1 minute to 5 to 15 equals 1 to 15), that whole-number volume sums are exact, and that weekly and monthly expiries are dated subsets.
+
+`free_data.py`, `bhavcopy.py`, `nse_session.py` and the OpenChart and yfinance providers are not ported, and `cache.py`, the Historify job queue, the watchlist, the master-contract status and the expiry tracker wait for the store PRs.
+
 ### Known-failures register
 
 | Module | What differs | Source of truth | Status |
@@ -344,6 +359,11 @@ The core reproduces the Python's arithmetic (Python and numpy rounding, Neumaier
 | options::chain (`chain-int-figures`) | The short straddle, iron condor and iron butterfly figures are always floats; Python gave ints when every input was an int. The values are equal, but the route JSON shows `500.0` where it showed `500`. | Python | open (new with the chain analytics port) |
 | options::chain (`chain-cash-days-int`) | `evaluate_cash_future` and the arbitrage scan take whole days to expiry; a fractional day raises `TypeError`. | Contract expiry date | open (new with the chain analytics port) |
 | options::chain (`chain-wasm-exp`) | In the WebAssembly build `exp` and `ln` come from Rust's own maths routines rather than the system library, so the synthetic future, cost of carry, fair basis and the gamma density (through the Greeks) may differ from the native build in the last place. The vectors are checked on the native build only. | Native build | open (new with the chain analytics port) |
+| history (`history-chunk-days`) | Download chunks: a chunk size of 0 never ended in Python (the cursor never moved), and a negative one walked back to `date.min` and raised `OverflowError` or never ended. Rust raises `ValueError("chunk_days must be at least 1")`. The chunk size is a whole number and the dates plain `date`s (a `datetime` raises `ValueError`). | Fail closed | open (new with the historical maths port) |
+| history (`history-weekly-zip`) | `ExpiryInfo.weekly()` raised `ValueError` from `zip(strict=True)` for two or more dated expiries, because the list of pairs is one shorter. Rust answers the rule it was written for: the first expiry, then each one at most 8 days after the previous. | The method's docstring | open (new with the historical maths port) |
+| history (`history-aggregate-plain-numbers`) | `aggregate_bars`: the highs, lows and volumes must be ints, floats or bools, ints within 128 bits; anything else (a `Decimal`, a NumPy number) raises `TypeError`, and an int volume total past 128 bits `OverflowError`. Python took anything `max`, `min` and `sum` take. An int or float subclass adds as the plain number, not by its own `__add__`. The stored bars are DuckDB doubles. | The bar store's types | open (new with the historical maths port) |
+| history (`history-plain-inputs`) | The interval choices take whole minutes (Python also spelt a float minute); download bars must carry text timestamps and downloads a text interval (Python compared and sorted any objects); the normaliser lower-cases a `str` subclass key as text rather than by its own `lower()`, and an interval that is not text is never intraday. | The provider contracts (JSON text) | open (new with the historical maths port) |
+| history (`history-manifest-plain-values`) | `build_history`: the mode, conflict policy and source status are compared as text (an object equal to `"single"` that is not a `str` is refused), and a priority item that is not text never matches a source. A session span with a fraction of a second never aligns, where Python's float `total_seconds()` rounds spans past about 285 years to whole seconds; an interval past 64 bits never aligns, as in Python. | The publication contract (JSON text) | open (new with the historical maths port) |
 
 ## Golden contracts
 

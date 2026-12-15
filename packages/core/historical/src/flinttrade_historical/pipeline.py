@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import duckdb
+import flinttrade_native
 
 from flinttrade_core import market_data
 from flinttrade_core.workspace import duckdb_path
@@ -122,34 +123,20 @@ def aggregate_bars(
     if not bars:
         return []
     seconds = market_data.bar_interval_seconds(interval)
-    groups: dict[datetime, list[tuple[datetime, dict[str, Any]]]] = {}
+    times: list[int] = []
     for bar in bars:
         at = market_data.parse_instant(bar["timestamp"])
         if at is None:
             raise ValueError(f"unreadable bar time {bar['timestamp']!r}")
-        groups.setdefault(market_data.bar_open(at, seconds, session_open), []).append((at, bar))
+        if not times:
+            # The session open is checked at the first bar, as the grid is.
+            market_data.bar_open(at, seconds, session_open)
+        times.append(market_data.micros(at))
     result = []
-    for opened in sorted(groups):
-        members = [bar for _, bar in sorted(groups[opened], key=lambda item: item[0])]
-        merged = _merge_group(members)
-        merged["timestamp"] = _bar_label(opened, members[0]["timestamp"])
+    for open_us, merged in flinttrade_native.history_aggregate(list(bars), times, seconds, session_open):
+        merged["timestamp"] = _bar_label(market_data.from_micros(open_us), merged["timestamp"])
         result.append(merged)
     return result
-
-
-def _merge_group(group: list[dict[str, Any]]) -> dict[str, Any]:
-    """Merge a group of bars into a single OHLCV bar."""
-    return {
-        "timestamp": group[0]["timestamp"],
-        "symbol": group[0].get("symbol", ""),
-        "exchange": group[0].get("exchange", ""),
-        "open": group[0]["open"],
-        "high": max(b["high"] for b in group),
-        "low": min(b["low"] for b in group),
-        "close": group[-1]["close"],
-        "volume": sum(b.get("volume", 0) or 0 for b in group),
-        "oi": group[-1].get("oi", 0) or 0,
-    }
 
 
 def _serialised(method):

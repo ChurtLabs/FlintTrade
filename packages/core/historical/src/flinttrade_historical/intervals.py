@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
+import flinttrade_native
+
 from flinttrade_gateway.brokers.native_factory import NATIVE_ADAPTER_SPECS
 
 
 def _interval_choices() -> dict[str, list[str]]:
-    choices = {}
-    for broker, spec in NATIVE_ADAPTER_SPECS.items():
-        capability = spec.capabilities
-        minutes = sorted(set(capability.historical_intraday_intervals_minutes))
-        intraday = [f"{minute // 60}h" if minute % 60 == 0 else f"{minute}m" for minute in minutes]
-        calendar = [value.lower() for value in capability.historical_calendar_intervals]
-        choices[broker] = list(dict.fromkeys(intraday + calendar))
-    return choices
+    # flinttrade-core spells the choices: intraday minutes sorted, whole
+    # hours as "Nh", then the calendar codes lower-cased, each once.
+    return {
+        broker: flinttrade_native.history_interval_choices(
+            list(spec.capabilities.historical_intraday_intervals_minutes),
+            list(spec.capabilities.historical_calendar_intervals),
+        )
+        for broker, spec in NATIVE_ADAPTER_SPECS.items()
+    }
 
 
 SUPPORTED_INTERVALS_PER_BROKER = _interval_choices()
@@ -32,11 +35,7 @@ def is_supported(broker: str, interval: str) -> bool:
 
 def get_common_intervals(brokers: list[str]) -> list[str]:
     """Preserve the first adapter's ordering while intersecting every declaration."""
-    if not brokers:
-        return []
-    first = get_intervals(brokers[0])
-    supported = [set(get_intervals(broker)) for broker in brokers[1:]]
-    return [interval for interval in first if all(interval in values for values in supported)]
+    return flinttrade_native.history_common_intervals([get_intervals(broker) for broker in brokers])
 
 
 def list_brokers() -> list[str]:
