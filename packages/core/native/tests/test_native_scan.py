@@ -117,7 +117,8 @@ def _evaluate(conditions: list[dict[str, Any]], bars: list[Any]) -> list[Any]:
 
 
 def test_every_binding_is_public() -> None:
-    names = sorted(n for n in dir(_native) if n.startswith("scan_"))
+    # The scan alerts' bindings (scan_alert_*) are covered by test_native_scan_alert.py.
+    names = sorted(n for n in dir(_native) if n.startswith("scan_") and not n.startswith("scan_alert_"))
     assert len(names) == 10
     assert all(n in native.__all__ and getattr(native, n) is getattr(_native, n) for n in names)
 

@@ -25,6 +25,8 @@ cbc = { version = "0.2.1", features = ["alloc", "block-padding"] }
 clap = { version = "4.6.10", features = ["derive"] }
 # The journal's pure rules: entry checks, tags, times and screenshot data URLs.
 flinttrade-core = { workspace = true }
+# The scan alerts' definition, which scan_alerts.db stores as JSON.
+flinttrade-automation = { workspace = true }
 # The DuckDB files and Parquet export: the same DuckDB release (2.0.1) as the
 # Python backend, built from source, with its Parquet reader and writer. No
 # default features, so nothing is downloaded at build time.

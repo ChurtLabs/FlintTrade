@@ -767,6 +767,7 @@ dependencies = [
  "rust_decimal",
  "serde",
  "serde_json",
+ "time",
 ]
 
 [[package]]
@@ -866,6 +867,7 @@ dependencies = [
  "cbc",
  "clap",
  "duckdb",
+ "flinttrade-automation",
  "flinttrade-core",
  "getrandom 0.4.4",
  "hmac",

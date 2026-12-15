@@ -212,6 +212,11 @@
   "sqlite_sequence": 0,
   "trades": 2
  },
+ "scan_alerts.db": {
+  "scan_alert_notified": 2,
+  "scan_alerts": 2,
+  "sqlite_sequence": 1
+ },
  "screener_cache.duckdb": {
   "stock_fundamentals": 3
  },

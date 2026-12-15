@@ -7,7 +7,9 @@
 //! every other database file the workspace holds: the SQLite ones
 //! ([`databases`]) and the DuckDB ones with the market data's Parquet export
 //! and import ([`duck`]). Each reads and writes the files today's Python code
-//! writes, unchanged.
+//! writes, unchanged. [`scan_alerts`] is the first database Rust owns from
+//! the start: the scan alerts' definitions and when each symbol last
+//! notified.
 //!
 //! Everything here works on the same files and locks as the Python backend,
 //! so the two can take turns on one workspace during the move.
@@ -18,6 +20,7 @@ pub mod duck;
 pub mod journal;
 pub mod lease;
 pub mod pyjson;
+pub mod scan_alerts;
 pub mod snapshot;
 pub mod sqlite;
 pub mod vault;
