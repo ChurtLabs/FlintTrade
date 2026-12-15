@@ -1,11 +1,12 @@
 //! The scalper's order panel. Demo only: fills are simulated in memory at
-//! the made-up market's price. It has no broker, no network and no link to
+//! the made-up market's price. Prices, quantities and the P&L are drawn in
+//! the numbers family; labels and buttons in the interface family. It has no broker, no network and no link to
 //! FlintTrade's order path.
 
 use flinttrade_core::{Decimal, codes::Side};
 use flinttrade_ui::{
     chart::decimal,
-    widgets::{Chip, side_button},
+    widgets::{Chip, numbers_family, side_button},
 };
 use flinttrade_view::{
     en_in,
@@ -178,6 +179,7 @@ impl Render for OrderPanel {
         let account = self.account.read(cx);
         let book = &account.book;
         let pnl = book.pnl(ltp);
+        let numbers = numbers_family(cx);
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let pnl_colour = match pnl.round_dp(2) {
@@ -190,7 +192,12 @@ impl Render for OrderPanel {
             .iter()
             .rev()
             .take(6)
-            .map(|fill| Label::new(fill_line(fill)).text_xs().text_color(muted))
+            .map(|fill| {
+                Label::new(fill_line(fill))
+                    .text_xs()
+                    .text_color(muted)
+                    .font_family(numbers.clone())
+            })
             .collect();
         let last_order = account.last_order.clone().map(|order| {
             v_flex()
@@ -202,7 +209,8 @@ impl Render for OrderPanel {
                         order.quantity, order.price, order.product
                     ))
                     .text_xs()
-                    .text_color(muted),
+                    .text_color(muted)
+                    .font_family(numbers.clone()),
                 )
                 .child(Label::new(order.mode_notice).text_xs().text_color(muted))
                 .child(
@@ -236,11 +244,16 @@ impl Render for OrderPanel {
                         .tooltip(words::mode_detail(MODE)),
                     ),
             )
-            .child(Label::new(en_in::rupees(ltp, 2)).text_xl())
+            .child(
+                Label::new(en_in::rupees(ltp, 2))
+                    .text_xl()
+                    .font_family(numbers.clone()),
+            )
             .child(Label::new(lots_label).text_xs().text_color(muted))
             .child(
                 div()
                     .flex_none()
+                    .font_family(numbers.clone())
                     .child(NumberInput::new(&self.lots_input).small()),
             )
             .child(
@@ -259,8 +272,17 @@ impl Render for OrderPanel {
                     .small()
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx))),
             )
-            .child(Label::new(position_line(book)).text_sm())
-            .child(Label::new(pnl_line(pnl)).text_sm().text_color(pnl_colour))
+            .child(
+                Label::new(position_line(book))
+                    .text_sm()
+                    .font_family(numbers.clone()),
+            )
+            .child(
+                Label::new(pnl_line(pnl))
+                    .text_sm()
+                    .text_color(pnl_colour)
+                    .font_family(numbers),
+            )
             .children(last_order)
             .children(fills)
             .child(div().flex_1())

@@ -1,5 +1,6 @@
 //! The desk's look as data: five colour themes, six text sizes, five link
-//! colours, the typefaces and the corner radii.
+//! colours, the typefaces with the interface and numbers choices, and the
+//! corner radii.
 //!
 //! The native desk paints with these values and the web client writes them
 //! out as CSS variables, so both clients share one set of numbers. Nothing
@@ -104,6 +105,52 @@ view_codes! {
         /// Not linked: the widget keeps its own instrument. The default.
         #[default]
         Unlinked => "none",
+    }
+}
+
+view_codes! {
+    /// The typeface for interface text: labels, headings, menus and buttons.
+    InterfaceFace, "interface_face" {
+        /// Barlow, which the desk ships. The default.
+        #[default]
+        Barlow => "barlow",
+        /// The operating system's own interface font.
+        System => "system",
+    }
+}
+
+view_codes! {
+    /// The typeface for numbers: prices, quantities, the option chain,
+    /// the order ticket and the chart's axes.
+    NumbersFace, "numbers_face" {
+        /// Geist Mono, which the desk ships. Every digit has the same width,
+        /// so columns of prices line up. The default.
+        #[default]
+        GeistMono => "geist_mono",
+        /// The operating system's own monospace font.
+        SystemMono => "system_mono",
+    }
+}
+
+impl InterfaceFace {
+    /// The family to draw with, or `None` for the system's own font.
+    #[must_use]
+    pub const fn family(self) -> Option<&'static str> {
+        match self {
+            Self::Barlow => Some(type_faces::BARLOW),
+            Self::System => None,
+        }
+    }
+}
+
+impl NumbersFace {
+    /// The family to draw with, or `None` for the system's own monospace font.
+    #[must_use]
+    pub const fn family(self) -> Option<&'static str> {
+        match self {
+            Self::GeistMono => Some(type_faces::GEIST_MONO),
+            Self::SystemMono => None,
+        }
     }
 }
 
@@ -674,12 +721,17 @@ pub const fn palette(theme: ThemeId, day: DayResult) -> Palette {
 ///
 /// All three are under the SIL Open Font License, so the app can ship them.
 pub mod type_faces {
+    /// Barlow's family name, as its font files name it.
+    pub const BARLOW: &str = "Barlow";
+    /// Geist Mono's family name, as its font files name it.
+    pub const GEIST_MONO: &str = "Geist Mono";
+
     /// Body text: labels, tables and menus.
-    pub const BODY: &[&str] = &["Barlow", "Roboto Flex"];
+    pub const BODY: &[&str] = &[BARLOW, "Roboto Flex"];
     /// Large figures: prices, the clock and headings.
-    pub const DISPLAY: &[&str] = &["Roboto Flex", "Barlow"];
+    pub const DISPLAY: &[&str] = &["Roboto Flex", BARLOW];
     /// Codes and anything that must line up character by character.
-    pub const MONO: &[&str] = &["Geist Mono"];
+    pub const MONO: &[&str] = &[GEIST_MONO];
 
     /// Regular body weight.
     pub const WEIGHT_NORMAL: u16 = 435;
@@ -725,6 +777,27 @@ mod tests {
         round_trip(ThemeId::ALL, ThemeId::code, ThemeId::from_code);
         round_trip(TextSize::ALL, TextSize::code, TextSize::from_code);
         round_trip(LinkColour::ALL, LinkColour::code, LinkColour::from_code);
+        round_trip(
+            InterfaceFace::ALL,
+            InterfaceFace::code,
+            InterfaceFace::from_code,
+        );
+        round_trip(NumbersFace::ALL, NumbersFace::code, NumbersFace::from_code);
+    }
+
+    #[test]
+    fn the_shipped_faces_are_the_defaults() {
+        assert_eq!(InterfaceFace::default(), InterfaceFace::Barlow);
+        assert_eq!(NumbersFace::default(), NumbersFace::GeistMono);
+        assert_eq!(InterfaceFace::Barlow.family(), Some("Barlow"));
+        assert_eq!(InterfaceFace::System.family(), None);
+        assert_eq!(NumbersFace::GeistMono.family(), Some("Geist Mono"));
+        assert_eq!(NumbersFace::SystemMono.family(), None);
+        // The fallback lists start with the faces the desk ships.
+        assert_eq!(type_faces::BODY[0], type_faces::BARLOW);
+        assert_eq!(type_faces::MONO[0], type_faces::GEIST_MONO);
+        assert_eq!(InterfaceFace::Barlow.code(), "barlow");
+        assert_eq!(NumbersFace::SystemMono.code(), "system_mono");
     }
 
     #[test]

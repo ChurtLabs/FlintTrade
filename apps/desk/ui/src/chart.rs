@@ -25,7 +25,7 @@ use gpui_kit::component::{
 use gpui_kit::*;
 use serde_json::{Value, json};
 
-use crate::colour::hsla;
+use crate::{colour::hsla, widgets::numbers_family};
 
 /// The price axis's width at the standard text size.
 const AXIS_W: f32 = 70.0;
@@ -466,6 +466,9 @@ impl Render for Chart {
         let hook = self.on_paint.clone();
         let tool = self.tool;
         let dim = self.colours.dim;
+        // The axes, tags and the overlay are figures: draw them in the
+        // numbers family. The tool buttons keep the interface family.
+        let numbers = numbers_family(cx);
 
         let tool_button =
             |id: &'static str, label: &'static str, t: Tool, cx: &mut Context<'_, Self>| {
@@ -518,17 +521,20 @@ impl Render for Chart {
                             })),
                     )
                     .child(div().flex_1())
-                    .children(
-                        self.overlay
-                            .clone()
-                            .map(|text| div().text_xs().text_color(dim).child(text)),
-                    ),
+                    .children(self.overlay.clone().map(|text| {
+                        div()
+                            .text_xs()
+                            .text_color(dim)
+                            .font_family(numbers.clone())
+                            .child(text)
+                    })),
             )
             .child(
                 div()
                     .id("chart-canvas")
                     .flex_1()
                     .w_full()
+                    .font_family(numbers)
                     .cursor(if tool == Tool::Pan {
                         CursorStyle::OpenHand
                     } else {

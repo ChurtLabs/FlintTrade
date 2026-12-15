@@ -38,6 +38,11 @@ tray-icon = { version = "=0.28.0", default-features = false, features = ["ksni"]
 zbus = { version = "=5.19.0", default-features = false, features = ["async-io"] }
 # GPUI's own warnings and errors, into the desk's log file.
 log = { version = "=0.4.35", default-features = false, features = ["std"] }
+# Tests only: read the bundled fonts the way GPUI's Linux text system does
+# (fontdb picks the face, skrifa reads its tables for cosmic-text), at the
+# versions it already uses.
+fontdb = { version = "=0.23.0", default-features = false, features = ["std"] }
+skrifa = { version = "=0.44.0", default-features = false, features = ["std"] }
 
 # The same lints as the root workspace.
 [workspace.lints.rust]
