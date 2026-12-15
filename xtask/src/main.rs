@@ -18,7 +18,7 @@ tasks:
   lint       rustfmt --check and clippy with warnings as errors
   test       run the tests with cargo-nextest
   supply     cargo-deny and cargo-audit
-  wasm       build flinttrade-core for wasm32-unknown-unknown
+  wasm       build flinttrade-core and flinttrade-view for wasm32-unknown-unknown
 ";
 
 fn main() -> ExitCode {
@@ -69,6 +69,8 @@ const WASM: &[&str] = &[
     "build",
     "-p",
     "flinttrade-core",
+    "-p",
+    "flinttrade-view",
     "--target",
     "wasm32-unknown-unknown",
     "--locked",

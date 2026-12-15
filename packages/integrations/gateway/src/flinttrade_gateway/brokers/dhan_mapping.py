@@ -11,7 +11,6 @@ from __future__ import annotations
 import decimal
 import json
 import math
-import struct
 import time
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
@@ -312,7 +311,7 @@ def _market_timestamp(value: object) -> str:
 def _num(value: Any, default: float = 0.0) -> float:
     try:
         return float(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return default
 
 
@@ -345,7 +344,7 @@ def _order_price(value: Any, *, field: str, allow_zero: bool = False) -> float:
     try:
         requested = Decimal(str(value))
         number = float(value)
-    except (InvalidOperation, ValueError, OverflowError):
+    except InvalidOperation, ValueError, OverflowError:
         raise DhanMappingError(f"Dhan {field} must be a finite price") from None
     if not math.isfinite(number) or number < 0 or (number == 0 and not allow_zero):
         raise DhanMappingError(f"Dhan {field} must be a finite {'non-negative' if allow_zero else 'positive'} price")
@@ -450,8 +449,9 @@ def _norm_amo_time(amo_time: Any) -> str:
 # ---------------------------------------------------------------------------
 
 
-def to_place_order_kwargs(order: Any, security_id: str, *, tag: str | None = None,
-                          contract: dict[str, Any] | None = None) -> dict[str, Any]:
+def to_place_order_kwargs(
+    order: Any, security_id: str, *, tag: str | None = None, contract: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """Translate a FlintTrade ``Order`` into ``dhanhq.place_order`` keyword args.
 
     ``security_id`` is resolved by the adapter (Dhan trades by numeric id, not
@@ -502,8 +502,9 @@ def to_place_order_kwargs(order: Any, security_id: str, *, tag: str | None = Non
         "product_type": PRODUCT_MAP[product],
         "price": _order_price(getattr(order, "price", 0), field="price", allow_zero=True),
         "trigger_price": _order_price(getattr(order, "trigger_price", 0), field="trigger_price", allow_zero=True),
-        "disclosed_quantity": _order_quantity(getattr(order, "disclosed_quantity", 0),
-                                              field="disclosed_quantity", allow_zero=True),
+        "disclosed_quantity": _order_quantity(
+            getattr(order, "disclosed_quantity", 0), field="disclosed_quantity", allow_zero=True
+        ),
         # The SDK defaults validity='DAY', so an IOC order would silently rest as
         # DAY unless we pass it through (orders.md "validity" param).
         "validity": _norm_place_validity(getattr(order, "validity", None)),
@@ -546,7 +547,7 @@ def validate_derivative_order(order: Any, security_id: str, contract: dict[str, 
     try:
         if date.fromisoformat(contract["expiry"]) <= today:
             raise ValueError
-    except (KeyError, ValueError, TypeError):
+    except KeyError, ValueError, TypeError:
         raise DhanMappingError("Dhan contract expired or expiry-session boundary unavailable") from None
     ptype = _norm_pricetype(getattr(order, "pricetype", "MARKET"))
     # NSE FAOP49677 (options); BSE 20230921-43 (derivatives).
@@ -568,18 +569,23 @@ def validate_derivative_order(order: Any, security_id: str, contract: dict[str, 
             raise ValueError
         if ptype in {"MARKET", "SLM"} and price != 0:
             raise ValueError
-        if ptype == "SL" and ((order.action.upper() == "BUY" and trigger > price)
-                               or (order.action.upper() == "SELL" and trigger < price)):
+        if ptype == "SL" and (
+            (order.action.upper() == "BUY" and trigger > price) or (order.action.upper() == "SELL" and trigger < price)
+        ):
             raise ValueError
         # BSE 20260114-28 applies to entry AND modification. 20260116-61
         # defers effectiveness to 2026-02-09; these are exchange constraints,
         # not operator stop distances or an inferred trading-session schedule.
-        if (ptype == "SL" and order.exchange == "BFO" and contract.get("instrument") == "OPTIDX"
-                and today >= date(2026, 2, 9)):
+        if (
+            ptype == "SL"
+            and order.exchange == "BFO"
+            and contract.get("instrument") == "OPTIDX"
+            and today >= date(2026, 2, 9)
+        ):
             permitted = Fraction(10) if trigger <= 50 else Fraction(trigger) / 5
             if abs(Fraction(price) - Fraction(trigger)) > permitted:
                 raise ValueError
-    except (BrokerReadResponseInvalid, ValueError):
+    except BrokerReadResponseInvalid, ValueError:
         raise DhanMappingError("Dhan price/trigger or independently evidenced tick unavailable/invalid") from None
 
 
@@ -745,8 +751,9 @@ def to_forever_kwargs(order: Any, security_id: str, *, tag: str | None = None) -
         "price": core["price"],
         "trigger_Price": trigger,
         "order_flag": "SINGLE",
-        "disclosed_quantity": _order_quantity(getattr(order, "disclosed_quantity", 0),
-                                              field="disclosed_quantity", allow_zero=True),
+        "disclosed_quantity": _order_quantity(
+            getattr(order, "disclosed_quantity", 0), field="disclosed_quantity", allow_zero=True
+        ),
         "validity": _norm_place_validity(getattr(order, "validity", None)),
     }
     second_leg = tuple(getattr(order, field, None) for field in ("price1", "trigger_price1", "quantity1"))
@@ -819,15 +826,19 @@ def from_dhan_margin(resp: Any) -> dict[str, Any]:
         raise BrokerReadResponseInvalid from None
     result = {"required_margin": total, "total_margin": total, "observation_kind": "estimate"}
     fields = {
-        "span_margin": "spanMargin", "exposure_margin": "exposureMargin",
-        "variable_margin": "variableMargin", "available_balance": "availableBalance",
-        "insufficient_balance": "insufficientBalance", "brokerage": "brokerage", "leverage": "leverage",
+        "span_margin": "spanMargin",
+        "exposure_margin": "exposureMargin",
+        "variable_margin": "variableMargin",
+        "available_balance": "availableBalance",
+        "insufficient_balance": "insufficientBalance",
+        "brokerage": "brokerage",
+        "leverage": "leverage",
     }
     for target, native in fields.items():
         _put_present(result, target, _observed_number(data, native))
-    result["broker_fields"] = _response_json_copy({
-        key: data[key] for key in ("totalMargin", "total_margin", *fields.values()) if key in data
-    })
+    result["broker_fields"] = _response_json_copy(
+        {key: data[key] for key in ("totalMargin", "total_margin", *fields.values()) if key in data}
+    )
     return result
 
 
@@ -840,16 +851,28 @@ def from_dhan_multi_margin(resp: Any) -> dict[str, Any]:
     inferred unit or arithmetic. No total/hedge formula or paid fee is derived.
     """
     data = _response_record(observation_data(resp), field="multi margin")
-    if any(key in data for key in ("clientId", "totalMargin", "spanMargin", "exposure",
-                                   "equityMargin", "foMargin", "commodity")):
+    if any(
+        key in data
+        for key in ("clientId", "totalMargin", "spanMargin", "exposure", "equityMargin", "foMargin", "commodity")
+    ):
         raise BrokerReadResponseInvalid from None
     total = _observed_number(data, "total_margin", required=True)
     if _response_decimal(total) < 0:
         raise BrokerReadResponseInvalid from None
-    fields = ("total_margin", "span_margin", "exposure_margin", "equity_margin",
-              "fo_margin", "commodity_margin", "hedge_benefit")
-    result = {"required_margin": total, "observation_kind": "estimate",
-              "provider_contract": "unverified_snake_case_observation"}
+    fields = (
+        "total_margin",
+        "span_margin",
+        "exposure_margin",
+        "equity_margin",
+        "fo_margin",
+        "commodity_margin",
+        "hedge_benefit",
+    )
+    result = {
+        "required_margin": total,
+        "observation_kind": "estimate",
+        "provider_contract": "unverified_snake_case_observation",
+    }
     for field in fields:
         _put_present(result, field, _observed_number(data, field))
     result["broker_fields"] = _response_json_copy(data)
@@ -882,12 +905,17 @@ class DhanStatementPage(list):
             not assert a terminal or complete history.
     """
 
-    def __init__(self, rows: list[dict], *, resource: str, from_date: str, to_date: str,
-                 account_id: str, page: int | None = None) -> None:
+    def __init__(
+        self, rows: list[dict], *, resource: str, from_date: str, to_date: str, account_id: str, page: int | None = None
+    ) -> None:
         super().__init__(rows)
         self.coverage: dict[str, Any] = {
-            "resource": resource, "from_date": from_date, "to_date": to_date,
-            "complete": False, "terminal": "undocumented", "broker_account_id": account_id,
+            "resource": resource,
+            "from_date": from_date,
+            "to_date": to_date,
+            "complete": False,
+            "terminal": "undocumented",
+            "broker_account_id": account_id,
         }
         if page is not None:
             self.coverage["page"] = page
@@ -904,15 +932,27 @@ def from_dhan_statement_list(resp: Any, *, allow_object: bool = False) -> list[d
     for row in rows:
         if not row:
             raise BrokerReadResponseInvalid from None
-        for key in ("debit", "credit", "runbal", "sebiTax", "stt", "brokerageCharges",
-                    "serviceTax", "exchangeTransactionCharges", "stampDuty"):
+        for key in (
+            "debit",
+            "credit",
+            "runbal",
+            "sebiTax",
+            "stt",
+            "brokerageCharges",
+            "serviceTax",
+            "exchangeTransactionCharges",
+            "stampDuty",
+        ):
             if key in row:
                 _response_decimal(row[key])
     return _response_json_copy(rows)
 
 
 def to_modify_order_kwargs(
-    order_id: str, changes: dict[str, Any], *, contract: dict[str, Any] | None = None,
+    order_id: str,
+    changes: dict[str, Any],
+    *,
+    contract: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Translate a replacement without fetching or guessing its contract.
 
@@ -953,8 +993,9 @@ def to_modify_order_kwargs(
         "quantity": _order_quantity(changes.get("quantity"), field="quantity"),
         "price": _order_price(changes.get("price", 0), field="price", allow_zero=True),
         "trigger_price": _order_price(changes.get("trigger_price", 0), field="trigger_price", allow_zero=True),
-        "disclosed_quantity": _order_quantity(changes.get("disclosed_quantity", 0),
-                                              field="disclosed_quantity", allow_zero=True),
+        "disclosed_quantity": _order_quantity(
+            changes.get("disclosed_quantity", 0), field="disclosed_quantity", allow_zero=True
+        ),
         "validity": _norm_place_validity(changes.get("validity")),
     }
 
@@ -1156,12 +1197,15 @@ def to_modify_super_order_kwargs(order_id: str, changes: dict[str, Any]) -> dict
         "leg_name": leg,
         "quantity": _order_quantity(changes["quantity"], field="quantity") if "quantity" in changes else 0,
         "price": edit_price("price", required=entry, allow_zero=ptype == "MARKET"),
-        "targetPrice": edit_price("target_price", "targetPrice", required=entry or leg == "TARGET_LEG",
-                                  allow_zero=entry),
-        "stopLossPrice": edit_price("stop_loss_price", "stopLossPrice", required=entry or leg == "STOP_LOSS_LEG",
-                                    allow_zero=entry),
-        "trailingJump": edit_price("trailing_jump", "trailingJump", required=entry or leg == "STOP_LOSS_LEG",
-                                   allow_zero=True),
+        "targetPrice": edit_price(
+            "target_price", "targetPrice", required=entry or leg == "TARGET_LEG", allow_zero=entry
+        ),
+        "stopLossPrice": edit_price(
+            "stop_loss_price", "stopLossPrice", required=entry or leg == "STOP_LOSS_LEG", allow_zero=entry
+        ),
+        "trailingJump": edit_price(
+            "trailing_jump", "trailingJump", required=entry or leg == "STOP_LOSS_LEG", allow_zero=True
+        ),
     }
 
 
@@ -1188,12 +1232,31 @@ def from_dhan_super_order(d: dict[str, Any]) -> dict[str, Any]:
             ("triggered_quantity", "triggeredQuantity"),
         ):
             _super_response_number(leg, *aliases)
-        for field in ("legName", "orderStatus", "orderId", "exchangeOrderId", "parentOrderId",
-                      "transactionType", "orderType"):
+        for field in (
+            "legName",
+            "orderStatus",
+            "orderId",
+            "exchangeOrderId",
+            "parentOrderId",
+            "transactionType",
+            "orderType",
+        ):
             _response_text(leg, field)
-        for field in ("totalQuatity", "remainingQuantity", "triggeredQuantity", "quantity", "filledQty", "tradedQty",
-                      "price", "triggerPrice", "trailingJump", "targetPrice", "stopLossPrice", "averageTradedPrice",
-                      "disclosedQuantity"):
+        for field in (
+            "totalQuatity",
+            "remainingQuantity",
+            "triggeredQuantity",
+            "quantity",
+            "filledQty",
+            "tradedQty",
+            "price",
+            "triggerPrice",
+            "trailingJump",
+            "targetPrice",
+            "stopLossPrice",
+            "averageTradedPrice",
+            "disclosedQuantity",
+        ):
             _response_number(leg, field)
     legs = [_response_json_copy(leg) for leg in legs]
     leg_details_valid = (
@@ -1222,7 +1285,9 @@ def from_dhan_super_order(d: dict[str, Any]) -> dict[str, Any]:
         "underlying": underlying,
     }
     for field, source in (
-        ("created_at", "createTime"), ("updated_at", "updateTime"), ("exchange_time", "exchangeTime"),
+        ("created_at", "createTime"),
+        ("updated_at", "updateTime"),
+        ("exchange_time", "exchangeTime"),
     ):
         _put_present(order, field, _response_text(d, source))
     if strike_price is not None:
@@ -1327,8 +1392,9 @@ def to_conditional_order_leg(order: Any, security_id: str) -> dict[str, Any]:
         "quantity": core["quantity"],
         "validity": str(getattr(order, "validity", "DAY") or "DAY").upper(),
         "price": str(core["price"]),
-        "discQuantity": str(_order_quantity(getattr(order, "disclosed_quantity", 0),
-                                             field="disclosed_quantity", allow_zero=True)),
+        "discQuantity": str(
+            _order_quantity(getattr(order, "disclosed_quantity", 0), field="disclosed_quantity", allow_zero=True)
+        ),
         "triggerPrice": str(_num(getattr(order, "trigger_price", 0))),
     }
 
@@ -1540,7 +1606,7 @@ def decode_order_update(message: Any) -> dict[str, Any] | None:
 
         try:
             message = json.loads(message)
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             return None
     if not isinstance(message, dict) or message.get("Type") != "order_alert":
         return None
@@ -1616,9 +1682,11 @@ def _option_contract_identity(d: dict[str, Any]) -> tuple[str, str, float | None
     if len(symbol_parts) >= 4 and symbol_parts[-1].upper() in {"CE", "PE"}:
         underlying = "-".join(symbol_parts[:-3])
     raw_strike = d.get("drvStrikePrice")
-    if (raw_strike is None or (type(raw_strike) is str and not raw_strike.strip())) and option_type and len(
-        symbol_parts
-    ) >= 3:
+    if (
+        (raw_strike is None or (type(raw_strike) is str and not raw_strike.strip()))
+        and option_type
+        and len(symbol_parts) >= 3
+    ):
         raw_strike = symbol_parts[-2]
     strike_price = None
     if raw_strike is not None and not (type(raw_strike) is str and not raw_strike.strip()):
@@ -1857,6 +1925,7 @@ def depth_from_feed(segment: str, security_id: str, feed: object) -> dict[str, A
     ``DhanHTTP._parse_response``. Missing ladders are never invented; explicit
     empty arrays and documented zero levels retain their original meaning.
     """
+
     def envelope(value: object) -> dict[str, Any]:
         record = _response_record(value, field="depth envelope")
         status = record.get("status")
@@ -1964,15 +2033,8 @@ def _leg(leg: dict[str, Any], side: str) -> dict[str, Any]:
 # Binary market feed (live tick stream)
 # ---------------------------------------------------------------------------
 
-# Dhan v2 binary feed response codes (first byte of each packet). 15/17 are the
-# subscription REQUEST codes which some feed builds echo back; the documented
-# RESPONSE codes (annexure.md "Feed Response Code") are 2 Ticker / 4 Quote /
-# 8 Full — both spellings are decoded.
-DHAN_FEED_TICKER = 15
-DHAN_FEED_QUOTE = 17
-DHAN_FEED_TICKER_RESP = 2
-DHAN_FEED_QUOTE_RESP = 4
-DHAN_FEED_FULL_RESP = 8
+# The binary feed itself (response codes, segments, packet layouts) is
+# decoded by the Rust core: ``flinttrade_core::brokers::dhan_feed``.
 
 # Subscribe-mode -> live-feed RequestCode (marketfeed.py constants: Ticker=15,
 # Quote=17, Full=21; v2 feed accepts exactly these three).
@@ -1991,10 +2053,6 @@ DHAN_DEPTH_BID = 41
 DHAN_DEPTH_ASK = 51
 DHAN_DEPTH_DISCONNECT = 50
 DHAN_DEPTH_LEVELS = (20, 200)
-# Depth header: int16 msg length, byte response code, byte segment, int32
-# security id, uint32 (sequence for 20-level; row count for 200-level).
-_DEPTH_HEADER = struct.Struct("<hBBiI")
-_DEPTH_ROW = struct.Struct("<dII")  # float64 price, uint32 quantity, uint32 orders
 
 
 def subscribe_mode_to_request_code(mode: str) -> int:
@@ -2011,135 +2069,28 @@ def subscribe_mode_to_request_code(mode: str) -> int:
     return code
 
 
-# Feed exchange-segment byte → canonical exchange.
-FEED_SEGMENT_TO_EXCHANGE = {
-    0: "NSE_INDEX",
-    1: "NSE",
-    2: "NFO",
-    3: "CDS",
-    4: "BSE",
-    5: "MCX",
-    7: "BCD",
-    8: "BFO",
-}
-
-
-def _decode_5_level_depth(blob: bytes) -> list[dict[str, Any]]:
-    """Decode the 100-byte 5-level depth block of a Full packet (<IIHHff x5)."""
-    packet = struct.Struct("<IIHHff")
-    depth: list[dict[str, Any]] = []
-    for i in range(5):
-        bid_qty, ask_qty, bid_orders, ask_orders, bid_price, ask_price = packet.unpack_from(blob, i * packet.size)
-        depth.append(
-            {
-                "bid_quantity": int(bid_qty),
-                "ask_quantity": int(ask_qty),
-                "bid_orders": int(bid_orders),
-                "ask_orders": int(ask_orders),
-                "bid_price": round(bid_price, 2),
-                "ask_price": round(ask_price, 2),
-            }
-        )
-    return depth
-
-
 def decode_dhan_tick(data: bytes) -> dict[str, Any] | None:
     """Decode one Dhan binary market-feed packet into a normalised tick dict.
 
-    Dhan streams a packed binary frame whose first byte is a response code.
-    The documented response codes (annexure.md) are 2 = Ticker, 4 = Quote,
-    8 = Full; the subscription request-code spellings 15/17 are accepted too.
-    The header is ``<BHBIf`` = code, message-length, exchange-segment,
-    security-id, LTP. Returns None for short or unrecognised packets.
+    The Rust core reads the packet: the response codes 2/4/8 (Ticker, Quote,
+    Full) and the request-code spellings 15/17. It answers None for a short or
+    unrecognised packet, and for one whose price is not a finite decimal.
     """
-    if data is None or len(data) < 16:
+    if not data:
         return None
-    code = struct.unpack_from("<B", data, 0)[0]
-    if code in (DHAN_FEED_TICKER, DHAN_FEED_TICKER_RESP):
-        _, _, seg, security_id, ltp, _ltt = struct.unpack_from("<BHBIfI", data, 0)
-        return {
-            "code": code,
-            "security_id": str(security_id),
-            "exchange": FEED_SEGMENT_TO_EXCHANGE.get(seg, ""),
-            "ltp": round(ltp, 2),
-        }
-    if code in (DHAN_FEED_QUOTE, DHAN_FEED_QUOTE_RESP) and len(data) >= 50:
-        fields = struct.unpack_from("<BHBIfHIfIIIffff", data, 0)
-        # 0 code, 1 msglen, 2 seg, 3 security_id, 4 ltp, 5 ltq, 6 ltt, 7 atp,
-        # 8 volume, 9 total_sell_qty, 10 total_buy_qty, 11 open, 12 close, 13 high, 14 low
-        return {
-            "code": code,
-            "security_id": str(fields[3]),
-            "exchange": FEED_SEGMENT_TO_EXCHANGE.get(fields[2], ""),
-            "ltp": round(fields[4], 2),
-            "volume": int(fields[8]),
-            "open": round(fields[11], 2),
-            "close": round(fields[12], 2),
-            "high": round(fields[13], 2),
-            "low": round(fields[14], 2),
-        }
-    if code == DHAN_FEED_FULL_RESP and len(data) >= 162:
-        f = struct.unpack_from("<BHBIfHIfIIIIIIffff100s", data, 0)
-        # 0 code, 1 msglen, 2 seg, 3 security_id, 4 ltp, 5 ltq, 6 ltt, 7 atp,
-        # 8 volume, 9 sell_qty, 10 buy_qty, 11 oi, 12 oi_high, 13 oi_low,
-        # 14 open, 15 close, 16 high, 17 low, 18 depth-blob (5 levels)
-        return {
-            "code": code,
-            "security_id": str(f[3]),
-            "exchange": FEED_SEGMENT_TO_EXCHANGE.get(f[2], ""),
-            "ltp": round(f[4], 2),
-            "volume": int(f[8]),
-            "oi": int(f[11]),
-            "open": round(f[14], 2),
-            "close": round(f[15], 2),
-            "high": round(f[16], 2),
-            "low": round(f[17], 2),
-            "depth": _decode_5_level_depth(f[18]),
-        }
-    return None
+    return flinttrade_native.dhan_decode_tick(bytes(data))
 
 
 def iter_dhan_depth_messages(data: bytes) -> list[dict[str, Any]]:
     """Decode a 20/200-level depth WebSocket frame into per-side messages.
 
-    A frame may concatenate several messages; each starts with the 12-byte
-    header ``<hBBiI`` (message length, response code 41 = Bid / 51 = Ask,
-    exchange segment, security id, sequence/row count) followed by
-    ``<dII`` rows (price float64, quantity uint32, orders uint32) — the layout
-    decoded by the pinned SDK's ``fulldepth.py``. Unknown codes and truncated
-    trailers are skipped, never raised.
+    A frame may hold several messages (41 = bid, 51 = ask); the Rust core
+    skips unknown codes and truncated trailers, and drops a message whose
+    price is not a finite decimal, never raising.
     """
-    out: list[dict[str, Any]] = []
     if not data:
-        return out
-    offset = 0
-    while offset + _DEPTH_HEADER.size <= len(data):
-        msg_length, msg_code, seg, security_id, n_rows = _DEPTH_HEADER.unpack_from(data, offset)
-        if msg_length <= 0 or offset + msg_length > len(data):
-            break
-        if msg_code in (DHAN_DEPTH_BID, DHAN_DEPTH_ASK):
-            body = data[offset + _DEPTH_HEADER.size : offset + msg_length]
-            max_rows = min(len(body) // _DEPTH_ROW.size, 200)
-            levels = [
-                {
-                    "price": _DEPTH_ROW.unpack_from(body, i * _DEPTH_ROW.size)[0],
-                    "quantity": int(_DEPTH_ROW.unpack_from(body, i * _DEPTH_ROW.size)[1]),
-                    "orders": int(_DEPTH_ROW.unpack_from(body, i * _DEPTH_ROW.size)[2]),
-                }
-                for i in range(max_rows)
-            ]
-            out.append(
-                {
-                    "code": int(msg_code),
-                    "side": "bid" if msg_code == DHAN_DEPTH_BID else "ask",
-                    "security_id": str(security_id),
-                    "exchange": FEED_SEGMENT_TO_EXCHANGE.get(seg, ""),
-                    "rows": int(n_rows),
-                    "depth": levels,
-                }
-            )
-        offset += msg_length
-    return out
+        return []
+    return flinttrade_native.dhan_decode_depth(bytes(data))
 
 
 # ---------------------------------------------------------------------------
@@ -2150,6 +2101,7 @@ SCRIP_MASTER_URLS = {
     "compact": "https://images.dhan.co/api-data/api-scrip-master.csv",
     "detailed": "https://images.dhan.co/api-data/api-scrip-master-detailed.csv",
 }
+
 
 def _scrip_exchange(exchange_id: str, segment: str) -> str | None:
     """Canonical exchange for a scrip-master (EXCH_ID, SEGMENT letter), or ``None``.
@@ -2203,11 +2155,7 @@ def _scrip_security_identity(row: dict[str, Any], security_id: str, exchange: st
     option_type = option_type or inferred_option_type
     raw_strike = _scrip_field(row, "SEM_STRIKE_PRICE", "STRIKE_PRICE")
     strike_price: float | str = (
-        _num(raw_strike)
-        if raw_strike
-        else inferred_strike
-        if option_type and inferred_strike is not None
-        else ""
+        _num(raw_strike) if raw_strike else inferred_strike if option_type and inferred_strike is not None else ""
     )
     underlying = _scrip_field(row, "UNDERLYING_SYMBOL")
     if option_type and not underlying:
@@ -2239,8 +2187,12 @@ class _ScripMasterSecurityResolver:
         self,
         forward: dict[tuple[str, str], str],
         reverse: dict[tuple[str, str], dict[str, Any]],
-        *, raw: dict[tuple[str, str], dict[str, Any]], source_revision: str | None,
-        observed_at: float | None, valid_until: float | None, clock: Callable[[], float],
+        *,
+        raw: dict[tuple[str, str], dict[str, Any]],
+        source_revision: str | None,
+        observed_at: float | None,
+        valid_until: float | None,
+        clock: Callable[[], float],
         tick_rules: dict[tuple[str, str], dict[str, Any]],
     ) -> None:
         self._forward = forward
@@ -2263,7 +2215,7 @@ class _ScripMasterSecurityResolver:
             end = _response_decimal(self._valid_until)
             if not start <= now < end:
                 raise ValueError
-        except (BrokerReadResponseInvalid, ValueError):
+        except BrokerReadResponseInvalid, ValueError:
             raise DhanMappingError("Dhan contract snapshot is unversioned, stale or future-dated") from None
 
     def contract(self, symbol: str, exchange: str) -> dict[str, Any]:
@@ -2291,12 +2243,20 @@ class _ScripMasterSecurityResolver:
         expiry = _normalise_scrip_expiry(expiry)
         lot = _order_quantity(field("SEM_LOT_UNITS", "LOT_SIZE"), field="lot_size")
         result = {
-            "broker_id": "dhan", "security_id": security_id,
+            "broker_id": "dhan",
+            "security_id": security_id,
             "symbol": field("SEM_TRADING_SYMBOL", "TRADING_SYMBOL"),
-            "exchange": exchange, "exchange_segment": to_dhan_segment(exchange), "instrument": instrument,
-            "expiry": expiry, "lot_size": lot, "raw_tick_size": field("SEM_TICK_SIZE", "TICK_SIZE", required=False),
-            "tick_size": None, "tick_scale": "unavailable", "source_revision": self._source_revision,
-            "observed_at": self._observed_at, "valid_until": self._valid_until,
+            "exchange": exchange,
+            "exchange_segment": to_dhan_segment(exchange),
+            "instrument": instrument,
+            "expiry": expiry,
+            "lot_size": lot,
+            "raw_tick_size": field("SEM_TICK_SIZE", "TICK_SIZE", required=False),
+            "tick_size": None,
+            "tick_scale": "unavailable",
+            "source_revision": self._source_revision,
+            "observed_at": self._observed_at,
+            "valid_until": self._valid_until,
         }
         if exchange in {"NFO", "BFO"}:
             if not expiry:
@@ -2311,27 +2271,31 @@ class _ScripMasterSecurityResolver:
                 try:
                     if _response_decimal(strike) <= 0:
                         raise ValueError
-                except (BrokerReadResponseInvalid, ValueError):
+                except BrokerReadResponseInvalid, ValueError:
                     raise DhanMappingError("Dhan option strike invalid") from None
                 result.update(option_type={"CALL": "CE", "PUT": "PE"}.get(right, right), strike_price=strike)
                 parts = result["symbol"].split("-")
                 if len(parts) >= 4 and parts[-1] in {"CE", "PE"}:
                     try:
-                        if (parts[-1] != result["option_type"]
-                                or _response_decimal(parts[-2]) != _response_decimal(strike)):
+                        if parts[-1] != result["option_type"] or _response_decimal(parts[-2]) != _response_decimal(
+                            strike
+                        ):
                             raise ValueError
-                    except (BrokerReadResponseInvalid, ValueError):
+                    except BrokerReadResponseInvalid, ValueError:
                         raise DhanMappingError("Dhan contract symbol contradicts native right/strike") from None
             result["underlying"] = field("UNDERLYING_SYMBOL") if "UNDERLYING_SYMBOL" in row else field("SM_SYMBOL_NAME")
             result["underlying_security_id"] = field("UNDERLYING_SECURITY_ID", required=False)
         rule = self._tick_rules.get((security_id, exchange))
         if rule is not None:
             try:
-                if (rule.get("source_kind") != "exchange_rule"
-                        or rule.get("contract_source_revision") != self._source_revision):
+                if (
+                    rule.get("source_kind") != "exchange_rule"
+                    or rule.get("contract_source_revision") != self._source_revision
+                ):
                     raise ValueError
-                if any(type(rule.get(key)) is not str or not rule[key].strip()
-                       for key in ("source_revision", "source_url")):
+                if any(
+                    type(rule.get(key)) is not str or not rule[key].strip() for key in ("source_revision", "source_url")
+                ):
                     raise ValueError
                 if not (
                     _response_decimal(rule.get("observed_at"))
@@ -2341,7 +2305,7 @@ class _ScripMasterSecurityResolver:
                     raise ValueError
                 if _response_decimal(rule.get("tick_size")) <= 0:
                     raise ValueError
-            except (BrokerReadResponseInvalid, ValueError):
+            except BrokerReadResponseInvalid, ValueError:
                 raise DhanMappingError("Dhan independently sourced tick rule is invalid or stale") from None
             result["tick_size"] = str(rule["tick_size"])
             result["tick_rule"] = _response_json_copy(rule)
@@ -2390,9 +2354,7 @@ class _ScripMasterSecurityResolver:
         try:
             return dict(self._reverse[key])
         except KeyError as exc:
-            raise DhanMappingError(
-                f"Scrip master has no instrument for security_id {security_id}/{exchange}"
-            ) from exc
+            raise DhanMappingError(f"Scrip master has no instrument for security_id {security_id}/{exchange}") from exc
 
 
 def reverse_security_id(
@@ -2444,8 +2406,11 @@ def reverse_security_id(
 
 
 def build_security_resolver(
-    rows: list[dict[str, Any]], *, source_revision: str | None = None,
-    observed_at: float | None = None, valid_until: float | None = None,
+    rows: list[dict[str, Any]],
+    *,
+    source_revision: str | None = None,
+    observed_at: float | None = None,
+    valid_until: float | None = None,
     clock: Callable[[], float] = time.time,
     tick_rules: dict[tuple[str, str], dict[str, Any]] | None = None,
 ) -> _ScripMasterSecurityResolver:
@@ -2488,8 +2453,11 @@ def build_security_resolver(
         row = _response_json_copy(row)
         if source_revision is not None:
             ids = [row[key] for key in ("SEM_SMST_SECURITY_ID", "SECURITY_ID") if key in row]
-            if (not ids or any(type(value) is not str or not value or value != value.strip() for value in ids)
-                    or any(value != ids[0] for value in ids)):
+            if (
+                not ids
+                or any(type(value) is not str or not value or value != value.strip() for value in ids)
+                or any(value != ids[0] for value in ids)
+            ):
                 raise DhanMappingError("Dhan versioned security ID columns are missing or conflicting")
             sec_id = ids[0]
         else:
@@ -2528,8 +2496,13 @@ def build_security_resolver(
                     index.pop(key, None)
                     ambiguous_forward_keys.add(key)
     return _ScripMasterSecurityResolver(
-        index, reverse_index, raw=raw_index, source_revision=source_revision,
-        observed_at=observed_at, valid_until=valid_until, clock=clock,
+        index,
+        reverse_index,
+        raw=raw_index,
+        source_revision=source_revision,
+        observed_at=observed_at,
+        valid_until=valid_until,
+        clock=clock,
         tick_rules={key: _response_json_copy(rule) for key, rule in (tick_rules or {}).items()},
     )
 

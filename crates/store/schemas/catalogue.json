@@ -1,0 +1,4798 @@
+{
+ "files": [
+  {
+   "path": "action_center.duckdb",
+   "sample": "action_center.duckdb",
+   "engine": "duckdb",
+   "owner": "flinttrade_engine.action_center.PendingOrderQueue",
+   "opener": "duckdb",
+   "pragmas": {},
+   "markers": [],
+   "schema": [
+    [
+     "approval_requests",
+     "id",
+     "VARCHAR",
+     1
+    ],
+    [
+     "approval_requests",
+     "order_params",
+     "VARCHAR",
+     2
+    ],
+    [
+     "approval_requests",
+     "reason",
+     "VARCHAR",
+     3
+    ],
+    [
+     "approval_requests",
+     "created_at",
+     "VARCHAR",
+     4
+    ],
+    [
+     "approval_requests",
+     "expires_at",
+     "VARCHAR",
+     5
+    ],
+    [
+     "approval_requests",
+     "status",
+     "VARCHAR",
+     6
+    ],
+    [
+     "approval_requests",
+     "rejection_reason",
+     "VARCHAR",
+     7
+    ],
+    [
+     "approval_requests",
+     "adapter_id",
+     "VARCHAR",
+     8
+    ],
+    [
+     "approval_requests",
+     "account_id",
+     "VARCHAR",
+     9
+    ],
+    [
+     "approval_requests",
+     "source",
+     "VARCHAR",
+     10
+    ],
+    [
+     "approval_requests",
+     "intent_type",
+     "VARCHAR",
+     11
+    ],
+    [
+     "approval_requests",
+     "producer_ref",
+     "VARCHAR",
+     12
+    ],
+    [
+     "approval_requests",
+     "intent_context",
+     "VARCHAR",
+     13
+    ],
+    [
+     "approval_requests",
+     "resolved_at",
+     "VARCHAR",
+     14
+    ],
+    [
+     "approval_requests",
+     "broker_order_id",
+     "VARCHAR",
+     15
+    ],
+    [
+     "approval_requests",
+     "failure_reason",
+     "VARCHAR",
+     16
+    ],
+    [
+     "approval_requests",
+     "outcome_uncertain",
+     "BOOLEAN",
+     17
+    ]
+   ],
+   "sequences": [],
+   "indexes": []
+  },
+  {
+   "path": "activity.db",
+   "sample": "activity.db",
+   "engine": "sqlite",
+   "owner": "flinttrade_data.activity_log.ActivityLog",
+   "opener": "open_sqlite",
+   "pragmas": {
+    "journal_mode": "WAL",
+    "synchronous": "NORMAL",
+    "foreign_keys": "ON",
+    "busy_timeout": 5000
+   },
+   "markers": [],
+   "user_version": 0,
+   "schema": [
+    [
+     "table",
+     "active_sessions",
+     "active_sessions",
+     "CREATE TABLE active_sessions (\n    session_id  TEXT PRIMARY KEY,\n    user_id     TEXT NOT NULL,\n    ip          TEXT NOT NULL,\n    user_agent  TEXT,\n    device_id   TEXT,\n    created_at  TEXT NOT NULL,\n    last_active TEXT NOT NULL,\n    ended_at    TEXT\n)"
+    ],
+    [
+     "table",
+     "activity_log",
+     "activity_log",
+     "CREATE TABLE activity_log (\n    log_id      TEXT PRIMARY KEY,\n    timestamp   TEXT NOT NULL,\n    action      TEXT NOT NULL,\n    user        TEXT NOT NULL,\n    ip          TEXT,\n    details     TEXT NOT NULL,\n    source      TEXT\n)"
+    ],
+    [
+     "index",
+     "idx_activity_action",
+     "activity_log",
+     "CREATE INDEX idx_activity_action ON activity_log(action)"
+    ],
+    [
+     "index",
+     "idx_activity_source",
+     "activity_log",
+     "CREATE INDEX idx_activity_source ON activity_log(source)"
+    ],
+    [
+     "index",
+     "idx_activity_ts",
+     "activity_log",
+     "CREATE INDEX idx_activity_ts     ON activity_log(timestamp)"
+    ],
+    [
+     "index",
+     "idx_activity_user",
+     "activity_log",
+     "CREATE INDEX idx_activity_user   ON activity_log(user)"
+    ],
+    [
+     "index",
+     "idx_login_ip",
+     "login_activity",
+     "CREATE INDEX idx_login_ip        ON login_activity(ip)"
+    ],
+    [
+     "index",
+     "idx_login_success",
+     "login_activity",
+     "CREATE INDEX idx_login_success   ON login_activity(success)"
+    ],
+    [
+     "index",
+     "idx_login_ts",
+     "login_activity",
+     "CREATE INDEX idx_login_ts        ON login_activity(timestamp)"
+    ],
+    [
+     "index",
+     "idx_login_user",
+     "login_activity",
+     "CREATE INDEX idx_login_user      ON login_activity(user_id)"
+    ],
+    [
+     "index",
+     "idx_sess_active",
+     "active_sessions",
+     "CREATE INDEX idx_sess_active  ON active_sessions(last_active)"
+    ],
+    [
+     "index",
+     "idx_sess_ended",
+     "active_sessions",
+     "CREATE INDEX idx_sess_ended   ON active_sessions(ended_at)"
+    ],
+    [
+     "index",
+     "idx_sess_user",
+     "active_sessions",
+     "CREATE INDEX idx_sess_user    ON active_sessions(user_id)"
+    ],
+    [
+     "table",
+     "login_activity",
+     "login_activity",
+     "CREATE TABLE login_activity (\n    event_id    TEXT PRIMARY KEY,\n    timestamp   TEXT NOT NULL,\n    user_id     TEXT NOT NULL,\n    ip          TEXT NOT NULL,\n    user_agent  TEXT,\n    success     INTEGER NOT NULL,\n    failure_reason TEXT\n)"
+    ],
+    [
+     "index",
+     "sqlite_autoindex_active_sessions_1",
+     "active_sessions",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_activity_log_1",
+     "activity_log",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_login_activity_1",
+     "login_activity",
+     null
+    ]
+   ]
+  },
+  {
+   "path": "ai_sessions.sqlite",
+   "sample": "ai_sessions.sqlite",
+   "engine": "sqlite",
+   "owner": "flinttrade_ai.session_store.AiSessionStore",
+   "opener": "plain_sqlite",
+   "pragmas": {
+    "journal_mode": null,
+    "synchronous": null,
+    "foreign_keys": "ON",
+    "busy_timeout": 5000
+   },
+   "markers": [],
+   "user_version": 1,
+   "schema": [
+    [
+     "index",
+     "idx_messages_session",
+     "messages",
+     "CREATE INDEX idx_messages_session ON messages (session_id)"
+    ],
+    [
+     "index",
+     "idx_sessions_last_at",
+     "sessions",
+     "CREATE INDEX idx_sessions_last_at ON sessions (last_at)"
+    ],
+    [
+     "table",
+     "messages",
+     "messages",
+     "CREATE TABLE messages (\n        id         TEXT PRIMARY KEY,\n        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,\n        role       TEXT NOT NULL,\n        content    TEXT NOT NULL,\n        created_at TEXT NOT NULL\n    )"
+    ],
+    [
+     "trigger",
+     "messages_ad",
+     "messages",
+     "CREATE TRIGGER messages_ad AFTER DELETE ON messages BEGIN\n        DELETE FROM messages_fts WHERE rowid = old.rowid;\n    END"
+    ],
+    [
+     "trigger",
+     "messages_ai",
+     "messages",
+     "CREATE TRIGGER messages_ai AFTER INSERT ON messages BEGIN\n        INSERT INTO messages_fts(rowid, id, session_id, content)\n        VALUES (new.rowid, new.id, new.session_id, new.content);\n    END"
+    ],
+    [
+     "table",
+     "messages_fts",
+     "messages_fts",
+     "CREATE VIRTUAL TABLE messages_fts\n    USING fts5(id UNINDEXED, session_id UNINDEXED, content)"
+    ],
+    [
+     "table",
+     "messages_fts_config",
+     "messages_fts_config",
+     "CREATE TABLE 'messages_fts_config'(k PRIMARY KEY, v) WITHOUT ROWID"
+    ],
+    [
+     "table",
+     "messages_fts_content",
+     "messages_fts_content",
+     "CREATE TABLE 'messages_fts_content'(id INTEGER PRIMARY KEY, c0, c1, c2)"
+    ],
+    [
+     "table",
+     "messages_fts_data",
+     "messages_fts_data",
+     "CREATE TABLE 'messages_fts_data'(id INTEGER PRIMARY KEY, block BLOB)"
+    ],
+    [
+     "table",
+     "messages_fts_docsize",
+     "messages_fts_docsize",
+     "CREATE TABLE 'messages_fts_docsize'(id INTEGER PRIMARY KEY, sz BLOB)"
+    ],
+    [
+     "table",
+     "messages_fts_idx",
+     "messages_fts_idx",
+     "CREATE TABLE 'messages_fts_idx'(segid, term, pgno, PRIMARY KEY(segid, term)) WITHOUT ROWID"
+    ],
+    [
+     "table",
+     "sessions",
+     "sessions",
+     "CREATE TABLE sessions (\n        id         TEXT PRIMARY KEY,\n        surface    TEXT NOT NULL,\n        title      TEXT NOT NULL,\n        started_at TEXT NOT NULL,\n        last_at    TEXT NOT NULL\n    )"
+    ],
+    [
+     "index",
+     "sqlite_autoindex_messages_1",
+     "messages",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_sessions_1",
+     "sessions",
+     null
+    ]
+   ]
+  },
+  {
+   "path": "api_analyzer.duckdb",
+   "sample": "api_analyzer.duckdb",
+   "engine": "duckdb",
+   "owner": "flinttrade_core.api_analyzer.APIAnalyzer",
+   "opener": "duckdb",
+   "pragmas": {},
+   "markers": [],
+   "schema": [
+    [
+     "api_calls",
+     "call_id",
+     "VARCHAR",
+     1
+    ],
+    [
+     "api_calls",
+     "timestamp",
+     "TIMESTAMP",
+     2
+    ],
+    [
+     "api_calls",
+     "route",
+     "VARCHAR",
+     3
+    ],
+    [
+     "api_calls",
+     "method",
+     "VARCHAR",
+     4
+    ],
+    [
+     "api_calls",
+     "request_body",
+     "VARCHAR",
+     5
+    ],
+    [
+     "api_calls",
+     "response_status",
+     "INTEGER",
+     6
+    ],
+    [
+     "api_calls",
+     "response_body",
+     "VARCHAR",
+     7
+    ],
+    [
+     "api_calls",
+     "duration_ms",
+     "DOUBLE",
+     8
+    ],
+    [
+     "api_calls",
+     "user_id",
+     "VARCHAR",
+     9
+    ]
+   ],
+   "sequences": [],
+   "indexes": [
+    [
+     "idx_apicalls_route",
+     "api_calls",
+     "CREATE INDEX idx_apicalls_route ON api_calls(route);"
+    ],
+    [
+     "idx_apicalls_status",
+     "api_calls",
+     "CREATE INDEX idx_apicalls_status ON api_calls(response_status);"
+    ],
+    [
+     "idx_apicalls_ts",
+     "api_calls",
+     "CREATE INDEX idx_apicalls_ts ON api_calls(\"timestamp\");"
+    ]
+   ]
+  },
+  {
+   "path": "artifact-adoptions.sqlite",
+   "sample": "artifact-adoptions.sqlite",
+   "engine": "sqlite",
+   "owner": "flinttrade_core.artifact_activation.ArtifactActivation",
+   "opener": "model_evidence",
+   "pragmas": {
+    "journal_mode": "WAL",
+    "synchronous": "FULL",
+    "foreign_keys": "ON",
+    "busy_timeout": 5000
+   },
+   "markers": [
+    "artifact-adoptions.sqlite.authority.json"
+   ],
+   "user_version": 0,
+   "schema": [
+    [
+     "table",
+     "events",
+     "events",
+     "CREATE TABLE events(seq INTEGER PRIMARY KEY, transition_id TEXT NOT NULL, body TEXT NOT NULL)"
+    ],
+    [
+     "table",
+     "model_authority",
+     "model_authority",
+     "CREATE TABLE model_authority(id TEXT PRIMARY KEY)"
+    ],
+    [
+     "index",
+     "sqlite_autoindex_model_authority_1",
+     "model_authority",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_transitions_1",
+     "transitions",
+     null
+    ],
+    [
+     "table",
+     "transitions",
+     "transitions",
+     "CREATE TABLE transitions(id TEXT PRIMARY KEY, request TEXT NOT NULL)"
+    ]
+   ]
+  },
+  {
+   "path": "auth.db",
+   "sample": "auth.db",
+   "engine": "sqlite",
+   "owner": "flinttrade_core.auth_service.AuthService",
+   "opener": "open_sqlite",
+   "pragmas": {
+    "journal_mode": "WAL",
+    "synchronous": "FULL",
+    "foreign_keys": "ON",
+    "busy_timeout": 5000
+   },
+   "markers": [],
+   "user_version": 0,
+   "schema": [
+    [
+     "table",
+     "account",
+     "account",
+     "CREATE TABLE account (\n                id INTEGER PRIMARY KEY CHECK (id = 1),\n                username TEXT NOT NULL,\n                email TEXT NOT NULL,\n                password_hash TEXT NOT NULL,\n                pin_hash TEXT NOT NULL,\n                totp_secret_encrypted BLOB NOT NULL,\n                totp_salt BLOB NOT NULL,\n                totp_enabled INTEGER NOT NULL DEFAULT 0,\n                created_at TEXT NOT NULL,\n                password_changed_at REAL NOT NULL DEFAULT 0\n            , setup_finished INTEGER NOT NULL DEFAULT 0, setup_vault_presecured INTEGER)"
+    ],
+    [
+     "index",
+     "account_one_operator",
+     "account",
+     "CREATE UNIQUE INDEX account_one_operator ON account ((1))"
+    ],
+    [
+     "table",
+     "account_session",
+     "account_session",
+     "CREATE TABLE account_session (\n                id INTEGER PRIMARY KEY CHECK (id = 1),\n                operator_id TEXT NOT NULL,\n                epoch INTEGER NOT NULL\n            )"
+    ],
+    [
+     "table",
+     "backup_codes",
+     "backup_codes",
+     "CREATE TABLE backup_codes (\n                code_hash TEXT PRIMARY KEY,\n                used INTEGER DEFAULT 0\n            )"
+    ],
+    [
+     "table",
+     "login_attempts",
+     "login_attempts",
+     "CREATE TABLE login_attempts (\n                id INTEGER PRIMARY KEY AUTOINCREMENT,\n                timestamp REAL NOT NULL,\n                success INTEGER NOT NULL\n            )"
+    ],
+    [
+     "index",
+     "sqlite_autoindex_backup_codes_1",
+     "backup_codes",
+     null
+    ],
+    [
+     "table",
+     "sqlite_sequence",
+     "sqlite_sequence",
+     "CREATE TABLE sqlite_sequence(name,seq)"
+    ]
+   ]
+  },
+  {
+   "path": "auth_state.sqlite",
+   "sample": "auth_state.sqlite",
+   "engine": "sqlite",
+   "owner": "flinttrade_core.auth_state.AuthState",
+   "opener": "authority",
+   "pragmas": {
+    "journal_mode": "WAL",
+    "synchronous": "FULL",
+    "foreign_keys": null,
+    "busy_timeout": 5000
+   },
+   "markers": [
+    ".auth_state.sqlite.authority"
+   ],
+   "user_version": 0,
+   "schema": [
+    [
+     "index",
+     "idx_otp_email",
+     "otp_requests",
+     "CREATE INDEX idx_otp_email ON otp_requests (email, ts)"
+    ],
+    [
+     "index",
+     "idx_rl_key",
+     "rate_limit_events",
+     "CREATE INDEX idx_rl_key ON rate_limit_events (endpoint, ip, ts)"
+    ],
+    [
+     "table",
+     "otp_requests",
+     "otp_requests",
+     "CREATE TABLE otp_requests (\n    email VARCHAR NOT NULL,\n    ts    DOUBLE NOT NULL\n)"
+    ],
+    [
+     "table",
+     "rate_limit_events",
+     "rate_limit_events",
+     "CREATE TABLE rate_limit_events (\n    endpoint  VARCHAR NOT NULL,\n    ip        VARCHAR NOT NULL,\n    ts        DOUBLE NOT NULL\n)"
+    ],
+    [
+     "table",
+     "revoked_jtis",
+     "revoked_jtis",
+     "CREATE TABLE revoked_jtis (\n    jti        VARCHAR PRIMARY KEY,\n    exp        DOUBLE NOT NULL,\n    revoked_at DOUBLE NOT NULL\n)"
+    ],
+    [
+     "index",
+     "sqlite_autoindex_revoked_jtis_1",
+     "revoked_jtis",
+     null
+    ]
+   ]
+  },
+  {
+   "path": "backtest-results/experiments.sqlite3",
+   "sample": "backtest-results/experiments.sqlite3",
+   "engine": "sqlite",
+   "owner": "flinttrade_core.evaluation.EvaluationStore",
+   "opener": "model_evidence",
+   "pragmas": {
+    "journal_mode": "WAL",
+    "synchronous": "FULL",
+    "foreign_keys": "ON",
+    "busy_timeout": 5000
+   },
+   "markers": [
+    "backtest-results/experiments.sqlite3.authority.json"
+   ],
+   "user_version": 0,
+   "schema": [
+    [
+     "table",
+     "accesses",
+     "accesses",
+     "CREATE TABLE accesses(suite TEXT PRIMARY KEY, trial TEXT NOT NULL)"
+    ],
+    [
+     "table",
+     "experiments",
+     "experiments",
+     "CREATE TABLE experiments(id TEXT PRIMARY KEY, manifest TEXT NOT NULL)"
+    ],
+    [
+     "table",
+     "model_authority",
+     "model_authority",
+     "CREATE TABLE model_authority(id TEXT PRIMARY KEY)"
+    ],
+    [
+     "table",
+     "outcomes",
+     "outcomes",
+     "CREATE TABLE outcomes(trial TEXT PRIMARY KEY, status TEXT NOT NULL, evidence TEXT NOT NULL)"
+    ],
+    [
+     "index",
+     "sqlite_autoindex_accesses_1",
+     "accesses",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_experiments_1",
+     "experiments",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_model_authority_1",
+     "model_authority",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_outcomes_1",
+     "outcomes",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_suites_1",
+     "suites",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_trials_1",
+     "trials",
+     null
+    ],
+    [
+     "table",
+     "suites",
+     "suites",
+     "CREATE TABLE suites(id TEXT PRIMARY KEY, payload TEXT NOT NULL)"
+    ],
+    [
+     "table",
+     "trials",
+     "trials",
+     "CREATE TABLE trials(id TEXT PRIMARY KEY, experiment TEXT NOT NULL)"
+    ]
+   ]
+  },
+  {
+   "path": "contracts/{broker}.db",
+   "sample": "contracts/dhan.db",
+   "engine": "sqlite",
+   "owner": "flinttrade_gateway.contracts.ContractManager",
+   "opener": "open_sqlite",
+   "pragmas": {
+    "journal_mode": "WAL",
+    "synchronous": "NORMAL",
+    "foreign_keys": "ON",
+    "busy_timeout": 5000
+   },
+   "markers": [],
+   "user_version": 0,
+   "schema": [
+    [
+     "table",
+     "_meta",
+     "_meta",
+     "CREATE TABLE _meta (\n    source_url        TEXT PRIMARY KEY,\n    broker            TEXT NOT NULL,\n    segment           TEXT,\n    etag              TEXT,\n    last_modified     TEXT,\n    last_refreshed_at REAL NOT NULL,\n    row_count         INTEGER NOT NULL\n)"
+    ],
+    [
+     "index",
+     "idx_instruments_custom_symbol",
+     "instruments",
+     "CREATE INDEX idx_instruments_custom_symbol\n    ON instruments (custom_symbol, exchange_segment)"
+    ],
+    [
+     "index",
+     "idx_instruments_trading_symbol",
+     "instruments",
+     "CREATE INDEX idx_instruments_trading_symbol\n    ON instruments (trading_symbol, exchange_segment)"
+    ],
+    [
+     "index",
+     "idx_instruments_underlying_expiry",
+     "instruments",
+     "CREATE INDEX idx_instruments_underlying_expiry\n    ON instruments (underlying_symbol, expiry_date)\n    WHERE underlying_symbol IS NOT NULL"
+    ],
+    [
+     "index",
+     "idx_meta_broker_segment",
+     "_meta",
+     "CREATE INDEX idx_meta_broker_segment\n    ON _meta(broker, segment)"
+    ],
+    [
+     "table",
+     "instruments",
+     "instruments",
+     "CREATE TABLE instruments (\n    security_id        INTEGER NOT NULL,\n    exchange_segment   TEXT NOT NULL,\n    trading_symbol     TEXT NOT NULL,\n    custom_symbol      TEXT,\n    symbol_name        TEXT NOT NULL,\n    instrument_type    TEXT NOT NULL,\n    lot_size           INTEGER NOT NULL,\n    freeze_qty         INTEGER,\n    tick_size          REAL NOT NULL,\n    expiry_date        TEXT,\n    strike_price       REAL,\n    option_type        TEXT,\n    underlying_symbol  TEXT,\n    last_updated_at    REAL NOT NULL,\n    PRIMARY KEY (security_id, exchange_segment)\n)"
+    ],
+    [
+     "index",
+     "sqlite_autoindex__meta_1",
+     "_meta",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_instruments_1",
+     "instruments",
+     null
+    ]
+   ]
+  },
+  {
+   "path": "daily_pnl_state.sqlite",
+   "sample": "daily_pnl_state.sqlite",
+   "engine": "sqlite",
+   "owner": "flinttrade_engine.daily_pnl_state.DailyPnLStateStore",
+   "opener": "open_sqlite",
+   "pragmas": {
+    "journal_mode": "WAL",
+    "synchronous": "FULL",
+    "foreign_keys": "ON",
+    "busy_timeout": 5000
+   },
+   "markers": [],
+   "user_version": 1,
+   "schema": [
+    [
+     "table",
+     "daily_pnl_state",
+     "daily_pnl_state",
+     "CREATE TABLE daily_pnl_state (\n                        selector TEXT NOT NULL,\n                        session_key TEXT NOT NULL,\n                        opening_risk_capital REAL NOT NULL CHECK (opening_risk_capital > 0),\n                        paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),\n                        killed INTEGER NOT NULL DEFAULT 0 CHECK (killed IN (0, 1)),\n                        revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0),\n                        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,\n                        PRIMARY KEY (selector, session_key)\n                    ) WITHOUT ROWID\n                    "
+    ]
+   ]
+  },
+  {
+   "path": "data/ditto_accounts.sqlite",
+   "sample": "data/ditto_accounts.sqlite",
+   "engine": "sqlite",
+   "owner": "flinttrade_ditto.account_manager.AccountManager",
+   "opener": "plain_sqlite",
+   "pragmas": {
+    "journal_mode": null,
+    "synchronous": null,
+    "foreign_keys": null,
+    "busy_timeout": 5000
+   },
+   "markers": [],
+   "user_version": 0,
+   "schema": [
+    [
+     "table",
+     "native_copy_accounts",
+     "native_copy_accounts",
+     "CREATE TABLE native_copy_accounts (\n            account_id TEXT NOT NULL, adapter_id TEXT NOT NULL,\n            name TEXT NOT NULL, enabled INTEGER NOT NULL,\n            allocation_weight REAL NOT NULL, account_group TEXT NOT NULL,\n            max_loss_daily REAL NOT NULL, is_master INTEGER NOT NULL,\n            PRIMARY KEY(adapter_id, account_id))"
+    ],
+    [
+     "index",
+     "sqlite_autoindex_native_copy_accounts_1",
+     "native_copy_accounts",
+     null
+    ]
+   ]
+  },
+  {
+   "path": "data/expiry_tracker.duckdb",
+   "sample": "data/expiry_tracker.duckdb",
+   "engine": "duckdb",
+   "owner": "flinttrade_historical.expiry_tracker.ExpiryTracker",
+   "opener": "duckdb",
+   "pragmas": {},
+   "markers": [],
+   "schema": [
+    [
+     "_migrations",
+     "name",
+     "VARCHAR",
+     1
+    ],
+    [
+     "download_metadata",
+     "id",
+     "INTEGER",
+     1
+    ],
+    [
+     "download_metadata",
+     "symbol",
+     "VARCHAR",
+     2
+    ],
+    [
+     "download_metadata",
+     "exchange",
+     "VARCHAR",
+     3
+    ],
+    [
+     "download_metadata",
+     "expiry_date",
+     "VARCHAR",
+     4
+    ],
+    [
+     "download_metadata",
+     "from_date",
+     "DATE",
+     5
+    ],
+    [
+     "download_metadata",
+     "to_date",
+     "DATE",
+     6
+    ],
+    [
+     "download_metadata",
+     "row_count",
+     "INTEGER",
+     7
+    ],
+    [
+     "download_metadata",
+     "downloaded_at",
+     "TIMESTAMP",
+     8
+    ],
+    [
+     "expired_option_chains",
+     "captured_at",
+     "TIMESTAMP",
+     1
+    ],
+    [
+     "expired_option_chains",
+     "snapshot_id",
+     "VARCHAR",
+     2
+    ],
+    [
+     "expired_option_chains",
+     "symbol",
+     "VARCHAR",
+     3
+    ],
+    [
+     "expired_option_chains",
+     "exchange",
+     "VARCHAR",
+     4
+    ],
+    [
+     "expired_option_chains",
+     "expiry_date",
+     "VARCHAR",
+     5
+    ],
+    [
+     "expired_option_chains",
+     "strike",
+     "DOUBLE",
+     6
+    ],
+    [
+     "expired_option_chains",
+     "option_type",
+     "VARCHAR",
+     7
+    ],
+    [
+     "expired_option_chains",
+     "oi",
+     "BIGINT",
+     8
+    ],
+    [
+     "expired_option_chains",
+     "volume",
+     "BIGINT",
+     9
+    ],
+    [
+     "expired_option_chains",
+     "ltp",
+     "DOUBLE",
+     10
+    ],
+    [
+     "expired_option_chains",
+     "iv",
+     "DOUBLE",
+     11
+    ]
+   ],
+   "sequences": [
+    [
+     "download_metadata_id_seq",
+     "CREATE SEQUENCE download_metadata_id_seq INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START 2 NO CYCLE;"
+    ]
+   ],
+   "indexes": [
+    [
+     "idx_expired_oc_sym_exp",
+     "expired_option_chains",
+     "CREATE INDEX idx_expired_oc_sym_exp ON expired_option_chains(symbol, expiry_date);"
+    ]
+   ]
+  },
+  {
+   "path": "data/fii_dii.duckdb",
+   "sample": "data/fii_dii.duckdb",
+   "engine": "duckdb",
+   "owner": "flinttrade_screener.fii_dii.FiiDiiTracker",
+   "opener": "duckdb",
+   "pragmas": {},
+   "markers": [],
+   "schema": [
+    [
+     "fii_dii_flows",
+     "trade_date",
+     "VARCHAR",
+     1
+    ],
+    [
+     "fii_dii_flows",
+     "fii_buy",
+     "DOUBLE",
+     2
+    ],
+    [
+     "fii_dii_flows",
+     "fii_sell",
+     "DOUBLE",
+     3
+    ],
+    [
+     "fii_dii_flows",
+     "fii_net",
+     "DOUBLE",
+     4
+    ],
+    [
+     "fii_dii_flows",
+     "dii_buy",
+     "DOUBLE",
+     5
+    ],
+    [
+     "fii_dii_flows",
+     "dii_sell",
+     "DOUBLE",
+     6
+    ],
+    [
+     "fii_dii_flows",
+     "dii_net",
+     "DOUBLE",
+     7
+    ],
+    [
+     "fii_dii_flows",
+     "fii_idx_fut_long",
+     "BIGINT",
+     8
+    ],
+    [
+     "fii_dii_flows",
+     "fii_idx_fut_short",
+     "BIGINT",
+     9
+    ],
+    [
+     "fii_dii_flows",
+     "fii_idx_fut_net",
+     "BIGINT",
+     10
+    ],
+    [
+     "fii_dii_flows",
+     "fii_stk_fut_long",
+     "BIGINT",
+     11
+    ],
+    [
+     "fii_dii_flows",
+     "fii_stk_fut_short",
+     "BIGINT",
+     12
+    ],
+    [
+     "fii_dii_flows",
+     "fii_stk_fut_net",
+     "BIGINT",
+     13
+    ],
+    [
+     "fii_dii_flows",
+     "fii_idx_call_long",
+     "BIGINT",
+     14
+    ],
+    [
+     "fii_dii_flows",
+     "fii_idx_call_short",
+     "BIGINT",
+     15
+    ],
+    [
+     "fii_dii_flows",
+     "fii_idx_call_net",
+     "BIGINT",
+     16
+    ],
+    [
+     "fii_dii_flows",
+     "fii_idx_put_long",
+     "BIGINT",
+     17
+    ],
+    [
+     "fii_dii_flows",
+     "fii_idx_put_short",
+     "BIGINT",
+     18
+    ],
+    [
+     "fii_dii_flows",
+     "fii_idx_put_net",
+     "BIGINT",
+     19
+    ],
+    [
+     "fii_dii_flows",
+     "dii_idx_fut_long",
+     "BIGINT",
+     20
+    ],
+    [
+     "fii_dii_flows",
+     "dii_idx_fut_short",
+     "BIGINT",
+     21
+    ],
+    [
+     "fii_dii_flows",
+     "dii_idx_fut_net",
+     "BIGINT",
+     22
+    ],
+    [
+     "fii_dii_flows",
+     "dii_stk_fut_long",
+     "BIGINT",
+     23
+    ],
+    [
+     "fii_dii_flows",
+     "dii_stk_fut_short",
+     "BIGINT",
+     24
+    ],
+    [
+     "fii_dii_flows",
+     "dii_stk_fut_net",
+     "BIGINT",
+     25
+    ],
+    [
+     "fii_dii_flows",
+     "pcr",
+     "DOUBLE",
+     26
+    ],
+    [
+     "fii_dii_flows",
+     "sentiment_score",
+     "DOUBLE",
+     27
+    ],
+    [
+     "fii_dii_flows",
+     "updated_at",
+     "VARCHAR",
+     28
+    ]
+   ],
+   "sequences": [],
+   "indexes": []
+  },
+  {
+   "path": "data/flint.duckdb",
+   "sample": "data/flint.duckdb",
+   "engine": "duckdb",
+   "owner": "flinttrade_historical.pipeline.DataPipeline",
+   "opener": "duckdb",
+   "pragmas": {},
+   "markers": [],
+   "schema": [
+    [
+     "audit",
+     "ts",
+     "TIMESTAMP",
+     1
+    ],
+    [
+     "audit",
+     "event_type",
+     "VARCHAR",
+     2
+    ],
+    [
+     "audit",
+     "strategy",
+     "VARCHAR",
+     3
+    ],
+    [
+     "audit",
+     "symbol",
+     "VARCHAR",
+     4
+    ],
+    [
+     "audit",
+     "exchange",
+     "VARCHAR",
+     5
+    ],
+    [
+     "audit",
+     "action",
+     "VARCHAR",
+     6
+    ],
+    [
+     "audit",
+     "quantity",
+     "VARCHAR",
+     7
+    ],
+    [
+     "audit",
+     "price",
+     "VARCHAR",
+     8
+    ],
+    [
+     "audit",
+     "layer",
+     "VARCHAR",
+     9
+    ],
+    [
+     "audit",
+     "verdict",
+     "VARCHAR",
+     10
+    ],
+    [
+     "audit",
+     "reason",
+     "VARCHAR",
+     11
+    ],
+    [
+     "audit",
+     "details",
+     "VARCHAR",
+     12
+    ],
+    [
+     "chart_prefs_indicators",
+     "user_id",
+     "VARCHAR",
+     1
+    ],
+    [
+     "chart_prefs_indicators",
+     "set_name",
+     "VARCHAR",
+     2
+    ],
+    [
+     "chart_prefs_indicators",
+     "indicators_json",
+     "VARCHAR",
+     3
+    ],
+    [
+     "chart_prefs_indicators",
+     "updated_at",
+     "TIMESTAMP",
+     4
+    ],
+    [
+     "chart_prefs_layout",
+     "user_id",
+     "VARCHAR",
+     1
+    ],
+    [
+     "chart_prefs_layout",
+     "layout_name",
+     "VARCHAR",
+     2
+    ],
+    [
+     "chart_prefs_layout",
+     "layout_json",
+     "VARCHAR",
+     3
+    ],
+    [
+     "chart_prefs_layout",
+     "updated_at",
+     "TIMESTAMP",
+     4
+    ],
+    [
+     "chart_prefs_theme",
+     "user_id",
+     "VARCHAR",
+     1
+    ],
+    [
+     "chart_prefs_theme",
+     "theme_json",
+     "VARCHAR",
+     2
+    ],
+    [
+     "chart_prefs_theme",
+     "updated_at",
+     "TIMESTAMP",
+     3
+    ],
+    [
+     "daily_summary",
+     "trade_date",
+     "DATE",
+     1
+    ],
+    [
+     "daily_summary",
+     "strategy",
+     "VARCHAR",
+     2
+    ],
+    [
+     "daily_summary",
+     "total_trades",
+     "INTEGER",
+     3
+    ],
+    [
+     "daily_summary",
+     "winning_trades",
+     "INTEGER",
+     4
+    ],
+    [
+     "daily_summary",
+     "losing_trades",
+     "INTEGER",
+     5
+    ],
+    [
+     "daily_summary",
+     "gross_pnl",
+     "DOUBLE",
+     6
+    ],
+    [
+     "daily_summary",
+     "fees",
+     "DOUBLE",
+     7
+    ],
+    [
+     "daily_summary",
+     "net_pnl",
+     "DOUBLE",
+     8
+    ],
+    [
+     "daily_summary",
+     "max_drawdown",
+     "DOUBLE",
+     9
+    ],
+    [
+     "flinttrade_storage_metadata",
+     "key",
+     "VARCHAR",
+     1
+    ],
+    [
+     "flinttrade_storage_metadata",
+     "value",
+     "VARCHAR",
+     2
+    ],
+    [
+     "history_manifests",
+     "snapshot_id",
+     "VARCHAR",
+     1
+    ],
+    [
+     "history_manifests",
+     "document",
+     "VARCHAR",
+     2
+    ],
+    [
+     "ohlcv_15m",
+     "timestamp",
+     "TIMESTAMP",
+     1
+    ],
+    [
+     "ohlcv_15m",
+     "symbol",
+     "VARCHAR",
+     2
+    ],
+    [
+     "ohlcv_15m",
+     "exchange",
+     "VARCHAR",
+     3
+    ],
+    [
+     "ohlcv_15m",
+     "open",
+     "DOUBLE",
+     4
+    ],
+    [
+     "ohlcv_15m",
+     "high",
+     "DOUBLE",
+     5
+    ],
+    [
+     "ohlcv_15m",
+     "low",
+     "DOUBLE",
+     6
+    ],
+    [
+     "ohlcv_15m",
+     "close",
+     "DOUBLE",
+     7
+    ],
+    [
+     "ohlcv_15m",
+     "volume",
+     "BIGINT",
+     8
+    ],
+    [
+     "ohlcv_15m",
+     "oi",
+     "BIGINT",
+     9
+    ],
+    [
+     "ohlcv_1d",
+     "timestamp",
+     "TIMESTAMP",
+     1
+    ],
+    [
+     "ohlcv_1d",
+     "symbol",
+     "VARCHAR",
+     2
+    ],
+    [
+     "ohlcv_1d",
+     "exchange",
+     "VARCHAR",
+     3
+    ],
+    [
+     "ohlcv_1d",
+     "open",
+     "DOUBLE",
+     4
+    ],
+    [
+     "ohlcv_1d",
+     "high",
+     "DOUBLE",
+     5
+    ],
+    [
+     "ohlcv_1d",
+     "low",
+     "DOUBLE",
+     6
+    ],
+    [
+     "ohlcv_1d",
+     "close",
+     "DOUBLE",
+     7
+    ],
+    [
+     "ohlcv_1d",
+     "volume",
+     "BIGINT",
+     8
+    ],
+    [
+     "ohlcv_1d",
+     "oi",
+     "BIGINT",
+     9
+    ],
+    [
+     "ohlcv_1h",
+     "timestamp",
+     "TIMESTAMP",
+     1
+    ],
+    [
+     "ohlcv_1h",
+     "symbol",
+     "VARCHAR",
+     2
+    ],
+    [
+     "ohlcv_1h",
+     "exchange",
+     "VARCHAR",
+     3
+    ],
+    [
+     "ohlcv_1h",
+     "open",
+     "DOUBLE",
+     4
+    ],
+    [
+     "ohlcv_1h",
+     "high",
+     "DOUBLE",
+     5
+    ],
+    [
+     "ohlcv_1h",
+     "low",
+     "DOUBLE",
+     6
+    ],
+    [
+     "ohlcv_1h",
+     "close",
+     "DOUBLE",
+     7
+    ],
+    [
+     "ohlcv_1h",
+     "volume",
+     "BIGINT",
+     8
+    ],
+    [
+     "ohlcv_1h",
+     "oi",
+     "BIGINT",
+     9
+    ],
+    [
+     "ohlcv_1m",
+     "timestamp",
+     "TIMESTAMP",
+     1
+    ],
+    [
+     "ohlcv_1m",
+     "symbol",
+     "VARCHAR",
+     2
+    ],
+    [
+     "ohlcv_1m",
+     "exchange",
+     "VARCHAR",
+     3
+    ],
+    [
+     "ohlcv_1m",
+     "open",
+     "DOUBLE",
+     4
+    ],
+    [
+     "ohlcv_1m",
+     "high",
+     "DOUBLE",
+     5
+    ],
+    [
+     "ohlcv_1m",
+     "low",
+     "DOUBLE",
+     6
+    ],
+    [
+     "ohlcv_1m",
+     "close",
+     "DOUBLE",
+     7
+    ],
+    [
+     "ohlcv_1m",
+     "volume",
+     "BIGINT",
+     8
+    ],
+    [
+     "ohlcv_1m",
+     "oi",
+     "BIGINT",
+     9
+    ],
+    [
+     "ohlcv_5m",
+     "timestamp",
+     "TIMESTAMP",
+     1
+    ],
+    [
+     "ohlcv_5m",
+     "symbol",
+     "VARCHAR",
+     2
+    ],
+    [
+     "ohlcv_5m",
+     "exchange",
+     "VARCHAR",
+     3
+    ],
+    [
+     "ohlcv_5m",
+     "open",
+     "DOUBLE",
+     4
+    ],
+    [
+     "ohlcv_5m",
+     "high",
+     "DOUBLE",
+     5
+    ],
+    [
+     "ohlcv_5m",
+     "low",
+     "DOUBLE",
+     6
+    ],
+    [
+     "ohlcv_5m",
+     "close",
+     "DOUBLE",
+     7
+    ],
+    [
+     "ohlcv_5m",
+     "volume",
+     "BIGINT",
+     8
+    ],
+    [
+     "ohlcv_5m",
+     "oi",
+     "BIGINT",
+     9
+    ],
+    [
+     "ticks",
+     "ts",
+     "TIMESTAMP",
+     1
+    ],
+    [
+     "ticks",
+     "symbol",
+     "VARCHAR",
+     2
+    ],
+    [
+     "ticks",
+     "exchange",
+     "VARCHAR",
+     3
+    ],
+    [
+     "ticks",
+     "mode",
+     "VARCHAR",
+     4
+    ],
+    [
+     "ticks",
+     "ltp",
+     "DOUBLE",
+     5
+    ],
+    [
+     "ticks",
+     "open",
+     "DOUBLE",
+     6
+    ],
+    [
+     "ticks",
+     "high",
+     "DOUBLE",
+     7
+    ],
+    [
+     "ticks",
+     "low",
+     "DOUBLE",
+     8
+    ],
+    [
+     "ticks",
+     "close",
+     "DOUBLE",
+     9
+    ],
+    [
+     "ticks",
+     "volume",
+     "BIGINT",
+     10
+    ],
+    [
+     "ticks",
+     "bid",
+     "DOUBLE",
+     11
+    ],
+    [
+     "ticks",
+     "ask",
+     "DOUBLE",
+     12
+    ],
+    [
+     "ticks",
+     "oi",
+     "BIGINT",
+     13
+    ],
+    [
+     "ticks",
+     "prev_close",
+     "DOUBLE",
+     14
+    ],
+    [
+     "ticks",
+     "depth_json",
+     "VARCHAR",
+     15
+    ],
+    [
+     "ticks",
+     "timestamp_provenance",
+     "VARCHAR",
+     16
+    ],
+    [
+     "ticks",
+     "ingest_seq",
+     "BIGINT",
+     17
+    ],
+    [
+     "trades",
+     "ts",
+     "TIMESTAMP",
+     1
+    ],
+    [
+     "trades",
+     "orderid",
+     "VARCHAR",
+     2
+    ],
+    [
+     "trades",
+     "symbol",
+     "VARCHAR",
+     3
+    ],
+    [
+     "trades",
+     "exchange",
+     "VARCHAR",
+     4
+    ],
+    [
+     "trades",
+     "action",
+     "VARCHAR",
+     5
+    ],
+    [
+     "trades",
+     "quantity",
+     "INTEGER",
+     6
+    ],
+    [
+     "trades",
+     "price",
+     "DOUBLE",
+     7
+    ],
+    [
+     "trades",
+     "product",
+     "VARCHAR",
+     8
+    ],
+    [
+     "trades",
+     "strategy",
+     "VARCHAR",
+     9
+    ],
+    [
+     "trades",
+     "entry_price",
+     "DOUBLE",
+     10
+    ],
+    [
+     "trades",
+     "exit_price",
+     "DOUBLE",
+     11
+    ],
+    [
+     "trades",
+     "pnl",
+     "DOUBLE",
+     12
+    ],
+    [
+     "trades",
+     "slippage",
+     "DOUBLE",
+     13
+    ],
+    [
+     "trades",
+     "fees",
+     "DOUBLE",
+     14
+    ]
+   ],
+   "sequences": [
+    [
+     "ticks_ingest_seq",
+     "CREATE SEQUENCE ticks_ingest_seq INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START 1 NO CYCLE;"
+    ]
+   ],
+   "indexes": [
+    [
+     "idx_audit_event",
+     "audit",
+     "CREATE INDEX idx_audit_event ON audit(event_type, ts);"
+    ],
+    [
+     "idx_audit_ts",
+     "audit",
+     "CREATE INDEX idx_audit_ts ON audit(ts);"
+    ],
+    [
+     "idx_daily_summary_date",
+     "daily_summary",
+     "CREATE INDEX idx_daily_summary_date ON daily_summary(trade_date, strategy);"
+    ],
+    [
+     "idx_ohlcv_15m_sym_ex_ts",
+     "ohlcv_15m",
+     "CREATE INDEX idx_ohlcv_15m_sym_ex_ts ON ohlcv_15m(symbol, exchange, \"timestamp\");"
+    ],
+    [
+     "idx_ohlcv_1d_sym_ex_ts",
+     "ohlcv_1d",
+     "CREATE INDEX idx_ohlcv_1d_sym_ex_ts ON ohlcv_1d(symbol, exchange, \"timestamp\");"
+    ],
+    [
+     "idx_ohlcv_1h_sym_ex_ts",
+     "ohlcv_1h",
+     "CREATE INDEX idx_ohlcv_1h_sym_ex_ts ON ohlcv_1h(symbol, exchange, \"timestamp\");"
+    ],
+    [
+     "idx_ohlcv_1m_sym_ex_ts",
+     "ohlcv_1m",
+     "CREATE INDEX idx_ohlcv_1m_sym_ex_ts ON ohlcv_1m(symbol, exchange, \"timestamp\");"
+    ],
+    [
+     "idx_ohlcv_5m_sym_ex_ts",
+     "ohlcv_5m",
+     "CREATE INDEX idx_ohlcv_5m_sym_ex_ts ON ohlcv_5m(symbol, exchange, \"timestamp\");"
+    ],
+    [
+     "idx_ticks_sym_ex_ts_seq",
+     "ticks",
+     "CREATE INDEX idx_ticks_sym_ex_ts_seq ON ticks(symbol, exchange, ts, ingest_seq);"
+    ],
+    [
+     "idx_trades_strategy_ts",
+     "trades",
+     "CREATE INDEX idx_trades_strategy_ts ON trades(strategy, ts);"
+    ],
+    [
+     "idx_trades_symbol_ts",
+     "trades",
+     "CREATE INDEX idx_trades_symbol_ts ON trades(symbol, ts);"
+    ],
+    [
+     "idx_trades_ts",
+     "trades",
+     "CREATE INDEX idx_trades_ts ON trades(ts);"
+    ]
+   ]
+  },
+  {
+   "path": "data/historify_queue.db",
+   "sample": "data/historify_queue.db",
+   "engine": "sqlite",
+   "owner": "flinttrade_historical.historify._JobQueue",
+   "opener": "open_sqlite",
+   "pragmas": {
+    "journal_mode": "WAL",
+    "synchronous": "NORMAL",
+    "foreign_keys": "ON",
+    "busy_timeout": 5000
+   },
+   "markers": [],
+   "user_version": 0,
+   "schema": [
+    [
+     "table",
+     "historify_queue",
+     "historify_queue",
+     "CREATE TABLE historify_queue (\n    id          INTEGER PRIMARY KEY AUTOINCREMENT,\n    symbol      TEXT NOT NULL,\n    exchange    TEXT NOT NULL,\n    interval    TEXT NOT NULL,\n    from_date   TEXT NOT NULL,\n    to_date     TEXT NOT NULL,\n    status      TEXT NOT NULL DEFAULT 'pending',\n    error       TEXT,\n    created_at  TEXT NOT NULL,\n    updated_at  TEXT NOT NULL,\n    UNIQUE (symbol, exchange, interval, from_date, to_date)\n)"
+    ],
+    [
+     "index",
+     "sqlite_autoindex_historify_queue_1",
+     "historify_queue",
+     null
+    ],
+    [
+     "table",
+     "sqlite_sequence",
+     "sqlite_sequence",
+     "CREATE TABLE sqlite_sequence(name,seq)"
+    ]
+   ]
+  },
+  {
+   "path": "emergency_intents.sqlite",
+   "sample": "emergency_intents.sqlite",
+   "engine": "sqlite",
+   "owner": "flinttrade_engine.emergency_intents.EmergencyIntentJournal",
+   "opener": "open_sqlite",
+   "pragmas": {
+    "journal_mode": "WAL",
+    "synchronous": "FULL",
+    "foreign_keys": "ON",
+    "busy_timeout": 5000
+   },
+   "markers": [],
+   "user_version": 2,
+   "schema": [
+    [
+     "table",
+     "emergency_episode_targets",
+     "emergency_episode_targets",
+     "CREATE TABLE emergency_episode_targets (\n                episode_id INTEGER NOT NULL,\n                selector TEXT NOT NULL,\n                PRIMARY KEY (episode_id, selector),\n                FOREIGN KEY (episode_id) REFERENCES emergency_episodes(episode_id)\n            )"
+    ],
+    [
+     "table",
+     "emergency_episodes",
+     "emergency_episodes",
+     "CREATE TABLE emergency_episodes (\n                    episode_id INTEGER PRIMARY KEY AUTOINCREMENT,\n                    source TEXT NOT NULL,\n                    selector TEXT NOT NULL,\n                    session_key TEXT NOT NULL,\n                    reason_hash TEXT NOT NULL,\n                    state TEXT NOT NULL,\n                    revision INTEGER NOT NULL DEFAULT 1,\n                    created_at TEXT NOT NULL,\n                    settled_at TEXT\n                )"
+    ],
+    [
+     "table",
+     "emergency_intents",
+     "emergency_intents",
+     "CREATE TABLE emergency_intents (\n                intent_id INTEGER PRIMARY KEY AUTOINCREMENT,\n                source TEXT NOT NULL,\n                selector TEXT NOT NULL,\n                parent_verb TEXT NOT NULL,\n                verb TEXT NOT NULL,\n                payload_hash TEXT NOT NULL,\n                scope TEXT NOT NULL,\n                target_order_id TEXT NOT NULL DEFAULT '',\n                exit_tag TEXT NOT NULL DEFAULT '',\n                broker_order_ids_json TEXT NOT NULL DEFAULT '[]',\n                state TEXT NOT NULL,\n                revision INTEGER NOT NULL DEFAULT 1,\n                episode_id INTEGER,\n                created_at TEXT NOT NULL,\n                acknowledged_at TEXT,\n                settled_at TEXT\n            )"
+    ],
+    [
+     "index",
+     "sqlite_autoindex_emergency_episode_targets_1",
+     "emergency_episode_targets",
+     null
+    ],
+    [
+     "table",
+     "sqlite_sequence",
+     "sqlite_sequence",
+     "CREATE TABLE sqlite_sequence(name,seq)"
+    ],
+    [
+     "index",
+     "uq_active_emergency_episode",
+     "emergency_episodes",
+     "CREATE UNIQUE INDEX uq_active_emergency_episode\n                ON emergency_episodes (source, selector)\n                WHERE state = 'active'\n                "
+    ],
+    [
+     "index",
+     "uq_active_emergency_intent",
+     "emergency_intents",
+     "CREATE UNIQUE INDEX uq_active_emergency_intent\n                ON emergency_intents (selector, parent_verb, scope)\n                WHERE state IN ('reserved', 'acknowledged', 'outcome_unknown')\n                "
+    ]
+   ]
+  },
+  {
+   "path": "error_log.duckdb",
+   "sample": "error_log.duckdb",
+   "engine": "duckdb",
+   "owner": "flinttrade_core.error_log.ErrorLog",
+   "opener": "duckdb",
+   "pragmas": {},
+   "markers": [],
+   "schema": [
+    [
+     "error_log",
+     "entry_id",
+     "VARCHAR",
+     1
+    ],
+    [
+     "error_log",
+     "timestamp",
+     "TIMESTAMP",
+     2
+    ],
+    [
+     "error_log",
+     "route",
+     "VARCHAR",
+     3
+    ],
+    [
+     "error_log",
+     "method",
+     "VARCHAR",
+     4
+    ],
+    [
+     "error_log",
+     "status_code",
+     "INTEGER",
+     5
+    ],
+    [
+     "error_log",
+     "request_body",
+     "VARCHAR",
+     6
+    ],
+    [
+     "error_log",
+     "error_class",
+     "VARCHAR",
+     7
+    ],
+    [
+     "error_log",
+     "error_message",
+     "VARCHAR",
+     8
+    ],
+    [
+     "error_log",
+     "traceback",
+     "VARCHAR",
+     9
+    ],
+    [
+     "error_log",
+     "user_id",
+     "VARCHAR",
+     10
+    ]
+   ],
+   "sequences": [],
+   "indexes": [
+    [
+     "idx_errorlog_route",
+     "error_log",
+     "CREATE INDEX idx_errorlog_route ON error_log(route);"
+    ],
+    [
+     "idx_errorlog_status",
+     "error_log",
+     "CREATE INDEX idx_errorlog_status ON error_log(status_code);"
+    ],
+    [
+     "idx_errorlog_ts",
+     "error_log",
+     "CREATE INDEX idx_errorlog_ts ON error_log(\"timestamp\");"
+    ]
+   ]
+  },
+  {
+   "path": "execution-sessions/autonomy.sqlite",
+   "sample": "execution-sessions/autonomy.sqlite",
+   "engine": "sqlite",
+   "owner": "flinttrade_core.native_autonomy.NativeAutonomy",
+   "opener": "model_evidence",
+   "pragmas": {
+    "journal_mode": "WAL",
+    "synchronous": "FULL",
+    "foreign_keys": "ON",
+    "busy_timeout": 5000
+   },
+   "markers": [
+    "execution-sessions/autonomy.sqlite.authority.json"
+   ],
+   "user_version": 0,
+   "schema": [
+    [
+     "table",
+     "commands",
+     "commands",
+     "CREATE TABLE commands (run_id TEXT NOT NULL, command_id TEXT NOT NULL, data TEXT NOT NULL,\n PRIMARY KEY(run_id,command_id))"
+    ],
+    [
+     "table",
+     "model_authority",
+     "model_authority",
+     "CREATE TABLE model_authority(id TEXT PRIMARY KEY)"
+    ],
+    [
+     "table",
+     "runs",
+     "runs",
+     "CREATE TABLE runs (run_id TEXT PRIMARY KEY, data TEXT NOT NULL)"
+    ],
+    [
+     "index",
+     "sqlite_autoindex_commands_1",
+     "commands",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_model_authority_1",
+     "model_authority",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_runs_1",
+     "runs",
+     null
+    ]
+   ]
+  },
+  {
+   "path": "execution-sessions/registry.sqlite",
+   "sample": "execution-sessions/registry.sqlite",
+   "engine": "sqlite",
+   "owner": "flinttrade_core.execution_sessions.ExecutionSessions",
+   "opener": "model_evidence",
+   "pragmas": {
+    "journal_mode": "WAL",
+    "synchronous": "FULL",
+    "foreign_keys": "ON",
+    "busy_timeout": 5000
+   },
+   "markers": [
+    "execution-sessions/registry.sqlite.authority.json",
+    ".execution-owner-execution-sessions.json"
+   ],
+   "user_version": 0,
+   "schema": [
+    [
+     "table",
+     "model_authority",
+     "model_authority",
+     "CREATE TABLE model_authority(id TEXT PRIMARY KEY)"
+    ],
+    [
+     "table",
+     "session_history",
+     "session_history",
+     "CREATE TABLE session_history (run_id TEXT PRIMARY KEY REFERENCES sessions(run_id), inode INTEGER NOT NULL)"
+    ],
+    [
+     "table",
+     "sessions",
+     "sessions",
+     "CREATE TABLE sessions (\n run_id TEXT PRIMARY KEY, actor TEXT NOT NULL, account TEXT NOT NULL,\n environment TEXT NOT NULL, kind TEXT NOT NULL, config TEXT NOT NULL,\n generation INTEGER NOT NULL, entries INTEGER NOT NULL, state TEXT NOT NULL,\n book_inode INTEGER, uncertain INTEGER NOT NULL DEFAULT 0\n)"
+    ],
+    [
+     "index",
+     "sqlite_autoindex_model_authority_1",
+     "model_authority",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_session_history_1",
+     "session_history",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_sessions_1",
+     "sessions",
+     null
+    ]
+   ]
+  },
+  {
+   "path": "execution-sessions/{run_id}/runs.sqlite",
+   "sample": "execution-sessions/paper-nifty-run-01/runs.sqlite",
+   "engine": "sqlite",
+   "owner": "flinttrade_ai.run_store.AgentRunStore",
+   "opener": "plain_sqlite",
+   "pragmas": {
+    "journal_mode": "WAL",
+    "synchronous": "FULL",
+    "foreign_keys": "ON",
+    "busy_timeout": 10000
+   },
+   "markers": [],
+   "user_version": 0,
+   "schema": [
+    [
+     "table",
+     "agent_run_events",
+     "agent_run_events",
+     "CREATE TABLE agent_run_events (\n                        seq INTEGER PRIMARY KEY AUTOINCREMENT,\n                        run_id TEXT NOT NULL REFERENCES agent_runs(run_id),\n                        kind TEXT NOT NULL,\n                        data TEXT NOT NULL,\n                        created_at TEXT NOT NULL\n                    )"
+    ],
+    [
+     "index",
+     "agent_run_events_by_run",
+     "agent_run_events",
+     "CREATE INDEX agent_run_events_by_run ON agent_run_events (run_id, seq)"
+    ],
+    [
+     "table",
+     "agent_runs",
+     "agent_runs",
+     "CREATE TABLE agent_runs (\n                        run_id TEXT PRIMARY KEY,\n                        mode TEXT NOT NULL CHECK (mode = 'practice'),\n                        status TEXT NOT NULL CHECK (status IN (\n                            'starting', 'waiting', 'running', 'stopping', 'stopped',\n                            'completed', 'failed', 'reconciliation_required'\n                        )),\n                        config TEXT NOT NULL,\n                        snapshot TEXT NOT NULL,\n                        error TEXT,\n                        created_at TEXT NOT NULL,\n                        updated_at TEXT NOT NULL\n                    )"
+    ],
+    [
+     "index",
+     "agent_runs_newest",
+     "agent_runs",
+     "CREATE INDEX agent_runs_newest ON agent_runs (created_at DESC, run_id DESC)"
+    ],
+    [
+     "index",
+     "agent_runs_one_active",
+     "agent_runs",
+     "CREATE UNIQUE INDEX agent_runs_one_active ON agent_runs ((1))\n                    WHERE status IN ('starting', 'waiting', 'running', 'stopping', 'reconciliation_required')\n                    "
+    ],
+    [
+     "index",
+     "sqlite_autoindex_agent_runs_1",
+     "agent_runs",
+     null
+    ],
+    [
+     "table",
+     "sqlite_sequence",
+     "sqlite_sequence",
+     "CREATE TABLE sqlite_sequence(name,seq)"
+    ]
+   ]
+  },
+  {
+   "path": "execution-sessions/{run_id}/state.sqlite",
+   "sample": "execution-sessions/paper-nifty-run-01/state.sqlite",
+   "engine": "sqlite",
+   "owner": "flinttrade_data.sandbox_engine.SandboxEngine",
+   "opener": "open_sqlite",
+   "pragmas": {
+    "journal_mode": "WAL",
+    "synchronous": "NORMAL",
+    "foreign_keys": "ON",
+    "busy_timeout": 5000
+   },
+   "markers": [],
+   "user_version": 0,
+   "schema": [
+    [
+     "table",
+     "capital",
+     "capital",
+     "CREATE TABLE capital (\n    id           TEXT PRIMARY KEY DEFAULT 'default',\n    initial      REAL NOT NULL,\n    current      REAL NOT NULL,\n    used_margin  REAL NOT NULL DEFAULT 0.0,\n    updated_at   REAL NOT NULL\n)"
+    ],
+    [
+     "table",
+     "exits",
+     "exits",
+     "CREATE TABLE exits (\n    exit_id         TEXT PRIMARY KEY,\n    scope           TEXT NOT NULL CHECK (scope IN ('leg', 'position')),\n    legs            TEXT NOT NULL,\n    side            INTEGER NOT NULL DEFAULT 0,\n    stop            REAL,\n    target          REAL,\n    trail           REAL,\n    trail_ref       REAL,\n    status          TEXT NOT NULL DEFAULT 'ACTIVE'\n                    CHECK (status IN ('ACTIVE', 'TRIGGERED', 'CLOSED', 'CANCELLED')),\n    reason          TEXT,\n    trigger_value   REAL,\n    exit_order_ids  TEXT NOT NULL DEFAULT '[]',\n    created_at      REAL NOT NULL,\n    updated_at      REAL NOT NULL\n)"
+    ],
+    [
+     "index",
+     "idx_exits_status",
+     "exits",
+     "CREATE INDEX idx_exits_status ON exits (status) WHERE status = 'ACTIVE'"
+    ],
+    [
+     "index",
+     "idx_mtm_position_ts",
+     "mtm",
+     "CREATE INDEX idx_mtm_position_ts ON mtm(position_id, tick_ts DESC)"
+    ],
+    [
+     "index",
+     "idx_orders_created",
+     "orders",
+     "CREATE INDEX idx_orders_created ON orders (created_at)"
+    ],
+    [
+     "index",
+     "idx_orders_status",
+     "orders",
+     "CREATE INDEX idx_orders_status  ON orders (status)\n    WHERE status IN ('PENDING', 'PARTIAL')"
+    ],
+    [
+     "index",
+     "idx_positions_sym_ex",
+     "positions",
+     "CREATE INDEX idx_positions_sym_ex\n    ON positions (symbol, exchange, product)"
+    ],
+    [
+     "index",
+     "idx_trades_order",
+     "trades",
+     "CREATE INDEX idx_trades_order ON trades (order_id)"
+    ],
+    [
+     "index",
+     "idx_trades_traded_at",
+     "trades",
+     "CREATE INDEX idx_trades_traded_at ON trades (traded_at DESC)"
+    ],
+    [
+     "table",
+     "mtm",
+     "mtm",
+     "CREATE TABLE mtm (\n    id              INTEGER PRIMARY KEY AUTOINCREMENT,\n    position_id     TEXT NOT NULL REFERENCES positions(position_id) ON DELETE CASCADE,\n    tick_ts         REAL NOT NULL,\n    ltp             REAL NOT NULL,\n    qty             INTEGER NOT NULL,\n    unrealised      REAL NOT NULL\n)"
+    ],
+    [
+     "trigger",
+     "mtm_cap",
+     "mtm",
+     "CREATE TRIGGER mtm_cap AFTER INSERT ON mtm\nWHEN (NEW.id % 1000 = 0)\nBEGIN\n    DELETE FROM mtm WHERE id < NEW.id - 100000;\nEND"
+    ],
+    [
+     "table",
+     "orders",
+     "orders",
+     "CREATE TABLE orders (\n    order_id    TEXT PRIMARY KEY,\n    symbol      TEXT NOT NULL,\n    exchange    TEXT NOT NULL,\n    action      TEXT NOT NULL CHECK (action IN ('BUY', 'SELL')),\n    quantity    INTEGER NOT NULL,\n    price       REAL NOT NULL,\n    trigger_price REAL NOT NULL DEFAULT 0.0,\n    stop_triggered INTEGER NOT NULL DEFAULT 0 CHECK (stop_triggered IN (0, 1)),\n    pricetype   TEXT NOT NULL DEFAULT 'MARKET',\n    product     TEXT NOT NULL DEFAULT 'MIS',\n    strategy    TEXT NOT NULL DEFAULT '',\n    status      TEXT NOT NULL DEFAULT 'COMPLETE'\n                CHECK (status IN ('PENDING', 'COMPLETE', 'CANCELLED', 'REJECTED', 'PARTIAL')),\n    filled_qty  INTEGER NOT NULL DEFAULT 0,\n    avg_fill_px REAL,\n    fill_time   REAL,\n    price_source TEXT,\n    price_age_s INTEGER,\n    created_at  REAL NOT NULL,\n    updated_at  REAL NOT NULL\n)"
+    ],
+    [
+     "table",
+     "pnl",
+     "pnl",
+     "CREATE TABLE pnl (\n    session_date     TEXT PRIMARY KEY,\n    realised_total   REAL NOT NULL DEFAULT 0.0,\n    unrealised_total REAL NOT NULL DEFAULT 0.0,\n    gross_pnl        REAL NOT NULL DEFAULT 0.0,\n    charges          REAL NOT NULL DEFAULT 0.0,\n    net_pnl          REAL NOT NULL DEFAULT 0.0,\n    total_trades     INTEGER NOT NULL DEFAULT 0,\n    high_water_mark  REAL NOT NULL DEFAULT 0.0,\n    max_drawdown     REAL NOT NULL DEFAULT 0.0,\n    updated_at       REAL NOT NULL\n)"
+    ],
+    [
+     "table",
+     "positions",
+     "positions",
+     "CREATE TABLE positions (\n    position_id     TEXT PRIMARY KEY,\n    symbol          TEXT NOT NULL,\n    exchange        TEXT NOT NULL,\n    product         TEXT NOT NULL DEFAULT 'MIS',\n    net_qty         INTEGER NOT NULL DEFAULT 0,\n    avg_price       REAL NOT NULL DEFAULT 0.0,\n    buy_qty         INTEGER NOT NULL DEFAULT 0,\n    buy_value       REAL NOT NULL DEFAULT 0.0,\n    sell_qty        INTEGER NOT NULL DEFAULT 0,\n    sell_value      REAL NOT NULL DEFAULT 0.0,\n    realised_pnl    REAL NOT NULL DEFAULT 0.0,\n    unrealised_pnl  REAL NOT NULL DEFAULT 0.0,\n    price_source    TEXT,\n    price_age_s     INTEGER,\n    updated_at      REAL NOT NULL,\n    UNIQUE (symbol, exchange, product)\n)"
+    ],
+    [
+     "table",
+     "sandbox_config",
+     "sandbox_config",
+     "CREATE TABLE sandbox_config (\n    id                    TEXT PRIMARY KEY DEFAULT 'default',\n    starting_capital      REAL NOT NULL,\n    equity_leverage       INTEGER NOT NULL DEFAULT 1,\n    futures_leverage      INTEGER NOT NULL DEFAULT 1,\n    option_buy_leverage   INTEGER NOT NULL DEFAULT 1,\n    option_sell_leverage  INTEGER NOT NULL DEFAULT 1,\n    squareoff_time        TEXT NOT NULL DEFAULT '15:15',\n    mcx_squareoff_time    TEXT NOT NULL DEFAULT '23:25',\n    updated_at            REAL NOT NULL\n)"
+    ],
+    [
+     "table",
+     "sandbox_migrations",
+     "sandbox_migrations",
+     "CREATE TABLE sandbox_migrations (\n    source_key   TEXT PRIMARY KEY,\n    row_counts   TEXT NOT NULL,\n    migrated_at  REAL NOT NULL\n)"
+    ],
+    [
+     "index",
+     "sqlite_autoindex_capital_1",
+     "capital",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_exits_1",
+     "exits",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_orders_1",
+     "orders",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_pnl_1",
+     "pnl",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_positions_1",
+     "positions",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_positions_2",
+     "positions",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_sandbox_config_1",
+     "sandbox_config",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_sandbox_migrations_1",
+     "sandbox_migrations",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_trades_1",
+     "trades",
+     null
+    ],
+    [
+     "table",
+     "sqlite_sequence",
+     "sqlite_sequence",
+     "CREATE TABLE sqlite_sequence(name,seq)"
+    ],
+    [
+     "table",
+     "trades",
+     "trades",
+     "CREATE TABLE trades (\n    trade_id      TEXT PRIMARY KEY,\n    order_id      TEXT NOT NULL REFERENCES orders(order_id) ON DELETE CASCADE,\n    symbol        TEXT NOT NULL,\n    exchange      TEXT NOT NULL,\n    action        TEXT NOT NULL CHECK (action IN ('BUY', 'SELL')),\n    quantity      INTEGER NOT NULL,\n    price         REAL NOT NULL,\n    product       TEXT NOT NULL DEFAULT 'MIS',\n    strategy      TEXT NOT NULL DEFAULT '',\n    price_source  TEXT,\n    price_age_s   INTEGER,\n    traded_at     REAL NOT NULL,\n    charges       REAL NOT NULL DEFAULT 0.0,\n    charges_json  TEXT NOT NULL DEFAULT ''\n)"
+    ]
+   ]
+  },
+  {
+   "path": "journal.sqlite",
+   "sample": "journal.sqlite",
+   "engine": "sqlite",
+   "owner": "flinttrade_journal.trade_journal.TradeJournal",
+   "opener": "open_sqlite",
+   "pragmas": {
+    "journal_mode": "WAL",
+    "synchronous": "NORMAL",
+    "foreign_keys": "ON",
+    "busy_timeout": 5000
+   },
+   "markers": [],
+   "user_version": 0,
+   "schema": [
+    [
+     "table",
+     "daily_notes",
+     "daily_notes",
+     "CREATE TABLE daily_notes (\n        date        TEXT PRIMARY KEY,\n        content     TEXT NOT NULL,\n        updated_at  TEXT NOT NULL\n    )"
+    ],
+    [
+     "index",
+     "idx_journal_entry_time",
+     "journal_entries",
+     "CREATE INDEX idx_journal_entry_time ON journal_entries (entry_time)"
+    ],
+    [
+     "index",
+     "idx_journal_strategy",
+     "journal_entries",
+     "CREATE INDEX idx_journal_strategy ON journal_entries (strategy)"
+    ],
+    [
+     "index",
+     "idx_journal_symbol",
+     "journal_entries",
+     "CREATE INDEX idx_journal_symbol ON journal_entries (symbol)"
+    ],
+    [
+     "index",
+     "idx_journal_tags_tag",
+     "journal_tags",
+     "CREATE INDEX idx_journal_tags_tag ON journal_tags (tag)"
+    ],
+    [
+     "trigger",
+     "journal_ad",
+     "journal_entries",
+     "CREATE TRIGGER journal_ad AFTER DELETE ON journal_entries BEGIN\n        DELETE FROM journal_fts WHERE rowid = old.rowid;\n    END"
+    ],
+    [
+     "trigger",
+     "journal_ai",
+     "journal_entries",
+     "CREATE TRIGGER journal_ai AFTER INSERT ON journal_entries BEGIN\n        INSERT INTO journal_fts(rowid, id, symbol, notes, tags, strategy)\n        VALUES (new.rowid, new.id, new.symbol,\n                COALESCE(new.notes, ''), COALESCE(new.tags, ''), COALESCE(new.strategy, ''));\n    END"
+    ],
+    [
+     "trigger",
+     "journal_au_after",
+     "journal_entries",
+     "CREATE TRIGGER journal_au_after AFTER UPDATE ON journal_entries BEGIN\n        DELETE FROM journal_fts WHERE rowid = new.rowid;\n        INSERT INTO journal_fts(rowid, id, symbol, notes, tags, strategy)\n        VALUES (new.rowid, new.id, new.symbol,\n                COALESCE(new.notes, ''), COALESCE(new.tags, ''), COALESCE(new.strategy, ''));\n    END"
+    ],
+    [
+     "table",
+     "journal_entries",
+     "journal_entries",
+     "CREATE TABLE journal_entries (\n        id                  TEXT PRIMARY KEY,\n        symbol              TEXT NOT NULL,\n        exchange            TEXT NOT NULL,\n        side                TEXT NOT NULL,\n        quantity            INTEGER NOT NULL,\n        entry_price         REAL NOT NULL,\n        exit_price          REAL,\n        entry_time          TEXT,\n        exit_time           TEXT,\n        strategy            TEXT,\n        tags                TEXT,\n        notes               TEXT,\n        screenshot_path     TEXT,\n        emotion_before      TEXT,\n        emotion_after       TEXT,\n        setup_quality       INTEGER,\n        execution_quality   INTEGER,\n        pnl                 REAL,\n        pnl_pct             REAL,\n        risk_reward_ratio   REAL,\n        created_at          TEXT NOT NULL,\n        updated_at          TEXT NOT NULL\n    )"
+    ],
+    [
+     "table",
+     "journal_fts",
+     "journal_fts",
+     "CREATE VIRTUAL TABLE journal_fts\n    USING fts5(id UNINDEXED, symbol, notes, tags, strategy)"
+    ],
+    [
+     "table",
+     "journal_fts_config",
+     "journal_fts_config",
+     "CREATE TABLE 'journal_fts_config'(k PRIMARY KEY, v) WITHOUT ROWID"
+    ],
+    [
+     "table",
+     "journal_fts_content",
+     "journal_fts_content",
+     "CREATE TABLE 'journal_fts_content'(id INTEGER PRIMARY KEY, c0, c1, c2, c3, c4)"
+    ],
+    [
+     "table",
+     "journal_fts_data",
+     "journal_fts_data",
+     "CREATE TABLE 'journal_fts_data'(id INTEGER PRIMARY KEY, block BLOB)"
+    ],
+    [
+     "table",
+     "journal_fts_docsize",
+     "journal_fts_docsize",
+     "CREATE TABLE 'journal_fts_docsize'(id INTEGER PRIMARY KEY, sz BLOB)"
+    ],
+    [
+     "table",
+     "journal_fts_idx",
+     "journal_fts_idx",
+     "CREATE TABLE 'journal_fts_idx'(segid, term, pgno, PRIMARY KEY(segid, term)) WITHOUT ROWID"
+    ],
+    [
+     "table",
+     "journal_screenshots",
+     "journal_screenshots",
+     "CREATE TABLE journal_screenshots (\n        id              TEXT PRIMARY KEY,\n        trade_key       TEXT NOT NULL,\n        content_sha256  TEXT NOT NULL,\n        content_type    TEXT NOT NULL,\n        size            INTEGER NOT NULL,\n        created_at      TEXT NOT NULL,\n        UNIQUE(trade_key, content_sha256)\n    )"
+    ],
+    [
+     "table",
+     "journal_tags",
+     "journal_tags",
+     "CREATE TABLE journal_tags (\n        entry_id TEXT NOT NULL,\n        tag      TEXT NOT NULL,\n        PRIMARY KEY (entry_id, tag)\n    )"
+    ],
+    [
+     "index",
+     "sqlite_autoindex_daily_notes_1",
+     "daily_notes",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_journal_entries_1",
+     "journal_entries",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_journal_screenshots_1",
+     "journal_screenshots",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_journal_screenshots_2",
+     "journal_screenshots",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_journal_tags_1",
+     "journal_tags",
+     null
+    ]
+   ]
+  },
+  {
+   "path": "knowledge/memory.sqlite",
+   "sample": "knowledge/memory.sqlite",
+   "engine": "sqlite",
+   "owner": "flinttrade_ai.memory_ledger.MemoryLedger",
+   "opener": "open_sqlite",
+   "pragmas": {
+    "journal_mode": "WAL",
+    "synchronous": "FULL",
+    "foreign_keys": "ON",
+    "busy_timeout": 5000
+   },
+   "markers": [
+    "knowledge/authority.json"
+   ],
+   "user_version": 1,
+   "schema": [
+    [
+     "table",
+     "events",
+     "events",
+     "CREATE TABLE events (event_id TEXT PRIMARY KEY, domain TEXT NOT NULL, as_of TEXT NOT NULL, scope TEXT NOT NULL, search_text TEXT NOT NULL, body TEXT NOT NULL, digest TEXT NOT NULL)"
+    ],
+    [
+     "trigger",
+     "events_no_delete",
+     "events",
+     "CREATE TRIGGER events_no_delete BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT, 'immutable memory evidence'); END"
+    ],
+    [
+     "trigger",
+     "events_no_update",
+     "events",
+     "CREATE TRIGGER events_no_update BEFORE UPDATE ON events BEGIN SELECT RAISE(ABORT, 'immutable memory evidence'); END"
+    ],
+    [
+     "index",
+     "events_selection",
+     "events",
+     "CREATE INDEX events_selection ON events(as_of, event_id)"
+    ],
+    [
+     "table",
+     "metadata",
+     "metadata",
+     "CREATE TABLE metadata (incarnation TEXT PRIMARY KEY)"
+    ],
+    [
+     "trigger",
+     "metadata_no_delete",
+     "metadata",
+     "CREATE TRIGGER metadata_no_delete BEFORE DELETE ON metadata BEGIN SELECT RAISE(ABORT, 'immutable memory evidence'); END"
+    ],
+    [
+     "trigger",
+     "metadata_no_update",
+     "metadata",
+     "CREATE TRIGGER metadata_no_update BEFORE UPDATE ON metadata BEGIN SELECT RAISE(ABORT, 'immutable memory evidence'); END"
+    ],
+    [
+     "table",
+     "receipts",
+     "receipts",
+     "CREATE TABLE receipts (receipt_id TEXT PRIMARY KEY, decision_id TEXT NOT NULL, request_id TEXT NOT NULL, body TEXT NOT NULL, digest TEXT NOT NULL, UNIQUE(decision_id, request_id))"
+    ],
+    [
+     "trigger",
+     "receipts_no_delete",
+     "receipts",
+     "CREATE TRIGGER receipts_no_delete BEFORE DELETE ON receipts BEGIN SELECT RAISE(ABORT, 'immutable memory evidence'); END"
+    ],
+    [
+     "trigger",
+     "receipts_no_update",
+     "receipts",
+     "CREATE TRIGGER receipts_no_update BEFORE UPDATE ON receipts BEGIN SELECT RAISE(ABORT, 'immutable memory evidence'); END"
+    ],
+    [
+     "index",
+     "sqlite_autoindex_events_1",
+     "events",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_metadata_1",
+     "metadata",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_receipts_1",
+     "receipts",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_receipts_2",
+     "receipts",
+     null
+    ]
+   ]
+  },
+  {
+   "path": "latency_log.duckdb",
+   "sample": "latency_log.duckdb",
+   "engine": "duckdb",
+   "owner": "flinttrade_engine.latency_monitor.LatencyMonitor",
+   "opener": "duckdb",
+   "pragmas": {},
+   "markers": [],
+   "schema": [
+    [
+     "latency_log",
+     "entry_id",
+     "VARCHAR",
+     1
+    ],
+    [
+     "latency_log",
+     "timestamp",
+     "TIMESTAMP",
+     2
+    ],
+    [
+     "latency_log",
+     "broker",
+     "VARCHAR",
+     3
+    ],
+    [
+     "latency_log",
+     "order_type",
+     "VARCHAR",
+     4
+    ],
+    [
+     "latency_log",
+     "latency_ms",
+     "DOUBLE",
+     5
+    ],
+    [
+     "latency_log",
+     "status",
+     "VARCHAR",
+     6
+    ],
+    [
+     "latency_log",
+     "symbol",
+     "VARCHAR",
+     7
+    ],
+    [
+     "latency_log",
+     "user_id",
+     "VARCHAR",
+     8
+    ]
+   ],
+   "sequences": [],
+   "indexes": [
+    [
+     "idx_latlog_broker",
+     "latency_log",
+     "CREATE INDEX idx_latlog_broker ON latency_log(broker);"
+    ],
+    [
+     "idx_latlog_ts",
+     "latency_log",
+     "CREATE INDEX idx_latlog_ts ON latency_log(\"timestamp\");"
+    ],
+    [
+     "idx_latlog_type",
+     "latency_log",
+     "CREATE INDEX idx_latlog_type ON latency_log(order_type);"
+    ]
+   ]
+  },
+  {
+   "path": "learning-consent/consent.sqlite",
+   "sample": "learning-consent/consent.sqlite",
+   "engine": "sqlite",
+   "owner": "flinttrade_core.learning_consent.LearningConsentLedger",
+   "opener": "open_sqlite",
+   "pragmas": {
+    "journal_mode": "WAL",
+    "synchronous": "FULL",
+    "foreign_keys": "ON",
+    "busy_timeout": 5000
+   },
+   "markers": [
+    "learning-consent/authority.json"
+   ],
+   "user_version": 0,
+   "schema": [
+    [
+     "table",
+     "documents",
+     "documents",
+     "CREATE TABLE documents (id TEXT PRIMARY KEY, kind TEXT NOT NULL, body TEXT NOT NULL, digest TEXT NOT NULL)"
+    ],
+    [
+     "trigger",
+     "documents_no_delete",
+     "documents",
+     "CREATE TRIGGER documents_no_delete BEFORE DELETE ON documents BEGIN SELECT RAISE(ABORT, 'immutable learning evidence'); END"
+    ],
+    [
+     "trigger",
+     "documents_no_update",
+     "documents",
+     "CREATE TRIGGER documents_no_update BEFORE UPDATE ON documents BEGIN SELECT RAISE(ABORT, 'immutable learning evidence'); END"
+    ],
+    [
+     "table",
+     "events",
+     "events",
+     "CREATE TABLE events (seq INTEGER PRIMARY KEY, subject TEXT NOT NULL, body TEXT NOT NULL, digest TEXT NOT NULL)"
+    ],
+    [
+     "trigger",
+     "events_no_delete",
+     "events",
+     "CREATE TRIGGER events_no_delete BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT, 'immutable learning evidence'); END"
+    ],
+    [
+     "trigger",
+     "events_no_update",
+     "events",
+     "CREATE TRIGGER events_no_update BEFORE UPDATE ON events BEGIN SELECT RAISE(ABORT, 'immutable learning evidence'); END"
+    ],
+    [
+     "index",
+     "sqlite_autoindex_documents_1",
+     "documents",
+     null
+    ]
+   ]
+  },
+  {
+   "path": "operational/incidents.sqlite",
+   "sample": "operational/incidents.sqlite",
+   "engine": "sqlite",
+   "owner": "flinttrade_core.system_incidents.IncidentTimeline",
+   "opener": "model_evidence",
+   "pragmas": {
+    "journal_mode": "WAL",
+    "synchronous": "FULL",
+    "foreign_keys": "ON",
+    "busy_timeout": 5000
+   },
+   "markers": [
+    "operational/incidents.sqlite.authority.json"
+   ],
+   "user_version": 0,
+   "schema": [
+    [
+     "table",
+     "channels",
+     "channels",
+     "CREATE TABLE channels(channel TEXT PRIMARY KEY, enabled INTEGER NOT NULL, binding TEXT NOT NULL)"
+    ],
+    [
+     "table",
+     "deliveries",
+     "deliveries",
+     "CREATE TABLE deliveries(id TEXT PRIMARY KEY, incident TEXT NOT NULL REFERENCES incidents(id),\n channel TEXT NOT NULL, binding TEXT NOT NULL, state TEXT NOT NULL, attempts INTEGER NOT NULL,\n updated TEXT NOT NULL, reader TEXT, claim TEXT, UNIQUE(incident, channel))"
+    ],
+    [
+     "table",
+     "delivery_events",
+     "delivery_events",
+     "CREATE TABLE delivery_events(seq INTEGER PRIMARY KEY AUTOINCREMENT, delivery TEXT NOT NULL,\n state TEXT NOT NULL, observed TEXT NOT NULL)"
+    ],
+    [
+     "index",
+     "delivery_pending",
+     "deliveries",
+     "CREATE INDEX delivery_pending ON deliveries(state)"
+    ],
+    [
+     "table",
+     "incidents",
+     "incidents",
+     "CREATE TABLE incidents(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL,\n correlation TEXT UNIQUE NOT NULL, observed TEXT NOT NULL, body TEXT NOT NULL)"
+    ],
+    [
+     "table",
+     "model_authority",
+     "model_authority",
+     "CREATE TABLE model_authority(id TEXT PRIMARY KEY)"
+    ],
+    [
+     "index",
+     "sqlite_autoindex_channels_1",
+     "channels",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_deliveries_1",
+     "deliveries",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_deliveries_2",
+     "deliveries",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_incidents_1",
+     "incidents",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_incidents_2",
+     "incidents",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_model_authority_1",
+     "model_authority",
+     null
+    ],
+    [
+     "table",
+     "sqlite_sequence",
+     "sqlite_sequence",
+     "CREATE TABLE sqlite_sequence(name,seq)"
+    ]
+   ]
+  },
+  {
+   "path": "order-lifecycle.sqlite3",
+   "sample": "order-lifecycle.sqlite3",
+   "engine": "sqlite",
+   "owner": "flinttrade_engine.local_state_provider.OrderLifecycleLedger",
+   "opener": "open_sqlite",
+   "pragmas": {
+    "journal_mode": "WAL",
+    "synchronous": "FULL",
+    "foreign_keys": "ON",
+    "busy_timeout": 5000
+   },
+   "markers": [],
+   "user_version": 8,
+   "schema": [
+    [
+     "table",
+     "broker_order_observations",
+     "broker_order_observations",
+     "CREATE TABLE broker_order_observations (\n    adapter_id          TEXT NOT NULL,\n    account_id          TEXT NOT NULL,\n    business_date       TEXT NOT NULL,\n    generation          INTEGER NOT NULL CHECK (generation >= 0),\n    broker_order_id     TEXT NOT NULL,\n    observed_at         TEXT NOT NULL,\n    symbol              TEXT NOT NULL DEFAULT '',\n    exchange            TEXT NOT NULL DEFAULT '',\n    product             TEXT NOT NULL DEFAULT '',\n    action              TEXT NOT NULL DEFAULT '',\n    status_raw          TEXT NOT NULL DEFAULT '',\n    status_normalized   TEXT NOT NULL DEFAULT 'UNKNOWN',\n    quantity            REAL NOT NULL DEFAULT 0,\n    filled_quantity     REAL NOT NULL DEFAULT 0,\n    price               REAL NOT NULL DEFAULT 0,\n    trigger_price       REAL NOT NULL DEFAULT 0,\n    price_type          TEXT NOT NULL DEFAULT '',\n    variety             TEXT NOT NULL DEFAULT '',\n    validity            TEXT NOT NULL DEFAULT '',\n    strategy            TEXT NOT NULL DEFAULT '',\n    average_price       REAL NOT NULL DEFAULT 0,\n    first_seen_at       TEXT NOT NULL DEFAULT '',\n    PRIMARY KEY (\n        adapter_id, account_id, business_date, generation, broker_order_id\n    )\n)"
+    ],
+    [
+     "table",
+     "dispatch_attempts",
+     "dispatch_attempts",
+     "CREATE TABLE dispatch_attempts (\n    attempt_id          TEXT PRIMARY KEY,\n    adapter_id          TEXT NOT NULL,\n    account_id          TEXT NOT NULL,\n    business_date       TEXT NOT NULL,\n    operation           TEXT NOT NULL,\n    dispatch_state      TEXT NOT NULL,\n    history_complete    INTEGER NOT NULL DEFAULT 1,\n    request_jti_hash    TEXT NOT NULL DEFAULT '',\n    actor_type          TEXT NOT NULL DEFAULT '',\n    actor_id            TEXT NOT NULL DEFAULT '',\n    intent_source       TEXT NOT NULL DEFAULT '',\n    payload_fingerprint TEXT NOT NULL,\n    symbol              TEXT NOT NULL DEFAULT '',\n    exchange            TEXT NOT NULL DEFAULT '',\n    product             TEXT NOT NULL DEFAULT '',\n    action              TEXT NOT NULL DEFAULT '',\n    quantity            REAL NOT NULL DEFAULT 0,\n    price               REAL NOT NULL DEFAULT 0,\n    trigger_price       REAL NOT NULL DEFAULT 0,\n    price_type          TEXT NOT NULL DEFAULT '',\n    variety             TEXT NOT NULL DEFAULT '',\n    validity            TEXT NOT NULL DEFAULT '',\n    strategy            TEXT NOT NULL DEFAULT '',\n    modify_requested_fields TEXT NOT NULL DEFAULT '[]',\n    modify_baseline_json TEXT NOT NULL DEFAULT '{}',\n    broker_order_id     TEXT,\n    prepared_at         TEXT NOT NULL,\n    invoked_at          TEXT,\n    completed_at        TEXT,\n    error_kind          TEXT NOT NULL DEFAULT ''\n)"
+    ],
+    [
+     "table",
+     "dispatch_items",
+     "dispatch_items",
+     "CREATE TABLE dispatch_items (\n    attempt_id          TEXT NOT NULL,\n    item_index          INTEGER NOT NULL CHECK (item_index >= 0),\n    symbol              TEXT NOT NULL DEFAULT '',\n    exchange            TEXT NOT NULL DEFAULT '',\n    product             TEXT NOT NULL DEFAULT '',\n    action              TEXT NOT NULL DEFAULT '',\n    quantity            REAL NOT NULL DEFAULT 0,\n    price               REAL NOT NULL DEFAULT 0,\n    trigger_price       REAL NOT NULL DEFAULT 0,\n    price_type          TEXT NOT NULL DEFAULT '',\n    variety             TEXT NOT NULL DEFAULT '',\n    validity            TEXT NOT NULL DEFAULT '',\n    strategy            TEXT NOT NULL DEFAULT '',\n    broker_order_id     TEXT,\n    PRIMARY KEY (attempt_id, item_index),\n    FOREIGN KEY (attempt_id) REFERENCES dispatch_attempts(attempt_id)\n)"
+    ],
+    [
+     "table",
+     "dispatch_resolution_revisions",
+     "dispatch_resolution_revisions",
+     "CREATE TABLE dispatch_resolution_revisions (\n    revision_id         TEXT PRIMARY KEY,\n    resolution_id       TEXT NOT NULL,\n    attempt_id          TEXT NOT NULL,\n    reason              TEXT NOT NULL,\n    payload_json        TEXT NOT NULL,\n    recorded_at         TEXT NOT NULL\n)"
+    ],
+    [
+     "table",
+     "dispatch_resolutions",
+     "dispatch_resolutions",
+     "CREATE TABLE dispatch_resolutions (\n    resolution_id       TEXT PRIMARY KEY,\n    attempt_id          TEXT NOT NULL UNIQUE,\n    outcome             TEXT NOT NULL,\n    broker_order_ids    TEXT NOT NULL DEFAULT '[]',\n    broker_order_item_indexes TEXT NOT NULL DEFAULT '[]',\n    not_applied_item_indexes TEXT NOT NULL DEFAULT '[]',\n    actor_type          TEXT NOT NULL,\n    actor_id            TEXT NOT NULL,\n    note                TEXT NOT NULL DEFAULT '',\n    evidence_digest     TEXT NOT NULL,\n    status              TEXT NOT NULL,\n    prepared_at         TEXT NOT NULL,\n    snapshot_generation INTEGER,\n    snapshot_observed_at TEXT,\n    snapshot_content_digest TEXT,\n    audit_reference     TEXT NOT NULL DEFAULT '',\n    audit_recorded_at   TEXT,\n    router_cleared_at   TEXT,\n    router_clear_receipt_digest TEXT NOT NULL DEFAULT '',\n    router_generation_id TEXT NOT NULL DEFAULT '',\n    committed_at        TEXT,\n    FOREIGN KEY (attempt_id) REFERENCES dispatch_attempts(attempt_id)\n)"
+    ],
+    [
+     "table",
+     "holding_generation_observations",
+     "holding_generation_observations",
+     "CREATE TABLE holding_generation_observations (\n    adapter_id          TEXT NOT NULL,\n    account_id          TEXT NOT NULL,\n    generation          INTEGER NOT NULL CHECK (generation > 0),\n    row_key             TEXT NOT NULL,\n    symbol              TEXT NOT NULL,\n    exchange            TEXT NOT NULL,\n    quantity            REAL NOT NULL,\n    average_price       REAL NOT NULL DEFAULT 0,\n    observed_at         TEXT NOT NULL,\n    PRIMARY KEY (adapter_id, account_id, generation, row_key)\n)"
+    ],
+    [
+     "table",
+     "holding_observations",
+     "holding_observations",
+     "CREATE TABLE holding_observations (\n    adapter_id          TEXT NOT NULL,\n    account_id          TEXT NOT NULL,\n    row_key             TEXT NOT NULL,\n    symbol              TEXT NOT NULL,\n    exchange            TEXT NOT NULL,\n    quantity            REAL NOT NULL,\n    average_price       REAL NOT NULL DEFAULT 0,\n    generation          INTEGER NOT NULL,\n    observed_at         TEXT NOT NULL,\n    PRIMARY KEY (adapter_id, account_id, row_key)\n)"
+    ],
+    [
+     "index",
+     "idx_broker_order_observations_selector_generation",
+     "broker_order_observations",
+     "CREATE INDEX idx_broker_order_observations_selector_generation\n    ON broker_order_observations (\n        adapter_id, account_id, generation, broker_order_id\n    )"
+    ],
+    [
+     "index",
+     "idx_broker_order_observations_selector_time",
+     "broker_order_observations",
+     "CREATE INDEX idx_broker_order_observations_selector_time\n    ON broker_order_observations (\n        adapter_id, account_id, business_date, observed_at, broker_order_id\n    )"
+    ],
+    [
+     "index",
+     "idx_dispatch_attempts_selector_state",
+     "dispatch_attempts",
+     "CREATE INDEX idx_dispatch_attempts_selector_state\n    ON dispatch_attempts (adapter_id, account_id, business_date, dispatch_state, prepared_at)"
+    ],
+    [
+     "index",
+     "idx_dispatch_items_attempt_order",
+     "dispatch_items",
+     "CREATE UNIQUE INDEX idx_dispatch_items_attempt_order\n    ON dispatch_items (attempt_id, broker_order_id)\n    WHERE broker_order_id IS NOT NULL"
+    ],
+    [
+     "index",
+     "idx_order_events_selector_order",
+     "order_events",
+     "CREATE INDEX idx_order_events_selector_order\n    ON order_events (adapter_id, account_id, business_date, broker_order_id, event_id)"
+    ],
+    [
+     "index",
+     "idx_orders_current_local_selector",
+     "orders_current",
+     "CREATE INDEX idx_orders_current_local_selector\n    ON orders_current (adapter_id, account_id, origin, business_date, broker_order_id)"
+    ],
+    [
+     "table",
+     "ledger_health",
+     "ledger_health",
+     "CREATE TABLE ledger_health (\n    singleton           INTEGER PRIMARY KEY CHECK (singleton = 1),\n    status              TEXT NOT NULL,\n    reason              TEXT NOT NULL DEFAULT '',\n    source              TEXT NOT NULL DEFAULT '',\n    attempt_id          TEXT,\n    updated_at          TEXT NOT NULL\n)"
+    ],
+    [
+     "table",
+     "order_events",
+     "order_events",
+     "CREATE TABLE order_events (\n    event_id            INTEGER PRIMARY KEY AUTOINCREMENT,\n    adapter_id          TEXT NOT NULL,\n    account_id          TEXT NOT NULL,\n    business_date       TEXT NOT NULL,\n    broker_order_id     TEXT NOT NULL,\n    attempt_id          TEXT,\n    observed_at         TEXT NOT NULL,\n    source              TEXT NOT NULL,\n    origin              TEXT NOT NULL,\n    status_raw          TEXT NOT NULL DEFAULT '',\n    status_normalized   TEXT NOT NULL DEFAULT 'UNKNOWN',\n    quantity            REAL NOT NULL DEFAULT 0,\n    filled_quantity     REAL NOT NULL DEFAULT 0,\n    average_price       REAL NOT NULL DEFAULT 0,\n    terminal_at         TEXT,\n    broker_present      INTEGER NOT NULL DEFAULT 0,\n    fingerprint         TEXT NOT NULL,\n    UNIQUE (adapter_id, account_id, business_date, broker_order_id, fingerprint)\n)"
+    ],
+    [
+     "table",
+     "orders_current",
+     "orders_current",
+     "CREATE TABLE orders_current (\n    adapter_id          TEXT NOT NULL,\n    account_id          TEXT NOT NULL,\n    business_date       TEXT NOT NULL,\n    broker_order_id     TEXT NOT NULL,\n    attempt_id          TEXT,\n    origin              TEXT NOT NULL,\n    symbol              TEXT NOT NULL DEFAULT '',\n    exchange            TEXT NOT NULL DEFAULT '',\n    product             TEXT NOT NULL DEFAULT '',\n    action              TEXT NOT NULL DEFAULT '',\n    status_raw          TEXT NOT NULL DEFAULT '',\n    status_normalized   TEXT NOT NULL DEFAULT 'UNKNOWN',\n    quantity            REAL NOT NULL DEFAULT 0,\n    filled_quantity     REAL NOT NULL DEFAULT 0,\n    price               REAL NOT NULL DEFAULT 0,\n    trigger_price       REAL NOT NULL DEFAULT 0,\n    price_type          TEXT NOT NULL DEFAULT '',\n    variety             TEXT NOT NULL DEFAULT '',\n    validity            TEXT NOT NULL DEFAULT '',\n    strategy            TEXT NOT NULL DEFAULT '',\n    average_price       REAL NOT NULL DEFAULT 0,\n    first_seen_at       TEXT NOT NULL,\n    updated_at          TEXT NOT NULL,\n    terminal_at         TEXT,\n    broker_present      INTEGER NOT NULL DEFAULT 0,\n    last_broker_seen_at TEXT,\n    last_seen_generation INTEGER NOT NULL DEFAULT 0,\n    missing_count       INTEGER NOT NULL DEFAULT 0,\n    PRIMARY KEY (adapter_id, account_id, business_date, broker_order_id),\n    FOREIGN KEY (attempt_id) REFERENCES dispatch_attempts(attempt_id)\n)"
+    ],
+    [
+     "table",
+     "pending_native_writer_manifests",
+     "pending_native_writer_manifests",
+     "CREATE TABLE pending_native_writer_manifests (\n    adapter_id          TEXT NOT NULL,\n    account_id          TEXT NOT NULL,\n    attempt_id          TEXT NOT NULL,\n    observed_at         TEXT NOT NULL,\n    content_digest      TEXT NOT NULL,\n    evidence_json       TEXT NOT NULL,\n    PRIMARY KEY (adapter_id, account_id, attempt_id)\n)"
+    ],
+    [
+     "table",
+     "position_generation_observations",
+     "position_generation_observations",
+     "CREATE TABLE position_generation_observations (\n    adapter_id          TEXT NOT NULL,\n    account_id          TEXT NOT NULL,\n    generation          INTEGER NOT NULL CHECK (generation > 0),\n    row_key             TEXT NOT NULL,\n    symbol              TEXT NOT NULL,\n    exchange            TEXT NOT NULL,\n    product             TEXT NOT NULL,\n    quantity            REAL NOT NULL,\n    average_price       REAL NOT NULL DEFAULT 0,\n    observed_at         TEXT NOT NULL,\n    PRIMARY KEY (adapter_id, account_id, generation, row_key)\n)"
+    ],
+    [
+     "table",
+     "position_observations",
+     "position_observations",
+     "CREATE TABLE position_observations (\n    adapter_id          TEXT NOT NULL,\n    account_id          TEXT NOT NULL,\n    row_key             TEXT NOT NULL,\n    symbol              TEXT NOT NULL,\n    exchange            TEXT NOT NULL,\n    product             TEXT NOT NULL,\n    quantity            REAL NOT NULL,\n    average_price       REAL NOT NULL DEFAULT 0,\n    generation          INTEGER NOT NULL,\n    observed_at         TEXT NOT NULL,\n    PRIMARY KEY (adapter_id, account_id, row_key)\n)"
+    ],
+    [
+     "table",
+     "snapshot_generation_manifests",
+     "snapshot_generation_manifests",
+     "CREATE TABLE snapshot_generation_manifests (\n    adapter_id          TEXT NOT NULL,\n    account_id          TEXT NOT NULL,\n    generation          INTEGER NOT NULL CHECK (generation > 0),\n    observed_at         TEXT NOT NULL,\n    content_digest      TEXT NOT NULL,\n    evidence_json       TEXT NOT NULL DEFAULT '',\n    PRIMARY KEY (adapter_id, account_id, generation)\n)"
+    ],
+    [
+     "table",
+     "snapshot_generations",
+     "snapshot_generations",
+     "CREATE TABLE snapshot_generations (\n    adapter_id          TEXT NOT NULL,\n    account_id          TEXT NOT NULL,\n    generation          INTEGER NOT NULL,\n    observed_at         TEXT NOT NULL,\n    content_digest      TEXT NOT NULL DEFAULT '',\n    PRIMARY KEY (adapter_id, account_id)\n)"
+    ],
+    [
+     "index",
+     "sqlite_autoindex_broker_order_observations_1",
+     "broker_order_observations",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_dispatch_attempts_1",
+     "dispatch_attempts",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_dispatch_items_1",
+     "dispatch_items",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_dispatch_resolution_revisions_1",
+     "dispatch_resolution_revisions",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_dispatch_resolutions_1",
+     "dispatch_resolutions",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_dispatch_resolutions_2",
+     "dispatch_resolutions",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_holding_generation_observations_1",
+     "holding_generation_observations",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_holding_observations_1",
+     "holding_observations",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_order_events_1",
+     "order_events",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_orders_current_1",
+     "orders_current",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_pending_native_writer_manifests_1",
+     "pending_native_writer_manifests",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_position_generation_observations_1",
+     "position_generation_observations",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_position_observations_1",
+     "position_observations",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_snapshot_generation_manifests_1",
+     "snapshot_generation_manifests",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_snapshot_generations_1",
+     "snapshot_generations",
+     null
+    ],
+    [
+     "table",
+     "sqlite_sequence",
+     "sqlite_sequence",
+     "CREATE TABLE sqlite_sequence(name,seq)"
+    ]
+   ]
+  },
+  {
+   "path": "order_exposure_reservations.sqlite",
+   "sample": "order_exposure_reservations.sqlite",
+   "engine": "sqlite",
+   "owner": "flinttrade_engine.safety._OrderExposureReservationStore",
+   "opener": "plain_sqlite",
+   "pragmas": {
+    "journal_mode": "WAL",
+    "synchronous": "FULL",
+    "foreign_keys": null,
+    "busy_timeout": 5000
+   },
+   "markers": [],
+   "user_version": 0,
+   "schema": [
+    [
+     "table",
+     "order_exposure_reservations",
+     "order_exposure_reservations",
+     "CREATE TABLE order_exposure_reservations (\n                    reservation_id TEXT PRIMARY KEY,\n                    selector TEXT NOT NULL,\n                    order_json TEXT NOT NULL,\n                    starting_quantity REAL NOT NULL,\n                    broker_order_id TEXT NOT NULL DEFAULT '',\n                    created_at TEXT NOT NULL\n                )"
+    ],
+    [
+     "index",
+     "sqlite_autoindex_order_exposure_reservations_1",
+     "order_exposure_reservations",
+     null
+    ]
+   ]
+  },
+  {
+   "path": "portfolio-evidence/evidence.sqlite",
+   "sample": "portfolio-evidence/evidence.sqlite",
+   "engine": "sqlite",
+   "owner": "flinttrade_core.data_runtime._PortfolioStore",
+   "opener": "open_sqlite",
+   "pragmas": {
+    "journal_mode": "WAL",
+    "synchronous": "FULL",
+    "foreign_keys": "ON",
+    "busy_timeout": 5000
+   },
+   "markers": [
+    "portfolio-evidence/established"
+   ],
+   "user_version": 0,
+   "schema": [
+    [
+     "table",
+     "portfolio_evidence",
+     "portfolio_evidence",
+     "CREATE TABLE portfolio_evidence (scope_id TEXT NOT NULL, record_key TEXT NOT NULL, document TEXT NOT NULL, record_hash TEXT NOT NULL, PRIMARY KEY(scope_id, record_key))"
+    ],
+    [
+     "table",
+     "portfolio_evidence_batches",
+     "portfolio_evidence_batches",
+     "CREATE TABLE portfolio_evidence_batches (batch_id TEXT PRIMARY KEY, document TEXT NOT NULL)"
+    ],
+    [
+     "index",
+     "sqlite_autoindex_portfolio_evidence_1",
+     "portfolio_evidence",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_portfolio_evidence_batches_1",
+     "portfolio_evidence_batches",
+     null
+    ]
+   ]
+  },
+  {
+   "path": "post_market_reports.duckdb",
+   "sample": "post_market_reports.duckdb",
+   "engine": "duckdb",
+   "owner": "flinttrade_automation.post_market.PostMarketAnalysis",
+   "opener": "duckdb",
+   "pragmas": {},
+   "markers": [],
+   "schema": [
+    [
+     "daily_reports",
+     "report_date",
+     "DATE",
+     1
+    ],
+    [
+     "daily_reports",
+     "total_trades",
+     "INTEGER",
+     2
+    ],
+    [
+     "daily_reports",
+     "winning_trades",
+     "INTEGER",
+     3
+    ],
+    [
+     "daily_reports",
+     "losing_trades",
+     "INTEGER",
+     4
+    ],
+    [
+     "daily_reports",
+     "gross_pnl",
+     "DOUBLE",
+     5
+    ],
+    [
+     "daily_reports",
+     "net_pnl",
+     "DOUBLE",
+     6
+    ],
+    [
+     "daily_reports",
+     "fees",
+     "DOUBLE",
+     7
+    ],
+    [
+     "daily_reports",
+     "win_rate",
+     "DOUBLE",
+     8
+    ],
+    [
+     "daily_reports",
+     "best_trade_pnl",
+     "DOUBLE",
+     9
+    ],
+    [
+     "daily_reports",
+     "worst_trade_pnl",
+     "DOUBLE",
+     10
+    ],
+    [
+     "daily_reports",
+     "strategy_count",
+     "INTEGER",
+     11
+    ],
+    [
+     "daily_reports",
+     "llm_analysis",
+     "VARCHAR",
+     12
+    ]
+   ],
+   "sequences": [],
+   "indexes": []
+  },
+  {
+   "path": "practice/exit_feed.sqlite",
+   "sample": "practice/exit_feed.sqlite",
+   "engine": "sqlite",
+   "owner": "flinttrade_core.practice_exit_feed.PracticeExitFeed",
+   "opener": "open_sqlite",
+   "pragmas": {
+    "journal_mode": "WAL",
+    "synchronous": "FULL",
+    "foreign_keys": "ON",
+    "busy_timeout": 5000
+   },
+   "markers": [],
+   "user_version": 0,
+   "schema": [
+    [
+     "table",
+     "grant_row",
+     "grant_row",
+     "CREATE TABLE grant_row (id INTEGER PRIMARY KEY CHECK (id = 1), revision INTEGER NOT NULL, value TEXT NOT NULL)"
+    ]
+   ]
+  },
+  {
+   "path": "practice_agent_runs.sqlite",
+   "sample": "practice_agent_runs.sqlite",
+   "engine": "sqlite",
+   "owner": "flinttrade_ai.run_store.AgentRunStore",
+   "opener": "plain_sqlite",
+   "pragmas": {
+    "journal_mode": "WAL",
+    "synchronous": "FULL",
+    "foreign_keys": "ON",
+    "busy_timeout": 10000
+   },
+   "markers": [],
+   "user_version": 0,
+   "schema": [
+    [
+     "table",
+     "agent_run_events",
+     "agent_run_events",
+     "CREATE TABLE agent_run_events (\n                        seq INTEGER PRIMARY KEY AUTOINCREMENT,\n                        run_id TEXT NOT NULL REFERENCES agent_runs(run_id),\n                        kind TEXT NOT NULL,\n                        data TEXT NOT NULL,\n                        created_at TEXT NOT NULL\n                    )"
+    ],
+    [
+     "index",
+     "agent_run_events_by_run",
+     "agent_run_events",
+     "CREATE INDEX agent_run_events_by_run ON agent_run_events (run_id, seq)"
+    ],
+    [
+     "table",
+     "agent_runs",
+     "agent_runs",
+     "CREATE TABLE agent_runs (\n                        run_id TEXT PRIMARY KEY,\n                        mode TEXT NOT NULL CHECK (mode = 'practice'),\n                        status TEXT NOT NULL CHECK (status IN (\n                            'starting', 'waiting', 'running', 'stopping', 'stopped',\n                            'completed', 'failed', 'reconciliation_required'\n                        )),\n                        config TEXT NOT NULL,\n                        snapshot TEXT NOT NULL,\n                        error TEXT,\n                        created_at TEXT NOT NULL,\n                        updated_at TEXT NOT NULL\n                    )"
+    ],
+    [
+     "index",
+     "agent_runs_newest",
+     "agent_runs",
+     "CREATE INDEX agent_runs_newest ON agent_runs (created_at DESC, run_id DESC)"
+    ],
+    [
+     "index",
+     "agent_runs_one_active",
+     "agent_runs",
+     "CREATE UNIQUE INDEX agent_runs_one_active ON agent_runs ((1))\n                    WHERE status IN ('starting', 'waiting', 'running', 'stopping', 'reconciliation_required')\n                    "
+    ],
+    [
+     "index",
+     "sqlite_autoindex_agent_runs_1",
+     "agent_runs",
+     null
+    ],
+    [
+     "table",
+     "sqlite_sequence",
+     "sqlite_sequence",
+     "CREATE TABLE sqlite_sequence(name,seq)"
+    ]
+   ]
+  },
+  {
+   "path": "protection.sqlite",
+   "sample": "protection.sqlite",
+   "engine": "sqlite",
+   "owner": "flinttrade_core.protection_grants.ProtectionServices",
+   "opener": "model_evidence",
+   "pragmas": {
+    "journal_mode": "WAL",
+    "synchronous": "FULL",
+    "foreign_keys": "ON",
+    "busy_timeout": 5000
+   },
+   "markers": [
+    "protection.sqlite.authority.json",
+    "protection.registry"
+   ],
+   "user_version": 0,
+   "schema": [
+    [
+     "table",
+     "attempts",
+     "attempts",
+     "CREATE TABLE attempts(id TEXT PRIMARY KEY, run_id TEXT NOT NULL, revision INTEGER NOT NULL,\n body TEXT NOT NULL, state TEXT NOT NULL, order_id TEXT)"
+    ],
+    [
+     "table",
+     "grants",
+     "grants",
+     "CREATE TABLE grants(run_id TEXT PRIMARY KEY, revision INTEGER NOT NULL, value TEXT NOT NULL)"
+    ],
+    [
+     "table",
+     "model_authority",
+     "model_authority",
+     "CREATE TABLE model_authority(id TEXT PRIMARY KEY)"
+    ],
+    [
+     "index",
+     "sqlite_autoindex_attempts_1",
+     "attempts",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_grants_1",
+     "grants",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_model_authority_1",
+     "model_authority",
+     null
+    ]
+   ]
+  },
+  {
+   "path": "qty_freeze.duckdb",
+   "sample": "qty_freeze.duckdb",
+   "engine": "duckdb",
+   "owner": "flinttrade_engine.qty_freeze.QuantityFreezeManager",
+   "opener": "duckdb",
+   "pragmas": {},
+   "markers": [],
+   "schema": [
+    [
+     "blocked_orders",
+     "id",
+     "INTEGER",
+     1
+    ],
+    [
+     "blocked_orders",
+     "symbol",
+     "VARCHAR",
+     2
+    ],
+    [
+     "blocked_orders",
+     "exchange",
+     "VARCHAR",
+     3
+    ],
+    [
+     "blocked_orders",
+     "quantity",
+     "INTEGER",
+     4
+    ],
+    [
+     "blocked_orders",
+     "limit_val",
+     "INTEGER",
+     5
+    ],
+    [
+     "blocked_orders",
+     "blocked_at",
+     "TIMESTAMP",
+     6
+    ],
+    [
+     "freeze_limits",
+     "symbol",
+     "VARCHAR",
+     1
+    ],
+    [
+     "freeze_limits",
+     "exchange",
+     "VARCHAR",
+     2
+    ],
+    [
+     "freeze_limits",
+     "max_qty",
+     "INTEGER",
+     3
+    ],
+    [
+     "freeze_limits",
+     "updated_at",
+     "TIMESTAMP",
+     4
+    ]
+   ],
+   "sequences": [
+    [
+     "blocked_orders_id_seq",
+     "CREATE SEQUENCE blocked_orders_id_seq INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START 2 NO CYCLE;"
+    ]
+   ],
+   "indexes": []
+  },
+  {
+   "path": "rag/flinttrade_vectors.sqlite",
+   "sample": "rag/flinttrade_vectors.sqlite",
+   "engine": "sqlite",
+   "owner": "flinttrade_ai.local_vector_store.PersistentClient",
+   "opener": "plain_sqlite",
+   "pragmas": {
+    "journal_mode": "WAL",
+    "synchronous": "NORMAL",
+    "foreign_keys": "ON",
+    "busy_timeout": 5000
+   },
+   "markers": [],
+   "user_version": 0,
+   "schema": [
+    [
+     "table",
+     "collections",
+     "collections",
+     "CREATE TABLE collections (\n                    name TEXT PRIMARY KEY,\n                    metadata_json TEXT NOT NULL DEFAULT '{}',\n                    space TEXT NOT NULL DEFAULT 'l2',\n                    embedding_dim INTEGER\n                )"
+    ],
+    [
+     "table",
+     "items",
+     "items",
+     "CREATE TABLE items (\n                    collection TEXT NOT NULL,\n                    id TEXT NOT NULL,\n                    document TEXT,\n                    metadata_json TEXT NOT NULL DEFAULT '{}',\n                    embedding BLOB,\n                    PRIMARY KEY (collection, id),\n                    FOREIGN KEY (collection) REFERENCES collections(name) ON DELETE CASCADE\n                )"
+    ],
+    [
+     "index",
+     "sqlite_autoindex_collections_1",
+     "collections",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_items_1",
+     "items",
+     null
+    ]
+   ]
+  },
+  {
+   "path": "sandbox/state.sqlite",
+   "sample": "sandbox/state.sqlite",
+   "engine": "sqlite",
+   "owner": "flinttrade_data.sandbox_engine.SandboxEngine",
+   "opener": "open_sqlite",
+   "pragmas": {
+    "journal_mode": "WAL",
+    "synchronous": "NORMAL",
+    "foreign_keys": "ON",
+    "busy_timeout": 5000
+   },
+   "markers": [],
+   "user_version": 0,
+   "schema": [
+    [
+     "table",
+     "capital",
+     "capital",
+     "CREATE TABLE capital (\n    id           TEXT PRIMARY KEY DEFAULT 'default',\n    initial      REAL NOT NULL,\n    current      REAL NOT NULL,\n    used_margin  REAL NOT NULL DEFAULT 0.0,\n    updated_at   REAL NOT NULL\n)"
+    ],
+    [
+     "table",
+     "exits",
+     "exits",
+     "CREATE TABLE exits (\n    exit_id         TEXT PRIMARY KEY,\n    scope           TEXT NOT NULL CHECK (scope IN ('leg', 'position')),\n    legs            TEXT NOT NULL,\n    side            INTEGER NOT NULL DEFAULT 0,\n    stop            REAL,\n    target          REAL,\n    trail           REAL,\n    trail_ref       REAL,\n    status          TEXT NOT NULL DEFAULT 'ACTIVE'\n                    CHECK (status IN ('ACTIVE', 'TRIGGERED', 'CLOSED', 'CANCELLED')),\n    reason          TEXT,\n    trigger_value   REAL,\n    exit_order_ids  TEXT NOT NULL DEFAULT '[]',\n    created_at      REAL NOT NULL,\n    updated_at      REAL NOT NULL\n)"
+    ],
+    [
+     "index",
+     "idx_exits_status",
+     "exits",
+     "CREATE INDEX idx_exits_status ON exits (status) WHERE status = 'ACTIVE'"
+    ],
+    [
+     "index",
+     "idx_mtm_position_ts",
+     "mtm",
+     "CREATE INDEX idx_mtm_position_ts ON mtm(position_id, tick_ts DESC)"
+    ],
+    [
+     "index",
+     "idx_orders_created",
+     "orders",
+     "CREATE INDEX idx_orders_created ON orders (created_at)"
+    ],
+    [
+     "index",
+     "idx_orders_status",
+     "orders",
+     "CREATE INDEX idx_orders_status  ON orders (status)\n    WHERE status IN ('PENDING', 'PARTIAL')"
+    ],
+    [
+     "index",
+     "idx_positions_sym_ex",
+     "positions",
+     "CREATE INDEX idx_positions_sym_ex\n    ON positions (symbol, exchange, product)"
+    ],
+    [
+     "index",
+     "idx_trades_order",
+     "trades",
+     "CREATE INDEX idx_trades_order ON trades (order_id)"
+    ],
+    [
+     "index",
+     "idx_trades_traded_at",
+     "trades",
+     "CREATE INDEX idx_trades_traded_at ON trades (traded_at DESC)"
+    ],
+    [
+     "table",
+     "mtm",
+     "mtm",
+     "CREATE TABLE mtm (\n    id              INTEGER PRIMARY KEY AUTOINCREMENT,\n    position_id     TEXT NOT NULL REFERENCES positions(position_id) ON DELETE CASCADE,\n    tick_ts         REAL NOT NULL,\n    ltp             REAL NOT NULL,\n    qty             INTEGER NOT NULL,\n    unrealised      REAL NOT NULL\n)"
+    ],
+    [
+     "trigger",
+     "mtm_cap",
+     "mtm",
+     "CREATE TRIGGER mtm_cap AFTER INSERT ON mtm\nWHEN (NEW.id % 1000 = 0)\nBEGIN\n    DELETE FROM mtm WHERE id < NEW.id - 100000;\nEND"
+    ],
+    [
+     "table",
+     "orders",
+     "orders",
+     "CREATE TABLE orders (\n    order_id    TEXT PRIMARY KEY,\n    symbol      TEXT NOT NULL,\n    exchange    TEXT NOT NULL,\n    action      TEXT NOT NULL CHECK (action IN ('BUY', 'SELL')),\n    quantity    INTEGER NOT NULL,\n    price       REAL NOT NULL,\n    trigger_price REAL NOT NULL DEFAULT 0.0,\n    stop_triggered INTEGER NOT NULL DEFAULT 0 CHECK (stop_triggered IN (0, 1)),\n    pricetype   TEXT NOT NULL DEFAULT 'MARKET',\n    product     TEXT NOT NULL DEFAULT 'MIS',\n    strategy    TEXT NOT NULL DEFAULT '',\n    status      TEXT NOT NULL DEFAULT 'COMPLETE'\n                CHECK (status IN ('PENDING', 'COMPLETE', 'CANCELLED', 'REJECTED', 'PARTIAL')),\n    filled_qty  INTEGER NOT NULL DEFAULT 0,\n    avg_fill_px REAL,\n    fill_time   REAL,\n    price_source TEXT,\n    price_age_s INTEGER,\n    created_at  REAL NOT NULL,\n    updated_at  REAL NOT NULL\n)"
+    ],
+    [
+     "table",
+     "pnl",
+     "pnl",
+     "CREATE TABLE pnl (\n    session_date     TEXT PRIMARY KEY,\n    realised_total   REAL NOT NULL DEFAULT 0.0,\n    unrealised_total REAL NOT NULL DEFAULT 0.0,\n    gross_pnl        REAL NOT NULL DEFAULT 0.0,\n    charges          REAL NOT NULL DEFAULT 0.0,\n    net_pnl          REAL NOT NULL DEFAULT 0.0,\n    total_trades     INTEGER NOT NULL DEFAULT 0,\n    high_water_mark  REAL NOT NULL DEFAULT 0.0,\n    max_drawdown     REAL NOT NULL DEFAULT 0.0,\n    updated_at       REAL NOT NULL\n)"
+    ],
+    [
+     "table",
+     "positions",
+     "positions",
+     "CREATE TABLE positions (\n    position_id     TEXT PRIMARY KEY,\n    symbol          TEXT NOT NULL,\n    exchange        TEXT NOT NULL,\n    product         TEXT NOT NULL DEFAULT 'MIS',\n    net_qty         INTEGER NOT NULL DEFAULT 0,\n    avg_price       REAL NOT NULL DEFAULT 0.0,\n    buy_qty         INTEGER NOT NULL DEFAULT 0,\n    buy_value       REAL NOT NULL DEFAULT 0.0,\n    sell_qty        INTEGER NOT NULL DEFAULT 0,\n    sell_value      REAL NOT NULL DEFAULT 0.0,\n    realised_pnl    REAL NOT NULL DEFAULT 0.0,\n    unrealised_pnl  REAL NOT NULL DEFAULT 0.0,\n    price_source    TEXT,\n    price_age_s     INTEGER,\n    updated_at      REAL NOT NULL,\n    UNIQUE (symbol, exchange, product)\n)"
+    ],
+    [
+     "table",
+     "sandbox_config",
+     "sandbox_config",
+     "CREATE TABLE sandbox_config (\n    id                    TEXT PRIMARY KEY DEFAULT 'default',\n    starting_capital      REAL NOT NULL,\n    equity_leverage       INTEGER NOT NULL DEFAULT 1,\n    futures_leverage      INTEGER NOT NULL DEFAULT 1,\n    option_buy_leverage   INTEGER NOT NULL DEFAULT 1,\n    option_sell_leverage  INTEGER NOT NULL DEFAULT 1,\n    squareoff_time        TEXT NOT NULL DEFAULT '15:15',\n    mcx_squareoff_time    TEXT NOT NULL DEFAULT '23:25',\n    updated_at            REAL NOT NULL\n)"
+    ],
+    [
+     "table",
+     "sandbox_migrations",
+     "sandbox_migrations",
+     "CREATE TABLE sandbox_migrations (\n    source_key   TEXT PRIMARY KEY,\n    row_counts   TEXT NOT NULL,\n    migrated_at  REAL NOT NULL\n)"
+    ],
+    [
+     "index",
+     "sqlite_autoindex_capital_1",
+     "capital",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_exits_1",
+     "exits",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_orders_1",
+     "orders",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_pnl_1",
+     "pnl",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_positions_1",
+     "positions",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_positions_2",
+     "positions",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_sandbox_config_1",
+     "sandbox_config",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_sandbox_migrations_1",
+     "sandbox_migrations",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_trades_1",
+     "trades",
+     null
+    ],
+    [
+     "table",
+     "sqlite_sequence",
+     "sqlite_sequence",
+     "CREATE TABLE sqlite_sequence(name,seq)"
+    ],
+    [
+     "table",
+     "trades",
+     "trades",
+     "CREATE TABLE trades (\n    trade_id      TEXT PRIMARY KEY,\n    order_id      TEXT NOT NULL REFERENCES orders(order_id) ON DELETE CASCADE,\n    symbol        TEXT NOT NULL,\n    exchange      TEXT NOT NULL,\n    action        TEXT NOT NULL CHECK (action IN ('BUY', 'SELL')),\n    quantity      INTEGER NOT NULL,\n    price         REAL NOT NULL,\n    product       TEXT NOT NULL DEFAULT 'MIS',\n    strategy      TEXT NOT NULL DEFAULT '',\n    price_source  TEXT,\n    price_age_s   INTEGER,\n    traded_at     REAL NOT NULL,\n    charges       REAL NOT NULL DEFAULT 0.0,\n    charges_json  TEXT NOT NULL DEFAULT ''\n)"
+    ]
+   ]
+  },
+  {
+   "path": "screener_cache.duckdb",
+   "sample": "screener_cache.duckdb",
+   "engine": "duckdb",
+   "owner": "flinttrade_screener.stock_cache.StockCache",
+   "opener": "duckdb",
+   "pragmas": {},
+   "markers": [],
+   "schema": [
+    [
+     "stock_fundamentals",
+     "symbol",
+     "VARCHAR",
+     1
+    ],
+    [
+     "stock_fundamentals",
+     "name",
+     "VARCHAR",
+     2
+    ],
+    [
+     "stock_fundamentals",
+     "exchange",
+     "VARCHAR",
+     3
+    ],
+    [
+     "stock_fundamentals",
+     "market_cap",
+     "DOUBLE",
+     4
+    ],
+    [
+     "stock_fundamentals",
+     "pe_ratio",
+     "DOUBLE",
+     5
+    ],
+    [
+     "stock_fundamentals",
+     "pb_ratio",
+     "DOUBLE",
+     6
+    ],
+    [
+     "stock_fundamentals",
+     "roe",
+     "DOUBLE",
+     7
+    ],
+    [
+     "stock_fundamentals",
+     "roce",
+     "DOUBLE",
+     8
+    ],
+    [
+     "stock_fundamentals",
+     "dividend_yield",
+     "DOUBLE",
+     9
+    ],
+    [
+     "stock_fundamentals",
+     "sector",
+     "VARCHAR",
+     10
+    ],
+    [
+     "stock_fundamentals",
+     "updated_at",
+     "DOUBLE",
+     11
+    ]
+   ],
+   "sequences": [],
+   "indexes": []
+  },
+  {
+   "path": "security.db",
+   "sample": "security.db",
+   "engine": "sqlite",
+   "owner": "flinttrade_data.security_tracker.SecurityTracker",
+   "opener": "open_sqlite",
+   "pragmas": {
+    "journal_mode": "WAL",
+    "synchronous": "NORMAL",
+    "foreign_keys": "ON",
+    "busy_timeout": 5000
+   },
+   "markers": [],
+   "user_version": 0,
+   "schema": [
+    [
+     "index",
+     "idx_404_ip",
+     "security_404s",
+     "CREATE INDEX idx_404_ip     ON security_404s(ip)"
+    ],
+    [
+     "index",
+     "idx_404_ts",
+     "security_404s",
+     "CREATE INDEX idx_404_ts     ON security_404s(ts)"
+    ],
+    [
+     "index",
+     "idx_apikey_ip",
+     "security_invalid_api_keys",
+     "CREATE INDEX idx_apikey_ip  ON security_invalid_api_keys(ip)"
+    ],
+    [
+     "index",
+     "idx_apikey_ts",
+     "security_invalid_api_keys",
+     "CREATE INDEX idx_apikey_ts  ON security_invalid_api_keys(ts)"
+    ],
+    [
+     "index",
+     "idx_ban_ip",
+     "security_ip_bans",
+     "CREATE INDEX idx_ban_ip     ON security_ip_bans(ip)"
+    ],
+    [
+     "index",
+     "idx_ban_ts",
+     "security_ip_bans",
+     "CREATE INDEX idx_ban_ts     ON security_ip_bans(banned_at)"
+    ],
+    [
+     "index",
+     "idx_security_events_actor_ts",
+     "security_events",
+     "CREATE INDEX idx_security_events_actor_ts ON security_events(actor_type, actor_id, ts)"
+    ],
+    [
+     "index",
+     "idx_security_events_type_ts",
+     "security_events",
+     "CREATE INDEX idx_security_events_type_ts ON security_events(event_type, ts)"
+    ],
+    [
+     "table",
+     "mcp_tool_counters",
+     "mcp_tool_counters",
+     "CREATE TABLE mcp_tool_counters (\n    tool_name TEXT NOT NULL,\n    decision TEXT NOT NULL,\n    count_total INTEGER NOT NULL DEFAULT 0,\n    last_ts REAL,\n    PRIMARY KEY (tool_name, decision)\n)"
+    ],
+    [
+     "table",
+     "security_404s",
+     "security_404s",
+     "CREATE TABLE security_404s (\n    event_id    TEXT PRIMARY KEY,\n    ts          REAL NOT NULL,\n    ip          TEXT NOT NULL,\n    path        TEXT NOT NULL\n)"
+    ],
+    [
+     "table",
+     "security_counters",
+     "security_counters",
+     "CREATE TABLE security_counters (\n    event_type TEXT NOT NULL,\n    actor_scope TEXT NOT NULL,\n    count_total INTEGER NOT NULL DEFAULT 0,\n    count_last_1h INTEGER NOT NULL DEFAULT 0,\n    count_last_24h INTEGER NOT NULL DEFAULT 0,\n    last_event_ts REAL,\n    PRIMARY KEY (event_type, actor_scope)\n)"
+    ],
+    [
+     "table",
+     "security_events",
+     "security_events",
+     "CREATE TABLE security_events (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    event_type TEXT NOT NULL,\n    reason TEXT,\n    actor_type TEXT,\n    actor_id TEXT,\n    ip_hash TEXT,\n    ua_hash TEXT,\n    fields_json TEXT,\n    ts REAL NOT NULL\n)"
+    ],
+    [
+     "table",
+     "security_invalid_api_keys",
+     "security_invalid_api_keys",
+     "CREATE TABLE security_invalid_api_keys (\n    event_id    TEXT PRIMARY KEY,\n    ts          REAL NOT NULL,\n    ip          TEXT NOT NULL,\n    key_prefix  TEXT NOT NULL\n)"
+    ],
+    [
+     "table",
+     "security_ip_bans",
+     "security_ip_bans",
+     "CREATE TABLE security_ip_bans (\n    ban_id      TEXT PRIMARY KEY,\n    ip          TEXT NOT NULL,\n    reason      TEXT NOT NULL,\n    banned_at   REAL NOT NULL,\n    expires_at  REAL,\n    lifted_at   REAL\n)"
+    ],
+    [
+     "index",
+     "sqlite_autoindex_mcp_tool_counters_1",
+     "mcp_tool_counters",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_security_404s_1",
+     "security_404s",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_security_counters_1",
+     "security_counters",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_security_invalid_api_keys_1",
+     "security_invalid_api_keys",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_security_ip_bans_1",
+     "security_ip_bans",
+     null
+    ],
+    [
+     "table",
+     "sqlite_sequence",
+     "sqlite_sequence",
+     "CREATE TABLE sqlite_sequence(name,seq)"
+    ]
+   ]
+  },
+  {
+   "path": "service-usage/usage.sqlite",
+   "sample": "service-usage/usage.sqlite",
+   "engine": "sqlite",
+   "owner": "flinttrade_core.service_usage.ServiceUsageLedger",
+   "opener": "open_sqlite",
+   "pragmas": {
+    "journal_mode": "WAL",
+    "synchronous": "FULL",
+    "foreign_keys": "ON",
+    "busy_timeout": 5000
+   },
+   "markers": [
+    "service-usage/authority.json"
+   ],
+   "user_version": 2,
+   "schema": [
+    [
+     "table",
+     "attempts",
+     "attempts",
+     "CREATE TABLE attempts (attempt_id TEXT PRIMARY KEY, connection_id TEXT NOT NULL, identity TEXT NOT NULL, state TEXT NOT NULL, charged TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, budget_revision INTEGER NOT NULL, evidence TEXT NOT NULL)"
+    ],
+    [
+     "index",
+     "attempts_connection",
+     "attempts",
+     "CREATE INDEX attempts_connection ON attempts(connection_id)"
+    ],
+    [
+     "table",
+     "budget_history",
+     "budget_history",
+     "CREATE TABLE budget_history (connection_id TEXT NOT NULL, revision INTEGER NOT NULL, policy TEXT NOT NULL, PRIMARY KEY(connection_id, revision))"
+    ],
+    [
+     "table",
+     "budgets",
+     "budgets",
+     "CREATE TABLE budgets (connection_id TEXT PRIMARY KEY, revision INTEGER NOT NULL, policy TEXT NOT NULL)"
+    ],
+    [
+     "table",
+     "metadata",
+     "metadata",
+     "CREATE TABLE metadata (identity TEXT NOT NULL)"
+    ],
+    [
+     "table",
+     "quota_members",
+     "quota_members",
+     "CREATE TABLE quota_members (connection_id TEXT PRIMARY KEY, group_id TEXT NOT NULL)"
+    ],
+    [
+     "index",
+     "sqlite_autoindex_attempts_1",
+     "attempts",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_budget_history_1",
+     "budget_history",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_budgets_1",
+     "budgets",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_quota_members_1",
+     "quota_members",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_tariffs_1",
+     "tariffs",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_task_control_history_1",
+     "task_control_history",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_task_controls_1",
+     "task_controls",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_task_receipts_1",
+     "task_receipts",
+     null
+    ],
+    [
+     "table",
+     "tariffs",
+     "tariffs",
+     "CREATE TABLE tariffs (digest TEXT PRIMARY KEY, snapshot TEXT NOT NULL)"
+    ],
+    [
+     "table",
+     "task_control_history",
+     "task_control_history",
+     "CREATE TABLE task_control_history (key TEXT NOT NULL, revision INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(key,revision))"
+    ],
+    [
+     "table",
+     "task_controls",
+     "task_controls",
+     "CREATE TABLE task_controls (key TEXT PRIMARY KEY, revision INTEGER NOT NULL, payload TEXT NOT NULL)"
+    ],
+    [
+     "table",
+     "task_receipts",
+     "task_receipts",
+     "CREATE TABLE task_receipts (request_id TEXT PRIMARY KEY, actor TEXT NOT NULL, digest TEXT NOT NULL, payload TEXT NOT NULL)"
+    ]
+   ]
+  },
+  {
+   "path": "shortcuts.duckdb",
+   "sample": "shortcuts.duckdb",
+   "engine": "duckdb",
+   "owner": "flinttrade_core.shortcuts_routes._get_conn",
+   "opener": "duckdb",
+   "pragmas": {},
+   "markers": [],
+   "schema": [
+    [
+     "shortcuts",
+     "user_id",
+     "VARCHAR",
+     1
+    ],
+    [
+     "shortcuts",
+     "id",
+     "VARCHAR",
+     2
+    ],
+    [
+     "shortcuts",
+     "keys",
+     "VARCHAR",
+     3
+    ],
+    [
+     "shortcuts",
+     "updated",
+     "TIMESTAMP",
+     4
+    ]
+   ],
+   "sequences": [],
+   "indexes": []
+  },
+  {
+   "path": "ticks.duckdb",
+   "sample": "ticks.duckdb",
+   "engine": "duckdb",
+   "owner": "flinttrade_data.storage.StorageManager",
+   "opener": "duckdb",
+   "pragmas": {},
+   "markers": [],
+   "schema": [
+    [
+     "audit",
+     "ts",
+     "TIMESTAMP",
+     1
+    ],
+    [
+     "audit",
+     "event_type",
+     "VARCHAR",
+     2
+    ],
+    [
+     "audit",
+     "strategy",
+     "VARCHAR",
+     3
+    ],
+    [
+     "audit",
+     "symbol",
+     "VARCHAR",
+     4
+    ],
+    [
+     "audit",
+     "exchange",
+     "VARCHAR",
+     5
+    ],
+    [
+     "audit",
+     "action",
+     "VARCHAR",
+     6
+    ],
+    [
+     "audit",
+     "quantity",
+     "VARCHAR",
+     7
+    ],
+    [
+     "audit",
+     "price",
+     "VARCHAR",
+     8
+    ],
+    [
+     "audit",
+     "layer",
+     "VARCHAR",
+     9
+    ],
+    [
+     "audit",
+     "verdict",
+     "VARCHAR",
+     10
+    ],
+    [
+     "audit",
+     "reason",
+     "VARCHAR",
+     11
+    ],
+    [
+     "audit",
+     "details",
+     "VARCHAR",
+     12
+    ],
+    [
+     "daily_summary",
+     "trade_date",
+     "DATE",
+     1
+    ],
+    [
+     "daily_summary",
+     "strategy",
+     "VARCHAR",
+     2
+    ],
+    [
+     "daily_summary",
+     "total_trades",
+     "INTEGER",
+     3
+    ],
+    [
+     "daily_summary",
+     "winning_trades",
+     "INTEGER",
+     4
+    ],
+    [
+     "daily_summary",
+     "losing_trades",
+     "INTEGER",
+     5
+    ],
+    [
+     "daily_summary",
+     "gross_pnl",
+     "DOUBLE",
+     6
+    ],
+    [
+     "daily_summary",
+     "fees",
+     "DOUBLE",
+     7
+    ],
+    [
+     "daily_summary",
+     "net_pnl",
+     "DOUBLE",
+     8
+    ],
+    [
+     "daily_summary",
+     "max_drawdown",
+     "DOUBLE",
+     9
+    ],
+    [
+     "flinttrade_storage_metadata",
+     "key",
+     "VARCHAR",
+     1
+    ],
+    [
+     "flinttrade_storage_metadata",
+     "value",
+     "VARCHAR",
+     2
+    ],
+    [
+     "ticks",
+     "ts",
+     "TIMESTAMP",
+     1
+    ],
+    [
+     "ticks",
+     "symbol",
+     "VARCHAR",
+     2
+    ],
+    [
+     "ticks",
+     "exchange",
+     "VARCHAR",
+     3
+    ],
+    [
+     "ticks",
+     "mode",
+     "VARCHAR",
+     4
+    ],
+    [
+     "ticks",
+     "ltp",
+     "DOUBLE",
+     5
+    ],
+    [
+     "ticks",
+     "open",
+     "DOUBLE",
+     6
+    ],
+    [
+     "ticks",
+     "high",
+     "DOUBLE",
+     7
+    ],
+    [
+     "ticks",
+     "low",
+     "DOUBLE",
+     8
+    ],
+    [
+     "ticks",
+     "close",
+     "DOUBLE",
+     9
+    ],
+    [
+     "ticks",
+     "volume",
+     "BIGINT",
+     10
+    ],
+    [
+     "ticks",
+     "bid",
+     "DOUBLE",
+     11
+    ],
+    [
+     "ticks",
+     "ask",
+     "DOUBLE",
+     12
+    ],
+    [
+     "ticks",
+     "oi",
+     "BIGINT",
+     13
+    ],
+    [
+     "ticks",
+     "prev_close",
+     "DOUBLE",
+     14
+    ],
+    [
+     "ticks",
+     "depth_json",
+     "VARCHAR",
+     15
+    ],
+    [
+     "ticks",
+     "timestamp_provenance",
+     "VARCHAR",
+     16
+    ],
+    [
+     "ticks",
+     "ingest_seq",
+     "BIGINT",
+     17
+    ],
+    [
+     "trades",
+     "ts",
+     "TIMESTAMP",
+     1
+    ],
+    [
+     "trades",
+     "orderid",
+     "VARCHAR",
+     2
+    ],
+    [
+     "trades",
+     "symbol",
+     "VARCHAR",
+     3
+    ],
+    [
+     "trades",
+     "exchange",
+     "VARCHAR",
+     4
+    ],
+    [
+     "trades",
+     "action",
+     "VARCHAR",
+     5
+    ],
+    [
+     "trades",
+     "quantity",
+     "INTEGER",
+     6
+    ],
+    [
+     "trades",
+     "price",
+     "DOUBLE",
+     7
+    ],
+    [
+     "trades",
+     "product",
+     "VARCHAR",
+     8
+    ],
+    [
+     "trades",
+     "strategy",
+     "VARCHAR",
+     9
+    ],
+    [
+     "trades",
+     "entry_price",
+     "DOUBLE",
+     10
+    ],
+    [
+     "trades",
+     "exit_price",
+     "DOUBLE",
+     11
+    ],
+    [
+     "trades",
+     "pnl",
+     "DOUBLE",
+     12
+    ],
+    [
+     "trades",
+     "slippage",
+     "DOUBLE",
+     13
+    ],
+    [
+     "trades",
+     "fees",
+     "DOUBLE",
+     14
+    ]
+   ],
+   "sequences": [
+    [
+     "ticks_ingest_seq",
+     "CREATE SEQUENCE ticks_ingest_seq INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START 4 NO CYCLE;"
+    ]
+   ],
+   "indexes": [
+    [
+     "idx_audit_event",
+     "audit",
+     "CREATE INDEX idx_audit_event ON audit(event_type, ts);"
+    ],
+    [
+     "idx_audit_ts",
+     "audit",
+     "CREATE INDEX idx_audit_ts ON audit(ts);"
+    ],
+    [
+     "idx_daily_summary_date",
+     "daily_summary",
+     "CREATE INDEX idx_daily_summary_date ON daily_summary(trade_date, strategy);"
+    ],
+    [
+     "idx_ticks_sym_ex_ts_seq",
+     "ticks",
+     "CREATE INDEX idx_ticks_sym_ex_ts_seq ON ticks(symbol, exchange, ts, ingest_seq);"
+    ],
+    [
+     "idx_trades_strategy_ts",
+     "trades",
+     "CREATE INDEX idx_trades_strategy_ts ON trades(strategy, ts);"
+    ],
+    [
+     "idx_trades_symbol_ts",
+     "trades",
+     "CREATE INDEX idx_trades_symbol_ts ON trades(symbol, ts);"
+    ],
+    [
+     "idx_trades_ts",
+     "trades",
+     "CREATE INDEX idx_trades_ts ON trades(ts);"
+    ]
+   ]
+  },
+  {
+   "path": "totp_auth.duckdb",
+   "sample": "totp_auth.duckdb",
+   "engine": "duckdb",
+   "owner": "flinttrade_core.totp_auth.TOTPAuth",
+   "opener": "duckdb",
+   "pragmas": {},
+   "markers": [
+    "totp_install_key"
+   ],
+   "schema": [
+    [
+     "backup_codes",
+     "id",
+     "VARCHAR",
+     1
+    ],
+    [
+     "backup_codes",
+     "user_id",
+     "VARCHAR",
+     2
+    ],
+    [
+     "backup_codes",
+     "code_hash",
+     "VARCHAR",
+     3
+    ],
+    [
+     "backup_codes",
+     "used",
+     "BOOLEAN",
+     4
+    ],
+    [
+     "backup_codes",
+     "created_at",
+     "TIMESTAMP",
+     5
+    ],
+    [
+     "totp_secrets",
+     "user_id",
+     "VARCHAR",
+     1
+    ],
+    [
+     "totp_secrets",
+     "encrypted",
+     "BLOB",
+     2
+    ],
+    [
+     "totp_secrets",
+     "salt",
+     "BLOB",
+     3
+    ],
+    [
+     "totp_secrets",
+     "enabled",
+     "BOOLEAN",
+     4
+    ],
+    [
+     "totp_secrets",
+     "created_at",
+     "TIMESTAMP",
+     5
+    ]
+   ],
+   "sequences": [],
+   "indexes": []
+  },
+  {
+   "path": "traffic_log.duckdb",
+   "sample": "traffic_log.duckdb",
+   "engine": "duckdb",
+   "owner": "flinttrade_core.traffic_logger.TrafficLogger",
+   "opener": "duckdb",
+   "pragmas": {},
+   "markers": [],
+   "schema": [
+    [
+     "traffic_log",
+     "entry_id",
+     "VARCHAR",
+     1
+    ],
+    [
+     "traffic_log",
+     "timestamp",
+     "TIMESTAMP",
+     2
+    ],
+    [
+     "traffic_log",
+     "ip",
+     "VARCHAR",
+     3
+    ],
+    [
+     "traffic_log",
+     "method",
+     "VARCHAR",
+     4
+    ],
+    [
+     "traffic_log",
+     "path",
+     "VARCHAR",
+     5
+    ],
+    [
+     "traffic_log",
+     "status_code",
+     "INTEGER",
+     6
+    ],
+    [
+     "traffic_log",
+     "duration_ms",
+     "DOUBLE",
+     7
+    ],
+    [
+     "traffic_log",
+     "user_agent",
+     "VARCHAR",
+     8
+    ],
+    [
+     "traffic_log",
+     "request_size",
+     "INTEGER",
+     9
+    ],
+    [
+     "traffic_log",
+     "response_size",
+     "INTEGER",
+     10
+    ],
+    [
+     "traffic_log",
+     "user_id",
+     "VARCHAR",
+     11
+    ]
+   ],
+   "sequences": [],
+   "indexes": [
+    [
+     "idx_tlog_ip",
+     "traffic_log",
+     "CREATE INDEX idx_tlog_ip ON traffic_log(ip);"
+    ],
+    [
+     "idx_tlog_path",
+     "traffic_log",
+     "CREATE INDEX idx_tlog_path ON traffic_log(path);"
+    ],
+    [
+     "idx_tlog_status",
+     "traffic_log",
+     "CREATE INDEX idx_tlog_status ON traffic_log(status_code);"
+    ],
+    [
+     "idx_tlog_ts",
+     "traffic_log",
+     "CREATE INDEX idx_tlog_ts ON traffic_log(\"timestamp\");"
+    ]
+   ]
+  },
+  {
+   "path": "training-jobs.sqlite",
+   "sample": "training-jobs.sqlite",
+   "engine": "sqlite",
+   "owner": "flinttrade_core.training_jobs.TrainingJobs",
+   "opener": "model_evidence",
+   "pragmas": {
+    "journal_mode": "WAL",
+    "synchronous": "FULL",
+    "foreign_keys": "ON",
+    "busy_timeout": 5000
+   },
+   "markers": [
+    "training-jobs.sqlite.authority.json"
+   ],
+   "user_version": 0,
+   "schema": [
+    [
+     "table",
+     "cancellations",
+     "cancellations",
+     "CREATE TABLE cancellations(job TEXT PRIMARY KEY)"
+    ],
+    [
+     "table",
+     "events",
+     "events",
+     "CREATE TABLE events(seq INTEGER PRIMARY KEY, job TEXT NOT NULL, body TEXT NOT NULL)"
+    ],
+    [
+     "table",
+     "jobs",
+     "jobs",
+     "CREATE TABLE jobs(id TEXT PRIMARY KEY, identity TEXT NOT NULL, lineage TEXT NOT NULL)"
+    ],
+    [
+     "table",
+     "model_authority",
+     "model_authority",
+     "CREATE TABLE model_authority(id TEXT PRIMARY KEY)"
+    ],
+    [
+     "index",
+     "sqlite_autoindex_cancellations_1",
+     "cancellations",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_jobs_1",
+     "jobs",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_model_authority_1",
+     "model_authority",
+     null
+    ]
+   ]
+  },
+  {
+   "path": "watchlist.db",
+   "sample": "watchlist.db",
+   "engine": "sqlite",
+   "owner": "flinttrade_historical.watchlist.DownloadWatchlist",
+   "opener": "open_sqlite",
+   "pragmas": {
+    "journal_mode": "WAL",
+    "synchronous": "NORMAL",
+    "foreign_keys": "ON",
+    "busy_timeout": 5000
+   },
+   "markers": [],
+   "user_version": 0,
+   "schema": [
+    [
+     "index",
+     "sqlite_autoindex_watchlist_1",
+     "watchlist",
+     null
+    ],
+    [
+     "table",
+     "watchlist",
+     "watchlist",
+     "CREATE TABLE watchlist (\n    symbol      TEXT NOT NULL,\n    exchange    TEXT NOT NULL,\n    interval    TEXT NOT NULL DEFAULT '1d',\n    enabled     INTEGER NOT NULL DEFAULT 1,\n    PRIMARY KEY (symbol, exchange)\n)"
+    ]
+   ]
+  },
+  {
+   "path": "webhook_secrets.db",
+   "sample": "webhook_secrets.db",
+   "engine": "sqlite",
+   "owner": "flinttrade_webhooks.webhook_secret_store.WebhookSecretStore",
+   "opener": "authority",
+   "pragmas": {
+    "journal_mode": "WAL",
+    "synchronous": "FULL",
+    "foreign_keys": null,
+    "busy_timeout": 5000
+   },
+   "markers": [
+    ".webhook_secrets.db.authority"
+   ],
+   "user_version": 0,
+   "schema": [
+    [
+     "index",
+     "idx_webhook_nonces_gc",
+     "webhook_nonces",
+     "CREATE INDEX idx_webhook_nonces_gc ON webhook_nonces(seen_at)"
+    ],
+    [
+     "index",
+     "sqlite_autoindex_webhook_nonces_1",
+     "webhook_nonces",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_webhooks_1",
+     "webhooks",
+     null
+    ],
+    [
+     "index",
+     "sqlite_autoindex_webhooks_2",
+     "webhooks",
+     null
+    ],
+    [
+     "table",
+     "webhook_nonces",
+     "webhook_nonces",
+     "CREATE TABLE webhook_nonces (\n    webhook_id      TEXT NOT NULL,\n    nonce           TEXT NOT NULL,\n    seen_at         REAL NOT NULL,\n    source_ip_hash  TEXT,\n    PRIMARY KEY (webhook_id, nonce)\n)"
+    ],
+    [
+     "table",
+     "webhooks",
+     "webhooks",
+     "CREATE TABLE webhooks (\n    webhook_id TEXT PRIMARY KEY,\n    path TEXT NOT NULL UNIQUE,\n    source TEXT NOT NULL,\n    name TEXT NOT NULL,\n    secret_encrypted_aes_gcm_siv BLOB NOT NULL,\n    key_version INTEGER NOT NULL DEFAULT 1,\n    created_at TEXT NOT NULL,\n    updated_at TEXT NOT NULL\n)"
+    ]
+   ]
+  }
+ ]
+}

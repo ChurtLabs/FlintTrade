@@ -12,6 +12,7 @@ mod chart;
 mod data;
 mod delta_reads;
 mod dhan_reads;
+mod feed;
 mod groww_reads;
 mod indicators;
 mod indmoney_reads;
@@ -422,6 +423,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     chart::register(module)?;
     data::register(module)?;
     dhan_reads::register(module)?;
+    feed::register(module)?;
     kotakneo_reads::register(module)?;
     upstox_reads::register(module)?;
     groww_reads::register(module)?;
