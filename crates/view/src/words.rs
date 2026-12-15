@@ -336,8 +336,8 @@ pub mod desk {
     /// The Settings window's title, and its item in the View menu and the tray.
     pub const SETTINGS: &str = "Settings";
     /// The Settings button's tooltip in the top bar.
-    pub const SETTINGS_DETAIL: &str =
-        "Theme, text size, typefaces, link colour, shortcuts, logs and the idle lock.";
+    pub const SETTINGS_DETAIL: &str = "Theme, text size, typefaces, link colour, \
+        shortcuts and hotkeys, sounds, logs and the idle lock.";
     /// The Settings section for the theme, the text size, the typefaces and
     /// the link colour.
     pub const APPEARANCE: &str = "Appearance";
@@ -350,8 +350,9 @@ pub mod desk {
     /// The link colour setting's label.
     pub const LINK_COLOUR: &str = "Link colour";
     /// Under the link colour picker.
-    pub const LINK_COLOUR_DETAIL: &str = "Panels on the same colour follow the same instrument. \
-        In Demo every panel follows the made-up future, so the colour only marks the panel tabs.";
+    pub const LINK_COLOUR_DETAIL: &str = "New widgets start on this colour. \
+        Widgets on the same colour follow the same instrument: pick a chart's instrument \
+        and every chart on its colour shows it. Change one widget's colour from its tab menu.";
     /// The typeface setting for labels, headings, menus and buttons.
     pub const INTERFACE_TEXT: &str = "Interface text";
     /// The typeface setting for prices, quantities and tables.
@@ -429,6 +430,203 @@ pub mod desk {
     /// The notice's tooltip.
     pub const NO_GPU_DETAIL: &str = "The desk is drawn by the processor (software rendering). \
         Check the graphics driver, or start the desk with --gpu-info to see what was found.";
+
+    // Layouts and the widgets panel.
+    /// The layout bar's heading and the template menu's button.
+    pub const LAYOUTS: &str = "Layouts";
+    /// A layout made from nothing, before it is named after a template.
+    pub const NEW_LAYOUT: &str = "New layout";
+    /// The name given to a layout saved by an earlier version of the desk.
+    pub const MY_LAYOUT: &str = "My layout";
+    /// Adds a layout.
+    pub const ADD_LAYOUT: &str = "Add layout";
+    /// Removes the layout being shown.
+    pub const REMOVE_LAYOUT: &str = "Remove layout";
+    /// Five layouts are kept at most.
+    pub const LAYOUT_LIMIT: &str =
+        "Five layouts is the most the desk keeps. Remove one to add another.";
+    /// Over the template cards of an empty layout.
+    pub const PICK_LAYOUT: &str = "Select a layout to get started";
+    /// Under the template cards.
+    pub const PICK_LAYOUT_DETAIL: &str = "Or add widgets one at a time from Widgets. \
+        Every layout can be changed later: drag tabs to move them, and close the ones you do not need.";
+    /// The template menu's heading: replaces the layout being shown.
+    pub const USE_TEMPLATE: &str = "Use a ready-made layout";
+    /// The Scalper Zone template.
+    pub const TEMPLATE_SCALPER: &str = "Scalper Zone";
+    /// What the Scalper Zone template is for.
+    pub const TEMPLATE_SCALPER_DETAIL: &str = "Trade quickly from call, spot and put charts.";
+    /// The Volatility Trading template.
+    pub const TEMPLATE_VOLATILITY: &str = "Volatility Trading";
+    /// What the Volatility Trading template is for.
+    pub const TEMPLATE_VOLATILITY_DETAIL: &str =
+        "Track volatility with open interest, straddles and the chain.";
+    /// The Classic template.
+    pub const TEMPLATE_CLASSIC: &str = "Classic";
+    /// What the Classic template is for.
+    pub const TEMPLATE_CLASSIC_DETAIL: &str =
+        "A balanced view of the chart, positions and the option chain.";
+    /// The Watchlist Driven template.
+    pub const TEMPLATE_WATCHLIST: &str = "Watchlist Driven";
+    /// What the Watchlist Driven template is for.
+    pub const TEMPLATE_WATCHLIST_DETAIL: &str = "Watchlists beside a larger chart.";
+    /// The Market Watch template.
+    pub const TEMPLATE_MARKET: &str = "Market Watch";
+    /// What the Market Watch template is for.
+    pub const TEMPLATE_MARKET_DETAIL: &str =
+        "Watch trends with the straddle, open interest and a larger chart.";
+    /// The button that opens the widgets panel.
+    pub const WIDGETS: &str = "Widgets";
+    /// The widgets panel's tooltip.
+    pub const WIDGETS_DETAIL: &str = "Add a widget to the layout being shown.";
+    /// The widgets used to trade.
+    pub const GROUP_TRADING: &str = "Trading";
+    /// The widgets that follow positions, orders and the market.
+    pub const GROUP_TRACKING: &str = "Tracking";
+    /// The helper widgets.
+    pub const GROUP_UTILITIES: &str = "Utilities";
+    /// A widget that is listed but not built yet.
+    pub const COMING_IN_PHASE_7: &str = "Coming in Phase 7";
+    /// The placeholder a layout shows for a widget that is not built yet.
+    pub const COMING_DETAIL: &str =
+        "This widget is not built yet. It keeps its place in the layout.";
+    /// The open-interest widget.
+    pub const WIDGET_OPEN_INTEREST: &str = "Open interest";
+    /// The straddle chart widget.
+    pub const WIDGET_STRADDLE: &str = "Straddle";
+    /// The market depth widget.
+    pub const WIDGET_DEPTH: &str = "Depth";
+    /// The positions widget.
+    pub const WIDGET_POSITIONS: &str = "Positions";
+    /// The orders widget.
+    pub const WIDGET_ORDERS: &str = "Orders";
+    /// The watchlists widget.
+    pub const WIDGET_WATCHLISTS: &str = "Watchlists";
+    /// The news widget.
+    pub const WIDGET_NEWS: &str = "News";
+    /// The heatmap widget.
+    pub const WIDGET_HEATMAP: &str = "Heatmap";
+    /// The assistant widget.
+    pub const WIDGET_ASSISTANT: &str = "Assistant";
+    /// The pomodoro timer widget.
+    pub const WIDGET_POMODORO: &str = "Pomodoro";
+    /// The calculator widget.
+    pub const WIDGET_CALCULATOR: &str = "Calculator";
+    /// The video widget.
+    pub const WIDGET_VIDEO: &str = "Video";
+    /// A widget was added to the layout.
+    pub const WIDGET_ADDED: &str = "Added to the layout";
+    /// The tab menu's heading over the link colours.
+    pub const LINK_WIDGET: &str = "Link colour of this widget";
+    /// The chart's instrument menu.
+    pub const INSTRUMENT: &str = "Instrument";
+    /// The made-up underlying's name in a symbol.
+    pub const DEMO_UNDERLYING: &str = "NIFTY";
+    /// Ends every made-up symbol.
+    pub const MADE_UP: &str = "(made-up)";
+    /// The future, as the chart's instrument menu names it.
+    pub const FUTURE: &str = "FUT";
+
+    // The scalper.
+    /// The scalper's spot chart: the made-up future stands in for spot.
+    pub const SPOT: &str = "Spot";
+    /// At the money.
+    pub const ATM: &str = "ATM";
+    /// In the money.
+    pub const ITM: &str = "ITM";
+    /// Out of the money.
+    pub const OTM: &str = "OTM";
+    /// Moves a side's strike one step down.
+    pub const STRIKE_DOWN: &str = "Strike down";
+    /// Moves a side's strike one step up.
+    pub const STRIKE_UP: &str = "Strike up";
+    /// Moves a side's strike back to the money.
+    pub const STRIKE_ATM: &str = "Back to ATM";
+    /// Buys the call.
+    pub const BUY_CALL: &str = "Buy call";
+    /// Sells the call.
+    pub const SELL_CALL: &str = "Sell call";
+    /// Buys the put.
+    pub const BUY_PUT: &str = "Buy put";
+    /// Sells the put.
+    pub const SELL_PUT: &str = "Sell put";
+    /// Closes every open Demo position.
+    pub const EXIT_ALL: &str = "Exit all";
+    /// One lot fewer.
+    pub const LOT_LESS: &str = "One lot fewer";
+    /// One lot more.
+    pub const LOT_MORE: &str = "One lot more";
+    /// The order's value: premium times quantity.
+    pub const VALUE: &str = "Value";
+    /// The scalper's total, across every Demo position.
+    pub const DEMO_PNL: &str = "Demo P&L";
+    /// Under the order cards while the hotkeys are off.
+    pub const HOTKEYS_OFF: &str = "Hotkeys are off. Turn them on in Settings, Shortcuts.";
+    /// Under the order cards while the hotkeys are on.
+    pub const HOTKEYS_ON: &str =
+        "Hotkeys are on while this widget has focus: Shift with an arrow key.";
+
+    // Orders: the Demo order gate's refusals and the toasts.
+    /// Refused: only Demo orders are filled here.
+    pub const REFUSED_NOT_DEMO: &str = "Only Demo orders are filled on this desk. \
+        Practice and Live stay locked.";
+    /// Refused: the lots are outside 1 to 500.
+    pub const REFUSED_LOTS: &str = "Lots must be from 1 to 500.";
+    /// Refused: nothing to close.
+    pub const REFUSED_NOTHING_OPEN: &str = "There is no open Demo position to close.";
+    /// Refused: the made-up market has no price for the instrument.
+    pub const REFUSED_NO_PRICE: &str = "The made-up market has no price for this instrument.";
+    /// A toast's heading for an order that filled.
+    pub const ORDER_FILLED: &str = "Demo order filled";
+    /// A toast's heading for an order that was refused.
+    pub const ORDER_NOT_PLACED: &str = "Demo order not placed";
+    /// Every open Demo position was closed.
+    pub const EXITED_ALL: &str = "Every open Demo position was closed.";
+
+    // Shortcuts: the scalper's hotkeys.
+    /// The hotkeys setting's label.
+    pub const SCALPER_HOTKEYS: &str = "Scalper hotkeys";
+    /// Under the hotkeys setting.
+    pub const SCALPER_HOTKEYS_DETAIL: &str = "Shift with an arrow key places a Demo order \
+        from the Scalper widget that has focus. Off until you turn them on. \
+        Holding a key down places one order, not one for every repeat.";
+    /// Shortcut: buys the call in the Scalper.
+    pub const SHORTCUT_BUY_CALL: &str = "Buy call (Scalper, hotkeys on)";
+    /// Shortcut: sells the call in the Scalper.
+    pub const SHORTCUT_SELL_CALL: &str = "Sell call (Scalper, hotkeys on)";
+    /// Shortcut: buys the put in the Scalper.
+    pub const SHORTCUT_BUY_PUT: &str = "Buy put (Scalper, hotkeys on)";
+    /// Shortcut: sells the put in the Scalper.
+    pub const SHORTCUT_SELL_PUT: &str = "Sell put (Scalper, hotkeys on)";
+    /// A setting that is on.
+    pub const ON: &str = "On";
+    /// A setting that is off.
+    pub const OFF: &str = "Off";
+
+    // Sounds.
+    /// The Settings section for sounds.
+    pub const SOUNDS: &str = "Sounds";
+    /// The sounds setting's label.
+    pub const SOUND_EFFECTS: &str = "Sound effects";
+    /// Under the sounds setting.
+    pub const SOUNDS_DETAIL: &str = "Short sounds made by the desk itself, not recordings: \
+        a tab change, the desk opening, an order filled, an order refused and a timer. \
+        Toasts still show when sounds are off.";
+    /// The heading over the sound previews.
+    pub const SOUND_PREVIEW: &str = "Listen";
+    /// The tab change sound.
+    pub const SOUND_TAB: &str = "Tab change";
+    /// The desk opening sound.
+    pub const SOUND_START: &str = "Desk opens";
+    /// The order filled sound.
+    pub const SOUND_FILLED: &str = "Order filled";
+    /// The order refused sound.
+    pub const SOUND_FAILED: &str = "Order refused";
+    /// The timer sound.
+    pub const SOUND_TIMER: &str = "Timer";
+    /// No program to play sounds was found.
+    pub const SOUNDS_UNAVAILABLE: &str = "The desk found no way to play sounds on this computer, \
+        so it stays quiet. Toasts still show.";
 }
 
 /// The idle lock's length: `1 minute`, `15 minutes`.
@@ -728,6 +926,158 @@ mod tests {
         assert!(desk::IDLE_LOCK_DETAIL.contains("From 1 to 120 minutes"));
         // Indian English: "colour", never "color".
         assert!(desk::LINK_COLOUR.contains("colour"));
+    }
+
+    #[test]
+    fn phase_seven_words_read_as_one_set() {
+        let labels = [
+            desk::LAYOUTS,
+            desk::NEW_LAYOUT,
+            desk::MY_LAYOUT,
+            desk::ADD_LAYOUT,
+            desk::REMOVE_LAYOUT,
+            desk::PICK_LAYOUT,
+            desk::USE_TEMPLATE,
+            desk::TEMPLATE_SCALPER,
+            desk::TEMPLATE_VOLATILITY,
+            desk::TEMPLATE_CLASSIC,
+            desk::TEMPLATE_WATCHLIST,
+            desk::TEMPLATE_MARKET,
+            desk::WIDGETS,
+            desk::GROUP_TRADING,
+            desk::GROUP_TRACKING,
+            desk::GROUP_UTILITIES,
+            desk::COMING_IN_PHASE_7,
+            desk::WIDGET_OPEN_INTEREST,
+            desk::WIDGET_STRADDLE,
+            desk::WIDGET_DEPTH,
+            desk::WIDGET_POSITIONS,
+            desk::WIDGET_ORDERS,
+            desk::WIDGET_WATCHLISTS,
+            desk::WIDGET_NEWS,
+            desk::WIDGET_HEATMAP,
+            desk::WIDGET_ASSISTANT,
+            desk::WIDGET_POMODORO,
+            desk::WIDGET_CALCULATOR,
+            desk::WIDGET_VIDEO,
+            desk::WIDGET_ADDED,
+            desk::LINK_WIDGET,
+            desk::INSTRUMENT,
+            desk::DEMO_UNDERLYING,
+            desk::MADE_UP,
+            desk::FUTURE,
+            desk::SPOT,
+            desk::ATM,
+            desk::ITM,
+            desk::OTM,
+            desk::STRIKE_DOWN,
+            desk::STRIKE_UP,
+            desk::STRIKE_ATM,
+            desk::BUY_CALL,
+            desk::SELL_CALL,
+            desk::BUY_PUT,
+            desk::SELL_PUT,
+            desk::EXIT_ALL,
+            desk::LOT_LESS,
+            desk::LOT_MORE,
+            desk::VALUE,
+            desk::DEMO_PNL,
+            desk::ORDER_FILLED,
+            desk::ORDER_NOT_PLACED,
+            desk::SCALPER_HOTKEYS,
+            desk::SHORTCUT_BUY_CALL,
+            desk::SHORTCUT_SELL_CALL,
+            desk::SHORTCUT_BUY_PUT,
+            desk::SHORTCUT_SELL_PUT,
+            desk::ON,
+            desk::OFF,
+            desk::SOUNDS,
+            desk::SOUND_EFFECTS,
+            desk::SOUND_PREVIEW,
+            desk::SOUND_TAB,
+            desk::SOUND_START,
+            desk::SOUND_FILLED,
+            desk::SOUND_FAILED,
+            desk::SOUND_TIMER,
+        ];
+        let sentences = [
+            desk::LAYOUT_LIMIT,
+            desk::PICK_LAYOUT_DETAIL,
+            desk::TEMPLATE_SCALPER_DETAIL,
+            desk::TEMPLATE_VOLATILITY_DETAIL,
+            desk::TEMPLATE_CLASSIC_DETAIL,
+            desk::TEMPLATE_WATCHLIST_DETAIL,
+            desk::TEMPLATE_MARKET_DETAIL,
+            desk::WIDGETS_DETAIL,
+            desk::COMING_DETAIL,
+            desk::HOTKEYS_OFF,
+            desk::HOTKEYS_ON,
+            desk::REFUSED_NOT_DEMO,
+            desk::REFUSED_LOTS,
+            desk::REFUSED_NOTHING_OPEN,
+            desk::REFUSED_NO_PRICE,
+            desk::EXITED_ALL,
+            desk::SCALPER_HOTKEYS_DETAIL,
+            desk::SOUNDS_DETAIL,
+            desk::SOUNDS_UNAVAILABLE,
+            desk::LINK_COLOUR_DETAIL,
+            desk::SETTINGS_DETAIL,
+        ];
+        for word in labels.iter().chain(sentences.iter()) {
+            assert!(!word.is_empty());
+            assert_eq!(*word, word.trim());
+            for american in ["color", "center", "behavior", "canceled", "gray"] {
+                assert!(!word.to_lowercase().contains(american), "{word}");
+            }
+        }
+        for label in labels {
+            assert!(!label.ends_with('.'), "{label}");
+        }
+        for sentence in sentences {
+            assert!(sentence.ends_with('.'), "{sentence}");
+        }
+        // The five templates and the three groups have distinct names.
+        for names in [
+            &[
+                desk::TEMPLATE_SCALPER,
+                desk::TEMPLATE_VOLATILITY,
+                desk::TEMPLATE_CLASSIC,
+                desk::TEMPLATE_WATCHLIST,
+                desk::TEMPLATE_MARKET,
+            ][..],
+            &[
+                desk::GROUP_TRADING,
+                desk::GROUP_TRACKING,
+                desk::GROUP_UTILITIES,
+            ],
+            &[
+                desk::BUY_CALL,
+                desk::SELL_CALL,
+                desk::BUY_PUT,
+                desk::SELL_PUT,
+            ],
+        ] {
+            assert!(
+                names
+                    .iter()
+                    .enumerate()
+                    .all(|(i, a)| !names[i + 1..].contains(a))
+            );
+        }
+        // The lot bounds are the ones the desk enforces, and the refusal
+        // never reads as if Practice or Live could be opened here.
+        assert!(desk::REFUSED_LOTS.contains("1 to 500"));
+        assert!(desk::REFUSED_NOT_DEMO.contains("stay locked"));
+        assert!(desk::COMING_IN_PHASE_7.contains("Phase 7"));
+        // The symbol parts read as a made-up instrument.
+        assert!(desk::DEMO_INSTRUMENT.starts_with(desk::DEMO_UNDERLYING));
+        assert!(desk::DEMO_INSTRUMENT.ends_with(desk::MADE_UP));
+        assert!(desk::DEMO_INSTRUMENT.contains(desk::FUTURE));
+        for word in [desk::ON, desk::OFF, desk::EXIT_ALL, desk::SPOT] {
+            for &value in Mode::ALL {
+                assert_ne!(word, mode(value));
+            }
+        }
     }
 
     #[test]

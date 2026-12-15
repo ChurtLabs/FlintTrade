@@ -19,6 +19,8 @@ use flinttrade_ui::chain::{Quote, Row};
 use flinttrade_ui::chart::{Candle, Series};
 use time::{Date, Duration, Time, Weekday};
 
+use crate::instrument::Instrument;
+
 /// Candles kept in memory. Older ones are dropped.
 pub const MAX_CANDLES: usize = 3_000;
 /// Market seconds in one candle.
@@ -261,6 +263,85 @@ impl Feed {
         }
     }
 
+    /// The made-up price of `instrument` now, on the 0.05 step.
+    #[must_use]
+    pub fn price(&self, instrument: Instrument) -> f64 {
+        match instrument.as_option() {
+            None => self.ltp,
+            Some((kind, strike)) => self.option_at(kind, f64::from(strike), self.ltp, self.now()),
+        }
+    }
+
+    /// An option of `kind` at `strike` priced with the core's Black-76 from
+    /// the future at `forward`, at the moment `at`, to the current expiry.
+    fn option_at(&self, kind: OptionKind, strike: f64, forward: f64, at: IstDateTime) -> f64 {
+        let years = years_to_expiry(at, self.expiry);
+        let iv = smile(forward, strike);
+        quote(kind, (forward, strike, years, iv), self.rate, 0).ltp
+    }
+
+    /// The candles for `instrument`: the future's own, or an option's
+    /// repriced from them. `cache` keeps an option's candles between ticks,
+    /// so only the newest candle is repriced on a tick.
+    pub fn series_for(&self, instrument: Instrument, cache: &mut OptionCandles) -> Series {
+        let Some((kind, strike)) = instrument.as_option() else {
+            return self.series();
+        };
+        let key = (kind, strike, self.expiry);
+        let now = self.now();
+        let last_time = |c: &Candle| {
+            let end = IstDateTime::from_offset(
+                c.time.as_offset() + Duration::seconds(CANDLE_SECONDS as i64 - 1),
+            );
+            if end.unix_millis() > now.unix_millis() {
+                now
+            } else {
+                end
+            }
+        };
+        let reprice = |c: &Candle| {
+            let at = last_time(c);
+            let k = f64::from(strike);
+            let p = |forward| self.option_at(kind, k, forward, at);
+            let (open, high, low, close) = (p(c.open), p(c.high), p(c.low), p(c.close));
+            Candle {
+                time: c.time,
+                open,
+                high: open.max(high).max(low).max(close),
+                low: open.min(high).min(low).min(close),
+                close,
+                volume: c.volume,
+            }
+        };
+        if cache.key != Some(key) || cache.first_index > self.first_index {
+            cache.key = Some(key);
+            cache.first_index = self.first_index;
+            cache.candles = Vec::with_capacity(self.candles.len());
+        }
+        // Candles dropped from the front of the future's are dropped here.
+        let dropped = usize::try_from(self.first_index - cache.first_index).unwrap_or(usize::MAX);
+        if dropped > 0 {
+            cache.candles.drain(..dropped.min(cache.candles.len()));
+            cache.first_index = self.first_index;
+        }
+        // The newest cached candle may still be open, so it is repriced too.
+        let keep = cache
+            .candles
+            .len()
+            .saturating_sub(1)
+            .min(self.candles.len());
+        cache.candles.truncate(keep);
+        cache
+            .candles
+            .extend(self.candles.iter().skip(keep).map(reprice));
+        Series {
+            candles: Rc::new(cache.candles.clone()),
+            first_index: self.first_index,
+            last: self.price(instrument),
+            bar_seconds: i64::try_from(CANDLE_SECONDS).unwrap_or(60),
+        }
+    }
+
     /// The candles for the chart.
     #[must_use]
     pub fn series(&self) -> Series {
@@ -271,6 +352,14 @@ impl Feed {
             bar_seconds: i64::try_from(CANDLE_SECONDS).unwrap_or(60),
         }
     }
+}
+
+/// An option's candles, repriced from the future's and kept between ticks.
+#[derive(Clone, Debug, Default)]
+pub struct OptionCandles {
+    key: Option<(OptionKind, u32, IstDateTime)>,
+    first_index: u64,
+    candles: Vec<Candle>,
 }
 
 /// One side of a strike priced with the core's Black-76. `terms` is the
@@ -417,6 +506,82 @@ mod tests {
         let series = feed.series();
         assert_eq!(series.candles.len(), MAX_CANDLES);
         assert_eq!(series.first_index, feed.first_index);
+    }
+
+    #[::core::prelude::v1::test]
+    fn option_prices_come_from_the_chain_pricing() {
+        let feed = Feed::new(5, monday());
+        let atm = feed.atm_strike;
+        let row = feed
+            .chain
+            .iter()
+            .find(|r| (r.strike - atm).abs() < 1e-6)
+            .expect("atm row");
+        let strike = atm as u32;
+        assert_eq!(feed.price(Instrument::Future), feed.ltp);
+        assert!((feed.price(Instrument::Call { strike }) - row.call.ltp).abs() < 1e-9);
+        assert!((feed.price(Instrument::Put { strike }) - row.put.ltp).abs() < 1e-9);
+    }
+
+    #[::core::prelude::v1::test]
+    fn option_candles_follow_the_future_and_update_on_each_tick() {
+        let mut feed = Feed::new(5, monday());
+        let strike = feed.atm_strike as u32;
+        let call = Instrument::Call { strike };
+        let put = Instrument::Put { strike };
+        let mut cache = OptionCandles::default();
+        let series = feed.series_for(call, &mut cache);
+        assert_eq!(series.candles.len(), feed.candles.len());
+        assert_eq!(series.first_index, feed.first_index);
+        for (option, future) in series.candles.iter().zip(&feed.candles) {
+            assert_eq!(option.time, future.time);
+            assert!(option.low <= option.open.min(option.close));
+            assert!(option.high >= option.open.max(option.close));
+            assert!(option.low >= TICK);
+        }
+        // The newest candle closes at the option's price now.
+        let newest = series.candles.last().expect("candle");
+        assert!((newest.close - series.last).abs() < 1e-9);
+        assert!((series.last - feed.price(call)).abs() < 1e-9);
+
+        // A tick reprices the newest candle only, and matches a fresh build.
+        for _ in 0..90 {
+            feed.step();
+        }
+        feed.reprice();
+        let ticked = feed.series_for(call, &mut cache);
+        let fresh = feed.series_for(call, &mut OptionCandles::default());
+        assert_eq!(ticked.candles, fresh.candles);
+        assert_eq!(ticked.last, feed.price(call));
+        // Another instrument through the same cache starts again.
+        let puts = feed.series_for(put, &mut cache);
+        assert_eq!(
+            puts.candles,
+            feed.series_for(put, &mut OptionCandles::default()).candles
+        );
+        // The future's own series is unchanged by the option path.
+        assert_eq!(
+            feed.series_for(Instrument::Future, &mut cache).candles,
+            feed.series().candles
+        );
+    }
+
+    #[::core::prelude::v1::test]
+    fn option_candles_drop_what_the_future_drops() {
+        let mut feed = Feed::new(3, monday());
+        let call = Instrument::Call {
+            strike: feed.atm_strike as u32,
+        };
+        let mut cache = OptionCandles::default();
+        let _ = feed.series_for(call, &mut cache);
+        for _ in 0..(CANDLE_SECONDS * MAX_CANDLES as u64) {
+            feed.step();
+        }
+        feed.reprice();
+        let series = feed.series_for(call, &mut cache);
+        assert_eq!(series.candles.len(), MAX_CANDLES);
+        assert_eq!(series.first_index, feed.first_index);
+        assert_eq!(series.candles[0].time, feed.candles[0].time);
     }
 
     #[::core::prelude::v1::test]

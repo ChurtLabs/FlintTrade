@@ -1,15 +1,15 @@
 //! Demo trading: fills simulated in memory at the made-up market's price.
 //!
 //! This module has no broker, no network and no link to FlintTrade's order
-//! path. An order here only changes the [`Book`] in this window.
+//! path. An order here only changes a [`Book`] in this window, and only
+//! through [`crate::order_gate::demo_order_gate`].
 
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::{Mode, OrderType, Product, Side};
-use flinttrade_view::model::{OrderConfirmation, OrderTicket};
+use flinttrade_view::model::OrderTicket;
 use flinttrade_view::theme::DayResult;
-use flinttrade_view::words;
 
-use crate::feed::LOT;
+use crate::{feed::LOT, instrument::Instrument};
 
 /// The mode every order in this desk is placed in. There is no other.
 pub const MODE: Mode = Mode::Demo;
@@ -100,48 +100,20 @@ impl Book {
     }
 }
 
-/// The ticket for a market order of `lots` on `side`, in Demo.
+/// The ticket for a market order of `lots` of `instrument` on `side`, in
+/// Demo.
 #[must_use]
-pub fn ticket(side: Side, lots: u32) -> OrderTicket {
+pub fn ticket(instrument: Instrument, side: Side, lots: u32) -> OrderTicket {
     OrderTicket {
         mode: MODE,
         side,
-        symbol: words::desk::DEMO_INSTRUMENT.to_owned(),
+        symbol: instrument.symbol(),
         lots: lots.max(1),
         lot_size: LOT,
         order_type: OrderType::Market,
         price: None,
         trigger_price: None,
         product: Product::Nrml,
-    }
-}
-
-/// The Demo account: the book and the last order, shared by every panel.
-#[derive(Default)]
-pub struct Account {
-    /// The position.
-    pub book: Book,
-    /// The last order, as its confirmation reads.
-    pub last_order: Option<OrderConfirmation>,
-}
-
-impl Account {
-    /// Simulates a market order of `lots` on `side`, filled at `price`.
-    pub fn place(&mut self, side: Side, lots: u32, price: Decimal) {
-        let ticket = ticket(side, lots);
-        let units = i64::from(ticket.lots) * i64::from(ticket.lot_size);
-        self.book.fill(side, units, price);
-        self.last_order = Some(OrderConfirmation::new(&ticket));
-    }
-
-    /// Simulates the market order that closes the position, if one is open.
-    pub fn close(&mut self, price: Decimal) {
-        let Some((side, units)) = self.book.closing() else {
-            return;
-        };
-        self.book.fill(side, units, price);
-        let lots = u32::try_from(units / i64::from(LOT)).unwrap_or(u32::MAX);
-        self.last_order = Some(OrderConfirmation::new(&ticket(side, lots)));
     }
 }
 
@@ -203,21 +175,13 @@ mod tests {
     }
 
     #[::core::prelude::v1::test]
-    fn orders_are_demo_market_orders() {
-        let mut account = Account::default();
-        account.place(Side::Buy, 2, d("24000.05"));
-        assert_eq!(account.book.net, 150);
-        let confirmation = account.last_order.clone().expect("order");
-        assert_eq!(confirmation.headline, "BUY 2 lots NIFTY FUT (made-up)");
-        assert_eq!(confirmation.quantity, "150 qty (2 × 75)");
-        assert_eq!(confirmation.price, "MARKET");
-        assert!(confirmation.mode_notice.starts_with("Demo:"));
-        account.close(d("24001.05"));
-        assert_eq!(account.book.net, 0);
-        assert_eq!(account.book.realised, d("150"));
-        let closing = account.last_order.expect("order");
-        assert_eq!(closing.headline, "SELL 2 lots NIFTY FUT (made-up)");
+    fn tickets_are_demo_market_orders() {
+        let call = ticket(Instrument::Call { strike: 24_000 }, Side::Buy, 2);
+        assert_eq!(call.mode, Mode::Demo);
+        assert_eq!(call.symbol, "NIFTY 24,000 CE (made-up)");
+        assert_eq!(call.order_type, OrderType::Market);
+        assert_eq!((call.lots, call.lot_size), (2, LOT));
+        assert_eq!(ticket(Instrument::Future, Side::Sell, 0).lots, 1);
         assert!(!MODE.sends_to_broker());
-        assert_eq!(ticket(Side::Sell, 0).lots, 1);
     }
 }

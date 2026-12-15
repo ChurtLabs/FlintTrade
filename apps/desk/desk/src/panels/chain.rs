@@ -1,16 +1,20 @@
-//! The option-chain panel: the widget's table on the made-up chain,
-//! repriced on every tick.
+//! The option-chain widget: the table on the made-up chain, repriced on
+//! every tick. In Demo there is one underlying, so the chain reads the same
+//! on every link colour; its colour is kept for when there are more.
 
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_ui::chain::OptionChain;
-use flinttrade_view::{en_in, words::glossary};
+use flinttrade_view::{en_in, theme::LinkColour, words::glossary};
 use gpui_kit::component::{
     Sizable as _,
-    dock::{BasePanel, Panel, PanelEvent},
+    dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState},
+    menu::PopupMenu,
     table::{DataTable, TableState},
 };
 use gpui_kit::*;
+use serde_json::Value;
 
+use super::SaveRequest;
 use crate::{look::Appearance, market::Market};
 
 /// The name the layout knows this panel by.
@@ -21,6 +25,8 @@ pub struct ChainPanel {
     table: Entity<TableState<OptionChain>>,
     expiry: IstDateTime,
     appearance: Entity<Appearance>,
+    save: Entity<SaveRequest>,
+    link: LinkColour,
     focus: FocusHandle,
     _sub: Subscription,
 }
@@ -37,10 +43,14 @@ pub fn title(expiry: IstDateTime) -> String {
 }
 
 impl ChainPanel {
-    /// A chain panel on `market`.
+    /// A chain widget on `market`, restored from `saved`, or a new one on
+    /// `default_link`.
     pub fn new(
         market: Entity<Market>,
         appearance: Entity<Appearance>,
+        save: Entity<SaveRequest>,
+        saved: Option<&Value>,
+        default_link: LinkColour,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
@@ -68,6 +78,8 @@ impl ChainPanel {
             table,
             expiry,
             appearance,
+            save,
+            link: super::saved_link(saved, default_link),
             focus: cx.focus_handle(),
             _sub,
         }
@@ -84,13 +96,33 @@ impl BasePanel for ChainPanel {
     fn panel_name(&self) -> &'static str {
         NAME
     }
+    fn dump(&self, _: &App) -> PanelState {
+        let mut state = PanelState::new(self.panel_name());
+        state.info = PanelInfo::panel(super::with_link(Value::Null, self.link));
+        state
+    }
 }
 impl Panel for ChainPanel {
     fn title(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        super::title(title(self.expiry), &self.appearance, cx)
+        super::title(title(self.expiry), self.link, &self.appearance, cx)
     }
     fn tab_name(&self, _: &App) -> Option<SharedString> {
         Some(glossary::OPTION_CHAIN.into())
+    }
+    fn dropdown_menu(
+        &mut self,
+        menu: PopupMenu,
+        _: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> PopupMenu {
+        let this = cx.entity().downgrade();
+        super::link_menu(menu, self.link, move |link, cx| {
+            let _ = this.update(cx, |p, cx| {
+                p.link = link;
+                p.save.update(cx, |_, cx| cx.notify());
+                cx.notify();
+            });
+        })
     }
 }
 impl Render for ChainPanel {

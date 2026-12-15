@@ -3,8 +3,11 @@
 //!
 //! All three live in the FlintTrade config folder: `desk-layout.json` holds
 //! the dock (panels, splits, tabs and each panel's own state, such as the
-//! chart's drawings), `desk-look.json` beside it holds the theme, the text
-//! size, the link colour and the typefaces, and `desk-settings.json` holds the idle lock.
+//! chart's drawings, for each of up to five layouts; see [`crate::layouts`]),
+//! `desk-look.json` beside it holds the theme, the text size, the link
+//! colour and the typefaces, and `desk-settings.json` holds the idle lock,
+//! the scalper hotkeys and the sounds switch. The sounds themselves are
+//! written once into `desk-sounds/` beside them.
 //! A file that cannot be read is ignored and the default used.
 
 use std::{
@@ -22,9 +25,11 @@ pub const LAYOUT_FILE: &str = "desk-layout.json";
 pub const LOOK_FILE: &str = "desk-look.json";
 /// The settings file's name, in the layout file's folder.
 pub const PREFS_FILE: &str = "desk-settings.json";
+/// The folder the sounds are written into, in the layout file's folder.
+pub const SOUNDS_DIR: &str = "desk-sounds";
 
-/// The dock layout's format version. A saved layout of another version is
-/// ignored.
+/// The dock layout's format version, inside each saved layout. A saved
+/// dock of another version is ignored.
 pub const LAYOUT_VERSION: usize = 1;
 
 /// The theme, the text size, the link colour and the typefaces.
@@ -36,8 +41,8 @@ pub struct Look {
     /// The text size.
     #[serde(default)]
     pub text_size: TextSize,
-    /// The colour the panels are linked on. In Demo every panel follows the
-    /// one made-up future, so it only marks the panel tabs.
+    /// The link colour new widgets start on. Widgets on one colour follow
+    /// one instrument; each widget's own colour is kept in the layout.
     #[serde(default)]
     pub link_colour: LinkColour,
     /// The typeface for interface text. Looks saved before it was added
@@ -64,6 +69,18 @@ pub struct Prefs {
     /// [`IDLE_LOCK_MIN`] to [`IDLE_LOCK_MAX`].
     #[serde(default = "default_idle_minutes")]
     pub idle_lock_minutes: u16,
+    /// Whether Shift with an arrow key places Demo orders in the scalper.
+    /// Off until turned on; settings saved before it read as off.
+    #[serde(default)]
+    pub scalper_hotkeys: bool,
+    /// Whether the desk plays its sounds. On unless turned off; settings
+    /// saved before it read as on.
+    #[serde(default = "default_sounds")]
+    pub sounds: bool,
+}
+
+const fn default_sounds() -> bool {
+    true
 }
 
 const fn default_idle_minutes() -> u16 {
@@ -74,6 +91,8 @@ impl Default for Prefs {
     fn default() -> Self {
         Self {
             idle_lock_minutes: IDLE_LOCK_DEFAULT,
+            scalper_hotkeys: false,
+            sounds: true,
         }
     }
 }
@@ -84,6 +103,7 @@ impl Prefs {
     pub fn clamped(self) -> Self {
         Self {
             idle_lock_minutes: clamp_idle_minutes(i32::from(self.idle_lock_minutes)),
+            ..self
         }
     }
 
@@ -166,6 +186,12 @@ pub fn read_layout(path: &Path) -> Option<DockAreaState> {
 #[must_use]
 pub fn read_look(layout: &Path) -> Look {
     read_json(&look_path(layout)).unwrap_or_default()
+}
+
+/// The sounds folder that goes with the layout file `layout`.
+#[must_use]
+pub fn sounds_dir(layout: &Path) -> PathBuf {
+    layout.with_file_name(SOUNDS_DIR)
 }
 
 /// The settings file that goes with the layout file `layout`.
@@ -353,6 +379,8 @@ mod tests {
         );
         let prefs = Prefs {
             idle_lock_minutes: 42,
+            scalper_hotkeys: true,
+            sounds: false,
         };
         write_json(&prefs_path(&layout), &prefs).expect("write");
         assert_eq!(read_prefs(&layout), prefs);
@@ -370,6 +398,35 @@ mod tests {
         assert_eq!(clamp_idle_minutes(1), 1);
         assert_eq!(clamp_idle_minutes(120), 120);
         assert_eq!(clamp_idle_minutes(121), 120);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[::core::prelude::v1::test]
+    fn settings_saved_before_hotkeys_and_sounds_still_read() {
+        let dir = scratch("old-prefs");
+        let layout = dir.join(LAYOUT_FILE);
+        std::fs::create_dir_all(&dir).expect("dir");
+        // Exactly what the previous version wrote.
+        std::fs::write(prefs_path(&layout), "{\n  \"idle_lock_minutes\": 30\n}").expect("write");
+        let prefs = read_prefs(&layout);
+        assert_eq!(prefs.idle_lock_minutes, 30);
+        // Hotkeys stay off and sounds on until changed.
+        assert!(!prefs.scalper_hotkeys);
+        assert!(prefs.sounds);
+        assert_eq!(
+            Prefs {
+                idle_lock_minutes: 500,
+                scalper_hotkeys: true,
+                sounds: false,
+            }
+            .clamped(),
+            Prefs {
+                idle_lock_minutes: IDLE_LOCK_MAX,
+                scalper_hotkeys: true,
+                sounds: false,
+            }
+        );
+        assert_eq!(sounds_dir(&layout), dir.join(SOUNDS_DIR));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -1,9 +1,10 @@
 # Desk
 
-FlintTrade's native desk, built with GPUI and GPUI Kit. This is the first
-Phase 6 step: the window, the top bar, the dock and three panels, all in
-Demo. It grew out of the Phase 0 spike in `apps/desk-spike`, which stays as
-it was.
+FlintTrade's native desk, built with GPUI and GPUI Kit, all in Demo. Phase 6
+built the window, the top bar, the dock and the first panels; Phase 7 adds
+layout templates, saved layouts, the widgets panel, link colours, the Scalper
+widget with its hotkeys, and sounds. It grew out of the Phase 0 spike in
+`apps/desk-spike`, which stays as it was.
 
 One window holds, inside a dock layout:
 
@@ -11,27 +12,32 @@ One window holds, inside a dock layout:
   open now, the feed status (simulated prices) and an IST clock. **Settings**
   opens the Settings window; the **View** menu has a quick theme list,
   Settings, Lock and Quit.
+- **Layout bar:** a tab for each saved layout (up to five), **+** for a new
+  one, the **Layouts** menu and the **Widgets** menu. See
+  [Layouts and widgets](#layouts-and-widgets).
 - **Chart:** candles and volume painted on a canvas, a crosshair, pan (drag
   or sideways scroll), zoom (scroll), and trend-line and horizontal-line
-  drawings. **Latest** jumps back to the newest candle.
+  drawings. **Latest** jumps back to the newest candle. It shows the made-up
+  future, or the at-the-money call or put.
 - **Option chain:** 41 strikes repriced on every tick from the made-up
   future with `flinttrade-core`'s Black-76, with the at-the-money strike
   marked.
-- **Scalper:** lots, Buy, Sell and Close position, with net position,
-  average price and profit and loss.
+- **Scalper:** the call, the future and the put side by side, each with its
+  own chart, and a two-sided order panel. See [Scalper](#scalper).
 
 When the workspace has a PIN, the desk opens behind a **lock screen** and
 shows no panel until FlintTrade's own PIN is entered. See [PIN lock](#pin-lock).
 
-Panels can be dragged, split and tabbed. The layout, the chart's zoom and its
-drawings, the theme, the text size, the typefaces and the link colour are
-saved and restored on the next start.
+Panels can be dragged, split, tabbed and closed. The layouts, each widget's
+link colour, the chart's zoom and its drawings, the Scalper's lots, the
+theme, the text size, the typefaces and the default link colour are saved and
+restored on the next start.
 
 The desk ships its own typefaces: Barlow for interface text and Geist Mono
 for numbers. See [Typefaces](#typefaces).
 
 A separate **Settings** window (top bar, View menu, Ctrl+, or Cmd+, on a Mac)
-has four sections. See [Settings](#settings). Closing the main window hides
+has five sections. See [Settings](#settings). Closing the main window hides
 the desk to the system tray rather than quitting it. See
 [Tray and quitting](#tray-and-quitting).
 
@@ -43,9 +49,13 @@ the desk to the system tray rather than quitting it. See
   session starts on the weekday before today, so its candle times are not
   the real clock; the top bar's clock and market status are.
 - **No orders.** The mode is always Demo and nothing in the app switches it
-  to Live or Practice. Buy, Sell and Close position fill at once, in memory,
-  at the made-up price. There is no broker, no network and no link to
-  FlintTrade's order path.
+  to Live or Practice. Buy, Sell, Close position and Exit all fill at once,
+  in memory, at the made-up price. There is no broker, no network and no
+  link to FlintTrade's order path.
+- **One order function.** Every order, from a button or a hotkey, goes
+  through `demo_order_gate` in `desk/src/order_gate.rs`. It refuses any mode
+  but Demo, lots outside 1 to 500 and an instrument with no price, fills
+  only in memory, and is the one place Phase 9's `gate_order` will replace.
 - **Shared rules.** Words come from `flinttrade-view`'s word list, and every
   price, quantity, amount, percentage, date and time goes through its en-IN
   formatter (lakh and crore, ₹, 24-hour IST). Colours, text sizes, corner
@@ -112,15 +122,18 @@ One window, opened from the top bar's **Settings**, the View menu, the tray
 menu or Ctrl+, (Cmd+, on a Mac). Escape closes it. Every change applies at
 once and is saved; there is no Save button.
 
-- **Appearance:** theme, text size, typefaces and link colour. **Interface
-  text** is Barlow or the system font; **Numbers and tables** is Geist Mono
-  or the system monospace font. The link colour puts a coloured dot on each
-  panel's title; it is a label only for now, since the
-  panels already share one made-up instrument. The View menu keeps a quick
-  theme list.
-- **Shortcuts:** every shortcut, read only. The list comes from one table in
+- **Appearance:** theme, text size, typefaces and the default link colour.
+  **Interface text** is Barlow or the system font; **Numbers and tables** is
+  Geist Mono or the system monospace font. The default link colour is the
+  one a new widget takes; each widget's own colour is set from its tab menu
+  (see [Link colours](#link-colours)). The View menu keeps a quick theme
+  list.
+- **Shortcuts:** every shortcut, read only, and the **Scalper hotkeys**
+  switch (off by default). The list comes from one table in
   `desk/src/shortcuts.rs`, which also binds the keys; a test fails if an
   action has a key but is missing from the table, or the other way round.
+- **Sounds:** sound effects on or off (on by default), and a button to play
+  each one.
 - **Logs:** where the desk writes its log, with **Copy path** and **Open
   folder** (the system's file manager), and the idle-lock time.
 - **PIN lock:** the idle-lock time, in minutes, from 1 to 120 (default 15).
@@ -202,6 +215,94 @@ logs what it finds; with none, closing asks to quit, so the desk is never
 left running out of sight. On macOS and Windows the icon is made on the main
 thread inside GPUI's own event loop.
 
+## Layouts and widgets
+
+A layout is a dock tree of rows and columns of tab sets, each with its share
+of the space. The desk keeps up to five layouts, shown as tabs in the layout
+bar; the first start opens **Scalper Zone**. **+** (or **Layouts > Add
+layout**) adds an empty layout, which shows the layout picker: five
+templates, each with the widgets it opens.
+
+- **Scalper Zone:** the Scalper, with positions, orders and the option chain
+  as tabs beside it.
+- **Volatility Trading:** a chart and the straddle above open interest and
+  positions, with the option chain and watchlists beside them.
+- **Classic:** a chart, positions and orders, and the option chain side by
+  side.
+- **Watchlist Driven:** watchlists beside a larger chart, with positions and
+  orders as tabs.
+- **Market Watch:** a larger chart beside the straddle and open interest.
+
+**Layouts > Use a ready-made layout** replaces the layout shown with a
+template; **Remove layout** removes it (removing the
+only one leaves an empty layout and the picker). Switching layouts plays the tab sound.
+
+The **Widgets** menu adds a widget to the layout shown, in three groups:
+
+- **Trading:** Chart, Option chain, Scalper, Open interest, Straddle, Depth
+- **Tracking:** Positions, Orders, Watchlists, News, Heatmap
+- **Utilities:** Assistant, Pomodoro, Calculator, Video
+
+Chart, Option chain and Scalper are built. The others are shown greyed out,
+marked "Coming in Phase 7", and a template that includes one opens a
+placeholder panel that says so; it keeps its place and its link colour in
+the saved layout.
+
+### Link colours
+
+Each widget's tab menu picks one of five link colours
+or Not linked, shown as a dot on its title. Widgets with the same colour
+follow the same instrument: choose the call in one chart and every other
+chart of that colour shows the call too. A new widget takes the default
+link colour from Settings > Appearance. Pomodoro, the calculator and video
+have no instrument and no link.
+
+## Scalper
+
+The Scalper replaces Phase 6's simple order panel; a layout saved with the
+old panel opens the Scalper in its place.
+
+- **Three charts:** the at-the-money call on the left, the made-up future in
+  the middle and the at-the-money put on the right, each priced on every
+  tick with `flinttrade-core`'s Black-76. Each chart has the same crosshair,
+  pan, zoom and drawing tools as the Chart widget, and keeps its own
+  drawings. **−**, **ATM** and **+** move a side's strike by one step; the
+  strike then stays put until moved again.
+- **Order panel:** each side has its lots (1 to 500; anything else is
+  brought back inside, and letters are ignored), its value at the last
+  price, **Buy**, **Sell** and **Close position**, with net position, average
+  price and profit and loss. The middle shows Demo, the day's Demo P&L,
+  **Exit all** and the last order.
+- Each order shows a toast, plays the filled or failed sound and is written
+  to the log, with whether it came from a button or a hotkey.
+
+### Hotkeys
+
+Off until switched on in **Settings > Shortcuts > Scalper hotkeys**. With
+the Scalper focused (click it), and Demo the mode:
+
+```text
+Shift+Up     buy call
+Shift+Left   sell call
+Shift+Down   buy put
+Shift+Right  sell put
+```
+
+Each uses that side's lots. A held key places one order, not one for each
+repeat, and the keys do nothing while a lots field is being typed in. The
+Buy and Sell buttons show their key when hotkeys are on.
+
+## Sounds
+
+Five short sounds: tab change (switching layouts), start (the desk opens or
+unlocks), order filled, order not placed, and timer (kept for the Pomodoro
+widget). Each is made in code from a small tone recipe, written once to a
+WAV file in the `desk-sounds` folder beside the layout file, and played by
+the system's own player: `afplay` on a Mac, PowerShell's `SoundPlayer` on
+Windows, and `paplay`, `pw-play` or `aplay` on Linux. With no player the desk
+stays silent and Settings says so. **Settings > Sounds** turns them off and
+plays each one. `--bench` is always silent.
+
 ## Graphics check
 
 At start the desk asks GPUI which graphics adapter it draws with. If it is a
@@ -218,7 +319,7 @@ reports Metal and shows no notice.
 Cargo.toml          the desk's own workspace and lock, outside the root workspace
 rust-toolchain.toml Rust 1.100.1, as at the root
 ui/                 flinttrade-ui: reusable widgets (chart, option chain, chip, Buy and Sell buttons), no app state
-desk/               flinttrade-desk: the app (window, top bar, dock, panels, Demo feed and fills)
+desk/               flinttrade-desk: the app (window, top bar, dock, layouts, widgets, Demo feed, order function, hotkeys, sounds)
 ```
 
 The desk keeps its own `Cargo.lock` so GPUI's large dependency tree stays out
@@ -254,7 +355,8 @@ window-system libraries listed in `.github/workflows/desk.yml`.
 
 ### Where the settings live
 
-The layout is saved to `desk-layout.json` in FlintTrade's config folder:
+The layouts (up to five, and which one is shown) are saved to
+`desk-layout.json` in FlintTrade's config folder:
 
 - macOS: `~/Library/Application Support/FlintTrade/desk-layout.json`
 - Windows: `%APPDATA%\FlintTrade\desk-layout.json`
@@ -262,19 +364,30 @@ The layout is saved to `desk-layout.json` in FlintTrade's config folder:
   `~/.config/FlintTrade/desk-layout.json`
 
 The theme, text size, typefaces and link colour are saved to
-`desk-look.json`, and the
-idle-lock time to `desk-settings.json`, beside the layout file (beside the
-`--layout` file when that option is given). `--reset-layout` resets the
-panels only, not the theme. A missing or unreadable file starts from the
-defaults; an idle-lock time outside 1 to 120 minutes is brought back inside.
+`desk-look.json`, and the idle-lock time, the Scalper hotkeys switch and the
+sounds switch to `desk-settings.json`, beside the layout file (beside the
+`--layout` file when that option is given), with the generated sounds in
+`desk-sounds`. `--reset-layout` starts from Scalper Zone alone and resets the
+layouts only, not the theme. A layout file saved before Phase 7 (one layout,
+no list) opens as one layout named "My layout". A missing or unreadable file
+starts from the defaults, a damaged layout in the list is dropped, and an
+idle-lock time outside 1 to 120 minutes is brought back inside.
 
 ## Tests
 
 `cargo test` covers what does not need a window: the feed's determinism for a
 seed, the option chain's pricing, Demo fills and profit and loss, the
-theme-to-colour mapping and its contrast, saving and restoring the layout,
-the look (including a look file saved before the typefaces were added) and
-the idle-lock time, the bundled fonts (each file's SHA-256 against
+theme-to-colour mapping and its contrast, saving and restoring the layouts
+(the five templates and their weights, a layout the dock can read, up to
+five layouts, a damaged entry dropped, and a layout file saved before
+Phase 7 still loading), the widget groups and which widgets are built, link
+colours following one instrument, the order function (lots clamped and
+validated, Demo only, nothing filled without a price, Exit all), the hotkey
+mapping (off by default, key repeats and other modifiers ignored), the five
+sound recipes (length, loudness, silence at each end, pitch and the WAV
+header), the look (including a look file saved before the typefaces were
+added) and the settings (including a file saved before the hotkey and sound
+switches), the bundled fonts (each file's SHA-256 against
 `FONTS.md`, its family and weight as a font database reads them, the rupee
 sign and equal-width digits in Geist Mono, and the licence), the chart's
 saved drawings and axis labels,
