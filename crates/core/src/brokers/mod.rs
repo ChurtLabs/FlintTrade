@@ -18,11 +18,13 @@ pub mod dhan;
 pub mod dhan_feed;
 pub mod dhan_reads;
 pub mod groww;
+pub mod groww_reads;
 pub mod indmoney;
 pub mod kotakneo;
 pub mod kotakneo_reads;
 pub mod reads;
 pub mod upstox;
+pub mod upstox_reads;
 pub mod wire;
 
 use rust_decimal::Decimal;
