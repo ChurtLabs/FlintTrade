@@ -3,8 +3,9 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "xtask"]
-# The desk spike keeps its own lock.
-exclude = ["apps/desk-spike"]
+# The desk and the desk spike keep their own locks, so GPUI stays out of the
+# root workspace.
+exclude = ["apps/desk", "apps/desk-spike"]
 
 [workspace.package]
 version = "0.0.0"

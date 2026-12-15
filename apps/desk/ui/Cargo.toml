@@ -1,0 +1,21 @@
+[package]
+name = "flinttrade-ui"
+description = "The desk's reusable widgets: the candlestick chart, the option-chain table, chips and buttons. No app state and no feed."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+flinttrade-core = { workspace = true }
+flinttrade-view = { workspace = true }
+gpui-kit = { workspace = true }
+rust_decimal = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+time = { workspace = true }
