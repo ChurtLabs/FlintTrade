@@ -1,0 +1,4 @@
+# Build output of Trunk (leptos/dist) and dx (target/dx), and Cargo.
+/target
+/leptos/dist
+/dioxus/target

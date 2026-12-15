@@ -1,0 +1,76 @@
+/* One stylesheet for both apps, embedded with include_str! so each app ships
+   it the same way. Phone first; a tablet (768 px and wider) gets two columns
+   and the chart slot. */
+:root {
+  --bg: #0f1216;
+  --panel: #171b21;
+  --line: #262c35;
+  --text: #e6e8eb;
+  --muted: #8a93a0;
+  --up: #2fbf71;
+  --down: #f05252;
+  --accent: #e0a526;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 15px;
+  color: var(--text);
+  background: var(--bg);
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+.topbar {
+  display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center;
+  padding: 10px 12px; background: var(--panel); border-bottom: 1px solid var(--line);
+}
+.topbar strong { margin-right: auto; }
+.chip { padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); font-size: 13px; }
+.chip.mode { border-color: var(--accent); color: var(--accent); }
+.clock { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px; }
+.ticker {
+  display: flex; gap: 10px; align-items: baseline; padding: 8px 12px;
+  border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums;
+}
+.ticker .ltp { font-size: 20px; font-weight: 600; }
+.ticker .ticks { margin-left: auto; color: var(--muted); font-size: 12px; }
+.grid { display: grid; gap: 10px; padding: 10px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+.panel h2 { margin: 0 0 8px; font-size: 15px; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { padding: 5px 4px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; white-space: normal; }
+th { color: var(--muted); font-weight: 500; font-size: 12px; }
+tfoot td { font-weight: 600; border-bottom: none; }
+.up { color: var(--up); }
+.down { color: var(--down); }
+.flat { color: var(--muted); }
+.wide { display: none; }
+.form { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+.form label { display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
+.form input, .form select {
+  font: inherit; color: var(--text); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 6px; padding: 7px 8px; width: 100%;
+}
+.sides { display: flex; gap: 6px; grid-column: 1 / -1; }
+.sides button {
+  flex: 1; font: inherit; padding: 8px; border-radius: 6px; cursor: pointer;
+  border: 1px solid var(--line); background: var(--bg); color: var(--text);
+}
+.sides button.active.buy { background: var(--up); border-color: var(--up); color: #04140b; }
+.sides button.active.sell { background: var(--down); border-color: var(--down); color: #1a0505; }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; margin: 0 0 10px; font-variant-numeric: tabular-nums; }
+dt { color: var(--muted); font-size: 13px; }
+dd { margin: 0; text-align: right; }
+h3 { font-size: 13px; color: var(--muted); margin: 10px 0 6px; font-weight: 500; }
+.problem, .bad { color: var(--down); }
+.confirm { border: 1px dashed var(--line); border-radius: 6px; padding: 8px; font-size: 13px; margin: 10px 0; }
+.confirm p { margin: 2px 0; }
+.send { width: 100%; font: inherit; padding: 10px; border-radius: 6px; border: none; background: var(--line); color: var(--muted); cursor: not-allowed; }
+.note { color: var(--accent); font-size: 12px; margin: 6px 0 0; }
+.chart { display: none; }
+@media (min-width: 768px) {
+  .grid { grid-template-columns: 1fr 1fr; }
+  .wide { display: table-cell; }
+  .chart {
+    display: flex; grid-column: 1 / -1; min-height: 260px; align-items: center;
+    justify-content: center; color: var(--muted); border-style: dashed;
+  }
+}
