@@ -4,8 +4,9 @@
 //! screen: six masked boxes that take digits only, an Unlock button and one
 //! line of status. Each try is checked and recorded by [`crate::pin`] on a
 //! background thread. The desk locks again from the top bar's Lock button,
-//! the View menu, the shortcut (Ctrl+Shift+L, or Cmd+Shift+L on a Mac), or
-//! after [`IDLE_LOCK`] without a key press, click, scroll or pointer move.
+//! the View menu, the tray, the shortcut (Ctrl+Shift+L, or Cmd+Shift+L on a
+//! Mac), or after the idle lock set in Settings (15 minutes unless changed)
+//! without a key press, click, scroll or pointer move.
 //!
 //! The digits live in one fixed buffer that is wiped as soon as they are
 //! sent for checking, when the screen is reset, and when it is dropped. They
@@ -25,18 +26,8 @@ use zeroize::{Zeroize as _, Zeroizing};
 
 use crate::pin::{self, Found, Lockout, Outcome, PIN_LENGTH, PinLock};
 
-gpui_kit::actions!(desk, [LockDesk]);
-
-/// The desk locks itself after this long without input. A constant until
-/// the desk has Settings.
-pub const IDLE_LOCK: Duration = Duration::from_secs(15 * 60);
-
 /// How often the idle check runs.
 pub const IDLE_CHECK: Duration = Duration::from_secs(5);
-
-/// The shortcut that locks the desk; `secondary` is Cmd on a Mac and Ctrl
-/// elsewhere.
-pub const LOCK_SHORTCUT: &str = "secondary-shift-l";
 
 /// What guards the desk.
 #[derive(Clone, Debug)]
@@ -341,7 +332,7 @@ impl LockScreen {
 
     fn failed(&mut self, e: &pin::account::AccountError) {
         // The error names the file or SQLite's complaint, never the PIN.
-        eprintln!("pin: {e}; the desk stays locked");
+        crate::logbook::note(&format!("pin: {e}; the desk stays locked"));
         self.entry.clear();
         self.status = Status::Failed;
     }

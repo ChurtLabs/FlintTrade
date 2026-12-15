@@ -358,6 +358,7 @@ mod tests {
         let look = |text_size| Look {
             theme: ThemeId::Matte,
             text_size,
+            ..Look::default()
         };
         assert_eq!(text_scale(look(TextSize::Standard)), 1.0);
         assert_eq!(text_scale(look(TextSize::Compact)), 0.75);

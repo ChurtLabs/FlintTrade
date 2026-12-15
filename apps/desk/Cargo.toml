@@ -29,6 +29,15 @@ rusqlite = { version = "=0.44.0", features = ["bundled"] }
 sha2 = { version = "=0.11.3", default-features = false }
 subtle = { version = "=2.6.1", default-features = false }
 zeroize = { version = "=1.9.2", default-features = false }
+# The tray icon. On Linux it uses the pure-Rust StatusNotifierItem backend
+# over D-Bus (no GTK, no system library); on macOS and Windows the native
+# status item and notification-area icon.
+tray-icon = { version = "=0.28.0", default-features = false, features = ["ksni"] }
+# Linux only: asks the session bus whether a tray host will show the icon.
+# The same version and features GPUI and the tray already use.
+zbus = { version = "=5.19.0", default-features = false, features = ["async-io"] }
+# GPUI's own warnings and errors, into the desk's log file.
+log = { version = "=0.4.35", default-features = false, features = ["std"] }
 
 # The same lints as the root workspace.
 [workspace.lints.rust]
