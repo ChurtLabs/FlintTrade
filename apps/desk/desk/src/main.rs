@@ -11,8 +11,11 @@
 //! a lock screen that checks FlintTrade's own PIN. Closing the window keeps
 //! the desk running in the tray, and quitting asks first. See README.md.
 
+mod analytics;
 mod app;
 mod demo;
+mod depth;
+mod depth_view;
 mod feed;
 mod fonts;
 mod gpu;
@@ -23,6 +26,8 @@ mod lock;
 mod logbook;
 mod look;
 mod market;
+mod oi_book;
+mod oi_view;
 mod options;
 mod order_gate;
 mod panels;
@@ -32,6 +37,7 @@ mod settings_window;
 mod shortcuts;
 mod sound;
 mod stats;
+mod straddle_view;
 mod top_bar;
 mod tray;
 mod widgets;

@@ -4,7 +4,12 @@
 pub mod chain;
 pub mod chart;
 pub mod coming;
+pub mod depth;
+pub mod open_interest;
 pub mod scalper;
+pub mod straddle;
+
+use std::sync::Arc;
 
 use flinttrade_ui::colour::hsla;
 use flinttrade_view::{
@@ -12,13 +17,51 @@ use flinttrade_view::{
     words::{self, desk},
 };
 use gpui_kit::component::{
+    dock::{BasePanelView, panel_handle},
     h_flex,
     menu::{PopupMenu, PopupMenuItem},
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use serde_json::Value;
 
-use crate::look::Appearance;
+use crate::{instrument::LinkBus, look::Appearance, market::Market, widgets::WidgetKind};
+
+/// What the options widgets are built on.
+#[derive(Clone)]
+pub struct OptionsHandles {
+    /// The made-up market.
+    pub market: Entity<Market>,
+    /// The look.
+    pub appearance: Entity<Appearance>,
+    /// The link colours.
+    pub links: Entity<LinkBus>,
+    /// Asks for the layout to be written.
+    pub save: Entity<SaveRequest>,
+}
+
+/// The open interest, straddle or depth widget, restored from `saved` or
+/// new on `link`; `None` for any other kind.
+pub fn options_widget(
+    kind: WidgetKind,
+    h: &OptionsHandles,
+    saved: Option<&Value>,
+    link: LinkColour,
+    cx: &mut App,
+) -> Option<Arc<dyn BasePanelView>> {
+    let h = h.clone();
+    Some(match kind {
+        WidgetKind::OpenInterest => panel_handle(cx.new(|cx| {
+            open_interest::OpenInterestPanel::new(h.market, h.appearance, h.save, saved, link, cx)
+        })),
+        WidgetKind::Straddle => panel_handle(cx.new(|cx| {
+            straddle::StraddlePanel::new(h.market, h.appearance, h.save, saved, link, cx)
+        })),
+        WidgetKind::Depth => panel_handle(cx.new(|cx| {
+            depth::DepthPanel::new(h.market, h.appearance, h.links, h.save, saved, link, cx)
+        })),
+        _ => return None,
+    })
+}
 
 /// Notified whenever a panel's saved state changes, so the workspace writes
 /// the layout file.

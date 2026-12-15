@@ -20,6 +20,7 @@ use flinttrade_ui::chart::{Candle, Series};
 use time::{Date, Duration, Time, Weekday};
 
 use crate::instrument::Instrument;
+use crate::oi_book::{self, OiBook};
 
 /// Candles kept in memory. Older ones are dropped.
 pub const MAX_CANDLES: usize = 3_000;
@@ -42,10 +43,10 @@ const WALK_VOL: f64 = 0.14;
 /// Trading seconds in a year: 252 sessions.
 const SECONDS_PER_YEAR: f64 = 252.0 * SESSION_SECONDS as f64;
 /// The chain expires at the close of every third session.
-const SESSIONS_PER_EXPIRY: u64 = 3;
+pub const SESSIONS_PER_EXPIRY: u64 = 3;
 /// The made-up market's risk-free rate. The forward is the future itself,
 /// so the rate only discounts; Demo leaves it at nothing.
-const DEMO_RATE: f64 = 0.0;
+pub const DEMO_RATE: f64 = 0.0;
 
 fn hm(hour: u8, minute: u8) -> Time {
     Time::from_hms(hour, minute, 0).unwrap_or(Time::MIDNIGHT)
@@ -122,6 +123,7 @@ impl Rng {
 #[derive(Clone, Debug)]
 pub struct Feed {
     rng: Rng,
+    book_seed: u64,
     rate: RiskFreeRate,
     /// Market seconds since the first session opened.
     pub seconds: u64,
@@ -139,6 +141,8 @@ pub struct Feed {
     pub atm_strike: f64,
     /// The chain's expiry cut-off.
     pub expiry: IstDateTime,
+    /// The chain's made-up open interest.
+    pub oi: OiBook,
 }
 
 impl Feed {
@@ -148,23 +152,29 @@ impl Feed {
         let first = previous_weekday(today);
         let atm = (START_PRICE / STRIKE_STEP).round() * STRIKE_STEP;
         let rate = RiskFreeRate::new(DEMO_RATE, first).expect("the Demo rate is finite");
+        let strikes: Vec<f64> = (0..=2 * STRIKES_EACH_SIDE)
+            .map(|i| atm + (i as f64 - STRIKES_EACH_SIDE as f64) * STRIKE_STEP)
+            .collect();
         let mut feed = Self {
             rng: Rng::new(seed),
+            book_seed: seed,
             rate,
             seconds: 0,
             session_date: first,
             ltp: START_PRICE,
             candles: VecDeque::with_capacity(MAX_CANDLES),
             first_index: 0,
-            chain: (0..=2 * STRIKES_EACH_SIDE)
-                .map(|i| Row {
-                    strike: atm + (i as f64 - STRIKES_EACH_SIDE as f64) * STRIKE_STEP,
+            chain: strikes
+                .iter()
+                .map(|&strike| Row {
+                    strike,
                     call: Quote::default(),
                     put: Quote::default(),
                 })
                 .collect(),
             atm_strike: atm,
             expiry: IstDateTime::new(first, close_time()),
+            oi: OiBook::new(seed, &strikes),
         };
         // Start with a session of history so the chart has something to show.
         for _ in 0..SESSION_SECONDS {
@@ -172,6 +182,19 @@ impl Feed {
         }
         feed.reprice();
         feed
+    }
+
+    /// The rate the made-up chain is priced and discounted at.
+    #[must_use]
+    pub const fn rate(&self) -> RiskFreeRate {
+        self.rate
+    }
+
+    /// The market seed's own numbers for the order book, which change with
+    /// every tick but never touch the price walk.
+    #[must_use]
+    pub fn book_seed(&self) -> u64 {
+        self.book_seed
     }
 
     /// The market's clock: the IST moment of the last tick.
@@ -199,6 +222,21 @@ impl Feed {
 
         if self.seconds > 0 && self.seconds.is_multiple_of(SESSION_SECONDS) {
             self.session_date = next_weekday(self.session_date);
+        }
+        let into = self.seconds % SESSION_SECONDS;
+        if into == 0 {
+            let session = self.seconds / SESSION_SECONDS;
+            let new_expiry = session.is_multiple_of(SESSIONS_PER_EXPIRY);
+            let at = self.time_of(self.seconds);
+            self.oi.open_session(at, self.ltp, new_expiry);
+        } else {
+            if into.is_multiple_of(oi_book::STEP_SECONDS) {
+                self.oi.step(self.ltp);
+            }
+            if into.is_multiple_of(oi_book::SNAPSHOT_SECONDS) {
+                let at = self.time_of(self.seconds);
+                self.oi.snapshot(at);
+            }
         }
         if self.seconds.is_multiple_of(CANDLE_SECONDS) || self.candles.is_empty() {
             if self.candles.len() == MAX_CANDLES {
@@ -243,22 +281,23 @@ impl Feed {
         self.expiry = self.current_expiry();
         let years = years_to_expiry(self.now(), self.expiry);
         self.atm_strike = (forward / STRIKE_STEP).round() * STRIKE_STEP;
-        for row in &mut self.chain {
+        let open_interest = self.oi.now();
+        let units = |oi: flinttrade_core::options::oi::OpenInterest| {
+            oi.in_units(u64::from(LOT)).unwrap_or(0)
+        };
+        for (row, oi) in self.chain.iter_mut().zip(&open_interest) {
             let iv = smile(forward, row.strike);
-            let distance = ((row.strike - forward) / STRIKE_STEP).abs();
-            let oi = (2_000_000.0 * (-distance / 6.0).exp()) as u64;
-            let strike_units = row.strike as u64;
             row.call = quote(
                 OptionKind::Call,
                 (forward, row.strike, years, iv),
                 self.rate,
-                oi + u64::from(LOT) * (strike_units % 7),
+                units(oi.call_oi()),
             );
             row.put = quote(
                 OptionKind::Put,
                 (forward, row.strike, years, iv),
                 self.rate,
-                oi + u64::from(LOT) * (strike_units % 5),
+                units(oi.put_oi()),
             );
         }
     }
@@ -274,7 +313,8 @@ impl Feed {
 
     /// An option of `kind` at `strike` priced with the core's Black-76 from
     /// the future at `forward`, at the moment `at`, to the current expiry.
-    fn option_at(&self, kind: OptionKind, strike: f64, forward: f64, at: IstDateTime) -> f64 {
+    #[must_use]
+    pub fn option_at(&self, kind: OptionKind, strike: f64, forward: f64, at: IstDateTime) -> f64 {
         let years = years_to_expiry(at, self.expiry);
         let iv = smile(forward, strike);
         quote(kind, (forward, strike, years, iv), self.rate, 0).ltp

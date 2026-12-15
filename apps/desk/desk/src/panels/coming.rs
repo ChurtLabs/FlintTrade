@@ -1,6 +1,7 @@
 //! The placeholder for a widget that is not built yet. A template that
-//! names one (open interest, say) shows this in its place, and the layout
-//! keeps it, so the widget appears there once it is built.
+//! names one (positions, say) shows this in its place, and the layout
+//! keeps it, so the widget appears there once it is built: a layout saved
+//! with a placeholder for a widget built since opens the widget itself.
 
 use flinttrade_view::{theme::LinkColour, words::desk};
 use gpui_kit::component::{
@@ -13,11 +14,18 @@ use serde_json::Value;
 
 use crate::{look::Appearance, widgets::WidgetKind};
 
-/// The widget a placeholder stands for, from its saved state.
+/// The widget a placeholder stands for, from its saved state, built or
+/// not.
+#[must_use]
+pub fn named_widget(saved: Option<&Value>) -> Option<WidgetKind> {
+    serde_json::from_value(saved?.get("widget")?.clone()).ok()
+}
+
+/// The widget a placeholder stands for, from its saved state, while it is
+/// not built.
 #[must_use]
 pub fn saved_widget(saved: Option<&Value>) -> Option<WidgetKind> {
-    let kind: WidgetKind = serde_json::from_value(saved?.get("widget")?.clone()).ok()?;
-    (!kind.built()).then_some(kind)
+    named_widget(saved).filter(|kind| !kind.built())
 }
 
 /// A widget that is not built yet.
@@ -114,11 +122,22 @@ mod tests {
     #[::core::prelude::v1::test]
     fn a_placeholder_names_its_widget() {
         assert_eq!(
-            saved_widget(Some(&json!({ "widget": "open_interest", "link": "blue" }))),
-            Some(WidgetKind::OpenInterest)
+            saved_widget(Some(&json!({ "widget": "positions", "link": "blue" }))),
+            Some(WidgetKind::Positions)
         );
         // A built widget, an unknown one or none at all: no name.
         assert_eq!(saved_widget(Some(&json!({ "widget": "chart" }))), None);
+        assert_eq!(
+            saved_widget(Some(&json!({ "widget": "open_interest" }))),
+            None
+        );
+        // A placeholder saved before its widget was built still names it,
+        // so the layout can open the widget in its place.
+        assert_eq!(
+            named_widget(Some(&json!({ "widget": "open_interest", "link": "blue" }))),
+            Some(WidgetKind::OpenInterest)
+        );
+        assert_eq!(named_widget(Some(&json!({ "widget": "radar" }))), None);
         assert_eq!(saved_widget(Some(&json!({ "widget": "radar" }))), None);
         assert_eq!(saved_widget(Some(&Value::Null)), None);
         assert_eq!(saved_widget(None), None);
