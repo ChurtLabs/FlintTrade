@@ -3,6 +3,8 @@
 //! A signal at bar `i` fills at bar `i + 1`'s open with slippage applied; a
 //! position still open after the last bar closes at that bar's close.
 
+use flinttrade_core::indicators::Ema;
+
 use crate::errors::EngineError;
 use crate::metrics;
 
@@ -275,21 +277,14 @@ impl TickSimulator {
 // Pure Rust helpers
 // ---------------------------------------------------------------------------
 
+/// The EMA of `values` from `flinttrade_core`'s `Ema` (`k = 2 / (period + 1)`,
+/// seeded with the mean of the first `period` values): `None` until seeded,
+/// and all `None` for period 0 or a series shorter than the period.
 fn compute_ema(values: &[f64], period: usize) -> Vec<Option<f64>> {
-    let mut result = vec![None; values.len()];
-    if values.is_empty() || period == 0 || values.len() < period {
-        return result;
-    }
-    let k = 2.0 / (period as f64 + 1.0);
-    let seed: f64 = values[..period].iter().sum::<f64>() / period as f64;
-    result[period - 1] = Some(seed);
-    let mut prev = seed;
-    for i in period..values.len() {
-        let ema = values[i] * k + prev * (1.0 - k);
-        result[i] = Some(ema);
-        prev = ema;
-    }
-    result
+    let Ok(mut ema) = Ema::new(period) else {
+        return vec![None; values.len()];
+    };
+    values.iter().map(|&value| ema.update(value)).collect()
 }
 
 fn ema_crossover_signals(bars: &[[f64; 6]], fast: usize, slow: usize) -> Vec<i8> {

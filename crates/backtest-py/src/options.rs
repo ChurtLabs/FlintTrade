@@ -43,7 +43,7 @@ impl PyGreeks {
     }
 }
 
-/// Compute BSM Greeks analytically.
+/// Black-Scholes Greeks on spot, from flinttrade-core.
 ///
 /// Args:
 ///     spot: Underlying price.
@@ -52,6 +52,10 @@ impl PyGreeks {
 ///     implied_volatility: Implied volatility (annual, e.g. 0.20 = 20%).
 ///     t: Time to expiry in **years**.
 ///     is_call: true for call, false for put.
+///
+/// At or after expiry (`t <= 0`) the option is settled: delta 1 in the money
+/// (-1 for a put), 0 otherwise, every other Greek 0. A spot or strike at or
+/// below zero, or no volatility with time left, gives every Greek 0.
 #[pyfunction]
 pub fn black_scholes_greeks(
     spot: f64,

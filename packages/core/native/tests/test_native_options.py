@@ -206,24 +206,44 @@ def test_vol_surface_iv(case: dict[str, Any]) -> None:
 
 
 # ---------------------------------------------------------------------------
-# The tick engine (when built) and the independent reference
+# The tick engine and the independent reference
 # ---------------------------------------------------------------------------
 
 
 def test_tick_engine() -> None:
+    """The tick engine's ``black_scholes_greeks`` is the core's Black-Scholes.
+
+    ``tick_engine.json`` holds what the engine's own copy answered before it
+    moved onto ``flinttrade-core``. With time left and a volatility above 0
+    the engine answers exactly what the core answers, within the copy's
+    Abramowitz and Stegun error of what the copy answered (register "normal
+    CDF"). At or after expiry it settles, delta 1 in the money and every other
+    Greek 0 (register "Settled delta"); with no volatility and time left it
+    still answers every Greek 0, as the copy did.
+    """
     import tick_engine  # built by uv sync; a missing extension fails rather than skips
 
     for case in _vectors("tick_engine.json")["cases"]:
-        python = tick_engine.black_scholes_greeks(
+        engine = tick_engine.black_scholes_greeks(
             case["spot"], case["strike"], case["rate"], case["vol"], case["years"], case["kind"] == "CE"
         )
-        assert python.delta == case["delta"]
+        greeks = (engine.delta, engine.gamma, engine.theta, engine.vega, engine.rho)
+        if case["years"] <= 0:
+            # Register "Settled delta": exchange settlement.
+            if case["kind"] == "CE":
+                delta = 1.0 if case["spot"] > case["strike"] else 0.0
+            else:
+                delta = -1.0 if case["spot"] < case["strike"] else 0.0
+            assert greeks == (delta, 0.0, 0.0, 0.0, 0.0)
+            continue
         if not _live(case):
-            continue  # Register "Settled delta".
+            assert greeks == (case["delta"], case["gamma"], case["theta"], case["vega"], case["rho"])
+            continue
         rust = native.options_black_scholes_greeks(case["kind"], *_args(case)[:4], case["vol"], rate_from=RATE_FROM)
-        assert abs(rust["delta"] - python.delta) <= 2e-7
-        assert rust["gamma"] == pytest.approx(python.gamma, rel=1e-12)
-        assert rust["vega"] == pytest.approx(python.vega, rel=1e-12)
+        assert greeks == (rust["delta"], rust["gamma"], rust["theta"], rust["vega"], rust["rho"])
+        assert abs(engine.delta - case["delta"]) <= 2e-7
+        assert engine.gamma == pytest.approx(case["gamma"], rel=1e-12)
+        assert engine.vega == pytest.approx(case["vega"], rel=1e-12)
 
 
 def test_reference_prices_and_iv() -> None:

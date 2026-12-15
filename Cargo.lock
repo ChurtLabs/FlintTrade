@@ -776,7 +776,9 @@ version = "0.0.0"
 dependencies = [
  "flinttrade-core",
  "rayon",
+ "serde_json",
  "thiserror",
+ "time",
 ]
 
 [[package]]

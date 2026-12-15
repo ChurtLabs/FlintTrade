@@ -1,9 +1,10 @@
 //! Option maths: prices, Greeks, implied volatility, forwards and payoffs.
 //!
-//! One home for the option maths that FlintTrade keeps in six places today
-//! (the screener's `greeks.py`, `options_payoff.py`, `portfolio_greeks.py` and
+//! One home for the option maths that FlintTrade kept in six places (the
+//! screener's `greeks.py`, `options_payoff.py`, `portfolio_greeks.py` and
 //! `vol_surface.py`, the tick engine's `strategies/options.rs` and the
-//! terminal's `optionsMath.ts`). `docs/RUST.md` lists where they disagree.
+//! terminal's `optionsMath.ts`); the screener and the tick engine now call it.
+//! `docs/RUST.md` lists where the copies disagreed.
 //!
 //! - [`black76`] prices a European option on its **forward** and gives its
 //!   Greeks. It is the model the desk uses.
