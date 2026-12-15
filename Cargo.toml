@@ -18,6 +18,7 @@ publish = false
 flinttrade-core = { path = "crates/core" }
 flinttrade-backtest = { path = "crates/backtest" }
 flinttrade-view = { path = "crates/view" }
+flinttrade-automation = { path = "crates/automation" }
 # The Python extension needs only the SQLite stores: no DuckDB by default.
 flinttrade-store = { path = "crates/store", default-features = false }
 # flinttrade-core builds for wasm32-unknown-unknown, so these stay free of the

@@ -26,6 +26,7 @@ from enum import StrEnum
 from typing import Any, Callable
 
 import flinttrade_native
+from flinttrade_native import tagged
 
 logger = logging.getLogger("flinttrade.automation.cron")
 
@@ -70,52 +71,21 @@ class JobDefinition:
 
 _IST_ZONE_NAME = "Asia/Kolkata"
 
-# What each built-in job is for. When it runs is flinttrade-core's
-# ``schedule::BUILTIN_JOBS``; cron jobs run in IST.
-_JOB_DESCRIPTIONS: dict[str, str] = {
-    "health_check_job": "Verify broker session at 9:10 AM IST",
-    "square_off_warning_job": "Square-off warning at 3:20 PM IST",
-    "eod_logout_job": "SEBI end-of-day session logout at 11:45 PM IST",
-    "health_check": "Check broker/WebSocket health every 5 minutes during market hours",
-    "backup": "Daily backup of DuckDB, configs, audit logs at midnight",
-    "post_market_analysis": "Post-market analysis at 3:45 PM IST after equity close",
-    "mcx_close_check": "MCX close position check at 11:55 PM IST",
-    "db_optimise_job": "Nightly DuckDB CHECKPOINT + ANALYZE at 12:30 AM IST",
-    "tick_retention_job": "Prune ticks older than the retention window at 12:45 AM IST",
-    "overnight_optimise_job": "Overnight strategy optimisation at 2:00 AM IST (after EOD)",
-    "eod_sync_job": "EOD historical-data delta sync at 6:30 PM IST (after close)",
-    "webhook_nonce_gc_job": "Prune expired webhook replay nonces at 3:00 AM IST",
-}
-
-
-def _builtin_trigger_args(
-    kind: str, hour: int | None, minute: int | None, weekdays_only: bool | None, minutes: int | None
-) -> dict[str, Any]:
-    if kind == "interval":
-        return {"minutes": minutes}
-    args: dict[str, Any] = {"hour": hour, "minute": minute}
-    if weekdays_only:
-        args["day_of_week"] = "mon-fri"
-    args["timezone"] = _IST_ZONE_NAME
-    return args
-
-
-# Default job schedule definitions
+# The built-in jobs: what each is for and its trigger arguments come from
+# flinttrade-automation (``jobs::default_jobs``), when each runs from
+# flinttrade-core's ``schedule::BUILTIN_JOBS``; cron jobs run in IST.
 DEFAULT_JOBS: dict[str, dict[str, Any]] = {
     name: {
-        "description": _JOB_DESCRIPTIONS[name],
-        "trigger_type": kind,
-        "trigger_args": _builtin_trigger_args(kind, hour, minute, weekdays_only, minutes),
+        "description": description,
+        "trigger_type": trigger_type,
+        "trigger_args": trigger_args,
     }
-    for name, kind, hour, minute, weekdays_only, minutes in flinttrade_native.schedule_builtin_jobs()
+    for name, description, trigger_type, trigger_args in flinttrade_native.automation_default_jobs()
 }
 
 # ---------------------------------------------------------------------------
 # Built-in job implementations
 # ---------------------------------------------------------------------------
-
-
-_CRON_FIELDS = frozenset(("year", "month", "day", "week", "day_of_week", "hour", "minute", "second"))
 
 
 def _ist_cron_fields(trigger_args: dict[str, Any]) -> dict[str, Any] | None:
@@ -124,10 +94,8 @@ def _ist_cron_fields(trigger_args: dict[str, Any]) -> dict[str, Any] | None:
     Only fields and ``timezone="Asia/Kolkata"`` are taken; a start or end
     date, jitter or another zone keeps APScheduler's own trigger.
     """
-    if trigger_args.get("timezone") != _IST_ZONE_NAME:
-        return None
-    fields = {key: value for key, value in trigger_args.items() if key != "timezone"}
-    return fields if set(fields) <= _CRON_FIELDS else None
+    keys = flinttrade_native.automation_ist_cron_fields(trigger_args)
+    return None if keys is None else {key: trigger_args[key] for key in keys}
 
 
 def _is_market_holiday(holidays: set[str] | None = None) -> bool:
@@ -169,9 +137,9 @@ def make_health_check_job(
             )
 
         if not success and telegram_bot:
+            now = datetime.now(IST)
             telegram_bot.send_message(
-                f"🔴 *Health Check Failed*\nbroker ping failed at "
-                f"{datetime.now(IST).strftime('%H:%M IST')}\nError: {error or 'no response'}"
+                flinttrade_native.automation_health_check_text(now.hour, now.minute, error)
             )
 
     return health_check_job
@@ -186,7 +154,7 @@ def make_square_off_warning_job(
     def square_off_warning_job() -> None:
         if _is_market_holiday(holidays):
             return
-        msg = "⚠️ 10 minutes to square off open positions"
+        msg = flinttrade_native.automation_square_off_text()
         logger.warning(msg)
         if telegram_bot:
             telegram_bot.send_message(msg)
@@ -441,19 +409,7 @@ def make_post_market_analysis_job(
         from flinttrade_automation.post_market import PostMarketAnalysis, TradeEntry  # noqa: PLC0415
 
         try:
-            trades = [
-                TradeEntry(
-                    symbol=str(row.get("symbol") or ""),
-                    exchange=str(row.get("exchange") or ""),
-                    action=str(row.get("action") or ""),
-                    quantity=int(row.get("quantity") or 0),
-                    entry_price=float(row.get("entry_price") or 0.0),
-                    exit_price=float(row.get("exit_price") or 0.0),
-                    pnl=float(row.get("pnl") or 0.0),
-                    strategy=str(row.get("strategy") or ""),
-                )
-                for row in rows
-            ]
+            trades = [_stored_trade(TradeEntry, row) for row in rows]
             engine = PostMarketAnalysis(telegram_bot=telegram_bot, duckdb_path=report_db)
             report = engine.run(trades, report_date=today)
             logger.info(
@@ -466,6 +422,23 @@ def make_post_market_analysis_job(
             logger.error("post_market_analysis: report generation failed — %s", exc)
 
     return post_market_analysis
+
+
+def _stored_trade(trade_entry: Callable[..., Any], row: Any) -> Any:
+    """One stored trade row as a ``TradeEntry``, read by flinttrade-automation."""
+    symbol, exchange, action, quantity, entry, exit_, pnl, strategy = (
+        flinttrade_native.automation_trade_row(tagged.encode(row)[0])
+    )
+    return trade_entry(
+        symbol=symbol,
+        exchange=exchange,
+        action=action,
+        quantity=int(quantity),
+        entry_price=entry,
+        exit_price=exit_,
+        pnl=pnl,
+        strategy=strategy,
+    )
 
 
 def make_overnight_optimise_job(optimiser: Callable[[], Any]) -> Callable[[], None]:
@@ -944,7 +917,7 @@ class CronManager:
         if not job or not job.handler:
             return
 
-        if job.status != JobStatus.ACTIVE.value:
+        if not flinttrade_native.automation_may_run(job.status):
             return
 
         start = time.monotonic()
@@ -957,13 +930,16 @@ class CronManager:
             success = True
         except Exception as exc:
             error = str(exc)
-            job.error_count += 1
             logger.error("Job '%s' failed: %s", name, exc)
 
         duration = time.monotonic() - start
         finished_at = datetime.now(IST).isoformat()
 
-        job.run_count += 1
+        run_count, error_count, keep_from, duration_seconds = flinttrade_native.automation_record_run(
+            job.run_count, job.error_count, len(job.history), job.max_history, success, duration
+        )
+        job.run_count = run_count
+        job.error_count = error_count
         job.last_run = finished_at
         job.last_success = success
 
@@ -972,12 +948,12 @@ class CronManager:
             started_at=started_at,
             finished_at=finished_at,
             success=success,
-            duration_seconds=round(duration, 3),
+            duration_seconds=duration_seconds,
             error=error,
         )
         job.history.append(entry)
-        if len(job.history) > job.max_history:
-            job.history = job.history[-job.max_history:]
+        if keep_from:
+            job.history = job.history[keep_from:]
 
         if success:
             logger.info("Job '%s' completed in %.1fs", name, duration)

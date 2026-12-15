@@ -1,0 +1,8775 @@
+{
+ "recorder": "scripts/record_core_vectors/automation.py",
+ "counts": {
+  "default_jobs": 1,
+  "cron_fields": 18,
+  "run": 20,
+  "trade_row": 28,
+  "report": 35,
+  "message": 18,
+  "win_rate": 14,
+  "health": 7,
+  "square_off": 1
+ },
+ "cases": [
+  {
+   "kind": "default_jobs",
+   "note": "the built-in job table",
+   "input": {},
+   "python": [
+    [
+     "health_check_job",
+     "Verify broker session at 9:10 AM IST",
+     "cron",
+     {
+      "$py": "dict",
+      "items": [
+       [
+        "hour",
+        9
+       ],
+       [
+        "minute",
+        10
+       ],
+       [
+        "day_of_week",
+        "mon-fri"
+       ],
+       [
+        "timezone",
+        "Asia/Kolkata"
+       ]
+      ]
+     }
+    ],
+    [
+     "square_off_warning_job",
+     "Square-off warning at 3:20 PM IST",
+     "cron",
+     {
+      "$py": "dict",
+      "items": [
+       [
+        "hour",
+        15
+       ],
+       [
+        "minute",
+        20
+       ],
+       [
+        "day_of_week",
+        "mon-fri"
+       ],
+       [
+        "timezone",
+        "Asia/Kolkata"
+       ]
+      ]
+     }
+    ],
+    [
+     "eod_logout_job",
+     "SEBI end-of-day session logout at 11:45 PM IST",
+     "cron",
+     {
+      "$py": "dict",
+      "items": [
+       [
+        "hour",
+        23
+       ],
+       [
+        "minute",
+        45
+       ],
+       [
+        "day_of_week",
+        "mon-fri"
+       ],
+       [
+        "timezone",
+        "Asia/Kolkata"
+       ]
+      ]
+     }
+    ],
+    [
+     "health_check",
+     "Check broker/WebSocket health every 5 minutes during market hours",
+     "interval",
+     {
+      "minutes": 5
+     }
+    ],
+    [
+     "backup",
+     "Daily backup of DuckDB, configs, audit logs at midnight",
+     "cron",
+     {
+      "hour": 0,
+      "minute": 0,
+      "timezone": "Asia/Kolkata"
+     }
+    ],
+    [
+     "post_market_analysis",
+     "Post-market analysis at 3:45 PM IST after equity close",
+     "cron",
+     {
+      "hour": 15,
+      "minute": 45,
+      "timezone": "Asia/Kolkata"
+     }
+    ],
+    [
+     "mcx_close_check",
+     "MCX close position check at 11:55 PM IST",
+     "cron",
+     {
+      "hour": 23,
+      "minute": 55,
+      "timezone": "Asia/Kolkata"
+     }
+    ],
+    [
+     "db_optimise_job",
+     "Nightly DuckDB CHECKPOINT + ANALYZE at 12:30 AM IST",
+     "cron",
+     {
+      "hour": 0,
+      "minute": 30,
+      "timezone": "Asia/Kolkata"
+     }
+    ],
+    [
+     "tick_retention_job",
+     "Prune ticks older than the retention window at 12:45 AM IST",
+     "cron",
+     {
+      "hour": 0,
+      "minute": 45,
+      "timezone": "Asia/Kolkata"
+     }
+    ],
+    [
+     "overnight_optimise_job",
+     "Overnight strategy optimisation at 2:00 AM IST (after EOD)",
+     "cron",
+     {
+      "$py": "dict",
+      "items": [
+       [
+        "hour",
+        2
+       ],
+       [
+        "minute",
+        0
+       ],
+       [
+        "day_of_week",
+        "mon-fri"
+       ],
+       [
+        "timezone",
+        "Asia/Kolkata"
+       ]
+      ]
+     }
+    ],
+    [
+     "eod_sync_job",
+     "EOD historical-data delta sync at 6:30 PM IST (after close)",
+     "cron",
+     {
+      "$py": "dict",
+      "items": [
+       [
+        "hour",
+        18
+       ],
+       [
+        "minute",
+        30
+       ],
+       [
+        "day_of_week",
+        "mon-fri"
+       ],
+       [
+        "timezone",
+        "Asia/Kolkata"
+       ]
+      ]
+     }
+    ],
+    [
+     "webhook_nonce_gc_job",
+     "Prune expired webhook replay nonces at 3:00 AM IST",
+     "cron",
+     {
+      "hour": 3,
+      "minute": 0,
+      "timezone": "Asia/Kolkata"
+     }
+    ]
+   ]
+  },
+  {
+   "kind": "cron_fields",
+   "note": "an IST weekday job",
+   "input": {
+    "trigger_args": {
+     "$py": "dict",
+     "items": [
+      [
+       "hour",
+       9
+      ],
+      [
+       "minute",
+       20
+      ],
+      [
+       "day_of_week",
+       "mon-fri"
+      ],
+      [
+       "timezone",
+       "Asia/Kolkata"
+      ]
+     ]
+    }
+   },
+   "python": {
+    "fields": {
+     "$py": "dict",
+     "items": [
+      [
+       "hour",
+       9
+      ],
+      [
+       "minute",
+       20
+      ],
+      [
+       "day_of_week",
+       "mon-fri"
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "kind": "cron_fields",
+   "note": "an IST daily job",
+   "input": {
+    "trigger_args": {
+     "hour": 0,
+     "minute": 30,
+     "timezone": "Asia/Kolkata"
+    }
+   },
+   "python": {
+    "fields": {
+     "hour": 0,
+     "minute": 30
+    }
+   }
+  },
+  {
+   "kind": "cron_fields",
+   "note": "every cron field",
+   "input": {
+    "trigger_args": {
+     "$py": "dict",
+     "items": [
+      [
+       "year",
+       1
+      ],
+      [
+       "month",
+       1
+      ],
+      [
+       "day",
+       1
+      ],
+      [
+       "week",
+       1
+      ],
+      [
+       "day_of_week",
+       1
+      ],
+      [
+       "hour",
+       1
+      ],
+      [
+       "minute",
+       1
+      ],
+      [
+       "second",
+       1
+      ],
+      [
+       "timezone",
+       "Asia/Kolkata"
+      ]
+     ]
+    }
+   },
+   "python": {
+    "fields": {
+     "$py": "dict",
+     "items": [
+      [
+       "year",
+       1
+      ],
+      [
+       "month",
+       1
+      ],
+      [
+       "day",
+       1
+      ],
+      [
+       "week",
+       1
+      ],
+      [
+       "day_of_week",
+       1
+      ],
+      [
+       "hour",
+       1
+      ],
+      [
+       "minute",
+       1
+      ],
+      [
+       "second",
+       1
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "kind": "cron_fields",
+   "note": "only the zone",
+   "input": {
+    "trigger_args": {
+     "timezone": "Asia/Kolkata"
+    }
+   },
+   "python": {
+    "fields": {}
+   }
+  },
+  {
+   "kind": "cron_fields",
+   "note": "zone first",
+   "input": {
+    "trigger_args": {
+     "$py": "dict",
+     "items": [
+      [
+       "timezone",
+       "Asia/Kolkata"
+      ],
+      [
+       "minute",
+       "*/5"
+      ],
+      [
+       "hour",
+       "10-14"
+      ]
+     ]
+    }
+   },
+   "python": {
+    "fields": {
+     "$py": "dict",
+     "items": [
+      [
+       "minute",
+       "*/5"
+      ],
+      [
+       "hour",
+       "10-14"
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "kind": "cron_fields",
+   "note": "no zone",
+   "input": {
+    "trigger_args": {
+     "hour": 9,
+     "minute": 20
+    }
+   },
+   "python": {
+    "fields": null
+   }
+  },
+  {
+   "kind": "cron_fields",
+   "note": "UTC",
+   "input": {
+    "trigger_args": {
+     "hour": 9,
+     "minute": 20,
+     "timezone": "UTC"
+    }
+   },
+   "python": {
+    "fields": null
+   }
+  },
+  {
+   "kind": "cron_fields",
+   "note": "zone in another case",
+   "input": {
+    "trigger_args": {
+     "hour": 9,
+     "timezone": "asia/kolkata"
+    }
+   },
+   "python": {
+    "fields": null
+   }
+  },
+  {
+   "kind": "cron_fields",
+   "note": "a zone object",
+   "input": {
+    "trigger_args": {
+     "hour": 9,
+     "timezone": {
+      "$py": "foreign",
+      "id": 0
+     }
+    }
+   },
+   "python": {
+    "fields": null
+   }
+  },
+  {
+   "kind": "cron_fields",
+   "note": "no zone value",
+   "input": {
+    "trigger_args": {
+     "hour": 9,
+     "timezone": null
+    }
+   },
+   "python": {
+    "fields": null
+   }
+  },
+  {
+   "kind": "cron_fields",
+   "note": "jitter",
+   "input": {
+    "trigger_args": {
+     "$py": "dict",
+     "items": [
+      [
+       "hour",
+       9
+      ],
+      [
+       "minute",
+       20
+      ],
+      [
+       "jitter",
+       30
+      ],
+      [
+       "timezone",
+       "Asia/Kolkata"
+      ]
+     ]
+    }
+   },
+   "python": {
+    "fields": null
+   }
+  },
+  {
+   "kind": "cron_fields",
+   "note": "a start date",
+   "input": {
+    "trigger_args": {
+     "hour": 9,
+     "start_date": "2026-01-01",
+     "timezone": "Asia/Kolkata"
+    }
+   },
+   "python": {
+    "fields": null
+   }
+  },
+  {
+   "kind": "cron_fields",
+   "note": "an end date",
+   "input": {
+    "trigger_args": {
+     "$py": "dict",
+     "items": [
+      [
+       "hour",
+       9
+      ],
+      [
+       "end_date",
+       "2026-12-31"
+      ],
+      [
+       "timezone",
+       "Asia/Kolkata"
+      ]
+     ]
+    }
+   },
+   "python": {
+    "fields": null
+   }
+  },
+  {
+   "kind": "cron_fields",
+   "note": "a key in capitals",
+   "input": {
+    "trigger_args": {
+     "HOUR": 9,
+     "timezone": "Asia/Kolkata"
+    }
+   },
+   "python": {
+    "fields": null
+   }
+  },
+  {
+   "kind": "cron_fields",
+   "note": "a key that is not text",
+   "input": {
+    "trigger_args": {
+     "$py": "dict",
+     "items": [
+      [
+       1,
+       9
+      ],
+      [
+       "timezone",
+       "Asia/Kolkata"
+      ]
+     ]
+    }
+   },
+   "python": {
+    "fields": null
+   }
+  },
+  {
+   "kind": "cron_fields",
+   "note": "a None value",
+   "input": {
+    "trigger_args": {
+     "hour": null,
+     "minute": null,
+     "timezone": "Asia/Kolkata"
+    }
+   },
+   "python": {
+    "fields": {
+     "hour": null,
+     "minute": null
+    }
+   }
+  },
+  {
+   "kind": "cron_fields",
+   "note": "interval arguments",
+   "input": {
+    "trigger_args": {
+     "minutes": 5,
+     "timezone": "Asia/Kolkata"
+    }
+   },
+   "python": {
+    "fields": null
+   }
+  },
+  {
+   "kind": "cron_fields",
+   "note": "empty",
+   "input": {
+    "trigger_args": {}
+   },
+   "python": {
+    "fields": null
+   }
+  },
+  {
+   "kind": "run",
+   "note": "ACTIVE, succeeds, 0 of 50 kept",
+   "input": {
+    "status": "ACTIVE",
+    "status_is_enum": false,
+    "has_handler": true,
+    "run_count": 0,
+    "error_count": 0,
+    "history_len": 0,
+    "max_history": 50,
+    "success": true,
+    "duration": 0.25
+   },
+   "python": {
+    "ran": true,
+    "run_count": 1,
+    "error_count": 0,
+    "last_success": true,
+    "kept_from": 0,
+    "kept": 0,
+    "entry": {
+     "success": true,
+     "duration_seconds": 0.25,
+     "error": ""
+    }
+   }
+  },
+  {
+   "kind": "run",
+   "note": "ACTIVE, fails, 3 of 50 kept",
+   "input": {
+    "status": "ACTIVE",
+    "status_is_enum": false,
+    "has_handler": true,
+    "run_count": 7,
+    "error_count": 2,
+    "history_len": 3,
+    "max_history": 50,
+    "success": false,
+    "duration": 1.0
+   },
+   "python": {
+    "ran": true,
+    "run_count": 8,
+    "error_count": 3,
+    "last_success": false,
+    "kept_from": 0,
+    "kept": 3,
+    "entry": {
+     "success": false,
+     "duration_seconds": 1.0,
+     "error": "job failed"
+    }
+   }
+  },
+  {
+   "kind": "run",
+   "note": "ACTIVE, succeeds, 49 of 50 kept",
+   "input": {
+    "status": "ACTIVE",
+    "status_is_enum": false,
+    "has_handler": true,
+    "run_count": 49,
+    "error_count": 0,
+    "history_len": 49,
+    "max_history": 50,
+    "success": true,
+    "duration": 0.00039999999999995595
+   },
+   "python": {
+    "ran": true,
+    "run_count": 50,
+    "error_count": 0,
+    "last_success": true,
+    "kept_from": 0,
+    "kept": 49,
+    "entry": {
+     "success": true,
+     "duration_seconds": 0.0,
+     "error": ""
+    }
+   }
+  },
+  {
+   "kind": "run",
+   "note": "ACTIVE, succeeds, 50 of 50 kept",
+   "input": {
+    "status": "ACTIVE",
+    "status_is_enum": false,
+    "has_handler": true,
+    "run_count": 50,
+    "error_count": 1,
+    "history_len": 50,
+    "max_history": 50,
+    "success": true,
+    "duration": 0.0004999999999997229
+   },
+   "python": {
+    "ran": true,
+    "run_count": 51,
+    "error_count": 1,
+    "last_success": true,
+    "kept_from": 1,
+    "kept": 49,
+    "entry": {
+     "success": true,
+     "duration_seconds": 0.0,
+     "error": ""
+    }
+   }
+  },
+  {
+   "kind": "run",
+   "note": "ACTIVE, fails, 50 of 50 kept",
+   "input": {
+    "status": "ACTIVE",
+    "status_is_enum": false,
+    "has_handler": true,
+    "run_count": 50,
+    "error_count": 1,
+    "history_len": 50,
+    "max_history": 50,
+    "success": false,
+    "duration": 0.0015000000000000568
+   },
+   "python": {
+    "ran": true,
+    "run_count": 51,
+    "error_count": 2,
+    "last_success": false,
+    "kept_from": 1,
+    "kept": 49,
+    "entry": {
+     "success": false,
+     "duration_seconds": 0.002,
+     "error": "job failed"
+    }
+   }
+  },
+  {
+   "kind": "run",
+   "note": "ACTIVE, succeeds, 5 of 3 kept",
+   "input": {
+    "status": "ACTIVE",
+    "status_is_enum": false,
+    "has_handler": true,
+    "run_count": 3,
+    "error_count": 0,
+    "history_len": 5,
+    "max_history": 3,
+    "success": true,
+    "duration": 2.0006
+   },
+   "python": {
+    "ran": true,
+    "run_count": 4,
+    "error_count": 0,
+    "last_success": true,
+    "kept_from": 3,
+    "kept": 2,
+    "entry": {
+     "success": true,
+     "duration_seconds": 2.001,
+     "error": ""
+    }
+   }
+  },
+  {
+   "kind": "run",
+   "note": "ACTIVE, succeeds, 2 of 3 kept",
+   "input": {
+    "status": "ACTIVE",
+    "status_is_enum": false,
+    "has_handler": true,
+    "run_count": 3,
+    "error_count": 0,
+    "history_len": 2,
+    "max_history": 3,
+    "success": true,
+    "duration": 0.30000000000000004
+   },
+   "python": {
+    "ran": true,
+    "run_count": 4,
+    "error_count": 0,
+    "last_success": true,
+    "kept_from": 0,
+    "kept": 2,
+    "entry": {
+     "success": true,
+     "duration_seconds": 0.3,
+     "error": ""
+    }
+   }
+  },
+  {
+   "kind": "run",
+   "note": "ACTIVE, succeeds, 4 of 0 kept",
+   "input": {
+    "status": "ACTIVE",
+    "status_is_enum": false,
+    "has_handler": true,
+    "run_count": 3,
+    "error_count": 0,
+    "history_len": 4,
+    "max_history": 0,
+    "success": true,
+    "duration": 0.12350000000003547
+   },
+   "python": {
+    "ran": true,
+    "run_count": 4,
+    "error_count": 0,
+    "last_success": true,
+    "kept_from": 0,
+    "kept": 4,
+    "entry": {
+     "success": true,
+     "duration_seconds": 0.124,
+     "error": ""
+    }
+   }
+  },
+  {
+   "kind": "run",
+   "note": "ACTIVE, fails, 4 of 1 kept",
+   "input": {
+    "status": "ACTIVE",
+    "status_is_enum": false,
+    "has_handler": true,
+    "run_count": 3,
+    "error_count": 0,
+    "history_len": 4,
+    "max_history": 1,
+    "success": false,
+    "duration": 1.999900000000025
+   },
+   "python": {
+    "ran": true,
+    "run_count": 4,
+    "error_count": 1,
+    "last_success": false,
+    "kept_from": 4,
+    "kept": 0,
+    "entry": {
+     "success": false,
+     "duration_seconds": 2.0,
+     "error": "job failed"
+    }
+   }
+  },
+  {
+   "kind": "run",
+   "note": "ACTIVE, succeeds, 6 of -2 kept",
+   "input": {
+    "status": "ACTIVE",
+    "status_is_enum": false,
+    "has_handler": true,
+    "run_count": 3,
+    "error_count": 0,
+    "history_len": 6,
+    "max_history": -2,
+    "success": true,
+    "duration": 1.5
+   },
+   "python": {
+    "ran": true,
+    "run_count": 4,
+    "error_count": 0,
+    "last_success": true,
+    "kept_from": 2,
+    "kept": 4,
+    "entry": {
+     "success": true,
+     "duration_seconds": 1.5,
+     "error": ""
+    }
+   }
+  },
+  {
+   "kind": "run",
+   "note": "ACTIVE, succeeds, 2 of -5 kept",
+   "input": {
+    "status": "ACTIVE",
+    "status_is_enum": false,
+    "has_handler": true,
+    "run_count": 3,
+    "error_count": 0,
+    "history_len": 2,
+    "max_history": -5,
+    "success": true,
+    "duration": 1.5
+   },
+   "python": {
+    "ran": true,
+    "run_count": 4,
+    "error_count": 0,
+    "last_success": true,
+    "kept_from": 2,
+    "kept": 0,
+    "entry": null
+   }
+  },
+  {
+   "kind": "run",
+   "note": "ACTIVE, succeeds, 0 of 50 kept, no handler",
+   "input": {
+    "status": "ACTIVE",
+    "status_is_enum": false,
+    "has_handler": false,
+    "run_count": 0,
+    "error_count": 0,
+    "history_len": 0,
+    "max_history": 50,
+    "success": true,
+    "duration": 0.0
+   },
+   "python": {
+    "ran": false,
+    "run_count": 0,
+    "error_count": 0,
+    "last_success": false,
+    "kept_from": 0,
+    "kept": 0,
+    "entry": null
+   }
+  },
+  {
+   "kind": "run",
+   "note": "ACTIVE, fails, 10 of 50 kept",
+   "input": {
+    "status": "ACTIVE",
+    "status_is_enum": false,
+    "has_handler": true,
+    "run_count": 1099511627776,
+    "error_count": 8589934592,
+    "history_len": 10,
+    "max_history": 50,
+    "success": false,
+    "duration": 12345.6789
+   },
+   "python": {
+    "ran": true,
+    "run_count": 1099511627777,
+    "error_count": 8589934593,
+    "last_success": false,
+    "kept_from": 0,
+    "kept": 10,
+    "entry": {
+     "success": false,
+     "duration_seconds": 12345.679,
+     "error": "job failed"
+    }
+   }
+  },
+  {
+   "kind": "run",
+   "note": "ACTIVE, succeeds, 0 of 50 kept",
+   "input": {
+    "status": "ACTIVE",
+    "status_is_enum": false,
+    "has_handler": true,
+    "run_count": 0,
+    "error_count": 0,
+    "history_len": 0,
+    "max_history": 50,
+    "success": true,
+    "duration": -0.0004999999999997229
+   },
+   "python": {
+    "ran": true,
+    "run_count": 1,
+    "error_count": 0,
+    "last_success": true,
+    "kept_from": 0,
+    "kept": 0,
+    "entry": {
+     "success": true,
+     "duration_seconds": -0.0,
+     "error": ""
+    }
+   }
+  },
+  {
+   "kind": "run",
+   "note": "the ACTIVE enum, fails, 3 of 50 kept",
+   "input": {
+    "status": "ACTIVE",
+    "status_is_enum": true,
+    "has_handler": true,
+    "run_count": 7,
+    "error_count": 2,
+    "history_len": 3,
+    "max_history": 50,
+    "success": false,
+    "duration": 1.0
+   },
+   "python": {
+    "ran": true,
+    "run_count": 8,
+    "error_count": 3,
+    "last_success": false,
+    "kept_from": 0,
+    "kept": 3,
+    "entry": {
+     "success": false,
+     "duration_seconds": 1.0,
+     "error": "job failed"
+    }
+   }
+  },
+  {
+   "kind": "run",
+   "note": "PAUSED, fails, 3 of 50 kept",
+   "input": {
+    "status": "PAUSED",
+    "status_is_enum": false,
+    "has_handler": true,
+    "run_count": 7,
+    "error_count": 2,
+    "history_len": 3,
+    "max_history": 50,
+    "success": false,
+    "duration": 1.0
+   },
+   "python": {
+    "ran": false,
+    "run_count": 7,
+    "error_count": 2,
+    "last_success": false,
+    "kept_from": 0,
+    "kept": 3,
+    "entry": null
+   }
+  },
+  {
+   "kind": "run",
+   "note": "DISABLED, fails, 3 of 50 kept",
+   "input": {
+    "status": "DISABLED",
+    "status_is_enum": true,
+    "has_handler": true,
+    "run_count": 7,
+    "error_count": 2,
+    "history_len": 3,
+    "max_history": 50,
+    "success": false,
+    "duration": 1.0
+   },
+   "python": {
+    "ran": false,
+    "run_count": 7,
+    "error_count": 2,
+    "last_success": false,
+    "kept_from": 0,
+    "kept": 3,
+    "entry": null
+   }
+  },
+  {
+   "kind": "run",
+   "note": "lower case, fails, 3 of 50 kept",
+   "input": {
+    "status": "active",
+    "status_is_enum": false,
+    "has_handler": true,
+    "run_count": 7,
+    "error_count": 2,
+    "history_len": 3,
+    "max_history": 50,
+    "success": false,
+    "duration": 1.0
+   },
+   "python": {
+    "ran": false,
+    "run_count": 7,
+    "error_count": 2,
+    "last_success": false,
+    "kept_from": 0,
+    "kept": 3,
+    "entry": null
+   }
+  },
+  {
+   "kind": "run",
+   "note": "padded, fails, 3 of 50 kept",
+   "input": {
+    "status": " ACTIVE",
+    "status_is_enum": false,
+    "has_handler": true,
+    "run_count": 7,
+    "error_count": 2,
+    "history_len": 3,
+    "max_history": 50,
+    "success": false,
+    "duration": 1.0
+   },
+   "python": {
+    "ran": false,
+    "run_count": 7,
+    "error_count": 2,
+    "last_success": false,
+    "kept_from": 0,
+    "kept": 3,
+    "entry": null
+   }
+  },
+  {
+   "kind": "run",
+   "note": "empty, fails, 3 of 50 kept",
+   "input": {
+    "status": "",
+    "status_is_enum": false,
+    "has_handler": true,
+    "run_count": 7,
+    "error_count": 2,
+    "history_len": 3,
+    "max_history": 50,
+    "success": false,
+    "duration": 1.0
+   },
+   "python": {
+    "ran": false,
+    "run_count": 7,
+    "error_count": 2,
+    "last_success": false,
+    "kept_from": 0,
+    "kept": 3,
+    "entry": null
+   }
+  },
+  {
+   "kind": "trade_row",
+   "note": "a stored row",
+   "input": {
+    "row": {
+     "$py": "dict",
+     "items": [
+      [
+       "symbol",
+       "RELIANCE"
+      ],
+      [
+       "exchange",
+       "NSE"
+      ],
+      [
+       "action",
+       "BUY"
+      ],
+      [
+       "quantity",
+       10
+      ],
+      [
+       "entry_price",
+       2900.0
+      ],
+      [
+       "exit_price",
+       2950.0
+      ],
+      [
+       "pnl",
+       500.0
+      ],
+      [
+       "strategy",
+       "momentum"
+      ]
+     ]
+    }
+   },
+   "python": {
+    "$py": "dict",
+    "items": [
+     [
+      "symbol",
+      "RELIANCE"
+     ],
+     [
+      "exchange",
+      "NSE"
+     ],
+     [
+      "action",
+      "BUY"
+     ],
+     [
+      "quantity",
+      10
+     ],
+     [
+      "entry_price",
+      2900.0
+     ],
+     [
+      "exit_price",
+      2950.0
+     ],
+     [
+      "pnl",
+      500.0
+     ],
+     [
+      "strategy",
+      "momentum"
+     ]
+    ]
+   }
+  },
+  {
+   "kind": "trade_row",
+   "note": "an empty row",
+   "input": {
+    "row": {}
+   },
+   "python": {
+    "$py": "dict",
+    "items": [
+     [
+      "symbol",
+      ""
+     ],
+     [
+      "exchange",
+      ""
+     ],
+     [
+      "action",
+      ""
+     ],
+     [
+      "quantity",
+      0
+     ],
+     [
+      "entry_price",
+      0.0
+     ],
+     [
+      "exit_price",
+      0.0
+     ],
+     [
+      "pnl",
+      0.0
+     ],
+     [
+      "strategy",
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "kind": "trade_row",
+   "note": "None everywhere",
+   "input": {
+    "row": {
+     "$py": "dict",
+     "items": [
+      [
+       "symbol",
+       null
+      ],
+      [
+       "exchange",
+       null
+      ],
+      [
+       "action",
+       null
+      ],
+      [
+       "quantity",
+       null
+      ],
+      [
+       "entry_price",
+       null
+      ],
+      [
+       "exit_price",
+       null
+      ],
+      [
+       "pnl",
+       null
+      ],
+      [
+       "strategy",
+       null
+      ]
+     ]
+    }
+   },
+   "python": {
+    "$py": "dict",
+    "items": [
+     [
+      "symbol",
+      ""
+     ],
+     [
+      "exchange",
+      ""
+     ],
+     [
+      "action",
+      ""
+     ],
+     [
+      "quantity",
+      0
+     ],
+     [
+      "entry_price",
+      0.0
+     ],
+     [
+      "exit_price",
+      0.0
+     ],
+     [
+      "pnl",
+      0.0
+     ],
+     [
+      "strategy",
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "kind": "trade_row",
+   "note": "falsy values",
+   "input": {
+    "row": {
+     "$py": "dict",
+     "items": [
+      [
+       "symbol",
+       ""
+      ],
+      [
+       "exchange",
+       0
+      ],
+      [
+       "action",
+       false
+      ],
+      [
+       "quantity",
+       0
+      ],
+      [
+       "entry_price",
+       0.0
+      ],
+      [
+       "exit_price",
+       -0.0
+      ],
+      [
+       "pnl",
+       0
+      ],
+      [
+       "strategy",
+       []
+      ]
+     ]
+    }
+   },
+   "python": {
+    "$py": "dict",
+    "items": [
+     [
+      "symbol",
+      ""
+     ],
+     [
+      "exchange",
+      ""
+     ],
+     [
+      "action",
+      ""
+     ],
+     [
+      "quantity",
+      0
+     ],
+     [
+      "entry_price",
+      0.0
+     ],
+     [
+      "exit_price",
+      0.0
+     ],
+     [
+      "pnl",
+      0.0
+     ],
+     [
+      "strategy",
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "kind": "trade_row",
+   "note": "numbers as text",
+   "input": {
+    "row": {
+     "$py": "dict",
+     "items": [
+      [
+       "symbol",
+       "TCS"
+      ],
+      [
+       "quantity",
+       "5"
+      ],
+      [
+       "entry_price",
+       "4100.5"
+      ],
+      [
+       "exit_price",
+       " 4120 "
+      ],
+      [
+       "pnl",
+       "1e2"
+      ]
+     ]
+    }
+   },
+   "python": {
+    "$py": "dict",
+    "items": [
+     [
+      "symbol",
+      "TCS"
+     ],
+     [
+      "exchange",
+      ""
+     ],
+     [
+      "action",
+      ""
+     ],
+     [
+      "quantity",
+      5
+     ],
+     [
+      "entry_price",
+      4100.5
+     ],
+     [
+      "exit_price",
+      4120.0
+     ],
+     [
+      "pnl",
+      100.0
+     ],
+     [
+      "strategy",
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "kind": "trade_row",
+   "note": "float quantity",
+   "input": {
+    "row": {
+     "$py": "dict",
+     "items": [
+      [
+       "symbol",
+       "INFY"
+      ],
+      [
+       "quantity",
+       2.9
+      ],
+      [
+       "pnl",
+       -12.25
+      ]
+     ]
+    }
+   },
+   "python": {
+    "$py": "dict",
+    "items": [
+     [
+      "symbol",
+      "INFY"
+     ],
+     [
+      "exchange",
+      ""
+     ],
+     [
+      "action",
+      ""
+     ],
+     [
+      "quantity",
+      2
+     ],
+     [
+      "entry_price",
+      0.0
+     ],
+     [
+      "exit_price",
+      0.0
+     ],
+     [
+      "pnl",
+      -12.25
+     ],
+     [
+      "strategy",
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "kind": "trade_row",
+   "note": "negative float quantity",
+   "input": {
+    "row": {
+     "$py": "dict",
+     "items": [
+      [
+       "symbol",
+       "INFY"
+      ],
+      [
+       "quantity",
+       -2.9
+      ],
+      [
+       "pnl",
+       1
+      ]
+     ]
+    }
+   },
+   "python": {
+    "$py": "dict",
+    "items": [
+     [
+      "symbol",
+      "INFY"
+     ],
+     [
+      "exchange",
+      ""
+     ],
+     [
+      "action",
+      ""
+     ],
+     [
+      "quantity",
+      -2
+     ],
+     [
+      "entry_price",
+      0.0
+     ],
+     [
+      "exit_price",
+      0.0
+     ],
+     [
+      "pnl",
+      1.0
+     ],
+     [
+      "strategy",
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "kind": "trade_row",
+   "note": "int prices",
+   "input": {
+    "row": {
+     "$py": "dict",
+     "items": [
+      [
+       "symbol",
+       "SBIN"
+      ],
+      [
+       "quantity",
+       3
+      ],
+      [
+       "entry_price",
+       800
+      ],
+      [
+       "exit_price",
+       810
+      ],
+      [
+       "pnl",
+       30
+      ]
+     ]
+    }
+   },
+   "python": {
+    "$py": "dict",
+    "items": [
+     [
+      "symbol",
+      "SBIN"
+     ],
+     [
+      "exchange",
+      ""
+     ],
+     [
+      "action",
+      ""
+     ],
+     [
+      "quantity",
+      3
+     ],
+     [
+      "entry_price",
+      800.0
+     ],
+     [
+      "exit_price",
+      810.0
+     ],
+     [
+      "pnl",
+      30.0
+     ],
+     [
+      "strategy",
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "kind": "trade_row",
+   "note": "bool numbers",
+   "input": {
+    "row": {
+     "$py": "dict",
+     "items": [
+      [
+       "symbol",
+       "X"
+      ],
+      [
+       "quantity",
+       true
+      ],
+      [
+       "entry_price",
+       true
+      ],
+      [
+       "pnl",
+       true
+      ]
+     ]
+    }
+   },
+   "python": {
+    "$py": "dict",
+    "items": [
+     [
+      "symbol",
+      "X"
+     ],
+     [
+      "exchange",
+      ""
+     ],
+     [
+      "action",
+      ""
+     ],
+     [
+      "quantity",
+      1
+     ],
+     [
+      "entry_price",
+      1.0
+     ],
+     [
+      "exit_price",
+      0.0
+     ],
+     [
+      "pnl",
+      1.0
+     ],
+     [
+      "strategy",
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "kind": "trade_row",
+   "note": "big quantity",
+   "input": {
+    "row": {
+     "$py": "dict",
+     "items": [
+      [
+       "symbol",
+       "X"
+      ],
+      [
+       "quantity",
+       {
+        "$py": "int",
+        "value": "1180591620717411303424"
+       }
+      ],
+      [
+       "pnl",
+       {
+        "$py": "int",
+        "value": "1180591620717411303424"
+       }
+      ]
+     ]
+    }
+   },
+   "python": {
+    "$py": "dict",
+    "items": [
+     [
+      "symbol",
+      "X"
+     ],
+     [
+      "exchange",
+      ""
+     ],
+     [
+      "action",
+      ""
+     ],
+     [
+      "quantity",
+      {
+       "$py": "int",
+       "value": "1180591620717411303424"
+      }
+     ],
+     [
+      "entry_price",
+      0.0
+     ],
+     [
+      "exit_price",
+      0.0
+     ],
+     [
+      "pnl",
+      1.1805916207174113e+21
+     ],
+     [
+      "strategy",
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "kind": "trade_row",
+   "note": "non-finite prices",
+   "input": {
+    "row": {
+     "$py": "dict",
+     "items": [
+      [
+       "symbol",
+       "X"
+      ],
+      [
+       "quantity",
+       1
+      ],
+      [
+       "entry_price",
+       {
+        "$py": "float",
+        "value": "inf",
+        "id": 0
+       }
+      ],
+      [
+       "exit_price",
+       {
+        "$py": "float",
+        "value": "-inf",
+        "id": 1
+       }
+      ],
+      [
+       "pnl",
+       {
+        "$py": "float",
+        "value": "nan",
+        "id": 2
+       }
+      ]
+     ]
+    }
+   },
+   "python": {
+    "$py": "dict",
+    "items": [
+     [
+      "symbol",
+      "X"
+     ],
+     [
+      "exchange",
+      ""
+     ],
+     [
+      "action",
+      ""
+     ],
+     [
+      "quantity",
+      1
+     ],
+     [
+      "entry_price",
+      {
+       "$py": "float",
+       "value": "inf",
+       "id": 0
+      }
+     ],
+     [
+      "exit_price",
+      {
+       "$py": "float",
+       "value": "-inf",
+       "id": 1
+      }
+     ],
+     [
+      "pnl",
+      {
+       "$py": "float",
+       "value": "nan",
+       "id": 2
+      }
+     ],
+     [
+      "strategy",
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "kind": "trade_row",
+   "note": "a numeric symbol",
+   "input": {
+    "row": {
+     "$py": "dict",
+     "items": [
+      [
+       "symbol",
+       12345
+      ],
+      [
+       "exchange",
+       1.5
+      ],
+      [
+       "action",
+       true
+      ],
+      [
+       "strategy",
+       7
+      ]
+     ]
+    }
+   },
+   "python": {
+    "$py": "dict",
+    "items": [
+     [
+      "symbol",
+      "12345"
+     ],
+     [
+      "exchange",
+      "1.5"
+     ],
+     [
+      "action",
+      "True"
+     ],
+     [
+      "quantity",
+      0
+     ],
+     [
+      "entry_price",
+      0.0
+     ],
+     [
+      "exit_price",
+      0.0
+     ],
+     [
+      "pnl",
+      0.0
+     ],
+     [
+      "strategy",
+      "7"
+     ]
+    ]
+   }
+  },
+  {
+   "kind": "trade_row",
+   "note": "a list symbol",
+   "input": {
+    "row": {
+     "$py": "dict",
+     "items": [
+      [
+       "symbol",
+       [
+        "A",
+        1
+       ]
+      ],
+      [
+       "strategy",
+       {
+        "k": null
+       }
+      ]
+     ]
+    }
+   },
+   "python": {
+    "$py": "dict",
+    "items": [
+     [
+      "symbol",
+      "['A', 1]"
+     ],
+     [
+      "exchange",
+      ""
+     ],
+     [
+      "action",
+      ""
+     ],
+     [
+      "quantity",
+      0
+     ],
+     [
+      "entry_price",
+      0.0
+     ],
+     [
+      "exit_price",
+      0.0
+     ],
+     [
+      "pnl",
+      0.0
+     ],
+     [
+      "strategy",
+      "{'k': None}"
+     ]
+    ]
+   }
+  },
+  {
+   "kind": "trade_row",
+   "note": "text quantity with underscores",
+   "input": {
+    "row": {
+     "$py": "dict",
+     "items": [
+      [
+       "symbol",
+       "X"
+      ],
+      [
+       "quantity",
+       "1_000"
+      ]
+     ]
+    }
+   },
+   "python": {
+    "$py": "dict",
+    "items": [
+     [
+      "symbol",
+      "X"
+     ],
+     [
+      "exchange",
+      ""
+     ],
+     [
+      "action",
+      ""
+     ],
+     [
+      "quantity",
+      1000
+     ],
+     [
+      "entry_price",
+      0.0
+     ],
+     [
+      "exit_price",
+      0.0
+     ],
+     [
+      "pnl",
+      0.0
+     ],
+     [
+      "strategy",
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "kind": "trade_row",
+   "note": "text quantity with a point",
+   "input": {
+    "row": {
+     "$py": "dict",
+     "items": [
+      [
+       "symbol",
+       "X"
+      ],
+      [
+       "quantity",
+       "2.5"
+      ]
+     ]
+    }
+   },
+   "python": {
+    "error": "ValueError"
+   }
+  },
+  {
+   "kind": "trade_row",
+   "note": "text price not a number",
+   "input": {
+    "row": {
+     "$py": "dict",
+     "items": [
+      [
+       "symbol",
+       "X"
+      ],
+      [
+       "entry_price",
+       "abc"
+      ]
+     ]
+    }
+   },
+   "python": {
+    "error": "ValueError"
+   }
+  },
+  {
+   "kind": "trade_row",
+   "note": "text pnl nan",
+   "input": {
+    "row": {
+     "$py": "dict",
+     "items": [
+      [
+       "symbol",
+       "X"
+      ],
+      [
+       "pnl",
+       "nan"
+      ]
+     ]
+    }
+   },
+   "python": {
+    "$py": "dict",
+    "items": [
+     [
+      "symbol",
+      "X"
+     ],
+     [
+      "exchange",
+      ""
+     ],
+     [
+      "action",
+      ""
+     ],
+     [
+      "quantity",
+      0
+     ],
+     [
+      "entry_price",
+      0.0
+     ],
+     [
+      "exit_price",
+      0.0
+     ],
+     [
+      "pnl",
+      {
+       "$py": "float",
+       "value": "nan",
+       "id": 0
+      }
+     ],
+     [
+      "strategy",
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "kind": "trade_row",
+   "note": "text pnl infinity",
+   "input": {
+    "row": {
+     "$py": "dict",
+     "items": [
+      [
+       "symbol",
+       "X"
+      ],
+      [
+       "pnl",
+       "-Infinity"
+      ]
+     ]
+    }
+   },
+   "python": {
+    "$py": "dict",
+    "items": [
+     [
+      "symbol",
+      "X"
+     ],
+     [
+      "exchange",
+      ""
+     ],
+     [
+      "action",
+      ""
+     ],
+     [
+      "quantity",
+      0
+     ],
+     [
+      "entry_price",
+      0.0
+     ],
+     [
+      "exit_price",
+      0.0
+     ],
+     [
+      "pnl",
+      {
+       "$py": "float",
+       "value": "-inf",
+       "id": 0
+      }
+     ],
+     [
+      "strategy",
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "kind": "trade_row",
+   "note": "nan quantity",
+   "input": {
+    "row": {
+     "$py": "dict",
+     "items": [
+      [
+       "symbol",
+       "X"
+      ],
+      [
+       "quantity",
+       {
+        "$py": "float",
+        "value": "nan",
+        "id": 0
+       }
+      ]
+     ]
+    }
+   },
+   "python": {
+    "error": "ValueError"
+   }
+  },
+  {
+   "kind": "trade_row",
+   "note": "infinite quantity",
+   "input": {
+    "row": {
+     "$py": "dict",
+     "items": [
+      [
+       "symbol",
+       "X"
+      ],
+      [
+       "quantity",
+       {
+        "$py": "float",
+        "value": "inf",
+        "id": 0
+       }
+      ]
+     ]
+    }
+   },
+   "python": {
+    "error": "OverflowError"
+   }
+  },
+  {
+   "kind": "trade_row",
+   "note": "list quantity",
+   "input": {
+    "row": {
+     "$py": "dict",
+     "items": [
+      [
+       "symbol",
+       "X"
+      ],
+      [
+       "quantity",
+       [
+        1
+       ]
+      ]
+     ]
+    }
+   },
+   "python": {
+    "error": "TypeError"
+   }
+  },
+  {
+   "kind": "trade_row",
+   "note": "dict pnl",
+   "input": {
+    "row": {
+     "$py": "dict",
+     "items": [
+      [
+       "symbol",
+       "X"
+      ],
+      [
+       "pnl",
+       {
+        "a": 1
+       }
+      ]
+     ]
+    }
+   },
+   "python": {
+    "error": "TypeError"
+   }
+  },
+  {
+   "kind": "trade_row",
+   "note": "Unicode digits",
+   "input": {
+    "row": {
+     "$py": "dict",
+     "items": [
+      [
+       "symbol",
+       "X"
+      ],
+      [
+       "quantity",
+       "١٢"
+      ],
+      [
+       "pnl",
+       "٣.٥"
+      ]
+     ]
+    }
+   },
+   "python": {
+    "$py": "dict",
+    "items": [
+     [
+      "symbol",
+      "X"
+     ],
+     [
+      "exchange",
+      ""
+     ],
+     [
+      "action",
+      ""
+     ],
+     [
+      "quantity",
+      12
+     ],
+     [
+      "entry_price",
+      0.0
+     ],
+     [
+      "exit_price",
+      0.0
+     ],
+     [
+      "pnl",
+      3.5
+     ],
+     [
+      "strategy",
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "kind": "trade_row",
+   "note": "extra keys",
+   "input": {
+    "row": {
+     "$py": "dict",
+     "items": [
+      [
+       "symbol",
+       "X"
+      ],
+      [
+       "orderid",
+       "A1"
+      ],
+      [
+       "fees",
+       20.0
+      ],
+      [
+       "ts",
+       "2026-03-16T10:30:00"
+      ]
+     ]
+    }
+   },
+   "python": {
+    "$py": "dict",
+    "items": [
+     [
+      "symbol",
+      "X"
+     ],
+     [
+      "exchange",
+      ""
+     ],
+     [
+      "action",
+      ""
+     ],
+     [
+      "quantity",
+      0
+     ],
+     [
+      "entry_price",
+      0.0
+     ],
+     [
+      "exit_price",
+      0.0
+     ],
+     [
+      "pnl",
+      0.0
+     ],
+     [
+      "strategy",
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "kind": "trade_row",
+   "note": "Unicode text",
+   "input": {
+    "row": {
+     "$py": "dict",
+     "items": [
+      [
+       "symbol",
+       "निफ्टी"
+      ],
+      [
+       "exchange",
+       "NSE"
+      ],
+      [
+       "action",
+       "SELL"
+      ],
+      [
+       "strategy",
+       "ब्रेकआउट"
+      ]
+     ]
+    }
+   },
+   "python": {
+    "$py": "dict",
+    "items": [
+     [
+      "symbol",
+      "निफ्टी"
+     ],
+     [
+      "exchange",
+      "NSE"
+     ],
+     [
+      "action",
+      "SELL"
+     ],
+     [
+      "quantity",
+      0
+     ],
+     [
+      "entry_price",
+      0.0
+     ],
+     [
+      "exit_price",
+      0.0
+     ],
+     [
+      "pnl",
+      0.0
+     ],
+     [
+      "strategy",
+      "ब्रेकआउट"
+     ]
+    ]
+   }
+  },
+  {
+   "kind": "trade_row",
+   "note": "huge int price",
+   "input": {
+    "row": {
+     "$py": "dict",
+     "items": [
+      [
+       "symbol",
+       "X"
+      ],
+      [
+       "entry_price",
+       {
+        "$py": "int",
+        "value": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+       }
+      ]
+     ]
+    }
+   },
+   "python": {
+    "error": "OverflowError"
+   }
+  },
+  {
+   "kind": "trade_row",
+   "note": "a Decimal P&L",
+   "input": {
+    "row": {
+     "$py": "dict",
+     "items": [
+      [
+       "symbol",
+       "X"
+      ],
+      [
+       "pnl",
+       {
+        "$py": "foreign",
+        "id": 0
+       }
+      ]
+     ]
+    }
+   },
+   "python": {
+    "$py": "dict",
+    "items": [
+     [
+      "symbol",
+      "X"
+     ],
+     [
+      "exchange",
+      ""
+     ],
+     [
+      "action",
+      ""
+     ],
+     [
+      "quantity",
+      0
+     ],
+     [
+      "entry_price",
+      0.0
+     ],
+     [
+      "exit_price",
+      0.0
+     ],
+     [
+      "pnl",
+      12.5
+     ],
+     [
+      "strategy",
+      ""
+     ]
+    ]
+   },
+   "register": [
+    "automation-plain-values"
+   ],
+   "rust": {
+    "error": "TypeError"
+   }
+  },
+  {
+   "kind": "trade_row",
+   "note": "a row that is not a dict",
+   "input": {
+    "row": [
+     "X",
+     1
+    ]
+   },
+   "python": {
+    "error": "AttributeError"
+   }
+  },
+  {
+   "kind": "report",
+   "note": "no trades",
+   "input": {
+    "trades": [],
+    "llm_analysis": ""
+   },
+   "python": {
+    "report_date": "2026-03-16",
+    "total_trades": 0,
+    "winning_trades": 0,
+    "losing_trades": 0,
+    "gross_pnl": 0.0,
+    "net_pnl": 0.0,
+    "fees": 0.0,
+    "win_rate": 0.0,
+    "best": null,
+    "worst": null,
+    "breakdown": [],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       0
+      ],
+      [
+       "winning_trades",
+       0
+      ],
+      [
+       "losing_trades",
+       0
+      ],
+      [
+       "gross_pnl",
+       0.0
+      ],
+      [
+       "net_pnl",
+       0.0
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       0.0
+      ],
+      [
+       "best_trade_pnl",
+       0
+      ],
+      [
+       "worst_trade_pnl",
+       0
+      ],
+      [
+       "strategy_count",
+       0
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 0\nWin Rate: 0%  (0W / 0L)\nGross P&L: +0\nNet P&L: +0"
+   },
+   "register": [
+    "automation-report-en-in"
+   ],
+   "rust": {
+    "report_date": "2026-03-16",
+    "total_trades": 0,
+    "winning_trades": 0,
+    "losing_trades": 0,
+    "gross_pnl": 0.0,
+    "net_pnl": 0.0,
+    "fees": 0.0,
+    "win_rate": 0.0,
+    "best": null,
+    "worst": null,
+    "breakdown": [],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       0
+      ],
+      [
+       "winning_trades",
+       0
+      ],
+      [
+       "losing_trades",
+       0
+      ],
+      [
+       "gross_pnl",
+       0.0
+      ],
+      [
+       "net_pnl",
+       0.0
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       0.0
+      ],
+      [
+       "best_trade_pnl",
+       0
+      ],
+      [
+       "worst_trade_pnl",
+       0
+      ],
+      [
+       "strategy_count",
+       0
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 0\nWin Rate: 0%  (0W / 0L)\nGross P&L: 0\nNet P&L: 0"
+   }
+  },
+  {
+   "kind": "report",
+   "note": "one win",
+   "input": {
+    "trades": [
+     {
+      "symbol": "NIFTY",
+      "pnl": 7500.0,
+      "strategy": "Supertrend"
+     }
+    ],
+    "llm_analysis": ""
+   },
+   "python": {
+    "report_date": "2026-03-16",
+    "total_trades": 1,
+    "winning_trades": 1,
+    "losing_trades": 0,
+    "gross_pnl": 7500.0,
+    "net_pnl": 7500.0,
+    "fees": 0.0,
+    "win_rate": 100.0,
+    "best": 0,
+    "worst": 0,
+    "breakdown": [
+     {
+      "strategy": "Supertrend",
+      "total_trades": 1,
+      "winning_trades": 1,
+      "losing_trades": 0,
+      "gross_pnl": 7500.0,
+      "net_pnl": 7500.0,
+      "fees": 0.0,
+      "win_rate": 100.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       1
+      ],
+      [
+       "winning_trades",
+       1
+      ],
+      [
+       "losing_trades",
+       0
+      ],
+      [
+       "gross_pnl",
+       7500.0
+      ],
+      [
+       "net_pnl",
+       7500.0
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       100.0
+      ],
+      [
+       "best_trade_pnl",
+       7500.0
+      ],
+      [
+       "worst_trade_pnl",
+       7500.0
+      ],
+      [
+       "strategy_count",
+       1
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 1\nWin Rate: 100%  (1W / 0L)\nGross P&L: +7,500\nNet P&L: +7,500\nBest: NIFTY +7,500\nWorst: NIFTY +7,500\n\n*Strategy Breakdown:*\n  🟢 Supertrend: +7,500 (1 trades, 100% win)"
+   }
+  },
+  {
+   "kind": "report",
+   "note": "one loss",
+   "input": {
+    "trades": [
+     {
+      "symbol": "BANKNIFTY",
+      "pnl": -1200.5,
+      "strategy": "EMA"
+     }
+    ],
+    "llm_analysis": ""
+   },
+   "python": {
+    "report_date": "2026-03-16",
+    "total_trades": 1,
+    "winning_trades": 0,
+    "losing_trades": 1,
+    "gross_pnl": -1200.5,
+    "net_pnl": -1200.5,
+    "fees": 0.0,
+    "win_rate": 0.0,
+    "best": 0,
+    "worst": 0,
+    "breakdown": [
+     {
+      "strategy": "EMA",
+      "total_trades": 1,
+      "winning_trades": 0,
+      "losing_trades": 1,
+      "gross_pnl": -1200.5,
+      "net_pnl": -1200.5,
+      "fees": 0.0,
+      "win_rate": 0.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       1
+      ],
+      [
+       "winning_trades",
+       0
+      ],
+      [
+       "losing_trades",
+       1
+      ],
+      [
+       "gross_pnl",
+       -1200.5
+      ],
+      [
+       "net_pnl",
+       -1200.5
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       0.0
+      ],
+      [
+       "best_trade_pnl",
+       -1200.5
+      ],
+      [
+       "worst_trade_pnl",
+       -1200.5
+      ],
+      [
+       "strategy_count",
+       1
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🔴\n\nTotal Trades: 1\nWin Rate: 0%  (0W / 1L)\nGross P&L: -1,200\nNet P&L: -1,200\nBest: BANKNIFTY -1,200\nWorst: BANKNIFTY -1,200\n\n*Strategy Breakdown:*\n  🔴 EMA: -1,200 (1 trades, 0% win)"
+   },
+   "register": [
+    "automation-report-en-in"
+   ],
+   "rust": {
+    "report_date": "2026-03-16",
+    "total_trades": 1,
+    "winning_trades": 0,
+    "losing_trades": 1,
+    "gross_pnl": -1200.5,
+    "net_pnl": -1200.5,
+    "fees": 0.0,
+    "win_rate": 0.0,
+    "best": 0,
+    "worst": 0,
+    "breakdown": [
+     {
+      "strategy": "EMA",
+      "total_trades": 1,
+      "winning_trades": 0,
+      "losing_trades": 1,
+      "gross_pnl": -1200.5,
+      "net_pnl": -1200.5,
+      "fees": 0.0,
+      "win_rate": 0.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       1
+      ],
+      [
+       "winning_trades",
+       0
+      ],
+      [
+       "losing_trades",
+       1
+      ],
+      [
+       "gross_pnl",
+       -1200.5
+      ],
+      [
+       "net_pnl",
+       -1200.5
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       0.0
+      ],
+      [
+       "best_trade_pnl",
+       -1200.5
+      ],
+      [
+       "worst_trade_pnl",
+       -1200.5
+      ],
+      [
+       "strategy_count",
+       1
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🔴\n\nTotal Trades: 1\nWin Rate: 0%  (0W / 1L)\nGross P&L: -1,201\nNet P&L: -1,201\nBest: BANKNIFTY -1,201\nWorst: BANKNIFTY -1,201\n\n*Strategy Breakdown:*\n  🔴 EMA: -1,201 (1 trades, 0% win)"
+   }
+  },
+  {
+   "kind": "report",
+   "note": "one flat trade",
+   "input": {
+    "trades": [
+     {
+      "symbol": "SBIN",
+      "pnl": 0.0,
+      "strategy": "EMA"
+     }
+    ],
+    "llm_analysis": ""
+   },
+   "python": {
+    "report_date": "2026-03-16",
+    "total_trades": 1,
+    "winning_trades": 0,
+    "losing_trades": 1,
+    "gross_pnl": 0.0,
+    "net_pnl": 0.0,
+    "fees": 0.0,
+    "win_rate": 0.0,
+    "best": 0,
+    "worst": 0,
+    "breakdown": [
+     {
+      "strategy": "EMA",
+      "total_trades": 1,
+      "winning_trades": 0,
+      "losing_trades": 1,
+      "gross_pnl": 0.0,
+      "net_pnl": 0.0,
+      "fees": 0.0,
+      "win_rate": 0.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       1
+      ],
+      [
+       "winning_trades",
+       0
+      ],
+      [
+       "losing_trades",
+       1
+      ],
+      [
+       "gross_pnl",
+       0.0
+      ],
+      [
+       "net_pnl",
+       0.0
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       0.0
+      ],
+      [
+       "best_trade_pnl",
+       0.0
+      ],
+      [
+       "worst_trade_pnl",
+       0.0
+      ],
+      [
+       "strategy_count",
+       1
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 1\nWin Rate: 0%  (0W / 1L)\nGross P&L: +0\nNet P&L: +0\nBest: SBIN +0\nWorst: SBIN +0\n\n*Strategy Breakdown:*\n  🟢 EMA: +0 (1 trades, 0% win)"
+   },
+   "register": [
+    "automation-report-en-in"
+   ],
+   "rust": {
+    "report_date": "2026-03-16",
+    "total_trades": 1,
+    "winning_trades": 0,
+    "losing_trades": 1,
+    "gross_pnl": 0.0,
+    "net_pnl": 0.0,
+    "fees": 0.0,
+    "win_rate": 0.0,
+    "best": 0,
+    "worst": 0,
+    "breakdown": [
+     {
+      "strategy": "EMA",
+      "total_trades": 1,
+      "winning_trades": 0,
+      "losing_trades": 1,
+      "gross_pnl": 0.0,
+      "net_pnl": 0.0,
+      "fees": 0.0,
+      "win_rate": 0.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       1
+      ],
+      [
+       "winning_trades",
+       0
+      ],
+      [
+       "losing_trades",
+       1
+      ],
+      [
+       "gross_pnl",
+       0.0
+      ],
+      [
+       "net_pnl",
+       0.0
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       0.0
+      ],
+      [
+       "best_trade_pnl",
+       0.0
+      ],
+      [
+       "worst_trade_pnl",
+       0.0
+      ],
+      [
+       "strategy_count",
+       1
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 1\nWin Rate: 0%  (0W / 1L)\nGross P&L: 0\nNet P&L: 0\nBest: SBIN 0\nWorst: SBIN 0\n\n*Strategy Breakdown:*\n  🟢 EMA: 0 (1 trades, 0% win)"
+   }
+  },
+  {
+   "kind": "report",
+   "note": "two strategies",
+   "input": {
+    "trades": [
+     {
+      "symbol": "A",
+      "pnl": 1000.0,
+      "strategy": "EMA"
+     },
+     {
+      "symbol": "B",
+      "pnl": -200.0,
+      "strategy": "RSI"
+     },
+     {
+      "symbol": "C",
+      "pnl": 500.0,
+      "strategy": "RSI"
+     },
+     {
+      "symbol": "D",
+      "pnl": -100.0,
+      "strategy": "RSI"
+     },
+     {
+      "symbol": "E",
+      "pnl": 300.0,
+      "strategy": "EMA"
+     }
+    ],
+    "llm_analysis": ""
+   },
+   "python": {
+    "report_date": "2026-03-16",
+    "total_trades": 5,
+    "winning_trades": 3,
+    "losing_trades": 2,
+    "gross_pnl": 1500.0,
+    "net_pnl": 1500.0,
+    "fees": 0.0,
+    "win_rate": 60.0,
+    "best": 0,
+    "worst": 1,
+    "breakdown": [
+     {
+      "strategy": "EMA",
+      "total_trades": 2,
+      "winning_trades": 2,
+      "losing_trades": 0,
+      "gross_pnl": 1300.0,
+      "net_pnl": 1300.0,
+      "fees": 0.0,
+      "win_rate": 100.0
+     },
+     {
+      "strategy": "RSI",
+      "total_trades": 3,
+      "winning_trades": 1,
+      "losing_trades": 2,
+      "gross_pnl": 200.0,
+      "net_pnl": 200.0,
+      "fees": 0.0,
+      "win_rate": 33.33333333333333
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       5
+      ],
+      [
+       "winning_trades",
+       3
+      ],
+      [
+       "losing_trades",
+       2
+      ],
+      [
+       "gross_pnl",
+       1500.0
+      ],
+      [
+       "net_pnl",
+       1500.0
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       60.0
+      ],
+      [
+       "best_trade_pnl",
+       1000.0
+      ],
+      [
+       "worst_trade_pnl",
+       -200.0
+      ],
+      [
+       "strategy_count",
+       2
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 5\nWin Rate: 60%  (3W / 2L)\nGross P&L: +1,500\nNet P&L: +1,500\nBest: A +1,000\nWorst: B -200\n\n*Strategy Breakdown:*\n  🟢 EMA: +1,300 (2 trades, 100% win)\n  🟢 RSI: +200 (3 trades, 33% win)"
+   }
+  },
+  {
+   "kind": "report",
+   "note": "no strategy names",
+   "input": {
+    "trades": [
+     {
+      "symbol": "A",
+      "pnl": 100.0,
+      "strategy": ""
+     },
+     {
+      "symbol": "B",
+      "pnl": -50.0,
+      "strategy": null
+     },
+     {
+      "symbol": "C",
+      "pnl": 25.0,
+      "strategy": ""
+     }
+    ],
+    "llm_analysis": ""
+   },
+   "python": {
+    "report_date": "2026-03-16",
+    "total_trades": 3,
+    "winning_trades": 2,
+    "losing_trades": 1,
+    "gross_pnl": 75.0,
+    "net_pnl": 75.0,
+    "fees": 0.0,
+    "win_rate": 66.66666666666666,
+    "best": 0,
+    "worst": 1,
+    "breakdown": [
+     {
+      "strategy": "default",
+      "total_trades": 3,
+      "winning_trades": 2,
+      "losing_trades": 1,
+      "gross_pnl": 75.0,
+      "net_pnl": 75.0,
+      "fees": 0.0,
+      "win_rate": 66.66666666666666
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       3
+      ],
+      [
+       "winning_trades",
+       2
+      ],
+      [
+       "losing_trades",
+       1
+      ],
+      [
+       "gross_pnl",
+       75.0
+      ],
+      [
+       "net_pnl",
+       75.0
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       66.66666666666666
+      ],
+      [
+       "best_trade_pnl",
+       100.0
+      ],
+      [
+       "worst_trade_pnl",
+       -50.0
+      ],
+      [
+       "strategy_count",
+       1
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 3\nWin Rate: 67%  (2W / 1L)\nGross P&L: +75\nNet P&L: +75\nBest: A +100\nWorst: B -50\n\n*Strategy Breakdown:*\n  🟢 default: +75 (3 trades, 67% win)"
+   }
+  },
+  {
+   "kind": "report",
+   "note": "a restored fill",
+   "input": {
+    "trades": [
+     {
+      "symbol": "A",
+      "pnl": 100.0,
+      "strategy": "Restored from backup"
+     },
+     {
+      "symbol": "B",
+      "pnl": -40.0,
+      "strategy": "EMA"
+     },
+     {
+      "symbol": "C",
+      "pnl": 10.0,
+      "strategy": "EMA"
+     }
+    ],
+    "llm_analysis": ""
+   },
+   "python": {
+    "report_date": "2026-03-16",
+    "total_trades": 2,
+    "winning_trades": 1,
+    "losing_trades": 1,
+    "gross_pnl": 70.0,
+    "net_pnl": 70.0,
+    "fees": 0.0,
+    "win_rate": 50.0,
+    "best": 0,
+    "worst": 1,
+    "breakdown": [
+     {
+      "strategy": "EMA",
+      "total_trades": 2,
+      "winning_trades": 1,
+      "losing_trades": 1,
+      "gross_pnl": -30.0,
+      "net_pnl": -30.0,
+      "fees": 0.0,
+      "win_rate": 50.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       2
+      ],
+      [
+       "winning_trades",
+       1
+      ],
+      [
+       "losing_trades",
+       1
+      ],
+      [
+       "gross_pnl",
+       70.0
+      ],
+      [
+       "net_pnl",
+       70.0
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       50.0
+      ],
+      [
+       "best_trade_pnl",
+       100.0
+      ],
+      [
+       "worst_trade_pnl",
+       -40.0
+      ],
+      [
+       "strategy_count",
+       1
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 2\nWin Rate: 50%  (1W / 1L)\nGross P&L: +70\nNet P&L: +70\nBest: A +100\nWorst: B -40\n\n*Strategy Breakdown:*\n  🔴 EMA: -30 (2 trades, 50% win)"
+   }
+  },
+  {
+   "kind": "report",
+   "note": "only restored fills",
+   "input": {
+    "trades": [
+     {
+      "symbol": "A",
+      "pnl": 100.0,
+      "strategy": "Restored from backup"
+     },
+     {
+      "symbol": "B",
+      "pnl": -40.0,
+      "strategy": "Restored from backup"
+     }
+    ],
+    "llm_analysis": ""
+   },
+   "python": {
+    "report_date": "2026-03-16",
+    "total_trades": 0,
+    "winning_trades": 0,
+    "losing_trades": 0,
+    "gross_pnl": 60.0,
+    "net_pnl": 60.0,
+    "fees": 0.0,
+    "win_rate": 0.0,
+    "best": 0,
+    "worst": 1,
+    "breakdown": [],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       0
+      ],
+      [
+       "winning_trades",
+       0
+      ],
+      [
+       "losing_trades",
+       0
+      ],
+      [
+       "gross_pnl",
+       60.0
+      ],
+      [
+       "net_pnl",
+       60.0
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       0.0
+      ],
+      [
+       "best_trade_pnl",
+       100.0
+      ],
+      [
+       "worst_trade_pnl",
+       -40.0
+      ],
+      [
+       "strategy_count",
+       0
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 0\nWin Rate: 0%  (0W / 0L)\nGross P&L: +60\nNet P&L: +60\nBest: A +100\nWorst: B -40"
+   }
+  },
+  {
+   "kind": "report",
+   "note": "restored fill is the best",
+   "input": {
+    "trades": [
+     {
+      "symbol": "A",
+      "pnl": 9000.0,
+      "strategy": "Restored from backup"
+     },
+     {
+      "symbol": "B",
+      "pnl": 40.0,
+      "strategy": "EMA"
+     }
+    ],
+    "llm_analysis": ""
+   },
+   "python": {
+    "report_date": "2026-03-16",
+    "total_trades": 1,
+    "winning_trades": 1,
+    "losing_trades": 0,
+    "gross_pnl": 9040.0,
+    "net_pnl": 9040.0,
+    "fees": 0.0,
+    "win_rate": 100.0,
+    "best": 0,
+    "worst": 1,
+    "breakdown": [
+     {
+      "strategy": "EMA",
+      "total_trades": 1,
+      "winning_trades": 1,
+      "losing_trades": 0,
+      "gross_pnl": 40.0,
+      "net_pnl": 40.0,
+      "fees": 0.0,
+      "win_rate": 100.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       1
+      ],
+      [
+       "winning_trades",
+       1
+      ],
+      [
+       "losing_trades",
+       0
+      ],
+      [
+       "gross_pnl",
+       9040.0
+      ],
+      [
+       "net_pnl",
+       9040.0
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       100.0
+      ],
+      [
+       "best_trade_pnl",
+       9000.0
+      ],
+      [
+       "worst_trade_pnl",
+       40.0
+      ],
+      [
+       "strategy_count",
+       1
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 1\nWin Rate: 100%  (1W / 0L)\nGross P&L: +9,040\nNet P&L: +9,040\nBest: A +9,000\nWorst: B +40\n\n*Strategy Breakdown:*\n  🟢 EMA: +40 (1 trades, 100% win)"
+   }
+  },
+  {
+   "kind": "report",
+   "note": "marker in another case",
+   "input": {
+    "trades": [
+     {
+      "symbol": "A",
+      "pnl": 1.0,
+      "strategy": "restored from backup"
+     },
+     {
+      "symbol": "B",
+      "pnl": 2.0,
+      "strategy": "Restored from backup "
+     }
+    ],
+    "llm_analysis": ""
+   },
+   "python": {
+    "report_date": "2026-03-16",
+    "total_trades": 2,
+    "winning_trades": 2,
+    "losing_trades": 0,
+    "gross_pnl": 3.0,
+    "net_pnl": 3.0,
+    "fees": 0.0,
+    "win_rate": 100.0,
+    "best": 1,
+    "worst": 0,
+    "breakdown": [
+     {
+      "strategy": "Restored from backup ",
+      "total_trades": 1,
+      "winning_trades": 1,
+      "losing_trades": 0,
+      "gross_pnl": 2.0,
+      "net_pnl": 2.0,
+      "fees": 0.0,
+      "win_rate": 100.0
+     },
+     {
+      "strategy": "restored from backup",
+      "total_trades": 1,
+      "winning_trades": 1,
+      "losing_trades": 0,
+      "gross_pnl": 1.0,
+      "net_pnl": 1.0,
+      "fees": 0.0,
+      "win_rate": 100.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       2
+      ],
+      [
+       "winning_trades",
+       2
+      ],
+      [
+       "losing_trades",
+       0
+      ],
+      [
+       "gross_pnl",
+       3.0
+      ],
+      [
+       "net_pnl",
+       3.0
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       100.0
+      ],
+      [
+       "best_trade_pnl",
+       2.0
+      ],
+      [
+       "worst_trade_pnl",
+       1.0
+      ],
+      [
+       "strategy_count",
+       2
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 2\nWin Rate: 100%  (2W / 0L)\nGross P&L: +3\nNet P&L: +3\nBest: B +2\nWorst: A +1\n\n*Strategy Breakdown:*\n  🟢 Restored from backup : +2 (1 trades, 100% win)\n  🟢 restored from backup: +1 (1 trades, 100% win)"
+   }
+  },
+  {
+   "kind": "report",
+   "note": "float noise",
+   "input": {
+    "trades": [
+     {
+      "symbol": "A",
+      "pnl": 0.1,
+      "strategy": "S"
+     },
+     {
+      "symbol": "B",
+      "pnl": 0.2,
+      "strategy": "S"
+     },
+     {
+      "symbol": "C",
+      "pnl": -0.3,
+      "strategy": "T"
+     }
+    ],
+    "llm_analysis": ""
+   },
+   "python": {
+    "report_date": "2026-03-16",
+    "total_trades": 3,
+    "winning_trades": 2,
+    "losing_trades": 1,
+    "gross_pnl": 2.7755575615628914e-17,
+    "net_pnl": 2.7755575615628914e-17,
+    "fees": 0.0,
+    "win_rate": 66.66666666666666,
+    "best": 1,
+    "worst": 2,
+    "breakdown": [
+     {
+      "strategy": "S",
+      "total_trades": 2,
+      "winning_trades": 2,
+      "losing_trades": 0,
+      "gross_pnl": 0.30000000000000004,
+      "net_pnl": 0.30000000000000004,
+      "fees": 0.0,
+      "win_rate": 100.0
+     },
+     {
+      "strategy": "T",
+      "total_trades": 1,
+      "winning_trades": 0,
+      "losing_trades": 1,
+      "gross_pnl": -0.3,
+      "net_pnl": -0.3,
+      "fees": 0.0,
+      "win_rate": 0.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       3
+      ],
+      [
+       "winning_trades",
+       2
+      ],
+      [
+       "losing_trades",
+       1
+      ],
+      [
+       "gross_pnl",
+       2.7755575615628914e-17
+      ],
+      [
+       "net_pnl",
+       2.7755575615628914e-17
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       66.66666666666666
+      ],
+      [
+       "best_trade_pnl",
+       0.2
+      ],
+      [
+       "worst_trade_pnl",
+       -0.3
+      ],
+      [
+       "strategy_count",
+       2
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 3\nWin Rate: 67%  (2W / 1L)\nGross P&L: +0\nNet P&L: +0\nBest: B +0\nWorst: C -0\n\n*Strategy Breakdown:*\n  🟢 S: +0 (2 trades, 100% win)\n  🔴 T: -0 (1 trades, 0% win)"
+   },
+   "register": [
+    "automation-money-decimal",
+    "automation-report-en-in"
+   ],
+   "rust": {
+    "report_date": "2026-03-16",
+    "total_trades": 3,
+    "winning_trades": 2,
+    "losing_trades": 1,
+    "gross_pnl": 0.0,
+    "net_pnl": 0.0,
+    "fees": 0.0,
+    "win_rate": 66.66666666666666,
+    "best": 1,
+    "worst": 2,
+    "breakdown": [
+     {
+      "strategy": "S",
+      "total_trades": 2,
+      "winning_trades": 2,
+      "losing_trades": 0,
+      "gross_pnl": 0.3,
+      "net_pnl": 0.3,
+      "fees": 0.0,
+      "win_rate": 100.0
+     },
+     {
+      "strategy": "T",
+      "total_trades": 1,
+      "winning_trades": 0,
+      "losing_trades": 1,
+      "gross_pnl": -0.3,
+      "net_pnl": -0.3,
+      "fees": 0.0,
+      "win_rate": 0.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       3
+      ],
+      [
+       "winning_trades",
+       2
+      ],
+      [
+       "losing_trades",
+       1
+      ],
+      [
+       "gross_pnl",
+       0.0
+      ],
+      [
+       "net_pnl",
+       0.0
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       66.66666666666666
+      ],
+      [
+       "best_trade_pnl",
+       0.2
+      ],
+      [
+       "worst_trade_pnl",
+       -0.3
+      ],
+      [
+       "strategy_count",
+       2
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 3\nWin Rate: 67%  (2W / 1L)\nGross P&L: 0\nNet P&L: 0\nBest: B 0\nWorst: C 0\n\n*Strategy Breakdown:*\n  🟢 S: 0 (2 trades, 100% win)\n  🔴 T: 0 (1 trades, 0% win)"
+   }
+  },
+  {
+   "kind": "report",
+   "note": "paise",
+   "input": {
+    "trades": [
+     {
+      "symbol": "A",
+      "pnl": 1234.55,
+      "strategy": "S"
+     },
+     {
+      "symbol": "B",
+      "pnl": 2345.45,
+      "strategy": "S"
+     },
+     {
+      "symbol": "C",
+      "pnl": -0.05,
+      "strategy": "S"
+     }
+    ],
+    "llm_analysis": ""
+   },
+   "python": {
+    "report_date": "2026-03-16",
+    "total_trades": 3,
+    "winning_trades": 2,
+    "losing_trades": 1,
+    "gross_pnl": 3579.95,
+    "net_pnl": 3579.95,
+    "fees": 0.0,
+    "win_rate": 66.66666666666666,
+    "best": 1,
+    "worst": 2,
+    "breakdown": [
+     {
+      "strategy": "S",
+      "total_trades": 3,
+      "winning_trades": 2,
+      "losing_trades": 1,
+      "gross_pnl": 3579.95,
+      "net_pnl": 3579.95,
+      "fees": 0.0,
+      "win_rate": 66.66666666666666
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       3
+      ],
+      [
+       "winning_trades",
+       2
+      ],
+      [
+       "losing_trades",
+       1
+      ],
+      [
+       "gross_pnl",
+       3579.95
+      ],
+      [
+       "net_pnl",
+       3579.95
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       66.66666666666666
+      ],
+      [
+       "best_trade_pnl",
+       2345.45
+      ],
+      [
+       "worst_trade_pnl",
+       -0.05
+      ],
+      [
+       "strategy_count",
+       1
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 3\nWin Rate: 67%  (2W / 1L)\nGross P&L: +3,580\nNet P&L: +3,580\nBest: B +2,345\nWorst: C -0\n\n*Strategy Breakdown:*\n  🟢 S: +3,580 (3 trades, 67% win)"
+   },
+   "register": [
+    "automation-report-en-in"
+   ],
+   "rust": {
+    "report_date": "2026-03-16",
+    "total_trades": 3,
+    "winning_trades": 2,
+    "losing_trades": 1,
+    "gross_pnl": 3579.95,
+    "net_pnl": 3579.95,
+    "fees": 0.0,
+    "win_rate": 66.66666666666666,
+    "best": 1,
+    "worst": 2,
+    "breakdown": [
+     {
+      "strategy": "S",
+      "total_trades": 3,
+      "winning_trades": 2,
+      "losing_trades": 1,
+      "gross_pnl": 3579.95,
+      "net_pnl": 3579.95,
+      "fees": 0.0,
+      "win_rate": 66.66666666666666
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       3
+      ],
+      [
+       "winning_trades",
+       2
+      ],
+      [
+       "losing_trades",
+       1
+      ],
+      [
+       "gross_pnl",
+       3579.95
+      ],
+      [
+       "net_pnl",
+       3579.95
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       66.66666666666666
+      ],
+      [
+       "best_trade_pnl",
+       2345.45
+      ],
+      [
+       "worst_trade_pnl",
+       -0.05
+      ],
+      [
+       "strategy_count",
+       1
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 3\nWin Rate: 67%  (2W / 1L)\nGross P&L: +3,580\nNet P&L: +3,580\nBest: B +2,345\nWorst: C 0\n\n*Strategy Breakdown:*\n  🟢 S: +3,580 (3 trades, 67% win)"
+   }
+  },
+  {
+   "kind": "report",
+   "note": "half rupees",
+   "input": {
+    "trades": [
+     {
+      "symbol": "A",
+      "pnl": 2.5,
+      "strategy": "S"
+     },
+     {
+      "symbol": "B",
+      "pnl": 0.5,
+      "strategy": "T"
+     },
+     {
+      "symbol": "C",
+      "pnl": -1.5,
+      "strategy": "U"
+     },
+     {
+      "symbol": "D",
+      "pnl": 3.5,
+      "strategy": "V"
+     }
+    ],
+    "llm_analysis": ""
+   },
+   "python": {
+    "report_date": "2026-03-16",
+    "total_trades": 4,
+    "winning_trades": 3,
+    "losing_trades": 1,
+    "gross_pnl": 5.0,
+    "net_pnl": 5.0,
+    "fees": 0.0,
+    "win_rate": 75.0,
+    "best": 3,
+    "worst": 2,
+    "breakdown": [
+     {
+      "strategy": "V",
+      "total_trades": 1,
+      "winning_trades": 1,
+      "losing_trades": 0,
+      "gross_pnl": 3.5,
+      "net_pnl": 3.5,
+      "fees": 0.0,
+      "win_rate": 100.0
+     },
+     {
+      "strategy": "S",
+      "total_trades": 1,
+      "winning_trades": 1,
+      "losing_trades": 0,
+      "gross_pnl": 2.5,
+      "net_pnl": 2.5,
+      "fees": 0.0,
+      "win_rate": 100.0
+     },
+     {
+      "strategy": "T",
+      "total_trades": 1,
+      "winning_trades": 1,
+      "losing_trades": 0,
+      "gross_pnl": 0.5,
+      "net_pnl": 0.5,
+      "fees": 0.0,
+      "win_rate": 100.0
+     },
+     {
+      "strategy": "U",
+      "total_trades": 1,
+      "winning_trades": 0,
+      "losing_trades": 1,
+      "gross_pnl": -1.5,
+      "net_pnl": -1.5,
+      "fees": 0.0,
+      "win_rate": 0.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       4
+      ],
+      [
+       "winning_trades",
+       3
+      ],
+      [
+       "losing_trades",
+       1
+      ],
+      [
+       "gross_pnl",
+       5.0
+      ],
+      [
+       "net_pnl",
+       5.0
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       75.0
+      ],
+      [
+       "best_trade_pnl",
+       3.5
+      ],
+      [
+       "worst_trade_pnl",
+       -1.5
+      ],
+      [
+       "strategy_count",
+       4
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 4\nWin Rate: 75%  (3W / 1L)\nGross P&L: +5\nNet P&L: +5\nBest: D +4\nWorst: C -2\n\n*Strategy Breakdown:*\n  🟢 V: +4 (1 trades, 100% win)\n  🟢 S: +2 (1 trades, 100% win)\n  🟢 T: +0 (1 trades, 100% win)\n  🔴 U: -2 (1 trades, 0% win)"
+   },
+   "register": [
+    "automation-report-en-in"
+   ],
+   "rust": {
+    "report_date": "2026-03-16",
+    "total_trades": 4,
+    "winning_trades": 3,
+    "losing_trades": 1,
+    "gross_pnl": 5.0,
+    "net_pnl": 5.0,
+    "fees": 0.0,
+    "win_rate": 75.0,
+    "best": 3,
+    "worst": 2,
+    "breakdown": [
+     {
+      "strategy": "V",
+      "total_trades": 1,
+      "winning_trades": 1,
+      "losing_trades": 0,
+      "gross_pnl": 3.5,
+      "net_pnl": 3.5,
+      "fees": 0.0,
+      "win_rate": 100.0
+     },
+     {
+      "strategy": "S",
+      "total_trades": 1,
+      "winning_trades": 1,
+      "losing_trades": 0,
+      "gross_pnl": 2.5,
+      "net_pnl": 2.5,
+      "fees": 0.0,
+      "win_rate": 100.0
+     },
+     {
+      "strategy": "T",
+      "total_trades": 1,
+      "winning_trades": 1,
+      "losing_trades": 0,
+      "gross_pnl": 0.5,
+      "net_pnl": 0.5,
+      "fees": 0.0,
+      "win_rate": 100.0
+     },
+     {
+      "strategy": "U",
+      "total_trades": 1,
+      "winning_trades": 0,
+      "losing_trades": 1,
+      "gross_pnl": -1.5,
+      "net_pnl": -1.5,
+      "fees": 0.0,
+      "win_rate": 0.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       4
+      ],
+      [
+       "winning_trades",
+       3
+      ],
+      [
+       "losing_trades",
+       1
+      ],
+      [
+       "gross_pnl",
+       5.0
+      ],
+      [
+       "net_pnl",
+       5.0
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       75.0
+      ],
+      [
+       "best_trade_pnl",
+       3.5
+      ],
+      [
+       "worst_trade_pnl",
+       -1.5
+      ],
+      [
+       "strategy_count",
+       4
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 4\nWin Rate: 75%  (3W / 1L)\nGross P&L: +5\nNet P&L: +5\nBest: D +4\nWorst: C -2\n\n*Strategy Breakdown:*\n  🟢 V: +4 (1 trades, 100% win)\n  🟢 S: +3 (1 trades, 100% win)\n  🟢 T: +1 (1 trades, 100% win)\n  🔴 U: -2 (1 trades, 0% win)"
+   }
+  },
+  {
+   "kind": "report",
+   "note": "lakh and crore",
+   "input": {
+    "trades": [
+     {
+      "symbol": "RELIANCE",
+      "pnl": 150000.0,
+      "strategy": "S"
+     },
+     {
+      "symbol": "TCS",
+      "pnl": 12345678.9,
+      "strategy": "T"
+     },
+     {
+      "symbol": "INFY",
+      "pnl": -1500000.0,
+      "strategy": "U"
+     }
+    ],
+    "llm_analysis": ""
+   },
+   "python": {
+    "report_date": "2026-03-16",
+    "total_trades": 3,
+    "winning_trades": 2,
+    "losing_trades": 1,
+    "gross_pnl": 10995678.9,
+    "net_pnl": 10995678.9,
+    "fees": 0.0,
+    "win_rate": 66.66666666666666,
+    "best": 1,
+    "worst": 2,
+    "breakdown": [
+     {
+      "strategy": "T",
+      "total_trades": 1,
+      "winning_trades": 1,
+      "losing_trades": 0,
+      "gross_pnl": 12345678.9,
+      "net_pnl": 12345678.9,
+      "fees": 0.0,
+      "win_rate": 100.0
+     },
+     {
+      "strategy": "S",
+      "total_trades": 1,
+      "winning_trades": 1,
+      "losing_trades": 0,
+      "gross_pnl": 150000.0,
+      "net_pnl": 150000.0,
+      "fees": 0.0,
+      "win_rate": 100.0
+     },
+     {
+      "strategy": "U",
+      "total_trades": 1,
+      "winning_trades": 0,
+      "losing_trades": 1,
+      "gross_pnl": -1500000.0,
+      "net_pnl": -1500000.0,
+      "fees": 0.0,
+      "win_rate": 0.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       3
+      ],
+      [
+       "winning_trades",
+       2
+      ],
+      [
+       "losing_trades",
+       1
+      ],
+      [
+       "gross_pnl",
+       10995678.9
+      ],
+      [
+       "net_pnl",
+       10995678.9
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       66.66666666666666
+      ],
+      [
+       "best_trade_pnl",
+       12345678.9
+      ],
+      [
+       "worst_trade_pnl",
+       -1500000.0
+      ],
+      [
+       "strategy_count",
+       3
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 3\nWin Rate: 67%  (2W / 1L)\nGross P&L: +10,995,679\nNet P&L: +10,995,679\nBest: TCS +12,345,679\nWorst: INFY -1,500,000\n\n*Strategy Breakdown:*\n  🟢 T: +12,345,679 (1 trades, 100% win)\n  🟢 S: +150,000 (1 trades, 100% win)\n  🔴 U: -1,500,000 (1 trades, 0% win)"
+   },
+   "register": [
+    "automation-report-en-in"
+   ],
+   "rust": {
+    "report_date": "2026-03-16",
+    "total_trades": 3,
+    "winning_trades": 2,
+    "losing_trades": 1,
+    "gross_pnl": 10995678.9,
+    "net_pnl": 10995678.9,
+    "fees": 0.0,
+    "win_rate": 66.66666666666666,
+    "best": 1,
+    "worst": 2,
+    "breakdown": [
+     {
+      "strategy": "T",
+      "total_trades": 1,
+      "winning_trades": 1,
+      "losing_trades": 0,
+      "gross_pnl": 12345678.9,
+      "net_pnl": 12345678.9,
+      "fees": 0.0,
+      "win_rate": 100.0
+     },
+     {
+      "strategy": "S",
+      "total_trades": 1,
+      "winning_trades": 1,
+      "losing_trades": 0,
+      "gross_pnl": 150000.0,
+      "net_pnl": 150000.0,
+      "fees": 0.0,
+      "win_rate": 100.0
+     },
+     {
+      "strategy": "U",
+      "total_trades": 1,
+      "winning_trades": 0,
+      "losing_trades": 1,
+      "gross_pnl": -1500000.0,
+      "net_pnl": -1500000.0,
+      "fees": 0.0,
+      "win_rate": 0.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       3
+      ],
+      [
+       "winning_trades",
+       2
+      ],
+      [
+       "losing_trades",
+       1
+      ],
+      [
+       "gross_pnl",
+       10995678.9
+      ],
+      [
+       "net_pnl",
+       10995678.9
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       66.66666666666666
+      ],
+      [
+       "best_trade_pnl",
+       12345678.9
+      ],
+      [
+       "worst_trade_pnl",
+       -1500000.0
+      ],
+      [
+       "strategy_count",
+       3
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 3\nWin Rate: 67%  (2W / 1L)\nGross P&L: +1,09,95,679\nNet P&L: +1,09,95,679\nBest: TCS +1,23,45,679\nWorst: INFY -15,00,000\n\n*Strategy Breakdown:*\n  🟢 T: +1,23,45,679 (1 trades, 100% win)\n  🟢 S: +1,50,000 (1 trades, 100% win)\n  🔴 U: -15,00,000 (1 trades, 0% win)"
+   }
+  },
+  {
+   "kind": "report",
+   "note": "ties for best and worst",
+   "input": {
+    "trades": [
+     {
+      "symbol": "A",
+      "pnl": 100.0,
+      "strategy": "S"
+     },
+     {
+      "symbol": "B",
+      "pnl": 100.0,
+      "strategy": "T"
+     },
+     {
+      "symbol": "C",
+      "pnl": -5.0,
+      "strategy": "S"
+     },
+     {
+      "symbol": "D",
+      "pnl": -5.0,
+      "strategy": "T"
+     }
+    ],
+    "llm_analysis": ""
+   },
+   "python": {
+    "report_date": "2026-03-16",
+    "total_trades": 4,
+    "winning_trades": 2,
+    "losing_trades": 2,
+    "gross_pnl": 190.0,
+    "net_pnl": 190.0,
+    "fees": 0.0,
+    "win_rate": 50.0,
+    "best": 0,
+    "worst": 2,
+    "breakdown": [
+     {
+      "strategy": "S",
+      "total_trades": 2,
+      "winning_trades": 1,
+      "losing_trades": 1,
+      "gross_pnl": 95.0,
+      "net_pnl": 95.0,
+      "fees": 0.0,
+      "win_rate": 50.0
+     },
+     {
+      "strategy": "T",
+      "total_trades": 2,
+      "winning_trades": 1,
+      "losing_trades": 1,
+      "gross_pnl": 95.0,
+      "net_pnl": 95.0,
+      "fees": 0.0,
+      "win_rate": 50.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       4
+      ],
+      [
+       "winning_trades",
+       2
+      ],
+      [
+       "losing_trades",
+       2
+      ],
+      [
+       "gross_pnl",
+       190.0
+      ],
+      [
+       "net_pnl",
+       190.0
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       50.0
+      ],
+      [
+       "best_trade_pnl",
+       100.0
+      ],
+      [
+       "worst_trade_pnl",
+       -5.0
+      ],
+      [
+       "strategy_count",
+       2
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 4\nWin Rate: 50%  (2W / 2L)\nGross P&L: +190\nNet P&L: +190\nBest: A +100\nWorst: C -5\n\n*Strategy Breakdown:*\n  🟢 S: +95 (2 trades, 50% win)\n  🟢 T: +95 (2 trades, 50% win)"
+   }
+  },
+  {
+   "kind": "report",
+   "note": "strategy ties",
+   "input": {
+    "trades": [
+     {
+      "symbol": "A",
+      "pnl": 50.0,
+      "strategy": "S"
+     },
+     {
+      "symbol": "B",
+      "pnl": 50.0,
+      "strategy": "T"
+     },
+     {
+      "symbol": "C",
+      "pnl": 50.0,
+      "strategy": "U"
+     }
+    ],
+    "llm_analysis": ""
+   },
+   "python": {
+    "report_date": "2026-03-16",
+    "total_trades": 3,
+    "winning_trades": 3,
+    "losing_trades": 0,
+    "gross_pnl": 150.0,
+    "net_pnl": 150.0,
+    "fees": 0.0,
+    "win_rate": 100.0,
+    "best": 0,
+    "worst": 0,
+    "breakdown": [
+     {
+      "strategy": "S",
+      "total_trades": 1,
+      "winning_trades": 1,
+      "losing_trades": 0,
+      "gross_pnl": 50.0,
+      "net_pnl": 50.0,
+      "fees": 0.0,
+      "win_rate": 100.0
+     },
+     {
+      "strategy": "T",
+      "total_trades": 1,
+      "winning_trades": 1,
+      "losing_trades": 0,
+      "gross_pnl": 50.0,
+      "net_pnl": 50.0,
+      "fees": 0.0,
+      "win_rate": 100.0
+     },
+     {
+      "strategy": "U",
+      "total_trades": 1,
+      "winning_trades": 1,
+      "losing_trades": 0,
+      "gross_pnl": 50.0,
+      "net_pnl": 50.0,
+      "fees": 0.0,
+      "win_rate": 100.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       3
+      ],
+      [
+       "winning_trades",
+       3
+      ],
+      [
+       "losing_trades",
+       0
+      ],
+      [
+       "gross_pnl",
+       150.0
+      ],
+      [
+       "net_pnl",
+       150.0
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       100.0
+      ],
+      [
+       "best_trade_pnl",
+       50.0
+      ],
+      [
+       "worst_trade_pnl",
+       50.0
+      ],
+      [
+       "strategy_count",
+       3
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 3\nWin Rate: 100%  (3W / 0L)\nGross P&L: +150\nNet P&L: +150\nBest: A +50\nWorst: A +50\n\n*Strategy Breakdown:*\n  🟢 S: +50 (1 trades, 100% win)\n  🟢 T: +50 (1 trades, 100% win)\n  🟢 U: +50 (1 trades, 100% win)"
+   }
+  },
+  {
+   "kind": "report",
+   "note": "negative zero",
+   "input": {
+    "trades": [
+     {
+      "symbol": "A",
+      "pnl": -0.0,
+      "strategy": "S"
+     }
+    ],
+    "llm_analysis": ""
+   },
+   "python": {
+    "report_date": "2026-03-16",
+    "total_trades": 1,
+    "winning_trades": 0,
+    "losing_trades": 1,
+    "gross_pnl": 0.0,
+    "net_pnl": 0.0,
+    "fees": 0.0,
+    "win_rate": 0.0,
+    "best": 0,
+    "worst": 0,
+    "breakdown": [
+     {
+      "strategy": "S",
+      "total_trades": 1,
+      "winning_trades": 0,
+      "losing_trades": 1,
+      "gross_pnl": 0.0,
+      "net_pnl": 0.0,
+      "fees": 0.0,
+      "win_rate": 0.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       1
+      ],
+      [
+       "winning_trades",
+       0
+      ],
+      [
+       "losing_trades",
+       1
+      ],
+      [
+       "gross_pnl",
+       0.0
+      ],
+      [
+       "net_pnl",
+       0.0
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       0.0
+      ],
+      [
+       "best_trade_pnl",
+       -0.0
+      ],
+      [
+       "worst_trade_pnl",
+       -0.0
+      ],
+      [
+       "strategy_count",
+       1
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 1\nWin Rate: 0%  (0W / 1L)\nGross P&L: +0\nNet P&L: +0\nBest: A -0\nWorst: A -0\n\n*Strategy Breakdown:*\n  🟢 S: +0 (1 trades, 0% win)"
+   },
+   "register": [
+    "automation-report-en-in"
+   ],
+   "rust": {
+    "report_date": "2026-03-16",
+    "total_trades": 1,
+    "winning_trades": 0,
+    "losing_trades": 1,
+    "gross_pnl": 0.0,
+    "net_pnl": 0.0,
+    "fees": 0.0,
+    "win_rate": 0.0,
+    "best": 0,
+    "worst": 0,
+    "breakdown": [
+     {
+      "strategy": "S",
+      "total_trades": 1,
+      "winning_trades": 0,
+      "losing_trades": 1,
+      "gross_pnl": 0.0,
+      "net_pnl": 0.0,
+      "fees": 0.0,
+      "win_rate": 0.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       1
+      ],
+      [
+       "winning_trades",
+       0
+      ],
+      [
+       "losing_trades",
+       1
+      ],
+      [
+       "gross_pnl",
+       0.0
+      ],
+      [
+       "net_pnl",
+       0.0
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       0.0
+      ],
+      [
+       "best_trade_pnl",
+       -0.0
+      ],
+      [
+       "worst_trade_pnl",
+       -0.0
+      ],
+      [
+       "strategy_count",
+       1
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 1\nWin Rate: 0%  (0W / 1L)\nGross P&L: 0\nNet P&L: 0\nBest: A 0\nWorst: A 0\n\n*Strategy Breakdown:*\n  🟢 S: 0 (1 trades, 0% win)"
+   }
+  },
+  {
+   "kind": "report",
+   "note": "zero and negative zero",
+   "input": {
+    "trades": [
+     {
+      "symbol": "A",
+      "pnl": 0.0,
+      "strategy": "S"
+     },
+     {
+      "symbol": "B",
+      "pnl": -0.0,
+      "strategy": "T"
+     }
+    ],
+    "llm_analysis": ""
+   },
+   "python": {
+    "report_date": "2026-03-16",
+    "total_trades": 2,
+    "winning_trades": 0,
+    "losing_trades": 2,
+    "gross_pnl": 0.0,
+    "net_pnl": 0.0,
+    "fees": 0.0,
+    "win_rate": 0.0,
+    "best": 0,
+    "worst": 0,
+    "breakdown": [
+     {
+      "strategy": "S",
+      "total_trades": 1,
+      "winning_trades": 0,
+      "losing_trades": 1,
+      "gross_pnl": 0.0,
+      "net_pnl": 0.0,
+      "fees": 0.0,
+      "win_rate": 0.0
+     },
+     {
+      "strategy": "T",
+      "total_trades": 1,
+      "winning_trades": 0,
+      "losing_trades": 1,
+      "gross_pnl": 0.0,
+      "net_pnl": 0.0,
+      "fees": 0.0,
+      "win_rate": 0.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       2
+      ],
+      [
+       "winning_trades",
+       0
+      ],
+      [
+       "losing_trades",
+       2
+      ],
+      [
+       "gross_pnl",
+       0.0
+      ],
+      [
+       "net_pnl",
+       0.0
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       0.0
+      ],
+      [
+       "best_trade_pnl",
+       0.0
+      ],
+      [
+       "worst_trade_pnl",
+       0.0
+      ],
+      [
+       "strategy_count",
+       2
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 2\nWin Rate: 0%  (0W / 2L)\nGross P&L: +0\nNet P&L: +0\nBest: A +0\nWorst: A +0\n\n*Strategy Breakdown:*\n  🟢 S: +0 (1 trades, 0% win)\n  🟢 T: +0 (1 trades, 0% win)"
+   },
+   "register": [
+    "automation-report-en-in"
+   ],
+   "rust": {
+    "report_date": "2026-03-16",
+    "total_trades": 2,
+    "winning_trades": 0,
+    "losing_trades": 2,
+    "gross_pnl": 0.0,
+    "net_pnl": 0.0,
+    "fees": 0.0,
+    "win_rate": 0.0,
+    "best": 0,
+    "worst": 0,
+    "breakdown": [
+     {
+      "strategy": "S",
+      "total_trades": 1,
+      "winning_trades": 0,
+      "losing_trades": 1,
+      "gross_pnl": 0.0,
+      "net_pnl": 0.0,
+      "fees": 0.0,
+      "win_rate": 0.0
+     },
+     {
+      "strategy": "T",
+      "total_trades": 1,
+      "winning_trades": 0,
+      "losing_trades": 1,
+      "gross_pnl": 0.0,
+      "net_pnl": 0.0,
+      "fees": 0.0,
+      "win_rate": 0.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       2
+      ],
+      [
+       "winning_trades",
+       0
+      ],
+      [
+       "losing_trades",
+       2
+      ],
+      [
+       "gross_pnl",
+       0.0
+      ],
+      [
+       "net_pnl",
+       0.0
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       0.0
+      ],
+      [
+       "best_trade_pnl",
+       0.0
+      ],
+      [
+       "worst_trade_pnl",
+       0.0
+      ],
+      [
+       "strategy_count",
+       2
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 2\nWin Rate: 0%  (0W / 2L)\nGross P&L: 0\nNet P&L: 0\nBest: A 0\nWorst: A 0\n\n*Strategy Breakdown:*\n  🟢 S: 0 (1 trades, 0% win)\n  🟢 T: 0 (1 trades, 0% win)"
+   }
+  },
+  {
+   "kind": "report",
+   "note": "int P&L",
+   "input": {
+    "trades": [
+     {
+      "symbol": "A",
+      "pnl": 100,
+      "strategy": "S"
+     },
+     {
+      "symbol": "B",
+      "pnl": -40,
+      "strategy": "S"
+     }
+    ],
+    "llm_analysis": ""
+   },
+   "python": {
+    "report_date": "2026-03-16",
+    "total_trades": 2,
+    "winning_trades": 1,
+    "losing_trades": 1,
+    "gross_pnl": 60,
+    "net_pnl": 60.0,
+    "fees": 0.0,
+    "win_rate": 50.0,
+    "best": 0,
+    "worst": 1,
+    "breakdown": [
+     {
+      "strategy": "S",
+      "total_trades": 2,
+      "winning_trades": 1,
+      "losing_trades": 1,
+      "gross_pnl": 60,
+      "net_pnl": 60,
+      "fees": 0.0,
+      "win_rate": 50.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       2
+      ],
+      [
+       "winning_trades",
+       1
+      ],
+      [
+       "losing_trades",
+       1
+      ],
+      [
+       "gross_pnl",
+       60
+      ],
+      [
+       "net_pnl",
+       60.0
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       50.0
+      ],
+      [
+       "best_trade_pnl",
+       100
+      ],
+      [
+       "worst_trade_pnl",
+       -40
+      ],
+      [
+       "strategy_count",
+       1
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 2\nWin Rate: 50%  (1W / 1L)\nGross P&L: +60\nNet P&L: +60\nBest: A +100\nWorst: B -40\n\n*Strategy Breakdown:*\n  🟢 S: +60 (2 trades, 50% win)"
+   },
+   "register": [
+    "automation-plain-values"
+   ],
+   "rust": {
+    "report_date": "2026-03-16",
+    "total_trades": 2,
+    "winning_trades": 1,
+    "losing_trades": 1,
+    "gross_pnl": 60.0,
+    "net_pnl": 60.0,
+    "fees": 0.0,
+    "win_rate": 50.0,
+    "best": 0,
+    "worst": 1,
+    "breakdown": [
+     {
+      "strategy": "S",
+      "total_trades": 2,
+      "winning_trades": 1,
+      "losing_trades": 1,
+      "gross_pnl": 60.0,
+      "net_pnl": 60.0,
+      "fees": 0.0,
+      "win_rate": 50.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       2
+      ],
+      [
+       "winning_trades",
+       1
+      ],
+      [
+       "losing_trades",
+       1
+      ],
+      [
+       "gross_pnl",
+       60.0
+      ],
+      [
+       "net_pnl",
+       60.0
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       50.0
+      ],
+      [
+       "best_trade_pnl",
+       100
+      ],
+      [
+       "worst_trade_pnl",
+       -40
+      ],
+      [
+       "strategy_count",
+       1
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 2\nWin Rate: 50%  (1W / 1L)\nGross P&L: +60\nNet P&L: +60\nBest: A +100\nWorst: B -40\n\n*Strategy Breakdown:*\n  🟢 S: +60 (2 trades, 50% win)"
+   }
+  },
+  {
+   "kind": "report",
+   "note": "mixed int and float",
+   "input": {
+    "trades": [
+     {
+      "symbol": "A",
+      "pnl": 100,
+      "strategy": "S"
+     },
+     {
+      "symbol": "B",
+      "pnl": 0.5,
+      "strategy": "T"
+     }
+    ],
+    "llm_analysis": ""
+   },
+   "python": {
+    "report_date": "2026-03-16",
+    "total_trades": 2,
+    "winning_trades": 2,
+    "losing_trades": 0,
+    "gross_pnl": 100.5,
+    "net_pnl": 100.5,
+    "fees": 0.0,
+    "win_rate": 100.0,
+    "best": 0,
+    "worst": 1,
+    "breakdown": [
+     {
+      "strategy": "S",
+      "total_trades": 1,
+      "winning_trades": 1,
+      "losing_trades": 0,
+      "gross_pnl": 100,
+      "net_pnl": 100,
+      "fees": 0.0,
+      "win_rate": 100.0
+     },
+     {
+      "strategy": "T",
+      "total_trades": 1,
+      "winning_trades": 1,
+      "losing_trades": 0,
+      "gross_pnl": 0.5,
+      "net_pnl": 0.5,
+      "fees": 0.0,
+      "win_rate": 100.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       2
+      ],
+      [
+       "winning_trades",
+       2
+      ],
+      [
+       "losing_trades",
+       0
+      ],
+      [
+       "gross_pnl",
+       100.5
+      ],
+      [
+       "net_pnl",
+       100.5
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       100.0
+      ],
+      [
+       "best_trade_pnl",
+       100
+      ],
+      [
+       "worst_trade_pnl",
+       0.5
+      ],
+      [
+       "strategy_count",
+       2
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 2\nWin Rate: 100%  (2W / 0L)\nGross P&L: +100\nNet P&L: +100\nBest: A +100\nWorst: B +0\n\n*Strategy Breakdown:*\n  🟢 S: +100 (1 trades, 100% win)\n  🟢 T: +0 (1 trades, 100% win)"
+   },
+   "register": [
+    "automation-plain-values",
+    "automation-report-en-in"
+   ],
+   "rust": {
+    "report_date": "2026-03-16",
+    "total_trades": 2,
+    "winning_trades": 2,
+    "losing_trades": 0,
+    "gross_pnl": 100.5,
+    "net_pnl": 100.5,
+    "fees": 0.0,
+    "win_rate": 100.0,
+    "best": 0,
+    "worst": 1,
+    "breakdown": [
+     {
+      "strategy": "S",
+      "total_trades": 1,
+      "winning_trades": 1,
+      "losing_trades": 0,
+      "gross_pnl": 100.0,
+      "net_pnl": 100.0,
+      "fees": 0.0,
+      "win_rate": 100.0
+     },
+     {
+      "strategy": "T",
+      "total_trades": 1,
+      "winning_trades": 1,
+      "losing_trades": 0,
+      "gross_pnl": 0.5,
+      "net_pnl": 0.5,
+      "fees": 0.0,
+      "win_rate": 100.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       2
+      ],
+      [
+       "winning_trades",
+       2
+      ],
+      [
+       "losing_trades",
+       0
+      ],
+      [
+       "gross_pnl",
+       100.5
+      ],
+      [
+       "net_pnl",
+       100.5
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       100.0
+      ],
+      [
+       "best_trade_pnl",
+       100
+      ],
+      [
+       "worst_trade_pnl",
+       0.5
+      ],
+      [
+       "strategy_count",
+       2
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 2\nWin Rate: 100%  (2W / 0L)\nGross P&L: +101\nNet P&L: +101\nBest: A +100\nWorst: B +1\n\n*Strategy Breakdown:*\n  🟢 S: +100 (1 trades, 100% win)\n  🟢 T: +1 (1 trades, 100% win)"
+   }
+  },
+  {
+   "kind": "report",
+   "note": "a NaN P&L",
+   "input": {
+    "trades": [
+     {
+      "symbol": "A",
+      "pnl": 100.0,
+      "strategy": "S"
+     },
+     {
+      "symbol": "B",
+      "pnl": {
+       "$py": "float",
+       "value": "nan",
+       "id": 0
+      },
+      "strategy": "T"
+     },
+     {
+      "symbol": "C",
+      "pnl": -5.0,
+      "strategy": "U"
+     }
+    ],
+    "llm_analysis": ""
+   },
+   "python": {
+    "report_date": "2026-03-16",
+    "total_trades": 3,
+    "winning_trades": 1,
+    "losing_trades": 1,
+    "gross_pnl": {
+     "$py": "float",
+     "value": "nan",
+     "id": 0
+    },
+    "net_pnl": {
+     "$py": "float",
+     "value": "nan",
+     "id": 0
+    },
+    "fees": 0.0,
+    "win_rate": 33.33333333333333,
+    "best": 0,
+    "worst": 2,
+    "breakdown": [
+     {
+      "strategy": "S",
+      "total_trades": 1,
+      "winning_trades": 1,
+      "losing_trades": 0,
+      "gross_pnl": 100.0,
+      "net_pnl": 100.0,
+      "fees": 0.0,
+      "win_rate": 100.0
+     },
+     {
+      "strategy": "T",
+      "total_trades": 1,
+      "winning_trades": 0,
+      "losing_trades": 0,
+      "gross_pnl": {
+       "$py": "float",
+       "value": "nan",
+       "id": 0
+      },
+      "net_pnl": {
+       "$py": "float",
+       "value": "nan",
+       "id": 0
+      },
+      "fees": 0.0,
+      "win_rate": 0.0
+     },
+     {
+      "strategy": "U",
+      "total_trades": 1,
+      "winning_trades": 0,
+      "losing_trades": 1,
+      "gross_pnl": -5.0,
+      "net_pnl": -5.0,
+      "fees": 0.0,
+      "win_rate": 0.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       3
+      ],
+      [
+       "winning_trades",
+       1
+      ],
+      [
+       "losing_trades",
+       1
+      ],
+      [
+       "gross_pnl",
+       {
+        "$py": "float",
+        "value": "nan",
+        "id": 0
+       }
+      ],
+      [
+       "net_pnl",
+       {
+        "$py": "float",
+        "value": "nan",
+        "id": 1
+       }
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       33.33333333333333
+      ],
+      [
+       "best_trade_pnl",
+       100.0
+      ],
+      [
+       "worst_trade_pnl",
+       -5.0
+      ],
+      [
+       "strategy_count",
+       3
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🔴\n\nTotal Trades: 3\nWin Rate: 33%  (1W / 1L)\nGross P&L: +nan\nNet P&L: +nan\nBest: A +100\nWorst: C -5\n\n*Strategy Breakdown:*\n  🟢 S: +100 (1 trades, 100% win)\n  🔴 T: +nan (1 trades, 0% win)\n  🔴 U: -5 (1 trades, 0% win)"
+   },
+   "register": [
+    "automation-report-nan-order"
+   ],
+   "rust": {
+    "report_date": "2026-03-16",
+    "total_trades": 3,
+    "winning_trades": 1,
+    "losing_trades": 1,
+    "gross_pnl": {
+     "$py": "float",
+     "value": "nan",
+     "id": 0
+    },
+    "net_pnl": {
+     "$py": "float",
+     "value": "nan",
+     "id": 0
+    },
+    "fees": 0.0,
+    "win_rate": 33.33333333333333,
+    "best": 0,
+    "worst": 2,
+    "breakdown": [
+     {
+      "strategy": "S",
+      "total_trades": 1,
+      "winning_trades": 1,
+      "losing_trades": 0,
+      "gross_pnl": 100.0,
+      "net_pnl": 100.0,
+      "fees": 0.0,
+      "win_rate": 100.0
+     },
+     {
+      "strategy": "U",
+      "total_trades": 1,
+      "winning_trades": 0,
+      "losing_trades": 1,
+      "gross_pnl": -5.0,
+      "net_pnl": -5.0,
+      "fees": 0.0,
+      "win_rate": 0.0
+     },
+     {
+      "strategy": "T",
+      "total_trades": 1,
+      "winning_trades": 0,
+      "losing_trades": 0,
+      "gross_pnl": {
+       "$py": "float",
+       "value": "nan",
+       "id": 0
+      },
+      "net_pnl": {
+       "$py": "float",
+       "value": "nan",
+       "id": 0
+      },
+      "fees": 0.0,
+      "win_rate": 0.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       3
+      ],
+      [
+       "winning_trades",
+       1
+      ],
+      [
+       "losing_trades",
+       1
+      ],
+      [
+       "gross_pnl",
+       {
+        "$py": "float",
+        "value": "nan",
+        "id": 0
+       }
+      ],
+      [
+       "net_pnl",
+       {
+        "$py": "float",
+        "value": "nan",
+        "id": 1
+       }
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       33.33333333333333
+      ],
+      [
+       "best_trade_pnl",
+       100.0
+      ],
+      [
+       "worst_trade_pnl",
+       -5.0
+      ],
+      [
+       "strategy_count",
+       3
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🔴\n\nTotal Trades: 3\nWin Rate: 33%  (1W / 1L)\nGross P&L: +nan\nNet P&L: +nan\nBest: A +100\nWorst: C -5\n\n*Strategy Breakdown:*\n  🟢 S: +100 (1 trades, 100% win)\n  🔴 U: -5 (1 trades, 0% win)\n  🔴 T: +nan (1 trades, 0% win)"
+   }
+  },
+  {
+   "kind": "report",
+   "note": "NaN first",
+   "input": {
+    "trades": [
+     {
+      "symbol": "A",
+      "pnl": {
+       "$py": "float",
+       "value": "nan",
+       "id": 0
+      },
+      "strategy": "S"
+     },
+     {
+      "symbol": "B",
+      "pnl": 100.0,
+      "strategy": "T"
+     },
+     {
+      "symbol": "C",
+      "pnl": -5.0,
+      "strategy": "U"
+     }
+    ],
+    "llm_analysis": ""
+   },
+   "python": {
+    "report_date": "2026-03-16",
+    "total_trades": 3,
+    "winning_trades": 1,
+    "losing_trades": 1,
+    "gross_pnl": {
+     "$py": "float",
+     "value": "nan",
+     "id": 0
+    },
+    "net_pnl": {
+     "$py": "float",
+     "value": "nan",
+     "id": 0
+    },
+    "fees": 0.0,
+    "win_rate": 33.33333333333333,
+    "best": 0,
+    "worst": 0,
+    "breakdown": [
+     {
+      "strategy": "S",
+      "total_trades": 1,
+      "winning_trades": 0,
+      "losing_trades": 0,
+      "gross_pnl": {
+       "$py": "float",
+       "value": "nan",
+       "id": 0
+      },
+      "net_pnl": {
+       "$py": "float",
+       "value": "nan",
+       "id": 0
+      },
+      "fees": 0.0,
+      "win_rate": 0.0
+     },
+     {
+      "strategy": "T",
+      "total_trades": 1,
+      "winning_trades": 1,
+      "losing_trades": 0,
+      "gross_pnl": 100.0,
+      "net_pnl": 100.0,
+      "fees": 0.0,
+      "win_rate": 100.0
+     },
+     {
+      "strategy": "U",
+      "total_trades": 1,
+      "winning_trades": 0,
+      "losing_trades": 1,
+      "gross_pnl": -5.0,
+      "net_pnl": -5.0,
+      "fees": 0.0,
+      "win_rate": 0.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       3
+      ],
+      [
+       "winning_trades",
+       1
+      ],
+      [
+       "losing_trades",
+       1
+      ],
+      [
+       "gross_pnl",
+       {
+        "$py": "float",
+        "value": "nan",
+        "id": 0
+       }
+      ],
+      [
+       "net_pnl",
+       {
+        "$py": "float",
+        "value": "nan",
+        "id": 1
+       }
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       33.33333333333333
+      ],
+      [
+       "best_trade_pnl",
+       {
+        "$py": "float",
+        "value": "nan",
+        "id": 2
+       }
+      ],
+      [
+       "worst_trade_pnl",
+       {
+        "$py": "float",
+        "value": "nan",
+        "id": 2
+       }
+      ],
+      [
+       "strategy_count",
+       3
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🔴\n\nTotal Trades: 3\nWin Rate: 33%  (1W / 1L)\nGross P&L: +nan\nNet P&L: +nan\nBest: A +nan\nWorst: A +nan\n\n*Strategy Breakdown:*\n  🔴 S: +nan (1 trades, 0% win)\n  🟢 T: +100 (1 trades, 100% win)\n  🔴 U: -5 (1 trades, 0% win)"
+   },
+   "register": [
+    "automation-report-nan-order"
+   ],
+   "rust": {
+    "report_date": "2026-03-16",
+    "total_trades": 3,
+    "winning_trades": 1,
+    "losing_trades": 1,
+    "gross_pnl": {
+     "$py": "float",
+     "value": "nan",
+     "id": 0
+    },
+    "net_pnl": {
+     "$py": "float",
+     "value": "nan",
+     "id": 0
+    },
+    "fees": 0.0,
+    "win_rate": 33.33333333333333,
+    "best": 0,
+    "worst": 0,
+    "breakdown": [
+     {
+      "strategy": "T",
+      "total_trades": 1,
+      "winning_trades": 1,
+      "losing_trades": 0,
+      "gross_pnl": 100.0,
+      "net_pnl": 100.0,
+      "fees": 0.0,
+      "win_rate": 100.0
+     },
+     {
+      "strategy": "U",
+      "total_trades": 1,
+      "winning_trades": 0,
+      "losing_trades": 1,
+      "gross_pnl": -5.0,
+      "net_pnl": -5.0,
+      "fees": 0.0,
+      "win_rate": 0.0
+     },
+     {
+      "strategy": "S",
+      "total_trades": 1,
+      "winning_trades": 0,
+      "losing_trades": 0,
+      "gross_pnl": {
+       "$py": "float",
+       "value": "nan",
+       "id": 0
+      },
+      "net_pnl": {
+       "$py": "float",
+       "value": "nan",
+       "id": 0
+      },
+      "fees": 0.0,
+      "win_rate": 0.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       3
+      ],
+      [
+       "winning_trades",
+       1
+      ],
+      [
+       "losing_trades",
+       1
+      ],
+      [
+       "gross_pnl",
+       {
+        "$py": "float",
+        "value": "nan",
+        "id": 0
+       }
+      ],
+      [
+       "net_pnl",
+       {
+        "$py": "float",
+        "value": "nan",
+        "id": 1
+       }
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       33.33333333333333
+      ],
+      [
+       "best_trade_pnl",
+       {
+        "$py": "float",
+        "value": "nan",
+        "id": 2
+       }
+      ],
+      [
+       "worst_trade_pnl",
+       {
+        "$py": "float",
+        "value": "nan",
+        "id": 2
+       }
+      ],
+      [
+       "strategy_count",
+       3
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🔴\n\nTotal Trades: 3\nWin Rate: 33%  (1W / 1L)\nGross P&L: +nan\nNet P&L: +nan\nBest: A +nan\nWorst: A +nan\n\n*Strategy Breakdown:*\n  🟢 T: +100 (1 trades, 100% win)\n  🔴 U: -5 (1 trades, 0% win)\n  🔴 S: +nan (1 trades, 0% win)"
+   }
+  },
+  {
+   "kind": "report",
+   "note": "infinite P&L",
+   "input": {
+    "trades": [
+     {
+      "symbol": "A",
+      "pnl": {
+       "$py": "float",
+       "value": "inf",
+       "id": 0
+      },
+      "strategy": "S"
+     },
+     {
+      "symbol": "B",
+      "pnl": -5.0,
+      "strategy": "T"
+     }
+    ],
+    "llm_analysis": ""
+   },
+   "python": {
+    "report_date": "2026-03-16",
+    "total_trades": 2,
+    "winning_trades": 1,
+    "losing_trades": 1,
+    "gross_pnl": {
+     "$py": "float",
+     "value": "inf",
+     "id": 0
+    },
+    "net_pnl": {
+     "$py": "float",
+     "value": "inf",
+     "id": 0
+    },
+    "fees": 0.0,
+    "win_rate": 50.0,
+    "best": 0,
+    "worst": 1,
+    "breakdown": [
+     {
+      "strategy": "S",
+      "total_trades": 1,
+      "winning_trades": 1,
+      "losing_trades": 0,
+      "gross_pnl": {
+       "$py": "float",
+       "value": "inf",
+       "id": 0
+      },
+      "net_pnl": {
+       "$py": "float",
+       "value": "inf",
+       "id": 0
+      },
+      "fees": 0.0,
+      "win_rate": 100.0
+     },
+     {
+      "strategy": "T",
+      "total_trades": 1,
+      "winning_trades": 0,
+      "losing_trades": 1,
+      "gross_pnl": -5.0,
+      "net_pnl": -5.0,
+      "fees": 0.0,
+      "win_rate": 0.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       2
+      ],
+      [
+       "winning_trades",
+       1
+      ],
+      [
+       "losing_trades",
+       1
+      ],
+      [
+       "gross_pnl",
+       {
+        "$py": "float",
+        "value": "inf",
+        "id": 0
+       }
+      ],
+      [
+       "net_pnl",
+       {
+        "$py": "float",
+        "value": "inf",
+        "id": 1
+       }
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       50.0
+      ],
+      [
+       "best_trade_pnl",
+       {
+        "$py": "float",
+        "value": "inf",
+        "id": 2
+       }
+      ],
+      [
+       "worst_trade_pnl",
+       -5.0
+      ],
+      [
+       "strategy_count",
+       2
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 2\nWin Rate: 50%  (1W / 1L)\nGross P&L: +inf\nNet P&L: +inf\nBest: A +inf\nWorst: B -5\n\n*Strategy Breakdown:*\n  🟢 S: +inf (1 trades, 100% win)\n  🔴 T: -5 (1 trades, 0% win)"
+   }
+  },
+  {
+   "kind": "report",
+   "note": "both infinities",
+   "input": {
+    "trades": [
+     {
+      "symbol": "A",
+      "pnl": {
+       "$py": "float",
+       "value": "inf",
+       "id": 0
+      },
+      "strategy": "S"
+     },
+     {
+      "symbol": "B",
+      "pnl": {
+       "$py": "float",
+       "value": "-inf",
+       "id": 0
+      },
+      "strategy": "S"
+     }
+    ],
+    "llm_analysis": ""
+   },
+   "python": {
+    "report_date": "2026-03-16",
+    "total_trades": 2,
+    "winning_trades": 1,
+    "losing_trades": 1,
+    "gross_pnl": {
+     "$py": "float",
+     "value": "nan",
+     "id": 0
+    },
+    "net_pnl": {
+     "$py": "float",
+     "value": "nan",
+     "id": 0
+    },
+    "fees": 0.0,
+    "win_rate": 50.0,
+    "best": 0,
+    "worst": 1,
+    "breakdown": [
+     {
+      "strategy": "S",
+      "total_trades": 2,
+      "winning_trades": 1,
+      "losing_trades": 1,
+      "gross_pnl": {
+       "$py": "float",
+       "value": "nan",
+       "id": 0
+      },
+      "net_pnl": {
+       "$py": "float",
+       "value": "nan",
+       "id": 0
+      },
+      "fees": 0.0,
+      "win_rate": 50.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       2
+      ],
+      [
+       "winning_trades",
+       1
+      ],
+      [
+       "losing_trades",
+       1
+      ],
+      [
+       "gross_pnl",
+       {
+        "$py": "float",
+        "value": "nan",
+        "id": 0
+       }
+      ],
+      [
+       "net_pnl",
+       {
+        "$py": "float",
+        "value": "nan",
+        "id": 1
+       }
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       50.0
+      ],
+      [
+       "best_trade_pnl",
+       {
+        "$py": "float",
+        "value": "inf",
+        "id": 2
+       }
+      ],
+      [
+       "worst_trade_pnl",
+       {
+        "$py": "float",
+        "value": "-inf",
+        "id": 3
+       }
+      ],
+      [
+       "strategy_count",
+       1
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🔴\n\nTotal Trades: 2\nWin Rate: 50%  (1W / 1L)\nGross P&L: +nan\nNet P&L: +nan\nBest: A +inf\nWorst: B -inf\n\n*Strategy Breakdown:*\n  🔴 S: +nan (2 trades, 50% win)"
+   },
+   "register": [
+    "automation-report-en-in"
+   ],
+   "rust": {
+    "report_date": "2026-03-16",
+    "total_trades": 2,
+    "winning_trades": 1,
+    "losing_trades": 1,
+    "gross_pnl": {
+     "$py": "float",
+     "value": "nan",
+     "id": 0
+    },
+    "net_pnl": {
+     "$py": "float",
+     "value": "nan",
+     "id": 0
+    },
+    "fees": 0.0,
+    "win_rate": 50.0,
+    "best": 0,
+    "worst": 1,
+    "breakdown": [
+     {
+      "strategy": "S",
+      "total_trades": 2,
+      "winning_trades": 1,
+      "losing_trades": 1,
+      "gross_pnl": {
+       "$py": "float",
+       "value": "nan",
+       "id": 0
+      },
+      "net_pnl": {
+       "$py": "float",
+       "value": "nan",
+       "id": 0
+      },
+      "fees": 0.0,
+      "win_rate": 50.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       2
+      ],
+      [
+       "winning_trades",
+       1
+      ],
+      [
+       "losing_trades",
+       1
+      ],
+      [
+       "gross_pnl",
+       {
+        "$py": "float",
+        "value": "nan",
+        "id": 0
+       }
+      ],
+      [
+       "net_pnl",
+       {
+        "$py": "float",
+        "value": "nan",
+        "id": 1
+       }
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       50.0
+      ],
+      [
+       "best_trade_pnl",
+       {
+        "$py": "float",
+        "value": "inf",
+        "id": 2
+       }
+      ],
+      [
+       "worst_trade_pnl",
+       {
+        "$py": "float",
+        "value": "-inf",
+        "id": 3
+       }
+      ],
+      [
+       "strategy_count",
+       1
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🔴\n\nTotal Trades: 2\nWin Rate: 50%  (1W / 1L)\nGross P&L: -nan\nNet P&L: -nan\nBest: A +inf\nWorst: B -inf\n\n*Strategy Breakdown:*\n  🔴 S: -nan (2 trades, 50% win)"
+   }
+  },
+  {
+   "kind": "report",
+   "note": "past a decimal",
+   "input": {
+    "trades": [
+     {
+      "symbol": "A",
+      "pnl": 1e+30,
+      "strategy": "S"
+     },
+     {
+      "symbol": "B",
+      "pnl": 1.0,
+      "strategy": "S"
+     }
+    ],
+    "llm_analysis": ""
+   },
+   "python": {
+    "report_date": "2026-03-16",
+    "total_trades": 2,
+    "winning_trades": 2,
+    "losing_trades": 0,
+    "gross_pnl": 1e+30,
+    "net_pnl": 1e+30,
+    "fees": 0.0,
+    "win_rate": 100.0,
+    "best": 0,
+    "worst": 1,
+    "breakdown": [
+     {
+      "strategy": "S",
+      "total_trades": 2,
+      "winning_trades": 2,
+      "losing_trades": 0,
+      "gross_pnl": 1e+30,
+      "net_pnl": 1e+30,
+      "fees": 0.0,
+      "win_rate": 100.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       2
+      ],
+      [
+       "winning_trades",
+       2
+      ],
+      [
+       "losing_trades",
+       0
+      ],
+      [
+       "gross_pnl",
+       1e+30
+      ],
+      [
+       "net_pnl",
+       1e+30
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       100.0
+      ],
+      [
+       "best_trade_pnl",
+       1e+30
+      ],
+      [
+       "worst_trade_pnl",
+       1.0
+      ],
+      [
+       "strategy_count",
+       1
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 2\nWin Rate: 100%  (2W / 0L)\nGross P&L: +1,000,000,000,000,000,019,884,624,838,656\nNet P&L: +1,000,000,000,000,000,019,884,624,838,656\nBest: A +1,000,000,000,000,000,019,884,624,838,656\nWorst: B +1\n\n*Strategy Breakdown:*\n  🟢 S: +1,000,000,000,000,000,019,884,624,838,656 (2 trades, 100% win)"
+   },
+   "register": [
+    "automation-report-en-in"
+   ],
+   "rust": {
+    "report_date": "2026-03-16",
+    "total_trades": 2,
+    "winning_trades": 2,
+    "losing_trades": 0,
+    "gross_pnl": 1e+30,
+    "net_pnl": 1e+30,
+    "fees": 0.0,
+    "win_rate": 100.0,
+    "best": 0,
+    "worst": 1,
+    "breakdown": [
+     {
+      "strategy": "S",
+      "total_trades": 2,
+      "winning_trades": 2,
+      "losing_trades": 0,
+      "gross_pnl": 1e+30,
+      "net_pnl": 1e+30,
+      "fees": 0.0,
+      "win_rate": 100.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       2
+      ],
+      [
+       "winning_trades",
+       2
+      ],
+      [
+       "losing_trades",
+       0
+      ],
+      [
+       "gross_pnl",
+       1e+30
+      ],
+      [
+       "net_pnl",
+       1e+30
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       100.0
+      ],
+      [
+       "best_trade_pnl",
+       1e+30
+      ],
+      [
+       "worst_trade_pnl",
+       1.0
+      ],
+      [
+       "strategy_count",
+       1
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 2\nWin Rate: 100%  (2W / 0L)\nGross P&L: +10,00,00,00,00,00,00,00,01,98,84,62,48,38,656\nNet P&L: +10,00,00,00,00,00,00,00,01,98,84,62,48,38,656\nBest: A +10,00,00,00,00,00,00,00,01,98,84,62,48,38,656\nWorst: B +1\n\n*Strategy Breakdown:*\n  🟢 S: +10,00,00,00,00,00,00,00,01,98,84,62,48,38,656 (2 trades, 100% win)"
+   }
+  },
+  {
+   "kind": "report",
+   "note": "tiny amounts",
+   "input": {
+    "trades": [
+     {
+      "symbol": "A",
+      "pnl": 1e-30,
+      "strategy": "S"
+     },
+     {
+      "symbol": "B",
+      "pnl": 5e-324,
+      "strategy": "S"
+     }
+    ],
+    "llm_analysis": ""
+   },
+   "python": {
+    "report_date": "2026-03-16",
+    "total_trades": 2,
+    "winning_trades": 2,
+    "losing_trades": 0,
+    "gross_pnl": 1e-30,
+    "net_pnl": 1e-30,
+    "fees": 0.0,
+    "win_rate": 100.0,
+    "best": 0,
+    "worst": 1,
+    "breakdown": [
+     {
+      "strategy": "S",
+      "total_trades": 2,
+      "winning_trades": 2,
+      "losing_trades": 0,
+      "gross_pnl": 1e-30,
+      "net_pnl": 1e-30,
+      "fees": 0.0,
+      "win_rate": 100.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       2
+      ],
+      [
+       "winning_trades",
+       2
+      ],
+      [
+       "losing_trades",
+       0
+      ],
+      [
+       "gross_pnl",
+       1e-30
+      ],
+      [
+       "net_pnl",
+       1e-30
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       100.0
+      ],
+      [
+       "best_trade_pnl",
+       1e-30
+      ],
+      [
+       "worst_trade_pnl",
+       5e-324
+      ],
+      [
+       "strategy_count",
+       1
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 2\nWin Rate: 100%  (2W / 0L)\nGross P&L: +0\nNet P&L: +0\nBest: A +0\nWorst: B +0\n\n*Strategy Breakdown:*\n  🟢 S: +0 (2 trades, 100% win)"
+   }
+  },
+  {
+   "kind": "report",
+   "note": "large float",
+   "input": {
+    "trades": [
+     {
+      "symbol": "A",
+      "pnl": 1e+23,
+      "strategy": "S"
+     }
+    ],
+    "llm_analysis": ""
+   },
+   "python": {
+    "report_date": "2026-03-16",
+    "total_trades": 1,
+    "winning_trades": 1,
+    "losing_trades": 0,
+    "gross_pnl": 1e+23,
+    "net_pnl": 1e+23,
+    "fees": 0.0,
+    "win_rate": 100.0,
+    "best": 0,
+    "worst": 0,
+    "breakdown": [
+     {
+      "strategy": "S",
+      "total_trades": 1,
+      "winning_trades": 1,
+      "losing_trades": 0,
+      "gross_pnl": 1e+23,
+      "net_pnl": 1e+23,
+      "fees": 0.0,
+      "win_rate": 100.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       1
+      ],
+      [
+       "winning_trades",
+       1
+      ],
+      [
+       "losing_trades",
+       0
+      ],
+      [
+       "gross_pnl",
+       1e+23
+      ],
+      [
+       "net_pnl",
+       1e+23
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       100.0
+      ],
+      [
+       "best_trade_pnl",
+       1e+23
+      ],
+      [
+       "worst_trade_pnl",
+       1e+23
+      ],
+      [
+       "strategy_count",
+       1
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 1\nWin Rate: 100%  (1W / 0L)\nGross P&L: +99,999,999,999,999,991,611,392\nNet P&L: +99,999,999,999,999,991,611,392\nBest: A +99,999,999,999,999,991,611,392\nWorst: A +99,999,999,999,999,991,611,392\n\n*Strategy Breakdown:*\n  🟢 S: +99,999,999,999,999,991,611,392 (1 trades, 100% win)"
+   },
+   "register": [
+    "automation-report-en-in"
+   ],
+   "rust": {
+    "report_date": "2026-03-16",
+    "total_trades": 1,
+    "winning_trades": 1,
+    "losing_trades": 0,
+    "gross_pnl": 1e+23,
+    "net_pnl": 1e+23,
+    "fees": 0.0,
+    "win_rate": 100.0,
+    "best": 0,
+    "worst": 0,
+    "breakdown": [
+     {
+      "strategy": "S",
+      "total_trades": 1,
+      "winning_trades": 1,
+      "losing_trades": 0,
+      "gross_pnl": 1e+23,
+      "net_pnl": 1e+23,
+      "fees": 0.0,
+      "win_rate": 100.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       1
+      ],
+      [
+       "winning_trades",
+       1
+      ],
+      [
+       "losing_trades",
+       0
+      ],
+      [
+       "gross_pnl",
+       1e+23
+      ],
+      [
+       "net_pnl",
+       1e+23
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       100.0
+      ],
+      [
+       "best_trade_pnl",
+       1e+23
+      ],
+      [
+       "worst_trade_pnl",
+       1e+23
+      ],
+      [
+       "strategy_count",
+       1
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 1\nWin Rate: 100%  (1W / 0L)\nGross P&L: +1,00,00,00,00,00,00,00,00,00,00,000\nNet P&L: +1,00,00,00,00,00,00,00,00,00,00,000\nBest: A +1,00,00,00,00,00,00,00,00,00,00,000\nWorst: A +1,00,00,00,00,00,00,00,00,00,00,000\n\n*Strategy Breakdown:*\n  🟢 S: +1,00,00,00,00,00,00,00,00,00,00,000 (1 trades, 100% win)"
+   }
+  },
+  {
+   "kind": "report",
+   "note": "many trades",
+   "input": {
+    "trades": [
+     {
+      "symbol": "S0",
+      "pnl": -112.75,
+      "strategy": "T0"
+     },
+     {
+      "symbol": "S1",
+      "pnl": 30.75,
+      "strategy": "T1"
+     },
+     {
+      "symbol": "S2",
+      "pnl": -61.5,
+      "strategy": "T2"
+     },
+     {
+      "symbol": "S3",
+      "pnl": 82.0,
+      "strategy": "T3"
+     },
+     {
+      "symbol": "S4",
+      "pnl": -10.25,
+      "strategy": "T0"
+     },
+     {
+      "symbol": "S5",
+      "pnl": -102.5,
+      "strategy": "T1"
+     },
+     {
+      "symbol": "S6",
+      "pnl": 41.0,
+      "strategy": "T2"
+     },
+     {
+      "symbol": "S7",
+      "pnl": -51.25,
+      "strategy": "T3"
+     },
+     {
+      "symbol": "S8",
+      "pnl": 92.25,
+      "strategy": "T0"
+     },
+     {
+      "symbol": "S9",
+      "pnl": 0.0,
+      "strategy": "T1"
+     },
+     {
+      "symbol": "S10",
+      "pnl": -92.25,
+      "strategy": "T2"
+     },
+     {
+      "symbol": "S11",
+      "pnl": 51.25,
+      "strategy": "T3"
+     },
+     {
+      "symbol": "S12",
+      "pnl": -41.0,
+      "strategy": "T0"
+     },
+     {
+      "symbol": "S13",
+      "pnl": 102.5,
+      "strategy": "T1"
+     },
+     {
+      "symbol": "S14",
+      "pnl": 10.25,
+      "strategy": "T2"
+     },
+     {
+      "symbol": "S15",
+      "pnl": -82.0,
+      "strategy": "T3"
+     },
+     {
+      "symbol": "S16",
+      "pnl": 61.5,
+      "strategy": "T0"
+     },
+     {
+      "symbol": "S17",
+      "pnl": -30.75,
+      "strategy": "T1"
+     },
+     {
+      "symbol": "S18",
+      "pnl": 112.75,
+      "strategy": "T2"
+     },
+     {
+      "symbol": "S19",
+      "pnl": 20.5,
+      "strategy": "T3"
+     },
+     {
+      "symbol": "S20",
+      "pnl": -71.75,
+      "strategy": "T0"
+     },
+     {
+      "symbol": "S21",
+      "pnl": 71.75,
+      "strategy": "T1"
+     },
+     {
+      "symbol": "S22",
+      "pnl": -20.5,
+      "strategy": "T2"
+     },
+     {
+      "symbol": "S23",
+      "pnl": -112.75,
+      "strategy": "T3"
+     },
+     {
+      "symbol": "S24",
+      "pnl": 30.75,
+      "strategy": "T0"
+     },
+     {
+      "symbol": "S25",
+      "pnl": -61.5,
+      "strategy": "T1"
+     },
+     {
+      "symbol": "S26",
+      "pnl": 82.0,
+      "strategy": "T2"
+     },
+     {
+      "symbol": "S27",
+      "pnl": -10.25,
+      "strategy": "T3"
+     },
+     {
+      "symbol": "S28",
+      "pnl": -102.5,
+      "strategy": "T0"
+     },
+     {
+      "symbol": "S29",
+      "pnl": 41.0,
+      "strategy": "T1"
+     },
+     {
+      "symbol": "S30",
+      "pnl": -51.25,
+      "strategy": "T2"
+     },
+     {
+      "symbol": "S31",
+      "pnl": 92.25,
+      "strategy": "T3"
+     },
+     {
+      "symbol": "S32",
+      "pnl": 0.0,
+      "strategy": "T0"
+     },
+     {
+      "symbol": "S33",
+      "pnl": -92.25,
+      "strategy": "T1"
+     },
+     {
+      "symbol": "S34",
+      "pnl": 51.25,
+      "strategy": "T2"
+     },
+     {
+      "symbol": "S35",
+      "pnl": -41.0,
+      "strategy": "T3"
+     },
+     {
+      "symbol": "S36",
+      "pnl": 102.5,
+      "strategy": "T0"
+     },
+     {
+      "symbol": "S37",
+      "pnl": 10.25,
+      "strategy": "T1"
+     },
+     {
+      "symbol": "S38",
+      "pnl": -82.0,
+      "strategy": "T2"
+     },
+     {
+      "symbol": "S39",
+      "pnl": 61.5,
+      "strategy": "T3"
+     }
+    ],
+    "llm_analysis": ""
+   },
+   "python": {
+    "report_date": "2026-03-16",
+    "total_trades": 40,
+    "winning_trades": 19,
+    "losing_trades": 21,
+    "gross_pnl": -82.0,
+    "net_pnl": -82.0,
+    "fees": 0.0,
+    "win_rate": 47.5,
+    "best": 18,
+    "worst": 0,
+    "breakdown": [
+     {
+      "strategy": "T3",
+      "total_trades": 10,
+      "winning_trades": 5,
+      "losing_trades": 5,
+      "gross_pnl": 10.25,
+      "net_pnl": 10.25,
+      "fees": 0.0,
+      "win_rate": 50.0
+     },
+     {
+      "strategy": "T2",
+      "total_trades": 10,
+      "winning_trades": 5,
+      "losing_trades": 5,
+      "gross_pnl": -10.25,
+      "net_pnl": -10.25,
+      "fees": 0.0,
+      "win_rate": 50.0
+     },
+     {
+      "strategy": "T1",
+      "total_trades": 10,
+      "winning_trades": 5,
+      "losing_trades": 5,
+      "gross_pnl": -30.75,
+      "net_pnl": -30.75,
+      "fees": 0.0,
+      "win_rate": 50.0
+     },
+     {
+      "strategy": "T0",
+      "total_trades": 10,
+      "winning_trades": 4,
+      "losing_trades": 6,
+      "gross_pnl": -51.25,
+      "net_pnl": -51.25,
+      "fees": 0.0,
+      "win_rate": 40.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       40
+      ],
+      [
+       "winning_trades",
+       19
+      ],
+      [
+       "losing_trades",
+       21
+      ],
+      [
+       "gross_pnl",
+       -82.0
+      ],
+      [
+       "net_pnl",
+       -82.0
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       47.5
+      ],
+      [
+       "best_trade_pnl",
+       112.75
+      ],
+      [
+       "worst_trade_pnl",
+       -112.75
+      ],
+      [
+       "strategy_count",
+       4
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🔴\n\nTotal Trades: 40\nWin Rate: 48%  (19W / 21L)\nGross P&L: -82\nNet P&L: -82\nBest: S18 +113\nWorst: S0 -113\n\n*Strategy Breakdown:*\n  🟢 T3: +10 (10 trades, 50% win)\n  🔴 T2: -10 (10 trades, 50% win)\n  🔴 T1: -31 (10 trades, 50% win)\n  🔴 T0: -51 (10 trades, 40% win)"
+   }
+  },
+  {
+   "kind": "report",
+   "note": "with AI analysis",
+   "input": {
+    "trades": [
+     {
+      "symbol": "A",
+      "pnl": 100.0,
+      "strategy": "S"
+     },
+     {
+      "symbol": "B",
+      "pnl": -20.0,
+      "strategy": "S"
+     }
+    ],
+    "llm_analysis": "Good risk management. Cut losers early."
+   },
+   "python": {
+    "report_date": "2026-03-16",
+    "total_trades": 2,
+    "winning_trades": 1,
+    "losing_trades": 1,
+    "gross_pnl": 80.0,
+    "net_pnl": 80.0,
+    "fees": 0.0,
+    "win_rate": 50.0,
+    "best": 0,
+    "worst": 1,
+    "breakdown": [
+     {
+      "strategy": "S",
+      "total_trades": 2,
+      "winning_trades": 1,
+      "losing_trades": 1,
+      "gross_pnl": 80.0,
+      "net_pnl": 80.0,
+      "fees": 0.0,
+      "win_rate": 50.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       2
+      ],
+      [
+       "winning_trades",
+       1
+      ],
+      [
+       "losing_trades",
+       1
+      ],
+      [
+       "gross_pnl",
+       80.0
+      ],
+      [
+       "net_pnl",
+       80.0
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       50.0
+      ],
+      [
+       "best_trade_pnl",
+       100.0
+      ],
+      [
+       "worst_trade_pnl",
+       -20.0
+      ],
+      [
+       "strategy_count",
+       1
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 2\nWin Rate: 50%  (1W / 1L)\nGross P&L: +80\nNet P&L: +80\nBest: A +100\nWorst: B -20\n\n*Strategy Breakdown:*\n  🟢 S: +80 (2 trades, 50% win)\n\n*AI Analysis:*\nGood risk management. Cut losers early."
+   }
+  },
+  {
+   "kind": "report",
+   "note": "AI analysis without trades",
+   "input": {
+    "trades": [],
+    "llm_analysis": "unused"
+   },
+   "python": {
+    "report_date": "2026-03-16",
+    "total_trades": 0,
+    "winning_trades": 0,
+    "losing_trades": 0,
+    "gross_pnl": 0.0,
+    "net_pnl": 0.0,
+    "fees": 0.0,
+    "win_rate": 0.0,
+    "best": null,
+    "worst": null,
+    "breakdown": [],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       0
+      ],
+      [
+       "winning_trades",
+       0
+      ],
+      [
+       "losing_trades",
+       0
+      ],
+      [
+       "gross_pnl",
+       0.0
+      ],
+      [
+       "net_pnl",
+       0.0
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       0.0
+      ],
+      [
+       "best_trade_pnl",
+       0
+      ],
+      [
+       "worst_trade_pnl",
+       0
+      ],
+      [
+       "strategy_count",
+       0
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 0\nWin Rate: 0%  (0W / 0L)\nGross P&L: +0\nNet P&L: +0\n\n*AI Analysis:*\nunused"
+   },
+   "register": [
+    "automation-report-en-in"
+   ],
+   "rust": {
+    "report_date": "2026-03-16",
+    "total_trades": 0,
+    "winning_trades": 0,
+    "losing_trades": 0,
+    "gross_pnl": 0.0,
+    "net_pnl": 0.0,
+    "fees": 0.0,
+    "win_rate": 0.0,
+    "best": null,
+    "worst": null,
+    "breakdown": [],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       0
+      ],
+      [
+       "winning_trades",
+       0
+      ],
+      [
+       "losing_trades",
+       0
+      ],
+      [
+       "gross_pnl",
+       0.0
+      ],
+      [
+       "net_pnl",
+       0.0
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       0.0
+      ],
+      [
+       "best_trade_pnl",
+       0
+      ],
+      [
+       "worst_trade_pnl",
+       0
+      ],
+      [
+       "strategy_count",
+       0
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 0\nWin Rate: 0%  (0W / 0L)\nGross P&L: 0\nNet P&L: 0\n\n*AI Analysis:*\nunused"
+   }
+  },
+  {
+   "kind": "report",
+   "note": "Unicode names",
+   "input": {
+    "trades": [
+     {
+      "symbol": "निफ्टी",
+      "pnl": 1500.0,
+      "strategy": "ब्रेकआउट"
+     },
+     {
+      "symbol": "बैंक",
+      "pnl": -300.0,
+      "strategy": "ब्रेकआउट"
+     }
+    ],
+    "llm_analysis": ""
+   },
+   "python": {
+    "report_date": "2026-03-16",
+    "total_trades": 2,
+    "winning_trades": 1,
+    "losing_trades": 1,
+    "gross_pnl": 1200.0,
+    "net_pnl": 1200.0,
+    "fees": 0.0,
+    "win_rate": 50.0,
+    "best": 0,
+    "worst": 1,
+    "breakdown": [
+     {
+      "strategy": "ब्रेकआउट",
+      "total_trades": 2,
+      "winning_trades": 1,
+      "losing_trades": 1,
+      "gross_pnl": 1200.0,
+      "net_pnl": 1200.0,
+      "fees": 0.0,
+      "win_rate": 50.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       2
+      ],
+      [
+       "winning_trades",
+       1
+      ],
+      [
+       "losing_trades",
+       1
+      ],
+      [
+       "gross_pnl",
+       1200.0
+      ],
+      [
+       "net_pnl",
+       1200.0
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       50.0
+      ],
+      [
+       "best_trade_pnl",
+       1500.0
+      ],
+      [
+       "worst_trade_pnl",
+       -300.0
+      ],
+      [
+       "strategy_count",
+       1
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 2\nWin Rate: 50%  (1W / 1L)\nGross P&L: +1,200\nNet P&L: +1,200\nBest: निफ्टी +1,500\nWorst: बैंक -300\n\n*Strategy Breakdown:*\n  🟢 ब्रेकआउट: +1,200 (2 trades, 50% win)"
+   }
+  },
+  {
+   "kind": "report",
+   "note": "one win in three",
+   "input": {
+    "trades": [
+     {
+      "symbol": "A",
+      "pnl": 10.0,
+      "strategy": "S"
+     },
+     {
+      "symbol": "B",
+      "pnl": -1.0,
+      "strategy": "S"
+     },
+     {
+      "symbol": "C",
+      "pnl": -1.0,
+      "strategy": "S"
+     }
+    ],
+    "llm_analysis": ""
+   },
+   "python": {
+    "report_date": "2026-03-16",
+    "total_trades": 3,
+    "winning_trades": 1,
+    "losing_trades": 2,
+    "gross_pnl": 8.0,
+    "net_pnl": 8.0,
+    "fees": 0.0,
+    "win_rate": 33.33333333333333,
+    "best": 0,
+    "worst": 1,
+    "breakdown": [
+     {
+      "strategy": "S",
+      "total_trades": 3,
+      "winning_trades": 1,
+      "losing_trades": 2,
+      "gross_pnl": 8.0,
+      "net_pnl": 8.0,
+      "fees": 0.0,
+      "win_rate": 33.33333333333333
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       3
+      ],
+      [
+       "winning_trades",
+       1
+      ],
+      [
+       "losing_trades",
+       2
+      ],
+      [
+       "gross_pnl",
+       8.0
+      ],
+      [
+       "net_pnl",
+       8.0
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       33.33333333333333
+      ],
+      [
+       "best_trade_pnl",
+       10.0
+      ],
+      [
+       "worst_trade_pnl",
+       -1.0
+      ],
+      [
+       "strategy_count",
+       1
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 3\nWin Rate: 33%  (1W / 2L)\nGross P&L: +8\nNet P&L: +8\nBest: A +10\nWorst: B -1\n\n*Strategy Breakdown:*\n  🟢 S: +8 (3 trades, 33% win)"
+   }
+  },
+  {
+   "kind": "report",
+   "note": "one win in eight",
+   "input": {
+    "trades": [
+     {
+      "symbol": "A",
+      "pnl": 10.0,
+      "strategy": "S"
+     },
+     {
+      "symbol": "L0",
+      "pnl": -1.0,
+      "strategy": "S"
+     },
+     {
+      "symbol": "L1",
+      "pnl": -1.0,
+      "strategy": "S"
+     },
+     {
+      "symbol": "L2",
+      "pnl": -1.0,
+      "strategy": "S"
+     },
+     {
+      "symbol": "L3",
+      "pnl": -1.0,
+      "strategy": "S"
+     },
+     {
+      "symbol": "L4",
+      "pnl": -1.0,
+      "strategy": "S"
+     },
+     {
+      "symbol": "L5",
+      "pnl": -1.0,
+      "strategy": "S"
+     },
+     {
+      "symbol": "L6",
+      "pnl": -1.0,
+      "strategy": "S"
+     }
+    ],
+    "llm_analysis": ""
+   },
+   "python": {
+    "report_date": "2026-03-16",
+    "total_trades": 8,
+    "winning_trades": 1,
+    "losing_trades": 7,
+    "gross_pnl": 3.0,
+    "net_pnl": 3.0,
+    "fees": 0.0,
+    "win_rate": 12.5,
+    "best": 0,
+    "worst": 1,
+    "breakdown": [
+     {
+      "strategy": "S",
+      "total_trades": 8,
+      "winning_trades": 1,
+      "losing_trades": 7,
+      "gross_pnl": 3.0,
+      "net_pnl": 3.0,
+      "fees": 0.0,
+      "win_rate": 12.5
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       8
+      ],
+      [
+       "winning_trades",
+       1
+      ],
+      [
+       "losing_trades",
+       7
+      ],
+      [
+       "gross_pnl",
+       3.0
+      ],
+      [
+       "net_pnl",
+       3.0
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       12.5
+      ],
+      [
+       "best_trade_pnl",
+       10.0
+      ],
+      [
+       "worst_trade_pnl",
+       -1.0
+      ],
+      [
+       "strategy_count",
+       1
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 8\nWin Rate: 12%  (1W / 7L)\nGross P&L: +3\nNet P&L: +3\nBest: A +10\nWorst: L0 -1\n\n*Strategy Breakdown:*\n  🟢 S: +3 (8 trades, 12% win)"
+   },
+   "register": [
+    "automation-report-en-in"
+   ],
+   "rust": {
+    "report_date": "2026-03-16",
+    "total_trades": 8,
+    "winning_trades": 1,
+    "losing_trades": 7,
+    "gross_pnl": 3.0,
+    "net_pnl": 3.0,
+    "fees": 0.0,
+    "win_rate": 12.5,
+    "best": 0,
+    "worst": 1,
+    "breakdown": [
+     {
+      "strategy": "S",
+      "total_trades": 8,
+      "winning_trades": 1,
+      "losing_trades": 7,
+      "gross_pnl": 3.0,
+      "net_pnl": 3.0,
+      "fees": 0.0,
+      "win_rate": 12.5
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       8
+      ],
+      [
+       "winning_trades",
+       1
+      ],
+      [
+       "losing_trades",
+       7
+      ],
+      [
+       "gross_pnl",
+       3.0
+      ],
+      [
+       "net_pnl",
+       3.0
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       12.5
+      ],
+      [
+       "best_trade_pnl",
+       10.0
+      ],
+      [
+       "worst_trade_pnl",
+       -1.0
+      ],
+      [
+       "strategy_count",
+       1
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 8\nWin Rate: 13%  (1W / 7L)\nGross P&L: +3\nNet P&L: +3\nBest: A +10\nWorst: L0 -1\n\n*Strategy Breakdown:*\n  🟢 S: +3 (8 trades, 13% win)"
+   }
+  },
+  {
+   "kind": "report",
+   "note": "a strategy that is not text",
+   "input": {
+    "trades": [
+     {
+      "symbol": "A",
+      "pnl": 10.0,
+      "strategy": 7
+     },
+     {
+      "symbol": "B",
+      "pnl": -1.0,
+      "strategy": "S"
+     }
+    ],
+    "llm_analysis": ""
+   },
+   "python": {
+    "report_date": "2026-03-16",
+    "total_trades": 2,
+    "winning_trades": 1,
+    "losing_trades": 1,
+    "gross_pnl": 9.0,
+    "net_pnl": 9.0,
+    "fees": 0.0,
+    "win_rate": 50.0,
+    "best": 0,
+    "worst": 1,
+    "breakdown": [
+     {
+      "strategy": 7,
+      "total_trades": 1,
+      "winning_trades": 1,
+      "losing_trades": 0,
+      "gross_pnl": 10.0,
+      "net_pnl": 10.0,
+      "fees": 0.0,
+      "win_rate": 100.0
+     },
+     {
+      "strategy": "S",
+      "total_trades": 1,
+      "winning_trades": 0,
+      "losing_trades": 1,
+      "gross_pnl": -1.0,
+      "net_pnl": -1.0,
+      "fees": 0.0,
+      "win_rate": 0.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       2
+      ],
+      [
+       "winning_trades",
+       1
+      ],
+      [
+       "losing_trades",
+       1
+      ],
+      [
+       "gross_pnl",
+       9.0
+      ],
+      [
+       "net_pnl",
+       9.0
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       50.0
+      ],
+      [
+       "best_trade_pnl",
+       10.0
+      ],
+      [
+       "worst_trade_pnl",
+       -1.0
+      ],
+      [
+       "strategy_count",
+       2
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 2\nWin Rate: 50%  (1W / 1L)\nGross P&L: +9\nNet P&L: +9\nBest: A +10\nWorst: B -1\n\n*Strategy Breakdown:*\n  🟢 7: +10 (1 trades, 100% win)\n  🔴 S: -1 (1 trades, 0% win)"
+   },
+   "register": [
+    "automation-plain-values"
+   ],
+   "rust": {
+    "error": "TypeError"
+   }
+  },
+  {
+   "kind": "report",
+   "note": "a Decimal P&L",
+   "input": {
+    "trades": [
+     {
+      "symbol": "A",
+      "pnl": {
+       "$py": "foreign",
+       "id": 0
+      },
+      "strategy": "S"
+     }
+    ],
+    "llm_analysis": ""
+   },
+   "python": {
+    "error": "TypeError"
+   },
+   "register": [
+    "automation-plain-values"
+   ],
+   "rust": {
+    "report_date": "2026-03-16",
+    "total_trades": 1,
+    "winning_trades": 1,
+    "losing_trades": 0,
+    "gross_pnl": 2.5,
+    "net_pnl": 2.5,
+    "fees": 0.0,
+    "win_rate": 100.0,
+    "best": 0,
+    "worst": 0,
+    "breakdown": [
+     {
+      "strategy": "S",
+      "total_trades": 1,
+      "winning_trades": 1,
+      "losing_trades": 0,
+      "gross_pnl": 2.5,
+      "net_pnl": 2.5,
+      "fees": 0.0,
+      "win_rate": 100.0
+     }
+    ],
+    "to_dict": {
+     "$py": "dict",
+     "items": [
+      [
+       "report_date",
+       "2026-03-16"
+      ],
+      [
+       "total_trades",
+       1
+      ],
+      [
+       "winning_trades",
+       1
+      ],
+      [
+       "losing_trades",
+       0
+      ],
+      [
+       "gross_pnl",
+       2.5
+      ],
+      [
+       "net_pnl",
+       2.5
+      ],
+      [
+       "fees",
+       0.0
+      ],
+      [
+       "win_rate",
+       100.0
+      ],
+      [
+       "best_trade_pnl",
+       {
+        "$py": "foreign",
+        "id": 0
+       }
+      ],
+      [
+       "worst_trade_pnl",
+       {
+        "$py": "foreign",
+        "id": 0
+       }
+      ],
+      [
+       "strategy_count",
+       1
+      ]
+     ]
+    },
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 1\nWin Rate: 100%  (1W / 0L)\nGross P&L: +3\nNet P&L: +3\nBest: A +3\nWorst: A +3\n\n*Strategy Breakdown:*\n  🟢 S: +3 (1 trades, 100% win)"
+   }
+  },
+  {
+   "kind": "message",
+   "note": "an empty report",
+   "input": {
+    "report_date": "2026-03-16",
+    "total_trades": 0,
+    "winning_trades": 0,
+    "losing_trades": 0,
+    "gross_pnl": 0.0,
+    "net_pnl": 0.0,
+    "best": null,
+    "worst": null,
+    "breakdown": [],
+    "llm_analysis": ""
+   },
+   "python": {
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 0\nWin Rate: 0%  (0W / 0L)\nGross P&L: +0\nNet P&L: +0"
+   },
+   "register": [
+    "automation-report-en-in"
+   ],
+   "rust": {
+    "text": "*Daily Report — 2026-03-16* 🟢\n\nTotal Trades: 0\nWin Rate: 0%  (0W / 0L)\nGross P&L: 0\nNet P&L: 0"
+   }
+  },
+  {
+   "kind": "message",
+   "note": "no date",
+   "input": {
+    "report_date": "",
+    "total_trades": 0,
+    "winning_trades": 0,
+    "losing_trades": 0,
+    "gross_pnl": 0.0,
+    "net_pnl": 0.0,
+    "best": null,
+    "worst": null,
+    "breakdown": [],
+    "llm_analysis": ""
+   },
+   "python": {
+    "text": "*Daily Report — * 🟢\n\nTotal Trades: 0\nWin Rate: 0%  (0W / 0L)\nGross P&L: +0\nNet P&L: +0"
+   },
+   "register": [
+    "automation-report-en-in"
+   ],
+   "rust": {
+    "text": "*Daily Report — * 🟢\n\nTotal Trades: 0\nWin Rate: 0%  (0W / 0L)\nGross P&L: 0\nNet P&L: 0"
+   }
+  },
+  {
+   "kind": "message",
+   "note": "figures only",
+   "input": {
+    "report_date": "2026-03-20",
+    "total_trades": 4,
+    "winning_trades": 3,
+    "losing_trades": 1,
+    "gross_pnl": 1234.4,
+    "net_pnl": 1234.5,
+    "best": null,
+    "worst": null,
+    "breakdown": [],
+    "llm_analysis": ""
+   },
+   "python": {
+    "text": "*Daily Report — 2026-03-20* 🟢\n\nTotal Trades: 4\nWin Rate: 75%  (3W / 1L)\nGross P&L: +1,234\nNet P&L: +1,234"
+   },
+   "register": [
+    "automation-report-en-in"
+   ],
+   "rust": {
+    "text": "*Daily Report — 2026-03-20* 🟢\n\nTotal Trades: 4\nWin Rate: 75%  (3W / 1L)\nGross P&L: +1,234\nNet P&L: +1,235"
+   }
+  },
+  {
+   "kind": "message",
+   "note": "a loss",
+   "input": {
+    "report_date": "2026-03-20",
+    "total_trades": 2,
+    "winning_trades": 0,
+    "losing_trades": 2,
+    "gross_pnl": -0.4,
+    "net_pnl": -0.4,
+    "best": null,
+    "worst": null,
+    "breakdown": [],
+    "llm_analysis": ""
+   },
+   "python": {
+    "text": "*Daily Report — 2026-03-20* 🔴\n\nTotal Trades: 2\nWin Rate: 0%  (0W / 2L)\nGross P&L: -0\nNet P&L: -0"
+   },
+   "register": [
+    "automation-report-en-in"
+   ],
+   "rust": {
+    "text": "*Daily Report — 2026-03-20* 🔴\n\nTotal Trades: 2\nWin Rate: 0%  (0W / 2L)\nGross P&L: 0\nNet P&L: 0"
+   }
+  },
+  {
+   "kind": "message",
+   "note": "net exactly zero",
+   "input": {
+    "report_date": "2026-03-20",
+    "total_trades": 1,
+    "winning_trades": 0,
+    "losing_trades": 0,
+    "gross_pnl": 0.0,
+    "net_pnl": 0.0,
+    "best": null,
+    "worst": null,
+    "breakdown": [],
+    "llm_analysis": ""
+   },
+   "python": {
+    "text": "*Daily Report — 2026-03-20* 🟢\n\nTotal Trades: 1\nWin Rate: 0%  (0W / 0L)\nGross P&L: +0\nNet P&L: +0"
+   },
+   "register": [
+    "automation-report-en-in"
+   ],
+   "rust": {
+    "text": "*Daily Report — 2026-03-20* 🟢\n\nTotal Trades: 1\nWin Rate: 0%  (0W / 0L)\nGross P&L: 0\nNet P&L: 0"
+   }
+  },
+  {
+   "kind": "message",
+   "note": "net negative zero",
+   "input": {
+    "report_date": "2026-03-20",
+    "total_trades": 1,
+    "winning_trades": 0,
+    "losing_trades": 0,
+    "gross_pnl": -0.0,
+    "net_pnl": -0.0,
+    "best": null,
+    "worst": null,
+    "breakdown": [],
+    "llm_analysis": ""
+   },
+   "python": {
+    "text": "*Daily Report — 2026-03-20* 🟢\n\nTotal Trades: 1\nWin Rate: 0%  (0W / 0L)\nGross P&L: -0\nNet P&L: -0"
+   },
+   "register": [
+    "automation-report-en-in"
+   ],
+   "rust": {
+    "text": "*Daily Report — 2026-03-20* 🟢\n\nTotal Trades: 1\nWin Rate: 0%  (0W / 0L)\nGross P&L: 0\nNet P&L: 0"
+   }
+  },
+  {
+   "kind": "message",
+   "note": "net a little below zero",
+   "input": {
+    "report_date": "2026-03-20",
+    "total_trades": 1,
+    "winning_trades": 0,
+    "losing_trades": 0,
+    "gross_pnl": -0.6,
+    "net_pnl": -0.6,
+    "best": null,
+    "worst": null,
+    "breakdown": [],
+    "llm_analysis": ""
+   },
+   "python": {
+    "text": "*Daily Report — 2026-03-20* 🔴\n\nTotal Trades: 1\nWin Rate: 0%  (0W / 0L)\nGross P&L: -1\nNet P&L: -1"
+   }
+  },
+  {
+   "kind": "message",
+   "note": "fees taken",
+   "input": {
+    "report_date": "2026-03-20",
+    "total_trades": 3,
+    "winning_trades": 2,
+    "losing_trades": 1,
+    "gross_pnl": 5000.0,
+    "net_pnl": 4800.0,
+    "best": null,
+    "worst": null,
+    "breakdown": [],
+    "llm_analysis": ""
+   },
+   "python": {
+    "text": "*Daily Report — 2026-03-20* 🟢\n\nTotal Trades: 3\nWin Rate: 67%  (2W / 1L)\nGross P&L: +5,000\nNet P&L: +4,800"
+   }
+  },
+  {
+   "kind": "message",
+   "note": "best and worst",
+   "input": {
+    "report_date": "2026-03-20",
+    "total_trades": 2,
+    "winning_trades": 1,
+    "losing_trades": 1,
+    "gross_pnl": 99.5,
+    "net_pnl": 99.5,
+    "best": {
+     "symbol": "NIFTY26MAR22500CE",
+     "pnl": 150.5
+    },
+    "worst": {
+     "symbol": "BANKNIFTY",
+     "pnl": -51.0
+    },
+    "breakdown": [],
+    "llm_analysis": ""
+   },
+   "python": {
+    "text": "*Daily Report — 2026-03-20* 🟢\n\nTotal Trades: 2\nWin Rate: 50%  (1W / 1L)\nGross P&L: +100\nNet P&L: +100\nBest: NIFTY26MAR22500CE +150\nWorst: BANKNIFTY -51"
+   },
+   "register": [
+    "automation-report-en-in"
+   ],
+   "rust": {
+    "text": "*Daily Report — 2026-03-20* 🟢\n\nTotal Trades: 2\nWin Rate: 50%  (1W / 1L)\nGross P&L: +100\nNet P&L: +100\nBest: NIFTY26MAR22500CE +151\nWorst: BANKNIFTY -51"
+   }
+  },
+  {
+   "kind": "message",
+   "note": "a strategy table",
+   "input": {
+    "report_date": "2026-03-20",
+    "total_trades": 7,
+    "winning_trades": 4,
+    "losing_trades": 3,
+    "gross_pnl": 2500000.0,
+    "net_pnl": 2500000.0,
+    "best": null,
+    "worst": null,
+    "breakdown": [
+     {
+      "strategy": "Breakout",
+      "net_pnl": 2600000.0,
+      "total_trades": 4,
+      "winning_trades": 3
+     },
+     {
+      "strategy": "Fade",
+      "net_pnl": -100000.0,
+      "total_trades": 3,
+      "winning_trades": 1
+     }
+    ],
+    "llm_analysis": ""
+   },
+   "python": {
+    "text": "*Daily Report — 2026-03-20* 🟢\n\nTotal Trades: 7\nWin Rate: 57%  (4W / 3L)\nGross P&L: +2,500,000\nNet P&L: +2,500,000\n\n*Strategy Breakdown:*\n  🟢 Breakout: +2,600,000 (4 trades, 75% win)\n  🔴 Fade: -100,000 (3 trades, 33% win)"
+   },
+   "register": [
+    "automation-report-en-in"
+   ],
+   "rust": {
+    "text": "*Daily Report — 2026-03-20* 🟢\n\nTotal Trades: 7\nWin Rate: 57%  (4W / 3L)\nGross P&L: +25,00,000\nNet P&L: +25,00,000\n\n*Strategy Breakdown:*\n  🟢 Breakout: +26,00,000 (4 trades, 75% win)\n  🔴 Fade: -1,00,000 (3 trades, 33% win)"
+   }
+  },
+  {
+   "kind": "message",
+   "note": "a strategy with no trades",
+   "input": {
+    "report_date": "2026-03-20",
+    "total_trades": 0,
+    "winning_trades": 0,
+    "losing_trades": 0,
+    "gross_pnl": 0.0,
+    "net_pnl": 0.0,
+    "best": null,
+    "worst": null,
+    "breakdown": [
+     {
+      "strategy": "Idle",
+      "net_pnl": 0.0,
+      "total_trades": 0,
+      "winning_trades": 0
+     }
+    ],
+    "llm_analysis": ""
+   },
+   "python": {
+    "text": "*Daily Report — 2026-03-20* 🟢\n\nTotal Trades: 0\nWin Rate: 0%  (0W / 0L)\nGross P&L: +0\nNet P&L: +0\n\n*Strategy Breakdown:*\n  🟢 Idle: +0 (0 trades, 0% win)"
+   },
+   "register": [
+    "automation-report-en-in"
+   ],
+   "rust": {
+    "text": "*Daily Report — 2026-03-20* 🟢\n\nTotal Trades: 0\nWin Rate: 0%  (0W / 0L)\nGross P&L: 0\nNet P&L: 0\n\n*Strategy Breakdown:*\n  🟢 Idle: 0 (0 trades, 0% win)"
+   }
+  },
+  {
+   "kind": "message",
+   "note": "crore amounts",
+   "input": {
+    "report_date": "2026-03-20",
+    "total_trades": 1,
+    "winning_trades": 1,
+    "losing_trades": 0,
+    "gross_pnl": 123456789.49,
+    "net_pnl": -987654321.5,
+    "best": null,
+    "worst": null,
+    "breakdown": [],
+    "llm_analysis": ""
+   },
+   "python": {
+    "text": "*Daily Report — 2026-03-20* 🔴\n\nTotal Trades: 1\nWin Rate: 100%  (1W / 0L)\nGross P&L: +123,456,789\nNet P&L: -987,654,322"
+   },
+   "register": [
+    "automation-report-en-in"
+   ],
+   "rust": {
+    "text": "*Daily Report — 2026-03-20* 🔴\n\nTotal Trades: 1\nWin Rate: 100%  (1W / 0L)\nGross P&L: +12,34,56,789\nNet P&L: -98,76,54,322"
+   }
+  },
+  {
+   "kind": "message",
+   "note": "a huge amount",
+   "input": {
+    "report_date": "2026-03-20",
+    "total_trades": 1,
+    "winning_trades": 0,
+    "losing_trades": 0,
+    "gross_pnl": 1e+23,
+    "net_pnl": -1e+30,
+    "best": null,
+    "worst": null,
+    "breakdown": [],
+    "llm_analysis": ""
+   },
+   "python": {
+    "text": "*Daily Report — 2026-03-20* 🔴\n\nTotal Trades: 1\nWin Rate: 0%  (0W / 0L)\nGross P&L: +99,999,999,999,999,991,611,392\nNet P&L: -1,000,000,000,000,000,019,884,624,838,656"
+   },
+   "register": [
+    "automation-report-en-in"
+   ],
+   "rust": {
+    "text": "*Daily Report — 2026-03-20* 🔴\n\nTotal Trades: 1\nWin Rate: 0%  (0W / 0L)\nGross P&L: +1,00,00,00,00,00,00,00,00,00,00,000\nNet P&L: -10,00,00,00,00,00,00,00,01,98,84,62,48,38,656"
+   }
+  },
+  {
+   "kind": "message",
+   "note": "non-finite amounts",
+   "input": {
+    "report_date": "2026-03-20",
+    "total_trades": 1,
+    "winning_trades": 0,
+    "losing_trades": 0,
+    "gross_pnl": {
+     "$py": "float",
+     "value": "inf",
+     "id": 0
+    },
+    "net_pnl": {
+     "$py": "float",
+     "value": "nan",
+     "id": 0
+    },
+    "best": null,
+    "worst": null,
+    "breakdown": [],
+    "llm_analysis": ""
+   },
+   "python": {
+    "text": "*Daily Report — 2026-03-20* 🔴\n\nTotal Trades: 1\nWin Rate: 0%  (0W / 0L)\nGross P&L: +inf\nNet P&L: +nan"
+   }
+  },
+  {
+   "kind": "message",
+   "note": "negative infinity",
+   "input": {
+    "report_date": "2026-03-20",
+    "total_trades": 1,
+    "winning_trades": 0,
+    "losing_trades": 0,
+    "gross_pnl": {
+     "$py": "float",
+     "value": "-inf",
+     "id": 0
+    },
+    "net_pnl": {
+     "$py": "float",
+     "value": "-inf",
+     "id": 0
+    },
+    "best": null,
+    "worst": null,
+    "breakdown": [],
+    "llm_analysis": ""
+   },
+   "python": {
+    "text": "*Daily Report — 2026-03-20* 🔴\n\nTotal Trades: 1\nWin Rate: 0%  (0W / 0L)\nGross P&L: -inf\nNet P&L: -inf"
+   }
+  },
+  {
+   "kind": "message",
+   "note": "half a rupee",
+   "input": {
+    "report_date": "2026-03-20",
+    "total_trades": 8,
+    "winning_trades": 1,
+    "losing_trades": 7,
+    "gross_pnl": 0.5,
+    "net_pnl": 2.5,
+    "best": null,
+    "worst": null,
+    "breakdown": [],
+    "llm_analysis": ""
+   },
+   "python": {
+    "text": "*Daily Report — 2026-03-20* 🟢\n\nTotal Trades: 8\nWin Rate: 12%  (1W / 7L)\nGross P&L: +0\nNet P&L: +2"
+   },
+   "register": [
+    "automation-report-en-in"
+   ],
+   "rust": {
+    "text": "*Daily Report — 2026-03-20* 🟢\n\nTotal Trades: 8\nWin Rate: 13%  (1W / 7L)\nGross P&L: +1\nNet P&L: +3"
+   }
+  },
+  {
+   "kind": "message",
+   "note": "AI analysis",
+   "input": {
+    "report_date": "2026-03-20",
+    "total_trades": 1,
+    "winning_trades": 1,
+    "losing_trades": 0,
+    "gross_pnl": 10.0,
+    "net_pnl": 10.0,
+    "best": null,
+    "worst": null,
+    "breakdown": [],
+    "llm_analysis": "Line one.\nLine two."
+   },
+   "python": {
+    "text": "*Daily Report — 2026-03-20* 🟢\n\nTotal Trades: 1\nWin Rate: 100%  (1W / 0L)\nGross P&L: +10\nNet P&L: +10\n\n*AI Analysis:*\nLine one.\nLine two."
+   }
+  },
+  {
+   "kind": "message",
+   "note": "Unicode",
+   "input": {
+    "report_date": "२०२६-०३-२०",
+    "total_trades": 1,
+    "winning_trades": 1,
+    "losing_trades": 0,
+    "gross_pnl": 10.0,
+    "net_pnl": 10.0,
+    "best": {
+     "symbol": "निफ्टी",
+     "pnl": 10.0
+    },
+    "worst": {
+     "symbol": "निफ्टी",
+     "pnl": 10.0
+    },
+    "breakdown": [
+     {
+      "strategy": "ब्रेकआउट",
+      "net_pnl": 10.0,
+      "total_trades": 1,
+      "winning_trades": 1
+     }
+    ],
+    "llm_analysis": ""
+   },
+   "python": {
+    "text": "*Daily Report — २०२६-०३-२०* 🟢\n\nTotal Trades: 1\nWin Rate: 100%  (1W / 0L)\nGross P&L: +10\nNet P&L: +10\nBest: निफ्टी +10\nWorst: निफ्टी +10\n\n*Strategy Breakdown:*\n  🟢 ब्रेकआउट: +10 (1 trades, 100% win)"
+   }
+  },
+  {
+   "kind": "win_rate",
+   "note": "0 of 0",
+   "input": {
+    "winning": 0,
+    "total": 0
+   },
+   "python": 0.0
+  },
+  {
+   "kind": "win_rate",
+   "note": "5 of 0",
+   "input": {
+    "winning": 5,
+    "total": 0
+   },
+   "python": 0.0
+  },
+  {
+   "kind": "win_rate",
+   "note": "5 of 5",
+   "input": {
+    "winning": 5,
+    "total": 5
+   },
+   "python": 100.0
+  },
+  {
+   "kind": "win_rate",
+   "note": "0 of 4",
+   "input": {
+    "winning": 0,
+    "total": 4
+   },
+   "python": 0.0
+  },
+  {
+   "kind": "win_rate",
+   "note": "3 of 10",
+   "input": {
+    "winning": 3,
+    "total": 10
+   },
+   "python": 30.0
+  },
+  {
+   "kind": "win_rate",
+   "note": "7 of 10",
+   "input": {
+    "winning": 7,
+    "total": 10
+   },
+   "python": 70.0
+  },
+  {
+   "kind": "win_rate",
+   "note": "1 of 3",
+   "input": {
+    "winning": 1,
+    "total": 3
+   },
+   "python": 33.33333333333333
+  },
+  {
+   "kind": "win_rate",
+   "note": "2 of 3",
+   "input": {
+    "winning": 2,
+    "total": 3
+   },
+   "python": 66.66666666666666
+  },
+  {
+   "kind": "win_rate",
+   "note": "1 of 8",
+   "input": {
+    "winning": 1,
+    "total": 8
+   },
+   "python": 12.5
+  },
+  {
+   "kind": "win_rate",
+   "note": "1 of 7",
+   "input": {
+    "winning": 1,
+    "total": 7
+   },
+   "python": 14.285714285714285
+  },
+  {
+   "kind": "win_rate",
+   "note": "13 of 17",
+   "input": {
+    "winning": 13,
+    "total": 17
+   },
+   "python": 76.47058823529412
+  },
+  {
+   "kind": "win_rate",
+   "note": "-1 of 4",
+   "input": {
+    "winning": -1,
+    "total": 4
+   },
+   "python": -25.0
+  },
+  {
+   "kind": "win_rate",
+   "note": "3 of -4",
+   "input": {
+    "winning": 3,
+    "total": -4
+   },
+   "python": -75.0
+  },
+  {
+   "kind": "win_rate",
+   "note": "1000000000000000 of 3000000000000000",
+   "input": {
+    "winning": 1000000000000000,
+    "total": 3000000000000000
+   },
+   "python": 33.33333333333333
+  },
+  {
+   "kind": "health",
+   "note": "09:20, an error",
+   "input": {
+    "hour": 9,
+    "minute": 20,
+    "error": "connection refused"
+   },
+   "python": {
+    "text": "🔴 *Health Check Failed*\nbroker ping failed at 09:20 IST\nError: connection refused"
+   }
+  },
+  {
+   "kind": "health",
+   "note": "10:30, no response",
+   "input": {
+    "hour": 10,
+    "minute": 30,
+    "error": ""
+   },
+   "python": {
+    "text": "🔴 *Health Check Failed*\nbroker ping failed at 10:30 IST\nError: no response"
+   }
+  },
+  {
+   "kind": "health",
+   "note": "00:00, an error",
+   "input": {
+    "hour": 0,
+    "minute": 0,
+    "error": ""
+   },
+   "python": {
+    "text": "🔴 *Health Check Failed*\nbroker ping failed at 00:00 IST\nError: no response"
+   }
+  },
+  {
+   "kind": "health",
+   "note": "23:59, an error",
+   "input": {
+    "hour": 23,
+    "minute": 59,
+    "error": "timeout after 45s — retry"
+   },
+   "python": {
+    "text": "🔴 *Health Check Failed*\nbroker ping failed at 23:59 IST\nError: timeout after 45s — retry"
+   }
+  },
+  {
+   "kind": "health",
+   "note": "09:05, an error",
+   "input": {
+    "hour": 9,
+    "minute": 5,
+    "error": "line one\nline two"
+   },
+   "python": {
+    "text": "🔴 *Health Check Failed*\nbroker ping failed at 09:05 IST\nError: line one\nline two"
+   }
+  },
+  {
+   "kind": "health",
+   "note": "14:07, an error",
+   "input": {
+    "hour": 14,
+    "minute": 7,
+    "error": "*bold* _it_ `code`"
+   },
+   "python": {
+    "text": "🔴 *Health Check Failed*\nbroker ping failed at 14:07 IST\nError: *bold* _it_ `code`"
+   }
+  },
+  {
+   "kind": "health",
+   "note": "11:11, an error",
+   "input": {
+    "hour": 11,
+    "minute": 11,
+    "error": "ब्रोकर बंद"
+   },
+   "python": {
+    "text": "🔴 *Health Check Failed*\nbroker ping failed at 11:11 IST\nError: ब्रोकर बंद"
+   }
+  },
+  {
+   "kind": "square_off",
+   "note": "the warning",
+   "input": {},
+   "python": {
+    "text": "⚠️ 10 minutes to square off open positions"
+   }
+  }
+ ]
+}
