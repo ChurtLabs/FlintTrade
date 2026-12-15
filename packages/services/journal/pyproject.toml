@@ -6,10 +6,14 @@ requires-python = ">=3.14"
 dependencies = [
     "flinttrade-core",
     "flinttrade-data",
+    "flinttrade-native",
     "duckdb==2.0.1",
     "flask==3.1.3",
     "pydantic==2.14.1",
 ]
+
+[tool.uv.sources]
+flinttrade-native = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]

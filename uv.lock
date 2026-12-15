@@ -1256,6 +1256,7 @@ dependencies = [
     { name = "flask" },
     { name = "flinttrade-core" },
     { name = "flinttrade-data" },
+    { name = "flinttrade-native" },
     { name = "pydantic" },
 ]
 
@@ -1265,6 +1266,7 @@ requires-dist = [
     { name = "flask", specifier = "==3.1.3" },
     { name = "flinttrade-core", editable = "packages/core/core" },
     { name = "flinttrade-data", editable = "packages/core/data" },
+    { name = "flinttrade-native", editable = "packages/core/native" },
     { name = "pydantic", specifier = "==2.14.1" },
 ]
 

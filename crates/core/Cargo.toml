@@ -18,6 +18,8 @@ time = { workspace = true }
 
 [dev-dependencies]
 implied-vol = { workspace = true }
+# The screenshot vectors hold each payload's SHA-256; tests only.
+sha2 = "=0.11.3"
 proptest = { workspace = true }
 
 [lints]

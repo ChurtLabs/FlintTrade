@@ -1,7 +1,8 @@
 """P&L Tracker: real-time tradebook P&L time series.
 
 Reads tradebook, computes realized P&L per trade, uses current LTP
-for unrealized MTM. Stores time series in DuckDB for intraday charting.
+for unrealized MTM (the figures are worked out in the Rust core). Stores
+time series in DuckDB for intraday charting.
 """
 from __future__ import annotations
 
@@ -10,6 +11,9 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+import flinttrade_native as native
+from flinttrade_native import tagged
 
 logger = logging.getLogger("flinttrade.journal.pnl_tracker")
 
@@ -139,37 +143,13 @@ class PnLTracker:
         Returns:
             The newly created :class:`PnLPoint`.
         """
-        realized = 0.0
-        trade_count = 0
-
-        for trade in trades:
-            entry = trade.get("entry_price")
-            exit_ = trade.get("exit_price")
-            qty = float(trade.get("quantity", 0))
-            action = str(trade.get("action", "BUY")).upper()
-            if entry is not None and exit_ is not None and qty > 0:
-                if action == "BUY":
-                    realized += (float(exit_) - float(entry)) * qty
-                else:
-                    realized += (float(entry) - float(exit_)) * qty
-                trade_count += 1
-
-        unrealized = 0.0
-        for pos in positions:
-            symbol = str(pos.get("symbol", ""))
-            exchange = str(pos.get("exchange", ""))
-            qty = float(pos.get("quantity", 0))
-            avg_price = float(pos.get("average_price", 0.0))
-
-            if qty == 0:
-                continue
-
-            # Try "EXCHANGE:SYMBOL" key first, fall back to bare symbol
-            ltp = ltp_map.get(f"{exchange}:{symbol}") or ltp_map.get(symbol)
-            if ltp is not None and avg_price > 0:
-                unrealized += (float(ltp) - avg_price) * qty
-
-        total = realized + unrealized
+        objects: list[Any] = []
+        trades_text, objects = tagged.encode(trades, objects)
+        positions_text, objects = tagged.encode(positions, objects)
+        ltp_text, objects = tagged.encode(ltp_map, objects)
+        realized, unrealized, total, trade_count = native.journal_tracker_snapshot(
+            trades_text, positions_text, ltp_text
+        )
         point = PnLPoint(
             timestamp=time.time(),
             realized_pnl=realized,
@@ -206,28 +186,10 @@ class PnLTracker:
             Dict with keys: ``realized``, ``unrealized``, ``total``,
             ``max_total``, ``min_total``, ``trade_count``, ``data_points``.
         """
-        if not self._series:
-            return {
-                "realized": 0.0,
-                "unrealized": 0.0,
-                "total": 0.0,
-                "max_total": 0.0,
-                "min_total": 0.0,
-                "trade_count": 0,
-                "data_points": 0,
-            }
-
-        latest = self._series[-1]
-        totals = [p.total_pnl for p in self._series]
-        return {
-            "realized": latest.realized_pnl,
-            "unrealized": latest.unrealized_pnl,
-            "total": latest.total_pnl,
-            "max_total": max(totals),
-            "min_total": min(totals),
-            "trade_count": latest.trade_count,
-            "data_points": len(self._series),
-        }
+        snapshots = [(p.realized_pnl, p.unrealized_pnl, p.total_pnl, p.trade_count) for p in self._series]
+        summary = tagged.decode(native.journal_tracker_summary(snapshots), [])
+        keys = ("realized", "unrealized", "total", "max_total", "min_total", "trade_count", "data_points")
+        return {key: summary[key] for key in keys}
 
     def reset(self) -> None:
         """Clear the in-memory time series (does not truncate DuckDB table)."""

@@ -34,6 +34,7 @@ pub mod history;
 pub mod indicators;
 pub mod instrument;
 pub mod ist;
+pub mod journal;
 pub mod link;
 pub mod options;
 pub mod orders;

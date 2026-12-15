@@ -13,7 +13,9 @@
 //! so the two can take turns on one workspace during the move.
 
 pub mod databases;
+#[cfg(feature = "duckdb")]
 pub mod duck;
+pub mod journal;
 pub mod lease;
 pub mod pyjson;
 pub mod snapshot;
@@ -22,6 +24,7 @@ pub mod vault;
 pub mod workspace;
 
 pub use databases::{Database, DatabaseError};
+#[cfg(feature = "duckdb")]
 pub use duck::{DuckDatabase, DuckdbRow, ParquetFilter};
 pub use lease::{LeaseError, WorkspaceLease};
 pub use snapshot::{Restored, Snapshot, SnapshotError, SnapshotFile, SnapshotKind};

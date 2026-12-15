@@ -1,5 +1,6 @@
 """Trade logger — records executed trades with P&L, slippage, daily summaries.
 
+The P&L, slippage and summary figures are worked out in the Rust core.
 Stores in DuckDB via StorageManager for fast analytical queries.
 Exports to CSV for external tools / regulatory reporting.
 """
@@ -10,6 +11,9 @@ import logging
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
+
+import flinttrade_native as native
+from flinttrade_native import tagged
 
 from flinttrade_core.restored_fills import is_restored_from_backup
 from flinttrade_data.storage import StorageManager
@@ -35,15 +39,11 @@ class TradeSummary:
 
     @property
     def win_rate(self) -> float:
-        if self.total_trades == 0:
-            return 0.0
-        return (self.winning_trades / self.total_trades) * 100
+        return native.journal_win_rate(self.total_trades, self.winning_trades)
 
     @property
     def avg_pnl_per_trade(self) -> float:
-        if self.total_trades == 0:
-            return 0.0
-        return self.net_pnl / self.total_trades
+        return native.journal_average_per_trade(self.net_pnl, self.total_trades)
 
 
 class TradeLogger:
@@ -99,9 +99,7 @@ class TradeLogger:
                 exit_price=exit_price,
             )
 
-        slippage = None
-        if expected_price is not None and price > 0:
-            slippage = abs(price - expected_price)
+        slippage = native.journal_slippage(price, expected_price)
 
         ts = datetime.now(IST)
 
@@ -139,9 +137,7 @@ class TradeLogger:
         For a BUY entry: pnl = (exit - entry) * qty
         For a SELL entry (short): pnl = (entry - exit) * qty
         """
-        if action.upper() == "BUY":
-            return (exit_price - entry_price) * quantity
-        return (entry_price - exit_price) * quantity
+        return native.journal_trade_pnl(action, quantity, entry_price, exit_price)
 
     def compute_daily_summary(
         self, trade_date: str, strategy: str,
@@ -158,38 +154,8 @@ class TradeLogger:
 
         trades = self._storage.get_trades_by_strategy(strategy, trade_date, trade_date)
 
-        total = len(trades)
-        winning = 0
-        losing = 0
-        gross_pnl = 0.0
-        total_fees = 0.0
-
-        # Track running P&L for drawdown calculation
-        running_pnl = 0.0
-        peak_pnl = 0.0
-        max_dd = 0.0
-
-        for t in trades:
-            pnl = t.get("pnl")
-            if pnl is not None:
-                if pnl > 0:
-                    winning += 1
-                elif pnl < 0:
-                    losing += 1
-                gross_pnl += pnl
-
-                running_pnl += pnl
-                if running_pnl > peak_pnl:
-                    peak_pnl = running_pnl
-                dd = peak_pnl - running_pnl
-                if dd > max_dd:
-                    max_dd = dd
-
-            fees = t.get("fees")
-            if fees is not None:
-                total_fees += fees
-
-        net_pnl = gross_pnl - total_fees
+        text, _ = tagged.encode([[t.get("pnl"), t.get("fees")] for t in trades])
+        total, winning, losing, gross_pnl, total_fees, net_pnl, max_dd = native.journal_day_summary(text)
 
         summary = TradeSummary(
             trade_date=d,

@@ -247,6 +247,14 @@ Phase 5 moves the historical-data package's maths into `flinttrade_core::history
 
 `free_data.py`, `bhavcopy.py`, `nse_session.py` and the OpenChart and yfinance providers are not ported, and `cache.py`, the Historify job queue, the watchlist, the master-contract status and the expiry tracker wait for the store PRs.
 
+### Trade journal
+
+Phase 5 moves the trade journal service (`packages/services/journal`) onto Rust. `flinttrade_core::journal` holds its logic: an entry's P&L and checks, the stats, the CSV export, how stored tags and times read back, the tradebook import's reading of a broker row, daily-note previews and route arguments, screenshot data URLs, order execution analytics, the P&L tracker and the trade logger's figures. Money is exact decimal arithmetic on each float's shortest text, and a time without a zone is read as IST. `flinttrade_store::journal` holds the journal's SQLite database (`trade_journal.db`, schema unchanged, DuckDB files still quarantined) and its screenshot files. `flinttrade-py` binds both, the store as `JournalStore`, built without DuckDB.
+
+`TradeJournal`, `OrderAnalytics`, `PnLTracker`, `TradeLogger` and the journal routes keep their import paths, signatures and JSON shapes and call `flinttrade_native` for all logic and storage. Python keeps the pydantic models and their validation messages, the lock, workspace and legacy-file resolution, clock reads, display text, the tracker's optional DuckDB sink and the trade logger's `StorageManager` (DuckDB, `flinttrade_data`), and the Flask routes until Phase 10. The journal only records and reads; it sends no orders.
+
+`scripts/record_core_vectors/journal.py` recorded the vectors from the Python before the cut-over: 473 cases (32 with a register row) in `journal.json` and 108 route exchanges in `routes.json` (34 with the Rust answer under the money row). `crates/core/tests/journal_vectors.rs` replays the cases in Rust, `packages/core/native/tests/test_native_journal.py` through the bindings, and `packages/services/journal/tests/test_journal_route_vectors.py` replays the routes byte for byte.
+
 ### Known-failures register
 
 | Module | What differs | Source of truth | Status |
@@ -364,6 +372,10 @@ Phase 5 moves the historical-data package's maths into `flinttrade_core::history
 | history (`history-aggregate-plain-numbers`) | `aggregate_bars`: the highs, lows and volumes must be ints, floats or bools, ints within 128 bits; anything else (a `Decimal`, a NumPy number) raises `TypeError`, and an int volume total past 128 bits `OverflowError`. Python took anything `max`, `min` and `sum` take. An int or float subclass adds as the plain number, not by its own `__add__`. The stored bars are DuckDB doubles. | The bar store's types | open (new with the historical maths port) |
 | history (`history-plain-inputs`) | The interval choices take whole minutes (Python also spelt a float minute); download bars must carry text timestamps and downloads a text interval (Python compared and sorted any objects); the normaliser lower-cases a `str` subclass key as text rather than by its own `lower()`, and an interval that is not text is never intraday. | The provider contracts (JSON text) | open (new with the historical maths port) |
 | history (`history-manifest-plain-values`) | `build_history`: the mode, conflict policy and source status are compared as text (an object equal to `"single"` that is not a `str` is refused), and a priority item that is not text never matches a source. A session span with a fraction of a second never aligns, where Python's float `total_seconds()` rounds spans past about 285 years to whole seconds; an interval past 64 bits never aligns, as in Python. | The publication contract (JSON text) | open (new with the historical maths port) |
+| journal (`journal-money-decimal`) | P&L, percentages, stats totals, the tracker, the trade logger's summary and slippage are exact decimal arithmetic on each float's shortest text; Python added and multiplied binary floats, so a figure can differ in its last bits (Python `204.50000000000273`, Rust `204.5`). A value that is not finite or does not fit a 96-bit decimal is worked in floats as before. | Exact decimal money (plan) | open (new with the journal port) |
+| journal (`journal-analytics-naive-ist`) | Order analytics read a time without a zone as IST; Python read it in the computer's own zone, so on a UTC host (the Docker image) the hour buckets moved by 5:30. | IST times (plan) | open (new with the journal port) |
+| journal (`journal-import-today-ist`) | The tradebook import's "today" (the day a row without a time is checked for duplicates on) is the IST date; Python used the computer's local date. | IST times (plan) | open (new with the journal port) |
+| journal (`journal-object-text`) | A tradebook row field holding an object only Python can turn into text (one of a caller's own classes, text with an unpaired surrogate) reads as a `TypeError`, so the row is skipped as malformed; Python wrote the object with `str()`. Rows that arrive as JSON cannot hold such objects. | Fail closed | open (new with the journal port) |
 
 ## Golden contracts
 

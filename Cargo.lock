@@ -783,6 +783,7 @@ dependencies = [
  "rust_decimal",
  "serde",
  "serde_json",
+ "sha2",
  "time",
 ]
 
@@ -836,6 +837,7 @@ name = "flinttrade-py"
 version = "0.0.0"
 dependencies = [
  "flinttrade-core",
+ "flinttrade-store",
  "pyo3",
  "serde",
  "serde_json",
@@ -851,6 +853,7 @@ dependencies = [
  "cbc",
  "clap",
  "duckdb",
+ "flinttrade-core",
  "getrandom 0.4.4",
  "hmac",
  "pbkdf2",
