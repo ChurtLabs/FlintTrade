@@ -23,6 +23,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 
+from flinttrade_native.chain import chain_oi_walls, chain_top_gamma
 from flinttrade_native.options import options_gamma_exposure
 
 from .option_chain import OptionChainSnapshot
@@ -109,28 +110,17 @@ def _detect_oi_walls(
     Returns:
         List of OIWall entries sorted by OI descending.
     """
+    strikes = snapshot.strikes
     walls: list[OIWall] = []
-
-    sorted_ce = sorted(snapshot.strikes, key=lambda s: s.ce_oi, reverse=True)
-    for s in sorted_ce[:n]:
-        if s.ce_oi > 0:
-            walls.append(OIWall(
-                strike_price=s.strike_price,
-                option_type="CE",
-                oi=s.ce_oi,
-                gex=0.0,
-            ))
-
-    sorted_pe = sorted(snapshot.strikes, key=lambda s: s.pe_oi, reverse=True)
-    for s in sorted_pe[:n]:
-        if s.pe_oi > 0:
-            walls.append(OIWall(
-                strike_price=s.strike_price,
-                option_type="PE",
-                oi=s.pe_oi,
-                gex=0.0,
-            ))
-
+    for wall in chain_oi_walls(strikes, n):
+        s = strikes[wall["index"]]
+        kind = wall["option_type"]
+        walls.append(OIWall(
+            strike_price=s.strike_price,
+            option_type=kind,
+            oi=s.ce_oi if kind == "CE" else s.pe_oi,
+            gex=0.0,
+        ))
     return walls
 
 
@@ -190,7 +180,7 @@ def calculate_gex(
     ]
 
     # Top 5 gamma strikes by absolute net GEX
-    top_gamma = sorted(gex_strikes, key=lambda g: abs(g.net_gex or 0.0), reverse=True)[:5]
+    top_gamma = [gex_strikes[i] for i in chain_top_gamma([g.net_gex for g in gex_strikes], 5)]
 
     return GEXResult(
         strikes=gex_strikes,

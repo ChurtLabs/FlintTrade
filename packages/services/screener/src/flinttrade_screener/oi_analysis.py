@@ -1,7 +1,9 @@
 """Open Interest analysis — PCR, Max Pain, OI change, support/resistance, OI spurt.
 
 All functions operate on OptionChainSnapshot from option_chain.py — no direct
-API calls. The option_chain module handles fetching.
+API calls. The option_chain module handles fetching. The maths runs in the
+native core (``flinttrade_core::options::chain::positioning`` and
+``flinttrade_core::options::oi``); this module builds the screener's results.
 """
 
 from __future__ import annotations
@@ -9,6 +11,13 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 
+from flinttrade_native.chain import (
+    chain_oi_change,
+    chain_oi_spurt,
+    chain_pcr,
+    chain_support_resistance,
+    chain_top_oi_strikes,
+)
 from flinttrade_native.options import options_max_pain
 
 from .option_chain import OptionChainSnapshot, StrikeData
@@ -143,21 +152,14 @@ class OIAnalysis:
     @staticmethod
     def pcr(snapshot: OptionChainSnapshot) -> PCRResult:
         """Calculate Put-Call Ratio from the option chain."""
-        total_ce_oi = snapshot.total_ce_oi
-        total_pe_oi = snapshot.total_pe_oi
-        total_ce_vol = snapshot.total_ce_volume
-        total_pe_vol = snapshot.total_pe_volume
-
-        pcr_oi = total_pe_oi / total_ce_oi if total_ce_oi > 0 else None
-        pcr_vol = total_pe_vol / total_ce_vol if total_ce_vol > 0 else None
-
+        pcr = chain_pcr(snapshot.strikes)
         return PCRResult(
-            pcr_oi=pcr_oi,
-            pcr_volume=pcr_vol,
-            total_ce_oi=total_ce_oi,
-            total_pe_oi=total_pe_oi,
-            total_ce_volume=total_ce_vol,
-            total_pe_volume=total_pe_vol,
+            pcr_oi=pcr["pcr_oi"],
+            pcr_volume=pcr["pcr_volume"],
+            total_ce_oi=pcr["total_ce_oi"],
+            total_pe_oi=pcr["total_pe_oi"],
+            total_ce_volume=pcr["total_ce_volume"],
+            total_pe_volume=pcr["total_pe_volume"],
         )
 
     # ------------------------------------------------------------------
@@ -209,29 +211,18 @@ class OIAnalysis:
         previous: OptionChainSnapshot,
     ) -> list[OIChangeEntry]:
         """Compare two snapshots to find OI changes per strike."""
-        prev_map: dict[float, StrikeData] = {
-            s.strike_price: s for s in previous.strikes
-        }
-        changes: list[OIChangeEntry] = []
-
-        for s in current.strikes:
-            prev = prev_map.get(s.strike_price)
-            prev_ce_oi = prev.ce_oi if prev else None
-            prev_pe_oi = prev.pe_oi if prev else None
-            ce_oi_change = s.ce_oi - prev.ce_oi if prev else None
-            pe_oi_change = s.pe_oi - prev.pe_oi if prev else None
-
-            changes.append(OIChangeEntry(
-                strike_price=s.strike_price,
-                ce_oi=s.ce_oi,
-                ce_oi_prev=prev_ce_oi,
-                ce_oi_change=ce_oi_change,
-                pe_oi=s.pe_oi,
-                pe_oi_prev=prev_pe_oi,
-                pe_oi_change=pe_oi_change,
-            ))
-
-        return changes
+        return [
+            OIChangeEntry(
+                strike_price=c["strike"],
+                ce_oi=c["ce_oi"],
+                ce_oi_prev=c["ce_oi_prev"],
+                ce_oi_change=c["ce_oi_change"],
+                pe_oi=c["pe_oi"],
+                pe_oi_prev=c["pe_oi_prev"],
+                pe_oi_change=c["pe_oi_change"],
+            )
+            for c in chain_oi_change(current.strikes, previous.strikes)
+        ]
 
     # ------------------------------------------------------------------
     # Support / Resistance from OI
@@ -244,20 +235,7 @@ class OIAnalysis:
         Highest Call OI strike → Resistance (writers expect price won't go above)
         Highest Put OI strike → Support (writers expect price won't go below)
         """
-        if not snapshot.strikes:
-            return SupportResistance()
-
-        ce_candidates = [strike for strike in snapshot.strikes if strike.ce_oi > 0]
-        pe_candidates = [strike for strike in snapshot.strikes if strike.pe_oi > 0]
-        max_ce = max(ce_candidates, key=lambda s: s.ce_oi) if ce_candidates else None
-        max_pe = max(pe_candidates, key=lambda s: s.pe_oi) if pe_candidates else None
-
-        return SupportResistance(
-            resistance_strike=max_ce.strike_price if max_ce else None,
-            resistance_oi=max_ce.ce_oi if max_ce else None,
-            support_strike=max_pe.strike_price if max_pe else None,
-            support_oi=max_pe.pe_oi if max_pe else None,
-        )
+        return SupportResistance(**chain_support_resistance(snapshot.strikes))
 
     # ------------------------------------------------------------------
     # OI Spurt Detection
@@ -274,41 +252,16 @@ class OIAnalysis:
         Args:
             threshold_pct: minimum OI change % to flag (default 20%).
         """
-        prev_map = {s.strike_price: s for s in previous.strikes}
-        spurts: list[OISpurtEntry] = []
-
-        for s in current.strikes:
-            prev = prev_map.get(s.strike_price)
-            if not prev:
-                continue
-
-            # CE OI spurt
-            if prev.ce_oi > 0:
-                ce_change = s.ce_oi - prev.ce_oi
-                ce_pct = (ce_change / prev.ce_oi) * 100
-                if abs(ce_pct) >= threshold_pct:
-                    spurts.append(OISpurtEntry(
-                        strike_price=s.strike_price,
-                        option_type="CE",
-                        oi=s.ce_oi,
-                        oi_change=ce_change,
-                        change_pct=ce_pct,
-                    ))
-
-            # PE OI spurt
-            if prev.pe_oi > 0:
-                pe_change = s.pe_oi - prev.pe_oi
-                pe_pct = (pe_change / prev.pe_oi) * 100
-                if abs(pe_pct) >= threshold_pct:
-                    spurts.append(OISpurtEntry(
-                        strike_price=s.strike_price,
-                        option_type="PE",
-                        oi=s.pe_oi,
-                        oi_change=pe_change,
-                        change_pct=pe_pct,
-                    ))
-
-        return sorted(spurts, key=lambda x: abs(x.change_pct), reverse=True)
+        return [
+            OISpurtEntry(
+                strike_price=s["strike"],
+                option_type=s["option_type"],
+                oi=s["oi"],
+                oi_change=s["oi_change"],
+                change_pct=s["change_pct"],
+            )
+            for s in chain_oi_spurt(current.strikes, previous.strikes, threshold_pct)
+        ]
 
     # ------------------------------------------------------------------
     # Multi-strike comparison
@@ -320,9 +273,9 @@ class OIAnalysis:
         n: int = 5,
     ) -> dict[str, list[StrikeData]]:
         """Get top N strikes by OI for both CE and PE."""
-        sorted_ce = sorted(snapshot.strikes, key=lambda s: s.ce_oi, reverse=True)
-        sorted_pe = sorted(snapshot.strikes, key=lambda s: s.pe_oi, reverse=True)
+        strikes = snapshot.strikes
+        top = chain_top_oi_strikes(strikes, n)
         return {
-            "top_ce_oi": sorted_ce[:n],
-            "top_pe_oi": sorted_pe[:n],
+            "top_ce_oi": [strikes[i] for i in top["top_ce"]],
+            "top_pe_oi": [strikes[i] for i in top["top_pe"]],
         }

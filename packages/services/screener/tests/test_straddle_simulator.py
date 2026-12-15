@@ -12,7 +12,6 @@ from flinttrade_screener.straddle_simulator import (
     simulate_iron_condor,
     simulate_iron_butterfly,
     straddle_pnl_curve,
-    _short_straddle_pnl_at_expiry,
 )
 
 
@@ -301,21 +300,22 @@ class TestStraddlePnlCurve:
 
 
 # ---------------------------------------------------------------------------
-# _short_straddle_pnl_at_expiry (private helper — sanity checks)
+# P&L at a settlement price (the private _short_straddle_pnl_at_expiry helper
+# moved to the native core; its checks now read loss_at_plus_n)
 # ---------------------------------------------------------------------------
 
 
 class TestShortStraddlePnlAtExpiry:
     def test_at_strike_full_profit(self) -> None:
-        pnl = _short_straddle_pnl_at_expiry(
-            spot=24000, strike=24000, call_premium=180, put_premium=175, lot_size=75
+        r = simulate_short_straddle(
+            spot=24000, strike=24000, call_premium=180, put_premium=175, lot_size=75, adjustment_points=0
         )
-        assert pnl == (180 + 175) * 75
+        assert r["loss_at_plus_n"] == (180 + 175) * 75
 
     def test_far_otm_call_side(self) -> None:
         """Spot at strike + 500: call buyer exercises, put expires."""
-        pnl = _short_straddle_pnl_at_expiry(
-            spot=24500, strike=24000, call_premium=180, put_premium=175, lot_size=75
+        r = simulate_short_straddle(
+            spot=24000, strike=24000, call_premium=180, put_premium=175, lot_size=75, adjustment_points=500
         )
         expected = ((180 + 175) - 500) * 75
-        assert abs(pnl - expected) < 0.01
+        assert abs(r["loss_at_plus_n"] - expected) < 0.01

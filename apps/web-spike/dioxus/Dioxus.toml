@@ -1,0 +1,8 @@
+[application]
+name = "web-spike-dioxus"
+
+[web.app]
+title = "FlintTrade web spike (Dioxus)"
+
+[web.watcher]
+watch_path = ["src", "../shared", "../demo/src"]
