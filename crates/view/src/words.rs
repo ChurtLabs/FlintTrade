@@ -287,6 +287,33 @@ pub mod desk {
     /// The order panel's footnote in Demo.
     pub const DEMO_FILLS_NOTE: &str =
         "Fills are simulated in this window only. Nothing is sent anywhere.";
+    /// The lock screen's heading.
+    pub const LOCKED_TITLE: &str = "Desk locked";
+    /// Asks for the PIN on the lock screen.
+    pub const PIN_PROMPT: &str = "Enter your 6-digit PIN to unlock the desk.";
+    /// The masked PIN boxes' name for screen readers.
+    pub const PIN: &str = "PIN";
+    /// The button that checks the PIN.
+    pub const UNLOCK: &str = "Unlock";
+    /// Locks the desk now, in the top bar and the View menu.
+    pub const LOCK: &str = "Lock";
+    /// The Lock button's tooltip.
+    pub const LOCK_DETAIL: &str =
+        "Locks the desk until your PIN is entered. It also locks itself when left idle.";
+    /// Shown while the PIN is being checked.
+    pub const PIN_CHECKING: &str = "Checking the PIN…";
+    /// A PIN that did not match.
+    pub const PIN_WRONG: &str = "That PIN is not right. Try again.";
+    /// Too many wrong tries; the time it lifts follows, as `10:42:07 IST`.
+    pub const PIN_LOCKED_OUT: &str = "Too many wrong tries. You can try again at";
+    /// Under the PIN boxes: the PIN and the lockout are FlintTrade's own.
+    pub const PIN_SHARED_NOTE: &str = "This is the PIN you set in FlintTrade. \
+        Wrong PINs and passwords there and here count towards the same lockout.";
+    /// The account database could not be read, so the desk cannot be unlocked.
+    pub const PIN_UNREADABLE: &str = "The desk could not read your PIN from the workspace, \
+        so it stays locked. Close the desk and check the workspace.";
+    /// The top bar, when the workspace has no PIN and the desk opens unlocked.
+    pub const NOT_PIN_LOCKED: &str = "No PIN lock";
 }
 
 #[cfg(test)]
@@ -355,6 +382,18 @@ mod tests {
             desk::SOLD,
             desk::AT,
             desk::DEMO_FILLS_NOTE,
+            desk::LOCKED_TITLE,
+            desk::PIN_PROMPT,
+            desk::PIN,
+            desk::UNLOCK,
+            desk::LOCK,
+            desk::LOCK_DETAIL,
+            desk::PIN_CHECKING,
+            desk::PIN_WRONG,
+            desk::PIN_LOCKED_OUT,
+            desk::PIN_SHARED_NOTE,
+            desk::PIN_UNREADABLE,
+            desk::NOT_PIN_LOCKED,
             glossary::OI,
             glossary::DELTA,
             glossary::AVERAGE_PRICE,
@@ -381,6 +420,34 @@ mod tests {
         // The way back to the newest candle must not read as the Live mode.
         assert_ne!(desk::LATEST, mode(Mode::Live));
         assert!(desk::DEMO_FILLS_NOTE.ends_with('.'));
+    }
+
+    #[test]
+    fn pin_lock_words_read_as_one_set() {
+        // Full sentences end with a full stop; the lockout line is followed
+        // by a time, so it does not.
+        for sentence in [
+            desk::PIN_PROMPT,
+            desk::LOCK_DETAIL,
+            desk::PIN_WRONG,
+            desk::PIN_SHARED_NOTE,
+            desk::PIN_UNREADABLE,
+        ] {
+            assert!(sentence.ends_with('.'), "{sentence}");
+        }
+        assert!(!desk::PIN_LOCKED_OUT.ends_with('.'));
+        assert!(desk::PIN_PROMPT.contains("6-digit"));
+        // Lock and Unlock are different buttons, and neither reads as a mode.
+        assert_ne!(desk::LOCK, desk::UNLOCK);
+        for word in [desk::LOCK, desk::UNLOCK, desk::NOT_PIN_LOCKED] {
+            for &value in Mode::ALL {
+                assert_ne!(word, mode(value));
+            }
+        }
+        // The top bar's word is short enough to sit beside the other chips.
+        assert!(desk::NOT_PIN_LOCKED.chars().count() <= 16);
+        // "towards", not "toward".
+        assert!(desk::PIN_SHARED_NOTE.contains("towards"));
     }
 
     #[test]

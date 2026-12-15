@@ -1,6 +1,8 @@
 //! The top bar: the app's name, the Mode chip (always Demo here), the Live
 //! lock, whether the market is open, the feed and the IST clock, with the
-//! View menu for the theme and the text size.
+//! View menu for the theme and the text size. With a PIN it has a Lock
+//! button (also in the View menu); without one it says the desk is not
+//! locked by a PIN.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -18,9 +20,13 @@ use gpui_kit::component::{
     h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
 };
-use gpui_kit::*;
+use gpui_kit::{prelude::FluentBuilder as _, *};
 
-use crate::{demo::MODE, look::Appearance};
+use crate::{
+    demo::MODE,
+    lock::{DeskLock, LockDesk},
+    look::Appearance,
+};
 
 /// The Live lock stays shut: this desk cannot place a Live order.
 const LIVE_OPEN: bool = false;
@@ -46,12 +52,18 @@ pub fn model(at: IstDateTime) -> TopBar {
 /// The top bar.
 pub struct TopBarView {
     appearance: Entity<Appearance>,
+    desk_lock: Entity<DeskLock>,
     _clock: Task<()>,
+    _lock: Subscription,
 }
 
 impl TopBarView {
     /// A top bar that repaints every second for the clock.
-    pub fn new(appearance: Entity<Appearance>, cx: &mut Context<'_, Self>) -> Self {
+    pub fn new(
+        appearance: Entity<Appearance>,
+        desk_lock: Entity<DeskLock>,
+        cx: &mut Context<'_, Self>,
+    ) -> Self {
         let clock = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
@@ -62,9 +74,12 @@ impl TopBarView {
                 }
             }
         });
+        let on_lock = cx.observe(&desk_lock, |_, _, cx| cx.notify());
         Self {
             appearance,
+            desk_lock,
             _clock: clock,
+            _lock: on_lock,
         }
     }
 }
@@ -77,6 +92,9 @@ impl Render for TopBarView {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let handle = self.appearance.clone();
+        let has_pin = self.desk_lock.read(cx).has_pin();
+        let desk_lock = self.desk_lock.clone();
+        let menu_lock = self.desk_lock.clone();
         let quiet = |text: String| div().text_xs().text_color(muted).child(text);
 
         h_flex()
@@ -109,6 +127,9 @@ impl Render for TopBarView {
             .child(quiet(bar.live_lock))
             .child(quiet(bar.market))
             .child(quiet(bar.feed))
+            .when(!has_pin, |this| {
+                this.child(quiet(desk::NOT_PIN_LOCKED.into()))
+            })
             .child(div().flex_1())
             .child(
                 div()
@@ -116,6 +137,16 @@ impl Render for TopBarView {
                     .text_color(theme.foreground)
                     .child(bar.clock),
             )
+            .when(has_pin, |this| {
+                this.child(
+                    Button::new("lock")
+                        .label(desk::LOCK)
+                        .xsmall()
+                        .ghost()
+                        .tooltip(desk::LOCK_DETAIL)
+                        .on_click(move |_, _, cx| desk_lock.update(cx, |l, cx| l.lock(cx))),
+                )
+            })
             .child(
                 Button::new("view-menu")
                     .label(desk::VIEW_MENU)
@@ -148,6 +179,17 @@ impl Render for TopBarView {
                                             a.look.text_size = size;
                                             cx.notify();
                                         });
+                                    }),
+                            );
+                        }
+                        if has_pin {
+                            let menu_lock = menu_lock.clone();
+                            // The action shows the shortcut beside the item.
+                            menu = menu.separator().item(
+                                PopupMenuItem::new(desk::LOCK)
+                                    .action(Box::new(LockDesk))
+                                    .on_click(move |_, _, cx| {
+                                        menu_lock.update(cx, |l, cx| l.lock(cx));
                                     }),
                             );
                         }
