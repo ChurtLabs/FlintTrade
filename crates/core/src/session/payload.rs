@@ -945,9 +945,9 @@ mod tests {
     fn iso_times_read_as_python_reads_them() {
         for (text, ok) in [
             ("09:15", true),
-            ("0915", true),
+            ("0930", true),
             ("09", true),
-            ("T0915", true),
+            ("T0930", true),
             ("09:15:30,5", true),
             ("09:15:30+05:30:15.5", true),
             ("24:00", true),
