@@ -121,6 +121,8 @@ progress.md
 qa-*.png
 # Root apps/ holds Rust apps only; anything else there is scratch.
 /apps/*
+!/apps/desk/
+/apps/desk/target/
 !/apps/desk-spike/
 /apps/desk-spike/target/
 /target/

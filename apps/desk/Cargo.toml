@@ -1,0 +1,41 @@
+# The native desk. It keeps its own lock and toolchain file, outside the root
+# workspace, so GPUI never enters the root workspace's CI lanes. See README.md.
+[workspace]
+resolver = "3"
+members = ["ui", "desk"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100.1"
+license = "AGPL-3.0-only"
+publish = false
+
+[workspace.dependencies]
+flinttrade-core = { path = "../../crates/core" }
+flinttrade-view = { path = "../../crates/view" }
+flinttrade-ui = { path = "ui" }
+gpui-kit = "0.13.0"
+# The same pins as the root workspace, so the shared crates build the same.
+rust_decimal = { version = "=1.43.0", default-features = false, features = ["serde-with-str", "std"] }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = { version = "=1.0.157", features = ["float_roundtrip"] }
+time = { version = "=0.3.55", default-features = false, features = ["std", "serde", "macros", "parsing", "formatting"] }
+
+# The same lints as the root workspace.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+rust_2018_idioms = { level = "deny", priority = -1 }
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+print_stdout = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

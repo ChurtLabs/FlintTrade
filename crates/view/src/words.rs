@@ -206,6 +206,14 @@ pub mod glossary {
     pub const EXPIRY: &str = "Expiry";
     /// Futures price less spot.
     pub const BASIS: &str = "Basis";
+    /// Open interest, where a column is narrow.
+    pub const OI: &str = "OI";
+    /// An option's delta.
+    pub const DELTA: &str = "Delta";
+    /// The average price of an open position.
+    pub const AVERAGE_PRICE: &str = "Avg";
+    /// The net quantity of a position, signed.
+    pub const NET_POSITION: &str = "Net";
 }
 
 /// Words for the top bar.
@@ -238,6 +246,47 @@ pub mod orders {
     pub const PLACE: &str = "Place order";
     /// The button that backs out.
     pub const CANCEL: &str = "Cancel";
+}
+
+/// Words for the native desk: its window, panels and menus.
+pub mod desk {
+    /// The app's name, in the window title.
+    pub const APP_NAME: &str = "FlintTrade";
+    /// The made-up instrument Demo trades.
+    pub const DEMO_INSTRUMENT: &str = "NIFTY FUT (made-up)";
+    /// The chart panel's tab.
+    pub const CHART: &str = "Chart";
+    /// The scalper's order panel's tab.
+    pub const SCALPER: &str = "Scalper";
+    /// The top bar's menu for the look of the desk.
+    pub const VIEW_MENU: &str = "View";
+    /// The heading over the colour themes in the View menu.
+    pub const THEME: &str = "Theme";
+    /// The heading over the text sizes in the View menu.
+    pub const TEXT_SIZE: &str = "Text size";
+    /// The chart tool that drags the chart.
+    pub const TOOL_PAN: &str = "Pan";
+    /// The chart tool that draws a line between two points.
+    pub const TOOL_TREND_LINE: &str = "Trend line";
+    /// The chart tool that draws a line across at one price.
+    pub const TOOL_HORIZONTAL_LINE: &str = "Horizontal line";
+    /// Removes every drawing from the chart.
+    pub const CLEAR_DRAWINGS: &str = "Clear drawings";
+    /// Scrolls the chart back to the newest candle.
+    pub const LATEST: &str = "Latest";
+    /// Frames drawn per second, beside the chart's tools.
+    pub const FRAMES_PER_SECOND: &str = "fps";
+    /// Closes the open position at the market.
+    pub const CLOSE_POSITION: &str = "Close position";
+    /// A buy that filled, in the fills list.
+    pub const BOUGHT: &str = "Bought";
+    /// A sell that filled, in the fills list.
+    pub const SOLD: &str = "Sold";
+    /// Joins a fill's quantity to its price: `Bought 75 at ₹24,010.05`.
+    pub const AT: &str = "at";
+    /// The order panel's footnote in Demo.
+    pub const DEMO_FILLS_NOTE: &str =
+        "Fills are simulated in this window only. Nothing is sent anywhere.";
 }
 
 #[cfg(test)]
@@ -283,6 +332,55 @@ mod tests {
         for &value in OptionKind::ALL {
             assert_eq!(option_kind(value), value.code());
         }
+    }
+
+    #[test]
+    fn desk_words_are_set_and_spelt_the_indian_english_way() {
+        let all = [
+            desk::APP_NAME,
+            desk::DEMO_INSTRUMENT,
+            desk::CHART,
+            desk::SCALPER,
+            desk::VIEW_MENU,
+            desk::THEME,
+            desk::TEXT_SIZE,
+            desk::TOOL_PAN,
+            desk::TOOL_TREND_LINE,
+            desk::TOOL_HORIZONTAL_LINE,
+            desk::CLEAR_DRAWINGS,
+            desk::LATEST,
+            desk::FRAMES_PER_SECOND,
+            desk::CLOSE_POSITION,
+            desk::BOUGHT,
+            desk::SOLD,
+            desk::AT,
+            desk::DEMO_FILLS_NOTE,
+            glossary::OI,
+            glossary::DELTA,
+            glossary::AVERAGE_PRICE,
+            glossary::NET_POSITION,
+        ];
+        for word in all {
+            assert!(!word.is_empty());
+            assert_eq!(word, word.trim());
+            for american in ["color", "center", "behavior", "canceled", "gray"] {
+                assert!(!word.to_lowercase().contains(american), "{word}");
+            }
+        }
+        let tools = [
+            desk::TOOL_PAN,
+            desk::TOOL_TREND_LINE,
+            desk::TOOL_HORIZONTAL_LINE,
+        ];
+        assert!(
+            tools
+                .iter()
+                .enumerate()
+                .all(|(i, a)| !tools[i + 1..].contains(a))
+        );
+        // The way back to the newest candle must not read as the Live mode.
+        assert_ne!(desk::LATEST, mode(Mode::Live));
+        assert!(desk::DEMO_FILLS_NOTE.ends_with('.'));
     }
 
     #[test]
