@@ -1,11 +1,13 @@
 //! The Settings window: one window, with the desk's app-wide settings in
-//! four sections.
+//! five sections.
 //!
 //! - **Appearance:** the theme, the text size, the typefaces for interface
 //!   text and for numbers, and the link colour. A change applies to the
 //!   main window at once and is saved to the look file.
-//! - **Shortcuts:** every keyboard shortcut, read from the same table the
-//!   key bindings are made from ([`crate::shortcuts::SHORTCUTS`]).
+//! - **Shortcuts:** the scalper hotkeys' switch (off until turned on), and
+//!   every keyboard shortcut, read from the same table the key bindings are
+//!   made from ([`crate::shortcuts::SHORTCUTS`]).
+//! - **Sounds:** the sounds' switch, and a preview of each sound.
 //! - **Logs:** where the desk writes its log, with Copy path and Open
 //!   folder, and the idle lock as it stands.
 //! - **PIN lock:** how long the desk waits without input before it locks.
@@ -27,6 +29,7 @@ use crate::{
     logbook,
     settings::{Look, Prefs, clamp_idle_minutes},
     shortcuts::{self, CloseSettings, SETTINGS_CONTEXT},
+    sound::Cue,
 };
 
 /// The Settings sections, in the order the window lists them.
@@ -34,8 +37,10 @@ use crate::{
 pub enum Section {
     /// Theme, text size, typefaces and link colour.
     Appearance,
-    /// The keyboard shortcuts.
+    /// The scalper hotkeys and the keyboard shortcuts.
     Shortcuts,
+    /// The sounds.
+    Sounds,
     /// The log file.
     Logs,
     /// The idle lock.
@@ -44,7 +49,13 @@ pub enum Section {
 
 impl Section {
     /// Every section.
-    pub const ALL: [Self; 4] = [Self::Appearance, Self::Shortcuts, Self::Logs, Self::PinLock];
+    pub const ALL: [Self; 5] = [
+        Self::Appearance,
+        Self::Shortcuts,
+        Self::Sounds,
+        Self::Logs,
+        Self::PinLock,
+    ];
 
     /// The section's name.
     #[must_use]
@@ -52,6 +63,7 @@ impl Section {
         match self {
             Self::Appearance => desk::APPEARANCE,
             Self::Shortcuts => desk::SHORTCUTS,
+            Self::Sounds => desk::SOUNDS,
             Self::Logs => desk::LOGS,
             Self::PinLock => desk::PIN_LOCK,
         }
@@ -232,8 +244,20 @@ impl SettingsView {
             .text_color(theme.muted_foreground)
             .child(div().w(px(180.)).child(desk::KEYS))
             .child(div().flex_1().child(desk::ACTION));
+        let hotkeys = self.desk.read(cx).prefs.scalper_hotkeys;
         v_flex()
-            .gap_2()
+            .gap_4()
+            .child(field(
+                desk::SCALPER_HOTKEYS,
+                v_flex()
+                    .gap_1p5()
+                    .child(self.switch("scalper-hotkeys", hotkeys, |prefs, on| Prefs {
+                        scalper_hotkeys: on,
+                        ..prefs
+                    }))
+                    .child(note(desk::SCALPER_HOTKEYS_DETAIL, cx)),
+                cx,
+            ))
             .child(v_flex().id("shortcut-list").child(head).children(
                 shortcuts::SHORTCUTS.iter().map(|s| {
                     h_flex()
@@ -256,6 +280,73 @@ impl SettingsView {
                 }),
             ))
             .child(note(desk::SHORTCUTS_DETAIL, cx))
+    }
+
+    /// An On and Off pair for one of the desk's settings: `set` gives the
+    /// settings with it on or off.
+    fn switch(
+        &self,
+        id: &'static str,
+        on: bool,
+        set: fn(Prefs, bool) -> Prefs,
+    ) -> impl IntoElement {
+        h_flex()
+            .gap_1p5()
+            .children(
+                [(true, desk::ON), (false, desk::OFF)]
+                    .into_iter()
+                    .map(|(value, label)| {
+                        let desk = self.desk.clone();
+                        Button::new((id, usize::from(value)))
+                            .small()
+                            .when(value == on, |b| b.primary())
+                            .when(value != on, |b| b.outline())
+                            .selected(value == on)
+                            .label(label)
+                            .on_click(move |_, _, cx| {
+                                desk.update(cx, |d, cx| {
+                                    let next = set(d.prefs, value);
+                                    d.set_prefs(next, cx);
+                                });
+                            })
+                    }),
+            )
+    }
+
+    fn sounds(&self, cx: &App) -> impl IntoElement {
+        let d = self.desk.read(cx);
+        let on = d.prefs.sounds;
+        let available = d.sounds_available();
+        let previews = h_flex()
+            .flex_wrap()
+            .gap_1p5()
+            .children(Cue::ALL.iter().enumerate().map(|(i, &cue)| {
+                let desk = self.desk.clone();
+                Button::new(("sound-preview", i))
+                    .small()
+                    .outline()
+                    .label(cue.name())
+                    .tooltip(desk::SOUND_PREVIEW)
+                    .disabled(!available)
+                    .on_click(move |_, _, cx| desk.read(cx).preview(cue))
+            }));
+        v_flex()
+            .gap_4()
+            .child(field(
+                desk::SOUND_EFFECTS,
+                v_flex()
+                    .gap_1p5()
+                    .child(self.switch("sounds", on, |prefs, on| Prefs {
+                        sounds: on,
+                        ..prefs
+                    }))
+                    .child(note(desk::SOUNDS_DETAIL, cx))
+                    .when(!available, |this| {
+                        this.child(note(desk::SOUNDS_UNAVAILABLE, cx))
+                    }),
+                cx,
+            ))
+            .child(field(desk::SOUND_PREVIEW, previews, cx))
     }
 
     fn logs(&self, cx: &mut Context<'_, Self>) -> impl IntoElement {
@@ -357,6 +448,7 @@ impl SettingsView {
                         d.set_prefs(
                             Prefs {
                                 idle_lock_minutes: next,
+                                ..prefs
                             },
                             cx,
                         );
@@ -376,6 +468,7 @@ impl SettingsView {
                         d.set_prefs(
                             Prefs {
                                 idle_lock_minutes: m,
+                                ..prefs
                             },
                             cx,
                         );
@@ -463,6 +556,7 @@ impl Render for SettingsView {
         let body: AnyElement = match self.section {
             Section::Appearance => self.appearance(cx).into_any_element(),
             Section::Shortcuts => self.shortcuts(cx).into_any_element(),
+            Section::Sounds => self.sounds(cx).into_any_element(),
             Section::Logs => self.logs(cx).into_any_element(),
             Section::PinLock => self.pin_lock(cx).into_any_element(),
         };
@@ -511,6 +605,7 @@ mod tests {
                 .all(|(i, a)| !names[i + 1..].contains(a))
         );
         assert_eq!(names[0], desk::APPEARANCE);
+        assert!(names.contains(&desk::SOUNDS));
     }
 
     #[::core::prelude::v1::test]

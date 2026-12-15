@@ -1,8 +1,8 @@
 //! The desk as one running app: what lives as long as the process, not as
 //! long as a window.
 //!
-//! [`Desk`] holds the made-up market, the Demo account, the look, the PIN
-//! lock, the settings and the tray. The main window ([`Workspace`]) and the
+//! [`Desk`] holds the made-up market, the Demo account, the link colours,
+//! the look, the PIN lock, the settings, the sounds and the tray. The main window ([`Workspace`]) and the
 //! Settings window ([`SettingsView`]) are views onto it, so closing the main
 //! window to the tray keeps the market running and the Demo position open,
 //! and **Show desk** opens a new window on the same state, with the saved
@@ -27,25 +27,30 @@ use gpui_kit::component::dock::{PanelInfo, panel_handle, register_panel};
 use gpui_kit::*;
 
 use crate::{
-    demo::{Account, MODE},
+    demo::MODE,
     gpu::GpuCheck,
+    instrument::{LinkBus, Links},
     lock::{DeskLock, Guard, IDLE_CHECK},
     logbook,
     look::{self, Appearance},
     market::Market,
     options::Options,
+    order_gate::Account,
     panels::{
         SaveRequest,
         chain::{self, ChainPanel},
         chart::{self, ChartPanel},
-        order::{self, OrderPanel},
+        coming::ComingPanel,
+        scalper::{self, ScalperPanel},
     },
     settings::{self, Look, Prefs},
     settings_window::SettingsView,
     shortcuts::{self, LockDesk, OpenSettings, QuitDesk},
+    sound::{self, Cue, SoundOut},
     stats::FrameStats,
     top_bar,
     tray::{self, Tray, TrayCommand},
+    widgets::COMING_PANEL,
     workspace::Workspace,
 };
 
@@ -77,6 +82,8 @@ pub struct Desk {
     pub market: Entity<Market>,
     /// The Demo account.
     pub account: Entity<Account>,
+    /// What each link colour follows.
+    pub links: Entity<LinkBus>,
     /// The look and the day's result.
     pub appearance: Entity<Appearance>,
     /// Whether the desk is locked.
@@ -85,8 +92,13 @@ pub struct Desk {
     pub stats: Entity<FrameStats>,
     /// Asks for the layout to be saved.
     pub save: Entity<SaveRequest>,
-    /// The idle lock.
+    /// The idle lock, the scalper hotkeys and the sounds switch.
     pub prefs: Prefs,
+    /// Where the sounds are played.
+    sound: Box<dyn SoundOut>,
+    /// Whether the desk was locked when last looked at, to play the start
+    /// sound on unlocking.
+    was_locked: bool,
     /// The last key press, click, scroll or pointer move, for the idle lock.
     pub last_input: Rc<Cell<Instant>>,
     /// What the graphics check found, once the main window is open.
@@ -147,6 +159,9 @@ impl Desk {
             d._subs.push(closed);
             d.start_tray(cx);
             d.show_main(cx);
+            if !d.was_locked {
+                d.play(Cue::Start);
+            }
         });
     }
 
@@ -154,6 +169,9 @@ impl Desk {
         let today = top_bar::now().date();
         let market = cx.new(|cx| Market::new(options.seed, today, options.tick, cx));
         let account = cx.new(|_| Account::default());
+        let links = cx.new(|_| LinkBus {
+            links: Links::default(),
+        });
         let look = settings::read_look(&options.layout);
         let prefs = settings::read_prefs(&options.layout);
         let initial = Appearance {
@@ -170,10 +188,13 @@ impl Desk {
             let now = *appearance.read(cx);
             this.apply(now, cx);
         });
-        // The day's result tints the P&L theme, so follow the book and the price.
+        // The day's result tints the P&L theme, so follow the books and the
+        // prices.
         let day_of = |market: &Entity<Market>, account: &Entity<Account>, cx: &App| {
-            let ltp = flinttrade_ui::chart::decimal(market.read(cx).feed.ltp);
-            account.read(cx).book.day_result(ltp)
+            let feed = &market.read(cx).feed;
+            account
+                .read(cx)
+                .day_result(|i| flinttrade_ui::chart::decimal(feed.price(i)))
         };
         let on_tick = {
             let account = account.clone();
@@ -190,9 +211,14 @@ impl Desk {
             })
         };
         let on_lock = cx.observe(&desk_lock, |this, desk_lock, cx| {
-            if !desk_lock.read(cx).is_locked() {
+            let locked = desk_lock.read(cx).is_locked();
+            if !locked {
                 this.last_input.set(Instant::now());
+                if this.was_locked {
+                    this.play(Cue::Start);
+                }
             }
+            this.was_locked = locked;
             if let Some(tray) = &this.tray {
                 tray.set_lock_enabled(desk_lock.read(cx).has_pin());
             }
@@ -213,15 +239,26 @@ impl Desk {
             }
         });
 
+        // The bench measures frames, not sounds.
+        let sound: Box<dyn SoundOut> = if options.bench.is_some() {
+            Box::new(sound::Silent)
+        } else {
+            sound::output(settings::sounds_dir(&options.layout))
+        };
+        let was_locked = desk_lock.read(cx).is_locked();
+
         Self {
             options,
             market,
             account,
+            links,
             appearance,
             desk_lock,
             stats,
             save,
             prefs,
+            sound,
+            was_locked,
             last_input: Rc::new(Cell::new(Instant::now())),
             gpu: None,
             quit_asked: false,
@@ -246,7 +283,25 @@ impl Desk {
     /// Whether a Demo position is open, which quitting would lose.
     #[must_use]
     pub fn position_open(&self, cx: &App) -> bool {
-        self.account.read(cx).book.net != 0
+        self.account.read(cx).position_open()
+    }
+
+    /// Plays `cue`, unless sounds are off.
+    pub fn play(&self, cue: Cue) {
+        if self.prefs.sounds {
+            self.sound.play(cue);
+        }
+    }
+
+    /// Plays `cue` whatever the switch says, for the previews in Settings.
+    pub fn preview(&self, cue: Cue) {
+        self.sound.play(cue);
+    }
+
+    /// Whether this computer can play the desk's sounds.
+    #[must_use]
+    pub fn sounds_available(&self) -> bool {
+        self.sound.available()
     }
 
     /// Where the log is written, when it is open.
@@ -274,7 +329,7 @@ impl Desk {
         });
     }
 
-    /// Changes and saves the idle lock.
+    /// Changes and saves the idle lock, the hotkeys or the sounds switch.
     pub fn set_prefs(&mut self, prefs: Prefs, cx: &mut Context<'_, Self>) {
         let prefs = prefs.clamped();
         if prefs == self.prefs {
@@ -481,38 +536,74 @@ impl Desk {
     }
 }
 
-/// The registry rebuilds panels from a saved layout by name.
+/// The registry rebuilds widgets from a saved layout by name. A widget
+/// saved without its own link colour starts on the one in Settings.
 fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
     let d = desk.read(cx);
     let continuous = d.options.continuous || d.options.bench.is_some();
-    let (m, a, st, sv, acc) = (
+    let (m, a, st, sv, acc, ln) = (
         d.market.clone(),
         d.appearance.clone(),
         d.stats.clone(),
         d.save.clone(),
         d.account.clone(),
+        d.links.clone(),
     );
+    let saved_of = |info: &PanelInfo| match info {
+        PanelInfo::Panel(v) => Some(v.clone()),
+        _ => None,
+    };
     {
-        let (m, a, st, sv) = (m.clone(), a.clone(), st.clone(), sv.clone());
+        let (m, a, st, sv, ln) = (m.clone(), a.clone(), st.clone(), sv.clone(), ln.clone());
         register_panel(cx, chart::NAME, move |bcx, _, cx| {
-            let saved = match &bcx.state().info {
-                PanelInfo::Panel(v) => Some(v.clone()),
-                _ => None,
-            };
-            let (m, a, st, sv) = (m.clone(), a.clone(), st.clone(), sv.clone());
-            panel_handle(cx.new(|cx| ChartPanel::new(m, a, sv, st, continuous, saved.as_ref(), cx)))
+            let saved = saved_of(&bcx.state().info);
+            let link = a.read(cx).look.link_colour;
+            let (m, a, st, sv, ln) = (m.clone(), a.clone(), st.clone(), sv.clone(), ln.clone());
+            panel_handle(
+                cx.new(|cx| {
+                    ChartPanel::new(m, a, ln, sv, st, continuous, saved.as_ref(), link, cx)
+                }),
+            )
         });
     }
     {
-        let (m, a) = (m.clone(), a.clone());
-        register_panel(cx, chain::NAME, move |_, window, cx| {
-            let (m, a) = (m.clone(), a.clone());
-            panel_handle(cx.new(|cx| ChainPanel::new(m, a, window, cx)))
+        let (m, a, sv) = (m.clone(), a.clone(), sv.clone());
+        register_panel(cx, chain::NAME, move |bcx, window, cx| {
+            let saved = saved_of(&bcx.state().info);
+            let link = a.read(cx).look.link_colour;
+            let (m, a, sv) = (m.clone(), a.clone(), sv.clone());
+            panel_handle(cx.new(|cx| ChainPanel::new(m, a, sv, saved.as_ref(), link, window, cx)))
         });
     }
-    register_panel(cx, order::NAME, move |_, window, cx| {
-        let (m, acc, a) = (m.clone(), acc.clone(), a.clone());
-        panel_handle(cx.new(|cx| OrderPanel::new(m, acc, a, window, cx)))
+    // The scalper, and the order panel it replaced, which a layout saved
+    // before it may still name.
+    for name in [scalper::NAME, scalper::OLD_NAME] {
+        let (m, a, st, sv, acc) = (m.clone(), a.clone(), st.clone(), sv.clone(), acc.clone());
+        register_panel(cx, name, move |bcx, window, cx| {
+            let saved = saved_of(&bcx.state().info);
+            let link = a.read(cx).look.link_colour;
+            let (m, a, st, sv, acc) = (m.clone(), a.clone(), st.clone(), sv.clone(), acc.clone());
+            panel_handle(cx.new(|cx| {
+                ScalperPanel::new(
+                    m,
+                    acc,
+                    a,
+                    sv,
+                    st,
+                    continuous,
+                    saved.as_ref(),
+                    link,
+                    window,
+                    cx,
+                )
+            }))
+        });
+    }
+    register_panel(cx, COMING_PANEL, move |bcx, _, cx| {
+        let saved = saved_of(&bcx.state().info);
+        let link = a.read(cx).look.link_colour;
+        let a = a.clone();
+        panel_handle(cx.new(|cx| ComingPanel::new(a, saved.as_ref(), link, cx)))
     });
 }
 

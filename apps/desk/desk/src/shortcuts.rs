@@ -2,8 +2,10 @@
 //!
 //! [`bind`] makes the key bindings from [`SHORTCUTS`] and the Settings
 //! window lists the same table, so the list and the bindings cannot drift.
-//! The lock screen's own keys (Enter, Backspace and Escape) are handled by
-//! its key handler rather than bound, and are listed here for the reader.
+//! The scalper's hotkeys (Shift with an arrow, off until turned on) and the
+//! lock screen's own keys (Enter, Backspace and Escape) are handled by those
+//! views' key handlers rather than bound, and are listed here for the
+//! reader.
 //! `secondary` is Cmd on a Mac and Ctrl elsewhere.
 
 use std::rc::Rc;
@@ -70,6 +72,32 @@ pub const SHORTCUTS: &[Shortcut] = &[
         action: Some(|| Box::new(CloseSettings)),
         context: Some(SETTINGS_CONTEXT),
     },
+    // The scalper reads these itself, only while hotkeys are on in
+    // Settings; see crate::hotkeys.
+    Shortcut {
+        keys: "shift-up",
+        what: desk::SHORTCUT_BUY_CALL,
+        action: None,
+        context: None,
+    },
+    Shortcut {
+        keys: "shift-left",
+        what: desk::SHORTCUT_SELL_CALL,
+        action: None,
+        context: None,
+    },
+    Shortcut {
+        keys: "shift-down",
+        what: desk::SHORTCUT_BUY_PUT,
+        action: None,
+        context: None,
+    },
+    Shortcut {
+        keys: "shift-right",
+        what: desk::SHORTCUT_SELL_PUT,
+        action: None,
+        context: None,
+    },
     Shortcut {
         keys: "enter",
         what: desk::SHORTCUT_UNLOCK,
@@ -125,6 +153,10 @@ pub fn display(keys: &str, mac: bool) -> String {
             "backspace" => "Backspace".to_owned(),
             "space" => "Space".to_owned(),
             "tab" => "Tab".to_owned(),
+            "up" => "Up".to_owned(),
+            "down" => "Down".to_owned(),
+            "left" => "Left".to_owned(),
+            "right" => "Right".to_owned(),
             other if i > 0 || other.chars().count() == 1 => other.to_uppercase(),
             other => other.to_owned(),
         })
@@ -216,5 +248,7 @@ mod tests {
         assert_eq!(display("enter", true), "Enter");
         assert_eq!(display("backspace", false), "Backspace");
         assert_eq!(display("alt-x", true), "Option+X");
+        assert_eq!(display("shift-up", false), "Shift+Up");
+        assert_eq!(display("shift-right", true), "Shift+Right");
     }
 }
