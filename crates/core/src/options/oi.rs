@@ -486,11 +486,13 @@ mod tests {
         assert_eq!(max_pain(&chain, 0), None);
     }
 
-    fn flip_row(strike: f64, call: u64, put: u64, iv: f64) -> FlipStrike {
+    /// One strike with one volatility, given in percentage points.
+    fn flip_row(strike: f64, call: u64, put: u64, vol_points: f64) -> FlipStrike {
+        let vol = vol_points / 100.0;
         FlipStrike {
             strike,
-            call_iv: iv,
-            put_iv: iv,
+            call_iv: vol,
+            put_iv: vol,
             call_oi: oi(call, OiUnit::Contracts),
             put_oi: oi(put, OiUnit::Contracts),
         }
@@ -520,19 +522,20 @@ mod tests {
             high: 26_000.0,
             steps: 81,
         };
-        for (k1, a, k2, b, s, t, r) in [
-            (24_200.0, 1_000, 23_800.0, 1_000, 0.14, 7.0 / 365.0, 0.0),
-            (24_500.0, 1_500, 23_500.0, 2_500, 0.12, 3.0 / 365.0, 0.0614),
-            (24_000.0, 800, 23_700.0, 1_200, 0.20, 20.0 / 365.0, 0.07),
+        for (k1, a, k2, b, points, t, r) in [
+            (24_200.0, 1_000, 23_800.0, 1_000, 14.0, 7.0 / 365.0, 0.0),
+            (24_500.0, 1_500, 23_500.0, 2_500, 12.0, 3.0 / 365.0, 0.0614),
+            (24_000.0, 800, 23_700.0, 1_200, 20.0, 20.0 / 365.0, 0.07),
         ] {
+            let s = points / 100.0;
             let chain = [
                 FlipStrike {
                     put_oi: oi(0, OiUnit::Contracts),
-                    ..flip_row(k1, a, 0, s)
+                    ..flip_row(k1, a, 0, points)
                 },
                 FlipStrike {
                     call_oi: oi(0, OiUnit::Contracts),
-                    ..flip_row(k2, 0, b, s)
+                    ..flip_row(k2, 0, b, points)
                 },
             ];
             let flip = gamma_flip(&chain, 24_000.0, t, rate(r), 65, range).unwrap();
@@ -558,9 +561,9 @@ mod tests {
     #[test]
     fn the_gamma_flip_profile_is_gamma_exposure_at_each_level() {
         let chain = [
-            flip_row(23_900.0, 900, 2_100, 0.15),
-            flip_row(24_000.0, 1_800, 1_700, 0.14),
-            flip_row(24_100.0, 2_400, 600, 0.145),
+            flip_row(23_900.0, 900, 2_100, 15.0),
+            flip_row(24_000.0, 1_800, 1_700, 14.0),
+            flip_row(24_100.0, 2_400, 600, 14.5),
         ];
         let range = FlipRange {
             low: 23_500.0,
@@ -603,7 +606,7 @@ mod tests {
             steps: 21,
         };
         let t = 5.0 / 365.0;
-        let calls = [flip_row(24_000.0, 1_000, 0, 0.14)];
+        let calls = [flip_row(24_000.0, 1_000, 0, 14.0)];
         // One sign all along: a profile, no level.
         let only_calls = gamma_flip(&calls, 24_000.0, t, rate(0.0), 75, range).unwrap();
         assert_eq!(only_calls.level, None);
@@ -646,9 +649,9 @@ mod tests {
     fn with_two_flips_the_nearer_one_is_given() {
         // Puts low, calls in the middle, puts high again: two crossings.
         let chain = [
-            flip_row(23_000.0, 0, 3_000, 0.12),
-            flip_row(24_000.0, 3_000, 0, 0.12),
-            flip_row(25_000.0, 0, 3_000, 0.12),
+            flip_row(23_000.0, 0, 3_000, 12.0),
+            flip_row(24_000.0, 3_000, 0, 12.0),
+            flip_row(25_000.0, 0, 3_000, 12.0),
         ];
         let range = FlipRange {
             low: 22_500.0,
