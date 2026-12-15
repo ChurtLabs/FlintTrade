@@ -11,10 +11,12 @@
 //! - Indian market session tracker (NSE/MCX/CDS)
 //! - Monte Carlo GBM simulation with Cholesky correlated paths
 //!
-//! The session tracker, the Black-Scholes Greeks and the EMA here are this
-//! engine's own copies. They keep today's behaviour exactly; moving them onto
-//! `flinttrade-core`'s sessions, option maths and indicators is later work
-//! (docs/RUST.md).
+//! The NSE session clock, the Black-Scholes Greeks and the EMA come from
+//! `flinttrade-core` (`session`, `options`, `indicators`); the engine keeps
+//! thin adapters that hold its call signatures and, where the core differs
+//! with no signed-off register row, its old answers (docs/RUST.md, "The tick
+//! engine"). `crates/backtest/tests/core_port.rs` checks every case against
+//! vectors recorded from the engine's own copies before they were deleted.
 //!
 //! # Example
 //! ```
@@ -36,9 +38,6 @@ pub mod session;
 pub mod simulator;
 pub mod strategies;
 pub mod types;
-
-#[cfg(test)]
-mod golden_record;
 
 pub use errors::EngineError;
 pub use session::{SessionConfig, SessionState, SessionTracker, nse_cash_phase_on};
