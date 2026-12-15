@@ -1,0 +1,1579 @@
+{
+ "recorder": "scripts/record_core_vectors/journal.py",
+ "tz": "Asia/Kolkata",
+ "exchanges": [
+  {
+   "note": "empty list",
+   "method": "GET",
+   "path": "/api/v1/journal/entries",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"entries\":[],\"total\":0},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "empty stats",
+   "method": "GET",
+   "path": "/api/v1/journal/stats",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"avg_execution_quality\":null,\"avg_pnl\":0.0,\"avg_setup_quality\":null,\"best_trade_pnl\":null,\"by_day_of_week\":{},\"by_strategy\":{},\"closed_entries\":0,\"loss_count\":0,\"total_entries\":0,\"total_pnl\":0.0,\"win_count\":0,\"win_rate\":0.0,\"worst_trade_pnl\":null},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "empty export",
+   "method": "GET",
+   "path": "/api/v1/journal/export",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "text/csv; charset=utf-8",
+   "disposition": "attachment; filename=trade-journal.csv",
+   "response": "id,symbol,exchange,side,quantity,entry_price,exit_price,entry_time,exit_time,strategy,tags,notes,screenshot_path,emotion_before,emotion_after,setup_quality,execution_quality,pnl,pnl_pct,risk_reward_ratio,created_at,updated_at\r\n"
+  },
+  {
+   "note": "create",
+   "method": "POST",
+   "path": "/api/v1/journal/entries",
+   "body": {
+    "symbol": "BANKNIFTY",
+    "exchange": "NFO",
+    "side": "buy",
+    "quantity": 25,
+    "entry_price": 48000.0,
+    "exit_price": 48500.0,
+    "strategy": "momentum",
+    "tags": [
+     "breakout",
+     "trending"
+    ],
+    "notes": "Clean breakout above resistance.",
+    "setup_quality": 4,
+    "entry_time": "2026-04-06T09:20:00+05:30"
+   },
+   "raw": null,
+   "status": 201,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":48000.0,\"entry_time\":\"2026-04-06T09:20:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":48500.0,\"exit_time\":null,\"id\":\"<id1>\",\"notes\":\"Clean breakout above resistance.\",\"pnl\":12500.0,\"pnl_pct\":1.0416666666666665,\"quantity\":25,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"momentum\",\"symbol\":\"BANKNIFTY\",\"tags\":[\"breakout\",\"trending\"],\"updated_at\":\"<now>\"},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "create a SELL",
+   "method": "POST",
+   "path": "/api/v1/journal/entries",
+   "body": {
+    "symbol": "RELIANCE",
+    "exchange": "NSE",
+    "side": "SELL",
+    "quantity": 10,
+    "entry_price": 2900.55,
+    "exit_price": 2880.1,
+    "strategy": "fade",
+    "tags": [
+     "reversal"
+    ],
+    "notes": "faded the gap up",
+    "setup_quality": null,
+    "entry_time": "2026-04-07T02:00:00+05:30",
+    "execution_quality": 2,
+    "exit_time": "2026-04-07T03:00:00Z",
+    "emotion_before": "calm"
+   },
+   "raw": null,
+   "status": 201,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":\"calm\",\"entry_price\":2900.55,\"entry_time\":\"2026-04-07T02:00:00+05:30\",\"exchange\":\"NSE\",\"execution_quality\":2,\"exit_price\":2880.1,\"exit_time\":\"2026-04-07T03:00:00Z\",\"id\":\"<id2>\",\"notes\":\"faded the gap up\",\"pnl\":204.50000000000273,\"pnl_pct\":0.70503869955699,\"quantity\":10,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":null,\"side\":\"SELL\",\"strategy\":\"fade\",\"symbol\":\"RELIANCE\",\"tags\":[\"reversal\"],\"updated_at\":\"<now>\"},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "create open, naive time, text numbers",
+   "method": "POST",
+   "path": "/api/v1/journal/entries",
+   "body": {
+    "symbol": "INFY",
+    "exchange": "NFO",
+    "side": "buy",
+    "quantity": "7",
+    "entry_price": "1500.25",
+    "exit_price": null,
+    "strategy": "momentum",
+    "tags": [],
+    "notes": null,
+    "setup_quality": 4,
+    "entry_time": "2026-04-08T15:29:59.5"
+   },
+   "raw": null,
+   "status": 201,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":1500.25,\"entry_time\":\"2026-04-08T15:29:59.500000\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":null,\"exit_time\":null,\"id\":\"<id3>\",\"notes\":null,\"pnl\":null,\"pnl_pct\":null,\"quantity\":7,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"momentum\",\"symbol\":\"INFY\",\"tags\":[],\"updated_at\":\"<now>\"},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "create with float noise, restored",
+   "method": "POST",
+   "path": "/api/v1/journal/entries",
+   "body": {
+    "symbol": "TCS",
+    "exchange": "NFO",
+    "side": "buy",
+    "quantity": 3,
+    "entry_price": 0.1,
+    "exit_price": 0.3,
+    "strategy": "Restored from backup",
+    "tags": [
+     "breakout",
+     "trending"
+    ],
+    "notes": "Clean breakout above resistance.",
+    "setup_quality": 4,
+    "entry_time": "2026-04-09T10:00:00+05:30",
+    "pnl": null
+   },
+   "raw": null,
+   "status": 201,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":0.1,\"entry_time\":\"2026-04-09T10:00:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":0.3,\"exit_time\":null,\"id\":\"<id4>\",\"notes\":\"Clean breakout above resistance.\",\"pnl\":0.6,\"pnl_pct\":199.99999999999994,\"quantity\":3,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"Restored from backup\",\"symbol\":\"TCS\",\"tags\":[\"breakout\",\"trending\"],\"updated_at\":\"<now>\"},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "caller P&L kept, id ignored",
+   "method": "POST",
+   "path": "/api/v1/journal/entries",
+   "body": {
+    "symbol": "SBIN",
+    "exchange": "NFO",
+    "side": "buy",
+    "quantity": 25,
+    "entry_price": 48000.0,
+    "exit_price": 601.0,
+    "strategy": "momentum",
+    "tags": [
+     "breakout",
+     "trending"
+    ],
+    "notes": "Clean breakout above resistance.",
+    "setup_quality": 4,
+    "entry_time": "2026-04-10T11:00:00+05:30",
+    "pnl": 123.456,
+    "pnl_pct": 1.5,
+    "id": "attacker",
+    "created_at": "1999-01-01"
+   },
+   "raw": null,
+   "status": 201,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":48000.0,\"entry_time\":\"2026-04-10T11:00:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":601.0,\"exit_time\":null,\"id\":\"<id5>\",\"notes\":\"Clean breakout above resistance.\",\"pnl\":123.456,\"pnl_pct\":1.5,\"quantity\":25,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"momentum\",\"symbol\":\"SBIN\",\"tags\":[\"breakout\",\"trending\"],\"updated_at\":\"<now>\"},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "refused: a list body",
+   "method": "POST",
+   "path": "/api/v1/journal/entries",
+   "body": [],
+   "raw": null,
+   "status": 400,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"message\":\"Request body must be a JSON object\",\"status\":\"error\"}\n"
+  },
+  {
+   "note": "refused: a bad side",
+   "method": "POST",
+   "path": "/api/v1/journal/entries",
+   "body": {
+    "symbol": "BANKNIFTY",
+    "exchange": "NFO",
+    "side": "SHORT",
+    "quantity": 25,
+    "entry_price": 48000.0,
+    "exit_price": 48500.0,
+    "strategy": "momentum",
+    "tags": [
+     "breakout",
+     "trending"
+    ],
+    "notes": "Clean breakout above resistance.",
+    "setup_quality": 4,
+    "entry_time": "2026-04-06T09:20:00+05:30"
+   },
+   "raw": null,
+   "status": 400,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"message\":\"Invalid journal entry: Value error, side must be 'BUY' or 'SELL', got 'SHORT'\",\"status\":\"error\"}\n"
+  },
+  {
+   "note": "refused: quality 0",
+   "method": "POST",
+   "path": "/api/v1/journal/entries",
+   "body": {
+    "symbol": "BANKNIFTY",
+    "exchange": "NFO",
+    "side": "buy",
+    "quantity": 25,
+    "entry_price": 48000.0,
+    "exit_price": 48500.0,
+    "strategy": "momentum",
+    "tags": [
+     "breakout",
+     "trending"
+    ],
+    "notes": "Clean breakout above resistance.",
+    "setup_quality": 0,
+    "entry_time": "2026-04-06T09:20:00+05:30"
+   },
+   "raw": null,
+   "status": 400,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"message\":\"Invalid journal entry: Value error, Quality scores must be 1\\u20135, got 0\",\"status\":\"error\"}\n"
+  },
+  {
+   "note": "refused: quality 6",
+   "method": "POST",
+   "path": "/api/v1/journal/entries",
+   "body": {
+    "symbol": "BANKNIFTY",
+    "exchange": "NFO",
+    "side": "buy",
+    "quantity": 25,
+    "entry_price": 48000.0,
+    "exit_price": 48500.0,
+    "strategy": "momentum",
+    "tags": [
+     "breakout",
+     "trending"
+    ],
+    "notes": "Clean breakout above resistance.",
+    "setup_quality": 6,
+    "entry_time": "2026-04-06T09:20:00+05:30"
+   },
+   "raw": null,
+   "status": 400,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"message\":\"Invalid journal entry: Value error, Quality scores must be 1\\u20135, got 6\",\"status\":\"error\"}\n"
+  },
+  {
+   "note": "refused: text quantity",
+   "method": "POST",
+   "path": "/api/v1/journal/entries",
+   "body": {
+    "symbol": "BANKNIFTY",
+    "exchange": "NFO",
+    "side": "buy",
+    "quantity": "abc",
+    "entry_price": 48000.0,
+    "exit_price": 48500.0,
+    "strategy": "momentum",
+    "tags": [
+     "breakout",
+     "trending"
+    ],
+    "notes": "Clean breakout above resistance.",
+    "setup_quality": 4,
+    "entry_time": "2026-04-06T09:20:00+05:30"
+   },
+   "raw": null,
+   "status": 400,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"message\":\"Invalid journal entry: Input should be a valid integer, unable to parse string as an integer\",\"status\":\"error\"}\n"
+  },
+  {
+   "note": "refused: no symbol",
+   "method": "POST",
+   "path": "/api/v1/journal/entries",
+   "body": {
+    "exchange": "NFO",
+    "side": "buy",
+    "quantity": 25,
+    "entry_price": 48000.0,
+    "exit_price": 48500.0,
+    "strategy": "momentum",
+    "tags": [
+     "breakout",
+     "trending"
+    ],
+    "notes": "Clean breakout above resistance.",
+    "setup_quality": 4,
+    "entry_time": "2026-04-06T09:20:00+05:30"
+   },
+   "raw": null,
+   "status": 400,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"message\":\"Invalid journal entry: Field required\",\"status\":\"error\"}\n"
+  },
+  {
+   "note": "refused: bad time",
+   "method": "POST",
+   "path": "/api/v1/journal/entries",
+   "body": {
+    "symbol": "BANKNIFTY",
+    "exchange": "NFO",
+    "side": "buy",
+    "quantity": 25,
+    "entry_price": 48000.0,
+    "exit_price": 48500.0,
+    "strategy": "momentum",
+    "tags": [
+     "breakout",
+     "trending"
+    ],
+    "notes": "Clean breakout above resistance.",
+    "setup_quality": 4,
+    "entry_time": "yesterday"
+   },
+   "raw": null,
+   "status": 400,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"message\":\"Invalid journal entry: Input should be a valid datetime or date, input is too short\",\"status\":\"error\"}\n"
+  },
+  {
+   "note": "refused: tags as text",
+   "method": "POST",
+   "path": "/api/v1/journal/entries",
+   "body": {
+    "symbol": "BANKNIFTY",
+    "exchange": "NFO",
+    "side": "buy",
+    "quantity": 25,
+    "entry_price": 48000.0,
+    "exit_price": 48500.0,
+    "strategy": "momentum",
+    "tags": "a,b",
+    "notes": "Clean breakout above resistance.",
+    "setup_quality": 4,
+    "entry_time": "2026-04-06T09:20:00+05:30"
+   },
+   "raw": null,
+   "status": 400,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"message\":\"Invalid journal entry: Input should be a valid list\",\"status\":\"error\"}\n"
+  },
+  {
+   "note": "refused: fractional quantity",
+   "method": "POST",
+   "path": "/api/v1/journal/entries",
+   "body": {
+    "symbol": "BANKNIFTY",
+    "exchange": "NFO",
+    "side": "buy",
+    "quantity": 2.5,
+    "entry_price": 48000.0,
+    "exit_price": 48500.0,
+    "strategy": "momentum",
+    "tags": [
+     "breakout",
+     "trending"
+    ],
+    "notes": "Clean breakout above resistance.",
+    "setup_quality": 4,
+    "entry_time": "2026-04-06T09:20:00+05:30"
+   },
+   "raw": null,
+   "status": 400,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"message\":\"Invalid journal entry: Input should be a valid integer, got a number with a fractional part\",\"status\":\"error\"}\n"
+  },
+  {
+   "note": "refused: not JSON",
+   "method": "POST",
+   "path": "/api/v1/journal/entries",
+   "body": null,
+   "raw": "{not json",
+   "status": 400,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"message\":\"Request body must be a JSON object\",\"status\":\"error\"}\n"
+  },
+  {
+   "note": "list all",
+   "method": "GET",
+   "path": "/api/v1/journal/entries",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"entries\":[{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":48000.0,\"entry_time\":\"2026-04-10T11:00:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":601.0,\"exit_time\":null,\"id\":\"<id5>\",\"notes\":\"Clean breakout above resistance.\",\"pnl\":123.456,\"pnl_pct\":1.5,\"quantity\":25,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"momentum\",\"symbol\":\"SBIN\",\"tags\":[\"breakout\",\"trending\"],\"updated_at\":\"<now>\"},{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":0.1,\"entry_time\":\"2026-04-09T10:00:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":0.3,\"exit_time\":null,\"id\":\"<id4>\",\"notes\":\"Clean breakout above resistance.\",\"pnl\":0.6,\"pnl_pct\":199.99999999999994,\"quantity\":3,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"Restored from backup\",\"symbol\":\"TCS\",\"tags\":[\"breakout\",\"trending\"],\"updated_at\":\"<now>\"},{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":1500.25,\"entry_time\":\"2026-04-08T15:29:59.500000+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":null,\"exit_time\":null,\"id\":\"<id3>\",\"notes\":null,\"pnl\":null,\"pnl_pct\":null,\"quantity\":7,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"momentum\",\"symbol\":\"INFY\",\"tags\":[],\"updated_at\":\"<now>\"},{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":\"calm\",\"entry_price\":2900.55,\"entry_time\":\"2026-04-07T02:00:00+05:30\",\"exchange\":\"NSE\",\"execution_quality\":2,\"exit_price\":2880.1,\"exit_time\":\"2026-04-07T03:00:00Z\",\"id\":\"<id2>\",\"notes\":\"faded the gap up\",\"pnl\":204.50000000000273,\"pnl_pct\":0.70503869955699,\"quantity\":10,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":null,\"side\":\"SELL\",\"strategy\":\"fade\",\"symbol\":\"RELIANCE\",\"tags\":[\"reversal\"],\"updated_at\":\"<now>\"},{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":48000.0,\"entry_time\":\"2026-04-06T09:20:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":48500.0,\"exit_time\":null,\"id\":\"<id1>\",\"notes\":\"Clean breakout above resistance.\",\"pnl\":12500.0,\"pnl_pct\":1.0416666666666665,\"quantity\":25,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"momentum\",\"symbol\":\"BANKNIFTY\",\"tags\":[\"breakout\",\"trending\"],\"updated_at\":\"<now>\"}],\"total\":5},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "list symbol=RELIANCE",
+   "method": "GET",
+   "path": "/api/v1/journal/entries?symbol=RELIANCE",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"entries\":[{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":\"calm\",\"entry_price\":2900.55,\"entry_time\":\"2026-04-07T02:00:00+05:30\",\"exchange\":\"NSE\",\"execution_quality\":2,\"exit_price\":2880.1,\"exit_time\":\"2026-04-07T03:00:00Z\",\"id\":\"<id2>\",\"notes\":\"faded the gap up\",\"pnl\":204.50000000000273,\"pnl_pct\":0.70503869955699,\"quantity\":10,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":null,\"side\":\"SELL\",\"strategy\":\"fade\",\"symbol\":\"RELIANCE\",\"tags\":[\"reversal\"],\"updated_at\":\"<now>\"}],\"total\":1},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "list strategy=momentum",
+   "method": "GET",
+   "path": "/api/v1/journal/entries?strategy=momentum",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"entries\":[{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":48000.0,\"entry_time\":\"2026-04-10T11:00:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":601.0,\"exit_time\":null,\"id\":\"<id5>\",\"notes\":\"Clean breakout above resistance.\",\"pnl\":123.456,\"pnl_pct\":1.5,\"quantity\":25,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"momentum\",\"symbol\":\"SBIN\",\"tags\":[\"breakout\",\"trending\"],\"updated_at\":\"<now>\"},{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":1500.25,\"entry_time\":\"2026-04-08T15:29:59.500000+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":null,\"exit_time\":null,\"id\":\"<id3>\",\"notes\":null,\"pnl\":null,\"pnl_pct\":null,\"quantity\":7,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"momentum\",\"symbol\":\"INFY\",\"tags\":[],\"updated_at\":\"<now>\"},{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":48000.0,\"entry_time\":\"2026-04-06T09:20:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":48500.0,\"exit_time\":null,\"id\":\"<id1>\",\"notes\":\"Clean breakout above resistance.\",\"pnl\":12500.0,\"pnl_pct\":1.0416666666666665,\"quantity\":25,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"momentum\",\"symbol\":\"BANKNIFTY\",\"tags\":[\"breakout\",\"trending\"],\"updated_at\":\"<now>\"}],\"total\":3},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "list side=sell",
+   "method": "GET",
+   "path": "/api/v1/journal/entries?side=sell",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"entries\":[{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":\"calm\",\"entry_price\":2900.55,\"entry_time\":\"2026-04-07T02:00:00+05:30\",\"exchange\":\"NSE\",\"execution_quality\":2,\"exit_price\":2880.1,\"exit_time\":\"2026-04-07T03:00:00Z\",\"id\":\"<id2>\",\"notes\":\"faded the gap up\",\"pnl\":204.50000000000273,\"pnl_pct\":0.70503869955699,\"quantity\":10,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":null,\"side\":\"SELL\",\"strategy\":\"fade\",\"symbol\":\"RELIANCE\",\"tags\":[\"reversal\"],\"updated_at\":\"<now>\"}],\"total\":1},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "list tags=breakout",
+   "method": "GET",
+   "path": "/api/v1/journal/entries?tags=breakout",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"entries\":[{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":48000.0,\"entry_time\":\"2026-04-10T11:00:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":601.0,\"exit_time\":null,\"id\":\"<id5>\",\"notes\":\"Clean breakout above resistance.\",\"pnl\":123.456,\"pnl_pct\":1.5,\"quantity\":25,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"momentum\",\"symbol\":\"SBIN\",\"tags\":[\"breakout\",\"trending\"],\"updated_at\":\"<now>\"},{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":0.1,\"entry_time\":\"2026-04-09T10:00:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":0.3,\"exit_time\":null,\"id\":\"<id4>\",\"notes\":\"Clean breakout above resistance.\",\"pnl\":0.6,\"pnl_pct\":199.99999999999994,\"quantity\":3,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"Restored from backup\",\"symbol\":\"TCS\",\"tags\":[\"breakout\",\"trending\"],\"updated_at\":\"<now>\"},{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":48000.0,\"entry_time\":\"2026-04-06T09:20:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":48500.0,\"exit_time\":null,\"id\":\"<id1>\",\"notes\":\"Clean breakout above resistance.\",\"pnl\":12500.0,\"pnl_pct\":1.0416666666666665,\"quantity\":25,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"momentum\",\"symbol\":\"BANKNIFTY\",\"tags\":[\"breakout\",\"trending\"],\"updated_at\":\"<now>\"}],\"total\":3},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "list tags=breakout,trending",
+   "method": "GET",
+   "path": "/api/v1/journal/entries?tags=breakout,trending",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"entries\":[{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":48000.0,\"entry_time\":\"2026-04-10T11:00:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":601.0,\"exit_time\":null,\"id\":\"<id5>\",\"notes\":\"Clean breakout above resistance.\",\"pnl\":123.456,\"pnl_pct\":1.5,\"quantity\":25,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"momentum\",\"symbol\":\"SBIN\",\"tags\":[\"breakout\",\"trending\"],\"updated_at\":\"<now>\"},{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":0.1,\"entry_time\":\"2026-04-09T10:00:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":0.3,\"exit_time\":null,\"id\":\"<id4>\",\"notes\":\"Clean breakout above resistance.\",\"pnl\":0.6,\"pnl_pct\":199.99999999999994,\"quantity\":3,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"Restored from backup\",\"symbol\":\"TCS\",\"tags\":[\"breakout\",\"trending\"],\"updated_at\":\"<now>\"},{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":48000.0,\"entry_time\":\"2026-04-06T09:20:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":48500.0,\"exit_time\":null,\"id\":\"<id1>\",\"notes\":\"Clean breakout above resistance.\",\"pnl\":12500.0,\"pnl_pct\":1.0416666666666665,\"quantity\":25,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"momentum\",\"symbol\":\"BANKNIFTY\",\"tags\":[\"breakout\",\"trending\"],\"updated_at\":\"<now>\"}],\"total\":3},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "list tags=breakout,reversal",
+   "method": "GET",
+   "path": "/api/v1/journal/entries?tags=breakout,reversal",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"entries\":[],\"total\":0},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "list tags=%20,",
+   "method": "GET",
+   "path": "/api/v1/journal/entries?tags=%20,",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"entries\":[{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":48000.0,\"entry_time\":\"2026-04-10T11:00:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":601.0,\"exit_time\":null,\"id\":\"<id5>\",\"notes\":\"Clean breakout above resistance.\",\"pnl\":123.456,\"pnl_pct\":1.5,\"quantity\":25,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"momentum\",\"symbol\":\"SBIN\",\"tags\":[\"breakout\",\"trending\"],\"updated_at\":\"<now>\"},{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":0.1,\"entry_time\":\"2026-04-09T10:00:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":0.3,\"exit_time\":null,\"id\":\"<id4>\",\"notes\":\"Clean breakout above resistance.\",\"pnl\":0.6,\"pnl_pct\":199.99999999999994,\"quantity\":3,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"Restored from backup\",\"symbol\":\"TCS\",\"tags\":[\"breakout\",\"trending\"],\"updated_at\":\"<now>\"},{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":1500.25,\"entry_time\":\"2026-04-08T15:29:59.500000+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":null,\"exit_time\":null,\"id\":\"<id3>\",\"notes\":null,\"pnl\":null,\"pnl_pct\":null,\"quantity\":7,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"momentum\",\"symbol\":\"INFY\",\"tags\":[],\"updated_at\":\"<now>\"},{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":\"calm\",\"entry_price\":2900.55,\"entry_time\":\"2026-04-07T02:00:00+05:30\",\"exchange\":\"NSE\",\"execution_quality\":2,\"exit_price\":2880.1,\"exit_time\":\"2026-04-07T03:00:00Z\",\"id\":\"<id2>\",\"notes\":\"faded the gap up\",\"pnl\":204.50000000000273,\"pnl_pct\":0.70503869955699,\"quantity\":10,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":null,\"side\":\"SELL\",\"strategy\":\"fade\",\"symbol\":\"RELIANCE\",\"tags\":[\"reversal\"],\"updated_at\":\"<now>\"},{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":48000.0,\"entry_time\":\"2026-04-06T09:20:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":48500.0,\"exit_time\":null,\"id\":\"<id1>\",\"notes\":\"Clean breakout above resistance.\",\"pnl\":12500.0,\"pnl_pct\":1.0416666666666665,\"quantity\":25,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"momentum\",\"symbol\":\"BANKNIFTY\",\"tags\":[\"breakout\",\"trending\"],\"updated_at\":\"<now>\"}],\"total\":5},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "list start_date=2026-04-07",
+   "method": "GET",
+   "path": "/api/v1/journal/entries?start_date=2026-04-07",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"entries\":[{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":48000.0,\"entry_time\":\"2026-04-10T11:00:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":601.0,\"exit_time\":null,\"id\":\"<id5>\",\"notes\":\"Clean breakout above resistance.\",\"pnl\":123.456,\"pnl_pct\":1.5,\"quantity\":25,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"momentum\",\"symbol\":\"SBIN\",\"tags\":[\"breakout\",\"trending\"],\"updated_at\":\"<now>\"},{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":0.1,\"entry_time\":\"2026-04-09T10:00:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":0.3,\"exit_time\":null,\"id\":\"<id4>\",\"notes\":\"Clean breakout above resistance.\",\"pnl\":0.6,\"pnl_pct\":199.99999999999994,\"quantity\":3,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"Restored from backup\",\"symbol\":\"TCS\",\"tags\":[\"breakout\",\"trending\"],\"updated_at\":\"<now>\"},{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":1500.25,\"entry_time\":\"2026-04-08T15:29:59.500000+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":null,\"exit_time\":null,\"id\":\"<id3>\",\"notes\":null,\"pnl\":null,\"pnl_pct\":null,\"quantity\":7,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"momentum\",\"symbol\":\"INFY\",\"tags\":[],\"updated_at\":\"<now>\"},{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":\"calm\",\"entry_price\":2900.55,\"entry_time\":\"2026-04-07T02:00:00+05:30\",\"exchange\":\"NSE\",\"execution_quality\":2,\"exit_price\":2880.1,\"exit_time\":\"2026-04-07T03:00:00Z\",\"id\":\"<id2>\",\"notes\":\"faded the gap up\",\"pnl\":204.50000000000273,\"pnl_pct\":0.70503869955699,\"quantity\":10,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":null,\"side\":\"SELL\",\"strategy\":\"fade\",\"symbol\":\"RELIANCE\",\"tags\":[\"reversal\"],\"updated_at\":\"<now>\"}],\"total\":4},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "list end_date=2026-04-07",
+   "method": "GET",
+   "path": "/api/v1/journal/entries?end_date=2026-04-07",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"entries\":[{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":\"calm\",\"entry_price\":2900.55,\"entry_time\":\"2026-04-07T02:00:00+05:30\",\"exchange\":\"NSE\",\"execution_quality\":2,\"exit_price\":2880.1,\"exit_time\":\"2026-04-07T03:00:00Z\",\"id\":\"<id2>\",\"notes\":\"faded the gap up\",\"pnl\":204.50000000000273,\"pnl_pct\":0.70503869955699,\"quantity\":10,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":null,\"side\":\"SELL\",\"strategy\":\"fade\",\"symbol\":\"RELIANCE\",\"tags\":[\"reversal\"],\"updated_at\":\"<now>\"},{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":48000.0,\"entry_time\":\"2026-04-06T09:20:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":48500.0,\"exit_time\":null,\"id\":\"<id1>\",\"notes\":\"Clean breakout above resistance.\",\"pnl\":12500.0,\"pnl_pct\":1.0416666666666665,\"quantity\":25,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"momentum\",\"symbol\":\"BANKNIFTY\",\"tags\":[\"breakout\",\"trending\"],\"updated_at\":\"<now>\"}],\"total\":2},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "list start_date=2026-04-07&end_date=2026-04-08",
+   "method": "GET",
+   "path": "/api/v1/journal/entries?start_date=2026-04-07&end_date=2026-04-08",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"entries\":[{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":1500.25,\"entry_time\":\"2026-04-08T15:29:59.500000+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":null,\"exit_time\":null,\"id\":\"<id3>\",\"notes\":null,\"pnl\":null,\"pnl_pct\":null,\"quantity\":7,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"momentum\",\"symbol\":\"INFY\",\"tags\":[],\"updated_at\":\"<now>\"},{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":\"calm\",\"entry_price\":2900.55,\"entry_time\":\"2026-04-07T02:00:00+05:30\",\"exchange\":\"NSE\",\"execution_quality\":2,\"exit_price\":2880.1,\"exit_time\":\"2026-04-07T03:00:00Z\",\"id\":\"<id2>\",\"notes\":\"faded the gap up\",\"pnl\":204.50000000000273,\"pnl_pct\":0.70503869955699,\"quantity\":10,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":null,\"side\":\"SELL\",\"strategy\":\"fade\",\"symbol\":\"RELIANCE\",\"tags\":[\"reversal\"],\"updated_at\":\"<now>\"}],\"total\":2},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "list limit=2",
+   "method": "GET",
+   "path": "/api/v1/journal/entries?limit=2",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"entries\":[{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":48000.0,\"entry_time\":\"2026-04-10T11:00:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":601.0,\"exit_time\":null,\"id\":\"<id5>\",\"notes\":\"Clean breakout above resistance.\",\"pnl\":123.456,\"pnl_pct\":1.5,\"quantity\":25,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"momentum\",\"symbol\":\"SBIN\",\"tags\":[\"breakout\",\"trending\"],\"updated_at\":\"<now>\"},{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":0.1,\"entry_time\":\"2026-04-09T10:00:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":0.3,\"exit_time\":null,\"id\":\"<id4>\",\"notes\":\"Clean breakout above resistance.\",\"pnl\":0.6,\"pnl_pct\":199.99999999999994,\"quantity\":3,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"Restored from backup\",\"symbol\":\"TCS\",\"tags\":[\"breakout\",\"trending\"],\"updated_at\":\"<now>\"}],\"total\":2},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "list limit=2&offset=2",
+   "method": "GET",
+   "path": "/api/v1/journal/entries?limit=2&offset=2",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"entries\":[{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":1500.25,\"entry_time\":\"2026-04-08T15:29:59.500000+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":null,\"exit_time\":null,\"id\":\"<id3>\",\"notes\":null,\"pnl\":null,\"pnl_pct\":null,\"quantity\":7,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"momentum\",\"symbol\":\"INFY\",\"tags\":[],\"updated_at\":\"<now>\"},{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":\"calm\",\"entry_price\":2900.55,\"entry_time\":\"2026-04-07T02:00:00+05:30\",\"exchange\":\"NSE\",\"execution_quality\":2,\"exit_price\":2880.1,\"exit_time\":\"2026-04-07T03:00:00Z\",\"id\":\"<id2>\",\"notes\":\"faded the gap up\",\"pnl\":204.50000000000273,\"pnl_pct\":0.70503869955699,\"quantity\":10,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":null,\"side\":\"SELL\",\"strategy\":\"fade\",\"symbol\":\"RELIANCE\",\"tags\":[\"reversal\"],\"updated_at\":\"<now>\"}],\"total\":2},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "list limit=0",
+   "method": "GET",
+   "path": "/api/v1/journal/entries?limit=0",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"entries\":[{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":48000.0,\"entry_time\":\"2026-04-10T11:00:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":601.0,\"exit_time\":null,\"id\":\"<id5>\",\"notes\":\"Clean breakout above resistance.\",\"pnl\":123.456,\"pnl_pct\":1.5,\"quantity\":25,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"momentum\",\"symbol\":\"SBIN\",\"tags\":[\"breakout\",\"trending\"],\"updated_at\":\"<now>\"}],\"total\":1},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "list limit=5000",
+   "method": "GET",
+   "path": "/api/v1/journal/entries?limit=5000",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"entries\":[{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":48000.0,\"entry_time\":\"2026-04-10T11:00:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":601.0,\"exit_time\":null,\"id\":\"<id5>\",\"notes\":\"Clean breakout above resistance.\",\"pnl\":123.456,\"pnl_pct\":1.5,\"quantity\":25,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"momentum\",\"symbol\":\"SBIN\",\"tags\":[\"breakout\",\"trending\"],\"updated_at\":\"<now>\"},{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":0.1,\"entry_time\":\"2026-04-09T10:00:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":0.3,\"exit_time\":null,\"id\":\"<id4>\",\"notes\":\"Clean breakout above resistance.\",\"pnl\":0.6,\"pnl_pct\":199.99999999999994,\"quantity\":3,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"Restored from backup\",\"symbol\":\"TCS\",\"tags\":[\"breakout\",\"trending\"],\"updated_at\":\"<now>\"},{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":1500.25,\"entry_time\":\"2026-04-08T15:29:59.500000+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":null,\"exit_time\":null,\"id\":\"<id3>\",\"notes\":null,\"pnl\":null,\"pnl_pct\":null,\"quantity\":7,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"momentum\",\"symbol\":\"INFY\",\"tags\":[],\"updated_at\":\"<now>\"},{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":\"calm\",\"entry_price\":2900.55,\"entry_time\":\"2026-04-07T02:00:00+05:30\",\"exchange\":\"NSE\",\"execution_quality\":2,\"exit_price\":2880.1,\"exit_time\":\"2026-04-07T03:00:00Z\",\"id\":\"<id2>\",\"notes\":\"faded the gap up\",\"pnl\":204.50000000000273,\"pnl_pct\":0.70503869955699,\"quantity\":10,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":null,\"side\":\"SELL\",\"strategy\":\"fade\",\"symbol\":\"RELIANCE\",\"tags\":[\"reversal\"],\"updated_at\":\"<now>\"},{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":48000.0,\"entry_time\":\"2026-04-06T09:20:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":48500.0,\"exit_time\":null,\"id\":\"<id1>\",\"notes\":\"Clean breakout above resistance.\",\"pnl\":12500.0,\"pnl_pct\":1.0416666666666665,\"quantity\":25,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"momentum\",\"symbol\":\"BANKNIFTY\",\"tags\":[\"breakout\",\"trending\"],\"updated_at\":\"<now>\"}],\"total\":5},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "list offset=-3",
+   "method": "GET",
+   "path": "/api/v1/journal/entries?offset=-3",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"entries\":[{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":48000.0,\"entry_time\":\"2026-04-10T11:00:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":601.0,\"exit_time\":null,\"id\":\"<id5>\",\"notes\":\"Clean breakout above resistance.\",\"pnl\":123.456,\"pnl_pct\":1.5,\"quantity\":25,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"momentum\",\"symbol\":\"SBIN\",\"tags\":[\"breakout\",\"trending\"],\"updated_at\":\"<now>\"},{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":0.1,\"entry_time\":\"2026-04-09T10:00:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":0.3,\"exit_time\":null,\"id\":\"<id4>\",\"notes\":\"Clean breakout above resistance.\",\"pnl\":0.6,\"pnl_pct\":199.99999999999994,\"quantity\":3,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"Restored from backup\",\"symbol\":\"TCS\",\"tags\":[\"breakout\",\"trending\"],\"updated_at\":\"<now>\"},{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":1500.25,\"entry_time\":\"2026-04-08T15:29:59.500000+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":null,\"exit_time\":null,\"id\":\"<id3>\",\"notes\":null,\"pnl\":null,\"pnl_pct\":null,\"quantity\":7,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"momentum\",\"symbol\":\"INFY\",\"tags\":[],\"updated_at\":\"<now>\"},{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":\"calm\",\"entry_price\":2900.55,\"entry_time\":\"2026-04-07T02:00:00+05:30\",\"exchange\":\"NSE\",\"execution_quality\":2,\"exit_price\":2880.1,\"exit_time\":\"2026-04-07T03:00:00Z\",\"id\":\"<id2>\",\"notes\":\"faded the gap up\",\"pnl\":204.50000000000273,\"pnl_pct\":0.70503869955699,\"quantity\":10,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":null,\"side\":\"SELL\",\"strategy\":\"fade\",\"symbol\":\"RELIANCE\",\"tags\":[\"reversal\"],\"updated_at\":\"<now>\"},{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":48000.0,\"entry_time\":\"2026-04-06T09:20:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":48500.0,\"exit_time\":null,\"id\":\"<id1>\",\"notes\":\"Clean breakout above resistance.\",\"pnl\":12500.0,\"pnl_pct\":1.0416666666666665,\"quantity\":25,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"momentum\",\"symbol\":\"BANKNIFTY\",\"tags\":[\"breakout\",\"trending\"],\"updated_at\":\"<now>\"}],\"total\":5},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "list limit=abc",
+   "method": "GET",
+   "path": "/api/v1/journal/entries?limit=abc",
+   "body": null,
+   "raw": null,
+   "status": 400,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"message\":\"limit and offset must be integers\",\"status\":\"error\"}\n"
+  },
+  {
+   "note": "list limit=1.5",
+   "method": "GET",
+   "path": "/api/v1/journal/entries?limit=1.5",
+   "body": null,
+   "raw": null,
+   "status": 400,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"message\":\"limit and offset must be integers\",\"status\":\"error\"}\n"
+  },
+  {
+   "note": "list symbol=&strategy=",
+   "method": "GET",
+   "path": "/api/v1/journal/entries?symbol=&strategy=",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"entries\":[{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":48000.0,\"entry_time\":\"2026-04-10T11:00:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":601.0,\"exit_time\":null,\"id\":\"<id5>\",\"notes\":\"Clean breakout above resistance.\",\"pnl\":123.456,\"pnl_pct\":1.5,\"quantity\":25,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"momentum\",\"symbol\":\"SBIN\",\"tags\":[\"breakout\",\"trending\"],\"updated_at\":\"<now>\"},{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":0.1,\"entry_time\":\"2026-04-09T10:00:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":0.3,\"exit_time\":null,\"id\":\"<id4>\",\"notes\":\"Clean breakout above resistance.\",\"pnl\":0.6,\"pnl_pct\":199.99999999999994,\"quantity\":3,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"Restored from backup\",\"symbol\":\"TCS\",\"tags\":[\"breakout\",\"trending\"],\"updated_at\":\"<now>\"},{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":1500.25,\"entry_time\":\"2026-04-08T15:29:59.500000+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":null,\"exit_time\":null,\"id\":\"<id3>\",\"notes\":null,\"pnl\":null,\"pnl_pct\":null,\"quantity\":7,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"momentum\",\"symbol\":\"INFY\",\"tags\":[],\"updated_at\":\"<now>\"},{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":\"calm\",\"entry_price\":2900.55,\"entry_time\":\"2026-04-07T02:00:00+05:30\",\"exchange\":\"NSE\",\"execution_quality\":2,\"exit_price\":2880.1,\"exit_time\":\"2026-04-07T03:00:00Z\",\"id\":\"<id2>\",\"notes\":\"faded the gap up\",\"pnl\":204.50000000000273,\"pnl_pct\":0.70503869955699,\"quantity\":10,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":null,\"side\":\"SELL\",\"strategy\":\"fade\",\"symbol\":\"RELIANCE\",\"tags\":[\"reversal\"],\"updated_at\":\"<now>\"},{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":48000.0,\"entry_time\":\"2026-04-06T09:20:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":48500.0,\"exit_time\":null,\"id\":\"<id1>\",\"notes\":\"Clean breakout above resistance.\",\"pnl\":12500.0,\"pnl_pct\":1.0416666666666665,\"quantity\":25,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"momentum\",\"symbol\":\"BANKNIFTY\",\"tags\":[\"breakout\",\"trending\"],\"updated_at\":\"<now>\"}],\"total\":5},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "get",
+   "method": "GET",
+   "path": "/api/v1/journal/entries/{id1}",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":48000.0,\"entry_time\":\"2026-04-06T09:20:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":48500.0,\"exit_time\":null,\"id\":\"<id1>\",\"notes\":\"Clean breakout above resistance.\",\"pnl\":12500.0,\"pnl_pct\":1.0416666666666665,\"quantity\":25,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"momentum\",\"symbol\":\"BANKNIFTY\",\"tags\":[\"breakout\",\"trending\"],\"updated_at\":\"<now>\"},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "get missing",
+   "method": "GET",
+   "path": "/api/v1/journal/entries/ghost",
+   "body": null,
+   "raw": null,
+   "status": 404,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"message\":\"Entry not found\",\"status\":\"error\"}\n"
+  },
+  {
+   "note": "patch notes",
+   "method": "PATCH",
+   "path": "/api/v1/journal/entries/{id1}",
+   "body": {
+    "notes": "revised"
+   },
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":48000.0,\"entry_time\":\"2026-04-06T09:20:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":48500.0,\"exit_time\":null,\"id\":\"<id1>\",\"notes\":\"revised\",\"pnl\":12500.0,\"pnl_pct\":1.0416666666666665,\"quantity\":25,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"momentum\",\"symbol\":\"BANKNIFTY\",\"tags\":[\"breakout\",\"trending\"],\"updated_at\":\"<now>\"},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "patch side flips P&L",
+   "method": "PATCH",
+   "path": "/api/v1/journal/entries/{id1}",
+   "body": {
+    "side": "sell"
+   },
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":48000.0,\"entry_time\":\"2026-04-06T09:20:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":48500.0,\"exit_time\":null,\"id\":\"<id1>\",\"notes\":\"revised\",\"pnl\":-12500.0,\"pnl_pct\":-1.0416666666666665,\"quantity\":25,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"SELL\",\"strategy\":\"momentum\",\"symbol\":\"BANKNIFTY\",\"tags\":[\"breakout\",\"trending\"],\"updated_at\":\"<now>\"},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "patch price and quantity",
+   "method": "PATCH",
+   "path": "/api/v1/journal/entries/{id1}",
+   "body": {
+    "exit_price": 48100.35,
+    "quantity": 30
+   },
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":48000.0,\"entry_time\":\"2026-04-06T09:20:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":48100.35,\"exit_time\":null,\"id\":\"<id1>\",\"notes\":\"revised\",\"pnl\":-3010.4999999999563,\"pnl_pct\":-0.20906249999999696,\"quantity\":30,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"SELL\",\"strategy\":\"momentum\",\"symbol\":\"BANKNIFTY\",\"tags\":[\"breakout\",\"trending\"],\"updated_at\":\"<now>\"},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "patch refused",
+   "method": "PATCH",
+   "path": "/api/v1/journal/entries/{id1}",
+   "body": {
+    "setup_quality": 9
+   },
+   "raw": null,
+   "status": 400,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"message\":\"Invalid update: Value error, Quality scores must be 1\\u20135, got 9\",\"status\":\"error\"}\n"
+  },
+  {
+   "note": "patch tags, immutable keys dropped",
+   "method": "PATCH",
+   "path": "/api/v1/journal/entries/{id1}",
+   "body": {
+    "id": "x",
+    "created_at": "1999-01-01",
+    "tags": [
+     "breakout",
+     "breakout",
+     ""
+    ]
+   },
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":48000.0,\"entry_time\":\"2026-04-06T09:20:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":48100.35,\"exit_time\":null,\"id\":\"<id1>\",\"notes\":\"revised\",\"pnl\":-3010.4999999999563,\"pnl_pct\":-0.20906249999999696,\"quantity\":30,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"SELL\",\"strategy\":\"momentum\",\"symbol\":\"BANKNIFTY\",\"tags\":[\"breakout\",\"breakout\",\"\"],\"updated_at\":\"<now>\"},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "patch a list",
+   "method": "PATCH",
+   "path": "/api/v1/journal/entries/{id1}",
+   "body": [
+    "x"
+   ],
+   "raw": null,
+   "status": 400,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"message\":\"Request body must be a JSON object\",\"status\":\"error\"}\n"
+  },
+  {
+   "note": "patch missing",
+   "method": "PATCH",
+   "path": "/api/v1/journal/entries/ghost",
+   "body": {
+    "notes": "x"
+   },
+   "raw": null,
+   "status": 404,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"message\":\"Entry not found\",\"status\":\"error\"}\n"
+  },
+  {
+   "note": "search 'breakout'",
+   "method": "GET",
+   "path": "/api/v1/journal/search?q=breakout",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"entries\":[{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":48000.0,\"entry_time\":\"2026-04-06T09:20:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":48100.35,\"exit_time\":null,\"id\":\"<id1>\",\"notes\":\"revised\",\"pnl\":-3010.4999999999563,\"pnl_pct\":-0.20906249999999696,\"quantity\":30,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"SELL\",\"strategy\":\"momentum\",\"symbol\":\"BANKNIFTY\",\"tags\":[\"breakout\",\"breakout\",\"\"],\"updated_at\":\"<now>\"},{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":48000.0,\"entry_time\":\"2026-04-10T11:00:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":601.0,\"exit_time\":null,\"id\":\"<id5>\",\"notes\":\"Clean breakout above resistance.\",\"pnl\":123.456,\"pnl_pct\":1.5,\"quantity\":25,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"momentum\",\"symbol\":\"SBIN\",\"tags\":[\"breakout\",\"trending\"],\"updated_at\":\"<now>\"},{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":0.1,\"entry_time\":\"2026-04-09T10:00:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":0.3,\"exit_time\":null,\"id\":\"<id4>\",\"notes\":\"Clean breakout above resistance.\",\"pnl\":0.6,\"pnl_pct\":199.99999999999994,\"quantity\":3,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"Restored from backup\",\"symbol\":\"TCS\",\"tags\":[\"breakout\",\"trending\"],\"updated_at\":\"<now>\"}],\"total\":3},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "search 'gap'",
+   "method": "GET",
+   "path": "/api/v1/journal/search?q=gap",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"entries\":[{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":\"calm\",\"entry_price\":2900.55,\"entry_time\":\"2026-04-07T02:00:00+05:30\",\"exchange\":\"NSE\",\"execution_quality\":2,\"exit_price\":2880.1,\"exit_time\":\"2026-04-07T03:00:00Z\",\"id\":\"<id2>\",\"notes\":\"faded the gap up\",\"pnl\":204.50000000000273,\"pnl_pct\":0.70503869955699,\"quantity\":10,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":null,\"side\":\"SELL\",\"strategy\":\"fade\",\"symbol\":\"RELIANCE\",\"tags\":[\"reversal\"],\"updated_at\":\"<now>\"}],\"total\":1},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "search 'RELIANCE'",
+   "method": "GET",
+   "path": "/api/v1/journal/search?q=RELIANCE",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"entries\":[{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":\"calm\",\"entry_price\":2900.55,\"entry_time\":\"2026-04-07T02:00:00+05:30\",\"exchange\":\"NSE\",\"execution_quality\":2,\"exit_price\":2880.1,\"exit_time\":\"2026-04-07T03:00:00Z\",\"id\":\"<id2>\",\"notes\":\"faded the gap up\",\"pnl\":204.50000000000273,\"pnl_pct\":0.70503869955699,\"quantity\":10,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":null,\"side\":\"SELL\",\"strategy\":\"fade\",\"symbol\":\"RELIANCE\",\"tags\":[\"reversal\"],\"updated_at\":\"<now>\"}],\"total\":1},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "search 'fade'",
+   "method": "GET",
+   "path": "/api/v1/journal/search?q=fade",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"entries\":[{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":\"calm\",\"entry_price\":2900.55,\"entry_time\":\"2026-04-07T02:00:00+05:30\",\"exchange\":\"NSE\",\"execution_quality\":2,\"exit_price\":2880.1,\"exit_time\":\"2026-04-07T03:00:00Z\",\"id\":\"<id2>\",\"notes\":\"faded the gap up\",\"pnl\":204.50000000000273,\"pnl_pct\":0.70503869955699,\"quantity\":10,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":null,\"side\":\"SELL\",\"strategy\":\"fade\",\"symbol\":\"RELIANCE\",\"tags\":[\"reversal\"],\"updated_at\":\"<now>\"}],\"total\":1},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "search 'nifty OR reliance'",
+   "method": "GET",
+   "path": "/api/v1/journal/search?q=nifty OR reliance",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"entries\":[{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":\"calm\",\"entry_price\":2900.55,\"entry_time\":\"2026-04-07T02:00:00+05:30\",\"exchange\":\"NSE\",\"execution_quality\":2,\"exit_price\":2880.1,\"exit_time\":\"2026-04-07T03:00:00Z\",\"id\":\"<id2>\",\"notes\":\"faded the gap up\",\"pnl\":204.50000000000273,\"pnl_pct\":0.70503869955699,\"quantity\":10,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":null,\"side\":\"SELL\",\"strategy\":\"fade\",\"symbol\":\"RELIANCE\",\"tags\":[\"reversal\"],\"updated_at\":\"<now>\"}],\"total\":1},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "search '\"unterminated'",
+   "method": "GET",
+   "path": "/api/v1/journal/search?q=\"unterminated",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"entries\":[],\"total\":0},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "search 'AND OR'",
+   "method": "GET",
+   "path": "/api/v1/journal/search?q=AND OR",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"entries\":[],\"total\":0},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "search ''",
+   "method": "GET",
+   "path": "/api/v1/journal/search?q=",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"entries\":[],\"total\":0},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "search '   '",
+   "method": "GET",
+   "path": "/api/v1/journal/search?q=   ",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"entries\":[],\"total\":0},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "search 'momentum'",
+   "method": "GET",
+   "path": "/api/v1/journal/search?q=momentum",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"entries\":[{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":1500.25,\"entry_time\":\"2026-04-08T15:29:59.500000+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":null,\"exit_time\":null,\"id\":\"<id3>\",\"notes\":null,\"pnl\":null,\"pnl_pct\":null,\"quantity\":7,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"momentum\",\"symbol\":\"INFY\",\"tags\":[],\"updated_at\":\"<now>\"},{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":48000.0,\"entry_time\":\"2026-04-06T09:20:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":48100.35,\"exit_time\":null,\"id\":\"<id1>\",\"notes\":\"revised\",\"pnl\":-3010.4999999999563,\"pnl_pct\":-0.20906249999999696,\"quantity\":30,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"SELL\",\"strategy\":\"momentum\",\"symbol\":\"BANKNIFTY\",\"tags\":[\"breakout\",\"breakout\",\"\"],\"updated_at\":\"<now>\"},{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":48000.0,\"entry_time\":\"2026-04-10T11:00:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":601.0,\"exit_time\":null,\"id\":\"<id5>\",\"notes\":\"Clean breakout above resistance.\",\"pnl\":123.456,\"pnl_pct\":1.5,\"quantity\":25,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"BUY\",\"strategy\":\"momentum\",\"symbol\":\"SBIN\",\"tags\":[\"breakout\",\"trending\"],\"updated_at\":\"<now>\"}],\"total\":3},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "search 'breakout&limit=0'",
+   "method": "GET",
+   "path": "/api/v1/journal/search?q=breakout&limit=0",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"entries\":[{\"created_at\":\"<now>\",\"emotion_after\":null,\"emotion_before\":null,\"entry_price\":48000.0,\"entry_time\":\"2026-04-06T09:20:00+05:30\",\"exchange\":\"NFO\",\"execution_quality\":null,\"exit_price\":48100.35,\"exit_time\":null,\"id\":\"<id1>\",\"notes\":\"revised\",\"pnl\":-3010.4999999999563,\"pnl_pct\":-0.20906249999999696,\"quantity\":30,\"risk_reward_ratio\":null,\"screenshot_path\":null,\"setup_quality\":4,\"side\":\"SELL\",\"strategy\":\"momentum\",\"symbol\":\"BANKNIFTY\",\"tags\":[\"breakout\",\"breakout\",\"\"],\"updated_at\":\"<now>\"}],\"total\":1},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "search 'breakout&limit=x'",
+   "method": "GET",
+   "path": "/api/v1/journal/search?q=breakout&limit=x",
+   "body": null,
+   "raw": null,
+   "status": 400,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"message\":\"limit and offset must be integers\",\"status\":\"error\"}\n"
+  },
+  {
+   "note": "stats",
+   "method": "GET",
+   "path": "/api/v1/journal/stats",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"avg_execution_quality\":2.0,\"avg_pnl\":-670.49,\"avg_setup_quality\":4.0,\"best_trade_pnl\":204.50000000000273,\"by_day_of_week\":{\"Friday\":123.456,\"Monday\":-3010.4999999999563,\"Thursday\":0.6,\"Tuesday\":204.50000000000273},\"by_strategy\":{\"fade\":204.50000000000273,\"momentum\":-2887.043999999956},\"closed_entries\":4,\"loss_count\":1,\"total_entries\":5,\"total_pnl\":-2681.94,\"win_count\":2,\"win_rate\":66.67,\"worst_trade_pnl\":-3010.4999999999563},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "stats in a range",
+   "method": "GET",
+   "path": "/api/v1/journal/stats?start_date=2026-04-07&end_date=2026-04-09",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"avg_execution_quality\":2.0,\"avg_pnl\":102.55,\"avg_setup_quality\":4.0,\"best_trade_pnl\":204.50000000000273,\"by_day_of_week\":{\"Thursday\":0.6,\"Tuesday\":204.50000000000273},\"by_strategy\":{\"fade\":204.50000000000273},\"closed_entries\":2,\"loss_count\":0,\"total_entries\":3,\"total_pnl\":205.1,\"win_count\":1,\"win_rate\":100.0,\"worst_trade_pnl\":0.6},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "export",
+   "method": "GET",
+   "path": "/api/v1/journal/export",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "text/csv; charset=utf-8",
+   "disposition": "attachment; filename=trade-journal.csv",
+   "response": "id,symbol,exchange,side,quantity,entry_price,exit_price,entry_time,exit_time,strategy,tags,notes,screenshot_path,emotion_before,emotion_after,setup_quality,execution_quality,pnl,pnl_pct,risk_reward_ratio,created_at,updated_at\r\n<id5>,SBIN,NFO,BUY,25,48000.0,601.0,2026-04-10T11:00:00+05:30,,momentum,\"[\"\"breakout\"\", \"\"trending\"\"]\",Clean breakout above resistance.,,,,4,,123.456,1.5,,<now>,<now>\r\n<id4>,TCS,NFO,BUY,3,0.1,0.3,2026-04-09T10:00:00+05:30,,Restored from backup,\"[\"\"breakout\"\", \"\"trending\"\"]\",Clean breakout above resistance.,,,,4,,0.6,199.99999999999994,,<now>,<now>\r\n<id3>,INFY,NFO,BUY,7,1500.25,,2026-04-08T15:29:59.500000+05:30,,momentum,[],,,,,4,,,,,<now>,<now>\r\n<id2>,RELIANCE,NSE,SELL,10,2900.55,2880.1,2026-04-07T02:00:00+05:30,2026-04-07T03:00:00+00:00,fade,\"[\"\"reversal\"\"]\",faded the gap up,,calm,,,2,204.50000000000273,0.70503869955699,,<now>,<now>\r\n<id1>,BANKNIFTY,NFO,SELL,30,48000.0,48100.35,2026-04-06T09:20:00+05:30,,momentum,\"[\"\"breakout\"\", \"\"breakout\"\", \"\"\"\"]\",revised,,,,4,,-3010.4999999999563,-0.20906249999999696,,<now>,<now>\r\n"
+  },
+  {
+   "note": "export from a day",
+   "method": "GET",
+   "path": "/api/v1/journal/export?start_date=2026-04-08",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "text/csv; charset=utf-8",
+   "disposition": "attachment; filename=trade-journal.csv",
+   "response": "id,symbol,exchange,side,quantity,entry_price,exit_price,entry_time,exit_time,strategy,tags,notes,screenshot_path,emotion_before,emotion_after,setup_quality,execution_quality,pnl,pnl_pct,risk_reward_ratio,created_at,updated_at\r\n<id5>,SBIN,NFO,BUY,25,48000.0,601.0,2026-04-10T11:00:00+05:30,,momentum,\"[\"\"breakout\"\", \"\"trending\"\"]\",Clean breakout above resistance.,,,,4,,123.456,1.5,,<now>,<now>\r\n<id4>,TCS,NFO,BUY,3,0.1,0.3,2026-04-09T10:00:00+05:30,,Restored from backup,\"[\"\"breakout\"\", \"\"trending\"\"]\",Clean breakout above resistance.,,,,4,,0.6,199.99999999999994,,<now>,<now>\r\n<id3>,INFY,NFO,BUY,7,1500.25,,2026-04-08T15:29:59.500000+05:30,,momentum,[],,,,,4,,,,,<now>,<now>\r\n"
+  },
+  {
+   "note": "import",
+   "method": "POST",
+   "path": "/api/v1/journal/import",
+   "body": {
+    "trades": [
+     {
+      "symbol": "HDFCBANK",
+      "exchange": "NSE",
+      "action": "BUY",
+      "quantity": 4,
+      "price": 1650.5,
+      "orderid": "A1",
+      "timestamp": "2026-04-07T10:00:00+05:30",
+      "product": "MIS"
+     },
+     {
+      "symbol": "HDFCBANK",
+      "exchange": "NSE",
+      "action": "BUY",
+      "quantity": 4,
+      "price": 1650.5005,
+      "timestamp": "2026-04-07T13:00:00+05:30"
+     },
+     {
+      "symbol": "HDFCBANK",
+      "exchange": "NSE",
+      "action": "BUY",
+      "quantity": 4,
+      "price": 1650.502,
+      "timestamp": "2026-04-07T14:00:00+05:30"
+     },
+     {
+      "symbol": "ITC",
+      "quantity": 1,
+      "price": 400.0
+     },
+     {
+      "symbol": "ITC",
+      "quantity": 1,
+      "price": 400.0
+     },
+     123,
+     null,
+     {
+      "symbol": "B",
+      "quantity": "abc",
+      "price": 1.0
+     },
+     {
+      "symbol": "",
+      "quantity": 1,
+      "price": 1.0
+     },
+     {
+      "symbol": "EPOCH",
+      "quantity": 2,
+      "price": 5.5,
+      "timestamp": 1775536200
+     }
+    ]
+   },
+   "raw": null,
+   "status": 201,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"count\":4,\"created\":[\"<id6>\",\"<id7>\",\"<id8>\",\"<id9>\"]},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "import a bare list",
+   "method": "POST",
+   "path": "/api/v1/journal/import",
+   "body": [
+    {
+     "symbol": "LISTFORM",
+     "quantity": 1,
+     "price": 1.0
+    }
+   ],
+   "raw": null,
+   "status": 201,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"count\":1,\"created\":[\"<id10>\"]},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "import refused",
+   "method": "POST",
+   "path": "/api/v1/journal/import",
+   "body": {
+    "rows": []
+   },
+   "raw": null,
+   "status": 400,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"message\":\"Request body must be a list of trades or {\\\"trades\\\": [...]}\",\"status\":\"error\"}\n"
+  },
+  {
+   "note": "import a bad side",
+   "method": "POST",
+   "path": "/api/v1/journal/import",
+   "body": {
+    "trades": [
+     {
+      "symbol": "Z",
+      "action": "short",
+      "quantity": 1,
+      "price": 1.0
+     }
+    ]
+   },
+   "raw": null,
+   "status": 500,
+   "content_type": "text/html; charset=utf-8",
+   "disposition": null,
+   "response": "<!doctype html>\n<html lang=en>\n<title>500 Internal Server Error</title>\n<h1>Internal Server Error</h1>\n<p>The server encountered an internal error and was unable to complete your request. Either the server is overloaded or there is an error in the application.</p>\n"
+  },
+  {
+   "note": "delete",
+   "method": "DELETE",
+   "path": "/api/v1/journal/entries/{id1}",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"deleted\":\"<id1>\"},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "delete again",
+   "method": "DELETE",
+   "path": "/api/v1/journal/entries/{id1}",
+   "body": null,
+   "raw": null,
+   "status": 404,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"message\":\"Entry not found\",\"status\":\"error\"}\n"
+  },
+  {
+   "note": "get deleted",
+   "method": "GET",
+   "path": "/api/v1/journal/entries/{id1}",
+   "body": null,
+   "raw": null,
+   "status": 404,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"message\":\"Entry not found\",\"status\":\"error\"}\n"
+  },
+  {
+   "note": "no notes",
+   "method": "GET",
+   "path": "/api/v1/journal/notes",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":[],\"status\":\"success\"}\n"
+  },
+  {
+   "note": "absent note",
+   "method": "GET",
+   "path": "/api/v1/journal/notes/2026-04-07",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"content\":\"\",\"date\":\"2026-04-07\",\"updated_at\":null},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "put note",
+   "method": "PUT",
+   "path": "/api/v1/journal/notes/2026-04-07",
+   "body": {
+    "content": "Gap up, faded.\nStayed patient."
+   },
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"content\":\"Gap up, faded.\\nStayed patient.\",\"date\":\"2026-04-07\",\"updated_at\":\"<now>\"},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "put a long note",
+   "method": "PUT",
+   "path": "/api/v1/journal/notes/2026-04-08",
+   "body": {
+    "content": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+   },
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"content\":\"\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\",\"date\":\"2026-04-08\",\"updated_at\":\"<now>\"},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "get note",
+   "method": "GET",
+   "path": "/api/v1/journal/notes/2026-04-07",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"content\":\"Gap up, faded.\\nStayed patient.\",\"date\":\"2026-04-07\",\"updated_at\":\"<now>\"},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "list notes",
+   "method": "GET",
+   "path": "/api/v1/journal/notes",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":[{\"date\":\"2026-04-08\",\"preview\":\"\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\",\"updated_at\":\"<now>\",\"word_count\":1},{\"date\":\"2026-04-07\",\"preview\":\"Gap up, faded.\\nStayed patient.\",\"updated_at\":\"<now>\",\"word_count\":5}],\"status\":\"success\"}\n"
+  },
+  {
+   "note": "empty content deletes",
+   "method": "PUT",
+   "path": "/api/v1/journal/notes/2026-04-07",
+   "body": {
+    "content": ""
+   },
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"content\":\"\",\"date\":\"2026-04-07\",\"updated_at\":null},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "list after delete",
+   "method": "GET",
+   "path": "/api/v1/journal/notes",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":[{\"date\":\"2026-04-08\",\"preview\":\"\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\",\"updated_at\":\"<now>\",\"word_count\":1}],\"status\":\"success\"}\n"
+  },
+  {
+   "note": "refused note: impossible date",
+   "method": "PUT",
+   "path": "/api/v1/journal/notes/2026-02-30",
+   "body": {
+    "content": "x"
+   },
+   "raw": null,
+   "status": 400,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"message\":\"Date must be in YYYY-MM-DD format\",\"status\":\"error\"}\n"
+  },
+  {
+   "note": "refused note: short date",
+   "method": "PUT",
+   "path": "/api/v1/journal/notes/2026-4-7",
+   "body": {
+    "content": "x"
+   },
+   "raw": null,
+   "status": 400,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"message\":\"Date must be in YYYY-MM-DD format\",\"status\":\"error\"}\n"
+  },
+  {
+   "note": "refused note: content not text",
+   "method": "PUT",
+   "path": "/api/v1/journal/notes/2026-04-07",
+   "body": {
+    "content": 5
+   },
+   "raw": null,
+   "status": 400,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"message\":\"content must be a string\",\"status\":\"error\"}\n"
+  },
+  {
+   "note": "refused note: a list body",
+   "method": "PUT",
+   "path": "/api/v1/journal/notes/2026-04-07",
+   "body": [
+    "x"
+   ],
+   "raw": null,
+   "status": 400,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"message\":\"Request body must be a JSON object\",\"status\":\"error\"}\n"
+  },
+  {
+   "note": "refused note: content too long",
+   "method": "PUT",
+   "path": "/api/v1/journal/notes/2026-04-07",
+   "body": {
+    "content": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   },
+   "raw": null,
+   "status": 400,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"message\":\"content exceeds the 100,000-character limit\",\"status\":\"error\"}\n"
+  },
+  {
+   "note": "refused note: no content",
+   "method": "PUT",
+   "path": "/api/v1/journal/notes/2026-04-07",
+   "body": {},
+   "raw": null,
+   "status": 400,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"message\":\"content must be a string\",\"status\":\"error\"}\n"
+  },
+  {
+   "note": "get a bad date",
+   "method": "GET",
+   "path": "/api/v1/journal/notes/2026-99-99",
+   "body": null,
+   "raw": null,
+   "status": 400,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"message\":\"Date must be in YYYY-MM-DD format\",\"status\":\"error\"}\n"
+  },
+  {
+   "note": "no screenshots",
+   "method": "GET",
+   "path": "/api/v1/journal/screenshots",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":[],\"status\":\"success\"}\n"
+  },
+  {
+   "note": "add screenshot",
+   "method": "POST",
+   "path": "/api/v1/journal/screenshots",
+   "body": {
+    "trade_key": "trade-1",
+    "data_url": "data:image/png;base64,iVBORyBmYWtl"
+   },
+   "raw": null,
+   "status": 201,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"content_type\":\"image/png\",\"created_at\":\"<now>\",\"data_url\":\"data:image/png;base64,iVBORyBmYWtl\",\"id\":\"<id11>\",\"size\":9,\"trade_key\":\"trade-1\"},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "same screenshot again",
+   "method": "POST",
+   "path": "/api/v1/journal/screenshots",
+   "body": {
+    "trade_key": "trade-1",
+    "data_url": "data:image/png;base64,iVBORyBmYWtl"
+   },
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"content_type\":\"image/png\",\"created_at\":\"<now>\",\"data_url\":\"data:image/png;base64,iVBORyBmYWtl\",\"id\":\"<id11>\",\"size\":9,\"trade_key\":\"trade-1\"},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "add a gif",
+   "method": "POST",
+   "path": "/api/v1/journal/screenshots",
+   "body": {
+    "trade_key": "trade-2",
+    "data_url": "data:image/gif;base64,R0lG"
+   },
+   "raw": null,
+   "status": 201,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"content_type\":\"image/gif\",\"created_at\":\"<now>\",\"data_url\":\"data:image/gif;base64,R0lG\",\"id\":\"<id12>\",\"size\":3,\"trade_key\":\"trade-2\"},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "refused screenshot: svg",
+   "method": "POST",
+   "path": "/api/v1/journal/screenshots",
+   "body": {
+    "trade_key": "t",
+    "data_url": "data:image/svg+xml;base64,PHN2Zz4="
+   },
+   "raw": null,
+   "status": 400,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"message\":\"Screenshot rejected \\u2014 send a base64 data URL of a PNG, JPEG, WebP or GIF image no larger than 2 MiB.\",\"status\":\"error\"}\n"
+  },
+  {
+   "note": "refused screenshot: empty key",
+   "method": "POST",
+   "path": "/api/v1/journal/screenshots",
+   "body": {
+    "trade_key": "",
+    "data_url": "data:image/png;base64,iVBORyBmYWtl"
+   },
+   "raw": null,
+   "status": 400,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"message\":\"Screenshot rejected \\u2014 send a base64 data URL of a PNG, JPEG, WebP or GIF image no larger than 2 MiB.\",\"status\":\"error\"}\n"
+  },
+  {
+   "note": "refused screenshot: bad base64",
+   "method": "POST",
+   "path": "/api/v1/journal/screenshots",
+   "body": {
+    "trade_key": "t",
+    "data_url": "data:image/png;base64,@@"
+   },
+   "raw": null,
+   "status": 400,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"message\":\"Screenshot rejected \\u2014 send a base64 data URL of a PNG, JPEG, WebP or GIF image no larger than 2 MiB.\",\"status\":\"error\"}\n"
+  },
+  {
+   "note": "refused screenshot: key not text",
+   "method": "POST",
+   "path": "/api/v1/journal/screenshots",
+   "body": {
+    "trade_key": 5,
+    "data_url": "data:image/png;base64,iVBORyBmYWtl"
+   },
+   "raw": null,
+   "status": 400,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"message\":\"trade_key and data_url must be strings\",\"status\":\"error\"}\n"
+  },
+  {
+   "note": "refused screenshot: a list body",
+   "method": "POST",
+   "path": "/api/v1/journal/screenshots",
+   "body": [
+    "x"
+   ],
+   "raw": null,
+   "status": 400,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"message\":\"Request body must be a JSON object\",\"status\":\"error\"}\n"
+  },
+  {
+   "note": "refused screenshot: long key",
+   "method": "POST",
+   "path": "/api/v1/journal/screenshots",
+   "body": {
+    "trade_key": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk",
+    "data_url": "data:image/png;base64,iVBORyBmYWtl"
+   },
+   "raw": null,
+   "status": 400,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"message\":\"Screenshot rejected \\u2014 send a base64 data URL of a PNG, JPEG, WebP or GIF image no larger than 2 MiB.\",\"status\":\"error\"}\n"
+  },
+  {
+   "note": "list screenshots",
+   "method": "GET",
+   "path": "/api/v1/journal/screenshots",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":[{\"content_type\":\"image/gif\",\"created_at\":\"<now>\",\"id\":\"<id12>\",\"size\":3,\"trade_key\":\"trade-2\"},{\"content_type\":\"image/png\",\"created_at\":\"<now>\",\"id\":\"<id11>\",\"size\":9,\"trade_key\":\"trade-1\"}],\"status\":\"success\"}\n"
+  },
+  {
+   "note": "list screenshots with data",
+   "method": "GET",
+   "path": "/api/v1/journal/screenshots?include_data=YES",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":[{\"content_type\":\"image/gif\",\"created_at\":\"<now>\",\"data_url\":\"data:image/gif;base64,R0lG\",\"id\":\"<id12>\",\"size\":3,\"trade_key\":\"trade-2\"},{\"content_type\":\"image/png\",\"created_at\":\"<now>\",\"data_url\":\"data:image/png;base64,iVBORyBmYWtl\",\"id\":\"<id11>\",\"size\":9,\"trade_key\":\"trade-1\"}],\"status\":\"success\"}\n"
+  },
+  {
+   "note": "get screenshot",
+   "method": "GET",
+   "path": "/api/v1/journal/screenshots/{id11}",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"content_type\":\"image/png\",\"created_at\":\"<now>\",\"data_url\":\"data:image/png;base64,iVBORyBmYWtl\",\"id\":\"<id11>\",\"size\":9,\"trade_key\":\"trade-1\"},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "get missing screenshot",
+   "method": "GET",
+   "path": "/api/v1/journal/screenshots/ghost",
+   "body": null,
+   "raw": null,
+   "status": 404,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"message\":\"Screenshot not found\",\"status\":\"error\"}\n"
+  },
+  {
+   "note": "delete screenshot",
+   "method": "DELETE",
+   "path": "/api/v1/journal/screenshots/{id11}",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"deleted\":\"<id11>\"},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "delete screenshot again",
+   "method": "DELETE",
+   "path": "/api/v1/journal/screenshots/{id11}",
+   "body": null,
+   "raw": null,
+   "status": 404,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"message\":\"Screenshot not found\",\"status\":\"error\"}\n"
+  },
+  {
+   "note": "list after delete",
+   "method": "GET",
+   "path": "/api/v1/journal/screenshots",
+   "body": null,
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":[{\"content_type\":\"image/gif\",\"created_at\":\"<now>\",\"id\":\"<id12>\",\"size\":3,\"trade_key\":\"trade-2\"}],\"status\":\"success\"}\n"
+  },
+  {
+   "note": "analytics",
+   "method": "POST",
+   "path": "/api/v1/analytics/execution",
+   "body": {
+    "orders": [
+     {
+      "status": "complete",
+      "price": 100.0,
+      "average_price": 100.5,
+      "order_timestamp": "2026-04-09T09:15:00",
+      "fill_timestamp": "2026-04-09T09:15:01.25",
+      "symbol": "NIFTY",
+      "action": "BUY",
+      "quantity": 75
+     },
+     {
+      "status": "rejected",
+      "rejection_reason": "Margin shortfall",
+      "order_timestamp": "2026-04-09T10:00:00",
+      "symbol": "NIFTY"
+     },
+     {
+      "status": "cancelled",
+      "order_timestamp": 1775706300,
+      "symbol": "BANKNIFTY"
+     },
+     {
+      "status": "complete",
+      "price": 200.0,
+      "average_price": 199.0,
+      "action": "SELL",
+      "order_timestamp": "2026-04-09T11:30:00",
+      "fill_timestamp": "2026-04-09T11:30:03",
+      "symbol": "BANKNIFTY",
+      "quantity": 30
+     }
+    ]
+   },
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"avg_slippage_bps\":50.0,\"best_hour\":11,\"cancelled\":1,\"fill_rate_pct\":50.0,\"filled\":2,\"median_execution_ms\":2125.0,\"p95_execution_ms\":2912.5,\"rejected\":1,\"top_rejection_reasons\":[[\"Margin shortfall\",1]],\"total_orders\":4,\"worst_hour\":10},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "analytics, no orders",
+   "method": "POST",
+   "path": "/api/v1/analytics/execution",
+   "body": {
+    "orders": []
+   },
+   "raw": null,
+   "status": 200,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"data\":{\"avg_slippage_bps\":0.0,\"best_hour\":9,\"cancelled\":0,\"fill_rate_pct\":0.0,\"filled\":0,\"median_execution_ms\":0.0,\"p95_execution_ms\":0.0,\"rejected\":0,\"top_rejection_reasons\":[],\"total_orders\":0,\"worst_hour\":9},\"status\":\"success\"}\n"
+  },
+  {
+   "note": "analytics refused: empty body",
+   "method": "POST",
+   "path": "/api/v1/analytics/execution",
+   "body": {},
+   "raw": null,
+   "status": 400,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"message\":\"JSON body required\",\"status\":\"error\"}\n"
+  },
+  {
+   "note": "analytics refused: no orders",
+   "method": "POST",
+   "path": "/api/v1/analytics/execution",
+   "body": {
+    "rows": []
+   },
+   "raw": null,
+   "status": 400,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"message\":\"'orders' field required\",\"status\":\"error\"}\n"
+  },
+  {
+   "note": "analytics refused: orders not a list",
+   "method": "POST",
+   "path": "/api/v1/analytics/execution",
+   "body": {
+    "orders": {}
+   },
+   "raw": null,
+   "status": 400,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"message\":\"'orders' must be a list\",\"status\":\"error\"}\n"
+  },
+  {
+   "note": "analytics: an order Python cannot read",
+   "method": "POST",
+   "path": "/api/v1/analytics/execution",
+   "body": {
+    "orders": [
+     {
+      "quantity": "abc",
+      "status": "open"
+     }
+    ]
+   },
+   "raw": null,
+   "status": 500,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"message\":\"Internal server error\",\"status\":\"error\"}\n"
+  },
+  {
+   "note": "analytics: an order that is a list",
+   "method": "POST",
+   "path": "/api/v1/analytics/execution",
+   "body": {
+    "orders": [
+     [
+      1
+     ]
+    ]
+   },
+   "raw": null,
+   "status": 500,
+   "content_type": "application/json",
+   "disposition": null,
+   "response": "{\"message\":\"Internal server error\",\"status\":\"error\"}\n"
+  }
+ ]
+}
