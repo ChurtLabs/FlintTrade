@@ -8,7 +8,8 @@ changes over time. Key concepts:
 - Futures OHLCV overlay for price context against OI distribution.
 
 This module accepts pre-fetched data (option chain dict + futures candles)
-rather than making API calls directly, keeping it unit-testable.
+rather than making API calls directly, keeping it unit-testable. The OI
+maths runs in the native core (``flinttrade_core::options::chain::positioning``).
 """
 
 from __future__ import annotations
@@ -17,7 +18,9 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any
 
-from .option_chain import OptionChainSnapshot, StrikeData
+from flinttrade_native.chain import chain_oi_profile
+
+from .option_chain import OptionChainSnapshot
 
 logger = logging.getLogger("flinttrade.screener.oi_profile")
 
@@ -171,71 +174,35 @@ def calculate_oi_profile(
             oi_change_available=False,
         )
 
-    # Build previous OI map for change calculation
-    prev_map: dict[float, StrikeData] = {}
-    if previous_snapshot:
-        prev_map = {s.strike_price: s for s in previous_snapshot.strikes}
-
-    sorted_strikes = sorted(snapshot.strikes, key=lambda s: s.strike_price)
-
-    strikes: list[float] = []
-    ce_oi: list[int] = []
-    pe_oi: list[int] = []
-    oi_butterfly: list[int] = []
-    oi_change: list[int | None] = []
-    ce_oi_change: list[int | None] = []
-    pe_oi_change: list[int | None] = []
-    profile_strikes: list[OIProfileStrike] = []
-    comparable_strikes = 0
-
-    for s in sorted_strikes:
-        prev = prev_map.get(s.strike_price)
-        if prev is not None:
-            comparable_strikes += 1
-        butterfly = s.ce_oi - s.pe_oi
-        delta_ce = s.ce_oi - prev.ce_oi if prev is not None else None
-        delta_pe = s.pe_oi - prev.pe_oi if prev is not None else None
-        net_change = delta_ce + delta_pe if delta_ce is not None and delta_pe is not None else None
-
-        strikes.append(s.strike_price)
-        ce_oi.append(s.ce_oi)
-        pe_oi.append(s.pe_oi)
-        oi_butterfly.append(butterfly)
-        oi_change.append(net_change)
-        ce_oi_change.append(delta_ce)
-        pe_oi_change.append(delta_pe)
-
-        profile_strikes.append(OIProfileStrike(
-            strike_price=s.strike_price,
-            ce_oi=s.ce_oi,
-            pe_oi=s.pe_oi,
-            oi_butterfly=butterfly,
-            ce_oi_change=delta_ce,
-            pe_oi_change=delta_pe,
-            ce_volume=s.ce_volume,
-            pe_volume=s.pe_volume,
-        ))
-
-    # Key levels
-    ce_candidates = [strike for strike in sorted_strikes if strike.ce_oi > 0]
-    pe_candidates = [strike for strike in sorted_strikes if strike.pe_oi > 0]
-    max_ce_strike = max(ce_candidates, key=lambda s: s.ce_oi).strike_price if ce_candidates else None
-    max_pe_strike = max(pe_candidates, key=lambda s: s.pe_oi).strike_price if pe_candidates else None
-
-    futures_ohlcv = _parse_futures_candles(futures_candles)
+    previous = previous_snapshot.strikes if previous_snapshot else None
+    profile = chain_oi_profile(snapshot.strikes, previous)
+    rows = profile["rows"]
+    profile_strikes = [
+        OIProfileStrike(
+            strike_price=r["strike"],
+            ce_oi=r["ce_oi"],
+            pe_oi=r["pe_oi"],
+            oi_butterfly=r["oi_butterfly"],
+            ce_oi_change=r["ce_oi_change"],
+            pe_oi_change=r["pe_oi_change"],
+            ce_volume=r["ce_volume"],
+            pe_volume=r["pe_volume"],
+        )
+        for r in rows
+    ]
 
     return OIProfileResult(
-        strikes=strikes,
-        ce_oi=ce_oi,
-        pe_oi=pe_oi,
-        oi_butterfly=oi_butterfly,
-        oi_change=oi_change,
-        ce_oi_change=ce_oi_change,
-        pe_oi_change=pe_oi_change,
-        oi_change_available=comparable_strikes > 0,
-        futures_ohlcv=futures_ohlcv,
+        strikes=[r["strike"] for r in rows],
+        ce_oi=[r["ce_oi"] for r in rows],
+        pe_oi=[r["pe_oi"] for r in rows],
+        oi_butterfly=[r["oi_butterfly"] for r in rows],
+        oi_change=[r["oi_change"] for r in rows],
+        ce_oi_change=[r["ce_oi_change"] for r in rows],
+        pe_oi_change=[r["pe_oi_change"] for r in rows],
+        oi_change_available=profile["oi_change_available"],
+        futures_ohlcv=_parse_futures_candles(futures_candles),
         profile_strikes=profile_strikes,
-        max_ce_strike=max_ce_strike,
-        max_pe_strike=max_pe_strike,
+        max_ce_strike=profile["max_ce_strike"],
+        max_pe_strike=profile["max_pe_strike"],
         spot=snapshot.spot_price,
     )

@@ -8,6 +8,7 @@
 //! No hand-written `unsafe` lives here: a source test in
 //! packages/core/native fails if one appears.
 
+mod chain;
 mod chart;
 mod data;
 mod delta_reads;
@@ -21,6 +22,7 @@ mod options;
 mod orders;
 mod schedule;
 mod session;
+mod to_py;
 mod upstox_reads;
 
 use pyo3::exceptions::PyValueError;
@@ -421,6 +423,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     ] {
         module.add_function(function)?;
     }
+    chain::register(module)?;
     chart::register(module)?;
     data::register(module)?;
     dhan_reads::register(module)?;

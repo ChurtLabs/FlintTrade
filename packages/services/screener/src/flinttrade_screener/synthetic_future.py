@@ -42,12 +42,46 @@ Usage::
         risk_free_rate=0.065,
     )
     spread = synthetic_vs_actual_spread(price, actual_future=24523.75)
+
+The formulas run in the native core
+(``flinttrade_core::options::chain::basis``); a refused input raises the
+``ValueError`` it always did.
 """
 
 from __future__ import annotations
 
-import math
+from collections.abc import Callable
 from dataclasses import dataclass
+
+from flinttrade_native.chain import (
+    chain_cost_of_carry,
+    chain_implied_basis,
+    chain_synthetic_future_price,
+    chain_synthetic_spread,
+)
+
+# The bound each refused input broke: ">= 0" or "> 0".
+_BOUNDS = {
+    "call_price": ">= 0",
+    "put_price": ">= 0",
+    "strike": "> 0",
+    "days_to_expiry": ">= 0",
+    "risk_free_rate": ">= 0",
+    "synthetic": "> 0",
+    "actual_future": "> 0",
+    "spot": "> 0",
+}
+
+
+def _checked(call: Callable[..., float], **inputs: float) -> float:
+    """Run a native basis formula, refusing as the Python formulas did."""
+    try:
+        return call(*inputs.values())
+    except ValueError as exc:
+        field = str(exc.args[0]) if exc.args else ""
+        if field not in _BOUNDS or field not in inputs:
+            raise
+        raise ValueError(f"{field} must be {_BOUNDS[field]}, got {inputs[field]}") from None
 
 # ---------------------------------------------------------------------------
 # Core formula functions
@@ -86,21 +120,14 @@ def synthetic_future_price(
         >>> synthetic_future_price(285.50, 270.00, 24500.0, 21)
         24515.5  # approximate
     """
-    if call_price < 0:
-        raise ValueError(f"call_price must be >= 0, got {call_price}")
-    if put_price < 0:
-        raise ValueError(f"put_price must be >= 0, got {put_price}")
-    if strike <= 0:
-        raise ValueError(f"strike must be > 0, got {strike}")
-    if days_to_expiry < 0:
-        raise ValueError(f"days_to_expiry must be >= 0, got {days_to_expiry}")
-    if risk_free_rate < 0:
-        raise ValueError(f"risk_free_rate must be >= 0, got {risk_free_rate}")
-
-    t = days_to_expiry / 365.0
-    pv_strike = strike * math.exp(-risk_free_rate * t)
-    synthetic = call_price - put_price + pv_strike
-    return round(synthetic, 2)
+    return _checked(
+        chain_synthetic_future_price,
+        call_price=call_price,
+        put_price=put_price,
+        strike=strike,
+        days_to_expiry=days_to_expiry,
+        risk_free_rate=risk_free_rate,
+    )
 
 
 def synthetic_vs_actual_spread(synthetic: float, actual_future: float) -> float:
@@ -124,11 +151,7 @@ def synthetic_vs_actual_spread(synthetic: float, actual_future: float) -> float:
         >>> synthetic_vs_actual_spread(24515.50, 24523.75)
         -8.25
     """
-    if synthetic <= 0:
-        raise ValueError(f"synthetic must be > 0, got {synthetic}")
-    if actual_future <= 0:
-        raise ValueError(f"actual_future must be > 0, got {actual_future}")
-    return round(synthetic - actual_future, 2)
+    return _checked(chain_synthetic_spread, synthetic=synthetic, actual_future=actual_future)
 
 
 def cost_of_carry(
@@ -156,15 +179,7 @@ def cost_of_carry(
     Raises:
         ValueError: When any parameter is invalid.
     """
-    if strike <= 0:
-        raise ValueError(f"strike must be > 0, got {strike}")
-    if days_to_expiry < 0:
-        raise ValueError(f"days_to_expiry must be >= 0, got {days_to_expiry}")
-    if risk_free_rate < 0:
-        raise ValueError(f"risk_free_rate must be >= 0, got {risk_free_rate}")
-
-    t = days_to_expiry / 365.0
-    return round(strike * (math.exp(risk_free_rate * t) - 1), 2)
+    return _checked(chain_cost_of_carry, strike=strike, days_to_expiry=days_to_expiry, risk_free_rate=risk_free_rate)
 
 
 def implied_basis(
@@ -193,16 +208,14 @@ def implied_basis(
     Raises:
         ValueError: Delegates to :func:`synthetic_future_price`.
     """
-    if spot <= 0:
-        raise ValueError(f"spot must be > 0, got {spot}")
-    synthetic = synthetic_future_price(
+    return _checked(
+        chain_implied_basis,
         call_price=call_price,
         put_price=put_price,
-        strike=spot,  # ATM strike ≈ spot
+        spot=spot,
         days_to_expiry=days_to_expiry,
         risk_free_rate=risk_free_rate,
     )
-    return round(synthetic - spot, 2)
 
 
 # ---------------------------------------------------------------------------

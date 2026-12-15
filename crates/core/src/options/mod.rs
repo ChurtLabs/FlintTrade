@@ -21,6 +21,9 @@
 //! - [`payoff`] gives the exact payoff at expiry of a multi-leg position, its
 //!   maximum profit and loss (which may be unbounded), its breakevens and its
 //!   probability of profit.
+//! - [`chain`] holds the screener's option-chain analytics: OI positioning,
+//!   the IV smile and term structure, straddle simulations, the futures
+//!   basis, gamma density and portfolio aggregates.
 //!
 //! # Conventions
 //!
@@ -45,6 +48,7 @@
 
 pub mod black76;
 pub mod black_scholes;
+pub mod chain;
 pub mod expiry;
 pub mod forward;
 pub mod implied;
