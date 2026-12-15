@@ -31,49 +31,18 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime
 from typing import Any
+
+import flinttrade_native
 
 from flinttrade_core import market_data
 from flinttrade_core.market_timezone import IST as _IST
 
 logger = logging.getLogger("flinttrade.historical.normaliser")
 
-# Indian Standard Time offset — UTC+5:30
-
-# Intraday market cutoff (inclusive) — adapted from openchart utils.py
-_INTRADAY_CUTOFF_HH = 15
-_INTRADAY_CUTOFF_MM = 29
-_INTRADAY_CUTOFF_SS = 59
-
-# Intraday intervals that should have the 15:29:59 cutoff applied
-_INTRADAY_INTERVALS: frozenset[str] = frozenset({"1m", "2m", "3m", "5m", "10m", "15m", "30m", "1h"})
-
-# Column aliases — maps many source-specific names to our standard names
-# Adapted from openchart (Open/High/Low/Close/Volume/Timestamp) and
-# historify (open/high/low/close/volume/date/time)
-_COLUMN_ALIASES: dict[str, str] = {
-    # Timestamp variants
-    "Timestamp": "timestamp",
-    "datetime": "timestamp",
-    "time": "timestamp",
-    "date": "timestamp",
-    "Date": "timestamp",
-    "DateTime": "timestamp",
-    # OHLCV variants
-    "Open": "open",
-    "High": "high",
-    "Low": "low",
-    "Close": "close",
-    "Volume": "volume",
-    # OI variants
-    "OI": "oi",
-    "OpenInterest": "oi",
-    "open_interest": "oi",
-}
-
-# Validation limits — reject obviously corrupt bars
-_MAX_VOLUME = 10_000_000_000  # 10 billion — generous upper bound
+# The intraday cutoff (bars opening after 15:29:59 IST are dropped for
+# intraday intervals), the column aliases and the bar checks live in
+# flinttrade-core (``flinttrade_native.history_normalise``).
 
 
 # ---------------------------------------------------------------------------
@@ -154,6 +123,12 @@ def _to_ist_naive(raw: Any) -> str:
     return moment.astimezone(_IST).replace(tzinfo=None).strftime("%Y-%m-%d %H:%M:%S")
 
 
+def _instant_us(raw: Any) -> int | None:  # noqa: ANN401
+    """The microseconds a raw timestamp names, read as ``_to_ist_naive`` reads it."""
+    moment = market_data.parse_instant(raw)
+    return None if moment is None else market_data.micros(moment)
+
+
 # ---------------------------------------------------------------------------
 # Validation
 # ---------------------------------------------------------------------------
@@ -190,6 +165,20 @@ def _validate_bar(bar: dict[str, Any], *, exchange: str = "", symbol: str = "") 
     return f"{_BAR_FAULT_TEXT[fault]}: open={o} high={h} low={lo} close={c} volume={v} oi={oi}"
 
 
+def _warning(note: tuple[Any, ...]) -> str:
+    """The en-IN warning for a note flinttrade-core's normaliser made."""
+    kind = note[0]
+    if kind == "missing":
+        return f"Bar missing timestamp: {note[1]}"
+    if kind == "bad_time":
+        _, shown, reason = note
+        return f"Bad timestamp {shown}: {reason if reason is not None else f'Cannot parse timestamp: {shown}'}"
+    if kind == "non_numeric":
+        return f"Non-numeric field in bar at {note[1]}: {note[2]}"
+    _, timestamp, fault, o, h, lo, c, v, oi = note
+    return f"Invalid bar at {timestamp}: {_BAR_FAULT_TEXT[fault]}: open={o} high={h} low={lo} close={c} volume={v} oi={oi}"
+
+
 # ---------------------------------------------------------------------------
 # Column name normalisation
 # ---------------------------------------------------------------------------
@@ -206,7 +195,7 @@ def _normalise_columns(raw_bar: dict[str, Any]) -> dict[str, Any]:
     """
     normalised: dict[str, Any] = {}
     for k, v in raw_bar.items():
-        standard = _COLUMN_ALIASES.get(k, k.lower())
+        standard = flinttrade_native.history_column_name(k) if isinstance(k, str) else k.lower()
         normalised[standard] = v
     return normalised
 
@@ -392,96 +381,19 @@ class OHLCVNormaliser:
     ) -> NormaliseResult:
         """Internal: process a list of raw dicts into NormalisedBar objects."""
         result = NormaliseResult()
-        is_intraday = interval in _INTRADAY_INTERVALS
-        prev_close: float | None = None
-
-        for raw_bar in bars:
-            mapped = _normalise_columns(raw_bar)
-
-            # Timestamp
-            raw_ts = mapped.get("timestamp") or mapped.get("date") or ""
-            if not raw_ts:
-                result.dropped += 1
-                result.warnings.append(f"Bar missing timestamp: {raw_bar}")
-                continue
-
-            try:
-                ts_str = _to_ist_naive(raw_ts)
-            except ValueError as exc:
-                result.dropped += 1
-                result.warnings.append(f"Bad timestamp {raw_ts!r}: {exc}")
-                continue
-
-            # Apply intraday cutoff (openchart pattern — drop bars after 15:29:59)
-            if self._cutoff and is_intraday:
-                try:
-                    bar_time = datetime.strptime(ts_str, "%Y-%m-%d %H:%M:%S").time()
-                    cutoff = datetime(2000, 1, 1, _INTRADAY_CUTOFF_HH, _INTRADAY_CUTOFF_MM, _INTRADAY_CUTOFF_SS).time()
-                    if bar_time > cutoff:
-                        result.dropped += 1
-                        continue
-                except ValueError:
-                    pass  # Date-only timestamp, not intraday — keep it
-
-            # Numeric fields
-            try:
-                open_ = float(mapped.get("open", 0) or 0)
-                high = float(mapped.get("high", 0) or 0)
-                low = float(mapped.get("low", 0) or 0)
-                close = float(mapped.get("close", 0) or 0)
-                volume = int(float(mapped.get("volume", 0) or 0))
-                oi = int(float(mapped.get("oi", 0) or 0))
-            except (TypeError, ValueError) as exc:
-                result.dropped += 1
-                result.warnings.append(f"Non-numeric field in bar at {ts_str}: {exc}")
-                continue
-
-            # Forward fill missing close
-            if close == 0.0 and self._forward_fill and prev_close is not None:
-                close = prev_close
-
-            bar_dict = {
-                "open": open_,
-                "high": high,
-                "low": low,
-                "close": close,
-                "volume": volume,
-                "oi": oi,
-            }
-
-            bar_symbol = symbol or str(mapped.get("symbol", ""))
-            bar_exchange = exchange or str(mapped.get("exchange", ""))
-
-            # Validation
-            err = _validate_bar(bar_dict, exchange=bar_exchange, symbol=bar_symbol)
-            if err:
-                msg = f"Invalid bar at {ts_str}: {err}"
-                if self._drop_invalid:
-                    result.dropped += 1
-                    result.warnings.append(msg)
-                    continue
-                result.warnings.append(msg)
-
-            prev_close = close
-
-            # Build NormalisedBar
-
-            result.bars.append(
-                NormalisedBar(
-                    timestamp=ts_str,
-                    open=open_,
-                    high=high,
-                    low=low,
-                    close=close,
-                    volume=volume,
-                    oi=oi,
-                    symbol=bar_symbol,
-                    exchange=bar_exchange,
-                )
-            )
-
-        # Sort oldest-first
-        result.bars.sort(key=lambda b: b.timestamp)
+        rows, dropped, notes = flinttrade_native.history_normalise(
+            bars,
+            symbol,
+            exchange,
+            interval,
+            bool(self._cutoff),
+            bool(self._drop_invalid),
+            bool(self._forward_fill),
+            _instant_us,
+        )
+        result.bars = [NormalisedBar(*row) for row in rows]
+        result.dropped = dropped
+        result.warnings = [_warning(note) for note in notes]
 
         if result.dropped:
             logger.info(

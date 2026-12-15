@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date
 
 import flinttrade_native
 
@@ -40,21 +40,13 @@ class ExpiryInfo:
     def nearest(self, reference_date: date | None = None) -> str | None:
         """Get the nearest future expiry from a reference date."""
         ref = reference_date or date.today()
-        for exp_date, exp_str in _dated_expiries(self.expiry_dates):
-            if exp_date >= ref:
-                return exp_str
-        return None
+        position = flinttrade_native.history_nearest_expiry(_expiry_texts(self.expiry_dates), ref.isoformat())
+        return None if position is None else self.expiry_dates[position]
 
     def weekly(self) -> list[str]:
         """Filter to weekly expiries (at most 8 days after the previous one)."""
-        dated = _dated_expiries(self.expiry_dates)
-        if len(dated) < 2:
-            return [exp_str for _, exp_str in dated]
-        weekly = [dated[0][1]]
-        for (previous, _), (current, exp_str) in zip(dated, dated[1:], strict=True):
-            if (current - previous).days <= 8:
-                weekly.append(exp_str)
-        return weekly
+        positions = flinttrade_native.history_weekly_expiries(_expiry_texts(self.expiry_dates))
+        return [self.expiry_dates[position] for position in positions]
 
     def monthly(self) -> list[str]:
         """Return the last listed expiry of each month.
@@ -62,39 +54,29 @@ class ExpiryInfo:
         NSE monthly contracts expire on the last Tuesday. BSE monthly
         contracts expire on the last Thursday.
         """
-        dated = _dated_expiries(self.expiry_dates)
-        monthly: list[tuple[date, str]] = []
-        seen_months: set[tuple[int, int]] = set()
-        # Walk backwards — the last expiry each month is the monthly.
-        for expiry_date, exp_str in reversed(dated):
-            month_key = (expiry_date.year, expiry_date.month)
-            if month_key not in seen_months:
-                seen_months.add(month_key)
-                monthly.append((expiry_date, exp_str))
-        return [exp_str for _, exp_str in reversed(monthly)]
+        positions = flinttrade_native.history_monthly_expiries(_expiry_texts(self.expiry_dates))
+        return [self.expiry_dates[position] for position in positions]
+
+
+def _expiry_texts(expiry_dates: list[str]) -> list[str]:
+    """The text flinttrade-core reads for each listed expiry."""
+    return [str(exp_str or "") for exp_str in expiry_dates]
 
 
 def _parse_expiry_date(exp_str: str) -> date:
     """Parse historical and official native broker expiry strings to a date."""
-    text = str(exp_str or "").strip()
-    try:
-        return date.fromisoformat(flinttrade_native.parse_expiry(text, ["YYMMDD", "ISO"]))
-    except ValueError:
-        try:
-            return datetime.strptime(text.upper(), "%d-%b-%y").date()
-        except ValueError as exc:
-            raise ValueError(f"Invalid expiry date: {exp_str!r}") from exc
+    iso = flinttrade_native.history_read_expiry(str(exp_str or ""))
+    if iso is None:
+        raise ValueError(f"Invalid expiry date: {exp_str!r}")
+    return date.fromisoformat(iso)
 
 
 def _dated_expiries(expiry_dates: list[str]) -> list[tuple[date, str]]:
     """Return valid expiry strings sorted by their parsed calendar date."""
-    dated: list[tuple[date, str]] = []
-    for exp_str in expiry_dates:
-        try:
-            dated.append((_parse_expiry_date(exp_str), exp_str))
-        except ValueError:
-            continue
-    return sorted(dated, key=lambda item: item[0])
+    return [
+        (date.fromisoformat(iso), expiry_dates[position])
+        for position, iso in flinttrade_native.history_dated_expiries(_expiry_texts(expiry_dates))
+    ]
 
 
 @dataclass
@@ -222,37 +204,21 @@ class ExpiryManager:
         start = date.fromisoformat(start_date)
         end = date.fromisoformat(end_date)
 
-        # Filter to expiries within our range (plus one before for overlap).
-        # Official dashed values such as 26-MAR-26 / 02-APR-26 sort April
-        # first when compared as strings, so use parsed calendar order.
-        relevant: list[str] = []
-        for exp_date, exp_str in _dated_expiries(info.expiry_dates):
-            if exp_date >= start - timedelta(days=60):
-                relevant.append(exp_str)
-            if exp_date > end:
-                break
-
-        if not relevant:
-            return []
+        # flinttrade-core plans the contract periods: expiries in parsed
+        # calendar order (official dashed values such as 26-MAR-26 /
+        # 02-APR-26 sort April first as strings), from 60 days before the
+        # start to the first expiry after the end, each contract running
+        # from the day after the previous expiry to its own expiry.
+        periods, overflow = flinttrade_native.history_roll_plan(
+            _expiry_texts(info.expiry_dates), start.isoformat(), end.isoformat()
+        )
 
         continuous: list[ContinuousFuturesBar] = []
-        prev_expiry_date = start
-
-        for i, exp_str in enumerate(relevant):
-            try:
-                exp_date = _parse_expiry_date(exp_str)
-            except ValueError:
-                continue
-
+        for position, period_start, period_end, is_roll in periods:
             # Build contract symbol — convention: {UNDERLYING}{YY}{MON}FUT
-            contract_symbol = self._build_futures_symbol(underlying, exp_str)
-
-            # Date range for this contract: from prev expiry+1 to this expiry
-            c_start = prev_expiry_date if i == 0 else prev_expiry_date + timedelta(days=1)
-            c_end = min(exp_date, end)
-
-            if c_start > end or c_start > c_end:
-                break
+            contract_symbol = self._build_futures_symbol(underlying, info.expiry_dates[position])
+            c_start = date.fromisoformat(period_start)
+            c_end = date.fromisoformat(period_end)
 
             try:
                 bars = resolve_maybe_awaitable(
@@ -278,7 +244,7 @@ class ExpiryManager:
                             close=bar.close,
                             volume=bar.volume,
                             contract=contract_symbol,
-                            is_roll=(i > 0 and is_first),
+                            is_roll=(is_roll and is_first),
                         )
                     )
                     is_first = False
@@ -297,8 +263,8 @@ class ExpiryManager:
                     exc,
                 )
 
-            prev_expiry_date = exp_date
-
+        if overflow is not None:
+            raise OverflowError(overflow)
         return continuous
 
     @staticmethod
@@ -306,27 +272,7 @@ class ExpiryManager:
         """Build futures symbol from underlying and expiry string.
 
         Input expiry: "260326" (YYMMDD)
-        Output: "NIFTY26MARFUT"
+        Output: "NIFTY26MARFUT" (just ``{underlying}FUT`` when the expiry
+        does not read)
         """
-        _MONTH_MAP = {
-            1: "JAN",
-            2: "FEB",
-            3: "MAR",
-            4: "APR",
-            5: "MAY",
-            6: "JUN",
-            7: "JUL",
-            8: "AUG",
-            9: "SEP",
-            10: "OCT",
-            11: "NOV",
-            12: "DEC",
-        }
-        try:
-            d = _parse_expiry_date(expiry_str)
-            yy = f"{d.year % 100:02d}"
-            mon = _MONTH_MAP[d.month]
-            return f"{underlying}{yy}{mon}FUT"
-        except (ValueError, KeyError):
-            # Fallback: just append FUT
-            return f"{underlying}FUT"
+        return flinttrade_native.history_futures_symbol(f"{underlying}", str(expiry_str or ""))

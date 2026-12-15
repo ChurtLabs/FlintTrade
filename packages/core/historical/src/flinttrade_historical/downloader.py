@@ -12,17 +12,15 @@ import asyncio
 import inspect
 import logging
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date
 from typing import Any
+
+import flinttrade_native
 
 from flinttrade_core.broker_client import BrokerClient
 from flinttrade_core.models import OHLCV
 
 logger = logging.getLogger("flinttrade.historical.downloader")
-
-# Max days per request for intraday intervals (broker limitation)
-_INTRADAY_INTERVALS = {"1m", "2m", "3m", "5m", "10m", "15m", "30m", "1h"}
-_DAILY_INTERVALS = {"D", "1d", "1W", "1M"}
 
 # Most brokers allow ~30 days of intraday data per API call
 _DEFAULT_CHUNK_DAYS_INTRADAY = 30
@@ -45,23 +43,6 @@ SUPPORTED_EXCHANGES = {
     "MCX_INDEX",
     "GLOBAL_INDEX",
 }
-
-# Canonical interval mapping — normalise user-friendly names to native broker format
-_INTERVAL_MAP: dict[str, str] = {
-    "1m": "1m",
-    "2m": "2m",
-    "3m": "3m",
-    "5m": "5m",
-    "10m": "10m",
-    "15m": "15m",
-    "30m": "30m",
-    "1h": "1h",
-    "1d": "D",
-    "D": "D",
-    "1W": "1W",
-    "1M": "1M",
-}
-
 
 @dataclass
 class DownloadResult:
@@ -92,15 +73,45 @@ def compute_date_chunks(
 ) -> list[tuple[date, date]]:
     """Split a date range into chunks of at most chunk_days.
 
-    Returns list of (chunk_start, chunk_end) tuples.
+    Returns list of (chunk_start, chunk_end) tuples. flinttrade-core plans
+    them; ``chunk_days`` under 1 raises ``ValueError``.
     """
-    chunks: list[tuple[date, date]] = []
-    current = start
-    while current <= end:
-        chunk_end = min(current + timedelta(days=chunk_days - 1), end)
-        chunks.append((current, chunk_end))
-        current = chunk_end + timedelta(days=1)
-    return chunks
+    return _dates(flinttrade_native.history_date_chunks(start.isoformat(), end.isoformat(), chunk_days))
+
+
+def plan_download(
+    interval: str,
+    start_date: str,
+    end_date: str,
+    chunk_days_intraday: int = _DEFAULT_CHUNK_DAYS_INTRADAY,
+    chunk_days_daily: int = _DEFAULT_CHUNK_DAYS_DAILY,
+) -> tuple[str, list[tuple[date, date]] | None]:
+    """The interval a download sends and its date chunks.
+
+    The interval is canonical (``1d`` is ``D``); intraday intervals use
+    ``chunk_days_intraday`` days a chunk and the rest ``chunk_days_daily``.
+    The chunks are ``None`` when ``start_date`` is after ``end_date``.
+    """
+    start = date.fromisoformat(start_date)
+    end = date.fromisoformat(end_date)
+    canonical, chunks = flinttrade_native.history_download_plan(
+        interval, start.isoformat(), end.isoformat(), chunk_days_intraday, chunk_days_daily
+    )
+    return canonical, None if chunks is None else _dates(chunks)
+
+
+def combine_chunks(bars: list[OHLCV]) -> list[OHLCV]:
+    """Chunk results without repeats, by timestamp.
+
+    Overlapping chunks may return the same bar: the first one fetched for a
+    timestamp stays.
+    """
+    positions = flinttrade_native.history_combine([bar.timestamp for bar in bars])
+    return [bars[position] for position in positions]
+
+
+def _dates(chunks: list[tuple[str, str]]) -> list[tuple[date, date]]:
+    return [(date.fromisoformat(first), date.fromisoformat(last)) for first, last in chunks]
 
 
 def resolve_maybe_awaitable(value: Any, *, caller: str) -> Any:
@@ -151,7 +162,9 @@ class HistoricalDownloader:
             start_date: "YYYY-MM-DD"
             end_date: "YYYY-MM-DD"
         """
-        canonical = _INTERVAL_MAP.get(interval, interval)
+        canonical, chunks = plan_download(
+            interval, start_date, end_date, self._chunk_days_intraday, self._chunk_days_daily
+        )
         result = DownloadResult(
             symbol=symbol,
             exchange=exchange,
@@ -160,17 +173,9 @@ class HistoricalDownloader:
             end_date=end_date,
         )
 
-        start = date.fromisoformat(start_date)
-        end = date.fromisoformat(end_date)
-
-        if start > end:
+        if chunks is None:
             result.errors.append(f"start_date {start_date} is after end_date {end_date}")
             return result
-
-        # Determine chunk size
-        is_intraday = canonical in _INTRADAY_INTERVALS
-        chunk_days = self._chunk_days_intraday if is_intraday else self._chunk_days_daily
-        chunks = compute_date_chunks(start, end, chunk_days)
 
         logger.info(
             "Downloading %s %s %s from %s to %s (%d chunks)",
@@ -215,16 +220,8 @@ class HistoricalDownloader:
                 logger.warning("    %s", msg)
 
         # Deduplicate by timestamp (overlapping chunks may return same bar)
-        seen: set[str] = set()
-        unique: list[OHLCV] = []
-        for bar in all_bars:
-            if bar.timestamp not in seen:
-                seen.add(bar.timestamp)
-                unique.append(bar)
-
-        # Sort by timestamp
-        unique.sort(key=lambda b: b.timestamp)
-        result.bars = unique
+        # and sort by timestamp.
+        result.bars = combine_chunks(all_bars)
 
         logger.info(
             "Download complete: %s %s %s — %d bars (%d errors)",
