@@ -41,7 +41,7 @@
   "devDependencies": {
     "@electron/asar": "4.3.4",
     "@electron/fuses": "2.1.3",
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "@types/snappyjs": "0.7.1",
     "@types/yauzl": "3.4.0",
     "electron": "45.7.0",
