@@ -6,7 +6,11 @@
 //!   job may run, and what one run does to its counters and history;
 //! - [`trade_row`]: how the post-market job reads a stored trade row;
 //! - [`report`]: the post-market report's figures;
-//! - [`message`]: the texts the jobs send to the notification sink.
+//! - [`message`]: the texts the jobs send to the notification sink;
+//! - [`scan_alert`]: scan alerts, saved scans that run during market hours
+//!   and notify on new matches: their definition and its checks, when one
+//!   is due, which matches are new after the cooldown, and the
+//!   notification's text.
 //!
 //! When each job fires is `flinttrade_core::schedule` (the cron maths and the
 //! market calendar); this crate does not duplicate it. The scheduler's timer
@@ -19,4 +23,5 @@
 pub mod jobs;
 pub mod message;
 pub mod report;
+pub mod scan_alert;
 pub mod trade_row;

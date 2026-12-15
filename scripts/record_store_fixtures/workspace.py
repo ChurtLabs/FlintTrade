@@ -907,7 +907,17 @@ PNG_DATA_URL = (
 )
 
 
+def scan_alert_definition(body: dict[str, Any]) -> str:
+    from flinttrade_automation.scan_alerts import validate
+
+    definition, _enabled, errors = validate(body)
+    if definition is None:
+        raise RuntimeError(f"sample scan alert refused: {errors}")
+    return definition
+
+
 def build_journal_and_data(ws: Path) -> list[Store]:
+    from flinttrade_automation.scan_alerts import ScanAlertStore
     from flinttrade_core.workspace import ditto_accounts_path, historify_queue_path
     from flinttrade_ditto.account_manager import AccountManager, BrokerAccount
     from flinttrade_gateway.contracts import ContractManager
@@ -1021,6 +1031,31 @@ def build_journal_and_data(ws: Path) -> list[Store]:
     finally:
         watchlist.close()
 
+    alerts = ScanAlertStore(ws / "scan_alerts.db")
+    try:
+        at = int(NOW.timestamp() * 1000)
+        oversold = scan_alert_definition(
+            {
+                "name": "Oversold large caps",
+                "conditions": [{"indicator": "rsi", "operator": "below", "value": 30, "params": {"period": 14}}],
+            }
+        )
+        volume = scan_alert_definition(
+            {
+                "name": "Bank volume spikes",
+                "conditions": [{"indicator": "volume_spike", "operator": "above", "value": 2}],
+                "universe": "custom",
+                "symbols": ["HDFCBANK", "ICICIBANK", "SBIN"],
+                "every_minutes": 30,
+                "cooldown_minutes": 120,
+            }
+        )
+        first = alerts.create(oversold, True, at)
+        alerts.create(volume, False, at)
+        alerts.record_run(first["id"], at, ["INFY", "TCS"])
+    finally:
+        alerts.close()
+
     return [
         Store(
             "contracts/dhan.db",
@@ -1047,6 +1082,13 @@ def build_journal_and_data(ws: Path) -> list[Store]:
             "journal.sqlite",
             "sqlite",
             "flinttrade_journal.trade_journal.TradeJournal",
+            "open_sqlite",
+            OPEN_SQLITE_NORMAL,
+        ),
+        Store(
+            "scan_alerts.db",
+            "sqlite",
+            "flinttrade_automation.scan_alerts.ScanAlertStore",
             "open_sqlite",
             OPEN_SQLITE_NORMAL,
         ),

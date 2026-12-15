@@ -119,6 +119,11 @@ _UNIVERSES: dict[str, list[str]] = {
     "all_fno": _ALL_FNO_SYMBOLS,
 }
 
+
+def universe_codes() -> list[str]:
+    """The named universes a scan can run over (besides ``custom``), sorted."""
+    return sorted(_UNIVERSES)
+
 # ---------------------------------------------------------------------------
 # Pydantic models
 # ---------------------------------------------------------------------------

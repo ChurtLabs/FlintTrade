@@ -1,6 +1,6 @@
 [package]
 name = "flinttrade-automation"
-description = "FlintTrade's automation rules: the maintenance job table and run ledger, the post-market report figures and the notification texts, with no clock, threads or network"
+description = "FlintTrade's automation rules: the maintenance job table and run ledger, the post-market report figures, scan alerts and the notification texts, with no clock, threads or network"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -17,6 +17,8 @@ serde_json = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }
+# Dates and times for the scan alerts' text tests.
+time = { workspace = true }
 
 [lints]
 workspace = true

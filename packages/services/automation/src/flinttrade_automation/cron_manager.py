@@ -11,6 +11,9 @@ Built-in jobs:
 Additional optional jobs:
 6. backup: 12:00 AM daily
 7. mcx_close_check: 11:55 PM IST
+8. scan_alert_job: every minute; runs each enabled scan alert when it is due
+   and its exchange is in market hours, and notifies on new matches (it never
+   places, changes or cancels an order)
 
 Note: Broker login (TOTP) is NOT handled by FlintTrade.
 broker manages broker authentication. See packages/services/automation/src/totp_login.py.
@@ -585,6 +588,14 @@ class CronManager:
         # start_watchlist_download core). Opt-in — set by the app factory only
         # when workspace.json data.auto_sync.enabled is true.
         self.eod_sync_starter: Callable[[], Any] | None = None
+        # Scan alerts (notify only, never orders): the alert store, a factory
+        # for a live OHLCV fetcher (None without a connected broker) and the
+        # session calendar for the market-hours gate. Set after construction
+        # and read at fire time; without a store the job does nothing, and
+        # without a calendar it gates on this manager's loaded holidays.
+        self.scan_alert_store: Any | None = None
+        self.scan_alert_fetcher: Callable[[], Any] | None = None
+        self.scan_alert_calendar: Callable[[], Any] | None = None
         self._holidays: set[str] = set()
         self._holiday_payload: Any | None = None
         self._holiday_generation = 0
@@ -744,6 +755,28 @@ class CronManager:
                 **DEFAULT_JOBS["overnight_optimise_job"],
             )
 
+        # Scan alerts: saved scans that notify on new matches during market
+        # hours. Registered always; each tick resolves the store, the live
+        # fetcher and the calendar lazily, and does nothing without them.
+        from .scan_alerts import (  # noqa: PLC0415
+            JOB_DESCRIPTION as SCAN_ALERT_DESCRIPTION,
+            JOB_INTERVAL_MINUTES as SCAN_ALERT_MINUTES,
+            JOB_NAME as SCAN_ALERT_JOB,
+            make_scan_alert_job,
+        )
+
+        self.register(
+            SCAN_ALERT_JOB,
+            handler=make_scan_alert_job(
+                lambda: self.scan_alert_store,
+                lambda: self.scan_alert_fetcher() if self.scan_alert_fetcher is not None else None,
+                self._scan_alert_calendar,
+            ),
+            description=SCAN_ALERT_DESCRIPTION,
+            trigger_type="interval",
+            trigger_args={"minutes": SCAN_ALERT_MINUTES},
+        )
+
         # EOD historical-data delta sync — only when the opt-in starter is
         # injected (workspace.json data.auto_sync.enabled).
         if self.eod_sync_starter is not None:
@@ -752,6 +785,12 @@ class CronManager:
                 handler=make_eod_sync_job(self.eod_sync_starter, self._holidays),
                 **DEFAULT_JOBS["eod_sync_job"],
             )
+
+    def _scan_alert_calendar(self) -> Any:
+        """The session calendar the scan alerts gate on."""
+        if self.scan_alert_calendar is not None:
+            return self.scan_alert_calendar()
+        return flinttrade_native.SessionCalendar(holidays=sorted(self._holidays))
 
     # ------------------------------------------------------------------
     # Job registration

@@ -3717,6 +3717,47 @@
    ]
   },
   {
+   "path": "scan_alerts.db",
+   "sample": "scan_alerts.db",
+   "engine": "sqlite",
+   "owner": "flinttrade_automation.scan_alerts.ScanAlertStore",
+   "opener": "open_sqlite",
+   "pragmas": {
+    "journal_mode": "WAL",
+    "synchronous": "NORMAL",
+    "foreign_keys": "ON",
+    "busy_timeout": 5000
+   },
+   "markers": [],
+   "user_version": 1,
+   "schema": [
+    [
+     "table",
+     "scan_alert_notified",
+     "scan_alert_notified",
+     "CREATE TABLE scan_alert_notified (\n    alert_id    INTEGER NOT NULL REFERENCES scan_alerts (id) ON DELETE CASCADE,\n    symbol      TEXT NOT NULL,\n    notified_ms INTEGER NOT NULL,\n    PRIMARY KEY (alert_id, symbol)\n)"
+    ],
+    [
+     "table",
+     "scan_alerts",
+     "scan_alerts",
+     "CREATE TABLE scan_alerts (\n    id          INTEGER PRIMARY KEY AUTOINCREMENT,\n    definition  TEXT NOT NULL,\n    enabled     INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),\n    last_run_ms INTEGER,\n    created_ms  INTEGER NOT NULL,\n    updated_ms  INTEGER NOT NULL\n)"
+    ],
+    [
+     "index",
+     "sqlite_autoindex_scan_alert_notified_1",
+     "scan_alert_notified",
+     null
+    ],
+    [
+     "table",
+     "sqlite_sequence",
+     "sqlite_sequence",
+     "CREATE TABLE sqlite_sequence(name,seq)"
+    ]
+   ]
+  },
+  {
    "path": "screener_cache.duckdb",
    "sample": "screener_cache.duckdb",
    "engine": "duckdb",
