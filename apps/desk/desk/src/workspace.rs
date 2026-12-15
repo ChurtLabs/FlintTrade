@@ -41,7 +41,9 @@ use crate::{
     lock::{DeskLock, LockScreen},
     logbook,
     look::Appearance,
-    panels::{chain::ChainPanel, chart::ChartPanel, scalper::ScalperPanel},
+    panels::{
+        OptionsHandles, chain::ChainPanel, chart::ChartPanel, options_widget, scalper::ScalperPanel,
+    },
     settings::LAYOUT_VERSION,
     sound::Cue,
     top_bar::TopBarView,
@@ -335,7 +337,15 @@ impl Workspace {
             WidgetKind::Scalper => panel_handle(cx.new(|cx| {
                 ScalperPanel::new(m, acc, a, sv, st, continuous, None, link, window, cx)
             })),
-            _ => return None,
+            kind => {
+                let handles = OptionsHandles {
+                    market: m,
+                    appearance: a,
+                    links: ln,
+                    save: sv,
+                };
+                return options_widget(kind, &handles, None, link, cx);
+            }
         })
     }
 

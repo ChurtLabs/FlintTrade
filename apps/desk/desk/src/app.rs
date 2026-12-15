@@ -37,10 +37,11 @@ use crate::{
     options::Options,
     order_gate::Account,
     panels::{
-        SaveRequest,
+        OptionsHandles, SaveRequest,
         chain::{self, ChainPanel},
         chart::{self, ChartPanel},
-        coming::ComingPanel,
+        coming::{self, ComingPanel},
+        options_widget,
         scalper::{self, ScalperPanel},
     },
     settings::{self, Look, Prefs},
@@ -50,7 +51,7 @@ use crate::{
     stats::FrameStats,
     top_bar,
     tray::{self, Tray, TrayCommand},
-    widgets::COMING_PANEL,
+    widgets::{COMING_PANEL, WidgetKind},
     workspace::Workspace,
 };
 
@@ -599,9 +600,36 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
             }))
         });
     }
+    let handles = OptionsHandles {
+        market: m,
+        appearance: a.clone(),
+        links: ln,
+        save: sv,
+    };
+    for kind in [
+        WidgetKind::OpenInterest,
+        WidgetKind::Straddle,
+        WidgetKind::Depth,
+    ] {
+        let handles = handles.clone();
+        register_panel(cx, kind.panel_name(), move |bcx, _, cx| {
+            let saved = saved_of(&bcx.state().info);
+            let link = handles.appearance.read(cx).look.link_colour;
+            options_widget(kind, &handles, saved.as_ref(), link, cx).unwrap_or_else(|| {
+                let a = handles.appearance.clone();
+                panel_handle(cx.new(|cx| ComingPanel::new(a, saved.as_ref(), link, cx)))
+            })
+        });
+    }
+    // A placeholder saved before its widget was built opens the widget.
     register_panel(cx, COMING_PANEL, move |bcx, _, cx| {
         let saved = saved_of(&bcx.state().info);
         let link = a.read(cx).look.link_colour;
+        if let Some(panel) = coming::named_widget(saved.as_ref())
+            .and_then(|kind| options_widget(kind, &handles, saved.as_ref(), link, cx))
+        {
+            return panel;
+        }
         let a = a.clone();
         panel_handle(cx.new(|cx| ComingPanel::new(a, saved.as_ref(), link, cx)))
     });

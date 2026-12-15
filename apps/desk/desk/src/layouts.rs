@@ -580,11 +580,10 @@ mod tests {
         let chart = &inner.children[0].children[0];
         assert_eq!(chart.panel_name, crate::panels::chart::NAME);
         assert_eq!(chart.info, PanelInfo::panel(json!({ "link": "orange" })));
+        // The straddle is built: its own panel, on the template's colour.
         let straddle = &inner.children[0].children[1];
-        assert_eq!(
-            straddle.info,
-            PanelInfo::panel(json!({ "link": "orange", "widget": "straddle" }))
-        );
+        assert_eq!(straddle.panel_name, crate::panels::straddle::NAME);
+        assert_eq!(straddle.info, PanelInfo::panel(json!({ "link": "orange" })));
         // A widget that follows nothing is never linked.
         let calculator = widget_state(WidgetKind::Calculator, LinkColour::Blue);
         assert_eq!(

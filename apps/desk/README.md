@@ -3,7 +3,8 @@
 FlintTrade's native desk, built with GPUI and GPUI Kit, all in Demo. Phase 6
 built the window, the top bar, the dock and the first panels; Phase 7 adds
 layout templates, saved layouts, the widgets panel, link colours, the Scalper
-widget with its hotkeys, and sounds. It grew out of the Phase 0 spike in
+widget with its hotkeys, sounds, and the open interest, straddle and depth
+widgets. It grew out of the Phase 0 spike in
 `apps/desk-spike`, which stays as it was.
 
 One window holds, inside a dock layout:
@@ -24,6 +25,10 @@ One window holds, inside a dock layout:
   marked.
 - **Scalper:** the call, the future and the put side by side, each with its
   own chart, and a two-sided order panel. See [Scalper](#scalper).
+- **Open interest, Straddle and Depth:** open interest by strike with PCR,
+  max pain, GEX and the gamma flip; the straddle's premium and IV through
+  the session with the IV smile; and a five-level order book. See
+  [Options widgets](#options-widgets).
 
 When the workspace has a PIN, the desk opens behind a **lock screen** and
 shows no panel until FlintTrade's own PIN is entered. See [PIN lock](#pin-lock).
@@ -48,6 +53,13 @@ the desk to the system tray rather than quitting it. See
   50 ms tick a one-minute candle closes every three seconds. The made-up
   session starts on the weekday before today, so its candle times are not
   the real clock; the top bar's clock and market status are.
+- **Made-up open interest and depth.** Open interest per strike is seeded
+  from the market's seed and moves through the session (out-of-the-money
+  strikes build up, in-the-money ones unwind, with noise), carried from one
+  session to the next and started afresh on a new expiry; it is declared in
+  contracts. The five-level book of each instrument is made up from the seed,
+  the instrument and the market second, around its made-up price. Neither
+  comes from an exchange, and each widget says so.
 - **No orders.** The mode is always Demo and nothing in the app switches it
   to Live or Practice. Buy, Sell, Close position and Exit all fill at once,
   in memory, at the made-up price. There is no broker, no network and no
@@ -243,10 +255,11 @@ The **Widgets** menu adds a widget to the layout shown, in three groups:
 - **Tracking:** Positions, Orders, Watchlists, News, Heatmap
 - **Utilities:** Assistant, Pomodoro, Calculator, Video
 
-Chart, Option chain and Scalper are built. The others are shown greyed out,
-marked "Coming in Phase 7", and a template that includes one opens a
-placeholder panel that says so; it keeps its place and its link colour in
-the saved layout.
+The whole Trading group is built. The others are shown greyed out, marked
+"Coming in Phase 7", and a template that includes one opens a placeholder
+panel that says so; it keeps its place and its link colour in the saved
+layout. A layout saved with a placeholder for a widget built since (open
+interest or the straddle, from the templates) opens the widget itself.
 
 ### Link colours
 
@@ -255,7 +268,49 @@ or Not linked, shown as a dot on its title. Widgets with the same colour
 follow the same instrument: choose the call in one chart and every other
 chart of that colour shows the call too. A new widget takes the default
 link colour from Settings > Appearance. Pomodoro, the calculator and video
-have no instrument and no link.
+have no instrument and no link. Depth follows its colour's instrument as the
+chart does, and its FUT, ATM CE and ATM PE buttons set it for the colour.
+The option chain, open interest and the straddle read the one made-up
+underlying, so in Demo they look the same on every colour; they keep their
+colour for when there are more.
+
+## Options widgets
+
+Every figure is worked out by `flinttrade-core`; the widgets only draw.
+Every word is from `flinttrade-view`'s word list and every number through
+its en-IN formatter. Each keeps its view and settings in the saved layout.
+
+- **Open interest.** Views: **OI by strike** (puts green, calls red),
+  **OI change** since the open, **GEX** by strike (calls positive, puts
+  negative, in rupees per 1% move) with the **gamma flip**, **Gamma density**
+  and the **OI tracker** (the change by strike every 15 minutes, newest
+  first). **−** and **+** set the strikes either side of the money (2 to
+  20, default 8). Above the plot: PCR of open interest with what it
+  suggests, PCR of volume, max pain, call and put open interest and their
+  change, net GEX, the gamma flip, the peak-gamma strike and the one-day
+  move. The spot (the synthetic future from put-call parity), max pain and
+  the flip are marked on the plots. The figures come from the core's chain
+  analytics (`chain::positioning::{pcr, oi_profile}`,
+  `chain::gamma::gamma_density`, `oi::{max_pain, gamma_exposure,
+  gamma_flip}`); Greeks and IVs from Black-76 on the made-up prices. When
+  the open interest's unit is not known, GEX, the gamma flip and max pain
+  show "Not available" with the reason, instead of a guess; Demo declares
+  its unit (contracts) so they can be worked out.
+- **Straddle.** **ATM straddle** follows the at-the-money straddle, its
+  strike moving with the money; **Custom** takes any call strike and any
+  put strike (equal strikes make a straddle, different ones a strangle).
+  Views: **Premium** through the session with the made-up future and the
+  synthetic future on the right axis, **IV over time** (the at-the-money IV
+  each minute) and **IV smile** now (call, put and mid IV by strike, with
+  the skew). IVs are the core's implied volatility on the synthetic future
+  from `forward::from_put_call_parity`; where there is none the widget says
+  why, in the core's words. **Short** or **Long** and **Lots** set the day
+  P&L, marked from the session's first minute with the Demo book. Nothing
+  is placed.
+- **Depth.** Five levels a side (orders, quantity and price), each
+  quantity drawn as a bar, the total bid and ask quantity with each side's
+  share, the spread, and the day's open, high, low and previous close.
+
 
 ## Scalper
 
@@ -318,7 +373,7 @@ reports Metal and shows no notice.
 ```text
 Cargo.toml          the desk's own workspace and lock, outside the root workspace
 rust-toolchain.toml Rust 1.100.1, as at the root
-ui/                 flinttrade-ui: reusable widgets (chart, option chain, chip, Buy and Sell buttons), no app state
+ui/                 flinttrade-ui: reusable widgets (chart, option chain, line and bar plots, chip, Buy and Sell buttons), no app state
 desk/               flinttrade-desk: the app (window, top bar, dock, layouts, widgets, Demo feed, order function, hotkeys, sounds)
 ```
 
@@ -376,7 +431,14 @@ idle-lock time outside 1 to 120 minutes is brought back inside.
 ## Tests
 
 `cargo test` covers what does not need a window: the feed's determinism for a
-seed, the option chain's pricing, Demo fills and profit and loss, the
+seed, the option chain's pricing, the made-up open interest (the same for a
+seed, its shape, its drift through the day, carried or started afresh) and
+depth (the same for a seed, prices on the tick step either side of the last
+price, whole lots, totals at least what is shown), each options widget's
+figures against the core's own functions and in en-IN words (including GEX,
+the flip and max pain held back when the unit is not known, the straddle's
+legs, synthetic future, IV and day P&L, and a thin book), the plots' axis
+steps and ranges, each widget's saved settings, Demo fills and profit and loss, the
 theme-to-colour mapping and its contrast, saving and restoring the layouts
 (the five templates and their weights, a layout the dock can read, up to
 five layouts, a damaged entry dropped, and a layout file saved before

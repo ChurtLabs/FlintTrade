@@ -2,7 +2,8 @@
 //! panel, and which of them are built yet.
 //!
 //! Every widget is a dock panel. The built ones (the chart, the option
-//! chain and the scalper) have panels of their own; the rest are listed in
+//! chain, the scalper, open interest, the straddle and depth) have panels
+//! of their own; the rest are listed in
 //! the widgets panel but disabled, and a layout that names one (a template
 //! does) shows a placeholder that keeps its place.
 
@@ -133,7 +134,15 @@ impl WidgetKind {
     /// panel and as a placeholder in a layout.
     #[must_use]
     pub const fn built(self) -> bool {
-        matches!(self, Self::Chart | Self::OptionChain | Self::Scalper)
+        matches!(
+            self,
+            Self::Chart
+                | Self::OptionChain
+                | Self::Scalper
+                | Self::OpenInterest
+                | Self::Straddle
+                | Self::Depth
+        )
     }
 
     /// Whether the widget follows an instrument, and so takes a link colour.
@@ -149,6 +158,9 @@ impl WidgetKind {
             Self::Chart => crate::panels::chart::NAME,
             Self::OptionChain => crate::panels::chain::NAME,
             Self::Scalper => crate::panels::scalper::NAME,
+            Self::OpenInterest => crate::panels::open_interest::NAME,
+            Self::Straddle => crate::panels::straddle::NAME,
+            Self::Depth => crate::panels::depth::NAME,
             _ => COMING_PANEL,
         }
     }
@@ -197,9 +209,14 @@ mod tests {
             vec![
                 WidgetKind::Chart,
                 WidgetKind::OptionChain,
-                WidgetKind::Scalper
+                WidgetKind::Scalper,
+                WidgetKind::OpenInterest,
+                WidgetKind::Straddle,
+                WidgetKind::Depth,
             ]
         );
+        // The whole Trading group is built.
+        assert!(WidgetGroup::ALL[0].1.iter().all(|k| k.built()));
         for kind in all() {
             assert_eq!(kind.panel_name() == COMING_PANEL, !kind.built(), "{kind:?}");
         }
