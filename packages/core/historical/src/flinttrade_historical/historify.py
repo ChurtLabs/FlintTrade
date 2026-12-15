@@ -482,20 +482,15 @@ class _AsyncDownloader:
         end_date: str,
     ) -> DownloadResult:
         """Async shim — delegates chunked download to async BrokerClient."""
-        from datetime import date as _date  # noqa: PLC0415
-
         from flinttrade_core.models import OHLCV  # noqa: PLC0415
 
         from .downloader import (  # noqa: PLC0415
-            _DEFAULT_CHUNK_DAYS_DAILY,
-            _DEFAULT_CHUNK_DAYS_INTRADAY,
-            _INTERVAL_MAP,
-            _INTRADAY_INTERVALS,
             DownloadResult,
-            compute_date_chunks,
+            combine_chunks,
+            plan_download,
         )
 
-        canonical = _INTERVAL_MAP.get(interval, interval)
+        canonical, chunks = plan_download(interval, start_date, end_date)
         result = DownloadResult(
             symbol=symbol,
             exchange=exchange,
@@ -503,16 +498,9 @@ class _AsyncDownloader:
             start_date=start_date,
             end_date=end_date,
         )
-
-        start = _date.fromisoformat(start_date)
-        end = _date.fromisoformat(end_date)
-        if start > end:
+        if chunks is None:
             result.errors.append(f"start_date {start_date} is after end_date {end_date}")
             return result
-
-        is_intraday = canonical in _INTRADAY_INTERVALS
-        chunk_days = _DEFAULT_CHUNK_DAYS_INTRADAY if is_intraday else _DEFAULT_CHUNK_DAYS_DAILY
-        chunks = compute_date_chunks(start, end, chunk_days)
 
         all_bars: list[OHLCV] = []
         for i, (c_start, c_end) in enumerate(chunks, 1):
@@ -534,12 +522,5 @@ class _AsyncDownloader:
                 logger.warning("_AsyncDownloader: %s", msg)
 
         # Deduplicate and sort
-        seen: set[str] = set()
-        unique: list[OHLCV] = []
-        for bar in all_bars:
-            if bar.timestamp not in seen:
-                seen.add(bar.timestamp)
-                unique.append(bar)
-        unique.sort(key=lambda b: b.timestamp)
-        result.bars = unique
+        result.bars = combine_chunks(all_bars)
         return result

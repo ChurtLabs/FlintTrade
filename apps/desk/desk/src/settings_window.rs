@@ -1,8 +1,9 @@
 //! The Settings window: one window, with the desk's app-wide settings in
 //! four sections.
 //!
-//! - **Appearance:** the theme, the text size and the link colour. A change
-//!   applies to the main window at once and is saved to the look file.
+//! - **Appearance:** the theme, the text size, the typefaces for interface
+//!   text and for numbers, and the link colour. A change applies to the
+//!   main window at once and is saved to the look file.
 //! - **Shortcuts:** every keyboard shortcut, read from the same table the
 //!   key bindings are made from ([`crate::shortcuts::SHORTCUTS`]).
 //! - **Logs:** where the desk writes its log, with Copy path and Open
@@ -11,7 +12,7 @@
 
 use flinttrade_ui::colour::{self, hsla};
 use flinttrade_view::{
-    theme::{LinkColour, TextSize, ThemeId},
+    theme::{InterfaceFace, LinkColour, NumbersFace, TextSize, ThemeId},
     words::{self, desk},
 };
 use gpui_kit::component::{
@@ -31,7 +32,7 @@ use crate::{
 /// The Settings sections, in the order the window lists them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
-    /// Theme, text size and link colour.
+    /// Theme, text size, typefaces and link colour.
     Appearance,
     /// The keyboard shortcuts.
     Shortcuts,
@@ -147,6 +148,32 @@ impl SettingsView {
                 )
             })
             .collect();
+        let interface_faces = InterfaceFace::ALL
+            .iter()
+            .map(|&interface_face| {
+                (
+                    Look {
+                        interface_face,
+                        ..look
+                    },
+                    words::interface_face(interface_face),
+                    None,
+                )
+            })
+            .collect();
+        let numbers_faces = NumbersFace::ALL
+            .iter()
+            .map(|&numbers_face| {
+                (
+                    Look {
+                        numbers_face,
+                        ..look
+                    },
+                    words::numbers_face(numbers_face),
+                    None,
+                )
+            })
+            .collect();
         let links = LinkColour::ALL
             .iter()
             .map(|&link_colour| {
@@ -168,6 +195,19 @@ impl SettingsView {
             .child(field(
                 desk::TEXT_SIZE,
                 self.choices("text-size", look, sizes),
+                cx,
+            ))
+            .child(field(
+                desk::INTERFACE_TEXT,
+                self.choices("interface-face", look, interface_faces),
+                cx,
+            ))
+            .child(field(
+                desk::NUMBERS_TEXT,
+                v_flex()
+                    .gap_1p5()
+                    .child(self.choices("numbers-face", look, numbers_faces))
+                    .child(note(desk::TYPEFACE_DETAIL, cx)),
                 cx,
             ))
             .child(field(

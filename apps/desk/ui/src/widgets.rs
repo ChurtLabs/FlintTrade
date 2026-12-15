@@ -1,8 +1,10 @@
-//! Small shared pieces: the chip and the buy and sell buttons.
+//! Small shared pieces: the chip, the buy and sell buttons, and the family
+//! numbers are drawn in.
 
 use flinttrade_core::codes::Side;
 use flinttrade_view::{theme::radius, words};
 use gpui_kit::component::{
+    ActiveTheme as _,
     button::{Button, ButtonVariants as _},
     tooltip::Tooltip,
 };
@@ -69,4 +71,12 @@ pub fn side_button(id: impl Into<ElementId>, side: Side) -> Button {
         Side::Buy => button.success(),
         Side::Sell => button.danger(),
     }
+}
+
+/// The family numbers are drawn in: prices, quantities, the option chain's
+/// cells and the chart's axes. The desk puts its numbers typeface in the
+/// theme's monospace family, so a change in Settings reaches every panel.
+#[must_use]
+pub fn numbers_family(cx: &App) -> SharedString {
+    cx.theme().mono_font_family.clone()
 }

@@ -1,7 +1,8 @@
 //! FlintTrade's native desk, in Demo.
 //!
 //! One window with a top bar over a dock: a candlestick chart, the option
-//! chain and a scalper's order panel, and a Settings window. The market is
+//! chain and a scalper's order panel, and a Settings window. It ships its
+//! own typefaces, Barlow and Geist Mono (see `assets/fonts/FONTS.md`). The market is
 //! made up and orders are simulated in memory. Nothing here touches a
 //! network, a broker or FlintTrade's order path; there is no way to switch
 //! to Practice or Live. When the workspace has a PIN, the desk opens behind
@@ -11,6 +12,7 @@
 mod app;
 mod demo;
 mod feed;
+mod fonts;
 mod gpu;
 mod lock;
 mod logbook;
@@ -60,6 +62,14 @@ fn main() {
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
+            // Before the theme and the first window, so both find Barlow and
+            // Geist Mono by name.
+            match fonts::register(cx) {
+                Ok(()) => logbook::note(&format!("fonts: registered {}", fonts::summary())),
+                Err(e) => logbook::note(&format!(
+                    "fonts: cannot register the bundled fonts ({e}); using the system's fonts"
+                )),
+            }
             gpui_kit::init(cx);
             Desk::start(options, guard, cx);
         });

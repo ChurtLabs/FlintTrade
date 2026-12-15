@@ -2,11 +2,14 @@
 //!
 //! [`colours`] maps a [`Palette`] onto the component library's colour slots
 //! and [`apply`] installs it with the text size, the radii and the
-//! typefaces. Nothing else in the desk names a colour.
+//! typefaces: the interface face as the theme's font family and the
+//! numbers face as its monospace family. Nothing else in the desk names a
+//! colour or a family.
 
 use flinttrade_ui::chart::ChartColours;
 use flinttrade_ui::colour::{hsla, readable_on};
-use flinttrade_view::theme::{DayResult, Palette, Rgba, palette, radius, type_faces};
+use flinttrade_view::theme::{DayResult, Palette, Rgba, palette, radius};
+use gpui_kit::base::TypographyTokens;
 use gpui_kit::component::{Theme, ThemeColor, ThemeMode};
 use gpui_kit::{App, px};
 
@@ -225,6 +228,32 @@ pub fn pick_family(wanted: &[&str], installed: &[String]) -> Option<String> {
         .map(|family| (*family).to_owned())
 }
 
+/// The families the theme draws with: interface text and numbers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Families {
+    /// Labels, headings, menus and buttons: the theme's font family.
+    pub interface: String,
+    /// Prices, quantities and tables: the theme's monospace family, which
+    /// the panels read through [`flinttrade_ui::widgets::numbers_family`].
+    pub numbers: String,
+}
+
+/// The families `look` asks for. A shipped face that is not installed
+/// (its files did not register) falls back to the system's font, given
+/// here as `system` (interface) and `system_mono` (numbers).
+#[must_use]
+pub fn families(look: Look, installed: &[String], system: &str, system_mono: &str) -> Families {
+    let pick = |wanted: Option<&str>, fallback: &str| {
+        wanted
+            .and_then(|family| pick_family(&[family], installed))
+            .unwrap_or_else(|| fallback.to_owned())
+    };
+    Families {
+        interface: pick(look.interface_face.family(), system),
+        numbers: pick(look.numbers_face.family(), system_mono),
+    }
+}
+
 /// Installs `look` for the day's result `day` (which only the P&L theme uses).
 pub fn apply(look: Look, day: DayResult, cx: &mut App) {
     let p = palette(look.theme, day);
@@ -236,20 +265,18 @@ pub fn apply(look: Look, day: DayResult, cx: &mut App) {
     // Loading a mode resets the colours, so the palette goes in afterwards.
     Theme::change(mode, None, cx);
     let installed = cx.text_system().all_font_names();
-    let body = pick_family(type_faces::BODY, &installed);
-    let mono = pick_family(type_faces::MONO, &installed);
+    // The component library's own defaults stand for the system's fonts;
+    // it resolves them to an installed family itself.
+    let system = TypographyTokens::default();
+    let families = families(look, &installed, &system.sans, &system.mono);
     let colours = colours(&p);
     Theme::update(cx, |t| {
         colours.install(&mut t.colors);
         t.font_size = px(look.text_size.scale(BASE_TEXT_PX));
         t.radius = px(radius::MD);
         t.radius_lg = px(radius::LG);
-        if let Some(body) = body {
-            t.font_family = body.into();
-        }
-        if let Some(mono) = mono {
-            t.mono_font_family = mono.into();
-        }
+        t.font_family = families.interface.into();
+        t.mono_font_family = families.numbers.into();
     });
 }
 
@@ -351,6 +378,44 @@ mod tests {
             Some("Roboto Flex".to_owned())
         );
         assert_eq!(pick_family(&["Geist Mono"], &installed), None);
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_chosen_faces_become_the_theme_families() {
+        use flinttrade_view::theme::{InterfaceFace, NumbersFace};
+        let installed = vec!["Barlow".to_owned(), "Geist Mono".to_owned()];
+        let pick = |look| families(look, &installed, ".SystemUIFont", "Sys Mono");
+        // The defaults are the shipped faces.
+        assert_eq!(
+            pick(Look::default()),
+            Families {
+                interface: "Barlow".to_owned(),
+                numbers: "Geist Mono".to_owned(),
+            }
+        );
+        let system = Look {
+            interface_face: InterfaceFace::System,
+            numbers_face: NumbersFace::SystemMono,
+            ..Look::default()
+        };
+        assert_eq!(
+            pick(system),
+            Families {
+                interface: ".SystemUIFont".to_owned(),
+                numbers: "Sys Mono".to_owned(),
+            }
+        );
+        // Each choice is independent.
+        let mixed = Look {
+            numbers_face: NumbersFace::SystemMono,
+            ..Look::default()
+        };
+        assert_eq!(pick(mixed).interface, "Barlow");
+        assert_eq!(pick(mixed).numbers, "Sys Mono");
+        // A shipped face that did not register falls back to the system's.
+        let none = families(Look::default(), &[], ".SystemUIFont", "Sys Mono");
+        assert_eq!(none.interface, ".SystemUIFont");
+        assert_eq!(none.numbers, "Sys Mono");
     }
 
     #[::core::prelude::v1::test]

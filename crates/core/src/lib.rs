@@ -30,6 +30,7 @@ pub mod brokers;
 pub mod chart;
 pub mod codes;
 pub mod data;
+pub mod history;
 pub mod indicators;
 pub mod instrument;
 pub mod ist;

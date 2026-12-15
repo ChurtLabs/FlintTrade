@@ -1,6 +1,7 @@
 //! The option-chain table: calls on the left, strikes in the middle, puts on
 //! the right. The at-the-money strike is marked and in-the-money cells are
-//! shaded. The owner hands it rows with [`OptionChain::set_rows`].
+//! shaded. Cells are drawn in the numbers family, headings in the interface
+//! family. The owner hands it rows with [`OptionChain::set_rows`].
 
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::OptionKind;
@@ -14,7 +15,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 
-use crate::chart::decimal;
+use crate::{chart::decimal, widgets::numbers_family};
 
 /// One side of a strike.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -156,8 +157,11 @@ impl TableDelegate for OptionChain {
         let Some(r) = self.rows.get(row) else {
             return div();
         };
+        let content = div()
+            .w_full()
+            .font_family(numbers_family(cx))
+            .child(cell(r, col));
         let theme = cx.theme();
-        let content = div().w_full().child(cell(r, col));
         if col == STRIKE_COLUMN {
             let atm = (r.strike - self.atm).abs() < 1e-6;
             content
