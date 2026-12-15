@@ -21,6 +21,7 @@ pub mod pyjson;
 pub mod snapshot;
 pub mod sqlite;
 pub mod vault;
+pub mod watchlist;
 pub mod workspace;
 
 pub use databases::{Database, DatabaseError};
