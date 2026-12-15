@@ -758,6 +758,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "flinttrade-automation"
+version = "0.0.0"
+dependencies = [
+ "flinttrade-core",
+ "flinttrade-view",
+ "proptest",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "flinttrade-backtest"
 version = "0.0.0"
 dependencies = [
@@ -836,6 +848,7 @@ dependencies = [
 name = "flinttrade-py"
 version = "0.0.0"
 dependencies = [
+ "flinttrade-automation",
  "flinttrade-core",
  "flinttrade-store",
  "pyo3",

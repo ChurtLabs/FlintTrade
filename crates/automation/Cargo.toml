@@ -1,0 +1,22 @@
+[package]
+name = "flinttrade-automation"
+description = "FlintTrade's automation rules: the maintenance job table and run ledger, the post-market report figures and the notification texts, with no clock, threads or network"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+flinttrade-core = { workspace = true }
+# The en-IN formatter for the amounts in the notification texts.
+flinttrade-view = { workspace = true }
+rust_decimal = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+
+[lints]
+workspace = true
