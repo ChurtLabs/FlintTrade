@@ -13,7 +13,7 @@
 use flinttrade_core::codes::{Exchange, Mode, OptionKind, OrderType, Product, Side};
 use flinttrade_core::orders::status::OrderStatus;
 
-use crate::theme::{LinkColour, TextSize, ThemeId};
+use crate::theme::{InterfaceFace, LinkColour, NumbersFace, TextSize, ThemeId};
 
 /// The Mode chip's word.
 #[must_use]
@@ -172,6 +172,24 @@ pub const fn link_colour(value: LinkColour) -> &'static str {
     }
 }
 
+/// An interface typeface's name, as the Appearance settings show it.
+#[must_use]
+pub const fn interface_face(value: InterfaceFace) -> &'static str {
+    match value {
+        InterfaceFace::Barlow => "Barlow",
+        InterfaceFace::System => "System font",
+    }
+}
+
+/// A numbers typeface's name, as the Appearance settings show it.
+#[must_use]
+pub const fn numbers_face(value: NumbersFace) -> &'static str {
+    match value {
+        NumbersFace::GeistMono => "Geist Mono",
+        NumbersFace::SystemMono => "System monospace",
+    }
+}
+
 /// The trading glossary: one spelling for each term, on every panel.
 pub mod glossary {
     /// The price at which an option can be exercised.
@@ -319,8 +337,9 @@ pub mod desk {
     pub const SETTINGS: &str = "Settings";
     /// The Settings button's tooltip in the top bar.
     pub const SETTINGS_DETAIL: &str =
-        "Theme, text size, link colour, shortcuts, logs and the idle lock.";
-    /// The Settings section for the theme, the text size and the link colour.
+        "Theme, text size, typefaces, link colour, shortcuts, logs and the idle lock.";
+    /// The Settings section for the theme, the text size, the typefaces and
+    /// the link colour.
     pub const APPEARANCE: &str = "Appearance";
     /// The Settings section that lists the keyboard shortcuts.
     pub const SHORTCUTS: &str = "Shortcuts";
@@ -333,6 +352,14 @@ pub mod desk {
     /// Under the link colour picker.
     pub const LINK_COLOUR_DETAIL: &str = "Panels on the same colour follow the same instrument. \
         In Demo every panel follows the made-up future, so the colour only marks the panel tabs.";
+    /// The typeface setting for labels, headings, menus and buttons.
+    pub const INTERFACE_TEXT: &str = "Interface text";
+    /// The typeface setting for prices, quantities and tables.
+    pub const NUMBERS_TEXT: &str = "Numbers and tables";
+    /// Under the typeface pickers.
+    pub const TYPEFACE_DETAIL: &str = "Barlow and Geist Mono ship with the desk, \
+        so they look the same on every computer. Numbers are drawn in the numbers typeface \
+        in the option chain, the order ticket, the chart's axes and the clock.";
     /// Under the appearance pickers: changes apply at once and are saved.
     pub const APPEARANCE_DETAIL: &str =
         "Changes apply to the desk at once and are kept for the next start.";
@@ -438,6 +465,59 @@ mod tests {
                 .enumerate()
                 .all(|(i, a)| !names[i + 1..].contains(a))
         );
+        let names: Vec<&str> = InterfaceFace::ALL
+            .iter()
+            .map(|&v| interface_face(v))
+            .collect();
+        assert!(
+            names
+                .iter()
+                .enumerate()
+                .all(|(i, a)| !names[i + 1..].contains(a))
+        );
+        let names: Vec<&str> = NumbersFace::ALL.iter().map(|&v| numbers_face(v)).collect();
+        assert!(
+            names
+                .iter()
+                .enumerate()
+                .all(|(i, a)| !names[i + 1..].contains(a))
+        );
+    }
+
+    #[test]
+    fn typeface_words_name_the_shipped_faces() {
+        // The shipped faces read as their family names.
+        assert_eq!(
+            Some(interface_face(InterfaceFace::Barlow)),
+            InterfaceFace::Barlow.family()
+        );
+        assert_eq!(
+            Some(numbers_face(NumbersFace::GeistMono)),
+            NumbersFace::GeistMono.family()
+        );
+        for name in [
+            interface_face(InterfaceFace::System),
+            numbers_face(NumbersFace::SystemMono),
+        ] {
+            assert!(name.starts_with("System"), "{name}");
+        }
+        assert_ne!(desk::INTERFACE_TEXT, desk::NUMBERS_TEXT);
+        assert!(desk::TYPEFACE_DETAIL.ends_with('.'));
+        assert!(desk::TYPEFACE_DETAIL.contains("Barlow"));
+        assert!(desk::TYPEFACE_DETAIL.contains("Geist Mono"));
+        assert!(desk::SETTINGS_DETAIL.contains("typefaces"));
+        // Indian English: "colour", "centre"; no American spellings.
+        for word in [
+            desk::INTERFACE_TEXT,
+            desk::NUMBERS_TEXT,
+            desk::TYPEFACE_DETAIL,
+            interface_face(InterfaceFace::System),
+            numbers_face(NumbersFace::SystemMono),
+        ] {
+            for american in ["color", "center", "behavior", "canceled", "gray"] {
+                assert!(!word.to_lowercase().contains(american), "{word}");
+            }
+        }
     }
 
     #[test]
@@ -498,6 +578,9 @@ mod tests {
             desk::LINK_COLOUR,
             desk::LINK_COLOUR_DETAIL,
             desk::APPEARANCE_DETAIL,
+            desk::INTERFACE_TEXT,
+            desk::NUMBERS_TEXT,
+            desk::TYPEFACE_DETAIL,
             desk::KEYS,
             desk::ACTION,
             desk::SHORTCUTS_DETAIL,
@@ -590,6 +673,7 @@ mod tests {
             desk::SETTINGS_DETAIL,
             desk::LINK_COLOUR_DETAIL,
             desk::APPEARANCE_DETAIL,
+            desk::TYPEFACE_DETAIL,
             desk::SHORTCUTS_DETAIL,
             desk::LOG_DETAIL,
             desk::LOG_UNAVAILABLE,
