@@ -191,11 +191,11 @@ pub fn atr(highs: &[f64], lows: &[f64], closes: &[f64], period: i64) -> Result<f
     Ok(numeric::mean(&ranges[py_slice(len, Some(-p), None)]))
 }
 
-/// The scanner's Bollinger width: four sample standard deviations of the last
-/// `period` closes over their mean. 0 when there are too few closes or the
-/// mean is zero.
+/// The scanner's Bollinger width: `2 * num_std` sample standard deviations of
+/// the last `period` closes over their mean (the scanner uses `num_std` 2). 0
+/// when there are too few closes or the mean is zero.
 #[must_use]
-pub fn bollinger_width(closes: &[f64], period: i64) -> f64 {
+pub fn bollinger_width(closes: &[f64], period: i64, num_std: f64) -> f64 {
     let p = i128::from(period);
     if len_i(closes.len()) < p {
         return 0.0;
@@ -205,7 +205,7 @@ pub fn bollinger_width(closes: &[f64], period: i64) -> f64 {
     if mid == 0.0 {
         return 0.0;
     }
-    (2.0 * 2.0 * sample_std(window)) / mid
+    (2.0 * num_std * sample_std(window)) / mid
 }
 
 #[cfg(test)]

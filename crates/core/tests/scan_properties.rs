@@ -116,7 +116,7 @@ proptest! {
     /// The Bollinger width of positive prices is never negative.
     #[test]
     fn bollinger_width_is_not_negative(closes in prop::collection::vec(1.0..1000.0_f64, 0..60), period in 2_i64..30) {
-        let w = figures::bollinger_width(&closes, period);
+        let w = figures::bollinger_width(&closes, period, 2.0);
         prop_assert!(w >= 0.0, "{}", w);
     }
 

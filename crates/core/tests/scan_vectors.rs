@@ -286,7 +286,7 @@ fn figures_match_python() {
                 int("period"),
             )
             .map_or_else(|r| json!({"error": r.class()}), fj),
-            "bollinger_width" => fj(figures::bollinger_width(&floats(&input["closes"]), int("period"))),
+            "bollinger_width" => fj(figures::bollinger_width(&floats(&input["closes"]), int("period"), 2.0)),
             other => panic!("unknown figure {other}"),
         };
         assert!(

@@ -207,7 +207,7 @@ pub fn evaluate<P: Params>(
         Indicator::BbSqueeze => {
             let period = params.int("period", 20).map_err(Stop::Param)?;
             let squeeze_window = int(params, "squeeze_window", 120)?;
-            let width = figures::bollinger_width(closes, period);
+            let width = figures::bollinger_width(closes, period, 2.0);
             if n < squeeze_window {
                 return Ok(false);
             }
@@ -215,10 +215,8 @@ pub fn evaluate<P: Params>(
             let mut history = Vec::new();
             let mut i = start;
             while i < n {
-                let w = figures::bollinger_width(
-                    &closes[py_slice(closes.len(), None, Some(i))],
-                    period,
-                );
+                let prefix = &closes[py_slice(closes.len(), None, Some(i))];
+                let w = figures::bollinger_width(prefix, period, 2.0);
                 if w > 0.0 {
                     history.push(w);
                 }
