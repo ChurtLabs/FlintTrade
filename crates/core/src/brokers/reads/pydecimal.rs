@@ -623,6 +623,70 @@ impl PyDecimal {
     }
 }
 
+/// A whole number `int(Decimal)` gives, as its decimal digits (most
+/// significant first, no leading zero; zero is `[0]`). The reads build one
+/// only for a quantity they have checked is whole and not negative.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PyNat(Vec<u8>);
+
+/// The most digits a [`PyNat`] is built with. Python's `int()` of a longer
+/// decimal runs for hours, or raises `MemoryError` past about 10^11 digits.
+pub(crate) const NAT_DIGIT_LIMIT: i64 = 10_000_000;
+
+/// The most decimal digits Python's `str()` writes for an int (its default
+/// `sys.get_int_max_str_digits()`).
+pub(crate) const INT_TEXT_LIMIT: usize = 4300;
+
+impl PyNat {
+    pub(crate) fn zero() -> Self {
+        Self(vec![0])
+    }
+
+    /// `self + other`.
+    pub(crate) fn add(&self, other: &Self) -> Self {
+        Self(add_magnitude(&self.0, &other.0))
+    }
+
+    /// `self - other` for `self >= other`.
+    pub(crate) fn sub(&self, other: &Self) -> Self {
+        Self(sub_magnitude(&self.0, &other.0))
+    }
+
+    /// Exact comparison.
+    pub(crate) fn compare(&self, other: &Self) -> Ordering {
+        cmp_magnitude(&self.0, &other.0)
+    }
+
+    /// The number of decimal digits `str()` writes.
+    pub(crate) fn digit_count(&self) -> usize {
+        self.0.len()
+    }
+
+    /// `str(int)`.
+    pub(crate) fn text(&self) -> String {
+        self.0.iter().map(|d| char::from(b'0' + d)).collect()
+    }
+}
+
+impl PyDecimal {
+    /// `abs(int(self))`, truncated toward zero; `None` past
+    /// [`NAT_DIGIT_LIMIT`] digits.
+    pub(crate) fn whole(&self) -> Option<PyNat> {
+        let len = len_i64(&self.coeff);
+        if self.exp > 0 && len.saturating_add(self.exp) > NAT_DIGIT_LIMIT {
+            return None;
+        }
+        let mut digits = self.coeff.clone();
+        if self.exp >= 0 {
+            digits.extend(zeros(self.exp));
+        } else {
+            let drop = usize::try_from(self.exp.unsigned_abs()).unwrap_or(usize::MAX);
+            digits.truncate(digits.len().saturating_sub(drop));
+        }
+        Some(PyNat(strip_leading_zeros(digits)))
+    }
+}
+
 /// CPython's `_normalize`: line both operands up on one exponent, replacing
 /// an operand far below the other's precision by a sticky 1.
 fn normalize(op1: PyDecimal, op2: PyDecimal) -> (PyDecimal, PyDecimal) {

@@ -9,6 +9,7 @@ use std::borrow::Cow;
 
 use serde_json::{Map, Value};
 
+use super::ReadError;
 use super::unicode::{NOT_PRINTABLE, PY_DIGITS};
 
 /// The key that marks a tag object.
@@ -172,6 +173,206 @@ pub(crate) fn str_of(value: &Value) -> Value {
     map.insert(TAG.to_owned(), Value::from("str_of"));
     map.insert("value".to_owned(), value.clone());
     Value::Object(map)
+}
+
+/// An int as a tagged JSON value: a JSON number inside 64 bits, else an
+/// `int` tag with its digits.
+pub(crate) fn int_value(text: &str) -> Value {
+    if let Ok(small) = text.parse::<i64>() {
+        return Value::from(small);
+    }
+    if let Ok(small) = text.parse::<u64>() {
+        return Value::from(small);
+    }
+    let mut map = Map::new();
+    map.insert(TAG.to_owned(), Value::from("int"));
+    map.insert("value".to_owned(), Value::from(text));
+    Value::Object(map)
+}
+
+/// The `int_text_limit` error for an int tag without digits: its `id`.
+pub(crate) fn int_text_error(tag: &Value) -> ReadError {
+    ReadError::IntText(tag.get("id").cloned().unwrap_or(Value::Null))
+}
+
+/// The first int inside a list or dict (keys included) whose decimal text
+/// Python refuses to write, which makes `str()` of the container raise.
+fn long_int_inside(value: &Value) -> Option<&Value> {
+    match view(value) {
+        Py::Int(None, tag) => Some(tag),
+        Py::List => value.as_array()?.iter().find_map(long_int_inside),
+        Py::Dict(Dict::Plain(map)) => map.values().find_map(long_int_inside),
+        Py::Dict(Dict::Items(items)) => items
+            .iter()
+            .filter_map(Value::as_array)
+            .flatten()
+            .find_map(long_int_inside),
+        _ => None,
+    }
+}
+
+/// Python's `str(value)`: the text itself for a `str` (the very object, so
+/// text Rust cannot read is copied as it came), Python's text for `None`, a
+/// bool, an int or a float, and a `str_of` tag that the Python side writes
+/// for a list, a dict or a foreign object.
+///
+/// # Errors
+///
+/// [`ReadError::IntText`] where Python's `str()` refuses an int too long to
+/// write, on its own or inside a list or dict.
+pub(crate) fn py_str(value: &Value) -> Result<Value, ReadError> {
+    Ok(match view(value) {
+        Py::None => Value::from("None"),
+        Py::Bool(true) => Value::from("True"),
+        Py::Bool(false) => Value::from("False"),
+        Py::Int(Some(int), _) => Value::String(int.text().into_owned()),
+        Py::Int(None, tag) => return Err(int_text_error(tag)),
+        Py::Float(f) => Value::String(float_repr(f)),
+        Py::Str(_) | Py::BadStr => value.clone(),
+        Py::List | Py::Dict(_) => match long_int_inside(value) {
+            Some(tag) => return Err(int_text_error(tag)),
+            None => str_of(value),
+        },
+        Py::Foreign => str_of(value),
+    })
+}
+
+/// Python's `float(text)` for a `str`; `None` where it raises `ValueError`.
+///
+/// As CPython reads it: other whitespace becomes a space and other decimal
+/// digits their ASCII digit (any other character fails), an underscore is
+/// allowed only between digits, ASCII whitespace is stripped at both ends,
+/// then an optional sign and `inf`, `infinity`, `nan` (any case) or a decimal
+/// with an optional exponent. Too large is infinite, too small zero.
+pub(crate) fn parse_float(text: &str) -> Option<f64> {
+    let mut ascii = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c.is_ascii() {
+            ascii.push(c);
+        } else if is_py_space(c) {
+            ascii.push(' ');
+        } else {
+            ascii.push(char::from(b'0' + decimal_digit(c)?));
+        }
+    }
+    if ascii.contains('_') {
+        let mut kept = String::with_capacity(ascii.len());
+        let mut prev = '\0';
+        for c in ascii.chars() {
+            if c == '_' {
+                if !prev.is_ascii_digit() {
+                    return None;
+                }
+            } else {
+                if prev == '_' && !c.is_ascii_digit() {
+                    return None;
+                }
+                kept.push(c);
+            }
+            prev = c;
+        }
+        if prev == '_' {
+            return None;
+        }
+        ascii = kept;
+    }
+    let body =
+        ascii.trim_matches(|c: char| matches!(c, ' ' | '\t' | '\n' | '\u{b}' | '\u{c}' | '\r'));
+    let (negative, unsigned) = match body.as_bytes().first() {
+        Some(b'-') => (true, &body[1..]),
+        Some(b'+') => (false, &body[1..]),
+        _ => (false, body),
+    };
+    let lower = unsigned.to_ascii_lowercase();
+    let magnitude = if lower == "inf" || lower == "infinity" {
+        f64::INFINITY
+    } else if lower == "nan" {
+        f64::NAN
+    } else {
+        if !float_grammar(unsigned.as_bytes()) {
+            return None;
+        }
+        unsigned.parse::<f64>().ok()?
+    };
+    Some(if negative { -magnitude } else { magnitude })
+}
+
+/// Digits, an optional point and digits (one digit at least), and an
+/// optional exponent with digits.
+fn float_grammar(text: &[u8]) -> bool {
+    let mut i = 0;
+    let mut digits = 0;
+    while i < text.len() && text[i].is_ascii_digit() {
+        i += 1;
+        digits += 1;
+    }
+    if i < text.len() && text[i] == b'.' {
+        i += 1;
+        while i < text.len() && text[i].is_ascii_digit() {
+            i += 1;
+            digits += 1;
+        }
+    }
+    if digits == 0 {
+        return false;
+    }
+    if i < text.len() && (text[i] == b'e' || text[i] == b'E') {
+        i += 1;
+        if i < text.len() && (text[i] == b'+' || text[i] == b'-') {
+            i += 1;
+        }
+        let start = i;
+        while i < text.len() && text[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i == start {
+            return false;
+        }
+    }
+    i == text.len()
+}
+
+/// Python's `float(value)` where `TypeError` and `ValueError` give a default:
+/// `Ok(None)` for those, else the float and the Python object it is (the
+/// very object for a float).
+///
+/// A foreign object is read as one `float()` refuses, since its own
+/// `__float__` cannot run here.
+///
+/// # Errors
+///
+/// [`ReadError::FloatOverflow`] for an int past the float range, which
+/// Python's `float()` refuses with `OverflowError`.
+pub(crate) fn py_float(value: &Value) -> Result<Option<(f64, Value)>, ReadError> {
+    let number = match view(value) {
+        Py::Float(f) => return Ok(Some((f, value.clone()))),
+        Py::Bool(b) => f64::from(u8::from(b)),
+        // An i128 cast rounds to the nearest double, ties to even, as Python does.
+        Py::Int(Some(IntText::Small(small)), _) => small as f64,
+        Py::Int(Some(IntText::Big(text)), _) => {
+            let rounded = text.parse::<f64>().unwrap_or(f64::INFINITY);
+            if rounded.is_infinite() {
+                let mut detail = Map::new();
+                detail.insert("int".to_owned(), Value::from(text));
+                return Err(ReadError::FloatOverflow(Value::Object(detail)));
+            }
+            rounded
+        }
+        Py::Int(None, tag) => {
+            let mut detail = Map::new();
+            detail.insert(
+                "id".to_owned(),
+                tag.get("id").cloned().unwrap_or(Value::Null),
+            );
+            return Err(ReadError::FloatOverflow(Value::Object(detail)));
+        }
+        Py::Str(text) => match parse_float(text) {
+            Some(f) => f,
+            None => return Ok(None),
+        },
+        Py::None | Py::BadStr | Py::List | Py::Dict(_) | Py::Foreign => return Ok(None),
+    };
+    Ok(Some((number, float_value(number))))
 }
 
 /// Whether the exact JSON-evidence copy accepts `value`: `None`, `str`,
