@@ -636,8 +636,7 @@ chart of that colour shows the call too. A new widget takes the default
 link colour from Settings > Appearance. Pomodoro, the calculator and video
 have no instrument and no link, and neither do safety and automation, which
 cover the whole account, nor the basket, the payoff, the strategy builder
-and the P&L dashboard, which work on the one basket and the whole account. The assistant keeps its colour for when it can
-answer. Depth follows its colour's instrument as the
+and the P&L dashboard, which work on the one basket and the whole account. The Assistant keeps its link colour like every widget, though nothing it says follows an instrument yet. Depth follows its colour's instrument as the
 chart does, and its FUT, ATM CE and ATM PE buttons set it for the colour.
 The option chain, open interest and the straddle read the one made-up
 underlying, so in Demo they look the same on every colour; they keep their
@@ -822,9 +821,10 @@ exactly as it was for a seed.
   own hosts are taken, and the link opened is one the desk builds from the
   video's ID and start, never the pasted text. The list is shared by every
   video widget and saved in `desk-videos.json` beside the layout.
-- **Assistant.** The assistant arrives with the Studio. Until then the
-  widget is its shell: an empty message list that says so, and a message
-  box and send button that are switched off. It never makes up a reply.
+- **Assistant.** A compact chat with the model running in the Studio,
+  sharing one conversation with the Studio window's Assistant tab: the
+  status line, the messages, a message box, Send, Stop and New chat. It has
+  no tools and places no orders; see [Desk Studio](../../docs/desk-studio.md#assistant).
 
 ## Control widgets
 
@@ -1045,8 +1045,8 @@ and the news empty state with no headline), the utilities (the pomodoro's
 periods, pausing, skipping, settings and sessions on a clock the tests set;
 the calculator's precedence, percent, division by zero, long entries and
 en-IN grouping, in `Decimal`; the video links taken and refused, the start
-times, the link the desk opens and the saved list; the assistant shell's
-words), the control widgets (the kill switch refusing new trades but not
+times, the link the desk opens and the saved list; the Assistant's
+words and view models), the control widgets (the kill switch refusing new trades but not
 exits, the breaker tripping at the limit, the share of the limit used, the
 made-up reconciliation, pausing and resuming the made-up strategies, and the
 scan alerts), the notices (each event's category, sound and whether it

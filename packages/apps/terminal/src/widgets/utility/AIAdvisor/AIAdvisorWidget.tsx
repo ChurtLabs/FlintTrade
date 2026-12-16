@@ -1,4 +1,12 @@
 /**
+ * FROZEN: this chat takes fixes only. Chatting moved to the native desk's
+ * Assistant (the Studio window's Assistant tab and the Assistant widget in
+ * apps/desk), which talks to a model running on this computer in Unsloth
+ * Studio. The desk's Assistant has no tools and places no orders: AI order
+ * placement comes after Phase 9, so the order proposal cards stay here until
+ * then. Saved sessions, their search, voice input and the symbol context
+ * stay here too until they move. See docs/desk-studio.md.
+ *
  * AIAdvisorWidget — chat interface for the FlintTrade AI trading advisor.
  *
  * Wired to the FlintTrade Python backend at /ft-api/api/v1/advisor.
