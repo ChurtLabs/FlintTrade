@@ -1,13 +1,17 @@
 //! Studio's API keys.
 //!
 //! Studio mints keys that start `sk-unsloth-` and are sent as
-//! `Authorization: Bearer <key>`. A key is minted with one of two scopes:
-//! `inference`, which reaches chat and the model list, or `full`, which also
-//! reaches loading models and training. FlintTrade keeps one key of each and
-//! uses the narrower one wherever it will do, so the Assistant's key can never
-//! start or stop a training run.
+//! `Authorization: Bearer <key>`. At the pinned commit a Studio key carries
+//! no scope: Studio does not limit a key to chat. FlintTrade still keeps two
+//! keys with separate roles, minted under separate names so either can be
+//! revoked alone: the Assistant's key, which the client lets reach only
+//! health, the model list, chat and the inference status, and the engine's
+//! key, which also loads and unloads models and trains. The split is
+//! FlintTrade's own guard, enforced in [`crate::client`], so the Assistant's
+//! code path can never build a training or loading request; it is not a
+//! limit Studio enforces.
 //!
-//! An [`ApiKey`] never prints: its `Debug` says only its scope, it has no
+//! An [`ApiKey`] never prints: its `Debug` says only its role, it has no
 //! `Display`, no `Serialize` and no way to read it back but [`ApiKey::bearer`],
 //! and its text is overwritten when it is dropped.
 
@@ -16,26 +20,30 @@ use std::fmt;
 /// What every Studio key starts with.
 pub const KEY_PREFIX: &str = "sk-unsloth-";
 
-/// Which routes a key may reach.
+/// Which routes FlintTrade lets a key reach (FlintTrade's rule, not
+/// Studio's).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Access {
-    /// Chat, the model list and the inference status.
+    /// The Assistant's key: health, the model list, chat and the inference
+    /// status.
     Inference,
-    /// Everything: also loading and unloading models, and training.
+    /// The engine's key: also loading and unloading models, and training.
     Full,
 }
 
 impl Access {
-    /// The scope's name in Studio's `POST /api/auth/api-keys` request.
+    /// The name the key is minted under in Studio (`POST /api/auth/api-keys`
+    /// takes a name and an optional expiry), so Studio's key list shows which
+    /// is which and either can be revoked alone.
     #[must_use]
-    pub const fn code(self) -> &'static str {
+    pub const fn key_name(self) -> &'static str {
         match self {
-            Self::Inference => "inference",
-            Self::Full => "full",
+            Self::Inference => "flinttrade-assistant",
+            Self::Full => "flinttrade-engine",
         }
     }
 
-    /// Whether a key of this scope may make a request that needs `needed`.
+    /// Whether a key with this role may make a request that needs `needed`.
     #[must_use]
     pub const fn allows(self, needed: Self) -> bool {
         matches!(
@@ -55,14 +63,14 @@ pub enum KeyRefused {
     Malformed,
 }
 
-/// One Studio API key and its scope.
+/// One Studio API key and its role.
 pub struct ApiKey {
     text: String,
     access: Access,
 }
 
 impl ApiKey {
-    /// Takes a key Studio minted with scope `access`.
+    /// Takes a key Studio minted, for the role `access`.
     ///
     /// # Errors
     ///
@@ -78,7 +86,7 @@ impl ApiKey {
         Ok(Self { text, access })
     }
 
-    /// The key's scope.
+    /// The key's role.
     #[must_use]
     pub const fn access(&self) -> Access {
         self.access
@@ -147,7 +155,7 @@ mod tests {
         assert!(!Access::Inference.allows(Access::Full));
         assert!(Access::Full.allows(Access::Inference));
         assert!(Access::Full.allows(Access::Full));
-        assert_eq!(Access::Inference.code(), "inference");
-        assert_eq!(Access::Full.code(), "full");
+        assert_eq!(Access::Inference.key_name(), "flinttrade-assistant");
+        assert_eq!(Access::Full.key_name(), "flinttrade-engine");
     }
 }

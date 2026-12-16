@@ -7,9 +7,10 @@
 //! contract tests check every request and answer exactly.
 //!
 //! [`Route::ALL`] is the whole surface FlintTrade uses. Each route names the
-//! key scope it needs, and the client refuses to build a request with a
-//! narrower key, so the Assistant's inference key can never reach loading
-//! or training.
+//! key role it needs, and the client refuses to build a request with the
+//! Assistant's key for a route that needs the engine's, so the Assistant's
+//! code path can never load a model or train. Studio itself does not scope
+//! keys at the pinned commit; this is FlintTrade's guard.
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -114,8 +115,8 @@ impl Route {
         }
     }
 
-    /// The narrowest key scope FlintTrade uses for the route; `None` when it
-    /// needs no key.
+    /// The key role FlintTrade uses for the route; `None` when it needs no
+    /// key.
     #[must_use]
     pub const fn needs(self) -> Option<Access> {
         match self {
@@ -172,7 +173,7 @@ impl std::fmt::Debug for Request {
 /// Why a request was not built.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BuildRefused {
-    /// The key's scope does not reach the route.
+    /// The key's role does not reach the route.
     KeyTooNarrow {
         /// The route.
         route: Route,
@@ -386,7 +387,7 @@ pub fn is_request_id(id: &str) -> bool {
 pub enum AnswerError {
     /// 401: the key is wrong or has been revoked.
     Unauthorized,
-    /// 403: the key's scope does not reach the route.
+    /// 403: Studio refused the credential for this route.
     Forbidden,
     /// 404: this Studio has no such route, or no such model or job.
     NotFound(String),
