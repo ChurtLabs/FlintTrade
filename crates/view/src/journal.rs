@@ -435,8 +435,9 @@ pub struct Breakdown {
 impl Breakdown {
     fn new(fills: &[Fill]) -> Self {
         let days = review::days(fills);
+        // As the terminal's Deep Analytics counted them: a flat day is red.
         let green = days.iter().filter(|d| d.pnl > Decimal::ZERO).count();
-        let red = days.iter().filter(|d| d.pnl < Decimal::ZERO).count();
+        let red = days.len() - green;
         let average = review::average_per_trade(fills);
         let held = review::holding(fills);
         let holding = if held.measured == 0 {
@@ -609,12 +610,11 @@ impl Calendar {
         let net = days
             .iter()
             .fold(Decimal::ZERO, |sum, d| sum.saturating_add(d.pnl));
+        // As the terminal's Calendar counted them: a flat day is no trading
+        // day, and neither green nor red.
+        let traded = days.iter().filter(|d| !d.pnl.is_zero()).count();
         let summary = vec![
-            Tile::new(
-                w::TRADING_DAYS,
-                en_in::quantity(count(days.len())),
-                Tone::Plain,
-            ),
+            Tile::new(w::TRADING_DAYS, en_in::quantity(count(traded)), Tone::Plain),
             Tile::new(w::GREEN_DAYS, en_in::quantity(count(green)), Tone::Good),
             Tile::new(w::RED_DAYS, en_in::quantity(count(red)), Tone::Bad),
             Tile::new(w::NET_PNL, pnl(net), tone(net)),
