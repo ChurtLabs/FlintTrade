@@ -32,8 +32,11 @@ use serde_json::Value;
 use super::WidgetHandles;
 use crate::basket::{Basket, BasketLeg};
 use crate::chain_view;
+use crate::notices::{self, Event, Tone};
 use crate::order_gate;
 use crate::payoff_view;
+use crate::widgets::WidgetKind;
+use flinttrade_store::notices::Category;
 
 /// The name the layout knows this panel by.
 pub const NAME: &str = "Basket";
@@ -126,8 +129,15 @@ impl BasketPanel {
         let orders = match orders {
             Ok(orders) => orders,
             Err(refusal) => {
-                window.push_notification(
-                    Notification::error(refusal.words()).title(desk::ORDER_NOT_PLACED),
+                notices::announce(
+                    &Event::new(
+                        Category::Orders,
+                        Tone::Error,
+                        desk::ORDER_NOT_PLACED,
+                        refusal.words(),
+                    )
+                    .link(WidgetKind::Basket),
+                    Some(window),
                     cx,
                 );
                 return;

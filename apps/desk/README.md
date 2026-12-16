@@ -6,15 +6,18 @@ layout templates, saved layouts, the widgets panel, link colours, the Scalper
 widget with its hotkeys, sounds, the open interest, straddle and depth
 widgets, the tracking widgets (positions, orders, watchlists with scan
 views, the heatmap and news), and the options tools: the full option chain,
-the basket, the payoff, the strategy builder and the P&L dashboard. It grew out of the Phase 0 spike in
+the basket, the payoff, the strategy builder and the P&L dashboard, the
+notice history behind a bell in the top bar and the futures basis on the
+straddle widget. It grew out of the Phase 0 spike in
 `apps/desk-spike`, which stays as it was.
 
 One window holds, inside a dock layout:
 
 - **Top bar:** the Demo mode chip, Live locked, whether the NSE F&O market is
-  open now, the feed status (simulated prices) and an IST clock. **Settings**
-  opens the Settings window; the **View** menu has a quick theme list,
-  Settings, Lock and Quit.
+  open now, the feed status (simulated prices) and an IST clock.
+  **Notices** (the bell) shows how many notices are unread and opens the
+  notice history; see [Notices](#notices). **Settings** opens the Settings
+  window; the **View** menu has a quick theme list, Settings, Lock and Quit.
 - **Layout bar:** a tab for each saved layout (up to five), **+** for a new
   one, the **Layouts** menu and the **Widgets** menu. See
   [Layouts and widgets](#layouts-and-widgets).
@@ -33,8 +36,9 @@ One window holds, inside a dock layout:
 - **Scalper:** the call, the future and the put side by side, each with its
   own chart, and a two-sided order panel. See [Scalper](#scalper).
 - **Open interest, Straddle and Depth:** open interest by strike with PCR,
-  max pain, GEX and the gamma flip; the straddle's premium and IV through
-  the session with the IV smile; and a five-level order book. See
+  max pain, GEX and the gamma flip; the straddle's premium, IV and the
+  futures basis through the session with the IV smile; and a five-level
+  order book. See
   [Options widgets](#options-widgets).
 - **Positions, Orders, Watchlists, Heatmap and News:** the Demo book's
   positions with their P&L and Exit buttons, today's Demo orders with the
@@ -160,7 +164,7 @@ once and is saved; there is no Save button.
   `desk/src/shortcuts.rs`, which also binds the keys; a test fails if an
   action has a key but is missing from the table, or the other way round.
 - **Sounds:** sound effects on or off (on by default), and a button to play
-  each one.
+  each one, with the rule for the safety alert.
 - **Logs:** where the desk writes its log, with **Copy path** and **Open
   folder** (the system's file manager), and the idle-lock time.
 - **PIN lock:** the idle-lock time, in minutes, from 1 to 120 (default 15).
@@ -321,8 +325,15 @@ its en-IN formatter. Each keeps its view and settings in the saved layout.
   put strike (equal strikes make a straddle, different ones a strangle).
   Views: **Premium** through the session with the made-up future and the
   synthetic future on the right axis, **IV over time** (the at-the-money IV
-  each minute) and **IV smile** now (call, put and mid IV by strike, with
-  the skew). IVs are the core's implied volatility on the synthetic future
+  each minute, with a gap for a minute that has none), **Basis** (the future
+  less spot and the synthetic future less spot, each minute, with spot, the
+  basis in points and as a share of spot, and parity less future) and **IV
+  smile** now (call, put and mid IV by strike, with the skew). Demo has no
+  spot of its own, so the made-up spot is the future less its carry at the
+  6.5% Demo rate to expiry (the core's `forward::from_carry`, read
+  backwards): the future trades at fair value, its basis is that carry and
+  shrinks to nothing at expiry, and the synthetic basis shows how far
+  put-call parity on the made-up chain sits from it. IVs are the core's implied volatility on the synthetic future
   from `forward::from_put_call_parity`; where there is none the widget says
   why, in the core's words. **Short** or **Long** and **Lots** set the day
   P&L, marked from the session's first minute with the Demo book. Nothing
@@ -496,6 +507,46 @@ FlintTrade's own, in Demo only.
   **Resume** only change the list, which is saved with the layout. Nothing
   here places, changes or cancels an order.
 
+## Notices
+
+Every fill and refusal, every kill switch and MTM breaker change and every
+scan alert is kept in the notice history, FlintTrade's notification centre
+on the desk. The bell (**Notices**) in the top bar shows how many are
+unread and opens the history over the dock (Ctrl+Shift+N, or Cmd+Shift+N
+on a Mac).
+
+- Each notice has its category (**Orders**, **Safety**, **System** or
+  **AI**), the time in IST (the date too when it is not today), the account
+  (always Demo here), its title and text, and the widget it is about.
+  **Open** shows that widget, adding it to the layout when it is not there.
+- Chips show one category or **All**; **Mark all read** and **Clear** act
+  on what is shown; each notice can be marked read or dismissed. The search
+  box finds notices by title, text or account.
+- With the focus in the history, Up and Down (Home and End) choose a
+  notice, Enter opens it, R marks it read, Delete dismisses it and Esc
+  closes the history (or leaves the search box). A screen reader reads
+  each notice whole and hears the unread count as it changes.
+- Fills and refusals show a toast and play their sound as before. Safety
+  notices (the kill switch, the breaker, and an order refused because the
+  account is halted) stay until **Acknowledge**, which marks them read, and
+  play the safety alert. While Live is on, the safety alert plays even with
+  sounds off (a pure rule, `sound::audible`, with a test); the desk is Demo
+  only, so the switch silences it here.
+- Scan alerts are kept without a toast or sound: a symbol that starts to
+  match a saved scan is named at most once a made-up session, and opening
+  the desk alerts nothing, since the made-up market runs fast.
+- The history is `flinttrade-store`'s notice database
+  (`flinttrade_store::notices`): `notices.db` in the FlintTrade workspace
+  when there is one (so it is in the workspace's snapshots and the Journal
+  can search it later), else `desk-notices.db` beside the layout file. It
+  keeps the newest 5,000 and drops the oldest. When it cannot be opened the
+  notices are kept for the run and the history says so. `--bench` keeps
+  them in memory.
+
+Demo has no broker or feed to go down, no reconciliation to mismatch, no
+decision model to turn Degraded and no Studio job, so the System and AI
+categories hold only the scan alerts for now; the desk makes up nothing.
+
 ## Scalper
 
 The Scalper replaces Phase 6's simple order panel; a layout saved with the
@@ -533,14 +584,17 @@ Buy and Sell buttons show their key when hotkeys are on.
 
 ## Sounds
 
-Five short sounds: tab change (switching layouts), start (the desk opens or
-unlocks), order filled, order not placed (and the MTM breaker tripping), and
-timer (the end of a Pomodoro period). Each is made in code from a small tone recipe, written once to a
+Six short sounds: tab change (switching layouts), start (the desk opens or
+unlocks), order filled, order not placed, timer (the end of a Pomodoro
+period) and the safety alert (three calls of a high note falling a fourth,
+for the kill switch, the MTM breaker and an order refused because the
+account is halted). Each is made in code from a small tone recipe, written once to a
 WAV file in the `desk-sounds` folder beside the layout file, and played by
 the system's own player: `afplay` on a Mac, PowerShell's `SoundPlayer` on
 Windows, and `paplay`, `pw-play` or `aplay` on Linux. With no player the desk
 stays silent and Settings says so. **Settings > Sounds** turns them off and
-plays each one. `--bench` is always silent.
+plays each one. While Live is on, the safety alert cannot be turned off;
+the desk is Demo only. `--bench` is always silent.
 
 ## Graphics check
 
@@ -558,7 +612,7 @@ reports Metal and shows no notice.
 Cargo.toml          the desk's own workspace and lock, outside the root workspace
 rust-toolchain.toml Rust 1.100.1, as at the root
 ui/                 flinttrade-ui: reusable widgets (chart, option chain, line and bar plots, chip, Buy and Sell buttons), no app state
-desk/               flinttrade-desk: the app (window, top bar, dock, layouts, widgets, Demo feed, order function, hotkeys, sounds)
+desk/               flinttrade-desk: the app (window, top bar, dock, layouts, widgets, Demo feed, order function, hotkeys, sounds, notices)
 ```
 
 The desk keeps its own `Cargo.lock` so GPUI's large dependency tree stays out
@@ -607,7 +661,9 @@ The theme, text size, typefaces and link colour are saved to
 sounds switch to `desk-settings.json`, the watchlists and saved scans to
 `desk-watchlists.json`, and the video list to `desk-videos.json`, beside the
 layout file (beside the `--layout` file
-when that option is given), with the generated sounds in `desk-sounds`. `--reset-layout` starts from Scalper Zone alone and resets the
+when that option is given), with the generated sounds in `desk-sounds` and,
+when there is no FlintTrade workspace, the notice history in
+`desk-notices.db`. `--reset-layout` starts from Scalper Zone alone and resets the
 layouts only, not the theme. A layout file saved before Phase 7 (one layout,
 no list) opens as one layout named "My layout". A missing or unreadable file
 starts from the defaults, a damaged layout in the list is dropped, and an
@@ -642,7 +698,14 @@ times, the link the desk opens and the saved list; the assistant shell's
 words), the control widgets (the kill switch refusing new trades but not
 exits, the breaker tripping at the limit, the share of the limit used, the
 made-up reconciliation, pausing and resuming the made-up strategies, and the
-scan alerts), Exit and Exit all going only through the Demo order gate and every order (filled or refused) in its
+scan alerts), the notices (each event's category, sound and whether it
+stays, the Demo account and the widget link it records, the history in
+`flinttrade-store` written through and read back after a restart, marking
+read, dismissing, clearing and searching, the list's keyboard moves, times
+in IST and counts in en-IN, the bell's count, refusals as orders or safety
+notices, and scan alerts named once as they start to match), the futures
+basis (the made-up spot carried back to the future by the core, the basis
+shrinking to nothing at expiry, and the view's words), Exit and Exit all going only through the Demo order gate and every order (filled or refused) in its
 journal, the made-up stocks leaving the future's walk as it was, the
 theme-to-colour mapping and its contrast, saving and restoring the layouts
 (the five templates and their weights, a layout the dock can read, up to
@@ -650,8 +713,8 @@ five layouts, a damaged entry dropped, and a layout file saved before
 Phase 7 still loading), the widget groups and that every widget is built, link
 colours following one instrument, the order function (lots clamped and
 validated, Demo only, nothing filled without a price, Exit all), the hotkey
-mapping (off by default, key repeats and other modifiers ignored), the five
-sound recipes (length, loudness, silence at each end, pitch and the WAV
+mapping (off by default, key repeats and other modifiers ignored), the six
+sound recipes and the rule that keeps the safety alert on while Live is on (length, loudness, silence at each end, pitch and the WAV
 header), the look (including a look file saved before the typefaces were
 added) and the settings (including a file saved before the hotkey and sound
 switches), the bundled fonts (each file's SHA-256 against

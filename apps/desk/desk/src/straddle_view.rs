@@ -6,7 +6,11 @@
 //! on any two strikes, the made-up future, the synthetic future from
 //! put-call parity (`forward::from_put_call_parity`) and the at-the-money IV
 //! on that forward (the core's implied volatility, which says why when
-//! there is none). Now: the IV smile (`chain::smile::iv_smile`) and the day
+//! there is none). The futures basis through the session: the future and
+//! the synthetic future less spot, where the made-up spot is the future
+//! less its cost of carry at the Demo rate to expiry (the core's
+//! `forward::from_carry`, read backwards), so Demo's future trades at fair
+//! value. Now: the IV smile (`chain::smile::iv_smile`) and the day
 //! P&L of the chosen straddle, marked with the desk's Demo [`Book`] from
 //! the session's first minute. Every option price is the made-up market's
 //! Black-76 price, on the 0.05 step. Nothing here draws.
@@ -14,8 +18,10 @@
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::{OptionKind, Side};
 use flinttrade_core::ist::IstDateTime;
+use flinttrade_core::options::RiskFreeRate;
 use flinttrade_core::options::chain::smile::iv_smile;
 use flinttrade_core::options::expiry::years_to_expiry;
+use flinttrade_core::options::forward::from_carry;
 use flinttrade_core::options::implied::NoIv;
 use flinttrade_ui::chart::{Candle, decimal};
 use flinttrade_view::{
@@ -79,6 +85,8 @@ pub struct Point {
     pub future: f64,
     /// The synthetic future from put-call parity.
     pub synthetic: Option<f64>,
+    /// The made-up spot: the future less its carry to expiry.
+    pub spot: Option<f64>,
     /// The strike nearest the future.
     pub atm_strike: u32,
     /// The at-the-money call's price.
@@ -94,6 +102,18 @@ pub struct Point {
 }
 
 impl Point {
+    /// The future less spot.
+    #[must_use]
+    pub fn basis(&self) -> Option<f64> {
+        self.spot.map(|s| self.future - s)
+    }
+
+    /// The synthetic future less spot.
+    #[must_use]
+    pub fn synthetic_basis(&self) -> Option<f64> {
+        self.synthetic.zip(self.spot).map(|(f, s)| f - s)
+    }
+
     /// The premium of `strategy`.
     #[must_use]
     pub fn premium(&self, strategy: Strategy) -> f64 {
@@ -111,6 +131,16 @@ pub struct Session {
     key: Option<(Legs, IstDateTime, Date, IstDateTime)>,
     /// One point a minute, oldest first.
     pub points: Vec<Point>,
+}
+
+/// The spot whose forward at `rate` over `years` is `future`: the future
+/// less its cost of carry, from the core's `forward::from_carry` (a forward
+/// is spot times its carry, so spot is the future over the carry of one
+/// rupee). `None` when the core cannot price the carry.
+#[must_use]
+pub fn spot_of(future: f64, rate: RiskFreeRate, years: f64) -> Option<f64> {
+    let carry = from_carry(1.0, rate, 0.0, years).ok()?.price;
+    (future.is_finite() && future > 0.0 && carry > 0.0).then(|| future / carry)
 }
 
 fn atm_of(forward: f64) -> u32 {
@@ -161,6 +191,7 @@ fn point(feed: &Feed, candle: &Candle, legs: Legs) -> Point {
         time: at,
         future: forward,
         synthetic: priced.forward.map(|f| f.price),
+        spot: spot_of(forward, feed.rate(), years),
         atm_strike: atm,
         atm_call: centre.map_or(0.0, |s| s.call.ltp),
         atm_put: centre.map_or(0.0, |s| s.put.ltp),
@@ -226,6 +257,11 @@ pub struct StraddleView {
     /// The at-the-money IV in percent through the session, where there is
     /// one.
     pub iv: Vec<(f64, f64)>,
+    /// The future less spot through the session.
+    pub basis: Vec<(f64, f64)>,
+    /// The synthetic future less spot through the session, where there is
+    /// a synthetic future.
+    pub synthetic_basis: Vec<(f64, f64)>,
     /// Labels on the hour: `(minute, "11:00")`.
     pub hours: Vec<(f64, String)>,
     /// The premium now.
@@ -238,6 +274,14 @@ pub struct StraddleView {
     pub future_now: String,
     /// The synthetic future now.
     pub synthetic_now: String,
+    /// The made-up spot now.
+    pub spot_now: String,
+    /// The future less spot now, in points.
+    pub basis_now: String,
+    /// The basis as a share of spot now.
+    pub basis_percent_now: String,
+    /// The synthetic future less the future now, in points.
+    pub parity_gap_now: String,
     /// The strike the straddle sits at now (the call's, for a strangle).
     pub strike_now: String,
     /// Each leg and its price now.
@@ -260,6 +304,10 @@ fn rupees(value: f64) -> String {
 
 fn number(value: f64, places: u32) -> String {
     en_in::number(decimal(value), places)
+}
+
+fn signed(value: f64) -> String {
+    en_in::signed(decimal(value), 2)
 }
 
 fn strike_word(strike: u32) -> String {
@@ -365,6 +413,16 @@ pub fn build(
         .enumerate()
         .filter_map(|(i, p)| p.atm_iv.value().map(|v| (at(i), v * 100.0)))
         .collect();
+    let basis = points
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| p.basis().map(|b| (at(i), b)))
+        .collect();
+    let synthetic_basis = points
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| p.synthetic_basis().map(|b| (at(i), b)))
+        .collect();
     let hours = points
         .iter()
         .enumerate()
@@ -413,6 +471,8 @@ pub fn build(
         future,
         synthetic,
         iv,
+        basis,
+        synthetic_basis,
         hours,
         premium_now: now.map_or_else(|| desk::NOT_AVAILABLE.to_owned(), rupees),
         change,
@@ -421,6 +481,22 @@ pub fn build(
         synthetic_now: last
             .and_then(|p| p.synthetic)
             .map_or_else(|| desk::NOT_AVAILABLE.to_owned(), |s| number(s, 2)),
+        spot_now: last
+            .and_then(|p| p.spot)
+            .map_or_else(|| desk::NOT_AVAILABLE.to_owned(), |s| number(s, 2)),
+        basis_now: last
+            .and_then(Point::basis)
+            .map_or_else(|| desk::NOT_AVAILABLE.to_owned(), signed),
+        basis_percent_now: last
+            .and_then(|p| p.basis().zip(p.spot))
+            .filter(|(_, s)| *s > 0.0)
+            .map_or_else(
+                || desk::NOT_AVAILABLE.to_owned(),
+                |(b, s)| en_in::percent(decimal(b / s * 100.0), 3),
+            ),
+        parity_gap_now: last
+            .and_then(|p| p.synthetic.map(|f| f - p.future))
+            .map_or_else(|| desk::NOT_AVAILABLE.to_owned(), signed),
         strike_now: strike_word(call_strike),
         legs_now,
         atm_iv_now: last.map_or_else(|| iv_text(Iv::NoForward), |p| iv_text(p.atm_iv)),
@@ -627,6 +703,66 @@ mod tests {
             name(Strategy::Custom, Legs::straddle(24_000), 0),
             "24,000 Straddle"
         );
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_basis_is_the_carry_to_expiry() {
+        let feed = feed();
+        let legs = Legs::straddle(24_000);
+        let mut session = Session::default();
+        session.update(&feed, legs);
+        let p = session.points[40];
+        let years = years_to_expiry(p.time, feed.expiry);
+        let spot = p.spot.expect("spot");
+        // Carried to expiry by the core, the spot is the future again.
+        let carried = from_carry(spot, feed.rate(), 0.0, years)
+            .expect("forward")
+            .price;
+        assert!((carried - p.future).abs() < 1e-6);
+        // So the basis is the carry: positive at a positive rate.
+        let basis = p.basis().expect("basis");
+        assert!(basis > 0.0);
+        assert!((basis / spot - ((feed.rate().rate() * years).exp() - 1.0)).abs() < 1e-9);
+        // The synthetic future sits on the future, give or take the price
+        // step, so their bases nearly agree.
+        let synthetic = p.synthetic.expect("synthetic");
+        assert_eq!(p.synthetic_basis(), Some(synthetic - spot));
+        assert!((synthetic - p.future).abs() < 1.0);
+        // The view: one point a minute, signed points and a share of spot.
+        let view = build(&session, &feed, Strategy::Atm, legs, Side::Sell, 1);
+        assert_eq!(view.basis.len(), 90);
+        assert_eq!(view.synthetic_basis.len(), 90);
+        assert!(view.basis.iter().all(|&(_, b)| b > 0.0));
+        assert!(view.basis_now.starts_with('+'));
+        assert!(view.basis_percent_now.ends_with('%'));
+        assert!(!view.spot_now.is_empty() && view.spot_now != desk::NOT_AVAILABLE);
+        assert_ne!(view.parity_gap_now, desk::NOT_AVAILABLE);
+        // The basis shrinks toward expiry and is nothing at it.
+        let rate = feed.rate();
+        let gap = |days: f64| 24_000.0 - spot_of(24_000.0, rate, days / 365.0).expect("spot");
+        assert!(0.0 < gap(1.0) && gap(1.0) < gap(7.0) && gap(7.0) < gap(30.0));
+        assert_eq!(spot_of(24_000.0, rate, 0.0), Some(24_000.0));
+        assert_eq!(spot_of(24_000.0, rate, -0.01), Some(24_000.0));
+        assert_eq!(spot_of(f64::NAN, rate, 0.1), None);
+        assert_eq!(spot_of(0.0, rate, 0.1), None);
+        // With no session there is nothing to say.
+        let empty = build(
+            &Session::default(),
+            &feed,
+            Strategy::Atm,
+            legs,
+            Side::Sell,
+            1,
+        );
+        assert!(empty.basis.is_empty());
+        for text in [
+            &empty.spot_now,
+            &empty.basis_now,
+            &empty.basis_percent_now,
+            &empty.parity_gap_now,
+        ] {
+            assert_eq!(text, desk::NOT_AVAILABLE);
+        }
     }
 
     #[::core::prelude::v1::test]
