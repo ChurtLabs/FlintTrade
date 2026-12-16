@@ -50,6 +50,8 @@ SESSION_PLACEHOLDER = "recorded-session"
 # second a call, so no recorded time depends on when the script runs.
 START = datetime.fromisoformat("2026-12-16T10:30:00+05:30")
 DAY = "2026-12-16"
+# The stamp a saved note is given in the recording.
+NOTE_STAMP = "2026-12-16T10:31:00+05:30"
 
 
 class _Clock:
@@ -140,6 +142,115 @@ def _record(name: str, response: Any) -> dict[str, Any]:
             raise SystemExit(f"{name}: recorded text holds a value the repository refuses")
     (OUT / f"{name}.json").write_text(text, encoding="utf-8")
     return body
+
+
+# The fills the journal records: three days of December 2026, an opening and
+# a closing leg each, one fill restored from a backup and one strategy. The
+# times are IST; no fill is at the market's opening minute.
+_FILLS: tuple[tuple[str, str, str, str, int, float, dict[str, Any]], ...] = (
+    ("2026-12-14T10:05:12", "NIFTY26DEC24000CE", "NFO", "BUY", 75, 112.35, {"strategy": "manual"}),
+    (
+        "2026-12-14T10:41:30",
+        "NIFTY26DEC24000CE",
+        "NFO",
+        "SELL",
+        75,
+        131.80,
+        {"strategy": "manual", "entry_price": 112.35, "exit_price": 131.80, "pnl": 1458.75, "fees": 42.18},
+    ),
+    ("2026-12-14T11:02:00", "BANKNIFTY26DEC52000PE", "NFO", "SELL", 30, 245.50, {"strategy": "Breakout"}),
+    (
+        "2026-12-14T11:37:45",
+        "BANKNIFTY26DEC52000PE",
+        "NFO",
+        "BUY",
+        30,
+        268.10,
+        {"strategy": "Breakout", "entry_price": 245.50, "exit_price": 268.10, "pnl": -678.0, "fees": 31.40},
+    ),
+    ("2026-12-15T10:12:00", "NIFTY26DEC23900PE", "NFO", "BUY", 75, 98.40, {"strategy": "manual"}),
+    (
+        "2026-12-15T10:58:20",
+        "NIFTY26DEC23900PE",
+        "NFO",
+        "SELL",
+        75,
+        90.15,
+        {"strategy": "manual", "entry_price": 98.40, "exit_price": 90.15, "pnl": -618.75, "fees": 28.90},
+    ),
+    (
+        "2026-12-15T13:20:00",
+        "SENSEX26DEC80000CE",
+        "BFO",
+        "SELL",
+        20,
+        410.0,
+        {"strategy": "Restored from backup", "pnl": 820.0},
+    ),
+    ("2026-12-16T10:20:05", "NIFTY26DECFUT", "NFO", "BUY", 75, 24012.40, {"strategy": "manual"}),
+    (
+        "2026-12-16T10:26:40",
+        "NIFTY26DECFUT",
+        "NFO",
+        "SELL",
+        75,
+        24041.10,
+        {"strategy": "manual", "entry_price": 24012.40, "exit_price": 24041.10, "pnl": 2152.50, "fees": 55.75},
+    ),
+)
+
+_NOTE = (
+    "Waited for the opening range to settle. Took the 24000 call on the break and kept the stop.\n\n"
+    "Tomorrow: no trade before 10:00, half size after two losses."
+)
+
+
+def _record_journal(app: Any, client: Any, bearer: dict[str, str], json_headers: dict[str, str]) -> None:
+    """The routes the desk's Journal reads: recorded fills and the daily note."""
+    from zoneinfo import ZoneInfo  # noqa: PLC0415
+
+    storage = app.config["TRADE_STORAGE"]
+    if storage is None:
+        raise SystemExit("the trade journal store did not open")
+    ist = ZoneInfo("Asia/Kolkata")
+    for when, symbol, exchange, action, quantity, price, extra in _FILLS:
+        storage.insert_trade(
+            datetime.fromisoformat(when).replace(tzinfo=ist),
+            f"ord-{symbol[-6:].lower()}-{action.lower()}",
+            symbol,
+            exchange,
+            action,
+            quantity,
+            price,
+            product="NRML",
+            **extra,
+        )
+
+    window = "start_date=2026-12-14&end_date=2026-12-16"
+    _record("journal_fills", client.get(f"/api/v1/trades/journal?{window}&limit=1000", headers=bearer))
+    _record("journal_fills_capped", client.get(f"/api/v1/trades/journal?{window}&limit=3", headers=bearer))
+    _record(
+        "journal_fills_strategy",
+        client.get(f"/api/v1/trades/journal?{window}&strategy=Breakout&limit=1000", headers=bearer),
+    )
+    _record(
+        "journal_fills_empty",
+        client.get("/api/v1/trades/journal?start_date=2026-11-02&end_date=2026-11-06&limit=1000", headers=bearer),
+    )
+
+    _record("journal_note_empty", client.get(f"/api/v1/journal/notes/{DAY}", headers=bearer))
+    saved = client.put(f"/api/v1/journal/notes/{DAY}", json={"content": _NOTE}, headers={**json_headers, **bearer})
+    _record("journal_note_saved", saved)
+    stamp = saved.get_json()["data"]["updated_at"]
+    _record("journal_note", client.get(f"/api/v1/journal/notes/{DAY}", headers=bearer))
+    cleared = client.put(f"/api/v1/journal/notes/{DAY}", json={"content": ""}, headers={**json_headers, **bearer})
+    _record("journal_note_cleared", cleared)
+    _record("journal_note_bad_date", client.get("/api/v1/journal/notes/2026-02-30", headers=bearer))
+    # The store stamps a note with the computer's clock; the stamp is fixed
+    # so a new recording changes only what changed.
+    for name in ("journal_note_saved", "journal_note"):
+        path = OUT / f"{name}.json"
+        path.write_text(path.read_text(encoding="utf-8").replace(stamp, NOTE_STAMP), encoding="utf-8")
 
 
 def main() -> None:
@@ -261,6 +372,8 @@ def main() -> None:
         audit.log_kill_switch(activated=True, reason="Day loss limit")
         _record("audit_events", client.get(f"/v1/audit/events?limit=10&date={DAY}", headers=bearer))
         _record("audit_events_empty", client.get("/v1/audit/events?limit=10&date=2026-12-14", headers=bearer))
+
+        _record_journal(app, client, bearer, json_headers)
 
         _record("sign_out", client.post("/v1/auth/logout", json={}, headers={**json_headers, **bearer}))
         _record("session_ended", client.get("/api/v1/health", headers=bearer))

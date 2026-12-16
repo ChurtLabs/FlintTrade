@@ -13,7 +13,9 @@
 //! - [`import`]: reading one broker tradebook row;
 //! - [`screenshot`]: screenshot data URLs and their base64;
 //! - [`analytics`]: order execution analytics (fill rate, slippage, speed);
-//! - [`tracker`] and [`logger`]: the P&L tracker and the trade logger's sums.
+//! - [`tracker`] and [`logger`]: the P&L tracker and the trade logger's sums;
+//! - [`review`]: the trade review over recorded fills (win rate, profit
+//!   factor, streaks, the calendar's days), as the desk's Journal shows it.
 //!
 //! Records that come from Python callers (tradebook rows, orders, trades,
 //! positions) cross as tagged JSON (see [`crate::brokers::reads`]), so a
@@ -36,6 +38,7 @@ pub mod logger;
 pub mod money;
 pub mod notes;
 pub mod pytext;
+pub mod review;
 pub mod screenshot;
 pub mod stats;
 pub mod tags;
