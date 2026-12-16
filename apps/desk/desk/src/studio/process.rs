@@ -220,6 +220,16 @@ mod tests {
         };
         let mut child = StudioChild::spawn(&command, &log).expect("spawn");
         assert!(!child.exited());
+        // Stopping before the shell has run its first command would kill it
+        // before it writes, so wait for its line first.
+        let spawned = Instant::now();
+        while !std::fs::read_to_string(&log).is_ok_and(|text| text.contains("started")) {
+            assert!(
+                spawned.elapsed() < Duration::from_secs(10),
+                "the shell never wrote its line"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
         let started = Instant::now();
         child.stop(Duration::from_secs(5));
         assert!(started.elapsed() < Duration::from_secs(5));
