@@ -1,12 +1,14 @@
 //! The widgets a layout can hold: their names, their groups in the widgets
 //! panel, and which of them are built yet.
 //!
-//! Every widget is a dock panel. The built ones (the Trading group: the
-//! chart, the option chain, the scalper, open interest, the straddle and
-//! depth; and the Tracking group: positions, orders, watchlists, news and
-//! the heatmap) have panels of their own; the rest are listed in
-//! the widgets panel but disabled, and a layout that names one (a template
-//! does) shows a placeholder that keeps its place.
+//! Every widget is a dock panel with a panel of its own: the Trading group
+//! (the chart, the option chain, the scalper, open interest, the straddle
+//! and depth), the Tracking group (positions, orders, watchlists, news and
+//! the heatmap), the Utilities (the assistant's shell, the pomodoro timer,
+//! the calculator and the video list) and the Control group (safety and
+//! automation). A widget that is not built yet would be listed in the
+//! widgets panel but disabled, and a layout that names one shows a
+//! placeholder that keeps its place; today every widget is built.
 
 use flinttrade_view::words::{desk, glossary};
 use serde::{Deserialize, Serialize};
@@ -45,6 +47,10 @@ pub enum WidgetKind {
     Calculator,
     /// A video.
     Video,
+    /// The kill switch, the MTM breaker and the risk limits.
+    Safety,
+    /// The strategies running and the scan alerts.
+    Automation,
 }
 
 /// The widgets panel's groups.
@@ -56,11 +62,13 @@ pub enum WidgetGroup {
     Tracking,
     /// Helpers.
     Utilities,
+    /// What keeps trading safe and what runs by itself.
+    Control,
 }
 
 impl WidgetGroup {
     /// The groups, in the panel's order, each with its widgets.
-    pub const ALL: [(Self, &'static [WidgetKind]); 3] = [
+    pub const ALL: [(Self, &'static [WidgetKind]); 4] = [
         (
             Self::Trading,
             &[
@@ -91,6 +99,7 @@ impl WidgetGroup {
                 WidgetKind::Video,
             ],
         ),
+        (Self::Control, &[WidgetKind::Safety, WidgetKind::Automation]),
     ];
 
     /// The group's heading.
@@ -100,6 +109,7 @@ impl WidgetGroup {
             Self::Trading => desk::GROUP_TRADING,
             Self::Tracking => desk::GROUP_TRACKING,
             Self::Utilities => desk::GROUP_UTILITIES,
+            Self::Control => desk::GROUP_CONTROL,
         }
     }
 }
@@ -128,6 +138,8 @@ impl WidgetKind {
             Self::Pomodoro => desk::WIDGET_POMODORO,
             Self::Calculator => desk::WIDGET_CALCULATOR,
             Self::Video => desk::WIDGET_VIDEO,
+            Self::Safety => desk::WIDGET_SAFETY,
+            Self::Automation => desk::WIDGET_AUTOMATION,
         }
     }
 
@@ -148,13 +160,22 @@ impl WidgetKind {
                 | Self::Watchlists
                 | Self::News
                 | Self::Heatmap
+                | Self::Assistant
+                | Self::Pomodoro
+                | Self::Calculator
+                | Self::Video
+                | Self::Safety
+                | Self::Automation
         )
     }
 
     /// Whether the widget follows an instrument, and so takes a link colour.
     #[must_use]
     pub const fn linked(self) -> bool {
-        !matches!(self, Self::Pomodoro | Self::Calculator | Self::Video)
+        !matches!(
+            self,
+            Self::Pomodoro | Self::Calculator | Self::Video | Self::Safety | Self::Automation
+        )
     }
 
     /// The name the layout file knows the widget's panel by.
@@ -172,7 +193,12 @@ impl WidgetKind {
             Self::Watchlists => crate::panels::watchlists::NAME,
             Self::News => crate::panels::news::NAME,
             Self::Heatmap => crate::panels::heatmap::NAME,
-            _ => COMING_PANEL,
+            Self::Assistant => crate::panels::assistant::NAME,
+            Self::Pomodoro => crate::panels::pomodoro::NAME,
+            Self::Calculator => crate::panels::calculator::NAME,
+            Self::Video => crate::panels::video::NAME,
+            Self::Safety => crate::panels::safety::NAME,
+            Self::Automation => crate::panels::automation::NAME,
         }
     }
 }
@@ -191,7 +217,7 @@ mod tests {
     #[::core::prelude::v1::test]
     fn every_widget_is_in_exactly_one_group() {
         let listed = all();
-        assert_eq!(listed.len(), 15);
+        assert_eq!(listed.len(), 17);
         assert!(
             listed
                 .iter()
@@ -206,35 +232,17 @@ mod tests {
                 .all(|(i, a)| !names[i + 1..].contains(a))
         );
         let groups: Vec<&str> = WidgetGroup::ALL.iter().map(|(g, _)| g.name()).collect();
-        assert_eq!(groups, vec!["Trading", "Tracking", "Utilities"]);
+        assert_eq!(groups, vec!["Trading", "Tracking", "Utilities", "Control"]);
         assert_eq!(WidgetGroup::ALL[0].1.len(), 6);
         assert_eq!(WidgetGroup::ALL[1].1.len(), 5);
         assert_eq!(WidgetGroup::ALL[2].1.len(), 4);
+        assert_eq!(WidgetGroup::ALL[3].1.len(), 2);
     }
 
     #[::core::prelude::v1::test]
-    fn only_the_built_widgets_have_panels_of_their_own() {
-        let built: Vec<WidgetKind> = all().into_iter().filter(|k| k.built()).collect();
-        assert_eq!(
-            built,
-            vec![
-                WidgetKind::Chart,
-                WidgetKind::OptionChain,
-                WidgetKind::Scalper,
-                WidgetKind::OpenInterest,
-                WidgetKind::Straddle,
-                WidgetKind::Depth,
-                WidgetKind::Positions,
-                WidgetKind::Orders,
-                WidgetKind::Watchlists,
-                WidgetKind::News,
-                WidgetKind::Heatmap,
-            ]
-        );
-        // The Trading and Tracking groups are built; Utilities are not yet.
-        assert!(WidgetGroup::ALL[0].1.iter().all(|k| k.built()));
-        assert!(WidgetGroup::ALL[1].1.iter().all(|k| k.built()));
-        assert!(WidgetGroup::ALL[2].1.iter().all(|k| !k.built()));
+    fn every_widget_has_a_panel_of_its_own() {
+        // Every group is built now.
+        assert!(all().iter().all(|k| k.built()));
         let names: Vec<&str> = all().iter().map(|k| k.panel_name()).collect();
         let own: Vec<&&str> = names.iter().filter(|n| **n != COMING_PANEL).collect();
         assert!(
@@ -246,6 +254,19 @@ mod tests {
             assert_eq!(kind.panel_name() == COMING_PANEL, !kind.built(), "{kind:?}");
         }
         assert!(WidgetKind::Scalper.linked() && !WidgetKind::Calculator.linked());
+        // The assistant follows an instrument, as its design reference does;
+        // the other helpers and the account-wide control widgets do not.
+        let unlinked: Vec<WidgetKind> = all().into_iter().filter(|k| !k.linked()).collect();
+        assert_eq!(
+            unlinked,
+            vec![
+                WidgetKind::Pomodoro,
+                WidgetKind::Calculator,
+                WidgetKind::Video,
+                WidgetKind::Safety,
+                WidgetKind::Automation,
+            ]
+        );
     }
 
     #[::core::prelude::v1::test]

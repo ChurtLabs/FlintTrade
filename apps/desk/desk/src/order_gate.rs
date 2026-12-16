@@ -11,6 +11,11 @@
 //! its journal of orders are private to this module. The journal holds
 //! every order that reached the gate, filled or refused, for the orders and
 //! positions widgets.
+//!
+//! The account can also be halted, by the safety widget's kill switch or by
+//! the MTM breaker when the day's loss reaches its limit ([`Halt`]). While
+//! it is, the gate refuses every new trade; closing a position and Exit all
+//! still go through, so a halted desk can always get flat.
 
 use std::collections::BTreeMap;
 
@@ -170,6 +175,17 @@ pub enum Refusal {
     NothingOpen,
     /// The made-up market had no usable price.
     NoPrice,
+    /// The account is halted, so new trades are refused.
+    Halted(Halt),
+}
+
+/// Why the account is halted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Halt {
+    /// The kill switch is on.
+    KillSwitch,
+    /// The MTM breaker tripped: the day's loss reached its limit.
+    Breaker,
 }
 
 impl Refusal {
@@ -181,6 +197,8 @@ impl Refusal {
             Self::Lots(_) => desk::REFUSED_LOTS,
             Self::NothingOpen => desk::REFUSED_NOTHING_OPEN,
             Self::NoPrice => desk::REFUSED_NO_PRICE,
+            Self::Halted(Halt::KillSwitch) => desk::REFUSED_KILL_SWITCH,
+            Self::Halted(Halt::Breaker) => desk::REFUSED_BREAKER,
         }
     }
 }
@@ -216,6 +234,7 @@ pub struct Account {
     books: BTreeMap<Instrument, Book>,
     last_order: Option<OrderConfirmation>,
     journal: Vec<Entry>,
+    halt: Option<Halt>,
 }
 
 impl Account {
@@ -241,6 +260,12 @@ impl Account {
     #[must_use]
     pub fn journal(&self) -> &[Entry] {
         &self.journal
+    }
+
+    /// Why the account is halted, if it is.
+    #[must_use]
+    pub const fn halt(&self) -> Option<Halt> {
+        self.halt
     }
 
     fn note(&mut self, entry: Entry) {
@@ -334,6 +359,33 @@ fn usable(price: Option<Decimal>) -> Option<Decimal> {
         .filter(|p| p.is_sign_positive() && !p.is_zero())
 }
 
+/// Turns the kill switch on or off. Turning it off also clears a tripped
+/// breaker, which trips again at once if the day's loss is still past its
+/// limit (see [`check_breaker`]). Returns whether anything changed.
+pub fn set_kill_switch(account: &mut Account, on: bool) -> bool {
+    let next = on.then_some(Halt::KillSwitch);
+    let changed = account.halt != next;
+    account.halt = next;
+    changed
+}
+
+/// Trips the MTM breaker when `mtm`, the day's marked-to-market P&L, is a
+/// loss of `limit` or more and nothing halts the account yet. Returns
+/// whether it tripped now.
+pub fn check_breaker(account: &mut Account, mtm: Decimal, limit: Decimal) -> bool {
+    if account.halt.is_some() || !breached(mtm, limit) {
+        return false;
+    }
+    account.halt = Some(Halt::Breaker);
+    true
+}
+
+/// Whether `mtm` is a loss of `limit` or more, to the paisa.
+#[must_use]
+pub fn breached(mtm: Decimal, limit: Decimal) -> bool {
+    mtm.round_dp(2) <= -limit.abs()
+}
+
 /// The desk's single order function. Refuses anything but a Demo order
 /// within the limits; fills the rest in `account` at `price`, the made-up
 /// market's price for each instrument. Every order is written to the
@@ -395,6 +447,9 @@ fn gate(
             side,
             lots,
         } => {
+            if let Some(halt) = account.halt {
+                return Err(Refusal::Halted(halt));
+            }
             if !(MIN_LOTS..=MAX_LOTS).contains(&lots) {
                 return Err(Refusal::Lots(lots));
             }
@@ -439,6 +494,85 @@ fn gate(
     }
 }
 
+/// `notice` made to stay on screen until it is closed, as every safety
+/// notice is: the toasts' own switch for not fading.
+#[must_use]
+pub fn sticky(notice: Notification) -> Notification {
+    notice.autohide(false)
+}
+
+/// The day's loss at which the Demo MTM breaker trips: ₹25,000.
+pub const MTM_LIMIT: Decimal = Decimal::from_parts(25_000, 0, 0, false, 0);
+
+/// The Demo account's marked-to-market P&L at the made-up market's prices.
+#[must_use]
+pub fn mtm(account: &Account, market: &crate::market::Market) -> Decimal {
+    let feed = &market.feed;
+    account.pnl(|i| flinttrade_ui::chart::decimal(feed.price(i)))
+}
+
+/// Trips the MTM breaker if the Demo account's loss has reached
+/// [`MTM_LIMIT`], and says so in `window` with a notice that stays, a sound
+/// and a log line. Returns whether it tripped now.
+pub fn watch_breaker(window: Option<&mut Window>, cx: &mut App) -> bool {
+    let desk = Desk::global(cx);
+    let (market, account) = {
+        let d = desk.read(cx);
+        (d.market.clone(), d.account.clone())
+    };
+    let loss = mtm(account.read(cx), market.read(cx));
+    let tripped = account.update(cx, |a, cx| {
+        let tripped = check_breaker(a, loss, MTM_LIMIT);
+        if tripped {
+            cx.notify();
+        }
+        tripped
+    });
+    if tripped {
+        logbook::note(&format!(
+            "safety: MTM breaker tripped at {}",
+            en_in::rupees(loss, 2)
+        ));
+        if let Some(window) = window {
+            window.push_notification(
+                sticky(
+                    Notification::error(desk::BREAKER_TRIPPED_NOTICE).title(desk::SAFETY_NOTICE),
+                ),
+                cx,
+            );
+        }
+        desk.read(cx).play(Cue::OrderFailed);
+    }
+    tripped
+}
+
+/// Turns the Demo account's kill switch on or off, and says so in `window`
+/// with a notice that stays and a log line.
+pub fn kill_switch(on: bool, window: &mut Window, cx: &mut App) {
+    let account = Desk::global(cx).read(cx).account.clone();
+    let changed = account.update(cx, |a, cx| {
+        let changed = set_kill_switch(a, on);
+        if changed {
+            cx.notify();
+        }
+        changed
+    });
+    if !changed {
+        return;
+    }
+    logbook::note(if on {
+        "safety: kill switch on"
+    } else {
+        "safety: kill switch off"
+    });
+    let notice = if on {
+        Notification::warning(desk::KILL_SWITCH_ON_NOTICE)
+    } else {
+        Notification::info(desk::KILL_SWITCH_OFF_NOTICE)
+    };
+    window.push_notification(sticky(notice.title(desk::SAFETY_NOTICE)), cx);
+}
+
 /// Places `order` through [`demo_order_gate`] at the made-up market's
 /// prices, then says what happened: a toast in `window`, a sound and a log
 /// line. Returns whether anything was filled.
@@ -464,6 +598,8 @@ pub fn submit(order: DemoOrder, window: &mut Window, cx: &mut App) -> bool {
             .map(|i| (i, flinttrade_ui::chart::decimal(feed.price(i))))
             .collect()
     };
+    // A loss past the limit trips the breaker before the order is looked at.
+    watch_breaker(Some(window), cx);
     let result = account.update(cx, |a, cx| {
         let r = demo_order_gate(&order, stamp, |i| prices.get(&i).copied(), a);
         // The journal changed either way.
@@ -493,10 +629,14 @@ pub fn submit(order: DemoOrder, window: &mut Window, cx: &mut App) -> bool {
         }
         Err(refusal) => {
             logbook::note(&format!("order: refused ({source}): {refusal:?}"));
-            window.push_notification(
-                Notification::error(refusal.words()).title(desk::ORDER_NOT_PLACED),
-                cx,
-            );
+            let notice = Notification::error(refusal.words()).title(desk::ORDER_NOT_PLACED);
+            // A refusal for safety stays until it is closed.
+            let notice = if matches!(refusal, Refusal::Halted(_)) {
+                sticky(notice)
+            } else {
+                notice
+            };
+            window.push_notification(notice, cx);
             desk.read(cx).play(Cue::OrderFailed);
             false
         }
@@ -761,6 +901,100 @@ mod tests {
         // The refused Live order filled nothing.
         assert_eq!(account.book(CALL).expect("call").fills.len(), 2);
         assert_eq!(account.books().count(), 1);
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_kill_switch_refuses_new_trades_but_not_exits() {
+        let mut account = Account::default();
+        place(&trade(CALL, Side::Buy, 2), prices, &mut account).expect("filled");
+        place(&trade(PUT, Side::Buy, 1), prices, &mut account).expect("filled");
+        assert_eq!(account.halt(), None);
+        assert!(set_kill_switch(&mut account, true));
+        assert!(!set_kill_switch(&mut account, true));
+        assert_eq!(account.halt(), Some(Halt::KillSwitch));
+        // Every new trade is refused, either side, any lots, and changes
+        // nothing but the journal.
+        for (side, lots) in [(Side::Buy, 1), (Side::Sell, 2), (Side::Sell, 0)] {
+            assert_eq!(
+                place(&trade(CALL, side, lots), prices, &mut account),
+                Err(Refusal::Halted(Halt::KillSwitch))
+            );
+        }
+        assert_eq!(account.book(CALL).expect("call").net, 150);
+        let refused = account.journal().last().expect("journal");
+        assert_eq!(
+            refused.outcome,
+            Outcome::Refused(Refusal::Halted(Halt::KillSwitch))
+        );
+        assert!(
+            Refusal::Halted(Halt::KillSwitch)
+                .words()
+                .contains("kill switch")
+        );
+        // Exits still go through: one position, then the rest.
+        place(
+            &DemoOrder::new(Intent::Close { instrument: PUT }, Source::Button),
+            prices,
+            &mut account,
+        )
+        .expect("closed");
+        place(
+            &DemoOrder::new(Intent::CloseAll, Source::Button),
+            prices,
+            &mut account,
+        )
+        .expect("closed");
+        assert!(!account.position_open());
+        // Off again: trades are taken.
+        assert!(set_kill_switch(&mut account, false));
+        assert_eq!(account.halt(), None);
+        assert!(place(&trade(CALL, Side::Buy, 1), prices, &mut account).is_ok());
+        // Still Demo only: a Live order says so first, halted or not.
+        set_kill_switch(&mut account, true);
+        let live = DemoOrder {
+            mode: Mode::Live,
+            ..trade(CALL, Side::Buy, 1)
+        };
+        assert_eq!(
+            place(&live, prices, &mut account),
+            Err(Refusal::NotDemo(Mode::Live))
+        );
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_breaker_trips_at_the_day_loss_limit() {
+        let mut account = Account::default();
+        let limit = d("25000");
+        assert_eq!(MTM_LIMIT, limit);
+        // Short of the limit, or a profit: armed.
+        assert!(!check_breaker(&mut account, d("-24999.99"), limit));
+        assert!(!check_breaker(&mut account, d("-24999.994"), limit));
+        assert!(!check_breaker(&mut account, d("1000"), limit));
+        assert_eq!(account.halt(), None);
+        // At the limit, to the paisa: tripped, once.
+        assert!(breached(d("-24999.995"), limit));
+        assert!(check_breaker(&mut account, d("-25000"), limit));
+        assert!(!check_breaker(&mut account, d("-30000"), limit));
+        assert_eq!(account.halt(), Some(Halt::Breaker));
+        assert_eq!(
+            place(&trade(CALL, Side::Buy, 1), prices, &mut account),
+            Err(Refusal::Halted(Halt::Breaker))
+        );
+        assert!(
+            Refusal::Halted(Halt::Breaker)
+                .words()
+                .contains("MTM breaker")
+        );
+        // The kill switch takes over from it; turning that off clears both,
+        // and the breaker trips again while the loss is still there.
+        set_kill_switch(&mut account, true);
+        assert_eq!(account.halt(), Some(Halt::KillSwitch));
+        assert!(!check_breaker(&mut account, d("-30000"), limit));
+        set_kill_switch(&mut account, false);
+        assert!(check_breaker(&mut account, d("-30000"), limit));
+        set_kill_switch(&mut account, false);
+        assert!(!check_breaker(&mut account, d("-100"), limit));
+        assert_eq!(account.halt(), None);
     }
 
     #[::core::prelude::v1::test]

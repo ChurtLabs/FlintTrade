@@ -35,7 +35,7 @@ use crate::{
     look::{self, Appearance},
     market::Market,
     options::Options,
-    order_gate::Account,
+    order_gate::{self, Account},
     panels::{
         SaveRequest, WidgetHandles, built_widget,
         chain::{self, ChainPanel},
@@ -50,6 +50,7 @@ use crate::{
     stats::FrameStats,
     top_bar,
     tray::{self, Tray, TrayCommand},
+    video::VideoStore,
     watchlist::WatchStore,
     widgets::{COMING_PANEL, WidgetKind},
     workspace::Workspace,
@@ -86,6 +87,8 @@ pub struct Desk {
     /// The watchlists and saved scans, kept in their own file beside the
     /// layout.
     pub watch: Entity<WatchStore>,
+    /// The saved videos, kept in their own file beside the layout.
+    pub videos: Entity<VideoStore>,
     /// What each link colour follows.
     pub links: Entity<LinkBus>,
     /// The look and the day's result.
@@ -174,6 +177,7 @@ impl Desk {
         let market = cx.new(|cx| Market::new(options.seed, today, options.tick, cx));
         let account = cx.new(|_| Account::default());
         let watch = cx.new(|_| WatchStore::new(&options.layout));
+        let videos = cx.new(|_| VideoStore::new(&options.layout));
         let links = cx.new(|_| LinkBus {
             links: Links::default(),
         });
@@ -206,6 +210,14 @@ impl Desk {
             cx.observe(&market, move |this, market, cx| {
                 let day = day_of(&market, &account, cx);
                 this.set_day(day, cx);
+                // The MTM breaker watches every tick, not only orders.
+                let loss = order_gate::mtm(account.read(cx), market.read(cx));
+                if account.read(cx).halt().is_none()
+                    && order_gate::breached(loss, order_gate::MTM_LIMIT)
+                {
+                    let main = this.main.as_ref().map(|(handle, _)| *handle);
+                    cx.defer(move |cx| trip_breaker(main, cx));
+                }
             })
         };
         let on_account = {
@@ -257,6 +269,7 @@ impl Desk {
             market,
             account,
             watch,
+            videos,
             links,
             appearance,
             desk_lock,
@@ -548,6 +561,7 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
     let d = desk.read(cx);
     let continuous = d.options.continuous || d.options.bench.is_some();
     let watch = d.watch.clone();
+    let videos = d.videos.clone();
     let (m, a, st, sv, acc, ln) = (
         d.market.clone(),
         d.appearance.clone(),
@@ -612,6 +626,7 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
         appearance: a.clone(),
         links: ln,
         watch,
+        videos,
         save: sv,
     };
     for kind in [
@@ -623,6 +638,12 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
         WidgetKind::Watchlists,
         WidgetKind::News,
         WidgetKind::Heatmap,
+        WidgetKind::Assistant,
+        WidgetKind::Pomodoro,
+        WidgetKind::Calculator,
+        WidgetKind::Video,
+        WidgetKind::Safety,
+        WidgetKind::Automation,
     ] {
         let handles = handles.clone();
         register_panel(cx, kind.panel_name(), move |bcx, _, cx| {
@@ -646,6 +667,21 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
         let a = a.clone();
         panel_handle(cx.new(|cx| ComingPanel::new(a, saved.as_ref(), link, cx)))
     });
+}
+
+/// Trips the MTM breaker, with its notice in the main window when there is
+/// one to show it in.
+fn trip_breaker(main: Option<AnyWindowHandle>, cx: &mut App) {
+    let shown = main.is_some_and(|handle| {
+        handle
+            .update(cx, |_, window, cx| {
+                order_gate::watch_breaker(Some(window), cx);
+            })
+            .is_ok()
+    });
+    if !shown {
+        order_gate::watch_breaker(None, cx);
+    }
 }
 
 /// Whether the window is still open. Unlike updating it, this also holds

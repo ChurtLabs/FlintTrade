@@ -13,6 +13,8 @@
 
 mod analytics;
 mod app;
+mod automation_view;
+mod calc_pad;
 mod demo;
 mod depth;
 mod depth_view;
@@ -35,8 +37,10 @@ mod order_gate;
 mod orders_view;
 mod panels;
 mod pin;
+mod pomodoro;
 mod positions_view;
 mod quotes;
+mod safety_view;
 mod scan_view;
 mod settings;
 mod settings_window;
@@ -46,6 +50,7 @@ mod stats;
 mod straddle_view;
 mod top_bar;
 mod tray;
+mod video;
 mod watchlist;
 mod widgets;
 mod workspace;

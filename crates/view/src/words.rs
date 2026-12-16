@@ -967,6 +967,206 @@ pub mod desk {
     /// Why no story shows.
     pub const NO_NEWS_MATCH_DETAIL: &str = "Pick another topic, or show news on every \
         instrument.";
+
+    // The utility widgets: pomodoro, calculator, video and the assistant;
+    // and the desk's own safety and automation widgets.
+
+    /// The widgets that guard the account and run strategies.
+    pub const GROUP_CONTROL: &str = "Control";
+    /// The safety widget.
+    pub const WIDGET_SAFETY: &str = "Safety";
+    /// The automation widget.
+    pub const WIDGET_AUTOMATION: &str = "Automation";
+
+    /// The pomodoro's work period.
+    pub const POMODORO_FOCUS: &str = "Focus";
+    /// The pomodoro's break between work periods.
+    pub const POMODORO_SHORT_BREAK: &str = "Short break";
+    /// The pomodoro's break after a round of work periods.
+    pub const POMODORO_LONG_BREAK: &str = "Long break";
+    /// Starts the timer.
+    pub const TIMER_START: &str = "Start";
+    /// Pauses the timer.
+    pub const TIMER_PAUSE: &str = "Pause";
+    /// Puts the period back to its full length.
+    pub const TIMER_RESET: &str = "Reset";
+    /// Moves on to the next period.
+    pub const TIMER_SKIP: &str = "Skip";
+    /// The pomodoro's settings menu.
+    pub const TIMER_SETTINGS: &str = "Timer settings";
+    /// The work period's length.
+    pub const FOCUS_MINUTES: &str = "Focus, minutes";
+    /// The short break's length.
+    pub const SHORT_BREAK_MINUTES: &str = "Short break, minutes";
+    /// The long break's length.
+    pub const LONG_BREAK_MINUTES: &str = "Long break, minutes";
+    /// How many work periods come before a long break.
+    pub const ROUNDS_BEFORE_LONG_BREAK: &str = "Sessions before a long break";
+    /// Breaks start without a click.
+    pub const AUTO_START_BREAKS: &str = "Start breaks by themselves";
+    /// Work periods start without a click.
+    pub const AUTO_START_FOCUS: &str = "Start focus by itself";
+    /// Puts the lengths back to 25, 5 and 15 minutes and four sessions.
+    pub const USUAL_TIMES: &str = "Back to the usual times";
+    /// Before the session's number: "Session 2 of 4".
+    pub const SESSION: &str = "Session";
+    /// Between two numbers: "Session 2 of 4".
+    pub const OF: &str = "of";
+    /// How many work periods were finished.
+    pub const SESSIONS_DONE: &str = "Focus sessions done";
+    /// What the pomodoro does when a period ends.
+    pub const POMODORO_DETAIL: &str =
+        "Plays the timer sound when a period ends, unless sounds are off in Settings.";
+
+    /// Clears the calculator.
+    pub const CALC_CLEAR: &str = "C";
+    /// Takes back the last digit typed.
+    pub const CALC_BACK: &str = "Back";
+    /// A sum divided by zero.
+    pub const CALC_DIVIDE_BY_ZERO: &str = "Cannot divide by zero";
+    /// A sum too large to hold exactly.
+    pub const CALC_TOO_LARGE: &str = "Too large";
+    /// How to use the calculator from the keyboard.
+    pub const CALC_DETAIL: &str = "Click the calculator, then type: digits, + - * / %, \
+        Enter for =, Backspace and Escape.";
+
+    /// The video link box's hint.
+    pub const VIDEO_LINK_HINT: &str = "Paste a YouTube link or video ID";
+    /// Saves the pasted video.
+    pub const VIDEO_ADD: &str = "Add";
+    /// Opens a video in the web browser.
+    pub const VIDEO_OPEN: &str = "Open in browser";
+    /// Takes a video off the list.
+    pub const VIDEO_REMOVE: &str = "Remove";
+    /// Before a video's start time: "from 1:20".
+    pub const VIDEO_FROM: &str = "from";
+    /// Nothing was pasted.
+    pub const VIDEO_NOTHING_PASTED: &str = "Paste a video link or ID first.";
+    /// The pasted text is not a video this widget reads.
+    pub const VIDEO_NOT_A_LINK: &str = "That is not a YouTube link or video ID.";
+    /// The video is listed already.
+    pub const VIDEO_ALREADY_SAVED: &str = "That video is already on the list.";
+    /// The list is full.
+    pub const VIDEO_LIST_FULL: &str = "The list holds up to 20 videos.";
+    /// No video saved.
+    pub const NO_VIDEOS: &str = "No videos saved";
+    /// How to save one.
+    pub const NO_VIDEOS_DETAIL: &str = "Paste a YouTube link or video ID above to keep it here.";
+    /// Why videos do not play in the desk.
+    pub const VIDEO_DETAIL: &str = "Videos open in your web browser. The desk plays \
+        nothing itself and makes no network calls. The list is saved with the desk's \
+        settings.";
+
+    /// The assistant's empty state.
+    pub const ASSISTANT_COMING: &str = "The assistant arrives with the Studio";
+    /// Why the assistant does not answer yet.
+    pub const ASSISTANT_COMING_DETAIL: &str = "It comes in a later phase, with the Studio. \
+        Until then nothing is sent anywhere and no answers are made up.";
+    /// The assistant's message box, while it cannot be used.
+    pub const ASSISTANT_HINT: &str = "Ask anything (with the Studio)";
+
+    /// The switch that stops new orders.
+    pub const KILL_SWITCH: &str = "Kill switch";
+    /// What the kill switch does.
+    pub const KILL_SWITCH_DETAIL: &str =
+        "While it is on, the Demo order gate refuses new orders. Exits still go through.";
+    /// Turns the kill switch on.
+    pub const TURN_ON: &str = "Turn on";
+    /// Turns the kill switch off.
+    pub const TURN_OFF: &str = "Turn off";
+    /// The title over a safety notice.
+    pub const SAFETY_NOTICE: &str = "Safety";
+    /// The kill switch was turned on.
+    pub const KILL_SWITCH_ON_NOTICE: &str = "Kill switch on. The Demo order gate refuses \
+        new orders until it is turned off. Exits still go through.";
+    /// The kill switch was turned off.
+    pub const KILL_SWITCH_OFF_NOTICE: &str =
+        "Kill switch off. The Demo order gate takes new orders again.";
+    /// The breaker on the day's marked-to-market loss.
+    pub const MTM_BREAKER: &str = "MTM breaker";
+    /// The breaker is watching.
+    pub const ARMED: &str = "Armed";
+    /// The breaker has tripped.
+    pub const TRIPPED: &str = "Tripped";
+    /// The day's marked-to-market P&L.
+    pub const DAY_MTM: &str = "Day MTM";
+    /// The loss at which the breaker trips.
+    pub const DAY_LOSS_LIMIT: &str = "Day loss limit";
+    /// How much of the limit the day's loss has used.
+    pub const LIMIT_USED: &str = "Limit used";
+    /// The breaker tripped.
+    pub const BREAKER_TRIPPED_NOTICE: &str = "MTM breaker tripped: the day's loss reached \
+        the limit. The Demo order gate refuses new orders. Exits still go through.";
+    /// The limits the Demo order gate enforces.
+    pub const RISK_LIMITS: &str = "Risk limits";
+    /// The safety widget's card for the decision model and the
+    /// reconciliation.
+    pub const SAFETY_CHECKS: &str = "Checks";
+    /// Lots one order may carry.
+    pub const LOTS_PER_ORDER: &str = "Lots per order";
+    /// The modes this desk cannot use.
+    pub const OTHER_MODES: &str = "Practice and Live";
+    /// Practice and Live cannot be opened here.
+    pub const LOCKED: &str = "Locked";
+    /// The decision model's state.
+    pub const DECISION_MODEL: &str = "Decision model (Laya)";
+    /// The decision model is ready.
+    pub const MODEL_READY: &str = "Ready";
+    /// When the book was last checked against the broker's.
+    pub const LAST_RECONCILIATION: &str = "Last reconciliation";
+    /// The books agreed.
+    pub const RECONCILED: &str = "Matched, no differences";
+    /// What the safety widget shows.
+    pub const SAFETY_DETAIL: &str = "Demo: the decision model and the reconciliation are \
+        made-up values. The kill switch, the MTM breaker and Exit all act on the Demo book \
+        through the Demo order gate.";
+    /// An order refused while the kill switch is on.
+    pub const REFUSED_KILL_SWITCH: &str = "The kill switch is on, so new orders are \
+        refused. Turn it off in the Safety widget. Exits still go through.";
+    /// An order refused after the breaker tripped.
+    pub const REFUSED_BREAKER: &str = "The MTM breaker has tripped: the day's loss \
+        reached the limit, so new orders are refused. Exits still go through.";
+
+    /// The strategies the automation widget lists.
+    pub const RUNNING_STRATEGIES: &str = "Strategies";
+    /// What starts a strategy.
+    pub const TRIGGER: &str = "Trigger";
+    /// What a strategy notifies on.
+    pub const ALERT: &str = "Alert";
+    /// A strategy that is running.
+    pub const JOB_RUNNING: &str = "Running";
+    /// A strategy that is paused.
+    pub const JOB_PAUSED: &str = "Paused";
+    /// Pauses a strategy.
+    pub const PAUSE: &str = "Pause";
+    /// Resumes a strategy.
+    pub const RESUME: &str = "Resume";
+    /// The saved scans' matches now.
+    pub const SCAN_ALERTS: &str = "Scan alerts";
+    /// No saved scan matches now.
+    pub const NO_SCAN_ALERTS: &str = "No saved scan matches now.";
+    /// What the automation widget shows.
+    pub const AUTOMATION_DETAIL: &str = "Demo: made-up strategies, paused and resumed in \
+        memory. Nothing here places an order. Scan alerts are the saved scans' matches on \
+        the made-up candles now.";
+    /// A made-up strategy: selling the at-the-money straddle.
+    pub const JOB_STRADDLE: &str = "Short straddle at the money (made-up)";
+    /// When it starts.
+    pub const JOB_STRADDLE_TRIGGER: &str = "Every trading day at 09:20 IST";
+    /// What it notifies on.
+    pub const JOB_STRADDLE_ALERT: &str = "Stop-loss at 30% of the premium";
+    /// A made-up strategy: an opening-range breakout on the future.
+    pub const JOB_BREAKOUT: &str = "Opening-range breakout (made-up)";
+    /// When it starts.
+    pub const JOB_BREAKOUT_TRIGGER: &str = "A one-minute close above the first half hour's high";
+    /// What it notifies on.
+    pub const JOB_BREAKOUT_ALERT: &str = "Entry and exit";
+    /// A made-up strategy: an iron fly on expiry day.
+    pub const JOB_IRON_FLY: &str = "Expiry-day iron fly (made-up)";
+    /// When it starts.
+    pub const JOB_IRON_FLY_TRIGGER: &str = "Expiry day at 10:30 IST";
+    /// What it notifies on.
+    pub const JOB_IRON_FLY_ALERT: &str = "Half the credit kept";
 }
 
 /// What a scan condition measures, as the desk names it.
@@ -1729,6 +1929,161 @@ mod tests {
         assert!(desk::POSITIONS_DETAIL.contains("Demo order gate"));
         assert!(desk::ORDERS_DETAIL.contains("Read only"));
         assert!(desk::MADE_UP_STOCKS_NOTE.starts_with("Made-up"));
+    }
+
+    #[test]
+    fn utility_safety_and_automation_words_read_as_one_set() {
+        let labels = [
+            desk::GROUP_CONTROL,
+            desk::WIDGET_SAFETY,
+            desk::WIDGET_AUTOMATION,
+            desk::POMODORO_FOCUS,
+            desk::POMODORO_SHORT_BREAK,
+            desk::POMODORO_LONG_BREAK,
+            desk::TIMER_START,
+            desk::TIMER_PAUSE,
+            desk::TIMER_RESET,
+            desk::TIMER_SKIP,
+            desk::TIMER_SETTINGS,
+            desk::FOCUS_MINUTES,
+            desk::SHORT_BREAK_MINUTES,
+            desk::LONG_BREAK_MINUTES,
+            desk::ROUNDS_BEFORE_LONG_BREAK,
+            desk::AUTO_START_BREAKS,
+            desk::AUTO_START_FOCUS,
+            desk::USUAL_TIMES,
+            desk::SESSION,
+            desk::OF,
+            desk::SESSIONS_DONE,
+            desk::CALC_CLEAR,
+            desk::CALC_BACK,
+            desk::CALC_DIVIDE_BY_ZERO,
+            desk::CALC_TOO_LARGE,
+            desk::VIDEO_LINK_HINT,
+            desk::VIDEO_ADD,
+            desk::VIDEO_OPEN,
+            desk::VIDEO_REMOVE,
+            desk::VIDEO_FROM,
+            desk::NO_VIDEOS,
+            desk::ASSISTANT_COMING,
+            desk::ASSISTANT_HINT,
+            desk::KILL_SWITCH,
+            desk::TURN_ON,
+            desk::TURN_OFF,
+            desk::SAFETY_NOTICE,
+            desk::MTM_BREAKER,
+            desk::ARMED,
+            desk::TRIPPED,
+            desk::DAY_MTM,
+            desk::DAY_LOSS_LIMIT,
+            desk::LIMIT_USED,
+            desk::RISK_LIMITS,
+            desk::SAFETY_CHECKS,
+            desk::LOTS_PER_ORDER,
+            desk::OTHER_MODES,
+            desk::LOCKED,
+            desk::DECISION_MODEL,
+            desk::MODEL_READY,
+            desk::LAST_RECONCILIATION,
+            desk::RECONCILED,
+            desk::RUNNING_STRATEGIES,
+            desk::TRIGGER,
+            desk::ALERT,
+            desk::JOB_RUNNING,
+            desk::JOB_PAUSED,
+            desk::PAUSE,
+            desk::RESUME,
+            desk::SCAN_ALERTS,
+            desk::JOB_STRADDLE,
+            desk::JOB_STRADDLE_TRIGGER,
+            desk::JOB_STRADDLE_ALERT,
+            desk::JOB_BREAKOUT,
+            desk::JOB_BREAKOUT_TRIGGER,
+            desk::JOB_BREAKOUT_ALERT,
+            desk::JOB_IRON_FLY,
+            desk::JOB_IRON_FLY_TRIGGER,
+            desk::JOB_IRON_FLY_ALERT,
+        ];
+        let sentences = [
+            desk::POMODORO_DETAIL,
+            desk::CALC_DETAIL,
+            desk::VIDEO_NOTHING_PASTED,
+            desk::VIDEO_NOT_A_LINK,
+            desk::VIDEO_ALREADY_SAVED,
+            desk::VIDEO_LIST_FULL,
+            desk::NO_VIDEOS_DETAIL,
+            desk::VIDEO_DETAIL,
+            desk::ASSISTANT_COMING_DETAIL,
+            desk::KILL_SWITCH_DETAIL,
+            desk::KILL_SWITCH_ON_NOTICE,
+            desk::KILL_SWITCH_OFF_NOTICE,
+            desk::BREAKER_TRIPPED_NOTICE,
+            desk::SAFETY_DETAIL,
+            desk::REFUSED_KILL_SWITCH,
+            desk::REFUSED_BREAKER,
+            desk::NO_SCAN_ALERTS,
+            desk::AUTOMATION_DETAIL,
+        ];
+        for word in labels.iter().chain(sentences.iter()) {
+            assert!(!word.is_empty());
+            assert_eq!(*word, word.trim());
+            assert!(!word.contains("  "), "{word}");
+            for american in ["color", "center", "behavior", "canceled", "gray"] {
+                assert!(!word.to_lowercase().contains(american), "{word}");
+            }
+        }
+        for label in labels {
+            assert!(!label.ends_with('.'), "{label}");
+        }
+        for sentence in sentences {
+            assert!(sentence.ends_with('.'), "{sentence}");
+        }
+        // The four groups and the three pomodoro periods have distinct names.
+        for names in [
+            &[
+                desk::GROUP_TRADING,
+                desk::GROUP_TRACKING,
+                desk::GROUP_UTILITIES,
+                desk::GROUP_CONTROL,
+            ][..],
+            &[
+                desk::POMODORO_FOCUS,
+                desk::POMODORO_SHORT_BREAK,
+                desk::POMODORO_LONG_BREAK,
+            ],
+            &[desk::JOB_STRADDLE, desk::JOB_BREAKOUT, desk::JOB_IRON_FLY],
+        ] {
+            assert!(
+                names
+                    .iter()
+                    .enumerate()
+                    .all(|(i, a)| !names[i + 1..].contains(a))
+            );
+        }
+        // The safety words keep exits open and never read as Live; the
+        // made-up strategies and values say so.
+        for word in [
+            desk::KILL_SWITCH_DETAIL,
+            desk::KILL_SWITCH_ON_NOTICE,
+            desk::BREAKER_TRIPPED_NOTICE,
+            desk::REFUSED_KILL_SWITCH,
+            desk::REFUSED_BREAKER,
+        ] {
+            assert!(word.contains("Exits still go through"), "{word}");
+        }
+        for word in [desk::JOB_STRADDLE, desk::JOB_BREAKOUT, desk::JOB_IRON_FLY] {
+            assert!(word.ends_with(desk::MADE_UP), "{word}");
+        }
+        assert!(desk::SAFETY_DETAIL.contains("made-up"));
+        assert!(desk::AUTOMATION_DETAIL.contains("Nothing here places an order"));
+        assert!(desk::VIDEO_DETAIL.contains("no network"));
+        assert!(desk::ASSISTANT_COMING.contains("Studio"));
+        assert!(desk::ASSISTANT_COMING_DETAIL.contains("no answers are made up"));
+        for word in [desk::TURN_ON, desk::TURN_OFF, desk::PAUSE, desk::RESUME] {
+            for &value in Mode::ALL {
+                assert_ne!(word, mode(value));
+            }
+        }
     }
 
     #[test]
