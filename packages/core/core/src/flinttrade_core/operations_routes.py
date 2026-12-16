@@ -2394,8 +2394,9 @@ def ai_agents_run() -> Response | tuple[Any, int]:
         cwd (str, optional): Working directory for a CLI/ACP agent runtime.
 
     Behaviour by backend kind (honest — never a fabricated stream):
-        * LLM backends (``claude-code``, ``claude-code-oauth``, ``cerebras``)
-          are chat/completion providers driven through the AI advisor path — a
+        * LLM backends (none are catalogued since the cloud chat providers
+          were retired into Studio; a registered one is still refused) are
+          chat/completion providers driven through the AI advisor path — a
           clear ``400`` is returned pointing at ``/api/v1/advisor``.
         * A CLI/ACP agent that is not installed returns a ``503`` with its
           detection status.

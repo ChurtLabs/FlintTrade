@@ -71,9 +71,9 @@ and earlier real-account read evidence remain historical, not new SDK proof.
 
 | Item | Status | Notes |
 |---|---|---|
-| Connect to any model — cloud providers | ✅ | OpenAI/Anthropic/Gemini/Groq/Mistral/Cerebras/… via `LLMProvider` + `LLMSection` |
+| Connect to any model — cloud providers | ✅ | OpenAI (API key or ChatGPT sign-in)/Anthropic/Grok/OpenRouter via `LLMProvider` + `LLMSection`; other API-key clouds retired, see `docs/desk-studio.md` |
 | Local models - managed Ollama and custom endpoints | ✅ | Ollama runtime is installed on demand with a pinned hash and controlled from Settings; external endpoints remain available through generic providers |
-| AI agent backends | ✅ | `agent_backends` registry + AI Backends widget — Claude Code (API/OAuth), Cerebras, Codex (streaming), additional catalogued hosts |
+| AI agent backends | ✅ | `agent_backends` registry + AI Backends widget — Codex (streaming) and Hermes; Claude Code, Cerebras and Antigravity retired, see `docs/desk-studio.md` |
 | Obsidian vault | ✅ | Read-only browser widget + agent vault context |
 | Create strategies | ✅ | StrategyBuilder (legs / payoff / margin / Pine) — Lab "Options Builder" tab; loads templates from the StrategyTemplates widget via explicit strike offsets |
 | Backtest strategies (single + portfolio) | ✅ | Lab Backtest + Portfolio tabs (132 runnable by name; 41 selectable in the Lab picker) |

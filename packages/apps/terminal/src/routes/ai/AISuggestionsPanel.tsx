@@ -1,6 +1,10 @@
 /**
  * AI Strategy Suggestions Panel
  *
+ * FROZEN: no longer mounted. The AI Centre that showed this panel was
+ * replaced by a screen pointing to Unsloth Studio. Whether this panel moves to
+ * the desk or is cut is open ("Later" in docs/desk-studio.md).
+ *
  * Recommends backtest strategies based on market conditions, user risk profile,
  * and preferred instruments. Bridges the gap: "No Indian platform offers
  * AI-powered strategy building."

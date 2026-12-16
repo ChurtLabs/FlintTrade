@@ -1,3 +1,8 @@
+/*
+ * FROZEN: this screen takes fixes only. Training and its consent move to
+ * Unsloth Studio (the desk's Train tab). The server training-consent code
+ * stays. See docs/desk-studio.md ("Retire into Studio").
+ */
 import { useState } from "react";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";

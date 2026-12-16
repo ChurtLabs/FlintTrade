@@ -43,9 +43,9 @@ describe("llmProviders", () => {
     }
   });
 
-  it("defines provider-specific nonblank model defaults except for Custom and unpinned NVIDIA", () => {
+  it("defines provider-specific nonblank model defaults except for Custom", () => {
     for (const provider of LLM_PROVIDERS) {
-      if (provider.id === "custom" || provider.id === "nvidia") {
+      if (provider.id === "custom") {
         expect(provider.defaultModel).toBe("");
       } else {
         expect(provider.defaultModel?.trim()).not.toBe("");
@@ -55,22 +55,20 @@ describe("llmProviders", () => {
     expect(LLM_PROVIDERS.find((provider) => provider.id === "openai")?.defaultModel).toBe("gpt-4o-mini");
   });
 
-  it("projects each backend provider once while keeping OAuth out of the backend catalogue", () => {
+  it("projects each backend provider once and lists no retired provider", () => {
     const backendIds = LLM_PROVIDER_PROFILES.map((provider) => provider.providerId);
-    expect(backendIds).toHaveLength(14);
-    expect(new Set(backendIds)).toHaveLength(14);
-    expect(backendIds).toContain("nvidia");
-    expect(backendIds).not.toContain("claude-code-oauth");
-    expect(LLM_PROVIDERS.filter((provider) => provider.id === "nvidia")).toHaveLength(1);
-    expect(LLM_PROVIDERS.find((provider) => provider.id === "nvidia")?.defaultModel).toBe("");
+    expect(backendIds).toHaveLength(7);
+    expect(new Set(backendIds)).toHaveLength(7);
+    expect(LLM_PROVIDERS.map((provider) => provider.id)).toEqual(backendIds);
+    for (const retired of ["claude-code-oauth", "nvidia", "gemini", "cerebras"]) {
+      expect(backendIds).not.toContain(retired);
+      expect(LLM_PROVIDERS.map((provider) => provider.name)).not.toContain("Claude Code (OAuth)");
+    }
   });
 
-  it("maps Claude Code OAuth to Anthropic without losing its separate auth mode", () => {
-    expect(providerSelection("claude-code-oauth")).toEqual({
-      provider: "anthropic",
-      authMode: "claude-code-oauth",
-    });
-    expect(selectionForLlmSettings("anthropic", "claude-code-oauth")).toBe("claude-code-oauth");
+  it("maps every selection to its own provider with an API key", () => {
     expect(providerSelection("anthropic")).toEqual({ provider: "anthropic", authMode: "api-key" });
+    expect(providerSelection(" OpenAI ")).toEqual({ provider: "openai", authMode: "api-key" });
+    expect(selectionForLlmSettings("anthropic", "api-key")).toBe("anthropic");
   });
 });

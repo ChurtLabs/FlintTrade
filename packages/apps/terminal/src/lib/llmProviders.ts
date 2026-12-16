@@ -6,7 +6,7 @@ import type { LlmProviderId } from "@/generated/serviceProviders";
 export type { LlmProviderId } from "@/generated/serviceProviders";
 
 export interface LLMProviderConfig {
-  id: LlmProviderId | typeof CLAUDE_CODE_OAUTH_PROVIDER;
+  id: LlmProviderId;
   name: string;
   requiresApiKey: boolean;
   requiresHost: boolean;
@@ -14,9 +14,9 @@ export interface LLMProviderConfig {
   defaultModel: string;
 }
 
-export type LlmAuthMode = "api-key" | "claude-code-oauth";
-
-export const CLAUDE_CODE_OAUTH_PROVIDER = "claude-code-oauth";
+/** The only frontend auth mode. The Claude Code OAuth choice was retired
+ * (cloud AI runs through Codex with a ChatGPT sign-in; see docs/desk-studio.md). */
+export type LlmAuthMode = "api-key";
 
 function requiresApiKey(profile: (typeof LLM_PROVIDER_PROFILES)[number]): boolean {
   return (profile.authModes as readonly string[]).includes("api_key");
@@ -31,13 +31,6 @@ export const LLM_PROVIDERS: readonly LLMProviderConfig[] = [
     defaultHost: profile.defaultHost || undefined,
     defaultModel: profile.defaultModel,
   })),
-  {
-    id: CLAUDE_CODE_OAUTH_PROVIDER,
-    name: "Claude Code (OAuth)",
-    requiresApiKey: true,
-    requiresHost: false,
-    defaultModel: LLM_PROVIDER_PROFILES.find((profile) => profile.providerId === "anthropic")?.defaultModel ?? "",
-  },
 ];
 
 export const LOCAL_PROVIDERS = new Set<string>(
@@ -51,16 +44,9 @@ export function normaliseLlmHost(provider: string, host: string | null | undefin
 }
 
 export function providerSelection(selection: string): { provider: string; authMode: LlmAuthMode } {
-  const normalised = selection.trim().toLowerCase();
-  if (normalised === CLAUDE_CODE_OAUTH_PROVIDER) {
-    return { provider: "anthropic", authMode: "claude-code-oauth" };
-  }
-  return { provider: normalised, authMode: "api-key" };
+  return { provider: selection.trim().toLowerCase(), authMode: "api-key" };
 }
 
-export function selectionForLlmSettings(provider: string, authMode?: LlmAuthMode): string {
-  const normalised = provider.trim().toLowerCase();
-  return normalised === "anthropic" && authMode === "claude-code-oauth"
-    ? CLAUDE_CODE_OAUTH_PROVIDER
-    : normalised;
+export function selectionForLlmSettings(provider: string, _authMode?: LlmAuthMode): string {
+  return provider.trim().toLowerCase();
 }

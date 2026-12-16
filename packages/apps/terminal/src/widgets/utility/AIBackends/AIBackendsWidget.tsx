@@ -4,10 +4,11 @@
  * Consumes the backend's honest agent-backend registry (GET /ai/agents/backends)
  * and lists every backend badged by kind and live detection status:
  *
- *   - LLM chat/completion providers (claude-code, claude-code-oauth, cerebras)
- *     are configured in Settings and driven through the AI Advisor — they show
- *     their config status and point to Settings, never a run box.
- *   - CLI/ACP agent runtimes (codex, antigravity, hermes) are detected by their
+ *   - LLM chat/completion providers, if the backend lists any, are configured
+ *     in Settings and driven through the AI Advisor — they show their config
+ *     status and point to Settings, never a run box. None are catalogued now:
+ *     local chat lives in Unsloth Studio and cloud AI runs through Codex.
+ *   - CLI/ACP agent runtimes (codex, hermes) are detected by their
  *     binary on PATH. A runnable one gets a prompt box; Run streams the agent's
  *     Server-Sent AgentEvents into a live output pane (output text is appended,
  *     tool and error frames render distinctly, and the stream stops on `done`).
@@ -170,7 +171,7 @@ export default function AIBackendsWidget() {
 
   /**
    * Backend awaiting confirmation. Running an agent launches a real local CLI
-   * process (codex, hermes, antigravity) with operator-supplied text, from
+   * process (codex, hermes) with operator-supplied text, from
    * inside a trading terminal. That is a host-level side effect, so it asks
    * first — the same courtesy the order tickets extend before they place.
    */

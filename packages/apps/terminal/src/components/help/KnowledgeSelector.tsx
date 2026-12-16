@@ -1,3 +1,9 @@
+/*
+ * FROZEN: this screen takes fixes only. Knowledge and RAG move to Unsloth
+ * Studio, which the desk runs in its Studio window. The server knowledge code
+ * stays, because training and the knowledge ledger still use it. See
+ * docs/desk-studio.md ("Retire into Studio").
+ */
 import { useState, useSyncExternalStore } from "react";
 import { onlineManager, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";

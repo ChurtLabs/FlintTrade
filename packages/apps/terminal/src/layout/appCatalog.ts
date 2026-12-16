@@ -50,7 +50,7 @@ const surfaces: Array<Pick<AppWidget, "id" | "name" | "description" | "apps">> =
   { id: "research", name: "Strategy research", description: "Builder, Pine editor, backtests, optimisation and results", apps: ["testing"] },
   { id: "investments", name: "Investments", description: "All investment and portfolio tools", apps: ["portfolio"] },
   { id: "run-control", name: "Run control", description: "Schedules, strategies, webhooks, logs and stop controls", apps: ["automation"] },
-  { id: "ai-centre", name: "AI workspace", description: "Analysis, chat, agents, knowledge and history", apps: ["automation"] },
+  { id: "ai-centre", name: "AI in Studio", description: "AI now runs in Unsloth Studio in the desk; Practice agent control", apps: ["automation"] },
   { id: "trade-review", name: "Trade review", description: "Log, Session, Performance, Calendar, Deep Analytics, Notes and Coach", apps: ["reports"] },
   { id: "learning", name: "Learning library", description: "Market basics, glossary, strategy library, Practice guidance and resources", apps: ["learn"] },
   { id: "broker-connections", name: "Broker connections", description: "Native connection setup and exact account lifecycle", apps: ["brokers"] },

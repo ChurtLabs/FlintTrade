@@ -112,6 +112,8 @@ async function openPracticeAgent(page: Page, registry: SyntheticFixtureRegistry)
   // /ai is the automation app. Its default layout mounts Run control, which
   // reads these catalogues once the panel loads. The agent dialog does not
   // issue them; the bounded range covers a late mount without a refetch storm.
+  // The AI workspace now only points to Unsloth Studio and offers the Practice
+  // agent, so it reads no signal stream.
   for (const [name, path, json] of [
     ["run-control schedules", "/ft-api/api/v1/cron/jobs", { jobs: [] }],
     ["run-control running strategies", "/ft-api/api/v1/backtest/strategies/running", { strategies: [] }],
@@ -127,19 +129,10 @@ async function openPracticeAgent(page: Page, registry: SyntheticFixtureRegistry)
       },
     });
   }
-  registry.register({
-    name: "read-only AI signal stream", method: "GET", path: "/ft-api/api/v1/signals/stream",
-    expectedCalls: READ_CALLS,
-    handler: (request) => {
-      expectPracticeAuthority(request);
-      expect(request.postData()).toBeNull();
-      return { contentType: "text/event-stream", body: ": synthetic heartbeat\n\n" };
-    },
-  });
   await page.goto("/ai");
   await expect(page).toHaveURL("http://localhost:5173/ai");
   await expect(page).toHaveTitle(/FlintTrade/);
-  await expect(page.getByRole("heading", { level: 2, name: "AI Centre" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "AI now lives in the desk's Studio window" })).toBeVisible();
   expect(registry.callCount("GET", `${AGENT}/status`)).toBe(0);
   await page.getByRole("button", { name: "Agent", exact: true }).click();
   const panel = page.getByRole("dialog", { name: "Autonomous Agent" });

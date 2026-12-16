@@ -1,4 +1,10 @@
-"""Canonical static facts for supported LLM providers."""
+"""Canonical static facts for supported LLM providers.
+
+Cloud AI runs through the operator's ChatGPT sign-in with Codex and local AI
+runs in Unsloth Studio, so the API-key-only clouds that nothing else needed
+were retired; see ``docs/desk-studio.md``. Their ids stay listed in
+:data:`RETIRED_LLM_PROVIDER_IDS` so a stale setting fails with a clear message.
+"""
 
 from __future__ import annotations
 
@@ -13,17 +19,19 @@ class LLMProvider(StrEnum):
     OLLAMA = "ollama"
     ANTHROPIC = "anthropic"
     OPENAI = "openai"
-    GEMINI = "gemini"
-    DEEPSEEK = "deepseek"
-    GROQ = "groq"
     GROK = "grok"
-    MISTRAL = "mistral"
-    TOGETHER = "together"
-    NVIDIA = "nvidia"
-    CEREBRAS = "cerebras"
     OPENROUTER = "openrouter"
     HERMES = "hermes"
     CUSTOM = "custom"
+
+
+RETIRED_LLM_PROVIDER_IDS = frozenset(
+    {"gemini", "deepseek", "groq", "mistral", "together", "nvidia", "cerebras"}
+)
+RETIRED_LLM_PROVIDER_ERROR = (
+    "This LLM provider was retired; run local AI in Unsloth Studio through a "
+    "Custom OpenAI-compatible host, or use Codex with your ChatGPT sign-in"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,7 +63,7 @@ LLM_PROVIDER_PROFILES: tuple[LLMProviderProfile, ...] = (
         provider_id=LLMProvider.ANTHROPIC,
         display_name="Anthropic",
         endpoint_template="https://api.anthropic.com/v1/messages",
-        auth_modes=("api_key", "oauth"),
+        auth_modes=("api_key",),
         api_key_env="ANTHROPIC_API_KEY",
         trust_destination="https://api.anthropic.com",
         default_model="claude-3-5-haiku-20241022",
@@ -70,33 +78,6 @@ LLM_PROVIDER_PROFILES: tuple[LLMProviderProfile, ...] = (
         default_model="gpt-4o-mini",
     ),
     LLMProviderProfile(
-        provider_id=LLMProvider.GEMINI,
-        display_name="Google Gemini",
-        endpoint_template="https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-        auth_modes=("api_key",),
-        api_key_env="GEMINI_API_KEY",
-        trust_destination="https://generativelanguage.googleapis.com",
-        default_model="gemini-2.0-flash",
-    ),
-    LLMProviderProfile(
-        provider_id=LLMProvider.DEEPSEEK,
-        display_name="DeepSeek",
-        endpoint_template="https://api.deepseek.com/v1/chat/completions",
-        auth_modes=("api_key",),
-        api_key_env="DEEPSEEK_API_KEY",
-        trust_destination="https://api.deepseek.com",
-        default_model="deepseek-chat",
-    ),
-    LLMProviderProfile(
-        provider_id=LLMProvider.GROQ,
-        display_name="Groq",
-        endpoint_template="https://api.groq.com/openai/v1/chat/completions",
-        auth_modes=("api_key",),
-        api_key_env="GROQ_API_KEY",
-        trust_destination="https://api.groq.com",
-        default_model="llama-3.3-70b-versatile",
-    ),
-    LLMProviderProfile(
         provider_id=LLMProvider.GROK,
         display_name="Grok (xAI)",
         endpoint_template="https://api.x.ai/v1/chat/completions",
@@ -104,41 +85,6 @@ LLM_PROVIDER_PROFILES: tuple[LLMProviderProfile, ...] = (
         api_key_env="GROK_API_KEY",
         trust_destination="https://api.x.ai",
         default_model="grok-3-mini",
-    ),
-    LLMProviderProfile(
-        provider_id=LLMProvider.MISTRAL,
-        display_name="Mistral",
-        endpoint_template="https://api.mistral.ai/v1/chat/completions",
-        auth_modes=("api_key",),
-        api_key_env="MISTRAL_API_KEY",
-        trust_destination="https://api.mistral.ai",
-        default_model="mistral-small-latest",
-    ),
-    LLMProviderProfile(
-        provider_id=LLMProvider.TOGETHER,
-        display_name="Together AI",
-        endpoint_template="https://api.together.xyz/v1/chat/completions",
-        auth_modes=("api_key",),
-        api_key_env="TOGETHER_API_KEY",
-        trust_destination="https://api.together.xyz",
-        default_model="meta-llama/Llama-3.3-70B-Instruct-Turbo",
-    ),
-    LLMProviderProfile(
-        provider_id=LLMProvider.NVIDIA,
-        display_name="NVIDIA NIM",
-        endpoint_template="https://integrate.api.nvidia.com/v1/chat/completions",
-        auth_modes=("api_key",),
-        api_key_env="NVIDIA_API_KEY",
-        trust_destination="https://integrate.api.nvidia.com",
-    ),
-    LLMProviderProfile(
-        provider_id=LLMProvider.CEREBRAS,
-        display_name="Cerebras",
-        endpoint_template="https://api.cerebras.ai/v1/chat/completions",
-        auth_modes=("api_key",),
-        api_key_env="CEREBRAS_API_KEY",
-        trust_destination="https://api.cerebras.ai",
-        default_model="llama-3.3-70b",
     ),
     LLMProviderProfile(
         provider_id=LLMProvider.OPENROUTER,
