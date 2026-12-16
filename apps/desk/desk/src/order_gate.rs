@@ -7,14 +7,17 @@
 //! FlintTrade's order path: there is none in the desk. A later phase can
 //! put FlintTrade's own order gate behind this one function.
 //!
-//! The [`Account`] it fills into can only be changed here: its books are
-//! private to this module.
+//! The [`Account`] it fills into can only be changed here: its books and
+//! its journal of orders are private to this module. The journal holds
+//! every order that reached the gate, filled or refused, for the orders and
+//! positions widgets.
 
 use std::collections::BTreeMap;
 
 use flinttrade_core::{
     Decimal,
     codes::{Mode, Side},
+    ist::IstDateTime,
 };
 use flinttrade_view::{
     en_in,
@@ -111,6 +114,51 @@ impl DemoOrder {
     }
 }
 
+/// When an order reached the gate: the wall clock, in IST, and the made-up
+/// market's second whose price it was filled at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    /// When it was placed.
+    pub placed: IstDateTime,
+    /// The made-up market's second (see `Feed::seconds`) it met.
+    pub market_second: u64,
+}
+
+/// What the gate did with an order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// Filled in memory.
+    Filled,
+    /// Refused; nothing was filled.
+    Refused(Refusal),
+}
+
+/// One line of the journal: an order that reached the gate. A refused
+/// Exit all names no instrument; a fill always names its instrument, side,
+/// lots and price.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Entry {
+    /// When.
+    pub stamp: Stamp,
+    /// The mode it was placed in.
+    pub mode: Mode,
+    /// Where it came from.
+    pub source: Source,
+    /// What it was for, when it was for one instrument.
+    pub instrument: Option<Instrument>,
+    /// Buy or sell, when known.
+    pub side: Option<Side>,
+    /// How many lots, when known.
+    pub lots: Option<u32>,
+    /// The fill price.
+    pub price: Option<Decimal>,
+    /// Filled or refused.
+    pub outcome: Outcome,
+}
+
+/// The most journal lines kept; older ones are dropped first.
+pub const MAX_JOURNAL: usize = 5_000;
+
 /// Why the gate refused an order. Nothing was filled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
@@ -161,12 +209,13 @@ impl Filled {
     }
 }
 
-/// The Demo account: a book per instrument and the last order, shared by
-/// every widget. Only [`demo_order_gate`] changes it.
+/// The Demo account: a book per instrument, the last order and the journal
+/// of orders, shared by every widget. Only [`demo_order_gate`] changes it.
 #[derive(Default)]
 pub struct Account {
     books: BTreeMap<Instrument, Book>,
     last_order: Option<OrderConfirmation>,
+    journal: Vec<Entry>,
 }
 
 impl Account {
@@ -180,6 +229,25 @@ impl Account {
     #[must_use]
     pub fn last_order(&self) -> Option<&OrderConfirmation> {
         self.last_order.as_ref()
+    }
+
+    /// Every book, by instrument: open and closed positions.
+    pub fn books(&self) -> impl Iterator<Item = (Instrument, &Book)> {
+        self.books.iter().map(|(i, b)| (*i, b))
+    }
+
+    /// Every order that reached the gate, oldest first (up to
+    /// [`MAX_JOURNAL`]).
+    #[must_use]
+    pub fn journal(&self) -> &[Entry] {
+        &self.journal
+    }
+
+    fn note(&mut self, entry: Entry) {
+        if self.journal.len() == MAX_JOURNAL {
+            self.journal.remove(0);
+        }
+        self.journal.push(entry);
     }
 
     /// The instruments with an open position.
@@ -218,7 +286,13 @@ impl Account {
         }
     }
 
-    fn fill(&mut self, instrument: Instrument, side: Side, lots: u32, price: Decimal) -> Filled {
+    fn fill(
+        &mut self,
+        order: &DemoOrder,
+        stamp: Stamp,
+        (instrument, side, lots): (Instrument, Side, u32),
+        price: Decimal,
+    ) -> Filled {
         let ticket = ticket(instrument, side, lots);
         let units = i64::from(ticket.lots) * i64::from(ticket.lot_size);
         self.books
@@ -227,6 +301,16 @@ impl Account {
             .fill(side, units, price);
         let confirmation = OrderConfirmation::new(&ticket);
         self.last_order = Some(confirmation.clone());
+        self.note(Entry {
+            stamp,
+            mode: order.mode,
+            source: order.source,
+            instrument: Some(instrument),
+            side: Some(side),
+            lots: Some(ticket.lots),
+            price: Some(price),
+            outcome: Outcome::Filled,
+        });
         Filled {
             instrument,
             confirmation,
@@ -252,13 +336,53 @@ fn usable(price: Option<Decimal>) -> Option<Decimal> {
 
 /// The desk's single order function. Refuses anything but a Demo order
 /// within the limits; fills the rest in `account` at `price`, the made-up
-/// market's price for each instrument. A refused order changes nothing.
+/// market's price for each instrument. Every order is written to the
+/// account's journal at `stamp`; a refused order changes nothing else.
 ///
 /// # Errors
 ///
 /// The [`Refusal`] that says why nothing was filled.
 pub fn demo_order_gate(
     order: &DemoOrder,
+    stamp: Stamp,
+    price: impl Fn(Instrument) -> Option<Decimal>,
+    account: &mut Account,
+) -> Result<Vec<Filled>, Refusal> {
+    let result = gate(order, stamp, price, account);
+    if let Err(refusal) = result {
+        let (instrument, side, lots) = match order.intent {
+            Intent::Trade {
+                instrument,
+                side,
+                lots,
+            } => (Some(instrument), Some(side), Some(lots)),
+            Intent::Close { instrument } => {
+                let closing = account.closing(instrument);
+                (
+                    Some(instrument),
+                    closing.map(|(s, _)| s),
+                    closing.map(|(_, l)| l),
+                )
+            }
+            Intent::CloseAll => (None, None, None),
+        };
+        account.note(Entry {
+            stamp,
+            mode: order.mode,
+            source: order.source,
+            instrument,
+            side,
+            lots,
+            price: None,
+            outcome: Outcome::Refused(refusal),
+        });
+    }
+    result
+}
+
+fn gate(
+    order: &DemoOrder,
+    stamp: Stamp,
     price: impl Fn(Instrument) -> Option<Decimal>,
     account: &mut Account,
 ) -> Result<Vec<Filled>, Refusal> {
@@ -275,12 +399,22 @@ pub fn demo_order_gate(
                 return Err(Refusal::Lots(lots));
             }
             let at = usable(price(instrument)).ok_or(Refusal::NoPrice)?;
-            Ok(vec![account.fill(instrument, side, lots, at)])
+            Ok(vec![account.fill(
+                order,
+                stamp,
+                (instrument, side, lots),
+                at,
+            )])
         }
         Intent::Close { instrument } => {
             let (side, lots) = account.closing(instrument).ok_or(Refusal::NothingOpen)?;
             let at = usable(price(instrument)).ok_or(Refusal::NoPrice)?;
-            Ok(vec![account.fill(instrument, side, lots, at)])
+            Ok(vec![account.fill(
+                order,
+                stamp,
+                (instrument, side, lots),
+                at,
+            )])
         }
         Intent::CloseAll => {
             let open: Vec<(Instrument, Side, u32)> = account
@@ -299,7 +433,7 @@ pub fn demo_order_gate(
                 .ok_or(Refusal::NoPrice)?;
             Ok(priced
                 .into_iter()
-                .map(|(i, s, l, p)| account.fill(i, s, l, p))
+                .map(|(i, s, l, p)| account.fill(order, stamp, (i, s, l), p))
                 .collect())
         }
     }
@@ -314,6 +448,10 @@ pub fn submit(order: DemoOrder, window: &mut Window, cx: &mut App) -> bool {
         let d = desk.read(cx);
         (d.market.clone(), d.account.clone())
     };
+    let stamp = Stamp {
+        placed: crate::top_bar::now(),
+        market_second: market.read(cx).feed.seconds.saturating_sub(1),
+    };
     // The made-up market's price for everything the order touches.
     let touched = match order.intent {
         Intent::Trade { instrument, .. } | Intent::Close { instrument } => vec![instrument],
@@ -327,10 +465,9 @@ pub fn submit(order: DemoOrder, window: &mut Window, cx: &mut App) -> bool {
             .collect()
     };
     let result = account.update(cx, |a, cx| {
-        let r = demo_order_gate(&order, |i| prices.get(&i).copied(), a);
-        if r.is_ok() {
-            cx.notify();
-        }
+        let r = demo_order_gate(&order, stamp, |i| prices.get(&i).copied(), a);
+        // The journal changed either way.
+        cx.notify();
         r
     });
     let source = match order.source {
@@ -383,7 +520,26 @@ mod tests {
             Instrument::Future => d("24000.05"),
             Instrument::Call { .. } => d("112.35"),
             Instrument::Put { .. } => d("98.10"),
+            Instrument::Stock { .. } => d("1240.00"),
         })
+    }
+
+    fn stamp() -> Stamp {
+        let date = time::Date::from_calendar_date(2026, time::Month::December, 15).expect("date");
+        let at = time::Time::from_hms(10, 20, 30).expect("time");
+        Stamp {
+            placed: IstDateTime::new(date, at),
+            market_second: 1_234,
+        }
+    }
+
+    /// Places `order` through the gate at [`stamp`].
+    fn place(
+        order: &DemoOrder,
+        price: impl Fn(Instrument) -> Option<Decimal>,
+        account: &mut Account,
+    ) -> Result<Vec<Filled>, Refusal> {
+        demo_order_gate(order, stamp(), price, account)
     }
 
     fn trade(instrument: Instrument, side: Side, lots: u32) -> DemoOrder {
@@ -413,10 +569,10 @@ mod tests {
         // The gate refuses lots a field would have clamped.
         let mut account = Account::default();
         for lots in [0, 501, u32::MAX] {
-            let refused = demo_order_gate(&trade(CALL, Side::Buy, lots), prices, &mut account);
+            let refused = place(&trade(CALL, Side::Buy, lots), prices, &mut account);
             assert_eq!(refused, Err(Refusal::Lots(lots)));
         }
-        assert!(demo_order_gate(&trade(CALL, Side::Buy, 500), prices, &mut account).is_ok());
+        assert!(place(&trade(CALL, Side::Buy, 500), prices, &mut account).is_ok());
         assert_eq!(account.book(CALL).expect("book").net, 500 * i64::from(LOT));
     }
 
@@ -429,7 +585,7 @@ mod tests {
                 ..trade(CALL, Side::Buy, 1)
             };
             assert_eq!(
-                demo_order_gate(&order, prices, &mut account),
+                place(&order, prices, &mut account),
                 Err(Refusal::NotDemo(mode))
             );
             let close_all = DemoOrder {
@@ -438,7 +594,7 @@ mod tests {
                 source: Source::Hotkey,
             };
             assert_eq!(
-                demo_order_gate(&close_all, prices, &mut account),
+                place(&close_all, prices, &mut account),
                 Err(Refusal::NotDemo(mode))
             );
         }
@@ -454,8 +610,7 @@ mod tests {
     #[::core::prelude::v1::test]
     fn orders_are_demo_market_orders_on_each_instrument() {
         let mut account = Account::default();
-        let filled =
-            demo_order_gate(&trade(CALL, Side::Buy, 2), prices, &mut account).expect("filled");
+        let filled = place(&trade(CALL, Side::Buy, 2), prices, &mut account).expect("filled");
         assert_eq!(filled.len(), 1);
         assert_eq!(
             filled[0].line(),
@@ -465,8 +620,8 @@ mod tests {
         assert_eq!(confirmation.quantity, "150 qty (2 × 75)");
         assert_eq!(confirmation.price, "MARKET");
         assert!(confirmation.mode_notice.starts_with("Demo:"));
-        demo_order_gate(&trade(PUT, Side::Sell, 1), prices, &mut account).expect("filled");
-        demo_order_gate(
+        place(&trade(PUT, Side::Sell, 1), prices, &mut account).expect("filled");
+        place(
             &trade(Instrument::Future, Side::Buy, 1),
             prices,
             &mut account,
@@ -477,7 +632,7 @@ mod tests {
         assert!(account.position_open());
 
         // Closing one position closes that one only.
-        let closed = demo_order_gate(
+        let closed = place(
             &DemoOrder::new(Intent::Close { instrument: PUT }, Source::Hotkey),
             |_| Some(d("90.10")),
             &mut account,
@@ -490,7 +645,7 @@ mod tests {
         assert_eq!(account.book(PUT).expect("put").net, 0);
         assert_eq!(account.book(PUT).expect("put").realised, d("600"));
         assert_eq!(
-            demo_order_gate(
+            place(
                 &DemoOrder::new(Intent::Close { instrument: PUT }, Source::Button),
                 prices,
                 &mut account
@@ -499,7 +654,7 @@ mod tests {
         );
 
         // Exit all closes the rest at once.
-        let all = demo_order_gate(
+        let all = place(
             &DemoOrder::new(Intent::CloseAll, Source::Button),
             prices,
             &mut account,
@@ -508,7 +663,7 @@ mod tests {
         assert_eq!(all.len(), 2);
         assert!(!account.position_open());
         assert_eq!(
-            demo_order_gate(
+            place(
                 &DemoOrder::new(Intent::CloseAll, Source::Button),
                 prices,
                 &mut account
@@ -528,18 +683,18 @@ mod tests {
     fn a_missing_price_fills_nothing() {
         let mut account = Account::default();
         assert_eq!(
-            demo_order_gate(&trade(CALL, Side::Buy, 1), |_| None, &mut account),
+            place(&trade(CALL, Side::Buy, 1), |_| None, &mut account),
             Err(Refusal::NoPrice)
         );
         assert_eq!(
-            demo_order_gate(&trade(CALL, Side::Buy, 1), |_| Some(d("0")), &mut account),
+            place(&trade(CALL, Side::Buy, 1), |_| Some(d("0")), &mut account),
             Err(Refusal::NoPrice)
         );
         assert!(account.book(CALL).is_none());
-        demo_order_gate(&trade(CALL, Side::Buy, 1), prices, &mut account).expect("filled");
-        demo_order_gate(&trade(PUT, Side::Buy, 1), prices, &mut account).expect("filled");
+        place(&trade(CALL, Side::Buy, 1), prices, &mut account).expect("filled");
+        place(&trade(PUT, Side::Buy, 1), prices, &mut account).expect("filled");
         // One price missing: Exit all closes nothing at all.
-        let refused = demo_order_gate(
+        let refused = place(
             &DemoOrder::new(Intent::CloseAll, Source::Button),
             |i| (i != PUT).then(|| d("100")),
             &mut account,
@@ -550,5 +705,70 @@ mod tests {
         assert_eq!(account.day_result(|_| d("112.35")), DayResult::Profit);
         let empty = Account::default();
         assert_eq!(empty.day_result(|_| d("1")), DayResult::None);
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_journal_keeps_every_order_filled_or_refused() {
+        let mut account = Account::default();
+        place(&trade(CALL, Side::Buy, 2), prices, &mut account).expect("filled");
+        let _ = place(&trade(PUT, Side::Sell, 0), prices, &mut account);
+        let _ = place(
+            &DemoOrder::new(Intent::Close { instrument: PUT }, Source::Hotkey),
+            prices,
+            &mut account,
+        );
+        let live = DemoOrder {
+            mode: Mode::Live,
+            ..trade(CALL, Side::Sell, 1)
+        };
+        let _ = place(&live, prices, &mut account);
+        place(
+            &DemoOrder::new(Intent::CloseAll, Source::Button),
+            prices,
+            &mut account,
+        )
+        .expect("closed");
+        let _ = place(
+            &DemoOrder::new(Intent::CloseAll, Source::Button),
+            prices,
+            &mut account,
+        );
+        let journal = account.journal();
+        assert_eq!(journal.len(), 6);
+        assert!(journal.iter().all(|e| e.stamp == stamp()));
+        // The fill: everything named.
+        assert_eq!(journal[0].outcome, Outcome::Filled);
+        assert_eq!(journal[0].instrument, Some(CALL));
+        assert_eq!(journal[0].side, Some(Side::Buy));
+        assert_eq!(journal[0].lots, Some(2));
+        assert_eq!(journal[0].price, Some(d("112.35")));
+        // Refusals keep what was asked and why, with no price.
+        assert_eq!(journal[1].outcome, Outcome::Refused(Refusal::Lots(0)));
+        assert_eq!(journal[1].lots, Some(0));
+        assert_eq!(journal[1].price, None);
+        assert_eq!(journal[2].outcome, Outcome::Refused(Refusal::NothingOpen));
+        assert_eq!((journal[2].instrument, journal[2].side), (Some(PUT), None));
+        assert_eq!(journal[2].source, Source::Hotkey);
+        assert_eq!(
+            journal[3].outcome,
+            Outcome::Refused(Refusal::NotDemo(Mode::Live))
+        );
+        assert_eq!(journal[3].mode, Mode::Live);
+        // Exit all: one fill per position, then a refusal for nothing.
+        assert_eq!(journal[4].side, Some(Side::Sell));
+        assert_eq!(journal[5].instrument, None);
+        assert_eq!(journal[5].outcome, Outcome::Refused(Refusal::NothingOpen));
+        // The refused Live order filled nothing.
+        assert_eq!(account.book(CALL).expect("call").fills.len(), 2);
+        assert_eq!(account.books().count(), 1);
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_journal_keeps_the_newest_orders() {
+        let mut account = Account::default();
+        for _ in 0..(MAX_JOURNAL + 3) {
+            let _ = place(&trade(CALL, Side::Buy, 0), prices, &mut account);
+        }
+        assert_eq!(account.journal().len(), MAX_JOURNAL);
     }
 }

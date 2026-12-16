@@ -15,6 +15,7 @@ use flinttrade_core::options::chain::positioning::PcrSentiment;
 use flinttrade_core::options::forward::ForwardSource;
 use flinttrade_core::options::implied::NoIv;
 use flinttrade_core::orders::status::OrderStatus;
+use flinttrade_core::scan::condition::{Indicator, Operator};
 
 use crate::theme::{InterfaceFace, LinkColour, NumbersFace, TextSize, ThemeId};
 
@@ -780,6 +781,222 @@ pub mod desk {
     /// The made-up book's source.
     pub const DEPTH_MADE_UP: &str =
         "Made-up order book: five levels a side, rebuilt on every tick.";
+
+    // The made-up stocks the Demo market adds beside the future.
+
+    /// The made-up stocks: each one's code and name. None is a real
+    /// company; each is a seeded random walk.
+    pub const MADE_UP_STOCKS: [(&str, &str); 10] = [
+        ("AMBER", "Amber Motors"),
+        ("BAYLF", "Bayleaf Foods"),
+        ("COBLT", "Cobalt Steel"),
+        ("DUNE", "Dune Software"),
+        ("EGRET", "Egret Bank"),
+        ("FERNH", "Fernhill Pharma"),
+        ("GULLW", "Gullwing Power"),
+        ("HERON", "Heron Cement"),
+        ("INKWL", "Inkwell Telecom"),
+        ("JASPR", "Jasper Finance"),
+    ];
+    /// What the made-up stocks are.
+    pub const MADE_UP_STOCKS_NOTE: &str =
+        "Made-up stocks: seeded random walks, not real companies.";
+
+    // The tracking widgets: positions, orders, watchlists, heatmap and news.
+
+    /// A cell with nothing to show.
+    pub const NO_VALUE: &str = "\u{2014}";
+    /// Joins the ends of a range: `-2.0% to -1.0%`.
+    pub const TO: &str = "to";
+    /// Buy or sell, as a column heading.
+    pub const SIDE: &str = "Side";
+    /// A position with nothing open.
+    pub const FLAT: &str = "Flat";
+    /// The open positions.
+    pub const OPEN_POSITIONS: &str = "Open";
+    /// The positions closed today.
+    pub const CLOSED_POSITIONS: &str = "Closed";
+    /// The P&L of every position since it was opened.
+    pub const TOTAL_PNL: &str = "Total P&L";
+    /// P&L on what is still open.
+    pub const UNREALISED_PNL: &str = "Unrealised P&L";
+    /// P&L booked by closing.
+    pub const REALISED_PNL: &str = "Realised P&L";
+    /// The totals row.
+    pub const TOTAL: &str = "Total";
+    /// Closes one position.
+    pub const EXIT: &str = "Exit";
+    /// No Demo position was ever opened.
+    pub const NO_POSITIONS: &str = "No positions";
+    /// Where positions come from.
+    pub const NO_POSITIONS_DETAIL: &str =
+        "Demo positions opened from the Scalper show here, open and closed.";
+    /// The day P&L plot's heading.
+    pub const PNL_THROUGH_SESSION: &str = "Day P&L through the session";
+    /// What the positions widget shows.
+    pub const POSITIONS_DETAIL: &str = "Demo positions, kept in memory and marked at the \
+        made-up prices. Exit and Exit all go through the Demo order gate.";
+    /// When an order was placed, as a column heading.
+    pub const TIME: &str = "Time";
+    /// Where an order stands, as a column heading.
+    pub const STATUS: &str = "Status";
+    /// An order the Demo order gate filled.
+    pub const FILLED: &str = "Filled";
+    /// An order the Demo order gate refused.
+    pub const REFUSED: &str = "Refused";
+    /// Every filter's first choice.
+    pub const ALL: &str = "All";
+    /// What a refused Exit all was for.
+    pub const ALL_POSITIONS: &str = "All positions";
+    /// No Demo order today.
+    pub const NO_ORDERS: &str = "No orders today";
+    /// Where orders come from.
+    pub const NO_ORDERS_DETAIL: &str = "Demo orders placed today show here, filled or refused.";
+    /// What the orders widget shows.
+    pub const ORDERS_DETAIL: &str = "Today's Demo orders and fills, newest first, \
+        with the order gate's reason for any it refused. Read only.";
+    /// What placed an order, as a column heading.
+    pub const PLACED_WITH: &str = "From";
+    /// An order placed with a button.
+    pub const FROM_BUTTON: &str = "Button";
+    /// An order placed with a hotkey.
+    pub const FROM_HOTKEY: &str = "Hotkey";
+    /// A symbol's name, as a column heading.
+    pub const NAME: &str = "Name";
+    /// The change from the previous close.
+    pub const CHANGE: &str = "Change";
+    /// The change from the previous close, in percent.
+    pub const CHANGE_PCT: &str = "Change %";
+    /// The first watchlist's name.
+    pub const MY_WATCHLIST: &str = "My watchlist";
+    /// The seeded watchlist of options.
+    pub const OPTIONS_WATCHLIST: &str = "Options";
+    /// A new watchlist's name, before its number.
+    pub const NEW_WATCHLIST: &str = "Watchlist";
+    /// Adds a watchlist.
+    pub const ADD_WATCHLIST: &str = "Add watchlist";
+    /// Adds a watchlist that shows a scan's matches.
+    pub const ADD_SCAN_VIEW: &str = "Add scan view";
+    /// Removes the watchlist shown.
+    pub const REMOVE_WATCHLIST: &str = "Remove watchlist";
+    /// Renames the watchlist shown.
+    pub const RENAME_WATCHLIST: &str = "Rename";
+    /// The watchlists widget's menu of what it can do.
+    pub const WATCHLIST_MENU: &str = "Watchlist";
+    /// Adds a symbol to the watchlist shown.
+    pub const ADD_SYMBOL: &str = "Add symbol";
+    /// Takes a symbol off the watchlist shown.
+    pub const REMOVE_SYMBOL: &str = "Remove from the watchlist";
+    /// Moves a symbol one row up.
+    pub const MOVE_UP: &str = "Move up";
+    /// Moves a symbol one row down.
+    pub const MOVE_DOWN: &str = "Move down";
+    /// The heading over the made-up stocks in the add menu.
+    pub const STOCKS: &str = "Stocks";
+    /// The heading over the options in the add menu.
+    pub const OPTIONS: &str = "Options";
+    /// The watchlist limit was reached.
+    pub const WATCHLIST_LIMIT: &str = "A desk keeps up to ten watchlists.";
+    /// A watchlist is full.
+    pub const WATCHLIST_FULL: &str = "A watchlist holds up to 50 symbols.";
+    /// A symbol already on the watchlist.
+    pub const ALREADY_LISTED: &str = "That symbol is already on this watchlist.";
+    /// Symbols are not added to a scan view by hand.
+    pub const SCAN_VIEW_FIXED: &str = "A scan view lists its scan's matches, so symbols \
+        are not added by hand.";
+    /// Between the two ends of a range: "between 40 and 60".
+    pub const AND: &str = "and";
+    /// An empty watchlist.
+    pub const EMPTY_WATCHLIST: &str =
+        "This watchlist is empty. Add symbols from the Demo market with Add symbol.";
+    /// What clicking a row does.
+    pub const WATCHLIST_DETAIL: &str =
+        "Click a row to show it on the widget's link colour. Saved with the desk's settings.";
+    /// A watchlist that shows a scan's matches.
+    pub const SCAN_VIEW: &str = "Scan view";
+    /// The scan a scan view shows.
+    pub const SCAN: &str = "Scan";
+    /// No symbol matches the scan.
+    pub const NO_MATCHES: &str = "No symbol matches this scan now.";
+    /// How a scan view is worked out.
+    pub const SCAN_DETAIL: &str = "Matches of every condition on the made-up one-minute \
+        candles of the future and the made-up stocks, checked as each candle closes.";
+    /// The scan that looks for strength.
+    pub const SCAN_RSI_STRONG: &str = "RSI above 60";
+    /// The scan that looks for weakness.
+    pub const SCAN_RSI_WEAK: &str = "RSI below 40";
+    /// The scan for a fast EMA over a slow one.
+    pub const SCAN_EMA_UP: &str = "Fast EMA above slow";
+    /// The scan for MACD over its signal line.
+    pub const SCAN_MACD_UP: &str = "MACD above signal";
+    /// The scan for heavy volume.
+    pub const SCAN_VOLUME: &str = "Volume spike";
+    /// The heatmap's source picker.
+    pub const HEATMAP_SOURCE: &str = "Symbols";
+    /// Every Demo symbol but the options.
+    pub const DEMO_MARKET: &str = "Demo market";
+    /// What the heatmap shows.
+    pub const HEATMAP_DETAIL: &str = "Each tile is one symbol, coloured by its change from \
+        the previous close. Click a tile to show it on the widget's link colour.";
+    /// Nothing to put on the heatmap.
+    pub const EMPTY_HEATMAP: &str = "Nothing to show. Pick the Demo market or a watchlist \
+        with symbols in it.";
+    /// Before the heatmap legend's highest step: "above +2.0%".
+    pub const ABOVE: &str = "above";
+    /// Before the heatmap legend's lowest step: "below -2.0%".
+    pub const BELOW: &str = "below";
+    /// The heatmap legend's heading.
+    pub const LEGEND: &str = "Change from previous close";
+    /// The news widget's filter on what a story is about.
+    pub const NEWS_TOPIC: &str = "Topic";
+    /// News, for the market as a whole.
+    pub const NEWS_MARKETS: &str = "Markets";
+    /// News on commodities.
+    pub const NEWS_COMMODITIES: &str = "Commodities";
+    /// Other news.
+    pub const NEWS_OTHER: &str = "Other";
+    /// Shows only news on the linked instrument.
+    pub const NEWS_LINKED_ONLY: &str = "Linked instrument only";
+    /// The news widget's empty state.
+    pub const NO_NEWS: &str = "No news in Demo";
+    /// Why there is no news.
+    pub const NO_NEWS_DETAIL: &str = "News comes from a news feed in Practice and Live. \
+        Demo has no news source, so this widget shows no headlines.";
+    /// A feed's stories, none of which pass the filters.
+    pub const NO_NEWS_MATCH: &str = "No news for these filters";
+    /// Why no story shows.
+    pub const NO_NEWS_MATCH_DETAIL: &str = "Pick another topic, or show news on every \
+        instrument.";
+}
+
+/// What a scan condition measures, as the desk names it.
+#[must_use]
+pub const fn scan_indicator(value: Indicator) -> &'static str {
+    match value {
+        Indicator::Rsi => "RSI",
+        Indicator::MacdCrossover => "MACD crossover",
+        Indicator::VolumeSpike => "Volume spike",
+        Indicator::EmaCross => "EMA cross",
+        Indicator::PriceBreakout => "Price breakout",
+        Indicator::BbSqueeze => "Bollinger squeeze",
+        Indicator::GapUp => "Gap up",
+        Indicator::GapDown => "Gap down",
+        Indicator::AtrExpansion => "ATR expansion",
+        Indicator::NearSupport => "Near support",
+        Indicator::NearResistance => "Near resistance",
+    }
+}
+
+/// How a scan condition compares, as the desk writes it.
+#[must_use]
+pub const fn scan_operator(value: Operator) -> &'static str {
+    match value {
+        Operator::Above => "above",
+        Operator::Below => "below",
+        Operator::CrossesAbove => "crosses above",
+        Operator::CrossesBelow => "crosses below",
+        Operator::Between => "between",
+    }
 }
 
 /// Why there is no implied volatility, as the straddle widget says it.
@@ -1383,6 +1600,135 @@ mod tests {
         assert!(desk::OI_MADE_UP.starts_with("Made-up"));
         assert!(desk::DEPTH_MADE_UP.starts_with("Made-up"));
         assert!(desk::DAY_PNL_DETAIL.contains("Nothing is placed"));
+    }
+
+    #[test]
+    fn tracking_widget_words_read_as_one_set() {
+        let labels = [
+            desk::NO_VALUE,
+            desk::TO,
+            desk::SIDE,
+            desk::FLAT,
+            desk::OPEN_POSITIONS,
+            desk::CLOSED_POSITIONS,
+            desk::TOTAL_PNL,
+            desk::UNREALISED_PNL,
+            desk::REALISED_PNL,
+            desk::TOTAL,
+            desk::EXIT,
+            desk::NO_POSITIONS,
+            desk::PNL_THROUGH_SESSION,
+            desk::TIME,
+            desk::STATUS,
+            desk::FILLED,
+            desk::REFUSED,
+            desk::ALL,
+            desk::ALL_POSITIONS,
+            desk::NO_ORDERS,
+            desk::PLACED_WITH,
+            desk::FROM_BUTTON,
+            desk::FROM_HOTKEY,
+            desk::NAME,
+            desk::CHANGE,
+            desk::CHANGE_PCT,
+            desk::MY_WATCHLIST,
+            desk::OPTIONS_WATCHLIST,
+            desk::NEW_WATCHLIST,
+            desk::ADD_WATCHLIST,
+            desk::ADD_SCAN_VIEW,
+            desk::REMOVE_WATCHLIST,
+            desk::RENAME_WATCHLIST,
+            desk::WATCHLIST_MENU,
+            desk::ADD_SYMBOL,
+            desk::REMOVE_SYMBOL,
+            desk::MOVE_UP,
+            desk::MOVE_DOWN,
+            desk::STOCKS,
+            desk::OPTIONS,
+            desk::SCAN_VIEW,
+            desk::SCAN,
+            desk::SCAN_RSI_STRONG,
+            desk::SCAN_RSI_WEAK,
+            desk::SCAN_EMA_UP,
+            desk::SCAN_MACD_UP,
+            desk::SCAN_VOLUME,
+            desk::HEATMAP_SOURCE,
+            desk::DEMO_MARKET,
+            desk::ABOVE,
+            desk::BELOW,
+            desk::AND,
+            desk::LEGEND,
+            desk::NEWS_TOPIC,
+            desk::NEWS_MARKETS,
+            desk::NEWS_COMMODITIES,
+            desk::NEWS_OTHER,
+            desk::NEWS_LINKED_ONLY,
+            desk::NO_NEWS,
+            desk::NO_NEWS_MATCH,
+        ];
+        let sentences = [
+            desk::MADE_UP_STOCKS_NOTE,
+            desk::NO_POSITIONS_DETAIL,
+            desk::POSITIONS_DETAIL,
+            desk::NO_ORDERS_DETAIL,
+            desk::ORDERS_DETAIL,
+            desk::WATCHLIST_LIMIT,
+            desk::WATCHLIST_FULL,
+            desk::ALREADY_LISTED,
+            desk::SCAN_VIEW_FIXED,
+            desk::EMPTY_WATCHLIST,
+            desk::WATCHLIST_DETAIL,
+            desk::NO_MATCHES,
+            desk::SCAN_DETAIL,
+            desk::HEATMAP_DETAIL,
+            desk::EMPTY_HEATMAP,
+            desk::NO_NEWS_DETAIL,
+            desk::NO_NEWS_MATCH_DETAIL,
+        ];
+        let indicators: Vec<&str> = Indicator::ALL.iter().map(|&i| scan_indicator(i)).collect();
+        let operators: Vec<&str> = Operator::ALL.iter().map(|&o| scan_operator(o)).collect();
+        let stocks: Vec<&str> = desk::MADE_UP_STOCKS
+            .iter()
+            .flat_map(|(code, name)| [*code, *name])
+            .collect();
+        for word in labels
+            .iter()
+            .chain(sentences.iter())
+            .chain(&indicators)
+            .chain(&operators)
+            .chain(&stocks)
+        {
+            assert!(!word.is_empty());
+            assert_eq!(*word, word.trim());
+            assert!(!word.contains("  "), "{word}");
+            for american in ["color", "center", "behavior", "canceled", "gray"] {
+                assert!(!word.to_lowercase().contains(american), "{word}");
+            }
+        }
+        for label in labels.iter().chain(&indicators).chain(&operators) {
+            assert!(!label.ends_with('.'), "{label}");
+        }
+        for sentence in sentences {
+            assert!(sentence.ends_with('.'), "{sentence}");
+        }
+        for names in [&indicators, &operators, &stocks] {
+            assert!(
+                names
+                    .iter()
+                    .enumerate()
+                    .all(|(i, a)| !names[i + 1..].contains(a))
+            );
+        }
+        // Made-up stock codes are short capitals, so they read as codes.
+        for (code, _) in desk::MADE_UP_STOCKS {
+            assert!(code.len() <= 5 && code.bytes().all(|b| b.is_ascii_uppercase()));
+        }
+        // The news widget says why it is empty and never reads as Live.
+        assert!(desk::NO_NEWS_DETAIL.contains("Practice and Live"));
+        assert!(desk::NO_NEWS_DETAIL.contains("no headlines"));
+        assert!(desk::POSITIONS_DETAIL.contains("Demo order gate"));
+        assert!(desk::ORDERS_DETAIL.contains("Read only"));
+        assert!(desk::MADE_UP_STOCKS_NOTE.starts_with("Made-up"));
     }
 
     #[test]

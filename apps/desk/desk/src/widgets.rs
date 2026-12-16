@@ -1,9 +1,10 @@
 //! The widgets a layout can hold: their names, their groups in the widgets
 //! panel, and which of them are built yet.
 //!
-//! Every widget is a dock panel. The built ones (the chart, the option
-//! chain, the scalper, open interest, the straddle and depth) have panels
-//! of their own; the rest are listed in
+//! Every widget is a dock panel. The built ones (the Trading group: the
+//! chart, the option chain, the scalper, open interest, the straddle and
+//! depth; and the Tracking group: positions, orders, watchlists, news and
+//! the heatmap) have panels of their own; the rest are listed in
 //! the widgets panel but disabled, and a layout that names one (a template
 //! does) shows a placeholder that keeps its place.
 
@@ -142,6 +143,11 @@ impl WidgetKind {
                 | Self::OpenInterest
                 | Self::Straddle
                 | Self::Depth
+                | Self::Positions
+                | Self::Orders
+                | Self::Watchlists
+                | Self::News
+                | Self::Heatmap
         )
     }
 
@@ -161,6 +167,11 @@ impl WidgetKind {
             Self::OpenInterest => crate::panels::open_interest::NAME,
             Self::Straddle => crate::panels::straddle::NAME,
             Self::Depth => crate::panels::depth::NAME,
+            Self::Positions => crate::panels::positions::NAME,
+            Self::Orders => crate::panels::orders::NAME,
+            Self::Watchlists => crate::panels::watchlists::NAME,
+            Self::News => crate::panels::news::NAME,
+            Self::Heatmap => crate::panels::heatmap::NAME,
             _ => COMING_PANEL,
         }
     }
@@ -213,10 +224,24 @@ mod tests {
                 WidgetKind::OpenInterest,
                 WidgetKind::Straddle,
                 WidgetKind::Depth,
+                WidgetKind::Positions,
+                WidgetKind::Orders,
+                WidgetKind::Watchlists,
+                WidgetKind::News,
+                WidgetKind::Heatmap,
             ]
         );
-        // The whole Trading group is built.
+        // The Trading and Tracking groups are built; Utilities are not yet.
         assert!(WidgetGroup::ALL[0].1.iter().all(|k| k.built()));
+        assert!(WidgetGroup::ALL[1].1.iter().all(|k| k.built()));
+        assert!(WidgetGroup::ALL[2].1.iter().all(|k| !k.built()));
+        let names: Vec<&str> = all().iter().map(|k| k.panel_name()).collect();
+        let own: Vec<&&str> = names.iter().filter(|n| **n != COMING_PANEL).collect();
+        assert!(
+            own.iter()
+                .enumerate()
+                .all(|(i, a)| !own[i + 1..].contains(a))
+        );
         for kind in all() {
             assert_eq!(kind.panel_name() == COMING_PANEL, !kind.built(), "{kind:?}");
         }

@@ -3,8 +3,9 @@
 FlintTrade's native desk, built with GPUI and GPUI Kit, all in Demo. Phase 6
 built the window, the top bar, the dock and the first panels; Phase 7 adds
 layout templates, saved layouts, the widgets panel, link colours, the Scalper
-widget with its hotkeys, sounds, and the open interest, straddle and depth
-widgets. It grew out of the Phase 0 spike in
+widget with its hotkeys, sounds, the open interest, straddle and depth
+widgets, and the tracking widgets: positions, orders, watchlists with scan
+views, the heatmap and news. It grew out of the Phase 0 spike in
 `apps/desk-spike`, which stays as it was.
 
 One window holds, inside a dock layout:
@@ -29,6 +30,11 @@ One window holds, inside a dock layout:
   max pain, GEX and the gamma flip; the straddle's premium and IV through
   the session with the IV smile; and a five-level order book. See
   [Options widgets](#options-widgets).
+- **Positions, Orders, Watchlists, Heatmap and News:** the Demo book's
+  positions with their P&L and Exit buttons, today's Demo orders with the
+  gate's reasons, editable watchlists and scan views, a heatmap of the
+  change from the previous close, and an empty news frame (Demo has no news
+  source). See [Tracking widgets](#tracking-widgets).
 
 When the workspace has a PIN, the desk opens behind a **lock screen** and
 shows no panel until FlintTrade's own PIN is entered. See [PIN lock](#pin-lock).
@@ -255,11 +261,12 @@ The **Widgets** menu adds a widget to the layout shown, in three groups:
 - **Tracking:** Positions, Orders, Watchlists, News, Heatmap
 - **Utilities:** Assistant, Pomodoro, Calculator, Video
 
-The whole Trading group is built. The others are shown greyed out, marked
-"Coming in Phase 7", and a template that includes one opens a placeholder
-panel that says so; it keeps its place and its link colour in the saved
-layout. A layout saved with a placeholder for a widget built since (open
-interest or the straddle, from the templates) opens the widget itself.
+The Trading and Tracking groups are built. The Utilities are shown greyed
+out, marked "Coming in Phase 7", and a template that includes one opens a
+placeholder panel that says so; it keeps its place and its link colour in
+the saved layout. A layout saved with a placeholder for a widget built since
+(open interest, the straddle, positions, orders or watchlists, from the
+templates) opens the widget itself.
 
 ### Link colours
 
@@ -311,6 +318,63 @@ its en-IN formatter. Each keeps its view and settings in the saved layout.
   quantity drawn as a bar, the total bid and ask quantity with each side's
   share, the spread, and the day's open, high, low and previous close.
 
+
+## Tracking widgets
+
+Every word is from `flinttrade-view`'s word list and every number, price,
+quantity, percentage and time through its en-IN formatter (lakh and crore
+grouping, ₹, 24-hour IST). Each widget keeps its link colour and its own
+settings in the saved layout.
+
+The Demo market has, beside the made-up NIFTY future and its options, ten
+made-up stocks (Amber Motors, Bayleaf Foods, Cobalt Steel, Dune Software,
+Egret Bank, Fernhill Pharma, Gullwing Power, Heron Cement, Inkwell Telecom
+and Jasper Finance), each walking on its own seeded numbers with its own
+one-minute candles. They are marked made up wherever they are named, they
+have no options and no depth, and adding them leaves the future's walk
+exactly as it was for a seed.
+
+- **Positions.** Open and closed positions from the in-memory Demo book
+  that the Demo order gate fills: instrument, side, lots and quantity,
+  average price, last price, day P&L and total P&L, with the totals (total,
+  day, unrealised, realised) and a small plot of the day P&L through the
+  session. The day P&L is the P&L made since the session opened, the
+  positions held then marked at the previous close. **Exit** on a row and
+  **Exit all** are Demo orders like any other: they go through the Demo
+  order gate, toast, sound and log as the Scalper's do. Clicking a row
+  shows its instrument on the widget's link colour.
+- **Orders.** Today's Demo orders, newest first, from the gate's journal:
+  time (IST), instrument, side, lots, price, filled or refused with the
+  gate's reason, and whether a button or a hotkey placed it. **All**,
+  **Filled** and **Refused** filter them. It only reads; nothing here
+  places, changes or cancels an order. The journal keeps the newest 5,000
+  orders in memory, like the book.
+- **Watchlists.** Tabs of watchlists (up to ten, each up to 50 symbols).
+  A new desk starts with **My watchlist** (the future and five made-up
+  stocks), **Options** (calls and puts near the money) and **RSI above
+  60**, a scan view. The **+** menu adds a watchlist or a scan view,
+  renames the open one and removes it; **Add symbol** offers the future,
+  the made-up stocks and calls and puts two strikes either side of the
+  money; each row has move up, move down and remove. Each row shows the
+  last price, the change and the change % from the previous close.
+  Clicking a row shows it on the widget's link colour. A **scan view**
+  lists the symbols (the future and the made-up stocks) that match a saved
+  scan now: every condition is evaluated with `flinttrade_core::scan` on
+  the closed one-minute candles (the newest 500), every condition must
+  hold, and the matches are in the scanner's order. It is worked out again
+  when a candle closes. Five scans come ready-made (RSI above 60, RSI below
+  40, fast EMA above slow, MACD above signal, volume spike).
+- **Heatmap.** One tile per symbol, all the same size, coloured by the
+  change from the previous close in the theme's up and down colours, in
+  seven steps (within 0.1%, up to 1%, up to 2%, beyond 2% either way), with
+  a legend. It shows the Demo market (the future and the made-up stocks)
+  or any watchlist, a scan view's matches included. Clicking a tile shows
+  it on the widget's link colour.
+- **News.** Demo has no news source and the desk makes up no headlines, so
+  the widget shows its topic tabs (All, Markets, Stocks, Commodities,
+  Other) and its linked-instrument filter over an empty state that says
+  news comes from a news feed in Practice and Live. There is no network
+  code; the frame and filters are ready for a feed.
 
 ## Scalper
 
@@ -420,13 +484,16 @@ The layouts (up to five, and which one is shown) are saved to
 
 The theme, text size, typefaces and link colour are saved to
 `desk-look.json`, and the idle-lock time, the Scalper hotkeys switch and the
-sounds switch to `desk-settings.json`, beside the layout file (beside the
-`--layout` file when that option is given), with the generated sounds in
-`desk-sounds`. `--reset-layout` starts from Scalper Zone alone and resets the
+sounds switch to `desk-settings.json`, and the watchlists and saved scans to
+`desk-watchlists.json`, beside the layout file (beside the `--layout` file
+when that option is given), with the generated sounds in `desk-sounds`. `--reset-layout` starts from Scalper Zone alone and resets the
 layouts only, not the theme. A layout file saved before Phase 7 (one layout,
 no list) opens as one layout named "My layout". A missing or unreadable file
 starts from the defaults, a damaged layout in the list is dropped, and an
-idle-lock time outside 1 to 120 minutes is brought back inside.
+idle-lock time outside 1 to 120 minutes is brought back inside. A missing
+watchlists file starts from the seeded watchlists; in a damaged one, a
+damaged watchlist, symbol or scan is dropped and the rest kept, and a file
+saved before scan views (no scans) gets the ready-made scans.
 
 ## Tests
 
@@ -438,7 +505,16 @@ price, whole lots, totals at least what is shown), each options widget's
 figures against the core's own functions and in en-IN words (including GEX,
 the flip and max pain held back when the unit is not known, the straddle's
 legs, synthetic future, IV and day P&L, and a thin book), the plots' axis
-steps and ranges, each widget's saved settings, Demo fills and profit and loss, the
+steps and ranges, each widget's saved settings, Demo fills and profit and loss, the tracking
+widgets' figures (positions' day and total P&L with Decimal, the totals,
+their order and the session plot; today's orders with the gate's reasons
+and the filters; watchlist editing within its limits, saving and loading,
+including a file saved before scan views and damaged entries; scan views
+evaluated with the core's conditions on the made-up candles and worked out
+again only when a candle closes; the heatmap's steps, colours and legend;
+and the news empty state with no headline), Exit and Exit all going only
+through the Demo order gate and every order (filled or refused) in its
+journal, the made-up stocks leaving the future's walk as it was, the
 theme-to-colour mapping and its contrast, saving and restoring the layouts
 (the five templates and their weights, a layout the dock can read, up to
 five layouts, a damaged entry dropped, and a layout file saved before

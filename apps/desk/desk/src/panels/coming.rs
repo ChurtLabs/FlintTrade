@@ -1,5 +1,5 @@
 //! The placeholder for a widget that is not built yet. A template that
-//! names one (positions, say) shows this in its place, and the layout
+//! names one (the calculator, say) shows this in its place, and the layout
 //! keeps it, so the widget appears there once it is built: a layout saved
 //! with a placeholder for a widget built since opens the widget itself.
 
@@ -122,8 +122,8 @@ mod tests {
     #[::core::prelude::v1::test]
     fn a_placeholder_names_its_widget() {
         assert_eq!(
-            saved_widget(Some(&json!({ "widget": "positions", "link": "blue" }))),
-            Some(WidgetKind::Positions)
+            saved_widget(Some(&json!({ "widget": "calculator", "link": "blue" }))),
+            Some(WidgetKind::Calculator)
         );
         // A built widget, an unknown one or none at all: no name.
         assert_eq!(saved_widget(Some(&json!({ "widget": "chart" }))), None);
@@ -137,6 +137,19 @@ mod tests {
             named_widget(Some(&json!({ "widget": "open_interest", "link": "blue" }))),
             Some(WidgetKind::OpenInterest)
         );
+        // Positions, orders, watchlists, news and the heatmap are built now,
+        // so a layout that kept their placeholders opens them.
+        for (code, kind) in [
+            ("positions", WidgetKind::Positions),
+            ("orders", WidgetKind::Orders),
+            ("watchlists", WidgetKind::Watchlists),
+            ("news", WidgetKind::News),
+            ("heatmap", WidgetKind::Heatmap),
+        ] {
+            let saved = json!({ "widget": code, "link": "green" });
+            assert_eq!(named_widget(Some(&saved)), Some(kind));
+            assert_eq!(saved_widget(Some(&saved)), None);
+        }
         assert_eq!(named_widget(Some(&json!({ "widget": "radar" }))), None);
         assert_eq!(saved_widget(Some(&json!({ "widget": "radar" }))), None);
         assert_eq!(saved_widget(Some(&Value::Null)), None);

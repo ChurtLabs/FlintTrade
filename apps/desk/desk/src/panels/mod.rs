@@ -5,9 +5,14 @@ pub mod chain;
 pub mod chart;
 pub mod coming;
 pub mod depth;
+pub mod heatmap;
+pub mod news;
 pub mod open_interest;
+pub mod orders;
+pub mod positions;
 pub mod scalper;
 pub mod straddle;
+pub mod watchlists;
 
 use std::sync::Arc;
 
@@ -24,26 +29,34 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use serde_json::Value;
 
-use crate::{instrument::LinkBus, look::Appearance, market::Market, widgets::WidgetKind};
+use crate::{
+    instrument::LinkBus, look::Appearance, market::Market, order_gate::Account,
+    watchlist::WatchStore, widgets::WidgetKind,
+};
 
-/// What the options widgets are built on.
+/// What the options and tracking widgets are built on.
 #[derive(Clone)]
-pub struct OptionsHandles {
+pub struct WidgetHandles {
     /// The made-up market.
     pub market: Entity<Market>,
+    /// The Demo account: its books and its order journal.
+    pub account: Entity<Account>,
     /// The look.
     pub appearance: Entity<Appearance>,
     /// The link colours.
     pub links: Entity<LinkBus>,
+    /// The watchlists.
+    pub watch: Entity<WatchStore>,
     /// Asks for the layout to be written.
     pub save: Entity<SaveRequest>,
 }
 
-/// The open interest, straddle or depth widget, restored from `saved` or
-/// new on `link`; `None` for any other kind.
-pub fn options_widget(
+/// The open interest, straddle, depth, positions, orders, watchlists, news
+/// or heatmap widget, restored from `saved` or new on `link`; `None` for
+/// any other kind.
+pub fn built_widget(
     kind: WidgetKind,
-    h: &OptionsHandles,
+    h: &WidgetHandles,
     saved: Option<&Value>,
     link: LinkColour,
     cx: &mut App,
@@ -59,6 +72,19 @@ pub fn options_widget(
         WidgetKind::Depth => panel_handle(cx.new(|cx| {
             depth::DepthPanel::new(h.market, h.appearance, h.links, h.save, saved, link, cx)
         })),
+        WidgetKind::Positions => {
+            panel_handle(cx.new(|cx| positions::PositionsPanel::new(&h, saved, link, cx)))
+        }
+        WidgetKind::Orders => {
+            panel_handle(cx.new(|cx| orders::OrdersPanel::new(&h, saved, link, cx)))
+        }
+        WidgetKind::Watchlists => {
+            panel_handle(cx.new(|cx| watchlists::WatchlistsPanel::new(&h, saved, link, cx)))
+        }
+        WidgetKind::News => panel_handle(cx.new(|cx| news::NewsPanel::new(&h, saved, link, cx))),
+        WidgetKind::Heatmap => {
+            panel_handle(cx.new(|cx| heatmap::HeatmapPanel::new(&h, saved, link, cx)))
+        }
         _ => return None,
     })
 }
@@ -137,6 +163,43 @@ pub fn link_menu(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[::core::prelude::v1::test]
+    fn the_tracking_widgets_place_orders_only_through_the_gate() {
+        let sources = [
+            ("positions", include_str!("positions.rs")),
+            ("orders", include_str!("orders.rs")),
+            ("watchlists", include_str!("watchlists.rs")),
+            ("heatmap", include_str!("heatmap.rs")),
+            ("news", include_str!("news.rs")),
+        ];
+        for (name, source) in sources {
+            // No widget fills a book, writes the account or names a mode
+            // itself, and none reaches for a network.
+            for banned in [
+                "demo_order_gate(",
+                ".fill(",
+                "account.update",
+                "Mode::",
+                "set_mode",
+                "http",
+                "TcpStream",
+                "reqwest",
+                "ureq",
+            ] {
+                assert!(!source.contains(banned), "{name} uses {banned}");
+            }
+        }
+        // Only the positions widget places orders, and only through the
+        // Demo order gate's submit: its Exit and Exit all.
+        let positions = sources[0].1;
+        assert_eq!(positions.matches("order_gate::submit(").count(), 2);
+        assert!(positions.contains("order_gate::submit(positions_view::exit(instrument)"));
+        assert!(positions.contains("order_gate::submit(positions_view::exit_all()"));
+        for (name, source) in &sources[1..] {
+            assert!(!source.contains("order_gate"), "{name} places orders");
+        }
+    }
 
     #[::core::prelude::v1::test]
     fn widgets_keep_their_own_link_colour() {
