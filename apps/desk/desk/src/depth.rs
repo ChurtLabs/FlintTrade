@@ -53,6 +53,7 @@ fn key(instrument: Instrument) -> u64 {
         Instrument::Future => 1,
         Instrument::Call { strike } => 2 + (u64::from(strike) << 2),
         Instrument::Put { strike } => 3 + (u64::from(strike) << 2),
+        Instrument::Stock { index } => 4 + (u64::from(index) << 2),
     }
 }
 

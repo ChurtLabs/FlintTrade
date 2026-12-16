@@ -1,8 +1,8 @@
 //! FlintTrade's native desk, in Demo.
 //!
 //! One window with a top bar over up to five saved layouts of widgets (the
-//! chart, the option chain and the Scalper; the rest are listed as coming),
-//! made from ready-made templates or widget by widget, and a Settings
+//! trading and tracking widgets; the utilities are listed as coming), made
+//! from ready-made templates or widget by widget, and a Settings
 //! window. It ships its
 //! own typefaces, Barlow and Geist Mono (see `assets/fonts/FONTS.md`). The market is
 //! made up and orders are simulated in memory. Nothing here touches a
@@ -19,6 +19,7 @@ mod depth_view;
 mod feed;
 mod fonts;
 mod gpu;
+mod heatmap_view;
 mod hotkeys;
 mod instrument;
 mod layouts;
@@ -26,12 +27,17 @@ mod lock;
 mod logbook;
 mod look;
 mod market;
+mod news_view;
 mod oi_book;
 mod oi_view;
 mod options;
 mod order_gate;
+mod orders_view;
 mod panels;
 mod pin;
+mod positions_view;
+mod quotes;
+mod scan_view;
 mod settings;
 mod settings_window;
 mod shortcuts;
@@ -40,6 +46,7 @@ mod stats;
 mod straddle_view;
 mod top_bar;
 mod tray;
+mod watchlist;
 mod widgets;
 mod workspace;
 

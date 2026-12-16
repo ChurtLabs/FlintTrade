@@ -42,7 +42,7 @@ use crate::{
     logbook,
     look::Appearance,
     panels::{
-        OptionsHandles, chain::ChainPanel, chart::ChartPanel, options_widget, scalper::ScalperPanel,
+        WidgetHandles, built_widget, chain::ChainPanel, chart::ChartPanel, scalper::ScalperPanel,
     },
     settings::LAYOUT_VERSION,
     sound::Cue,
@@ -338,13 +338,15 @@ impl Workspace {
                 ScalperPanel::new(m, acc, a, sv, st, continuous, None, link, window, cx)
             })),
             kind => {
-                let handles = OptionsHandles {
+                let handles = WidgetHandles {
                     market: m,
+                    account: acc,
                     appearance: a,
                     links: ln,
+                    watch: d.watch.clone(),
                     save: sv,
                 };
-                return options_widget(kind, &handles, None, link, cx);
+                return built_widget(kind, &handles, None, link, cx);
             }
         })
     }

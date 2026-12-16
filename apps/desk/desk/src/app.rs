@@ -37,11 +37,10 @@ use crate::{
     options::Options,
     order_gate::Account,
     panels::{
-        OptionsHandles, SaveRequest,
+        SaveRequest, WidgetHandles, built_widget,
         chain::{self, ChainPanel},
         chart::{self, ChartPanel},
         coming::{self, ComingPanel},
-        options_widget,
         scalper::{self, ScalperPanel},
     },
     settings::{self, Look, Prefs},
@@ -51,6 +50,7 @@ use crate::{
     stats::FrameStats,
     top_bar,
     tray::{self, Tray, TrayCommand},
+    watchlist::WatchStore,
     widgets::{COMING_PANEL, WidgetKind},
     workspace::Workspace,
 };
@@ -83,6 +83,9 @@ pub struct Desk {
     pub market: Entity<Market>,
     /// The Demo account.
     pub account: Entity<Account>,
+    /// The watchlists and saved scans, kept in their own file beside the
+    /// layout.
+    pub watch: Entity<WatchStore>,
     /// What each link colour follows.
     pub links: Entity<LinkBus>,
     /// The look and the day's result.
@@ -170,6 +173,7 @@ impl Desk {
         let today = top_bar::now().date();
         let market = cx.new(|cx| Market::new(options.seed, today, options.tick, cx));
         let account = cx.new(|_| Account::default());
+        let watch = cx.new(|_| WatchStore::new(&options.layout));
         let links = cx.new(|_| LinkBus {
             links: Links::default(),
         });
@@ -252,6 +256,7 @@ impl Desk {
             options,
             market,
             account,
+            watch,
             links,
             appearance,
             desk_lock,
@@ -542,6 +547,7 @@ impl Desk {
 fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
     let d = desk.read(cx);
     let continuous = d.options.continuous || d.options.bench.is_some();
+    let watch = d.watch.clone();
     let (m, a, st, sv, acc, ln) = (
         d.market.clone(),
         d.appearance.clone(),
@@ -600,22 +606,29 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
             }))
         });
     }
-    let handles = OptionsHandles {
+    let handles = WidgetHandles {
         market: m,
+        account: acc,
         appearance: a.clone(),
         links: ln,
+        watch,
         save: sv,
     };
     for kind in [
         WidgetKind::OpenInterest,
         WidgetKind::Straddle,
         WidgetKind::Depth,
+        WidgetKind::Positions,
+        WidgetKind::Orders,
+        WidgetKind::Watchlists,
+        WidgetKind::News,
+        WidgetKind::Heatmap,
     ] {
         let handles = handles.clone();
         register_panel(cx, kind.panel_name(), move |bcx, _, cx| {
             let saved = saved_of(&bcx.state().info);
             let link = handles.appearance.read(cx).look.link_colour;
-            options_widget(kind, &handles, saved.as_ref(), link, cx).unwrap_or_else(|| {
+            built_widget(kind, &handles, saved.as_ref(), link, cx).unwrap_or_else(|| {
                 let a = handles.appearance.clone();
                 panel_handle(cx.new(|cx| ComingPanel::new(a, saved.as_ref(), link, cx)))
             })
@@ -626,7 +639,7 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
         let saved = saved_of(&bcx.state().info);
         let link = a.read(cx).look.link_colour;
         if let Some(panel) = coming::named_widget(saved.as_ref())
-            .and_then(|kind| options_widget(kind, &handles, saved.as_ref(), link, cx))
+            .and_then(|kind| built_widget(kind, &handles, saved.as_ref(), link, cx))
         {
             return panel;
         }
