@@ -29,7 +29,9 @@
 //! ([`system`], through [`crate::engine`]): its health, order latency and
 //! audit log, read only. Brokers reads it too ([`brokers`]): the broker
 //! accounts, whether each is signed in, the brokers FlintTrade has adapters
-//! for and their rate limits, read only, with account ids masked.
+//! for and their rate limits, read only, with account ids masked. Data
+//! reads it too ([`data`]): the engine's stores and disk, tick capture, the
+//! local price store and the recorded datasets, read only.
 
 use flinttrade_ui::{
     colour::{self, hsla},
@@ -49,9 +51,11 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::FluentBuilder as _, *};
 
 mod brokers;
+mod data;
 mod system;
 
 use brokers::BrokersRead;
+use data::DataRead;
 use system::SystemForm;
 
 use crate::{
@@ -80,6 +84,8 @@ pub struct SettingsView {
     system: SystemForm,
     /// What the Brokers section read, and its reading loop.
     brokers: BrokersRead,
+    /// What the Data section read, and its reading loop.
+    data: DataRead,
     _subs: Vec<Subscription>,
 }
 
@@ -94,10 +100,12 @@ impl SettingsView {
             cx.observe(&desk, |this, _, cx| {
                 this.sync_system_poll(cx);
                 this.sync_brokers_poll(cx);
+                this.sync_data_poll(cx);
                 cx.notify();
             }),
             cx.observe(&engine, |this, _, cx| {
                 this.follow_brokers(cx);
+                this.follow_data(cx);
                 cx.notify();
             }),
             cx.observe(&appearance, |_, _, cx| cx.notify()),
@@ -113,10 +121,12 @@ impl SettingsView {
             focus,
             system: SystemForm::new(cx),
             brokers: BrokersRead::default(),
+            data: DataRead::default(),
             _subs: subs,
         };
         this.sync_system_poll(cx);
         this.sync_brokers_poll(cx);
+        this.sync_data_poll(cx);
         this
     }
 
@@ -133,6 +143,7 @@ impl SettingsView {
         });
         self.sync_system_poll(cx);
         self.sync_brokers_poll(cx);
+        self.sync_data_poll(cx);
         cx.notify();
     }
 
@@ -725,7 +736,7 @@ impl SettingsView {
             .child(engine_part(Section::Risk, cx))
     }
 
-    fn data(&self, cx: &App) -> impl IntoElement {
+    fn data_desk_files(&self, cx: &App) -> AnyElement {
         let theme = cx.theme();
         let layout = self.desk.read(cx).options.layout.clone();
         let files = settings_panel::desk_files(&layout);
@@ -749,17 +760,22 @@ impl SettingsView {
                             .child(path.display().to_string()),
                     )
             }));
-        v_flex()
-            .gap_4()
-            .child(field(
-                w::DESK_FILES,
-                v_flex()
-                    .gap_1p5()
-                    .child(list)
-                    .child(note(w::DESK_FILES_DETAIL, cx)),
-                cx,
-            ))
-            .child(engine_part(Section::Data, cx))
+        field(
+            w::DESK_FILES,
+            v_flex()
+                .gap_1p5()
+                .child(list)
+                .child(note(w::DESK_FILES_DETAIL, cx)),
+            cx,
+        )
+        .into_any_element()
+    }
+
+    /// The desk's own files, then what the engine keeps, read only.
+    fn data(&mut self, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let files = self.data_desk_files(cx);
+        let engine = self.data_section(cx);
+        v_flex().gap_4().child(files).child(engine)
     }
 
     fn about(&self, cx: &App) -> impl IntoElement {
