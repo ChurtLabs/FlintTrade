@@ -863,3 +863,102 @@ fn automation_refusals_are_told_apart() {
         "nothing more is asked once the session ends"
     );
 }
+
+#[test]
+fn practice_reads_the_sessions_mode_and_the_practice_account_and_writes_nothing() {
+    use flinttrade_core::codes::Mode;
+    use flinttrade_view::practice::{self, ModeReading};
+
+    let fake = Fake::start(vec![
+        recorded("operator_status"),
+        recorded("practice_funds"),
+        recorded("practice_positions"),
+        recorded("practice_orders"),
+        recorded("operator_status_live"),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let now = now_ist();
+    let status = client.operator_status(&session).expect("status");
+    let reading = ModeReading::of(&status, now);
+    assert_eq!(reading.claim, Some(Mode::Practice));
+    assert_eq!(practice::check(true, Some(&reading), now), Ok(()));
+    let snapshot = client.practice(&session, now).expect("practice");
+    let Part::Read(funds) = &snapshot.funds else {
+        panic!("funds: {:?}", snapshot.funds);
+    };
+    let Part::Read(positions) = &snapshot.positions else {
+        panic!("positions");
+    };
+    let Part::Read(orders) = &snapshot.orders else {
+        panic!("orders");
+    };
+    assert_eq!(positions.positions.len(), 1);
+    assert_eq!(orders.orders.len(), 3);
+    assert_eq!(practice::mtm(&funds.funds, positions).to_string(), "840.00");
+    // A Live session never reads as Practice.
+    let live = client.operator_status(&session).expect("status");
+    assert_eq!(
+        practice::check(true, Some(&ModeReading::of(&live, now)), now),
+        Err(practice::Blocked::NotPractice(Mode::Live))
+    );
+    let (seen, connections) = fake.finish();
+    assert_eq!(connections, 5);
+    let lines: Vec<&str> = seen
+        .iter()
+        .map(|r| r.lines().next().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        lines,
+        vec![
+            "GET /api/v1/operator/status HTTP/1.1",
+            "GET /v1/sandbox/funds HTTP/1.1",
+            "GET /v1/sandbox/positions HTTP/1.1",
+            "GET /v1/sandbox/orders HTTP/1.1",
+            "GET /api/v1/operator/status HTTP/1.1",
+        ],
+        "reads only, nothing written"
+    );
+    for request in &seen {
+        assert!(
+            request.contains("\r\nAuthorization: Bearer recorded-session\r\n"),
+            "{request}"
+        );
+        assert!(!request.contains("Content-Length: "), "no body sent");
+    }
+}
+
+#[test]
+fn an_unreadable_mode_never_reads_as_practice() {
+    let fake = Fake::start(vec![
+        recorded("operator_status_signed_out"),
+        Reply::Sized(503, r#"{"status":"error"}"#.to_owned()),
+        Reply::Sized(200, r#"{"status":"success","data":{}}"#.to_owned()),
+        Reply::Sized(
+            503,
+            r#"{"status":"error","message":"Data sandbox engine not configured."}"#.to_owned(),
+        ),
+        Reply::Sized(503, r#"{"status":"error"}"#.to_owned()),
+        Reply::Sized(503, r#"{"status":"error"}"#.to_owned()),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    assert_eq!(
+        client.operator_status(&session),
+        Err(LinkError::SessionEnded)
+    );
+    assert!(matches!(
+        client.operator_status(&session),
+        Err(LinkError::Unreadable(_))
+    ));
+    assert!(matches!(
+        client.operator_status(&session),
+        Err(LinkError::Unreadable(_))
+    ));
+    let snapshot = client.practice(&session, now_ist()).expect("practice");
+    assert_eq!(snapshot.funds, Part::NotOpen);
+    assert_eq!(snapshot.positions, Part::NotOpen);
+    assert_eq!(snapshot.orders, Part::NotOpen);
+    let (_, connections) = fake.finish();
+    assert_eq!(connections, 6);
+}

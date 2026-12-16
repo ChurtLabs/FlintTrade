@@ -81,7 +81,12 @@ impl PositionsPanel {
             track: Vec::new(),
             track_key: (u64::MAX, usize::MAX),
             focus: cx.focus_handle(),
-            _subs: vec![on_tick, on_account, on_look],
+            _subs: vec![
+                on_tick,
+                on_account,
+                on_look,
+                cx.observe(&h.practice, |_, _, cx| cx.notify()),
+            ],
         };
         panel.refresh(cx);
         panel
@@ -262,8 +267,8 @@ impl Panel for PositionsPanel {
     }
 }
 
-impl Render for PositionsPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+impl PositionsPanel {
+    fn render_demo(&mut self, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let numbers = numbers_family(cx);
         let v = self.view.clone();
@@ -422,5 +427,15 @@ impl Render for PositionsPanel {
                     .child(desk::POSITIONS_DETAIL),
             )
             .into_any_element()
+    }
+}
+
+impl Render for PositionsPanel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let practice = self.h.practice.clone();
+        if practice.read(cx).in_practice() {
+            return crate::practice_view::positions(practice.read(cx), cx);
+        }
+        self.render_demo(cx).into_any_element()
     }
 }

@@ -10,9 +10,9 @@
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_view::engine::{
     AccountStatusPage, ActionLogPage, Alive, Answer, AuditDay, AuthStatus, BrokerCatalogue,
-    DailyNote, DatasetCatalogue, Health, JobList, JournalPage, Latency, RateLimits, RunnerList,
-    ScanAlertList, SignedIn, StoreSummary, StrategyList, StrategyLog, TickStatus, VaultAccounts,
-    route,
+    DailyNote, DatasetCatalogue, Health, JobList, JournalPage, Latency, OperatorStatus,
+    PracticeFundsAnswer, PracticeOrders, PracticePositions, RateLimits, RunnerList, ScanAlertList,
+    SignedIn, StoreSummary, StrategyList, StrategyLog, TickStatus, VaultAccounts, route,
 };
 use serde::de::DeserializeOwned;
 use time::Date;
@@ -173,6 +173,20 @@ pub struct AutomationSnapshot {
     pub jobs: Part<JobList>,
     /// The scan alerts. Not open when their store is not.
     pub alerts: Part<ScanAlertList>,
+    /// When the desk read it.
+    pub read_at: IstDateTime,
+}
+
+/// The Practice account, read in one go. Each part is a read the React
+/// terminal makes in Practice; none places, changes or cancels an order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PracticeSnapshot {
+    /// Capital, margin and realised P&L.
+    pub funds: Part<PracticeFundsAnswer>,
+    /// The open positions.
+    pub positions: Part<PracticePositions>,
+    /// Today's orders.
+    pub orders: Part<PracticeOrders>,
     /// When the desk read it.
     pub read_at: IstDateTime,
 }
@@ -540,6 +554,37 @@ impl Client {
             runners: self.strategy_runners(session)?,
             jobs: self.scheduled_jobs(session)?,
             alerts: self.scan_alerts(session)?,
+            read_at: now,
+        })
+    }
+
+    /// The session's own status: the mode its signed claim carries, the
+    /// Live unlock and the engine's kill switch. Only a 200 is an answer;
+    /// anything else ends the read, so an unreadable status never reads as
+    /// Practice.
+    pub fn operator_status(&self, session: &Session) -> Result<OperatorStatus, LinkError> {
+        let answer = self
+            .get(route::OPERATOR_STATUS, Some(session.bearer.as_str()))
+            .map_err(link_failure)?;
+        match answer.status {
+            200 => read::<Answer<OperatorStatus>>(&answer, "operator status").map(|a| a.data),
+            401 => Err(LinkError::SessionEnded),
+            502 | 504 => Err(LinkError::NotRunning),
+            status => Err(unexpected("operator status", status)),
+        }
+    }
+
+    /// The Practice account: three reads of the engine's sandbox, nothing
+    /// written. Stops at the first failure that ends the link.
+    pub fn practice(
+        &self,
+        session: &Session,
+        now: IstDateTime,
+    ) -> Result<PracticeSnapshot, LinkError> {
+        Ok(PracticeSnapshot {
+            funds: self.part(route::PRACTICE_FUNDS, "practice funds", session)?,
+            positions: self.part(route::PRACTICE_POSITIONS, "practice positions", session)?,
+            orders: self.part(route::PRACTICE_ORDERS, "practice orders", session)?,
             read_at: now,
         })
     }

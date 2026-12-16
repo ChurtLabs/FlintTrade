@@ -7,7 +7,10 @@
 //! [`order_gate::Halt`]): while either is on the gate refuses new trades
 //! and still lets positions be closed. Exit all is a Demo order like any
 //! other and goes through [`order_gate::submit`]. Every safety notice stays
-//! on screen until it is closed. Practice and Live stay locked.
+//! on screen until it is closed. In Practice the breaker watches the
+//! Practice account's MTM, and a Practice card shows the account's figures
+//! and the engine's own kill switch ([`crate::practice_view`]). Live stays
+//! locked.
 
 use flinttrade_core::Decimal;
 use flinttrade_ui::widgets::numbers_family;
@@ -47,6 +50,7 @@ impl SafetyPanel {
             cx.observe(&h.market, |this, _, cx| this.refresh(cx)),
             cx.observe(&h.account, |this, _, cx| this.refresh(cx)),
             cx.observe(&h.appearance, |_, _, cx| cx.notify()),
+            cx.observe(&h.practice, |this, _, cx| this.refresh(cx)),
         ];
         let view = Self::read(h, cx);
         Self {
@@ -59,7 +63,10 @@ impl SafetyPanel {
 
     fn read(h: &WidgetHandles, cx: &App) -> SafetyView {
         let account = h.account.read(cx);
-        let mtm = order_gate::mtm(account, h.market.read(cx));
+        // In Practice the breaker watches the Practice account's MTM;
+        // before it is read there is no loss to show.
+        let mtm = order_gate::watched_mtm(account, h.market.read(cx), h.practice.read(cx))
+            .unwrap_or_default();
         safety_view::build(account, mtm, crate::top_bar::now())
     }
 
@@ -167,8 +174,8 @@ impl Panel for SafetyPanel {
     }
 }
 
-impl Render for SafetyPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+impl SafetyPanel {
+    fn render_demo(&mut self, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let numbers = numbers_family(cx);
         let v = self.view.clone();
@@ -282,5 +289,24 @@ impl Render for SafetyPanel {
                     .text_color(theme.muted_foreground)
                     .child(desk::SAFETY_DETAIL),
             )
+    }
+}
+
+impl Render for SafetyPanel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let practice = self.h.practice.clone();
+        if practice.read(cx).in_practice() {
+            return v_flex()
+                .size_full()
+                .child(
+                    div()
+                        .flex_none()
+                        .p_2()
+                        .child(crate::practice_view::safety_card(practice.read(cx), cx)),
+                )
+                .child(div().flex_1().min_h_0().child(self.render_demo(cx)))
+                .into_any_element();
+        }
+        self.render_demo(cx).into_any_element()
     }
 }

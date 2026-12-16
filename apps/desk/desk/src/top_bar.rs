@@ -1,5 +1,6 @@
-//! The top bar: the app's name, the Mode chip (always Demo here), the Live
-//! lock, whether the market is open, the feed and the IST clock, with the
+//! The top bar: the app's name, the Mode chip (Demo or Practice; its menu
+//! switches between them and shows Live locked, see [`crate::practice`]),
+//! the Live lock, whether the market is open, the feed and the IST clock, with the
 //! View menu (a quick theme pick, Settings, Lock and Quit) and, at the right
 //! end, the profile menu: the round button with the display name's first
 //! letter, which opens the name with the mode and Live lock, Theme and Size
@@ -10,16 +11,14 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use flinttrade_core::codes::Mode;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::session::{Calendar, Instrument, Venue, is_market_open};
-use flinttrade_ui::{
-    colour,
-    widgets::{Chip, numbers_family},
-};
+use flinttrade_ui::{colour, widgets::numbers_family};
 use flinttrade_view::{
     model::{Feed, TopBar},
     theme::{DayResult, TextSize, ThemeId, palette},
-    words::{self, automation, desk, journal, settings as w},
+    words::{self, automation, desk, journal, practice as practice_words, settings as w},
 };
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _,
@@ -35,8 +34,8 @@ use gpui_kit::{prelude::FluentBuilder as _, *};
 
 use crate::{
     app::Desk,
-    demo::MODE,
-    notices,
+    notices::{self, Event, Tone},
+    practice::PracticeDesk,
     settings::Look,
     settings_panel::{self, Section},
     settings_window::avatar,
@@ -76,12 +75,66 @@ pub fn now() -> IstDateTime {
         .unwrap_or_else(|| IstDateTime::from_offset(time::OffsetDateTime::UNIX_EPOCH))
 }
 
-/// The top bar's words at `at`: Demo, simulated prices, and whether NSE
-/// futures and options are open then.
+/// The top bar's words at `at` with the desk in `mode` (Demo or Practice):
+/// Live locked, simulated prices, and whether NSE futures and options are
+/// open then. In Practice the chip's tooltip says what the desk does there.
 #[must_use]
-pub fn model(at: IstDateTime) -> TopBar {
+pub fn model(mode: Mode, at: IstDateTime) -> TopBar {
     let open = is_market_open(&Calendar::default(), Venue::Nfo, at, &Instrument::SEGMENT);
-    TopBar::new(MODE, LIVE_OPEN, open, Feed::Simulated, at)
+    let mut bar = TopBar::new(mode, LIVE_OPEN, open, Feed::Simulated, at);
+    if mode == Mode::Practice {
+        practice_words::CHIP_DETAIL.clone_into(&mut bar.mode_detail);
+    }
+    bar
+}
+
+/// The Mode chip's menu: Demo, Practice (open only when the engine has
+/// confirmed a Practice session), and Live, always locked.
+fn mode_menu(
+    menu: gpui_kit::component::menu::PopupMenu,
+    practice: &Entity<PracticeDesk>,
+    cx: &App,
+) -> gpui_kit::component::menu::PopupMenu {
+    let p = practice.read(cx);
+    let current = p.mode();
+    let check = p.check(crate::engine::now_ist(), cx);
+    let pick = |mode: Mode| {
+        let practice = practice.clone();
+        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+            let result = practice.update(cx, |p, cx| p.choose(mode, cx));
+            if let Err(why) = result {
+                notices::announce(
+                    &Event::new(
+                        flinttrade_store::notices::Category::Safety,
+                        Tone::Warning,
+                        practice_words::NOT_CHOSEN,
+                        why.words(),
+                    ),
+                    Some(window),
+                    cx,
+                );
+            }
+        }
+    };
+    let mut menu = menu
+        .label(practice_words::MODE_MENU)
+        .item(
+            PopupMenuItem::new(words::mode(Mode::Demo))
+                .checked(current == Mode::Demo)
+                .on_click(pick(Mode::Demo)),
+        )
+        .item(
+            PopupMenuItem::new(words::mode(Mode::Practice))
+                .checked(current == Mode::Practice)
+                .disabled(check.is_err() && current != Mode::Practice)
+                .on_click(pick(Mode::Practice)),
+        );
+    if let Err(why) = check {
+        menu = menu.label(why.words());
+    }
+    menu.separator()
+        .item(PopupMenuItem::new(practice_words::LIVE_LOCKED_ITEM).disabled(true))
+        .label(practice_words::LIVE_LOCKED_DETAIL)
 }
 
 /// The top bar.
@@ -111,19 +164,22 @@ impl TopBarView {
         let on_desk = cx.observe(&desk, |_, _, cx| cx.notify());
         let log = desk.read(cx).notices.clone();
         let on_notices = cx.observe(&log, |_, _, cx| cx.notify());
+        let practice = desk.read(cx).practice.clone();
+        let on_practice = cx.observe(&practice, |_, _, cx| cx.notify());
         Self {
             desk,
             profile_list: None,
             _clock: clock,
-            _subs: vec![on_lock, on_desk, on_notices],
+            _subs: vec![on_lock, on_desk, on_notices, on_practice],
         }
     }
 }
 
 impl Render for TopBarView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let bar = model(now());
         let d = self.desk.read(cx);
+        let practice = d.practice.clone();
+        let bar = model(practice.read(cx).mode(), now());
         let appearance = *d.appearance.read(cx);
         let slow_gpu = d.gpu.as_ref().is_some_and(crate::gpu::GpuCheck::is_slow);
         let page = colour::background(appearance.palette().page);
@@ -157,13 +213,12 @@ impl Render for TopBarView {
                     .child(desk::APP_NAME),
             )
             .child(
-                Chip::new(
-                    "mode-chip",
-                    bar.mode,
-                    theme.warning,
-                    theme.warning_foreground,
-                )
-                .tooltip(bar.mode_detail),
+                Button::new("mode-chip")
+                    .label(bar.mode)
+                    .xsmall()
+                    .warning()
+                    .tooltip(bar.mode_detail)
+                    .dropdown_menu(move |menu, _, cx| mode_menu(menu, &practice, cx)),
             )
             .child(quiet(bar.live_lock))
             .child(quiet(bar.market))
@@ -677,21 +732,35 @@ mod tests {
     #[::core::prelude::v1::test]
     fn the_bar_always_reads_demo_and_live_locked() {
         for moment in [at(14, 10, 0), at(14, 20, 0), at(13, 10, 0)] {
-            let bar = model(moment);
+            let bar = model(Mode::Demo, moment);
             assert_eq!(bar.mode, "Demo");
             assert_eq!(bar.live_lock, words::top_bar::LIVE_LOCKED);
             assert_eq!(bar.feed, words::top_bar::FEED_SIMULATED);
+            // Practice reads Practice, and Live stays locked.
+            let bar = model(Mode::Practice, moment);
+            assert_eq!(bar.mode, "Practice");
+            assert_eq!(bar.mode_detail, practice_words::CHIP_DETAIL);
+            assert_eq!(bar.live_lock, words::top_bar::LIVE_LOCKED);
         }
-        assert_eq!(model(at(14, 9, 5)).clock, "09:05:00 IST");
+        assert_eq!(model(Mode::Demo, at(14, 9, 5)).clock, "09:05:00 IST");
     }
 
     #[::core::prelude::v1::test]
     fn the_market_follows_nse_hours() {
         // Monday 14 December 2026.
-        assert_eq!(model(at(14, 10, 0)).market, words::top_bar::MARKET_OPEN);
-        assert_eq!(model(at(14, 20, 0)).market, words::top_bar::MARKET_CLOSED);
+        assert_eq!(
+            model(Mode::Demo, at(14, 10, 0)).market,
+            words::top_bar::MARKET_OPEN
+        );
+        assert_eq!(
+            model(Mode::Demo, at(14, 20, 0)).market,
+            words::top_bar::MARKET_CLOSED
+        );
         // Sunday.
-        assert_eq!(model(at(13, 10, 0)).market, words::top_bar::MARKET_CLOSED);
+        assert_eq!(
+            model(Mode::Demo, at(13, 10, 0)).market,
+            words::top_bar::MARKET_CLOSED
+        );
     }
 
     #[::core::prelude::v1::test]

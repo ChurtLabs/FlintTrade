@@ -3358,6 +3358,137 @@ pub fn minutes(count: u16) -> String {
     format!("{} {unit}", crate::en_in::quantity(i64::from(count)))
 }
 
+/// Words for Practice on the desk: the Mode chip's menu, why Practice
+/// cannot be chosen, and the Practice book.
+pub mod practice {
+    /// The Mode chip's menu heading.
+    pub const MODE_MENU: &str = "Mode";
+    /// The Mode chip's tooltip in Practice.
+    pub const CHIP_DETAIL: &str = "Practice: the Positions, Orders and Safety widgets read the \
+        engine's Practice account. Practice orders are not sent from the desk.";
+    /// A notice's heading when Practice could not be chosen.
+    pub const NOT_CHOSEN: &str = "Still in Demo";
+    /// The Live item, which stays locked.
+    pub const LIVE_LOCKED_ITEM: &str = "Live (locked)";
+    /// Under the Mode menu: what the Live lock means here.
+    pub const LIVE_LOCKED_DETAIL: &str = "Live stays locked on this desk.";
+
+    // Why Practice cannot be chosen, or why the desk left it.
+    /// Not signed in to the engine.
+    pub const BLOCKED_SIGNED_OUT: &str =
+        "Sign in to the engine in Settings, under System, to use Practice.";
+    /// Signed in, but the session's mode has not been read yet.
+    pub const BLOCKED_NOT_READ: &str = "Checking the engine's mode. Try again in a moment.";
+    /// The last reading of the session's mode is too old.
+    pub const BLOCKED_STALE: &str =
+        "The engine's mode has not been confirmed in the last 30 seconds.";
+    /// The engine could not say which mode the session is in.
+    pub const BLOCKED_UNKNOWN: &str = "The engine could not confirm the session's mode.";
+    /// The session is in Live.
+    pub const BLOCKED_LIVE: &str = "The engine reports this session as Live, not Practice.";
+    /// The session is example data.
+    pub const BLOCKED_EXAMPLE: &str =
+        "The engine reports this session as example data, not Practice.";
+
+    /// The notice heading when the desk leaves Practice by itself.
+    pub const LEFT_PRACTICE: &str = "Back in Demo";
+    /// The notice heading when the desk enters Practice.
+    pub const ENTERED_PRACTICE: &str = "Practice";
+    /// The notice text on entering Practice.
+    pub const ENTERED_PRACTICE_DETAIL: &str = "The Positions, Orders and Safety widgets \
+        now read the engine's Practice account. Practice orders are not sent from the desk.";
+
+    // Orders in Practice.
+    /// A toast's heading for a Practice order that was refused.
+    pub const ORDER_NOT_PLACED: &str = "Practice order not placed";
+    /// Refused: the desk has no engine route it may place a Practice order on.
+    pub const REFUSED_NOT_SENT: &str = "Practice orders are not sent from the desk yet. \
+        Nothing was sent. Place Practice orders in the terminal, or switch to Demo.";
+    /// Refused: the lots are outside 1 to 500.
+    pub const REFUSED_LOTS: &str = "Lots must be from 1 to 500. Nothing was sent.";
+
+    /// What the scalper, the option chain and the basket say in Practice.
+    pub const DEMO_ONLY: &str = "Demo only. Prices here are made up, and Practice orders \
+        are not sent from the desk.";
+
+    // The Practice book.
+    /// The Positions widget's heading in Practice.
+    pub const POSITIONS: &str = "Practice positions";
+    /// The Orders widget's heading in Practice.
+    pub const ORDERS: &str = "Practice orders today";
+    /// No open Practice position.
+    pub const NO_POSITIONS: &str = "No open Practice positions.";
+    /// No Practice order today.
+    pub const NO_ORDERS: &str = "No Practice orders today.";
+    /// The Practice book has not been read yet.
+    pub const NOT_READ: &str = "Reading the Practice account…";
+    /// The engine runs no Practice sandbox.
+    pub const NOT_OPEN: &str = "The engine's Practice account is not open.";
+    /// The session may not read the Practice account.
+    pub const NOT_ALLOWED: &str = "This session may not read the Practice account.";
+    /// A position that came back from a Practice backup.
+    pub const RESTORED: &str = "Restored";
+    /// A position whose expiry has passed.
+    pub const EXPIRED: &str = "Expired";
+    /// When the book was read: `Read at 10:30:08 IST`.
+    #[must_use]
+    pub fn read_at(clock: &str) -> String {
+        format!("Read at {clock}")
+    }
+
+    // Column and line labels.
+    /// Column: the symbol.
+    pub const SYMBOL: &str = "Symbol";
+    /// Column: the product.
+    pub const PRODUCT: &str = "Product";
+    /// Column: net units.
+    pub const NET: &str = "Net qty";
+    /// Column: the average price.
+    pub const AVERAGE: &str = "Avg";
+    /// Column: booked P&L.
+    pub const REALISED: &str = "Realised";
+    /// Column: open P&L.
+    pub const OPEN_PNL: &str = "Open P&L";
+    /// Column: when an order was placed.
+    pub const TIME: &str = "Time";
+    /// Column: buy or sell.
+    pub const SIDE: &str = "Side";
+    /// Column: units ordered.
+    pub const QTY: &str = "Qty";
+    /// Column: the order type.
+    pub const TYPE: &str = "Type";
+    /// Column: the limit price.
+    pub const PRICE: &str = "Price";
+    /// Column: the order's status.
+    pub const STATUS: &str = "Status";
+    /// Column: the average fill price.
+    pub const FILLED_AT: &str = "Filled at";
+    /// A market order's price.
+    pub const MARKET: &str = "MARKET";
+    /// Line: capital free for new orders.
+    pub const AVAILABLE: &str = "Available";
+    /// Line: margin blocked.
+    pub const USED_MARGIN: &str = "Used margin";
+    /// Line: realised P&L since the last Practice reset.
+    pub const BOOKED: &str = "Realised P&L";
+    /// Line: open P&L at the last marks.
+    pub const OPEN: &str = "Open P&L";
+    /// Line: the Practice MTM the breaker watches.
+    pub const MTM: &str = "Practice MTM";
+    /// Line: the engine's own kill switch.
+    pub const ENGINE_KILL_SWITCH: &str = "Engine kill switch";
+    /// The engine's kill switch is on.
+    pub const ENGINE_KILL_SWITCH_ON: &str = "On";
+    /// The engine's kill switch is off.
+    pub const ENGINE_KILL_SWITCH_OFF: &str = "Off";
+    /// The engine could not read its kill switch.
+    pub const ENGINE_KILL_SWITCH_UNKNOWN: &str = "Unknown";
+    /// What the safety widget says in Practice.
+    pub const SAFETY_DETAIL: &str = "Practice: the desk's kill switch and MTM breaker \
+        refuse new orders before anything is looked at; the breaker watches the Practice \
+        account's realised and open P&L. The engine's own kill switch is shown as it reports it.";
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

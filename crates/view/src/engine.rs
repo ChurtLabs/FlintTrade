@@ -121,6 +121,22 @@ pub mod route {
     /// The events one page of [`AUDIT_EVENTS`] holds.
     pub const AUDIT_PAGE: u32 = 50;
 
+    /// The session's own status: the mode its signed claim carries, whether
+    /// Live is unlocked on it, and the engine's kill switch, among other
+    /// sections a client does not read. Needs a session. The same claim the
+    /// order routes read, so it is how a client knows the session is
+    /// Practice. Changes nothing.
+    pub const OPERATOR_STATUS: &str = "/api/v1/operator/status";
+    /// The Practice account's funds: capital, margin, realised P&L. Needs a
+    /// session; answers 503 when the engine runs no Practice sandbox. Reads
+    /// the sandbox only, never a broker account.
+    pub const PRACTICE_FUNDS: &str = "/v1/sandbox/funds";
+    /// The open Practice positions. Needs a session; 503 as above.
+    pub const PRACTICE_POSITIONS: &str = "/v1/sandbox/positions";
+    /// Today's Practice orders (IST), newest first. Needs a session; 503 as
+    /// above.
+    pub const PRACTICE_ORDERS: &str = "/v1/sandbox/orders";
+
     /// [`JOURNAL_FILLS`] for the IST days `start` to `end`, both included,
     /// for one strategy when given, at most [`JOURNAL_LIMIT`] fills.
     #[must_use]
@@ -1389,4 +1405,161 @@ pub enum ScanLevel {
     One(f64),
     /// A low and a high.
     Range([f64; 2]),
+}
+
+/// One section of [`OperatorStatus`]: `{"status": "ok", "value": ...}`, or
+/// `{"status": "unknown", "reason": ...}` when the engine could not read it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatusSection<T> {
+    /// `ok`, or `unknown`.
+    pub status: String,
+    /// The value, when `ok`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<T>,
+    /// Why it is unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+impl<T> StatusSection<T> {
+    /// The value, only when the section says `ok`.
+    #[must_use]
+    pub fn known(&self) -> Option<&T> {
+        if self.status == "ok" {
+            self.value.as_ref()
+        } else {
+            None
+        }
+    }
+}
+
+/// [`OperatorStatus`]'s kill switch: `{"status": "ok", "active": ...,
+/// "reason": ...}`, or unknown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KillSwitchSection {
+    /// `ok`, or `unknown`.
+    pub status: String,
+    /// Whether the engine's kill switch is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active: Option<bool>,
+    /// Why it was turned on, or why the section is unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// [`route::OPERATOR_STATUS`]'s data, the parts a client reads. The broker,
+/// dispatch, decision-model, session and strategy sections are not read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OperatorStatus {
+    /// The session's signed mode claim: `practice`, `live` or `explore`.
+    pub mode: StatusSection<String>,
+    /// Whether the session's claim unlocks Live.
+    pub live_unlocked: StatusSection<bool>,
+    /// The engine's own kill switch.
+    pub kill_switch: KillSwitchSection,
+}
+
+/// [`route::PRACTICE_FUNDS`]'s data.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PracticeFundsAnswer {
+    /// The Practice account's funds.
+    pub funds: PracticeFunds,
+}
+
+/// The Practice account's funds, in rupees. Floats on the wire; a client
+/// reads each exactly into a decimal before it shows or adds one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PracticeFunds {
+    /// The capital the account started with.
+    pub starting_capital: f64,
+    /// Margin blocked by open positions and pending orders.
+    pub used_margin: f64,
+    /// Realised P&L since the account was last reset.
+    pub realized_pnl: f64,
+    /// Capital left after blocked margin.
+    pub available_balance: f64,
+    /// The ledger: starting capital plus realised P&L.
+    pub current_balance: f64,
+    /// The ledger with open option premium and equity applied.
+    pub ledger_balance: f64,
+    /// Whether futures MTM is settled into the ledger (never, in Practice).
+    pub futures_mtm_in_ledger: bool,
+    /// Charges estimated on the Practice fills.
+    pub estimated_charges: f64,
+    /// The ledger with open P&L added.
+    pub total_equity: f64,
+}
+
+/// [`route::PRACTICE_POSITIONS`]'s data.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PracticePositions {
+    /// The open positions, most recently changed first.
+    pub positions: Vec<PracticePosition>,
+}
+
+/// One open Practice position. The engine's spellings `realized_pnl` and
+/// `unrealized_pnl`, kept for older readers, are not read.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PracticePosition {
+    /// The symbol as the exchange writes it.
+    pub symbol: String,
+    /// The exchange segment.
+    pub exchange: String,
+    /// The product: MIS, NRML, CNC.
+    pub product: String,
+    /// Units held: positive long, negative short.
+    pub net_qty: i64,
+    /// The average price of the open units.
+    pub avg_price: f64,
+    /// P&L booked on this contract.
+    pub realised_pnl: f64,
+    /// P&L on the open units at the last mark.
+    pub unrealised_pnl: f64,
+    /// When it last changed (RFC 3339, UTC).
+    pub updated_at: String,
+    /// Whether it came back from a Practice backup.
+    #[serde(default)]
+    pub restored: bool,
+    /// The option's or future's expiry day, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expiry_date: Option<String>,
+    /// Whether that expiry has passed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expired: Option<bool>,
+}
+
+/// [`route::PRACTICE_ORDERS`]'s data.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PracticeOrders {
+    /// Today's orders (IST), newest first.
+    pub orders: Vec<PracticeOrder>,
+}
+
+/// One Practice order. Its id is the sandbox's own and is not shown.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PracticeOrder {
+    /// The symbol as the exchange writes it.
+    pub symbol: String,
+    /// The exchange segment.
+    pub exchange: String,
+    /// BUY or SELL.
+    pub action: String,
+    /// Units ordered.
+    pub quantity: i64,
+    /// The limit price; 0 for a market order.
+    pub price: f64,
+    /// MARKET, LIMIT, SL or SL-M.
+    pub order_type: String,
+    /// The product.
+    pub product: String,
+    /// PENDING, COMPLETE, CANCELLED or REJECTED.
+    pub status: String,
+    /// Units filled.
+    #[serde(default)]
+    pub filled_qty: i64,
+    /// The average fill price, once filled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avg_fill_px: Option<f64>,
+    /// When it was placed (RFC 3339, UTC).
+    pub created_at: String,
 }

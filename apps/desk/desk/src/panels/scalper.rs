@@ -630,8 +630,8 @@ impl Panel for ScalperPanel {
     }
 }
 
-impl Render for ScalperPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+impl ScalperPanel {
+    fn render_demo(&mut self, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let feed = &self.market.read(cx).feed;
         let spot_price = decimal(feed.ltp);
         let expiry = en_in::date_time(feed.expiry);
@@ -715,6 +715,24 @@ impl Render for ScalperPanel {
                     .text_color(theme.muted_foreground)
                     .child(desk::DEMO_FILLS_NOTE),
             )
+    }
+}
+
+impl Render for ScalperPanel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let practice =
+            crate::practice::PracticeDesk::global(cx).is_some_and(|p| p.read(cx).in_practice());
+        if practice {
+            return v_flex()
+                .size_full()
+                .child(crate::practice_view::banner(
+                    flinttrade_view::words::practice::DEMO_ONLY,
+                    cx,
+                ))
+                .child(div().flex_1().min_h_0().child(self.render_demo(cx)))
+                .into_any_element();
+        }
+        self.render_demo(cx).into_any_element()
     }
 }
 

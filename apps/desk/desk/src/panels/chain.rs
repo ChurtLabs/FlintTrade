@@ -137,7 +137,11 @@ impl ChainPanel {
             expiries,
             view,
             focus: cx.focus_handle(),
-            _subs: vec![on_tick, on_look],
+            _subs: vec![
+                on_tick,
+                on_look,
+                cx.observe(&h.practice, |_, _, cx| cx.notify()),
+            ],
         }
     }
 
@@ -652,8 +656,8 @@ impl Panel for ChainPanel {
         })
     }
 }
-impl Render for ChainPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+impl ChainPanel {
+    fn render_demo(&mut self, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let atm_iv = self.view.atm_iv().map_or_else(
             || desk::NO_IV.to_owned(),
             |v| chain_view::iv_text(Iv::Value(v)),
@@ -686,6 +690,23 @@ impl Render for ChainPanel {
                 d.child(super::foot_note(desk::LATER_EXPIRY_NOTE, cx))
             })
             .child(super::foot_note(desk::CHAIN_DETAIL, cx))
+    }
+}
+
+impl Render for ChainPanel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let practice = self.h.practice.read(cx).in_practice();
+        if practice {
+            return v_flex()
+                .size_full()
+                .child(crate::practice_view::banner(
+                    flinttrade_view::words::practice::DEMO_ONLY,
+                    cx,
+                ))
+                .child(div().flex_1().min_h_0().child(self.render_demo(cx)))
+                .into_any_element();
+        }
+        self.render_demo(cx).into_any_element()
     }
 }
 

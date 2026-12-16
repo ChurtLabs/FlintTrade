@@ -830,6 +830,69 @@ def _record_automation(app: Any, client: Any, bearer: dict[str, str], frozen: ty
         app.config[name] = value
 
 
+# The Practice fills the recording places straight into the throwaway
+# workspace's own sandbox, as the sandbox's tests do: a put bought and
+# held, and a call bought and sold. Prices are fixed, so every figure the
+# routes work out is the same on every run. No order route is called.
+_PRACTICE_FILLS: tuple[tuple[str, str, str, int, str, float], ...] = (
+    ("NIFTY29DEC2623900PE", "NFO", "BUY", 75, "LIMIT", 98.40),
+    ("NIFTY29DEC2624000CE", "NFO", "BUY", 75, "LIMIT", 112.35),
+    ("NIFTY29DEC2624000CE", "NFO", "SELL", 75, "LIMIT", 131.80),
+)
+
+
+def _record_practice(app: Any, client: Any, bearer: dict[str, str], username: str) -> None:
+    """The routes the desk reads in Practice: the session's mode and the Practice book."""
+    import uuid  # noqa: PLC0415
+
+    from flinttrade_core import operator_status  # noqa: PLC0415
+    from flinttrade_core.auth_routes import _create_token  # noqa: PLC0415
+    from flinttrade_data import sandbox_engine  # noqa: PLC0415
+
+    # The operator status reads the market session at its own clock.
+    with patch.object(operator_status, "_now", lambda: START):
+        _record("operator_status", client.get("/api/v1/operator/status", headers=bearer))
+        _record("operator_status_signed_out", client.get("/api/v1/operator/status"))
+        # Sessions with other claims, minted by the throwaway app's own
+        # signing key: what the desk must never take for Practice.
+        for claim, unlocked in (("live", True), ("explore", False)):
+            other = _create_token(username, mode=claim, live_mode_unlocked=unlocked)
+            _record(
+                f"operator_status_{claim}",
+                client.get("/api/v1/operator/status", headers={"Authorization": f"Bearer {other}"}),
+            )
+
+    sandbox = app.config["DATA_SANDBOX_ENGINE"]
+    _record("practice_funds_empty", client.get("/v1/sandbox/funds", headers=bearer))
+    _record("practice_positions_empty", client.get("/v1/sandbox/positions", headers=bearer))
+    _record("practice_orders_empty", client.get("/v1/sandbox/orders", headers=bearer))
+
+    # Fixed order ids and times: 16 Dec 2026 from 10:40 IST, a minute a fill.
+    ids = iter(range(1, 100))
+    moments = iter(range(0, 6_000, 60))
+    base = START.timestamp() + 600
+    stamps = SimpleNamespace(time=lambda: base + next(moments))
+    with ExitStack() as stack:
+        stack.enter_context(patch.object(sandbox_engine, "time", stamps))
+        stack.enter_context(
+            patch.object(sandbox_engine, "uuid", SimpleNamespace(uuid4=lambda: uuid.UUID(int=next(ids))))
+        )
+        stack.enter_context(patch.object(sandbox_engine, "_practice_today", lambda: START.date()))
+        stack.enter_context(patch.object(sandbox_engine, "datetime", _frozen_datetime(_Clock())))
+        for symbol, exchange, side, quantity, kind, price in _PRACTICE_FILLS:
+            placed = sandbox.place_order(
+                symbol, exchange, side, quantity, price, "NRML", order_type=kind, fill_price=price
+            )
+            if placed["status"] != "COMPLETE":
+                raise SystemExit(f"practice fill refused: {placed}")
+        # The held put marked at a fixed price, as a live tick marks it.
+        with sandbox._lock:
+            sandbox._mark_position("NFO", "NIFTY29DEC2623900PE", 90.15)
+        _record("practice_funds", client.get("/v1/sandbox/funds", headers=bearer))
+        _record("practice_positions", client.get("/v1/sandbox/positions", headers=bearer))
+        _record("practice_orders", client.get("/v1/sandbox/orders", headers=bearer))
+
+
 def main() -> None:
     work = Path(tempfile.mkdtemp(prefix="engine-routes-"))
     os.environ["FLINTTRADE_WORKSPACE_DIR"] = str(work / "workspace")
@@ -950,6 +1013,7 @@ def main() -> None:
         _record_brokers(app, client, bearer)
         _record_data(app, client, bearer, service)
         _record_automation(app, client, bearer, frozen, work)
+        _record_practice(app, client, bearer, ACCOUNT_NAME)
 
         _record("sign_out", client.post("/v1/auth/logout", json={}, headers={**json_headers, **bearer}))
         _record("session_ended", client.get("/api/v1/health", headers=bearer))
