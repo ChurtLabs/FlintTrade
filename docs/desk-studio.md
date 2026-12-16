@@ -215,8 +215,21 @@ says so and shows nothing read.
 - **Decision model**, read on every refresh and every 30 seconds from
   `GET /api/v1/ping`: the Practice model's state, the Live model's state,
   whether a Live qualification record exists (**On record** or **None**), the
-  engine's reason when a model is not ready, and when it was read. Live stays
-  locked whatever this shows.
+  engine's reason when a model is not ready, and when it was read. Under it,
+  **Live qualification** from `GET /api/v1/backtest/evaluation/live-qualification`:
+  whether a qualification suite is set up, its cases and how long a record
+  counts, the record held (**Qualified**, **Did not qualify** or **None
+  held**) with the cases it ran, its model and policy revisions, and
+  **Counts until** in IST or **Ran out**. The engine reads this record
+  without checking it again; whether Live is admitted now is ping's line.
+  Live stays locked whatever this shows.
+- **Runs**, from `GET /api/v1/backtest/experiments?limit=20&offset=`: the
+  model runs this session may read, newest first, 20 at a time with **More**
+  for the next 20. Each row gives the model (or the strategy, for a plain
+  backtest) and role, what made it, the instrument and bar interval, the
+  days, the starting capital in rupees with Indian grouping, the data and
+  its provenance, the trial count and the newest trial's state. **Show** on
+  a row reads it in full below, as typing its id does.
 - **Model run**, read by its exact id from
   `GET /api/v1/backtest/experiments/<id>`, then each of its trials (at most 12)
   from `GET /api/v1/backtest/trials/<id>`. The run's model, role, maker,
@@ -224,27 +237,45 @@ says so and shows nothing read.
   (held out, graded) side by side: state, whether it qualifies, each figure the
   engine gave, the suite, the receipt and the engine's reason. Rupees and
   percentages are worked from the engine's own decimal text.
-- **ONNX copy and manifest**: always **Not checked**. Training writes
-  `<name>.onnx` and `<name>.manifest.json` beside a saved model, but no engine
-  route says whether they are there.
+- **Adoptions**, from `GET /api/v1/backtest/adoptions?limit=20&offset=`: the
+  adoptions this session may read, newest first, 20 at a time with **More**.
+  Each row gives the model and the run it binds, what was asked, the
+  generation expected, the last step, the engine's reason and the outcome.
+  **Show** reads it in full below.
 - **Adoption**, read by its exact id from `GET /api/v1/backtest/adoptions/<id>`:
   the candidate, role, kind, run, outcome and step, the model before and after,
   the model adopted for Practice when the adoption bound one, and the
   qualification evidence it rested on (qualified, independent, policy, receipt
   and valid until, in IST).
+- **Model files**, from `GET /api/v1/backtest/evaluation/model-files`: each
+  saved model and retrained signal bundle in the engine's model folders, by
+  file name, with when it was written (IST) and how many are ready. Each is
+  **Ready** (the ONNX copy and a manifest that matches it, with the model's
+  kind, feature count and labels), **Missing ONNX copy**, **Missing
+  manifest** or **Manifest does not match**, with the engine's reason in
+  words: a different model's name, a model kind it does not export, an input
+  or output that differs from the export, an ONNX copy changed after the
+  manifest was written, a manifest that is not JSON, too large or unreadable.
+  The engine gives no path.
+- **Retraining**, from `GET /api/v1/backtest/evaluation/retraining`: the
+  signal model retraining attempts the engine holds since it started, newest
+  first: the instrument, when (IST), test and training accuracy, the drift,
+  how long it took, the engine's reason, and **Accepted**, **Old model kept**
+  or **Did not finish**. Older attempts are only in the engine's retraining
+  log, which this route does not read.
 
-The engine keeps no list of model runs or adoptions, so each is read by the id
-typed. A wrong id, a run this session may not read and adoptions that are not
-open each get their own words.
+The lists, model files, retraining and the Live qualification record are read
+when the window opens, on Refresh and when the session changes; a list that
+this session may not read (an API key, or a session without the operator's
+read scope), a part the engine is not keeping, and an answer the desk cannot
+read each get their own words. A wrong id, a run this session may not read and
+adoptions that are not open get their own words too.
 
 Adopting a model for Practice stays in the terminal for now; the window says
 so.
 
-Not shown yet, because no engine route answers it: a list of model runs and
-adoptions, walk-forward results (the engine only computes them on a POST),
-signal retraining history, whether a model's ONNX copy and manifest are
-present, and the Live qualification record itself (ping gives only whether one
-exists).
+Not shown: walk-forward results. The engine computes them on a POST and stores
+none.
 
 ### The React evaluation screens
 
@@ -266,4 +297,4 @@ comments in their source: fixes only.
 | Adopt a model | Later | Stays in React | A write that changes what Practice trades with |
 | Reconcile an adoption | Later | Stays in React | A write; moves with adopting |
 | Walk-forward card in the Lab | Later | Stays in React | The engine computes it on a POST and keeps no result to read |
-| Lists of runs and adoptions | Cut | Not rebuilt | The engine keeps no list to read |
+| Lists of runs and adoptions | Merge | Evaluation, Runs and Adoptions | React has none; the desk lists them from the engine's list routes, and a picked row is read by id as React reads one |
