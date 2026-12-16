@@ -1,0 +1,7 @@
+{
+  "body": {
+    "message": "Core authority/qualified adapter not configured",
+    "status": "unavailable"
+  },
+  "status": 503
+}

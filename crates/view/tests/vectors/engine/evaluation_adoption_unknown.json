@@ -1,0 +1,7 @@
+{
+  "body": {
+    "message": "Missing or unknown identity",
+    "status": "error"
+  },
+  "status": 404
+}

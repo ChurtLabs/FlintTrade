@@ -1,0 +1,7 @@
+{
+  "body": {
+    "code": "evaluation_scope_not_owned",
+    "status": "error"
+  },
+  "status": 403
+}

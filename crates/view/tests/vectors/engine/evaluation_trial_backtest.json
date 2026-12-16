@@ -1,0 +1,27 @@
+{
+  "body": {
+    "data": {
+      "evidence": {
+        "metrics": {
+          "cagr": 11.8,
+          "expectancy": 412.5,
+          "max_drawdown": -6.3,
+          "profit_factor": 1.38,
+          "sharpe_ratio": 1.42,
+          "sortino_ratio": 1.97,
+          "total_return": 12.4,
+          "total_trades": 118,
+          "win_rate": 54.2
+        },
+        "nonfinite_metrics": [],
+        "qualified": false,
+        "stage": "metrics"
+      },
+      "experiment_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": "completed"
+    },
+    "status": "success"
+  },
+  "status": 200
+}

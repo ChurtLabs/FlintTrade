@@ -23,7 +23,7 @@ use std::{
 
 use flinttrade_view::{
     theme::DayResult,
-    words::{self, automation, desk, journal, studio},
+    words::{self, automation, desk, evaluation, journal, studio},
 };
 use gpui_kit::component::dock::{PanelInfo, panel_handle, register_panel};
 use gpui_kit::*;
@@ -33,6 +33,7 @@ use crate::{
     basket::BasketStore,
     demo::MODE,
     engine::EngineLink,
+    evaluation_window::EvaluationView,
     gpu::GpuCheck,
     instrument::{LinkBus, Links},
     journal_window::JournalView,
@@ -56,8 +57,8 @@ use crate::{
     settings_panel::Section,
     settings_window::SettingsView,
     shortcuts::{
-        self, LockDesk, OpenAutomation, OpenJournal, OpenSettings, OpenStudio, QuitDesk,
-        ToggleNotices,
+        self, LockDesk, OpenAutomation, OpenEvaluation, OpenJournal, OpenSettings, OpenStudio,
+        QuitDesk, ToggleNotices,
     },
     sound::{self, Cue, SoundOut},
     stats::FrameStats,
@@ -162,6 +163,8 @@ pub struct Desk {
     opening_journal: bool,
     automation: Option<AnyWindowHandle>,
     opening_automation: bool,
+    evaluation: Option<AnyWindowHandle>,
+    opening_evaluation: bool,
     studio_window: Option<AnyWindowHandle>,
     opening_studio: bool,
     tray: Option<Tray>,
@@ -208,6 +211,9 @@ impl Desk {
         });
         cx.on_action(|_: &OpenAutomation, cx| {
             Self::global(cx).update(cx, |d, cx| d.open_automation(cx));
+        });
+        cx.on_action(|_: &OpenEvaluation, cx| {
+            Self::global(cx).update(cx, |d, cx| d.open_evaluation(cx));
         });
         cx.on_action(|_: &OpenStudio, cx| {
             Self::global(cx).update(cx, |d, cx| d.open_studio(cx));
@@ -403,6 +409,8 @@ impl Desk {
             opening_journal: false,
             automation: None,
             opening_automation: false,
+            evaluation: None,
+            opening_evaluation: false,
             studio_window: None,
             opening_studio: false,
             settings_section: Section::FIRST,
@@ -613,6 +621,23 @@ impl Desk {
         cx.defer(move |cx| open_automation(desk, cx));
     }
 
+    /// Opens the Evaluation window, or brings it to the front.
+    pub fn open_evaluation(&mut self, cx: &mut Context<'_, Self>) {
+        if let Some(handle) = self.evaluation {
+            if window_open(handle, cx) {
+                bring_to_front(handle, cx);
+                return;
+            }
+            self.evaluation = None;
+        }
+        if self.opening_evaluation {
+            return;
+        }
+        self.opening_evaluation = true;
+        let desk = cx.entity();
+        cx.defer(move |cx| open_evaluation(desk, cx));
+    }
+
     /// Opens the Studio window, or brings it to the front.
     pub fn open_studio(&mut self, cx: &mut Context<'_, Self>) {
         if let Some(handle) = self.studio_window {
@@ -682,6 +707,9 @@ impl Desk {
         }
         if self.automation.is_some_and(|h| h.window_id() == id) {
             self.automation = None;
+        }
+        if self.evaluation.is_some_and(|h| h.window_id() == id) {
+            self.evaluation = None;
         }
         if self.studio_window.is_some_and(|h| h.window_id() == id) {
             self.studio_window = None;
@@ -1060,6 +1088,34 @@ fn open_automation(desk: Entity<Desk>, cx: &mut App) {
             match result {
                 Ok((handle, _)) => d.automation = Some(handle),
                 Err(e) => logbook::note(&format!("automation: cannot open the window ({e})")),
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+fn open_evaluation(desk: Entity<Desk>, cx: &mut App) {
+    let window_options = WindowOptions {
+        window_bounds: Some(WindowBounds::centered(None, size(px(1040.), px(720.)), cx)),
+        titlebar: Some(TitlebarOptions {
+            title: Some(format!("{} · {}", evaluation::TITLE, desk::APP_NAME).into()),
+            ..Default::default()
+        }),
+        window_min_size: Some(size(px(720.), px(480.))),
+        ..Default::default()
+    };
+    let opened = gpui_kit::open_window(window_options, cx, {
+        let desk = desk.clone();
+        move |window, cx| cx.new(|cx| EvaluationView::new(desk, window, cx))
+    });
+    cx.spawn(async move |cx| {
+        let result = opened.await;
+        desk.update(cx, |d, cx| {
+            d.opening_evaluation = false;
+            match result {
+                Ok((handle, _)) => d.evaluation = Some(handle),
+                Err(e) => logbook::note(&format!("evaluation: cannot open the window ({e})")),
             }
             cx.notify();
         });
