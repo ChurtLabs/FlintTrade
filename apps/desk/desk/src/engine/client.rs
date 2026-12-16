@@ -1,0 +1,327 @@
+//! The typed client: what the desk asks the engine, and what each answer
+//! means for the System panel.
+//!
+//! Every call is one blocking request on the background executor. The
+//! answers are the shapes in [`flinttrade_view::engine`]; the HTTP status
+//! decides the state (not running, signed out, not allowed), never the
+//! engine's English message.
+
+use flinttrade_core::ist::IstDateTime;
+use flinttrade_view::engine::{
+    ActionLogPage, Alive, Answer, AuditDay, AuthStatus, Health, Latency, SignedIn, route,
+};
+use serde::de::DeserializeOwned;
+use zeroize::Zeroizing;
+
+use super::http::{self, Address, Failure, Limits, Method, Request, Response};
+
+/// The session the engine gave the desk: the same kind the React terminal
+/// holds. Kept in memory only and wiped when dropped. Its `Debug` leaves
+/// the session out, so it cannot reach a log line by accident.
+pub struct Session {
+    bearer: Zeroizing<String>,
+    /// The account's name, as the engine gave it.
+    pub username: Option<String>,
+    /// When the engine stops taking it (08:00 IST the next morning).
+    pub expires: Option<IstDateTime>,
+}
+
+impl std::fmt::Debug for Session {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Session")
+            .field("username", &self.username)
+            .field("expires", &self.expires)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Session {
+    /// Whether the engine has stopped taking it by `now`.
+    #[must_use]
+    pub fn expired(&self, now: IstDateTime) -> bool {
+        self.expires.is_some_and(|expires| now >= expires)
+    }
+
+    #[cfg(test)]
+    pub fn for_tests(bearer: &str) -> Self {
+        Self {
+            bearer: Zeroizing::new(bearer.to_owned()),
+            username: None,
+            expires: None,
+        }
+    }
+}
+
+/// Why a read failed as a whole.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkError {
+    /// Nothing answered at the address, or the host answered that the
+    /// engine behind it is down.
+    NotRunning,
+    /// The engine no longer takes the session.
+    SessionEnded,
+    /// The engine answered in a way the desk cannot read. The detail is for
+    /// the log and never holds the answer's body.
+    Unreadable(String),
+}
+
+/// One part of the panel: read, or refused for this session.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Part<T> {
+    /// What the engine sent.
+    Read(T),
+    /// The session may not read it (403).
+    NotAllowed,
+    /// The engine has not opened it (503).
+    NotOpen,
+}
+
+/// Why a sign-in failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SignInError {
+    /// Nothing answered.
+    NotRunning,
+    /// The password or the authenticator code is wrong (401).
+    Wrong,
+    /// Sign-in is locked after too many wrong passwords (423).
+    Locked,
+    /// The engine's own limit: five tries a minute (429).
+    TooManyTries,
+    /// Start-up is paused in the engine (409).
+    Paused,
+    /// Anything else.
+    Failed(String),
+}
+
+/// Everything the System panel shows, read in one go.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Snapshot {
+    /// The engine's health. Always readable with a session.
+    pub health: Health,
+    /// Order latency by broker.
+    pub latency: Part<Latency>,
+    /// The newest action log entries.
+    pub actions: Part<ActionLogPage>,
+    /// Today's order and safety audit.
+    pub audit: Part<AuditDay>,
+    /// When the desk read it.
+    pub read_at: IstDateTime,
+}
+
+/// The client for one engine address.
+#[derive(Debug, Clone, Copy)]
+pub struct Client {
+    address: Address,
+    limits: Limits,
+}
+
+impl Client {
+    /// A client with the desk's limits.
+    #[must_use]
+    pub const fn new(address: Address) -> Self {
+        Self {
+            address,
+            limits: Limits::DESK,
+        }
+    }
+
+    /// A client with other limits, for tests.
+    #[cfg(test)]
+    pub const fn with_limits(address: Address, limits: Limits) -> Self {
+        Self { address, limits }
+    }
+
+    fn get(&self, path: &str, bearer: Option<&str>) -> Result<Response, Failure> {
+        http::send(
+            self.address,
+            &Request {
+                method: Method::Get,
+                path,
+                bearer,
+                json: None,
+            },
+            self.limits,
+        )
+    }
+
+    /// Whether the engine is up and whether an account is set up. Public:
+    /// needs no session.
+    pub fn status(&self) -> Result<AuthStatus, LinkError> {
+        let alive = self.get(route::ALIVE, None).map_err(link_failure)?;
+        match alive.status {
+            200 => {
+                let _: Alive = read(&alive, "alive")?;
+            }
+            502..=504 => return Err(LinkError::NotRunning),
+            status => return Err(unexpected("alive", status)),
+        }
+        let answer = self.get(route::AUTH_STATUS, None).map_err(link_failure)?;
+        match answer.status {
+            200 => read::<Answer<AuthStatus>>(&answer, "auth status").map(|a| a.data),
+            502..=504 => Err(LinkError::NotRunning),
+            status => Err(unexpected("auth status", status)),
+        }
+    }
+
+    /// Signs in with the account password, and the authenticator code when
+    /// one is set up: the same request the React terminal makes. Neither is
+    /// kept: the body is built in a buffer wiped when dropped.
+    pub fn sign_in(&self, password: &[u8], code: Option<&[u8]>) -> Result<Session, SignInError> {
+        let mut body = Zeroizing::new(Vec::with_capacity(password.len() + 64));
+        body.extend_from_slice(b"{\"password\":");
+        http::json_string(&mut body, password);
+        if let Some(code) = code {
+            body.extend_from_slice(b",\"totp_code\":");
+            http::json_string(&mut body, code);
+        }
+        body.push(b'}');
+        let answer = http::send(
+            self.address,
+            &Request {
+                method: Method::Post,
+                path: route::SIGN_IN,
+                bearer: None,
+                json: Some(&body),
+            },
+            self.limits,
+        )
+        .map_err(|failure| match failure {
+            Failure::NotRunning => SignInError::NotRunning,
+            other => SignInError::Failed(format!("{other:?}")),
+        })?;
+        match answer.status {
+            200 => {
+                let signed_in: Answer<SignedIn> = serde_json::from_slice(&answer.body)
+                    .map_err(|e| SignInError::Failed(json_error("sign-in answer", &e)))?;
+                let SignedIn {
+                    token,
+                    username,
+                    expires_at,
+                    ..
+                } = signed_in.data;
+                Ok(Session {
+                    bearer: Zeroizing::new(token),
+                    username,
+                    expires: flinttrade_view::system::engine_time(&expires_at),
+                })
+            }
+            401 => Err(SignInError::Wrong),
+            409 => Err(SignInError::Paused),
+            423 => Err(SignInError::Locked),
+            429 => Err(SignInError::TooManyTries),
+            502..=504 => Err(SignInError::NotRunning),
+            status => Err(SignInError::Failed(format!("sign-in answered {status}"))),
+        }
+    }
+
+    /// Retires the session in the engine. Best effort: the desk forgets the
+    /// session whatever this answers.
+    pub fn sign_out(&self, session: &Session) -> Result<(), LinkError> {
+        let answer = http::send(
+            self.address,
+            &Request {
+                method: Method::Post,
+                path: route::SIGN_OUT,
+                bearer: Some(session.bearer.as_str()),
+                json: None,
+            },
+            self.limits,
+        )
+        .map_err(link_failure)?;
+        match answer.status {
+            200 => Ok(()),
+            401 => Err(LinkError::SessionEnded),
+            502..=504 => Err(LinkError::NotRunning),
+            status => Err(unexpected("sign-out", status)),
+        }
+    }
+
+    /// The engine's health. A degraded engine answers 503 with the same
+    /// body, so both are read.
+    pub fn health(&self, session: &Session) -> Result<Health, LinkError> {
+        let answer = self
+            .get(route::HEALTH, Some(session.bearer.as_str()))
+            .map_err(link_failure)?;
+        match answer.status {
+            200 | 503 => read(&answer, "health"),
+            401 => Err(LinkError::SessionEnded),
+            502 | 504 => Err(LinkError::NotRunning),
+            status => Err(unexpected("health", status)),
+        }
+    }
+
+    fn part<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        what: &'static str,
+        session: &Session,
+    ) -> Result<Part<T>, LinkError> {
+        let answer = self
+            .get(path, Some(session.bearer.as_str()))
+            .map_err(link_failure)?;
+        match answer.status {
+            200 => read::<Answer<T>>(&answer, what).map(|a| Part::Read(a.data)),
+            401 => Err(LinkError::SessionEnded),
+            403 => Ok(Part::NotAllowed),
+            503 => Ok(Part::NotOpen),
+            502 | 504 => Err(LinkError::NotRunning),
+            status => Err(unexpected(what, status)),
+        }
+    }
+
+    /// Order latency by broker.
+    pub fn latency(&self, session: &Session) -> Result<Part<Latency>, LinkError> {
+        self.part(route::LATENCY, "latency", session)
+    }
+
+    /// The newest action log entries.
+    pub fn actions(&self, session: &Session) -> Result<Part<ActionLogPage>, LinkError> {
+        self.part(route::ACTION_LOG, "action log", session)
+    }
+
+    /// Today's order and safety audit.
+    pub fn order_audit(&self, session: &Session) -> Result<Part<AuditDay>, LinkError> {
+        self.part(route::ORDER_AUDIT, "order audit", session)
+    }
+
+    /// Everything the System panel shows. Stops at the first failure that
+    /// ends the link (not running, session ended); a part the session may
+    /// not read is shown as such.
+    pub fn snapshot(&self, session: &Session, now: IstDateTime) -> Result<Snapshot, LinkError> {
+        Ok(Snapshot {
+            health: self.health(session)?,
+            latency: self.latency(session)?,
+            actions: self.actions(session)?,
+            audit: self.order_audit(session)?,
+            read_at: now,
+        })
+    }
+}
+
+fn link_failure(failure: Failure) -> LinkError {
+    match failure {
+        Failure::NotRunning => LinkError::NotRunning,
+        Failure::TimedOut => LinkError::Unreadable("the engine did not answer in time".into()),
+        Failure::Broken(what) => LinkError::Unreadable(format!("broken answer ({what})")),
+        Failure::TooLarge => LinkError::Unreadable("answer too large".into()),
+    }
+}
+
+fn unexpected(what: &str, status: u16) -> LinkError {
+    LinkError::Unreadable(format!("{what} answered {status}"))
+}
+
+fn read<T: DeserializeOwned>(answer: &Response, what: &str) -> Result<T, LinkError> {
+    serde_json::from_slice(&answer.body).map_err(|e| LinkError::Unreadable(json_error(what, &e)))
+}
+
+/// A JSON error for the log: its kind and place only. serde's own message
+/// can quote the answer, and a sign-in answer holds the session.
+fn json_error(what: &str, error: &serde_json::Error) -> String {
+    format!(
+        "{what}: unreadable JSON ({:?} at line {}, column {})",
+        error.classify(),
+        error.line(),
+        error.column()
+    )
+}

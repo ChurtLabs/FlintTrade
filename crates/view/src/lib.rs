@@ -14,12 +14,17 @@
 //! - [`theme`]: the desk's look as data. Five colour themes, six text
 //!   sizes, five link colours, the typefaces and the corner radii.
 //! - [`wire`]: the gateway's message types between the engine and a client.
+//! - [`engine`]: what the engine's HTTP routes answer, as the desk reads
+//!   them over this computer's loopback address during Phases 7 to 9.
+//! - [`system`]: the System panel's view model, built from those answers.
 //!
 //! Like the core, this crate does no input or output and builds for
 //! WebAssembly, because the web client runs it in the browser.
 
 pub mod en_in;
+pub mod engine;
 pub mod model;
+pub mod system;
 pub mod theme;
 pub mod wire;
 pub mod words;

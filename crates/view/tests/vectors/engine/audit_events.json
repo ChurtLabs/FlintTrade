@@ -1,0 +1,63 @@
+{
+  "body": {
+    "data": {
+      "logs": [
+        {
+          "action": "",
+          "event_type": "KILL_SWITCH_ACTIVATED",
+          "exchange": "",
+          "layer": "",
+          "price": 0.0,
+          "quantity": 0.0,
+          "reason": "Day loss limit",
+          "strategy": "",
+          "symbol": "",
+          "timestamp": "2026-12-16T10:30:16+05:30",
+          "verdict": ""
+        },
+        {
+          "action": "",
+          "event_type": "SAFETY_CHECK",
+          "exchange": "NFO",
+          "layer": "L3",
+          "price": 0.0,
+          "quantity": 0.0,
+          "reason": "Most open lots reached",
+          "strategy": "manual",
+          "symbol": "BANKNIFTY26DEC52000PE",
+          "timestamp": "2026-12-16T10:30:14+05:30",
+          "verdict": "BLOCK"
+        },
+        {
+          "action": "BUY",
+          "event_type": "ORDER_PLACED",
+          "exchange": "NFO",
+          "layer": "",
+          "price": 112.35,
+          "quantity": 75.0,
+          "reason": "",
+          "strategy": "manual",
+          "symbol": "NIFTY26DEC24000CE",
+          "timestamp": "2026-12-16T10:30:12+05:30",
+          "verdict": ""
+        },
+        {
+          "action": "",
+          "event_type": "SAFETY_CHECK",
+          "exchange": "NFO",
+          "layer": "L2",
+          "price": 0.0,
+          "quantity": 0.0,
+          "reason": "",
+          "strategy": "manual",
+          "symbol": "NIFTY26DEC24000CE",
+          "timestamp": "2026-12-16T10:30:10+05:30",
+          "verdict": "ALLOW"
+        }
+      ],
+      "total": 4
+    },
+    "status": "success"
+  },
+  "status": 200
+}

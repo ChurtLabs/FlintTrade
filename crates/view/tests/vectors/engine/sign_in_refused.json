@@ -1,0 +1,7 @@
+{
+  "body": {
+    "message": "Invalid credentials.",
+    "status": "error"
+  },
+  "status": 401
+}

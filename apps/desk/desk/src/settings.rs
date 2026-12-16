@@ -98,6 +98,18 @@ pub struct Prefs {
     /// did; settings saved before it read as on.
     #[serde(default = "default_close_to_tray")]
     pub close_to_tray: bool,
+    /// The engine's address on this computer, which the System section
+    /// reads. Only a loopback `http://host:port` is used; anything else, or
+    /// settings saved before it, reads as [`DEFAULT_ENGINE_URL`].
+    #[serde(default = "default_engine_url")]
+    pub engine_url: String,
+}
+
+/// The engine's address until the settings file names another.
+pub const DEFAULT_ENGINE_URL: &str = crate::engine::http::DEFAULT_URL;
+
+fn default_engine_url() -> String {
+    DEFAULT_ENGINE_URL.to_owned()
 }
 
 const fn default_sounds() -> bool {
@@ -121,6 +133,7 @@ impl Default for Prefs {
             sounds: true,
             display_name: String::new(),
             close_to_tray: true,
+            engine_url: default_engine_url(),
         }
     }
 }
@@ -137,10 +150,15 @@ impl Prefs {
             .collect::<String>()
             .trim_end()
             .to_owned();
+        // An address the desk would not use is replaced, so the file never
+        // points the session anywhere but this computer.
+        let engine_url = crate::engine::http::Address::parse(&self.engine_url)
+            .map_or_else(|_| default_engine_url(), crate::engine::http::Address::url);
         Self {
             version: PREFS_VERSION,
             idle_lock_minutes: clamp_idle_minutes(i32::from(self.idle_lock_minutes)),
             display_name,
+            engine_url,
             ..self
         }
     }
@@ -551,6 +569,7 @@ mod tests {
                     sounds,
                     display_name: String::new(),
                     close_to_tray: true,
+                    engine_url: DEFAULT_ENGINE_URL.to_owned(),
                 },
                 "{text}"
             );
@@ -579,6 +598,30 @@ mod tests {
         // defaults are used rather than half a file.
         std::fs::write(prefs_path(&layout), "{ \"close_to_tray\": \"yes\" }").expect("write");
         assert_eq!(read_prefs(&layout), Prefs::default());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_engine_address_stays_on_this_computer() {
+        let dir = scratch("engine-url");
+        let layout = dir.join(LAYOUT_FILE);
+        std::fs::create_dir_all(&dir).expect("dir");
+        // Settings saved before the address read the default.
+        std::fs::write(prefs_path(&layout), "{ \"idle_lock_minutes\": 20 }").expect("write");
+        assert_eq!(read_prefs(&layout).engine_url, DEFAULT_ENGINE_URL);
+        for (written, read) in [
+            ("http://127.0.0.1:5200", "http://127.0.0.1:5200"),
+            ("http://localhost:5100/", "http://127.0.0.1:5100"),
+            ("http://[::1]:5100", "http://[::1]:5100"),
+            ("http://192.168.1.20:5100", DEFAULT_ENGINE_URL),
+            ("https://127.0.0.1:5100", DEFAULT_ENGINE_URL),
+            ("http://example.com:5100", DEFAULT_ENGINE_URL),
+            ("", DEFAULT_ENGINE_URL),
+        ] {
+            let text = serde_json::json!({ "engine_url": written }).to_string();
+            std::fs::write(prefs_path(&layout), text).expect("write");
+            assert_eq!(read_prefs(&layout).engine_url, read, "{written}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

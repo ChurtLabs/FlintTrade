@@ -1,0 +1,485 @@
+//! The client against a fake engine on 127.0.0.1: a listener in a thread
+//! that answers each connection from a script with the bodies recorded from
+//! the real routes, and keeps every request it saw. Nothing here reaches
+//! beyond this computer.
+
+use std::io::{Read as _, Write as _};
+use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use flinttrade_view::engine::Condition;
+use serde_json::Value;
+
+use super::client::{Client, LinkError, Part, Session, SignInError};
+use super::http::{Address, Limits};
+use super::{LinkState, now_ist, state_without_session};
+
+/// A recorded answer from `crates/view/tests/vectors/engine/`.
+fn vector(name: &str) -> (u16, String) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../crates/view/tests/vectors/engine")
+        .join(format!("{name}.json"));
+    let text = std::fs::read_to_string(&path).expect("vector");
+    let value: Value = serde_json::from_str(&text).expect("json");
+    let status = u16::try_from(value["status"].as_u64().expect("status")).expect("u16");
+    (status, value["body"].to_string())
+}
+
+/// How the fake engine answers one connection.
+enum Reply {
+    /// With this status and body, sized.
+    Sized(u16, String),
+    /// With this status and body, chunked in small pieces.
+    Chunked(u16, String),
+    /// Closes without a word.
+    Hang,
+    /// Reads the request and says nothing until the client gives up.
+    Silent,
+    /// Raw bytes.
+    Raw(Vec<u8>),
+}
+
+fn recorded(name: &str) -> Reply {
+    let (status, body) = vector(name);
+    Reply::Sized(status, body)
+}
+
+struct Fake {
+    address: Address,
+    seen: Arc<Mutex<Vec<String>>>,
+    connections: Arc<AtomicUsize>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Fake {
+    /// Answers one connection per reply, in order, then stops listening.
+    fn start(replies: Vec<Reply>) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let address = Address::from_socket(listener.local_addr().expect("addr")).expect("loopback");
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let connections = Arc::new(AtomicUsize::new(0));
+        let thread = {
+            let seen = Arc::clone(&seen);
+            let connections = Arc::clone(&connections);
+            std::thread::spawn(move || {
+                for reply in replies {
+                    let Ok((mut stream, _)) = listener.accept() else {
+                        return;
+                    };
+                    connections.fetch_add(1, Ordering::SeqCst);
+                    if matches!(reply, Reply::Hang) {
+                        continue;
+                    }
+                    let request = read_request(&mut stream);
+                    seen.lock().expect("seen").push(request);
+                    answer(&mut stream, reply);
+                }
+                // Anything after the script is counted and closed, so a
+                // retry would show.
+                listener.set_nonblocking(true).expect("nonblocking");
+                std::thread::sleep(Duration::from_millis(200));
+                while listener.accept().is_ok() {
+                    connections.fetch_add(1, Ordering::SeqCst);
+                }
+            })
+        };
+        Self {
+            address,
+            seen,
+            connections,
+            thread: Some(thread),
+        }
+    }
+
+    fn client(&self) -> Client {
+        Client::with_limits(
+            self.address,
+            Limits {
+                connect: Duration::from_millis(500),
+                total: Duration::from_millis(800),
+                body: 64 * 1024,
+            },
+        )
+    }
+
+    /// Waits for the script to finish and gives back every request seen and
+    /// the number of connections.
+    fn finish(mut self) -> (Vec<String>, usize) {
+        if let Some(thread) = self.thread.take() {
+            thread.join().expect("fake engine");
+        }
+        let seen = self.seen.lock().expect("seen").clone();
+        (seen, self.connections.load(Ordering::SeqCst))
+    }
+}
+
+fn read_request(stream: &mut TcpStream) -> String {
+    stream
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .expect("timeout");
+    let mut raw = Vec::new();
+    let mut chunk = [0_u8; 4096];
+    loop {
+        if let Some(end) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+            let head = String::from_utf8_lossy(&raw[..end]).to_lowercase();
+            let length = head
+                .lines()
+                .find_map(|line| line.strip_prefix("content-length:"))
+                .and_then(|n| n.trim().parse::<usize>().ok())
+                .unwrap_or(0);
+            if raw.len() >= end + 4 + length {
+                break;
+            }
+        }
+        match stream.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => raw.extend_from_slice(&chunk[..n]),
+        }
+    }
+    String::from_utf8_lossy(&raw).into_owned()
+}
+
+fn answer(stream: &mut TcpStream, reply: Reply) {
+    let bytes = match reply {
+        Reply::Sized(status, body) => format!(
+            "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .into_bytes(),
+        Reply::Chunked(status, body) => {
+            let mut out = format!(
+                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n"
+            )
+            .into_bytes();
+            for piece in body.as_bytes().chunks(37) {
+                out.extend_from_slice(format!("{:x}\r\n", piece.len()).as_bytes());
+                out.extend_from_slice(piece);
+                out.extend_from_slice(b"\r\n");
+            }
+            out.extend_from_slice(b"0\r\n\r\n");
+            out
+        }
+        Reply::Silent => {
+            std::thread::sleep(Duration::from_millis(1500));
+            return;
+        }
+        Reply::Raw(bytes) => bytes,
+        Reply::Hang => return,
+    };
+    let _ = stream.write_all(&bytes);
+}
+
+/// The session in the recorded sign-in answer.
+fn recorded_session() -> Session {
+    let (_, body) = vector("sign_in");
+    let value: Value = serde_json::from_str(&body).expect("json");
+    Session::for_tests(value["data"]["token"].as_str().expect("session"))
+}
+
+/// A typed password with a quote and a backslash in it, so the sign-in
+/// body's escaping is tested. Built, not written out.
+fn typed_phrase() -> Vec<u8> {
+    let mut typed: Vec<u8> = (b'a'..=b'f').collect();
+    typed.extend_from_slice(b"\"\\ ");
+    typed.extend_from_slice("₹".as_bytes());
+    typed
+}
+
+#[test]
+fn nothing_listening_reads_as_not_running() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let address = Address::from_socket(listener.local_addr().expect("addr")).expect("loopback");
+    drop(listener);
+    let client = Client::new(address);
+    assert_eq!(client.status(), Err(LinkError::NotRunning));
+    assert_eq!(
+        client.sign_in(&typed_phrase(), None).map(|_| ()),
+        Err(SignInError::NotRunning)
+    );
+    assert_eq!(
+        client.health(&recorded_session()),
+        Err(LinkError::NotRunning)
+    );
+}
+
+#[test]
+fn the_host_without_flask_reads_as_not_running() {
+    let fake = Fake::start(vec![Reply::Sized(
+        502,
+        "{\"message\":\"Backend unavailable\",\"status\":\"error\"}".into(),
+    )]);
+    assert_eq!(fake.client().status(), Err(LinkError::NotRunning));
+    let (_, connections) = fake.finish();
+    assert_eq!(connections, 1);
+}
+
+#[test]
+fn the_sign_in_state_is_read_without_a_session() {
+    let fake = Fake::start(vec![recorded("alive"), recorded("auth_status")]);
+    let status = fake.client().status().expect("status");
+    assert!(status.is_setup && !status.is_locked && !status.totp_enabled);
+    let (seen, _) = fake.finish();
+    assert_eq!(seen.len(), 2);
+    assert!(seen[0].starts_with("GET /healthz HTTP/1.1\r\n"));
+    assert!(seen[1].starts_with("GET /v1/auth/status HTTP/1.1\r\n"));
+    for request in &seen {
+        assert!(
+            !request.to_lowercase().contains("authorization"),
+            "{request}"
+        );
+    }
+}
+
+#[test]
+fn signing_in_sends_the_same_request_as_the_terminal() {
+    let fake = Fake::start(vec![recorded("sign_in")]);
+    let session = fake
+        .client()
+        .sign_in(&typed_phrase(), Some(b"123456"))
+        .expect("signed in");
+    assert_eq!(session.username.as_deref(), Some("recorder"));
+    assert_eq!(
+        session
+            .expires
+            .map(flinttrade_view::system::moment_words)
+            .as_deref(),
+        Some("17 Dec 2026, 08:00:00 IST")
+    );
+    // The session never reaches a log line.
+    let debug = format!("{session:?}");
+    assert!(!debug.contains("recorded-session"), "{debug}");
+    let (seen, connections) = fake.finish();
+    assert_eq!(connections, 1);
+    let request = &seen[0];
+    assert!(request.starts_with("POST /v1/auth/login HTTP/1.1\r\n"));
+    assert!(request.contains("Content-Type: application/json\r\n"));
+    let body = request.split("\r\n\r\n").nth(1).expect("body");
+    let sent: Value = serde_json::from_str(body).expect("JSON body");
+    assert_eq!(
+        sent["password"].as_str().map(str::as_bytes),
+        Some(typed_phrase().as_slice())
+    );
+    assert_eq!(sent["totp_code"], "123456");
+    assert_eq!(sent.as_object().map(serde_json::Map::len), Some(2));
+}
+
+#[test]
+fn sign_in_refusals_are_told_apart() {
+    let fake = Fake::start(vec![
+        recorded("sign_in_refused"),
+        Reply::Sized(429, "{\"status\":\"error\"}".into()),
+        Reply::Sized(423, "{\"status\":\"error\"}".into()),
+        Reply::Sized(409, "{\"status\":\"error\"}".into()),
+    ]);
+    let client = fake.client();
+    let typed = typed_phrase();
+    assert_eq!(
+        client.sign_in(&typed, None).map(|_| ()),
+        Err(SignInError::Wrong)
+    );
+    assert_eq!(
+        client.sign_in(&typed, None).map(|_| ()),
+        Err(SignInError::TooManyTries)
+    );
+    assert_eq!(
+        client.sign_in(&typed, None).map(|_| ()),
+        Err(SignInError::Locked)
+    );
+    assert_eq!(
+        client.sign_in(&typed, None).map(|_| ()),
+        Err(SignInError::Paused)
+    );
+    let (seen, connections) = fake.finish();
+    assert_eq!(connections, 4, "one request per try, never repeated");
+    // Without an authenticator the code is not sent.
+    assert!(!seen[0].contains("totp_code"));
+}
+
+#[test]
+fn the_snapshot_reads_four_routes_with_the_session() {
+    let (_, health) = vector("health");
+    let fake = Fake::start(vec![
+        // The host may pass Flask's answer on chunked.
+        Reply::Chunked(503, health),
+        recorded("latency"),
+        recorded("action_log"),
+        recorded("audit_events"),
+    ]);
+    let session = recorded_session();
+    let snapshot = fake
+        .client()
+        .snapshot(&session, now_ist())
+        .expect("snapshot");
+    assert_eq!(snapshot.health.status, Condition::Degraded);
+    let Part::Read(latency) = &snapshot.latency else {
+        panic!("latency: {:?}", snapshot.latency);
+    };
+    assert_eq!(latency.len(), 2);
+    let Part::Read(actions) = &snapshot.actions else {
+        panic!("actions");
+    };
+    assert_eq!(actions.entries.len(), 4);
+    let Part::Read(audit) = &snapshot.audit else {
+        panic!("audit");
+    };
+    assert_eq!(audit.logs.len(), 4);
+    let (seen, connections) = fake.finish();
+    assert_eq!(connections, 4);
+    let paths: Vec<&str> = seen
+        .iter()
+        .map(|r| r.lines().next().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        paths,
+        vec![
+            "GET /api/v1/health HTTP/1.1",
+            "GET /api/v1/latency/stats HTTP/1.1",
+            "GET /v1/audit/log?per_page=10 HTTP/1.1",
+            "GET /v1/audit/events?limit=10 HTTP/1.1",
+        ],
+        "reads only, nothing written"
+    );
+    for request in &seen {
+        assert!(
+            request.contains("\r\nAuthorization: Bearer recorded-session\r\n"),
+            "{request}"
+        );
+    }
+}
+
+#[test]
+fn parts_the_session_may_not_read_are_marked() {
+    let fake = Fake::start(vec![
+        recorded("health"),
+        recorded("latency_empty"),
+        Reply::Sized(
+            403,
+            "{\"status\":\"error\",\"message\":\"Forbidden\"}".into(),
+        ),
+        Reply::Sized(
+            503,
+            "{\"status\":\"error\",\"message\":\"Audit log not initialised\"}".into(),
+        ),
+    ]);
+    let snapshot = fake
+        .client()
+        .snapshot(&recorded_session(), now_ist())
+        .expect("snapshot");
+    assert_eq!(snapshot.latency, Part::Read(Default::default()));
+    assert_eq!(snapshot.actions, Part::NotAllowed);
+    assert_eq!(snapshot.audit, Part::NotOpen);
+    fake.finish();
+}
+
+#[test]
+fn an_ended_session_stops_the_read() {
+    let fake = Fake::start(vec![recorded("session_ended")]);
+    assert_eq!(
+        fake.client().snapshot(&recorded_session(), now_ist()),
+        Err(LinkError::SessionEnded)
+    );
+    let (_, connections) = fake.finish();
+    assert_eq!(
+        connections, 1,
+        "nothing more is asked once the session ends"
+    );
+}
+
+#[test]
+fn signing_out_retires_the_session() {
+    let fake = Fake::start(vec![recorded("sign_out"), recorded("session_ended")]);
+    let client = fake.client();
+    let session = recorded_session();
+    assert_eq!(client.sign_out(&session), Ok(()));
+    assert_eq!(client.sign_out(&session), Err(LinkError::SessionEnded));
+    let (seen, _) = fake.finish();
+    assert!(seen[0].starts_with("POST /v1/auth/logout HTTP/1.1\r\n"));
+    assert!(seen[0].contains("Content-Length: 0\r\n"));
+}
+
+#[test]
+fn a_silent_engine_times_out_once_and_is_not_asked_again() {
+    let fake = Fake::start(vec![Reply::Silent]);
+    let result = fake.client().health(&recorded_session());
+    assert!(
+        matches!(result, Err(LinkError::Unreadable(ref why)) if why.contains("in time")),
+        "{result:?}"
+    );
+    let (_, connections) = fake.finish();
+    assert_eq!(connections, 1, "no retry");
+}
+
+#[test]
+fn a_dropped_connection_is_not_retried() {
+    let fake = Fake::start(vec![Reply::Hang]);
+    let result = fake.client().sign_in(&typed_phrase(), None);
+    assert!(matches!(result, Err(SignInError::Failed(_))), "{result:?}");
+    let (_, connections) = fake.finish();
+    assert_eq!(connections, 1, "a sign-in is never sent twice");
+}
+
+#[test]
+fn odd_answers_are_unreadable_not_trusted() {
+    let fake = Fake::start(vec![
+        Reply::Raw(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello".to_vec()),
+        Reply::Raw(b"HTTP/1.1 200 OK\r\nContent-Length: 999999\r\n\r\n".to_vec()),
+        Reply::Raw(b"garbage\r\n\r\n".to_vec()),
+        Reply::Sized(418, "{}".into()),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    for _ in 0..4 {
+        assert!(matches!(
+            client.health(&session),
+            Err(LinkError::Unreadable(_))
+        ));
+    }
+    fake.finish();
+}
+
+#[test]
+fn the_public_status_decides_what_the_section_offers() {
+    let (_, body) = vector("auth_status");
+    let answer: flinttrade_view::engine::Answer<flinttrade_view::engine::AuthStatus> =
+        serde_json::from_str(&body).expect("status");
+    let ready = answer.data;
+    assert_eq!(
+        state_without_session(&Ok(ready.clone()), false),
+        LinkState::SignedOut
+    );
+    assert_eq!(
+        state_without_session(&Ok(ready.clone()), true),
+        LinkState::SessionEnded
+    );
+    let locked = flinttrade_view::engine::AuthStatus {
+        is_locked: true,
+        ..ready.clone()
+    };
+    assert_eq!(
+        state_without_session(&Ok(locked), false),
+        LinkState::AccountLocked
+    );
+    let (_, body) = vector("auth_status_new");
+    let fresh: flinttrade_view::engine::Answer<flinttrade_view::engine::AuthStatus> =
+        serde_json::from_str(&body).expect("status");
+    assert_eq!(
+        state_without_session(&Ok(fresh.data), false),
+        LinkState::NotSetUp
+    );
+    let paused = flinttrade_view::engine::AuthStatus {
+        migration_blocked: Some("held".into()),
+        ..ready
+    };
+    assert_eq!(state_without_session(&Ok(paused), false), LinkState::Paused);
+    assert_eq!(
+        state_without_session(&Err(LinkError::NotRunning), true),
+        LinkState::NotRunning
+    );
+    assert_eq!(
+        state_without_session(&Err(LinkError::Unreadable("x".into())), false),
+        LinkState::Unreadable
+    );
+}

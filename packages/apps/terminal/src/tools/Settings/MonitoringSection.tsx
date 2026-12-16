@@ -1,4 +1,9 @@
 /**
+ * FROZEN: this section takes fixes only. Engine health and order latency by
+ * broker moved to the native desk's Settings > System panel (apps/desk),
+ * which reads the same routes; traffic stats were cut. See
+ * docs/desk-settings.md and docs/RUST.md ("The desk's link to the engine").
+ *
  * MonitoringSection — system health, traffic, and latency panels.
  *
  * APIs:

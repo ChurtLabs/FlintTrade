@@ -25,7 +25,9 @@
 //! engine for now, beside what the desk itself knows: the Demo order
 //! gate's fixed limits, the desk's own files and the graphics check. They
 //! change nothing, and nothing here changes how or whether an order is
-//! sent.
+//! sent. System also reads the engine on this computer once signed in
+//! ([`system`], through [`crate::engine`]): its health, order latency and
+//! audit log, read only.
 
 use flinttrade_ui::{
     colour::{self, hsla},
@@ -43,6 +45,10 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
+
+mod system;
+
+use system::SystemForm;
 
 use crate::{
     app::Desk,
@@ -66,6 +72,8 @@ pub struct SettingsView {
     /// What saving the name last said.
     name_note: Option<&'static str>,
     focus: FocusHandle,
+    /// The System section's sign-in form and reading loop.
+    system: SystemForm,
     _subs: Vec<Subscription>,
 }
 
@@ -75,21 +83,29 @@ impl SettingsView {
     pub fn new(desk: Entity<Desk>, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         let appearance = desk.read(cx).appearance.clone();
         let desk_lock = desk.read(cx).desk_lock.clone();
+        let engine = desk.read(cx).engine.clone();
         let subs = vec![
-            cx.observe(&desk, |_, _, cx| cx.notify()),
+            cx.observe(&desk, |this, _, cx| {
+                this.sync_system_poll(cx);
+                cx.notify();
+            }),
+            cx.observe(&engine, |_, _, cx| cx.notify()),
             cx.observe(&appearance, |_, _, cx| cx.notify()),
             cx.observe(&desk_lock, |_, _, cx| cx.notify()),
         ];
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        Self {
+        let mut this = Self {
             desk,
             copied: false,
             name_input: None,
             name_note: None,
             focus,
+            system: SystemForm::new(cx),
             _subs: subs,
-        }
+        };
+        this.sync_system_poll(cx);
+        this
     }
 
     fn section(&self, cx: &App) -> Section {
@@ -103,6 +119,7 @@ impl SettingsView {
             d.settings_section = section;
             cx.notify();
         });
+        self.sync_system_poll(cx);
         cx.notify();
     }
 
@@ -732,14 +749,6 @@ impl SettingsView {
             .child(engine_part(Section::Data, cx))
     }
 
-    fn system(&self, cx: &App) -> impl IntoElement {
-        let graphics = settings_panel::graphics(self.desk.read(cx).gpu.as_ref());
-        v_flex()
-            .gap_4()
-            .child(field(w::GRAPHICS, rows(&[graphics], cx), cx))
-            .child(engine_part(Section::System, cx))
-    }
-
     fn about(&self, cx: &App) -> impl IntoElement {
         v_flex()
             .gap_4()
@@ -916,7 +925,7 @@ impl Render for SettingsView {
             Section::Window => self.window_section(cx).into_any_element(),
             Section::Risk => self.risk(cx).into_any_element(),
             Section::Data => self.data(cx).into_any_element(),
-            Section::System => self.system(cx).into_any_element(),
+            Section::System => self.system_section(window, cx),
             Section::Logs => self.logs(cx).into_any_element(),
             Section::About => self.about(cx).into_any_element(),
         };

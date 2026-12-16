@@ -1,0 +1,405 @@
+//! The desk's link to the engine on this computer.
+//!
+//! Until Phase 10 makes FlintTrade one process, the engine is Flask behind
+//! the Rust host on `127.0.0.1:5100`, and Flask holds the workspace lock and
+//! its stores. The desk never opens those files. It reads the engine over
+//! the host's loopback HTTP API, signed in exactly as the React terminal
+//! signs in: the account password (and authenticator code, when one is set
+//! up) to `POST /v1/auth/login`, which answers with a session. That session
+//! is kept in memory only, never written to disk or the log, and is retired
+//! (`POST /v1/auth/logout`) and wiped when the desk locks, quits or signs
+//! out. Every other request is a GET; this link sends no order and changes
+//! nothing in the engine.
+//!
+//! - [`http`]: the loopback-only HTTP/1.1 transport.
+//! - [`client`]: the typed requests and what each answer means.
+//! - [`EngineLink`]: the state the System panel draws, shared by the desk.
+//!
+//! When the engine is not running the desk works as before: Demo never
+//! reads it.
+
+pub mod client;
+pub mod entry;
+pub mod http;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use flinttrade_core::ist::IstDateTime;
+use flinttrade_view::engine::AuthStatus;
+use gpui_kit::{Context, Subscription, Task};
+use time::OffsetDateTime;
+use zeroize::Zeroizing;
+
+use crate::logbook;
+use client::{Client, LinkError, Session, SignInError, Snapshot};
+use http::{Address, AddressRefused};
+
+/// How often the System section reads the engine while it is open.
+pub const POLL: Duration = Duration::from_secs(30);
+
+/// Where the link stands, as the System section shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkState {
+    /// Not looked yet, or looking.
+    Checking,
+    /// The address in the settings is not on this computer.
+    NotLocal,
+    /// Nothing answers at the address.
+    NotRunning,
+    /// The engine runs, with no account yet.
+    NotSetUp,
+    /// Sign-in is locked after wrong passwords.
+    AccountLocked,
+    /// Start-up is paused in the engine.
+    Paused,
+    /// The engine runs and the desk has no session.
+    SignedOut,
+    /// A sign-in is on its way.
+    SigningIn,
+    /// The engine stopped taking the session, or it ran out.
+    SessionEnded,
+    /// The engine answered something the desk cannot read.
+    Unreadable,
+    /// Signed in; the snapshot holds what was read.
+    SignedIn,
+}
+
+/// What the last sign-in said, under the form.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignInNote {
+    /// The password or code was wrong.
+    Wrong,
+    /// The engine's per-minute limit.
+    TooManyTries,
+    /// Anything else.
+    Failed,
+}
+
+/// The desk's link to the engine: one per desk, read by the System section.
+pub struct EngineLink {
+    address: Result<Address, AddressRefused>,
+    state: LinkState,
+    /// Whether the account uses an authenticator, from the last look.
+    totp: bool,
+    session: Option<Arc<Session>>,
+    snapshot: Option<Snapshot>,
+    note: Option<SignInNote>,
+    /// Bumped whenever the session changes, so an answer to an older
+    /// request is dropped instead of shown.
+    generation: u64,
+    busy: Option<Task<()>>,
+    _on_quit: Subscription,
+}
+
+impl EngineLink {
+    /// The link for the address in the settings. Nothing is read until the
+    /// System section asks. Quitting the desk retires the session.
+    pub fn new(url: &str, cx: &mut Context<'_, Self>) -> Self {
+        let address = Address::parse(url);
+        let on_quit = cx.on_app_quit(|this: &mut Self, cx| {
+            let session = this.forget(LinkState::SignedOut);
+            let address = this.address;
+            cx.background_executor().spawn(async move {
+                if let (Some(session), Ok(address)) = (session, address) {
+                    // The app waits a moment for this; the engine ends the
+                    // session at 08:00 IST if it does not arrive.
+                    let _ = Client::new(address).sign_out(&session);
+                }
+            })
+        });
+        Self {
+            state: if address.is_ok() {
+                LinkState::Checking
+            } else {
+                LinkState::NotLocal
+            },
+            address,
+            totp: false,
+            session: None,
+            snapshot: None,
+            note: None,
+            generation: 0,
+            busy: None,
+            _on_quit: on_quit,
+        }
+    }
+
+    /// Where the link stands.
+    #[must_use]
+    pub const fn state(&self) -> LinkState {
+        self.state
+    }
+
+    /// The address, as the desk shows it, when it is one the desk reads.
+    #[must_use]
+    pub fn url(&self) -> Option<String> {
+        self.address.ok().map(Address::url)
+    }
+
+    /// Whether the sign-in form asks for an authenticator code.
+    #[must_use]
+    pub const fn wants_code(&self) -> bool {
+        self.totp
+    }
+
+    /// What the last sign-in said.
+    #[must_use]
+    pub const fn note(&self) -> Option<SignInNote> {
+        self.note
+    }
+
+    /// The account the session is for.
+    #[must_use]
+    pub fn username(&self) -> Option<&str> {
+        self.session.as_ref().and_then(|s| s.username.as_deref())
+    }
+
+    /// When the session ends.
+    #[must_use]
+    pub fn expires(&self) -> Option<IstDateTime> {
+        self.session.as_ref().and_then(|s| s.expires)
+    }
+
+    /// What was last read, while signed in.
+    #[must_use]
+    pub const fn snapshot(&self) -> Option<&Snapshot> {
+        self.snapshot.as_ref()
+    }
+
+    /// Whether a request is on its way.
+    #[must_use]
+    pub const fn busy(&self) -> bool {
+        self.busy.is_some()
+    }
+
+    /// Follows a changed address in the settings: signs out of the old one.
+    pub fn set_url(&mut self, url: &str, cx: &mut Context<'_, Self>) {
+        let address = Address::parse(url);
+        if address == self.address {
+            return;
+        }
+        self.sign_out(cx);
+        self.address = address;
+        self.state = if address.is_ok() {
+            LinkState::Checking
+        } else {
+            LinkState::NotLocal
+        };
+        cx.notify();
+    }
+
+    /// Reads the engine again: everything the panel shows when signed in,
+    /// else whether it runs and how to sign in. One request at a time; a
+    /// read already on its way is left to finish.
+    pub fn refresh(&mut self, cx: &mut Context<'_, Self>) {
+        if self.busy.is_some() {
+            return;
+        }
+        let Ok(address) = self.address else {
+            self.state = LinkState::NotLocal;
+            cx.notify();
+            return;
+        };
+        let client = Client::new(address);
+        let generation = self.generation;
+        if let Some(session) = self.session.clone() {
+            let now = now_ist();
+            if session.expired(now) {
+                self.forget(LinkState::SessionEnded);
+                cx.notify();
+                return;
+            }
+            let job = cx
+                .background_executor()
+                .spawn(async move { client.snapshot(&session, now) });
+            self.busy = Some(cx.spawn(async move |this, cx| {
+                let result = job.await;
+                let _ = this.update(cx, |this, cx| {
+                    this.busy = None;
+                    if this.generation == generation {
+                        this.read_snapshot(result);
+                    }
+                    cx.notify();
+                });
+            }));
+        } else {
+            let job = cx
+                .background_executor()
+                .spawn(async move { client.status() });
+            self.busy = Some(cx.spawn(async move |this, cx| {
+                let result = job.await;
+                let _ = this.update(cx, |this, cx| {
+                    this.busy = None;
+                    if this.generation == generation && this.session.is_none() {
+                        this.read_status(result);
+                    }
+                    cx.notify();
+                });
+            }));
+        }
+        cx.notify();
+    }
+
+    fn read_status(&mut self, result: Result<AuthStatus, LinkError>) {
+        if let Ok(status) = &result {
+            self.totp = status.totp_enabled;
+        }
+        if let Err(LinkError::Unreadable(why)) = &result {
+            logbook::note(&format!("engine: {why}"));
+        }
+        self.state = state_without_session(&result, self.state == LinkState::SessionEnded);
+    }
+
+    fn read_snapshot(&mut self, result: Result<Snapshot, LinkError>) {
+        match result {
+            Ok(snapshot) => {
+                self.snapshot = Some(snapshot);
+                self.state = LinkState::SignedIn;
+            }
+            Err(LinkError::SessionEnded) => {
+                logbook::note("engine: the session ended");
+                self.forget(LinkState::SessionEnded);
+            }
+            Err(LinkError::NotRunning) => {
+                // The engine stopped: its sessions do not outlive it in
+                // memory here either.
+                logbook::note("engine: stopped answering; signed out");
+                self.forget(LinkState::NotRunning);
+            }
+            Err(LinkError::Unreadable(why)) => {
+                logbook::note(&format!("engine: {why}"));
+                self.state = LinkState::Unreadable;
+            }
+        }
+    }
+
+    /// Signs in. The password and code are wiped when this returns or the
+    /// background request ends, whichever is later.
+    pub fn sign_in(
+        &mut self,
+        password: Zeroizing<Vec<u8>>,
+        code: Option<Zeroizing<Vec<u8>>>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Ok(address) = self.address else {
+            return;
+        };
+        if password.is_empty() || self.state == LinkState::SigningIn {
+            return;
+        }
+        // A sign-in replaces any read on its way.
+        self.busy = None;
+        self.generation += 1;
+        let generation = self.generation;
+        self.note = None;
+        self.state = LinkState::SigningIn;
+        let client = Client::new(address);
+        let job = cx.background_executor().spawn(async move {
+            let result = client.sign_in(&password, code.as_ref().map(|c| c.as_slice()));
+            drop(password);
+            drop(code);
+            result
+        });
+        self.busy = Some(cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy = None;
+                if this.generation == generation {
+                    this.signed_in(result, cx);
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn signed_in(&mut self, result: Result<Session, SignInError>, cx: &mut Context<'_, Self>) {
+        match result {
+            Ok(session) => {
+                logbook::note("engine: signed in");
+                self.session = Some(Arc::new(session));
+                self.generation += 1;
+                self.state = LinkState::Checking;
+                self.refresh(cx);
+            }
+            Err(error) => {
+                self.state = LinkState::SignedOut;
+                self.note = match error {
+                    SignInError::Wrong => Some(SignInNote::Wrong),
+                    SignInError::TooManyTries => Some(SignInNote::TooManyTries),
+                    SignInError::Locked => {
+                        self.state = LinkState::AccountLocked;
+                        None
+                    }
+                    SignInError::Paused => {
+                        self.state = LinkState::Paused;
+                        None
+                    }
+                    SignInError::NotRunning => {
+                        self.state = LinkState::NotRunning;
+                        None
+                    }
+                    SignInError::Failed(why) => {
+                        logbook::note(&format!("engine: sign-in failed: {why}"));
+                        Some(SignInNote::Failed)
+                    }
+                };
+            }
+        }
+    }
+
+    /// Signs out: forgets the session at once and asks the engine to retire
+    /// it in the background. Also how the desk lock and quitting end it.
+    pub fn sign_out(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(session) = self.forget(LinkState::SignedOut) else {
+            return;
+        };
+        logbook::note("engine: signed out");
+        if let Ok(address) = self.address {
+            cx.background_executor()
+                .spawn(async move {
+                    // Best effort: the engine ends the session at 08:00 IST
+                    // whatever happens here.
+                    let _ = Client::new(address).sign_out(&session);
+                })
+                .detach();
+        }
+        cx.notify();
+    }
+
+    /// Drops the session and what was read with it; returns the session so
+    /// it can be retired.
+    fn forget(&mut self, state: LinkState) -> Option<Arc<Session>> {
+        self.generation += 1;
+        self.busy = None;
+        self.snapshot = None;
+        self.note = None;
+        self.state = state;
+        self.session.take()
+    }
+}
+
+/// Where the link stands without a session, from the engine's public
+/// status. A session that just ended stays shown as ended until the user
+/// signs in again.
+fn state_without_session(result: &Result<AuthStatus, LinkError>, ended: bool) -> LinkState {
+    match result {
+        Ok(status) if status.migration_blocked.is_some() => LinkState::Paused,
+        Ok(status) if !status.is_setup => LinkState::NotSetUp,
+        Ok(status) if status.is_locked => LinkState::AccountLocked,
+        Ok(_) if ended => LinkState::SessionEnded,
+        Ok(_) | Err(LinkError::SessionEnded) => LinkState::SignedOut,
+        Err(LinkError::NotRunning) => LinkState::NotRunning,
+        Err(LinkError::Unreadable(_)) => LinkState::Unreadable,
+    }
+}
+
+/// Now, in IST.
+#[must_use]
+pub fn now_ist() -> IstDateTime {
+    IstDateTime::from_offset(OffsetDateTime::now_utc())
+}
+
+#[cfg(test)]
+mod tests;

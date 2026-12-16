@@ -11,11 +11,16 @@ not rebuilt. The reasons quote the approved plan's keep, merge and cut list,
 where the row for the React page itself reads "19-section Settings, profile
 manager: Merge, one settings panel behind the profile menu".
 
-The desk does not talk to the engine yet: the Rust host is still only a proxy to
-Flask, with no native settings routes. So every setting the engine owns is
-listed in the native panel, read only, marked **Set in the engine for now**, and
-is shown as waiting on the host below. Nothing in the native panel changes how
-or whether an order is sent, and Live stays locked with no control to unlock it.
+The desk reads the engine on this computer over the host's loopback HTTP API,
+signed in with the same session the React terminal uses (see
+[The desk's link to the engine](RUST.md#the-desks-link-to-the-engine)). The link
+is read only, and System is its first user: when signed in it shows the
+engine's health, order latency by broker and the audit log. Every setting the
+engine owns is still listed in the native panel, read only, marked **Set in the
+engine for now**, and is shown as waiting on the host below; System shows the
+same words when the desk is not signed in. Nothing in the native panel changes
+how or whether an order is sent, and Live stays locked with no control to unlock
+it.
 
 ## The React page is frozen
 
@@ -23,6 +28,12 @@ From this change on, the React Settings page takes fixes only. New settings go
 to the native panel in `apps/desk` (see the desk's
 [README](../apps/desk/README.md#settings)). The React page keeps working as it
 does until Phase 10 removes the React terminal.
+
+The React Monitoring section (`tools/Settings/MonitoringSection.tsx`), its
+connection panel (`ConnectionStatusPanel.tsx`) and the observability screen
+(`admin/observability/ObservabilityDashboard.tsx`) are frozen the same way:
+their health figures, latency by broker and audit trail now show in the desk's
+System panel.
 
 ## The native panel
 
@@ -53,9 +64,9 @@ four groups:
 |---|---|---|---|---|
 | Profile | Display name | Merge | Profile: name shown in the profile menu, up to 40 characters, saved in `desk-settings.json` | One settings panel behind the profile menu |
 | Profile | Session mode chip | Merge | Profile: Mode (Demo only) and Live orders shown as locked | What only FlintTrade has: the Mode chip, the Live lock |
-| Profile | Gateway connected | Merge | Waits for the System panel's engine health | Latency and observability: a small System panel |
+| Profile | Gateway connected | Merge | System: broker sessions signed in, read from the engine | Latency and observability: a small System panel |
 | Profile | Lock now | Keep | Profile and the profile menu: Lock (with a PIN) | Vault, PIN, TOTP: kept |
-| Profile | Sign out | Merge | Lock and Quit in the profile menu; the desk has no web session | One settings panel behind the profile menu |
+| Profile | Sign out | Merge | Lock and Quit in the profile menu; System signs the desk out of the engine, and locking or quitting does too | One settings panel behind the profile menu |
 | Security | Account password | Keep | Security, read only (waiting on the host) | Vault, PIN, TOTP, workspace lock: Engine |
 | Security | 6-digit PIN change | Keep | Security, read only (waiting on the host) | Vault, PIN, TOTP: Engine |
 | Security | Authenticator (TOTP) enrolment | Keep | Security, read only (waiting on the host) | Vault, PIN, TOTP: Engine |
@@ -87,8 +98,8 @@ four groups:
 | Data paths | Datasets and leases | Keep | The Data panel, Phase 7 (waiting on the host) | History downloads and store: Engine |
 | Data paths | Download watchlist, history downloads | Keep | Data, read only (waiting on the host) | History downloads and store: Engine |
 | Data paths | Tick capture and retention, Bhavcopy | Keep | Data, read only (waiting on the host) | Tick retention: Engine |
-| Monitoring | Broker, storage, disk, memory, processor health | Merge | System, read only (waiting on the host) | Latency and observability: a small System panel |
-| Monitoring | Order latency by broker | Merge | System, read only (waiting on the host) | Latency and observability: a small System panel |
+| Monitoring | Broker, storage, disk, memory, processor health | Merge | System, read only, read from the engine | Latency and observability: a small System panel |
+| Monitoring | Order latency by broker | Merge | System, read only, read from the engine | Latency and observability: a small System panel |
 | Monitoring | Traffic stats | Cut | Not rebuilt | Traffic-log and monitoring routes: cut |
 | Presets | Workspace presets | Cut | Not rebuilt; desk layouts stay in the Layouts menu | 71 widgets and 17 layout presets: cut |
 | Updates | Shell and source updates | Cut | Not rebuilt; the signed updater and rollback come in Phase 10 | Electron: cut; Updates, backups and rollback in Phase 10 |
@@ -105,8 +116,8 @@ Data, and the graphics adapter under System.
 ## Counts
 
 Rows in the table: 44. **Keep:** 18 (3 built or already in the desk, 2 not built
-yet, 13 waiting on the host). **Merge:** 12 (8 built or no longer needed, 3
-waiting on the host, 1 going to the Studio). **Cut:** 14, none rebuilt.
+yet, 13 waiting on the host). **Merge:** 12 (11 built or no longer needed, 1
+going to the Studio). **Cut:** 14, none rebuilt.
 
 ## Waiting on the host
 
@@ -121,5 +132,6 @@ control until the Rust host serves them:
 - Brokers: broker accounts and sign-in, rate limits and credential rotation.
 - Data: storage folders, history downloads, download list, tick capture and
   retention.
-- System: engine health (broker, storage, disk, memory and processor), order
-  latency by broker.
+- System's engine health and order latency are no longer waiting: they are read
+  from the engine once the desk is signed in, and show as "Set in the engine
+  for now" until then.

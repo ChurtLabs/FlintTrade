@@ -1,0 +1,22 @@
+{
+  "body": {
+    "data": {
+      "DHAN": {
+        "avg_ms": 47.62,
+        "count": 5,
+        "p50_ms": 44.7,
+        "p95_ms": 52.3,
+        "p99_ms": 52.3
+      },
+      "KOTAKNEO": {
+        "avg_ms": 82.7,
+        "count": 3,
+        "p50_ms": 80.1,
+        "p95_ms": 80.1,
+        "p99_ms": 80.1
+      }
+    },
+    "status": "success"
+  },
+  "status": 200
+}

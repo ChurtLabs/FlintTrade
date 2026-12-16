@@ -1,0 +1,7 @@
+{
+  "body": {
+    "message": "Unauthorized",
+    "status": "error"
+  },
+  "status": 401
+}

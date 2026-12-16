@@ -31,6 +31,7 @@ use gpui_kit::*;
 use crate::{
     basket::BasketStore,
     demo::MODE,
+    engine::EngineLink,
     gpu::GpuCheck,
     instrument::{LinkBus, Links},
     lock::{DeskLock, Guard, IDLE_CHECK},
@@ -117,6 +118,9 @@ pub struct Desk {
     /// The section the Settings window shows; the profile menu can ask for
     /// one.
     pub settings_section: Section,
+    /// The link to the engine on this computer, which the System section
+    /// reads. Signed out when the desk locks or quits.
+    pub engine: Entity<EngineLink>,
     /// Where the sounds are played.
     sound: Box<dyn SoundOut>,
     /// Whether the desk was locked when last looked at, to play the start
@@ -214,6 +218,7 @@ impl Desk {
         look::apply(initial.look, initial.day, cx);
         let appearance = cx.new(|_| initial);
         let desk_lock = cx.new(|_| DeskLock::new(guard));
+        let engine = cx.new(|cx| EngineLink::new(&prefs.engine_url, cx));
         let stats = cx.new(|_| FrameStats::new(None));
         let save = cx.new(|_| SaveRequest);
         // A bench run keeps its notices in memory, so it writes nothing.
@@ -275,6 +280,10 @@ impl Desk {
         };
         let on_lock = cx.observe(&desk_lock, |this, desk_lock, cx| {
             let locked = desk_lock.read(cx).is_locked();
+            if locked && !this.was_locked {
+                // A locked desk keeps no engine session.
+                this.engine.update(cx, |link, cx| link.sign_out(cx));
+            }
             if !locked {
                 this.last_input.set(Instant::now());
                 if this.was_locked {
@@ -335,6 +344,7 @@ impl Desk {
             settings: None,
             opening_settings: false,
             settings_section: Section::FIRST,
+            engine,
             tray: None,
             tray_shown: false,
             applied: initial,
@@ -446,7 +456,9 @@ impl Desk {
         if let Err(e) = settings::write_json(&path, &prefs) {
             logbook::note(&format!("settings: could not save {}: {e}", path.display()));
         }
+        let url = prefs.engine_url.clone();
         self.prefs = prefs;
+        self.engine.update(cx, |link, cx| link.set_url(&url, cx));
         cx.notify();
     }
 
