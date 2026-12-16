@@ -1,6 +1,6 @@
 //! The typed client: what the desk asks the engine, and what each answer
-//! means for the System panel, the Journal, and the Brokers and Data
-//! sections.
+//! means for the System panel, the Journal, the Brokers and Data sections
+//! and the Automation window.
 //!
 //! Every call is one blocking request on the background executor. The
 //! answers are the shapes in [`flinttrade_view::engine`]; the HTTP status
@@ -10,8 +10,9 @@
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_view::engine::{
     AccountStatusPage, ActionLogPage, Alive, Answer, AuditDay, AuthStatus, BrokerCatalogue,
-    DailyNote, DatasetCatalogue, Health, JournalPage, Latency, RateLimits, SignedIn, StoreSummary,
-    TickStatus, VaultAccounts, route,
+    DailyNote, DatasetCatalogue, Health, JobList, JournalPage, Latency, RateLimits, RunnerList,
+    ScanAlertList, SignedIn, StoreSummary, StrategyList, StrategyLog, TickStatus, VaultAccounts,
+    route,
 };
 use serde::de::DeserializeOwned;
 use time::Date;
@@ -154,6 +155,24 @@ pub struct DataSnapshot {
     pub store: Part<StoreSummary>,
     /// The recorded datasets and the native feeds.
     pub datasets: Part<DatasetCatalogue>,
+    /// When the desk read it.
+    pub read_at: IstDateTime,
+}
+
+/// Everything the Automation window lists, read in one go. Each part is a
+/// read the React terminal's Automate page made; none starts, stops,
+/// pauses or changes anything.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AutomationSnapshot {
+    /// The uploaded strategies and their processes. Not open when the
+    /// engine runs no strategy runner.
+    pub strategies: Part<StrategyList>,
+    /// The strategies running inside the engine.
+    pub runners: Part<RunnerList>,
+    /// The scheduled jobs.
+    pub jobs: Part<JobList>,
+    /// The scan alerts. Not open when their store is not.
+    pub alerts: Part<ScanAlertList>,
     /// When the desk read it.
     pub read_at: IstDateTime,
 }
@@ -456,6 +475,71 @@ impl Client {
             ticks: self.tick_status(session)?,
             store: self.store_summary(session)?,
             datasets: self.datasets(session)?,
+            read_at: now,
+        })
+    }
+
+    /// The strategies the operator uploaded, with their processes.
+    pub fn strategies(&self, session: &Session) -> Result<Part<StrategyList>, LinkError> {
+        self.part(route::STRATEGIES, "strategies", session)
+    }
+
+    /// The last lines of one uploaded strategy's log; `None` when the
+    /// engine no longer holds the strategy (404).
+    pub fn strategy_log(
+        &self,
+        session: &Session,
+        strategy_id: &str,
+    ) -> Result<Option<Part<StrategyLog>>, LinkError> {
+        let answer = self
+            .get(
+                &route::strategy_log(strategy_id),
+                Some(session.bearer.as_str()),
+            )
+            .map_err(link_failure)?;
+        if answer.status == 404 {
+            return Ok(None);
+        }
+        part_of(&answer, "strategy log").map(Some)
+    }
+
+    /// The strategies running inside the engine.
+    pub fn strategy_runners(&self, session: &Session) -> Result<Part<RunnerList>, LinkError> {
+        self.part(route::STRATEGY_RUNNERS, "strategy runners", session)
+    }
+
+    /// The scheduled jobs.
+    pub fn scheduled_jobs(&self, session: &Session) -> Result<Part<JobList>, LinkError> {
+        self.part(route::SCHEDULED_JOBS, "scheduled jobs", session)
+    }
+
+    /// The scan alerts.
+    pub fn scan_alerts(&self, session: &Session) -> Result<Part<ScanAlertList>, LinkError> {
+        self.part(route::SCAN_ALERTS, "scan alerts", session)
+    }
+
+    /// One page of an IST day's order and safety audit, from `offset`.
+    pub fn audit_page(
+        &self,
+        session: &Session,
+        day: Date,
+        offset: u64,
+    ) -> Result<Part<AuditDay>, LinkError> {
+        self.part(&route::audit_page(day, offset), "order audit", session)
+    }
+
+    /// Everything the Automation window lists: four reads, nothing written.
+    /// Stops at the first failure that ends the link.
+    pub fn automation(
+        &self,
+        session: &Session,
+        now: IstDateTime,
+    ) -> Result<AutomationSnapshot, LinkError> {
+        Ok(AutomationSnapshot {
+            strategies: self.strategies(session)?,
+            runners: self.strategy_runners(session)?,
+            jobs: self.scheduled_jobs(session)?,
+            alerts: self.scan_alerts(session)?,
             read_at: now,
         })
     }

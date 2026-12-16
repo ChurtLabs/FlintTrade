@@ -764,3 +764,102 @@ fn data_refusals_are_told_apart() {
         "nothing more is asked once the session ends"
     );
 }
+
+#[test]
+fn the_automation_window_reads_four_routes_and_writes_nothing() {
+    let fake = Fake::start(vec![
+        recorded("automation_strategies_states"),
+        recorded("automation_monitors"),
+        recorded("automation_jobs"),
+        recorded("automation_scan_alerts"),
+        recorded("automation_strategy_log"),
+        recorded("automation_audit_page"),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let snapshot = client.automation(&session, now_ist()).expect("automation");
+    let Part::Read(strategies) = &snapshot.strategies else {
+        panic!("strategies: {:?}", snapshot.strategies);
+    };
+    assert_eq!(strategies.strategies.len(), 4);
+    let Part::Read(runners) = &snapshot.runners else {
+        panic!("runners");
+    };
+    assert_eq!(runners.strategies.len(), 3);
+    let Part::Read(jobs) = &snapshot.jobs else {
+        panic!("jobs");
+    };
+    assert_eq!(jobs.jobs.len(), 7);
+    let Part::Read(alerts) = &snapshot.alerts else {
+        panic!("alerts");
+    };
+    assert_eq!(alerts.alerts.len(), 3);
+    let id = strategies.strategies[0].strategy_id.clone();
+    let Ok(Some(Part::Read(log))) = client.strategy_log(&session, &id) else {
+        panic!("log");
+    };
+    assert_eq!(log.lines.len(), 5);
+    let day = time::Date::from_calendar_date(2026, time::Month::December, 16).expect("day");
+    let Ok(Part::Read(page)) = client.audit_page(&session, day, 2) else {
+        panic!("audit page");
+    };
+    assert_eq!((page.logs.len(), page.total), (2, 4));
+    let (seen, connections) = fake.finish();
+    assert_eq!(connections, 6);
+    let lines: Vec<&str> = seen
+        .iter()
+        .map(|r| r.lines().next().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        lines,
+        vec![
+            "GET /api/v1/strategies HTTP/1.1",
+            "GET /api/v1/backtest/strategies/running HTTP/1.1",
+            "GET /api/v1/cron/jobs HTTP/1.1",
+            "GET /v1/scan-alerts HTTP/1.1",
+            "GET /api/v1/strategies/00000000-0000-4000-8000-000000000001/logs?lines=100 HTTP/1.1",
+            "GET /v1/audit/events?date=2026-12-16&limit=50&offset=2 HTTP/1.1",
+        ],
+        "reads only, nothing written"
+    );
+    for request in &seen {
+        assert!(
+            request.contains("\r\nAuthorization: Bearer recorded-session\r\n"),
+            "{request}"
+        );
+        assert!(!request.contains("Content-Length: "), "no body sent");
+    }
+}
+
+#[test]
+fn automation_refusals_are_told_apart() {
+    let fake = Fake::start(vec![
+        recorded("automation_strategies_off"),
+        recorded("automation_scan_alerts_off"),
+        recorded("automation_strategy_log_gone"),
+        Reply::Sized(
+            403,
+            r#"{"status":"error","message":"Insufficient permissions"}"#.to_owned(),
+        ),
+        Reply::Sized(
+            401,
+            r#"{"status":"error","code":"operator_session_required"}"#.to_owned(),
+        ),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    assert_eq!(client.strategies(&session), Ok(Part::NotOpen));
+    assert_eq!(client.scan_alerts(&session), Ok(Part::NotOpen));
+    assert_eq!(client.strategy_log(&session, "gone"), Ok(None));
+    let day = time::Date::from_calendar_date(2026, time::Month::December, 16).expect("day");
+    assert_eq!(client.audit_page(&session, day, 0), Ok(Part::NotAllowed));
+    assert_eq!(
+        client.automation(&session, now_ist()),
+        Err(LinkError::SessionEnded)
+    );
+    let (_, connections) = fake.finish();
+    assert_eq!(
+        connections, 5,
+        "nothing more is asked once the session ends"
+    );
+}

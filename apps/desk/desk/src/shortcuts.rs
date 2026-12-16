@@ -33,6 +33,10 @@ gpui_kit::actions!(
         OpenJournal,
         /// Closes the Journal window.
         CloseJournal,
+        /// Opens the Automation window, or brings it to the front.
+        OpenAutomation,
+        /// Closes the Automation window.
+        CloseAutomation,
     ]
 );
 
@@ -41,6 +45,9 @@ pub const SETTINGS_CONTEXT: &str = "DeskSettings";
 
 /// The key context of the Journal window.
 pub const JOURNAL_CONTEXT: &str = "DeskJournal";
+
+/// The key context of the Automation window.
+pub const AUTOMATION_CONTEXT: &str = "DeskAutomation";
 
 /// One shortcut.
 #[derive(Clone, Copy)]
@@ -68,6 +75,12 @@ pub const SHORTCUTS: &[Shortcut] = &[
         keys: "secondary-shift-j",
         what: desk::SHORTCUT_JOURNAL,
         action: Some(|| Box::new(OpenJournal)),
+        context: None,
+    },
+    Shortcut {
+        keys: "secondary-shift-a",
+        what: desk::SHORTCUT_AUTOMATION,
+        action: Some(|| Box::new(OpenAutomation)),
         context: None,
     },
     Shortcut {
@@ -99,6 +112,12 @@ pub const SHORTCUTS: &[Shortcut] = &[
         what: desk::SHORTCUT_CLOSE_JOURNAL,
         action: Some(|| Box::new(CloseJournal)),
         context: Some(JOURNAL_CONTEXT),
+    },
+    Shortcut {
+        keys: "escape",
+        what: desk::SHORTCUT_CLOSE_AUTOMATION,
+        action: Some(|| Box::new(CloseAutomation)),
+        context: Some(AUTOMATION_CONTEXT),
     },
     // The scalper reads these itself, only while hotkeys are on in
     // Settings; see crate::hotkeys.

@@ -23,12 +23,13 @@ use std::{
 
 use flinttrade_view::{
     theme::DayResult,
-    words::{self, desk, journal},
+    words::{self, automation, desk, journal},
 };
 use gpui_kit::component::dock::{PanelInfo, panel_handle, register_panel};
 use gpui_kit::*;
 
 use crate::{
+    automation_window::AutomationView,
     basket::BasketStore,
     demo::MODE,
     engine::EngineLink,
@@ -52,7 +53,9 @@ use crate::{
     settings::{self, Look, Prefs},
     settings_panel::Section,
     settings_window::SettingsView,
-    shortcuts::{self, LockDesk, OpenJournal, OpenSettings, QuitDesk, ToggleNotices},
+    shortcuts::{
+        self, LockDesk, OpenAutomation, OpenJournal, OpenSettings, QuitDesk, ToggleNotices,
+    },
     sound::{self, Cue, SoundOut},
     stats::FrameStats,
     top_bar,
@@ -139,6 +142,8 @@ pub struct Desk {
     opening_settings: bool,
     journal: Option<AnyWindowHandle>,
     opening_journal: bool,
+    automation: Option<AnyWindowHandle>,
+    opening_automation: bool,
     tray: Option<Tray>,
     tray_shown: bool,
     applied: Appearance,
@@ -174,6 +179,9 @@ impl Desk {
         });
         cx.on_action(|_: &OpenJournal, cx| {
             Self::global(cx).update(cx, |d, cx| d.open_journal(cx));
+        });
+        cx.on_action(|_: &OpenAutomation, cx| {
+            Self::global(cx).update(cx, |d, cx| d.open_automation(cx));
         });
         cx.on_action(|_: &QuitDesk, cx| {
             Self::global(cx).update(cx, |d, cx| d.ask_quit(cx));
@@ -351,6 +359,8 @@ impl Desk {
             opening_settings: false,
             journal: None,
             opening_journal: false,
+            automation: None,
+            opening_automation: false,
             settings_section: Section::FIRST,
             engine,
             tray: None,
@@ -538,6 +548,23 @@ impl Desk {
         cx.defer(move |cx| open_journal(desk, cx));
     }
 
+    /// Opens the Automation window, or brings it to the front.
+    pub fn open_automation(&mut self, cx: &mut Context<'_, Self>) {
+        if let Some(handle) = self.automation {
+            if window_open(handle, cx) {
+                bring_to_front(handle, cx);
+                return;
+            }
+            self.automation = None;
+        }
+        if self.opening_automation {
+            return;
+        }
+        self.opening_automation = true;
+        let desk = cx.entity();
+        cx.defer(move |cx| open_automation(desk, cx));
+    }
+
     /// Shows the quit question in the main window.
     pub fn ask_quit(&mut self, cx: &mut Context<'_, Self>) {
         self.quit_asked = true;
@@ -587,6 +614,9 @@ impl Desk {
         }
         if self.journal.is_some_and(|h| h.window_id() == id) {
             self.journal = None;
+        }
+        if self.automation.is_some_and(|h| h.window_id() == id) {
+            self.automation = None;
         }
         if self.main.as_ref().is_some_and(|(h, _)| h.window_id() == id) {
             self.main = None;
@@ -930,6 +960,34 @@ fn open_journal(desk: Entity<Desk>, cx: &mut App) {
             match result {
                 Ok((handle, _)) => d.journal = Some(handle),
                 Err(e) => logbook::note(&format!("journal: cannot open the window ({e})")),
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+fn open_automation(desk: Entity<Desk>, cx: &mut App) {
+    let window_options = WindowOptions {
+        window_bounds: Some(WindowBounds::centered(None, size(px(1040.), px(700.)), cx)),
+        titlebar: Some(TitlebarOptions {
+            title: Some(format!("{} · {}", automation::TITLE, desk::APP_NAME).into()),
+            ..Default::default()
+        }),
+        window_min_size: Some(size(px(720.), px(480.))),
+        ..Default::default()
+    };
+    let opened = gpui_kit::open_window(window_options, cx, {
+        let desk = desk.clone();
+        move |window, cx| cx.new(|cx| AutomationView::new(desk, window, cx))
+    });
+    cx.spawn(async move |cx| {
+        let result = opened.await;
+        desk.update(cx, |d, cx| {
+            d.opening_automation = false;
+            match result {
+                Ok((handle, _)) => d.automation = Some(handle),
+                Err(e) => logbook::note(&format!("automation: cannot open the window ({e})")),
             }
             cx.notify();
         });
