@@ -26,19 +26,12 @@ export interface ConnectionProfile { id: string; name: string; endpoint: string 
 /** Static setup facts mirror core llm_provider_profiles, not measured readiness. */
 export const connectionProfiles: readonly ConnectionProfile[] = [
   { id: "llm:openai", name: "OpenAI", endpoint: "https://api.openai.com/v1/chat/completions", auth: ["api_key", "chatgpt_oauth"], protocols: "openai_responses / assistant; openai_decisions / task_router (API key); chatgpt_responses / assistant (chatgpt_oauth). Responses: https://api.openai.com/v1/responses. Decisions: https://api.openai.com/v1/decisions." },
-  { id: "llm:anthropic", name: "Anthropic", endpoint: "https://api.anthropic.com/v1/messages", auth: ["api_key", "oauth"], protocols: "anthropic_messages / assistant with api_key only. Stored oauth is not supported by R1 dispatch." },
+  { id: "llm:anthropic", name: "Anthropic", endpoint: "https://api.anthropic.com/v1/messages", auth: ["api_key"], protocols: "anthropic_messages / assistant with api_key." },
   { id: "llm:openrouter", name: "OpenRouter", endpoint: "https://openrouter.ai/api/v1/chat/completions", auth: ["api_key"], protocols: "openrouter_chat / assistant. Admission must explicitly pin the downstream provider; no fallback." },
   { id: "llm:grok", name: "Grok (xAI)", endpoint: "https://api.x.ai/v1/chat/completions", auth: ["api_key"], protocols: "xai_responses / assistant at https://api.x.ai/v1/responses; visible-output cap only." },
   { id: "llm:custom", name: "Custom / operator-hosted Unsloth", endpoint: null, auth: ["api_key"], operatorEndpoint: true, protocols: "unsloth_chat / assistant only after separate qualification. Core appends /v1/chat/completions to this exact base URL. No runtime is installed or started." },
   { id: "llm:ollama", name: "Ollama (Managed)", endpoint: null, auth: [], protocols: "No R1 advisory adapter. Saving does not start the managed runtime." },
   { id: "llm:hermes", name: "Hermes (Nous)", endpoint: null, auth: [], operatorEndpoint: true, protocols: "No R1 advisory adapter. Configuration alone does not start an agent runtime." },
-  { id: "llm:gemini", name: "Google Gemini", endpoint: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", auth: ["api_key"], protocols: "No R1 advisory adapter." },
-  { id: "llm:deepseek", name: "DeepSeek", endpoint: "https://api.deepseek.com/v1/chat/completions", auth: ["api_key"], protocols: "No R1 advisory adapter." },
-  { id: "llm:groq", name: "Groq", endpoint: "https://api.groq.com/openai/v1/chat/completions", auth: ["api_key"], protocols: "No R1 advisory adapter." },
-  { id: "llm:mistral", name: "Mistral", endpoint: "https://api.mistral.ai/v1/chat/completions", auth: ["api_key"], protocols: "No R1 advisory adapter." },
-  { id: "llm:together", name: "Together AI", endpoint: "https://api.together.xyz/v1/chat/completions", auth: ["api_key"], protocols: "No R1 advisory adapter." },
-  { id: "llm:nvidia", name: "NVIDIA NIM", endpoint: "https://integrate.api.nvidia.com/v1/chat/completions", auth: ["api_key"], protocols: "No R1 advisory adapter." },
-  { id: "llm:cerebras", name: "Cerebras", endpoint: "https://api.cerebras.ai/v1/chat/completions", auth: ["api_key"], protocols: "No R1 advisory adapter." },
 ];
 
 export class ConnectionControlError extends Error {}
