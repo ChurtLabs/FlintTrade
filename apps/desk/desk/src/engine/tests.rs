@@ -483,3 +483,94 @@ fn the_public_status_decides_what_the_section_offers() {
         LinkState::Unreadable
     );
 }
+
+#[test]
+fn the_journal_reads_fills_and_the_days_note_with_the_session() {
+    let fake = Fake::start(vec![
+        recorded("journal_fills"),
+        recorded("journal_note"),
+        recorded("journal_fills_empty"),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let start = time::macros::date!(2026 - 12 - 14);
+    let end = time::macros::date!(2026 - 12 - 16);
+    let Ok(Part::Read(page)) = client.journal(&session, start, end, None) else {
+        panic!("journal");
+    };
+    assert_eq!((page.trades.len(), page.total), (9, 9));
+    let Ok(Part::Read(note)) = client.note(&session, end) else {
+        panic!("note");
+    };
+    assert!(note.content.starts_with("Waited for the opening range"));
+    let Ok(Part::Read(page)) = client.journal(&session, start, end, Some("Breakout")) else {
+        panic!("journal");
+    };
+    assert!(page.trades.is_empty());
+    let (seen, connections) = fake.finish();
+    assert_eq!(connections, 3);
+    let lines: Vec<&str> = seen
+        .iter()
+        .map(|r| r.lines().next().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        lines,
+        vec![
+            "GET /api/v1/trades/journal?start_date=2026-12-14&end_date=2026-12-16&limit=1000 HTTP/1.1",
+            "GET /api/v1/journal/notes/2026-12-16 HTTP/1.1",
+            "GET /api/v1/trades/journal?start_date=2026-12-14&end_date=2026-12-16&limit=1000&strategy=Breakout HTTP/1.1",
+        ]
+    );
+    let (_, body) = vector("sign_in");
+    let value: Value = serde_json::from_str(&body).expect("json");
+    let bearer = value["data"]["token"].as_str().expect("session");
+    assert!(
+        seen.iter()
+            .all(|r| r.contains(&format!("Authorization: Bearer {bearer}")))
+    );
+}
+
+#[test]
+fn saving_the_note_puts_only_the_text() {
+    let fake = Fake::start(vec![recorded("journal_note_saved")]);
+    let day = time::macros::date!(2026 - 12 - 16);
+    let typed = "Kept the stop. \"Half size\" after two losses.\n₹ noted";
+    let Ok(Part::Read(saved)) = fake.client().save_note(&recorded_session(), day, typed) else {
+        panic!("save");
+    };
+    assert_eq!(saved.date, "2026-12-16");
+    let (seen, _) = fake.finish();
+    let request = &seen[0];
+    assert!(request.starts_with("PUT /api/v1/journal/notes/2026-12-16 HTTP/1.1"));
+    assert!(request.contains("Content-Type: application/json"));
+    let body = request.split("\r\n\r\n").nth(1).expect("body");
+    let sent: Value = serde_json::from_str(body).expect("json body");
+    assert_eq!(sent, serde_json::json!({ "content": typed }));
+}
+
+#[test]
+fn journal_refusals_are_told_apart() {
+    let fake = Fake::start(vec![
+        // The route answers 200 with an error status when its store is
+        // not open.
+        Reply::Sized(200, r#"{"status":"error","message":"not open"}"#.to_owned()),
+        Reply::Sized(503, r#"{"status":"error"}"#.to_owned()),
+        recorded("session_ended"),
+        recorded("journal_note_bad_date"),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let day = time::macros::date!(2026 - 12 - 16);
+    assert_eq!(client.journal(&session, day, day, None), Ok(Part::NotOpen));
+    assert_eq!(client.note(&session, day), Ok(Part::NotOpen));
+    assert_eq!(
+        client.save_note(&session, day, "x"),
+        Err(LinkError::SessionEnded)
+    );
+    assert!(matches!(
+        client.note(&session, day),
+        Err(LinkError::Unreadable(_))
+    ));
+    let (_, connections) = fake.finish();
+    assert_eq!(connections, 4, "nothing retried");
+}

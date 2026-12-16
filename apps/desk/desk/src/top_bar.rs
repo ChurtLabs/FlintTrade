@@ -19,7 +19,7 @@ use flinttrade_ui::{
 use flinttrade_view::{
     model::{Feed, TopBar},
     theme::{DayResult, TextSize, ThemeId, palette},
-    words::{self, desk, settings as w},
+    words::{self, desk, journal, settings as w},
 };
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _,
@@ -40,7 +40,7 @@ use crate::{
     settings::Look,
     settings_panel::{self, Section},
     settings_window::avatar,
-    shortcuts::{LockDesk, OpenSettings, QuitDesk, ToggleNotices},
+    shortcuts::{LockDesk, OpenJournal, OpenSettings, QuitDesk, ToggleNotices},
 };
 
 /// The list the profile menu shows under its tiles.
@@ -255,6 +255,14 @@ impl Render for TopBarView {
                                 .action(Box::new(OpenSettings))
                                 .on_click(move |_, _, cx| {
                                     app.update(cx, |d, cx| d.open_settings(cx));
+                                })
+                        });
+                        menu = menu.item({
+                            let app = app.clone();
+                            PopupMenuItem::new(journal::TITLE)
+                                .action(Box::new(OpenJournal))
+                                .on_click(move |_, _, cx| {
+                                    app.update(cx, |d, cx| d.open_journal(cx));
                                 })
                         });
                         if has_pin {
@@ -591,6 +599,21 @@ fn menu_body(
             None,
             None,
         ))
+        .child({
+            let desk = desk.clone();
+            let popover = popover.clone();
+            menu_row(
+                "profile-open-journal",
+                IconName::BookOpen,
+                journal::TITLE,
+                None,
+                cx,
+            )
+            .on_click(move |_, window, cx| {
+                popover.update(cx, |p, cx| p.dismiss(window, cx));
+                desk.update(cx, |d, cx| d.open_journal(cx));
+            })
+        })
         .when(has_pin, |this| {
             let desk = desk.clone();
             let popover = popover.clone();

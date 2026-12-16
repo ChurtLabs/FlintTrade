@@ -1,5 +1,5 @@
 //! The typed client: what the desk asks the engine, and what each answer
-//! means for the System panel.
+//! means for the System panel and the Journal.
 //!
 //! Every call is one blocking request on the background executor. The
 //! answers are the shapes in [`flinttrade_view::engine`]; the HTTP status
@@ -8,9 +8,11 @@
 
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_view::engine::{
-    ActionLogPage, Alive, Answer, AuditDay, AuthStatus, Health, Latency, SignedIn, route,
+    ActionLogPage, Alive, Answer, AuditDay, AuthStatus, DailyNote, Health, JournalPage, Latency,
+    SignedIn, route,
 };
 use serde::de::DeserializeOwned;
+use time::Date;
 use zeroize::Zeroizing;
 
 use super::http::{self, Address, Failure, Limits, Method, Request, Response};
@@ -259,14 +261,7 @@ impl Client {
         let answer = self
             .get(path, Some(session.bearer.as_str()))
             .map_err(link_failure)?;
-        match answer.status {
-            200 => read::<Answer<T>>(&answer, what).map(|a| Part::Read(a.data)),
-            401 => Err(LinkError::SessionEnded),
-            403 => Ok(Part::NotAllowed),
-            503 => Ok(Part::NotOpen),
-            502 | 504 => Err(LinkError::NotRunning),
-            status => Err(unexpected(what, status)),
-        }
+        part_of(&answer, what)
     }
 
     /// Order latency by broker.
@@ -284,6 +279,58 @@ impl Client {
         self.part(route::ORDER_AUDIT, "order audit", session)
     }
 
+    /// The fills journalled over the IST days `start` to `end`, for one
+    /// strategy when given. The route answers 200 with an error status when
+    /// its store is not open; that reads as [`Part::NotOpen`], as a 503 does.
+    pub fn journal(
+        &self,
+        session: &Session,
+        start: Date,
+        end: Date,
+        strategy: Option<&str>,
+    ) -> Result<Part<JournalPage>, LinkError> {
+        let path = route::journal_fills(start, end, strategy);
+        let answer = self
+            .get(&path, Some(session.bearer.as_str()))
+            .map_err(link_failure)?;
+        if answer.status == 200 && !succeeded(&answer) {
+            return Ok(Part::NotOpen);
+        }
+        part_of(&answer, "journal")
+    }
+
+    /// The note for one IST day; empty when none was saved.
+    pub fn note(&self, session: &Session, day: Date) -> Result<Part<DailyNote>, LinkError> {
+        self.part(&route::journal_note(day), "journal note", session)
+    }
+
+    /// Saves the note for one IST day; empty text removes it. The only
+    /// write this link makes besides signing in and out, and not an order.
+    pub fn save_note(
+        &self,
+        session: &Session,
+        day: Date,
+        content: &str,
+    ) -> Result<Part<DailyNote>, LinkError> {
+        let mut body = Vec::with_capacity(content.len() + 16);
+        body.extend_from_slice(b"{\"content\":");
+        http::json_string(&mut body, content.as_bytes());
+        body.push(b'}');
+        let path = route::journal_note(day);
+        let answer = http::send(
+            self.address,
+            &Request {
+                method: Method::Put,
+                path: &path,
+                bearer: Some(session.bearer.as_str()),
+                json: Some(&body),
+            },
+            self.limits,
+        )
+        .map_err(link_failure)?;
+        part_of(&answer, "journal note")
+    }
+
     /// Everything the System panel shows. Stops at the first failure that
     /// ends the link (not running, session ended); a part the session may
     /// not read is shown as such.
@@ -296,6 +343,30 @@ impl Client {
             read_at: now,
         })
     }
+}
+
+/// What an answer to a read of one part means.
+fn part_of<T: DeserializeOwned>(
+    answer: &Response,
+    what: &'static str,
+) -> Result<Part<T>, LinkError> {
+    match answer.status {
+        200 => read::<Answer<T>>(answer, what).map(|a| Part::Read(a.data)),
+        401 => Err(LinkError::SessionEnded),
+        403 => Ok(Part::NotAllowed),
+        503 => Ok(Part::NotOpen),
+        502 | 504 => Err(LinkError::NotRunning),
+        status => Err(unexpected(what, status)),
+    }
+}
+
+/// Whether a 200 answer says success. Only the status field is looked at.
+fn succeeded(answer: &Response) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Status {
+        status: String,
+    }
+    serde_json::from_slice::<Status>(&answer.body).is_ok_and(|s| s.status == "success")
 }
 
 fn link_failure(failure: Failure) -> LinkError {

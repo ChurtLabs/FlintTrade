@@ -8,12 +8,15 @@
 //! up) to `POST /v1/auth/login`, which answers with a session. That session
 //! is kept in memory only, never written to disk or the log, and is retired
 //! (`POST /v1/auth/logout`) and wiped when the desk locks, quits or signs
-//! out. Every other request is a GET; this link sends no order and changes
-//! nothing in the engine.
+//! out. Every other request is a GET, but one: the Journal saves the day's
+//! note with `PUT /api/v1/journal/notes/<day>`, through the same session
+//! and route the React terminal uses. This link sends no order and changes
+//! nothing else in the engine.
 //!
 //! - [`http`]: the loopback-only HTTP/1.1 transport.
 //! - [`client`]: the typed requests and what each answer means.
 //! - [`EngineLink`]: the state the System panel draws, shared by the desk.
+//!   Other screens read with its session through a [`Reader`].
 //!
 //! When the engine is not running the desk works as before: Demo never
 //! reads it.
@@ -74,6 +77,20 @@ pub enum SignInNote {
     TooManyTries,
     /// Anything else.
     Failed,
+}
+
+/// What another screen (the Journal) reads the engine with: the client,
+/// the link's session and the generation it belongs to. The session stays
+/// in memory, shared, and is wiped when the link drops its last copy.
+#[derive(Clone)]
+pub struct Reader {
+    /// The client for the link's address.
+    pub client: Client,
+    /// The link's session.
+    pub session: Arc<Session>,
+    /// The link's generation when this was made; see
+    /// [`EngineLink::read_failed`].
+    pub generation: u64,
 }
 
 /// The desk's link to the engine: one per desk, read by the System section.
@@ -171,6 +188,47 @@ impl EngineLink {
     #[must_use]
     pub const fn busy(&self) -> bool {
         self.busy.is_some()
+    }
+
+    /// What another screen reads the engine with, while signed in and the
+    /// session has not run out.
+    #[must_use]
+    pub fn reader(&self) -> Option<Reader> {
+        let address = self.address.ok()?;
+        let session = self.session.clone()?;
+        if session.expired(now_ist()) || self.state == LinkState::SigningIn {
+            return None;
+        }
+        Some(Reader {
+            client: Client::new(address),
+            session,
+            generation: self.generation,
+        })
+    }
+
+    /// A read made with a [`Reader`] failed. The link follows a session the
+    /// engine no longer takes and an engine that stopped, as when the
+    /// System section reads; anything else is the screen's to show. An
+    /// answer for an older session is ignored.
+    pub fn read_failed(&mut self, generation: u64, error: &LinkError, cx: &mut Context<'_, Self>) {
+        if generation != self.generation {
+            return;
+        }
+        match error {
+            LinkError::SessionEnded => {
+                logbook::note("engine: the session ended");
+                self.forget(LinkState::SessionEnded);
+            }
+            LinkError::NotRunning => {
+                logbook::note("engine: stopped answering; signed out");
+                self.forget(LinkState::NotRunning);
+            }
+            LinkError::Unreadable(why) => {
+                logbook::note(&format!("engine: {why}"));
+                return;
+            }
+        }
+        cx.notify();
     }
 
     /// Follows a changed address in the settings: signs out of the old one.

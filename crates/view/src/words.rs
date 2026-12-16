@@ -378,6 +378,8 @@ pub mod desk {
     pub const SHORTCUT_SETTINGS: &str = "Open Settings";
     /// The shortcut list's line for opening the Journal.
     pub const SHORTCUT_JOURNAL: &str = "Open the Journal";
+    /// The shortcut list's line for closing the Journal.
+    pub const SHORTCUT_CLOSE_JOURNAL: &str = "Close the Journal (in the Journal)";
     /// Shortcut: locks the desk.
     pub const SHORTCUT_LOCK: &str = "Lock the desk (with a PIN)";
     /// Shortcut: asks to quit the desk.
@@ -3965,6 +3967,7 @@ mod tests {
             j::TRY_AGAIN,
             j::CLEAR,
             desk::SHORTCUT_JOURNAL,
+            desk::SHORTCUT_CLOSE_JOURNAL,
         ];
         for label in labels {
             assert!(!label.is_empty());

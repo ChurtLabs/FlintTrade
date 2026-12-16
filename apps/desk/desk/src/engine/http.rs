@@ -135,24 +135,26 @@ impl Limits {
 /// The longest header block read.
 const HEAD_LIMIT: usize = 16 * 1024;
 
-/// A request's method. Only these two are ever sent.
+/// A request's method. Only these three are ever sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Method {
     /// Reads.
     Get,
     /// Signing in and out only.
     Post,
+    /// Saving the day's journal note only.
+    Put,
 }
 
 /// One request.
 pub struct Request<'a> {
-    /// GET or POST.
+    /// GET, POST or PUT.
     pub method: Method,
     /// The path and query, starting with `/`.
     pub path: &'a str,
     /// The session, sent as `Authorization: Bearer`.
     pub bearer: Option<&'a str>,
-    /// A JSON body, for POST.
+    /// A JSON body, for POST and PUT.
     pub json: Option<&'a [u8]>,
 }
 
@@ -229,6 +231,7 @@ fn encode(address: Address, request: &Request<'_>) -> Zeroizing<Vec<u8>> {
     let method = match request.method {
         Method::Get => "GET",
         Method::Post => "POST",
+        Method::Put => "PUT",
     };
     let mut put = |text: &str| head.extend_from_slice(text.as_bytes());
     put(method);
@@ -250,7 +253,7 @@ fn encode(address: Address, request: &Request<'_>) -> Zeroizing<Vec<u8>> {
             put(&json.len().to_string());
             put("\r\n");
         }
-        None if request.method == Method::Post => put("Content-Length: 0\r\n"),
+        None if request.method != Method::Get => put("Content-Length: 0\r\n"),
         None => {}
     }
     put("\r\n");

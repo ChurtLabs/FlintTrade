@@ -29,11 +29,18 @@ gpui_kit::actions!(
         CloseSettings,
         /// Shows or hides the notice history.
         ToggleNotices,
+        /// Opens the Journal window, or brings it to the front.
+        OpenJournal,
+        /// Closes the Journal window.
+        CloseJournal,
     ]
 );
 
 /// The key context of the Settings window.
 pub const SETTINGS_CONTEXT: &str = "DeskSettings";
+
+/// The key context of the Journal window.
+pub const JOURNAL_CONTEXT: &str = "DeskJournal";
 
 /// One shortcut.
 #[derive(Clone, Copy)]
@@ -55,6 +62,12 @@ pub const SHORTCUTS: &[Shortcut] = &[
         keys: "secondary-,",
         what: desk::SHORTCUT_SETTINGS,
         action: Some(|| Box::new(OpenSettings)),
+        context: None,
+    },
+    Shortcut {
+        keys: "secondary-shift-j",
+        what: desk::SHORTCUT_JOURNAL,
+        action: Some(|| Box::new(OpenJournal)),
         context: None,
     },
     Shortcut {
@@ -80,6 +93,12 @@ pub const SHORTCUTS: &[Shortcut] = &[
         what: desk::SHORTCUT_CLOSE_SETTINGS,
         action: Some(|| Box::new(CloseSettings)),
         context: Some(SETTINGS_CONTEXT),
+    },
+    Shortcut {
+        keys: "escape",
+        what: desk::SHORTCUT_CLOSE_JOURNAL,
+        action: Some(|| Box::new(CloseJournal)),
+        context: Some(JOURNAL_CONTEXT),
     },
     // The scalper reads these itself, only while hotkeys are on in
     // Settings; see crate::hotkeys.
