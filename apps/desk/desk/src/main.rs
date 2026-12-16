@@ -49,6 +49,7 @@ mod quotes;
 mod safety_view;
 mod scan_view;
 mod settings;
+mod settings_panel;
 mod settings_window;
 mod shortcuts;
 mod sound;

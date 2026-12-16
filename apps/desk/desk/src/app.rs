@@ -48,6 +48,7 @@ use crate::{
     },
     pin, scan_view,
     settings::{self, Look, Prefs},
+    settings_panel::Section,
     settings_window::SettingsView,
     shortcuts::{self, LockDesk, OpenSettings, QuitDesk, ToggleNotices},
     sound::{self, Cue, SoundOut},
@@ -69,11 +70,12 @@ pub enum OnClose {
     AskToQuit,
 }
 
-/// What closing the main window does, given whether a tray icon exists and
-/// whether something shows it.
+/// What closing the main window does, given whether a tray icon exists,
+/// whether something shows it and whether Settings asks to keep running in
+/// the tray.
 #[must_use]
-pub const fn on_close(tray: bool, shown: bool) -> OnClose {
-    if tray && shown {
+pub const fn on_close(tray: bool, shown: bool, to_tray: bool) -> OnClose {
+    if tray && shown && to_tray {
         OnClose::HideToTray
     } else {
         OnClose::AskToQuit
@@ -109,8 +111,12 @@ pub struct Desk {
     pub notices: Entity<NoticeLog>,
     /// What the saved scans matched, for their alerts.
     scan_watch: ScanWatch,
-    /// The idle lock, the scalper hotkeys and the sounds switch.
+    /// The idle lock, the scalper hotkeys, the sounds switch, the display
+    /// name and what closing the window does.
     pub prefs: Prefs,
+    /// The section the Settings window shows; the profile menu can ask for
+    /// one.
+    pub settings_section: Section,
     /// Where the sounds are played.
     sound: Box<dyn SoundOut>,
     /// Whether the desk was locked when last looked at, to play the start
@@ -328,6 +334,7 @@ impl Desk {
             opening_main: false,
             settings: None,
             opening_settings: false,
+            settings_section: Section::FIRST,
             tray: None,
             tray_shown: false,
             applied: initial,
@@ -339,7 +346,17 @@ impl Desk {
     /// What closing the main window does now.
     #[must_use]
     pub fn on_close(&self) -> OnClose {
-        on_close(self.tray.is_some(), self.tray_shown)
+        on_close(
+            self.tray.is_some(),
+            self.tray_shown,
+            self.prefs.close_to_tray,
+        )
+    }
+
+    /// Whether the tray icon is shown, so closing can hide the desk there.
+    #[must_use]
+    pub fn tray_shown(&self) -> bool {
+        self.tray.is_some() && self.tray_shown
     }
 
     /// Whether a Demo position is open, which quitting would lose.
@@ -418,17 +435,18 @@ impl Desk {
         });
     }
 
-    /// Changes and saves the idle lock, the hotkeys or the sounds switch.
+    /// Changes and saves the desk's settings: the idle lock, the hotkeys,
+    /// the sounds switch, the display name or what closing the window does.
     pub fn set_prefs(&mut self, prefs: Prefs, cx: &mut Context<'_, Self>) {
         let prefs = prefs.clamped();
         if prefs == self.prefs {
             return;
         }
-        self.prefs = prefs;
         let path = settings::prefs_path(&self.options.layout);
         if let Err(e) = settings::write_json(&path, &prefs) {
             logbook::note(&format!("settings: could not save {}: {e}", path.display()));
         }
+        self.prefs = prefs;
         cx.notify();
     }
 
@@ -456,7 +474,17 @@ impl Desk {
         cx.defer(move |cx| open_main(desk, cx));
     }
 
-    /// Opens Settings, or brings it to the front.
+    /// Opens Settings on `section`, or brings it to the front there.
+    pub fn open_settings_at(&mut self, section: Section, cx: &mut Context<'_, Self>) {
+        if self.settings_section != section {
+            self.settings_section = section;
+            cx.notify();
+        }
+        self.open_settings(cx);
+    }
+
+    /// Opens Settings on the section it last showed, or brings it to the
+    /// front.
     pub fn open_settings(&mut self, cx: &mut Context<'_, Self>) {
         if let Some(handle) = self.settings {
             if window_open(handle, cx) {
@@ -847,10 +875,16 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn closing_hides_to_the_tray_only_when_it_can_come_back() {
-        assert_eq!(on_close(true, true), OnClose::HideToTray);
+        assert_eq!(on_close(true, true, true), OnClose::HideToTray);
         // An icon nobody shows, no icon, or --no-tray: ask to quit.
-        assert_eq!(on_close(true, false), OnClose::AskToQuit);
-        assert_eq!(on_close(false, true), OnClose::AskToQuit);
-        assert_eq!(on_close(false, false), OnClose::AskToQuit);
+        assert_eq!(on_close(true, false, true), OnClose::AskToQuit);
+        assert_eq!(on_close(false, true, true), OnClose::AskToQuit);
+        assert_eq!(on_close(false, false, true), OnClose::AskToQuit);
+        // Settings chose to ask: ask, even with a tray to hide in.
+        for tray in [true, false] {
+            for shown in [true, false] {
+                assert_eq!(on_close(tray, shown, false), OnClose::AskToQuit);
+            }
+        }
     }
 }

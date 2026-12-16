@@ -1,7 +1,9 @@
 //! The top bar: the app's name, the Mode chip (always Demo here), the Live
-//! lock, whether the market is open, the feed and the IST clock, with a
-//! Settings button and the View menu (a quick theme pick, Settings, Lock and
-//! Quit). With a PIN it has a Lock button; without one it says the desk is
+//! lock, whether the market is open, the feed and the IST clock, with the
+//! View menu (a quick theme pick, Settings, Lock and Quit) and, at the right
+//! end, the profile menu: the round button with the display name's first
+//! letter, which opens the name with the mode and Live lock, Theme and Size
+//! tiles, the sound switch, and Profile, Settings, Lock and Quit. With a PIN it has a Lock button; without one it says the desk is
 //! not locked by a PIN. When the window is drawn without a graphics card it
 //! says the chart may be slow. The Notices button (the bell) shows how
 //! many notices are unread and opens the notice history.
@@ -16,15 +18,18 @@ use flinttrade_ui::{
 };
 use flinttrade_view::{
     model::{Feed, TopBar},
-    theme::ThemeId,
-    words::{self, desk},
+    theme::{DayResult, TextSize, ThemeId, palette},
+    words::{self, desk, settings as w},
 };
 use gpui_kit::component::{
-    ActiveTheme as _, Selectable as _, Sizable as _,
+    ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
+    popover::{Popover, PopoverState},
+    switch::Switch,
     tooltip::Tooltip,
+    v_flex,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 
@@ -32,8 +37,31 @@ use crate::{
     app::Desk,
     demo::MODE,
     notices,
+    settings::Look,
+    settings_panel::{self, Section},
+    settings_window::avatar,
     shortcuts::{LockDesk, OpenSettings, QuitDesk, ToggleNotices},
 };
+
+/// The list the profile menu shows under its tiles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProfileList {
+    /// The colour themes.
+    Theme,
+    /// The text sizes.
+    Size,
+}
+
+/// The list shown after a tile is clicked: its own list, or none when that
+/// list was already showing.
+#[must_use]
+pub fn toggle_list(open: Option<ProfileList>, clicked: ProfileList) -> Option<ProfileList> {
+    if open == Some(clicked) {
+        None
+    } else {
+        Some(clicked)
+    }
+}
 
 /// The Live lock stays shut: this desk cannot place a Live order.
 const LIVE_OPEN: bool = false;
@@ -59,6 +87,8 @@ pub fn model(at: IstDateTime) -> TopBar {
 /// The top bar.
 pub struct TopBarView {
     desk: Entity<Desk>,
+    /// The list the profile menu shows, if any.
+    profile_list: Option<ProfileList>,
     _clock: Task<()>,
     _subs: Vec<Subscription>,
 }
@@ -83,6 +113,7 @@ impl TopBarView {
         let on_notices = cx.observe(&log, |_, _, cx| cx.notify());
         Self {
             desk,
+            profile_list: None,
             _clock: clock,
             _subs: vec![on_lock, on_desk, on_notices],
         }
@@ -192,15 +223,6 @@ impl Render for TopBarView {
                         .on_click(move |_, _, cx| app.update(cx, |d, cx| d.lock(cx))),
                 )
             })
-            .child({
-                let app = app.clone();
-                Button::new("settings")
-                    .label(desk::SETTINGS)
-                    .xsmall()
-                    .ghost()
-                    .tooltip(desk::SETTINGS_DETAIL)
-                    .on_click(move |_, _, cx| app.update(cx, |d, cx| d.open_settings(cx)))
-            })
             .child(
                 Button::new("view-menu")
                     .label(desk::VIEW_MENU)
@@ -251,7 +273,347 @@ impl Render for TopBarView {
                         )
                     }),
             )
+            .child(self.profile_menu(cx))
     }
+}
+
+impl TopBarView {
+    /// The round profile button and the menu that hangs from it.
+    fn profile_menu(&self, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let desk = self.desk.clone();
+        let view = cx.entity().downgrade();
+        let initial = settings_panel::profile(&desk.read(cx).prefs).initial;
+        let button = Button::new("profile-button")
+            .xsmall()
+            .ghost()
+            .accessibility_label(w::PROFILE_MENU)
+            .tooltip(w::PROFILE_MENU)
+            .child(avatar(&initial, px(22.), cx).text_xs());
+        Popover::new("profile-menu")
+            .anchor(Anchor::TopRight)
+            .trigger(button)
+            .content(move |_, _, cx| {
+                let popover = cx.entity();
+                let list = view.upgrade().and_then(|v| v.read(cx).profile_list);
+                menu_body(&desk, &view, &popover, list, cx)
+            })
+    }
+}
+
+/// Small capitals over a tile, as the reference menu draws them.
+fn tile_caption(icon: IconName, text: &'static str, cx: &App) -> impl IntoElement {
+    h_flex()
+        .gap_1p5()
+        .items_center()
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(cx.theme().muted_foreground)
+        .child(Icon::new(icon).xsmall())
+        .child(text.to_uppercase())
+}
+
+/// One row of the profile menu: an icon, a label and an optional note.
+fn menu_row(
+    id: &'static str,
+    icon: IconName,
+    label: &'static str,
+    note: Option<&'static str>,
+    cx: &App,
+) -> Stateful<Div> {
+    let theme = cx.theme();
+    h_flex()
+        .id(id)
+        .w_full()
+        .px_4()
+        .py_2p5()
+        .gap_4()
+        .items_center()
+        .cursor_pointer()
+        .text_sm()
+        .font_weight(FontWeight::MEDIUM)
+        .hover(|this| this.bg(theme.muted))
+        .child(Icon::new(icon).small())
+        .child(
+            v_flex()
+                .min_w_0()
+                .child(label)
+                .when_some(note, |this, note| {
+                    this.child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(theme.muted_foreground)
+                            .child(note),
+                    )
+                }),
+        )
+}
+
+/// The profile menu's body.
+fn menu_body(
+    desk: &Entity<Desk>,
+    view: &WeakEntity<TopBarView>,
+    popover: &Entity<PopoverState>,
+    list: Option<ProfileList>,
+    cx: &App,
+) -> AnyElement {
+    let theme = cx.theme().clone();
+    let d = desk.read(cx);
+    let profile = settings_panel::profile(&d.prefs);
+    let look = d.appearance.read(cx).look;
+    let sounds = d.prefs.sounds;
+    let has_pin = d.desk_lock.read(cx).has_pin();
+
+    let tile = |id: &'static str,
+                which: ProfileList,
+                icon: IconName,
+                caption: &'static str,
+                value: &'static str| {
+        let view = view.clone();
+        v_flex()
+            .id(id)
+            .flex_1()
+            .items_center()
+            .gap_1()
+            .px_4()
+            .py_3()
+            .cursor_pointer()
+            .when(list == Some(which), |this| this.bg(theme.muted))
+            .hover(|this| this.bg(theme.muted))
+            .child(tile_caption(icon, caption, cx))
+            .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(value))
+            .on_click(move |_, _, cx| {
+                let _ = view.update(cx, |v, cx| {
+                    v.profile_list = toggle_list(v.profile_list, which);
+                    cx.notify();
+                });
+            })
+    };
+    let check = |on: bool| {
+        div()
+            .ml_auto()
+            .when(on, |this| this.child(Icon::new(IconName::Check).small()))
+    };
+    let choices: Option<AnyElement> = match list {
+        None => None,
+        Some(ProfileList::Theme) => Some(
+            v_flex()
+                .children(ThemeId::ALL.iter().map(|&theme_id| {
+                    let desk = desk.clone();
+                    let swatch = colour::hsla(palette(theme_id, DayResult::None).base);
+                    h_flex()
+                        .id(SharedString::from(format!(
+                            "profile-theme-{}",
+                            theme_id.code()
+                        )))
+                        .px_4()
+                        .py_2()
+                        .gap_3()
+                        .items_center()
+                        .cursor_pointer()
+                        .text_sm()
+                        .hover(|this| this.bg(theme.muted))
+                        .child(
+                            div()
+                                .size(px(16.))
+                                .rounded_full()
+                                .border_1()
+                                .border_color(theme.border)
+                                .bg(swatch),
+                        )
+                        .child(words::theme(theme_id))
+                        .child(check(look.theme == theme_id))
+                        .on_click(move |_, _, cx| {
+                            desk.update(cx, |d, cx| {
+                                d.set_look(
+                                    Look {
+                                        theme: theme_id,
+                                        ..look
+                                    },
+                                    cx,
+                                );
+                            });
+                        })
+                }))
+                .into_any_element(),
+        ),
+        Some(ProfileList::Size) => Some(
+            v_flex()
+                .children(TextSize::ALL.iter().map(|&size| {
+                    let desk = desk.clone();
+                    h_flex()
+                        .id(SharedString::from(format!("profile-size-{}", size.code())))
+                        .px_4()
+                        .py_2()
+                        .gap_3()
+                        .items_center()
+                        .cursor_pointer()
+                        .text_sm()
+                        .hover(|this| this.bg(theme.muted))
+                        .child(words::text_size(size))
+                        .when(size == TextSize::default(), |this| {
+                            this.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(w::DEFAULT),
+                            )
+                        })
+                        .child(check(look.text_size == size))
+                        .on_click(move |_, _, cx| {
+                            desk.update(cx, |d, cx| {
+                                d.set_look(
+                                    Look {
+                                        text_size: size,
+                                        ..look
+                                    },
+                                    cx,
+                                );
+                            });
+                        })
+                }))
+                .into_any_element(),
+        ),
+    };
+
+    let sound_row = {
+        let desk = desk.clone();
+        h_flex()
+            .justify_center()
+            .items_center()
+            .gap_2p5()
+            .px_4()
+            .py_3()
+            .border_t_1()
+            .border_color(theme.border)
+            .child(tile_caption(IconName::Bell, desk::SOUND_EFFECTS, cx))
+            .child(
+                Switch::new("profile-sounds")
+                    .checked(sounds)
+                    .accessibility_label(desk::SOUND_EFFECTS)
+                    .on_click(move |on: &bool, _, cx| {
+                        let on = *on;
+                        desk.update(cx, |d, cx| {
+                            let next = crate::settings::Prefs {
+                                sounds: on,
+                                ..d.prefs.clone()
+                            };
+                            d.set_prefs(next, cx);
+                        });
+                    }),
+            )
+    };
+
+    let open_at = |id: &'static str,
+                   icon: IconName,
+                   label: &'static str,
+                   note: Option<&'static str>,
+                   section: Option<Section>| {
+        let desk = desk.clone();
+        let popover = popover.clone();
+        menu_row(id, icon, label, note, cx).on_click(move |_, window, cx| {
+            popover.update(cx, |p, cx| p.dismiss(window, cx));
+            desk.update(cx, |d, cx| match section {
+                Some(section) => d.open_settings_at(section, cx),
+                None => d.open_settings(cx),
+            });
+        })
+    };
+
+    v_flex()
+        .id("profile-menu-body")
+        .w(px(272.))
+        .py_2()
+        .child(
+            v_flex()
+                .px_4()
+                .py_2()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(profile.name.clone()),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(profile.status_line()),
+                ),
+        )
+        .child(
+            div().w_full().px_2().py_3().child(
+                v_flex()
+                    .w_full()
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(theme.border)
+                    .overflow_hidden()
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .child(
+                                tile(
+                                    "profile-theme",
+                                    ProfileList::Theme,
+                                    IconName::Palette,
+                                    desk::THEME,
+                                    words::theme(look.theme),
+                                )
+                                .border_r_1()
+                                .border_color(theme.border),
+                            )
+                            .child(tile(
+                                "profile-size",
+                                ProfileList::Size,
+                                IconName::ALargeSmall,
+                                w::SIZE,
+                                words::text_size(look.text_size),
+                            )),
+                    )
+                    .when_some(choices, |this, choices| {
+                        this.child(div().border_t_1().border_color(theme.border).child(choices))
+                    })
+                    .child(sound_row),
+            ),
+        )
+        .child(open_at(
+            "profile-open-profile",
+            IconName::CircleUser,
+            w::PROFILE,
+            Some(w::DISPLAY_NAME),
+            Some(Section::Profile),
+        ))
+        .child(open_at(
+            "profile-open-settings",
+            IconName::Settings,
+            desk::SETTINGS,
+            None,
+            None,
+        ))
+        .when(has_pin, |this| {
+            let desk = desk.clone();
+            let popover = popover.clone();
+            this.child(
+                menu_row("profile-lock", IconName::User, desk::LOCK, None, cx).on_click(
+                    move |_, window, cx| {
+                        popover.update(cx, |p, cx| p.dismiss(window, cx));
+                        desk.update(cx, |d, cx| d.lock(cx));
+                    },
+                ),
+            )
+        })
+        .child({
+            let desk = desk.clone();
+            let popover = popover.clone();
+            menu_row("profile-quit", IconName::ArrowRight, desk::QUIT, None, cx).on_click(
+                move |_, window, cx| {
+                    popover.update(cx, |p, cx| p.dismiss(window, cx));
+                    desk.update(cx, |d, cx| d.ask_quit(cx));
+                },
+            )
+        })
+        .into_any_element()
 }
 
 #[cfg(test)]
@@ -284,6 +646,26 @@ mod tests {
         assert_eq!(model(at(14, 20, 0)).market, words::top_bar::MARKET_CLOSED);
         // Sunday.
         assert_eq!(model(at(13, 10, 0)).market, words::top_bar::MARKET_CLOSED);
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_tile_opens_its_list_and_closes_it_again() {
+        assert_eq!(
+            toggle_list(None, ProfileList::Theme),
+            Some(ProfileList::Theme)
+        );
+        assert_eq!(
+            toggle_list(Some(ProfileList::Theme), ProfileList::Theme),
+            None
+        );
+        assert_eq!(
+            toggle_list(Some(ProfileList::Theme), ProfileList::Size),
+            Some(ProfileList::Size)
+        );
+        assert_eq!(
+            toggle_list(Some(ProfileList::Size), ProfileList::Size),
+            None
+        );
     }
 
     #[::core::prelude::v1::test]
