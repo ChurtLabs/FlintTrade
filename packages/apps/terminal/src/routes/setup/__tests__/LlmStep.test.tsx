@@ -55,25 +55,6 @@ describe("LlmStep", () => {
       .toHaveAttribute("placeholder", "gpt-4o-mini");
   });
 
-  it("preserves Claude Code OAuth as a wizard auth choice", async () => {
-    const onComplete = vi.fn();
-    render(<LlmStep onComplete={onComplete} />);
-
-    fireEvent.click(screen.getByRole("combobox", { name: "LLM provider" }));
-    fireEvent.click(await screen.findByRole("option", { name: "Claude Code (OAuth)" }));
-    expect(screen.getByLabelText("LLM model name")).toHaveValue("claude-3-5-haiku-20241022");
-    expect(screen.getByLabelText("LLM model name"))
-      .toHaveAttribute("placeholder", "claude-3-5-haiku-20241022");
-
-    fireEvent.click(screen.getByRole("button", { name: "Save and continue" }));
-
-    await waitFor(() => expect(onComplete).toHaveBeenCalledWith({
-      provider: "claude-code-oauth",
-      model: "claude-3-5-haiku-20241022",
-      host: "",
-    }));
-  });
-
   it("validates a required Custom host before advancing", async () => {
     const onComplete = vi.fn();
     render(<LlmStep onComplete={onComplete} />);

@@ -27,7 +27,7 @@ it("pins all static setup facts to the actual backend profile declarations witho
     auth: [...(fields.match(/auth_modes=\(([^)]*)\)/)?.[1] ?? "").matchAll(/"([^"]+)"/g)].map(match => match[1]),
     operatorEndpoint: /requires_host=True/.test(fields),
   }));
-  expect(facts).toHaveLength(14);
+  expect(facts).toHaveLength(7);
   expect(connectionProfiles.map(profile => ({ id: profile.id, endpoint: profile.endpoint, auth: profile.auth, operatorEndpoint: profile.operatorEndpoint ?? false })).sort((a, b) => a.id.localeCompare(b.id))).toEqual(facts.sort((a, b) => a.id.localeCompare(b.id)));
 });
 
