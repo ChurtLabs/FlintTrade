@@ -61,7 +61,7 @@ use crate::{
     },
     sound::{self, Cue, SoundOut},
     stats::FrameStats,
-    studio::StudioRunner,
+    studio::{StudioRunner, chat::Conversation},
     studio_window::StudioView,
     top_bar,
     tray::{self, Tray, TrayCommand},
@@ -136,6 +136,10 @@ pub struct Desk {
     /// The Unsloth Studio the desk installs and runs, which the Studio
     /// window shows. Stopped when the desk quits.
     pub studio: Entity<StudioRunner>,
+    /// The Assistant's one conversation with Studio, which the Studio
+    /// window's Assistant tab and every Assistant widget share. Kept in
+    /// memory only; it has no tools and never places an order.
+    pub assistant: Entity<Conversation>,
     /// Where the sounds are played.
     sound: Box<dyn SoundOut>,
     /// Whether the desk was locked when last looked at, to play the start
@@ -274,6 +278,7 @@ impl Desk {
             History::open(&notices::place(workspace.as_deref(), &options.layout))
         };
         let studio = cx.new(|cx| StudioRunner::new(workspace, cx));
+        let assistant = cx.new(|cx| Conversation::new(studio.clone(), cx));
         let notices = cx.new(|_| NoticeLog {
             history,
             board: notices::Board::default(),
@@ -400,6 +405,7 @@ impl Desk {
             engine,
             practice,
             studio,
+            assistant,
             tray: None,
             tray_shown: false,
             applied: initial,
@@ -789,6 +795,7 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
     let videos = d.videos.clone();
     let basket = d.basket.clone();
     let practice = d.practice.clone();
+    let assistant = d.assistant.clone();
     let (m, a, st, sv, acc, ln) = (
         d.market.clone(),
         d.appearance.clone(),
@@ -848,6 +855,7 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
         basket,
         save: sv,
         practice,
+        assistant,
     };
     for kind in [
         WidgetKind::OptionChain,

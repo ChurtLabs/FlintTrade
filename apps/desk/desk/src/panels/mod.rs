@@ -69,6 +69,8 @@ pub struct WidgetHandles {
     pub save: Entity<SaveRequest>,
     /// The desk's mode and the engine's Practice account.
     pub practice: Entity<PracticeDesk>,
+    /// The Assistant's one conversation with Studio.
+    pub assistant: Entity<crate::studio::chat::Conversation>,
 }
 
 /// The option chain, open interest, straddle, depth, positions, orders,
