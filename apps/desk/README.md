@@ -1,6 +1,7 @@
 # Desk
 
-FlintTrade's native desk, built with GPUI and GPUI Kit, all in Demo. Phase 6
+FlintTrade's native desk, built with GPUI and GPUI Kit, in Demo, with a
+read-only Practice mode (see [Practice](#practice)). Phase 6
 built the window, the top bar, the dock and the first panels; Phase 7 adds
 layout templates, saved layouts, the widgets panel, link colours, the Scalper
 widget with its hotkeys, sounds, the open interest, straddle and depth
@@ -13,7 +14,8 @@ straddle widget. It grew out of the Phase 0 spike in
 
 One window holds, inside a dock layout:
 
-- **Top bar:** the Demo mode chip, Live locked, whether the NSE F&O market is
+- **Top bar:** the Mode chip (Demo or Practice; its menu switches between
+  them and shows Live locked, see [Practice](#practice)), Live locked, whether the NSE F&O market is
   open now, the feed status (simulated prices) and an IST clock.
   **Notices** (the bell) shows how many notices are unread and opens the
   notice history; see [Notices](#notices). The **View** menu has a quick
@@ -83,8 +85,9 @@ order audit once signed in, read only. See [Automation](#automation).
   contracts. The five-level book of each instrument is made up from the seed,
   the instrument and the market second, around its made-up price. Neither
   comes from an exchange, and each widget says so.
-- **No orders.** The mode is always Demo and nothing in the app switches it
-  to Live or Practice. Buy, Sell, Close position and Exit all fill at once,
+- **No orders.** The desk starts in Demo, nothing switches it to Live, and
+  Practice can be chosen only as [Practice](#practice) says, where orders
+  are refused before anything is sent. Buy, Sell, Close position and Exit all fill at once,
   in memory, at the made-up price. There is no broker and no link to
   FlintTrade's order path. The one connection the desk makes is to the
   engine on this computer, to read it for Settings > System (see
@@ -93,6 +96,8 @@ order audit once signed in, read only. See [Automation](#automation).
   through `demo_order_gate` in `desk/src/order_gate.rs`. It refuses any mode
   but Demo, lots outside 1 to 500 and an instrument with no price, fills
   only in memory, and is the one place Phase 9's `gate_order` will replace.
+  In Practice, `order_gate::submit` takes the gate's Practice branch,
+  `practice_order_gate`, which refuses every order and sends nothing.
   While the Safety widget's kill switch is on, or its MTM breaker has
   tripped, it refuses every new trade; closing a position and Exit all
   still go through.
@@ -438,6 +443,77 @@ that uses AI are cut.
   session ended, it says so and offers **Open System settings**. It shows
   nothing read, and never a made-up strategy, job or alert; Demo's examples
   stay in the Automation widget.
+
+## Practice
+
+The Mode chip in the top bar opens a menu: **Demo**, **Practice** and
+**Live (locked)**, which cannot be chosen. Practice is the engine's Practice
+sandbox: the desk reads the Practice account the React terminal shows, and
+places no Practice order.
+
+- **When Practice can be chosen.** Only while the desk is signed in to the
+  engine (Settings > System) and the engine has said, in the last 30
+  seconds, that the session's signed claim is Practice and Live is locked
+  on it. The desk asks with `GET /api/v1/operator/status` every 5 seconds
+  while signed in. When the menu cannot offer Practice, it says why: signed
+  out, not read yet, not confirmed in the last 30 seconds, the engine could
+  not say, or the session is Live or example data. The desk's sign-in always
+  gets a Practice session; it never asks for Live.
+- **Back to Demo by itself.** If the session ends, the engine stops, a read
+  fails, the reading goes stale or the claim is anything but Practice with
+  Live locked, the desk goes back to Demo and says why in a safety notice
+  that stays until it is closed.
+- **What it reads.** Every 5 seconds while in Practice, and only after the
+  mode has been read as Practice again: `GET /v1/sandbox/funds`,
+  `/v1/sandbox/positions` and `/v1/sandbox/orders`. Each is sent once and
+  never retried. A 403 shows as not allowed and a 503 as the Practice
+  account not open. Nothing is written.
+- **Positions** lists the open Practice positions (symbol, exchange,
+  product, net quantity, average price, realised and open P&L, and whether a
+  position was restored from a backup or has expired). **Orders** lists
+  today's Practice orders (time in IST, symbol, side, quantity, type, price,
+  fill price and status). **Safety** adds a Practice card: available
+  capital, used margin, realised P&L, open P&L, the Practice MTM and the
+  engine's own kill switch as the engine reports it.
+- **Orders are refused, and nothing is sent.** The engine has no order route
+  that serves Practice alone: `POST /api/v1/orders/place`, which the React
+  terminal uses for Practice, is also the Live place route and routes by
+  the session's claim. So the desk sends no Practice order. Every order, from
+  a button, a hotkey, Close, Exit all or **Place basket**, still goes through
+  `order_gate::submit`, which in Practice runs `practice_order_gate`. It
+  checks, in order: the engine's word on the session, read at the moment of
+  the order (signed out, not read, stale, unknown or not Practice is a
+  safety notice that stays); the desk's kill switch and MTM breaker, for a
+  new trade (closing a position and Exit all are not stopped by them); and
+  lots from 1 to 500. Then it refuses: "Practice orders are not sent from the
+  desk yet. Nothing was sent." Every refusal is journalled, in Practice, and
+  the Demo books are not touched.
+- **Kill switch and breaker.** The Safety widget's kill switch works the
+  same in Practice. The MTM breaker watches the Practice account's realised
+  and open P&L (the Practice MTM) on every tick instead of the Demo
+  account's, and trips at the same ₹25,000 day loss. Before the account has
+  been read there is no Practice MTM, so the breaker does not trip on
+  nothing. Hotkeys stay off by default.
+- **Still Demo only.** The scalper, the option chain and the basket keep
+  their made-up prices and say "Demo only" across the top: quotes and the
+  option chain come from a broker's market data, which the desk does not
+  read yet. The chart, open interest, straddle, depth, watchlists, heatmap,
+  news, payoff, strategy builder, P&L dashboard, automation widget and the
+  utilities stay as they are in Demo.
+
+### Running a Practice day
+
+1. Start the engine in Practice: run it as usual, with its Practice sandbox
+   on. Sign in to the React terminal if you want to place Practice orders.
+2. On the desk, open Settings > System and sign in to the engine with the
+   account password (and the authenticator code when one is set up).
+3. Wait a few seconds for the mode to be read, then choose **Practice** from
+   the Mode chip. If it is greyed out, the line under it says why.
+4. Positions, Orders and Safety now show the Practice account. Place,
+   change and cancel Practice orders in the React terminal; the desk shows
+   them within 5 seconds.
+5. Choose **Demo** from the Mode chip to go back, or sign out; the desk goes
+   back to Demo by itself when the session ends at 08:00 IST.
 
 ## Typefaces
 
