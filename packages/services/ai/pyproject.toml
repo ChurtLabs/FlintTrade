@@ -24,6 +24,10 @@ ml = [
     "scipy==1.18.1",
     # Hyper-parameter optimisation for the strategy tuner (hyperopt_strategy.py).
     "optuna==5.1.0",
+    # ONNX copies of saved tabular models, for the Rust scorer (model_export.py).
+    "onnx==1.22.0",
+    "onnxmltools==1.17.0",
+    "skl2onnx==1.21.0",
 ]
 # PDF support for the canonical RAG pipeline.
 rag = [
