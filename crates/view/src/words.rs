@@ -376,6 +376,10 @@ pub mod desk {
     pub const SHORTCUTS_DETAIL: &str = "Shortcuts cannot be changed yet.";
     /// Shortcut: opens Settings.
     pub const SHORTCUT_SETTINGS: &str = "Open Settings";
+    /// The shortcut list's line for opening the Journal.
+    pub const SHORTCUT_JOURNAL: &str = "Open the Journal";
+    /// The shortcut list's line for closing the Journal.
+    pub const SHORTCUT_CLOSE_JOURNAL: &str = "Close the Journal (in the Journal)";
     /// Shortcut: locks the desk.
     pub const SHORTCUT_LOCK: &str = "Lock the desk (with a PIN)";
     /// Shortcut: asks to quit the desk.
@@ -1937,6 +1941,432 @@ pub mod system {
     }
 }
 
+/// The Journal screen's words.
+pub mod journal {
+    use crate::en_in;
+
+    /// The screen's title, in the menus and the window bar.
+    pub const TITLE: &str = "Journal";
+
+    // Tabs.
+    /// The scores tab.
+    pub const PERFORMANCE: &str = "Performance";
+    /// The days tab.
+    pub const CALENDAR: &str = "Calendar";
+    /// The per-trade figures tab.
+    pub const BREAKDOWN: &str = "Breakdown";
+    /// The list of fills.
+    pub const FILLS: &str = "Fills";
+    /// The day's note.
+    pub const NOTES: &str = "Notes";
+
+    // The range.
+    /// The first day's box.
+    pub const FROM: &str = "From";
+    /// The last day's box.
+    pub const TO: &str = "To";
+    /// The strategy box.
+    pub const STRATEGY: &str = "Strategy";
+    /// The strategy box when empty.
+    pub const ALL_STRATEGIES: &str = "All strategies";
+    /// Reads the range typed.
+    pub const SHOW: &str = "Show";
+    /// Under the boxes.
+    pub const RANGE_DETAIL: &str = "Days are IST, written as YYYY-MM-DD.";
+    /// A quick range.
+    pub const TODAY: &str = "Today";
+    /// A quick range.
+    pub const WEEK: &str = "7 days";
+    /// A quick range.
+    pub const MONTH: &str = "This month";
+    /// A quick range.
+    pub const QUARTER: &str = "90 days";
+    /// A quick range.
+    pub const YEAR: &str = "This year";
+    /// The From box is not a day.
+    pub const BAD_START: &str = "Write the first day as YYYY-MM-DD, such as 2026-12-14.";
+    /// The To box is not a day.
+    pub const BAD_END: &str = "Write the last day as YYYY-MM-DD, such as 2026-12-16.";
+    /// From is after To.
+    pub const REVERSED: &str = "The first day is after the last day.";
+
+    // Why there is nothing to show.
+    /// The heading when the engine is not signed in, Demo included.
+    pub const NEEDS_ENGINE: &str = "The journal needs the engine";
+    /// Under [`NEEDS_ENGINE`].
+    pub const NEEDS_ENGINE_DETAIL: &str = "The journal shows the fills FlintTrade records \
+        and your daily notes. Sign in to the engine in Settings, under System, to read \
+        them. Demo has no journal, so nothing is shown here.";
+    /// Opens Settings at System.
+    pub const OPEN_SYSTEM: &str = "Open System settings";
+    /// The engine stopped answering.
+    pub const NOT_RUNNING: &str = "The engine is not running";
+    /// Under [`NOT_RUNNING`].
+    pub const NOT_RUNNING_DETAIL: &str = "Start FlintTrade on this computer, then sign in \
+        again in Settings, under System.";
+    /// The session ran out.
+    pub const SESSION_ENDED: &str = "The engine session ended";
+    /// Under [`SESSION_ENDED`].
+    pub const SESSION_ENDED_DETAIL: &str = "Sign in again in Settings, under System, to \
+        read the journal.";
+    /// The engine answered something the desk cannot read.
+    pub const UNREADABLE: &str = "The journal could not be read";
+    /// Under [`UNREADABLE`].
+    pub const UNREADABLE_DETAIL: &str = "The engine answered in a way the desk does not \
+        understand. The desk log has the detail.";
+    /// The session may not read the journal.
+    pub const NOT_ALLOWED: &str = "This engine session may not read the journal.";
+    /// The engine has not opened its trade journal.
+    pub const NOT_OPEN: &str = "The engine's trade journal is not open yet. Try again \
+        in a moment.";
+    /// While reading.
+    pub const READING: &str = "Reading the journal";
+    /// Reads again.
+    pub const REFRESH: &str = "Refresh";
+    /// No fill in the range.
+    pub const NO_FILLS: &str = "No fills were recorded on these days.";
+    /// Fills, but none closed.
+    pub const NO_CLOSED: &str = "None of these fills closed a position, so there is \
+        nothing to score yet.";
+
+    // Scores.
+    /// A tile.
+    pub const NET_PNL: &str = "Net P&L";
+    /// A tile.
+    pub const TRADES: &str = "Closed fills";
+    /// A tile.
+    pub const WIN_RATE: &str = "Win rate";
+    /// A tile.
+    pub const PROFIT_FACTOR: &str = "Profit factor";
+    /// The profit factor with no loss to divide by.
+    pub const NO_LOSSES: &str = "No losses";
+    /// A tile.
+    pub const EXPECTANCY: &str = "Expectancy";
+    /// Under [`EXPECTANCY`].
+    pub const PER_TRADE: &str = "Per closed fill";
+    /// A tile.
+    pub const AVERAGE_WIN: &str = "Average win";
+    /// A tile.
+    pub const AVERAGE_LOSS: &str = "Average loss";
+    /// A tile.
+    pub const REWARD_TO_RISK: &str = "Reward to risk";
+    /// A tile.
+    pub const BEST_TRADE: &str = "Best fill";
+    /// A tile.
+    pub const WORST_TRADE: &str = "Worst fill";
+    /// A tile.
+    pub const MAX_DRAWDOWN: &str = "Largest drawdown";
+    /// A heading.
+    pub const EQUITY: &str = "Equity curve";
+    /// Under [`EQUITY`].
+    pub const EQUITY_DETAIL: &str = "Running net P&L after each closed fill.";
+    /// A heading.
+    pub const STREAKS: &str = "Streaks";
+    /// A tile.
+    pub const STREAK: &str = "Current streak";
+    /// A tile.
+    pub const LONGEST_WINS: &str = "Longest winning run";
+    /// A tile.
+    pub const LONGEST_LOSSES: &str = "Longest losing run";
+    /// No streak.
+    pub const NONE: &str = "None";
+    /// A heading.
+    pub const BY_STRATEGY: &str = "By strategy";
+    /// A heading.
+    pub const BY_MONTH: &str = "By month";
+    /// A heading.
+    pub const BY_WEEKDAY: &str = "By weekday";
+    /// A heading.
+    pub const BY_SYMBOL: &str = "By symbol";
+    /// Monday to Sunday, short.
+    pub const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+    // Calendar.
+    /// Moves the calendar back a month.
+    pub const PREVIOUS: &str = "Previous month";
+    /// Moves the calendar on a month.
+    pub const NEXT: &str = "Next month";
+    /// Back to this month.
+    pub const THIS_MONTH: &str = "This month";
+    /// A tile.
+    pub const TRADING_DAYS: &str = "Trading days";
+    /// A tile.
+    pub const GREEN_DAYS: &str = "Green days";
+    /// A tile.
+    pub const RED_DAYS: &str = "Red days";
+    /// The legend's ends.
+    pub const LOSS: &str = "Loss";
+    /// The legend's ends.
+    pub const GAIN: &str = "Gain";
+    /// Under the calendar.
+    pub const CALENDAR_DETAIL: &str = "Net P&L of the closed fills on each IST day. The \
+        darker the day, the larger it was against the largest day shown.";
+
+    // Breakdown.
+    /// A tile.
+    pub const AVERAGE_PER_TRADE: &str = "Average per closed fill";
+    /// A heading.
+    pub const HOLDING: &str = "Holding time";
+    /// Under [`HOLDING`].
+    pub const HOLDING_DETAIL: &str = "Estimated from the first to the last closed fill \
+        of a symbol in one day.";
+    /// Holding time was not measured.
+    pub const NO_HOLDING: &str = "Not measured: no symbol closed more than once in a day.";
+    /// A tile.
+    pub const AVERAGE: &str = "Average";
+    /// A tile.
+    pub const MEDIAN: &str = "Median";
+    /// A tile.
+    pub const SHORTEST: &str = "Shortest";
+    /// A tile.
+    pub const LONGEST: &str = "Longest";
+    /// A heading.
+    pub const WEEKLY_WIN_RATE: &str = "Win rate by week";
+    /// A heading.
+    pub const MONTHLY_WIN_RATE: &str = "Win rate by month";
+    /// A heading.
+    pub const BEST_DAYS: &str = "Best days";
+    /// A heading.
+    pub const WORST_DAYS: &str = "Worst days";
+    /// A heading.
+    pub const INSTRUMENTS: &str = "Instruments";
+    /// A heading.
+    pub const REWARD_SPREAD: &str = "Wins by multiple of the average loss";
+    /// No loss to measure by.
+    pub const NO_REWARD_SPREAD: &str = "No losses to measure the wins by.";
+
+    // Fills.
+    /// A column.
+    pub const TIME: &str = "Time";
+    /// A column.
+    pub const SYMBOL: &str = "Symbol";
+    /// A column.
+    pub const EXCHANGE: &str = "Exchange";
+    /// A column.
+    pub const SIDE: &str = "Side";
+    /// A column.
+    pub const QUANTITY: &str = "Quantity";
+    /// A column.
+    pub const PRICE: &str = "Price";
+    /// A column.
+    pub const VALUE: &str = "Value";
+    /// A column.
+    pub const PNL: &str = "P&L";
+    /// A column.
+    pub const CHARGES: &str = "Charges";
+    /// A filter.
+    pub const ALL: &str = "All";
+    /// A side.
+    pub const BUY: &str = "Buy";
+    /// A side.
+    pub const SELL: &str = "Sell";
+    /// The symbol search box when empty.
+    pub const SEARCH_SYMBOL: &str = "Search symbol";
+    /// Copies the rows shown.
+    pub const COPY_CSV: &str = "Copy as CSV";
+    /// After copying.
+    pub const COPIED: &str = "Copied";
+    /// No row matches the search.
+    pub const NO_MATCH: &str = "No fills match the search.";
+    /// A fill with no readable time.
+    pub const NO_TIME: &str = "No time";
+    /// The CSV's first line.
+    pub const CSV_HEADER: &str =
+        "Time (IST),Symbol,Exchange,Side,Quantity,Price,Value,P&L,Charges,Strategy";
+
+    // Notes.
+    /// The note box when empty.
+    pub const NOTE_PLACEHOLDER: &str = "What went well today, and what to change tomorrow";
+    /// Under the box.
+    pub const NOTE_DETAIL: &str = "Saved to the engine a moment after you stop typing. \
+        Only today's note, in IST, is shown here.";
+    /// While reading the note.
+    pub const READING_NOTE: &str = "Reading the note";
+    /// No note saved yet.
+    pub const NO_NOTE_YET: &str = "No note yet";
+    /// Changed, not sent.
+    pub const UNSAVED: &str = "Not saved yet";
+    /// On its way.
+    pub const SAVING: &str = "Saving";
+    /// The engine did not take it.
+    pub const SAVE_FAILED: &str = "Not saved. Your text stays here and is sent again \
+        when you type.";
+    /// Over the engine's size limit.
+    pub const NOTE_TOO_LONG: &str = "The note is too long to save. Shorten it to save it.";
+    /// The note could not be read.
+    pub const NOTE_LOCKED: &str = "The note could not be read, so it cannot be changed \
+        here. Try again to read it.";
+    /// Reads the note again.
+    pub const TRY_AGAIN: &str = "Try again";
+    /// Empties the note.
+    pub const CLEAR: &str = "Clear";
+
+    /// `14 Dec 2026 to 16 Dec 2026`.
+    #[must_use]
+    pub fn range(start: &str, end: &str) -> String {
+        if start == end {
+            start.to_owned()
+        } else {
+            format!("{start} to {end}")
+        }
+    }
+
+    /// The note when the engine cut the range.
+    #[must_use]
+    pub fn slice_note(shown: u64, total: u64) -> String {
+        format!(
+            "Showing the first {} of {} fills. Narrow the days to score them all.",
+            count(shown),
+            count(total)
+        )
+    }
+
+    fn count(value: u64) -> String {
+        en_in::quantity(i64::try_from(value).unwrap_or(i64::MAX))
+    }
+
+    fn plural(n: usize, one: &str, many: &str) -> String {
+        let n = u64::try_from(n).unwrap_or(u64::MAX);
+        format!("{} {}", count(n), if n == 1 { one } else { many })
+    }
+
+    /// `3 fills`.
+    #[must_use]
+    pub fn fills(n: usize) -> String {
+        plural(n, "fill", "fills")
+    }
+
+    /// `3 wins`.
+    #[must_use]
+    pub fn wins(n: usize) -> String {
+        plural(n, "win", "wins")
+    }
+
+    /// `1 loss`.
+    #[must_use]
+    pub fn losses(n: usize) -> String {
+        plural(n, "loss", "losses")
+    }
+
+    /// `4 positions measured`.
+    #[must_use]
+    pub fn positions(n: usize) -> String {
+        format!("{} measured", plural(n, "position", "positions"))
+    }
+
+    /// `12 words`.
+    #[must_use]
+    pub fn word_count(n: usize) -> String {
+        plural(n, "word", "words")
+    }
+
+    /// `3 won, 2 lost`.
+    #[must_use]
+    pub fn won_and_lost(wins: usize, losses: usize) -> String {
+        format!(
+            "{} won, {} lost",
+            count(u64::try_from(wins).unwrap_or(u64::MAX)),
+            count(u64::try_from(losses).unwrap_or(u64::MAX))
+        )
+    }
+
+    /// Under the Net P&L tile.
+    #[must_use]
+    pub fn gross_and_charges(gross: &str, charges: &str) -> String {
+        format!("Gross {gross}, charges {charges}")
+    }
+
+    /// `1.85 : 1`.
+    #[must_use]
+    pub fn ratio(value: &str) -> String {
+        format!("{value} : 1")
+    }
+
+    /// Fills restored from a backup, left out of the scores.
+    #[must_use]
+    pub fn restored(n: usize) -> String {
+        format!(
+            "{} restored from a backup {} left out of the scores.",
+            plural(n, "fill", "fills"),
+            if n == 1 { "is" } else { "are" }
+        )
+    }
+
+    /// `Week 51, 2026`.
+    #[must_use]
+    pub fn week(year: i32, week: u8) -> String {
+        format!("Week {week}, {year}")
+    }
+
+    /// A holding time in minutes: `45 min`, `2 h 05 min`.
+    #[must_use]
+    pub fn held(minutes: flinttrade_core::Decimal) -> String {
+        let whole = rust_decimal::prelude::ToPrimitive::to_i64(&minutes.round()).unwrap_or(0);
+        if whole < 1 {
+            return "Under 1 min".to_owned();
+        }
+        if whole < 60 {
+            return format!("{whole} min");
+        }
+        format!("{} h {:02} min", en_in::quantity(whole / 60), whole % 60)
+    }
+
+    /// A reward bucket's label, edges in tenths: `0 to 0.5 ×`, `3 × and over`.
+    #[must_use]
+    pub fn reward_bucket(low: u32, high: Option<u32>) -> String {
+        let tenths = |v: u32| {
+            if v.is_multiple_of(10) {
+                format!("{}", v / 10)
+            } else {
+                format!("{}.{}", v / 10, v % 10)
+            }
+        };
+        match high {
+            Some(high) => format!("{} to {} ×", tenths(low), tenths(high)),
+            None => format!("{} × and over", tenths(low)),
+        }
+    }
+
+    /// A calendar day with closed fills, for the pointer.
+    #[must_use]
+    pub fn day_detail(date: &str, pnl: &str, fills_closed: usize) -> String {
+        format!("{date}: {pnl} over {}", fills(fills_closed))
+    }
+
+    /// A calendar day with none.
+    #[must_use]
+    pub fn no_trades_on(date: &str) -> String {
+        format!("{date}: no closed fills")
+    }
+
+    /// A filter chip: `Buy (4)`.
+    #[must_use]
+    pub fn filter_label(word: &str, n: usize) -> String {
+        format!("{word} ({})", count(u64::try_from(n).unwrap_or(u64::MAX)))
+    }
+
+    /// The Fills tab's footer.
+    #[must_use]
+    pub fn footer(n: usize, realised: &str, charges: Option<&str>) -> String {
+        match charges {
+            Some(charges) => format!("{}, realised {realised}, charges {charges}", fills(n)),
+            None => format!("{}, realised {realised}", fills(n)),
+        }
+    }
+
+    /// `Notes for 16 Dec 2026`.
+    #[must_use]
+    pub fn notes_for(date: &str) -> String {
+        format!("Notes for {date}")
+    }
+
+    /// `Saved at 10:31:00 IST`.
+    #[must_use]
+    pub fn saved_at(clock: &str) -> String {
+        format!("Saved at {clock}")
+    }
+}
+
 /// What a scan condition measures, as the desk names it.
 #[must_use]
 pub const fn scan_indicator(value: Indicator) -> &'static str {
@@ -3414,5 +3844,167 @@ mod tests {
         assert_eq!(s::action("brand.new"), "brand.new");
         assert_eq!(s::audit_event("SAFETY_CHECK"), "Safety check");
         assert_eq!(s::audit_event("SOMETHING_NEW"), "SOMETHING_NEW");
+    }
+
+    #[test]
+    fn journal_words_read_as_one_set() {
+        use super::journal as j;
+        let sentences = [
+            j::RANGE_DETAIL,
+            j::BAD_START,
+            j::BAD_END,
+            j::REVERSED,
+            j::NEEDS_ENGINE_DETAIL,
+            j::NOT_RUNNING_DETAIL,
+            j::SESSION_ENDED_DETAIL,
+            j::UNREADABLE_DETAIL,
+            j::NOT_ALLOWED,
+            j::NOT_OPEN,
+            j::NO_FILLS,
+            j::NO_CLOSED,
+            j::EQUITY_DETAIL,
+            j::CALENDAR_DETAIL,
+            j::HOLDING_DETAIL,
+            j::NO_HOLDING,
+            j::NO_REWARD_SPREAD,
+            j::NO_MATCH,
+            j::NOTE_DETAIL,
+            j::SAVE_FAILED,
+            j::NOTE_TOO_LONG,
+            j::NOTE_LOCKED,
+        ];
+        for sentence in sentences {
+            assert!(sentence.ends_with('.'), "{sentence}");
+        }
+        let labels = [
+            j::TITLE,
+            j::PERFORMANCE,
+            j::CALENDAR,
+            j::BREAKDOWN,
+            j::FILLS,
+            j::NOTES,
+            j::FROM,
+            j::TO,
+            j::STRATEGY,
+            j::ALL_STRATEGIES,
+            j::SHOW,
+            j::TODAY,
+            j::WEEK,
+            j::MONTH,
+            j::QUARTER,
+            j::YEAR,
+            j::NEEDS_ENGINE,
+            j::OPEN_SYSTEM,
+            j::NOT_RUNNING,
+            j::SESSION_ENDED,
+            j::UNREADABLE,
+            j::READING,
+            j::REFRESH,
+            j::NET_PNL,
+            j::TRADES,
+            j::WIN_RATE,
+            j::PROFIT_FACTOR,
+            j::NO_LOSSES,
+            j::EXPECTANCY,
+            j::PER_TRADE,
+            j::AVERAGE_WIN,
+            j::AVERAGE_LOSS,
+            j::REWARD_TO_RISK,
+            j::BEST_TRADE,
+            j::WORST_TRADE,
+            j::MAX_DRAWDOWN,
+            j::EQUITY,
+            j::STREAKS,
+            j::STREAK,
+            j::LONGEST_WINS,
+            j::LONGEST_LOSSES,
+            j::NONE,
+            j::BY_STRATEGY,
+            j::BY_MONTH,
+            j::BY_WEEKDAY,
+            j::BY_SYMBOL,
+            j::PREVIOUS,
+            j::NEXT,
+            j::THIS_MONTH,
+            j::TRADING_DAYS,
+            j::GREEN_DAYS,
+            j::RED_DAYS,
+            j::LOSS,
+            j::GAIN,
+            j::AVERAGE_PER_TRADE,
+            j::HOLDING,
+            j::AVERAGE,
+            j::MEDIAN,
+            j::SHORTEST,
+            j::LONGEST,
+            j::WEEKLY_WIN_RATE,
+            j::MONTHLY_WIN_RATE,
+            j::BEST_DAYS,
+            j::WORST_DAYS,
+            j::INSTRUMENTS,
+            j::REWARD_SPREAD,
+            j::TIME,
+            j::SYMBOL,
+            j::EXCHANGE,
+            j::SIDE,
+            j::QUANTITY,
+            j::PRICE,
+            j::VALUE,
+            j::PNL,
+            j::CHARGES,
+            j::ALL,
+            j::BUY,
+            j::SELL,
+            j::SEARCH_SYMBOL,
+            j::COPY_CSV,
+            j::COPIED,
+            j::NO_TIME,
+            j::NOTE_PLACEHOLDER,
+            j::READING_NOTE,
+            j::NO_NOTE_YET,
+            j::UNSAVED,
+            j::SAVING,
+            j::TRY_AGAIN,
+            j::CLEAR,
+            desk::SHORTCUT_JOURNAL,
+            desk::SHORTCUT_CLOSE_JOURNAL,
+        ];
+        for label in labels {
+            assert!(!label.is_empty());
+            assert!(!label.ends_with('.'), "{label}");
+            assert_eq!(label.trim(), label);
+        }
+        for word in sentences.iter().chain(labels.iter()) {
+            for american in [
+                "color", "center", "behavior", "canceled", "gray", "realized",
+            ] {
+                assert!(!word.to_lowercase().contains(american), "{word}");
+            }
+            // Nothing on this screen speaks for a model or an assistant.
+            for cut in ["coach", " ai ", "assistant"] {
+                assert!(!word.to_lowercase().contains(cut), "{word}");
+            }
+        }
+        // Demo shows no made-up fill, and says so.
+        assert!(j::NEEDS_ENGINE_DETAIL.contains("Demo has no journal"));
+        assert_eq!(j::fills(1), "1 fill");
+        assert_eq!(j::fills(12_345), "12,345 fills");
+        assert_eq!(j::losses(1), "1 loss");
+        assert_eq!(j::word_count(0), "0 words");
+        assert_eq!(
+            j::restored(1),
+            "1 fill restored from a backup is left out of the scores."
+        );
+        assert_eq!(
+            j::slice_note(1000, 123_456),
+            "Showing the first 1,000 of 1,23,456 fills. Narrow the days to score them all."
+        );
+        assert_eq!(j::held(flinttrade_core::Decimal::new(375, 1)), "38 min");
+        assert_eq!(j::held(flinttrade_core::Decimal::from(125)), "2 h 05 min");
+        assert_eq!(j::held(flinttrade_core::Decimal::ZERO), "Under 1 min");
+        assert_eq!(j::reward_bucket(5, Some(10)), "0.5 to 1 ×");
+        assert_eq!(j::reward_bucket(30, None), "3 × and over");
+        assert_eq!(j::range("14 Dec 2026", "14 Dec 2026"), "14 Dec 2026");
+        assert_eq!(j::WEEKDAYS[0], "Mon");
     }
 }

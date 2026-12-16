@@ -1,0 +1,43 @@
+{
+  "body": {
+    "data": {
+      "total": 2,
+      "trades": [
+        {
+          "action": "SELL",
+          "entry_price": null,
+          "exchange": "NFO",
+          "exit_price": null,
+          "fees": null,
+          "orderid": "ord-2000pe-sell",
+          "pnl": null,
+          "price": 245.5,
+          "product": "NRML",
+          "quantity": 30,
+          "slippage": null,
+          "strategy": "Breakout",
+          "symbol": "BANKNIFTY26DEC52000PE",
+          "timestamp": "2026-12-14T05:32:00"
+        },
+        {
+          "action": "BUY",
+          "entry_price": 245.5,
+          "exchange": "NFO",
+          "exit_price": 268.1,
+          "fees": 31.4,
+          "orderid": "ord-2000pe-buy",
+          "pnl": -678.0,
+          "price": 268.1,
+          "product": "NRML",
+          "quantity": 30,
+          "slippage": null,
+          "strategy": "Breakout",
+          "symbol": "BANKNIFTY26DEC52000PE",
+          "timestamp": "2026-12-14T06:07:45"
+        }
+      ]
+    },
+    "status": "success"
+  },
+  "status": 200
+}

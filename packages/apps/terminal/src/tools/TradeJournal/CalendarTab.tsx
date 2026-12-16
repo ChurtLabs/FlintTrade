@@ -1,4 +1,7 @@
 /**
+ * FROZEN: this tab takes fixes only. The P&L calendar moved to the native
+ * desk's Journal > Calendar (apps/desk). See docs/desk-journal.md.
+ *
  * CalendarTab — daily P&L heat calendar over real journalled trades
  * (Trade Review tool, merge 2.12).
  *

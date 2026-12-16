@@ -1,4 +1,8 @@
 /**
+ * FROZEN: this tab takes fixes only. Its fills table, side filter, search,
+ * CSV and footer moved to the native desk's Journal > Fills (apps/desk); fill
+ * screenshots were not moved. See docs/desk-journal.md.
+ *
  * LogTab — Trade Review's fills log.
  *
  * Thin wrapper around the canonical Fills surface (merge 2.11), date-ranged to

@@ -251,3 +251,149 @@ fn the_order_audit_reads_in_words_and_rupees() {
     assert_eq!(rows[3].tone, Tone::Plain);
     assert!(rows[3].details.starts_with("L2 passed"));
 }
+
+#[test]
+fn journal_answers_round_trip_and_score_as_the_terminal_did() {
+    use flinttrade_core::journal::review::YearMonth;
+    use flinttrade_view::engine::{DailyNote, JournalPage, route};
+    use flinttrade_view::journal::{Journal, NoteState, Shade, SideFilter, note_view};
+    use time::macros::date;
+
+    let start = date!(2026 - 12 - 14);
+    let end = date!(2026 - 12 - 16);
+    assert_eq!(
+        route::journal_fills(start, end, Some("Mean & revert")),
+        "/api/v1/trades/journal?start_date=2026-12-14&end_date=2026-12-16&limit=1000\
+         &strategy=Mean%20%26%20revert"
+    );
+    assert_eq!(route::journal_note(end), "/api/v1/journal/notes/2026-12-16");
+
+    let (status, page) = round_trip::<Answer<JournalPage>>("journal_fills");
+    assert_eq!(status, 200);
+    let page = page.data;
+    assert_eq!((page.trades.len(), page.total), (9, 9));
+    let journal = Journal::new(&page, start, end);
+    assert_eq!(journal.slice_note(), None);
+    assert_eq!(journal.range_words(), "14 Dec 2026 to 16 Dec 2026");
+
+    // The scores, as the terminal's Performance tab worked them out: the
+    // restored fill counts in the P&L but not in the wins and losses.
+    let p = journal.performance();
+    let tile = |label: &str| {
+        p.tiles
+            .iter()
+            .find(|t| t.label == label)
+            .unwrap_or_else(|| panic!("{label}"))
+            .clone()
+    };
+    let net = tile("Net P&L");
+    assert_eq!(net.value, "+₹2,976.27");
+    assert_eq!(net.tone, Tone::Good);
+    assert_eq!(
+        net.detail.as_deref(),
+        Some("Gross +₹3,134.50, charges ₹158.23")
+    );
+    assert_eq!(
+        tile("Closed fills").detail.as_deref(),
+        Some("2 won, 2 lost")
+    );
+    assert_eq!(tile("Win rate").value, "50.0%");
+    assert_eq!(tile("Profit factor").value, "2.78");
+    assert_eq!(tile("Expectancy").value, "+₹578.63");
+    assert_eq!(tile("Reward to risk").value, "2.78 : 1");
+    assert_eq!(tile("Best fill").value, "+₹2,152.50");
+    assert_eq!(tile("Worst fill").value, "-₹678.00");
+    assert_eq!(tile("Largest drawdown").value, "₹1,296.75");
+    assert_eq!(p.streaks[0].value, "1 win");
+    assert_eq!(p.streaks[2].value, "2 losses");
+    assert_eq!(
+        p.equity.last().map(ToString::to_string).as_deref(),
+        Some("3134.50")
+    );
+    assert_eq!(
+        p.restored.as_deref(),
+        Some("1 fill restored from a backup is left out of the scores.")
+    );
+    assert_eq!(
+        p.strategies
+            .iter()
+            .map(|r| (r.name.as_str(), r.value.as_str()))
+            .collect::<Vec<_>>(),
+        [("manual", "+₹2,992.50"), ("Breakout", "-₹678.00")]
+    );
+    assert_eq!(p.weekdays[1].value, "+₹201.25");
+    assert_eq!(p.months[0].name, "Dec 2026");
+
+    let b = journal.breakdown();
+    assert_eq!(b.tiles[0].value, "+₹626.90");
+    assert_eq!(b.tiles[2].value, "3");
+    assert!(b.holding.is_empty() || b.holding[0].detail.is_some());
+    assert_eq!(b.weeks[0].name, "Week 51, 2026");
+    assert_eq!(b.best_days[0].name, "16 Dec 2026");
+    assert_eq!(b.worst_days[0].name, "15 Dec 2026");
+    assert_eq!(b.reward_spread.iter().map(|(_, n)| n).sum::<usize>(), 3);
+
+    // The calendar: three months ending with December, today ringed.
+    let c = journal.calendar(YearMonth::of(end), end);
+    assert_eq!(
+        c.months
+            .iter()
+            .map(|m| m.title.as_str())
+            .collect::<Vec<_>>(),
+        ["Oct 2026", "Nov 2026", "Dec 2026"]
+    );
+    let december: Vec<_> = c.months[2].weeks.iter().flatten().flatten().collect();
+    assert_eq!(december.len(), 31);
+    let today = december.iter().find(|cell| cell.today).expect("today");
+    assert_eq!(today.day, 16);
+    assert_eq!(today.shade, Shade::Strong);
+    assert_eq!(today.detail, "16 Dec 2026: +₹2,152.50 over 1 fill");
+    assert!(december.iter().filter(|cell| cell.future).count() == 15);
+    // 1 Dec 2026 is a Tuesday: the grid starts with one blank Monday.
+    assert!(c.months[2].weeks[0][0].is_none());
+
+    // The Fills tab: newest first, IST times, filters with counts.
+    let list = journal.fill_list(SideFilter::Sell, "nifty");
+    assert_eq!(list.filters[0].1, "All (8)");
+    assert_eq!(list.rows.len(), 4);
+    assert_eq!(list.rows[0].time, "16 Dec 2026, 10:26 IST");
+    assert_eq!(list.rows[0].value, "₹18,03,082.50");
+    assert_eq!(list.footer, "4 fills, realised +₹2,992.50, charges ₹126.83");
+    assert!(list.csv.lines().nth(1).is_some_and(|line| line
+        == "2026-12-16 10:26:40,NIFTY26DECFUT,NFO,Sell,75,24041.1,1803082.5,2152.5,55.75,manual"));
+
+    // A cut range says so.
+    let (_, capped) = round_trip::<Answer<JournalPage>>("journal_fills_capped");
+    let capped = Journal::new(&capped.data, start, end);
+    assert_eq!(
+        capped.slice_note().as_deref(),
+        Some("Showing the first 3 of 9 fills. Narrow the days to score them all.")
+    );
+    let (_, one) = round_trip::<Answer<JournalPage>>("journal_fills_strategy");
+    assert!(
+        one.data
+            .trades
+            .iter()
+            .all(|t| t.strategy.as_deref() == Some("Breakout"))
+    );
+    let (_, none) = round_trip::<Answer<JournalPage>>("journal_fills_empty");
+    assert!(Journal::new(&none.data, start, end).is_empty());
+
+    // Notes: read, saved, cleared, and a day that does not exist refused.
+    for name in ["journal_note_empty", "journal_note_cleared"] {
+        let (status, note) = round_trip::<Answer<DailyNote>>(name);
+        assert_eq!(status, 200);
+        assert!(note.data.content.is_empty() && note.data.updated_at.is_none());
+        let view = note_view(end, "", NoteState::Saved, Some(&note.data));
+        assert_eq!(view.state, "No note yet");
+    }
+    for name in ["journal_note_saved", "journal_note"] {
+        let (status, note) = round_trip::<Answer<DailyNote>>(name);
+        assert_eq!(status, 200);
+        let view = note_view(end, &note.data.content, NoteState::Saved, Some(&note.data));
+        assert_eq!(view.state, "Saved at 10:31:00 IST");
+        assert_eq!(view.words, "28 words");
+    }
+    let (status, refusal) = round_trip::<Refusal>("journal_note_bad_date");
+    assert_eq!((status, refusal.status.as_str()), (400, "error"));
+}

@@ -1,4 +1,8 @@
 /**
+ * FROZEN: this tab takes fixes only. Today's scores, curve and fills merged
+ * into the native desk's Journal (Today, then Performance and Fills); the
+ * broker tradebook and order counts were cut. See docs/desk-journal.md.
+ *
  * SessionTab — today's trading-session statistics (Trade Review tool).
  *
  * Ported from the retired SessionStats widget (merge 2.12) with its provenance

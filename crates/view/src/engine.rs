@@ -12,8 +12,10 @@
 //! The answers are read, never trusted: every field the engine may leave
 //! out is optional, an unknown status reads as [`Condition::Unknown`], and
 //! fields this crate does not know are ignored. Measurements (gigabytes,
-//! percentages, milliseconds) are `f64`, as the engine sends them; they are
-//! never money.
+//! percentages, milliseconds) are `f64`, as the engine sends them. The one
+//! place money arrives as a float is the trade journal ([`JournalFill`]):
+//! each amount is read exactly into a decimal before any sum, through
+//! [`flinttrade_core::journal::review::Fill::read`].
 
 use std::collections::BTreeMap;
 
@@ -43,6 +45,65 @@ pub mod route {
     /// The newest ten events of today's order and safety audit (IST). Needs a
     /// session with `admin.audit.read`.
     pub const ORDER_AUDIT: &str = "/v1/audit/events?limit=10";
+    /// The fills the engine journalled over a range of IST days, oldest
+    /// first, at most [`JOURNAL_LIMIT`]. Needs a session. See
+    /// [`journal_fills`] for the query.
+    pub const JOURNAL_FILLS: &str = "/api/v1/trades/journal";
+    /// The most fills one read returns: the route's own cap.
+    pub const JOURNAL_LIMIT: u32 = 1000;
+    /// One IST day's note, read with GET and saved with PUT (`{"content":
+    /// ...}`; empty content removes it). Needs a session. The note is the
+    /// only thing a client writes through these routes, and it is not an
+    /// order. See [`journal_note`].
+    pub const JOURNAL_NOTE: &str = "/api/v1/journal/notes/";
+
+    /// [`JOURNAL_FILLS`] for the IST days `start` to `end`, both included,
+    /// for one strategy when given, at most [`JOURNAL_LIMIT`] fills.
+    #[must_use]
+    pub fn journal_fills(start: time::Date, end: time::Date, strategy: Option<&str>) -> String {
+        let mut path = format!(
+            "{JOURNAL_FILLS}?start_date={}&end_date={}&limit={JOURNAL_LIMIT}",
+            iso_date(start),
+            iso_date(end)
+        );
+        if let Some(strategy) = strategy.map(str::trim).filter(|s| !s.is_empty()) {
+            path.push_str("&strategy=");
+            path.push_str(&query_text(strategy));
+        }
+        path
+    }
+
+    /// [`JOURNAL_NOTE`] for one IST day.
+    #[must_use]
+    pub fn journal_note(day: time::Date) -> String {
+        format!("{JOURNAL_NOTE}{}", iso_date(day))
+    }
+
+    /// `2026-12-16`.
+    #[must_use]
+    pub fn iso_date(day: time::Date) -> String {
+        format!(
+            "{:04}-{:02}-{:02}",
+            day.year(),
+            u8::from(day.month()),
+            day.day()
+        )
+    }
+
+    /// Text for a query value: unreserved characters as they are, every
+    /// other byte as `%XX`.
+    #[must_use]
+    pub fn query_text(text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        for byte in text.bytes() {
+            if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+                out.push(char::from(byte));
+            } else {
+                out.push_str(&format!("%{byte:02X}"));
+            }
+        }
+        out
+    }
 }
 
 /// A successful answer: `{"status": "success", "data": ...}`.
@@ -486,4 +547,89 @@ pub struct AuditEvent {
     /// Why, when given.
     #[serde(default)]
     pub reason: String,
+}
+
+/// [`route::JOURNAL_FILLS`]'s data.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JournalPage {
+    /// The fills, oldest first, cut to the limit asked for.
+    pub trades: Vec<JournalFill>,
+    /// How many fills the range holds before the cut.
+    pub total: u64,
+}
+
+/// One fill the engine journalled. Amounts are floats on the wire; the
+/// review reads each exactly ([`flinttrade_core::journal::review::Fill`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JournalFill {
+    /// When it filled: ISO 8601, UTC with no offset, as the trade store
+    /// keeps it.
+    pub timestamp: String,
+    /// The broker's order id.
+    #[serde(default)]
+    pub orderid: Option<String>,
+    /// The symbol as the exchange writes it.
+    pub symbol: String,
+    /// The exchange segment.
+    pub exchange: String,
+    /// BUY or SELL.
+    pub action: String,
+    /// Units.
+    pub quantity: i64,
+    /// The fill price.
+    pub price: f64,
+    /// The product (MIS, NRML, CNC).
+    #[serde(default)]
+    pub product: Option<String>,
+    /// The strategy, `manual`, or `Restored from backup`.
+    #[serde(default)]
+    pub strategy: Option<String>,
+    /// The entry price, on a closing leg.
+    #[serde(default)]
+    pub entry_price: Option<f64>,
+    /// The exit price, on a closing leg.
+    #[serde(default)]
+    pub exit_price: Option<f64>,
+    /// The realised P&L, on a closing leg.
+    #[serde(default)]
+    pub pnl: Option<f64>,
+    /// Slippage, when measured.
+    #[serde(default)]
+    pub slippage: Option<f64>,
+    /// Charges.
+    #[serde(default)]
+    pub fees: Option<f64>,
+}
+
+impl JournalFill {
+    /// The fill as the review reads it.
+    #[must_use]
+    pub fn read(&self) -> flinttrade_core::journal::review::Fill {
+        flinttrade_core::journal::review::Fill::read(
+            &self.timestamp,
+            self.orderid.as_deref(),
+            &self.symbol,
+            &self.exchange,
+            &self.action,
+            self.quantity,
+            self.price,
+            self.entry_price,
+            self.exit_price,
+            self.pnl,
+            self.fees,
+            self.strategy.as_deref(),
+        )
+    }
+}
+
+/// [`route::JOURNAL_NOTE`]'s data: one day's note.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DailyNote {
+    /// The IST day, `YYYY-MM-DD`.
+    pub date: String,
+    /// The note; empty when there is none.
+    pub content: String,
+    /// When it was last saved (RFC 3339); `None` when there is no note.
+    #[serde(default)]
+    pub updated_at: Option<String>,
 }

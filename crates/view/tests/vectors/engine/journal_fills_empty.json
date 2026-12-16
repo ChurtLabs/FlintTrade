@@ -1,0 +1,10 @@
+{
+  "body": {
+    "data": {
+      "total": 0,
+      "trades": []
+    },
+    "status": "success"
+  },
+  "status": 200
+}

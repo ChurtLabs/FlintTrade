@@ -2,8 +2,9 @@
 //!
 //! One window with a top bar over up to five saved layouts of widgets (the
 //! trading and tracking widgets; the utilities are listed as coming), made
-//! from ready-made templates or widget by widget, and a Settings
-//! window. It ships its
+//! from ready-made templates or widget by widget, a Settings window and a
+//! Journal window, which reads the engine's trade journal once signed in.
+//! It ships its
 //! own typefaces, Barlow and Geist Mono (see `assets/fonts/FONTS.md`). The market is
 //! made up and orders are simulated in memory. Nothing here touches a
 //! network, a broker or FlintTrade's order path; there is no way to switch
@@ -27,6 +28,7 @@ mod gpu;
 mod heatmap_view;
 mod hotkeys;
 mod instrument;
+mod journal_window;
 mod layouts;
 mod lock;
 mod logbook;

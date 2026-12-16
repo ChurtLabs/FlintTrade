@@ -1,3 +1,7 @@
+/**
+ * FROZEN: this tab takes fixes only. Its analytics moved to the native desk's
+ * Journal > Breakdown (apps/desk). See docs/desk-journal.md.
+ */
 import { useState, useMemo } from "react";
 import { Target, Activity, Clock, Flame, Calendar } from "lucide-react";
 import { FlintCategoricalBarChart, FlintRankedBarList } from "@flinttrade/design-system";
