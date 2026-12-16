@@ -1,4 +1,8 @@
 /**
+ * FROZEN: this tab takes fixes only. The daily note moved to the native desk's
+ * Journal > Notes (apps/desk), over the same engine route. See
+ * docs/desk-journal.md.
+ *
  * NotesTab — backend-persisted daily trading notes.
  *
  * Notes key on the IST trading day (Asia/Kolkata) and live in the journal

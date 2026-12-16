@@ -1,4 +1,8 @@
 /**
+ * FROZEN: this tool takes fixes only. New journal features go to the native
+ * desk's Journal window (apps/desk). See docs/desk-journal.md for what moved,
+ * what merged and what was cut (the Coach tab is cut: the Studio replaces AI).
+ *
  * Trade Review — the terminal's consolidated trade-analysis tool (merge 2.12).
  *
  * Formerly "Trade Journal". Tabs:
