@@ -2,7 +2,7 @@
 //! desk installs, runs and signs in to it.
 //!
 //! A window of its own, as the Journal and Automation are, opened from the
-//! top bar's menu and the profile menu, or with its shortcut. It has two
+//! top bar's menu and the profile menu, or with its shortcut. It has three
 //! tabs:
 //!
 //! - Engine: whether Studio is installed, the pinned version, what the
@@ -12,22 +12,29 @@
 //! - Assistant: the models on this computer, loaded or not, with Load and
 //!   Unload (sent with the engine key), and the chat with the model in use
 //!   (sent with the Assistant's key), shared with every Assistant widget.
+//! - Train: fine-tune a model, or a decision model, in Studio on a dataset
+//!   file from this computer, with Start, Stop, the run's progress and
+//!   loss, the GPU and the last runs (sent with the engine key). It drives
+//!   Studio only; the Laya sidecar is untouched.
 //!
-//! Later tabs add datasets, training and evaluation.
+//! Later tabs add datasets and evaluation.
 //!
-//! The window only shows [`crate::studio::StudioRunner`] and the
-//! Assistant's [`crate::studio::chat::Conversation`] and presses their
-//! buttons; closing it changes nothing, and Studio keeps running until
-//! Stop or until the desk quits. Nothing here places an order, and the
-//! Assistant has no tools. Every word comes from [`flinttrade_view::studio`]
-//! and [`flinttrade_view::assistant`].
+//! The window only shows [`crate::studio::StudioRunner`], the Assistant's
+//! [`crate::studio::chat::Conversation`] and [`crate::studio::train::Training`]
+//! and presses their buttons; closing it changes nothing, and Studio keeps
+//! running, and training, until Stop or until the desk quits. Nothing here
+//! places an order, and the Assistant has no tools. Every word comes from
+//! [`flinttrade_view::studio`], [`flinttrade_view::assistant`] and
+//! [`flinttrade_view::training`].
 
 use flinttrade_studio::install::Profile;
 use flinttrade_view::assistant::{self as chat_model, ModelRow};
 use flinttrade_view::studio::{self as model, Buttons, Engine};
 use flinttrade_view::system::{Line, Tone};
+use flinttrade_view::training::{self as train_model, Method};
 use flinttrade_view::words::assistant as aw;
 use flinttrade_view::words::studio as w;
+use flinttrade_view::words::training as tw;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
@@ -40,24 +47,28 @@ use crate::{
     assistant_view::ChatBox,
     shortcuts::{CloseStudio, STUDIO_CONTEXT},
     studio::StudioRunner,
+    train_view::{self, TrainForm},
 };
 
-/// The window's tabs. Later PRs add Datasets, Training and Evaluation.
+/// The window's tabs. Later PRs add Datasets and Evaluation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     /// Install, start and stop.
     Engine,
     /// The models and the chat.
     Assistant,
+    /// Fine-tuning a model.
+    Train,
 }
 
 impl Tab {
-    const ALL: [Self; 2] = [Self::Engine, Self::Assistant];
+    const ALL: [Self; 3] = [Self::Engine, Self::Assistant, Self::Train];
 
     const fn name(self) -> &'static str {
         match self {
             Self::Engine => w::ENGINE_TAB,
             Self::Assistant => aw::TAB,
+            Self::Train => tw::TAB,
         }
     }
 }
@@ -68,6 +79,7 @@ pub struct StudioView {
     focus: FocusHandle,
     tab: Tab,
     chat: ChatBox,
+    train: TrainForm,
     _subs: Vec<Subscription>,
 }
 
@@ -83,6 +95,9 @@ impl StudioView {
         ];
         let (chat, chat_subs) = ChatBox::new(assistant, window, cx);
         subs.extend(chat_subs);
+        let training = desk.read(cx).training.clone();
+        let (train, train_subs) = TrainForm::new(training, window, cx);
+        subs.extend(train_subs);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         Self {
@@ -90,6 +105,7 @@ impl StudioView {
             focus,
             tab: Tab::Engine,
             chat,
+            train,
             _subs: subs,
         }
     }
@@ -111,6 +127,9 @@ impl StudioView {
                     .label(tab.name())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.tab = tab;
+                        if tab == Tab::Train {
+                            this.train.training.update(cx, |t, cx| t.refresh(cx));
+                        }
                         cx.notify();
                     }))
             }));
@@ -199,6 +218,224 @@ impl StudioView {
                     .rounded_md()
                     .child(self.chat.render("studio-assistant-chat", false, cx)),
             )
+            .into_any_element()
+    }
+
+    fn train_tab(&self, cx: &mut Context<'_, Self>) -> AnyElement {
+        let training = self.train.training.clone();
+        let (status, losses, hardware, runs) = {
+            let t = training.read(cx);
+            (
+                t.status(),
+                t.losses().to_vec(),
+                t.hardware().cloned(),
+                t.runs().to_vec(),
+            )
+        };
+        let buttons = train_model::buttons(&status);
+        let line = train_model::status_line(&status);
+        let theme = cx.theme().clone();
+
+        let methods = h_flex()
+            .gap_1()
+            .children(Method::ALL.iter().enumerate().map(|(i, &m)| {
+                let chosen = self.train.method == m;
+                Button::new(("train-method", i))
+                    .small()
+                    .when(chosen, |b| b.primary())
+                    .when(!chosen, |b| b.outline())
+                    .selected(chosen)
+                    .label(m.name())
+                    .disabled(!buttons.edit || !m.allowed(self.train.decision))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.train.set_method(m);
+                        cx.notify();
+                    }))
+            }));
+        let decision = self.train.decision;
+        let toggle = Button::new("train-decision")
+            .small()
+            .when(decision, |b| b.primary())
+            .when(!decision, |b| b.outline())
+            .selected(decision)
+            .label(tw::DECISION)
+            .disabled(!buttons.edit)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.train.set_decision(!decision, window, cx);
+                cx.notify();
+            }));
+        let form = v_flex()
+            .gap_3()
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(tw::NEW_RUN),
+            )
+            .child(train_view::labelled(tw::MODEL, &self.train.model, cx))
+            .child(train_view::labelled(tw::DATASET, &self.train.dataset, cx))
+            .child(
+                v_flex()
+                    .gap_1()
+                    .child(quiet(tw::METHOD, cx))
+                    .child(methods)
+                    .child(quiet(tw::METHOD_DETAIL, cx)),
+            )
+            .child(
+                v_flex()
+                    .gap_1()
+                    .child(h_flex().child(toggle))
+                    .child(quiet(tw::DECISION_DETAIL, cx)),
+            )
+            .child(
+                v_flex()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(tw::SETTINGS),
+                    )
+                    .child(quiet(tw::SETTINGS_DETAIL, cx))
+                    .child(train_view::settings(&self.train, cx)),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        Button::new("train-start")
+                            .small()
+                            .primary()
+                            .label(tw::START)
+                            .disabled(!buttons.start)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let form = this.train.form(cx);
+                                this.train.training.update(cx, |t, cx| t.start(&form, cx));
+                            })),
+                    )
+                    .child(
+                        Button::new("train-stop")
+                            .small()
+                            .outline()
+                            .label(tw::STOP)
+                            .disabled(!buttons.stop)
+                            .on_click({
+                                let training = training.clone();
+                                move |_, _, cx| training.update(cx, |t, cx| t.stop(cx))
+                            }),
+                    )
+                    .child(
+                        Button::new("train-refresh")
+                            .small()
+                            .outline()
+                            .label(tw::REFRESH)
+                            .disabled(!buttons.refresh)
+                            .on_click({
+                                let training = training.clone();
+                                move |_, _, cx| training.update(cx, |t, cx| t.refresh(cx))
+                            }),
+                    ),
+            )
+            .child(quiet(tw::KEY_NOTE, cx));
+
+        let chart = train_model::loss_chart(&losses);
+        let run = v_flex()
+            .gap_2()
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(tw::RUN),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(tone_colour(line.tone, cx))
+                    .child(line.text),
+            )
+            .when_some(status.progress, |this, progress| {
+                this.child(train_view::progress_bar(
+                    train_model::progress_fraction(&progress),
+                    cx,
+                ))
+                .child(quiet(train_model::progress_line(&progress), cx))
+            })
+            .when(!chart.points.is_empty(), |this| {
+                this.child(train_view::loss_chart(&chart, cx))
+            });
+
+        let hardware_lines = hardware
+            .as_ref()
+            .map(train_model::hardware_lines)
+            .unwrap_or_default();
+        let hardware = v_flex()
+            .gap_1()
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(tw::HARDWARE),
+            )
+            .child(lines_list(&hardware_lines, cx));
+
+        let rows = train_model::run_rows(&runs);
+        let past = v_flex()
+            .gap_1()
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(tw::RUNS),
+            )
+            .when(rows.is_empty(), |this| this.child(quiet(tw::NO_RUNS, cx)))
+            .children(rows.into_iter().map(|row| {
+                h_flex()
+                    .py_1()
+                    .gap_3()
+                    .items_start()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .text_sm()
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().child(row.title))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(row.detail),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w(px(96.))
+                            .flex_none()
+                            .text_color(tone_colour(row.tone, cx))
+                            .child(row.state),
+                    )
+            }));
+
+        v_flex()
+            .gap_4()
+            .child(quiet(tw::ABOUT, cx))
+            .child(quiet(tw::NO_ORDERS, cx))
+            .child(
+                h_flex()
+                    .gap_6()
+                    .items_start()
+                    .child(div().flex_1().min_w_0().child(form))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_4()
+                            .child(run)
+                            .child(hardware),
+                    ),
+            )
+            .child(past)
             .into_any_element()
     }
 
@@ -435,6 +672,7 @@ impl Render for StudioView {
         let body = match self.tab {
             Tab::Engine => self.engine_tab(cx),
             Tab::Assistant => self.assistant_tab(cx),
+            Tab::Train => self.train_tab(cx),
         };
         v_flex()
             .id("studio")
@@ -463,9 +701,9 @@ mod tests {
     use super::*;
 
     #[::core::prelude::v1::test]
-    fn the_window_has_the_engine_and_assistant_tabs() {
+    fn the_window_has_the_engine_assistant_and_train_tabs() {
         let names: Vec<&str> = Tab::ALL.iter().map(|t| t.name()).collect();
-        assert_eq!(names, [w::ENGINE_TAB, aw::TAB]);
+        assert_eq!(names, [w::ENGINE_TAB, aw::TAB, tw::TAB]);
     }
 
     #[::core::prelude::v1::test]
@@ -481,6 +719,8 @@ mod tests {
             include_str!("studio/process.rs"),
             include_str!("studio/stream.rs"),
             include_str!("studio/chat.rs"),
+            include_str!("studio/train.rs"),
+            include_str!("train_view.rs"),
             include_str!("assistant_view.rs"),
             include_str!("panels/assistant.rs"),
         ] {

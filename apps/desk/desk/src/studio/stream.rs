@@ -28,6 +28,7 @@ use std::time::{Duration, Instant};
 
 use flinttrade_studio::client::{self, AnswerError, Request};
 use flinttrade_studio::launch::StudioAddress;
+use flinttrade_studio::progress::{ProgressEvent, ProgressReader};
 use flinttrade_studio::sse::{StreamError, StreamEvent, StreamReader};
 use zeroize::Zeroizing;
 
@@ -55,6 +56,62 @@ impl StreamLimits {
         total: 4 << 20,
         poll: Duration::from_millis(200),
     };
+
+    /// A training run's progress: 1.5 s to connect, 2 minutes of quiet at
+    /// most (Studio sends a heartbeat every 10 s at the slowest), 16 MiB in
+    /// all before the window opens the stream again, Stop looked at every
+    /// 200 ms.
+    pub const TRAINING: Self = Self {
+        connect: Duration::from_millis(1500),
+        idle: Duration::from_secs(120),
+        total: 16 << 20,
+        poll: Duration::from_millis(200),
+    };
+}
+
+/// What reads a stream's frames: the chat's [`StreamReader`] or training's
+/// [`ProgressReader`].
+pub trait Frames {
+    /// One event the reader hands over.
+    type Event;
+    /// Reads the next bytes of the body.
+    ///
+    /// # Errors
+    ///
+    /// [`StreamError`] when a frame cannot be read.
+    fn feed(&mut self, bytes: &[u8]) -> Result<Vec<Self::Event>, StreamError>;
+    /// Whether the stream said it is over.
+    fn is_done(&self) -> bool;
+}
+
+impl Frames for StreamReader {
+    type Event = StreamEvent;
+    fn feed(&mut self, bytes: &[u8]) -> Result<Vec<StreamEvent>, StreamError> {
+        Self::feed(self, bytes)
+    }
+    fn is_done(&self) -> bool {
+        Self::is_done(self)
+    }
+}
+
+impl<R: Frames> Frames for &mut R {
+    type Event = R::Event;
+    fn feed(&mut self, bytes: &[u8]) -> Result<Vec<R::Event>, StreamError> {
+        (**self).feed(bytes)
+    }
+    fn is_done(&self) -> bool {
+        (**self).is_done()
+    }
+}
+
+impl Frames for ProgressReader {
+    type Event = ProgressEvent;
+    fn feed(&mut self, bytes: &[u8]) -> Result<Vec<ProgressEvent>, StreamError> {
+        Self::feed(self, bytes)
+    }
+    fn is_done(&self) -> bool {
+        Self::is_done(self)
+    }
 }
 
 /// The longest header block read.
@@ -67,9 +124,10 @@ const REFUSAL_LIMIT: usize = 64 * 1024;
 /// How a stream that was read to its end ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ended {
-    /// `[DONE]` came.
+    /// `[DONE]` came, or the reader's own end (training's complete, error
+    /// or busy).
     Done,
-    /// The body ended without `[DONE]`.
+    /// The body ended without the reader's end.
     BrokeOff,
     /// The cancel flag was set.
     Cancelled,
@@ -102,12 +160,36 @@ pub enum StreamFailure {
 /// [`StreamFailure`]; events already handed over stay handed over.
 pub fn stream(
     address: StudioAddress,
-    mut request: Request,
+    request: Request,
     limits: StreamLimits,
     cancel: &AtomicBool,
     on_events: impl FnMut(Vec<StreamEvent>),
 ) -> Result<Ended, StreamFailure> {
-    let result = exchange(address, &request, limits, cancel, on_events);
+    stream_with(
+        address,
+        request,
+        limits,
+        cancel,
+        StreamReader::new(),
+        on_events,
+    )
+}
+
+/// [`stream`] with another reader: a training run's progress is read by a
+/// [`ProgressReader`], and its end is the reader's, not `[DONE]`.
+///
+/// # Errors
+///
+/// [`StreamFailure`]; events already handed over stay handed over.
+pub fn stream_with<R: Frames>(
+    address: StudioAddress,
+    mut request: Request,
+    limits: StreamLimits,
+    cancel: &AtomicBool,
+    reader: R,
+    on_events: impl FnMut(Vec<R::Event>),
+) -> Result<Ended, StreamFailure> {
+    let result = exchange(address, &request, limits, cancel, reader, on_events);
     wipe(&mut request);
     result
 }
@@ -124,12 +206,13 @@ fn wipe(request: &mut Request) {
     }
 }
 
-fn exchange(
+fn exchange<R: Frames>(
     address: StudioAddress,
     request: &Request,
     limits: StreamLimits,
     cancel: &AtomicBool,
-    on_events: impl FnMut(Vec<StreamEvent>),
+    reader: R,
+    on_events: impl FnMut(Vec<R::Event>),
 ) -> Result<Ended, StreamFailure> {
     let socket = SocketAddr::new(address.ip(), address.port());
     if !socket.ip().is_loopback() {
@@ -156,7 +239,7 @@ fn exchange(
     tcp.flush().map_err(|e| io_failure(&e, "write"))?;
     tcp.set_read_timeout(Some(limits.poll))
         .map_err(|_| StreamFailure::Broken("socket"))?;
-    Reading::new(limits, cancel).run(&mut tcp, on_events)
+    Reading::new(limits, cancel).run(&mut tcp, reader, on_events)
 }
 
 fn io_failure(error: &std::io::Error, what: &'static str) -> StreamFailure {
@@ -394,10 +477,11 @@ impl<'a> Reading<'a> {
         }
     }
 
-    fn run(
+    fn run<R: Frames>(
         mut self,
         tcp: &mut impl std::io::Read,
-        mut on_events: impl FnMut(Vec<StreamEvent>),
+        mut reader: R,
+        mut on_events: impl FnMut(Vec<R::Event>),
     ) -> Result<Ended, StreamFailure> {
         let mut buffer = [0_u8; 8192];
         // The head.
@@ -444,7 +528,6 @@ impl<'a> Reading<'a> {
             return Err(StreamFailure::Answer(error));
         }
 
-        let mut reader = StreamReader::new();
         loop {
             if !bytes.is_empty() {
                 let events = reader.feed(&bytes).map_err(StreamFailure::Stream)?;

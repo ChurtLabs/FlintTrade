@@ -1,3 +1,14 @@
+/**
+ * FROZEN (the Optional training section only): training takes fixes only.
+ * Starting and stopping a fine-tune moved to the native desk's Train tab
+ * (the Studio window in apps/desk), which drives Unsloth Studio on this
+ * computer: a dataset file from this computer, LoRA, QLoRA or a full
+ * fine-tune, the decision-model toggle, live progress and loss, the GPU and
+ * the last runs. Submitting a request prepared by core with its batch and
+ * run lineage, reconcile and the evidence reads stay here until the desk
+ * has evaluation. Trials, experiments, backtests and adoptions are not
+ * frozen by this note. See docs/desk-studio.md.
+ */
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
