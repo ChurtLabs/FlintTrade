@@ -1,5 +1,5 @@
 //! The typed client: what the desk asks the engine, and what each answer
-//! means for the System panel and the Journal.
+//! means for the System panel, the Journal and the Brokers section.
 //!
 //! Every call is one blocking request on the background executor. The
 //! answers are the shapes in [`flinttrade_view::engine`]; the HTTP status
@@ -8,8 +8,8 @@
 
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_view::engine::{
-    ActionLogPage, Alive, Answer, AuditDay, AuthStatus, DailyNote, Health, JournalPage, Latency,
-    SignedIn, route,
+    AccountStatusPage, ActionLogPage, Alive, Answer, AuditDay, AuthStatus, BrokerCatalogue,
+    DailyNote, Health, JournalPage, Latency, RateLimits, SignedIn, VaultAccounts, route,
 };
 use serde::de::DeserializeOwned;
 use time::Date;
@@ -78,6 +78,17 @@ pub enum Part<T> {
     NotOpen,
 }
 
+impl<T> Part<T> {
+    /// What was read, if it was.
+    #[must_use]
+    pub const fn read(&self) -> Option<&T> {
+        match self {
+            Self::Read(value) => Some(value),
+            Self::NotAllowed | Self::NotOpen => None,
+        }
+    }
+}
+
 /// Why a sign-in failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SignInError {
@@ -106,6 +117,24 @@ pub struct Snapshot {
     pub actions: Part<ActionLogPage>,
     /// Today's order and safety audit.
     pub audit: Part<AuditDay>,
+    /// When the desk read it.
+    pub read_at: IstDateTime,
+}
+
+/// Everything the Brokers section shows, read in one go. Each part is a
+/// read the React terminal's broker screens make; none carries a
+/// credential, a session or a secret.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BrokerSnapshot {
+    /// The brokers FlintTrade knows and which are open for sign-in.
+    pub catalogue: Part<BrokerCatalogue>,
+    /// The accounts in the credential vault. Not open when the vault is
+    /// closed.
+    pub accounts: Part<VaultAccounts>,
+    /// Each account's sign-in state.
+    pub status: Part<AccountStatusPage>,
+    /// The API rate limits in force, by broker.
+    pub limits: Part<RateLimits>,
     /// When the desk read it.
     pub read_at: IstDateTime,
 }
@@ -329,6 +358,53 @@ impl Client {
         )
         .map_err(link_failure)?;
         part_of(&answer, "journal note")
+    }
+
+    /// The brokers FlintTrade knows.
+    pub fn broker_catalogue(&self, session: &Session) -> Result<Part<BrokerCatalogue>, LinkError> {
+        self.part(route::BROKER_CATALOGUE, "broker catalogue", session)
+    }
+
+    /// The accounts in the credential vault.
+    pub fn broker_accounts(&self, session: &Session) -> Result<Part<VaultAccounts>, LinkError> {
+        self.part(route::BROKER_ACCOUNTS, "broker accounts", session)
+    }
+
+    /// Each account's sign-in state.
+    pub fn account_status(&self, session: &Session) -> Result<Part<AccountStatusPage>, LinkError> {
+        self.part(route::ACCOUNT_STATUS, "account status", session)
+    }
+
+    /// The API rate limits in force. This route answers a bare document,
+    /// not the usual `data` envelope.
+    pub fn rate_limits(&self, session: &Session) -> Result<Part<RateLimits>, LinkError> {
+        let answer = self
+            .get(route::RATE_LIMITS, Some(session.bearer.as_str()))
+            .map_err(link_failure)?;
+        match answer.status {
+            200 if succeeded(&answer) => read(&answer, "rate limits").map(Part::Read),
+            200 | 503 => Ok(Part::NotOpen),
+            401 => Err(LinkError::SessionEnded),
+            403 => Ok(Part::NotAllowed),
+            502 | 504 => Err(LinkError::NotRunning),
+            status => Err(unexpected("rate limits", status)),
+        }
+    }
+
+    /// Everything the Brokers section shows: four reads, nothing written.
+    /// Stops at the first failure that ends the link.
+    pub fn brokers(
+        &self,
+        session: &Session,
+        now: IstDateTime,
+    ) -> Result<BrokerSnapshot, LinkError> {
+        Ok(BrokerSnapshot {
+            catalogue: self.broker_catalogue(session)?,
+            accounts: self.broker_accounts(session)?,
+            status: self.account_status(session)?,
+            limits: self.rate_limits(session)?,
+            read_at: now,
+        })
     }
 
     /// Everything the System panel shows. Stops at the first failure that

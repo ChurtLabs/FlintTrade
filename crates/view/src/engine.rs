@@ -16,6 +16,11 @@
 //! place money arrives as a float is the trade journal ([`JournalFill`]):
 //! each amount is read exactly into a decimal before any sum, through
 //! [`flinttrade_core::journal::review::Fill::read`].
+//!
+//! The broker routes ([`BrokerCatalogue`], [`VaultAccounts`],
+//! [`AccountStatusPage`], [`RateLimits`]) carry no credential: the catalogue
+//! names the fields each login method asks for, and those are not read
+//! here at all, nor are its setup notes for broker MCP servers.
 
 use std::collections::BTreeMap;
 
@@ -56,6 +61,22 @@ pub mod route {
     /// only thing a client writes through these routes, and it is not an
     /// order. See [`journal_note`].
     pub const JOURNAL_NOTE: &str = "/api/v1/journal/notes/";
+
+    /// The native broker catalogue: each broker FlintTrade has an adapter
+    /// for, whether sign-in to it is open, its login methods and its SDK.
+    /// Needs a session. Reads nothing from a broker.
+    pub const BROKER_CATALOGUE: &str = "/api/v1/native/brokers";
+    /// The broker accounts in the credential vault, with each one's session
+    /// state. Never a credential. Needs a session; answers 503 when the
+    /// vault is not open.
+    pub const BROKER_ACCOUNTS: &str = "/api/v1/native/accounts";
+    /// Each broker account's sign-in state and the counts over them, as
+    /// the Accounts screen read it. Needs a session.
+    pub const ACCOUNT_STATUS: &str = "/api/v1/accounts/status";
+    /// The live per-broker API rate limits, in requests a second. Needs a
+    /// session. Answers a bare document (`{"status", "limits"}`), not an
+    /// [`super::Answer`].
+    pub const RATE_LIMITS: &str = "/v1/rate-limits";
 
     /// [`JOURNAL_FILLS`] for the IST days `start` to `end`, both included,
     /// for one strategy when given, at most [`JOURNAL_LIMIT`] fills.
@@ -632,4 +653,254 @@ pub struct DailyNote {
     /// When it was last saved (RFC 3339); `None` when there is no note.
     #[serde(default)]
     pub updated_at: Option<String>,
+}
+
+/// [`route::BROKER_CATALOGUE`]'s data.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BrokerCatalogue {
+    /// One row a broker, in the engine's order.
+    pub brokers: Vec<CatalogueBroker>,
+}
+
+/// One broker in the catalogue. Its login methods' input fields, the
+/// OAuth return addresses and the broker MCP setup notes are not read.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CatalogueBroker {
+    /// FlintTrade's id for the broker: `dhan`, `kotakneo`.
+    pub adapter_id: String,
+    /// The broker's name: `Dhan`, `Kotak Neo`.
+    pub display_name: String,
+    /// Whether an account can be signed in to it today.
+    #[serde(default)]
+    pub connectable: bool,
+    /// Whether the broker sends live API orders only from a fixed outbound
+    /// address.
+    #[serde(default)]
+    pub requires_static_ip: bool,
+    /// What still keeps sign-in closed, in the engine's words.
+    #[serde(default)]
+    pub native_connect_blockers: Vec<String>,
+    /// The exchanges the adapter knows: `NSE`, `NFO`.
+    #[serde(default)]
+    pub exchanges: Vec<String>,
+    /// The ways to sign in.
+    #[serde(default)]
+    pub auth_methods: Vec<LoginMethod>,
+    /// The broker's own SDK package, when the adapter uses one.
+    #[serde(default)]
+    pub sdk_pin: Option<String>,
+    /// Whether that SDK is installed at the pinned version.
+    #[serde(default)]
+    pub sdk_attestation: Option<SdkAttestation>,
+}
+
+/// One way to sign in to a broker. The fields it asks for are not read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoginMethod {
+    /// The method's id: `oauth`, `access_token`.
+    pub id: String,
+    /// Its name, in the engine's words.
+    pub label: String,
+    /// How it runs.
+    pub kind: LoginKind,
+    /// One line on how it works, in the engine's words.
+    #[serde(default)]
+    pub description: String,
+}
+
+/// How a login method runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LoginKind {
+    /// The details are typed into FlintTrade.
+    Direct,
+    /// The broker's own page approves it, in the browser.
+    Oauth,
+    /// A kind this client does not know.
+    #[serde(other)]
+    Other,
+}
+
+/// Whether a broker's SDK is installed as pinned.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SdkAttestation {
+    /// The package.
+    #[serde(default)]
+    pub pin: Option<String>,
+    /// The version FlintTrade pins.
+    #[serde(default)]
+    pub pinned_version: Option<String>,
+    /// The version installed.
+    #[serde(default)]
+    pub installed_version: Option<String>,
+    /// What the check found.
+    pub status: SdkStatus,
+}
+
+/// What the SDK check found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SdkStatus {
+    /// Installed at the pinned version.
+    Ok,
+    /// Installed at another version.
+    Mismatch,
+    /// Not installed.
+    Missing,
+    /// Not pinned yet.
+    Skipped,
+    /// The adapter talks to the broker's API directly.
+    NotRequired,
+    /// Not checked, or a status this client does not know.
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+/// [`route::BROKER_ACCOUNTS`]'s data.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VaultAccounts {
+    /// The accounts, in the vault's order.
+    pub accounts: Vec<VaultAccount>,
+}
+
+/// One broker account in the vault, and its session. No credential.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VaultAccount {
+    /// The broker: `dhan`.
+    pub adapter_id: String,
+    /// The account's id at the broker (a client code). A client shows it
+    /// masked.
+    pub account_id: String,
+    /// The name the operator gave it, if any.
+    #[serde(default)]
+    pub label: Option<String>,
+    /// Whether it is the account orders would go to.
+    #[serde(default)]
+    pub is_primary: bool,
+    /// Whether it is signed in now.
+    #[serde(default)]
+    pub has_session: Option<bool>,
+    /// When the session ends, Unix seconds.
+    #[serde(default)]
+    pub expires_at: Option<serde_json::Number>,
+    /// Whether the session reads only.
+    #[serde(default)]
+    pub read_only: Option<bool>,
+    /// Whether a read (quotes, depth) through the session has worked.
+    #[serde(default)]
+    pub read_smoke_ok: Option<bool>,
+    /// The last sign-in failed and needs a fresh one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs_relogin: Option<bool>,
+    /// The last sign-in could not reach the broker; trying later may work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login_retryable: Option<bool>,
+    /// The last sign-in's message, in the engine's words. Not shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login_error: Option<String>,
+    /// A sign-in held for the operator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in: Option<SignInOutcome>,
+}
+
+/// A sign-in that needs the operator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignInOutcome {
+    /// The broker refused it.
+    Rejected,
+    /// No answer came from the broker.
+    Unconfirmed,
+    /// An outcome this client does not know.
+    #[serde(other)]
+    Other,
+}
+
+/// [`route::ACCOUNT_STATUS`]'s data.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AccountStatusPage {
+    /// One row an account.
+    pub accounts: Vec<AccountState>,
+    /// The counts over them.
+    pub summary: AccountSummary,
+}
+
+/// One account's sign-in state.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AccountState {
+    /// Where the account lives: `native`.
+    #[serde(default)]
+    pub source: Option<String>,
+    /// The broker: `dhan`.
+    pub broker: String,
+    /// The broker's name.
+    #[serde(default)]
+    pub broker_display: Option<String>,
+    /// The account's id at the broker. A client shows it masked.
+    pub account_id: String,
+    /// The account's label, or the broker's name and the full id. Not
+    /// shown as it is, since it can hold the id.
+    pub name: String,
+    /// Whether sign-in to the broker is open.
+    pub enabled: bool,
+    /// Whether it is signed in now.
+    pub connected: bool,
+    /// Whether it is signed in today.
+    pub authenticated: bool,
+    /// Whether it needs a fresh sign-in.
+    pub needs_reauth: bool,
+    /// Whether the broker could not take a sign-in just now.
+    #[serde(default)]
+    pub login_retryable: bool,
+    /// Always 0 today.
+    #[serde(default)]
+    pub latency_ms: Option<serde_json::Number>,
+    /// Why it is not signed in, in the engine's words. Not shown.
+    #[serde(default)]
+    pub error: String,
+    /// When the engine looked (RFC 3339).
+    #[serde(default)]
+    pub checked_at: Option<String>,
+    /// When the session ends, Unix seconds.
+    #[serde(default)]
+    pub expires_at: Option<serde_json::Number>,
+}
+
+/// The counts over the accounts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountSummary {
+    /// Every account.
+    pub total: u32,
+    /// Signed in now.
+    pub connected: u32,
+    /// Signed in today.
+    pub authenticated: u32,
+    /// Needing a fresh sign-in.
+    pub needs_reauth: u32,
+}
+
+/// [`route::RATE_LIMITS`]'s answer (a bare document, not an [`Answer`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RateLimits {
+    /// `success`.
+    pub status: String,
+    /// By broker id. Empty when no broker is throttled.
+    #[serde(default)]
+    pub limits: BTreeMap<String, RateLimit>,
+}
+
+/// One broker's limits, in requests a second. A data or quote limit of 0
+/// is no limit of FlintTrade's own; the broker's still apply.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct RateLimit {
+    /// Orders.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<f64>,
+    /// Data reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<f64>,
+    /// Quote reads, where the broker counts them apart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quote: Option<f64>,
 }

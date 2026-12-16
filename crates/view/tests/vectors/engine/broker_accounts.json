@@ -1,0 +1,65 @@
+{
+  "body": {
+    "data": {
+      "accounts": [
+        {
+          "account_id": "DH-SAMPLE-4821",
+          "adapter_id": "dhan",
+          "expires_at": 1797474600,
+          "has_session": true,
+          "is_primary": true,
+          "label": "Dhan main",
+          "read_only": false,
+          "read_smoke_ok": true
+        },
+        {
+          "account_id": "DH-SAMPLE-6604",
+          "adapter_id": "dhan",
+          "expires_at": null,
+          "has_session": false,
+          "is_primary": false,
+          "label": null,
+          "login_error": "Broker refused the sign-in. Sign in again.",
+          "needs_relogin": true,
+          "read_only": false,
+          "read_smoke_ok": false,
+          "sign_in": "rejected"
+        },
+        {
+          "account_id": "NEO-SAMPLE-3307",
+          "adapter_id": "kotakneo",
+          "expires_at": 1797474600,
+          "has_session": true,
+          "is_primary": false,
+          "label": "",
+          "read_only": true,
+          "read_smoke_ok": true
+        },
+        {
+          "account_id": "UP-SAMPLE-5562",
+          "adapter_id": "upstox",
+          "expires_at": null,
+          "has_session": false,
+          "is_primary": false,
+          "label": "Upstox swing",
+          "login_error": "Broker login is temporarily unavailable; retry later.",
+          "login_retryable": true,
+          "read_only": false,
+          "read_smoke_ok": false
+        },
+        {
+          "account_id": "GW-SAMPLE-1190",
+          "adapter_id": "groww",
+          "expires_at": null,
+          "has_session": false,
+          "is_primary": false,
+          "label": null,
+          "read_only": false,
+          "read_smoke_ok": false
+        }
+      ]
+    },
+    "status": "success"
+  },
+  "status": 200
+}

@@ -131,10 +131,14 @@ def _no_disk(_path: str) -> Any:
     raise OSError("no disk reading")
 
 
-def _record(name: str, response: Any) -> dict[str, Any]:
+def _record(name: str, response: Any, replace: dict[str, str] | None = None) -> dict[str, Any]:
     body = response.get_json()
     recorded = {"status": response.status_code, "body": body}
     text = json.dumps(recorded, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
+    # Values that change on every run (random ids) are replaced before the
+    # check below, so the check reads only what is written.
+    for old, new in (replace or {}).items():
+        text = text.replace(old, new)
     lowered = text.lower()
     # FlintTrade's own rule: neither name appears anywhere in the repository.
     for banned in ("9" + "15", "open" + "algo"):
@@ -253,6 +257,111 @@ def _record_journal(app: Any, client: Any, bearer: dict[str, str], json_headers:
         path.write_text(path.read_text(encoding="utf-8").replace(stamp, NOTE_STAMP), encoding="utf-8")
 
 
+# The broker accounts in the vault, as the Brokers panel reads them. The ids
+# are made up and look like no broker's client code. Each row: broker,
+# account id, label, primary.
+_BROKER_ACCOUNTS: tuple[tuple[str, str, str | None, bool], ...] = (
+    ("dhan", "DH-SAMPLE-4821", "Dhan main", True),
+    ("dhan", "DH-SAMPLE-6604", None, False),
+    ("kotakneo", "NEO-SAMPLE-3307", "", False),
+    ("upstox", "UP-SAMPLE-5562", "Upstox swing", False),
+    ("groww", "GW-SAMPLE-1190", None, False),
+)
+# 17 Dec 2026, 08:00 IST: when the signed-in sessions run out.
+_SESSION_ENDS = 1_797_474_600
+# What the signed-in accounts' sessions say; every other account has none.
+_SESSIONS: dict[tuple[str, str], dict[str, Any]] = {
+    ("dhan", "DH-SAMPLE-4821"): {"read_only": False, "read_smoke_ok": True},
+    ("kotakneo", "NEO-SAMPLE-3307"): {"read_only": True, "read_smoke_ok": True},
+}
+# The SDK each broker pins, as found on this computer: fixed, so the answer
+# does not depend on what the recording machine has installed.
+_SDKS: dict[str, dict[str, Any]] = {
+    "dhanhq": {"pin": "dhanhq", "pinned_version": "2.0.2", "installed_version": "2.0.2", "status": "ok"},
+    "upstox-python-sdk": {
+        "pin": "upstox-python-sdk",
+        "pinned_version": "2.17.0",
+        "installed_version": "2.17.0",
+        "status": "ok",
+    },
+    "kotakneoapi": {
+        "pin": "kotakneoapi",
+        "pinned_version": "2.0.0",
+        "installed_version": "1.2.0",
+        "status": "mismatch",
+    },
+    "growwapi": {"pin": "growwapi", "pinned_version": "1.5.0", "installed_version": None, "status": "missing"},
+}
+
+
+class _Vault:
+    """The credential store's account list, without any credential."""
+
+    def list_accounts(self) -> list[dict[str, Any]]:
+        return [
+            {"adapter_id": broker, "account_id": account, "label": label, "is_primary": primary}
+            for broker, account, label, primary in _BROKER_ACCOUNTS
+        ]
+
+
+class _Sessions(_Registry):
+    """The health stand-in, with each broker account's session as well."""
+
+    def snapshot_exact_state(self, selector: Any) -> Any:
+        found = _SESSIONS.get((selector.adapter_id, selector.account_id))
+        if found is None:
+            return None
+        return SimpleNamespace(status="connected", expires_at=_SESSION_ENDS, **found)
+
+
+def _record_brokers(app: Any, client: Any, bearer: dict[str, str]) -> None:
+    """The routes the desk's Brokers panel reads: the catalogue, the accounts,
+    their sign-in state and the API rate limits."""
+    import flinttrade_core.native_account_routes as native_routes  # noqa: PLC0415
+    import flinttrade_core.operations_routes as operations_routes  # noqa: PLC0415
+    from flinttrade_gateway.brokers.dhan import DHAN_CAPABILITIES  # noqa: PLC0415
+    from flinttrade_gateway.brokers.kotakneo import KOTAKNEO_CAPABILITIES  # noqa: PLC0415
+    from flinttrade_gateway.native_login import BROKER_LOGIN_RETRY_MESSAGE  # noqa: PLC0415
+    from flinttrade_gateway.rate_limiter import BrokerRateLimiter  # noqa: PLC0415
+
+    with patch.object(native_routes, "_sdk_attestations_by_pin", lambda: _SDKS):
+        _record("broker_catalogue", client.get("/api/v1/native/brokers", headers=bearer))
+
+    saved = {key: app.config.get(key) for key in ("CREDENTIAL_STORE", "REGISTRY", "NATIVE_SESSION_STATUS")}
+    app.config["CREDENTIAL_STORE"] = None
+    _record("broker_accounts_no_vault", client.get("/api/v1/native/accounts", headers=bearer))
+    # The status route stamps each row with the computer's clock.
+    with patch.object(operations_routes, "_dt", _frozen_datetime(_Clock())):
+        _record("account_status_empty", client.get("/api/v1/accounts/status", headers=bearer))
+
+    app.config["CREDENTIAL_STORE"] = _Vault()
+    app.config["REGISTRY"] = _Sessions()
+    # The last sign-in each account without a session tried: one refused,
+    # one the broker could not take just then.
+    app.config["NATIVE_SESSION_STATUS"] = {
+        "dhan:DH-SAMPLE-6604": "Broker refused the sign-in. Sign in again.",
+        "upstox:UP-SAMPLE-5562": BROKER_LOGIN_RETRY_MESSAGE,
+    }
+    refused = {("dhan", "DH-SAMPLE-6604"): "rejected"}
+    with patch.object(native_routes, "_sign_in_outcome", lambda broker, account: refused.get((broker, account))):
+        _record("broker_accounts", client.get("/api/v1/native/accounts", headers=bearer))
+    with patch.object(operations_routes, "_dt", _frozen_datetime(_Clock())):
+        _record("account_status", client.get("/api/v1/accounts/status", headers=bearer))
+    for key, value in saved.items():
+        app.config[key] = value
+
+    router = app.config.get("BROKER_ROUTER")
+    app.config["BROKER_ROUTER"] = None
+    _record("rate_limits_empty", client.get("/v1/rate-limits", headers=bearer))
+    limiter = BrokerRateLimiter.from_capabilities(
+        {"dhan": DHAN_CAPABILITIES, "kotakneo": KOTAKNEO_CAPABILITIES},
+        overrides={"dhan": {"data": 3}},
+    )
+    app.config["BROKER_ROUTER"] = SimpleNamespace(rate_limiter=limiter)
+    _record("rate_limits", client.get("/v1/rate-limits", headers=bearer))
+    app.config["BROKER_ROUTER"] = router
+
+
 def main() -> None:
     work = Path(tempfile.mkdtemp(prefix="engine-routes-"))
     os.environ["FLINTTRADE_WORKSPACE_DIR"] = str(work / "workspace")
@@ -333,14 +442,10 @@ def main() -> None:
         actions.log("mode.transitioned", {"from": "explore", "to": "practice"}, user=ACCOUNT_NAME, ip="127.0.0.1")
         actions.log("killswitch.engaged", {"reason": "Day loss limit"}, user=ACCOUNT_NAME, ip="127.0.0.1")
         actions.log("gateway.session.refresh", {"broker": "dhan"}, user="system")
-        page = _record("action_log", client.get("/v1/audit/log?per_page=10", headers=bearer))
         # The random ids are replaced so a new recording changes only what changed.
-        ids = {entry["log_id"]: f"log-{i + 1}" for i, entry in enumerate(page["data"]["entries"])}
-        path = OUT / "action_log.json"
-        text = path.read_text(encoding="utf-8")
-        for old, new in ids.items():
-            text = text.replace(old, new)
-        path.write_text(text, encoding="utf-8")
+        log = client.get("/v1/audit/log?per_page=10", headers=bearer)
+        ids = {entry["log_id"]: f"log-{i + 1}" for i, entry in enumerate(log.get_json()["data"]["entries"])}
+        _record("action_log", log, replace=ids)
 
         # The app is given its audit log by its launcher, as production does.
         from flinttrade_data.audit_logger import AuditLogger  # noqa: PLC0415
@@ -374,6 +479,7 @@ def main() -> None:
         _record("audit_events_empty", client.get("/v1/audit/events?limit=10&date=2026-12-14", headers=bearer))
 
         _record_journal(app, client, bearer, json_headers)
+        _record_brokers(app, client, bearer)
 
         _record("sign_out", client.post("/v1/auth/logout", json={}, headers={**json_headers, **bearer}))
         _record("session_ended", client.get("/api/v1/health", headers=bearer))

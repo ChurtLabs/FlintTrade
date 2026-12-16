@@ -19,10 +19,14 @@
 //! - [`system`]: the System panel's view model, built from those answers.
 //! - [`journal`]: the Journal screen's view model: the fills the engine
 //!   journalled, their scores, the calendar and the day's note.
+//! - [`brokers`]: the Brokers section's view model: the broker accounts in
+//!   the engine's vault and their sign-in state, the brokers FlintTrade
+//!   has adapters for, and their rate limits, read only.
 //!
 //! Like the core, this crate does no input or output and builds for
 //! WebAssembly, because the web client runs it in the browser.
 
+pub mod brokers;
 pub mod en_in;
 pub mod engine;
 pub mod journal;

@@ -20,14 +20,16 @@
 //!   folder, and the idle lock as it stands.
 //! - **About:** the release, the licence and the typefaces' credit.
 //!
-//! The engine's sections (Security, Risk and safety, Practice, Brokers,
-//! Data and System) list what they will hold, each marked as set in the
+//! The engine's sections (Security, Risk and safety, Practice, Data and
+//! System) list what they will hold, each marked as set in the
 //! engine for now, beside what the desk itself knows: the Demo order
 //! gate's fixed limits, the desk's own files and the graphics check. They
 //! change nothing, and nothing here changes how or whether an order is
 //! sent. System also reads the engine on this computer once signed in
 //! ([`system`], through [`crate::engine`]): its health, order latency and
-//! audit log, read only.
+//! audit log, read only. Brokers reads it too ([`brokers`]): the broker
+//! accounts, whether each is signed in, the brokers FlintTrade has adapters
+//! for and their rate limits, read only, with account ids masked.
 
 use flinttrade_ui::{
     colour::{self, hsla},
@@ -46,8 +48,10 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 
+mod brokers;
 mod system;
 
+use brokers::BrokersRead;
 use system::SystemForm;
 
 use crate::{
@@ -74,6 +78,8 @@ pub struct SettingsView {
     focus: FocusHandle,
     /// The System section's sign-in form and reading loop.
     system: SystemForm,
+    /// What the Brokers section read, and its reading loop.
+    brokers: BrokersRead,
     _subs: Vec<Subscription>,
 }
 
@@ -87,9 +93,13 @@ impl SettingsView {
         let subs = vec![
             cx.observe(&desk, |this, _, cx| {
                 this.sync_system_poll(cx);
+                this.sync_brokers_poll(cx);
                 cx.notify();
             }),
-            cx.observe(&engine, |_, _, cx| cx.notify()),
+            cx.observe(&engine, |this, _, cx| {
+                this.follow_brokers(cx);
+                cx.notify();
+            }),
             cx.observe(&appearance, |_, _, cx| cx.notify()),
             cx.observe(&desk_lock, |_, _, cx| cx.notify()),
         ];
@@ -102,9 +112,11 @@ impl SettingsView {
             name_note: None,
             focus,
             system: SystemForm::new(cx),
+            brokers: BrokersRead::default(),
             _subs: subs,
         };
         this.sync_system_poll(cx);
+        this.sync_brokers_poll(cx);
         this
     }
 
@@ -120,6 +132,7 @@ impl SettingsView {
             cx.notify();
         });
         self.sync_system_poll(cx);
+        self.sync_brokers_poll(cx);
         cx.notify();
     }
 
@@ -916,9 +929,8 @@ impl Render for SettingsView {
         let body: AnyElement = match current {
             Section::Profile => self.profile(window, cx).into_any_element(),
             Section::PinLock => self.pin_lock(cx).into_any_element(),
-            Section::Security | Section::Practice | Section::Brokers => {
-                engine_part(current, cx).into_any_element()
-            }
+            Section::Security | Section::Practice => engine_part(current, cx).into_any_element(),
+            Section::Brokers => self.brokers_section(cx),
             Section::Appearance => self.appearance(cx).into_any_element(),
             Section::Shortcuts => self.shortcuts(cx).into_any_element(),
             Section::Sounds => self.sounds(cx).into_any_element(),

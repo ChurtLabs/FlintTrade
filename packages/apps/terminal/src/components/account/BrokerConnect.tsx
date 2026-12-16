@@ -1,3 +1,10 @@
+/**
+ * FROZEN: this page takes fixes only. Its account list, sign-in states,
+ * SDK and static IP notes moved to the native desk's Settings > Brokers
+ * (apps/desk), read only. Connecting, signing in again, the primary account
+ * and disconnecting stay here until they move; the Broker MCP assistants are
+ * cut (the Studio replaces AI). See docs/desk-brokers.md.
+ */
 import { BrokerSummary } from "@/tools/Settings/BrokerSummary";
 import { terminalCopy } from "@/lib/terminalCopy";
 /**

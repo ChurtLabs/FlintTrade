@@ -207,8 +207,10 @@ changes how or whether an order is sent.
   net delta and net vega. The kill switch is in the Safety widget.
 - **Practice:** Practice capital, reset, export and import, and the price
   feed for Practice exits, set in the engine for now.
-- **Brokers:** broker accounts and sign-in, rate limits and credential
-  rotation, set in the engine for now.
+- **Brokers:** read from the engine on this computer once signed in: the
+  broker accounts and whether each is signed in, the brokers FlintTrade has
+  adapters for and their API rate limits (see [Brokers](#brokers)).
+  Connecting and signing in stay in the terminal for now.
 
 **Data and system**
 
@@ -253,6 +255,36 @@ locked.
   show as "Set in the engine for now"; the rest of the desk carries on in Demo.
 - **The address** is `engine_url` in `desk-settings.json`. Only a loopback
   `http://host:port` is used; any other address is replaced by the default.
+
+### Brokers
+
+Settings > Brokers replaces the React terminal's Brokers page and its Accounts
+screen (the one that took over from Ditto), which are frozen and take fixes
+only. [Desk Brokers](../../docs/desk-brokers.md) lists every React feature as
+kept, merged or cut, and which writes stay in the terminal for now.
+
+- **Where it reads.** The engine on this computer, through the same link and
+  session as System: `GET /api/v1/native/brokers`, `/api/v1/native/accounts`,
+  `/api/v1/accounts/status` and `/v1/rate-limits`, every 30 seconds while the
+  section is open and on **Refresh**. None of these answers carries a
+  credential, a broker session or a secret, and nothing is written.
+- **What it shows.** The number of accounts, how many are signed in and how
+  many need a fresh sign-in, and how many brokers are open for sign-in; every
+  account in the vault with its label, Primary and Read only tags, broker,
+  id (its last four characters only) and state, in the order the terminal
+  checked it (Sign-in rejected, Sign-in unconfirmed, Connected (read),
+  Connected, Coming soon, Needs a fresh sign-in, Retry later, No live
+  session), with when the session ends; each broker, open or coming soon,
+  with what keeps it closed, how it signs in, its exchanges and its SDK; and
+  the order, data and quote limits by broker.
+- **What stays in the terminal.** Connecting an account, signing in again,
+  setting the primary account, removing an account and changing rate limits.
+  The section lists them so nobody looks for them here.
+- **Without the engine.** In Demo, signed out, with the engine stopped or the
+  session ended, it says so and offers **Open System settings**. It shows no
+  account at all, and never a made-up one.
+- **Orders.** Nothing here sends, changes or cancels an order. Signing in to a
+  broker does not open Live, and the section says so.
 
 ### Profile menu
 

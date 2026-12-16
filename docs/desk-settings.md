@@ -52,7 +52,7 @@ four groups:
 | Preferences | Window | Desk |
 | Trading | Risk and safety | Desk (Demo gate, read only) and engine |
 | Trading | Practice | Engine, read only |
-| Trading | Brokers | Engine, read only |
+| Trading | Brokers | Engine, read from it once signed in |
 | Data and system | Data | Desk files and engine |
 | Data and system | System | Desk (graphics) and engine |
 | Data and system | Logs | Desk |
@@ -82,7 +82,7 @@ four groups:
 | Ticker | Mode, speed, symbols | Keep | Not built yet: the desk has no ticker strip. It comes with the strip | The base look: the top bar with its clock and ticker |
 | Keyboard | Shortcut list | Merge | Shortcuts, read only, from the one table that binds the keys | Every trading screen: hotkeys |
 | Keyboard | Remap keys, conflicts, reset | Keep | Not built yet | Every trading screen: hotkeys |
-| Brokers | Broker connect, accounts | Keep | Brokers, read only (waiting on the host); its own Phase 7 panel | Broker adapters, rate limits, credential rotation: kept |
+| Brokers | Broker connect, accounts | Keep | Brokers, read from the engine: accounts, sign-in state, brokers and rate limits (see [Desk Brokers](desk-brokers.md)); connecting and signing in stay in the terminal for now | Broker adapters, rate limits, credential rotation: kept |
 | Trading | Default exchange, product, order type, quantity | Cut | Not rebuilt | Order Pad, Order Ladder: cut, use the Scalper's order panel |
 | Risk | Kill switch | Keep | The Safety widget (already built) | Safety chain, kill switch: kept |
 | Risk | Most open positions, most margin in use, largest net delta and vega | Keep | Risk and safety, read only (waiting on the host) | Safety chain: Engine |
@@ -129,7 +129,10 @@ control until the Rust host serves them:
   opening risk capital, most open positions, most margin in use, largest net
   delta and vega.
 - Practice: Practice capital, reset, export and import, price feed for exits.
-- Brokers: broker accounts and sign-in, rate limits and credential rotation.
+- Brokers: connecting and signing in to broker accounts, changing rate limits and
+  credential rotation. The accounts, their sign-in state, the brokers and the
+  rate limits are no longer waiting: they are read from the engine once the desk
+  is signed in (see [Desk Brokers](desk-brokers.md)).
 - Data: storage folders, history downloads, download list, tick capture and
   retention.
 - System's engine health and order latency are no longer waiting: they are read

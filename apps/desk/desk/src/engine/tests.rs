@@ -574,3 +574,108 @@ fn journal_refusals_are_told_apart() {
     let (_, connections) = fake.finish();
     assert_eq!(connections, 4, "nothing retried");
 }
+
+#[test]
+fn the_brokers_section_reads_four_routes_and_writes_nothing() {
+    let fake = Fake::start(vec![
+        recorded("broker_catalogue"),
+        recorded("broker_accounts"),
+        recorded("account_status"),
+        recorded("rate_limits"),
+    ]);
+    let snapshot = fake
+        .client()
+        .brokers(&recorded_session(), now_ist())
+        .expect("brokers");
+    let Part::Read(catalogue) = &snapshot.catalogue else {
+        panic!("catalogue: {:?}", snapshot.catalogue);
+    };
+    assert_eq!(catalogue.brokers.len(), 6);
+    let Part::Read(accounts) = &snapshot.accounts else {
+        panic!("accounts");
+    };
+    assert_eq!(accounts.accounts.len(), 5);
+    let Part::Read(status) = &snapshot.status else {
+        panic!("status");
+    };
+    assert_eq!(status.summary.total, 5);
+    let Part::Read(limits) = &snapshot.limits else {
+        panic!("limits");
+    };
+    assert_eq!(limits.limits.len(), 2);
+    let (seen, connections) = fake.finish();
+    assert_eq!(connections, 4);
+    let lines: Vec<&str> = seen
+        .iter()
+        .map(|r| r.lines().next().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        lines,
+        vec![
+            "GET /api/v1/native/brokers HTTP/1.1",
+            "GET /api/v1/native/accounts HTTP/1.1",
+            "GET /api/v1/accounts/status HTTP/1.1",
+            "GET /v1/rate-limits HTTP/1.1",
+        ],
+        "reads only, nothing written"
+    );
+    for request in &seen {
+        assert!(
+            request.contains("\r\nAuthorization: Bearer recorded-session\r\n"),
+            "{request}"
+        );
+        assert!(!request.contains("Content-Length: "), "no body sent");
+    }
+}
+
+#[test]
+fn a_closed_vault_and_no_limiter_read_as_such() {
+    let fake = Fake::start(vec![
+        recorded("broker_catalogue"),
+        recorded("broker_accounts_no_vault"),
+        recorded("account_status_empty"),
+        recorded("rate_limits_empty"),
+    ]);
+    let snapshot = fake
+        .client()
+        .brokers(&recorded_session(), now_ist())
+        .expect("brokers");
+    assert_eq!(snapshot.accounts, Part::NotOpen);
+    assert_eq!(snapshot.accounts.read(), None);
+    let Part::Read(status) = &snapshot.status else {
+        panic!("status");
+    };
+    assert!(status.accounts.is_empty());
+    let Part::Read(limits) = &snapshot.limits else {
+        panic!("limits");
+    };
+    assert!(limits.limits.is_empty());
+    fake.finish();
+}
+
+#[test]
+fn broker_refusals_are_told_apart() {
+    let fake = Fake::start(vec![
+        Reply::Sized(
+            403,
+            r#"{"status":"error","message":"Forbidden"}"#.to_owned(),
+        ),
+        Reply::Sized(200, r#"{"status":"error","message":"busy"}"#.to_owned()),
+        Reply::Sized(503, r#"{"status":"error"}"#.to_owned()),
+        recorded("session_ended"),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    assert_eq!(client.broker_catalogue(&session), Ok(Part::NotAllowed));
+    assert_eq!(client.rate_limits(&session), Ok(Part::NotOpen));
+    assert_eq!(client.rate_limits(&session), Ok(Part::NotOpen));
+    assert_eq!(
+        client.brokers(&session, now_ist()),
+        Err(LinkError::SessionEnded)
+    );
+    let (_, connections) = fake.finish();
+    assert_eq!(
+        connections, 4,
+        "nothing more is asked once the session ends"
+    );
+}

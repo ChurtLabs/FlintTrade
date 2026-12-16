@@ -1,4 +1,8 @@
 /**
+ * FROZEN: this panel takes fixes only. The limits in force moved to the
+ * native desk's Settings > Brokers (apps/desk), read only; changing them stays
+ * here until it moves. See docs/desk-brokers.md.
+ *
  * BrokerRateLimitsPanel — per-broker API rate-limit controls.
  *
  * Reads the live effective limits from the gateway (GET /ft-api/v1/rate-limits)
