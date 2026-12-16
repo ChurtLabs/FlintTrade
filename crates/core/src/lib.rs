@@ -27,6 +27,7 @@
 pub mod contract;
 
 pub mod brokers;
+pub mod calculator;
 pub mod chart;
 pub mod codes;
 pub mod data;

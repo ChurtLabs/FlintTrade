@@ -90,13 +90,14 @@ impl Node {
 /// The ready-made layouts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Template {
-    /// The scalper beside positions, orders and the option chain.
+    /// The scalper beside positions, orders, the option chain and safety.
     Scalper,
     /// Chart and straddle over open interest, with the chain beside.
     Volatility,
-    /// Chart, positions and the chain side by side.
+    /// Chart, positions (with orders and safety) and the chain side by
+    /// side.
     Classic,
-    /// Watchlists beside a larger chart.
+    /// Watchlists (with automation) beside a larger chart.
     Watchlist,
     /// Chart beside straddle and open interest.
     Market,
@@ -145,7 +146,10 @@ impl Template {
                 100.0,
                 vec![
                     pane(75.0877, &[W::Scalper]),
-                    pane(24.9123, &[W::Positions, W::Orders, W::OptionChain]),
+                    pane(
+                        24.9123,
+                        &[W::Positions, W::Orders, W::OptionChain, W::Safety],
+                    ),
                 ],
             ),
             Self::Volatility => split(
@@ -175,14 +179,14 @@ impl Template {
                 100.0,
                 vec![
                     pane(51.6432, &[W::Chart]),
-                    pane(23.3568, &[W::Positions, W::Orders]),
+                    pane(23.3568, &[W::Positions, W::Orders, W::Safety]),
                     pane(25.0, &[W::OptionChain, W::Watchlists]),
                 ],
             ),
             Self::Watchlist => split(
                 100.0,
                 vec![
-                    pane(26.5306, &[W::Watchlists]),
+                    pane(26.5306, &[W::Watchlists, W::Automation]),
                     pane(73.4694, &[W::Chart, W::Positions, W::Orders]),
                 ],
             ),
@@ -503,7 +507,13 @@ mod tests {
         use WidgetKind as W;
         assert_eq!(
             Template::Scalper.tree().widgets(),
-            vec![W::Scalper, W::Positions, W::Orders, W::OptionChain]
+            vec![
+                W::Scalper,
+                W::Positions,
+                W::Orders,
+                W::OptionChain,
+                W::Safety
+            ]
         );
         assert_eq!(
             Template::Volatility.tree().widgets(),
@@ -517,8 +527,16 @@ mod tests {
                 W::Watchlists
             ]
         );
-        assert_eq!(Template::Classic.tree().widgets().len(), 5);
-        assert_eq!(Template::Watchlist.tree().widgets()[0], W::Watchlists);
+        assert_eq!(Template::Classic.tree().widgets().len(), 6);
+        assert_eq!(
+            Template::Watchlist.tree().widgets()[..2],
+            [W::Watchlists, W::Automation]
+        );
+        // The safety widget sits a tab away in the templates made for
+        // trading.
+        for t in [Template::Scalper, Template::Classic] {
+            assert!(t.tree().widgets().contains(&W::Safety), "{t:?}");
+        }
         assert_eq!(
             Template::Market.tree().widgets(),
             vec![W::Chart, W::Straddle, W::OpenInterest]
@@ -576,7 +594,7 @@ mod tests {
         assert_eq!(deepest.info.axis(), Some(Axis::Horizontal));
         // The chart's tabset opens on its second tab, the straddle.
         assert_eq!(inner.children[0].info.active_index(), Some(1));
-        // Widgets carry their link colour; unbuilt ones name the widget.
+        // Widgets carry their link colour.
         let chart = &inner.children[0].children[0];
         assert_eq!(chart.panel_name, crate::panels::chart::NAME);
         assert_eq!(chart.info, PanelInfo::panel(json!({ "link": "orange" })));
@@ -584,12 +602,21 @@ mod tests {
         let straddle = &inner.children[0].children[1];
         assert_eq!(straddle.panel_name, crate::panels::straddle::NAME);
         assert_eq!(straddle.info, PanelInfo::panel(json!({ "link": "orange" })));
-        // A widget that follows nothing is never linked.
-        let calculator = widget_state(WidgetKind::Calculator, LinkColour::Blue);
-        assert_eq!(
-            calculator.info,
-            PanelInfo::panel(json!({ "link": "none", "widget": "calculator" }))
-        );
+        // A widget that follows nothing is never linked, and a built one
+        // needs no placeholder's name.
+        for kind in [
+            WidgetKind::Calculator,
+            WidgetKind::Pomodoro,
+            WidgetKind::Video,
+            WidgetKind::Safety,
+            WidgetKind::Automation,
+        ] {
+            let state = widget_state(kind, LinkColour::Blue);
+            assert_eq!(state.panel_name, kind.panel_name());
+            assert_eq!(state.info, PanelInfo::panel(json!({ "link": "none" })));
+        }
+        let assistant = widget_state(WidgetKind::Assistant, LinkColour::Blue);
+        assert_eq!(assistant.info, PanelInfo::panel(json!({ "link": "blue" })));
     }
 
     #[::core::prelude::v1::test]

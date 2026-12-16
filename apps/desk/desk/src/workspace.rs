@@ -344,6 +344,7 @@ impl Workspace {
                     appearance: a,
                     links: ln,
                     watch: d.watch.clone(),
+                    videos: d.videos.clone(),
                     save: sv,
                 };
                 return built_widget(kind, &handles, None, link, cx);

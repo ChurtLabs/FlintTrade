@@ -1,6 +1,9 @@
 //! The desk's panels. Each widget is a dock panel that the saved layout can
 //! rebuild by name.
 
+pub mod assistant;
+pub mod automation;
+pub mod calculator;
 pub mod chain;
 pub mod chart;
 pub mod coming;
@@ -9,9 +12,12 @@ pub mod heatmap;
 pub mod news;
 pub mod open_interest;
 pub mod orders;
+pub mod pomodoro;
 pub mod positions;
+pub mod safety;
 pub mod scalper;
 pub mod straddle;
+pub mod video;
 pub mod watchlists;
 
 use std::sync::Arc;
@@ -30,11 +36,11 @@ use gpui_kit::{prelude::FluentBuilder as _, *};
 use serde_json::Value;
 
 use crate::{
-    instrument::LinkBus, look::Appearance, market::Market, order_gate::Account,
+    instrument::LinkBus, look::Appearance, market::Market, order_gate::Account, video::VideoStore,
     watchlist::WatchStore, widgets::WidgetKind,
 };
 
-/// What the options and tracking widgets are built on.
+/// What the options, tracking, utility and control widgets are built on.
 #[derive(Clone)]
 pub struct WidgetHandles {
     /// The made-up market.
@@ -47,12 +53,15 @@ pub struct WidgetHandles {
     pub links: Entity<LinkBus>,
     /// The watchlists.
     pub watch: Entity<WatchStore>,
+    /// The saved videos.
+    pub videos: Entity<VideoStore>,
     /// Asks for the layout to be written.
     pub save: Entity<SaveRequest>,
 }
 
-/// The open interest, straddle, depth, positions, orders, watchlists, news
-/// or heatmap widget, restored from `saved` or new on `link`; `None` for
+/// The open interest, straddle, depth, positions, orders, watchlists,
+/// news, heatmap, assistant, pomodoro, calculator, video, safety or
+/// automation widget, restored from `saved` or new on `link`; `None` for
 /// any other kind.
 pub fn built_widget(
     kind: WidgetKind,
@@ -84,6 +93,20 @@ pub fn built_widget(
         WidgetKind::News => panel_handle(cx.new(|cx| news::NewsPanel::new(&h, saved, link, cx))),
         WidgetKind::Heatmap => {
             panel_handle(cx.new(|cx| heatmap::HeatmapPanel::new(&h, saved, link, cx)))
+        }
+        WidgetKind::Assistant => {
+            panel_handle(cx.new(|cx| assistant::AssistantPanel::new(&h, saved, link, cx)))
+        }
+        WidgetKind::Pomodoro => {
+            panel_handle(cx.new(|cx| pomodoro::PomodoroPanel::new(&h, saved, cx)))
+        }
+        WidgetKind::Calculator => {
+            panel_handle(cx.new(|cx| calculator::CalculatorPanel::new(&h, cx)))
+        }
+        WidgetKind::Video => panel_handle(cx.new(|cx| video::VideoPanel::new(&h, cx))),
+        WidgetKind::Safety => panel_handle(cx.new(|cx| safety::SafetyPanel::new(&h, cx))),
+        WidgetKind::Automation => {
+            panel_handle(cx.new(|cx| automation::AutomationPanel::new(&h, saved, cx)))
         }
         _ => return None,
     })
@@ -165,13 +188,19 @@ mod tests {
     use serde_json::json;
 
     #[::core::prelude::v1::test]
-    fn the_tracking_widgets_place_orders_only_through_the_gate() {
+    fn the_widgets_place_orders_only_through_the_gate() {
         let sources = [
             ("positions", include_str!("positions.rs")),
+            ("safety", include_str!("safety.rs")),
             ("orders", include_str!("orders.rs")),
             ("watchlists", include_str!("watchlists.rs")),
             ("heatmap", include_str!("heatmap.rs")),
             ("news", include_str!("news.rs")),
+            ("pomodoro", include_str!("pomodoro.rs")),
+            ("calculator", include_str!("calculator.rs")),
+            ("video", include_str!("video.rs")),
+            ("assistant", include_str!("assistant.rs")),
+            ("automation", include_str!("automation.rs")),
         ];
         for (name, source) in sources {
             // No widget fills a book, writes the account or names a mode
@@ -196,7 +225,13 @@ mod tests {
         assert_eq!(positions.matches("order_gate::submit(").count(), 2);
         assert!(positions.contains("order_gate::submit(positions_view::exit(instrument)"));
         assert!(positions.contains("order_gate::submit(positions_view::exit_all()"));
-        for (name, source) in &sources[1..] {
+        // The safety widget's one order is its Exit all, through the same
+        // gate; it turns the kill switch through the gate too.
+        let safety = sources[1].1;
+        assert_eq!(safety.matches("order_gate::submit(").count(), 1);
+        assert!(safety.contains("order_gate::submit(positions_view::exit_all()"));
+        assert!(safety.contains("order_gate::kill_switch("));
+        for (name, source) in &sources[2..] {
             assert!(!source.contains("order_gate"), "{name} places orders");
         }
     }

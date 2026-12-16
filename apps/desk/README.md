@@ -74,6 +74,9 @@ the desk to the system tray rather than quitting it. See
   through `demo_order_gate` in `desk/src/order_gate.rs`. It refuses any mode
   but Demo, lots outside 1 to 500 and an instrument with no price, fills
   only in memory, and is the one place Phase 9's `gate_order` will replace.
+  While the Safety widget's kill switch is on, or its MTM breaker has
+  tripped, it refuses every new trade; closing a position and Exit all
+  still go through.
 - **Shared rules.** Words come from `flinttrade-view`'s word list, and every
   price, quantity, amount, percentage, date and time goes through its en-IN
   formatter (lakh and crore, ₹, 24-hour IST). Colours, text sizes, corner
@@ -241,32 +244,31 @@ bar; the first start opens **Scalper Zone**. **+** (or **Layouts > Add
 layout**) adds an empty layout, which shows the layout picker: five
 templates, each with the widgets it opens.
 
-- **Scalper Zone:** the Scalper, with positions, orders and the option chain
-  as tabs beside it.
+- **Scalper Zone:** the Scalper, with positions, orders, the option chain
+  and safety as tabs beside it.
 - **Volatility Trading:** a chart and the straddle above open interest and
   positions, with the option chain and watchlists beside them.
-- **Classic:** a chart, positions and orders, and the option chain side by
-  side.
-- **Watchlist Driven:** watchlists beside a larger chart, with positions and
-  orders as tabs.
+- **Classic:** a chart, positions, orders and safety, and the option chain
+  side by side.
+- **Watchlist Driven:** watchlists and automation beside a larger chart,
+  with positions and orders as tabs.
 - **Market Watch:** a larger chart beside the straddle and open interest.
 
 **Layouts > Use a ready-made layout** replaces the layout shown with a
 template; **Remove layout** removes it (removing the
 only one leaves an empty layout and the picker). Switching layouts plays the tab sound.
 
-The **Widgets** menu adds a widget to the layout shown, in three groups:
+The **Widgets** menu adds a widget to the layout shown, in four groups:
 
 - **Trading:** Chart, Option chain, Scalper, Open interest, Straddle, Depth
 - **Tracking:** Positions, Orders, Watchlists, News, Heatmap
 - **Utilities:** Assistant, Pomodoro, Calculator, Video
+- **Control:** Safety, Automation
 
-The Trading and Tracking groups are built. The Utilities are shown greyed
-out, marked "Coming in Phase 7", and a template that includes one opens a
-placeholder panel that says so; it keeps its place and its link colour in
-the saved layout. A layout saved with a placeholder for a widget built since
-(open interest, the straddle, positions, orders or watchlists, from the
-templates) opens the widget itself.
+Every widget is built. A layout saved with a placeholder for a widget that
+was not built then (the calculator, open interest, positions and the like,
+from the templates) opens the widget itself; a placeholder whose widget
+this desk does not know keeps its place and its link colour.
 
 ### Link colours
 
@@ -275,7 +277,9 @@ or Not linked, shown as a dot on its title. Widgets with the same colour
 follow the same instrument: choose the call in one chart and every other
 chart of that colour shows the call too. A new widget takes the default
 link colour from Settings > Appearance. Pomodoro, the calculator and video
-have no instrument and no link. Depth follows its colour's instrument as the
+have no instrument and no link, and neither do safety and automation, which
+cover the whole account. The assistant keeps its colour for when it can
+answer. Depth follows its colour's instrument as the
 chart does, and its FUT, ATM CE and ATM PE buttons set it for the colour.
 The option chain, open interest and the straddle read the one made-up
 underlying, so in Demo they look the same on every colour; they keep their
@@ -376,6 +380,64 @@ exactly as it was for a seed.
   news comes from a news feed in Practice and Live. There is no network
   code; the frame and filters are ready for a feed.
 
+## Utilities
+
+- **Pomodoro.** Focus, short break and long break around a ring, with
+  start or pause, reset and skip, the session of the round and the focus
+  sessions done. The settings section sets the three lengths (focus 1 to
+  180 minutes, short break 1 to 60, long break 1 to 120; 25, 5 and 15 by
+  default), the sessions before a long break (1 to 12, default 4) and
+  whether breaks and focus start by themselves, with a button back to the
+  usual times. When a period ends it plays the timer sound, unless
+  Settings > Sounds is off. The timer runs on a steady clock, not the wall
+  clock; its rules are a pure state machine in `desk/src/pomodoro.rs`
+  tested on a clock the tests set. The settings are saved with the layout.
+- **Calculator.** A display over a pad (digits, the point, + − × ÷, %,
+  back, C and =) that also takes the keyboard while it has focus (digits,
+  `+ - * /`, `%`, Enter or `=`, Backspace, Escape or Delete). The arithmetic
+  is `flinttrade_core::calculator`, exact in `Decimal`: × and ÷ before + and
+  −, then left to right; % is a share of the sum so far after + or −, and a
+  hundredth otherwise; dividing by zero and a result too large for `Decimal`
+  say so instead of a number. An entry stops at 15 digits, and numbers are
+  grouped the en-IN way (12,34,567.5).
+- **Video.** The desk has no web view and makes no network calls, so it
+  plays nothing: it keeps a list of up to 20 pasted YouTube links or video
+  IDs (a `watch?v=` link, a `youtu.be` short link, an `embed`, `shorts`,
+  `live`, `v` or `e` link, or the bare ID, with an optional start time) and
+  **Open in browser** opens one in the system's web browser. Only YouTube's
+  own hosts are taken, and the link opened is one the desk builds from the
+  video's ID and start, never the pasted text. The list is shared by every
+  video widget and saved in `desk-videos.json` beside the layout.
+- **Assistant.** The assistant arrives with the Studio. Until then the
+  widget is its shell: an empty message list that says so, and a message
+  box and send button that are switched off. It never makes up a reply.
+
+## Control widgets
+
+FlintTrade's own, in Demo only.
+
+- **Safety.** The **kill switch**: while it is on the Demo order gate
+  refuses every new trade, from a button or a hotkey, with a notice that
+  stays until it is closed; closing a position and **Exit all** still go
+  through. **Exit all** here is the same Demo order as the Positions
+  widget's, through the gate. The **MTM breaker** watches the Demo
+  account's day MTM (its P&L at the made-up prices, in `Decimal`) on every
+  tick and before every order; at a loss of ₹25,000 it trips, the gate
+  refuses new trades as for the kill switch, and a notice that stays says
+  so. Turning the kill switch off clears a tripped breaker, which trips
+  again at once if the loss is still past the limit. The widget shows the
+  day MTM, the limit and how much of it is used, the risk limits the gate
+  enforces (1 to 500 lots an order; Practice and Live locked), and the
+  decision model's (Laya's) state and the last reconciliation, which Demo
+  makes up (Ready, and matched at the last five-minute mark) and says so.
+  Nothing here touches a live order path or a broker.
+- **Automation.** The strategies running, each with its trigger and its
+  alert, and the scan alerts: each usable saved scan with what matches it
+  now on the made-up candles, as a scan view works it out. Demo runs no
+  strategy, so the three strategies are made up and say so; **Pause** and
+  **Resume** only change the list, which is saved with the layout. Nothing
+  here places, changes or cancels an order.
+
 ## Scalper
 
 The Scalper replaces Phase 6's simple order panel; a layout saved with the
@@ -414,8 +476,8 @@ Buy and Sell buttons show their key when hotkeys are on.
 ## Sounds
 
 Five short sounds: tab change (switching layouts), start (the desk opens or
-unlocks), order filled, order not placed, and timer (kept for the Pomodoro
-widget). Each is made in code from a small tone recipe, written once to a
+unlocks), order filled, order not placed (and the MTM breaker tripping), and
+timer (the end of a Pomodoro period). Each is made in code from a small tone recipe, written once to a
 WAV file in the `desk-sounds` folder beside the layout file, and played by
 the system's own player: `afplay` on a Mac, PowerShell's `SoundPlayer` on
 Windows, and `paplay`, `pw-play` or `aplay` on Linux. With no player the desk
@@ -484,8 +546,9 @@ The layouts (up to five, and which one is shown) are saved to
 
 The theme, text size, typefaces and link colour are saved to
 `desk-look.json`, and the idle-lock time, the Scalper hotkeys switch and the
-sounds switch to `desk-settings.json`, and the watchlists and saved scans to
-`desk-watchlists.json`, beside the layout file (beside the `--layout` file
+sounds switch to `desk-settings.json`, the watchlists and saved scans to
+`desk-watchlists.json`, and the video list to `desk-videos.json`, beside the
+layout file (beside the `--layout` file
 when that option is given), with the generated sounds in `desk-sounds`. `--reset-layout` starts from Scalper Zone alone and resets the
 layouts only, not the theme. A layout file saved before Phase 7 (one layout,
 no list) opens as one layout named "My layout". A missing or unreadable file
@@ -493,7 +556,8 @@ starts from the defaults, a damaged layout in the list is dropped, and an
 idle-lock time outside 1 to 120 minutes is brought back inside. A missing
 watchlists file starts from the seeded watchlists; in a damaged one, a
 damaged watchlist, symbol or scan is dropped and the rest kept, and a file
-saved before scan views (no scans) gets the ready-made scans.
+saved before scan views (no scans) gets the ready-made scans. In a damaged
+videos file, an entry that is not a video is dropped and the rest kept.
 
 ## Tests
 
@@ -512,13 +576,20 @@ and the filters; watchlist editing within its limits, saving and loading,
 including a file saved before scan views and damaged entries; scan views
 evaluated with the core's conditions on the made-up candles and worked out
 again only when a candle closes; the heatmap's steps, colours and legend;
-and the news empty state with no headline), Exit and Exit all going only
-through the Demo order gate and every order (filled or refused) in its
+and the news empty state with no headline), the utilities (the pomodoro's
+periods, pausing, skipping, settings and sessions on a clock the tests set;
+the calculator's precedence, percent, division by zero, long entries and
+en-IN grouping, in `Decimal`; the video links taken and refused, the start
+times, the link the desk opens and the saved list; the assistant shell's
+words), the control widgets (the kill switch refusing new trades but not
+exits, the breaker tripping at the limit, the share of the limit used, the
+made-up reconciliation, pausing and resuming the made-up strategies, and the
+scan alerts), Exit and Exit all going only through the Demo order gate and every order (filled or refused) in its
 journal, the made-up stocks leaving the future's walk as it was, the
 theme-to-colour mapping and its contrast, saving and restoring the layouts
 (the five templates and their weights, a layout the dock can read, up to
 five layouts, a damaged entry dropped, and a layout file saved before
-Phase 7 still loading), the widget groups and which widgets are built, link
+Phase 7 still loading), the widget groups and that every widget is built, link
 colours following one instrument, the order function (lots clamped and
 validated, Demo only, nothing filled without a price, Exit all), the hotkey
 mapping (off by default, key repeats and other modifiers ignored), the five
