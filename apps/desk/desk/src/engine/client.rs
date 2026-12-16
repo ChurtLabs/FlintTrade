@@ -1,5 +1,6 @@
 //! The typed client: what the desk asks the engine, and what each answer
-//! means for the System panel, the Journal and the Brokers section.
+//! means for the System panel, the Journal, and the Brokers and Data
+//! sections.
 //!
 //! Every call is one blocking request on the background executor. The
 //! answers are the shapes in [`flinttrade_view::engine`]; the HTTP status
@@ -9,7 +10,8 @@
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_view::engine::{
     AccountStatusPage, ActionLogPage, Alive, Answer, AuditDay, AuthStatus, BrokerCatalogue,
-    DailyNote, Health, JournalPage, Latency, RateLimits, SignedIn, VaultAccounts, route,
+    DailyNote, DatasetCatalogue, Health, JournalPage, Latency, RateLimits, SignedIn, StoreSummary,
+    TickStatus, VaultAccounts, route,
 };
 use serde::de::DeserializeOwned;
 use time::Date;
@@ -135,6 +137,23 @@ pub struct BrokerSnapshot {
     pub status: Part<AccountStatusPage>,
     /// The API rate limits in force, by broker.
     pub limits: Part<RateLimits>,
+    /// When the desk read it.
+    pub read_at: IstDateTime,
+}
+
+/// Everything the Data section shows, read in one go. Each part is a read
+/// the React terminal's data screens make; none downloads, records or
+/// deletes anything.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DataSnapshot {
+    /// The engine's health, for its stores and disk.
+    pub health: Health,
+    /// Tick capture: its state, counts and symbols.
+    pub ticks: Part<TickStatus>,
+    /// The local price store, by bar length.
+    pub store: Part<StoreSummary>,
+    /// The recorded datasets and the native feeds.
+    pub datasets: Part<DatasetCatalogue>,
     /// When the desk read it.
     pub read_at: IstDateTime,
 }
@@ -403,6 +422,40 @@ impl Client {
             accounts: self.broker_accounts(session)?,
             status: self.account_status(session)?,
             limits: self.rate_limits(session)?,
+            read_at: now,
+        })
+    }
+
+    /// Tick capture's state, counts and symbols.
+    pub fn tick_status(&self, session: &Session) -> Result<Part<TickStatus>, LinkError> {
+        self.part(route::TICK_STATUS, "tick status", session)
+    }
+
+    /// The local price store, by bar length. The route answers 500 when the
+    /// store cannot be read; that reads as [`Part::NotOpen`], as a 503 does.
+    pub fn store_summary(&self, session: &Session) -> Result<Part<StoreSummary>, LinkError> {
+        let answer = self
+            .get(route::STORE_SUMMARY, Some(session.bearer.as_str()))
+            .map_err(link_failure)?;
+        if answer.status == 500 {
+            return Ok(Part::NotOpen);
+        }
+        part_of(&answer, "price store")
+    }
+
+    /// The recorded datasets and the native feeds.
+    pub fn datasets(&self, session: &Session) -> Result<Part<DatasetCatalogue>, LinkError> {
+        self.part(route::DATASETS, "datasets", session)
+    }
+
+    /// Everything the Data section shows: four reads, nothing written.
+    /// Stops at the first failure that ends the link.
+    pub fn data(&self, session: &Session, now: IstDateTime) -> Result<DataSnapshot, LinkError> {
+        Ok(DataSnapshot {
+            health: self.health(session)?,
+            ticks: self.tick_status(session)?,
+            store: self.store_summary(session)?,
+            datasets: self.datasets(session)?,
             read_at: now,
         })
     }

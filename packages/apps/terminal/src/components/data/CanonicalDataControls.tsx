@@ -1,3 +1,9 @@
+/**
+ * FROZEN: these controls take fixes only. The dataset catalogue moved to the
+ * native desk's Settings > Data (apps/desk), read only, with each history's
+ * coverage. Acquiring, reading and releasing a dataset stay here until they
+ * move; the session's scope is not shown there. See docs/desk-data.md.
+ */
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";

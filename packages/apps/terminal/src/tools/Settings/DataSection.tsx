@@ -1,4 +1,10 @@
 /**
+ * FROZEN: this page takes fixes only. The engine's stores and disk, tick
+ * capture, the local price store and the recorded datasets moved to the
+ * native desk's Settings > Data (apps/desk), read only. The storage folders,
+ * dataset leases and the download list stay here until they move. See
+ * docs/desk-data.md.
+ *
  * DataSection — fast storage path and archive storage path configuration.
  */
 

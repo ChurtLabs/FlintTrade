@@ -679,3 +679,88 @@ fn broker_refusals_are_told_apart() {
         "nothing more is asked once the session ends"
     );
 }
+
+#[test]
+fn the_data_section_reads_four_routes_and_writes_nothing() {
+    let fake = Fake::start(vec![
+        recorded("health"),
+        recorded("data_ticks"),
+        recorded("data_store"),
+        recorded("data_datasets"),
+    ]);
+    let snapshot = fake
+        .client()
+        .data(&recorded_session(), now_ist())
+        .expect("data");
+    let Part::Read(ticks) = &snapshot.ticks else {
+        panic!("ticks: {:?}", snapshot.ticks);
+    };
+    assert_eq!(ticks.persisted_tick_count, Some(147_900));
+    let Part::Read(store) = &snapshot.store else {
+        panic!("store");
+    };
+    assert_eq!(store.tables.len(), 5);
+    let Part::Read(datasets) = &snapshot.datasets else {
+        panic!("datasets");
+    };
+    assert_eq!(datasets.datasets.len(), 5);
+    let (seen, connections) = fake.finish();
+    assert_eq!(connections, 4);
+    let lines: Vec<&str> = seen
+        .iter()
+        .map(|r| r.lines().next().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        lines,
+        vec![
+            "GET /api/v1/health HTTP/1.1",
+            "GET /api/v1/data/ticks/status HTTP/1.1",
+            "GET /v1/historify/bars/summary HTTP/1.1",
+            "GET /api/v1/data/datasets HTTP/1.1",
+        ],
+        "reads only, nothing written"
+    );
+    for request in &seen {
+        assert!(
+            request.contains("\r\nAuthorization: Bearer recorded-session\r\n"),
+            "{request}"
+        );
+        assert!(!request.contains("Content-Length: "), "no body sent");
+    }
+}
+
+#[test]
+fn data_refusals_are_told_apart() {
+    let fake = Fake::start(vec![
+        Reply::Sized(
+            403,
+            r#"{"status":"error","code":"data_scope_unavailable"}"#.to_owned(),
+        ),
+        Reply::Sized(
+            503,
+            r#"{"status":"unavailable","code":"data_runtime_unavailable"}"#.to_owned(),
+        ),
+        Reply::Sized(
+            500,
+            r#"{"status":"error","message":"Local store summary failed"}"#.to_owned(),
+        ),
+        Reply::Sized(
+            401,
+            r#"{"status":"error","code":"operator_session_required"}"#.to_owned(),
+        ),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    assert_eq!(client.tick_status(&session), Ok(Part::NotAllowed));
+    assert_eq!(client.datasets(&session), Ok(Part::NotOpen));
+    assert_eq!(client.store_summary(&session), Ok(Part::NotOpen));
+    assert_eq!(
+        client.data(&session, now_ist()),
+        Err(LinkError::SessionEnded)
+    );
+    let (_, connections) = fake.finish();
+    assert_eq!(
+        connections, 4,
+        "nothing more is asked once the session ends"
+    );
+}

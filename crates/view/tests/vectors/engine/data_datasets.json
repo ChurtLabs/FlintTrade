@@ -1,0 +1,97 @@
+{
+  "body": {
+    "data": {
+      "datasets": [
+        {
+          "coverage": {
+            "expected": 4,
+            "missing": [
+              "2026-12-16T04:32:00+00:00"
+            ],
+            "observed": 3
+          },
+          "dataset_id": "history:2222222222222222222222222222222222222222222222222222222222222222",
+          "execution_authority": false,
+          "identity": {
+            "adjustment": "raw",
+            "asset_class": "future",
+            "calendar_id": "nse-fo",
+            "calendar_revision": "2026",
+            "currency": "INR",
+            "instrument_id": "BANKNIFTY26DECFUT",
+            "interval_seconds": 60,
+            "multiplier": "1",
+            "price_unit": "currency_per_unit",
+            "quantity_unit": "contracts",
+            "venue": "NFO"
+          },
+          "label": "Recorded history — not a live broker feed",
+          "snapshot_id": "2222222222222222222222222222222222222222222222222222222222222222",
+          "source_kind": "recorded_history",
+          "status": "partial"
+        },
+        {
+          "coverage": {
+            "expected": 3,
+            "missing": [],
+            "observed": 3
+          },
+          "dataset_id": "history:1111111111111111111111111111111111111111111111111111111111111111",
+          "execution_authority": false,
+          "identity": {
+            "adjustment": "raw",
+            "asset_class": "future",
+            "calendar_id": "nse-fo",
+            "calendar_revision": "2026",
+            "currency": "INR",
+            "instrument_id": "NIFTY26DECFUT",
+            "interval_seconds": 60,
+            "multiplier": "1",
+            "price_unit": "currency_per_unit",
+            "quantity_unit": "contracts",
+            "venue": "NFO"
+          },
+          "label": "Recorded history — not a live broker feed",
+          "snapshot_id": "1111111111111111111111111111111111111111111111111111111111111111",
+          "source_kind": "recorded_history",
+          "status": "available"
+        },
+        {
+          "dataset_id": "native:quote",
+          "execution_authority": false,
+          "label": "Native quote — unavailable until read cutover",
+          "reason": "native_read_cutover_unavailable",
+          "source_kind": "native",
+          "status": "unavailable"
+        },
+        {
+          "dataset_id": "native:historical",
+          "execution_authority": false,
+          "label": "Native historical — unavailable until read cutover",
+          "reason": "native_read_cutover_unavailable",
+          "source_kind": "native",
+          "status": "unavailable"
+        },
+        {
+          "dataset_id": "native:ticks",
+          "execution_authority": false,
+          "label": "Native ticks — unavailable until read cutover",
+          "reason": "native_read_cutover_unavailable",
+          "source_kind": "native",
+          "status": "unavailable"
+        }
+      ],
+      "legacy_history": "unqualified_legacy",
+      "portfolio": "Explicit imported/manual records; not a broker book",
+      "scope": {
+        "account_id": null,
+        "environment": "local_history",
+        "generation": 1,
+        "principal_id": "recorded-principal",
+        "run_id": null
+      }
+    },
+    "status": "success"
+  },
+  "status": 200
+}

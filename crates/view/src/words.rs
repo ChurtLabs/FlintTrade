@@ -2630,6 +2630,235 @@ pub mod brokers {
     }
 }
 
+/// Settings, Data: what the engine keeps, read from it once signed in.
+pub mod data {
+    use crate::en_in;
+
+    // Why there is nothing to show.
+    /// The heading when the engine is not signed in, Demo included.
+    pub const NEEDS_ENGINE: &str = "The engine's data needs a sign-in";
+    /// Under [`NEEDS_ENGINE`].
+    pub const NEEDS_ENGINE_DETAIL: &str = "This part shows what the engine keeps on this \
+        computer: its stores and disk, tick capture, the local price store and the recorded \
+        datasets. Sign in to the engine in Settings, under System, to read them. Demo keeps \
+        no market data, so nothing is shown here.";
+    /// Opens Settings at System.
+    pub const OPEN_SYSTEM: &str = "Open System settings";
+    /// The engine stopped answering.
+    pub const NOT_RUNNING: &str = "The engine is not running";
+    /// Under [`NOT_RUNNING`].
+    pub const NOT_RUNNING_DETAIL: &str = "Start FlintTrade on this computer, then sign in \
+        again in Settings, under System.";
+    /// The session ran out.
+    pub const SESSION_ENDED: &str = "The engine session ended";
+    /// Under [`SESSION_ENDED`].
+    pub const SESSION_ENDED_DETAIL: &str = "Sign in again in Settings, under System, to \
+        read the engine's data.";
+    /// While reading.
+    pub const READING: &str = "Reading the engine's data";
+    /// Reads again.
+    pub const REFRESH: &str = "Refresh";
+    /// The engine answered something the desk cannot read.
+    pub const UNREADABLE: &str = "This part could not be read. The desk log has the detail.";
+    /// The session may not read a part.
+    pub const NOT_ALLOWED: &str = "This engine session may not read this part.";
+    /// The engine has not opened a part, or could not read it.
+    pub const NOT_OPEN: &str = "The engine could not read this part just now. Try again in \
+        a moment.";
+    /// Above everything.
+    pub const READ_ONLY_NOTE: &str = "Read only. Nothing here downloads, records, changes or \
+        deletes data, and nothing here sends an order.";
+
+    // The figures.
+    /// A tile: bars in the local price store.
+    pub const BARS_KEPT: &str = "Bars in the price store";
+    /// A tile: ticks written to the store.
+    pub const TICKS_KEPT: &str = "Ticks kept";
+    /// A tile: recorded histories.
+    pub const HISTORIES: &str = "Recorded histories";
+
+    // Storage.
+    /// The heading over the stores and disk.
+    pub const STORAGE_HEADING: &str = "Storage";
+    /// Under the heading.
+    pub const STORAGE_DETAIL: &str = "The engine's database files and the disk its data \
+        folder is on, as System shows them.";
+
+    // Tick capture.
+    /// The heading over tick capture.
+    pub const TICKS_HEADING: &str = "Tick capture";
+    /// Under the heading.
+    pub const TICKS_DETAIL: &str = "The recorder that keeps every tick it receives in the \
+        engine's store.";
+    /// Tick capture: turned off.
+    pub const TICKS_UNAVAILABLE: &str = "Not available";
+    /// Tick capture: recording, with a fault.
+    pub const TICKS_DEGRADED: &str = "Recording with a fault";
+    /// Tick capture: recording.
+    pub const TICKS_RECORDING: &str = "Recording";
+    /// Tick capture: connecting again after a fault.
+    pub const TICKS_RECONNECTING: &str = "Reconnecting";
+    /// Tick capture: connecting.
+    pub const TICKS_CONNECTING: &str = "Connecting";
+    /// Tick capture: stopped by a fault.
+    pub const TICKS_FAULT: &str = "Stopped by a fault";
+    /// Tick capture: stopped.
+    pub const TICKS_STOPPED: &str = "Stopped";
+    /// Why capture is off.
+    pub const TICKS_OFF_DETAIL: &str = "FlintTrade's own tick capture waits for a native \
+        price source. Ticks already kept stay readable.";
+    /// A count: written to the store.
+    pub const TICKS_WRITTEN: &str = "Written";
+    /// A count: received.
+    pub const TICKS_RECEIVED: &str = "Received";
+    /// A count: waiting to be written.
+    pub const TICKS_WAITING: &str = "Waiting to be written";
+    /// A count: dropped.
+    pub const TICKS_DROPPED: &str = "Dropped";
+    /// A count: refused for their timestamps.
+    pub const TICKS_REFUSED: &str = "Refused for their time";
+    /// The symbols captured.
+    pub const CAPTURED: &str = "Symbols captured";
+    /// No symbol captured.
+    pub const NO_SYMBOLS: &str = "None";
+    /// A fault: the feed connection.
+    pub const FAULT_FEED: &str = "The feed connection reported a fault.";
+    /// A fault: writing ticks.
+    pub const FAULT_WRITE: &str = "Writing ticks to the store failed.";
+    /// A fault: unusable timestamps.
+    pub const FAULT_TIME: &str = "Ticks arrived with timestamps that could not be used.";
+    /// A fault: capture could not be set up.
+    pub const FAULT_SETUP: &str = "The engine could not set tick capture up.";
+    /// A fault the engine did not name.
+    pub const FAULT_OTHER: &str = "The recorder reported a fault.";
+    /// After the faults.
+    pub const FAULT_LOG: &str = "The engine's log has the detail.";
+
+    // The local price store.
+    /// The heading over the store.
+    pub const STORE_HEADING: &str = "Local price store";
+    /// Under the heading.
+    pub const STORE_DETAIL: &str = "The bars kept on this computer, by bar length. They \
+        carry no record of their source, so they are not counted as recorded history.";
+    /// The store holds nothing.
+    pub const STORE_EMPTY: &str = "Nothing is kept in the local price store yet.";
+    /// A column: bar length.
+    pub const BAR_LENGTH: &str = "Bars";
+    /// A column: bars kept.
+    pub const ROWS: &str = "Kept";
+    /// A column: symbols.
+    pub const SYMBOLS: &str = "Symbols";
+    /// A column: first to last bar.
+    pub const SPAN: &str = "From and to";
+    /// One-minute bars.
+    pub const ONE_MINUTE: &str = "1 minute";
+    /// Five-minute bars.
+    pub const FIVE_MINUTES: &str = "5 minutes";
+    /// Fifteen-minute bars.
+    pub const FIFTEEN_MINUTES: &str = "15 minutes";
+    /// Hourly bars.
+    pub const ONE_HOUR: &str = "1 hour";
+    /// Daily bars.
+    pub const DAILY: &str = "Daily";
+    /// A bar time the store wrote in a way the desk cannot read.
+    pub const NO_DATE: &str = "Not dated";
+
+    // Recorded datasets.
+    /// The heading over the datasets.
+    pub const DATASETS_HEADING: &str = "Recorded datasets";
+    /// Under the heading.
+    pub const DATASETS_DETAIL: &str = "Histories recorded with a manifest of where each bar \
+        came from, and FlintTrade's own feeds. Recorded history is not a live feed, and \
+        reading it never changes the account, the mode or the broker.";
+    /// No recorded history.
+    pub const NO_HISTORIES: &str = "No history has been recorded for this session yet.";
+    /// A history with every bar.
+    pub const COMPLETE: &str = "Complete";
+    /// A history with bars missing.
+    pub const PARTIAL: &str = "Bars missing";
+    /// Nothing to read.
+    pub const UNAVAILABLE: &str = "Not available";
+    /// A status the desk does not know.
+    pub const UNKNOWN: &str = "Not known";
+    /// A native feed: live quotes.
+    pub const NATIVE_QUOTES: &str = "Live quotes";
+    /// A native feed: broker history.
+    pub const NATIVE_HISTORY: &str = "Broker history";
+    /// A native feed: ticks.
+    pub const NATIVE_TICKS: &str = "Ticks";
+    /// A native feed this desk does not know.
+    pub const NATIVE_OTHER: &str = "Native feed";
+    /// Why a native feed is closed.
+    pub const NATIVE_DETAIL: &str = "FlintTrade's own feed, not open yet.";
+    /// A dataset kind this desk does not know.
+    pub const OTHER_DATASET: &str = "Dataset";
+
+    // What stays in the terminal.
+    /// The heading.
+    pub const LATER_HEADING: &str = "Not in the desk yet";
+    /// Under the heading.
+    pub const LATER_DETAIL: &str = "These write data, or wait on a decision or a later \
+        phase, so they stay in the FlintTrade terminal for now.";
+    /// Later: the storage folders.
+    pub const LATER_FOLDERS: &str = "Fast and archive storage folders";
+    /// Later: dataset leases.
+    pub const LATER_LEASES: &str = "Acquire, read and release a dataset";
+    /// Later: the download list.
+    pub const LATER_DOWNLOAD_LIST: &str = "Download list: add and remove symbols";
+    /// Later: history downloads.
+    pub const LATER_DOWNLOADS: &str = "History downloads and their progress";
+    /// Later: the expired option chains.
+    pub const LATER_EXPIRED_CHAINS: &str = "Expired option chains: browse and capture";
+    /// Later: backups.
+    pub const LATER_BACKUPS: &str = "Backups and restore, with updates and rollback";
+
+    /// `1,47,900`.
+    #[must_use]
+    pub fn count(n: u64) -> String {
+        en_in::quantity(i64::try_from(n).unwrap_or(i64::MAX))
+    }
+
+    /// `3 of 4 bars`.
+    #[must_use]
+    pub fn bars_of(observed: u64, expected: u64) -> String {
+        format!("{} of {} bars", count(observed), count(expected))
+    }
+
+    /// `1 bar missing`.
+    #[must_use]
+    pub fn missing(n: u64) -> String {
+        let unit = if n == 1 { "bar" } else { "bars" };
+        format!("{} {unit} missing", count(n))
+    }
+
+    /// `1-minute bars`, `daily bars`.
+    #[must_use]
+    pub fn bar_length(seconds: u64) -> String {
+        match seconds {
+            86_400 => "Daily bars".to_owned(),
+            s if s >= 3_600 && s % 3_600 == 0 => format!("{}-hour bars", count(s / 3_600)),
+            s if s >= 60 && s % 60 == 0 => format!("{}-minute bars", count(s / 60)),
+            s => format!("{}-second bars", count(s)),
+        }
+    }
+
+    /// `14 Dec 2026 to 16 Dec 2026`, or one date when both are the same.
+    #[must_use]
+    pub fn span(first: &str, last: &str) -> String {
+        if first == last {
+            first.to_owned()
+        } else {
+            format!("{first} to {last}")
+        }
+    }
+
+    /// `Read at 10:30:00 IST`.
+    #[must_use]
+    pub fn read_at(clock: &str) -> String {
+        format!("Read at {clock}")
+    }
+}
+
 /// What a scan condition measures, as the desk names it.
 #[must_use]
 pub const fn scan_indicator(value: Indicator) -> &'static str {
@@ -4375,5 +4604,117 @@ mod tests {
             b::sdk_mismatch("pkg 1.0", None),
             "pkg 1.0 wanted, another version installed"
         );
+    }
+
+    #[test]
+    fn data_words_are_plain_and_promise_no_writes() {
+        use super::data as d;
+        let sentences = [
+            d::NEEDS_ENGINE_DETAIL,
+            d::NOT_RUNNING_DETAIL,
+            d::SESSION_ENDED_DETAIL,
+            d::UNREADABLE,
+            d::NOT_ALLOWED,
+            d::NOT_OPEN,
+            d::READ_ONLY_NOTE,
+            d::STORAGE_DETAIL,
+            d::TICKS_DETAIL,
+            d::TICKS_OFF_DETAIL,
+            d::FAULT_FEED,
+            d::FAULT_WRITE,
+            d::FAULT_TIME,
+            d::FAULT_SETUP,
+            d::FAULT_OTHER,
+            d::FAULT_LOG,
+            d::STORE_DETAIL,
+            d::STORE_EMPTY,
+            d::DATASETS_DETAIL,
+            d::NO_HISTORIES,
+            d::NATIVE_DETAIL,
+            d::LATER_DETAIL,
+        ];
+        for sentence in sentences {
+            assert!(sentence.ends_with('.'), "{sentence}");
+            assert!(!sentence.contains("  "), "{sentence}");
+        }
+        let labels = [
+            d::NEEDS_ENGINE,
+            d::OPEN_SYSTEM,
+            d::NOT_RUNNING,
+            d::SESSION_ENDED,
+            d::READING,
+            d::REFRESH,
+            d::BARS_KEPT,
+            d::TICKS_KEPT,
+            d::HISTORIES,
+            d::STORAGE_HEADING,
+            d::TICKS_HEADING,
+            d::TICKS_UNAVAILABLE,
+            d::TICKS_DEGRADED,
+            d::TICKS_RECORDING,
+            d::TICKS_RECONNECTING,
+            d::TICKS_CONNECTING,
+            d::TICKS_FAULT,
+            d::TICKS_STOPPED,
+            d::TICKS_WRITTEN,
+            d::TICKS_RECEIVED,
+            d::TICKS_WAITING,
+            d::TICKS_DROPPED,
+            d::TICKS_REFUSED,
+            d::CAPTURED,
+            d::NO_SYMBOLS,
+            d::STORE_HEADING,
+            d::BAR_LENGTH,
+            d::ROWS,
+            d::SYMBOLS,
+            d::SPAN,
+            d::ONE_MINUTE,
+            d::FIVE_MINUTES,
+            d::FIFTEEN_MINUTES,
+            d::ONE_HOUR,
+            d::DAILY,
+            d::NO_DATE,
+            d::DATASETS_HEADING,
+            d::COMPLETE,
+            d::PARTIAL,
+            d::UNAVAILABLE,
+            d::UNKNOWN,
+            d::NATIVE_QUOTES,
+            d::NATIVE_HISTORY,
+            d::NATIVE_TICKS,
+            d::NATIVE_OTHER,
+            d::OTHER_DATASET,
+            d::LATER_HEADING,
+            d::LATER_FOLDERS,
+            d::LATER_LEASES,
+            d::LATER_DOWNLOAD_LIST,
+            d::LATER_DOWNLOADS,
+            d::LATER_EXPIRED_CHAINS,
+            d::LATER_BACKUPS,
+        ];
+        for label in labels {
+            assert!(!label.is_empty());
+            assert!(!label.ends_with('.'), "{label}");
+            assert_eq!(label.trim(), label);
+        }
+        for word in sentences.iter().chain(labels.iter()) {
+            for american in [
+                "color", "center", "behavior", "canceled", "gray", "catalog ",
+            ] {
+                assert!(!word.to_lowercase().contains(american), "{word}");
+            }
+        }
+        // The part reads and never writes, and Demo makes up no data.
+        assert!(d::READ_ONLY_NOTE.contains("nothing here sends an order"));
+        assert!(d::NEEDS_ENGINE_DETAIL.contains("Demo keeps no market data"));
+        assert_eq!(d::count(147_900), "1,47,900");
+        assert_eq!(d::bars_of(3, 4), "3 of 4 bars");
+        assert_eq!(d::missing(1), "1 bar missing");
+        assert_eq!(d::missing(2), "2 bars missing");
+        assert_eq!(d::bar_length(60), "1-minute bars");
+        assert_eq!(d::bar_length(3_600), "1-hour bars");
+        assert_eq!(d::bar_length(86_400), "Daily bars");
+        assert_eq!(d::bar_length(30), "30-second bars");
+        assert_eq!(d::span("16 Dec 2026", "16 Dec 2026"), "16 Dec 2026");
     }
 }

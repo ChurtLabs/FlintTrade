@@ -1,4 +1,8 @@
 /**
+ * FROZEN: this panel takes fixes only. The download list stays here while
+ * Historify waits on an owner decision; new data features go to the native
+ * desk's Settings > Data (apps/desk). See docs/desk-data.md.
+ *
  * WatchlistManagerPanel — manage the historify download watchlist.
  *
  * The bulk-download manager only downloads ENABLED watchlist symbols, but the

@@ -1,4 +1,9 @@
 /**
+ * FROZEN: this panel takes fixes only. Tick capture and the local price
+ * store moved to the native desk's Settings > Data (apps/desk), read only.
+ * The Bhavcopy fetch is cut (free price downloads are cut). See
+ * docs/desk-data.md.
+ *
  * LocalDataPanel — local data-store status + full-market downloads.
  *
  * Three cards inside Settings → Data:

@@ -552,7 +552,10 @@ fn broker_answers_round_trip_and_read_as_the_terminal_showed_them() {
     for row in &rows {
         let shown = format!("{row:?}");
         for account in &accounts.accounts {
-            assert!(!shown.contains(&account.account_id), "{shown}");
+            assert!(
+                !shown.contains(&account.account_id),
+                "a row shows a full account id"
+            );
         }
     }
 
@@ -570,7 +573,7 @@ fn broker_answers_round_trip_and_read_as_the_terminal_showed_them() {
     assert_eq!(rows[4].state, b::COMING_SOON);
     for row in &rows {
         let shown = format!("{row:?}");
-        assert!(!shown.contains("SAMPLE-"), "{shown}");
+        assert!(!shown.contains("SAMPLE-"), "a row shows a full account id");
     }
 
     let tiles = view.tiles();
@@ -624,4 +627,203 @@ fn broker_answers_round_trip_and_read_as_the_terminal_showed_them() {
     assert!(nothing.tiles().is_empty());
     assert!(nothing.broker_rows().is_empty());
     assert!(nothing.limit_rows().is_empty());
+}
+
+#[test]
+fn data_answers_round_trip_and_read_as_the_terminal_showed_them() {
+    use flinttrade_view::data::Data;
+    use flinttrade_view::engine::{
+        DatasetCatalogue, DatasetStatus, SourceKind, StoreSummary, TickStatus,
+    };
+    use flinttrade_view::words::data as d;
+
+    // The tick recorder: off with no recorder, its counters with one, and
+    // its faults by kind, with none of the engine's own words shown.
+    let (status, off) = round_trip::<Answer<TickStatus>>("data_ticks_off");
+    assert_eq!(status, 200);
+    let off = off.data;
+    assert!(!off.enabled && off.watchlist.is_empty());
+    let view = Data {
+        ticks: Some(&off),
+        ..Data::default()
+    };
+    let capture = view.tick_capture().expect("read");
+    assert_eq!(
+        (capture.state, capture.tone),
+        (d::TICKS_UNAVAILABLE, Tone::Plain)
+    );
+    assert_eq!(capture.detail, Some(d::TICKS_OFF_DETAIL));
+    assert!(capture.counts.is_empty() && capture.faults.is_empty());
+
+    let (_, kept) = round_trip::<Answer<TickStatus>>("data_ticks");
+    let kept = kept.data;
+    let view = Data {
+        ticks: Some(&kept),
+        ..Data::default()
+    };
+    let capture = view.tick_capture().expect("read");
+    // The engine reports capture off whatever the recorder counted, as the
+    // terminal showed it, with the counters beside it.
+    assert_eq!(capture.state, d::TICKS_UNAVAILABLE);
+    let counts: Vec<(&str, &str)> = capture
+        .counts
+        .iter()
+        .map(|l| (l.label, l.value.as_str()))
+        .collect();
+    assert_eq!(
+        counts,
+        [
+            (d::TICKS_WRITTEN, "1,47,900"),
+            (d::TICKS_RECEIVED, "1,48,260"),
+            (d::TICKS_WAITING, "340"),
+            (d::TICKS_DROPPED, "20"),
+            (d::TICKS_REFUSED, "15"),
+        ]
+    );
+    assert_eq!(
+        capture.symbols,
+        [
+            "NIFTY (NSE)",
+            "BANKNIFTY (NSE)",
+            "NIFTY26DECFUT (NFO)",
+            "SENSEX26DECFUT (BFO)"
+        ]
+    );
+    assert!(capture.faults.is_empty());
+    assert_eq!(view.tiles()[0].value, "1,47,900");
+
+    let (_, faulty) = round_trip::<Answer<TickStatus>>("data_ticks_errors");
+    let faulty = faulty.data;
+    let capture = Data {
+        ticks: Some(&faulty),
+        ..Data::default()
+    }
+    .tick_capture()
+    .expect("read");
+    assert_eq!(capture.faults, [d::FAULT_SETUP, d::FAULT_WRITE]);
+    let shown = format!("{capture:?}");
+    for engine_words in [
+        "Disk write failed",
+        "Feed source closed",
+        "Native tick capture",
+    ] {
+        assert!(!shown.contains(engine_words), "{shown}");
+    }
+
+    // The local price store: empty, then three bar lengths, shortest first.
+    let (status, empty) = round_trip::<Answer<StoreSummary>>("data_store_empty");
+    assert_eq!(status, 200);
+    let empty = empty.data;
+    assert_eq!(empty.tables.len(), 5);
+    let view = Data {
+        store: Some(&empty),
+        ..Data::default()
+    };
+    assert!(view.store_rows().is_empty());
+    assert_eq!(view.tiles()[0].value, "0");
+
+    let (_, store) = round_trip::<Answer<StoreSummary>>("data_store");
+    let store = store.data;
+    let view = Data {
+        store: Some(&store),
+        ..Data::default()
+    };
+    let rows: Vec<(String, String, String, String)> = view
+        .store_rows()
+        .into_iter()
+        .map(|r| (r.bars, r.rows, r.symbols, r.span))
+        .collect();
+    let row = |bars: &str, rows: &str, symbols: &str, span: &str| {
+        (
+            bars.to_owned(),
+            rows.to_owned(),
+            symbols.to_owned(),
+            span.to_owned(),
+        )
+    };
+    assert_eq!(
+        rows,
+        [
+            row(d::FIVE_MINUTES, "3", "1", "16 Dec 2026"),
+            row(d::ONE_HOUR, "1", "1", "16 Dec 2026"),
+            row(d::DAILY, "6", "2", "14 Dec 2026 to 16 Dec 2026"),
+        ]
+    );
+    assert_eq!(view.tiles()[0].value, "10");
+
+    // The datasets: the scope (the session's principal) is not read.
+    let (status, native) = read_part_of::<Answer<DatasetCatalogue>>("data_datasets_native");
+    assert_eq!(status, 200);
+    let native = native.data;
+    assert!(
+        native
+            .datasets
+            .iter()
+            .all(|d| d.source_kind == SourceKind::Native)
+    );
+    let view = Data {
+        datasets: Some(&native),
+        ..Data::default()
+    };
+    assert!(view.no_histories());
+    let titles: Vec<String> = view.dataset_rows().into_iter().map(|r| r.title).collect();
+    assert_eq!(
+        titles,
+        [d::NATIVE_QUOTES, d::NATIVE_HISTORY, d::NATIVE_TICKS]
+    );
+
+    let (_, catalogue) = read_part_of::<Answer<DatasetCatalogue>>("data_datasets");
+    let catalogue = catalogue.data;
+    let written = serde_json::to_string(&catalogue).expect("serialise");
+    for unread in ["scope", "principal", "portfolio"] {
+        assert!(!written.contains(unread), "{unread} was read");
+    }
+    assert_eq!(catalogue.datasets[0].status, DatasetStatus::Partial);
+    let view = Data {
+        datasets: Some(&catalogue),
+        ..Data::default()
+    };
+    assert!(!view.no_histories());
+    let rows = view.dataset_rows();
+    let seen: Vec<(&str, &str, &str, Option<&str>)> = rows
+        .iter()
+        .map(|r| {
+            (
+                r.title.as_str(),
+                r.detail.as_str(),
+                r.state,
+                r.coverage.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        seen[..2],
+        [
+            (
+                "BANKNIFTY26DECFUT",
+                "NFO · 1-minute bars",
+                d::PARTIAL,
+                Some("3 of 4 bars · 1 bar missing")
+            ),
+            (
+                "NIFTY26DECFUT",
+                "NFO · 1-minute bars",
+                d::COMPLETE,
+                Some("3 of 3 bars")
+            ),
+        ]
+    );
+    assert_eq!(rows[2].state, d::UNAVAILABLE);
+    assert_eq!(rows[2].detail, d::NATIVE_DETAIL);
+    assert_eq!(view.tiles()[0].value, "2");
+
+    // The stores and disk, as System words them.
+    let (_, health) = round_trip::<Health>("health");
+    let storage = Data {
+        health: Some(&health),
+        ..Data::default()
+    }
+    .storage();
+    let labels: Vec<&str> = storage.iter().map(|l| l.label).collect();
+    assert_eq!(labels, [w::STORAGE, w::DISK]);
 }

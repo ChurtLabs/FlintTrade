@@ -1,0 +1,40 @@
+{
+  "body": {
+    "data": {
+      "tables": {
+        "ohlcv_15m": {
+          "first": null,
+          "last": null,
+          "rows": 0,
+          "symbols": 0
+        },
+        "ohlcv_1d": {
+          "first": "2026-12-14 00:00:00",
+          "last": "2026-12-16 00:00:00",
+          "rows": 6,
+          "symbols": 2
+        },
+        "ohlcv_1h": {
+          "first": "2026-12-16 10:00:00",
+          "last": "2026-12-16 10:00:00",
+          "rows": 1,
+          "symbols": 1
+        },
+        "ohlcv_1m": {
+          "first": null,
+          "last": null,
+          "rows": 0,
+          "symbols": 0
+        },
+        "ohlcv_5m": {
+          "first": "2026-12-16 10:00:00",
+          "last": "2026-12-16 10:10:00",
+          "rows": 3,
+          "symbols": 1
+        }
+      }
+    },
+    "status": "success"
+  },
+  "status": 200
+}
