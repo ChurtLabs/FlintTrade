@@ -12,7 +12,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from flinttrade_ai.model_export import OnnxExport, export_catboost, onnx_paths, remove_onnx_copy
+
 logger = logging.getLogger("flinttrade.ai.advisor")
+
+# The advisor's training labels and the words for them, in class order.
+_ADVISOR_LABELS = {0: "SELL", 1: "HOLD", 2: "BUY"}
 
 
 @dataclass
@@ -135,6 +140,11 @@ class StockAdvisor:
         self._model = None
         self._is_trained = False
         self._accuracy: float = 0.0
+        # Held-out rows from the last training run, kept in memory only, so an
+        # export can check its ONNX copy against rows the model was judged on.
+        self._evaluation_rows: list[list[float]] = []
+        #: What the last save did about the ONNX copy (see ``model_export``).
+        self.last_onnx_export: OnnxExport | None = None
 
     @property
     def is_trained(self) -> bool:
@@ -186,6 +196,7 @@ class StockAdvisor:
 
         self._is_trained = True
         self._accuracy = test_acc
+        self._evaluation_rows = [list(row) for row in (X_test or X_train)[-64:]]
         logger.info("Advisor model trained: train_acc=%.2f, test_acc=%.2f", train_acc, test_acc)
         return {"train_accuracy": train_acc, "test_accuracy": test_acc}
 
@@ -314,8 +325,13 @@ class StockAdvisor:
 
         return sorted(alerts, key=lambda a: abs(a.drift_pct), reverse=True)
 
-    def save(self, path: str) -> None:
-        """Save trained model to disk."""
+    def save(self, path: str, *, export_onnx: bool = True) -> None:
+        """Save trained model to disk.
+
+        With ``export_onnx`` (the default) a trained model also gets an ONNX
+        copy and its manifest beside the joblib file, for the Rust scorer;
+        see :meth:`export_onnx`.
+        """
         try:
             import joblib
         except ImportError:
@@ -327,6 +343,39 @@ class StockAdvisor:
             "accuracy": self._accuracy,
         }, path)
         logger.info("Advisor model saved to %s", path)
+        if export_onnx:
+            self.export_onnx(path)
+
+    def export_onnx(self, path: str | Path) -> OnnxExport:
+        """Write the ONNX copy and manifest beside the model saved at ``path``.
+
+        Never raises: when the model cannot be exported, no ONNX copy or
+        manifest is left at that name, and the returned :class:`OnnxExport`,
+        also kept as ``last_onnx_export``, says why.
+        """
+        onnx_path, manifest_path = onnx_paths(path)
+        try:
+            classes = [int(c) for c in getattr(self._model, "classes_", [])] if self._is_trained else []
+            if not classes or any(c not in _ADVISOR_LABELS for c in classes):
+                remove_onnx_copy(path)
+                reason = "only a trained advisor with SELL/HOLD/BUY classes has an ONNX copy"
+                logger.info("No ONNX copy of %s: %s", Path(path).name, reason)
+                result = OnnxExport(False, onnx_path, manifest_path, reason=reason)
+            else:
+                result = export_catboost(
+                    self._model,
+                    path,
+                    features=FEATURE_NAMES,
+                    labels=[_ADVISOR_LABELS[c] for c in classes],
+                    check_rows=getattr(self, "_evaluation_rows", None) or None,
+                )
+        except Exception as error:  # noqa: BLE001 - the joblib save already stands
+            remove_onnx_copy(path)
+            reason = f"{type(error).__name__}: {error}"
+            logger.warning("No ONNX copy of %s: %s", Path(path).name, reason)
+            result = OnnxExport(False, onnx_path, manifest_path, reason=reason)
+        self.last_onnx_export = result
+        return result
 
     def load(self, path: str) -> None:
         """Load trained model from disk."""
@@ -338,4 +387,5 @@ class StockAdvisor:
         self._model = data["model"]
         self._is_trained = data["is_trained"]
         self._accuracy = data["accuracy"]
+        self._evaluation_rows = []
         logger.info("Advisor model loaded from %s (accuracy=%.2f)", path, self._accuracy)
