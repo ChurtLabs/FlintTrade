@@ -1,0 +1,30 @@
+{
+  "body": {
+    "data": {
+      "strategies": [
+        {
+          "log_path": "recorded-log-path/00000000-0000-4000-8000-000000000001.log",
+          "memory_mb": null,
+          "name": "nifty_breakout",
+          "pid": null,
+          "reason": "idle",
+          "state": "stopped",
+          "strategy_id": "00000000-0000-4000-8000-000000000001",
+          "uptime_seconds": null
+        },
+        {
+          "log_path": "recorded-log-path/00000000-0000-4000-8000-000000000002.log",
+          "memory_mb": null,
+          "name": "bank_mean_revert",
+          "pid": null,
+          "reason": "idle",
+          "state": "stopped",
+          "strategy_id": "00000000-0000-4000-8000-000000000002",
+          "uptime_seconds": null
+        }
+      ]
+    },
+    "status": "success"
+  },
+  "status": 200
+}

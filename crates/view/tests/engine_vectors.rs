@@ -827,3 +827,323 @@ fn data_answers_round_trip_and_read_as_the_terminal_showed_them() {
     let labels: Vec<&str> = storage.iter().map(|l| l.label).collect();
     assert_eq!(labels, [w::STORAGE, w::DISK]);
 }
+
+#[test]
+fn automation_answers_round_trip_and_read_as_the_terminal_showed_them() {
+    use flinttrade_view::automation::{self, Automation};
+    use flinttrade_view::engine::{
+        JobList, JobStatus, Lifecycle, ProcessState, RunnerList, ScanAlertList, ScanLevel,
+        StrategyList, StrategyLog,
+    };
+    use flinttrade_view::words::automation as a;
+
+    // Refusals: no runner, no scan alert store, a strategy the runner does
+    // not hold.
+    for (name, status) in [
+        ("automation_strategies_off", 503),
+        ("automation_scan_alerts_off", 503),
+        ("automation_strategy_log_gone", 404),
+    ] {
+        let (got, refusal) = round_trip::<Refusal>(name);
+        assert_eq!((got, refusal.status.as_str()), (status, "error"), "{name}");
+    }
+
+    // Uploaded strategies: the process id and log path are not read.
+    let (status, stopped) = read_part_of::<Answer<StrategyList>>("automation_strategies");
+    assert_eq!(status, 200);
+    let stopped = stopped.data;
+    let written = serde_json::to_string(&stopped).expect("serialise");
+    for unread in ["log_path", "pid"] {
+        assert!(!written.contains(unread), "{unread} was read");
+    }
+    assert!(
+        stopped
+            .strategies
+            .iter()
+            .all(|s| s.state == ProcessState::Stopped)
+    );
+    let view = Automation {
+        strategies: Some(&stopped),
+        ..Automation::default()
+    };
+    let rows = view.strategy_rows();
+    assert_eq!(
+        rows.iter()
+            .map(|r| (r.name.as_str(), r.state))
+            .collect::<Vec<_>>(),
+        [
+            ("nifty_breakout", a::STOPPED),
+            ("bank_mean_revert", a::STOPPED)
+        ]
+    );
+    assert!(
+        rows.iter()
+            .all(|r| r.detail.is_none() && r.figures.is_none())
+    );
+    assert_eq!(
+        view.summary(),
+        [(a::STRATEGIES, "0 of 2 running".to_owned())]
+    );
+
+    let (_, states) = read_part_of::<Answer<StrategyList>>("automation_strategies_states");
+    let states = states.data;
+    let view = Automation {
+        strategies: Some(&states),
+        ..Automation::default()
+    };
+    let rows = view.strategy_rows();
+    let seen: Vec<_> = rows
+        .iter()
+        .map(|r| {
+            (
+                r.name.as_str(),
+                r.state,
+                r.tone,
+                r.detail.as_deref(),
+                r.figures.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("nifty_breakout", a::STOPPED, Tone::Plain, None, None),
+            (
+                "bank_mean_revert",
+                a::UNREADABLE_PROCESS,
+                Tone::Warn,
+                Some(a::REASON_TREE_UNREADABLE),
+                None
+            ),
+            (
+                "nifty_orb",
+                a::RUNNING,
+                Tone::Good,
+                None,
+                Some("212.4 MB · Up 1 h 2 min")
+            ),
+            (
+                "gap_fade",
+                a::CRASHED,
+                Tone::Bad,
+                Some("It ended with code 1."),
+                None
+            ),
+        ]
+    );
+    let tiles = view.tiles();
+    let tiles: Vec<(&str, &str, Tone)> = tiles
+        .iter()
+        .map(|t| (t.label, t.value.as_str(), t.tone))
+        .collect();
+    assert_eq!(
+        tiles,
+        [
+            (a::TILE_RUNNING, "1", Tone::Plain),
+            (a::TILE_CRASHED, "1", Tone::Bad)
+        ]
+    );
+
+    // A strategy's log, split as the terminal split it.
+    let (status, log) = round_trip::<Answer<StrategyLog>>("automation_strategy_log");
+    assert_eq!(status, 200);
+    let lines = automation::log_lines(&log.data);
+    assert_eq!(lines.len(), 5);
+    assert_eq!(lines[0].time.as_deref(), Some("2026-12-16 10:20:01"));
+    assert_eq!(
+        lines.iter().map(|l| l.level).collect::<Vec<_>>(),
+        [
+            Some(a::LEVEL_INFO),
+            Some(a::LEVEL_INFO),
+            Some(a::LEVEL_WARNING),
+            Some(a::LEVEL_ERROR),
+            None
+        ]
+    );
+    assert_eq!(lines[3].tone, Tone::Bad);
+    assert_eq!(lines[4].message, "a line with no time or level");
+    let (_, empty) = round_trip::<Answer<StrategyLog>>("automation_strategy_log_empty");
+    assert!(automation::log_lines(&empty.data).is_empty());
+
+    // The in-process runners.
+    let (_, none) = round_trip::<Answer<RunnerList>>("automation_monitors_none");
+    assert!(none.data.strategies.is_empty());
+    let (status, runners) = round_trip::<Answer<RunnerList>>("automation_monitors");
+    assert_eq!(status, 200);
+    let runners = runners.data;
+    assert_eq!(runners.strategies[2].state, Lifecycle::Error);
+    let view = Automation {
+        runners: Some(&runners),
+        ..Automation::default()
+    };
+    let rows: Vec<(String, String, &str, Tone, String, bool)> = view
+        .runner_rows()
+        .into_iter()
+        .map(|r| {
+            (
+                r.name,
+                r.exchange,
+                r.state,
+                r.tone,
+                r.ticks,
+                r.warning.is_some(),
+            )
+        })
+        .collect();
+    let row = |name: &str, exchange: &str, state, tone, ticks: &str, warned| {
+        (
+            name.to_owned(),
+            exchange.to_owned(),
+            state,
+            tone,
+            ticks.to_owned(),
+            warned,
+        )
+    };
+    assert_eq!(
+        rows,
+        [
+            row(
+                "nifty_orb",
+                "NSE",
+                a::ACTIVE,
+                Tone::Good,
+                "18,430 ticks",
+                false
+            ),
+            row(
+                "banknifty_straddle",
+                "NFO",
+                a::PAUSED,
+                Tone::Warn,
+                "6,120 ticks",
+                false
+            ),
+            row(
+                "finnifty_trend",
+                "NFO",
+                a::FAULT,
+                Tone::Bad,
+                "940 ticks",
+                true
+            ),
+        ]
+    );
+
+    // Scheduled jobs: housekeeping hidden until asked for, times in IST.
+    let (_, none) = round_trip::<Answer<JobList>>("automation_jobs_none");
+    assert!(none.data.jobs.is_empty());
+    let (status, jobs) = round_trip::<Answer<JobList>>("automation_jobs");
+    assert_eq!(status, 200);
+    let jobs = jobs.data;
+    assert_eq!(jobs.jobs[0].status, JobStatus::Paused);
+    let view = Automation {
+        jobs: Some(&jobs),
+        ..Automation::default()
+    };
+    assert_eq!(view.system_jobs(), 3);
+    let shown: Vec<_> = view
+        .job_rows(false)
+        .into_iter()
+        .map(|r| (r.name, r.schedule, r.state, r.last_run, r.runs, r.failures))
+        .collect();
+    let job = |name: &str, schedule, state, last: &str, runs: &str| {
+        (
+            name.to_owned(),
+            schedule,
+            state,
+            last.to_owned(),
+            runs.to_owned(),
+            None::<String>,
+        )
+    };
+    assert_eq!(
+        shown,
+        [
+            job(
+                "Square-off warning",
+                a::AT_SET_TIMES,
+                a::PAUSED,
+                a::NEVER_RUN,
+                "0 runs"
+            ),
+            job(
+                "Post-market analysis",
+                a::AT_SET_TIMES,
+                a::JOB_ON,
+                "16 Dec 2026, 10:30:55 IST",
+                "2 runs"
+            ),
+            job(
+                "Scan alerts",
+                a::AT_INTERVAL,
+                a::JOB_ON,
+                "16 Dec 2026, 10:31:05 IST",
+                "3 runs"
+            ),
+            job(
+                "Weekly review",
+                a::AT_SET_TIMES,
+                a::JOB_OFF,
+                a::NEVER_RUN,
+                "0 runs"
+            ),
+        ]
+    );
+    let all = view.job_rows(true);
+    assert_eq!(all.len(), 7);
+    let failed = all
+        .iter()
+        .find(|r| r.name == "Tick data clean-up")
+        .expect("tick clean-up");
+    assert_eq!(failed.failures.as_deref(), Some("1 failure"));
+    assert_eq!(view.tiles()[0].value, "5");
+
+    // Scan alerts.
+    let (_, empty) = round_trip::<Answer<ScanAlertList>>("automation_scan_alerts_empty");
+    assert!(empty.data.alerts.is_empty());
+    let (status, alerts) = round_trip::<Answer<ScanAlertList>>("automation_scan_alerts");
+    assert_eq!(status, 200);
+    let alerts = alerts.data;
+    assert_eq!(
+        alerts.alerts[2].conditions[0].value,
+        ScanLevel::Range([40.0, 60.0])
+    );
+    let view = Automation {
+        alerts: Some(&alerts),
+        ..Automation::default()
+    };
+    let rows = view.alert_rows();
+    assert_eq!(rows[0].name, "RSI strong");
+    assert_eq!((rows[0].state, rows[0].tone), (a::ON, Tone::Good));
+    assert_eq!(rows[0].scope, "Nifty 50 · NSE · Daily bars");
+    assert_eq!(rows[0].conditions, ["RSI (period 14) above 70"]);
+    assert_eq!(
+        rows[0].cadence,
+        "Every 15 minutes · Quiet for 60 minutes after a match"
+    );
+    assert_eq!(rows[0].last_run, "16 Dec 2026, 10:16:00 IST");
+    assert_eq!(rows[1].scope, "Nifty Bank · NSE · 15-minute bars");
+    assert_eq!(
+        rows[1].conditions,
+        ["Volume spike (period 20) above 2.5", "RSI crosses above 55"]
+    );
+    assert_eq!(rows[2].scope, "TCS, HDFCBANK, SBIN · BSE · Daily bars");
+    assert_eq!(rows[2].conditions, ["RSI between 40 and 60"]);
+    assert_eq!(
+        (rows[2].state, rows[2].last_run.as_str()),
+        (a::OFF, a::NOT_RUN_YET)
+    );
+    assert_eq!(view.summary(), [(a::SCAN_ALERTS, "2 of 3 on".to_owned())]);
+
+    // A page of the order audit, as System words it.
+    let (status, page) = round_trip::<Answer<AuditDay>>("automation_audit_page");
+    assert_eq!(status, 200);
+    let page = page.data;
+    let rows = automation::audit(&page);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(
+        automation::audit_shown(rows.len() + 2, page.total),
+        "Showing 4 of 4"
+    );
+}

@@ -1,0 +1,16 @@
+{
+  "body": {
+    "data": {
+      "lines": [
+        "2026-12-16 10:20:01 [INFO] Strategy started",
+        "2026-12-16 10:20:02 [INFO] Watching NIFTY26DECFUT",
+        "2026-12-16 10:24:40 [WARNING] Quote 3 seconds old; waiting for a fresh one",
+        "2026-12-16 10:26:05 [ERROR] Order refused by the safety gate: most open lots reached",
+        "a line with no time or level"
+      ],
+      "strategy_id": "00000000-0000-4000-8000-000000000001"
+    },
+    "status": "success"
+  },
+  "status": 200
+}

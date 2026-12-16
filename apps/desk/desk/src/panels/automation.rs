@@ -6,9 +6,18 @@
 //! layout. The scan alerts are the saved scans' matches on the made-up
 //! candles now, as the scanner works them out. Nothing here places,
 //! changes or cancels an order.
+//!
+//! When the desk is signed in to the engine, the widget also shows what the
+//! engine runs: its uploaded strategies running and its scan alerts on, read
+//! every [`POLL`] (`GET /api/v1/strategies` and `GET /v1/scan-alerts`), with
+//! a button to the Automation window. Those two reads write nothing, and
+//! the Demo strategies and scan alerts above them stay as they were.
 
 use std::collections::BTreeMap;
 
+use flinttrade_view::automation::Automation;
+use flinttrade_view::engine::{ScanAlertList, StrategyList};
+use flinttrade_view::words::automation as aw;
 use flinttrade_view::{theme::LinkColour, words::desk};
 use gpui_kit::component::{
     ActiveTheme as _, IconName, Sizable as _,
@@ -16,14 +25,24 @@ use gpui_kit::component::{
     dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState},
     h_flex, v_flex,
 };
-use gpui_kit::*;
+use gpui_kit::{prelude::FluentBuilder as _, *};
 use serde_json::Value;
 
 use super::WidgetHandles;
 use crate::{
+    app::Desk,
     automation_view::{self, DEMO_JOBS, Paused, ScanAlert},
+    engine::{EngineLink, POLL, client::LinkError},
     scan_view::ScanCache,
 };
+
+/// What the engine runs, as last read: the link generation it was read
+/// with, and each part that was read.
+struct EngineRead {
+    generation: u64,
+    strategies: Option<StrategyList>,
+    alerts: Option<ScanAlertList>,
+}
 
 /// The name the layout knows this panel by.
 pub const NAME: &str = "Automation";
@@ -38,28 +57,105 @@ pub struct AutomationPanel {
     /// Each saved scan's matches, kept until the next candle closes.
     caches: BTreeMap<u32, ScanCache>,
     alerts: Vec<ScanAlert>,
+    engine: Entity<EngineLink>,
+    engine_read: Option<EngineRead>,
+    engine_reading: Option<Task<()>>,
     focus: FocusHandle,
+    _poll: Task<()>,
     _subs: Vec<Subscription>,
 }
 
 impl AutomationPanel {
     /// An automation widget restored from `saved`, or a new one.
     pub fn new(h: &WidgetHandles, saved: Option<&Value>, cx: &mut Context<'_, Self>) -> Self {
+        let engine = Desk::global(cx).read(cx).engine.clone();
         let subs = vec![
             cx.observe(&h.market, |this, _, cx| this.refresh(cx)),
             cx.observe(&h.watch, |this, _, cx| this.refresh(cx)),
             cx.observe(&h.appearance, |_, _, cx| cx.notify()),
+            cx.observe(&engine, |this, _, cx| this.follow_engine(cx)),
         ];
+        let poll = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(POLL).await;
+                if this.update(cx, |this, cx| this.read_engine(cx)).is_err() {
+                    break;
+                }
+            }
+        });
         let mut panel = Self {
             h: h.clone(),
             paused: Paused::from_value(saved),
             caches: BTreeMap::new(),
             alerts: Vec::new(),
+            engine,
+            engine_read: None,
+            engine_reading: None,
             focus: cx.focus_handle(),
+            _poll: poll,
             _subs: subs,
         };
         panel.refresh(cx);
+        panel.follow_engine(cx);
         panel
+    }
+
+    /// Reads the engine again when the session changed, and forgets what
+    /// was read when there is none.
+    fn follow_engine(&mut self, cx: &mut Context<'_, Self>) {
+        match self.engine.read(cx).reader() {
+            Some(reader) => {
+                let current = self.engine_read.as_ref().map(|r| r.generation);
+                if current != Some(reader.generation) && self.engine_reading.is_none() {
+                    self.read_engine(cx);
+                }
+            }
+            None => {
+                if self.engine_read.take().is_some() {
+                    cx.notify();
+                }
+                self.engine_reading = None;
+            }
+        }
+    }
+
+    /// Reads the engine's strategies and scan alerts, while signed in.
+    fn read_engine(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(reader) = self.engine.read(cx).reader() else {
+            return;
+        };
+        if self.engine_reading.is_some() {
+            return;
+        }
+        let generation = reader.generation;
+        let job = cx.background_executor().spawn(async move {
+            let strategies = reader.client.strategies(&reader.session)?;
+            let alerts = reader.client.scan_alerts(&reader.session)?;
+            Ok::<_, LinkError>((strategies, alerts))
+        });
+        self.engine_reading = Some(cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |this, cx| {
+                this.engine_reading = None;
+                let link = this.engine.clone();
+                if link.read(cx).reader().map(|r| r.generation) != Some(generation) {
+                    return;
+                }
+                match result {
+                    Ok((strategies, alerts)) => {
+                        this.engine_read = Some(EngineRead {
+                            generation,
+                            strategies: strategies.read().cloned(),
+                            alerts: alerts.read().cloned(),
+                        });
+                    }
+                    Err(error) => {
+                        link.update(cx, |link, cx| link.read_failed(generation, &error, cx));
+                    }
+                }
+                cx.notify();
+            });
+        }));
     }
 
     fn refresh(&mut self, cx: &mut Context<'_, Self>) {
@@ -259,6 +355,52 @@ impl Render for AutomationPanel {
                     })
                     .collect()
             };
+        let engine = self
+            .engine
+            .read(cx)
+            .reader()
+            .and_then(|reader| {
+                self.engine_read
+                    .as_ref()
+                    .filter(|r| r.generation == reader.generation)
+            })
+            .map(|read| {
+                let summary = Automation {
+                    strategies: read.strategies.as_ref(),
+                    alerts: read.alerts.as_ref(),
+                    ..Automation::default()
+                }
+                .summary();
+                let mut part = vec![heading(aw::IN_ENGINE, String::new(), cx).into_any_element()];
+                part.extend(summary.into_iter().map(|(label, value)| {
+                    h_flex()
+                        .px_2()
+                        .py_1()
+                        .gap_2()
+                        .border_b_1()
+                        .border_color(theme.border)
+                        .text_xs()
+                        .child(div().flex_1().child(label))
+                        .child(div().text_color(theme.muted_foreground).child(value))
+                        .into_any_element()
+                }));
+                part.push(
+                    h_flex()
+                        .px_2()
+                        .py_1p5()
+                        .child(
+                            Button::new("automation-open-window")
+                                .xsmall()
+                                .outline()
+                                .label(aw::OPEN)
+                                .on_click(|_, _, cx| {
+                                    Desk::global(cx).update(cx, |d, cx| d.open_automation(cx));
+                                }),
+                        )
+                        .into_any_element(),
+                );
+                part
+            });
         v_flex()
             .id("automation")
             .size_full()
@@ -275,6 +417,7 @@ impl Render for AutomationPanel {
                 cx,
             ))
             .children(alerts)
+            .when_some(engine, |this, engine| this.children(engine))
             .child(
                 div()
                     .px_2()

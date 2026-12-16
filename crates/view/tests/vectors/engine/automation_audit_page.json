@@ -1,0 +1,37 @@
+{
+  "body": {
+    "data": {
+      "logs": [
+        {
+          "action": "BUY",
+          "event_type": "ORDER_PLACED",
+          "exchange": "NFO",
+          "layer": "",
+          "price": 112.35,
+          "quantity": 75.0,
+          "reason": "",
+          "strategy": "manual",
+          "symbol": "NIFTY26DEC24000CE",
+          "timestamp": "2026-12-16T10:30:12+05:30",
+          "verdict": ""
+        },
+        {
+          "action": "",
+          "event_type": "SAFETY_CHECK",
+          "exchange": "NFO",
+          "layer": "L2",
+          "price": 0.0,
+          "quantity": 0.0,
+          "reason": "",
+          "strategy": "manual",
+          "symbol": "NIFTY26DEC24000CE",
+          "timestamp": "2026-12-16T10:30:10+05:30",
+          "verdict": "ALLOW"
+        }
+      ],
+      "total": 4
+    },
+    "status": "success"
+  },
+  "status": 200
+}

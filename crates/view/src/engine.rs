@@ -25,6 +25,13 @@
 //! [`AccountStatusPage`], [`RateLimits`]) carry no credential: the catalogue
 //! names the fields each login method asks for, and those are not read
 //! here at all, nor are its setup notes for broker MCP servers.
+//!
+//! The automation routes ([`StrategyList`], [`StrategyLog`],
+//! [`RunnerList`], [`JobList`], [`ScanAlertList`]) are read only: what was
+//! uploaded and how its process is doing, the in-process runners, the
+//! scheduled jobs and the scan alerts. Nothing here starts, stops, pauses,
+//! arms or changes any of them. An uploaded strategy's process id and log
+//! path are not read.
 
 use std::collections::BTreeMap;
 
@@ -93,6 +100,27 @@ pub mod route {
     /// Acquires nothing.
     pub const DATASETS: &str = "/api/v1/data/datasets";
 
+    /// The strategies the operator uploaded, with each one's process state.
+    /// Needs a session; answers 503 when the engine runs no strategy
+    /// runner. Starts nothing.
+    pub const STRATEGIES: &str = "/api/v1/strategies";
+    /// The most log lines one read returns.
+    pub const STRATEGY_LOG_LINES: u32 = 100;
+    /// The strategies registered with the engine's in-process scheduler, with
+    /// ticks seen and whether each is quarantined. Needs a session.
+    pub const STRATEGY_RUNNERS: &str = "/api/v1/backtest/strategies/running";
+    /// The scheduled jobs: each one's state, runs, failures and last run.
+    /// Needs a session. Runs, pauses or resumes nothing.
+    pub const SCHEDULED_JOBS: &str = "/api/v1/cron/jobs";
+    /// The saved scans that notify on new matches. Needs a session; answers
+    /// 503 when their store is not open. Never places an order.
+    pub const SCAN_ALERTS: &str = "/v1/scan-alerts";
+    /// One IST day's order and safety audit, a page at a time. Needs a
+    /// session with `admin.audit.read`. See [`audit_page`].
+    pub const AUDIT_EVENTS: &str = "/v1/audit/events";
+    /// The events one page of [`AUDIT_EVENTS`] holds.
+    pub const AUDIT_PAGE: u32 = 50;
+
     /// [`JOURNAL_FILLS`] for the IST days `start` to `end`, both included,
     /// for one strategy when given, at most [`JOURNAL_LIMIT`] fills.
     #[must_use]
@@ -107,6 +135,26 @@ pub mod route {
             path.push_str(&query_text(strategy));
         }
         path
+    }
+
+    /// The last [`STRATEGY_LOG_LINES`] lines of one uploaded strategy's log.
+    /// Answers 404 for a strategy the runner does not hold.
+    #[must_use]
+    pub fn strategy_log(strategy_id: &str) -> String {
+        format!(
+            "{STRATEGIES}/{}/logs?lines={STRATEGY_LOG_LINES}",
+            query_text(strategy_id)
+        )
+    }
+
+    /// [`AUDIT_EVENTS`] for one IST day, [`AUDIT_PAGE`] events from
+    /// `offset`, newest first.
+    #[must_use]
+    pub fn audit_page(day: time::Date, offset: u64) -> String {
+        format!(
+            "{AUDIT_EVENTS}?date={}&limit={AUDIT_PAGE}&offset={offset}",
+            iso_date(day)
+        )
     }
 
     /// [`JOURNAL_NOTE`] for one IST day.
@@ -1095,4 +1143,250 @@ pub struct Coverage {
     /// The bars it lacks, by time (RFC 3339).
     #[serde(default)]
     pub missing: Vec<String>,
+}
+
+/// [`route::STRATEGIES`]'s data.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StrategyList {
+    /// By id.
+    pub strategies: Vec<UploadedStrategy>,
+}
+
+/// A strategy the operator uploaded, and how its process is doing. The
+/// process id and the log's path are not read.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UploadedStrategy {
+    /// The runner's id for it, used to read its log.
+    pub strategy_id: String,
+    /// The name it was uploaded with.
+    pub name: String,
+    /// Its process.
+    pub state: ProcessState,
+    /// Why it is in that state: `idle`, `running`, `exit_nonzero` and the
+    /// like.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Memory its process tree uses, in MB, while it runs.
+    #[serde(default)]
+    pub memory_mb: Option<f64>,
+    /// How long it has run, in seconds.
+    #[serde(default)]
+    pub uptime_seconds: Option<f64>,
+    /// How its process ended, when it crashed or stopped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i64>,
+    /// Whether its first process ended while others it started still run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leader_exited: Option<bool>,
+    /// Whether the runner still answers for a process tree it could not
+    /// read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ownership_retained: Option<bool>,
+    /// The strategy's own lifecycle, when the runner holds one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lifecycle: Option<Lifecycle>,
+}
+
+/// An uploaded strategy's process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProcessState {
+    /// Not running.
+    Stopped,
+    /// Running.
+    Running,
+    /// Ended on its own with a fault.
+    Crashed,
+    /// The runner could not read its process tree.
+    #[serde(rename = "unknown")]
+    Unreadable,
+    /// A state this client does not know.
+    #[serde(other)]
+    Other,
+}
+
+/// A strategy's lifecycle, as the engine's strategy base class keeps it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum Lifecycle {
+    /// Taking ticks.
+    Active,
+    /// Held: takes no ticks until resumed.
+    Paused,
+    /// Stopped.
+    Stopped,
+    /// Stopped by a fault.
+    Error,
+    /// A state this client does not know.
+    #[serde(other)]
+    Other,
+}
+
+/// [`route::strategy_log`]'s data.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StrategyLog {
+    /// Whose log.
+    pub strategy_id: String,
+    /// Oldest first, as the strategy wrote them.
+    pub lines: Vec<String>,
+}
+
+/// [`route::STRATEGY_RUNNERS`]'s data.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RunnerList {
+    /// In the scheduler's order.
+    pub strategies: Vec<StrategyRunner>,
+}
+
+/// A strategy registered with the engine's in-process scheduler.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StrategyRunner {
+    /// Its name.
+    pub name: String,
+    /// Its lifecycle.
+    pub state: Lifecycle,
+    /// Whether its runner is going.
+    pub is_running: bool,
+    /// The exchange segment it trades.
+    #[serde(default)]
+    pub exchange: String,
+    /// Ticks it has processed.
+    #[serde(default)]
+    pub tick_count: u64,
+    /// Whether the scheduler set it aside after a fault it could not clean
+    /// up.
+    #[serde(default)]
+    pub quarantined: bool,
+    /// Why it is in that state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Its lifecycle again, as the process supervisor reports it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lifecycle: Option<Lifecycle>,
+    /// `running`, `stopped`, `unknown`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process_state: Option<String>,
+    /// Whether the scheduler still answers for a process it could not
+    /// read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ownership_retained: Option<bool>,
+}
+
+/// [`route::SCHEDULED_JOBS`]'s data.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JobList {
+    /// In the order they were registered. Empty when the engine runs no
+    /// scheduler.
+    pub jobs: Vec<ScheduledJob>,
+}
+
+/// A scheduled job.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScheduledJob {
+    /// Its name: `post_market_analysis`.
+    pub name: String,
+    /// What it does and when, as it was registered.
+    #[serde(default)]
+    pub description: String,
+    /// `cron` (at set times), `interval` or `date` (once).
+    #[serde(default)]
+    pub trigger_type: String,
+    /// Whether it runs.
+    pub status: JobStatus,
+    /// When it last ran, RFC 3339 in IST; empty when it never ran.
+    #[serde(default)]
+    pub last_run: String,
+    /// Times it ran.
+    #[serde(default)]
+    pub run_count: u64,
+    /// Times it failed.
+    #[serde(default)]
+    pub error_count: u64,
+}
+
+/// Whether a scheduled job runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum JobStatus {
+    /// Runs on its schedule.
+    Active,
+    /// Held until resumed.
+    Paused,
+    /// Switched off.
+    Disabled,
+    /// A status this client does not know.
+    #[serde(other)]
+    Other,
+}
+
+/// [`route::SCAN_ALERTS`]'s data.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScanAlertList {
+    /// Oldest first.
+    pub alerts: Vec<ScanAlert>,
+}
+
+/// A saved scan that notifies on new matches.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScanAlert {
+    /// Its id in the store.
+    pub id: i64,
+    /// Its name.
+    pub name: String,
+    /// Whether it runs.
+    pub enabled: bool,
+    /// Every condition must hold.
+    #[serde(default)]
+    pub conditions: Vec<ScanCondition>,
+    /// `nifty50`, `niftybank`, `nifty200`, `all_fno` or `custom`.
+    #[serde(default)]
+    pub universe: String,
+    /// The symbols, for a `custom` universe.
+    #[serde(default)]
+    pub symbols: Vec<String>,
+    /// The exchange segment.
+    #[serde(default)]
+    pub exchange: String,
+    /// The bar length: `1D`, `15m`.
+    #[serde(default)]
+    pub timeframe: String,
+    /// How often it runs, in minutes.
+    #[serde(default)]
+    pub every_minutes: u32,
+    /// How long a symbol stays quiet after it notified, in minutes.
+    #[serde(default)]
+    pub cooldown_minutes: u32,
+    /// When it last ran, Unix milliseconds; `null` when it never ran.
+    #[serde(default)]
+    pub last_run_ms: Option<i64>,
+    /// When it was made, Unix milliseconds.
+    #[serde(default)]
+    pub created_ms: i64,
+    /// When it last changed, Unix milliseconds.
+    #[serde(default)]
+    pub updated_ms: i64,
+}
+
+/// One condition of a scan alert.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScanCondition {
+    /// What it measures: `rsi`, `volume_spike`.
+    pub indicator: String,
+    /// How it compares: `above`, `between`.
+    pub operator: String,
+    /// The level, or the low and high for `between`.
+    pub value: ScanLevel,
+    /// The indicator's settings, such as its period.
+    #[serde(default)]
+    pub params: BTreeMap<String, serde_json::Value>,
+}
+
+/// A scan condition's level.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ScanLevel {
+    /// One level.
+    One(f64),
+    /// A low and a high.
+    Range([f64; 2]),
 }

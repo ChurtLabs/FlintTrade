@@ -64,7 +64,10 @@ main window hides the desk to the system tray rather than quitting it, unless
 Settings > Window says to ask instead. See [Tray and quitting](#tray-and-quitting).
 A **Journal** window (View menu, profile menu, Ctrl+Shift+J or Cmd+Shift+J)
 shows the engine's trade journal once the desk is signed in to the engine,
-and says so plainly in Demo. See [Journal](#journal).
+and says so plainly in Demo. See [Journal](#journal). An **Automation**
+window (View menu, profile menu, the Automation widget, Ctrl+Shift+A or
+Cmd+Shift+A) shows the engine's strategies, scheduled jobs, scan alerts and
+order audit once signed in, read only. See [Automation](#automation).
 
 ## Demo only
 
@@ -324,8 +327,8 @@ in the look of the reference desk: the display name with "Demo · Live
 locked", a **Theme** tile and a **Size** tile that open the theme list (each
 with its swatch) and the text-size list in place, a **Sound effects** switch,
 then **Profile** (Settings at the Profile section), **Settings**,
-**Journal**, **Lock** (with a PIN) and **Quit**, which asks first as
-everywhere else.
+**Journal**, **Automation**, **Lock** (with a PIN) and **Quit**, which asks
+first as everywhere else.
 
 ### The log file
 
@@ -390,6 +393,51 @@ merged or cut, and why the Coach tab and everything else that uses AI is cut.
 
 Fill times arrive as UTC with no offset, as the trade store keeps them; the
 Journal reads them as UTC and shows them in IST.
+
+## Automation
+
+A window of its own, like the Journal, opened from the View menu, the profile
+menu, the Automation widget's **Open Automation** or Ctrl+Shift+A
+(Cmd+Shift+A on a Mac); Escape closes it. It replaces the React terminal's
+Automate page and its Strategy Monitor widget, which are frozen with the
+Conditional Triggers and Alerts widgets and take fixes only.
+[Desk Automation](../../docs/desk-automation.md) lists every React feature as
+kept, merged, cut or left for later, and why webhooks, Telegram and anything
+that uses AI are cut.
+
+- **Where it reads.** The engine on this computer, through the same link and
+  session as Settings > System: `GET /api/v1/strategies`,
+  `/api/v1/backtest/strategies/running`, `/api/v1/cron/jobs` and
+  `/v1/scan-alerts` every 30 seconds while the window is open and on
+  **Refresh**; a strategy's log from `/api/v1/strategies/<id>/logs` on **Show
+  log**; and a day's order audit from `/v1/audit/events`, 50 events a page.
+  Each request is sent once and never retried.
+- **What it writes.** Nothing. It starts, stops, pauses, resumes, arms or
+  changes no strategy, job, trigger or alert, and sends, changes or cancels
+  no order.
+- **Strategies:** the uploaded strategies, each with its process (Running,
+  Stopped, Crashed, Not readable) and why, its memory and time up, and its log
+  split into time, level and message; then the strategies running inside the
+  engine, with their lifecycle, exchange, ticks processed and a warning when
+  one was set aside after a fault.
+- **Schedules:** each job by the terminal's name for it, its description, On
+  schedule, Paused or Off, its kind of schedule, last run in IST, runs and
+  failures, with the engine's housekeeping jobs behind **Show system jobs**.
+- **Scan alerts:** each alert, On or Off, what it scans (Nifty 50 · NSE ·
+  Daily bars), each condition (RSI (period 14) above 70), how often it runs,
+  how long it stays quiet after a match, and its last run in IST.
+- **Execution log:** one IST day's order and safety audit, newest first, as
+  System words it, with Previous day, Next day, Today and **Load more**.
+- **What stays in the terminal.** Uploading, starting, stopping and deleting a
+  strategy; stopping a strategy running inside the engine; pausing and
+  resuming a job; making and changing scan alerts; conditional triggers; price
+  alerts; the post-market report; strategy schedules; and the overnight
+  optimisation, which waits on a decision. The window lists them so nobody
+  looks for them here.
+- **Without the engine.** In Demo, signed out, with the engine stopped or the
+  session ended, it says so and offers **Open System settings**. It shows
+  nothing read, and never a made-up strategy, job or alert; Demo's examples
+  stay in the Automation widget.
 
 ## Typefaces
 
@@ -709,7 +757,11 @@ FlintTrade's own, in Demo only.
   now on the made-up candles, as a scan view works it out. Demo runs no
   strategy, so the three strategies are made up and say so; **Pause** and
   **Resume** only change the list, which is saved with the layout. Nothing
-  here places, changes or cancels an order.
+  here places, changes or cancels an order. Once the desk is signed in to the
+  engine, a part **In the engine** adds the engine's uploaded strategies
+  running and its scan alerts on (`GET /api/v1/strategies` and
+  `/v1/scan-alerts`, every 30 seconds) and **Open Automation**; the Demo
+  strategies and scan alerts above it are unchanged.
 
 ## Notices
 
@@ -939,7 +991,10 @@ the host without Flask, signing in with the terminal's request, refusals,
 the four reads with the session, parts the session may not read, an ended
 session, signing out, and a silent or dropped connection never retried), and
 the Journal's reads and its note: the two routes with the session, the note
-saved with only its text, and refusals told apart without a retry.
+saved with only its text, and refusals told apart without a retry; and the
+Automation window's reads: the six routes with the session and no body, and
+refusals (no runner, no scan alert store, a strategy the engine no longer
+holds, a session without the audit scope) told apart without a retry.
 
 The PIN lock's tests check the hash against values made with Python's
 `hashlib`, the six-digit rule, the lockout's counting and window, the PIN

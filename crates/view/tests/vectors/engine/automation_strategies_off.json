@@ -1,0 +1,7 @@
+{
+  "body": {
+    "message": "Strategy runner not configured",
+    "status": "error"
+  },
+  "status": 503
+}

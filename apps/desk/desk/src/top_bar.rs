@@ -19,7 +19,7 @@ use flinttrade_ui::{
 use flinttrade_view::{
     model::{Feed, TopBar},
     theme::{DayResult, TextSize, ThemeId, palette},
-    words::{self, desk, journal, settings as w},
+    words::{self, automation, desk, journal, settings as w},
 };
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _,
@@ -40,7 +40,7 @@ use crate::{
     settings::Look,
     settings_panel::{self, Section},
     settings_window::avatar,
-    shortcuts::{LockDesk, OpenJournal, OpenSettings, QuitDesk, ToggleNotices},
+    shortcuts::{LockDesk, OpenAutomation, OpenJournal, OpenSettings, QuitDesk, ToggleNotices},
 };
 
 /// The list the profile menu shows under its tiles.
@@ -263,6 +263,14 @@ impl Render for TopBarView {
                                 .action(Box::new(OpenJournal))
                                 .on_click(move |_, _, cx| {
                                     app.update(cx, |d, cx| d.open_journal(cx));
+                                })
+                        });
+                        menu = menu.item({
+                            let app = app.clone();
+                            PopupMenuItem::new(automation::TITLE)
+                                .action(Box::new(OpenAutomation))
+                                .on_click(move |_, _, cx| {
+                                    app.update(cx, |d, cx| d.open_automation(cx));
                                 })
                         });
                         if has_pin {
@@ -612,6 +620,21 @@ fn menu_body(
             .on_click(move |_, window, cx| {
                 popover.update(cx, |p, cx| p.dismiss(window, cx));
                 desk.update(cx, |d, cx| d.open_journal(cx));
+            })
+        })
+        .child({
+            let desk = desk.clone();
+            let popover = popover.clone();
+            menu_row(
+                "profile-open-automation",
+                IconName::Play,
+                automation::TITLE,
+                None,
+                cx,
+            )
+            .on_click(move |_, window, cx| {
+                popover.update(cx, |p, cx| p.dismiss(window, cx));
+                desk.update(cx, |d, cx| d.open_automation(cx));
             })
         })
         .when(has_pin, |this| {

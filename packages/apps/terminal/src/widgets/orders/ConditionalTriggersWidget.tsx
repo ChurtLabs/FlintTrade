@@ -1,4 +1,8 @@
 /**
+ * FROZEN: this widget takes fixes only. Conditional triggers are not in the
+ * native desk yet: they arm orders, so they stay here until they move (Later
+ * in docs/desk-automation.md).
+ *
  * ConditionalTriggersWidget — price/indicator alerts that place orders.
  *
  * Front-end for the gated conditional-trigger routes:

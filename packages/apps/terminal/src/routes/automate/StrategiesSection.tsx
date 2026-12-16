@@ -1,4 +1,9 @@
 /**
+ * FROZEN: this section takes fixes only. The strategy list, process states
+ * and logs moved to the native desk's Automation window (apps/desk), read
+ * only; upload, start, stop, delete and schedules stay here until they move.
+ * See docs/desk-automation.md.
+ *
  * StrategiesSection — uploaded Python strategy management.
  *
  * Features:
