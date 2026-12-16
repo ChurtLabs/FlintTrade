@@ -20,6 +20,7 @@ mod chain_view;
 mod demo;
 mod depth;
 mod depth_view;
+mod engine;
 mod feed;
 mod fonts;
 mod gpu;
