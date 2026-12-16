@@ -1167,6 +1167,213 @@ pub mod desk {
     pub const JOB_IRON_FLY_TRIGGER: &str = "Expiry day at 10:30 IST";
     /// What it notifies on.
     pub const JOB_IRON_FLY_ALERT: &str = "Half the credit kept";
+
+    // The options tools: the chain's views, the basket, the payoff, the
+    // strategy builder and the P&L dashboard.
+
+    /// The widgets that build, price and place multi-leg trades.
+    pub const GROUP_TOOLS: &str = "Tools";
+    /// The basket widget.
+    pub const WIDGET_BASKET: &str = "Basket";
+    /// The payoff widget.
+    pub const WIDGET_PAYOFF: &str = "Payoff";
+    /// The strategy builder widget.
+    pub const WIDGET_STRATEGY_BUILDER: &str = "Strategy builder";
+    /// The P&L dashboard widget.
+    pub const WIDGET_PNL_DASHBOARD: &str = "P&L dashboard";
+
+    /// The chain as a table of strikes.
+    pub const CHAIN_TABLE: &str = "Table";
+    /// The chain's Greeks, shaded by size.
+    pub const GREEKS_HEATMAP: &str = "Greeks heatmap";
+    /// Delta, gamma, theta and vega together.
+    pub const GREEKS: &str = "Greeks";
+    /// Gamma.
+    pub const GAMMA: &str = "Gamma";
+    /// Theta.
+    pub const THETA: &str = "Theta";
+    /// Vega.
+    pub const VEGA: &str = "Vega";
+    /// An option's value if it expired now.
+    pub const INTRINSIC: &str = "Intrinsic";
+    /// An option's price above its intrinsic value.
+    pub const TIME_VALUE: &str = "Time value";
+    /// Open interest counted in lots.
+    pub const OI_IN_LOTS: &str = "OI in lots";
+    /// Open interest counted in units.
+    pub const OI_IN_QUANTITY: &str = "OI in quantity";
+    /// A click on a price adds a bought leg.
+    pub const CLICK_ADDS_BUY: &str = "Click buys";
+    /// A click on a price adds a sold leg.
+    pub const CLICK_ADDS_SELL: &str = "Click sells";
+    /// The Greeks are for one unit of the underlying.
+    pub const PER_UNIT: &str = "per unit";
+    /// The Greeks are for every leg together, lots and lot size included.
+    pub const PER_POSITION: &str = "per position";
+    /// Theta's unit.
+    pub const PER_DAY: &str = "per day";
+    /// Vega's unit.
+    pub const PER_IV_POINT: &str = "per IV point";
+    /// What the option chain shows.
+    pub const CHAIN_DETAIL: &str = "Demo: priced with the core's Black-76 on the synthetic \
+        future from put-call parity. Greeks are per unit: theta per day, vega per IV point. \
+        Click a price to add a leg to the basket.";
+    /// Why a later expiry shows no open interest and cannot be placed.
+    pub const LATER_EXPIRY_NOTE: &str = "Later expiries are priced for looking at and for \
+        payoffs. The Demo account trades only the nearest, and the made-up open interest \
+        covers only that one.";
+    /// How the heatmap is shaded.
+    pub const HEATMAP_SHADING: &str = "Each column is shaded from its own lowest to its \
+        highest value.";
+    /// A leg went into the basket.
+    pub const LEG_ADDED: &str = "Added to the basket.";
+    /// The basket is full.
+    pub const BASKET_FULL: &str = "The basket holds up to 20 legs.";
+
+    /// A bought leg.
+    pub const BUY: &str = "Buy";
+    /// A sold leg.
+    pub const SELL: &str = "Sell";
+    /// The future, as a leg.
+    pub const FUT: &str = "FUT";
+    /// Every leg's lots are taken this many times.
+    pub const MULTIPLIER: &str = "Multiplier";
+    /// Places every leg of the basket.
+    pub const PLACE_BASKET: &str = "Place basket";
+    /// Empties the basket.
+    pub const CLEAR_BASKET: &str = "Clear basket";
+    /// Takes a leg out of the basket.
+    pub const REMOVE_LEG: &str = "Remove leg";
+    /// The basket's legs.
+    pub const LEGS: &str = "Legs";
+    /// Premium paid less premium received, at market.
+    pub const NET_PREMIUM: &str = "Net premium";
+    /// Premium is paid.
+    pub const DEBIT: &str = "Debit";
+    /// Premium is received.
+    pub const CREDIT: &str = "Credit";
+    /// Every leg is placed at the market price.
+    pub const AT_MARKET: &str = "At market";
+    /// The basket's empty state.
+    pub const EMPTY_BASKET: &str = "The basket is empty";
+    /// How to fill it.
+    pub const EMPTY_BASKET_DETAIL: &str = "Click a price in the option chain, or add a \
+        strategy from the strategy builder.";
+    /// What the basket does.
+    pub const BASKET_DETAIL: &str = "Demo: each leg is placed at market as its own order \
+        through the Demo order gate. Only the nearest expiry trades. The basket is kept for \
+        this run of the desk and is not saved.";
+    /// A basket with nothing in it was not placed.
+    pub const BASKET_EMPTY_REFUSED: &str = "The basket is empty, so nothing was placed.";
+    /// A basket with a leg on a later expiry was not placed.
+    pub const BASKET_LATER_EXPIRY: &str = "A leg is on a later expiry, which the Demo \
+        account does not trade, so nothing was placed.";
+    /// A basket with a leg over the lots limit was not placed.
+    pub const BASKET_TOO_MANY_LOTS: &str = "A leg's lots times the multiplier are more than \
+        one order may carry, so nothing was placed.";
+    /// The gate refused a leg part way through.
+    pub const BASKET_STOPPED: &str = "The Demo order gate refused a leg, so the legs after \
+        it were not sent.";
+    /// Before the count of legs sent: "Legs sent: 3 of 3".
+    pub const LEGS_SENT: &str = "Legs sent";
+
+    /// The payoff when the first leg expires.
+    pub const AT_EXPIRY: &str = "At expiry";
+    /// The day the second payoff line is priced on.
+    pub const TARGET_DAY: &str = "Target day";
+    /// A change to every leg's IV, in points.
+    pub const IV_CHANGE: &str = "IV change";
+    /// The unit of an IV change.
+    pub const POINTS: &str = "points";
+    /// Where the payoff crosses zero.
+    pub const BREAKEVENS: &str = "Breakevens";
+    /// The payoff never crosses zero.
+    pub const NO_BREAKEVEN: &str = "None";
+    /// The most the legs can make at expiry.
+    pub const MAX_PROFIT: &str = "Max profit";
+    /// The most the legs can lose at expiry.
+    pub const MAX_LOSS: &str = "Max loss";
+    /// A profit or loss with no bound.
+    pub const UNLIMITED: &str = "Unlimited";
+    /// The chance the legs end in profit at expiry.
+    pub const POP: &str = "Probability of profit";
+    /// The Greeks of every leg together.
+    pub const NET_GREEKS: &str = "Net Greeks";
+    /// The payoff's x axis.
+    pub const FUTURE_AT_EXPIRY: &str = "Future at expiry";
+    /// The payoff's empty state.
+    pub const EMPTY_PAYOFF: &str = "No legs to price";
+    /// How to fill it.
+    pub const EMPTY_PAYOFF_DETAIL: &str = "Add legs to the basket from the option chain or \
+        the strategy builder.";
+    /// What the payoff shows.
+    pub const PAYOFF_DETAIL: &str = "At expiry of the first leg to expire, and on the target \
+        day priced with the core's Black-76. Probability of profit is at the market rate, on \
+        the nearest expiry's forward and at-the-money IV. Net Greeks are for every leg \
+        together: theta per day, vega per IV point.";
+    /// A leg had no IV, so the nearest strike's was used.
+    pub const NEAREST_IV_NOTE: &str = "A leg's strike has no IV, so its price before expiry \
+        uses the nearest strike's IV on the same side.";
+
+    /// Strategies for a rising market.
+    pub const BULLISH: &str = "Bullish";
+    /// Strategies for a falling market.
+    pub const BEARISH: &str = "Bearish";
+    /// Strategies for a market that stays put.
+    pub const NEUTRAL: &str = "Neutral";
+    /// Strategies for a large move either way.
+    pub const OTHERS: &str = "Others";
+    /// Buy a call, sell a higher call.
+    pub const BULL_CALL_SPREAD: &str = "Bull call spread";
+    /// Sell a put, buy a lower put.
+    pub const BULL_PUT_SPREAD: &str = "Bull put spread";
+    /// Buy a put, sell a lower put.
+    pub const BEAR_PUT_SPREAD: &str = "Bear put spread";
+    /// Sell a call, buy a higher call.
+    pub const BEAR_CALL_SPREAD: &str = "Bear call spread";
+    /// Sell the at-the-money call and put.
+    pub const SHORT_STRADDLE: &str = "Short straddle";
+    /// Sell an out-of-the-money call and put.
+    pub const SHORT_STRANGLE: &str = "Short strangle";
+    /// A short strangle with bought wings.
+    pub const IRON_CONDOR: &str = "Iron condor";
+    /// Buy the at-the-money call and put.
+    pub const LONG_STRADDLE: &str = "Long straddle";
+    /// Buy an out-of-the-money call and put.
+    pub const LONG_STRANGLE: &str = "Long strangle";
+    /// Buy a lower and a higher call, sell two at the money.
+    pub const LONG_CALL_BUTTERFLY: &str = "Long call butterfly";
+    /// Puts a strategy's legs in the basket.
+    pub const ADD_TO_BASKET: &str = "Add to basket";
+    /// The strikes between a strategy's legs.
+    pub const STRIKE_GAP: &str = "Strikes apart";
+    /// What the strategy builder does.
+    pub const STRATEGY_DETAIL: &str = "Legs are built around the at-the-money strike of the \
+        chosen expiry. Nothing is placed here: Add to basket puts the legs in the basket.";
+
+    /// Profit and loss for the day, by position.
+    pub const BY_POSITION: &str = "By position";
+    /// Positions in profit.
+    pub const WINNERS: &str = "Winners";
+    /// Positions in loss.
+    pub const LOSERS: &str = "Losers";
+    /// The position that made the most.
+    pub const BEST_POSITION: &str = "Best position";
+    /// The position that lost the most.
+    pub const WORST_POSITION: &str = "Worst position";
+    /// The day's highest P&L.
+    pub const DAY_HIGH_PNL: &str = "Day's high";
+    /// The day's lowest P&L.
+    pub const DAY_LOW_PNL: &str = "Day's low";
+    /// Orders that filled.
+    pub const ORDERS_FILLED: &str = "Orders filled";
+    /// Orders that were refused.
+    pub const ORDERS_REFUSED: &str = "Orders refused";
+    /// The value of every fill.
+    pub const TURNOVER: &str = "Turnover";
+    /// What the P&L dashboard shows.
+    pub const PNL_DASHBOARD_DETAIL: &str = "Demo: the day's P&L on the Demo book, marked at \
+        the made-up prices. Demo keeps one session, so there is no calendar of past days.";
 }
 
 /// What a scan condition measures, as the desk names it.
@@ -2080,6 +2287,168 @@ mod tests {
         assert!(desk::ASSISTANT_COMING.contains("Studio"));
         assert!(desk::ASSISTANT_COMING_DETAIL.contains("no answers are made up"));
         for word in [desk::TURN_ON, desk::TURN_OFF, desk::PAUSE, desk::RESUME] {
+            for &value in Mode::ALL {
+                assert_ne!(word, mode(value));
+            }
+        }
+    }
+
+    #[test]
+    fn options_tools_words_read_as_one_set() {
+        let labels = [
+            desk::GROUP_TOOLS,
+            desk::WIDGET_BASKET,
+            desk::WIDGET_PAYOFF,
+            desk::WIDGET_STRATEGY_BUILDER,
+            desk::WIDGET_PNL_DASHBOARD,
+            desk::CHAIN_TABLE,
+            desk::GREEKS_HEATMAP,
+            desk::GREEKS,
+            desk::GAMMA,
+            desk::THETA,
+            desk::VEGA,
+            desk::INTRINSIC,
+            desk::TIME_VALUE,
+            desk::OI_IN_LOTS,
+            desk::OI_IN_QUANTITY,
+            desk::CLICK_ADDS_BUY,
+            desk::CLICK_ADDS_SELL,
+            desk::PER_UNIT,
+            desk::PER_POSITION,
+            desk::PER_DAY,
+            desk::PER_IV_POINT,
+            desk::BUY,
+            desk::SELL,
+            desk::FUT,
+            desk::MULTIPLIER,
+            desk::PLACE_BASKET,
+            desk::CLEAR_BASKET,
+            desk::REMOVE_LEG,
+            desk::LEGS,
+            desk::NET_PREMIUM,
+            desk::DEBIT,
+            desk::CREDIT,
+            desk::AT_MARKET,
+            desk::EMPTY_BASKET,
+            desk::LEGS_SENT,
+            desk::AT_EXPIRY,
+            desk::TARGET_DAY,
+            desk::IV_CHANGE,
+            desk::POINTS,
+            desk::BREAKEVENS,
+            desk::NO_BREAKEVEN,
+            desk::MAX_PROFIT,
+            desk::MAX_LOSS,
+            desk::UNLIMITED,
+            desk::POP,
+            desk::NET_GREEKS,
+            desk::FUTURE_AT_EXPIRY,
+            desk::EMPTY_PAYOFF,
+            desk::BULLISH,
+            desk::BEARISH,
+            desk::NEUTRAL,
+            desk::OTHERS,
+            desk::BULL_CALL_SPREAD,
+            desk::BULL_PUT_SPREAD,
+            desk::BEAR_PUT_SPREAD,
+            desk::BEAR_CALL_SPREAD,
+            desk::SHORT_STRADDLE,
+            desk::SHORT_STRANGLE,
+            desk::IRON_CONDOR,
+            desk::LONG_STRADDLE,
+            desk::LONG_STRANGLE,
+            desk::LONG_CALL_BUTTERFLY,
+            desk::ADD_TO_BASKET,
+            desk::STRIKE_GAP,
+            desk::BY_POSITION,
+            desk::WINNERS,
+            desk::LOSERS,
+            desk::BEST_POSITION,
+            desk::WORST_POSITION,
+            desk::DAY_HIGH_PNL,
+            desk::DAY_LOW_PNL,
+            desk::ORDERS_FILLED,
+            desk::ORDERS_REFUSED,
+            desk::TURNOVER,
+        ];
+        let sentences = [
+            desk::CHAIN_DETAIL,
+            desk::LATER_EXPIRY_NOTE,
+            desk::HEATMAP_SHADING,
+            desk::LEG_ADDED,
+            desk::BASKET_FULL,
+            desk::EMPTY_BASKET_DETAIL,
+            desk::BASKET_DETAIL,
+            desk::BASKET_EMPTY_REFUSED,
+            desk::BASKET_LATER_EXPIRY,
+            desk::BASKET_TOO_MANY_LOTS,
+            desk::BASKET_STOPPED,
+            desk::EMPTY_PAYOFF_DETAIL,
+            desk::PAYOFF_DETAIL,
+            desk::NEAREST_IV_NOTE,
+            desk::STRATEGY_DETAIL,
+            desk::PNL_DASHBOARD_DETAIL,
+        ];
+        for word in labels.iter().chain(sentences.iter()) {
+            assert!(!word.is_empty());
+            assert_eq!(*word, word.trim());
+            assert!(!word.contains("  "), "{word}");
+            for american in ["color", "center", "behavior", "canceled", "gray"] {
+                assert!(!word.to_lowercase().contains(american), "{word}");
+            }
+        }
+        for label in labels {
+            assert!(!label.ends_with('.'), "{label}");
+        }
+        for sentence in sentences {
+            assert!(sentence.ends_with('.'), "{sentence}");
+        }
+        // The five groups, the four outlooks and the ten strategies have
+        // distinct names.
+        for names in [
+            &[
+                desk::GROUP_TRADING,
+                desk::GROUP_TRACKING,
+                desk::GROUP_UTILITIES,
+                desk::GROUP_CONTROL,
+                desk::GROUP_TOOLS,
+            ][..],
+            &[desk::BULLISH, desk::BEARISH, desk::NEUTRAL, desk::OTHERS],
+            &[
+                desk::BULL_CALL_SPREAD,
+                desk::BULL_PUT_SPREAD,
+                desk::BEAR_PUT_SPREAD,
+                desk::BEAR_CALL_SPREAD,
+                desk::SHORT_STRADDLE,
+                desk::SHORT_STRANGLE,
+                desk::IRON_CONDOR,
+                desk::LONG_STRADDLE,
+                desk::LONG_STRANGLE,
+                desk::LONG_CALL_BUTTERFLY,
+            ],
+        ] {
+            assert!(
+                names
+                    .iter()
+                    .enumerate()
+                    .all(|(i, a)| !names[i + 1..].contains(a))
+            );
+        }
+        // The basket's refusals say nothing went; the tools say which unit
+        // their Greeks are in and that the strategy builder places nothing.
+        for word in [
+            desk::BASKET_EMPTY_REFUSED,
+            desk::BASKET_LATER_EXPIRY,
+            desk::BASKET_TOO_MANY_LOTS,
+        ] {
+            assert!(word.ends_with("nothing was placed."), "{word}");
+        }
+        assert!(desk::BASKET_DETAIL.contains("Demo order gate"));
+        assert!(desk::CHAIN_DETAIL.contains("per unit"));
+        assert!(desk::PAYOFF_DETAIL.contains("every leg together"));
+        assert!(desk::STRATEGY_DETAIL.contains("Nothing is placed here"));
+        assert!(desk::PNL_DASHBOARD_DETAIL.starts_with("Demo"));
+        for word in [desk::BUY, desk::SELL, desk::PLACE_BASKET] {
             for &value in Mode::ALL {
                 assert_ne!(word, mode(value));
             }

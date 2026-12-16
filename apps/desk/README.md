@@ -4,8 +4,9 @@ FlintTrade's native desk, built with GPUI and GPUI Kit, all in Demo. Phase 6
 built the window, the top bar, the dock and the first panels; Phase 7 adds
 layout templates, saved layouts, the widgets panel, link colours, the Scalper
 widget with its hotkeys, sounds, the open interest, straddle and depth
-widgets, and the tracking widgets: positions, orders, watchlists with scan
-views, the heatmap and news. It grew out of the Phase 0 spike in
+widgets, the tracking widgets (positions, orders, watchlists with scan
+views, the heatmap and news), and the options tools: the full option chain,
+the basket, the payoff, the strategy builder and the P&L dashboard. It grew out of the Phase 0 spike in
 `apps/desk-spike`, which stays as it was.
 
 One window holds, inside a dock layout:
@@ -21,9 +22,14 @@ One window holds, inside a dock layout:
   or sideways scroll), zoom (scroll), and trend-line and horizontal-line
   drawings. **Latest** jumps back to the newest candle. It shows the made-up
   future, or the at-the-money call or put.
-- **Option chain:** 41 strikes repriced on every tick from the made-up
-  future with `flinttrade-core`'s Black-76, with the at-the-money strike
-  marked.
+- **Option chain:** the strikes around the money on four expiries, priced
+  by `flinttrade-core`'s Black-76 on the synthetic future, with IV, the
+  Greeks, open interest, an IV smile and a Greeks heatmap. Clicking a price
+  adds a leg to the basket. See [Option chain and tools](#option-chain-and-tools).
+- **Basket, Payoff, Strategy builder and P&L dashboard:** the legs to place
+  together, their payoff at expiry and before it, ten ready-made strategies
+  built around the money, and the day's P&L by position and through the
+  session. See [Option chain and tools](#option-chain-and-tools).
 - **Scalper:** the call, the future and the put side by side, each with its
   own chart, and a two-sided order panel. See [Scalper](#scalper).
 - **Open interest, Straddle and Depth:** open interest by strike with PCR,
@@ -246,10 +252,11 @@ templates, each with the widgets it opens.
 
 - **Scalper Zone:** the Scalper, with positions, orders, the option chain
   and safety as tabs beside it.
-- **Volatility Trading:** a chart and the straddle above open interest and
-  positions, with the option chain and watchlists beside them.
-- **Classic:** a chart, positions, orders and safety, and the option chain
-  side by side.
+- **Volatility Trading:** a chart, the straddle and the strategy builder
+  above open interest and positions, with the option chain, the basket, the
+  payoff and watchlists beside them.
+- **Classic:** a chart; positions, orders, the P&L dashboard and safety;
+  and the option chain, the basket and watchlists, side by side.
 - **Watchlist Driven:** watchlists and automation beside a larger chart,
   with positions and orders as tabs.
 - **Market Watch:** a larger chart beside the straddle and open interest.
@@ -258,12 +265,13 @@ templates, each with the widgets it opens.
 template; **Remove layout** removes it (removing the
 only one leaves an empty layout and the picker). Switching layouts plays the tab sound.
 
-The **Widgets** menu adds a widget to the layout shown, in four groups:
+The **Widgets** menu adds a widget to the layout shown, in five groups:
 
 - **Trading:** Chart, Option chain, Scalper, Open interest, Straddle, Depth
 - **Tracking:** Positions, Orders, Watchlists, News, Heatmap
 - **Utilities:** Assistant, Pomodoro, Calculator, Video
 - **Control:** Safety, Automation
+- **Tools:** Basket, Payoff, Strategy builder, P&L dashboard
 
 Every widget is built. A layout saved with a placeholder for a widget that
 was not built then (the calculator, open interest, positions and the like,
@@ -278,7 +286,8 @@ follow the same instrument: choose the call in one chart and every other
 chart of that colour shows the call too. A new widget takes the default
 link colour from Settings > Appearance. Pomodoro, the calculator and video
 have no instrument and no link, and neither do safety and automation, which
-cover the whole account. The assistant keeps its colour for when it can
+cover the whole account, nor the basket, the payoff, the strategy builder
+and the P&L dashboard, which work on the one basket and the whole account. The assistant keeps its colour for when it can
 answer. Depth follows its colour's instrument as the
 chart does, and its FUT, ATM CE and ATM PE buttons set it for the colour.
 The option chain, open interest and the straddle read the one made-up
@@ -322,6 +331,55 @@ its en-IN formatter. Each keeps its view and settings in the saved layout.
   quantity drawn as a bar, the total bid and ask quantity with each side's
   share, the spread, and the day's open, high, low and previous close.
 
+## Option chain and tools
+
+The chain, the basket, the payoff and the strategy builder share one rate,
+6.5% in Demo (standing in for the 91-day Treasury bill), and one rule for
+units: the chain shows the Greeks per unit (theta per day, vega per IV
+point), and the payoff and the strategy builder show them per position
+(lots × lot size), each labelled. Every figure comes from `flinttrade-core`.
+
+- **Option chain.** Views: **Table** (calls on the left, mirrored, puts on
+  the right: LTP, change %, IV, the four Greeks when **Greeks** is on, time
+  value, intrinsic value, OI and its change, in lots or quantity), **IV
+  smile** (call and put IV by strike with the synthetic future marked) and
+  **Greeks heatmap** (each Greek shaded within its own column). The
+  at-the-money row is marked and in-the-money cells shaded. **−** and **+**
+  set the strikes either side (3 to 20, default 10). Four expiries, three
+  Demo sessions apart: each is priced by Black-76 on its own forward, the synthetic future from
+  put-call parity (`forward::from_put_call_parity`), with IVs from the
+  core's solver; a strike with no IV says **No IV**, never a made-up figure.
+  Only the nearest expiry trades in Demo, so open interest and the day's
+  change show there, and the later ones are for looking and for payoffs.
+  Clicking a price adds a buy (or, with **Click sells**, a sell) leg to the
+  basket. The view, the Greeks toggle, the OI unit, the strikes and the
+  expiry are saved with the layout.
+- **Basket.** Each leg's side, CE, PE or FUT, strike, expiry and lots can be
+  changed in place, with a multiplier for every leg and the net premium as
+  a credit or a debit. **Place basket** sends the legs in order, each as its
+  own Demo order through the order gate, and stops at the first refusal
+  (the kill switch, the MTM breaker or any other reason the gate gives), so
+  nothing is placed behind a refusal. A basket with a later-expiry option
+  or a leg over 500 lots is refused whole. The basket lives in memory and
+  is cleared once every leg is sent.
+- **Payoff.** The basket's payoff at the first expiry and on a chosen day
+  before it (with an IV shift of ±20 points), the breakevens, the maximum
+  profit and loss (bounded where they are bounded: a long put's profit stops
+  at the strike less the premium), the probability of profit at the market
+  rate, and the net Greeks. It uses the core's `options::horizon`, which
+  also handles legs on later expiries (a calendar's far leg is valued at
+  Black-76 with the time it has left).
+- **Strategy builder.** Ten strategies in four outlooks (Bullish: bull call
+  spread, bull put spread; Bearish: bear put spread, bear call spread;
+  Neutral: short straddle, short strangle, iron condor; Others: long
+  straddle, long strangle, long call butterfly), built around the money on the
+  chosen expiry with a chosen gap between strikes and lots, with their
+  payoff and Greeks before **Add to basket**.
+- **P&L dashboard.** The Demo account's day P&L, realised and unrealised,
+  each position's day P&L as bars with the winners and losers, the best and
+  worst, the session's P&L track with its high and low, and this session's
+  filled and refused orders and turnover. Demo keeps one session, so there
+  is no calendar of past days.
 
 ## Tracking widgets
 

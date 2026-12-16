@@ -41,9 +41,7 @@ use crate::{
     lock::{DeskLock, LockScreen},
     logbook,
     look::Appearance,
-    panels::{
-        WidgetHandles, built_widget, chain::ChainPanel, chart::ChartPanel, scalper::ScalperPanel,
-    },
+    panels::{WidgetHandles, built_widget, chart::ChartPanel, scalper::ScalperPanel},
     settings::LAYOUT_VERSION,
     sound::Cue,
     top_bar::TopBarView,
@@ -331,9 +329,6 @@ impl Workspace {
             WidgetKind::Chart => panel_handle(
                 cx.new(|cx| ChartPanel::new(m, a, ln, sv, st, continuous, None, link, cx)),
             ),
-            WidgetKind::OptionChain => {
-                panel_handle(cx.new(|cx| ChainPanel::new(m, a, sv, None, link, window, cx)))
-            }
             WidgetKind::Scalper => panel_handle(cx.new(|cx| {
                 ScalperPanel::new(m, acc, a, sv, st, continuous, None, link, window, cx)
             })),
@@ -345,6 +340,7 @@ impl Workspace {
                     links: ln,
                     watch: d.watch.clone(),
                     videos: d.videos.clone(),
+                    basket: d.basket.clone(),
                     save: sv,
                 };
                 return built_widget(kind, &handles, None, link, cx);

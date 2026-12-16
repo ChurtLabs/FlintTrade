@@ -22,6 +22,11 @@
 //! - [`payoff`] gives the exact payoff at expiry of a multi-leg position, its
 //!   maximum profit and loss (which may be unbounded), its breakevens and its
 //!   probability of profit.
+//! - [`horizon`] looks at a position whose legs may expire on different days
+//!   on a chosen day: its profit or loss and Greeks at any price and time,
+//!   and at the first expiry its maximum profit and loss (bounded where they
+//!   are), breakevens and probability of profit, exact when every leg
+//!   expires then.
 //! - [`chain`] holds the screener's option-chain analytics: OI positioning,
 //!   the IV smile and term structure, straddle simulations, the futures
 //!   basis, gamma density and portfolio aggregates.
@@ -52,6 +57,7 @@ pub mod black_scholes;
 pub mod chain;
 pub mod expiry;
 pub mod forward;
+pub mod horizon;
 pub mod implied;
 pub mod normal;
 pub mod oi;

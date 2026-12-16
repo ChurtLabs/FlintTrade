@@ -47,9 +47,14 @@ const WALK_VOL: f64 = 0.14;
 const SECONDS_PER_YEAR: f64 = 252.0 * SESSION_SECONDS as f64;
 /// The chain expires at the close of every third session.
 pub const SESSIONS_PER_EXPIRY: u64 = 3;
-/// The made-up market's risk-free rate. The forward is the future itself,
-/// so the rate only discounts; Demo leaves it at nothing.
-pub const DEMO_RATE: f64 = 0.0;
+/// The made-up market's risk-free rate: 6.5% a year, standing in for the
+/// 91-day Treasury bill yield. The chain that trades now is priced on the
+/// future itself, so there the rate only discounts; a later expiry's
+/// forward is the future carried at the rate to that expiry.
+pub const DEMO_RATE: f64 = 0.065;
+/// Expiries the option chain lists: the one that trades now and the next
+/// ones, each [`SESSIONS_PER_EXPIRY`] sessions after the one before.
+pub const EXPIRIES: usize = 4;
 
 fn hm(hour: u8, minute: u8) -> Time {
     Time::from_hms(hour, minute, 0).unwrap_or(Time::MIDNIGHT)
@@ -393,6 +398,69 @@ impl Feed {
         }
     }
 
+    /// The chain's expiries, nearest first: the one that trades now
+    /// ([`Self::expiry`]) and the next ones, [`EXPIRIES`] in all. Only the
+    /// first trades on the Demo account; the others are priced for looking
+    /// at and for payoffs.
+    #[must_use]
+    pub fn expiries(&self) -> Vec<IstDateTime> {
+        let mut out = Vec::with_capacity(EXPIRIES);
+        let mut date = self.expiry.date();
+        out.push(self.expiry);
+        while out.len() < EXPIRIES {
+            for _ in 0..SESSIONS_PER_EXPIRY {
+                date = next_weekday(date);
+            }
+            out.push(IstDateTime::new(date, close_time()));
+        }
+        out
+    }
+
+    /// The forward for `expiry`: the made-up future carried at the rate
+    /// from the expiry that trades now to that one (cost of carry, with no
+    /// dividend yield). The future itself for the expiry that trades now.
+    #[must_use]
+    pub fn forward_for(&self, expiry: IstDateTime) -> f64 {
+        let now = self.now();
+        let carry = years_to_expiry(now, expiry) - years_to_expiry(now, self.expiry);
+        self.ltp * (self.rate.rate() * carry).exp()
+    }
+
+    /// The chain for `expiry`, lowest strike first: the one that trades now
+    /// as repriced on every tick, or a later one priced the same way, with
+    /// the core's Black-76 on its own forward, and no open interest (the
+    /// made-up open interest covers only the expiry that trades now).
+    #[must_use]
+    pub fn chain_at(&self, expiry: IstDateTime) -> Vec<Row> {
+        if expiry == self.expiry {
+            return self.chain.clone();
+        }
+        let forward = self.forward_for(expiry);
+        let years = years_to_expiry(self.now(), expiry);
+        self.chain
+            .iter()
+            .map(|row| {
+                let iv = smile(forward, row.strike);
+                let terms = (forward, row.strike, years, iv);
+                Row {
+                    strike: row.strike,
+                    call: quote(OptionKind::Call, terms, self.rate, 0),
+                    put: quote(OptionKind::Put, terms, self.rate, 0),
+                }
+            })
+            .collect()
+    }
+
+    /// The made-up price of an option of `kind` at `strike` on `expiry`,
+    /// now, on the 0.05 step.
+    #[must_use]
+    pub fn option_price_at(&self, kind: OptionKind, strike: f64, expiry: IstDateTime) -> f64 {
+        let forward = self.forward_for(expiry);
+        let years = years_to_expiry(self.now(), expiry);
+        let iv = smile(forward, strike);
+        quote(kind, (forward, strike, years, iv), self.rate, 0).ltp
+    }
+
     /// The made-up price of `instrument` now, on the 0.05 step.
     #[must_use]
     pub fn price(&self, instrument: Instrument) -> f64 {
@@ -613,13 +681,16 @@ mod tests {
     #[::core::prelude::v1::test]
     fn the_chain_keeps_put_call_parity_and_delta() {
         let feed = Feed::new(5, monday());
-        // Undiscounted: call - put = forward - strike, up to the tick rounding.
+        let years = years_to_expiry(feed.now(), feed.expiry);
+        let discount = (-DEMO_RATE * years).exp();
+        // call - put = (forward - strike) discounted, up to the tick rounding.
         for row in &feed.chain {
-            let parity = row.call.ltp - row.put.ltp - (feed.ltp - row.strike);
+            let parity = row.call.ltp - row.put.ltp - discount * (feed.ltp - row.strike);
             if row.call.ltp > TICK && row.put.ltp > TICK {
                 assert!(parity.abs() <= TICK + 1e-9, "{} {parity}", row.strike);
             }
-            assert!((row.call.delta - row.put.delta - 1.0).abs() < 1e-9);
+            // Black-76 deltas are discounted too.
+            assert!((row.call.delta - row.put.delta - discount).abs() < 1e-9);
             assert!(row.call.delta > 0.0 && row.call.delta < 1.0);
         }
         let atm = feed
@@ -806,6 +877,50 @@ mod tests {
             let _ = rng.next_u64();
         }
         assert_eq!(ltp.to_bits(), feed.ltp.to_bits());
+    }
+
+    #[::core::prelude::v1::test]
+    fn later_expiries_are_priced_on_the_carried_future() {
+        let feed = Feed::new(5, monday());
+        let expiries = feed.expiries();
+        assert_eq!(expiries.len(), EXPIRIES);
+        assert_eq!(expiries[0], feed.expiry);
+        // Tuesday's expiry, then every third weekday after it.
+        let dates: Vec<Date> = expiries.iter().map(|e| e.date()).collect();
+        let day = |d: u8| Date::from_calendar_date(2026, Month::December, d).expect("date");
+        assert_eq!(dates, vec![day(15), day(18), day(23), day(28)]);
+        assert!(expiries.iter().all(|e| e.time() == close_time()));
+        // The chain that trades now is the repriced one, on the future.
+        assert_eq!(feed.chain_at(feed.expiry), feed.chain);
+        assert!((feed.forward_for(feed.expiry) - feed.ltp).abs() < 1e-9);
+        // A later one carries the future at the rate: F e^(r (T2 - T1)).
+        let later = expiries[2];
+        let now = feed.now();
+        let carry = years_to_expiry(now, later) - years_to_expiry(now, feed.expiry);
+        let forward = feed.forward_for(later);
+        assert!((forward - feed.ltp * (DEMO_RATE * carry).exp()).abs() < 1e-9);
+        assert!(forward > feed.ltp);
+        let chain = feed.chain_at(later);
+        let discount = (-DEMO_RATE * years_to_expiry(now, later)).exp();
+        for (row, near) in chain.iter().zip(&feed.chain) {
+            assert_eq!(row.strike, near.strike);
+            assert_eq!((row.call.oi, row.put.oi), (0, 0));
+            // A call on a later expiry is worth at least the near one (more
+            // time, a higher forward), and parity holds on the carried
+            // forward. A deep put can be worth less later: its strike is
+            // discounted for longer.
+            assert!(row.call.ltp >= near.call.ltp);
+            if row.call.ltp > TICK && row.put.ltp > TICK {
+                let parity = row.call.ltp - row.put.ltp - discount * (forward - row.strike);
+                assert!(parity.abs() <= TICK + 1e-9, "{} {parity}", row.strike);
+            }
+            let k = row.strike;
+            assert_eq!(
+                feed.option_price_at(OptionKind::Call, k, later),
+                row.call.ltp
+            );
+            assert_eq!(feed.option_price_at(OptionKind::Put, k, later), row.put.ltp);
+        }
     }
 
     #[::core::prelude::v1::test]

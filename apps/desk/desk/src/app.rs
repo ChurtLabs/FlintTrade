@@ -27,6 +27,7 @@ use gpui_kit::component::dock::{PanelInfo, panel_handle, register_panel};
 use gpui_kit::*;
 
 use crate::{
+    basket::BasketStore,
     demo::MODE,
     gpu::GpuCheck,
     instrument::{LinkBus, Links},
@@ -38,7 +39,6 @@ use crate::{
     order_gate::{self, Account},
     panels::{
         SaveRequest, WidgetHandles, built_widget,
-        chain::{self, ChainPanel},
         chart::{self, ChartPanel},
         coming::{self, ComingPanel},
         scalper::{self, ScalperPanel},
@@ -89,6 +89,8 @@ pub struct Desk {
     pub watch: Entity<WatchStore>,
     /// The saved videos, kept in their own file beside the layout.
     pub videos: Entity<VideoStore>,
+    /// The basket the options tools share, kept in memory for this run.
+    pub basket: Entity<BasketStore>,
     /// What each link colour follows.
     pub links: Entity<LinkBus>,
     /// The look and the day's result.
@@ -178,6 +180,7 @@ impl Desk {
         let account = cx.new(|_| Account::default());
         let watch = cx.new(|_| WatchStore::new(&options.layout));
         let videos = cx.new(|_| VideoStore::new(&options.layout));
+        let basket = cx.new(|_| BasketStore::default());
         let links = cx.new(|_| LinkBus {
             links: Links::default(),
         });
@@ -270,6 +273,7 @@ impl Desk {
             account,
             watch,
             videos,
+            basket,
             links,
             appearance,
             desk_lock,
@@ -562,6 +566,7 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
     let continuous = d.options.continuous || d.options.bench.is_some();
     let watch = d.watch.clone();
     let videos = d.videos.clone();
+    let basket = d.basket.clone();
     let (m, a, st, sv, acc, ln) = (
         d.market.clone(),
         d.appearance.clone(),
@@ -585,15 +590,6 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
                     ChartPanel::new(m, a, ln, sv, st, continuous, saved.as_ref(), link, cx)
                 }),
             )
-        });
-    }
-    {
-        let (m, a, sv) = (m.clone(), a.clone(), sv.clone());
-        register_panel(cx, chain::NAME, move |bcx, window, cx| {
-            let saved = saved_of(&bcx.state().info);
-            let link = a.read(cx).look.link_colour;
-            let (m, a, sv) = (m.clone(), a.clone(), sv.clone());
-            panel_handle(cx.new(|cx| ChainPanel::new(m, a, sv, saved.as_ref(), link, window, cx)))
         });
     }
     // The scalper, and the order panel it replaced, which a layout saved
@@ -627,9 +623,11 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
         links: ln,
         watch,
         videos,
+        basket,
         save: sv,
     };
     for kind in [
+        WidgetKind::OptionChain,
         WidgetKind::OpenInterest,
         WidgetKind::Straddle,
         WidgetKind::Depth,
@@ -644,6 +642,10 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
         WidgetKind::Video,
         WidgetKind::Safety,
         WidgetKind::Automation,
+        WidgetKind::Basket,
+        WidgetKind::Payoff,
+        WidgetKind::StrategyBuilder,
+        WidgetKind::PnlDashboard,
     ] {
         let handles = handles.clone();
         register_panel(cx, kind.panel_name(), move |bcx, _, cx| {

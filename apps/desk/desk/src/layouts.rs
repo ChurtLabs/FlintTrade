@@ -160,7 +160,7 @@ impl Template {
                         vec![
                             Node::Pane {
                                 weight: 51.1186,
-                                widgets: vec![W::Chart, W::Straddle],
+                                widgets: vec![W::Chart, W::Straddle, W::StrategyBuilder],
                                 selected: 1,
                             },
                             split(
@@ -172,15 +172,21 @@ impl Template {
                             ),
                         ],
                     ),
-                    pane(36.9591, &[W::OptionChain, W::Watchlists]),
+                    pane(
+                        36.9591,
+                        &[W::OptionChain, W::Basket, W::Payoff, W::Watchlists],
+                    ),
                 ],
             ),
             Self::Classic => split(
                 100.0,
                 vec![
                     pane(51.6432, &[W::Chart]),
-                    pane(23.3568, &[W::Positions, W::Orders, W::Safety]),
-                    pane(25.0, &[W::OptionChain, W::Watchlists]),
+                    pane(
+                        23.3568,
+                        &[W::Positions, W::Orders, W::PnlDashboard, W::Safety],
+                    ),
+                    pane(25.0, &[W::OptionChain, W::Basket, W::Watchlists]),
                 ],
             ),
             Self::Watchlist => split(
@@ -520,14 +526,29 @@ mod tests {
             vec![
                 W::Chart,
                 W::Straddle,
+                W::StrategyBuilder,
                 W::OpenInterest,
                 W::Positions,
                 W::Orders,
                 W::OptionChain,
+                W::Basket,
+                W::Payoff,
                 W::Watchlists
             ]
         );
-        assert_eq!(Template::Classic.tree().widgets().len(), 6);
+        assert_eq!(
+            Template::Classic.tree().widgets(),
+            vec![
+                W::Chart,
+                W::Positions,
+                W::Orders,
+                W::PnlDashboard,
+                W::Safety,
+                W::OptionChain,
+                W::Basket,
+                W::Watchlists
+            ]
+        );
         assert_eq!(
             Template::Watchlist.tree().widgets()[..2],
             [W::Watchlists, W::Automation]
@@ -610,6 +631,10 @@ mod tests {
             WidgetKind::Video,
             WidgetKind::Safety,
             WidgetKind::Automation,
+            WidgetKind::Basket,
+            WidgetKind::Payoff,
+            WidgetKind::StrategyBuilder,
+            WidgetKind::PnlDashboard,
         ] {
             let state = widget_state(kind, LinkColour::Blue);
             assert_eq!(state.panel_name, kind.panel_name());

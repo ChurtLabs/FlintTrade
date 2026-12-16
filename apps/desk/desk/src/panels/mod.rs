@@ -3,6 +3,7 @@
 
 pub mod assistant;
 pub mod automation;
+pub mod basket;
 pub mod calculator;
 pub mod chain;
 pub mod chart;
@@ -12,32 +13,38 @@ pub mod heatmap;
 pub mod news;
 pub mod open_interest;
 pub mod orders;
+pub mod payoff;
+pub mod pnl;
 pub mod pomodoro;
 pub mod positions;
 pub mod safety;
 pub mod scalper;
 pub mod straddle;
+pub mod strategy;
 pub mod video;
 pub mod watchlists;
 
 use std::sync::Arc;
 
 use flinttrade_ui::colour::hsla;
+use flinttrade_ui::widgets::numbers_family;
 use flinttrade_view::{
     theme::LinkColour,
     words::{self, desk},
 };
 use gpui_kit::component::{
+    ActiveTheme as _,
     dock::{BasePanelView, panel_handle},
     h_flex,
     menu::{PopupMenu, PopupMenuItem},
+    v_flex,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use serde_json::Value;
 
 use crate::{
-    instrument::LinkBus, look::Appearance, market::Market, order_gate::Account, video::VideoStore,
-    watchlist::WatchStore, widgets::WidgetKind,
+    basket::BasketStore, instrument::LinkBus, look::Appearance, market::Market,
+    order_gate::Account, video::VideoStore, watchlist::WatchStore, widgets::WidgetKind,
 };
 
 /// What the options, tracking, utility and control widgets are built on.
@@ -55,14 +62,17 @@ pub struct WidgetHandles {
     pub watch: Entity<WatchStore>,
     /// The saved videos.
     pub videos: Entity<VideoStore>,
+    /// The basket the options tools share.
+    pub basket: Entity<BasketStore>,
     /// Asks for the layout to be written.
     pub save: Entity<SaveRequest>,
 }
 
-/// The open interest, straddle, depth, positions, orders, watchlists,
-/// news, heatmap, assistant, pomodoro, calculator, video, safety or
-/// automation widget, restored from `saved` or new on `link`; `None` for
-/// any other kind.
+/// The option chain, open interest, straddle, depth, positions, orders,
+/// watchlists, news, heatmap, assistant, pomodoro, calculator, video,
+/// safety, automation, basket, payoff, strategy builder or P&L dashboard
+/// widget, restored from `saved` or new on `link`; `None` for any other
+/// kind.
 pub fn built_widget(
     kind: WidgetKind,
     h: &WidgetHandles,
@@ -72,6 +82,9 @@ pub fn built_widget(
 ) -> Option<Arc<dyn BasePanelView>> {
     let h = h.clone();
     Some(match kind {
+        WidgetKind::OptionChain => {
+            panel_handle(cx.new(|cx| chain::ChainPanel::new(&h, saved, link, cx)))
+        }
         WidgetKind::OpenInterest => panel_handle(cx.new(|cx| {
             open_interest::OpenInterestPanel::new(h.market, h.appearance, h.save, saved, link, cx)
         })),
@@ -108,6 +121,12 @@ pub fn built_widget(
         WidgetKind::Automation => {
             panel_handle(cx.new(|cx| automation::AutomationPanel::new(&h, saved, cx)))
         }
+        WidgetKind::Basket => panel_handle(cx.new(|cx| basket::BasketPanel::new(&h, cx))),
+        WidgetKind::Payoff => panel_handle(cx.new(|cx| payoff::PayoffPanel::new(&h, saved, cx))),
+        WidgetKind::StrategyBuilder => {
+            panel_handle(cx.new(|cx| strategy::StrategyPanel::new(&h, saved, cx)))
+        }
+        WidgetKind::PnlDashboard => panel_handle(cx.new(|cx| pnl::PnlPanel::new(&h, cx))),
         _ => return None,
     })
 }
@@ -163,6 +182,61 @@ pub fn with_link(mut state: Value, link: LinkColour) -> Value {
     }
 }
 
+/// A small figure with its label above it, for the options tools.
+pub fn figure(label: &str, value: String, ink: Option<Hsla>, cx: &App) -> Div {
+    let theme = cx.theme();
+    v_flex()
+        .gap_0p5()
+        .child(
+            div()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(label.to_owned()),
+        )
+        .child(
+            div()
+                .text_sm()
+                .font_family(numbers_family(cx))
+                .when_some(ink, |d, ink| d.text_color(ink))
+                .child(value),
+        )
+}
+
+/// An empty widget's heading and how to fill it, centred.
+pub fn empty_state(heading: &'static str, detail: &'static str, cx: &App) -> Div {
+    let theme = cx.theme();
+    v_flex()
+        .flex_1()
+        .size_full()
+        .items_center()
+        .justify_center()
+        .gap_1()
+        .p_4()
+        .child(
+            div()
+                .text_base()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(heading),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(detail),
+        )
+}
+
+/// A widget's note at its foot.
+pub fn foot_note(text: &'static str, cx: &App) -> Div {
+    div()
+        .flex_none()
+        .px_2()
+        .py_1()
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .child(text)
+}
+
 /// The tab menu's link colour entries: one per colour, the widget's own
 /// ticked. `pick` sets the widget's colour.
 pub fn link_menu(
@@ -201,6 +275,11 @@ mod tests {
             ("video", include_str!("video.rs")),
             ("assistant", include_str!("assistant.rs")),
             ("automation", include_str!("automation.rs")),
+            ("basket", include_str!("basket.rs")),
+            ("chain", include_str!("chain.rs")),
+            ("payoff", include_str!("payoff.rs")),
+            ("strategy", include_str!("strategy.rs")),
+            ("pnl", include_str!("pnl.rs")),
         ];
         for (name, source) in sources {
             // No widget fills a book, writes the account or names a mode
@@ -231,7 +310,13 @@ mod tests {
         assert_eq!(safety.matches("order_gate::submit(").count(), 1);
         assert!(safety.contains("order_gate::submit(positions_view::exit_all()"));
         assert!(safety.contains("order_gate::kill_switch("));
-        for (name, source) in &sources[2..] {
+        // The basket places its legs through the same gate, one submit per
+        // leg of the orders the basket worked out.
+        let basket = sources[11].1;
+        assert_eq!(basket.matches("order_gate::submit(").count(), 1);
+        assert!(basket.contains("order_gate::submit(order, window, cx)"));
+        assert!(basket.contains(".orders(tradable)"));
+        for (name, source) in sources[2..11].iter().chain(&sources[12..]) {
             assert!(!source.contains("order_gate"), "{name} places orders");
         }
     }
