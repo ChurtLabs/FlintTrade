@@ -384,6 +384,10 @@ pub mod desk {
     pub const SHORTCUT_AUTOMATION: &str = "Open Automation";
     /// The shortcut list's line for closing the Automation window.
     pub const SHORTCUT_CLOSE_AUTOMATION: &str = "Close Automation (in Automation)";
+    /// The shortcut list's line for opening the Evaluation window.
+    pub const SHORTCUT_EVALUATION: &str = "Open Evaluation";
+    /// The shortcut list's line for closing the Evaluation window.
+    pub const SHORTCUT_CLOSE_EVALUATION: &str = "Close Evaluation (in Evaluation)";
     /// The shortcut list's line for opening the Studio window.
     pub const SHORTCUT_STUDIO: &str = "Open the Studio";
     /// The shortcut list's line for closing the Studio window.
@@ -4245,6 +4249,22 @@ pub mod evaluation {
         )
     }
 
+    /// `2 trials could not be read.`
+    #[must_use]
+    pub fn trials_unread(n: usize) -> String {
+        let verb = if n == 1 { "trial" } else { "trials" };
+        format!(
+            "{} {verb} could not be read.",
+            en_in::quantity(i64::try_from(n).unwrap_or(i64::MAX))
+        )
+    }
+
+    /// `Read at 10:30:00 IST`.
+    #[must_use]
+    pub fn read_at(clock: &str) -> String {
+        format!("Read at {clock}")
+    }
+
     /// `Showing 12 of 15 trials.`
     #[must_use]
     pub fn trials_shown(shown: usize, total: usize) -> String {
@@ -5959,6 +5979,8 @@ mod tests {
             desk::SHORTCUT_CLOSE_JOURNAL,
             desk::SHORTCUT_AUTOMATION,
             desk::SHORTCUT_CLOSE_AUTOMATION,
+            desk::SHORTCUT_EVALUATION,
+            desk::SHORTCUT_CLOSE_EVALUATION,
         ];
         for label in labels {
             assert!(!label.is_empty());
