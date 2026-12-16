@@ -1,4 +1,8 @@
 /**
+ * FROZEN: this widget takes fixes only. Strategy monitoring moved to the
+ * native desk's Automation widget and window (apps/desk). See
+ * docs/desk-automation.md.
+ *
  * StrategyMonitorWidget — Read-only local preview of strategy monitoring.
  *
  * Features:
