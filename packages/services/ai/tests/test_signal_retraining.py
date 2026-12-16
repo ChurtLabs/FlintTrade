@@ -1127,8 +1127,8 @@ def test_shared_training_keeps_previous_model_visible_until_publication(
     candidate_saved = threading.Event()
     allow_publication = threading.Event()
 
-    def _paused_save(self: SignalGenerator, path: str) -> None:
-        real_save(self, path)
+    def _paused_save(self: SignalGenerator, path: str, **kwargs: Any) -> None:
+        real_save(self, path, **kwargs)
         if isinstance(self._model, _SellModel):
             candidate_saved.set()
             assert allow_publication.wait(timeout=5)

@@ -173,6 +173,17 @@ Two PyO3 extensions are a required part of FlintTrade: `tick_engine` (`packages/
 
 The wheels are never published to PyPI. The backtest engine's `auto` mode still falls back to its Python engine when `tick_engine` is missing; the Phase 1 callers import `flinttrade_native` unconditionally.
 
+## ONNX copies of saved models
+
+`flinttrade-models` scores tabular models from an ONNX file and its manifest, not from joblib, so Python writes both whenever it saves or adopts such a model. `flinttrade_ai.model_export` does the export with the recorder's recipe (`scripts/record_models_vectors/tabular.py`): onnxmltools for the LightGBM signal model, CatBoost's own exporter for the stock advisor, skl2onnx for a scikit-learn random forest, ONNX opset 15 (`ai.onnx.ml` 3 for the forest), ZipMap removed and one float32 input named `features`.
+
+- **Where they land.** Beside the saved file, named after it without its suffix: `SignalGenerator.save("…/signal_model.joblib")` writes `signal_model.onnx` and `signal_model.manifest.json`, and `StockAdvisor.save` does the same for the advisor. The training pipeline exports at `signal_model.joblib` once that file is published, never beside its temporary copy. Each instrument's retrained signal model is adopted as a `.bundle`; once the bundle is published, under the same promotion lock, the export writes `signal_model_<exchange>_<symbol>_<digest>.onnx` and `.manifest.json` beside it. The ONNX copy is written first and the manifest last, each through a temporary file and a rename; the manifest pins the ONNX file's SHA-256, so it is the copy's integrity sidecar as the `.sha256` file is the joblib's.
+- **Checked before it is written.** The export scores the model's own validation rows (up to 64, kept in memory from the last training run) and 64 fixed rows built from the trees' split points with both the fitted model and the ONNX graph, through `onnx.reference` (pure Python, no onnxruntime). Rows are rounded to float32 first, as the Rust scorer reads them. If any probability differs by more than **1e-5**, nothing is written.
+- **Never in the way.** A failed or refused export does not stop the save or the adoption: the joblib file, its sidecar and the bundle stand, any ONNX copy and manifest left from an earlier model of that name are removed (manifest first), the reason is logged and kept on the model as `last_onnx_export`. A legacy signal model, an untrained advisor, or an install without the `ml` extra gets no copy for the same reason.
+- **What produced it.** The manifest takes no fields beyond the ones the crate reads, so the producing versions (flinttrade-ai, onnx, onnxmltools, skl2onnx and the trainer), the rows checked and the largest gap go in the ONNX file's own metadata. Exporting the same model again gives the same bytes.
+
+ONNX and joblib files stay in the workspace: none is ever committed, and tests write them only under a temporary folder.
+
 ## Moving Python logic into flinttrade-core
 
 Phase 1 moves FlintTrade's pure logic (sessions, instruments, option maths, order maths and charges, data-quality filters, indicators, broker mapping) into `flinttrade-core`, one module at a time. Each move follows the same steps:

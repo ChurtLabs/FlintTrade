@@ -19,6 +19,8 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
+from flinttrade_ai.model_export import OnnxExport, export_lightgbm, onnx_paths, remove_onnx_copy
+
 try:
     import numpy as np
     from numpy.typing import NDArray
@@ -510,6 +512,11 @@ class SignalGenerator:
         self._feature_names: list[str] = []
         self._feature_semantics = "canonical"
         self._probability_labels = _CANONICAL_PROBABILITY_LABELS
+        # Validation rows from the last training run, kept in memory only, so an
+        # export can check its ONNX copy against rows the model was judged on.
+        self._evaluation_rows: list[list[float]] = []
+        #: What the last save did about the ONNX copy (see ``model_export``).
+        self.last_onnx_export: OnnxExport | None = None
 
     @property
     def is_trained(self) -> bool:
@@ -613,6 +620,7 @@ class SignalGenerator:
         self._model = model
         self._feature_semantics = "canonical"
         self._probability_labels = _CANONICAL_PROBABILITY_LABELS
+        self._evaluation_rows = [list(row) for row in X_test[-64:]]
 
         # Evaluate
         train_preds = [max(range(3), key=lambda c: row[c]) for row in self._model.predict(X_train)]
@@ -689,8 +697,14 @@ class SignalGenerator:
             error = str(exc).strip() or type(exc).__name__
             return self._error_signal(error, symbol=symbol)
 
-    def save(self, path: str) -> None:
-        """Save trained model to disk with a SHA-256 integrity sidecar."""
+    def save(self, path: str, *, export_onnx: bool = True) -> None:
+        """Save trained model to disk with a SHA-256 integrity sidecar.
+
+        With ``export_onnx`` (the default) an ONNX copy and its manifest are
+        written beside the joblib file for the Rust scorer; see
+        :meth:`export_onnx`. Pass ``False`` for a temporary file that is
+        renamed or packed afterwards, and export at the final path instead.
+        """
         if not self.is_trained:
             raise RuntimeError("No trained model to save.")
         try:
@@ -710,6 +724,46 @@ class SignalGenerator:
         )
         self._checksum_path(model_path).write_text(self._compute_sha256(model_path), encoding="ascii")
         logger.info("Signal model saved to %s", path)
+        if export_onnx:
+            self.export_onnx(model_path)
+
+    def export_onnx(self, path: str | Path) -> OnnxExport:
+        """Write the ONNX copy and manifest beside the model saved at ``path``.
+
+        Never raises: a model that cannot be exported (a legacy model, missing
+        export packages, an ONNX copy that would not score like this model)
+        leaves no ONNX copy or manifest at that name, and the returned
+        :class:`OnnxExport`, also kept as ``last_onnx_export``, says why.
+        """
+        try:
+            result = self._export_onnx(Path(path))
+        except Exception as error:  # noqa: BLE001 - the joblib save already stands
+            remove_onnx_copy(path)
+            onnx_path, manifest_path = onnx_paths(path)
+            reason = f"{type(error).__name__}: {error}"
+            logger.warning("No ONNX copy of %s: %s", Path(path).name, reason)
+            result = OnnxExport(False, onnx_path, manifest_path, reason=reason)
+        self.last_onnx_export = result
+        return result
+
+    def _export_onnx(self, path: Path) -> OnnxExport:
+        try:
+            import lightgbm as lgb
+        except ImportError:  # pragma: no cover - lightgbm is a base dependency
+            lgb = None
+        if self._feature_semantics == "legacy" or lgb is None or not isinstance(self._model, lgb.Booster):
+            remove_onnx_copy(path)
+            onnx_path, manifest_path = onnx_paths(path)
+            reason = "only canonical LightGBM signal models have an ONNX copy"
+            logger.info("No ONNX copy of %s: %s", path.name, reason)
+            return OnnxExport(False, onnx_path, manifest_path, reason=reason)
+        return export_lightgbm(
+            self._model,
+            path,
+            features=self._feature_names,
+            labels=self._probability_labels,
+            check_rows=getattr(self, "_evaluation_rows", None) or None,
+        )
 
     def load(self, path: str) -> None:
         """Load a trained model after validating its SHA-256 integrity sidecar."""
@@ -773,6 +827,7 @@ class SignalGenerator:
 
         self._model = model
         self._feature_names = feature_names
+        self._evaluation_rows = []
         self._feature_semantics = feature_semantics
         self._probability_labels = tuple(probability_labels)
 
