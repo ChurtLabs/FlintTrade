@@ -1,8 +1,8 @@
 """Agent-backend streaming core for FlintTrade.
 
 A Hermes-mirrored 4-layer stack that catalogues, detects, and streams over the
-six supported AI backends (three LLM providers + three agent runtimes),
-replacing the removed OpenClaw external-gateway bridge:
+two supported agent runtimes (Codex and Hermes), replacing the removed
+OpenClaw external-gateway bridge:
 
 1. :mod:`~flinttrade_ai.agent_backends.profiles` — the declarative
    :class:`AgentBackendProfile` catalogue.
@@ -18,7 +18,6 @@ replacing the removed OpenClaw external-gateway bridge:
 
 from __future__ import annotations
 
-from flinttrade_ai.agent_backends.antigravity_session import AntigravitySession
 from flinttrade_ai.agent_backends.codex_session import (
     CodexAppServerError,
     CodexAppServerSession,
@@ -76,7 +75,6 @@ __all__ = [
     "CodexAppServerSession",
     "CodexAppServerError",
     "project_codex_notification",
-    # hermes (ACP) + antigravity (CLI) streaming runtimes
+    # hermes (ACP) streaming runtime
     "HermesACPSession",
-    "AntigravitySession",
 ]

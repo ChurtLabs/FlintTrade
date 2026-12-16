@@ -68,8 +68,9 @@ def test_terminal_profile_projection_is_current_and_reproducible(tmp_path: Path)
 
     generated = OUTPUT.read_text(encoding="utf-8")
     profile_ids = tuple(profile.provider_id for profile in LLM_PROVIDER_PROFILES)
-    assert len(profile_ids) == 14
-    assert "nvidia" in profile_ids
+    assert len(profile_ids) == 7
+    assert "custom" in profile_ids
+    assert "nvidia" not in profile_ids
     for provider_id in profile_ids:
         assert generated.count(f'"{provider_id}"') == 1
     assert "claude-code-oauth" not in generated

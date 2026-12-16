@@ -75,14 +75,7 @@ EXPECTED_PROVIDER_IDS = (
     "llm:ollama",
     "llm:anthropic",
     "llm:openai",
-    "llm:gemini",
-    "llm:deepseek",
-    "llm:groq",
     "llm:grok",
-    "llm:mistral",
-    "llm:together",
-    "llm:nvidia",
-    "llm:cerebras",
     "llm:openrouter",
     "llm:hermes",
     "llm:custom",
@@ -92,18 +85,7 @@ PROVIDER_MATRIX = (
     ("llm:ollama", None, None),
     ("llm:anthropic", "https://api.anthropic.com/v1/messages", "api_key"),
     ("llm:openai", "https://api.openai.com/v1/chat/completions", "api_key"),
-    (
-        "llm:gemini",
-        "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-        "api_key",
-    ),
-    ("llm:deepseek", "https://api.deepseek.com/v1/chat/completions", "api_key"),
-    ("llm:groq", "https://api.groq.com/openai/v1/chat/completions", "api_key"),
     ("llm:grok", "https://api.x.ai/v1/chat/completions", "api_key"),
-    ("llm:mistral", "https://api.mistral.ai/v1/chat/completions", "api_key"),
-    ("llm:together", "https://api.together.xyz/v1/chat/completions", "api_key"),
-    ("llm:nvidia", "https://integrate.api.nvidia.com/v1/chat/completions", "api_key"),
-    ("llm:cerebras", "https://api.cerebras.ai/v1/chat/completions", "api_key"),
     ("llm:openrouter", "https://openrouter.ai/api/v1/chat/completions", "api_key"),
     ("llm:hermes", "http://127.0.0.1:8080", None),
     ("llm:custom", "https://models.example.invalid/base", "api_key"),
@@ -198,7 +180,7 @@ def test_create_uses_injected_server_identity_and_utc_clock_and_returns_a_redact
 
 def test_create_uses_the_canonical_default_model_when_model_is_omitted() -> None:
     assert _create().model == "gpt-4o-mini"
-    assert _create("llm:nvidia").model == ""
+    assert _create("llm:custom").model == ""
 
 
 @pytest.mark.parametrize(("provider_id", "endpoint", "auth_mode"), PROVIDER_MATRIX)
@@ -215,9 +197,12 @@ def test_provider_matrix_is_derived_without_invoking_a_provider(
 
 
 def test_anthropic_requires_an_explicit_allowed_opaque_auth_mode() -> None:
-    assert _create("llm:anthropic", auth_mode="oauth").auth_mode == "oauth"
+    assert _create("llm:anthropic").auth_mode == "api_key"
     with pytest.raises(ValueError, match="auth_mode"):
         _create("llm:anthropic", auth_mode="bearer")
+    # Claude Code OAuth was retired; an Anthropic connection is API key only.
+    with pytest.raises(ValueError, match="auth_mode"):
+        _create("llm:anthropic", auth_mode="oauth")
     payload = _payload("llm:anthropic")
     del payload["auth_mode"]
     with pytest.raises(ValueError, match="auth_mode"):
@@ -543,10 +528,10 @@ def test_sequential_updates_reject_a_regressed_clock_but_accept_equal_and_forwar
 
 
 def test_auth_or_exact_operator_endpoint_changes_invalidate_the_credential_binding() -> None:
-    anthropic = _create("llm:anthropic").with_secret_version(_secret_version(_create("llm:anthropic")))
+    openai = _create("llm:openai").with_secret_version(_secret_version(_create("llm:openai")))
     custom = _create("llm:custom").with_secret_version(_secret_version(_create("llm:custom")))
 
-    changed_auth = update_service_connection(anthropic, {"auth_mode": "oauth"}, clock_factory=lambda: LATER)
+    changed_auth = update_service_connection(openai, {"auth_mode": "chatgpt_oauth"}, clock_factory=lambda: LATER)
     changed_endpoint = update_service_connection(
         custom,
         {"endpoint": "https://models.example.invalid/base/"},

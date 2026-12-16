@@ -349,11 +349,10 @@ export async function* runTeamAnalysisStream(
 // ---------------------------------------------------------------------------
 // AI agent backends (agent_backends registry — /ai/agents/*)
 //
-// The catalogue lists six backends in two families: LLM chat/completion
-// providers (claude-code, claude-code-oauth, cerebras) that are configured via
-// Settings and driven through the AI advisor, and CLI/ACP agent runtimes
-// (codex, antigravity, hermes) detected by a binary on PATH and run as a
-// streamed turn. `runAgent` speaks Server-Sent Events; the honest error cases
+// The catalogue lists the CLI/ACP agent runtimes (codex, hermes), detected by
+// a binary on PATH and run as a streamed turn. The LLM family stays in the
+// contract for a registered chat backend, but none is catalogued: the Claude
+// Code, Cerebras and Antigravity backends were retired into Studio. `runAgent` speaks Server-Sent Events; the honest error cases
 // (LLM backend, unknown id, not-installed) come back as JSON and throw the
 // backend's actionable message.
 // ---------------------------------------------------------------------------

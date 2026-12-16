@@ -545,8 +545,8 @@ Workspace-first with a dev/server fallback.
   `llm_provider_profiles.py` (generated into the terminal as
   `serviceProviders.ts`). The managed Ollama endpoint is owned internally and
   is not persisted; custom OpenAI-compatible providers retain an editable
-  host. NVIDIA NIM is in the catalogue with an intentionally blank unpinned
-  default model. Inert LLM connection records can also be stored through
+  host (Unsloth Studio is reached this way). The API-key-only clouds were
+  retired; see `docs/desk-studio.md`. Inert LLM connection records can also be stored through
   `GET`/`POST`/`PATCH`/`DELETE` `/v1/services/connections` without invoking
   the provider; the static provider catalogue is `GET /v1/services/providers`.
 
