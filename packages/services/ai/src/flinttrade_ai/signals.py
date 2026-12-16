@@ -575,8 +575,13 @@ class SignalGenerator:
             test_ratio=test_ratio,
             lookahead=lookahead,
         )
-        X_train, X_test = X[:training_end], X[validation_start:]
-        y_train, y_test = y[:training_end], y[validation_start:]
+        # LightGBM 4.7 rejects a list of row lists, so hand it 2-D arrays.
+        import numpy as np
+
+        X_train = np.asarray(X[:training_end], dtype=np.float64)
+        X_test = np.asarray(X[validation_start:], dtype=np.float64)
+        y_train = np.asarray(y[:training_end], dtype=np.int64)
+        y_test = np.asarray(y[validation_start:], dtype=np.int64)
 
         params = {
             "objective": "multiclass",
@@ -614,8 +619,8 @@ class SignalGenerator:
         check_cancelled()
         test_preds = [max(range(3), key=lambda c: row[c]) for row in self._model.predict(X_test)]
         check_cancelled()
-        train_acc = sum(1 for a, b in zip(train_preds, y_train) if a == b) / len(y_train) if y_train else 0
-        test_acc = sum(1 for a, b in zip(test_preds, y_test) if a == b) / len(y_test) if y_test else 0
+        train_acc = sum(1 for a, b in zip(train_preds, y_train) if a == b) / len(y_train) if len(y_train) else 0
+        test_acc = sum(1 for a, b in zip(test_preds, y_test) if a == b) / len(y_test) if len(y_test) else 0
 
         logger.info("Signal model trained: train_acc=%.2f, test_acc=%.2f", train_acc, test_acc)
         return {

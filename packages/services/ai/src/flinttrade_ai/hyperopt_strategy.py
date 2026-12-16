@@ -376,13 +376,18 @@ class StrategyOptimiser:
             **params,
         }
 
+        # LightGBM 4.7 rejects a list of row lists, so hand it 2-D arrays.
+        import numpy as np
+
         train_data = lgb.Dataset(
-            self._x_train,
-            label=self._y_train,
+            np.asarray(self._x_train, dtype=np.float64),
+            label=np.asarray(self._y_train, dtype=np.int64),
             feature_name=self._features.names,
         )
         valid_data = lgb.Dataset(
-            self._x_val, label=self._y_val, reference=train_data,
+            np.asarray(self._x_val, dtype=np.float64),
+            label=np.asarray(self._y_val, dtype=np.int64),
+            reference=train_data,
         )
 
         model = lgb.train(
