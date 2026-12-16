@@ -384,6 +384,10 @@ pub mod desk {
     pub const SHORTCUT_AUTOMATION: &str = "Open Automation";
     /// The shortcut list's line for closing the Automation window.
     pub const SHORTCUT_CLOSE_AUTOMATION: &str = "Close Automation (in Automation)";
+    /// The shortcut list's line for opening the Studio window.
+    pub const SHORTCUT_STUDIO: &str = "Open the Studio";
+    /// The shortcut list's line for closing the Studio window.
+    pub const SHORTCUT_CLOSE_STUDIO: &str = "Close the Studio (in the Studio)";
     /// Shortcut: locks the desk.
     pub const SHORTCUT_LOCK: &str = "Lock the desk (with a PIN)";
     /// Shortcut: asks to quit the desk.
@@ -3489,6 +3493,180 @@ pub mod practice {
         account's realised and open P&L. The engine's own kill switch is shown as it reports it.";
 }
 
+/// The Studio window: Unsloth Studio, FlintTrade's local AI engine, as the
+/// desk installs it, runs it and signs in to it.
+pub mod studio {
+    /// The window's title and menu item.
+    pub const TITLE: &str = "Studio";
+
+    // The tabs.
+    /// The engine tab: install, start, stop.
+    pub const ENGINE_TAB: &str = "Engine";
+
+    /// Under the title.
+    pub const ABOUT: &str = "Unsloth Studio runs chat, model loading and training on this \
+        computer. The desk installs the version FlintTrade is pinned to, starts it on this \
+        computer's own address only, restarts it when it stops answering and signs in to it.";
+    /// Above the buttons.
+    pub const SAFETY_NOTE: &str = "Nothing here places an order. Studio listens on this \
+        computer only, with no public link, and its keys are kept in memory, never written \
+        down.";
+
+    // The buttons.
+    /// Installs Studio.
+    pub const INSTALL: &str = "Install";
+    /// Installs again over an install that is there.
+    pub const REINSTALL: &str = "Install again";
+    /// Starts Studio.
+    pub const START: &str = "Start";
+    /// Stops Studio.
+    pub const STOP: &str = "Stop";
+    /// Opens Studio's own screens in the browser.
+    pub const OPEN: &str = "Open Studio in the browser";
+    /// Signs in to Studio again for fresh keys.
+    pub const NEW_KEYS: &str = "Get new keys";
+    /// The chat-only install.
+    pub const PROFILE_CHAT: &str = "Chat and models";
+    /// The install with training.
+    pub const PROFILE_TRAINING: &str = "Chat, models and training";
+    /// Under the install choices.
+    pub const PROFILE_DETAIL: &str = "Training adds PyTorch, a large download. Chat and models \
+        works without it.";
+
+    // The lines.
+    /// Whether Studio is installed.
+    pub const INSTALLED: &str = "Installed";
+    /// The pinned version.
+    pub const VERSION: &str = "Version";
+    /// What the install includes.
+    pub const PROFILE: &str = "Includes";
+    /// Whether it runs.
+    pub const STATE: &str = "State";
+    /// Restarts since it was started.
+    pub const RESTARTS: &str = "Restarts";
+    /// Its address.
+    pub const ADDRESS: &str = "Address";
+    /// The keys.
+    pub const KEYS: &str = "Keys";
+    /// Studio's folder.
+    pub const FOLDER: &str = "Folder";
+    /// The install log.
+    pub const INSTALL_LOG: &str = "Install log";
+    /// Studio's own log.
+    pub const STUDIO_LOG: &str = "Studio log";
+
+    // Installed or not.
+    /// Not installed.
+    pub const NOT_INSTALLED: &str = "Not installed";
+    /// Installed.
+    pub const YES_INSTALLED: &str = "Yes";
+    /// No workspace folder to install into.
+    pub const NO_WORKSPACE: &str = "No FlintTrade folder found";
+    /// Under [`NO_WORKSPACE`].
+    pub const NO_WORKSPACE_DETAIL: &str = "Start the desk with --workspace, or set \
+        FLINTTRADE_WORKSPACE_DIR, to choose where FlintTrade keeps its files.";
+    /// The install steps, as it runs.
+    pub const STEP_FETCH: &str = "Downloading Unsloth's source";
+    /// Checking out the pinned version.
+    pub const STEP_CHECK_OUT: &str = "Choosing the pinned version";
+    /// Checking that it is the pinned version.
+    pub const STEP_VERIFY: &str = "Checking the version";
+    /// Running Unsloth's installer.
+    pub const STEP_INSTALL: &str = "Running Unsloth's installer (this can take a while)";
+    /// Under a running step.
+    pub const INSTALLING_DETAIL: &str = "The install log shows its progress.";
+
+    // Why an install stopped.
+    /// Windows.
+    pub const REFUSED_WINDOWS: &str = "Not on Windows yet: Unsloth's Windows installer cannot \
+        be held to the pinned version";
+    /// A folder that is not a full path.
+    pub const REFUSED_FOLDER: &str = "The FlintTrade folder is not a full path";
+    /// A program could not start.
+    pub const COULD_NOT_START: &str = "A program the install needs could not start";
+    /// A step failed.
+    pub const STEP_FAILED: &str = "The install stopped at a step";
+    /// The checkout is another version.
+    pub const WRONG_COMMIT: &str = "The downloaded source is not the pinned version";
+    /// Under an install fault.
+    pub const FAULT_DETAIL: &str = "The install log has the detail. Nothing was started.";
+
+    // Where Studio stands.
+    /// Not running.
+    pub const OFF: &str = "Stopped";
+    /// Starting its process.
+    pub const LAUNCHING: &str = "Starting";
+    /// Waiting for its first answer.
+    pub const STARTING: &str = "Starting, waiting for its first answer";
+    /// Answering.
+    pub const RUNNING: &str = "Running";
+    /// Answering after missing a check.
+    pub const SLOW: &str = "Running, but slow to answer";
+    /// Waiting to start again.
+    pub const RESTARTING: &str = "Stopped answering; starting again shortly";
+    /// Gave up.
+    pub const GAVE_UP: &str = "Stopped after restarting too often";
+    /// Under [`GAVE_UP`].
+    pub const GAVE_UP_DETAIL: &str = "The Studio log may say why. Press Start to try again.";
+    /// Another program has the port.
+    pub const PORT_TAKEN: &str = "Another program is using Studio's address";
+    /// Under [`PORT_TAKEN`].
+    pub const PORT_TAKEN_DETAIL: &str = "The desk does not stop programs it did not start. \
+        Close the other program, then press Start.";
+    /// Not installed, so cannot start.
+    pub const NEEDS_INSTALL: &str = "Install Studio first, then press Start.";
+
+    // The keys.
+    /// No keys while Studio is not running.
+    pub const KEYS_NONE: &str = "None while Studio is stopped";
+    /// Signing in.
+    pub const KEYS_MINTING: &str = "Signing in";
+    /// Both keys held.
+    pub const KEYS_READY: &str = "Ready: one for the Assistant, one for the engine";
+    /// Studio has several accounts.
+    pub const KEYS_ACCOUNTS: &str = "Not signed in: this Studio has several accounts";
+    /// Under [`KEYS_ACCOUNTS`].
+    pub const KEYS_ACCOUNTS_DETAIL: &str = "The desk signs in only to a Studio with one \
+        account. Sign in from Studio's own screens instead.";
+    /// The sign-in failed.
+    pub const KEYS_FAILED: &str = "Not signed in";
+    /// Why: no secret file could be made.
+    pub const KEY_NO_SECRET: &str = "Studio's sign-in file could not be made or read.";
+    /// Why: the file is not Studio's.
+    pub const KEY_BAD_SECRET: &str = "Studio's sign-in file is not in the shape Studio writes.";
+    /// Why: Studio refused the secret.
+    pub const KEY_REFUSED: &str = "Studio did not accept its sign-in file. Another program may \
+        have written a new one; press Get new keys.";
+    /// Why: Studio is slowing sign-ins down.
+    pub const KEY_TOO_MANY: &str = "Studio is slowing sign-ins down. Try again in a minute.";
+    /// Why: Studio stopped answering.
+    pub const KEY_UNREACHABLE: &str = "Studio stopped answering during the sign-in.";
+    /// Why: an answer the desk cannot read.
+    pub const KEY_UNREADABLE: &str = "Studio answered in a way the desk cannot read. The desk \
+        log has the detail.";
+    /// Why: Studio refused to make a key.
+    pub const KEY_MINT_REFUSED: &str = "Studio did not make the keys.";
+
+    /// `2026.10.2 (3e78986)`.
+    #[must_use]
+    pub fn version(release: &str, commit: &str) -> String {
+        let short: String = commit.chars().take(7).collect();
+        format!("{release} ({short})")
+    }
+
+    /// `2 in the last 30 minutes`.
+    #[must_use]
+    pub fn restarts(count: u32) -> String {
+        match count {
+            0 => "None".to_owned(),
+            n => format!(
+                "{} in the last 30 minutes",
+                crate::en_in::quantity(i64::from(n))
+            ),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5277,5 +5455,97 @@ mod tests {
         assert_eq!(d::bar_length(86_400), "Daily bars");
         assert_eq!(d::bar_length(30), "30-second bars");
         assert_eq!(d::span("16 Dec 2026", "16 Dec 2026"), "16 Dec 2026");
+    }
+
+    #[test]
+    fn studio_words_are_plain_and_promise_no_orders() {
+        use super::studio as s;
+        let sentences = [
+            s::ABOUT,
+            s::SAFETY_NOTE,
+            s::PROFILE_DETAIL,
+            s::NO_WORKSPACE_DETAIL,
+            s::INSTALLING_DETAIL,
+            s::FAULT_DETAIL,
+            s::GAVE_UP_DETAIL,
+            s::PORT_TAKEN_DETAIL,
+            s::NEEDS_INSTALL,
+            s::KEYS_ACCOUNTS_DETAIL,
+            s::KEY_NO_SECRET,
+            s::KEY_BAD_SECRET,
+            s::KEY_REFUSED,
+            s::KEY_TOO_MANY,
+            s::KEY_UNREACHABLE,
+            s::KEY_UNREADABLE,
+            s::KEY_MINT_REFUSED,
+        ];
+        for sentence in sentences {
+            assert!(sentence.ends_with('.'), "{sentence}");
+            assert!(!sentence.contains("  "), "{sentence}");
+        }
+        let labels = [
+            s::TITLE,
+            s::ENGINE_TAB,
+            s::INSTALL,
+            s::REINSTALL,
+            s::START,
+            s::STOP,
+            s::OPEN,
+            s::NEW_KEYS,
+            s::PROFILE_CHAT,
+            s::PROFILE_TRAINING,
+            s::INSTALLED,
+            s::VERSION,
+            s::PROFILE,
+            s::STATE,
+            s::RESTARTS,
+            s::ADDRESS,
+            s::KEYS,
+            s::FOLDER,
+            s::INSTALL_LOG,
+            s::STUDIO_LOG,
+            s::NOT_INSTALLED,
+            s::YES_INSTALLED,
+            s::NO_WORKSPACE,
+            s::STEP_FETCH,
+            s::STEP_CHECK_OUT,
+            s::STEP_VERIFY,
+            s::STEP_INSTALL,
+            s::REFUSED_WINDOWS,
+            s::REFUSED_FOLDER,
+            s::COULD_NOT_START,
+            s::STEP_FAILED,
+            s::WRONG_COMMIT,
+            s::OFF,
+            s::LAUNCHING,
+            s::STARTING,
+            s::RUNNING,
+            s::SLOW,
+            s::RESTARTING,
+            s::GAVE_UP,
+            s::PORT_TAKEN,
+            s::KEYS_NONE,
+            s::KEYS_MINTING,
+            s::KEYS_READY,
+            s::KEYS_ACCOUNTS,
+            s::KEYS_FAILED,
+        ];
+        for label in labels {
+            assert!(!label.is_empty() && !label.ends_with('.'), "{label}");
+            assert_eq!(label.trim(), label);
+        }
+        for word in sentences.iter().chain(labels.iter()) {
+            let lower = word.to_lowercase();
+            for american in [
+                "color", "center", "behavior", "canceled", "gray", "realized",
+            ] {
+                assert!(!lower.contains(american), "{word}");
+            }
+            assert!(!lower.contains("password"), "{word}");
+        }
+        assert!(s::SAFETY_NOTE.contains("Nothing here places an order"));
+        assert_eq!(s::version("2026.10.2", "3e78986593"), "2026.10.2 (3e78986)");
+        assert_eq!(s::restarts(0), "None");
+        assert_eq!(s::restarts(1), "1 in the last 30 minutes");
     }
 }
