@@ -552,7 +552,10 @@ fn broker_answers_round_trip_and_read_as_the_terminal_showed_them() {
     for row in &rows {
         let shown = format!("{row:?}");
         for account in &accounts.accounts {
-            assert!(!shown.contains(&account.account_id), "{shown}");
+            assert!(
+                !shown.contains(&account.account_id),
+                "a row shows a full account id"
+            );
         }
     }
 
@@ -570,7 +573,7 @@ fn broker_answers_round_trip_and_read_as_the_terminal_showed_them() {
     assert_eq!(rows[4].state, b::COMING_SOON);
     for row in &rows {
         let shown = format!("{row:?}");
-        assert!(!shown.contains("SAMPLE-"), "{shown}");
+        assert!(!shown.contains("SAMPLE-"), "a row shows a full account id");
     }
 
     let tiles = view.tiles();
