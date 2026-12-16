@@ -2,21 +2,31 @@
 //! desk installs, runs and signs in to it.
 //!
 //! A window of its own, as the Journal and Automation are, opened from the
-//! top bar's menu and the profile menu, or with its shortcut. This first
-//! version has one tab, Engine: whether Studio is installed, the pinned
-//! version, what the install includes, where its process stands, its
-//! restarts, its address, the keys and the log files, with Install, Start,
-//! Stop, Open Studio in the browser and Get new keys. Later tabs add the
-//! Assistant, datasets, training and evaluation.
+//! top bar's menu and the profile menu, or with its shortcut. It has two
+//! tabs:
 //!
-//! The window only shows [`crate::studio::StudioRunner`] and presses its
+//! - Engine: whether Studio is installed, the pinned version, what the
+//!   install includes, where its process stands, its restarts, its address,
+//!   the keys and the log files, with Install, Start, Stop, Open Studio in
+//!   the browser and Get new keys.
+//! - Assistant: the models on this computer, loaded or not, with Load and
+//!   Unload (sent with the engine key), and the chat with the model in use
+//!   (sent with the Assistant's key), shared with every Assistant widget.
+//!
+//! Later tabs add datasets, training and evaluation.
+//!
+//! The window only shows [`crate::studio::StudioRunner`] and the
+//! Assistant's [`crate::studio::chat::Conversation`] and presses their
 //! buttons; closing it changes nothing, and Studio keeps running until
-//! Stop or until the desk quits. Nothing here places an order. Every word
-//! comes from [`flinttrade_view::studio`].
+//! Stop or until the desk quits. Nothing here places an order, and the
+//! Assistant has no tools. Every word comes from [`flinttrade_view::studio`]
+//! and [`flinttrade_view::assistant`].
 
 use flinttrade_studio::install::Profile;
+use flinttrade_view::assistant::{self as chat_model, ModelRow};
 use flinttrade_view::studio::{self as model, Buttons, Engine};
 use flinttrade_view::system::{Line, Tone};
+use flinttrade_view::words::assistant as aw;
 use flinttrade_view::words::studio as w;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _,
@@ -27,24 +37,27 @@ use gpui_kit::{prelude::FluentBuilder as _, *};
 
 use crate::{
     app::Desk,
+    assistant_view::ChatBox,
     shortcuts::{CloseStudio, STUDIO_CONTEXT},
     studio::StudioRunner,
 };
 
-/// The window's tabs. Later PRs add the Assistant, Datasets, Training and
-/// Evaluation.
+/// The window's tabs. Later PRs add Datasets, Training and Evaluation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     /// Install, start and stop.
     Engine,
+    /// The models and the chat.
+    Assistant,
 }
 
 impl Tab {
-    const ALL: [Self; 1] = [Self::Engine];
+    const ALL: [Self; 2] = [Self::Engine, Self::Assistant];
 
     const fn name(self) -> &'static str {
         match self {
             Self::Engine => w::ENGINE_TAB,
+            Self::Assistant => aw::TAB,
         }
     }
 }
@@ -54,6 +67,7 @@ pub struct StudioView {
     desk: Entity<Desk>,
     focus: FocusHandle,
     tab: Tab,
+    chat: ChatBox,
     _subs: Vec<Subscription>,
 }
 
@@ -62,16 +76,20 @@ impl StudioView {
     pub fn new(desk: Entity<Desk>, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         let studio = desk.read(cx).studio.clone();
         let appearance = desk.read(cx).appearance.clone();
-        let subs = vec![
+        let assistant = desk.read(cx).assistant.clone();
+        let mut subs = vec![
             cx.observe(&studio, |_, _, cx| cx.notify()),
             cx.observe(&appearance, |_, _, cx| cx.notify()),
         ];
+        let (chat, chat_subs) = ChatBox::new(assistant, window, cx);
+        subs.extend(chat_subs);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         Self {
             desk,
             focus,
             tab: Tab::Engine,
+            chat,
             _subs: subs,
         }
     }
@@ -124,6 +142,63 @@ impl StudioView {
             .child(self.actions(buttons, installed, status.engine, cx))
             .child(self.profile_choice(profile, buttons.install, cx))
             .child(lines_list(&lines, cx))
+            .into_any_element()
+    }
+
+    fn assistant_tab(&self, cx: &mut Context<'_, Self>) -> AnyElement {
+        let conversation = self.chat.conversation.clone();
+        let (status, models) = {
+            let c = conversation.read(cx);
+            (c.status(), c.models().to_vec())
+        };
+        let rows = chat_model::model_rows(&models, &status);
+        let refresh = chat_model::chat_buttons(&status, false, false).refresh;
+        let theme = cx.theme().clone();
+        let picker = v_flex()
+            .gap_2()
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(aw::MODELS),
+                    )
+                    .child(
+                        Button::new("assistant-refresh")
+                            .small()
+                            .outline()
+                            .label(aw::REFRESH)
+                            .disabled(!refresh)
+                            .on_click({
+                                let conversation = conversation.clone();
+                                move |_, _, cx| conversation.update(cx, |c, cx| c.refresh(cx))
+                            }),
+                    ),
+            )
+            .when(rows.is_empty(), |this| this.child(quiet(aw::NO_MODELS, cx)))
+            .children(
+                rows.into_iter()
+                    .enumerate()
+                    .map(|(i, row)| model_row(i, row, &conversation, cx)),
+            )
+            .child(quiet(aw::MODELS_DETAIL, cx));
+        v_flex()
+            .size_full()
+            .min_h_0()
+            .gap_4()
+            .child(picker)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h(px(320.))
+                    .border_1()
+                    .border_color(theme.border)
+                    .rounded_md()
+                    .child(self.chat.render("studio-assistant-chat", false, cx)),
+            )
             .into_any_element()
     }
 
@@ -237,6 +312,63 @@ impl StudioView {
     }
 }
 
+fn model_row(
+    i: usize,
+    row: ModelRow,
+    conversation: &Entity<crate::studio::chat::Conversation>,
+    cx: &App,
+) -> impl IntoElement {
+    let theme = cx.theme();
+    let id = row.id.clone();
+    let button = |n: usize, label: &'static str, live: bool| {
+        Button::new(("assistant-model", i * 3 + n))
+            .small()
+            .outline()
+            .label(label)
+            .disabled(!live)
+    };
+    h_flex()
+        .py_1()
+        .gap_3()
+        .items_center()
+        .border_b_1()
+        .border_color(theme.border)
+        .text_sm()
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(div().child(row.id.clone()))
+                .when_some(row.detail.clone(), |this, detail| {
+                    this.child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(detail),
+                    )
+                }),
+        )
+        .child(
+            div()
+                .w(px(96.))
+                .flex_none()
+                .text_color(tone_colour(row.tone, cx))
+                .child(if row.chosen { aw::CHOSEN } else { row.state }),
+        )
+        .child(button(0, aw::CHOOSE, row.can_choose).on_click({
+            let (conversation, id) = (conversation.clone(), id.clone());
+            move |_, _, cx| conversation.update(cx, |c, cx| c.choose(&id, cx))
+        }))
+        .child(button(1, aw::LOAD, row.can_load).on_click({
+            let (conversation, id) = (conversation.clone(), id.clone());
+            move |_, _, cx| conversation.update(cx, |c, cx| c.load(&id, cx))
+        }))
+        .child(button(2, aw::UNLOAD, row.can_unload).on_click({
+            let conversation = conversation.clone();
+            move |_, _, cx| conversation.update(cx, |c, cx| c.unload(&id, cx))
+        }))
+}
+
 fn quiet(text: impl Into<SharedString>, cx: &App) -> Div {
     div()
         .text_xs()
@@ -302,6 +434,7 @@ impl Render for StudioView {
         let header = self.header(cx);
         let body = match self.tab {
             Tab::Engine => self.engine_tab(cx),
+            Tab::Assistant => self.assistant_tab(cx),
         };
         v_flex()
             .id("studio")
@@ -330,9 +463,9 @@ mod tests {
     use super::*;
 
     #[::core::prelude::v1::test]
-    fn the_first_version_has_the_engine_tab_only() {
+    fn the_window_has_the_engine_and_assistant_tabs() {
         let names: Vec<&str> = Tab::ALL.iter().map(|t| t.name()).collect();
-        assert_eq!(names, [w::ENGINE_TAB]);
+        assert_eq!(names, [w::ENGINE_TAB, aw::TAB]);
     }
 
     #[::core::prelude::v1::test]
@@ -346,6 +479,10 @@ mod tests {
             include_str!("studio/install.rs"),
             include_str!("studio/keys.rs"),
             include_str!("studio/process.rs"),
+            include_str!("studio/stream.rs"),
+            include_str!("studio/chat.rs"),
+            include_str!("assistant_view.rs"),
+            include_str!("panels/assistant.rs"),
         ] {
             assert!(!source.contains(concat!("engine::", "client")));
             assert!(!source.contains(concat!("Engine", "Link")));

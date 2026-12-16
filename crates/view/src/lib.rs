@@ -26,10 +26,14 @@
 //!   Practice, and the Practice account's funds, positions and orders.
 //! - [`studio`]: the Studio window's view model: whether Unsloth Studio is
 //!   installed, where its process stands and whether the desk holds its keys.
+//! - [`assistant`]: the Assistant's view model: a chat with a model that
+//!   runs on this computer in Studio, its messages, models and status line.
+//!   It has no tools and never places an order.
 //!
 //! Like the core, this crate does no input or output and builds for
 //! WebAssembly, because the web client runs it in the browser.
 
+pub mod assistant;
 pub mod automation;
 pub mod brokers;
 pub mod data;
