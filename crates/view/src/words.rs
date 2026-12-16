@@ -2367,6 +2367,269 @@ pub mod journal {
     }
 }
 
+/// The Brokers section of Settings: the broker accounts in the engine's
+/// vault, the brokers FlintTrade has adapters for and their API rate
+/// limits, read only.
+pub mod brokers {
+    use crate::en_in;
+
+    // Why there is nothing to show.
+    /// The heading when the engine is not signed in, Demo included.
+    pub const NEEDS_ENGINE: &str = "Brokers need the engine";
+    /// Under [`NEEDS_ENGINE`].
+    pub const NEEDS_ENGINE_DETAIL: &str = "This section shows the broker accounts kept in \
+        FlintTrade's vault, whether each is signed in, the brokers FlintTrade can sign in \
+        to and their rate limits. Sign in to the engine in Settings, under System, to read \
+        them. Demo has no broker accounts, so none is shown here.";
+    /// Opens Settings at System.
+    pub const OPEN_SYSTEM: &str = "Open System settings";
+    /// The engine stopped answering.
+    pub const NOT_RUNNING: &str = "The engine is not running";
+    /// Under [`NOT_RUNNING`].
+    pub const NOT_RUNNING_DETAIL: &str = "Start FlintTrade on this computer, then sign in \
+        again in Settings, under System.";
+    /// The session ran out.
+    pub const SESSION_ENDED: &str = "The engine session ended";
+    /// Under [`SESSION_ENDED`].
+    pub const SESSION_ENDED_DETAIL: &str = "Sign in again in Settings, under System, to \
+        read the broker accounts.";
+    /// While reading.
+    pub const READING: &str = "Reading the broker accounts";
+    /// Reads again.
+    pub const REFRESH: &str = "Refresh";
+    /// The engine answered something the desk cannot read.
+    pub const UNREADABLE: &str = "This part could not be read. The desk log has the detail.";
+    /// The session may not read a part.
+    pub const NOT_ALLOWED: &str = "This engine session may not read this part.";
+    /// The engine has not opened a part.
+    pub const NOT_OPEN: &str = "The engine has not opened this part yet. Try again in a \
+        moment.";
+    /// The vault is not open.
+    pub const VAULT_CLOSED: &str = "The engine's credential vault is not open, so its \
+        accounts cannot be listed yet.";
+
+    // The summary.
+    /// Above everything: what signing in to a broker means.
+    pub const LIVE_NOTE: &str = "Signing in to a broker does not turn on live orders. \
+        Trading permissions and safety checks still apply, and Live stays locked here.";
+    /// Under the figures: read only for now.
+    pub const READ_ONLY_NOTE: &str = "Read only. Signing in, adding and removing accounts \
+        and changing limits stay in the FlintTrade terminal for now.";
+    /// A tile: every account in the vault.
+    pub const ACCOUNTS: &str = "Accounts";
+    /// A tile: accounts signed in now.
+    pub const SIGNED_IN: &str = "Signed in";
+    /// A tile: accounts needing a fresh sign-in.
+    pub const NEED_SIGN_IN: &str = "Need a fresh sign-in";
+    /// A tile: brokers sign-in is open for.
+    pub const OPEN_BROKERS: &str = "Brokers open for sign-in";
+
+    // The accounts.
+    /// The heading over the accounts.
+    pub const ACCOUNTS_HEADING: &str = "Broker accounts";
+    /// Under the heading.
+    pub const ACCOUNTS_DETAIL: &str = "Every account in FlintTrade's vault. Account ids \
+        are shown by their last characters only. No credential is read or shown.";
+    /// No account in the vault.
+    pub const NO_ACCOUNTS: &str = "No broker account is kept in FlintTrade yet. Connect \
+        one from the Brokers page of the FlintTrade terminal.";
+    /// A tag: the account orders would go to.
+    pub const PRIMARY: &str = "Primary";
+    /// A tag: the session reads only.
+    pub const READ_ONLY: &str = "Read only";
+    /// Account state: signed in, and a read through it worked.
+    pub const CONNECTED_READ: &str = "Connected (read)";
+    /// Account state: signed in.
+    pub const CONNECTED: &str = "Connected";
+    /// Account state: the broker refused the last sign-in.
+    pub const SIGN_IN_REJECTED: &str = "Sign-in rejected";
+    /// Account state: no answer to the last sign-in.
+    pub const SIGN_IN_UNCONFIRMED: &str = "Sign-in unconfirmed";
+    /// Account state: sign-in to the broker is not open yet.
+    pub const COMING_SOON: &str = "Coming soon";
+    /// Account state: it needs a fresh sign-in.
+    pub const NEEDS_FRESH_SIGN_IN: &str = "Needs a fresh sign-in";
+    /// Account state: the broker could not take a sign-in just now.
+    pub const RETRY_LATER: &str = "Retry later";
+    /// Account state: not signed in.
+    pub const NO_SESSION: &str = "No live session";
+    /// Kotak Neo's sessions read only.
+    pub const NEO_READ_ONLY: &str = "Read only. Live orders cannot be sent to the broker.";
+    /// Where the sign-in still happens.
+    pub const SIGN_IN_IN_TERMINAL: &str = "Sign in again from the Brokers page of the \
+        FlintTrade terminal for now.";
+    /// A broker the catalogue does not list.
+    pub const UNKNOWN_BROKER: &str = "Broker";
+
+    // The brokers.
+    /// The heading over the catalogue.
+    pub const BROKERS_HEADING: &str = "Brokers";
+    /// Under the heading.
+    pub const BROKERS_DETAIL: &str = "The brokers FlintTrade has its own adapters for, \
+        and whether an account can be signed in to each today.";
+    /// No broker in the catalogue.
+    pub const NO_BROKERS: &str = "The engine lists no broker.";
+    /// Broker state: accounts can be signed in.
+    pub const SIGN_IN_OPEN: &str = "Sign-in open";
+    /// A tag: live API orders need a fixed outbound address.
+    pub const STATIC_IP: &str = "Static IP for live API orders";
+    /// The label before what keeps sign-in closed.
+    pub const WAITING_ON: &str = "Waiting on";
+    /// The label before the login methods.
+    pub const SIGN_IN_WITH: &str = "Sign in with";
+    /// The label before the exchanges.
+    pub const EXCHANGES: &str = "Exchanges";
+    /// The label before the SDK's state.
+    pub const SDK: &str = "SDK";
+    /// A login method the broker approves on its own page.
+    pub const IN_BROWSER: &str = "in the browser";
+    /// SDK: none needed.
+    pub const SDK_NOT_NEEDED: &str = "None needed: FlintTrade talks to the broker's API \
+        directly";
+    /// SDK: not checked.
+    pub const SDK_UNKNOWN: &str = "Not checked";
+
+    // The rate limits.
+    /// The heading over the rate limits.
+    pub const LIMITS_HEADING: &str = "API rate limits";
+    /// Under the heading.
+    pub const LIMITS_DETAIL: &str = "How fast FlintTrade lets itself call each broker, \
+        as the engine runs now. They only slow a call down; they never change an order's \
+        checks.";
+    /// No broker throttled.
+    pub const NO_LIMITS: &str = "No broker is rate limited right now. Limits show here \
+        once an account is signed in.";
+    /// The orders column.
+    pub const ORDERS: &str = "Orders";
+    /// The data column.
+    pub const DATA: &str = "Data";
+    /// The quotes column.
+    pub const QUOTES: &str = "Quotes";
+    /// A data or quote limit of 0.
+    pub const NO_LIMIT: &str = "No FlintTrade limit";
+    /// No figure.
+    pub const NOT_SET: &str = "Not set";
+    /// Under the rate limits: the order cap.
+    pub const ORDER_CAP_NOTE: &str = "Orders are held to at most 10 a second per exchange, \
+        and that cannot be switched off. Higher rates need exchange registration.";
+    /// Under the rate limits: data at 0.
+    pub const DATA_OFF_NOTE: &str = "A data limit of 0 turns off FlintTrade's own limit. \
+        The broker's limits still apply.";
+
+    // What stays in the terminal.
+    /// The heading over what is not here yet.
+    pub const LATER_HEADING: &str = "Still in the FlintTrade terminal";
+    /// Under the heading.
+    pub const LATER_DETAIL: &str = "These change accounts or credentials, so they stay \
+        in the terminal's Brokers page until they move into the desk.";
+    /// Later: connecting an account.
+    pub const LATER_CONNECT: &str = "Connect a broker account, with a token, a PIN and \
+        code, or the broker's own page";
+    /// Later: signing in again.
+    pub const LATER_RECONNECT: &str = "Sign in again and reconnect";
+    /// Later: the primary account.
+    pub const LATER_PRIMARY: &str = "Set the primary account";
+    /// Later: removing an account.
+    pub const LATER_DISCONNECT: &str = "Disconnect and remove an account";
+    /// Later: changing limits.
+    pub const LATER_LIMITS: &str = "Change rate limits";
+
+    /// `2 of 5`.
+    #[must_use]
+    pub fn of(part: u32, whole: u32) -> String {
+        format!(
+            "{} of {}",
+            en_in::quantity(i64::from(part)),
+            en_in::quantity(i64::from(whole))
+        )
+    }
+
+    /// `Dhan rejected the token. Connect again.`
+    #[must_use]
+    pub fn rejected_line(broker: &str) -> String {
+        format!("{broker} rejected the token. Connect again.")
+    }
+
+    /// `No reply from Dhan. Reconnect to retry.`
+    #[must_use]
+    pub fn unconfirmed_line(broker: &str) -> String {
+        format!("No reply from {broker}. Reconnect to retry.")
+    }
+
+    /// `Upstox could not take a sign-in just now.`
+    #[must_use]
+    pub fn retry_line(broker: &str) -> String {
+        format!("{broker} could not take a sign-in just now.")
+    }
+
+    /// `Sign-in to Groww is not open yet.`
+    #[must_use]
+    pub fn coming_soon_line(broker: &str) -> String {
+        format!("Sign-in to {broker} is not open yet.")
+    }
+
+    /// `Session until 17 Dec 2026, 08:00 IST`.
+    #[must_use]
+    pub fn session_until(moment: &str) -> String {
+        format!("Session until {moment}")
+    }
+
+    /// `2 accounts`.
+    #[must_use]
+    pub fn accounts(n: usize) -> String {
+        let unit = if n == 1 { "account" } else { "accounts" };
+        format!(
+            "{} {unit}",
+            en_in::quantity(i64::try_from(n).unwrap_or(i64::MAX))
+        )
+    }
+
+    /// `10 a second`.
+    #[must_use]
+    pub fn per_second(figure: &str) -> String {
+        format!("{figure} a second")
+    }
+
+    /// `dhanhq 2.0.2, ready`.
+    #[must_use]
+    pub fn sdk_ready(package: &str) -> String {
+        format!("{package}, ready")
+    }
+
+    /// `growwapi 1.5.0, not installed`.
+    #[must_use]
+    pub fn sdk_missing(package: &str) -> String {
+        format!("{package}, not installed")
+    }
+
+    /// `kotakneoapi 2.0.0 wanted, 1.2.0 installed`.
+    #[must_use]
+    pub fn sdk_mismatch(package: &str, installed: Option<&str>) -> String {
+        match installed {
+            Some(version) => format!("{package} wanted, {version} installed"),
+            None => format!("{package} wanted, another version installed"),
+        }
+    }
+
+    /// `growwapi, not pinned yet`.
+    #[must_use]
+    pub fn sdk_not_pinned(package: &str) -> String {
+        format!("{package}, not pinned yet")
+    }
+
+    /// `growwapi, not checked`.
+    #[must_use]
+    pub fn sdk_not_checked(package: &str) -> String {
+        format!("{package}, not checked")
+    }
+
+    /// `Read at 10:30:00 IST`.
+    #[must_use]
+    pub fn read_at(clock: &str) -> String {
+        format!("Read at {clock}")
+    }
+}
+
 /// What a scan condition measures, as the desk names it.
 #[must_use]
 pub const fn scan_indicator(value: Indicator) -> &'static str {
@@ -4006,5 +4269,111 @@ mod tests {
         assert_eq!(j::reward_bucket(30, None), "3 × and over");
         assert_eq!(j::range("14 Dec 2026", "14 Dec 2026"), "14 Dec 2026");
         assert_eq!(j::WEEKDAYS[0], "Mon");
+    }
+
+    #[test]
+    fn broker_words_are_plain_and_promise_no_live_orders() {
+        use super::brokers as b;
+        let sentences = [
+            b::NEEDS_ENGINE_DETAIL,
+            b::NOT_RUNNING_DETAIL,
+            b::SESSION_ENDED_DETAIL,
+            b::UNREADABLE,
+            b::NOT_ALLOWED,
+            b::NOT_OPEN,
+            b::VAULT_CLOSED,
+            b::LIVE_NOTE,
+            b::READ_ONLY_NOTE,
+            b::ACCOUNTS_DETAIL,
+            b::NO_ACCOUNTS,
+            b::NEO_READ_ONLY,
+            b::SIGN_IN_IN_TERMINAL,
+            b::BROKERS_DETAIL,
+            b::NO_BROKERS,
+            b::LIMITS_DETAIL,
+            b::NO_LIMITS,
+            b::ORDER_CAP_NOTE,
+            b::DATA_OFF_NOTE,
+            b::LATER_DETAIL,
+        ];
+        for sentence in sentences {
+            assert!(sentence.ends_with('.'), "{sentence}");
+            assert!(!sentence.contains("  "), "{sentence}");
+        }
+        let labels = [
+            b::NEEDS_ENGINE,
+            b::OPEN_SYSTEM,
+            b::NOT_RUNNING,
+            b::SESSION_ENDED,
+            b::READING,
+            b::REFRESH,
+            b::ACCOUNTS,
+            b::SIGNED_IN,
+            b::NEED_SIGN_IN,
+            b::OPEN_BROKERS,
+            b::ACCOUNTS_HEADING,
+            b::PRIMARY,
+            b::READ_ONLY,
+            b::CONNECTED_READ,
+            b::CONNECTED,
+            b::SIGN_IN_REJECTED,
+            b::SIGN_IN_UNCONFIRMED,
+            b::COMING_SOON,
+            b::NEEDS_FRESH_SIGN_IN,
+            b::RETRY_LATER,
+            b::NO_SESSION,
+            b::UNKNOWN_BROKER,
+            b::BROKERS_HEADING,
+            b::SIGN_IN_OPEN,
+            b::STATIC_IP,
+            b::WAITING_ON,
+            b::SIGN_IN_WITH,
+            b::EXCHANGES,
+            b::SDK,
+            b::IN_BROWSER,
+            b::SDK_NOT_NEEDED,
+            b::SDK_UNKNOWN,
+            b::LIMITS_HEADING,
+            b::ORDERS,
+            b::DATA,
+            b::QUOTES,
+            b::NO_LIMIT,
+            b::NOT_SET,
+            b::LATER_HEADING,
+            b::LATER_CONNECT,
+            b::LATER_RECONNECT,
+            b::LATER_PRIMARY,
+            b::LATER_DISCONNECT,
+            b::LATER_LIMITS,
+        ];
+        for label in labels {
+            assert!(!label.is_empty());
+            assert!(!label.ends_with('.'), "{label}");
+            assert_eq!(label.trim(), label);
+        }
+        for word in sentences.iter().chain(labels.iter()) {
+            for american in [
+                "color",
+                "center",
+                "behavior",
+                "canceled",
+                "gray",
+                "authorize",
+            ] {
+                assert!(!word.to_lowercase().contains(american), "{word}");
+            }
+        }
+        // Signing in never reads as turning on live orders, and Demo makes
+        // up no account.
+        assert!(b::LIVE_NOTE.contains("does not turn on live orders"));
+        assert!(b::NEEDS_ENGINE_DETAIL.contains("Demo has no broker accounts"));
+        assert_eq!(b::of(2, 5), "2 of 5");
+        assert_eq!(b::accounts(1), "1 account");
+        assert_eq!(b::accounts(12_345), "12,345 accounts");
+        assert_eq!(b::per_second("2.5"), "2.5 a second");
+        assert_eq!(
+            b::sdk_mismatch("pkg 1.0", None),
+            "pkg 1.0 wanted, another version installed"
+        );
     }
 }

@@ -1,0 +1,7 @@
+{
+  "body": {
+    "message": "Credential store unavailable.",
+    "status": "error"
+  },
+  "status": 503
+}

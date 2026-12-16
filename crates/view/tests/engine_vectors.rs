@@ -397,3 +397,231 @@ fn journal_answers_round_trip_and_score_as_the_terminal_did() {
     let (status, refusal) = round_trip::<Refusal>("journal_note_bad_date");
     assert_eq!((status, refusal.status.as_str()), (400, "error"));
 }
+
+/// Reads the body as `T` and checks that what it writes back is part of the
+/// recorded JSON, field for field: for answers with parts the client
+/// deliberately does not read.
+fn read_part_of<T: DeserializeOwned + Serialize>(name: &str) -> (u16, T) {
+    fn within(back: &Value, recorded: &Value, at: &str) {
+        match (back, recorded) {
+            (Value::Object(back), Value::Object(recorded)) => {
+                for (key, value) in back {
+                    let Some(there) = recorded.get(key) else {
+                        panic!("{at}.{key} is not in the recording");
+                    };
+                    within(value, there, &format!("{at}.{key}"));
+                }
+            }
+            (Value::Array(back), Value::Array(recorded)) => {
+                assert_eq!(back.len(), recorded.len(), "{at}");
+                for (i, (b, r)) in back.iter().zip(recorded).enumerate() {
+                    within(b, r, &format!("{at}[{i}]"));
+                }
+            }
+            _ => assert_eq!(back, recorded, "{at}"),
+        }
+    }
+    let answer = recorded(name);
+    let value: T = serde_json::from_value(answer.body.clone())
+        .unwrap_or_else(|error| panic!("{name}: {error}"));
+    within(
+        &serde_json::to_value(&value).expect("serialise"),
+        &answer.body,
+        name,
+    );
+    (answer.status, value)
+}
+
+#[test]
+fn broker_answers_round_trip_and_read_as_the_terminal_showed_them() {
+    use flinttrade_view::brokers::Brokers;
+    use flinttrade_view::engine::{
+        AccountStatusPage, BrokerCatalogue, LoginKind, RateLimits, SdkStatus, SignInOutcome,
+        VaultAccounts,
+    };
+    use flinttrade_view::words::brokers as b;
+
+    // The catalogue: the six brokers, with no login field read.
+    let (status, catalogue) = read_part_of::<Answer<BrokerCatalogue>>("broker_catalogue");
+    assert_eq!(status, 200);
+    let catalogue = catalogue.data;
+    let names: Vec<&str> = catalogue
+        .brokers
+        .iter()
+        .map(|b| b.display_name.as_str())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "Dhan",
+            "Upstox",
+            "Kotak Neo",
+            "Groww",
+            "INDmoney",
+            "Delta Exchange"
+        ]
+    );
+    let dhan = &catalogue.brokers[0];
+    assert!(dhan.connectable && dhan.requires_static_ip);
+    assert_eq!(dhan.auth_methods[0].kind, LoginKind::Oauth);
+    assert_eq!(
+        dhan.sdk_attestation.as_ref().map(|a| a.status),
+        Some(SdkStatus::Ok)
+    );
+    let written = serde_json::to_string(&catalogue).expect("serialise");
+    for unread in [
+        "\"fields\"",
+        "credential_defaults",
+        "\"mcp\"",
+        "redirect_uri",
+    ] {
+        assert!(!written.contains(unread), "{unread} was read");
+    }
+
+    let (status, accounts) = round_trip::<Answer<VaultAccounts>>("broker_accounts");
+    assert_eq!(status, 200);
+    let accounts = accounts.data;
+    assert_eq!(accounts.accounts.len(), 5);
+    assert_eq!(accounts.accounts[1].sign_in, Some(SignInOutcome::Rejected));
+    let (status, refusal) = round_trip::<Refusal>("broker_accounts_no_vault");
+    assert_eq!((status, refusal.status.as_str()), (503, "error"));
+
+    let (status, page) = round_trip::<Answer<AccountStatusPage>>("account_status");
+    assert_eq!(status, 200);
+    let page = page.data;
+    assert_eq!(
+        (
+            page.summary.total,
+            page.summary.connected,
+            page.summary.needs_reauth
+        ),
+        (5, 2, 1)
+    );
+    let (_, empty) = round_trip::<Answer<AccountStatusPage>>("account_status_empty");
+    assert!(empty.data.accounts.is_empty());
+
+    let (status, limits) = round_trip::<RateLimits>("rate_limits");
+    assert_eq!(status, 200);
+    assert_eq!(limits.limits.len(), 2);
+    let (_, none) = round_trip::<RateLimits>("rate_limits_empty");
+    assert!(none.limits.is_empty());
+
+    // The merged list, worded.
+    let view = Brokers {
+        catalogue: Some(&catalogue),
+        accounts: Some(&accounts),
+        status: Some(&page),
+        limits: Some(&limits),
+    };
+    let rows = view.account_rows();
+    let seen: Vec<(&str, &str, &str, &str)> = rows
+        .iter()
+        .map(|r| (r.title.as_str(), r.broker.as_str(), r.id.as_str(), r.state))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("Dhan main", "Dhan", "••••4821", b::CONNECTED_READ),
+            ("Dhan", "Dhan", "••••6604", b::SIGN_IN_REJECTED),
+            ("Kotak Neo", "Kotak Neo", "••••3307", b::CONNECTED_READ),
+            ("Upstox swing", "Upstox", "••••5562", b::RETRY_LATER),
+            ("Groww", "Groww", "••••1190", b::COMING_SOON),
+        ]
+    );
+    assert_eq!(rows[0].tags, [b::PRIMARY]);
+    assert_eq!(
+        rows[0].detail.as_deref(),
+        Some("Session until 17 Dec 2026, 08:00 IST")
+    );
+    assert_eq!(rows[0].tone, Tone::Good);
+    assert_eq!(rows[1].tone, Tone::Bad);
+    assert_eq!(
+        rows[1].detail.as_deref(),
+        Some("Dhan rejected the token. Connect again.")
+    );
+    assert_eq!(rows[1].next, Some(b::SIGN_IN_IN_TERMINAL));
+    assert_eq!(rows[2].tags, [b::READ_ONLY]);
+    assert!(
+        rows[2]
+            .detail
+            .as_deref()
+            .is_some_and(|d| d.starts_with(b::NEO_READ_ONLY))
+    );
+    assert_eq!(rows[3].tone, Tone::Warn);
+    // No full account id reaches any word on the screen.
+    for row in &rows {
+        let shown = format!("{row:?}");
+        for account in &accounts.accounts {
+            assert!(!shown.contains(&account.account_id), "{shown}");
+        }
+    }
+
+    // From the status rows alone, the same states, and the id still masked
+    // where the engine's row name held it.
+    let alone = Brokers {
+        catalogue: Some(&catalogue),
+        status: Some(&page),
+        ..Brokers::default()
+    };
+    let rows = alone.account_rows();
+    assert_eq!(rows[1].title, "Dhan");
+    assert_eq!(rows[1].state, b::NEEDS_FRESH_SIGN_IN);
+    assert_eq!(rows[3].state, b::RETRY_LATER);
+    assert_eq!(rows[4].state, b::COMING_SOON);
+    for row in &rows {
+        let shown = format!("{row:?}");
+        assert!(!shown.contains("SAMPLE-"), "{shown}");
+    }
+
+    let tiles = view.tiles();
+    let tiles: Vec<(&str, &str)> = tiles.iter().map(|t| (t.label, t.value.as_str())).collect();
+    assert_eq!(
+        tiles,
+        [
+            (b::ACCOUNTS, "5"),
+            (b::SIGNED_IN, "2 of 5"),
+            (b::NEED_SIGN_IN, "1"),
+            (b::OPEN_BROKERS, "3 of 6"),
+        ]
+    );
+
+    let brokers = view.broker_rows();
+    assert_eq!(brokers.len(), 6);
+    assert_eq!(brokers[0].state, b::SIGN_IN_OPEN);
+    assert_eq!(brokers[0].sdk, "dhanhq 2.0.2, ready");
+    assert_eq!(brokers[0].accounts, "2 accounts");
+    assert!(brokers[0].methods[0].ends_with("(in the browser)"));
+    assert_eq!(brokers[2].sdk, "kotakneoapi 2.0.0 wanted, 1.2.0 installed");
+    assert_eq!(brokers[3].state, b::COMING_SOON);
+    assert_eq!(brokers[3].sdk, "growwapi 1.5.0, not installed");
+    assert!(!brokers[3].waiting_on.is_empty());
+    assert_eq!(brokers[4].sdk, b::SDK_NOT_NEEDED);
+    assert!(brokers[5].tags.is_empty(), "Delta needs no fixed address");
+
+    let limits = view.limit_rows();
+    let seen: Vec<(&str, &str, &str, Option<&str>)> = limits
+        .iter()
+        .map(|l| {
+            (
+                l.broker.as_str(),
+                l.orders.as_str(),
+                l.data.as_str(),
+                l.quotes.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("Dhan", "10 a second", "3 a second", Some("1 a second")),
+            ("Kotak Neo", "10 a second", b::NO_LIMIT, None),
+        ]
+    );
+
+    // Nothing read, nothing shown: Demo makes up no account.
+    let nothing = Brokers::default();
+    assert!(nothing.account_rows().is_empty());
+    assert!(nothing.tiles().is_empty());
+    assert!(nothing.broker_rows().is_empty());
+    assert!(nothing.limit_rows().is_empty());
+}

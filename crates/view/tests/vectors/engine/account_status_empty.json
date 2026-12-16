@@ -1,0 +1,15 @@
+{
+  "body": {
+    "data": {
+      "accounts": [],
+      "summary": {
+        "authenticated": 0,
+        "connected": 0,
+        "needs_reauth": 0,
+        "total": 0
+      }
+    },
+    "status": "success"
+  },
+  "status": 200
+}

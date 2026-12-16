@@ -1,0 +1,17 @@
+{
+  "body": {
+    "limits": {
+      "dhan": {
+        "data": 3.0,
+        "order": 10.0,
+        "quote": 1.0
+      },
+      "kotakneo": {
+        "data": 0.0,
+        "order": 10.0
+      }
+    },
+    "status": "success"
+  },
+  "status": 200
+}
