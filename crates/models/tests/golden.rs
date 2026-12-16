@@ -78,7 +78,13 @@ fn replay(fixture: &Fixture, kind: ModelKind, labels: &[&str]) -> f64 {
     // A row at a time gives the same scores as the batch.
     for (row, batch) in vectors.rows.iter().zip(&scored) {
         let single = model.score(&[row]).expect("one row scores");
-        assert_eq!(&single[0], batch);
+        assert_eq!(single[0].best, batch.best);
+        assert_eq!(single[0].probabilities.len(), batch.probabilities.len());
+        // Batched and single-row runs may sum in a different order, so the
+        // last float bit can differ between them on some CPUs.
+        for (s, b) in single[0].probabilities.iter().zip(&batch.probabilities) {
+            assert!((s - b).abs() <= 1e-6, "single {s}, batch {b}");
+        }
     }
     worst
 }
