@@ -1,4 +1,10 @@
-/** Plain presentation of the already-loaded account snapshot. */
+/**
+ * FROZEN: this summary takes fixes only. It merged into the native desk's
+ * Settings > Brokers figures and live-orders note (apps/desk). See
+ * docs/desk-brokers.md.
+ *
+ * Plain presentation of the already-loaded account snapshot.
+ */
 export function BrokerSummary({ connectedAccounts }: { connectedAccounts: number }) {
   return (
     <div className="space-y-1 text-sm text-text-secondary">

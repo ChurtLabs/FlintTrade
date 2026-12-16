@@ -1,4 +1,8 @@
 /**
+ * FROZEN: this list takes fixes only. It merged into the native desk's
+ * Settings > Brokers account list (apps/desk), over the same engine route.
+ * See docs/desk-brokers.md.
+ *
  * AccountStatusPanel — the Account Manager's connected-brokers + daily-reauth
  * surface.
  *

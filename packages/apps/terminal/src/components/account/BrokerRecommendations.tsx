@@ -1,4 +1,7 @@
 /**
+ * FROZEN: this panel takes fixes only. It is cut, not moved: no screen
+ * shows it. See docs/desk-brokers.md.
+ *
  * BrokerRecommendations — broker capability metadata for routing setup.
  *
  * Surfaces the backend recommendation engine
