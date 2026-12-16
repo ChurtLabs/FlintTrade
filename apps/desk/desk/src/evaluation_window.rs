@@ -1,6 +1,8 @@
-//! The Evaluation window: the decision model's state, a model run with its
-//! backtest and forward test side by side, and an adoption with the
-//! qualification evidence it rested on.
+//! The Evaluation window: the decision model's state and the Live
+//! qualification record, the model runs and adoptions the engine holds, a
+//! model run with its backtest and forward test side by side, an adoption
+//! with the qualification evidence it rested on, the saved models' ONNX
+//! copies and manifests, and signal retraining.
 //!
 //! It replaces the read side of the React terminal's testing evidence and
 //! adoption screens; see `docs/desk-studio.md` for what was kept, merged,
@@ -12,15 +14,24 @@
 //!
 //! - `GET /api/v1/ping`: the Practice and Live decision model's state and
 //!   whether a Live qualification record exists, on every refresh;
+//! - `GET /api/v1/backtest/experiments?limit=&offset=` and
+//!   `GET /api/v1/backtest/adoptions?limit=&offset=`: model runs and
+//!   adoptions, newest first, a page at a time (More reads the next);
+//! - `GET /api/v1/backtest/evaluation/model-files`,
+//!   `GET /api/v1/backtest/evaluation/retraining` and
+//!   `GET /api/v1/backtest/evaluation/live-qualification`: the saved
+//!   models' files, the retraining attempts and the Live qualification
+//!   record. These and the two lists are read when the window opens, on
+//!   Refresh and when the session changes;
 //! - `GET /api/v1/backtest/experiments/<id>`: one model run, by its id;
 //! - `GET /api/v1/backtest/trials/<id>`: each of its trials, at most
 //!   [`evaluation::MOST_TRIALS`];
 //! - `GET /api/v1/backtest/adoptions/<id>`: one adoption, by its id.
 //!
-//! The engine keeps no list of model runs or adoptions, so each is read by
-//! the id typed. Nothing here trains, grades, qualifies or adopts a model,
-//! and nothing here sends, changes or cancels an order: adopting stays in
-//! the terminal for now, and Live stays locked. Without a session (Demo,
+//! Picking a run or an adoption in a list reads it in full, as typing its
+//! id does. Nothing here trains, grades, qualifies or adopts a model, and
+//! nothing here sends, changes or cancels an order: adopting stays in the
+//! terminal for now, and Live stays locked. Without a session (Demo,
 //! signed out, engine not running) the window says so and shows nothing
 //! read; it never makes one up.
 //!
@@ -28,8 +39,10 @@
 
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_view::en_in;
-use flinttrade_view::engine::{Adoption, Ping};
-use flinttrade_view::evaluation::{self, Comparison};
+use flinttrade_view::engine::{
+    Adoption, AdoptionPage, ExperimentPage, LiveQualification, ModelFile, Ping,
+};
+use flinttrade_view::evaluation::{self, Comparison, Row};
 use flinttrade_view::system::{Line, Tone};
 use flinttrade_view::words::evaluation as w;
 use gpui_kit::component::{
@@ -45,7 +58,7 @@ use crate::{
     app::Desk,
     engine::{
         EngineLink, LinkState, POLL, Reader,
-        client::{LinkError, Lookup, RunReading},
+        client::{EvaluationLists, LinkError, Listed, Lookup, RunReading},
         now_ist,
     },
     settings_panel::Section,
@@ -113,11 +126,142 @@ impl<T> ById<T> {
     }
 }
 
-/// Which record a read is for.
+/// Which record a read is for, and which list holds it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Run,
     Adoption,
+}
+
+/// One page of a list, as rows.
+struct PageRows {
+    rows: Vec<Row>,
+    offset: u64,
+    total: u64,
+}
+
+impl PageRows {
+    fn runs(page: ExperimentPage) -> Self {
+        Self {
+            rows: page.experiments.iter().map(evaluation::run_row).collect(),
+            offset: page.offset,
+            total: page.total,
+        }
+    }
+
+    fn adoptions(page: AdoptionPage) -> Self {
+        Self {
+            rows: page
+                .adoptions
+                .iter()
+                .map(evaluation::adoption_row)
+                .collect(),
+            offset: page.offset,
+            total: page.total,
+        }
+    }
+}
+
+/// A list read a page at a time.
+struct Paged {
+    rows: Vec<Row>,
+    total: u64,
+    /// Where the next page starts, while the engine holds more.
+    next: Option<u64>,
+    /// A read of the next page on its way.
+    more: Option<Task<()>>,
+    /// Why the last read of the next page found nothing.
+    more_failed: Option<&'static str>,
+}
+
+impl Paged {
+    fn first(page: PageRows) -> Self {
+        let next = evaluation::next_offset(page.offset, page.rows.len(), page.total);
+        Self {
+            rows: page.rows,
+            total: page.total,
+            next,
+            more: None,
+            more_failed: None,
+        }
+    }
+
+    fn absorb(&mut self, page: PageRows) {
+        self.next = evaluation::next_offset(page.offset, page.rows.len(), page.total);
+        self.total = page.total;
+        evaluation::append_new(&mut self.rows, page.rows);
+        self.more_failed = None;
+    }
+}
+
+/// Where a list or a check stands once read.
+enum Listing<T> {
+    Found(T),
+    NotAllowed,
+    NotOpen,
+    Unreadable,
+}
+
+impl<T> Listing<T> {
+    fn of<U>(listed: Listed<U>, found: impl FnOnce(U) -> T) -> Self {
+        match listed {
+            Listed::Found(value) => Self::Found(found(value)),
+            Listed::NotAllowed => Self::NotAllowed,
+            Listed::NotOpen => Self::NotOpen,
+        }
+    }
+}
+
+/// The lists and checks, read together with one link generation.
+struct Lists {
+    with: u64,
+    runs: Listing<Paged>,
+    adoptions: Listing<Paged>,
+    retraining: Listing<(Vec<Row>, u64)>,
+    model_files: Listing<(Vec<ModelFile>, u64)>,
+    live: Listing<LiveQualification>,
+}
+
+impl Lists {
+    fn of(with: u64, read: EvaluationLists) -> Self {
+        Self {
+            with,
+            runs: Listing::of(read.runs, |p| Paged::first(PageRows::runs(p))),
+            adoptions: Listing::of(read.adoptions, |p| Paged::first(PageRows::adoptions(p))),
+            retraining: Listing::of(read.retraining, |p| {
+                (
+                    p.attempts.iter().map(evaluation::retraining_row).collect(),
+                    p.total,
+                )
+            }),
+            model_files: Listing::of(read.model_files, |p| (p.models, p.total)),
+            live: Listing::of(read.live_qualification, |q| q),
+        }
+    }
+
+    const fn unreadable(with: u64) -> Self {
+        Self {
+            with,
+            runs: Listing::Unreadable,
+            adoptions: Listing::Unreadable,
+            retraining: Listing::Unreadable,
+            model_files: Listing::Unreadable,
+            live: Listing::Unreadable,
+        }
+    }
+
+    fn paged(&mut self, kind: Kind) -> Option<&mut Paged> {
+        match kind {
+            Kind::Run => match &mut self.runs {
+                Listing::Found(paged) => Some(paged),
+                _ => None,
+            },
+            Kind::Adoption => match &mut self.adoptions {
+                Listing::Found(paged) => Some(paged),
+                _ => None,
+            },
+        }
+    }
 }
 
 /// The Evaluation window's root view.
@@ -133,6 +277,10 @@ pub struct EvaluationView {
     adoption_box: Entity<InputState>,
     run: ById<RunReading>,
     adoption: ById<Adoption>,
+    /// The lists and checks, once read.
+    lists: Option<Lists>,
+    /// Their read on its way.
+    listing: Option<Task<()>>,
     _subs: Vec<Subscription>,
 }
 
@@ -178,6 +326,8 @@ impl EvaluationView {
             adoption_box,
             run: ById::new(),
             adoption: ById::new(),
+            lists: None,
+            listing: None,
             _subs: subs,
         };
         this.follow_link(cx);
@@ -198,6 +348,10 @@ impl EvaluationView {
                 if current != Some(reader.generation) && self.reading.is_none() {
                     self.read_ping(cx);
                 }
+                let listed = self.lists.as_ref().map(|l| l.with);
+                if listed != Some(reader.generation) && self.listing.is_none() {
+                    self.read_lists(cx);
+                }
                 if self.run.id.is_some() && self.run.with != Some(reader.generation) {
                     self.read_run(cx);
                 }
@@ -216,6 +370,8 @@ impl EvaluationView {
         self.unreadable = false;
         self.run.forget();
         self.adoption.forget();
+        self.lists = None;
+        self.listing = None;
     }
 
     /// The reader for a request, or `None` with the link asked to look again
@@ -276,6 +432,108 @@ impl EvaluationView {
             });
         }));
         cx.notify();
+    }
+
+    /// Reads the lists and checks: the first page of runs and adoptions,
+    /// the model files, retraining and the Live qualification record.
+    fn read_lists(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(reader) = self.reader(cx) else {
+            self.forget();
+            cx.notify();
+            return;
+        };
+        let generation = reader.generation;
+        let job = cx
+            .background_executor()
+            .spawn(async move { reader.client.evaluation_lists(&reader.session) });
+        self.listing = Some(cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |this, cx| {
+                this.listing = None;
+                if this.current(generation, cx) {
+                    match result {
+                        Ok(read) => this.lists = Some(Lists::of(generation, read)),
+                        Err(error) => {
+                            this.lists = Some(Lists::unreadable(generation));
+                            this.failed(generation, &error, cx);
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    /// Reads the next page of a list and adds it under the rows shown.
+    fn read_more(&mut self, kind: Kind, cx: &mut Context<'_, Self>) {
+        let Some(reader) = self.reader(cx) else {
+            return;
+        };
+        let generation = reader.generation;
+        let Some(offset) = self
+            .lists
+            .as_mut()
+            .filter(|l| l.with == generation)
+            .and_then(|l| l.paged(kind))
+            .filter(|p| p.more.is_none())
+            .and_then(|p| p.next)
+        else {
+            return;
+        };
+        let job = cx.background_executor().spawn(async move {
+            let (client, session) = (&reader.client, &reader.session);
+            match kind {
+                Kind::Run => client
+                    .experiments(session, offset)
+                    .map(|l| Listing::of(l, PageRows::runs)),
+                Kind::Adoption => client
+                    .adoptions(session, offset)
+                    .map(|l| Listing::of(l, PageRows::adoptions)),
+            }
+        });
+        let task = cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(paged) = this
+                    .lists
+                    .as_mut()
+                    .filter(|l| l.with == generation)
+                    .and_then(|l| l.paged(kind))
+                else {
+                    return;
+                };
+                paged.more = None;
+                match result {
+                    Ok(Listing::Found(page)) => paged.absorb(page),
+                    Ok(Listing::NotAllowed) => paged.more_failed = Some(w::LIST_NOT_ALLOWED),
+                    Ok(Listing::NotOpen | Listing::Unreadable) => {
+                        paged.more_failed = Some(w::NOT_OPEN);
+                    }
+                    Err(error) => {
+                        paged.more_failed = Some(w::UNREADABLE);
+                        if this.current(generation, cx) {
+                            this.failed(generation, &error, cx);
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        });
+        if let Some(paged) = self.lists.as_mut().and_then(|l| l.paged(kind)) {
+            paged.more = Some(task);
+        }
+        cx.notify();
+    }
+
+    /// Shows a row picked in a list in full, as if its id were typed.
+    fn pick(&mut self, kind: Kind, id: &str, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let input = match kind {
+            Kind::Run => self.run_box.clone(),
+            Kind::Adoption => self.adoption_box.clone(),
+        };
+        input.update(cx, |state, cx| state.set_value(id.to_owned(), window, cx));
+        self.show_typed(kind, cx);
     }
 
     /// Reads the id typed in one of the boxes, when the engine could hold
@@ -379,6 +637,7 @@ impl EvaluationView {
 
     fn refresh(&mut self, cx: &mut Context<'_, Self>) {
         self.read_ping(cx);
+        self.read_lists(cx);
         if self.run.id.is_some() {
             self.read_run(cx);
         }
@@ -525,7 +784,17 @@ fn comparison_table(table: &Comparison, cx: &App) -> impl IntoElement {
         }))
 }
 
-/// What the engine does not answer yet, listed so nobody looks for it here.
+/// Why a list or a check shows no rows, in words; `None` once found.
+fn listing_note<T>(listing: &Listing<T>, not_open: &'static str, cx: &App) -> Option<AnyElement> {
+    match listing {
+        Listing::Found(_) => None,
+        Listing::NotAllowed => Some(quiet(w::LIST_NOT_ALLOWED, cx).into_any_element()),
+        Listing::NotOpen => Some(quiet(not_open, cx).into_any_element()),
+        Listing::Unreadable => Some(warning(w::UNREADABLE, cx).into_any_element()),
+    }
+}
+
+/// What the engine does not answer, listed so nobody looks for it here.
 fn later(cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     section(
@@ -602,8 +871,10 @@ impl EvaluationView {
     /// The title, Refresh, when it was read and the two notes.
     fn header(&self, read_at: Option<IstDateTime>, cx: &mut Context<'_, Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let busy =
-            self.reading.is_some() || self.run.task.is_some() || self.adoption.task.is_some();
+        let busy = self.reading.is_some()
+            || self.listing.is_some()
+            || self.run.task.is_some()
+            || self.adoption.task.is_some();
         let mut actions = h_flex().gap_2().items_center().child(
             Button::new("evaluation-refresh")
                 .small()
@@ -677,14 +948,210 @@ impl EvaluationView {
             }
             None => quiet(w::READING, cx).into_any_element(),
         };
-        section(w::DECISION_MODEL, body, cx).into_any_element()
+        let live = match self.lists.as_ref().map(|l| &l.live) {
+            None => quiet(w::READING, cx).into_any_element(),
+            Some(Listing::Found(record)) => line_list(
+                "evaluation-live-qualification",
+                &evaluation::live_qualification(record),
+                cx,
+            )
+            .into_any_element(),
+            Some(other) => listing_note(other, w::LIVE_RECORD_NOT_OPEN, cx)
+                .unwrap_or_else(|| div().into_any_element()),
+        };
+        section(
+            w::DECISION_MODEL,
+            v_flex()
+                .gap_3()
+                .child(body)
+                .child(heading(w::LIVE_RECORD, cx))
+                .child(live),
+            cx,
+        )
+        .into_any_element()
+    }
+
+    /// A list's rows: what each is, its details and where it stands, with
+    /// a Show button when the row can be read in full.
+    fn rows(
+        &self,
+        id: &'static str,
+        rows: &[Row],
+        pick: Option<Kind>,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let theme = cx.theme().clone();
+        let mut shown = Vec::with_capacity(rows.len());
+        for (ix, row) in rows.iter().enumerate() {
+            let mut line = h_flex()
+                .py_1p5()
+                .gap_3()
+                .items_start()
+                .border_b_1()
+                .border_color(theme.border)
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(div().text_sm().child(row.title.clone()))
+                        .children(row.details.iter().map(|d| quiet(d.clone(), cx))),
+                )
+                .child(
+                    div()
+                        .w(px(200.))
+                        .flex_none()
+                        .text_sm()
+                        .text_color(tone_colour(row.tone, cx))
+                        .child(row.status.clone()),
+                );
+            if let Some(kind) = pick {
+                let picked = row.id.clone();
+                line = line.child(
+                    Button::new((id, ix))
+                        .small()
+                        .outline()
+                        .label(w::SHOW_ROW)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.pick(kind, &picked, window, cx);
+                        })),
+                );
+            }
+            shown.push(line);
+        }
+        v_flex().id(id).children(shown).into_any_element()
+    }
+
+    /// The runs or the adoptions, newest first, with More while the engine
+    /// holds more.
+    fn list(&self, kind: Kind, cx: &mut Context<'_, Self>) -> AnyElement {
+        let lists = self.lists.as_ref();
+        let (title, rows_id, more_id, empty, not_open, listing) = match kind {
+            Kind::Run => (
+                w::RUNS,
+                "evaluation-run-row",
+                "evaluation-more-runs",
+                w::NO_RUNS,
+                w::NOT_OPEN,
+                lists.map(|l| &l.runs),
+            ),
+            Kind::Adoption => (
+                w::ADOPTIONS,
+                "evaluation-adoption-row",
+                "evaluation-more-adoptions",
+                w::NO_ADOPTIONS,
+                w::ADOPTIONS_NOT_OPEN,
+                lists.map(|l| &l.adoptions),
+            ),
+        };
+        let body = match listing {
+            None => quiet(w::READING, cx).into_any_element(),
+            Some(Listing::Found(paged)) if paged.rows.is_empty() => {
+                quiet(empty, cx).into_any_element()
+            }
+            Some(Listing::Found(paged)) => {
+                let mut footer = h_flex()
+                    .gap_3()
+                    .items_center()
+                    .child(quiet(w::shown_of(paged.rows.len(), paged.total), cx));
+                if paged.next.is_some() {
+                    footer = footer.child(
+                        Button::new(more_id)
+                            .small()
+                            .outline()
+                            .label(w::MORE)
+                            .disabled(paged.more.is_some())
+                            .on_click(cx.listener(move |this, _, _, cx| this.read_more(kind, cx))),
+                    );
+                }
+                v_flex()
+                    .gap_2()
+                    .child(quiet(w::PICK_TO_SHOW, cx))
+                    .child(self.rows(rows_id, &paged.rows, Some(kind), cx))
+                    .child(footer)
+                    .when_some(paged.more_failed, |this, why| this.child(warning(why, cx)))
+                    .into_any_element()
+            }
+            Some(other) => {
+                listing_note(other, not_open, cx).unwrap_or_else(|| div().into_any_element())
+            }
+        };
+        section(title, body, cx).into_any_element()
+    }
+
+    /// Each saved model and whether its ONNX copy and manifest are ready.
+    fn model_files(&self, cx: &mut Context<'_, Self>) -> AnyElement {
+        let body = match self.lists.as_ref().map(|l| &l.model_files) {
+            None => quiet(w::READING, cx).into_any_element(),
+            Some(Listing::Found((files, _))) if files.is_empty() => {
+                quiet(w::NO_MODEL_FILES, cx).into_any_element()
+            }
+            Some(Listing::Found((files, total))) => {
+                let rows: Vec<Row> = files.iter().map(evaluation::model_file_row).collect();
+                let shown = files.len();
+                v_flex()
+                    .gap_2()
+                    .child(line_list(
+                        "evaluation-model-files-summary",
+                        &[evaluation::model_files_summary(files, *total)],
+                        cx,
+                    ))
+                    .child(self.rows("evaluation-model-file", &rows, None, cx))
+                    .when(u64::try_from(shown).is_ok_and(|n| n < *total), |this| {
+                        this.child(quiet(w::shown_of(shown, *total), cx))
+                    })
+                    .into_any_element()
+            }
+            Some(other) => {
+                listing_note(other, w::NOT_OPEN, cx).unwrap_or_else(|| div().into_any_element())
+            }
+        };
+        section(
+            w::MODEL_FILES,
+            v_flex()
+                .gap_2()
+                .child(quiet(w::MODEL_FILES_NOTE, cx))
+                .child(body),
+            cx,
+        )
+        .into_any_element()
+    }
+
+    /// The signal retraining attempts the engine holds.
+    fn retraining(&self, cx: &mut Context<'_, Self>) -> AnyElement {
+        let body = match self.lists.as_ref().map(|l| &l.retraining) {
+            None => quiet(w::READING, cx).into_any_element(),
+            Some(Listing::Found((rows, _))) if rows.is_empty() => {
+                quiet(w::NO_RETRAINING, cx).into_any_element()
+            }
+            Some(Listing::Found((rows, total))) => {
+                let shown = rows.len();
+                v_flex()
+                    .gap_2()
+                    .child(self.rows("evaluation-retraining", rows, None, cx))
+                    .when(u64::try_from(shown).is_ok_and(|n| n < *total), |this| {
+                        this.child(quiet(w::shown_of(shown, *total), cx))
+                    })
+                    .into_any_element()
+            }
+            Some(other) => listing_note(other, w::RETRAINING_NOT_OPEN, cx)
+                .unwrap_or_else(|| div().into_any_element()),
+        };
+        section(
+            w::RETRAINING,
+            v_flex()
+                .gap_2()
+                .child(quiet(w::RETRAINING_NOTE, cx))
+                .child(body),
+            cx,
+        )
+        .into_any_element()
     }
 
     fn model_run(&self, cx: &mut Context<'_, Self>) -> AnyElement {
         let result = match &self.run.shown {
             Shown::Found(reading) => {
-                let mut lines = evaluation::run_lines(&reading.run);
-                lines.push(evaluation::onnx());
+                let lines = evaluation::run_lines(&reading.run);
                 let table = evaluation::side_by_side(&reading.trials);
                 let total = reading.run.trials.len();
                 let asked = evaluation::trials_to_read(&reading.run).len();
@@ -807,8 +1274,12 @@ impl Render for EvaluationView {
             .map(|(_, ping, at)| (ping.clone(), *at));
         let header = self.header(ping.as_ref().map(|(_, at)| *at), cx);
         let decision_model = self.decision_model(ping.as_ref().map(|(p, _)| p), cx);
+        let runs = self.list(Kind::Run, cx);
         let run = self.model_run(cx);
+        let adoptions = self.list(Kind::Adoption, cx);
         let adoption = self.adoption(cx);
+        let model_files = self.model_files(cx);
+        let retraining = self.retraining(cx);
         root.child(header).child(
             v_flex()
                 .id("evaluation-body")
@@ -820,9 +1291,15 @@ impl Render for EvaluationView {
                 .gap_6()
                 .child(decision_model)
                 .child(div().border_t_1().border_color(theme.border))
+                .child(runs)
                 .child(run)
                 .child(div().border_t_1().border_color(theme.border))
+                .child(adoptions)
                 .child(adoption)
+                .child(div().border_t_1().border_color(theme.border))
+                .child(model_files)
+                .child(div().border_t_1().border_color(theme.border))
+                .child(retraining)
                 .child(later(cx)),
         )
     }
@@ -860,5 +1337,61 @@ mod tests {
         by_id.shown = Shown::Found(());
         by_id.forget();
         assert!(matches!(by_id.shown, Shown::Idle));
+    }
+
+    fn row(id: &str) -> Row {
+        Row {
+            id: id.to_owned(),
+            title: String::new(),
+            details: Vec::new(),
+            status: String::new(),
+            tone: Tone::Plain,
+        }
+    }
+
+    #[::core::prelude::v1::test]
+    fn more_adds_the_next_page_and_stops_at_the_end() {
+        let mut paged = Paged::first(PageRows {
+            rows: vec![row("a"), row("b")],
+            offset: 0,
+            total: 4,
+        });
+        assert_eq!(paged.next, Some(2));
+        paged.more_failed = Some(w::NOT_OPEN);
+        // A record added meanwhile pushes "b" onto the next page as well.
+        paged.absorb(PageRows {
+            rows: vec![row("b"), row("c")],
+            offset: 2,
+            total: 5,
+        });
+        let ids: Vec<&str> = paged.rows.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, ["a", "b", "c"]);
+        assert_eq!((paged.total, paged.next), (5, Some(4)));
+        assert!(paged.more_failed.is_none());
+        paged.absorb(PageRows {
+            rows: vec![row("d")],
+            offset: 4,
+            total: 5,
+        });
+        assert_eq!(paged.next, None, "no More once the engine has given all");
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_refused_list_is_never_shown_as_found() {
+        assert!(matches!(
+            Listing::<()>::of(Listed::<()>::NotAllowed, |()| ()),
+            Listing::NotAllowed
+        ));
+        assert!(matches!(
+            Listing::<()>::of(Listed::<()>::NotOpen, |()| ()),
+            Listing::NotOpen
+        ));
+        assert!(matches!(
+            Listing::of(Listed::Found(3), |n: i32| n * 2),
+            Listing::Found(6)
+        ));
+        let mut lists = Lists::unreadable(7);
+        assert!(lists.paged(Kind::Run).is_none());
+        assert!(lists.paged(Kind::Adoption).is_none());
     }
 }

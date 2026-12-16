@@ -24,7 +24,10 @@ recording cannot start: running strategy processes and the in-process
 strategy runners. The evaluation routes read a real evidence store and a
 real adoption owner, kept with stand-ins for the grader, the run, the
 serving side, the grant and the qualification, and the evidence identities
-the stores mint are replaced by fixed ones.
+the stores mint are replaced by fixed ones. Their lists and checks read the
+same stores, a stand-in retrainer holding real retraining results, real model
+files in a throwaway folder, and the app's own Live qualification owner with
+a record set on it and the read's clock fixed.
 """
 
 from __future__ import annotations
@@ -974,7 +977,7 @@ def _record_evaluation(app: Any, client: Any, bearer: dict[str, str]) -> None:
             ("evaluation_ping_qualified", DecisionStatus.READY, DecisionStatus.READY, True),
         ):
             with (
-                patch.object(engine, "desk_heartbeat", lambda p=practice, l=live, q=qualified: (p, l, q)),
+                patch.object(engine, "desk_heartbeat", lambda p=practice, s=live, q=qualified: (p, s, q)),
                 patch.object(engine, "runtime_reason", lambda: (None, 8000)),
             ):
                 _record(name, client.get("/api/v1/ping", headers=bearer))
@@ -1110,7 +1113,172 @@ def _record_evaluation(app: Any, client: Any, bearer: dict[str, str]) -> None:
         app.config["ARTIFACT_ACTIVATION"] = None
         _record("evaluation_adoption_off", client.get(f"/api/v1/backtest/adoptions/{_ADOPTED}", headers=bearer))
         app.config["ARTIFACT_ACTIVATION"] = owner
+        _record_evaluation_lists(app, client, bearer, store, adoptions, work, ids)
     shutil.rmtree(work, ignore_errors=True)
+
+
+# The lists' second model run: a backtest of a strategy with no model.
+_BACKTEST_RUN_ID = "f" * 32
+_BACKTEST_TRIAL_ID = "7" * 32
+
+
+def _model_files(folder: Path) -> None:
+    """Saved models as training leaves them, each with a different state.
+
+    The ONNX bytes are stand-ins; each manifest is written as
+    ``flinttrade_ai.model_export`` writes one, with the SHA-256 of the bytes
+    beside it, or not, as the case needs.
+    """
+    import hashlib  # noqa: PLC0415
+
+    from flinttrade_ai.model_export import INPUT_NAME, MANIFEST_SCHEMA  # noqa: PLC0415
+
+    def manifest(name: str, onnx: bytes) -> str:
+        return json.dumps({
+            "schema": MANIFEST_SCHEMA,
+            "name": name,
+            "kind": "lightgbm",
+            "onnx_sha256": hashlib.sha256(onnx).hexdigest(),
+            "input": {"name": INPUT_NAME, "dtype": "float32", "features": ["rsi", "atr", "volume_ratio", "vwap_gap"]},
+            "output": {"probabilities": "probabilities", "labels": ["SELL", "HOLD", "BUY"]},
+        })
+
+    onnx = b"stand-in onnx bytes"
+    folder.mkdir(parents=True)
+    # Ready: the ONNX copy and a manifest that matches it.
+    (folder / "nifty_signal_v3.joblib").write_bytes(b"stand-in joblib")
+    (folder / "nifty_signal_v3.onnx").write_bytes(onnx)
+    (folder / "nifty_signal_v3.manifest.json").write_text(manifest("nifty_signal_v3", onnx), encoding="utf-8")
+    # The ONNX copy changed after the manifest was written.
+    (folder / "banknifty_signal.joblib").write_bytes(b"stand-in joblib")
+    (folder / "banknifty_signal.onnx").write_bytes(b"changed after export")
+    (folder / "banknifty_signal.manifest.json").write_text(manifest("banknifty_signal", onnx), encoding="utf-8")
+    # A manifest with no ONNX copy beside it.
+    (folder / "sensex_signal.joblib").write_bytes(b"stand-in joblib")
+    (folder / "sensex_signal.manifest.json").write_text(manifest("sensex_signal", onnx), encoding="utf-8")
+    # Saved before the ONNX export existed: neither file.
+    (folder / "advisor.joblib").write_bytes(b"stand-in joblib")
+    # A retrained bundle whose manifest is not JSON.
+    bundle = "signal_model_NSE_NIFTY_" + "c" * 64
+    (folder / f"{bundle}.bundle").write_bytes(b"stand-in bundle")
+    (folder / f"{bundle}.manifest.json").write_text("{not json", encoding="utf-8")
+    # Each model was saved on 15 Dec 2026, 10:10 IST, a minute apart.
+    saved = datetime.fromisoformat("2026-12-15T10:10:00+05:30").timestamp()
+    for n, name in enumerate(sorted(p.name for p in folder.iterdir())):
+        moment = saved + 60 * n
+        os.utime(folder / name, (moment, moment))
+
+
+def _record_evaluation_lists(
+    app: Any, client: Any, bearer: dict[str, str], store: Any, adoptions: Any, work: Path, ids: dict[str, str]
+) -> None:
+    """The Evaluation window's lists and checks.
+
+    The model runs come from the same real evidence store, with one more run
+    (a backtest) so the list has two pages of one. The adoptions are the real
+    adoption owner's, read through the run services the list asks, which are
+    pointed at it. Retraining history is real ``RetrainResult`` records held
+    by a stand-in retrainer. The model files are real files in a throwaway
+    folder (``_model_files``). The Live qualification record is set on the
+    app's real qualification owner, with the clock the read uses fixed.
+    """
+    from flinttrade_ai.signal_retraining import RetrainResult  # noqa: PLC0415
+
+    manifest = {
+        "schema_version": 1,
+        "producer": "backtest",
+        "role": "trading",
+        "data": {"digest": "3a" * 32, "source": "history", "provenance_status": "qualified", "scope": dict(_SCOPE)},
+        "strategy": {"name": "Opening range breakout", "source_digest": "4b" * 32},
+        "config": {
+            "symbol": "NIFTY",
+            "exchange": "NSE",
+            "interval": "5m",
+            "start_date": "2026-11-02",
+            "end_date": "2026-11-27",
+            "initial_capital": 250000,
+        },
+        "model": "none",
+        "skill": "none",
+        "training_job": None,
+        "evaluator": {"engine.py": "5c" * 32},
+    }
+    run = store.create(manifest)
+    trial = store.begin(run)
+    store.finish(trial, status="completed", evidence={"stage": "metrics", "metrics": _BACKTEST_METRICS,
+                                                      "qualified": False, "nonfinite_metrics": []})
+    ids = {**ids, run: _BACKTEST_RUN_ID, trial: _BACKTEST_TRIAL_ID}
+    _record("evaluation_experiments", client.get("/api/v1/backtest/experiments?limit=1", headers=bearer), replace=ids)
+    _record(
+        "evaluation_experiments_more",
+        client.get("/api/v1/backtest/experiments?limit=1&offset=1", headers=bearer),
+        replace=ids,
+    )
+    _record("evaluation_experiments_bad_limit", client.get("/api/v1/backtest/experiments?limit=many", headers=bearer))
+    _record("evaluation_experiments_refused", client.get("/api/v1/backtest/experiments", headers={"X-API-Key": "k"}))
+
+    services = app.config["MODEL_RUN_SERVICES"]
+    with (
+        patch.object(services, "adoption_ids", adoptions.ids),
+        patch.object(services, "adoptions", SimpleNamespace(get=adoptions.get)),
+    ):
+        _record("evaluation_adoptions", client.get("/api/v1/backtest/adoptions", headers=bearer))
+    with patch.object(services, "adoption_ids", list):
+        _record("evaluation_adoptions_empty", client.get("/api/v1/backtest/adoptions", headers=bearer))
+
+    utc = datetime.fromisoformat("2026-12-16T05:20:00+00:00")
+    history = [
+        RetrainResult(timestamp=utc, symbol="NIFTY", exchange="NSE", train_accuracy=0.6123, test_accuracy=0.5874,
+                      accepted=True, reason="Test accuracy improved on the incumbent", duration_seconds=42.37,
+                      drift_detected=True, drift_score=0.2141),
+        RetrainResult(timestamp=utc - timedelta(hours=1), symbol="BANKNIFTY", exchange="NSE", train_accuracy=0.5832,
+                      test_accuracy=0.5108, accepted=False, reason="Test accuracy below the incumbent",
+                      duration_seconds=38.04, drift_detected=False, drift_score=0.0412),
+    ]
+    with patch.dict(app.config, {"ML_SIGNAL_RETRAINER": SimpleNamespace(get_history=lambda: list(history))}):
+        _record("evaluation_retraining", client.get("/api/v1/backtest/evaluation/retraining", headers=bearer))
+    with patch.dict(app.config, {"ML_SIGNAL_RETRAINER": None}):
+        _record("evaluation_retraining_off", client.get("/api/v1/backtest/evaluation/retraining", headers=bearer))
+
+    folder = work / "model-workspace"
+    _model_files(folder / "models")
+    with patch.dict(app.config, {"ML_SIGNAL_PIPELINE": None, "ML_SIGNAL_RETRAIN_CONFIG": None,
+                                 "WORKSPACE_DIR": folder}):
+        _record("evaluation_model_files", client.get("/api/v1/backtest/evaluation/model-files", headers=bearer))
+
+    qualification = app.config["LAYA_QUALIFICATION_OWNER"]
+    _record(
+        "evaluation_live_qualification_none",
+        client.get("/api/v1/backtest/evaluation/live-qualification", headers=bearer),
+    )
+    cases = (
+        ("allow-buy-trend", "BUY", "Trend and volume agree", "allow"),
+        ("deny-sell-thin", "SELL", "Thin book near the close", "deny"),
+        ("deny-buy-event", "BUY", "Results due today", "deny"),
+        ("allow-sell-reversal", "SELL", "Reversal after a gap", "allow"),
+    )
+    record = {
+        "qualified": True,
+        "observed_effects": ["allow", "deny", "deny", "allow"],
+        "model_revision": "laya-decision-rev-3",
+        "policy_revision": "6d" * 32,
+        "source_revision": "7e" * 32,
+        "config_revision": "8f" * 32,
+        "runtime_revision": "runtime-1",
+        "case_ids": [case[0] for case in cases],
+    }
+    # The read's clocks: monotonic 1000 is START, so a record that runs out
+    # at monotonic 1300 runs out at 10:35 IST.
+    clocks = SimpleNamespace(monotonic=lambda: 1000.0, time=START.timestamp)
+    for name, expires in (("evaluation_live_qualification", 1300.0), ("evaluation_live_qualification_expired", 990.0)):
+        with (
+            patch.object(qualification, "_cases", cases),
+            patch.object(qualification, "_max_age", 600.0),
+            patch.object(qualification, "_record", record),
+            patch.object(qualification, "_expires", expires),
+            patch("flinttrade_core.evaluation_reads.time", clocks),
+        ):
+            _record(name, client.get("/api/v1/backtest/evaluation/live-qualification", headers=bearer))
 
 
 def main() -> None:

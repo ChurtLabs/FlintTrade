@@ -13,7 +13,7 @@ use std::time::Duration;
 use flinttrade_view::engine::Condition;
 use serde_json::Value;
 
-use super::client::{Client, LinkError, Lookup, Part, Session, SignInError};
+use super::client::{Client, LinkError, Listed, Lookup, Part, Session, SignInError};
 use super::http::{Address, Limits};
 use super::{LinkState, now_ist, state_without_session};
 
@@ -1052,4 +1052,114 @@ fn evaluation_refusals_are_told_apart() {
     assert_eq!(client.ping(&session), Err(LinkError::SessionEnded));
     let (_, connections) = fake.finish();
     assert_eq!(connections, 5, "an unknown run reads no trial");
+}
+
+#[test]
+fn the_evaluation_lists_are_read_a_page_at_a_time_and_write_nothing() {
+    let fake = Fake::start(vec![
+        recorded("evaluation_experiments"),
+        recorded("evaluation_adoptions"),
+        recorded("evaluation_retraining"),
+        recorded("evaluation_model_files"),
+        recorded("evaluation_live_qualification"),
+        recorded("evaluation_experiments_more"),
+        recorded("evaluation_adoptions_empty"),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let lists = client.evaluation_lists(&session).expect("lists");
+    let Listed::Found(runs) = &lists.runs else {
+        panic!("runs");
+    };
+    assert_eq!((runs.total, runs.experiments.len()), (2, 1));
+    let Listed::Found(adoptions) = &lists.adoptions else {
+        panic!("adoptions");
+    };
+    assert_eq!(adoptions.adoptions[1].id, "adopt-practice-signal-1");
+    let Listed::Found(retraining) = &lists.retraining else {
+        panic!("retraining");
+    };
+    assert_eq!(retraining.attempts.len(), 2);
+    let Listed::Found(files) = &lists.model_files else {
+        panic!("model files");
+    };
+    assert_eq!(files.total, 5);
+    let Listed::Found(live) = &lists.live_qualification else {
+        panic!("live qualification");
+    };
+    assert_eq!(live.expired, Some(false));
+    let Ok(Listed::Found(more)) = client.experiments(&session, 1) else {
+        panic!("more runs");
+    };
+    assert_eq!(more.experiments[0].id, "e".repeat(32));
+    let Ok(Listed::Found(empty)) = client.adoptions(&session, 20) else {
+        panic!("more adoptions");
+    };
+    assert!(empty.adoptions.is_empty());
+    let (seen, connections) = fake.finish();
+    assert_eq!(connections, 7);
+    let lines: Vec<String> = seen
+        .iter()
+        .map(|r| r.lines().next().unwrap_or_default().to_owned())
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "GET /api/v1/backtest/experiments?limit=20&offset=0 HTTP/1.1",
+            "GET /api/v1/backtest/adoptions?limit=20&offset=0 HTTP/1.1",
+            "GET /api/v1/backtest/evaluation/retraining?limit=100&offset=0 HTTP/1.1",
+            "GET /api/v1/backtest/evaluation/model-files?limit=100&offset=0 HTTP/1.1",
+            "GET /api/v1/backtest/evaluation/live-qualification HTTP/1.1",
+            "GET /api/v1/backtest/experiments?limit=20&offset=1 HTTP/1.1",
+            "GET /api/v1/backtest/adoptions?limit=20&offset=20 HTTP/1.1",
+        ],
+        "reads only, nothing written"
+    );
+    for request in &seen {
+        assert!(
+            request.contains("\r\nAuthorization: Bearer recorded-session\r\n"),
+            "{request}"
+        );
+        assert!(!request.contains("Content-Length: "), "no body sent");
+    }
+}
+
+#[test]
+fn evaluation_list_refusals_are_told_apart() {
+    let fake = Fake::start(vec![
+        recorded("evaluation_experiments_refused"),
+        Reply::Sized(
+            403,
+            r#"{"status":"error","code":"model_services_closed"}"#.to_owned(),
+        ),
+        recorded("evaluation_retraining_off"),
+        Reply::Sized(
+            503,
+            r#"{"status":"unavailable","message":"Model files unavailable"}"#.to_owned(),
+        ),
+        recorded("evaluation_live_qualification_none"),
+        recorded("evaluation_experiments_bad_limit"),
+        Reply::Sized(
+            401,
+            r#"{"status":"error","code":"operator_session_required"}"#.to_owned(),
+        ),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let lists = client.evaluation_lists(&session).expect("lists");
+    assert_eq!(lists.runs, Listed::NotAllowed);
+    assert_eq!(lists.adoptions, Listed::NotOpen, "services closing");
+    assert_eq!(lists.retraining, Listed::NotOpen);
+    assert_eq!(lists.model_files, Listed::NotOpen);
+    let Listed::Found(none) = lists.live_qualification else {
+        panic!("no record");
+    };
+    assert!(none.record.is_none() && !none.configured);
+    assert!(matches!(
+        client.experiments(&session, 0),
+        Err(LinkError::Unreadable(_))
+    ));
+    assert_eq!(client.adoptions(&session, 0), Err(LinkError::SessionEnded));
+    let (_, connections) = fake.finish();
+    assert_eq!(connections, 7);
 }

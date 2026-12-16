@@ -39,6 +39,13 @@
 //! adoption, each by its exact id, because the engine keeps no list of
 //! them. Nothing here trains, grades, qualifies or adopts. Digests, the
 //! data scope's principal, grants and protection ids are not read.
+//!
+//! The evaluation lists and checks ([`ExperimentPage`], [`AdoptionPage`],
+//! [`RetrainingPage`], [`ModelFilePage`], [`LiveQualification`]) are read
+//! only too: model runs and adoptions newest first a page at a time, the
+//! signal retraining attempts the engine holds, whether each saved model's
+//! ONNX copy and manifest are beside it and check out, and the Live
+//! qualification record the engine holds. No path is read.
 
 use std::collections::BTreeMap;
 
@@ -160,6 +167,24 @@ pub mod route {
     /// Needs a session; 404 for an id it does not hold, 503 when the engine
     /// runs no adoption owner. Adopts nothing.
     pub const ADOPTIONS: &str = "/api/v1/backtest/adoptions";
+    /// The signal-model retraining attempts the engine holds since it
+    /// started, newest first, a page at a time. Needs an operator session;
+    /// 503 when retraining is not wired. Retrains nothing.
+    pub const RETRAINING: &str = "/api/v1/backtest/evaluation/retraining";
+    /// Each saved model and whether its ONNX copy and manifest are beside it
+    /// and match, a page at a time. Needs an operator session. Writes
+    /// nothing and gives no path.
+    pub const MODEL_FILES: &str = "/api/v1/backtest/evaluation/model-files";
+    /// The Live qualification record the engine holds, read without checking
+    /// it again. Needs an operator session; 503 when the engine has no
+    /// qualification owner. Qualifies nothing.
+    pub const LIVE_QUALIFICATION: &str = "/api/v1/backtest/evaluation/live-qualification";
+    /// The rows one page of an evaluation list asks for: the engine's own
+    /// default.
+    pub const EVALUATION_PAGE: u32 = 20;
+    /// The most rows one page of an evaluation list may hold: the engine's
+    /// own cap.
+    pub const EVALUATION_MOST: u32 = 100;
 
     /// [`JOURNAL_FILLS`] for the IST days `start` to `end`, both included,
     /// for one strategy when given, at most [`JOURNAL_LIMIT`] fills.
@@ -213,6 +238,12 @@ pub mod route {
     #[must_use]
     pub fn adoption(id: &str) -> String {
         format!("{ADOPTIONS}/{}", query_text(id))
+    }
+
+    /// One page of a list route: `limit` rows from `offset`, newest first.
+    #[must_use]
+    pub fn page(list: &str, limit: u32, offset: u64) -> String {
+        format!("{list}?limit={limit}&offset={offset}")
     }
 
     /// [`JOURNAL_NOTE`] for one IST day.
@@ -1819,4 +1850,219 @@ pub struct RunState {
     /// Whether it may enter new positions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entries_armed: Option<bool>,
+}
+
+/// One page of [`route::EXPERIMENTS`] as a list: model runs, newest first.
+/// The engine lists only the runs this session may read.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExperimentPage {
+    /// The page's runs.
+    pub experiments: Vec<ExperimentSummary>,
+    /// How many runs the session may read in all.
+    pub total: u64,
+    /// The most rows the page could hold.
+    pub limit: u64,
+    /// Where the page starts.
+    pub offset: u64,
+}
+
+/// One model run in [`ExperimentPage`]. Every field but the id may be
+/// missing; the engine sends each as `null` then.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExperimentSummary {
+    /// The run's id, the one [`route::experiment`] reads.
+    pub id: String,
+    /// What made the run: `training`, `backtest` and others.
+    pub producer: Option<String>,
+    /// The model's role.
+    pub role: Option<String>,
+    /// The strategy's name.
+    pub strategy: Option<String>,
+    /// The model, or `none` for a backtest of a plain strategy.
+    pub model: Option<String>,
+    /// The Practice run it was made for.
+    pub run_id: Option<String>,
+    /// The instrument.
+    pub symbol: Option<String>,
+    /// Its exchange.
+    pub exchange: Option<String>,
+    /// The bar interval, such as `5m`.
+    pub interval: Option<String>,
+    /// The first day (`YYYY-MM-DD`).
+    pub start_date: Option<String>,
+    /// The last day (`YYYY-MM-DD`).
+    pub end_date: Option<String>,
+    /// The capital it started with, as the engine's decimal text.
+    pub initial_capital: Option<String>,
+    /// Where the data came from.
+    pub data_source: Option<String>,
+    /// The recorded dataset's manifest, when it ran on one.
+    pub data_manifest_id: Option<String>,
+    /// Whether the data's provenance qualifies.
+    pub provenance_status: Option<String>,
+    /// How many trials it has.
+    pub trial_count: u64,
+    /// Its newest trial, when it has one.
+    pub latest_trial: Option<LatestTrial>,
+}
+
+/// The newest trial of an [`ExperimentSummary`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LatestTrial {
+    /// Its id.
+    pub id: String,
+    /// `completed`, `partial`, `failed`, `cancelled` or `unknown`.
+    pub status: String,
+}
+
+/// One page of [`route::ADOPTIONS`] as a list: adoptions, newest first.
+/// The engine lists only the adoptions this session may read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdoptionPage {
+    /// The page's adoptions.
+    pub adoptions: Vec<AdoptionSummary>,
+    /// How many adoptions the session may read in all.
+    pub total: u64,
+    /// The most rows the page could hold.
+    pub limit: u64,
+    /// Where the page starts.
+    pub offset: u64,
+}
+
+/// One adoption in [`AdoptionPage`]. Every field but the id may be `null`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdoptionSummary {
+    /// The adoption's id, the one [`route::adoption`] reads.
+    pub id: String,
+    /// The run it binds.
+    pub run_id: Option<String>,
+    /// The model's role.
+    pub role: Option<String>,
+    /// The model it binds.
+    pub candidate: Option<String>,
+    /// `adopt` or `rollback`.
+    pub kind: Option<String>,
+    /// The run's generation it expected.
+    pub expected_generation: Option<i64>,
+    /// `completed`, `refused`, `failed`, `unknown` and others.
+    pub status: Option<String>,
+    /// The last step it reached.
+    pub phase: Option<String>,
+    /// Why it was refused or failed, in the engine's English, at most 240
+    /// characters.
+    pub reason: Option<String>,
+}
+
+/// One page of [`route::RETRAINING`]: retraining attempts, newest first.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RetrainingPage {
+    /// The page's attempts.
+    pub attempts: Vec<RetrainAttempt>,
+    /// How many attempts the engine holds.
+    pub total: u64,
+    /// The most rows the page could hold.
+    pub limit: u64,
+    /// Where the page starts.
+    pub offset: u64,
+}
+
+/// One signal-model retraining attempt.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RetrainAttempt {
+    /// When it ran (RFC 3339, IST).
+    pub timestamp: String,
+    /// The instrument.
+    pub symbol: String,
+    /// Its exchange.
+    pub exchange: String,
+    /// Accuracy on the training rows, 0 to 1, to four places.
+    pub train_accuracy: serde_json::Number,
+    /// Accuracy on the held-back rows, 0 to 1, to four places.
+    pub test_accuracy: serde_json::Number,
+    /// Whether the new model replaced the old one.
+    pub accepted: bool,
+    /// Why, in the engine's English.
+    pub reason: String,
+    /// How long it took, in seconds.
+    pub duration_seconds: serde_json::Number,
+    /// Whether the data had drifted.
+    pub drift_detected: bool,
+    /// How far, 0 to 1.
+    pub drift_score: serde_json::Number,
+    /// Whether the attempt ran to its end.
+    pub completed: bool,
+}
+
+/// One page of [`route::MODEL_FILES`]: saved models by file name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelFilePage {
+    /// The page's models.
+    pub models: Vec<ModelFile>,
+    /// How many saved models the engine found.
+    pub total: u64,
+    /// The most rows the page could hold.
+    pub limit: u64,
+    /// Where the page starts.
+    pub offset: u64,
+}
+
+/// One saved model and what is beside it. No path is given.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelFile {
+    /// The file's name.
+    pub name: String,
+    /// `joblib` for a saved model, `bundle` for a retrained signal bundle.
+    pub kind: String,
+    /// When the file was last written (RFC 3339, IST).
+    pub modified_at: Option<String>,
+    /// Whether `<name>.onnx` is beside it.
+    pub onnx: bool,
+    /// Whether `<name>.manifest.json` is beside it.
+    pub manifest: bool,
+    /// `ok`, `missing` or `invalid`.
+    pub manifest_check: String,
+    /// Why an invalid manifest failed, as a code.
+    pub reason: Option<String>,
+    /// The model's kind, from an `ok` manifest.
+    pub model_kind: Option<String>,
+    /// How many features it reads, from an `ok` manifest.
+    pub feature_count: Option<u64>,
+    /// The labels it gives, from an `ok` manifest.
+    pub labels: Option<Vec<String>>,
+}
+
+/// [`route::LIVE_QUALIFICATION`]'s data: the record the engine holds and
+/// whether it ran out. Whether Live is admitted now is [`Ping`]'s
+/// `decision_model_live_qualified`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LiveQualification {
+    /// Whether a qualification suite is set up.
+    pub configured: bool,
+    /// How many cases the suite has.
+    pub case_count: u64,
+    /// How long a record counts, in seconds, when a suite is set up.
+    pub max_age_seconds: Option<serde_json::Number>,
+    /// The record held, if any.
+    pub record: Option<HeldQualification>,
+    /// Whether the record ran out; `null` with no record.
+    pub expired: Option<bool>,
+    /// When it runs out (RFC 3339, IST), while it has not.
+    pub expires_at: Option<String>,
+}
+
+/// The record in [`LiveQualification`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeldQualification {
+    /// The decision model's revision it qualified.
+    pub model_revision: Option<String>,
+    /// The policy's revision.
+    pub policy_revision: Option<String>,
+    /// The source's revision.
+    pub source_revision: Option<String>,
+    /// The configuration's revision.
+    pub config_revision: Option<String>,
+    /// Whether it qualified.
+    pub qualified: bool,
+    /// How many cases it ran.
+    pub case_count: Option<u64>,
 }

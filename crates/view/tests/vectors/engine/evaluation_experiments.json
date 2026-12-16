@@ -1,0 +1,35 @@
+{
+  "body": {
+    "data": {
+      "experiments": [
+        {
+          "data_manifest_id": null,
+          "data_source": "history",
+          "end_date": "2026-11-27",
+          "exchange": "NSE",
+          "id": "ffffffffffffffffffffffffffffffff",
+          "initial_capital": "250000",
+          "interval": "5m",
+          "latest_trial": {
+            "id": "77777777777777777777777777777777",
+            "status": "completed"
+          },
+          "model": "none",
+          "producer": "backtest",
+          "provenance_status": "qualified",
+          "role": "trading",
+          "run_id": null,
+          "start_date": "2026-11-02",
+          "strategy": "Opening range breakout",
+          "symbol": "NIFTY",
+          "trial_count": 1
+        }
+      ],
+      "limit": 1,
+      "offset": 0,
+      "total": 2
+    },
+    "status": "success"
+  },
+  "status": 200
+}

@@ -1,0 +1,35 @@
+{
+  "body": {
+    "data": {
+      "adoptions": [
+        {
+          "candidate": "nifty-signal-v4",
+          "expected_generation": 5,
+          "id": "adopt-practice-signal-2",
+          "kind": "adopt",
+          "phase": null,
+          "reason": "Exact independent, prospective and role-specific qualification required",
+          "role": "signal",
+          "run_id": "practice-signal",
+          "status": "refused"
+        },
+        {
+          "candidate": "nifty-signal-v3",
+          "expected_generation": 4,
+          "id": "adopt-practice-signal-1",
+          "kind": "adopt",
+          "phase": "verified",
+          "reason": null,
+          "role": "signal",
+          "run_id": "practice-signal",
+          "status": "completed"
+        }
+      ],
+      "limit": 20,
+      "offset": 0,
+      "total": 2
+    },
+    "status": "success"
+  },
+  "status": 200
+}
