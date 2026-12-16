@@ -5,8 +5,9 @@
 //! (the chart, the option chain, the scalper, open interest, the straddle
 //! and depth), the Tracking group (positions, orders, watchlists, news and
 //! the heatmap), the Utilities (the assistant's shell, the pomodoro timer,
-//! the calculator and the video list) and the Control group (safety and
-//! automation). A widget that is not built yet would be listed in the
+//! the calculator and the video list), the Control group (safety and
+//! automation) and the Tools (the basket, the payoff, the strategy builder
+//! and the P&L dashboard). A widget that is not built yet would be listed in the
 //! widgets panel but disabled, and a layout that names one shows a
 //! placeholder that keeps its place; today every widget is built.
 
@@ -51,6 +52,14 @@ pub enum WidgetKind {
     Safety,
     /// The strategies running and the scan alerts.
     Automation,
+    /// Legs gathered to be placed together.
+    Basket,
+    /// The basket's payoff, Greeks and chance of profit.
+    Payoff,
+    /// Option strategies built around the money.
+    StrategyBuilder,
+    /// The Demo account's P&L for the day.
+    PnlDashboard,
 }
 
 /// The widgets panel's groups.
@@ -64,11 +73,13 @@ pub enum WidgetGroup {
     Utilities,
     /// What keeps trading safe and what runs by itself.
     Control,
+    /// Multi-leg trades: built, priced and placed.
+    Tools,
 }
 
 impl WidgetGroup {
     /// The groups, in the panel's order, each with its widgets.
-    pub const ALL: [(Self, &'static [WidgetKind]); 4] = [
+    pub const ALL: [(Self, &'static [WidgetKind]); 5] = [
         (
             Self::Trading,
             &[
@@ -100,6 +111,15 @@ impl WidgetGroup {
             ],
         ),
         (Self::Control, &[WidgetKind::Safety, WidgetKind::Automation]),
+        (
+            Self::Tools,
+            &[
+                WidgetKind::Basket,
+                WidgetKind::Payoff,
+                WidgetKind::StrategyBuilder,
+                WidgetKind::PnlDashboard,
+            ],
+        ),
     ];
 
     /// The group's heading.
@@ -110,6 +130,7 @@ impl WidgetGroup {
             Self::Tracking => desk::GROUP_TRACKING,
             Self::Utilities => desk::GROUP_UTILITIES,
             Self::Control => desk::GROUP_CONTROL,
+            Self::Tools => desk::GROUP_TOOLS,
         }
     }
 }
@@ -140,6 +161,10 @@ impl WidgetKind {
             Self::Video => desk::WIDGET_VIDEO,
             Self::Safety => desk::WIDGET_SAFETY,
             Self::Automation => desk::WIDGET_AUTOMATION,
+            Self::Basket => desk::WIDGET_BASKET,
+            Self::Payoff => desk::WIDGET_PAYOFF,
+            Self::StrategyBuilder => desk::WIDGET_STRATEGY_BUILDER,
+            Self::PnlDashboard => desk::WIDGET_PNL_DASHBOARD,
         }
     }
 
@@ -166,15 +191,29 @@ impl WidgetKind {
                 | Self::Video
                 | Self::Safety
                 | Self::Automation
+                | Self::Basket
+                | Self::Payoff
+                | Self::StrategyBuilder
+                | Self::PnlDashboard
         )
     }
 
     /// Whether the widget follows an instrument, and so takes a link colour.
+    /// The tools work on the shared basket and the account, as their design
+    /// reference's do, so they are not linked.
     #[must_use]
     pub const fn linked(self) -> bool {
         !matches!(
             self,
-            Self::Pomodoro | Self::Calculator | Self::Video | Self::Safety | Self::Automation
+            Self::Pomodoro
+                | Self::Calculator
+                | Self::Video
+                | Self::Safety
+                | Self::Automation
+                | Self::Basket
+                | Self::Payoff
+                | Self::StrategyBuilder
+                | Self::PnlDashboard
         )
     }
 
@@ -199,6 +238,10 @@ impl WidgetKind {
             Self::Video => crate::panels::video::NAME,
             Self::Safety => crate::panels::safety::NAME,
             Self::Automation => crate::panels::automation::NAME,
+            Self::Basket => crate::panels::basket::NAME,
+            Self::Payoff => crate::panels::payoff::NAME,
+            Self::StrategyBuilder => crate::panels::strategy::NAME,
+            Self::PnlDashboard => crate::panels::pnl::NAME,
         }
     }
 }
@@ -217,7 +260,7 @@ mod tests {
     #[::core::prelude::v1::test]
     fn every_widget_is_in_exactly_one_group() {
         let listed = all();
-        assert_eq!(listed.len(), 17);
+        assert_eq!(listed.len(), 21);
         assert!(
             listed
                 .iter()
@@ -232,11 +275,15 @@ mod tests {
                 .all(|(i, a)| !names[i + 1..].contains(a))
         );
         let groups: Vec<&str> = WidgetGroup::ALL.iter().map(|(g, _)| g.name()).collect();
-        assert_eq!(groups, vec!["Trading", "Tracking", "Utilities", "Control"]);
+        assert_eq!(
+            groups,
+            vec!["Trading", "Tracking", "Utilities", "Control", "Tools"]
+        );
         assert_eq!(WidgetGroup::ALL[0].1.len(), 6);
         assert_eq!(WidgetGroup::ALL[1].1.len(), 5);
         assert_eq!(WidgetGroup::ALL[2].1.len(), 4);
         assert_eq!(WidgetGroup::ALL[3].1.len(), 2);
+        assert_eq!(WidgetGroup::ALL[4].1.len(), 4);
     }
 
     #[::core::prelude::v1::test]
@@ -255,7 +302,8 @@ mod tests {
         }
         assert!(WidgetKind::Scalper.linked() && !WidgetKind::Calculator.linked());
         // The assistant follows an instrument, as its design reference does;
-        // the other helpers and the account-wide control widgets do not.
+        // the other helpers, the account-wide control widgets and the tools
+        // on the shared basket do not.
         let unlinked: Vec<WidgetKind> = all().into_iter().filter(|k| !k.linked()).collect();
         assert_eq!(
             unlinked,
@@ -265,13 +313,20 @@ mod tests {
                 WidgetKind::Video,
                 WidgetKind::Safety,
                 WidgetKind::Automation,
+                WidgetKind::Basket,
+                WidgetKind::Payoff,
+                WidgetKind::StrategyBuilder,
+                WidgetKind::PnlDashboard,
             ]
         );
+        assert!(WidgetKind::OptionChain.linked());
     }
 
     #[::core::prelude::v1::test]
     fn kinds_save_as_snake_case() {
         let text = serde_json::to_string(&WidgetKind::OpenInterest).expect("json");
         assert_eq!(text, "\"open_interest\"");
+        let text = serde_json::to_string(&WidgetKind::PnlDashboard).expect("json");
+        assert_eq!(text, "\"pnl_dashboard\"");
     }
 }
