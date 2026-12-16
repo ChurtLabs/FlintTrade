@@ -22,6 +22,8 @@
 //! - [`brokers`]: the Brokers section's view model: the broker accounts in
 //!   the engine's vault and their sign-in state, the brokers FlintTrade
 //!   has adapters for, and their rate limits, read only.
+//! - [`practice`]: Practice on the desk: whether the engine's session is
+//!   Practice, and the Practice account's funds, positions and orders.
 //!
 //! Like the core, this crate does no input or output and builds for
 //! WebAssembly, because the web client runs it in the browser.
@@ -33,6 +35,7 @@ pub mod en_in;
 pub mod engine;
 pub mod journal;
 pub mod model;
+pub mod practice;
 pub mod system;
 pub mod theme;
 pub mod wire;

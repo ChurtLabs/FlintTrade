@@ -1144,3 +1144,160 @@ fn automation_answers_round_trip_and_read_as_the_terminal_showed_them() {
         "Showing 4 of 4"
     );
 }
+
+#[test]
+fn practice_answers_round_trip_and_read_as_the_desk_shows_them() {
+    use flinttrade_core::Decimal;
+    use flinttrade_core::codes::Mode;
+    use flinttrade_core::ist::IstDateTime;
+    use flinttrade_view::engine::{
+        OperatorStatus, PracticeFundsAnswer, PracticeOrders, PracticePositions,
+    };
+    use flinttrade_view::practice::{self, Blocked, ModeReading};
+    use std::str::FromStr;
+
+    let now = IstDateTime::from_unix_millis(1_797_310_800_000).expect("time");
+
+    // The session's mode, as the order routes read it.
+    let (status, signed_in) = read_part_of::<Answer<OperatorStatus>>("operator_status");
+    assert_eq!(status, 200);
+    let reading = ModeReading::of(&signed_in.data, now);
+    assert_eq!(reading.claim, Some(Mode::Practice));
+    assert_eq!(reading.live_unlocked, Some(false));
+    assert_eq!(reading.engine_kill_switch, Some(false));
+    assert_eq!(practice::check(true, Some(&reading), now), Ok(()));
+
+    let (_, live) = read_part_of::<Answer<OperatorStatus>>("operator_status_live");
+    let live = ModeReading::of(&live.data, now);
+    assert_eq!(
+        practice::check(true, Some(&live), now),
+        Err(Blocked::NotPractice(Mode::Live))
+    );
+    let (_, example) = read_part_of::<Answer<OperatorStatus>>("operator_status_explore");
+    let example = ModeReading::of(&example.data, now);
+    assert_eq!(
+        practice::check(true, Some(&example), now),
+        Err(Blocked::NotPractice(Mode::Demo))
+    );
+    let (status, refused) = round_trip::<Refusal>("operator_status_signed_out");
+    assert_eq!((status, refused.status.as_str()), (401, "error"));
+
+    // An empty Practice account.
+    let (status, funds) = round_trip::<Answer<PracticeFundsAnswer>>("practice_funds_empty");
+    assert_eq!(status, 200);
+    let (_, positions) = read_part_of::<Answer<PracticePositions>>("practice_positions_empty");
+    let (_, orders) = round_trip::<Answer<PracticeOrders>>("practice_orders_empty");
+    assert!(practice::position_rows(&positions.data).is_empty());
+    assert!(practice::order_rows(&orders.data).is_empty());
+    assert_eq!(
+        practice::mtm(&funds.data.funds, &positions.data),
+        Decimal::ZERO
+    );
+
+    // A put held and a call bought and sold.
+    let (_, funds) = round_trip::<Answer<PracticeFundsAnswer>>("practice_funds");
+    let (_, positions) = read_part_of::<Answer<PracticePositions>>("practice_positions");
+    let rows = practice::position_rows(&positions.data);
+    assert_eq!(rows.len(), 1);
+    let put = &rows[0];
+    assert_eq!(
+        (
+            put.symbol.as_str(),
+            put.product.as_str(),
+            put.net.as_str(),
+            put.average.as_str(),
+            put.realised.as_str(),
+            put.open.as_str(),
+            put.tone,
+            put.note
+        ),
+        (
+            "NIFTY29DEC2623900PE",
+            "NRML",
+            "75",
+            "₹98.40",
+            "0.00",
+            "-618.75",
+            Tone::Bad,
+            None
+        )
+    );
+    // Booked ₹1,458.75 on the call, less ₹618.75 open on the put.
+    assert_eq!(
+        practice::mtm(&funds.data.funds, &positions.data),
+        Decimal::from_str("840.00").expect("decimal")
+    );
+    let figures: Vec<(&str, String)> = practice::figures(&funds.data.funds, &positions.data)
+        .into_iter()
+        .map(|f| (f.label, f.value))
+        .collect();
+    assert_eq!(
+        figures,
+        [
+            ("Available", "₹9,94,078.75".to_owned()),
+            ("Used margin", "₹7,380.00".to_owned()),
+            ("Realised P&L", "+1,458.75".to_owned()),
+            ("Open P&L", "-618.75".to_owned()),
+            ("Practice MTM", "+840.00".to_owned()),
+        ]
+    );
+    let kill = practice::engine_kill_switch(Some(&reading));
+    assert_eq!((kill.value.as_str(), kill.tone), ("Off", Tone::Good));
+    assert_eq!(practice::engine_kill_switch(None).value, "Unknown");
+
+    let (_, orders) = read_part_of::<Answer<PracticeOrders>>("practice_orders");
+    type OrderLine = (
+        String,
+        String,
+        String,
+        String,
+        String,
+        &'static str,
+        Option<String>,
+    );
+    let rows: Vec<OrderLine> = practice::order_rows(&orders.data)
+        .into_iter()
+        .map(|r| {
+            (
+                r.time,
+                r.symbol,
+                r.side,
+                r.quantity,
+                r.price,
+                r.status,
+                r.filled_at,
+            )
+        })
+        .collect();
+    let row = |time: &str, symbol: &str, side: &str, price: &str, filled: &str| {
+        (
+            time.to_owned(),
+            symbol.to_owned(),
+            side.to_owned(),
+            "75".to_owned(),
+            price.to_owned(),
+            "Complete",
+            Some(filled.to_owned()),
+        )
+    };
+    assert_eq!(
+        rows,
+        [
+            row(
+                "10:42:00",
+                "NIFTY29DEC2624000CE",
+                "SELL",
+                "₹131.80",
+                "₹131.80"
+            ),
+            row(
+                "10:41:00",
+                "NIFTY29DEC2624000CE",
+                "BUY",
+                "₹112.35",
+                "₹112.35"
+            ),
+            row("10:40:00", "NIFTY29DEC2623900PE", "BUY", "₹98.40", "₹98.40"),
+        ]
+    );
+}

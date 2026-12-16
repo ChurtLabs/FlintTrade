@@ -1,0 +1,29 @@
+{
+  "body": {
+    "data": {
+      "positions": [
+        {
+          "avg_price": 98.4,
+          "buy_qty": 75,
+          "buy_value": 7380.0,
+          "exchange": "NFO",
+          "expired": false,
+          "expiry_date": "2026-12-29",
+          "net_qty": 75,
+          "product": "NRML",
+          "realised_pnl": 0.0,
+          "realized_pnl": 0.0,
+          "restored": false,
+          "sell_qty": 0,
+          "sell_value": 0.0,
+          "symbol": "NIFTY29DEC2623900PE",
+          "unrealised_pnl": -618.75,
+          "unrealized_pnl": -618.75,
+          "updated_at": "2026-12-16T05:13:00+00:00"
+        }
+      ]
+    },
+    "status": "success"
+  },
+  "status": 200
+}
