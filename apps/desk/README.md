@@ -16,8 +16,9 @@ One window holds, inside a dock layout:
 - **Top bar:** the Demo mode chip, Live locked, whether the NSE F&O market is
   open now, the feed status (simulated prices) and an IST clock.
   **Notices** (the bell) shows how many notices are unread and opens the
-  notice history; see [Notices](#notices). **Settings** opens the Settings
-  window; the **View** menu has a quick theme list, Settings, Lock and Quit.
+  notice history; see [Notices](#notices). The **View** menu has a quick
+  theme list, Settings, Lock and Quit. The round initial at the right end is
+  the **profile menu**; see [Profile menu](#profile-menu).
 - **Layout bar:** a tab for each saved layout (up to five), **+** for a new
   one, the **Layouts** menu and the **Widgets** menu. See
   [Layouts and widgets](#layouts-and-widgets).
@@ -57,10 +58,10 @@ restored on the next start.
 The desk ships its own typefaces: Barlow for interface text and Geist Mono
 for numbers. See [Typefaces](#typefaces).
 
-A separate **Settings** window (top bar, View menu, Ctrl+, or Cmd+, on a Mac)
-has five sections. See [Settings](#settings). Closing the main window hides
-the desk to the system tray rather than quitting it. See
-[Tray and quitting](#tray-and-quitting).
+A separate **Settings** window (profile menu, View menu, Ctrl+, or Cmd+, on
+a Mac) has 14 sections in four groups. See [Settings](#settings). Closing the
+main window hides the desk to the system tray rather than quitting it, unless
+Settings > Window says to ask instead. See [Tray and quitting](#tray-and-quitting).
 
 ## Demo only
 
@@ -149,27 +150,80 @@ starts.
 
 ## Settings
 
-One window, opened from the top bar's **Settings**, the View menu, the tray
-menu or Ctrl+, (Cmd+, on a Mac). Escape closes it. Every change applies at
-once and is saved; there is no Save button.
+One window, opened from the profile menu, the View menu, the tray menu or
+Ctrl+, (Cmd+, on a Mac). Escape closes it. Every change applies at once and is
+saved; there is no Save button, except for the display name. A list on the
+left holds 14 sections in four groups, and the window opens on the section
+shown last (Appearance the first time).
+
+This is the first panel moved from the React terminal; the React Settings
+page is frozen and takes fixes only. [Desk Settings](../../docs/desk-settings.md)
+lists every React setting as kept, merged or cut. What the engine owns is
+listed read only, marked **Set in the engine for now**, until the Rust host
+serves it. Nothing in Settings changes how or whether an order is sent.
+
+**Account**
+
+- **Profile:** the display name shown in the profile menu (up to 40
+  characters; spaces are tidied, and an empty name shows "Trader"), with
+  **Save name** or Enter. The mode, Demo only, and **Live orders**, shown as
+  locked with no control to unlock it. **Lock** (greyed out, with a note,
+  when the workspace has no PIN).
+- **PIN lock:** the idle-lock time, in minutes, from 1 to 120 (default 15).
+  With no PIN in the workspace the time is still kept, and the section
+  says the desk does not lock.
+- **Security:** the account password, the 6-digit PIN, the authenticator
+  (TOTP) and deleting the account, all set in the engine for now.
+
+**Preferences**
 
 - **Appearance:** theme, text size, typefaces and the default link colour.
   **Interface text** is Barlow or the system font; **Numbers and tables** is
   Geist Mono or the system monospace font. The default link colour is the
   one a new widget takes; each widget's own colour is set from its tab menu
-  (see [Link colours](#link-colours)). The View menu keeps a quick theme
-  list.
+  (see [Link colours](#link-colours)).
 - **Shortcuts:** every shortcut, read only, and the **Scalper hotkeys**
   switch (off by default). The list comes from one table in
   `desk/src/shortcuts.rs`, which also binds the keys; a test fails if an
   action has a key but is missing from the table, or the other way round.
 - **Sounds:** sound effects on or off (on by default), and a button to play
   each one, with the rule for the safety alert.
+- **Window:** when the main window is closed, **Keep running in the tray**
+  (the default) or **Ask to quit**. With no tray icon on the system, closing
+  always asks, and the section says so.
+
+**Trading**
+
+- **Risk and safety:** the Demo order gate's own limits, read only (1 to 500
+  lots in one order; the MTM breaker trips at a ₹25,000 day loss), and the
+  engine's limits: the daily-loss pause and hard stop, MTM stop-loss and
+  target, opening risk capital, and the most open positions, margin in use,
+  net delta and net vega. The kill switch is in the Safety widget.
+- **Practice:** Practice capital, reset, export and import, and the price
+  feed for Practice exits, set in the engine for now.
+- **Brokers:** broker accounts and sign-in, rate limits and credential
+  rotation, set in the engine for now.
+
+**Data and system**
+
+- **Data:** where each of the desk's own files is kept (see
+  [Where the settings live](#where-the-settings-live)), and the engine's
+  storage folders, history downloads, download list and tick capture.
+- **System:** the graphics adapter the desk is drawn with, and the engine's
+  health and order latency by broker.
 - **Logs:** where the desk writes its log, with **Copy path** and **Open
   folder** (the system's file manager), and the idle-lock time.
-- **PIN lock:** the idle-lock time, in minutes, from 1 to 120 (default 15).
-  With no PIN in the workspace the time is still kept, and the section
-  says the desk does not lock.
+- **About:** the version, the licence (GNU AGPL, version 3 only) and the
+  typefaces' licence.
+
+### Profile menu
+
+The round initial at the right end of the top bar opens the profile menu,
+in the look of the reference desk: the display name with "Demo · Live
+locked", a **Theme** tile and a **Size** tile that open the theme list (each
+with its swatch) and the text-size list in place, a **Sound effects** switch,
+then **Profile** (Settings at the Profile section), **Settings**, **Lock**
+(with a PIN) and **Quit**, which asks first as everywhere else.
 
 ### The log file
 
@@ -230,7 +284,8 @@ notification area on Windows) with **Show desk**, **Lock**, **Settings** and
 
 - **Closing the main window** hides the desk to the tray: the made-up market,
   any Demo position and the lock keep running, and **Show desk** opens the
-  window again with the saved layout.
+  window again with the saved layout. With **Ask to quit** in Settings >
+  Window, closing asks the quit question instead.
 - **Quit** (tray menu, View menu or Ctrl+Q / Cmd+Q) always asks "Quit the
   desk?" first. If a Demo position is open the question says it will be
   lost, since Demo positions live in memory only.
@@ -657,8 +712,10 @@ The layouts (up to five, and which one is shown) are saved to
   `~/.config/FlintTrade/desk-layout.json`
 
 The theme, text size, typefaces and link colour are saved to
-`desk-look.json`, and the idle-lock time, the Scalper hotkeys switch and the
-sounds switch to `desk-settings.json`, the watchlists and saved scans to
+`desk-look.json`, and the idle-lock time, the Scalper hotkeys switch, the
+sounds switch, the display name and the close-to-tray choice to
+`desk-settings.json` (with a `version` field; a file saved before it, or by a
+later desk with fields this one does not know, still loads), the watchlists and saved scans to
 `desk-watchlists.json`, and the video list to `desk-videos.json`, beside the
 layout file (beside the `--layout` file
 when that option is given), with the generated sounds in `desk-sounds` and,
@@ -716,8 +773,11 @@ validated, Demo only, nothing filled without a price, Exit all), the hotkey
 mapping (off by default, key repeats and other modifiers ignored), the six
 sound recipes and the rule that keeps the safety alert on while Live is on (length, loudness, silence at each end, pitch and the WAV
 header), the look (including a look file saved before the typefaces were
-added) and the settings (including a file saved before the hotkey and sound
-switches), the bundled fonts (each file's SHA-256 against
+added) and the settings (every older settings file still loading, a file
+without a version or from a later desk, and the display name tidied and held
+to 40 characters), the Settings panel's sections, groups and owners, the
+profile it shows (Live always locked) and the Demo gate's limits in en-IN
+words, the profile menu's lists, the bundled fonts (each file's SHA-256 against
 `FONTS.md`, its family and weight as a font database reads them, the rupee
 sign and equal-width digits in Geist Mono, and the licence), the chart's
 saved drawings and axis labels,

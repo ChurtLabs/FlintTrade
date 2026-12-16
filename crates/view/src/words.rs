@@ -339,9 +339,9 @@ pub mod desk {
 
     /// The Settings window's title, and its item in the View menu and the tray.
     pub const SETTINGS: &str = "Settings";
-    /// The Settings button's tooltip in the top bar.
-    pub const SETTINGS_DETAIL: &str = "Theme, text size, typefaces, link colour, \
-        shortcuts and hotkeys, sounds, logs and the idle lock.";
+    /// Under Settings in the profile menu.
+    pub const SETTINGS_DETAIL: &str = "Profile, theme, text size, typefaces, link colour, \
+        shortcuts and hotkeys, sounds, the idle lock, logs and what the engine sets.";
     /// The Settings section for the theme, the text size, the typefaces and
     /// the link colour.
     pub const APPEARANCE: &str = "Appearance";
@@ -1463,6 +1463,213 @@ pub mod desk {
         on the made-up chain.";
 }
 
+/// Words for the Settings panel: its groups and sections, the profile, the
+/// window and tray, the sections the engine owns, and the profile menu.
+///
+/// The engine's sections are shown read-only until the desk reads them from
+/// the engine, and say so; none of them changes how or whether an order is
+/// sent.
+pub mod settings {
+    // Groups, in the order the section list shows them.
+    /// The group for who is using the desk and how it locks.
+    pub const GROUP_ACCOUNT: &str = "Account";
+    /// The group for how the desk looks, sounds and behaves.
+    pub const GROUP_PREFERENCES: &str = "Preferences";
+    /// The group for the trading settings the engine owns.
+    pub const GROUP_TRADING: &str = "Trading";
+    /// The group for data, the system and the app itself.
+    pub const GROUP_SYSTEM: &str = "Data and system";
+
+    // Sections beside the ones the desk had (Appearance, Shortcuts,
+    // Sounds, Logs and PIN lock, in `desk`).
+    /// The display name, the mode and the Live lock.
+    pub const PROFILE: &str = "Profile";
+    /// The password, the PIN and the authenticator.
+    pub const SECURITY: &str = "Security";
+    /// What closing the window does.
+    pub const WINDOW: &str = "Window";
+    /// The risk limits and the Demo order gate's limits.
+    pub const RISK: &str = "Risk and safety";
+    /// Practice capital and its data.
+    pub const PRACTICE: &str = "Practice";
+    /// Broker accounts.
+    pub const BROKERS: &str = "Brokers";
+    /// The desk's files and the engine's stores.
+    pub const DATA: &str = "Data";
+    /// The graphics check and the engine's health.
+    pub const SYSTEM: &str = "System";
+    /// The version, the licence and the credits.
+    pub const ABOUT: &str = "About";
+
+    // Profile.
+    /// The display name's label.
+    pub const DISPLAY_NAME: &str = "Display name";
+    /// The name shown when none is set.
+    pub const DEFAULT_NAME: &str = "Trader";
+    /// Under the display name.
+    pub const DISPLAY_NAME_DETAIL: &str = "Shown in the profile menu. \
+        Kept on this computer only, up to 40 characters.";
+    /// Saves the display name.
+    pub const SAVE_NAME: &str = "Save name";
+    /// A name that is too long.
+    pub const NAME_TOO_LONG: &str = "That name is longer than 40 characters.";
+    /// The name was saved.
+    pub const NAME_SAVED: &str = "Name saved.";
+    /// The mode's label.
+    pub const MODE: &str = "Mode";
+    /// Under the mode, in this Demo-only desk.
+    pub const MODE_ONLY_DEMO: &str = "This desk runs in Demo only. Practice comes with \
+        broker reads, and Live after the order path has moved and passed its checks.";
+    /// The Live lock's label.
+    pub const LIVE_ORDERS: &str = "Live orders";
+    /// Under the Live lock: it is locked and cannot be unlocked here.
+    pub const LIVE_LOCKED_DETAIL: &str = "Live stays locked until the order path passes \
+        its checks and you sign it off. Nothing in Settings unlocks it.";
+    /// The session's label, over Lock.
+    pub const SESSION: &str = "Session";
+    /// Under Lock, with no PIN.
+    pub const SESSION_NO_PIN: &str = "This workspace has no PIN, so the desk cannot be locked. \
+        Set a PIN in FlintTrade to lock it.";
+
+    // Window.
+    /// The tray setting's label.
+    pub const ON_CLOSE: &str = "When the window is closed";
+    /// Closing the window hides the desk to the tray.
+    pub const HIDE_TO_TRAY: &str = "Keep running in the tray";
+    /// Closing the window asks to quit.
+    pub const ASK_TO_QUIT: &str = "Ask to quit";
+    /// Under the tray setting.
+    pub const ON_CLOSE_DETAIL: &str = "In the tray the desk keeps running, with its idle \
+        lock and sounds. Show desk, Lock, Settings and Quit are in the tray's menu.";
+    /// No tray host was found, so closing asks to quit whatever is chosen.
+    pub const NO_TRAY: &str = "This desktop shows no tray icon, so closing the window \
+        asks to quit whatever is chosen here.";
+
+    // The engine's sections.
+    /// The badge on a setting the engine owns.
+    pub const IN_THE_ENGINE: &str = "Set in the engine for now";
+    /// At the top of a section the engine owns.
+    pub const ENGINE_NOTE: &str = "These are set in the engine, in FlintTrade's current \
+        Settings page, for now. This panel will show and change them once the desk reads \
+        them from the engine. Nothing here changes how or whether an order is sent.";
+    /// Security: the account password.
+    pub const ACCOUNT_PASSWORD: &str = "Account password";
+    /// Security: the 6-digit PIN that unlocks FlintTrade and the desk.
+    pub const CHANGE_PIN: &str = "6-digit PIN";
+    /// Security: the authenticator app's codes.
+    pub const AUTHENTICATOR: &str = "Authenticator (TOTP)";
+    /// Security: removing the account and its data.
+    pub const DELETE_ACCOUNT: &str = "Delete account";
+    /// Risk: the heading over the Demo order gate's fixed limits.
+    pub const DEMO_LIMITS: &str = "Demo order gate";
+    /// Risk: the lots one order may carry.
+    pub const LOTS_PER_ORDER: &str = "Lots in one order";
+    /// Risk: the day loss at which the breaker trips.
+    pub const BREAKER_LOSS: &str = "MTM breaker trips at a day loss of";
+    /// Risk: under the Demo limits.
+    pub const DEMO_LIMITS_DETAIL: &str = "Fixed in this desk's Demo order gate and \
+        cannot be changed. The kill switch and Exit all are in the Safety widget.";
+    /// Risk: the heading over the engine's limits.
+    pub const ENGINE_LIMITS: &str = "Engine limits";
+    /// Risk: new orders pause after this day loss, in percent.
+    pub const DAILY_LOSS_PAUSE: &str = "Daily-loss pause";
+    /// Risk: new orders stop after this day loss, in percent.
+    pub const DAILY_LOSS_STOP: &str = "Daily-loss hard stop";
+    /// Risk: the day's MTM loss limit, in rupees.
+    pub const MTM_STOP: &str = "MTM stop-loss";
+    /// Risk: the day's MTM profit target, in rupees.
+    pub const MTM_TARGET: &str = "MTM target";
+    /// Risk: the capital the daily-loss percentages are taken from.
+    pub const RISK_CAPITAL: &str = "Opening risk capital";
+    /// Risk: the most positions open at once.
+    pub const MAX_POSITIONS: &str = "Most open positions";
+    /// Risk: the most margin in use, in percent.
+    pub const MAX_MARGIN: &str = "Most margin in use";
+    /// Risk: the largest net delta.
+    pub const MAX_NET_DELTA: &str = "Largest net delta";
+    /// Risk: the largest net vega.
+    pub const MAX_NET_VEGA: &str = "Largest net vega";
+    /// Practice: the made-up capital Practice trades with.
+    pub const PRACTICE_CAPITAL: &str = "Practice capital";
+    /// Practice: clearing Practice's trades and positions.
+    pub const PRACTICE_RESET: &str = "Reset Practice";
+    /// Practice: saving and loading Practice's data.
+    pub const PRACTICE_EXPORT: &str = "Export and import Practice data";
+    /// Practice: the price feed that keeps Practice exits working.
+    pub const PRACTICE_EXIT_FEED: &str = "Price feed for Practice exits";
+    /// Brokers: the accounts and their sign-in.
+    pub const BROKER_ACCOUNTS: &str = "Broker accounts and sign-in";
+    /// Brokers: the rate limits and credential rotation.
+    pub const BROKER_LIMITS: &str = "Rate limits and credential rotation";
+    /// Data: the heading over the desk's own files.
+    pub const DESK_FILES: &str = "This desk's files";
+    /// Data: under the desk's files.
+    pub const DESK_FILES_DETAIL: &str = "Kept in the FlintTrade folder of this computer's \
+        settings folder. Each is written whole through a temporary file, so a crash never \
+        leaves half a file.";
+    /// Data: the layouts file.
+    pub const FILE_LAYOUTS: &str = "Layouts";
+    /// Data: the look file.
+    pub const FILE_LOOK: &str = "Look";
+    /// Data: the settings file.
+    pub const FILE_SETTINGS: &str = "Settings";
+    /// Data: the watchlists and saved scans file.
+    pub const FILE_WATCHLISTS: &str = "Watchlists and scans";
+    /// Data: the videos file.
+    pub const FILE_VIDEOS: &str = "Videos";
+    /// Data: the sounds folder.
+    pub const FILE_SOUNDS: &str = "Sounds";
+    /// Data: the heading over the engine's stores.
+    pub const ENGINE_DATA: &str = "Engine data";
+    /// Data: where the engine keeps its fast and archive stores.
+    pub const STORAGE_FOLDERS: &str = "Storage folders";
+    /// Data: downloading price history from the broker.
+    pub const HISTORY_DOWNLOADS: &str = "History downloads";
+    /// Data: the symbols history is downloaded for.
+    pub const DOWNLOAD_LIST: &str = "Download list";
+    /// Data: recording ticks and how long they are kept.
+    pub const TICK_RETENTION: &str = "Tick capture and retention";
+    /// System: the graphics check's label.
+    pub const GRAPHICS: &str = "Graphics";
+    /// System: a graphics card draws the desk.
+    pub const GRAPHICS_CARD: &str = "Graphics card";
+    /// System: the processor draws the desk.
+    pub const GRAPHICS_SOFTWARE: &str = "Drawn by the processor (software rendering)";
+    /// System: a Mac's graphics processor draws the desk.
+    pub const GRAPHICS_METAL: &str = "Graphics processor (Metal)";
+    /// System: no adapter was reported.
+    pub const GRAPHICS_UNKNOWN: &str = "No graphics adapter reported";
+    /// System: the check has not run yet.
+    pub const GRAPHICS_NOT_CHECKED: &str = "Not checked yet";
+    /// System: the heading over the engine's health.
+    pub const ENGINE_HEALTH: &str = "Engine health";
+    /// System: the broker, storage, disk, memory and processor.
+    pub const HEALTH_FIGURES: &str = "Broker, storage, disk, memory and processor";
+    /// System: how long orders take at each broker.
+    pub const ORDER_LATENCY: &str = "Order latency by broker";
+    /// About: the version's label.
+    pub const VERSION: &str = "Version";
+    /// About: the licence's label.
+    pub const LICENCE: &str = "Licence";
+    /// About: the licence.
+    pub const LICENCE_NAME: &str = "GNU AGPL, version 3 only";
+    /// About: the typefaces' label.
+    pub const TYPEFACES: &str = "Typefaces";
+    /// About: the typefaces the desk ships and their licence.
+    pub const TYPEFACES_CREDIT: &str = "Barlow and Geist Mono, under the SIL Open Font License";
+    /// About: under the credits.
+    pub const ABOUT_DETAIL: &str = "FlintTrade is free software. You can share and change it \
+        under the GNU Affero General Public License, version 3 only.";
+
+    // The profile menu in the top bar.
+    /// The profile button's name for screen readers.
+    pub const PROFILE_MENU: &str = "Profile menu";
+    /// The size tile's label.
+    pub const SIZE: &str = "Size";
+    /// Beside the default text size.
+    pub const DEFAULT: &str = "Default";
+}
+
 /// What a scan condition measures, as the desk names it.
 #[must_use]
 pub const fn scan_indicator(value: Indicator) -> &'static str {
@@ -1824,6 +2031,165 @@ mod tests {
         assert!(desk::IDLE_LOCK_DETAIL.contains("From 1 to 120 minutes"));
         // Indian English: "colour", never "color".
         assert!(desk::LINK_COLOUR.contains("colour"));
+    }
+
+    #[test]
+    fn settings_panel_words_read_as_one_set() {
+        use super::settings as s;
+        let sentences = [
+            s::DISPLAY_NAME_DETAIL,
+            s::NAME_TOO_LONG,
+            s::NAME_SAVED,
+            s::MODE_ONLY_DEMO,
+            s::LIVE_LOCKED_DETAIL,
+            s::SESSION_NO_PIN,
+            s::ON_CLOSE_DETAIL,
+            s::NO_TRAY,
+            s::ENGINE_NOTE,
+            s::DEMO_LIMITS_DETAIL,
+            s::DESK_FILES_DETAIL,
+            s::ABOUT_DETAIL,
+            desk::SETTINGS_DETAIL,
+        ];
+        for sentence in sentences {
+            assert!(sentence.ends_with('.'), "{sentence}");
+        }
+        let labels = [
+            s::GROUP_ACCOUNT,
+            s::GROUP_PREFERENCES,
+            s::GROUP_TRADING,
+            s::GROUP_SYSTEM,
+            s::PROFILE,
+            s::SECURITY,
+            s::WINDOW,
+            s::RISK,
+            s::PRACTICE,
+            s::BROKERS,
+            s::DATA,
+            s::SYSTEM,
+            s::ABOUT,
+            s::DISPLAY_NAME,
+            s::DEFAULT_NAME,
+            s::SAVE_NAME,
+            s::MODE,
+            s::LIVE_ORDERS,
+            s::SESSION,
+            s::ON_CLOSE,
+            s::HIDE_TO_TRAY,
+            s::ASK_TO_QUIT,
+            s::IN_THE_ENGINE,
+            s::ACCOUNT_PASSWORD,
+            s::CHANGE_PIN,
+            s::AUTHENTICATOR,
+            s::DELETE_ACCOUNT,
+            s::DEMO_LIMITS,
+            s::LOTS_PER_ORDER,
+            s::BREAKER_LOSS,
+            s::ENGINE_LIMITS,
+            s::DAILY_LOSS_PAUSE,
+            s::DAILY_LOSS_STOP,
+            s::MTM_STOP,
+            s::MTM_TARGET,
+            s::RISK_CAPITAL,
+            s::MAX_POSITIONS,
+            s::MAX_MARGIN,
+            s::MAX_NET_DELTA,
+            s::MAX_NET_VEGA,
+            s::PRACTICE_CAPITAL,
+            s::PRACTICE_RESET,
+            s::PRACTICE_EXPORT,
+            s::PRACTICE_EXIT_FEED,
+            s::BROKER_ACCOUNTS,
+            s::BROKER_LIMITS,
+            s::DESK_FILES,
+            s::FILE_LAYOUTS,
+            s::FILE_LOOK,
+            s::FILE_SETTINGS,
+            s::FILE_WATCHLISTS,
+            s::FILE_VIDEOS,
+            s::FILE_SOUNDS,
+            s::ENGINE_DATA,
+            s::STORAGE_FOLDERS,
+            s::HISTORY_DOWNLOADS,
+            s::DOWNLOAD_LIST,
+            s::TICK_RETENTION,
+            s::GRAPHICS,
+            s::GRAPHICS_CARD,
+            s::GRAPHICS_SOFTWARE,
+            s::GRAPHICS_METAL,
+            s::GRAPHICS_UNKNOWN,
+            s::GRAPHICS_NOT_CHECKED,
+            s::ENGINE_HEALTH,
+            s::HEALTH_FIGURES,
+            s::ORDER_LATENCY,
+            s::VERSION,
+            s::LICENCE,
+            s::LICENCE_NAME,
+            s::TYPEFACES,
+            s::TYPEFACES_CREDIT,
+            s::PROFILE_MENU,
+            s::SIZE,
+            s::DEFAULT,
+        ];
+        for label in labels {
+            assert!(!label.is_empty());
+            assert!(!label.ends_with('.'), "{label}");
+            assert_eq!(label.trim(), label);
+        }
+        // Indian English throughout.
+        for word in sentences.iter().chain(labels.iter()) {
+            for american in [
+                "color", "center", "behavior", "canceled", "gray", "license ", "licensed",
+            ] {
+                assert!(!word.to_lowercase().contains(american), "{word}");
+            }
+        }
+        // "Licence" is the noun; the font licence's own name keeps its spelling.
+        assert_eq!(s::LICENCE, "Licence");
+        assert!(s::TYPEFACES_CREDIT.ends_with("Open Font License"));
+        // The groups and every section, old and new, have distinct names.
+        let groups = [
+            s::GROUP_ACCOUNT,
+            s::GROUP_PREFERENCES,
+            s::GROUP_TRADING,
+            s::GROUP_SYSTEM,
+        ];
+        let sections = [
+            s::PROFILE,
+            s::SECURITY,
+            s::WINDOW,
+            s::RISK,
+            s::PRACTICE,
+            s::BROKERS,
+            s::DATA,
+            s::SYSTEM,
+            s::ABOUT,
+            desk::APPEARANCE,
+            desk::SHORTCUTS,
+            desk::SOUNDS,
+            desk::LOGS,
+            desk::PIN_LOCK,
+        ];
+        let all: Vec<&str> = groups.iter().chain(sections.iter()).copied().collect();
+        assert!(
+            all.iter()
+                .enumerate()
+                .all(|(i, a)| !all[i + 1..].contains(a))
+        );
+        // The name's bound is the one the desk enforces.
+        assert!(s::DISPLAY_NAME_DETAIL.contains("40 characters"));
+        assert!(s::NAME_TOO_LONG.contains("40 characters"));
+        // The Live lock never offers a way to unlock it.
+        assert!(s::LIVE_LOCKED_DETAIL.contains("Nothing in Settings unlocks it"));
+        for &value in Mode::ALL {
+            assert_ne!(s::LIVE_ORDERS, mode(value));
+        }
+        // The engine's sections say plainly that nothing changes orders.
+        assert!(s::ENGINE_NOTE.contains("Nothing here changes how or whether an order is sent"));
+        assert!(s::IN_THE_ENGINE.contains("engine"));
+        // The two closing choices differ, and the default name is a name.
+        assert_ne!(s::HIDE_TO_TRAY, s::ASK_TO_QUIT);
+        assert!(s::DEFAULT_NAME.chars().all(char::is_alphabetic));
     }
 
     #[test]

@@ -1,4 +1,8 @@
 /**
+ * FROZEN: this page takes fixes only. New settings go to the native desk's
+ * Settings panel (apps/desk). See docs/desk-settings.md for what moved, what
+ * merged and what was cut.
+ *
  * SettingsRoute — /settings app route.
  *
  * Accessible from all routes via the sidebar, avatar, or Tools menu.
