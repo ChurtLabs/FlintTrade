@@ -13,10 +13,12 @@
 //! - write a key, the session or the desktop secret anywhere, or put them
 //!   in a log.
 
+pub mod chat;
 pub mod driver;
 pub mod install;
 pub mod keys;
 pub mod process;
+pub mod stream;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -27,6 +29,7 @@ use flinttrade_studio::key::{Access, ApiKey};
 use flinttrade_studio::launch::{StudioAddress, launch_command};
 use flinttrade_studio::pin::{UNSLOTH_COMMIT, UNSLOTH_VERSION};
 use flinttrade_studio::watchdog::{Action, Policy, Probe};
+use flinttrade_view::assistant::Reach;
 use flinttrade_view::studio::{self as view, Installed, KeyFault, Keys, StudioStatus};
 use gpui_kit::*;
 
@@ -162,6 +165,23 @@ impl StudioRunner {
         match &self.keys {
             KeyState::Ready(minted) => Some(minted.key(access)),
             _ => None,
+        }
+    }
+
+    /// Studio's address on this computer.
+    pub const fn address(&self) -> StudioAddress {
+        self.address
+    }
+
+    /// Whether the Assistant can reach Studio: running, and signed in.
+    pub const fn reach(&self) -> Reach {
+        if !self.driver.running() {
+            return Reach::NotRunning;
+        }
+        match self.keys {
+            KeyState::None | KeyState::Minting => Reach::SigningIn,
+            KeyState::AccountsInUse | KeyState::Failed(_) => Reach::NotSignedIn,
+            KeyState::Ready(_) => Reach::Ready,
         }
     }
 

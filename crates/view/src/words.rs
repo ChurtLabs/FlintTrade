@@ -1089,14 +1089,6 @@ pub mod desk {
         nothing itself and makes no network calls. The list is saved with the desk's \
         settings.";
 
-    /// The assistant's empty state.
-    pub const ASSISTANT_COMING: &str = "The assistant arrives with the Studio";
-    /// Why the assistant does not answer yet.
-    pub const ASSISTANT_COMING_DETAIL: &str = "It comes in a later phase, with the Studio. \
-        Until then nothing is sent anywhere and no answers are made up.";
-    /// The assistant's message box, while it cannot be used.
-    pub const ASSISTANT_HINT: &str = "Ask anything (with the Studio)";
-
     /// The switch that stops new orders.
     pub const KILL_SWITCH: &str = "Kill switch";
     /// What the kill switch does.
@@ -3667,6 +3659,127 @@ pub mod studio {
     }
 }
 
+/// The Assistant: a chat with a model that runs on this computer in Studio,
+/// in the Studio window's Assistant tab and the Assistant widget.
+pub mod assistant {
+    /// The Studio window's tab.
+    pub const TAB: &str = "Assistant";
+    /// Under the tab's title, and the widget's empty chat.
+    pub const ABOUT: &str = "Chat with a model that runs on this computer in Studio. Nothing \
+        is sent over the internet, and the conversation is kept only until the desk closes.";
+    /// What the Assistant cannot do.
+    pub const NO_ORDERS: &str = "The Assistant reads and writes text only. It cannot see your \
+        account, and it never places, changes or cancels an order.";
+
+    // The models.
+    /// The picker's heading.
+    pub const MODELS: &str = "Models";
+    /// Asks Studio for its models again.
+    pub const REFRESH: &str = "Refresh list";
+    /// Loads a model into memory.
+    pub const LOAD: &str = "Load";
+    /// Takes a model out of memory.
+    pub const UNLOAD: &str = "Unload";
+    /// Sends the chat to a loaded model.
+    pub const CHOOSE: &str = "Use for chat";
+    /// The model the chat goes to.
+    pub const CHOSEN: &str = "In use";
+    /// In memory.
+    pub const LOADED: &str = "Loaded";
+    /// Not in memory.
+    pub const NOT_LOADED: &str = "Not loaded";
+    /// Being loaded.
+    pub const LOADING: &str = "Loading";
+    /// Being taken out of memory.
+    pub const UNLOADING: &str = "Unloading";
+    /// No models on this computer.
+    pub const NO_MODELS: &str = "No models yet. Download one in Studio's own screens, then \
+        press Refresh list.";
+    /// Under the picker.
+    pub const MODELS_DETAIL: &str = "Loading and unloading use the desk's engine key. Chat \
+        uses the Assistant's own key, which can only chat and list models.";
+
+    // The chat.
+    /// You.
+    pub const YOU: &str = "You";
+    /// The model.
+    pub const ASSISTANT: &str = "Assistant";
+    /// The message box.
+    pub const HINT: &str = "Ask the Assistant";
+    /// Sends the message.
+    pub const SEND: &str = "Send";
+    /// Stops the answer being written.
+    pub const STOP: &str = "Stop";
+    /// Clears the conversation.
+    pub const NEW_CHAT: &str = "New chat";
+    /// An empty conversation.
+    pub const EMPTY: &str = "No messages yet";
+    /// Under an answer being written.
+    pub const WRITING: &str = "Writing";
+    /// Under an answer that was stopped.
+    pub const STOPPED: &str = "You stopped this answer.";
+    /// Asking Studio for its models.
+    pub const LISTING: &str = "Asking Studio for its models";
+
+    // Where the Assistant stands, and what went wrong.
+    /// Studio is not running.
+    pub const NOT_RUNNING: &str = "Studio is not running. Start it in the Studio window's \
+        Engine tab.";
+    /// Signing in to Studio.
+    pub const SIGNING_IN: &str = "Signing in to Studio";
+    /// Not signed in.
+    pub const NOT_SIGNED_IN: &str = "The desk is not signed in to Studio. The Studio window's \
+        Engine tab says why.";
+    /// No model loaded.
+    pub const NO_MODEL: &str = "Load a model in the Studio window's Assistant tab to start.";
+    /// Studio refused the key.
+    pub const KEY_REFUSED: &str = "Studio did not accept the desk's key. The desk is signing \
+        in again; send your message again in a moment.";
+    /// The key cannot do that.
+    pub const FORBIDDEN: &str = "Studio refused: the desk's key cannot do that.";
+    /// Studio went quiet.
+    pub const TIMED_OUT: &str = "Studio stopped answering.";
+    /// The answer stopped part way.
+    pub const BROKE_OFF: &str = "The answer stopped part way.";
+    /// The answer was too long.
+    pub const TOO_LARGE: &str = "The answer was too long for the desk to read.";
+    /// An answer the desk cannot read.
+    pub const UNREADABLE: &str = "Studio answered in a way the desk cannot read.";
+
+    /// `Studio said: No model loaded.`
+    #[must_use]
+    pub fn studio_said(detail: &str) -> String {
+        let detail = detail.trim();
+        if detail.is_empty() {
+            return "Studio could not answer.".to_owned();
+        }
+        let detail: String = detail.chars().take(300).collect();
+        if detail.ends_with(['.', '!', '?']) {
+            format!("Studio said: {detail}")
+        } else {
+            format!("Studio said: {detail}.")
+        }
+    }
+
+    /// `Ready: unsloth/gemma-3-1b-it`.
+    #[must_use]
+    pub fn ready(model: &str) -> String {
+        format!("Ready: {model}")
+    }
+
+    /// While a model loads.
+    #[must_use]
+    pub fn loading(model: &str) -> String {
+        format!("Loading {model}. A large model can take a few minutes.")
+    }
+
+    /// While a model is taken out of memory.
+    #[must_use]
+    pub fn unloading(model: &str) -> String {
+        format!("Unloading {model}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4551,8 +4664,6 @@ mod tests {
             desk::VIDEO_REMOVE,
             desk::VIDEO_FROM,
             desk::NO_VIDEOS,
-            desk::ASSISTANT_COMING,
-            desk::ASSISTANT_HINT,
             desk::KILL_SWITCH,
             desk::TURN_ON,
             desk::TURN_OFF,
@@ -4599,7 +4710,6 @@ mod tests {
             desk::VIDEO_LIST_FULL,
             desk::NO_VIDEOS_DETAIL,
             desk::VIDEO_DETAIL,
-            desk::ASSISTANT_COMING_DETAIL,
             desk::KILL_SWITCH_DETAIL,
             desk::KILL_SWITCH_ON_NOTICE,
             desk::KILL_SWITCH_OFF_NOTICE,
@@ -4663,8 +4773,6 @@ mod tests {
         assert!(desk::SAFETY_DETAIL.contains("made-up"));
         assert!(desk::AUTOMATION_DETAIL.contains("Nothing here places an order"));
         assert!(desk::VIDEO_DETAIL.contains("no network"));
-        assert!(desk::ASSISTANT_COMING.contains("Studio"));
-        assert!(desk::ASSISTANT_COMING_DETAIL.contains("no answers are made up"));
         for word in [desk::TURN_ON, desk::TURN_OFF, desk::PAUSE, desk::RESUME] {
             for &value in Mode::ALL {
                 assert_ne!(word, mode(value));
@@ -5547,5 +5655,79 @@ mod tests {
         assert_eq!(s::version("2026.10.2", "3e78986593"), "2026.10.2 (3e78986)");
         assert_eq!(s::restarts(0), "None");
         assert_eq!(s::restarts(1), "1 in the last 30 minutes");
+    }
+
+    #[test]
+    fn assistant_words_are_plain_and_promise_no_orders() {
+        use super::assistant as a;
+        let sentences = [
+            a::ABOUT,
+            a::NO_ORDERS,
+            a::NO_MODELS,
+            a::MODELS_DETAIL,
+            a::STOPPED,
+            a::NOT_RUNNING,
+            a::NOT_SIGNED_IN,
+            a::NO_MODEL,
+            a::KEY_REFUSED,
+            a::FORBIDDEN,
+            a::TIMED_OUT,
+            a::BROKE_OFF,
+            a::TOO_LARGE,
+            a::UNREADABLE,
+        ];
+        for sentence in sentences {
+            assert!(sentence.ends_with('.'), "{sentence}");
+            assert!(!sentence.contains("  "), "{sentence}");
+        }
+        let labels = [
+            a::TAB,
+            a::MODELS,
+            a::REFRESH,
+            a::LOAD,
+            a::UNLOAD,
+            a::CHOOSE,
+            a::CHOSEN,
+            a::LOADED,
+            a::NOT_LOADED,
+            a::LOADING,
+            a::UNLOADING,
+            a::YOU,
+            a::ASSISTANT,
+            a::HINT,
+            a::SEND,
+            a::STOP,
+            a::NEW_CHAT,
+            a::EMPTY,
+            a::WRITING,
+            a::LISTING,
+            a::SIGNING_IN,
+        ];
+        for label in labels {
+            assert!(!label.is_empty() && !label.ends_with('.'), "{label}");
+            assert_eq!(label.trim(), label);
+        }
+        for word in sentences.iter().chain(labels.iter()) {
+            let lower = word.to_lowercase();
+            for american in [
+                "color", "center", "behavior", "canceled", "gray", "realized",
+            ] {
+                assert!(!lower.contains(american), "{word}");
+            }
+        }
+        assert!(a::NO_ORDERS.contains("never places, changes or cancels an order"));
+        assert_eq!(
+            a::studio_said("No model loaded"),
+            "Studio said: No model loaded."
+        );
+        assert_eq!(a::studio_said(" Crashed. "), "Studio said: Crashed.");
+        assert_eq!(a::studio_said(""), "Studio could not answer.");
+        assert_eq!(
+            a::studio_said(&"x".repeat(400)).len(),
+            "Studio said: .".len() + 300
+        );
+        assert_eq!(a::ready("m"), "Ready: m");
+        assert!(a::loading("m").ends_with('.'));
+        assert_eq!(a::unloading("m"), "Unloading m");
     }
 }
