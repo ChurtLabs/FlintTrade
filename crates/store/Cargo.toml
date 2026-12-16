@@ -13,8 +13,11 @@ workspace = true
 [features]
 # The DuckDB files and Parquet. The Python extension leaves it out: it needs
 # only the SQLite stores, and DuckDB is a large C++ build.
-default = ["duckdb"]
+default = ["duckdb", "cli"]
 duckdb = ["dep:duckdb"]
+# The `flinttrade-store` command. An app that uses only the library (the
+# desk's notice history) leaves it out, and with it clap.
+cli = ["dep:clap"]
 
 [dependencies]
 # The vault's Fernet tokens: AES-128-CBC with PKCS#7 padding, HMAC-SHA256,
@@ -22,7 +25,7 @@ duckdb = ["dep:duckdb"]
 aes = "0.9.4"
 base64 = "0.23.1"
 cbc = { version = "0.2.1", features = ["alloc", "block-padding"] }
-clap = { version = "4.6.10", features = ["derive"] }
+clap = { version = "4.6.10", features = ["derive"], optional = true }
 # The journal's pure rules: entry checks, tags, times and screenshot data URLs.
 flinttrade-core = { workspace = true }
 # The scan alerts' definition, which scan_alerts.db stores as JSON.
@@ -48,6 +51,10 @@ time = { workspace = true }
 # Safe wrappers for the lock checks the backend makes: the calling user's id
 # and opening without following a symbolic link.
 rustix = { version = "1.1.6", features = ["fs", "process"] }
+
+[[bin]]
+name = "flinttrade-store"
+required-features = ["cli"]
 
 [[test]]
 name = "duckdb"

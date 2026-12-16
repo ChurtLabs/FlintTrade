@@ -10,7 +10,8 @@
 //! player to play it: `afplay` on a Mac, PowerShell's `SoundPlayer` on
 //! Windows, and the first of `paplay`, `pw-play` or `aplay` on Linux. When
 //! none is found the desk is silent ([`Silent`]) and Settings says so.
-//! Sounds can be turned off in Settings.
+//! Sounds can be turned off in Settings, except the safety alert while
+//! Live is on ([`audible`]).
 
 use std::{
     f64::consts::TAU,
@@ -18,6 +19,7 @@ use std::{
     process::{Command, Stdio},
 };
 
+use flinttrade_core::codes::Mode;
 use flinttrade_view::words::desk;
 
 /// Samples per second.
@@ -34,18 +36,22 @@ pub enum Cue {
     OrderFilled,
     /// A low thud when an order is refused.
     OrderFailed,
-    /// A bell, for a timer.
+    /// A bell, for a timer or an alert.
     Timer,
+    /// Three falling two-note calls, for a safety notice: a kill switch, a
+    /// tripped breaker, an order a safety check refused.
+    Safety,
 }
 
 impl Cue {
     /// Every cue, in the order Settings lists them.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Tab,
         Self::Start,
         Self::OrderFilled,
         Self::OrderFailed,
         Self::Timer,
+        Self::Safety,
     ];
 
     /// The cue's name in Settings.
@@ -57,6 +63,7 @@ impl Cue {
             Self::OrderFilled => desk::SOUND_FILLED,
             Self::OrderFailed => desk::SOUND_FAILED,
             Self::Timer => desk::SOUND_TIMER,
+            Self::Safety => desk::SOUND_SAFETY,
         }
     }
 
@@ -69,8 +76,25 @@ impl Cue {
             Self::OrderFilled => "order-filled.wav",
             Self::OrderFailed => "order-refused.wav",
             Self::Timer => "timer.wav",
+            Self::Safety => "safety.wav",
         }
     }
+}
+
+/// Whether the sounds switch may silence `cue` in `mode`. The safety alert
+/// cannot be silenced while Live is on: a missed kill-switch or limit
+/// notice can cost money. This desk runs in Demo only, so today every cue
+/// can be.
+#[must_use]
+pub const fn mutable(cue: Cue, mode: Mode) -> bool {
+    !matches!((cue, mode), (Cue::Safety, Mode::Live))
+}
+
+/// Whether `cue` plays in `mode` with the sounds switch `sounds_on`: always
+/// when it is on, and otherwise only a cue that cannot be silenced.
+#[must_use]
+pub const fn audible(cue: Cue, sounds_on: bool, mode: Mode) -> bool {
+    sounds_on || !mutable(cue, mode)
 }
 
 /// One sine tone in a recipe. Times are in seconds.
@@ -245,6 +269,23 @@ pub fn recipe(cue: Cue) -> Recipe {
                 noise: None,
                 fade: (1.3, 1.45),
                 peak: 0.553,
+            }
+        }
+        // Three calls of a high note falling a fourth, each a little
+        // stronger: unlike any other cue, and loud enough to be noticed.
+        Cue::Safety => {
+            let mut tones = Vec::new();
+            for (i, at) in [0.0, 0.34, 0.68].into_iter().enumerate() {
+                let gain = 0.5 + 0.1 * i as f64;
+                tones.extend(note(at, 988.0, gain, 0.085, 0.005));
+                tones.extend(note(at + 0.13, 740.0, gain, 0.1, 0.005));
+            }
+            Recipe {
+                length: 1.2,
+                tones,
+                noise: None,
+                fade: (1.05, 1.15),
+                peak: 0.6,
             }
         }
     }
@@ -584,6 +625,22 @@ mod tests {
         let start = recipe(Cue::Start);
         let last = start.tones.iter().map(|t| t.at).fold(0.0, f64::max);
         assert!((last - 1.25).abs() < 1e-9);
+        // The safety alert calls three times, high then low each time.
+        let safety = recipe(Cue::Safety);
+        let calls: Vec<f64> = safety
+            .tones
+            .iter()
+            .filter(|t| (t.hz - 988.0).abs() < 1e-9)
+            .map(|t| t.at)
+            .collect();
+        assert_eq!(calls.len(), 3);
+        assert!(
+            safety
+                .tones
+                .iter()
+                .filter(|t| t.hz < 900.0 && t.hz > 700.0)
+                .all(|t| calls.iter().any(|c| (t.at - c - 0.13).abs() < 1e-9))
+        );
         // Only the tab has a breath of noise.
         assert!(recipe(Cue::Tab).noise.is_some());
         assert!(Cue::ALL[1..].iter().all(|&c| recipe(c).noise.is_none()));
@@ -639,6 +696,31 @@ mod tests {
             wav(&render(Cue::Tab)).len(),
             44 + 2 * render(Cue::Tab).len()
         );
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_safety_alert_cannot_be_silenced_while_live_is_on() {
+        // Live: the switch silences everything but the safety alert.
+        assert!(!mutable(Cue::Safety, Mode::Live));
+        assert!(audible(Cue::Safety, false, Mode::Live));
+        for cue in Cue::ALL.into_iter().filter(|&c| c != Cue::Safety) {
+            assert!(mutable(cue, Mode::Live), "{cue:?}");
+            assert!(!audible(cue, false, Mode::Live), "{cue:?}");
+        }
+        // Demo and Practice: the switch silences every cue, the safety
+        // alert included.
+        for mode in [Mode::Demo, Mode::Practice] {
+            for cue in Cue::ALL {
+                assert!(mutable(cue, mode), "{cue:?} {mode:?}");
+                assert!(!audible(cue, false, mode), "{cue:?} {mode:?}");
+            }
+        }
+        // With the switch on every cue plays, in every mode.
+        for &mode in Mode::ALL {
+            assert!(Cue::ALL.into_iter().all(|c| audible(c, true, mode)));
+        }
+        // This desk is Demo, so the rule never holds a sound on yet.
+        assert_eq!(crate::demo::MODE, Mode::Demo);
     }
 
     #[::core::prelude::v1::test]

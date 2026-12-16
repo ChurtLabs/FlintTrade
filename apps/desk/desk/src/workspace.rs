@@ -1,6 +1,7 @@
 //! The main window's contents: the top bar and the layout bar over the
-//! dock, or the lock screen while the desk is locked, with the quit
-//! question over either.
+//! dock, or the lock screen while the desk is locked, with the notice
+//! history drawer over the dock when it is open, and the quit question over
+//! everything.
 //!
 //! The layout bar holds a tab for each saved layout (up to five), the
 //! Layouts menu (add, remove, use a ready-made layout) and the Widgets
@@ -41,6 +42,7 @@ use crate::{
     lock::{DeskLock, LockScreen},
     logbook,
     look::Appearance,
+    notice_panel::{NoticePanel, OpenWidget},
     panels::{WidgetHandles, built_widget, chart::ChartPanel, scalper::ScalperPanel},
     settings::LAYOUT_VERSION,
     sound::Cue,
@@ -55,6 +57,10 @@ pub struct Workspace {
     top_bar: Entity<TopBarView>,
     desk_lock: Entity<DeskLock>,
     lock_screen: Entity<LockScreen>,
+    notice_panel: Entity<NoticePanel>,
+    /// Whether the notice history was open when last looked at, to move the
+    /// focus into it and back.
+    notices_open: bool,
     /// The last key press, click, scroll or pointer move, for the idle lock.
     last_input: Rc<Cell<Instant>>,
     focus: FocusHandle,
@@ -113,6 +119,29 @@ impl Workspace {
 
         let lock_screen = cx.new(|cx| LockScreen::new(desk_lock.clone(), cx));
         let top_bar = cx.new(|cx| TopBarView::new(desk.clone(), cx));
+        let log = desk.read(cx).notices.clone();
+        let notice_panel = cx.new(|cx| NoticePanel::new(log.clone(), cx));
+        let on_open = cx.subscribe_in(
+            &notice_panel,
+            window,
+            |this, _, OpenWidget(kind), window, cx| this.show_widget(*kind, window, cx),
+        );
+        let on_notices = cx.observe_in(&log, window, |this, log, window, cx| {
+            let open = log.read(cx).board.open;
+            if open != this.notices_open {
+                this.notices_open = open;
+                if open {
+                    this.notice_panel
+                        .read(cx)
+                        .focus_handle(cx)
+                        .focus(window, cx);
+                } else {
+                    this.focus.focus(window, cx);
+                }
+            }
+            cx.notify();
+        });
+        let notices_open = log.read(cx).board.open;
         let focus = cx.focus_handle();
         if desk_lock.read(cx).is_locked() {
             lock_screen.update(cx, |screen, cx| screen.reset(cx));
@@ -170,12 +199,16 @@ impl Workspace {
             top_bar,
             desk_lock,
             lock_screen,
+            notice_panel,
+            notices_open,
             last_input,
             focus,
             appearance,
             layout_path: options.layout.clone(),
             layouts,
-            _subs: vec![on_dock, on_panel, on_look, on_lock, on_desk],
+            _subs: vec![
+                on_dock, on_panel, on_look, on_lock, on_desk, on_open, on_notices,
+            ],
             save_task: None,
         };
         if !restored {
@@ -305,6 +338,23 @@ impl Workspace {
             Notification::success(desk::WIDGET_ADDED).title(kind.name()),
             cx,
         );
+    }
+
+    /// Shows the widget a notice is about: closes the history when the
+    /// shown layout has one, else adds one.
+    fn show_widget(&mut self, kind: WidgetKind, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let dock = self.dock.read(cx).dump(cx);
+        let present = layouts::panel_names(&dock)
+            .iter()
+            .any(|name| name == kind.panel_name());
+        if !present {
+            self.add_widget(kind, window, cx);
+        }
+        let log = self.desk.read(cx).notices.clone();
+        log.update(cx, |l, cx| {
+            l.board.open = false;
+            cx.notify();
+        });
     }
 
     /// A new widget of `kind`, on `link`.
@@ -674,6 +724,9 @@ impl Render for Workspace {
             root.child(self.top_bar.clone())
                 .child(self.layout_bar(cx))
                 .child(div().flex_1().min_h_0().child(body))
+                .when(self.notices_open, |this| {
+                    this.child(self.notice_panel.clone())
+                })
         };
         root.when(self.desk.read(cx).quit_asked, |this| {
             this.child(self.quit_question(cx))

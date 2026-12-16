@@ -1,8 +1,10 @@
 //! The straddle widget: the at-the-money straddle's premium through the
 //! session, or a custom straddle or strangle on any two strikes, beside the
 //! made-up future and the synthetic future from put-call parity; the
-//! at-the-money IV over the session; the IV smile now; and the day P&L of
-//! the chosen straddle, short or long, on the lots shown.
+//! at-the-money IV over the session, with gaps where there is none; the
+//! futures basis over the session (the future and the synthetic future less
+//! spot); the IV smile now; and the day P&L of the chosen straddle, short or
+//! long, on the lots shown.
 //!
 //! Every figure is worked out by `flinttrade-core` in
 //! [`crate::straddle_view`]; this only draws. Nothing here places an order.
@@ -60,13 +62,15 @@ pub enum Tab {
     Premium,
     /// The at-the-money IV through the session.
     Iv,
+    /// The future and the synthetic future less spot through the session.
+    Basis,
     /// The IV smile now.
     Smile,
 }
 
 impl Tab {
     /// Every view, in the widget's order.
-    pub const ALL: [Self; 3] = [Self::Premium, Self::Iv, Self::Smile];
+    pub const ALL: [Self; 4] = [Self::Premium, Self::Iv, Self::Basis, Self::Smile];
 
     /// The view's name on its button.
     #[must_use]
@@ -74,6 +78,7 @@ impl Tab {
         match self {
             Self::Premium => desk::PREMIUM_CHART,
             Self::Iv => desk::IV_OVER_TIME,
+            Self::Basis => desk::BASIS,
             Self::Smile => desk::IV_SMILE,
         }
     }
@@ -290,6 +295,10 @@ impl Panel for StraddlePanel {
 /// step's wobble is not drawn as a swing.
 const IV_SPAN: f64 = 1.0;
 
+/// The least the basis axis covers, in points, so the parity line's 0.05
+/// steps are not drawn as a swing.
+const BASIS_SPAN: f64 = 2.0;
+
 /// Minutes in a session, the premium and IV plots' width.
 #[allow(clippy::cast_possible_truncation)]
 const SESSION_MINUTES: usize = (SESSION_SECONDS / CANDLE_SECONDS) as usize;
@@ -376,6 +385,28 @@ impl StraddlePanel {
                     colours,
                 )
                 .min_span(IV_SPAN)
+                .x_labels(v.hours.clone())
+                .text_scale(scale)
+                .into_any_element()
+            }
+            Tab::Basis => {
+                if v.basis.is_empty() {
+                    return self.unavailable(v.basis_now.clone(), cx);
+                }
+                Plot::new(
+                    "straddle-basis",
+                    Body::Lines(vec![
+                        Line::new(
+                            per_slot(&v.synthetic_basis, SESSION_MINUTES),
+                            hsla(palette.ink_warn),
+                        ),
+                        Line::new(per_slot(&v.basis, SESSION_MINUTES), accent),
+                    ]),
+                    SESSION_MINUTES,
+                    Rc::new(number),
+                    colours,
+                )
+                .min_span(BASIS_SPAN)
                 .x_labels(v.hours.clone())
                 .text_scale(scale)
                 .into_any_element()
@@ -487,6 +518,12 @@ impl StraddlePanel {
                     desk::SYNTHETIC_FUTURE.to_owned(),
                 )),
             Tab::Iv => row.child(key(hsla(palette.accent), desk::ATM_IV.to_owned())),
+            Tab::Basis => row
+                .child(key(hsla(palette.accent), desk::BASIS.to_owned()))
+                .child(key(
+                    hsla(palette.ink_warn),
+                    desk::SYNTHETIC_BASIS.to_owned(),
+                )),
             Tab::Smile => row
                 .child(key(colours.down, desk::CALL_IV.to_owned()))
                 .child(key(colours.up, desk::PUT_IV.to_owned()))
@@ -692,32 +729,48 @@ impl Render for StraddlePanel {
         let ink = |up: Option<bool>| up.map(|u| if u { colours.up } else { colours.down });
         let controls = self.controls(cx);
         let v = &self.view;
-        let figures = h_flex()
-            .flex_wrap()
-            .gap_x_4()
-            .gap_y_1()
-            .px_2()
-            .py_1()
-            .child(
-                figure(desk::PREMIUM, v.premium_now.clone(), None, cx).child(
-                    div()
-                        .text_xs()
-                        .font_family(numbers_family(cx))
-                        .when_some(ink(v.up), |d, ink| d.text_color(ink))
-                        .child(format!("{} {}", v.change, desk::SINCE_OPEN)),
-                ),
-            )
-            .child(figure(glossary::STRIKE, v.strike_now.clone(), None, cx))
-            .child(figure(desk::FUTURE, v.future_now.clone(), None, cx))
-            .child(figure(
-                desk::SYNTHETIC_FUTURE,
-                v.synthetic_now.clone(),
-                None,
-                cx,
-            ))
-            .child(figure(desk::ATM_IV, v.atm_iv_now.clone(), None, cx))
-            .child(figure(desk::SKEW, v.smile.skew.clone(), None, cx))
-            .child(figure(desk::DAY_PNL, v.pnl.clone(), ink(v.pnl_up), cx));
+        let figures = h_flex().flex_wrap().gap_x_4().gap_y_1().px_2().py_1();
+        let figures = if self.settings.tab == Tab::Basis {
+            figures
+                .child(figure(desk::FUTURE, v.future_now.clone(), None, cx))
+                .child(figure(
+                    desk::SYNTHETIC_FUTURE,
+                    v.synthetic_now.clone(),
+                    None,
+                    cx,
+                ))
+                .child(figure(desk::SPOT, v.spot_now.clone(), None, cx))
+                .child(figure(desk::BASIS, v.basis_now.clone(), None, cx))
+                .child(figure(
+                    desk::BASIS_PERCENT,
+                    v.basis_percent_now.clone(),
+                    None,
+                    cx,
+                ))
+                .child(figure(desk::PARITY_GAP, v.parity_gap_now.clone(), None, cx))
+        } else {
+            figures
+                .child(
+                    figure(desk::PREMIUM, v.premium_now.clone(), None, cx).child(
+                        div()
+                            .text_xs()
+                            .font_family(numbers_family(cx))
+                            .when_some(ink(v.up), |d, ink| d.text_color(ink))
+                            .child(format!("{} {}", v.change, desk::SINCE_OPEN)),
+                    ),
+                )
+                .child(figure(glossary::STRIKE, v.strike_now.clone(), None, cx))
+                .child(figure(desk::FUTURE, v.future_now.clone(), None, cx))
+                .child(figure(
+                    desk::SYNTHETIC_FUTURE,
+                    v.synthetic_now.clone(),
+                    None,
+                    cx,
+                ))
+                .child(figure(desk::ATM_IV, v.atm_iv_now.clone(), None, cx))
+                .child(figure(desk::SKEW, v.smile.skew.clone(), None, cx))
+                .child(figure(desk::DAY_PNL, v.pnl.clone(), ink(v.pnl_up), cx))
+        };
         let theme = cx.theme();
         let note = match self.settings.tab {
             Tab::Smile => v
@@ -727,6 +780,7 @@ impl Render for StraddlePanel {
                 .map_or(desk::FORWARD_NOTE.to_owned(), |m| {
                     format!("{} {m}.", desk::FORWARD_NOTE)
                 }),
+            Tab::Basis => desk::BASIS_DETAIL.to_owned(),
             _ => format!("{} · {}", v.legs_now, desk::DAY_PNL_DETAIL),
         };
         v_flex()
@@ -821,6 +875,13 @@ mod tests {
         let slots = per_slot(&[(0.0, 10.0), (2.0, 12.0), (500.0, 1.0)], 4);
         assert_eq!(slots, vec![Some(10.0), None, Some(12.0), None]);
         let names: Vec<&str> = Tab::ALL.iter().map(|t| t.name()).collect();
-        assert_eq!(names, vec!["Premium", "IV over time", "IV smile"]);
+        assert_eq!(names, vec!["Premium", "IV over time", "Basis", "IV smile"]);
+        // The basis view saves by name, beside the views saved before it.
+        assert_eq!(json!(Tab::Basis), json!("basis"));
+        assert_eq!(
+            Settings::saved(Some(&json!({ "tab": "basis" }))).tab,
+            Tab::Basis
+        );
+        assert_eq!(Settings::saved(Some(&json!({ "tab": "iv" }))).tab, Tab::Iv);
     }
 }

@@ -32,6 +32,8 @@ mod logbook;
 mod look;
 mod market;
 mod news_view;
+mod notice_panel;
+mod notices;
 mod oi_book;
 mod oi_view;
 mod options;

@@ -388,6 +388,20 @@ pub mod desk {
     pub const SHORTCUT_REMOVE_DIGIT: &str = "Remove the last digit (on the lock screen)";
     /// Shortcut on the lock screen: clears the digits.
     pub const SHORTCUT_CLEAR_DIGITS: &str = "Clear the digits (on the lock screen)";
+    /// Shortcut: shows or hides the notice history.
+    pub const SHORTCUT_NOTICES: &str = "Show or hide the notices";
+    /// Shortcut: the notice above, in the history.
+    pub const SHORTCUT_NOTICE_MOVE_UP: &str = "Previous notice (in the notices)";
+    /// Shortcut: the notice below, in the history.
+    pub const SHORTCUT_NOTICE_MOVE_DOWN: &str = "Next notice (in the notices)";
+    /// Shortcut: opens the widget the chosen notice is about.
+    pub const SHORTCUT_NOTICE_OPEN: &str = "Open what the notice is about (in the notices)";
+    /// Shortcut: marks the chosen notice read.
+    pub const SHORTCUT_NOTICE_READ: &str = "Mark the notice read (in the notices)";
+    /// Shortcut: dismisses the chosen notice.
+    pub const SHORTCUT_NOTICE_DISMISS: &str = "Dismiss the notice (in the notices)";
+    /// Shortcut: closes the history.
+    pub const SHORTCUT_NOTICE_CLOSE: &str = "Close the notices (in the notices)";
     /// The log file's label.
     pub const LOG_FILE: &str = "Log file";
     /// Under the log file's path.
@@ -614,8 +628,8 @@ pub mod desk {
     pub const SOUND_EFFECTS: &str = "Sound effects";
     /// Under the sounds setting.
     pub const SOUNDS_DETAIL: &str = "Short sounds made by the desk itself, not recordings: \
-        a tab change, the desk opening, an order filled, an order refused and a timer. \
-        Toasts still show when sounds are off.";
+        a tab change, the desk opening, an order filled, an order refused, a timer and the \
+        safety alert. Toasts still show when sounds are off.";
     /// The heading over the sound previews.
     pub const SOUND_PREVIEW: &str = "Listen";
     /// The tab change sound.
@@ -628,6 +642,12 @@ pub mod desk {
     pub const SOUND_FAILED: &str = "Order refused";
     /// The timer sound.
     pub const SOUND_TIMER: &str = "Timer";
+    /// The safety alert, for a safety notice.
+    pub const SOUND_SAFETY: &str = "Safety alert";
+    /// Under the sounds setting: the safety alert's rule.
+    pub const SAFETY_SOUND_DETAIL: &str = "While Live is on, the safety alert plays even with \
+        sound effects off, since a missed kill switch or limit can cost money. This desk runs \
+        in Demo only, so the switch silences it here.";
     /// No program to play sounds was found.
     pub const SOUNDS_UNAVAILABLE: &str = "The desk found no way to play sounds on this computer, \
         so it stays quiet. Toasts still show.";
@@ -1374,6 +1394,73 @@ pub mod desk {
     /// What the P&L dashboard shows.
     pub const PNL_DASHBOARD_DETAIL: &str = "Demo: the day's P&L on the Demo book, marked at \
         the made-up prices. Demo keeps one session, so there is no calendar of past days.";
+
+    // Notices: the toasts and the history behind the bell.
+
+    /// The bell's name, and the history's heading.
+    pub const NOTICES: &str = "Notices";
+    /// After the count of unread notices: "3 unread".
+    pub const UNREAD: &str = "unread";
+    /// Every category.
+    pub const ALL_NOTICES: &str = "All";
+    /// Fills and refusals.
+    pub const NOTICES_ORDERS: &str = "Orders";
+    /// Safety blocks.
+    pub const NOTICES_SAFETY: &str = "Safety";
+    /// The app and its connections.
+    pub const NOTICES_SYSTEM: &str = "System";
+    /// The decision model and the Studio.
+    pub const NOTICES_AI: &str = "AI";
+    /// Marks one notice read.
+    pub const MARK_READ: &str = "Mark read";
+    /// Marks every notice shown read.
+    pub const MARK_ALL_READ: &str = "Mark all read";
+    /// Deletes one notice from the history.
+    pub const DISMISS: &str = "Dismiss";
+    /// Deletes every notice shown.
+    pub const CLEAR_NOTICES: &str = "Clear";
+    /// Closes a safety toast, marking it read.
+    pub const ACKNOWLEDGE: &str = "Acknowledge";
+    /// Closes the history.
+    pub const CLOSE: &str = "Close";
+    /// A notice not yet read.
+    pub const NOTICE_UNREAD: &str = "Unread";
+    /// The history's empty state.
+    pub const NO_NOTICES: &str = "No notices";
+    /// What goes into the history.
+    pub const NO_NOTICES_DETAIL: &str = "Fills and refusals, safety blocks and alerts are \
+        kept here, and stay after the desk restarts.";
+    /// Where the history is kept and its keys.
+    pub const NOTICES_DETAIL: &str = "The newest 5,000 are kept, in the FlintTrade \
+        workspace when there is one. Up and Down move, Enter opens, R marks read, Delete \
+        dismisses and Esc closes.";
+    /// The history could not be opened.
+    pub const NOTICES_NOT_SAVED: &str = "The notice history could not be opened, so notices \
+        are kept for this run only.";
+    /// The history's search box.
+    pub const SEARCH_NOTICES: &str = "Search notices";
+    /// Before the count of notices listed: "Showing the newest 200 of 1,234".
+    pub const SHOWING_NEWEST: &str = "Showing the newest";
+    /// A saved scan started matching.
+    pub const SCAN_ALERT: &str = "Scan alert";
+    /// Before a scan's new matches: "RSI strong now matches: NIFTY FUT".
+    pub const NOW_MATCHES: &str = "now matches";
+
+    // The futures basis.
+
+    /// The straddle widget's basis view, and the future less spot.
+    pub const BASIS: &str = "Basis";
+    /// The synthetic future less spot.
+    pub const SYNTHETIC_BASIS: &str = "Synthetic basis";
+    /// The basis as a share of spot.
+    pub const BASIS_PERCENT: &str = "Basis %";
+    /// The synthetic future less the future.
+    pub const PARITY_GAP: &str = "Parity less future";
+    /// What the basis view shows in Demo.
+    pub const BASIS_DETAIL: &str = "Demo: the made-up spot is the future less its carry at \
+        the Demo rate to expiry, so the future trades at fair value and its basis is that \
+        carry, shrinking to nothing at expiry. The synthetic future comes from put-call parity \
+        on the made-up chain.";
 }
 
 /// What a scan condition measures, as the desk names it.
@@ -2449,6 +2536,104 @@ mod tests {
         assert!(desk::STRATEGY_DETAIL.contains("Nothing is placed here"));
         assert!(desk::PNL_DASHBOARD_DETAIL.starts_with("Demo"));
         for word in [desk::BUY, desk::SELL, desk::PLACE_BASKET] {
+            for &value in Mode::ALL {
+                assert_ne!(word, mode(value));
+            }
+        }
+    }
+
+    #[test]
+    fn notice_and_basis_words_read_as_one_set() {
+        let labels = [
+            desk::SOUND_SAFETY,
+            desk::NOTICES,
+            desk::UNREAD,
+            desk::ALL_NOTICES,
+            desk::NOTICES_ORDERS,
+            desk::NOTICES_SAFETY,
+            desk::NOTICES_SYSTEM,
+            desk::NOTICES_AI,
+            desk::MARK_READ,
+            desk::MARK_ALL_READ,
+            desk::DISMISS,
+            desk::CLEAR_NOTICES,
+            desk::ACKNOWLEDGE,
+            desk::CLOSE,
+            desk::NOTICE_UNREAD,
+            desk::NO_NOTICES,
+            desk::SHOWING_NEWEST,
+            desk::SEARCH_NOTICES,
+            desk::SCAN_ALERT,
+            desk::NOW_MATCHES,
+            desk::BASIS,
+            desk::SYNTHETIC_BASIS,
+            desk::BASIS_PERCENT,
+            desk::PARITY_GAP,
+            desk::SHORTCUT_NOTICES,
+            desk::SHORTCUT_NOTICE_MOVE_UP,
+            desk::SHORTCUT_NOTICE_MOVE_DOWN,
+            desk::SHORTCUT_NOTICE_OPEN,
+            desk::SHORTCUT_NOTICE_READ,
+            desk::SHORTCUT_NOTICE_DISMISS,
+            desk::SHORTCUT_NOTICE_CLOSE,
+        ];
+        let sentences = [
+            desk::SOUNDS_DETAIL,
+            desk::SAFETY_SOUND_DETAIL,
+            desk::NO_NOTICES_DETAIL,
+            desk::NOTICES_DETAIL,
+            desk::NOTICES_NOT_SAVED,
+            desk::BASIS_DETAIL,
+        ];
+        for word in labels.iter().chain(sentences.iter()) {
+            assert!(!word.is_empty());
+            assert_eq!(*word, word.trim());
+            assert!(!word.contains("  "), "{word}");
+            for american in ["color", "center", "behavior", "canceled", "gray"] {
+                assert!(!word.to_lowercase().contains(american), "{word}");
+            }
+        }
+        for label in labels {
+            assert!(!label.ends_with('.'), "{label}");
+        }
+        for sentence in sentences {
+            assert!(sentence.ends_with('.'), "{sentence}");
+        }
+        // The four categories and the history's actions have distinct names.
+        for names in [
+            &[
+                desk::ALL_NOTICES,
+                desk::NOTICES_ORDERS,
+                desk::NOTICES_SAFETY,
+                desk::NOTICES_SYSTEM,
+                desk::NOTICES_AI,
+            ][..],
+            &[
+                desk::MARK_READ,
+                desk::MARK_ALL_READ,
+                desk::DISMISS,
+                desk::CLEAR_NOTICES,
+                desk::OPEN,
+                desk::ACKNOWLEDGE,
+                desk::CLOSE,
+            ],
+        ] {
+            assert!(
+                names
+                    .iter()
+                    .enumerate()
+                    .all(|(i, a)| !names[i + 1..].contains(a))
+            );
+        }
+        // The sounds list names the safety alert; its rule names Live and
+        // says Demo can silence it; the history says how much it keeps,
+        // in Indian grouping.
+        assert!(desk::SOUNDS_DETAIL.contains("safety alert"));
+        assert!(desk::SAFETY_SOUND_DETAIL.contains("Live"));
+        assert!(desk::SAFETY_SOUND_DETAIL.contains("Demo only"));
+        assert!(desk::NOTICES_DETAIL.contains("5,000"));
+        assert!(desk::BASIS_DETAIL.starts_with("Demo"));
+        for word in [desk::ACKNOWLEDGE, desk::DISMISS] {
             for &value in Mode::ALL {
                 assert_ne!(word, mode(value));
             }

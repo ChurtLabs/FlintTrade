@@ -24,13 +24,14 @@ use flinttrade_core::{
     codes::{Mode, Side},
     ist::IstDateTime,
 };
+use flinttrade_store::notices::Category;
 use flinttrade_view::{
     en_in,
     model::OrderConfirmation,
     theme::DayResult,
     words::{self, desk},
 };
-use gpui_kit::component::{WindowExt as _, notification::Notification};
+use gpui_kit::component::notification::Notification;
 use gpui_kit::*;
 
 use crate::{
@@ -39,7 +40,8 @@ use crate::{
     feed::LOT,
     instrument::Instrument,
     logbook,
-    sound::Cue,
+    notices::{self, Event, Tone},
+    widgets::WidgetKind,
 };
 
 /// The fewest lots one order may carry.
@@ -533,21 +535,23 @@ pub fn watch_breaker(window: Option<&mut Window>, cx: &mut App) -> bool {
             "safety: MTM breaker tripped at {}",
             en_in::rupees(loss, 2)
         ));
-        if let Some(window) = window {
-            window.push_notification(
-                sticky(
-                    Notification::error(desk::BREAKER_TRIPPED_NOTICE).title(desk::SAFETY_NOTICE),
-                ),
-                cx,
-            );
-        }
-        desk.read(cx).play(Cue::OrderFailed);
+        notices::announce(
+            &Event::new(
+                Category::Safety,
+                Tone::Error,
+                desk::SAFETY_NOTICE,
+                desk::BREAKER_TRIPPED_NOTICE,
+            )
+            .link(WidgetKind::Safety),
+            window,
+            cx,
+        );
     }
     tripped
 }
 
 /// Turns the Demo account's kill switch on or off, and says so in `window`
-/// with a notice that stays and a log line.
+/// with a notice that stays, the safety alert and a log line.
 pub fn kill_switch(on: bool, window: &mut Window, cx: &mut App) {
     let account = Desk::global(cx).read(cx).account.clone();
     let changed = account.update(cx, |a, cx| {
@@ -565,17 +569,42 @@ pub fn kill_switch(on: bool, window: &mut Window, cx: &mut App) {
     } else {
         "safety: kill switch off"
     });
-    let notice = if on {
-        Notification::warning(desk::KILL_SWITCH_ON_NOTICE)
+    let (tone, text) = if on {
+        (Tone::Warning, desk::KILL_SWITCH_ON_NOTICE)
     } else {
-        Notification::info(desk::KILL_SWITCH_OFF_NOTICE)
+        (Tone::Info, desk::KILL_SWITCH_OFF_NOTICE)
     };
-    window.push_notification(sticky(notice.title(desk::SAFETY_NOTICE)), cx);
+    notices::announce(
+        &Event::new(Category::Safety, tone, desk::SAFETY_NOTICE, text).link(WidgetKind::Safety),
+        Some(window),
+        cx,
+    );
+}
+
+/// What a refusal says: a safety notice, which stays until acknowledged,
+/// when the account is halted; an orders notice otherwise.
+#[must_use]
+pub fn refusal_event(refusal: &Refusal) -> Event {
+    let event = Event::new(
+        Category::Orders,
+        Tone::Error,
+        desk::ORDER_NOT_PLACED,
+        refusal.words(),
+    );
+    if matches!(refusal, Refusal::Halted(_)) {
+        Event {
+            category: Category::Safety,
+            ..event
+        }
+        .link(WidgetKind::Safety)
+    } else {
+        event.link(WidgetKind::Orders)
+    }
 }
 
 /// Places `order` through [`demo_order_gate`] at the made-up market's
-/// prices, then says what happened: a toast in `window`, a sound and a log
-/// line. Returns whether anything was filled.
+/// prices, then says what happened: a toast in `window`, a sound, a line in
+/// the notice history and a log line. Returns whether anything was filled.
 pub fn submit(order: DemoOrder, window: &mut Window, cx: &mut App) -> bool {
     let desk = Desk::global(cx);
     let (market, account) = {
@@ -623,21 +652,17 @@ pub fn submit(order: DemoOrder, window: &mut Window, cx: &mut App) -> bool {
                 (Intent::Trade { .. } | Intent::Close { .. }, [one]) => one.line(),
                 _ => desk::EXITED_ALL.to_owned(),
             };
-            window.push_notification(Notification::success(message).title(desk::ORDER_FILLED), cx);
-            desk.read(cx).play(Cue::OrderFilled);
+            notices::announce(
+                &Event::new(Category::Orders, Tone::Success, desk::ORDER_FILLED, message)
+                    .link(WidgetKind::Orders),
+                Some(window),
+                cx,
+            );
             true
         }
         Err(refusal) => {
             logbook::note(&format!("order: refused ({source}): {refusal:?}"));
-            let notice = Notification::error(refusal.words()).title(desk::ORDER_NOT_PLACED);
-            // A refusal for safety stays until it is closed.
-            let notice = if matches!(refusal, Refusal::Halted(_)) {
-                sticky(notice)
-            } else {
-                notice
-            };
-            window.push_notification(notice, cx);
-            desk.read(cx).play(Cue::OrderFailed);
+            notices::announce(&refusal_event(&refusal), Some(window), cx);
             false
         }
     }
@@ -1004,5 +1029,32 @@ mod tests {
             let _ = place(&trade(CALL, Side::Buy, 0), prices, &mut account);
         }
         assert_eq!(account.journal().len(), MAX_JOURNAL);
+    }
+
+    #[::core::prelude::v1::test]
+    fn refusals_are_orders_notices_unless_the_account_is_halted() {
+        for refusal in [
+            Refusal::NotDemo(Mode::Live),
+            Refusal::Lots(0),
+            Refusal::NothingOpen,
+            Refusal::NoPrice,
+        ] {
+            let e = refusal_event(&refusal);
+            assert_eq!(e.category, Category::Orders);
+            assert_eq!(e.tone, Tone::Error);
+            assert_eq!(e.title, desk::ORDER_NOT_PLACED);
+            assert_eq!(e.body, refusal.words());
+            assert_eq!(e.link, Some(WidgetKind::Orders));
+            assert!(!e.sticky());
+            assert_eq!(e.cue(), crate::sound::Cue::OrderFailed);
+        }
+        for halt in [Halt::KillSwitch, Halt::Breaker] {
+            let e = refusal_event(&Refusal::Halted(halt));
+            assert_eq!(e.category, Category::Safety);
+            assert_eq!(e.link, Some(WidgetKind::Safety));
+            // It stays until acknowledged and sounds the safety alert.
+            assert!(e.sticky());
+            assert_eq!(e.cue(), crate::sound::Cue::Safety);
+        }
     }
 }

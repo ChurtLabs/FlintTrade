@@ -2,7 +2,9 @@
 //! long as a window.
 //!
 //! [`Desk`] holds the made-up market, the Demo account, the link colours,
-//! the look, the PIN lock, the settings, the sounds and the tray. The main window ([`Workspace`]) and the
+//! the look, the PIN lock, the settings, the sounds, the notice history and
+//! the tray. It also watches the saved scans and says when a symbol starts
+//! to match one. The main window ([`Workspace`]) and the
 //! Settings window ([`SettingsView`]) are views onto it, so closing the main
 //! window to the tray keeps the market running and the Demo position open,
 //! and **Show desk** opens a new window on the same state, with the saved
@@ -35,6 +37,7 @@ use crate::{
     logbook,
     look::{self, Appearance},
     market::Market,
+    notices::{self, History, NoticeLog, ScanWatch},
     options::Options,
     order_gate::{self, Account},
     panels::{
@@ -43,9 +46,10 @@ use crate::{
         coming::{self, ComingPanel},
         scalper::{self, ScalperPanel},
     },
+    pin, scan_view,
     settings::{self, Look, Prefs},
     settings_window::SettingsView,
-    shortcuts::{self, LockDesk, OpenSettings, QuitDesk},
+    shortcuts::{self, LockDesk, OpenSettings, QuitDesk, ToggleNotices},
     sound::{self, Cue, SoundOut},
     stats::FrameStats,
     top_bar,
@@ -101,6 +105,10 @@ pub struct Desk {
     pub stats: Entity<FrameStats>,
     /// Asks for the layout to be saved.
     pub save: Entity<SaveRequest>,
+    /// The notice history and what its drawer shows.
+    pub notices: Entity<NoticeLog>,
+    /// What the saved scans matched, for their alerts.
+    scan_watch: ScanWatch,
     /// The idle lock, the scalper hotkeys and the sounds switch.
     pub prefs: Prefs,
     /// Where the sounds are played.
@@ -157,6 +165,13 @@ impl Desk {
         cx.on_action(|_: &LockDesk, cx| {
             Self::global(cx).update(cx, |d, cx| d.lock(cx));
         });
+        cx.on_action(|_: &ToggleNotices, cx| {
+            let log = Self::global(cx).read(cx).notices.clone();
+            log.update(cx, |l, cx| {
+                l.board.open = !l.board.open;
+                cx.notify();
+            });
+        });
 
         let closed = cx.on_window_closed({
             let desk = desk.downgrade();
@@ -195,6 +210,17 @@ impl Desk {
         let desk_lock = cx.new(|_| DeskLock::new(guard));
         let stats = cx.new(|_| FrameStats::new(None));
         let save = cx.new(|_| SaveRequest);
+        // A bench run keeps its notices in memory, so it writes nothing.
+        let history = if options.bench.is_some() {
+            History::in_memory()
+        } else {
+            let workspace = pin::place::resolve(options.workspace.as_deref());
+            History::open(&notices::place(workspace.as_deref(), &options.layout))
+        };
+        let notices = cx.new(|_| NoticeLog {
+            history,
+            board: notices::Board::default(),
+        });
 
         let on_look = cx.observe(&appearance, |this, appearance, cx| {
             let now = *appearance.read(cx);
@@ -220,6 +246,17 @@ impl Desk {
                 {
                     let main = this.main.as_ref().map(|(handle, _)| *handle);
                     cx.defer(move |cx| trip_breaker(main, cx));
+                }
+                // The saved scans are worked out again as each candle
+                // closes.
+                let events = this.watch_scans(&market, cx);
+                if !events.is_empty() {
+                    let main = this.main.as_ref().map(|(handle, _)| *handle);
+                    cx.defer(move |cx| {
+                        for event in &events {
+                            announce_in(main, event, cx);
+                        }
+                    });
                 }
             })
         };
@@ -279,6 +316,8 @@ impl Desk {
             desk_lock,
             stats,
             save,
+            notices,
+            scan_watch: ScanWatch::default(),
             prefs,
             sound,
             was_locked,
@@ -309,11 +348,38 @@ impl Desk {
         self.account.read(cx).position_open()
     }
 
-    /// Plays `cue`, unless sounds are off.
+    /// Plays `cue`, unless sounds are off. The safety alert cannot be
+    /// silenced while Live is on; this desk is Demo only.
     pub fn play(&self, cue: Cue) {
-        if self.prefs.sounds {
+        if sound::audible(cue, self.prefs.sounds, MODE) {
             self.sound.play(cue);
         }
+    }
+
+    /// The saved scans' alerts for a candle that has just closed: what
+    /// started to match since the last one.
+    fn watch_scans(&mut self, market: &Entity<Market>, cx: &App) -> Vec<notices::Event> {
+        let feed = &market.read(cx).feed;
+        let mark = scan_view::closed_mark(feed);
+        if !self.scan_watch.due(mark) {
+            return Vec::new();
+        }
+        let now: Vec<_> = self
+            .watch
+            .read(cx)
+            .lists
+            .scans
+            .iter()
+            .filter(|scan| scan.usable())
+            .map(|scan| {
+                let found = scan_view::matches(scan, feed)
+                    .into_iter()
+                    .map(|m| m.instrument)
+                    .collect();
+                (scan.id, scan.name.clone(), found)
+            })
+            .collect();
+        self.scan_watch.look(mark, &now)
     }
 
     /// Plays `cue` whatever the switch says, for the previews in Settings.
@@ -673,6 +739,21 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
 
 /// Trips the MTM breaker, with its notice in the main window when there is
 /// one to show it in.
+/// Says `event` in the main window when it is open, else only as a sound
+/// and a line in the history.
+fn announce_in(main: Option<AnyWindowHandle>, event: &notices::Event, cx: &mut App) {
+    let shown = main.is_some_and(|handle| {
+        handle
+            .update(cx, |_, window, cx| {
+                notices::announce(event, Some(window), cx);
+            })
+            .is_ok()
+    });
+    if !shown {
+        notices::announce(event, None, cx);
+    }
+}
+
 fn trip_breaker(main: Option<AnyWindowHandle>, cx: &mut App) {
     let shown = main.is_some_and(|handle| {
         handle

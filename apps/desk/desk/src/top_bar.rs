@@ -3,7 +3,8 @@
 //! Settings button and the View menu (a quick theme pick, Settings, Lock and
 //! Quit). With a PIN it has a Lock button; without one it says the desk is
 //! not locked by a PIN. When the window is drawn without a graphics card it
-//! says the chart may be slow.
+//! says the chart may be slow. The Notices button (the bell) shows how
+//! many notices are unread and opens the notice history.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -19,7 +20,7 @@ use flinttrade_view::{
     words::{self, desk},
 };
 use gpui_kit::component::{
-    ActiveTheme as _, Sizable as _,
+    ActiveTheme as _, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
@@ -30,7 +31,8 @@ use gpui_kit::{prelude::FluentBuilder as _, *};
 use crate::{
     app::Desk,
     demo::MODE,
-    shortcuts::{LockDesk, OpenSettings, QuitDesk},
+    notices,
+    shortcuts::{LockDesk, OpenSettings, QuitDesk, ToggleNotices},
 };
 
 /// The Live lock stays shut: this desk cannot place a Live order.
@@ -77,10 +79,12 @@ impl TopBarView {
         let desk_lock = desk.read(cx).desk_lock.clone();
         let on_lock = cx.observe(&desk_lock, |_, _, cx| cx.notify());
         let on_desk = cx.observe(&desk, |_, _, cx| cx.notify());
+        let log = desk.read(cx).notices.clone();
+        let on_notices = cx.observe(&log, |_, _, cx| cx.notify());
         Self {
             desk,
             _clock: clock,
-            _subs: vec![on_lock, on_desk],
+            _subs: vec![on_lock, on_desk, on_notices],
         }
     }
 }
@@ -96,6 +100,11 @@ impl Render for TopBarView {
         let muted = theme.muted_foreground;
         let app = self.desk.clone();
         let has_pin = d.desk_lock.read(cx).has_pin();
+        let log = d.notices.clone();
+        let (unread, notices_open) = {
+            let l = log.read(cx);
+            (l.history.unread(None), l.board.open)
+        };
         let quiet = |text: String| div().text_xs().text_color(muted).child(text);
 
         h_flex()
@@ -149,6 +158,29 @@ impl Render for TopBarView {
                     .font_family(numbers_family(cx))
                     .child(bar.clock),
             )
+            .child({
+                let label = match notices::badge(unread) {
+                    Some(count) => format!("{} {count}", desk::NOTICES),
+                    None => desk::NOTICES.to_owned(),
+                };
+                let button = Button::new("notices-bell")
+                    .label(label)
+                    .xsmall()
+                    .accessibility_label(notices::bell_label(unread))
+                    .selected(notices_open)
+                    .tooltip_with_action(desk::SHORTCUT_NOTICES, &ToggleNotices, None)
+                    .on_click(move |_, _, cx| {
+                        log.update(cx, |l, cx| {
+                            l.board.open = !l.board.open;
+                            cx.notify();
+                        });
+                    });
+                if unread > 0 {
+                    button.primary()
+                } else {
+                    button.ghost()
+                }
+            })
             .when(has_pin, |this| {
                 let app = app.clone();
                 this.child(

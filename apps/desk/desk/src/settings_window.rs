@@ -341,6 +341,7 @@ impl SettingsView {
                         ..prefs
                     }))
                     .child(note(desk::SOUNDS_DETAIL, cx))
+                    .child(note(desk::SAFETY_SOUND_DETAIL, cx))
                     .when(!available, |this| {
                         this.child(note(desk::SOUNDS_UNAVAILABLE, cx))
                     }),

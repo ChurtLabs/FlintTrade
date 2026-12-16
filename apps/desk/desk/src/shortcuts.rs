@@ -5,7 +5,8 @@
 //! The scalper's hotkeys (Shift with an arrow, off until turned on) and the
 //! lock screen's own keys (Enter, Backspace and Escape) are handled by those
 //! views' key handlers rather than bound, and are listed here for the
-//! reader.
+//! reader. So are the notice history's keys, which it reads while it has
+//! the focus.
 //! `secondary` is Cmd on a Mac and Ctrl elsewhere.
 
 use std::rc::Rc;
@@ -26,6 +27,8 @@ gpui_kit::actions!(
         QuitDesk,
         /// Closes the Settings window.
         CloseSettings,
+        /// Shows or hides the notice history.
+        ToggleNotices,
     ]
 );
 
@@ -64,6 +67,12 @@ pub const SHORTCUTS: &[Shortcut] = &[
         keys: "secondary-q",
         what: desk::SHORTCUT_QUIT,
         action: Some(|| Box::new(QuitDesk)),
+        context: None,
+    },
+    Shortcut {
+        keys: "secondary-shift-n",
+        what: desk::SHORTCUT_NOTICES,
+        action: Some(|| Box::new(ToggleNotices)),
         context: None,
     },
     Shortcut {
@@ -116,6 +125,44 @@ pub const SHORTCUTS: &[Shortcut] = &[
         action: None,
         context: None,
     },
+    // The notice history reads these itself while it has the focus; see
+    // crate::notice_panel.
+    Shortcut {
+        keys: "up",
+        what: desk::SHORTCUT_NOTICE_MOVE_UP,
+        action: None,
+        context: None,
+    },
+    Shortcut {
+        keys: "down",
+        what: desk::SHORTCUT_NOTICE_MOVE_DOWN,
+        action: None,
+        context: None,
+    },
+    Shortcut {
+        keys: "enter",
+        what: desk::SHORTCUT_NOTICE_OPEN,
+        action: None,
+        context: None,
+    },
+    Shortcut {
+        keys: "r",
+        what: desk::SHORTCUT_NOTICE_READ,
+        action: None,
+        context: None,
+    },
+    Shortcut {
+        keys: "delete",
+        what: desk::SHORTCUT_NOTICE_DISMISS,
+        action: None,
+        context: None,
+    },
+    Shortcut {
+        keys: "escape",
+        what: desk::SHORTCUT_NOTICE_CLOSE,
+        action: None,
+        context: None,
+    },
 ];
 
 /// Binds every shortcut in [`SHORTCUTS`] that has an action.
@@ -151,6 +198,7 @@ pub fn display(keys: &str, mac: bool) -> String {
             "escape" => "Esc".to_owned(),
             "enter" => "Enter".to_owned(),
             "backspace" => "Backspace".to_owned(),
+            "delete" => "Delete".to_owned(),
             "space" => "Space".to_owned(),
             "tab" => "Tab".to_owned(),
             "up" => "Up".to_owned(),
@@ -235,6 +283,7 @@ mod tests {
         assert_eq!(keys_for(&LockDesk), Some("secondary-shift-l"));
         assert_eq!(keys_for(&OpenSettings), Some("secondary-,"));
         assert_eq!(keys_for(&QuitDesk), Some("secondary-q"));
+        assert_eq!(keys_for(&ToggleNotices), Some("secondary-shift-n"));
     }
 
     #[::core::prelude::v1::test]
@@ -247,6 +296,9 @@ mod tests {
         assert_eq!(display("escape", false), "Esc");
         assert_eq!(display("enter", true), "Enter");
         assert_eq!(display("backspace", false), "Backspace");
+        assert_eq!(display("delete", false), "Delete");
+        assert_eq!(display("secondary-shift-n", true), "Cmd+Shift+N");
+        assert_eq!(display("r", false), "R");
         assert_eq!(display("alt-x", true), "Option+X");
         assert_eq!(display("shift-up", false), "Shift+Up");
         assert_eq!(display("shift-right", true), "Shift+Right");
