@@ -79,8 +79,10 @@ Settings > Window says to ask instead. See [Tray and quitting](#tray-and-quittin
   comes from an exchange, and each widget says so.
 - **No orders.** The mode is always Demo and nothing in the app switches it
   to Live or Practice. Buy, Sell, Close position and Exit all fill at once,
-  in memory, at the made-up price. There is no broker, no network and no
-  link to FlintTrade's order path.
+  in memory, at the made-up price. There is no broker and no link to
+  FlintTrade's order path. The one connection the desk makes is to the
+  engine on this computer, to read it for Settings > System (see
+  [System and the engine](#system-and-the-engine)); Demo never waits on it.
 - **One order function.** Every order, from a button or a hotkey, goes
   through `demo_order_gate` in `desk/src/order_gate.rs`. It refuses any mode
   but Demo, lots outside 1 to 500 and an instrument with no price, fills
@@ -160,7 +162,8 @@ This is the first panel moved from the React terminal; the React Settings
 page is frozen and takes fixes only. [Desk Settings](../../docs/desk-settings.md)
 lists every React setting as kept, merged or cut. What the engine owns is
 listed read only, marked **Set in the engine for now**, until the Rust host
-serves it. Nothing in Settings changes how or whether an order is sent.
+serves it; System reads the engine itself once signed in. Nothing in Settings
+changes how or whether an order is sent.
 
 **Account**
 
@@ -209,12 +212,44 @@ serves it. Nothing in Settings changes how or whether an order is sent.
 - **Data:** where each of the desk's own files is kept (see
   [Where the settings live](#where-the-settings-live)), and the engine's
   storage folders, history downloads, download list and tick capture.
-- **System:** the graphics adapter the desk is drawn with, and the engine's
-  health and order latency by broker.
+- **System:** the graphics adapter the desk is drawn with, and, read from the
+  engine on this computer once signed in, the engine's health, order latency
+  by broker, recent actions and today's order and safety audit (see
+  [System and the engine](#system-and-the-engine)).
 - **Logs:** where the desk writes its log, with **Copy path** and **Open
   folder** (the system's file manager), and the idle-lock time.
 - **About:** the version, the licence (GNU AGPL, version 3 only) and the
   typefaces' licence.
+
+### System and the engine
+
+Settings > System reads the engine running on this computer (`ft.py start`,
+the host on `http://127.0.0.1:5100`) over its HTTP API, the way the React
+terminal does. It never opens the engine's files, which the engine holds
+locked.
+
+- **Signing in.** When the engine runs, System asks for the FlintTrade
+  account password, and the authenticator code when one is set up, and
+  signs in with them exactly as the terminal does. The password is typed into
+  a masked box that keeps it in a buffer wiped after the request; pasting is
+  not taken. The session is held in memory only, never saved or logged, and
+  is ended in the engine and forgotten when the desk locks, quits or signs out,
+  and at 08:00 IST, when the engine ends it anyway.
+- **What it shows.** The engine's health (overall, broker sessions, storage,
+  disk, memory, the engine's own memory, processor, graphics memory and
+  network; "Not measured" where the engine measured nothing), order latency by
+  broker (average, p50, p95 and p99, with p99 above 200 ms marked slow and
+  above 500 ms too slow), the newest ten actions in the action log, and the
+  newest ten events of today's order and safety audit, all in IST. It reads
+  them every 30 seconds while System is open, and **Read now** reads them at
+  once.
+- **Read only.** Signing in and out are the only requests that are not reads,
+  and no request is ever sent twice. Nothing here sends an order or changes a
+  setting.
+- **When the engine is not running** System says so, and lists what it would
+  show as "Set in the engine for now"; the rest of the desk carries on in Demo.
+- **The address** is `engine_url` in `desk-settings.json`. Only a loopback
+  `http://host:port` is used; any other address is replaced by the default.
 
 ### Profile menu
 
@@ -713,8 +748,8 @@ The layouts (up to five, and which one is shown) are saved to
 
 The theme, text size, typefaces and link colour are saved to
 `desk-look.json`, and the idle-lock time, the Scalper hotkeys switch, the
-sounds switch, the display name and the close-to-tray choice to
-`desk-settings.json` (with a `version` field; a file saved before it, or by a
+sounds switch, the display name, the close-to-tray choice and the engine's
+address to `desk-settings.json` (with a `version` field; a file saved before it, or by a
 later desk with fields this one does not know, still loads), the watchlists and saved scans to
 `desk-watchlists.json`, and the video list to `desk-videos.json`, beside the
 layout file (beside the `--layout` file
@@ -782,8 +817,13 @@ words, the profile menu's lists, the bundled fonts (each file's SHA-256 against
 sign and equal-width digits in Geist Mono, and the licence), the chart's
 saved drawings and axis labels,
 the command line, the shortcut table against the bound actions, the log
-file's rotation, the tray menu, what closing the window does, and the
-software-renderer check.
+file's rotation, the tray menu, what closing the window does, the
+software-renderer check, and the link to the engine: loopback-only addresses,
+both HTTP framings, the masked entry, and the client against a fake engine on
+127.0.0.1 answering with bodies recorded from the real routes (not running,
+the host without Flask, signing in with the terminal's request, refusals,
+the four reads with the session, parts the session may not read, an ended
+session, signing out, and a silent or dropped connection never retried).
 
 The PIN lock's tests check the hash against values made with Python's
 `hashlib`, the six-digit rule, the lockout's counting and window, the PIN
