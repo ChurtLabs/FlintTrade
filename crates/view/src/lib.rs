@@ -27,6 +27,7 @@
 //! WebAssembly, because the web client runs it in the browser.
 
 pub mod brokers;
+pub mod data;
 pub mod en_in;
 pub mod engine;
 pub mod journal;

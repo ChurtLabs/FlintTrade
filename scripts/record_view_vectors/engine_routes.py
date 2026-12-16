@@ -14,9 +14,11 @@ tests read them back with its message types.
 Nothing here reaches a broker or the network. The host readings (disk,
 memory, processor, graphics card and network), the clock and the broker
 registry are fixed stand-ins, so the bodies come from the real handlers with
-the same numbers on every run. Two values are replaced after recording: the
+the same numbers on every run. Some values are replaced after recording: the
 signed session the sign-in returns (a fixed placeholder, so no signed token
-sits in the repository) and each action log entry's random id.
+sits in the repository), each action log entry's random id, and, in the data
+routes' answers, the session's principal and the recorded histories' content
+hashes (which hash that principal).
 """
 
 from __future__ import annotations
@@ -362,6 +364,192 @@ def _record_brokers(app: Any, client: Any, bearer: dict[str, str]) -> None:
     app.config["BROKER_ROUTER"] = router
 
 
+class _TickRecorder:
+    """The tick recorder's counters and capture list, as the engine's own
+    recorder reports them. Nothing is captured: the counters are fixed."""
+
+    def __init__(self, errors: dict[str, str]) -> None:
+        self.errors = errors
+
+    def status_snapshot(self) -> dict[str, Any]:
+        return {
+            "tick_count": 148_260,
+            "persisted_tick_count": 147_900,
+            "pending_tick_count": 340,
+            "dropped_tick_count": 20,
+            "stale_source_timestamp_rejections": 12,
+            "future_source_timestamp_rejections": 0,
+            "invalid_source_timestamp_rejections": 3,
+            **self.errors,
+        }
+
+    def get_watchlist(self) -> dict[str, list[dict[str, str]]]:
+        return {
+            "ltp": [{"exchange": "NSE", "symbol": "NIFTY"}, {"exchange": "NSE", "symbol": "BANKNIFTY"}],
+            "quote": [{"exchange": "NFO", "symbol": "NIFTY26DECFUT"}, {"exchange": "NSE", "symbol": "NIFTY"}],
+            "depth": [{"exchange": "BFO", "symbol": "SENSEX26DECFUT"}],
+        }
+
+
+def _bar(when: str, close: float) -> dict[str, Any]:
+    return {
+        "timestamp": when,
+        "open": close - 4.0,
+        "high": close + 6.5,
+        "low": close - 8.25,
+        "close": close,
+        "volume": 1_200,
+        "oi": 0,
+    }
+
+
+# The bars kept in the local store: three days of daily bars for two
+# symbols and a few five-minute and hourly bars for one. No bar is at the
+# market's opening minute.
+_STORE_BARS: tuple[tuple[str, str, str, list[dict[str, Any]]], ...] = (
+    (
+        "ohlcv_1d",
+        "NIFTY",
+        "NSE",
+        [
+            _bar("2026-12-14 00:00:00", 23_980.4),
+            _bar("2026-12-15 00:00:00", 24_011.2),
+            _bar("2026-12-16 00:00:00", 24_046.8),
+        ],
+    ),
+    (
+        "ohlcv_1d",
+        "BANKNIFTY",
+        "NSE",
+        [
+            _bar("2026-12-14 00:00:00", 52_110.6),
+            _bar("2026-12-15 00:00:00", 52_064.3),
+            _bar("2026-12-16 00:00:00", 52_188.0),
+        ],
+    ),
+    (
+        "ohlcv_5m",
+        "NIFTY",
+        "NSE",
+        [
+            _bar("2026-12-16 10:00:00", 24_020.1),
+            _bar("2026-12-16 10:05:00", 24_026.7),
+            _bar("2026-12-16 10:10:00", 24_031.4),
+        ],
+    ),
+    ("ohlcv_1h", "NIFTY", "NSE", [_bar("2026-12-16 10:00:00", 24_031.4)]),
+)
+
+# The recorded histories in the data runtime: one complete and one with a
+# missing minute. Times are UTC, as the history contract writes them: 04:30
+# UTC is 10:00 IST.
+# Each row: instrument, venue, the session's start and end (the end is the
+# minute after the last bar), and the minutes kept.
+_HISTORIES: tuple[tuple[str, str, tuple[str, str], list[str]], ...] = (
+    ("NIFTY26DECFUT", "NFO", ("04:30", "04:33"), ["04:30", "04:31", "04:32"]),
+    ("BANKNIFTY26DECFUT", "NFO", ("04:30", "04:34"), ["04:30", "04:31", "04:33"]),
+)
+# Fixed stand-ins for the values a recording cannot repeat: the session's
+# principal (random per sign-in) and the histories' content hashes, which
+# hash that principal.
+_PRINCIPAL_PLACEHOLDER = "recorded-principal"
+
+
+def _history(
+    scope: dict[str, Any], instrument: str, venue: str, session: tuple[str, str], kept: list[str]
+) -> dict[str, Any]:
+    identity = {
+        "instrument_id": instrument,
+        "venue": venue,
+        "asset_class": "future",
+        "currency": "INR",
+        "quantity_unit": "contracts",
+        "price_unit": "currency_per_unit",
+        "multiplier": "1",
+        "interval_seconds": 60,
+        "adjustment": "raw",
+        "calendar_id": "nse-fo",
+        "calendar_revision": "2026",
+    }
+    policy = {
+        "mode": "single",
+        "priority": ["broker-history"],
+        "duplicates": "identical_only",
+        "conflicts": "reject",
+        "revision": "recorder-policy-1",
+        "sessions": [{"start": f"2026-12-16T{session[0]}:00+00:00", "end": f"2026-12-16T{session[1]}:00+00:00"}],
+    }
+    bars = [
+        {
+            "timestamp": f"2026-12-16T{minute}:00+00:00",
+            "open": 24_000.0 + i,
+            "high": 24_006.0 + i,
+            "low": 23_996.0 + i,
+            "close": 24_002.0 + i,
+            "volume": 75.0,
+            "oi": None,
+            "published_at": None,
+        }
+        for i, minute in enumerate(kept)
+    ]
+    contributor = {
+        "source": {
+            "connection_id": "broker-history",
+            "provider": "inert",
+            "environment": "local_history",
+            "account_id": None,
+            "auth_generation": 1,
+            "configuration_generation": 1,
+        },
+        "identity": identity,
+        "revision": "1",
+        "status": "available",
+        "retrieved_at": "2026-12-16T05:00:00+00:00",
+        "bars": bars,
+    }
+    return {"identity": identity, "scope": scope, "policy": policy, "contributors": [contributor]}
+
+
+def _record_data(app: Any, client: Any, bearer: dict[str, str], service: Any) -> None:
+    """The routes the desk's Data section reads: the tick recorder's state,
+    the local price store's tables and the recorded datasets."""
+    # The data routes check the session against the app's own sign-in
+    # service, which in production is the one that issued it.
+    saved = {name: app.config.get(name) for name in ("AUTH_SERVICE", "TICK_RECORDER", "TICK_CAPTURE_ERROR")}
+    app.config["AUTH_SERVICE"] = service
+
+    _record("data_ticks_off", client.get("/api/v1/data/ticks/status", headers=bearer))
+    app.config["TICK_RECORDER"] = _TickRecorder({})
+    _record("data_ticks", client.get("/api/v1/data/ticks/status", headers=bearer))
+    app.config["TICK_RECORDER"] = _TickRecorder(
+        {"persistence_error": "Disk write failed", "last_error": "Disk write failed"}
+    )
+    app.config["TICK_CAPTURE_ERROR"] = "Feed source closed"
+    _record("data_ticks_errors", client.get("/api/v1/data/ticks/status", headers=bearer))
+    for name in ("TICK_RECORDER", "TICK_CAPTURE_ERROR"):
+        app.config[name] = saved[name]
+
+    _record("data_store_empty", client.get("/v1/historify/bars/summary", headers=bearer))
+    pipeline = app.config["HISTORY_PIPELINE"]
+    # The store makes its tables on first use, as a download would.
+    pipeline.initialise()
+    for table, symbol, exchange, bars in _STORE_BARS:
+        pipeline.store_bars(table, symbol, exchange, bars)
+    _record("data_store", client.get("/v1/historify/bars/summary", headers=bearer))
+
+    with app.test_request_context(headers=bearer):
+        scope = app.config["DATA_SCOPE_RESOLVER"]()
+    replace = {scope["principal_id"]: _PRINCIPAL_PLACEHOLDER}
+    _record("data_datasets_native", client.get("/api/v1/data/datasets", headers=bearer), replace=replace)
+    runtime = app.config["DATA_RUNTIME"]
+    for n, (instrument, venue, session, kept) in enumerate(_HISTORIES, start=1):
+        snapshot = runtime.history.publish_history(**_history(scope, instrument, venue, session, kept))
+        replace[snapshot["snapshot_id"]] = f"{n:x}" * 64
+    _record("data_datasets", client.get("/api/v1/data/datasets", headers=bearer), replace=replace)
+
+    app.config["AUTH_SERVICE"] = saved["AUTH_SERVICE"]
+
+
 def main() -> None:
     work = Path(tempfile.mkdtemp(prefix="engine-routes-"))
     os.environ["FLINTTRADE_WORKSPACE_DIR"] = str(work / "workspace")
@@ -480,6 +668,7 @@ def main() -> None:
 
         _record_journal(app, client, bearer, json_headers)
         _record_brokers(app, client, bearer)
+        _record_data(app, client, bearer, service)
 
         _record("sign_out", client.post("/v1/auth/logout", json={}, headers={**json_headers, **bearer}))
         _record("session_ended", client.get("/api/v1/health", headers=bearer))

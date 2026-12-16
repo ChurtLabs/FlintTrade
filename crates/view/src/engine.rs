@@ -17,6 +17,10 @@
 //! each amount is read exactly into a decimal before any sum, through
 //! [`flinttrade_core::journal::review::Fill::read`].
 //!
+//! The data routes ([`TickStatus`], [`StoreSummary`], [`DatasetCatalogue`])
+//! read what the engine keeps; the catalogue's scope, which names the
+//! session's principal, is not read.
+//!
 //! The broker routes ([`BrokerCatalogue`], [`VaultAccounts`],
 //! [`AccountStatusPage`], [`RateLimits`]) carry no credential: the catalogue
 //! names the fields each login method asks for, and those are not read
@@ -77,6 +81,17 @@ pub mod route {
     /// session. Answers a bare document (`{"status", "limits"}`), not an
     /// [`super::Answer`].
     pub const RATE_LIMITS: &str = "/v1/rate-limits";
+    /// The tick recorder's state: whether it records, its counters and the
+    /// symbols it captures. Needs a session. Reads nothing from a broker.
+    pub const TICK_STATUS: &str = "/api/v1/data/ticks/status";
+    /// The local price store's tables: bars, symbols and the first and last
+    /// bar in each. Needs a session; answers 500 when the store cannot be
+    /// read. Downloads nothing.
+    pub const STORE_SUMMARY: &str = "/v1/historify/bars/summary";
+    /// The recorded datasets this session may read, with their coverage,
+    /// beside the native feeds that are not open yet. Needs a session.
+    /// Acquires nothing.
+    pub const DATASETS: &str = "/api/v1/data/datasets";
 
     /// [`JOURNAL_FILLS`] for the IST days `start` to `end`, both included,
     /// for one strategy when given, at most [`JOURNAL_LIMIT`] fills.
@@ -903,4 +918,181 @@ pub struct RateLimit {
     /// Quote reads, where the broker counts them apart.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quote: Option<f64>,
+}
+
+/// [`route::TICK_STATUS`]'s data. The three flags are false while the
+/// engine has no native price source to record from; the counters are the
+/// recorder's own, kept while it runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TickStatus {
+    /// Whether capture is turned on.
+    pub enabled: bool,
+    /// Whether the recorder runs.
+    pub running: bool,
+    /// Whether it is connected to its source.
+    pub connected: bool,
+    /// Ticks received.
+    pub tick_count: u64,
+    /// Ticks written to the store.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persisted_tick_count: Option<u64>,
+    /// Ticks waiting to be written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_tick_count: Option<u64>,
+    /// Ticks dropped before they were written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dropped_tick_count: Option<u64>,
+    /// Ticks refused for a timestamp older than the last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stale_source_timestamp_rejections: Option<u64>,
+    /// Ticks refused for a timestamp in the future.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub future_source_timestamp_rejections: Option<u64>,
+    /// Ticks refused for a timestamp that could not be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invalid_source_timestamp_rejections: Option<u64>,
+    /// The symbols captured, by kind of feed (`ltp`, `quote`, `depth`).
+    #[serde(default)]
+    pub watchlist: BTreeMap<String, Vec<TickInstrument>>,
+    /// Why capture is off, in the engine's words. Not shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+    /// Every fault together, in the engine's words. Not shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
+    /// The feed connection's fault. Not shown; its presence is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transport_error: Option<String>,
+    /// Writing to the store failed. Not shown; its presence is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persistence_error: Option<String>,
+    /// Ticks arrived with timestamps that could not be used. Not shown;
+    /// its presence is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_timestamp_error: Option<String>,
+    /// The engine could not set capture up. Not shown; its presence is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub integration_error: Option<String>,
+}
+
+/// One captured symbol.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TickInstrument {
+    /// `NSE`, `NFO`.
+    pub exchange: String,
+    /// `NIFTY`.
+    pub symbol: String,
+}
+
+/// [`route::STORE_SUMMARY`]'s data: one entry a table of the local price
+/// store, by table name (`ohlcv_1d`, `ohlcv_5m`). A table not made yet
+/// reads as empty.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoreSummary {
+    /// By table name.
+    pub tables: BTreeMap<String, StoreTable>,
+}
+
+/// One table of the local price store.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoreTable {
+    /// Bars kept.
+    pub rows: u64,
+    /// Symbols with a bar.
+    pub symbols: u64,
+    /// The first bar's time, as the store writes it (`2026-12-14
+    /// 00:00:00`); `None` when the table is empty.
+    pub first: Option<String>,
+    /// The last bar's time.
+    pub last: Option<String>,
+}
+
+/// [`route::DATASETS`]'s data. The scope (the session's principal and
+/// environment) is not read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatasetCatalogue {
+    /// Recorded histories first, then the native feeds.
+    pub datasets: Vec<Dataset>,
+    /// What the local price store's bars count as: `unqualified_legacy`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legacy_history: Option<String>,
+}
+
+/// One dataset in the catalogue.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Dataset {
+    /// `history:<snapshot>` or `native:quote`.
+    pub dataset_id: String,
+    /// Where it comes from.
+    pub source_kind: SourceKind,
+    /// Whether it can be read.
+    pub status: DatasetStatus,
+    /// A recorded history's content hash.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_id: Option<String>,
+    /// What a recorded history is of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<DatasetIdentity>,
+    /// How much of its sessions a recorded history holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<Coverage>,
+    /// Why a native feed cannot be read: a code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// Where a dataset comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceKind {
+    /// Bars recorded into the store, with a manifest.
+    RecordedHistory,
+    /// A feed of FlintTrade's own, not open yet.
+    Native,
+    /// A kind this client does not know.
+    #[serde(other)]
+    Other,
+}
+
+/// Whether a dataset can be read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DatasetStatus {
+    /// Every bar its sessions call for.
+    Available,
+    /// Some bars missing.
+    Partial,
+    /// Nothing to read.
+    Unavailable,
+    /// A status this client does not know.
+    #[serde(other)]
+    Other,
+}
+
+/// What a recorded history is of. Its units, calendar and adjustment are
+/// not read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatasetIdentity {
+    /// The instrument: `NIFTY26DECFUT`.
+    pub instrument_id: String,
+    /// The exchange segment: `NFO`.
+    pub venue: String,
+    /// `future`, `equity`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset_class: Option<String>,
+    /// The bar length, in seconds.
+    pub interval_seconds: u64,
+}
+
+/// How many bars a recorded history's sessions call for, and how many it
+/// holds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Coverage {
+    /// Bars its sessions call for.
+    pub expected: u64,
+    /// Bars it holds.
+    pub observed: u64,
+    /// The bars it lacks, by time (RFC 3339).
+    #[serde(default)]
+    pub missing: Vec<String>,
 }

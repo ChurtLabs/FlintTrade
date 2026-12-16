@@ -1,0 +1,20 @@
+{
+  "body": {
+    "data": {
+      "connected": false,
+      "dropped_tick_count": 0,
+      "enabled": false,
+      "future_source_timestamp_rejections": 0,
+      "hint": "Native tick capture is unavailable until a native source is supported.",
+      "invalid_source_timestamp_rejections": 0,
+      "pending_tick_count": 0,
+      "persisted_tick_count": 0,
+      "running": false,
+      "stale_source_timestamp_rejections": 0,
+      "tick_count": 0,
+      "watchlist": {}
+    },
+    "status": "success"
+  },
+  "status": 200
+}
