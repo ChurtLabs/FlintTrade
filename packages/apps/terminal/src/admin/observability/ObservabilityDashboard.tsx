@@ -1,4 +1,8 @@
 /**
+ * FROZEN: this screen takes fixes only. Its health figures, per-broker
+ * latency and audit trail moved to the native desk's Settings > System panel
+ * (apps/desk); traffic stats were cut. See docs/desk-settings.md.
+ *
  * ObservabilityDashboard — single aggregator screen for the /admin/observability route.
  *
  * This screen does NOT build new widgets. It COMPOSES the existing, self-contained

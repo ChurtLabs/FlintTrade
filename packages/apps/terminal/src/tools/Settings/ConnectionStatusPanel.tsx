@@ -1,3 +1,8 @@
+/**
+ * FROZEN: this panel takes fixes only. The broker and storage status it shows
+ * moved to the native desk's Settings > System panel (apps/desk). See
+ * docs/desk-settings.md.
+ */
 import { useCallback, useEffect, useState } from "react";
 import { Wifi } from "lucide-react";
 import { getHealth } from "@/services/ftApi";
