@@ -1,19 +1,26 @@
 //! Evaluation and adoption on the desk, in words: the decision model's
-//! state, a model run with its trials side by side, and an adoption with
-//! the qualification evidence it rested on.
+//! state, the model runs and adoptions the engine holds, a model run with
+//! its trials side by side, an adoption with the qualification evidence it
+//! rested on, the saved models' ONNX copies and manifests, signal
+//! retraining, and the Live qualification record.
 //!
 //! Every part is read only. The decision model's state comes from
-//! [`Ping`] ([`crate::engine::route::PING`]) on every refresh. The engine
-//! keeps no list of model runs or adoptions, so each is read by its exact
-//! id ([`valid_id`]): a model run ([`Experiment`]), then each of its trials
-//! ([`Trial`], at most [`MOST_TRIALS`]), and an adoption ([`Adoption`]).
+//! [`Ping`] ([`crate::engine::route::PING`]) on every refresh. The model
+//! runs ([`run_row`]) and adoptions ([`adoption_row`]) are listed newest
+//! first a page at a time ([`next_offset`], [`append_new`]); picking one,
+//! or typing its id ([`valid_id`]), reads it in full: a model run
+//! ([`Experiment`]), then each of its trials ([`Trial`], at most
+//! [`MOST_TRIALS`]), and an adoption ([`Adoption`]).
 //!
 //! A backtest's figures and a graded forward test on the held-out window
-//! sit in columns side by side ([`side_by_side`]). Walk-forward results are
-//! not kept by the engine, and nothing answers whether a saved model has
-//! its ONNX copy and manifest, so that line is always "Not checked"
-//! ([`onnx`]). Figures are read exactly into decimals and shown with Indian
-//! grouping; times are shown in IST. Adopting stays in the terminal.
+//! sit in columns side by side ([`side_by_side`]). Each saved model says
+//! whether its ONNX copy and manifest are ready ([`model_file_row`]);
+//! signal retraining attempts ([`retraining_row`]) and the Live
+//! qualification record the engine holds ([`live_qualification`]) are
+//! shown as the engine keeps them. Walk-forward results are not kept by
+//! the engine, so they are not shown. Figures are read exactly into
+//! decimals and shown with Indian grouping; times are shown in IST.
+//! Adopting stays in the terminal, and Live stays locked.
 
 use std::str::FromStr;
 
@@ -22,12 +29,18 @@ use flinttrade_core::ist::IstDateTime;
 use rust_decimal::prelude::FromPrimitive;
 
 use crate::en_in;
-use crate::engine::{Adoption, Experiment, Ping, RunState, Trial};
+use crate::engine::{
+    Adoption, AdoptionSummary, Experiment, ExperimentSummary, LiveQualification, ModelFile, Ping,
+    RetrainAttempt, RunState, Trial,
+};
 use crate::system::{Line, Tone, engine_time, moment_words};
 use crate::words::evaluation as w;
 
 /// The most trials of one model run the window reads.
 pub const MOST_TRIALS: usize = 12;
+
+/// The model a plain strategy's backtest names: no model.
+const NO_MODEL: &str = "none";
 
 /// The longest id the engine holds.
 const LONGEST_ID: usize = 128;
@@ -102,16 +115,6 @@ pub fn decision_model(ping: &Ping) -> Vec<Line> {
         lines.push(line(w::READ_AT, moment_words(at), Tone::Plain));
     }
     lines
-}
-
-/// The saved model's ONNX copy and manifest: always not checked, because
-/// no engine route says.
-#[must_use]
-pub fn onnx() -> Line {
-    Line {
-        detail: Some(w::NOT_CHECKED_DETAIL.to_owned()),
-        ..line(w::ONNX, w::NOT_CHECKED, Tone::Plain)
-    }
 }
 
 /// What a model run ran: the model, its role, what made it, the strategy,
@@ -486,6 +489,379 @@ fn unix_seconds(seconds: f64) -> Option<IstDateTime> {
     IstDateTime::from_unix_millis(i64::try_from(millis).ok()?)
 }
 
+/// One row of a list: what it is, a few details, and where it stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    /// The record's id, as the engine holds it: what picking the row reads.
+    pub id: String,
+    /// What it is, in a few words.
+    pub title: String,
+    /// A line each under the title.
+    pub details: Vec<String>,
+    /// Where it stands.
+    pub status: String,
+    /// How the status looks.
+    pub tone: Tone,
+}
+
+/// Where the next page of a list starts, when the engine holds more than
+/// this page and the ones before it: `offset` plus the rows it gave.
+#[must_use]
+pub fn next_offset(offset: u64, given: usize, total: u64) -> Option<u64> {
+    let next = offset.saturating_add(u64::try_from(given).unwrap_or(u64::MAX));
+    (given > 0 && next < total).then_some(next)
+}
+
+/// Adds the next page's rows, leaving out any already shown: a record
+/// added while reading moves the older ones down a place.
+pub fn append_new(rows: &mut Vec<Row>, more: Vec<Row>) {
+    for row in more {
+        if !rows.iter().any(|shown| shown.id == row.id) {
+            rows.push(row);
+        }
+    }
+}
+
+/// A `YYYY-MM-DD` day as `2 Nov 2026`; any other text as it came.
+fn day_words(text: &str) -> String {
+    let format = time::macros::format_description!("[year]-[month]-[day]");
+    time::Date::parse(text, format).map_or_else(|_| text.to_owned(), en_in::date)
+}
+
+/// The engine's decimal text in rupees; any other text as it came.
+fn rupee_words(text: &str) -> String {
+    Decimal::from_str(text).map_or_else(|_| text.to_owned(), |v| en_in::rupees(v, 2))
+}
+
+/// A number the engine sent, exactly, as a decimal.
+fn exact(number: &serde_json::Number) -> Option<Decimal> {
+    let text = number.to_string();
+    Decimal::from_str(&text)
+        .or_else(|_| Decimal::from_scientific(&text))
+        .ok()
+}
+
+/// A model run in the list: its model (or its strategy, for a plain
+/// backtest) and role, then what made it, the instrument, the days, the
+/// capital, the data and the trials, and its newest trial's state.
+#[must_use]
+pub fn run_row(run: &ExperimentSummary) -> Row {
+    let model = run.model.as_deref().filter(|m| *m != NO_MODEL);
+    let name = model
+        .or(run.strategy.as_deref())
+        .unwrap_or(w::NOT_GIVEN)
+        .to_owned();
+    let title = match run.role.as_deref() {
+        Some(role) => format!("{name} ({})", w::role(role)),
+        None => name,
+    };
+    let mut about = Vec::new();
+    if let Some(producer) = run.producer.as_deref() {
+        about.push(w::producer(producer));
+    }
+    if let (Some(_), Some(strategy)) = (model, run.strategy.as_deref()) {
+        about.push(strategy.to_owned());
+    }
+    if let Some(symbol) = run.symbol.as_deref() {
+        about.push(w::instrument(symbol, run.exchange.as_deref()));
+    }
+    if let Some(interval) = run.interval.as_deref() {
+        about.push(w::bars(interval));
+    }
+    let mut details = vec![about.join(", ")];
+    let span = match (run.start_date.as_deref(), run.end_date.as_deref()) {
+        (Some(from), Some(to)) => Some(w::days(&day_words(from), &day_words(to))),
+        (Some(from), None) => Some(w::from_day(&day_words(from))),
+        (None, Some(to)) => Some(w::to_day(&day_words(to))),
+        (None, None) => None,
+    };
+    let mut money = Vec::new();
+    if let Some(span) = span {
+        money.push(span);
+    }
+    if let Some(capital) = run.initial_capital.as_deref() {
+        money.push(w::capital(&rupee_words(capital)));
+    }
+    details.push(money.join(", "));
+    let mut data = Vec::new();
+    if let Some(source) = run.data_source.as_deref() {
+        data.push(w::data(source, run.provenance_status.as_deref()));
+    }
+    data.push(w::trials(
+        usize::try_from(run.trial_count).unwrap_or(usize::MAX),
+    ));
+    details.push(data.join(", "));
+    details.retain(|d| !d.is_empty());
+    let (status, tone) = run.latest_trial.as_ref().map_or_else(
+        || (w::NO_TRIALS_YET.to_owned(), Tone::Plain),
+        |t| {
+            (
+                w::newest_trial(w::trial_status(&t.status)),
+                status_tone(&t.status),
+            )
+        },
+    );
+    Row {
+        id: run.id.clone(),
+        title,
+        details,
+        status,
+        tone,
+    }
+}
+
+/// An adoption in the list: the model and the run it binds, what was
+/// asked, the generation expected, the last step and the engine's reason,
+/// and where it ended.
+#[must_use]
+pub fn adoption_row(adoption: &AdoptionSummary) -> Row {
+    let candidate = adoption.candidate.as_deref().unwrap_or(w::NOT_GIVEN);
+    let mut title = match adoption.run_id.as_deref() {
+        Some(run) => w::adoption_title(candidate, run),
+        None => candidate.to_owned(),
+    };
+    if let Some(role) = adoption.role.as_deref() {
+        title = format!("{title} ({})", w::role(role));
+    }
+    let mut asked = Vec::new();
+    if let Some(kind) = adoption.kind.as_deref() {
+        asked.push(w::kind(kind));
+    }
+    if let Some(generation) = adoption.expected_generation {
+        asked.push(w::expected_generation(generation));
+    }
+    if let Some(phase) = adoption.phase.as_deref() {
+        asked.push(w::last_step(&w::step(phase)));
+    }
+    let mut details = vec![asked.join(", ")];
+    if let Some(reason) = adoption.reason.as_deref() {
+        details.push(reason.to_owned());
+    }
+    details.retain(|d| !d.is_empty());
+    let code = adoption.status.as_deref().unwrap_or_default();
+    Row {
+        id: adoption.id.clone(),
+        title,
+        details,
+        status: w::outcome(code).to_owned(),
+        tone: outcome_tone(code),
+    }
+}
+
+/// Whether a saved model's ONNX copy and manifest are ready.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FilesState {
+    /// Both are beside it and the manifest matches the ONNX copy.
+    Ready,
+    /// No ONNX copy is beside it.
+    MissingOnnx,
+    /// An ONNX copy, but no manifest.
+    MissingManifest,
+    /// The manifest does not match the export or the ONNX copy.
+    Mismatch,
+}
+
+impl FilesState {
+    /// The state of `file`.
+    #[must_use]
+    pub fn of(file: &ModelFile) -> Self {
+        match (file.manifest_check.as_str(), file.onnx) {
+            ("ok", true) => Self::Ready,
+            (_, false) => Self::MissingOnnx,
+            ("missing", true) => Self::MissingManifest,
+            _ => Self::Mismatch,
+        }
+    }
+
+    /// The state, in words, and its tone.
+    #[must_use]
+    pub const fn words(self) -> (&'static str, Tone) {
+        match self {
+            Self::Ready => (w::FILES_READY, Tone::Good),
+            Self::MissingOnnx => (w::MISSING_ONNX, Tone::Warn),
+            Self::MissingManifest => (w::MISSING_MANIFEST, Tone::Warn),
+            Self::Mismatch => (w::MANIFEST_MISMATCH, Tone::Bad),
+        }
+    }
+}
+
+/// A saved model: its file name, what it is and when it was written, the
+/// model's shape from a matching manifest, or why it is not ready.
+#[must_use]
+pub fn model_file_row(file: &ModelFile) -> Row {
+    let state = FilesState::of(file);
+    let (status, tone) = state.words();
+    let kind = if file.kind == "bundle" {
+        w::BUNDLE
+    } else {
+        w::SAVED_MODEL
+    };
+    let written = file
+        .modified_at
+        .as_deref()
+        .and_then(engine_time)
+        .map(moment_words);
+    let mut details = vec![w::written(kind, written.as_deref())];
+    let why = match state {
+        FilesState::Ready => Some(w::model_shape(
+            file.model_kind.as_deref(),
+            file.feature_count,
+            file.labels.as_deref(),
+        )),
+        FilesState::MissingOnnx => match (file.manifest_check.as_str(), file.reason.as_deref()) {
+            ("missing", _) => Some(w::NO_MANIFEST_EITHER.to_owned()),
+            (_, Some("onnx_missing") | None) => None,
+            (_, Some(code)) => Some(w::manifest_reason(code)),
+        },
+        FilesState::MissingManifest => Some(w::ONNX_WITHOUT_MANIFEST.to_owned()),
+        FilesState::Mismatch => file.reason.as_deref().map(w::manifest_reason),
+    };
+    details.extend(why.filter(|d| !d.is_empty()));
+    Row {
+        id: file.name.clone(),
+        title: file.name.clone(),
+        details,
+        status: status.to_owned(),
+        tone,
+    }
+}
+
+/// How many of the saved models listed are ready, of all the engine found.
+#[must_use]
+pub fn model_files_summary(files: &[ModelFile], total: u64) -> Line {
+    let ready = files
+        .iter()
+        .filter(|f| FilesState::of(f) == FilesState::Ready)
+        .count();
+    let tone = if total > 0 && u64::try_from(ready).ok() == Some(total) {
+        Tone::Good
+    } else {
+        Tone::Plain
+    };
+    line(w::READY_COUNT, w::ready_of(ready, total), tone)
+}
+
+/// A retraining attempt: the instrument, when, the test and training
+/// accuracy, the drift, how long it took and the engine's reason, and
+/// whether the new model replaced the old one.
+#[must_use]
+pub fn retraining_row(attempt: &RetrainAttempt) -> Row {
+    let percent = |n: &serde_json::Number| {
+        exact(n).map_or_else(
+            || n.to_string(),
+            |v| en_in::percent(v * Decimal::ONE_HUNDRED, 2),
+        )
+    };
+    let figure = |n: &serde_json::Number, places: u32| {
+        exact(n).map_or_else(|| n.to_string(), |v| en_in::number(v, places))
+    };
+    let when =
+        engine_time(&attempt.timestamp).map_or_else(|| attempt.timestamp.clone(), moment_words);
+    let details = vec![
+        when,
+        w::accuracy(
+            &percent(&attempt.test_accuracy),
+            &percent(&attempt.train_accuracy),
+        ),
+        format!(
+            "{}, {}",
+            w::drift(&figure(&attempt.drift_score, 2), attempt.drift_detected),
+            w::took(&figure(&attempt.duration_seconds, 1)).to_lowercase()
+        ),
+        attempt.reason.clone(),
+    ];
+    let (status, tone) = if !attempt.completed {
+        (w::NOT_COMPLETED, Tone::Warn)
+    } else if attempt.accepted {
+        (w::ACCEPTED, Tone::Good)
+    } else {
+        (w::KEPT_OLD, Tone::Plain)
+    };
+    Row {
+        id: format!(
+            "{}:{}:{}",
+            attempt.timestamp, attempt.exchange, attempt.symbol
+        ),
+        title: w::instrument(&attempt.symbol, Some(&attempt.exchange)),
+        details: details.into_iter().filter(|d| !d.is_empty()).collect(),
+        status: status.to_owned(),
+        tone,
+    }
+}
+
+/// A revision as shown: a long hex digest cut to its first 12 digits.
+fn short_revision(text: &str) -> String {
+    if text.len() > 16 && text.chars().all(|c| c.is_ascii_hexdigit()) {
+        format!("{}…", &text[..12])
+    } else {
+        text.to_owned()
+    }
+}
+
+/// The Live qualification record the engine holds: the suite, the record
+/// and whether it qualified on how many cases, its model and policy
+/// revisions, and until when it counts. Live stays locked whatever it says.
+#[must_use]
+pub fn live_qualification(record: &LiveQualification) -> Vec<Line> {
+    let lifetime = record
+        .max_age_seconds
+        .as_ref()
+        .and_then(exact)
+        .and_then(|v| u64::try_from(v.trunc()).ok())
+        .map(w::lifetime);
+    let suite = if record.configured {
+        line(
+            w::SUITE_LINE,
+            w::suite(record.case_count, lifetime.as_deref()),
+            Tone::Plain,
+        )
+    } else {
+        line(w::SUITE_LINE, w::NOT_SET_UP, Tone::Plain)
+    };
+    let mut lines = vec![suite];
+    let Some(held) = &record.record else {
+        lines.push(Line {
+            detail: Some(w::LIVE_LOCKED.to_owned()),
+            ..line(w::RECORD_HELD, w::NONE_HELD, Tone::Plain)
+        });
+        return lines;
+    };
+    let (value, tone) = if held.qualified {
+        (w::QUALIFIED, Tone::Good)
+    } else {
+        (w::NOT_QUALIFIED, Tone::Bad)
+    };
+    lines.push(Line {
+        detail: Some(match held.case_count {
+            Some(n) => format!("{}. {}", w::on_cases(n), w::LIVE_LOCKED),
+            None => w::LIVE_LOCKED.to_owned(),
+        }),
+        ..line(w::RECORD_HELD, value, tone)
+    });
+    if let Some(model) = held.model_revision.as_deref() {
+        lines.push(line(w::MODEL_REVISION, short_revision(model), Tone::Plain));
+    }
+    if let Some(policy) = held.policy_revision.as_deref() {
+        lines.push(line(
+            w::POLICY_REVISION,
+            short_revision(policy),
+            Tone::Plain,
+        ));
+    }
+    match (
+        record.expired,
+        record.expires_at.as_deref().and_then(engine_time),
+    ) {
+        (Some(true), _) => lines.push(Line {
+            detail: Some(w::RAN_OUT_DETAIL.to_owned()),
+            ..line(w::EXPIRES, w::RAN_OUT, Tone::Warn)
+        }),
+        (Some(false), Some(at)) => lines.push(line(w::EXPIRES, moment_words(at), Tone::Plain)),
+        _ => {}
+    }
+    lines
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -513,6 +889,101 @@ mod tests {
         assert_eq!(model_state("degraded"), (w::DEGRADED, Tone::Warn));
         assert_eq!(model_state("down"), (w::DOWN, Tone::Plain));
         assert_eq!(model_state("READY"), (w::UNKNOWN, Tone::Plain));
-        assert_eq!(onnx().value, w::NOT_CHECKED);
+    }
+
+    #[test]
+    fn pages_go_on_only_while_the_engine_holds_more() {
+        assert_eq!(next_offset(0, 20, 45), Some(20));
+        assert_eq!(next_offset(20, 20, 45), Some(40));
+        assert_eq!(next_offset(40, 5, 45), None);
+        assert_eq!(
+            next_offset(0, 0, 45),
+            None,
+            "an empty page never asks again"
+        );
+        assert_eq!(next_offset(0, 3, 3), None);
+    }
+
+    #[test]
+    fn a_next_page_never_repeats_a_row() {
+        let row = |id: &str| Row {
+            id: id.to_owned(),
+            title: String::new(),
+            details: Vec::new(),
+            status: String::new(),
+            tone: Tone::Plain,
+        };
+        let mut rows = vec![row("a"), row("b")];
+        append_new(&mut rows, vec![row("b"), row("c")]);
+        let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn model_files_say_what_is_missing() {
+        let file = |onnx: bool, manifest: bool, check: &str, reason: Option<&str>| ModelFile {
+            name: "m.joblib".to_owned(),
+            kind: "joblib".to_owned(),
+            modified_at: None,
+            onnx,
+            manifest,
+            manifest_check: check.to_owned(),
+            reason: reason.map(str::to_owned),
+            model_kind: None,
+            feature_count: None,
+            labels: None,
+        };
+        let state = |f: &ModelFile| FilesState::of(f);
+        assert_eq!(state(&file(true, true, "ok", None)), FilesState::Ready);
+        assert_eq!(
+            state(&file(false, false, "missing", None)),
+            FilesState::MissingOnnx
+        );
+        assert_eq!(
+            state(&file(false, true, "invalid", Some("onnx_missing"))),
+            FilesState::MissingOnnx
+        );
+        assert_eq!(
+            state(&file(true, false, "missing", None)),
+            FilesState::MissingManifest
+        );
+        assert_eq!(
+            state(&file(true, true, "invalid", Some("schema"))),
+            FilesState::Mismatch
+        );
+        assert_eq!(
+            state(&file(true, true, "something-new", None)),
+            FilesState::Mismatch,
+            "a check the desk does not know is never Ready"
+        );
+        let row = model_file_row(&file(true, false, "missing", None));
+        assert_eq!(row.details, [w::SAVED_MODEL, w::ONNX_WITHOUT_MANIFEST]);
+        let row = model_file_row(&file(true, true, "invalid", Some("brand_new")));
+        assert_eq!(
+            row.details[1],
+            "The manifest does not match the export (brand new)."
+        );
+        assert_eq!(model_files_summary(&[], 0).value, "0 of 0 ready");
+    }
+
+    #[test]
+    fn lifetimes_read_in_the_largest_whole_unit() {
+        assert_eq!(w::lifetime(600), "10 minutes");
+        assert_eq!(w::lifetime(3600), "1 hour");
+        assert_eq!(w::lifetime(7200), "2 hours");
+        assert_eq!(w::lifetime(90), "90 seconds");
+        assert_eq!(w::lifetime(1), "1 second");
+    }
+
+    #[test]
+    fn days_and_amounts_read_in_en_in() {
+        assert_eq!(day_words("2026-11-02"), "2 Nov 2026");
+        assert_eq!(day_words("soon"), "soon");
+        assert_eq!(rupee_words("1000000.0"), "₹10,00,000.00");
+        assert_eq!(rupee_words("250000"), "₹2,50,000.00");
+        assert_eq!(rupee_words("lots"), "lots");
+        assert_eq!(short_revision(&"6d".repeat(32)), "6d6d6d6d6d6d…");
+        assert_eq!(short_revision("laya-decision-rev-3"), "laya-decision-rev-3");
+        assert_eq!(short_revision("rev-1"), "rev-1");
     }
 }

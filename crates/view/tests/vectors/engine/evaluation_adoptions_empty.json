@@ -1,0 +1,12 @@
+{
+  "body": {
+    "data": {
+      "adoptions": [],
+      "limit": 20,
+      "offset": 0,
+      "total": 0
+    },
+    "status": "success"
+  },
+  "status": 200
+}

@@ -1,0 +1,14 @@
+{
+  "body": {
+    "data": {
+      "case_count": 0,
+      "configured": false,
+      "expired": null,
+      "expires_at": null,
+      "max_age_seconds": null,
+      "record": null
+    },
+    "status": "success"
+  },
+  "status": 200
+}

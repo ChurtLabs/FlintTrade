@@ -1,0 +1,21 @@
+{
+  "body": {
+    "data": {
+      "case_count": 4,
+      "configured": true,
+      "expired": false,
+      "expires_at": "2026-12-16T10:35:00+05:30",
+      "max_age_seconds": 600.0,
+      "record": {
+        "case_count": 4,
+        "config_revision": "8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f",
+        "model_revision": "laya-decision-rev-3",
+        "policy_revision": "6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d",
+        "qualified": true,
+        "source_revision": "7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e"
+      }
+    },
+    "status": "success"
+  },
+  "status": 200
+}

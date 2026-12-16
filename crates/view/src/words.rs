@@ -4160,9 +4160,6 @@ pub mod evaluation {
     pub const ADOPTION_ID_HINT: &str = "Adoption id";
     /// Reads the id typed.
     pub const SHOW: &str = "Show";
-    /// Under the fields: why an id is needed.
-    pub const BY_ID: &str = "The engine keeps no list of model runs or adoptions yet, so each \
-        is read by its id. The terminal shows the ids.";
     /// The id typed is not one the engine could hold.
     pub const BAD_ID: &str = "An id is 1 to 128 letters, digits and . _ : - with no spaces.";
     /// The engine holds no model run with that id.
@@ -4215,6 +4212,8 @@ pub mod evaluation {
         match code {
             "signal" => "Signal".to_owned(),
             "decision" => "Decision".to_owned(),
+            "trading" => "Trading".to_owned(),
+            "reasoning" => "Reasoning".to_owned(),
             other => plain(other),
         }
     }
@@ -4303,8 +4302,8 @@ pub mod evaluation {
     /// No trial was read.
     pub const NO_TRIALS: &str = "This model run has no trials yet.";
     /// Walk-forward results.
-    pub const WALK_FORWARD_NOTE: &str = "Walk-forward results are not kept by the engine yet, \
-        so they are not shown. The terminal computes them when asked.";
+    pub const WALK_FORWARD_NOTE: &str = "Walk-forward results are not shown: the engine \
+        stores none. The terminal computes them when asked.";
 
     /// A trial's state, from its code.
     #[must_use]
@@ -4426,30 +4425,318 @@ pub mod evaluation {
         )
     }
 
-    // The saved model's ONNX copy.
-    /// The line's label.
-    pub const ONNX: &str = "ONNX copy and manifest";
-    /// Present.
-    pub const PRESENT: &str = "Present";
-    /// Missing.
-    pub const MISSING: &str = "Missing";
-    /// Not checked.
-    pub const NOT_CHECKED: &str = "Not checked";
-    /// Under [`NOT_CHECKED`].
-    pub const NOT_CHECKED_DETAIL: &str = "The engine has no route yet that says whether a \
-        saved model has its ONNX copy and manifest beside it.";
+    // The lists.
+    /// The model runs list's heading.
+    pub const RUNS: &str = "Runs";
+    /// The adoptions list's heading.
+    pub const ADOPTIONS: &str = "Adoptions";
+    /// Under the lists' headings.
+    pub const PICK_TO_SHOW: &str = "Newest first. Pick one to show it in full below.";
+    /// Reads the next page.
+    pub const MORE: &str = "More";
+    /// Shows a row in full.
+    pub const SHOW_ROW: &str = "Show";
+    /// The engine holds no model run this session may read.
+    pub const NO_RUNS: &str = "The engine holds no model run this session may read.";
+    /// The engine holds no adoption this session may read.
+    pub const NO_ADOPTIONS: &str = "The engine holds no adoption this session may read.";
+    /// The session may not read the list.
+    pub const LIST_NOT_ALLOWED: &str = "This engine session may not read this list. Sign in \
+        again in Settings, under System, with the account password.";
+    /// Under the id boxes.
+    pub const BY_ID: &str = "Or type an id the terminal shows.";
+    /// A model run with no trials yet.
+    pub const NO_TRIALS_YET: &str = "No trials yet";
+
+    /// `Showing 20 of 45.`
+    #[must_use]
+    pub fn shown_of(shown: usize, total: u64) -> String {
+        format!(
+            "Showing {} of {}.",
+            en_in::quantity(i64::try_from(shown).unwrap_or(i64::MAX)),
+            en_in::quantity(i64::try_from(total).unwrap_or(i64::MAX))
+        )
+    }
+
+    /// `NIFTY on NSE`, or the symbol alone.
+    #[must_use]
+    pub fn instrument(symbol: &str, exchange: Option<&str>) -> String {
+        match exchange {
+            Some(exchange) => format!("{symbol} on {exchange}"),
+            None => symbol.to_owned(),
+        }
+    }
+
+    /// `5m bars`.
+    #[must_use]
+    pub fn bars(interval: &str) -> String {
+        format!("{interval} bars")
+    }
+
+    /// `2 Nov 2026 to 27 Nov 2026`.
+    #[must_use]
+    pub fn days(from: &str, to: &str) -> String {
+        format!("{from} to {to}")
+    }
+
+    /// `From 2 Nov 2026`.
+    #[must_use]
+    pub fn from_day(from: &str) -> String {
+        format!("From {from}")
+    }
+
+    /// `Up to 27 Nov 2026`.
+    #[must_use]
+    pub fn to_day(to: &str) -> String {
+        format!("Up to {to}")
+    }
+
+    /// `₹2,50,000.00 to start`.
+    #[must_use]
+    pub fn capital(amount: &str) -> String {
+        format!("{amount} to start")
+    }
+
+    /// `Newest trial: Completed`.
+    #[must_use]
+    pub fn newest_trial(status: &str) -> String {
+        format!("Newest trial: {status}")
+    }
+
+    /// `nifty-signal-v3 for practice-signal`.
+    #[must_use]
+    pub fn adoption_title(candidate: &str, run: &str) -> String {
+        format!("{candidate} for {run}")
+    }
+
+    /// `expected generation 4`, after what was asked.
+    #[must_use]
+    pub fn expected_generation(generation: i64) -> String {
+        format!("expected generation {}", en_in::quantity(generation))
+    }
+
+    /// `last step Verified`, after what was asked.
+    #[must_use]
+    pub fn last_step(step: &str) -> String {
+        format!("last step {step}")
+    }
+
+    // Saved model files.
+    /// The section's heading.
+    pub const MODEL_FILES: &str = "Model files";
+    /// Under the heading.
+    pub const MODEL_FILES_NOTE: &str = "Each saved model in the engine's model folders, and \
+        whether its ONNX copy and manifest are beside it and match. Read only.";
+    /// No saved model was found.
+    pub const NO_MODEL_FILES: &str = "The engine found no saved model.";
+    /// The ONNX copy and a matching manifest are beside the model.
+    pub const FILES_READY: &str = "Ready";
+    /// No ONNX copy is beside the model.
+    pub const MISSING_ONNX: &str = "Missing ONNX copy";
+    /// An ONNX copy but no manifest.
+    pub const MISSING_MANIFEST: &str = "Missing manifest";
+    /// The manifest does not match the export or the ONNX copy.
+    pub const MANIFEST_MISMATCH: &str = "Manifest does not match";
+    /// Under [`MISSING_ONNX`] when no manifest is there either.
+    pub const NO_MANIFEST_EITHER: &str = "No manifest is beside it either.";
+    /// Under [`MISSING_MANIFEST`].
+    pub const ONNX_WITHOUT_MANIFEST: &str = "The ONNX copy has no manifest beside it.";
+    /// A retrained signal bundle.
+    pub const BUNDLE: &str = "Retrained signal bundle";
+    /// A saved model.
+    pub const SAVED_MODEL: &str = "Saved model";
+    /// The model files summary line's label.
+    pub const READY_COUNT: &str = "Ready";
+
+    /// Why a manifest does not match, from the engine's code.
+    #[must_use]
+    pub fn manifest_reason(code: &str) -> String {
+        match code {
+            "schema" => "The manifest is not in the format the engine writes.".to_owned(),
+            "name" => "The manifest names a different model.".to_owned(),
+            "kind" => "The manifest gives a model kind the engine does not export.".to_owned(),
+            "input" => "The manifest's input does not match the export: its name, type or \
+                features."
+                .to_owned(),
+            "output" => "The manifest's output does not match the export: its probabilities \
+                or labels."
+                .to_owned(),
+            "onnx_sha256" => {
+                "The manifest's checksum for the ONNX copy is not a SHA-256.".to_owned()
+            }
+            "onnx_missing" => "The ONNX copy the manifest names is not there.".to_owned(),
+            "onnx_sha256_mismatch" => {
+                "The ONNX copy changed after the manifest was written.".to_owned()
+            }
+            "not_json" => "The manifest is not JSON.".to_owned(),
+            "too_large" => "The manifest is too large to be one the engine wrote, so it was \
+                not read."
+                .to_owned(),
+            "unreadable" => "The manifest could not be read.".to_owned(),
+            other => format!("The manifest does not match the export ({}).", plain(other)),
+        }
+    }
+
+    /// `LightGBM, 4 features, labels SELL, HOLD, BUY`.
+    #[must_use]
+    pub fn model_shape(
+        kind: Option<&str>,
+        features: Option<u64>,
+        labels: Option<&[String]>,
+    ) -> String {
+        let mut parts = Vec::new();
+        if let Some(kind) = kind {
+            parts.push(match kind {
+                "lightgbm" => "LightGBM".to_owned(),
+                "catboost" => "CatBoost".to_owned(),
+                "random_forest" => "Random forest".to_owned(),
+                other => plain(other),
+            });
+        }
+        if let Some(n) = features {
+            let unit = if n == 1 { "feature" } else { "features" };
+            parts.push(format!(
+                "{} {unit}",
+                en_in::quantity(i64::try_from(n).unwrap_or(i64::MAX))
+            ));
+        }
+        if let Some(labels) = labels.filter(|l| !l.is_empty()) {
+            parts.push(format!("labels {}", labels.join(", ")));
+        }
+        parts.join(", ")
+    }
+
+    /// `Saved model, written 15 Dec 2026, 10:14:00 IST`.
+    #[must_use]
+    pub fn written(kind: &str, at: Option<&str>) -> String {
+        match at {
+            Some(at) => format!("{kind}, written {at}"),
+            None => kind.to_owned(),
+        }
+    }
+
+    /// `1 of 5 ready`.
+    #[must_use]
+    pub fn ready_of(ready: usize, total: u64) -> String {
+        format!(
+            "{} of {} ready",
+            en_in::quantity(i64::try_from(ready).unwrap_or(i64::MAX)),
+            en_in::quantity(i64::try_from(total).unwrap_or(i64::MAX))
+        )
+    }
+
+    // Signal retraining.
+    /// The section's heading.
+    pub const RETRAINING: &str = "Retraining";
+    /// Under the heading.
+    pub const RETRAINING_NOTE: &str = "Signal model retraining attempts the engine holds since \
+        it started, newest first. Older ones are only in the engine's retraining log.";
+    /// No attempt yet.
+    pub const NO_RETRAINING: &str = "No retraining attempt since the engine started.";
+    /// The engine does not retrain signal models.
+    pub const RETRAINING_NOT_OPEN: &str = "Signal retraining is not running in the engine.";
+    /// The new model replaced the old one.
+    pub const ACCEPTED: &str = "Accepted";
+    /// The old model was kept.
+    pub const KEPT_OLD: &str = "Old model kept";
+    /// The attempt did not run to its end.
+    pub const NOT_COMPLETED: &str = "Did not finish";
+
+    /// `Test accuracy 58.74%, training 61.23%`.
+    #[must_use]
+    pub fn accuracy(test: &str, train: &str) -> String {
+        format!("Test accuracy {test}, training {train}")
+    }
+
+    /// `Drift 0.21, drifted` or `Drift 0.04`.
+    #[must_use]
+    pub fn drift(score: &str, drifted: bool) -> String {
+        if drifted {
+            format!("Drift {score}, drifted")
+        } else {
+            format!("Drift {score}")
+        }
+    }
+
+    /// `Took 42.4 seconds`.
+    #[must_use]
+    pub fn took(seconds: &str) -> String {
+        format!("Took {seconds} seconds")
+    }
+
+    // The Live qualification record.
+    /// The heading.
+    pub const LIVE_RECORD: &str = "Live qualification";
+    /// The suite line.
+    pub const SUITE_LINE: &str = "Qualification suite";
+    /// No suite is set up.
+    pub const NOT_SET_UP: &str = "Not set up";
+    /// The record line.
+    pub const RECORD_HELD: &str = "Record held";
+    /// No record is held.
+    pub const NONE_HELD: &str = "None held";
+    /// The record qualified.
+    pub const QUALIFIED: &str = "Qualified";
+    /// The record did not qualify.
+    pub const NOT_QUALIFIED: &str = "Did not qualify";
+    /// The model revision line.
+    pub const MODEL_REVISION: &str = "Model revision";
+    /// The policy revision line.
+    pub const POLICY_REVISION: &str = "Policy revision";
+    /// The expiry line.
+    pub const EXPIRES: &str = "Counts until";
+    /// The record ran out.
+    pub const RAN_OUT: &str = "Ran out";
+    /// Under [`RAN_OUT`].
+    pub const RAN_OUT_DETAIL: &str = "The engine checks the record again before Live uses it.";
+    /// The engine has no qualification owner.
+    pub const LIVE_RECORD_NOT_OPEN: &str = "The engine is not keeping a Live qualification \
+        record just now.";
+
+    /// `4 cases, a record counts for 10 minutes`.
+    #[must_use]
+    pub fn suite(cases: u64, lifetime: Option<&str>) -> String {
+        let unit = if cases == 1 { "case" } else { "cases" };
+        let count = en_in::quantity(i64::try_from(cases).unwrap_or(i64::MAX));
+        match lifetime {
+            Some(lifetime) => format!("{count} {unit}, a record counts for {lifetime}"),
+            None => format!("{count} {unit}"),
+        }
+    }
+
+    /// `On 4 cases`.
+    #[must_use]
+    pub fn on_cases(cases: u64) -> String {
+        let unit = if cases == 1 { "case" } else { "cases" };
+        format!(
+            "On {} {unit}",
+            en_in::quantity(i64::try_from(cases).unwrap_or(i64::MAX))
+        )
+    }
+
+    /// A span of seconds in words: `10 minutes`, `2 hours`, `45 seconds`.
+    #[must_use]
+    pub fn lifetime(seconds: u64) -> String {
+        let (n, unit) = if seconds >= 3600 && seconds.is_multiple_of(3600) {
+            (seconds / 3600, "hour")
+        } else if seconds >= 60 && seconds.is_multiple_of(60) {
+            (seconds / 60, "minute")
+        } else {
+            (seconds, "second")
+        };
+        let plural = if n == 1 { "" } else { "s" };
+        format!(
+            "{} {unit}{plural}",
+            en_in::quantity(i64::try_from(n).unwrap_or(i64::MAX))
+        )
+    }
 
     // Later.
     /// The heading of what the engine does not answer yet.
-    pub const LATER: &str = "Not shown yet";
+    pub const LATER: &str = "Not shown";
     /// What the engine does not answer yet.
-    pub const LATER_ITEMS: [&str; 5] = [
-        "A list of model runs and adoptions. Each is read by its id for now.",
-        "Walk-forward results. The engine computes them when asked and keeps none.",
-        "Signal retraining history.",
-        "Whether a saved model has its ONNX copy and manifest.",
-        "The Live qualification record itself. Only whether one exists is shown.",
-    ];
+    pub const LATER_ITEMS: [&str; 1] =
+        ["Walk-forward results. The engine computes them when asked and stores none."];
 }
 
 #[cfg(test)]

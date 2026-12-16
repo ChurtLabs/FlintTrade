@@ -1527,3 +1527,278 @@ fn evaluation_answers_read_as_the_desk_shows_them() {
     let (status, off) = round_trip::<Refusal>("evaluation_adoption_off");
     assert_eq!((status, off.status.as_str()), (503, "unavailable"));
 }
+
+#[test]
+fn evaluation_lists_read_as_the_desk_shows_them() {
+    use flinttrade_view::engine::{
+        AdoptionPage, ExperimentPage, LiveQualification, ModelFilePage, RetrainingPage, route,
+    };
+    use flinttrade_view::evaluation::{self, Row};
+    use flinttrade_view::words::evaluation as e;
+
+    let says = |row: &Row| -> (String, Vec<String>, String, Tone) {
+        (
+            row.title.clone(),
+            row.details.clone(),
+            row.status.clone(),
+            row.tone,
+        )
+    };
+    let row = |title: &str, details: &[&str], status: &str, tone: Tone| {
+        (
+            title.to_owned(),
+            details.iter().map(|d| (*d).to_owned()).collect::<Vec<_>>(),
+            status.to_owned(),
+            tone,
+        )
+    };
+    let lines = |lines: &[system::Line]| -> Vec<(&'static str, String, Tone)> {
+        lines
+            .iter()
+            .map(|l| (l.label, l.value.clone(), l.tone))
+            .collect()
+    };
+    let line = |label: &'static str, value: &str, tone: Tone| (label, value.to_owned(), tone);
+
+    assert_eq!(
+        route::page(route::EXPERIMENTS, route::EVALUATION_PAGE, 40),
+        "/api/v1/backtest/experiments?limit=20&offset=40"
+    );
+
+    // Model runs, newest first, one a page: a backtest of a plain strategy,
+    // then the trained signal model with its three trials.
+    let (status, first) = round_trip::<Answer<ExperimentPage>>("evaluation_experiments");
+    assert_eq!(status, 200);
+    let first = first.data;
+    assert_eq!((first.total, first.limit, first.offset), (2, 1, 0));
+    let rows: Vec<Row> = first.experiments.iter().map(evaluation::run_row).collect();
+    assert_eq!(rows[0].id, "f".repeat(32));
+    assert_eq!(
+        says(&rows[0]),
+        row(
+            "Opening range breakout (Trading)",
+            &[
+                "Backtest, NIFTY on NSE, 5m bars",
+                "2 Nov 2026 to 27 Nov 2026, ₹2,50,000.00 to start",
+                "Recorded history, provenance qualified, 1 trial",
+            ],
+            "Newest trial: Completed",
+            Tone::Good,
+        )
+    );
+    let next = evaluation::next_offset(first.offset, first.experiments.len(), first.total);
+    assert_eq!(next, Some(1));
+    let (_, more) = round_trip::<Answer<ExperimentPage>>("evaluation_experiments_more");
+    let more = more.data;
+    assert_eq!(more.offset, 1);
+    assert_eq!(
+        evaluation::next_offset(more.offset, more.experiments.len(), more.total),
+        None
+    );
+    let mut shown = rows;
+    evaluation::append_new(
+        &mut shown,
+        more.experiments.iter().map(evaluation::run_row).collect(),
+    );
+    assert_eq!(shown.len(), 2);
+    assert_eq!(shown[1].id, "e".repeat(32), "the run the id lookup reads");
+    assert_eq!(
+        says(&shown[1]),
+        row(
+            "nifty-signal-v3 (Signal)",
+            &[
+                "Training, NIFTY 5m signal, 5m bars",
+                "₹10,00,000.00 to start",
+                "Recorded history, provenance qualified, 3 trials",
+            ],
+            "Newest trial: No result yet",
+            Tone::Plain,
+        )
+    );
+    let (status, refused) = round_trip::<Refusal>("evaluation_experiments_refused");
+    assert_eq!(
+        (status, refused.code.as_deref()),
+        (403, Some("operator_session_required"))
+    );
+    let (status, bad) = round_trip::<Refusal>("evaluation_experiments_bad_limit");
+    assert_eq!(
+        (status, bad.message.as_deref()),
+        (400, Some("limit must be an integer"))
+    );
+
+    // Adoptions, newest first: the refused one, then the one bound for
+    // Practice.
+    let (status, adoptions) = round_trip::<Answer<AdoptionPage>>("evaluation_adoptions");
+    assert_eq!(status, 200);
+    let adoptions = adoptions.data;
+    let rows: Vec<_> = adoptions
+        .adoptions
+        .iter()
+        .map(|a| says(&evaluation::adoption_row(a)))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            row(
+                "nifty-signal-v4 for practice-signal (Signal)",
+                &[
+                    "Adopt, expected generation 5",
+                    "Exact independent, prospective and role-specific qualification required",
+                ],
+                "Refused",
+                Tone::Bad,
+            ),
+            row(
+                "nifty-signal-v3 for practice-signal (Signal)",
+                &["Adopt, expected generation 4, last step Verified"],
+                "Adopted",
+                Tone::Good,
+            ),
+        ]
+    );
+    assert_eq!(adoptions.adoptions[1].id, "adopt-practice-signal-1");
+    let (_, empty) = round_trip::<Answer<AdoptionPage>>("evaluation_adoptions_empty");
+    assert!(empty.data.adoptions.is_empty() && empty.data.total == 0);
+
+    // Retraining attempts, times in IST.
+    let (status, retraining) = round_trip::<Answer<RetrainingPage>>("evaluation_retraining");
+    assert_eq!(status, 200);
+    let rows: Vec<_> = retraining
+        .data
+        .attempts
+        .iter()
+        .map(|a| says(&evaluation::retraining_row(a)))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            row(
+                "NIFTY on NSE",
+                &[
+                    "16 Dec 2026, 10:50:00 IST",
+                    "Test accuracy 58.74%, training 61.23%",
+                    "Drift 0.21, drifted, took 42.4 seconds",
+                    "Test accuracy improved on the incumbent",
+                ],
+                e::ACCEPTED,
+                Tone::Good,
+            ),
+            row(
+                "BANKNIFTY on NSE",
+                &[
+                    "16 Dec 2026, 09:50:00 IST",
+                    "Test accuracy 51.08%, training 58.32%",
+                    "Drift 0.04, took 38.0 seconds",
+                    "Test accuracy below the incumbent",
+                ],
+                e::KEPT_OLD,
+                Tone::Plain,
+            ),
+        ]
+    );
+    let (status, off) = round_trip::<Refusal>("evaluation_retraining_off");
+    assert_eq!((status, off.status.as_str()), (503, "unavailable"));
+
+    // Saved models: one ready, the rest each missing or not matching.
+    let (status, files) = round_trip::<Answer<ModelFilePage>>("evaluation_model_files");
+    assert_eq!(status, 200);
+    let files = files.data;
+    let rows: Vec<_> = files
+        .models
+        .iter()
+        .map(|f| says(&evaluation::model_file_row(f)))
+        .collect();
+    let bundle = format!("signal_model_NSE_NIFTY_{}.bundle", "c".repeat(64));
+    assert_eq!(
+        rows,
+        [
+            row(
+                "advisor.joblib",
+                &[
+                    "Saved model, written 15 Dec 2026, 10:10:00 IST",
+                    e::NO_MANIFEST_EITHER,
+                ],
+                e::MISSING_ONNX,
+                Tone::Warn,
+            ),
+            row(
+                "banknifty_signal.joblib",
+                &[
+                    "Saved model, written 15 Dec 2026, 10:11:00 IST",
+                    "The ONNX copy changed after the manifest was written.",
+                ],
+                e::MANIFEST_MISMATCH,
+                Tone::Bad,
+            ),
+            row(
+                "nifty_signal_v3.joblib",
+                &[
+                    "Saved model, written 15 Dec 2026, 10:14:00 IST",
+                    "LightGBM, 4 features, labels SELL, HOLD, BUY",
+                ],
+                e::FILES_READY,
+                Tone::Good,
+            ),
+            row(
+                "sensex_signal.joblib",
+                &["Saved model, written 15 Dec 2026, 10:17:00 IST"],
+                e::MISSING_ONNX,
+                Tone::Warn,
+            ),
+            row(
+                &bundle,
+                &[
+                    "Retrained signal bundle, written 15 Dec 2026, 10:19:00 IST",
+                    "The manifest is not JSON.",
+                ],
+                e::MISSING_ONNX,
+                Tone::Warn,
+            ),
+        ]
+    );
+    assert_eq!(
+        evaluation::model_files_summary(&files.models, files.total).value,
+        "1 of 5 ready"
+    );
+
+    // The Live qualification record: none, held, and run out.
+    let (status, none) =
+        round_trip::<Answer<LiveQualification>>("evaluation_live_qualification_none");
+    assert_eq!(status, 200);
+    let shown = evaluation::live_qualification(&none.data);
+    assert_eq!(
+        lines(&shown),
+        [
+            line(e::SUITE_LINE, e::NOT_SET_UP, Tone::Plain),
+            line(e::RECORD_HELD, e::NONE_HELD, Tone::Plain),
+        ]
+    );
+    assert_eq!(shown[1].detail.as_deref(), Some(e::LIVE_LOCKED));
+    let (_, held) = round_trip::<Answer<LiveQualification>>("evaluation_live_qualification");
+    let shown = evaluation::live_qualification(&held.data);
+    assert_eq!(
+        lines(&shown),
+        [
+            line(
+                e::SUITE_LINE,
+                "4 cases, a record counts for 10 minutes",
+                Tone::Plain
+            ),
+            line(e::RECORD_HELD, e::QUALIFIED, Tone::Good),
+            line(e::MODEL_REVISION, "laya-decision-rev-3", Tone::Plain),
+            line(e::POLICY_REVISION, "6d6d6d6d6d6d…", Tone::Plain),
+            line(e::EXPIRES, "16 Dec 2026, 10:35:00 IST", Tone::Plain),
+        ]
+    );
+    assert_eq!(
+        shown[1].detail,
+        Some(format!("On 4 cases. {}", e::LIVE_LOCKED))
+    );
+    let (_, expired) =
+        round_trip::<Answer<LiveQualification>>("evaluation_live_qualification_expired");
+    let shown = evaluation::live_qualification(&expired.data);
+    assert_eq!(
+        shown.last().map(|l| (l.label, l.value.as_str(), l.tone)),
+        Some((e::EXPIRES, e::RAN_OUT, Tone::Warn))
+    );
+}

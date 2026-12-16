@@ -9,11 +9,12 @@
 
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_view::engine::{
-    AccountStatusPage, ActionLogPage, Adoption, Alive, Answer, AuditDay, AuthStatus,
-    BrokerCatalogue, DailyNote, DatasetCatalogue, Experiment, Health, JobList, JournalPage,
-    Latency, OperatorStatus, Ping, PracticeFundsAnswer, PracticeOrders, PracticePositions,
-    RateLimits, RunnerList, ScanAlertList, SignedIn, StoreSummary, StrategyList, StrategyLog,
-    TickStatus, Trial, VaultAccounts, route,
+    AccountStatusPage, ActionLogPage, Adoption, AdoptionPage, Alive, Answer, AuditDay, AuthStatus,
+    BrokerCatalogue, DailyNote, DatasetCatalogue, Experiment, ExperimentPage, Health, JobList,
+    JournalPage, Latency, LiveQualification, ModelFilePage, OperatorStatus, Ping,
+    PracticeFundsAnswer, PracticeOrders, PracticePositions, RateLimits, Refusal, RetrainingPage,
+    RunnerList, ScanAlertList, SignedIn, StoreSummary, StrategyList, StrategyLog, TickStatus,
+    Trial, VaultAccounts, route,
 };
 use flinttrade_view::evaluation;
 use serde::de::DeserializeOwned;
@@ -105,6 +106,36 @@ pub enum Lookup<T> {
     NotAllowed,
     /// The engine is not keeping these records just now (503).
     NotOpen,
+}
+
+/// A read of a list or a check the engine keeps.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Listed<T> {
+    /// The answer.
+    Found(T),
+    /// The session may not read it (403).
+    NotAllowed,
+    /// The engine is not keeping it just now (503, or its services are
+    /// closing).
+    NotOpen,
+}
+
+/// Everything the Evaluation window lists, each part read on its own: the
+/// first page of model runs and of adoptions, the retraining attempts, the
+/// saved models' files and the Live qualification record.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EvaluationLists {
+    /// The newest model runs.
+    pub runs: Listed<ExperimentPage>,
+    /// The newest adoptions.
+    pub adoptions: Listed<AdoptionPage>,
+    /// The newest signal retraining attempts, at most
+    /// [`route::EVALUATION_MOST`].
+    pub retraining: Listed<RetrainingPage>,
+    /// The saved models, at most [`route::EVALUATION_MOST`].
+    pub model_files: Listed<ModelFilePage>,
+    /// The Live qualification record the engine holds.
+    pub live_qualification: Listed<LiveQualification>,
 }
 
 /// One model run with the trials the desk read of it.
@@ -662,6 +693,72 @@ impl Client {
         self.lookup(&route::adoption(id), "adoption", session)
     }
 
+    fn listed<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        what: &'static str,
+        session: &Session,
+    ) -> Result<Listed<T>, LinkError> {
+        let answer = self
+            .get(path, Some(session.bearer.as_str()))
+            .map_err(link_failure)?;
+        listed_of(&answer, what)
+    }
+
+    /// One page of model runs, newest first, from `offset`.
+    pub fn experiments(
+        &self,
+        session: &Session,
+        offset: u64,
+    ) -> Result<Listed<ExperimentPage>, LinkError> {
+        let path = route::page(route::EXPERIMENTS, route::EVALUATION_PAGE, offset);
+        self.listed(&path, "model runs", session)
+    }
+
+    /// One page of adoptions, newest first, from `offset`.
+    pub fn adoptions(
+        &self,
+        session: &Session,
+        offset: u64,
+    ) -> Result<Listed<AdoptionPage>, LinkError> {
+        let path = route::page(route::ADOPTIONS, route::EVALUATION_PAGE, offset);
+        self.listed(&path, "adoptions", session)
+    }
+
+    /// The newest signal retraining attempts the engine holds.
+    pub fn retraining(&self, session: &Session) -> Result<Listed<RetrainingPage>, LinkError> {
+        let path = route::page(route::RETRAINING, route::EVALUATION_MOST, 0);
+        self.listed(&path, "retraining", session)
+    }
+
+    /// The saved models and whether their ONNX copies and manifests are
+    /// ready.
+    pub fn model_files(&self, session: &Session) -> Result<Listed<ModelFilePage>, LinkError> {
+        let path = route::page(route::MODEL_FILES, route::EVALUATION_MOST, 0);
+        self.listed(&path, "model files", session)
+    }
+
+    /// The Live qualification record the engine holds.
+    pub fn live_qualification(
+        &self,
+        session: &Session,
+    ) -> Result<Listed<LiveQualification>, LinkError> {
+        self.listed(route::LIVE_QUALIFICATION, "Live qualification", session)
+    }
+
+    /// Everything the Evaluation window lists: reads only. Stops at the
+    /// first failure that ends the link; a part the session may not read,
+    /// or the engine is not keeping, is said as such.
+    pub fn evaluation_lists(&self, session: &Session) -> Result<EvaluationLists, LinkError> {
+        Ok(EvaluationLists {
+            runs: self.experiments(session, 0)?,
+            adoptions: self.adoptions(session, 0)?,
+            retraining: self.retraining(session)?,
+            model_files: self.model_files(session)?,
+            live_qualification: self.live_qualification(session)?,
+        })
+    }
+
     /// A model run and its first [`evaluation::MOST_TRIALS`] trials: reads
     /// only. Stops at the first failure that ends the link.
     pub fn run(&self, session: &Session, id: &str) -> Result<Lookup<RunReading>, LinkError> {
@@ -726,6 +823,30 @@ fn lookup_of<T: DeserializeOwned>(
         401 => Err(LinkError::SessionEnded),
         403 => Ok(Lookup::NotAllowed),
         503 => Ok(Lookup::NotOpen),
+        502 | 504 => Err(LinkError::NotRunning),
+        status => Err(unexpected(what, status)),
+    }
+}
+
+/// What an answer to a read of a list or a check means. A 403 because the
+/// engine's model services are closing is not open, not refused.
+fn listed_of<T: DeserializeOwned>(
+    answer: &Response,
+    what: &'static str,
+) -> Result<Listed<T>, LinkError> {
+    match answer.status {
+        200 => read::<Answer<T>>(answer, what).map(|a| Listed::Found(a.data)),
+        401 => Err(LinkError::SessionEnded),
+        403 => {
+            let closing = serde_json::from_slice::<Refusal>(&answer.body)
+                .is_ok_and(|r| r.code.as_deref() == Some("model_services_closed"));
+            Ok(if closing {
+                Listed::NotOpen
+            } else {
+                Listed::NotAllowed
+            })
+        }
+        503 => Ok(Listed::NotOpen),
         502 | 504 => Err(LinkError::NotRunning),
         status => Err(unexpected(what, status)),
     }

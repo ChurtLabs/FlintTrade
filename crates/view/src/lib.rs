@@ -25,8 +25,10 @@
 //! - [`practice`]: Practice on the desk: whether the engine's session is
 //!   Practice, and the Practice account's funds, positions and orders.
 //! - [`evaluation`]: the Evaluation window's view model: the decision
-//!   model's state, a model run's backtest and forward test side by side,
-//!   and an adoption with its qualification evidence, read only.
+//!   model's state, the model runs and adoptions listed, a model run's
+//!   backtest and forward test side by side, an adoption with its
+//!   qualification evidence, the saved models' ONNX copies and manifests,
+//!   signal retraining and the Live qualification record, read only.
 //! - [`studio`]: the Studio window's view model: whether Unsloth Studio is
 //!   installed, where its process stands and whether the desk holds its keys.
 //! - [`assistant`]: the Assistant's view model: a chat with a model that

@@ -73,9 +73,12 @@ order audit once signed in, read only. See [Automation](#automation).
 A **Studio** window (View menu, profile menu, Ctrl+Shift+U or Cmd+Shift+U)
 installs and runs the pinned Unsloth Studio on this computer when asked. See
 [Studio](#studio). An **Evaluation** window (View menu, profile menu,
-Ctrl+Shift+E or Cmd+Shift+E) reads the decision model's state, a model run's
-backtest and forward test side by side, and an adoption with its
-qualification evidence, once signed in, read only. See
+Ctrl+Shift+E or Cmd+Shift+E) reads the decision model's state and the Live
+qualification record, lists the engine's model runs and adoptions, shows a
+model run's backtest and forward test side by side and an adoption with its
+qualification evidence, and says whether each saved model's ONNX copy and
+manifest are ready and how signal retraining went, once signed in, read
+only. See
 [docs/desk-studio.md](../../docs/desk-studio.md#evaluation).
 
 ## Demo only

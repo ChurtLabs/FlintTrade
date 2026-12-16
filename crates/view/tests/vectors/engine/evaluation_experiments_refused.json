@@ -1,0 +1,7 @@
+{
+  "body": {
+    "code": "operator_session_required",
+    "status": "error"
+  },
+  "status": 403
+}
