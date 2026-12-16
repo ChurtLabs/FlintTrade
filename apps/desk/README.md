@@ -70,6 +70,9 @@ and says so plainly in Demo. See [Journal](#journal). An **Automation**
 window (View menu, profile menu, the Automation widget, Ctrl+Shift+A or
 Cmd+Shift+A) shows the engine's strategies, scheduled jobs, scan alerts and
 order audit once signed in, read only. See [Automation](#automation).
+A **Studio** window (View menu, profile menu, Ctrl+Shift+U or Cmd+Shift+U)
+installs and runs the pinned Unsloth Studio on this computer when asked. See
+[Studio](#studio).
 
 ## Demo only
 
@@ -443,6 +446,20 @@ that uses AI are cut.
   session ended, it says so and offers **Open System settings**. It shows
   nothing read, and never a made-up strategy, job or alert; Demo's examples
   stay in the Automation widget.
+
+## Studio
+
+A window of its own, opened from the View menu, the profile menu or
+Ctrl+Shift+U (Cmd+Shift+U on a Mac); Escape closes it. Its one tab for now,
+**Engine**, installs the pinned Unsloth Studio into `<workspace>/studio` on
+**Install**, starts it on `127.0.0.1:5120` on **Start**, keeps it running with
+`flinttrade_studio::watchdog`, stops the desk's own Studio on **Stop** or when
+the desk quits, and opens Studio's page in the browser while it runs. Each
+time Studio comes up the desk mints its two keys and keeps them in memory
+only. It places no order, never talks to the engine, binds nothing but this
+computer's own address and opens no tunnel. The output of the install and of
+Studio goes to `studio/install.log` and `studio/studio.log` in the workspace.
+[Desk Studio](../../docs/desk-studio.md) has the details.
 
 ## Practice
 

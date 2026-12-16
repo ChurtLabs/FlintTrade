@@ -4,8 +4,9 @@
 //! trading and tracking widgets; the utilities are listed as coming), made
 //! from ready-made templates or widget by widget, a Settings window, a
 //! Journal window, which reads the engine's trade journal once signed in,
-//! and an Automation window, which reads the engine's strategies, scheduled
-//! jobs and scan alerts once signed in. It ships its
+//! an Automation window, which reads the engine's strategies, scheduled
+//! jobs and scan alerts once signed in, and a Studio window, which installs
+//! and runs the pinned Unsloth Studio on this computer when asked. It ships its
 //! own typefaces, Barlow and Geist Mono (see `assets/fonts/FONTS.md`). The market is
 //! made up and orders are simulated in memory. Nothing here touches a
 //! network, a broker or FlintTrade's order path; there is no way to switch
@@ -63,6 +64,8 @@ mod sound;
 mod stats;
 mod straddle_view;
 mod strategy_view;
+mod studio;
+mod studio_window;
 mod top_bar;
 mod tray;
 mod video;
