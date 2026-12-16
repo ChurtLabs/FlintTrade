@@ -45,7 +45,7 @@ impl SystemForm {
 }
 
 impl SettingsView {
-    fn engine_link(&self, cx: &App) -> Entity<EngineLink> {
+    pub(super) fn engine_link(&self, cx: &App) -> Entity<EngineLink> {
         self.desk.read(cx).engine.clone()
     }
 

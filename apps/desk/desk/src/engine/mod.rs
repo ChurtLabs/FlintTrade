@@ -16,7 +16,8 @@
 //! - [`http`]: the loopback-only HTTP/1.1 transport.
 //! - [`client`]: the typed requests and what each answer means.
 //! - [`EngineLink`]: the state the System panel draws, shared by the desk.
-//!   Other screens read with its session through a [`Reader`].
+//!   Other screens (the Journal, Settings > Brokers) read with its session
+//!   through a [`Reader`].
 //!
 //! When the engine is not running the desk works as before: Demo never
 //! reads it.
