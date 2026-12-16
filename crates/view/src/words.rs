@@ -1702,7 +1702,7 @@ pub mod system {
     /// Sign-in is locked after wrong passwords.
     pub const ACCOUNT_LOCKED: &str = "Sign-in is locked after too many wrong tries";
     /// Under [`ACCOUNT_LOCKED`].
-    pub const ACCOUNT_LOCKED_DETAIL: &str = "Reset the password in FlintTrade to sign in again.";
+    pub const ACCOUNT_LOCKED_DETAIL: &str = "Unlock the account in FlintTrade, then sign in here.";
     /// Start-up is paused in the engine.
     pub const ENGINE_PAUSED: &str = "The engine has paused its start-up";
     /// Under [`ENGINE_PAUSED`].

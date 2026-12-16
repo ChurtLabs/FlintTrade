@@ -188,7 +188,9 @@ def main() -> None:
             raise SystemExit(f"setup failed: {created.status_code} {created.get_json()}")
         _record("auth_status", client.get("/v1/auth/status"))
 
-        refused = client.post("/v1/auth/login", json={"password": "not-the-phrase", "totp_code": ""}, headers=json_headers)
+        refused = client.post(
+            "/v1/auth/login", json={"password": "not-the-phrase", "totp_code": ""}, headers=json_headers
+        )
         _record("sign_in_refused", refused)
         signed = client.post("/v1/auth/login", json={"password": ACCOUNT_PHRASE, "totp_code": ""}, headers=json_headers)
         if signed.status_code != 200:
@@ -234,14 +236,27 @@ def main() -> None:
 
         audit = AuditLogger(str(work / "audit"))
         app.config["AUDIT"] = audit
-        audit.log_safety_check(layer="L2", verdict="ALLOW", symbol="NIFTY26DEC24000CE", exchange="NFO", strategy="manual")
+        audit.log_safety_check(
+            layer="L2", verdict="ALLOW", symbol="NIFTY26DEC24000CE", exchange="NFO", strategy="manual"
+        )
         audit.log_order_placed(
-            strategy="manual", symbol="NIFTY26DEC24000CE", exchange="NFO", action="BUY",
-            quantity="75", price="112.35", pricetype="LIMIT", product="NRML", orderid="ord-1",
+            strategy="manual",
+            symbol="NIFTY26DEC24000CE",
+            exchange="NFO",
+            action="BUY",
+            quantity="75",
+            price="112.35",
+            pricetype="LIMIT",
+            product="NRML",
+            orderid="ord-1",
         )
         audit.log_safety_check(
-            layer="L3", verdict="BLOCK", reason="Most open lots reached", symbol="BANKNIFTY26DEC52000PE",
-            exchange="NFO", strategy="manual",
+            layer="L3",
+            verdict="BLOCK",
+            reason="Most open lots reached",
+            symbol="BANKNIFTY26DEC52000PE",
+            exchange="NFO",
+            strategy="manual",
         )
         audit.log_kill_switch(activated=True, reason="Day loss limit")
         _record("audit_events", client.get(f"/v1/audit/events?limit=10&date={DAY}", headers=bearer))
