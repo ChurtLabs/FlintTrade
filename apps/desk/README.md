@@ -215,8 +215,11 @@ changes how or whether an order is sent.
 **Data and system**
 
 - **Data:** where each of the desk's own files is kept (see
-  [Where the settings live](#where-the-settings-live)), and the engine's
-  storage folders, history downloads, download list and tick capture.
+  [Where the settings live](#where-the-settings-live)), and, read from the
+  engine on this computer once signed in, its stores and disk, tick capture,
+  the local price store and the recorded datasets (see [Data](#data)).
+  Storage folders, dataset leases and history downloads stay in the terminal
+  for now.
 - **System:** the graphics adapter the desk is drawn with, and, read from the
   engine on this computer once signed in, the engine's health, order latency
   by broker, recent actions and today's order and safety audit (see
@@ -285,6 +288,34 @@ kept, merged or cut, and which writes stay in the terminal for now.
   account at all, and never a made-up one.
 - **Orders.** Nothing here sends, changes or cancels an order. Signing in to a
   broker does not open Live, and the section says so.
+
+### Data
+
+Settings > Data replaces the React terminal's Data settings page, its local
+data panel and the read half of its dataset controls, which are frozen and take
+fixes only. [Desk Data](../../docs/desk-data.md) lists every React feature as
+kept, merged or cut, and which writes stay in the terminal for now.
+
+- **Where it reads.** The engine on this computer, through the same link and
+  session as System: `GET /api/v1/health`, `/api/v1/data/ticks/status`,
+  `/v1/historify/bars/summary` and `/api/v1/data/datasets`, every 30 seconds
+  while the section is open and on **Refresh**. Nothing is written.
+- **What it shows.** Bars in the price store, ticks kept and recorded
+  histories, in Indian grouping; the engine's stores and disk, as System words
+  them; tick capture's state, its counts, the symbols it captures and each
+  fault in plain words; the local price store by bar length, with its first and
+  last bar; and each recorded history with its instrument, venue, bar length
+  and coverage (3 of 4 bars, 1 bar missing), then FlintTrade's own feeds, not
+  open yet.
+- **What stays in the terminal.** The fast and archive storage folders,
+  acquiring, reading and releasing a dataset, the download list, history
+  downloads, the expired option chains, and backups (Phase 10). The section
+  lists them so nobody looks for them here. The Bhavcopy fetch is cut.
+- **Without the engine.** In Demo, signed out, with the engine stopped or the
+  session ended, it says so and offers **Open System settings**. It shows no
+  figure at all: Demo keeps no market data.
+- **Orders.** Nothing here downloads, records or deletes data, or sends,
+  changes or cancels an order.
 
 ### Profile menu
 

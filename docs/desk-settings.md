@@ -94,10 +94,10 @@ four groups:
 | Practice | Virtual capital, reset, export and import, exit price feed | Keep | Practice, read only (waiting on the host) | Practice sandbox: kept |
 | AI and LLM | Providers, keys, sign-in, managed Ollama, models, skills | Merge | The Studio, not Settings | AI Centre, LLM providers, managed Ollama: Merge, Studio |
 | Telegram | Bot token, chat ID, test message | Cut | Not rebuilt; alerts come through the desk's notices | Telegram and webhooks: cut |
-| Data paths | Fast and archive storage folders | Keep | Data, read only (waiting on the host) | History downloads and store: Engine, with a small Data panel in Settings |
-| Data paths | Datasets and leases | Keep | The Data panel, Phase 7 (waiting on the host) | History downloads and store: Engine |
-| Data paths | Download watchlist, history downloads | Keep | Data, read only (waiting on the host) | History downloads and store: Engine |
-| Data paths | Tick capture and retention, Bhavcopy | Keep | Data, read only (waiting on the host) | Tick retention: Engine |
+| Data paths | Fast and archive storage folders | Keep | Data: still in the terminal for now (see [Desk Data](desk-data.md)); the engine's stores and disk are read from the engine | History downloads and store: Engine, with a small Data panel in Settings |
+| Data paths | Datasets and leases | Keep | Data, read from the engine: the recorded datasets and their coverage; leases stay in the terminal for now | History downloads and store: Engine |
+| Data paths | Download watchlist, history downloads | Keep | Still in the terminal: Historify waits on an owner decision (see [Desk Data](desk-data.md)) | History downloads and store: Engine |
+| Data paths | Tick capture and retention, Bhavcopy | Keep | Data, read from the engine: tick capture and the local price store; the Bhavcopy fetch is cut (see [Desk Data](desk-data.md)) | Tick retention: Engine |
 | Monitoring | Broker, storage, disk, memory, processor health | Merge | System, read only, read from the engine | Latency and observability: a small System panel |
 | Monitoring | Order latency by broker | Merge | System, read only, read from the engine | Latency and observability: a small System panel |
 | Monitoring | Traffic stats | Cut | Not rebuilt | Traffic-log and monitoring routes: cut |
@@ -133,8 +133,11 @@ control until the Rust host serves them:
   credential rotation. The accounts, their sign-in state, the brokers and the
   rate limits are no longer waiting: they are read from the engine once the desk
   is signed in (see [Desk Brokers](desk-brokers.md)).
-- Data: storage folders, history downloads, download list, tick capture and
-  retention.
+- Data: storage folders, dataset leases, the download list and history
+  downloads. Tick capture, the local price store, the recorded datasets and the
+  engine's stores and disk are no longer waiting: they are read from the engine
+  once the desk is signed in (see [Desk Data](desk-data.md)), and show as "Set
+  in the engine for now" until then.
 - System's engine health and order latency are no longer waiting: they are read
   from the engine once the desk is signed in, and show as "Set in the engine
   for now" until then.
