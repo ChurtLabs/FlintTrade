@@ -311,11 +311,15 @@ fn every_route_is_covered_and_scoped() {
         Route::TrainStart,
         Route::TrainStatus,
         Route::TrainStop,
+        Route::DesktopLogin,
+        Route::ApiKeys,
+        Route::CreateApiKey,
+        Route::RevokeApiKey,
     ];
     assert_eq!(covered, Route::ALL);
     for route in Route::ALL {
         match route.needs() {
-            None => assert_eq!(route, Route::Liveness),
+            None => assert!(route == Route::Liveness || route.is_owner(), "{route:?}"),
             Some(Access::Inference) => assert!(
                 !route.path().starts_with("/api/train") && route != Route::Load,
                 "{route:?}"
