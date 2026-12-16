@@ -50,6 +50,8 @@ mod pin;
 mod pnl_view;
 mod pomodoro;
 mod positions_view;
+mod practice;
+mod practice_view;
 mod quotes;
 mod safety_view;
 mod scan_view;

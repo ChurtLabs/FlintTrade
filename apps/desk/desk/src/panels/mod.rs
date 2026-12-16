@@ -44,7 +44,8 @@ use serde_json::Value;
 
 use crate::{
     basket::BasketStore, instrument::LinkBus, look::Appearance, market::Market,
-    order_gate::Account, video::VideoStore, watchlist::WatchStore, widgets::WidgetKind,
+    order_gate::Account, practice::PracticeDesk, video::VideoStore, watchlist::WatchStore,
+    widgets::WidgetKind,
 };
 
 /// What the options, tracking, utility and control widgets are built on.
@@ -66,6 +67,8 @@ pub struct WidgetHandles {
     pub basket: Entity<BasketStore>,
     /// Asks for the layout to be written.
     pub save: Entity<SaveRequest>,
+    /// The desk's mode and the engine's Practice account.
+    pub practice: Entity<PracticeDesk>,
 }
 
 /// The option chain, open interest, straddle, depth, positions, orders,

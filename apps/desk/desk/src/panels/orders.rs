@@ -61,7 +61,11 @@ impl OrdersPanel {
             filter: saved_filter(saved),
             view: OrdersView::default(),
             focus: cx.focus_handle(),
-            _subs: vec![on_account, on_look],
+            _subs: vec![
+                on_account,
+                on_look,
+                cx.observe(&h.practice, |_, _, cx| cx.notify()),
+            ],
         };
         panel.refresh(cx);
         panel
@@ -132,8 +136,8 @@ fn cell(text: impl Into<SharedString>, width: f32) -> Div {
     div().w(px(width)).flex_none().child(text.into())
 }
 
-impl Render for OrdersPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+impl OrdersPanel {
+    fn render_demo(&mut self, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let colours = self.h.appearance.read(cx).chart_colours();
         let numbers = numbers_family(cx);
@@ -262,6 +266,16 @@ impl Render for OrdersPanel {
                 .text_color(theme.muted_foreground)
                 .child(desk::ORDERS_DETAIL),
         )
+    }
+}
+
+impl Render for OrdersPanel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let practice = self.h.practice.clone();
+        if practice.read(cx).in_practice() {
+            return crate::practice_view::orders(practice.read(cx), cx);
+        }
+        self.render_demo(cx).into_any_element()
     }
 }
 

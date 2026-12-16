@@ -94,7 +94,12 @@ impl BasketPanel {
         Self {
             h: h.clone(),
             focus: cx.focus_handle(),
-            _subs: vec![on_tick, on_basket, on_look],
+            _subs: vec![
+                on_tick,
+                on_basket,
+                on_look,
+                cx.observe(&h.practice, |_, _, cx| cx.notify()),
+            ],
         }
     }
 
@@ -333,8 +338,8 @@ impl Panel for BasketPanel {
         Some(desk::WIDGET_BASKET.into())
     }
 }
-impl Render for BasketPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+impl BasketPanel {
+    fn render_demo(&mut self, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let basket = self.h.basket.read(cx).basket.clone();
         if basket.is_empty() {
@@ -473,6 +478,23 @@ impl Render for BasketPanel {
             .child(footer)
             .child(super::foot_note(desk::BASKET_DETAIL, cx))
             .into_any_element()
+    }
+}
+
+impl Render for BasketPanel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let practice = self.h.practice.read(cx).in_practice();
+        if practice {
+            return v_flex()
+                .size_full()
+                .child(crate::practice_view::banner(
+                    flinttrade_view::words::practice::DEMO_ONLY,
+                    cx,
+                ))
+                .child(div().flex_1().min_h_0().child(self.render_demo(cx)))
+                .into_any_element();
+        }
+        self.render_demo(cx).into_any_element()
     }
 }
 

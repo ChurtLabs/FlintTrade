@@ -3363,6 +3363,11 @@ pub fn minutes(count: u16) -> String {
 pub mod practice {
     /// The Mode chip's menu heading.
     pub const MODE_MENU: &str = "Mode";
+    /// The Mode chip's tooltip in Practice.
+    pub const CHIP_DETAIL: &str = "Practice: the Positions, Orders and Safety widgets read the \
+        engine's Practice account. Practice orders are not sent from the desk.";
+    /// A notice's heading when Practice could not be chosen.
+    pub const NOT_CHOSEN: &str = "Still in Demo";
     /// The Live item, which stays locked.
     pub const LIVE_LOCKED_ITEM: &str = "Live (locked)";
     /// Under the Mode menu: what the Live lock means here.
@@ -3371,7 +3376,7 @@ pub mod practice {
     // Why Practice cannot be chosen, or why the desk left it.
     /// Not signed in to the engine.
     pub const BLOCKED_SIGNED_OUT: &str =
-        "Sign in to the engine in Settings, System, to use Practice.";
+        "Sign in to the engine in Settings, under System, to use Practice.";
     /// Signed in, but the session's mode has not been read yet.
     pub const BLOCKED_NOT_READ: &str = "Checking the engine's mode. Try again in a moment.";
     /// The last reading of the session's mode is too old.

@@ -49,7 +49,9 @@ use crate::{
         coming::{self, ComingPanel},
         scalper::{self, ScalperPanel},
     },
-    pin, scan_view,
+    pin,
+    practice::PracticeDesk,
+    scan_view,
     settings::{self, Look, Prefs},
     settings_panel::Section,
     settings_window::SettingsView,
@@ -125,6 +127,9 @@ pub struct Desk {
     /// The link to the engine on this computer, which the System section
     /// reads. Signed out when the desk locks or quits.
     pub engine: Entity<EngineLink>,
+    /// The desk's mode (Demo or Practice) and the engine's Practice
+    /// account, read while in Practice.
+    pub practice: Entity<PracticeDesk>,
     /// Where the sounds are played.
     sound: Box<dyn SoundOut>,
     /// Whether the desk was locked when last looked at, to play the start
@@ -161,6 +166,12 @@ impl Desk {
     #[must_use]
     pub fn global(cx: &App) -> Entity<Self> {
         cx.global::<DeskHandle>().0.clone()
+    }
+
+    /// The running desk, if it has started.
+    #[must_use]
+    pub fn try_global(cx: &App) -> Option<Entity<Self>> {
+        cx.try_global::<DeskHandle>().map(|handle| handle.0.clone())
     }
 
     /// Starts the desk: the shared state, the shortcuts, the tray and the
@@ -233,6 +244,10 @@ impl Desk {
         let appearance = cx.new(|_| initial);
         let desk_lock = cx.new(|_| DeskLock::new(guard));
         let engine = cx.new(|cx| EngineLink::new(&prefs.engine_url, cx));
+        let practice = {
+            let engine = engine.clone();
+            cx.new(|cx| PracticeDesk::new(engine, cx))
+        };
         let stats = cx.new(|_| FrameStats::new(None));
         let save = cx.new(|_| SaveRequest);
         // A bench run keeps its notices in memory, so it writes nothing.
@@ -264,10 +279,11 @@ impl Desk {
             cx.observe(&market, move |this, market, cx| {
                 let day = day_of(&market, &account, cx);
                 this.set_day(day, cx);
-                // The MTM breaker watches every tick, not only orders.
-                let loss = order_gate::mtm(account.read(cx), market.read(cx));
+                // The MTM breaker watches every tick, not only orders; in
+                // Practice it watches the Practice account's MTM.
+                let loss = order_gate::current_mtm(this, cx);
                 if account.read(cx).halt().is_none()
-                    && order_gate::breached(loss, order_gate::MTM_LIMIT)
+                    && loss.is_some_and(|loss| order_gate::breached(loss, order_gate::MTM_LIMIT))
                 {
                     let main = this.main.as_ref().map(|(handle, _)| *handle);
                     cx.defer(move |cx| trip_breaker(main, cx));
@@ -363,6 +379,7 @@ impl Desk {
             opening_automation: false,
             settings_section: Section::FIRST,
             engine,
+            practice,
             tray: None,
             tray_shown: false,
             applied: initial,
@@ -731,6 +748,7 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
     let watch = d.watch.clone();
     let videos = d.videos.clone();
     let basket = d.basket.clone();
+    let practice = d.practice.clone();
     let (m, a, st, sv, acc, ln) = (
         d.market.clone(),
         d.appearance.clone(),
@@ -789,6 +807,7 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
         videos,
         basket,
         save: sv,
+        practice,
     };
     for kind in [
         WidgetKind::OptionChain,

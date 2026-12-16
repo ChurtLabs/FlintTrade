@@ -392,6 +392,7 @@ impl Workspace {
                     videos: d.videos.clone(),
                     basket: d.basket.clone(),
                     save: sv,
+                    practice: d.practice.clone(),
                 };
                 return built_widget(kind, &handles, None, link, cx);
             }
