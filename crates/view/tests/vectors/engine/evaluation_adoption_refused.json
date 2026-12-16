@@ -1,0 +1,28 @@
+{
+  "body": {
+    "data": {
+      "events": [
+        {
+          "protection_verified": true,
+          "reason": "Exact independent, prospective and role-specific qualification required",
+          "status": "refused",
+          "unresolved_exposure": false
+        }
+      ],
+      "id": "adopt-practice-signal-2",
+      "protection_verified": true,
+      "reason": "Exact independent, prospective and role-specific qualification required",
+      "request": {
+        "candidate": "nifty-signal-v4",
+        "expected_generation": 5,
+        "kind": "adopt",
+        "role": "signal",
+        "run_id": "practice-signal"
+      },
+      "status": "refused",
+      "unresolved_exposure": false
+    },
+    "status": "success"
+  },
+  "status": 200
+}

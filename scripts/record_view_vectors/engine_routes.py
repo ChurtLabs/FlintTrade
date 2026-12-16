@@ -21,7 +21,10 @@ routes' answers, the session's principal and the recorded histories' content
 hashes (which hash that principal), and, in the uploaded strategies, the path
 of each strategy's log. The automation routes read stand-ins for what a
 recording cannot start: running strategy processes and the in-process
-strategy runners.
+strategy runners. The evaluation routes read a real evidence store and a
+real adoption owner, kept with stand-ins for the grader, the run, the
+serving side, the grant and the qualification, and the evidence identities
+the stores mint are replaced by fixed ones.
 """
 
 from __future__ import annotations
@@ -33,7 +36,7 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -892,6 +895,223 @@ def _record_practice(app: Any, client: Any, bearer: dict[str, str], username: st
         _record("practice_positions", client.get("/v1/sandbox/positions", headers=bearer))
         _record("practice_orders", client.get("/v1/sandbox/orders", headers=bearer))
 
+# The Evaluation window's evidence. The stores mint random identities; each
+# is replaced after recording by a fixed one of the same shape.
+_EXPERIMENT_ID = "e" * 32
+_TRIAL_IDS = ("a" * 32, "b" * 32, "c" * 32)
+_UNKNOWN_ID = "d" * 32
+_SUITE_ID = "forward-suite-dec-2026"
+_ADOPTED = "adopt-practice-signal-1"
+_REFUSED = "adopt-practice-signal-2"
+_EVALUATOR = "independent-forward-v1"
+_CANDIDATE = "nifty-signal-v3"
+_INCUMBENT = "nifty-signal-v2"
+# The served model's identity, as the serving stand-in reports it.
+_SERVED = "sha256:" + "4c" * 32
+# A month after START: when the stand-in grant and qualification lapse.
+_VALID_UNTIL = START.timestamp() + 30 * 86_400
+_SCOPE = {
+    "principal_id": "recorder",
+    "environment": "paper",
+    "account_id": None,
+    "run_id": None,
+    "generation": 1,
+}
+# The backtest metrics a finished backtest trial keeps, as the backtest
+# route writes them: its stage, the metrics, never qualified.
+_BACKTEST_METRICS = {
+    "total_return": 12.4,
+    "cagr": 11.8,
+    "sharpe_ratio": 1.42,
+    "sortino_ratio": 1.97,
+    "max_drawdown": -6.3,
+    "win_rate": 54.2,
+    "profit_factor": 1.38,
+    "total_trades": 118,
+    "expectancy": 412.5,
+}
+
+
+def _forward_grader(_manifest: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str, float]:
+    """The stand-in independent grader: fixed measurements of the held-out rows."""
+    return {"sharpe_ratio": 1.08, "max_drawdown": -7.1, "rows": float(len(rows))}
+
+
+def _partition(prefix: str, days: tuple[str, ...]) -> list[dict[str, Any]]:
+    return [
+        {"id": f"{prefix}-{i}", "group": f"{prefix}-{day}", "as_of": f"{day}T15:00:00+05:30"}
+        for i, day in enumerate(days)
+    ]
+
+
+def _record_evaluation(app: Any, client: Any, bearer: dict[str, str]) -> None:
+    """The Evaluation window's reads.
+
+    The decision model's state comes from the ping, as the terminal's chip
+    reads it. One candidate model's experiment is kept in a real evidence
+    store: a backtest trial, a trial graded on a frozen, held-out forward
+    window by an independent grader, and a trial that never finished. Two
+    adoptions are kept by the real adoption owner with stand-ins for the run,
+    the serving side, the grant and the qualification: one bound for
+    Practice, one refused. The model-control guard's run authority is a
+    stand-in that lets the recorder's session read; the routes and stores
+    are the real ones.
+    """
+    from dataclasses import replace as replaced  # noqa: PLC0415
+
+    from flinttrade_core.artifact_activation import ArtifactActivation, RunState  # noqa: PLC0415
+    from flinttrade_core.evaluation import EvaluationStore  # noqa: PLC0415
+    from flinttrade_engine.laya import DecisionStatus, process_laya  # noqa: PLC0415
+
+    engine = process_laya()
+    with (
+        patch("flinttrade_core.health_routes._reconcile_laya_for_desk", lambda: None),
+        patch("flinttrade_core.health_routes.datetime", _frozen_datetime(_Clock())),
+    ):
+        _record("evaluation_ping", client.get("/api/v1/ping", headers=bearer))
+        for name, practice, live, qualified in (
+            ("evaluation_ping_practice", DecisionStatus.READY, DecisionStatus.DOWN, False),
+            ("evaluation_ping_qualified", DecisionStatus.READY, DecisionStatus.READY, True),
+        ):
+            with (
+                patch.object(engine, "desk_heartbeat", lambda p=practice, l=live, q=qualified: (p, l, q)),
+                patch.object(engine, "runtime_reason", lambda: (None, 8000)),
+            ):
+                _record(name, client.get("/api/v1/ping", headers=bearer))
+
+    # The evidence store, with the stand-in grader.
+    work = Path(tempfile.mkdtemp(prefix="evaluation-"))
+    store = EvaluationStore(work / "evidence.sqlite", graders={_EVALUATOR: _forward_grader})
+    app.config["EVALUATION_STORE"] = store
+    app.config["DATA_SCOPE_RESOLVER"] = lambda: dict(_SCOPE)
+    manifest = {
+        "schema_version": 1,
+        "producer": "training",
+        "role": "signal",
+        "data": {"digest": "1d" * 32, "source": "history", "provenance_status": "qualified", "scope": dict(_SCOPE)},
+        "strategy": {"name": "NIFTY 5m signal", "source_digest": "2e" * 32},
+        "config": {"interval": "5m", "lookahead": 5, "initial_capital": 1000000.0},
+        "model": _CANDIDATE,
+        "skill": "none",
+        "training_job": "train-nifty-signal-3",
+        "evaluator": _EVALUATOR,
+    }
+    experiment = store.create(manifest)
+    backtest, forward, unfinished = (store.begin(experiment) for _ in range(3))
+    store.finish(
+        backtest,
+        status="completed",
+        evidence={"stage": "metrics", "metrics": _BACKTEST_METRICS, "qualified": False, "nonfinite_metrics": []},
+    )
+    store.freeze(
+        _SUITE_ID,
+        {
+            "development": _partition("dev", ("2026-09-01", "2026-09-02")),
+            "calibration": _partition("cal", ("2026-10-01", "2026-10-02")),
+            "final": _partition("fin", ("2026-11-02", "2026-11-03", "2026-11-04")),
+        },
+        evaluator=_EVALUATOR,
+        policy={"thresholds": {"sharpe_ratio": {"min": 0.8}, "max_drawdown": {"min": -10.0}}, "budgets": {"max_trials": 3}},
+    )
+    store.score_final(_SUITE_ID, forward, prospective={"candidate": manifest, "receipt": "forward-receipt-1"})
+    ids = {experiment: _EXPERIMENT_ID, backtest: _TRIAL_IDS[0], forward: _TRIAL_IDS[1], unfinished: _TRIAL_IDS[2]}
+    services = app.config["MODEL_RUN_SERVICES"]
+    with patch.object(services, "authorise", lambda *_a, **_k: None):
+        _record("evaluation_experiment", client.get(f"/api/v1/backtest/experiments/{experiment}", headers=bearer), replace=ids)
+        for trial, name in ((backtest, "backtest"), (forward, "forward"), (unfinished, "unfinished")):
+            _record(
+                f"evaluation_trial_{name}",
+                client.get(f"/api/v1/backtest/trials/{trial}", headers=bearer),
+                replace=ids,
+            )
+        _record("evaluation_experiment_unknown", client.get(f"/api/v1/backtest/experiments/{_UNKNOWN_ID}", headers=bearer))
+        # Another data scope: the session may not read this history.
+        app.config["DATA_SCOPE_RESOLVER"] = lambda: {**_SCOPE, "generation": 2}
+        _record(
+            "evaluation_experiment_refused",
+            client.get(f"/api/v1/backtest/experiments/{experiment}", headers=bearer),
+            replace=ids,
+        )
+        app.config["DATA_SCOPE_RESOLVER"] = lambda: dict(_SCOPE)
+
+        # The adoption owner, over stand-ins for the run and the serving side.
+        state = RunState(
+            run_id="practice-signal",
+            role="signal",
+            account="practice",
+            environment="paper",
+            generation=4,
+            config_generation=2,
+            risk_fingerprint="3f" * 32,
+            frontier="fills:12",
+            protection_id="protection-1",
+            protection_verified=True,
+            binding=_INCUMBENT,
+            entries_armed=False,
+        )
+        runs = SimpleNamespace(state=state)
+        runs.snapshot = lambda _run, _role: runs.state
+        runs.fence = lambda _run, _role: nullcontext()
+        runs.pause_entries = lambda _run, _role: None
+
+        def bind(candidate: str, before: Any) -> None:
+            runs.state = replaced(before, binding=candidate, generation=before.generation + 1)
+
+        runs.bind = bind
+        serving = SimpleNamespace(staging_preserves_incumbent=True)
+        serving.stage = lambda candidate, _state: candidate
+        serving.identity = lambda _handle: _SERVED
+        serving.commit = lambda _handle, _run, _role: None
+        serving.current = lambda _run, _role: _SERVED
+        grant = {
+            "id": "grant-1",
+            "generation": 1,
+            "valid_until": _VALID_UNTIL,
+            "operation": "planned-adoption",
+            "identity_scope": "practice-signal-scope",
+            "run_id": state.run_id,
+            "role": state.role,
+            "account": state.account,
+            "environment": state.environment,
+            "risk_fingerprint": state.risk_fingerprint,
+        }
+
+        def qualification(candidate: str) -> dict[str, Any]:
+            return {
+                "candidate": candidate,
+                "role": "signal",
+                "qualified": candidate == _CANDIDATE,
+                "independent": True,
+                "policy": "forward-v1",
+                "prospective": _TRIAL_IDS[1],
+                "identity": _SERVED,
+                "receipt": "forward-receipt-1",
+                "identity_scope": "practice-signal-scope",
+                "valid_until": _VALID_UNTIL,
+            }
+
+        adoptions = ArtifactActivation(
+            work / "adoptions.sqlite",
+            runs=runs,
+            serving=serving,
+            authority=lambda _state, _candidate: dict(grant),
+            qualification=qualification,
+            clock=START.timestamp,
+        )
+        adoptions.adopt(_ADOPTED, run_id=state.run_id, role="signal", candidate=_CANDIDATE, expected_generation=4)
+        adoptions.adopt(
+            _REFUSED, run_id=state.run_id, role="signal", candidate="nifty-signal-v4", expected_generation=5
+        )
+        owner = app.config.get("ARTIFACT_ACTIVATION")
+        app.config["ARTIFACT_ACTIVATION"] = adoptions
+        _record("evaluation_adoption", client.get(f"/api/v1/backtest/adoptions/{_ADOPTED}", headers=bearer))
+        _record("evaluation_adoption_refused", client.get(f"/api/v1/backtest/adoptions/{_REFUSED}", headers=bearer))
+        _record("evaluation_adoption_unknown", client.get("/api/v1/backtest/adoptions/adopt-unknown", headers=bearer))
+        app.config["ARTIFACT_ACTIVATION"] = None
+        _record("evaluation_adoption_off", client.get(f"/api/v1/backtest/adoptions/{_ADOPTED}", headers=bearer))
+        app.config["ARTIFACT_ACTIVATION"] = owner
+    shutil.rmtree(work, ignore_errors=True)
+
 
 def main() -> None:
     work = Path(tempfile.mkdtemp(prefix="engine-routes-"))
@@ -1014,6 +1234,7 @@ def main() -> None:
         _record_data(app, client, bearer, service)
         _record_automation(app, client, bearer, frozen, work)
         _record_practice(app, client, bearer, ACCOUNT_NAME)
+        _record_evaluation(app, client, bearer)
 
         _record("sign_out", client.post("/v1/auth/logout", json={}, headers={**json_headers, **bearer}))
         _record("session_ended", client.get("/api/v1/health", headers=bearer))

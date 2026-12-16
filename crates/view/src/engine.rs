@@ -32,6 +32,13 @@
 //! scheduled jobs and the scan alerts. Nothing here starts, stops, pauses,
 //! arms or changes any of them. An uploaded strategy's process id and log
 //! path are not read.
+//!
+//! The evaluation routes ([`Ping`], [`Experiment`], [`Trial`], [`Adoption`])
+//! are read only: the decision model's state and whether a Live
+//! qualification record exists, then a model run, its trials and an
+//! adoption, each by its exact id, because the engine keeps no list of
+//! them. Nothing here trains, grades, qualifies or adopts. Digests, the
+//! data scope's principal, grants and protection ids are not read.
 
 use std::collections::BTreeMap;
 
@@ -137,6 +144,23 @@ pub mod route {
     /// above.
     pub const PRACTICE_ORDERS: &str = "/v1/sandbox/orders";
 
+    /// The engine's liveness with the decision model's state: Practice and
+    /// Live, why it is not ready, and whether a Live qualification record
+    /// exists. Public. Starts and changes nothing.
+    pub const PING: &str = "/api/v1/ping";
+    /// One model run's record and its trials, read by its exact id. The
+    /// engine keeps no list. Needs a session that owns the run's data scope:
+    /// 403 otherwise, 400 for an id it does not hold.
+    pub const EXPERIMENTS: &str = "/api/v1/backtest/experiments";
+    /// One trial of a model run, read by its exact id: a backtest's metrics
+    /// or a graded forward test. 403 and 400 as [`EXPERIMENTS`].
+    pub const TRIALS: &str = "/api/v1/backtest/trials";
+    /// One adoption of a model into a run, read by its exact id: what was
+    /// asked, the qualification it rested on and what the run was bound to.
+    /// Needs a session; 404 for an id it does not hold, 503 when the engine
+    /// runs no adoption owner. Adopts nothing.
+    pub const ADOPTIONS: &str = "/api/v1/backtest/adoptions";
+
     /// [`JOURNAL_FILLS`] for the IST days `start` to `end`, both included,
     /// for one strategy when given, at most [`JOURNAL_LIMIT`] fills.
     #[must_use]
@@ -171,6 +195,24 @@ pub mod route {
             "{AUDIT_EVENTS}?date={}&limit={AUDIT_PAGE}&offset={offset}",
             iso_date(day)
         )
+    }
+
+    /// [`EXPERIMENTS`] for one model run.
+    #[must_use]
+    pub fn experiment(id: &str) -> String {
+        format!("{EXPERIMENTS}/{}", query_text(id))
+    }
+
+    /// [`TRIALS`] for one trial.
+    #[must_use]
+    pub fn trial(id: &str) -> String {
+        format!("{TRIALS}/{}", query_text(id))
+    }
+
+    /// [`ADOPTIONS`] for one adoption.
+    #[must_use]
+    pub fn adoption(id: &str) -> String {
+        format!("{ADOPTIONS}/{}", query_text(id))
     }
 
     /// [`JOURNAL_NOTE`] for one IST day.
@@ -1562,4 +1604,219 @@ pub struct PracticeOrder {
     pub avg_fill_px: Option<f64>,
     /// When it was placed (RFC 3339, UTC).
     pub created_at: String,
+}
+
+/// [`route::PING`]'s answer: a bare document, not an [`Answer`]. The
+/// download counters and the Ollama route's fields are not read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ping {
+    /// `ok` while the process answers.
+    pub status: String,
+    /// When the engine answered (RFC 3339, IST).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timestamp: Option<String>,
+    /// The Live-facing decision model: `ready`, `degraded` or `down`.
+    pub decision_model: String,
+    /// The Practice decision model, the same three words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_model_practice: Option<String>,
+    /// Whether a Live qualification record exists for the model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_model_live_qualified: Option<bool>,
+    /// Why the decision model is not ready, as a code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_model_reason: Option<String>,
+}
+
+/// [`route::EXPERIMENTS`]'s data: one model run.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Experiment {
+    /// The run's id.
+    pub id: String,
+    /// What was run, on which data, graded by whom.
+    pub manifest: ExperimentManifest,
+    /// Its trials' ids, oldest first.
+    #[serde(default)]
+    pub trials: Vec<String>,
+}
+
+/// What a model run ran. Its config, digests and the data scope are not
+/// read.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExperimentManifest {
+    /// What made the run: `training`, `backtest` and others.
+    pub producer: String,
+    /// The model's role: `signal` and others.
+    pub role: String,
+    /// The model the run is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The training job that made the model, when one did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub training_job: Option<String>,
+    /// Who grades the forward test.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evaluator: Option<String>,
+    /// The strategy the model serves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strategy: Option<ExperimentStrategy>,
+    /// The data it ran on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<ExperimentData>,
+}
+
+/// The strategy in an [`ExperimentManifest`]; its source digest is not
+/// read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExperimentStrategy {
+    /// Its name.
+    pub name: String,
+}
+
+/// The data in an [`ExperimentManifest`]; its digest and scope are not
+/// read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExperimentData {
+    /// Where it came from: `history` and others.
+    pub source: String,
+    /// Whether its provenance qualifies: `qualified` and others.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance_status: Option<String>,
+}
+
+/// [`route::TRIALS`]'s data: one trial of a model run.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Trial {
+    /// The trial's id.
+    pub id: String,
+    /// The model run it belongs to.
+    pub experiment_id: String,
+    /// `completed`, `partial`, `failed`, `cancelled` or `unknown`.
+    pub status: String,
+    /// What it found.
+    #[serde(default)]
+    pub evidence: TrialEvidence,
+}
+
+/// A trial's evidence: a backtest's metrics (`stage` is `metrics`), a graded
+/// forward test on the held-out window (`suite` is named), or why there is
+/// none. The candidate's manifest repeated inside is not read.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct TrialEvidence {
+    /// `metrics` for a backtest's figures.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage: Option<String>,
+    /// The figures, by name, as the engine sent each number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metrics: Option<BTreeMap<String, serde_json::Number>>,
+    /// Whether the evidence qualifies the model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualified: Option<bool>,
+    /// The frozen suite a forward test was graded on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suite: Option<String>,
+    /// The figures the engine could not read as numbers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nonfinite_metrics: Option<Vec<String>>,
+    /// The forward test's receipt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prospective: Option<Prospective>,
+    /// Why there is no evidence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// The receipt of a graded forward test; the candidate inside is not read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Prospective {
+    /// The grader's receipt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipt: Option<String>,
+}
+
+/// [`route::ADOPTIONS`]'s data: one adoption and where it ended. The grant
+/// and the event history are not read.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Adoption {
+    /// The adoption's id.
+    pub id: String,
+    /// What was asked.
+    pub request: AdoptionRequest,
+    /// `completed`, `refused`, `failed`, `unknown` and others.
+    pub status: String,
+    /// The last step it reached, such as `verified`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<String>,
+    /// Why it was refused or failed, in the engine's English.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// The qualification it rested on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualification: Option<Qualification>,
+    /// The run before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prior: Option<RunState>,
+    /// The run after, once bound.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bound: Option<RunState>,
+}
+
+/// What an [`Adoption`] asked for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdoptionRequest {
+    /// The run to bind.
+    pub run_id: String,
+    /// The model's role.
+    pub role: String,
+    /// The model to bind.
+    pub candidate: String,
+    /// `adopt` or `rollback`.
+    pub kind: String,
+    /// The run's generation it expected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_generation: Option<i64>,
+}
+
+/// The qualification an [`Adoption`] rested on. Its identities are not
+/// read.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Qualification {
+    /// The model it qualifies.
+    pub candidate: String,
+    /// For which role.
+    pub role: String,
+    /// Whether it qualifies.
+    pub qualified: bool,
+    /// Whether an independent grader made it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub independent: Option<bool>,
+    /// The policy it was graded against.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy: Option<String>,
+    /// The grader's receipt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipt: Option<String>,
+    /// When it stops counting (seconds since the Unix epoch).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub valid_until: Option<f64>,
+}
+
+/// A run's state around an [`Adoption`]. Its risk fingerprint, frontier
+/// and protection id are not read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunState {
+    /// The run.
+    pub run_id: String,
+    /// The model's role.
+    pub role: String,
+    /// `paper` for Practice, `live` for Live.
+    pub environment: String,
+    /// The run's generation.
+    pub generation: i64,
+    /// The model bound to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binding: Option<String>,
+    /// Whether it may enter new positions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entries_armed: Option<bool>,
 }
