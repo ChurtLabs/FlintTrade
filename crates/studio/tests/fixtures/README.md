@@ -1,0 +1,24 @@
+# Studio contract fixtures
+
+These answers are written by hand from the response models and route code of
+Unsloth at the pinned commit (`pin::UNSLOTH_COMMIT`, release 2026.10.2), not
+recorded from a running Studio. Ids, times, model names and figures are made
+up; the field names, types and fixed texts follow the source:
+
+| Fixture | Source at the pinned commit |
+| --- | --- |
+| `liveness.json` | `studio/backend/main.py`, `GET /api/liveness` |
+| `liveness_other.json` | another program on the port (not Studio) |
+| `health.json` | `studio/backend/main.py`, `GET /api/health` |
+| `models.json` | `studio/backend/routes/inference.py`, `GET /models` under `/v1` |
+| `chat_completion.json` | `studio/backend/models/inference.py`, `ChatCompletion` |
+| `chat_stream.txt` | `ChatCompletionChunk` frames and the `data: [DONE]` end |
+| `load.json` | `LoadResponse` |
+| `inference_status.json` | `InferenceStatusResponse` |
+| `train_start.json`, `train_start_refused.json` | `studio/backend/models/training.py`, `TrainingJobResponse`, with the messages `studio/backend/routes/training.py` sends |
+| `train_status.json` | `TrainingStatus` |
+| `error_unauthorized.json`, `error_validation.json` | FastAPI's `{"detail": ...}` error bodies |
+
+When the pin moves, check each fixture against the new source in the same
+change. A recording from a live Studio replaces these once FlintTrade
+installs it on a test machine.
