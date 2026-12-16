@@ -3550,6 +3550,17 @@ pub mod studio {
     pub const INSTALL_LOG: &str = "Install log";
     /// Studio's own log.
     pub const STUDIO_LOG: &str = "Studio log";
+    /// Whether the packages are hash-checked.
+    pub const PACKAGES: &str = "Packages";
+    /// Hash-checked against the lock.
+    pub const PACKAGES_LOCKED: &str = "Hash-checked against FlintTrade's lock";
+    /// The training profile has no lock.
+    pub const PACKAGES_TRAINING: &str = "Not hash-checked: the training profile has no lock yet";
+    /// This computer has no lock.
+    pub const PACKAGES_PLATFORM: &str = "Not hash-checked: no lock for this computer yet";
+    /// Under a profile or computer with no lock.
+    pub const PACKAGES_NOT_LOCKED_DETAIL: &str = "Unsloth's own installer chooses the package \
+        versions, as upstream ships it.";
 
     // Installed or not.
     /// Not installed.
@@ -3569,6 +3580,11 @@ pub mod studio {
     pub const STEP_VERIFY: &str = "Checking the version";
     /// Running Unsloth's installer.
     pub const STEP_INSTALL: &str = "Running Unsloth's installer (this can take a while)";
+    /// Reinstalling every package from FlintTrade's lock.
+    pub const STEP_HASH_INSTALL: &str =
+        "Reinstalling every package from FlintTrade's lock, with its hashes checked";
+    /// Comparing the installed packages with the lock.
+    pub const STEP_CHECK_LOCK: &str = "Checking the installed packages against FlintTrade's lock";
     /// Under a running step.
     pub const INSTALLING_DETAIL: &str = "The install log shows its progress.";
 
@@ -3584,6 +3600,8 @@ pub mod studio {
     pub const STEP_FAILED: &str = "The install stopped at a step";
     /// The checkout is another version.
     pub const WRONG_COMMIT: &str = "The downloaded source is not the pinned version";
+    /// The installed packages are not the lock's.
+    pub const LOCK_MISMATCH: &str = "The installed packages differ from FlintTrade's lock";
     /// Under an install fault.
     pub const FAULT_DETAIL: &str = "The install log has the detail. Nothing was started.";
 
@@ -6249,6 +6267,7 @@ mod tests {
             s::NO_WORKSPACE_DETAIL,
             s::INSTALLING_DETAIL,
             s::FAULT_DETAIL,
+            s::PACKAGES_NOT_LOCKED_DETAIL,
             s::GAVE_UP_DETAIL,
             s::PORT_TAKEN_DETAIL,
             s::NEEDS_INSTALL,
@@ -6293,11 +6312,18 @@ mod tests {
             s::STEP_CHECK_OUT,
             s::STEP_VERIFY,
             s::STEP_INSTALL,
+            s::STEP_HASH_INSTALL,
+            s::STEP_CHECK_LOCK,
             s::REFUSED_WINDOWS,
             s::REFUSED_FOLDER,
             s::COULD_NOT_START,
             s::STEP_FAILED,
             s::WRONG_COMMIT,
+            s::LOCK_MISMATCH,
+            s::PACKAGES,
+            s::PACKAGES_LOCKED,
+            s::PACKAGES_TRAINING,
+            s::PACKAGES_PLATFORM,
             s::OFF,
             s::LAUNCHING,
             s::STARTING,

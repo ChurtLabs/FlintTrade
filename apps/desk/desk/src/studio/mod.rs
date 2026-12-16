@@ -231,6 +231,11 @@ impl StudioRunner {
                 Profile::ChatOnly => view::Profile::Chat,
                 Profile::Training => view::Profile::Training,
             },
+            packages: install::view_packages(flinttrade_studio::install::hash_check(
+                self.profile,
+                install::this_system(),
+                install::this_arch(),
+            )),
             version: UNSLOTH_VERSION.to_owned(),
             commit: UNSLOTH_COMMIT.to_owned(),
             engine: self.driver.engine(),
@@ -260,7 +265,13 @@ impl StudioRunner {
         logbook::note("studio: installing the pinned version");
         let job = cx.background_executor().spawn(async move {
             let exec = install::ProcessExec::new(places.install_log.clone());
-            install::install(&plan, install::this_system(), exec, current)
+            install::install(
+                &plan,
+                install::this_system(),
+                install::this_arch(),
+                exec,
+                current,
+            )
         });
         cx.spawn(async move |this, cx| {
             let result = job.await;

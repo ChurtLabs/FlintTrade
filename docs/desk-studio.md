@@ -19,9 +19,10 @@ step, and its training form by the Train step: fixes only, as the
 [Assistant](#assistant) and [Train](#train) sections list.
 
 The Engine tab shows whether Studio is installed, the pinned version
-(2026.10.2 with its short commit), the install profile, the engine's state,
-restarts in the last 30 minutes, its address, whether the desk holds its keys,
-and the paths of the Studio folder and its two logs.
+(2026.10.2 with its short commit), the install profile, whether its packages
+are hash-checked against FlintTrade's lock, the engine's state, restarts in
+the last 30 minutes, its address, whether the desk holds its keys, and the
+paths of the Studio folder and its two logs.
 
 ## What it runs
 
@@ -37,6 +38,21 @@ Nothing starts until the user presses a button.
   anything runs, since the pinned installer cannot be held to one version
   there. The desk opened without a workspace (the bench) has nowhere to
   install and says so.
+- **The hashed lock.** For **Chat and models** on Linux x86-64 and on Apple
+  Silicon, the install is held to FlintTrade's own lock
+  (`crates/studio/locks`, see its README): Unsloth's installer runs with
+  `UV_EXCLUDE_NEWER` set to the lock's date, then the desk writes the lock to
+  `studio/home/flinttrade/studio-lock.txt` and reinstalls every locked
+  package with `uv pip install --require-hashes --no-deps --reinstall`, with a
+  uv cache of its own in `studio/home/flinttrade/uv-cache`, and finally
+  compares `uv pip freeze` with the lock. A package missing, extra or at
+  another version stops the install, and the install log lists what differs.
+  The Packages line says "Hash-checked against FlintTrade's lock". The
+  training profile, Linux on Arm and Intel Macs have no lock yet: there the
+  install is Unsloth's installer alone, as before, and the Packages line says
+  "Not hash-checked" and why. Upstream pins only minimum versions for much of
+  the stack and publishes no hashes, which is why the lock is FlintTrade's
+  own.
 - **Start** first checks whether anything already answers on
   `127.0.0.1:5120`. If something does, the desk starts nothing, stops nothing
   and says another program has the address. Otherwise it runs
