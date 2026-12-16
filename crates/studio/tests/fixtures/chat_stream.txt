@@ -1,0 +1,8 @@
+data: {"id":"chatcmpl-1a2b3c4d5e6f","object":"chat.completion.chunk","created":1765879200,"model":"unsloth/Qwen3-4B-Instruct-2507-GGUF","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null,"logprobs":null}]}
+
+data: {"id":"chatcmpl-1a2b3c4d5e6f","object":"chat.completion.chunk","created":1765879200,"model":"unsloth/Qwen3-4B-Instruct-2507-GGUF","choices":[{"index":0,"delta":{"content":"The 24,000 call "},"finish_reason":null,"logprobs":null}]}
+
+data: {"id":"chatcmpl-1a2b3c4d5e6f","object":"chat.completion.chunk","created":1765879200,"model":"unsloth/Qwen3-4B-Instruct-2507-GGUF","choices":[{"index":0,"delta":{"content":"has the most open interest."},"finish_reason":"stop","logprobs":null}],"usage":{"prompt_tokens":41,"completion_tokens":11,"total_tokens":52}}
+
+data: [DONE]
+
