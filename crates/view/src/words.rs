@@ -2859,6 +2859,430 @@ pub mod data {
     }
 }
 
+/// The Automation window: the strategies, scheduled jobs and scan alerts the
+/// engine keeps, and the day's order audit.
+pub mod automation {
+    use crate::en_in;
+
+    /// The window's title, menu item and widget button.
+    pub const TITLE: &str = "Automation";
+    /// Opens the window.
+    pub const OPEN: &str = "Open Automation";
+
+    // Why there is nothing to show.
+    /// The heading when the engine is not signed in, Demo included.
+    pub const NEEDS_ENGINE: &str = "Automation needs a sign-in to the engine";
+    /// Under [`NEEDS_ENGINE`].
+    pub const NEEDS_ENGINE_DETAIL: &str = "This window shows the strategies, scheduled jobs \
+        and scan alerts the engine keeps, and the day's order audit. Sign in to the engine in \
+        Settings, under System, to read them. In Demo, the Automation widget keeps its own \
+        example jobs and scan alerts.";
+    /// Opens Settings at System.
+    pub const OPEN_SYSTEM: &str = "Open System settings";
+    /// The engine stopped answering.
+    pub const NOT_RUNNING: &str = "The engine is not running";
+    /// Under [`NOT_RUNNING`].
+    pub const NOT_RUNNING_DETAIL: &str = "Start FlintTrade on this computer, then sign in \
+        again in Settings, under System.";
+    /// The session ran out.
+    pub const SESSION_ENDED: &str = "The engine session ended";
+    /// Under [`SESSION_ENDED`].
+    pub const SESSION_ENDED_DETAIL: &str = "Sign in again in Settings, under System, to read \
+        the engine's automation.";
+    /// While reading.
+    pub const READING: &str = "Reading the engine's automation";
+    /// Reads again.
+    pub const REFRESH: &str = "Refresh";
+    /// The engine answered something the desk cannot read.
+    pub const UNREADABLE: &str = "This part could not be read. The desk log has the detail.";
+    /// The session may not read a part.
+    pub const NOT_ALLOWED: &str = "This engine session may not read this part.";
+    /// The engine has not opened a part, or could not read it.
+    pub const NOT_OPEN: &str = "The engine could not read this part just now. Try again in \
+        a moment.";
+    /// Above everything.
+    pub const READ_ONLY_NOTE: &str = "Read only. Nothing here starts, stops, pauses or \
+        changes a strategy, a job or an alert, and nothing here sends an order.";
+
+    // The tabs.
+    /// The strategies tab.
+    pub const STRATEGIES: &str = "Strategies";
+    /// The scheduled jobs tab.
+    pub const SCHEDULES: &str = "Schedules";
+    /// The scan alerts tab.
+    pub const SCAN_ALERTS: &str = "Scan alerts";
+    /// The order audit tab.
+    pub const EXECUTION_LOG: &str = "Execution log";
+
+    // The figures.
+    /// A tile: uploaded strategies running.
+    pub const TILE_RUNNING: &str = "Strategies running";
+    /// A tile: uploaded strategies stopped by a fault.
+    pub const TILE_CRASHED: &str = "Stopped by a fault";
+    /// A tile: jobs on their schedule.
+    pub const TILE_JOBS: &str = "Jobs on schedule";
+    /// A tile: scan alerts switched on.
+    pub const TILE_ALERTS: &str = "Scan alerts on";
+
+    // Uploaded strategies.
+    /// The heading over the uploaded strategies.
+    pub const UPLOADED_HEADING: &str = "Uploaded strategies";
+    /// Under the heading.
+    pub const UPLOADED_DETAIL: &str = "Python strategies uploaded to the engine, each run in \
+        its own process. Uploading, starting and stopping stay in the FlintTrade terminal.";
+    /// No strategy uploaded.
+    pub const NO_UPLOADED: &str = "No strategy has been uploaded yet.";
+    /// A process: not running.
+    pub const STOPPED: &str = "Stopped";
+    /// A process: running.
+    pub const RUNNING: &str = "Running";
+    /// A process: ended with a fault.
+    pub const CRASHED: &str = "Crashed";
+    /// A process the runner could not read.
+    pub const UNREADABLE_PROCESS: &str = "Not readable";
+    /// A state the desk does not know.
+    pub const NOT_KNOWN: &str = "Not known";
+    /// Why: never started, or stopped by the operator.
+    pub const REASON_IDLE: &str = "Not running.";
+    /// Why: its first process ended, others still run.
+    pub const REASON_LEADER_EXITED: &str = "Its first process ended while others it started \
+        still run.";
+    /// Why: its process tree could not be read.
+    pub const REASON_TREE_UNREADABLE: &str = "The engine could not read its processes. Check \
+        this computer before starting it again.";
+    /// Why: it ended on its own without a fault.
+    pub const REASON_EXIT_CLEAN: &str = "It ended on its own.";
+    /// Why: it ended and how is not known.
+    pub const REASON_EXIT_MISSING: &str = "It ended; how is not known.";
+    /// Why: its clean-up could not be proven.
+    pub const REASON_CLEANUP_UNPROVEN: &str = "The engine could not prove its processes were \
+        cleaned up.";
+    /// Shows a strategy's log.
+    pub const SHOW_LOG: &str = "Show log";
+    /// Hides it.
+    pub const HIDE_LOG: &str = "Hide log";
+    /// While a log is read.
+    pub const READING_LOG: &str = "Reading the log";
+    /// An empty log.
+    pub const LOG_EMPTY: &str = "Nothing in its log yet.";
+    /// A log the engine no longer holds.
+    pub const LOG_GONE: &str = "The engine no longer holds this strategy.";
+    /// A log line's level: information.
+    pub const LEVEL_INFO: &str = "Info";
+    /// A log line's level: a warning.
+    pub const LEVEL_WARNING: &str = "Warning";
+    /// A log line's level: an error.
+    pub const LEVEL_ERROR: &str = "Error";
+    /// A log line's level: detail for debugging.
+    pub const LEVEL_DEBUG: &str = "Debug";
+
+    // In-process runners.
+    /// The heading over the runners.
+    pub const RUNNERS_HEADING: &str = "Strategy monitor";
+    /// Under the heading.
+    pub const RUNNERS_DETAIL: &str = "Strategies running inside the engine on live ticks, \
+        with the ticks each has processed.";
+    /// No runner.
+    pub const NO_RUNNERS: &str = "No strategy is running inside the engine.";
+    /// A lifecycle: taking ticks.
+    pub const ACTIVE: &str = "Active";
+    /// A lifecycle: held.
+    pub const PAUSED: &str = "Paused";
+    /// A lifecycle: stopped by a fault.
+    pub const FAULT: &str = "Stopped by a fault";
+    /// A runner set aside after a fault.
+    pub const QUARANTINED: &str = "Set aside after a fault the engine could not clean up.";
+
+    // Scheduled jobs.
+    /// The heading over the jobs.
+    pub const JOBS_HEADING: &str = "Scheduled jobs";
+    /// Under the heading.
+    pub const JOBS_DETAIL: &str = "Jobs the engine runs on a schedule, in IST. Pausing and \
+        resuming stay in the FlintTrade terminal.";
+    /// No job.
+    pub const NO_JOBS: &str = "The engine has no scheduled job.";
+    /// Shows the engine's own housekeeping jobs.
+    pub const SHOW_SYSTEM: &str = "Show system jobs";
+    /// Hides them.
+    pub const HIDE_SYSTEM: &str = "Hide system jobs";
+    /// A job: on its schedule.
+    pub const JOB_ON: &str = "On schedule";
+    /// A job: switched off.
+    pub const JOB_OFF: &str = "Off";
+    /// A job that never ran.
+    pub const NEVER_RUN: &str = "Never run";
+    /// A job: at set times.
+    pub const AT_SET_TIMES: &str = "At set times";
+    /// A job: at an interval.
+    pub const AT_INTERVAL: &str = "At an interval";
+    /// A job: once.
+    pub const ONCE: &str = "Once";
+    /// A column: the job.
+    pub const JOB: &str = "Job";
+    /// A column: when it last ran.
+    pub const LAST_RUN: &str = "Last run";
+
+    // Scan alerts.
+    /// The heading over the scan alerts.
+    pub const ALERTS_HEADING: &str = "Scan alerts";
+    /// Under the heading.
+    pub const ALERTS_DETAIL: &str = "Saved scans the engine runs during market hours. Each \
+        notifies on new matches and never places an order. Making and changing them stays \
+        in the FlintTrade terminal.";
+    /// No alert.
+    pub const NO_ALERTS: &str = "No scan alert is saved yet.";
+    /// An alert switched on.
+    pub const ON: &str = "On";
+    /// An alert switched off.
+    pub const OFF: &str = "Off";
+    /// An alert that never ran.
+    pub const NOT_RUN_YET: &str = "Not run yet";
+    /// The Nifty 50.
+    pub const NIFTY_50: &str = "Nifty 50";
+    /// Nifty Bank.
+    pub const NIFTY_BANK: &str = "Nifty Bank";
+    /// The Nifty 200.
+    pub const NIFTY_200: &str = "Nifty 200";
+    /// Every F&O stock.
+    pub const ALL_FNO: &str = "All F&O stocks";
+    /// A condition the desk cannot word.
+    pub const OTHER_CONDITION: &str = "A condition this desk does not know";
+
+    // The execution log.
+    /// The heading over the order audit.
+    pub const AUDIT_HEADING: &str = "Execution log";
+    /// Under the heading.
+    pub const AUDIT_DETAIL: &str = "Every order and safety check the engine audited on one \
+        IST day, newest first.";
+    /// No event that day.
+    pub const NO_EVENTS: &str = "Nothing was audited on this day.";
+    /// The day before.
+    pub const PREVIOUS_DAY: &str = "Previous day";
+    /// The day after.
+    pub const NEXT_DAY: &str = "Next day";
+    /// Back to today.
+    pub const TODAY: &str = "Today";
+    /// Reads the next page.
+    pub const LOAD_MORE: &str = "Load more";
+    /// A column: when.
+    pub const TIME: &str = "Time";
+    /// A column: what.
+    pub const EVENT: &str = "Event";
+    /// A column: the order and check.
+    pub const DETAILS: &str = "Details";
+
+    // What stays in the terminal.
+    /// The heading.
+    pub const LATER_HEADING: &str = "Not in the desk yet";
+    /// Under the heading.
+    pub const LATER_DETAIL: &str = "These start, stop or change something that can lead to \
+        an order, or wait on a decision, so they stay in the FlintTrade terminal for now.";
+    /// Later: strategy uploads and their process.
+    pub const LATER_STRATEGIES: &str = "Upload, start, stop and delete a strategy";
+    /// Later: stopping an in-process runner.
+    pub const LATER_RUNNERS: &str = "Stop a strategy running inside the engine";
+    /// Later: pausing and resuming jobs.
+    pub const LATER_JOBS: &str = "Pause and resume a scheduled job";
+    /// Later: editing scan alerts.
+    pub const LATER_ALERTS: &str = "Make, change, switch and delete a scan alert";
+    /// Later: conditional triggers.
+    pub const LATER_TRIGGERS: &str = "Conditional triggers on a live broker";
+    /// Later: price alerts.
+    pub const LATER_PRICE_ALERTS: &str = "Price alerts";
+    /// Later: the post-market report.
+    pub const LATER_REPORT: &str = "The post-market report";
+    /// Later: strategy schedules.
+    pub const LATER_SCHEDULES: &str = "Start and stop a strategy on a schedule";
+    /// Later: the overnight optimisation job.
+    pub const LATER_OVERNIGHT: &str = "Overnight strategy optimisation";
+
+    // The widget.
+    /// The widget's part read from the engine.
+    pub const IN_ENGINE: &str = "In the engine";
+
+    /// `1,47,900`.
+    #[must_use]
+    pub fn count(n: u64) -> String {
+        en_in::quantity(i64::try_from(n).unwrap_or(i64::MAX))
+    }
+
+    /// `3 runs`.
+    #[must_use]
+    pub fn runs(n: u64) -> String {
+        let unit = if n == 1 { "run" } else { "runs" };
+        format!("{} {unit}", count(n))
+    }
+
+    /// `1 failure`.
+    #[must_use]
+    pub fn failures(n: u64) -> String {
+        let unit = if n == 1 { "failure" } else { "failures" };
+        format!("{} {unit}", count(n))
+    }
+
+    /// `18,430 ticks`.
+    #[must_use]
+    pub fn ticks(n: u64) -> String {
+        let unit = if n == 1 { "tick" } else { "ticks" };
+        format!("{} {unit}", count(n))
+    }
+
+    /// `It ended with code 1.`
+    #[must_use]
+    pub fn exit_code(code: i64) -> String {
+        format!("It ended with code {code}.")
+    }
+
+    /// `212.4 MB`.
+    #[must_use]
+    pub fn memory(text: &str) -> String {
+        format!("{text} MB")
+    }
+
+    /// `Up 1 h 2 min`, `Up 45 s`.
+    #[must_use]
+    pub fn uptime(seconds: u64) -> String {
+        let (hours, minutes) = (seconds / 3_600, seconds % 3_600 / 60);
+        if hours > 0 {
+            format!("Up {} h {minutes} min", count(hours))
+        } else if minutes > 0 {
+            format!("Up {minutes} min")
+        } else {
+            format!("Up {seconds} s")
+        }
+    }
+
+    /// `Every 15 minutes`.
+    #[must_use]
+    pub fn every(minutes: u32) -> String {
+        if minutes == 1 {
+            "Every minute".to_owned()
+        } else {
+            format!("Every {} minutes", count(u64::from(minutes)))
+        }
+    }
+
+    /// `Quiet for 60 minutes after a match`.
+    #[must_use]
+    pub fn cooldown(minutes: u32) -> String {
+        let unit = if minutes == 1 { "minute" } else { "minutes" };
+        format!(
+            "Quiet for {} {unit} after a match",
+            count(u64::from(minutes))
+        )
+    }
+
+    /// A bar length as a scan alert writes it: `1D` as `Daily bars`, `15m`
+    /// as `15-minute bars`; one the desk does not know as written.
+    #[must_use]
+    pub fn timeframe(code: &str) -> String {
+        let (number, unit) = code.split_at(
+            code.find(|c: char| !c.is_ascii_digit())
+                .unwrap_or(code.len()),
+        );
+        let Ok(n) = number.parse::<u32>() else {
+            return format!("{code} bars");
+        };
+        let plural = |one: &str, many: &str| {
+            if n == 1 {
+                one.to_owned()
+            } else {
+                format!("{n}-{many} bars")
+            }
+        };
+        match unit {
+            "m" => plural("1-minute bars", "minute"),
+            "h" | "H" => plural("Hourly bars", "hour"),
+            "D" | "d" => plural("Daily bars", "day"),
+            "W" | "w" => plural("Weekly bars", "week"),
+            _ => format!("{code} bars"),
+        }
+    }
+
+    /// `RSI (period 14) above 70`.
+    #[must_use]
+    pub fn condition(indicator: &str, settings: &str, operator: &str, level: &str) -> String {
+        if settings.is_empty() {
+            format!("{indicator} {operator} {level}")
+        } else {
+            format!("{indicator} ({settings}) {operator} {level}")
+        }
+    }
+
+    /// `40 and 60`.
+    #[must_use]
+    pub fn range(low: &str, high: &str) -> String {
+        format!("{low} and {high}")
+    }
+
+    /// `Showing 2 of 4`.
+    #[must_use]
+    pub fn showing(shown: u64, total: u64) -> String {
+        format!("Showing {} of {}", count(shown), count(total))
+    }
+
+    /// `2 of 4 running`.
+    #[must_use]
+    pub fn of_running(running: u64, total: u64) -> String {
+        format!("{} of {} running", count(running), count(total))
+    }
+
+    /// `2 of 3 on`.
+    #[must_use]
+    pub fn of_on(on: u64, total: u64) -> String {
+        format!("{} of {} on", count(on), count(total))
+    }
+
+    /// `Last run 16 Dec 2026, 10:30:55 IST`.
+    #[must_use]
+    pub fn last_run(moment: &str) -> String {
+        format!("Last run {moment}")
+    }
+
+    /// `Read at 10:30:00 IST`.
+    #[must_use]
+    pub fn read_at(clock: &str) -> String {
+        format!("Read at {clock}")
+    }
+
+    /// A scheduled job's name, as the terminal named it; a name it did not
+    /// know with its underscores and dashes as spaces and its first letter
+    /// a capital.
+    #[must_use]
+    pub fn job_name(name: &str) -> String {
+        let known = match name {
+            "health_check_job" => Some("Broker session check"),
+            "health_check" => Some("Connection health check"),
+            "square_off_warning_job" => Some("Square-off warning"),
+            "eod_logout_job" => Some("End-of-day logout"),
+            "backup" => Some("Workspace backup"),
+            "post_market_analysis" => Some("Post-market analysis"),
+            "mcx_close_check" => Some("MCX closing position check"),
+            "db_optimise_job" => Some("Database optimisation"),
+            "tick_retention_job" => Some("Tick data clean-up"),
+            "overnight_optimise_job" => Some("Overnight strategy optimisation"),
+            "eod_sync_job" => Some("End-of-day data sync"),
+            "webhook_nonce_gc_job" => Some("Webhook replay protection clean-up"),
+            "scan_alert_job" => Some("Scan alerts"),
+            "pre-market-screener" => Some("Pre-market screener"),
+            "eod-position-snapshot" => Some("End-of-day position snapshot"),
+            _ => None,
+        };
+        if let Some(known) = known {
+            return known.to_owned();
+        }
+        let spaced: String = name
+            .trim_end_matches("_job")
+            .chars()
+            .map(|c| if c == '_' || c == '-' { ' ' } else { c })
+            .collect();
+        let mut chars = spaced.trim().chars();
+        chars.next().map_or_else(String::new, |first| {
+            first.to_uppercase().chain(chars).collect()
+        })
+    }
+}
+
 /// What a scan condition measures, as the desk names it.
 #[must_use]
 pub const fn scan_indicator(value: Indicator) -> &'static str {
