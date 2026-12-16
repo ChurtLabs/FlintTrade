@@ -1670,6 +1670,273 @@ pub mod settings {
     pub const DEFAULT: &str = "Default";
 }
 
+/// The System panel's words: the desk's link to the engine, the engine's
+/// health, order latency by broker and the audit log. Shown in Settings,
+/// System, while the desk reads the engine over this computer's loopback
+/// address.
+pub mod system {
+    // The link.
+    /// The heading over the link to the engine.
+    pub const ENGINE: &str = "Engine";
+    /// The engine address's label.
+    pub const ENGINE_ADDRESS: &str = "Engine address";
+    /// Under the address.
+    pub const ENGINE_ADDRESS_DETAIL: &str = "Set in desk-settings.json beside the layout. \
+        Only an address on this computer is used.";
+    /// The link's first look.
+    pub const CHECKING: &str = "Checking the engine";
+    /// The engine did not answer.
+    pub const NOT_RUNNING: &str = "The engine is not running";
+    /// Under [`NOT_RUNNING`].
+    pub const NOT_RUNNING_DETAIL: &str = "Start FlintTrade on this computer to see its \
+        health here. Demo runs without it.";
+    /// The address is not on this computer, or not one the desk reads.
+    pub const NOT_LOCAL: &str = "The engine address is not on this computer";
+    /// Under [`NOT_LOCAL`].
+    pub const NOT_LOCAL_DETAIL: &str = "The desk sends its session only to an http address \
+        on this computer, such as http://127.0.0.1:5100.";
+    /// No account yet.
+    pub const NOT_SET_UP: &str = "FlintTrade is not set up yet";
+    /// Under [`NOT_SET_UP`].
+    pub const NOT_SET_UP_DETAIL: &str = "Finish setting up FlintTrade, then sign in here.";
+    /// Sign-in is locked after wrong passwords.
+    pub const ACCOUNT_LOCKED: &str = "Sign-in is locked after too many wrong tries";
+    /// Under [`ACCOUNT_LOCKED`].
+    pub const ACCOUNT_LOCKED_DETAIL: &str = "Reset the password in FlintTrade to sign in again.";
+    /// Start-up is paused in the engine.
+    pub const ENGINE_PAUSED: &str = "The engine has paused its start-up";
+    /// Under [`ENGINE_PAUSED`].
+    pub const ENGINE_PAUSED_DETAIL: &str = "Open FlintTrade to see why and settle it.";
+    /// The engine runs and the desk has no session.
+    pub const SIGNED_OUT: &str = "Not signed in to the engine";
+    /// Under [`SIGNED_OUT`].
+    pub const SIGNED_OUT_DETAIL: &str = "Sign in with your FlintTrade password to see the \
+        engine's health, order latency and audit log. The session is kept in memory only, \
+        ends at 08:00 IST or when the desk locks or quits, and your password is never saved.";
+    /// The engine stopped taking the session.
+    pub const SESSION_ENDED: &str = "The engine session ended";
+    /// Under [`SESSION_ENDED`].
+    pub const SESSION_ENDED_DETAIL: &str = "Sign in again to go on reading the engine.";
+    /// The engine answered something the desk cannot read.
+    pub const UNREADABLE: &str = "The engine answered in a way the desk cannot read";
+    /// Under [`UNREADABLE`].
+    pub const UNREADABLE_DETAIL: &str = "The desk and the engine may be from different \
+        releases. The desk's log has the details.";
+    /// Signed in, before the name.
+    pub const SIGNED_IN_AS: &str = "Signed in as";
+    /// Under the signed-in line.
+    pub const SIGNED_IN_DETAIL: &str = "Read only. The desk reads the engine every 30 \
+        seconds while this section is open, and changes nothing there.";
+    /// When the session ends, before the time.
+    pub const SESSION_UNTIL: &str = "Session ends";
+    /// Read last, before the time.
+    pub const READ_AT: &str = "Read at";
+
+    // Signing in.
+    /// The password's label.
+    pub const PASSWORD: &str = "Password";
+    /// The authenticator code's label.
+    pub const AUTHENTICATOR_CODE: &str = "Authenticator code";
+    /// Under the authenticator code.
+    pub const AUTHENTICATOR_DETAIL: &str = "The six digits your authenticator app shows now, \
+        or a backup code.";
+    /// Signs in.
+    pub const SIGN_IN: &str = "Sign in";
+    /// Signs out.
+    pub const SIGN_OUT: &str = "Sign out";
+    /// While signing in.
+    pub const SIGNING_IN: &str = "Signing in";
+    /// Reads the engine again now.
+    pub const REFRESH: &str = "Read now";
+    /// The password or the code was wrong.
+    pub const WRONG_SIGN_IN: &str = "The password or the authenticator code is wrong.";
+    /// The engine's sign-in limit.
+    pub const TOO_MANY_TRIES: &str = "Too many sign-in tries. Wait a minute and try again.";
+    /// The sign-in failed for another reason.
+    pub const SIGN_IN_FAILED: &str = "The engine did not sign you in. Try again.";
+
+    // Health.
+    /// The engine's overall state's label.
+    pub const OVERALL: &str = "Overall";
+    /// The broker sessions' label.
+    pub const BROKER_SESSIONS: &str = "Broker sessions";
+    /// The stores' label.
+    pub const STORAGE: &str = "Storage";
+    /// The disk's label.
+    pub const DISK: &str = "Disk";
+    /// The host's memory's label.
+    pub const MEMORY: &str = "Memory";
+    /// The engine's own memory's label.
+    pub const ENGINE_MEMORY: &str = "Engine's own memory";
+    /// The processor's label.
+    pub const PROCESSOR: &str = "Processor";
+    /// The graphics card's label, on the engine's computer.
+    pub const GRAPHICS_MEMORY: &str = "Graphics memory";
+    /// The network's label.
+    pub const NETWORK: &str = "Network";
+    /// Between used and total.
+    pub const OF: &str = "of";
+    /// Before the bytes sent.
+    pub const SENT: &str = "Sent";
+    /// Before the bytes received.
+    pub const RECEIVED: &str = "Received";
+    /// After a core count.
+    pub const CORES: &str = "cores";
+    /// After "1 of 2", for broker sessions.
+    pub const BROKERS_SIGNED_IN: &str = "signed in";
+    /// Before the broker accounts that are not signed in.
+    pub const NOT_SIGNED_IN: &str = "Not signed in";
+    /// Gigabytes.
+    pub const GB: &str = "GB";
+    /// Megabytes.
+    pub const MB: &str = "MB";
+    /// Between an order and its price.
+    pub const AT: &str = "at";
+    /// No broker account yet.
+    pub const NO_BROKERS: &str = "No broker accounts";
+    /// Not measured or not reported.
+    pub const NOT_MEASURED: &str = "Not measured";
+    /// Storage the engine did not check.
+    pub const NOT_CHECKED: &str = "Not checked";
+    /// Stores that opened.
+    pub const STORES_OPEN: &str = "files open";
+    /// The engine did not send its health.
+    pub const NO_HEALTH: &str = "The engine did not send its health.";
+
+    // Conditions.
+    /// Working.
+    pub const HEALTHY: &str = "Healthy";
+    /// Working with a fault.
+    pub const DEGRADED: &str = "Degraded";
+    /// Not working.
+    pub const FAULT: &str = "Fault";
+    /// A state the desk does not know.
+    pub const UNKNOWN: &str = "Unknown";
+
+    // Order latency.
+    /// The broker column.
+    pub const BROKER: &str = "Broker";
+    /// The order count column.
+    pub const ORDERS: &str = "Orders";
+    /// The mean column.
+    pub const AVERAGE: &str = "Average";
+    /// The median column.
+    pub const P50: &str = "p50";
+    /// The 95th percentile column.
+    pub const P95: &str = "p95";
+    /// The 99th percentile column.
+    pub const P99: &str = "p99";
+    /// After a time in milliseconds.
+    pub const MS: &str = "ms";
+    /// No order timed yet.
+    pub const NO_LATENCY: &str = "No order has been timed since the engine started.";
+
+    // The audit log.
+    /// The heading over the action log.
+    pub const ACTIONS: &str = "Recent actions";
+    /// Under the action log's heading.
+    pub const ACTIONS_DETAIL: &str = "Sign-ins, mode changes, the kill switch and other \
+        actions, newest first. Remote sign-ins and Live unlocks will show here too.";
+    /// The heading over the order and safety audit.
+    pub const ORDER_AUDIT: &str = "Today's order and safety audit";
+    /// Under the order audit's heading.
+    pub const ORDER_AUDIT_DETAIL: &str = "Orders and safety checks from the engine's \
+        hash-chained audit log, newest first.";
+    /// The time column.
+    pub const TIME: &str = "Time";
+    /// The action column.
+    pub const ACTION: &str = "Action";
+    /// The who column.
+    pub const WHO: &str = "By";
+    /// The event column.
+    pub const EVENT: &str = "Event";
+    /// The details column.
+    pub const DETAILS: &str = "Details";
+    /// Nothing logged.
+    pub const NO_ACTIONS: &str = "Nothing logged yet.";
+    /// Nothing in today's audit.
+    pub const NO_EVENTS: &str = "Nothing in today's audit yet.";
+    /// The session may not read the audit log.
+    pub const AUDIT_NOT_ALLOWED: &str = "This session may not read the audit log.";
+    /// The audit log is not open in the engine.
+    pub const AUDIT_NOT_OPEN: &str = "The engine's audit log is not open.";
+    /// A time the desk could not read.
+    pub const NO_TIME: &str = "Time not known";
+    /// The engine's own account in the action log.
+    pub const BY_ENGINE: &str = "Engine";
+
+    // Audit verdicts.
+    /// A check that let the order through.
+    pub const PASSED: &str = "passed";
+    /// A check that stopped the order.
+    pub const REFUSED: &str = "refused";
+
+    /// A dotted action code from the engine's action log, in words. A code the
+    /// desk does not know is shown as it is.
+    #[must_use]
+    pub fn action(code: &str) -> &str {
+        match code {
+            "auth.login" => "Signed in",
+            "auth.logout" => "Signed out",
+            "auth.failed_login" => "Sign-in refused",
+            "auth.pin_failed" => "Wrong PIN",
+            "auth.totp_failed" => "Wrong authenticator code",
+            "auth.rate_limit_hit" => "Too many sign-in tries",
+            "auth.password_changed" => "Password changed",
+            "auth.totp_regenerated" => "Authenticator replaced",
+            "auth.backup_codes_regenerated" => "Backup codes replaced",
+            "auth.dek_rotated" => "Vault key replaced",
+            "mode.transitioned" => "Mode changed",
+            "settings.changed" => "Setting changed",
+            "killswitch.engaged" => "Kill switch on",
+            "killswitch.released" => "Kill switch off",
+            "order.placed" => "Order placed",
+            "order.modified" => "Order changed",
+            "order.cancelled" => "Order cancelled",
+            "order.rejected" => "Order refused",
+            "position.opened" => "Position opened",
+            "position.closed" => "Position closed",
+            "position.adjusted" => "Position adjusted",
+            "strategy.started" => "Strategy started",
+            "strategy.stopped" => "Strategy stopped",
+            "strategy.errored" => "Strategy failed",
+            "bracket.created" => "Bracket order set",
+            "bracket.exited" => "Bracket order closed",
+            "sandbox.session_started" => "Practice started",
+            "sandbox.session_reset" => "Practice reset",
+            "gateway.credential.connect" => "Broker account added",
+            "gateway.credential.disconnect" => "Broker account removed",
+            "gateway.credential.rotate" | "gateway.credential.rotated" => "Broker key replaced",
+            "gateway.session.refresh" => "Broker session renewed",
+            "gateway.session.expire" => "Broker session ended",
+            "audit.chain_break" => "Audit chain broken",
+            "audit.chain_restored" => "Audit chain restored",
+            "audit.frozen" => "Audit log frozen",
+            "audit.unfrozen" => "Audit log unfrozen",
+            "mcp.tool.call" => "Assistant tool asked",
+            "mcp.tool.result" => "Assistant tool answered",
+            "mcp.tool.error" => "Assistant tool failed",
+            other => other,
+        }
+    }
+
+    /// An event type from the engine's order and safety audit, in words. A type
+    /// the desk does not know is shown as it is.
+    #[must_use]
+    pub fn audit_event(code: &str) -> &str {
+        match code {
+            "ORDER_PLACED" => "Order placed",
+            "ORDER_MODIFIED" => "Order changed",
+            "ORDER_CANCELLED" => "Order cancelled",
+            "SAFETY_CHECK" => "Safety check",
+            "KILL_SWITCH_ACTIVATED" => "Kill switch on",
+            "KILL_SWITCH_RESET" => "Kill switch off",
+            "LOGIN" => "Signed in",
+            other => other,
+        }
+    }
+}
+
 /// What a scan condition measures, as the desk names it.
 #[must_use]
 pub const fn scan_indicator(value: Indicator) -> &'static str {
@@ -3024,5 +3291,128 @@ mod tests {
             assert!(!mode(value).is_empty());
             assert!(mode_detail(value).ends_with('.'));
         }
+    }
+
+    #[test]
+    fn system_panel_words_read_as_one_set() {
+        use super::system as s;
+        let sentences = [
+            s::ENGINE_ADDRESS_DETAIL,
+            s::NOT_RUNNING_DETAIL,
+            s::NOT_LOCAL_DETAIL,
+            s::NOT_SET_UP_DETAIL,
+            s::ACCOUNT_LOCKED_DETAIL,
+            s::ENGINE_PAUSED_DETAIL,
+            s::SIGNED_OUT_DETAIL,
+            s::SESSION_ENDED_DETAIL,
+            s::UNREADABLE_DETAIL,
+            s::SIGNED_IN_DETAIL,
+            s::AUTHENTICATOR_DETAIL,
+            s::WRONG_SIGN_IN,
+            s::TOO_MANY_TRIES,
+            s::SIGN_IN_FAILED,
+            s::NO_HEALTH,
+            s::NO_LATENCY,
+            s::ACTIONS_DETAIL,
+            s::ORDER_AUDIT_DETAIL,
+            s::NO_ACTIONS,
+            s::NO_EVENTS,
+            s::AUDIT_NOT_ALLOWED,
+            s::AUDIT_NOT_OPEN,
+        ];
+        for sentence in sentences {
+            assert!(sentence.ends_with('.'), "{sentence}");
+        }
+        let labels = [
+            s::ENGINE,
+            s::ENGINE_ADDRESS,
+            s::CHECKING,
+            s::NOT_RUNNING,
+            s::NOT_LOCAL,
+            s::NOT_SET_UP,
+            s::ACCOUNT_LOCKED,
+            s::ENGINE_PAUSED,
+            s::SIGNED_OUT,
+            s::SESSION_ENDED,
+            s::UNREADABLE,
+            s::SIGNED_IN_AS,
+            s::SESSION_UNTIL,
+            s::READ_AT,
+            s::PASSWORD,
+            s::AUTHENTICATOR_CODE,
+            s::SIGN_IN,
+            s::SIGN_OUT,
+            s::SIGNING_IN,
+            s::REFRESH,
+            s::OVERALL,
+            s::BROKER_SESSIONS,
+            s::STORAGE,
+            s::DISK,
+            s::MEMORY,
+            s::ENGINE_MEMORY,
+            s::PROCESSOR,
+            s::GRAPHICS_MEMORY,
+            s::NETWORK,
+            s::OF,
+            s::SENT,
+            s::RECEIVED,
+            s::CORES,
+            s::BROKERS_SIGNED_IN,
+            s::NOT_SIGNED_IN,
+            s::GB,
+            s::MB,
+            s::AT,
+            s::NO_BROKERS,
+            s::NOT_MEASURED,
+            s::NOT_CHECKED,
+            s::STORES_OPEN,
+            s::HEALTHY,
+            s::DEGRADED,
+            s::FAULT,
+            s::UNKNOWN,
+            s::BROKER,
+            s::ORDERS,
+            s::AVERAGE,
+            s::P50,
+            s::P95,
+            s::P99,
+            s::MS,
+            s::ACTIONS,
+            s::ORDER_AUDIT,
+            s::TIME,
+            s::ACTION,
+            s::WHO,
+            s::EVENT,
+            s::DETAILS,
+            s::NO_TIME,
+            s::BY_ENGINE,
+            s::PASSED,
+            s::REFUSED,
+        ];
+        for label in labels {
+            assert!(!label.is_empty());
+            assert!(!label.ends_with('.'), "{label}");
+            assert_eq!(label.trim(), label);
+        }
+        for word in sentences.iter().chain(labels.iter()) {
+            for american in [
+                "color", "center", "behavior", "canceled", "gray", "license ",
+            ] {
+                assert!(!word.to_lowercase().contains(american), "{word}");
+            }
+        }
+        // The promise the sign-in makes: memory only, never saved.
+        assert!(s::SIGNED_OUT_DETAIL.contains("memory only"));
+        assert!(s::SIGNED_OUT_DETAIL.contains("never saved"));
+        // Known codes read as words; unknown codes pass through.
+        assert_eq!(s::action("auth.login"), "Signed in");
+        assert_eq!(
+            s::action("gateway.session.refresh"),
+            "Broker session renewed"
+        );
+        assert_eq!(s::action("order.cancelled"), "Order cancelled");
+        assert_eq!(s::action("brand.new"), "brand.new");
+        assert_eq!(s::audit_event("SAFETY_CHECK"), "Safety check");
+        assert_eq!(s::audit_event("SOMETHING_NEW"), "SOMETHING_NEW");
     }
 }

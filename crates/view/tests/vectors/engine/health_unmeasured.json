@@ -1,0 +1,53 @@
+{
+  "body": {
+    "broker": {
+      "accounts": [
+        {
+          "account_id": "dhan-main",
+          "connected": true
+        },
+        {
+          "account_id": "kotak-family",
+          "connected": false
+        }
+      ],
+      "connected": 1,
+      "disconnected": 1,
+      "status": "degraded",
+      "total": 2
+    },
+    "cpu": {
+      "note": "Host cpu unavailable",
+      "scope": "unavailable",
+      "status": "unavailable"
+    },
+    "disk": {
+      "message": "Disk health check failed",
+      "scope": "unavailable",
+      "status": "error"
+    },
+    "duckdb": {
+      "note": "no paths provided",
+      "status": "unavailable"
+    },
+    "gpu": {
+      "note": "Host gpu unavailable",
+      "scope": "unavailable",
+      "status": "unavailable"
+    },
+    "memory": {
+      "note": "Host memory unavailable",
+      "scope": "unavailable",
+      "status": "unavailable"
+    },
+    "network": {
+      "note": "Host network unavailable",
+      "scope": "unavailable",
+      "status": "unavailable"
+    },
+    "observed_at": 1797399000.0,
+    "status": "error",
+    "vantage": "core"
+  },
+  "status": 503
+}
