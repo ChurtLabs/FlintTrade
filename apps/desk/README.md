@@ -62,6 +62,9 @@ A separate **Settings** window (profile menu, View menu, Ctrl+, or Cmd+, on
 a Mac) has 14 sections in four groups. See [Settings](#settings). Closing the
 main window hides the desk to the system tray rather than quitting it, unless
 Settings > Window says to ask instead. See [Tray and quitting](#tray-and-quitting).
+A **Journal** window (View menu, profile menu, Ctrl+Shift+J or Cmd+Shift+J)
+shows the engine's trade journal once the desk is signed in to the engine,
+and says so plainly in Demo. See [Journal](#journal).
 
 ## Demo only
 
@@ -257,8 +260,9 @@ The round initial at the right end of the top bar opens the profile menu,
 in the look of the reference desk: the display name with "Demo · Live
 locked", a **Theme** tile and a **Size** tile that open the theme list (each
 with its swatch) and the text-size list in place, a **Sound effects** switch,
-then **Profile** (Settings at the Profile section), **Settings**, **Lock**
-(with a PIN) and **Quit**, which asks first as everywhere else.
+then **Profile** (Settings at the Profile section), **Settings**,
+**Journal**, **Lock** (with a PIN) and **Quit**, which asks first as
+everywhere else.
 
 ### The log file
 
@@ -276,6 +280,53 @@ log never takes more than about 2 MB.
 
 `--log <file>` writes elsewhere. If the file cannot be opened the desk runs
 without one and Settings says so.
+
+## Journal
+
+A window of its own, like Settings, opened from the View menu, the profile
+menu or Ctrl+Shift+J (Cmd+Shift+J on a Mac); Escape closes it. It replaces
+the React terminal's Trade Journal tool, which is frozen and takes fixes only.
+[Desk Journal](../../docs/desk-journal.md) lists every React feature as kept,
+merged or cut, and why the Coach tab and everything else that uses AI is cut.
+
+- **Where it reads.** The engine on this computer, through the same link and
+  session as Settings > System (see [System and the engine](#system-and-the-engine)):
+  the fills of a range of IST days from `GET /api/v1/trades/journal` (at most
+  1,000, and every tab says so when the range holds more), and today's note
+  from `GET /api/v1/journal/notes/<day>`. Each request is sent once and never
+  retried.
+- **What it writes.** Only today's note, with `PUT` on the same route, 0.8
+  seconds after typing stops, as the React tool did. Nothing in the Journal
+  sends, changes or cancels an order.
+- **Without the engine.** In Demo, signed out, with the engine stopped or the
+  session ended, it says so in plain words and offers **Open System settings**
+  to sign in. It shows no fill at all, and never a made-up one. Locking the
+  desk signs the engine out, and the Journal forgets what it read.
+- **The range.** From and To (IST days, YYYY-MM-DD), Strategy, **Show** (or
+  Enter) and **Refresh**, and the quick ranges Today, 7 days (the default), This
+  month, 90 days and This year.
+- **Performance:** net P&L with gross and charges, closed fills won and lost,
+  win rate, profit factor, expectancy, average win and loss, reward to risk,
+  best and worst fill and largest drawdown; the equity curve; the current
+  streak and the longest runs; P&L by strategy (fills restored from a backup
+  count in the P&L but not in the scores, and a line says how many), by month,
+  by weekday and by symbol.
+- **Calendar:** three months ending with the chosen one, Monday first, each
+  day shaded by its share of the largest day, today ringed, later days greyed,
+  with month totals, a legend and each day's detail on hover; trading, green
+  and red days and the net over the three months.
+- **Breakdown:** average per closed fill, trading, green and red days, holding
+  time, win rate by week and by month, the five best and worst days, the eight
+  instruments with the largest P&L either way, and wins by multiple of the
+  average loss.
+- **Fills:** every fill, newest first, with its IST time; All, Buy and Sell
+  with counts, a symbol search, **Copy as CSV** and a footer of the rows shown.
+- **Notes:** today's note in IST, with its save state and word count, and
+  **Clear**. A note that could not be read cannot be changed until **Try
+  again** reads it, so a saved note is never overwritten by an empty box.
+
+Fill times arrive as UTC with no offset, as the trade store keeps them; the
+Journal reads them as UTC and shows them in IST.
 
 ## Typefaces
 
@@ -823,7 +874,9 @@ both HTTP framings, the masked entry, and the client against a fake engine on
 127.0.0.1 answering with bodies recorded from the real routes (not running,
 the host without Flask, signing in with the terminal's request, refusals,
 the four reads with the session, parts the session may not read, an ended
-session, signing out, and a silent or dropped connection never retried).
+session, signing out, and a silent or dropped connection never retried), and
+the Journal's reads and its note: the two routes with the session, the note
+saved with only its text, and refusals told apart without a retry.
 
 The PIN lock's tests check the hash against values made with Python's
 `hashlib`, the six-digit rule, the lockout's counting and window, the PIN
