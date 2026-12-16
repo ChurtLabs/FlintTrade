@@ -13,7 +13,7 @@ use std::time::Duration;
 use flinttrade_view::engine::Condition;
 use serde_json::Value;
 
-use super::client::{Client, LinkError, Part, Session, SignInError};
+use super::client::{Client, LinkError, Lookup, Part, Session, SignInError};
 use super::http::{Address, Limits};
 use super::{LinkState, now_ist, state_without_session};
 
@@ -961,4 +961,95 @@ fn an_unreadable_mode_never_reads_as_practice() {
     assert_eq!(snapshot.orders, Part::NotOpen);
     let (_, connections) = fake.finish();
     assert_eq!(connections, 6);
+}
+
+#[test]
+fn the_evaluation_window_reads_by_id_and_writes_nothing() {
+    use flinttrade_view::evaluation;
+
+    let fake = Fake::start(vec![
+        recorded("evaluation_ping_qualified"),
+        recorded("evaluation_experiment"),
+        recorded("evaluation_trial_backtest"),
+        recorded("evaluation_trial_forward"),
+        recorded("evaluation_trial_unfinished"),
+        recorded("evaluation_adoption"),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let ping = client.ping(&session).expect("ping");
+    assert_eq!(ping.decision_model_live_qualified, Some(true));
+    let run_id = "e".repeat(32);
+    let Ok(Lookup::Found(reading)) = client.run(&session, &run_id) else {
+        panic!("run");
+    };
+    assert_eq!((reading.trials.len(), reading.unread), (3, 0));
+    assert_eq!(
+        reading.run.manifest.model.as_deref(),
+        Some("nifty-signal-v3")
+    );
+    let Ok(Lookup::Found(adoption)) = client.adoption(&session, "adopt-practice-signal-1") else {
+        panic!("adoption");
+    };
+    assert_eq!(
+        evaluation::adopted_for_practice(&adoption),
+        Some("nifty-signal-v3")
+    );
+    let (seen, connections) = fake.finish();
+    assert_eq!(connections, 6);
+    let lines: Vec<String> = seen
+        .iter()
+        .map(|r| r.lines().next().unwrap_or_default().to_owned())
+        .collect();
+    let trial = |c: char| {
+        format!(
+            "GET /api/v1/backtest/trials/{} HTTP/1.1",
+            c.to_string().repeat(32)
+        )
+    };
+    assert_eq!(
+        lines,
+        vec![
+            "GET /api/v1/ping HTTP/1.1".to_owned(),
+            format!("GET /api/v1/backtest/experiments/{run_id} HTTP/1.1"),
+            trial('a'),
+            trial('b'),
+            trial('c'),
+            "GET /api/v1/backtest/adoptions/adopt-practice-signal-1 HTTP/1.1".to_owned(),
+        ],
+        "reads only, nothing written"
+    );
+    for request in &seen {
+        assert!(
+            request.contains("\r\nAuthorization: Bearer recorded-session\r\n"),
+            "{request}"
+        );
+        assert!(!request.contains("Content-Length: "), "no body sent");
+    }
+}
+
+#[test]
+fn evaluation_refusals_are_told_apart() {
+    let fake = Fake::start(vec![
+        recorded("evaluation_experiment_unknown"),
+        recorded("evaluation_experiment_refused"),
+        recorded("evaluation_adoption_unknown"),
+        recorded("evaluation_adoption_off"),
+        Reply::Sized(
+            401,
+            r#"{"status":"error","code":"operator_session_required"}"#.to_owned(),
+        ),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    assert_eq!(client.run(&session, "unknown-run"), Ok(Lookup::Unknown));
+    assert_eq!(
+        client.run(&session, "someone-elses"),
+        Ok(Lookup::NotAllowed)
+    );
+    assert_eq!(client.adoption(&session, "unknown"), Ok(Lookup::Unknown));
+    assert_eq!(client.adoption(&session, "any"), Ok(Lookup::NotOpen));
+    assert_eq!(client.ping(&session), Err(LinkError::SessionEnded));
+    let (_, connections) = fake.finish();
+    assert_eq!(connections, 5, "an unknown run reads no trial");
 }

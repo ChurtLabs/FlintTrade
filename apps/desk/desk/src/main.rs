@@ -5,7 +5,9 @@
 //! from ready-made templates or widget by widget, a Settings window, a
 //! Journal window, which reads the engine's trade journal once signed in,
 //! an Automation window, which reads the engine's strategies, scheduled
-//! jobs and scan alerts once signed in, and a Studio window, which installs
+//! jobs and scan alerts once signed in, an Evaluation window, which reads
+//! the decision model's state, model runs and adoptions once signed in,
+//! and a Studio window, which installs
 //! and runs the pinned Unsloth Studio on this computer when asked. It ships its
 //! own typefaces, Barlow and Geist Mono (see `assets/fonts/FONTS.md`). The market is
 //! made up and orders are simulated in memory. Nothing here touches a
@@ -26,6 +28,7 @@ mod demo;
 mod depth;
 mod depth_view;
 mod engine;
+mod evaluation_window;
 mod feed;
 mod fonts;
 mod gpu;

@@ -1,0 +1,14 @@
+{
+  "body": {
+    "decision_model": "down",
+    "decision_model_download_bytes": null,
+    "decision_model_download_total": null,
+    "decision_model_live_qualified": false,
+    "decision_model_port": 8000,
+    "decision_model_practice": "ready",
+    "decision_model_reason": null,
+    "status": "ok",
+    "timestamp": "2026-12-16T10:30:02+05:30"
+  },
+  "status": 200
+}

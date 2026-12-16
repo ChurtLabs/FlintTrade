@@ -10,8 +10,10 @@ HTTP that bring that crate to life, in a Studio window of its own.
 
 A window of its own, like the Journal and Automation, opened from the View
 menu, the profile menu or Ctrl+Shift+U (Cmd+Shift+U on a Mac); Escape closes
-it. It has three tabs, **Engine**, **Assistant** and **Train**. The Datasets and
-Evaluation tabs come in later steps of Phase 8. Settings is unchanged. The
+it. It has three tabs, **Engine**, **Assistant** and **Train**. The Datasets
+tab comes in a later step of Phase 8. Evaluation is a window of its own, not a
+Studio tab, because it reads the engine and the Studio window reaches no engine
+route; see [Evaluation](#evaluation). Settings is unchanged. The
 React terminal's AI chat (the AI Advisor widget) is frozen by the Assistant
 step, and its training form by the Train step: fixes only, as the
 [Assistant](#assistant) and [Train](#train) sections list.
@@ -200,6 +202,71 @@ panel is frozen by a comment in its source: fixes only.
 | Training job evidence reads | Later | Stays in React | Moves with evaluation |
 | Delete training data (never enabled) | Cut | Not rebuilt | Studio has no deletion route at the pin |
 | Continued pretraining | Later | Not offered yet | Studio takes it, but not for decision models; a later step |
+
+## Evaluation
+
+The Evaluation window reads how the engine judged a model and which model it
+put to use. It is a window of its own, opened from the View menu, the profile
+menu or Ctrl+Shift+E (Cmd+Shift+E on a Mac); Escape closes it. It reads the
+engine on this computer with the session the System section signs in with, and
+writes nothing. Without a session (Demo, signed out, engine not running) it
+says so and shows nothing read.
+
+- **Decision model**, read on every refresh and every 30 seconds from
+  `GET /api/v1/ping`: the Practice model's state, the Live model's state,
+  whether a Live qualification record exists (**On record** or **None**), the
+  engine's reason when a model is not ready, and when it was read. Live stays
+  locked whatever this shows.
+- **Model run**, read by its exact id from
+  `GET /api/v1/backtest/experiments/<id>`, then each of its trials (at most 12)
+  from `GET /api/v1/backtest/trials/<id>`. The run's model, role, maker,
+  strategy, data and grader come first, then the backtest and the forward test
+  (held out, graded) side by side: state, whether it qualifies, each figure the
+  engine gave, the suite, the receipt and the engine's reason. Rupees and
+  percentages are worked from the engine's own decimal text.
+- **ONNX copy and manifest**: always **Not checked**. Training writes
+  `<name>.onnx` and `<name>.manifest.json` beside a saved model, but no engine
+  route says whether they are there.
+- **Adoption**, read by its exact id from `GET /api/v1/backtest/adoptions/<id>`:
+  the candidate, role, kind, run, outcome and step, the model before and after,
+  the model adopted for Practice when the adoption bound one, and the
+  qualification evidence it rested on (qualified, independent, policy, receipt
+  and valid until, in IST).
+
+The engine keeps no list of model runs or adoptions, so each is read by the id
+typed. A wrong id, a run this session may not read and adoptions that are not
+open each get their own words.
+
+Adopting a model for Practice stays in the terminal for now; the window says
+so.
+
+Not shown yet, because no engine route answers it: a list of model runs and
+adoptions, walk-forward results (the engine only computes them on a POST),
+signal retraining history, whether a model's ONNX copy and manifest are
+present, and the Live qualification record itself (ping gives only whether one
+exists).
+
+### The React evaluation screens
+
+The evidence reads of the React terminal's Testing evidence panel, and
+`readEvaluationEvidence` for experiments, trials and adoptions, are frozen by
+comments in their source: fixes only.
+
+| React feature | Call | Where it goes | Reason |
+| --- | --- | --- | --- |
+| Read an experiment by id | Keep | Evaluation, Model run | Same route, same exact id |
+| Read a trial by id | Merge | Evaluation, Model run | The desk reads a run's trials together and shows them side by side |
+| Read an adoption by id | Keep | Evaluation, Adoption | Same route, same exact id |
+| Qualification evidence on an adoption | Keep | Evaluation, Adoption | Shown under the adoption it belongs to |
+| Live qualification probe | Merge | Evaluation, Decision model | One line from ping, beside the Practice and Live state |
+| Evidence notice text | Merge | Each section's own words | The desk says found, unknown, refused and not open apart |
+| Read a training job by id | Later | Stays in React | Moves with lineage and reconcile |
+| Run a backtest | Later | Stays in React | The desk writes nothing yet |
+| Score a trial against a suite | Later | Stays in React | A write; the desk writes nothing yet |
+| Adopt a model | Later | Stays in React | A write that changes what Practice trades with |
+| Reconcile an adoption | Later | Stays in React | A write; moves with adopting |
+| Walk-forward card in the Lab | Later | Stays in React | The engine computes it on a POST and keeps no result to read |
+| Lists of runs and adoptions | Cut | Not rebuilt | The engine keeps no list to read |
 
 ## Retire into Studio
 

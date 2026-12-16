@@ -72,7 +72,11 @@ Cmd+Shift+A) shows the engine's strategies, scheduled jobs, scan alerts and
 order audit once signed in, read only. See [Automation](#automation).
 A **Studio** window (View menu, profile menu, Ctrl+Shift+U or Cmd+Shift+U)
 installs and runs the pinned Unsloth Studio on this computer when asked. See
-[Studio](#studio).
+[Studio](#studio). An **Evaluation** window (View menu, profile menu,
+Ctrl+Shift+E or Cmd+Shift+E) reads the decision model's state, a model run's
+backtest and forward test side by side, and an adoption with its
+qualification evidence, once signed in, read only. See
+[docs/desk-studio.md](../../docs/desk-studio.md#evaluation).
 
 ## Demo only
 
@@ -335,7 +339,7 @@ in the look of the reference desk: the display name with "Demo · Live
 locked", a **Theme** tile and a **Size** tile that open the theme list (each
 with its swatch) and the text-size list in place, a **Sound effects** switch,
 then **Profile** (Settings at the Profile section), **Settings**,
-**Journal**, **Automation**, **Lock** (with a PIN) and **Quit**, which asks
+**Journal**, **Automation**, **Evaluation**, **Lock** (with a PIN) and **Quit**, which asks
 first as everywhere else.
 
 ### The log file

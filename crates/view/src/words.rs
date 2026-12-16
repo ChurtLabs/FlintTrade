@@ -384,6 +384,10 @@ pub mod desk {
     pub const SHORTCUT_AUTOMATION: &str = "Open Automation";
     /// The shortcut list's line for closing the Automation window.
     pub const SHORTCUT_CLOSE_AUTOMATION: &str = "Close Automation (in Automation)";
+    /// The shortcut list's line for opening the Evaluation window.
+    pub const SHORTCUT_EVALUATION: &str = "Open Evaluation";
+    /// The shortcut list's line for closing the Evaluation window.
+    pub const SHORTCUT_CLOSE_EVALUATION: &str = "Close Evaluation (in Evaluation)";
     /// The shortcut list's line for opening the Studio window.
     pub const SHORTCUT_STUDIO: &str = "Open the Studio";
     /// The shortcut list's line for closing the Studio window.
@@ -4056,6 +4060,398 @@ pub mod training {
     }
 }
 
+/// The Evaluation window: the decision model's state, model runs with their
+/// backtests and forward tests side by side, and adoptions. Read only.
+pub mod evaluation {
+    use crate::en_in;
+
+    /// The window's title and menu item.
+    pub const TITLE: &str = "Evaluation";
+    /// Opens the window.
+    pub const OPEN: &str = "Open Evaluation";
+
+    // Why there is nothing to show.
+    /// The heading when the engine is not signed in, Demo included.
+    pub const NEEDS_ENGINE: &str = "Evaluation needs a sign-in to the engine";
+    /// Under [`NEEDS_ENGINE`].
+    pub const NEEDS_ENGINE_DETAIL: &str = "This window shows the decision model's state, the \
+        engine's model runs with their backtests and forward tests, and its adoptions. Sign in \
+        to the engine in Settings, under System, to read them.";
+    /// Opens Settings at System.
+    pub const OPEN_SYSTEM: &str = "Open System settings";
+    /// The engine stopped answering.
+    pub const NOT_RUNNING: &str = "The engine is not running";
+    /// Under [`NOT_RUNNING`].
+    pub const NOT_RUNNING_DETAIL: &str = "Start FlintTrade on this computer, then sign in \
+        again in Settings, under System.";
+    /// The session ran out.
+    pub const SESSION_ENDED: &str = "The engine session ended";
+    /// Under [`SESSION_ENDED`].
+    pub const SESSION_ENDED_DETAIL: &str = "Sign in again in Settings, under System, to read \
+        the engine's evaluations.";
+    /// While reading.
+    pub const READING: &str = "Reading the engine's evaluations";
+    /// Reads again.
+    pub const REFRESH: &str = "Refresh";
+    /// The engine answered something the desk cannot read.
+    pub const UNREADABLE: &str = "This could not be read. The desk log has the detail.";
+    /// Above everything.
+    pub const READ_ONLY_NOTE: &str = "Read only. Nothing here trains, grades, qualifies or \
+        adopts a model.";
+    /// Where adopting happens for now.
+    pub const ADOPT_ELSEWHERE: &str = "Adopting a model for Practice happens in the terminal \
+        for now. This window shows what was adopted, and on what evidence.";
+
+    // The decision model.
+    /// The section's heading.
+    pub const DECISION_MODEL: &str = "Decision model (Laya)";
+    /// The Practice model's state.
+    pub const PRACTICE_MODEL: &str = "Practice";
+    /// The Live model's state.
+    pub const LIVE_MODEL: &str = "Live";
+    /// Whether a Live qualification record exists.
+    pub const LIVE_QUALIFICATION: &str = "Live qualification record";
+    /// Why it is not ready.
+    pub const WHY_NOT_READY: &str = "Why not ready";
+    /// The engine's answer time.
+    pub const READ_AT: &str = "Read at";
+    /// The model answers.
+    pub const READY: &str = "Ready";
+    /// The model answers with a fault.
+    pub const DEGRADED: &str = "Working with a fault";
+    /// The model does not answer.
+    pub const DOWN: &str = "Not running";
+    /// A state or code the desk does not know.
+    pub const UNKNOWN: &str = "Unknown";
+    /// A Live qualification record exists.
+    pub const RECORD_EXISTS: &str = "On record";
+    /// No Live qualification record exists.
+    pub const NO_RECORD: &str = "None";
+    /// Under the Live lines: the gate stays shut on the desk.
+    pub const LIVE_LOCKED: &str = "Live stays locked on this desk, whatever this record says.";
+
+    /// Why the decision model is not ready, from its code.
+    #[must_use]
+    pub fn reason(code: &str) -> &'static str {
+        match code {
+            "not_started" => "Not started",
+            "stopped" => "Stopped",
+            "port_in_use" => "Its port is taken by another program",
+            "still_loading" => "Still loading",
+            "downloading" => "Downloading the model",
+            "download_failed" => "The download failed",
+            "unreachable" => "Not answering on its port",
+            "wrong_revision" => "A different model revision is running",
+            "unverified" => "The model files could not be verified",
+            "key_rejected" => "The engine key was refused",
+            "key_missing" => "No engine key is set",
+            _ => UNKNOWN,
+        }
+    }
+
+    // Looking up a model run or an adoption.
+    /// The model run section's heading.
+    pub const MODEL_RUN: &str = "Model run";
+    /// The adoption section's heading.
+    pub const ADOPTION: &str = "Adoption";
+    /// The model run field's placeholder.
+    pub const RUN_ID_HINT: &str = "Model run id";
+    /// The adoption field's placeholder.
+    pub const ADOPTION_ID_HINT: &str = "Adoption id";
+    /// Reads the id typed.
+    pub const SHOW: &str = "Show";
+    /// Under the fields: why an id is needed.
+    pub const BY_ID: &str = "The engine keeps no list of model runs or adoptions yet, so each \
+        is read by its id. The terminal shows the ids.";
+    /// The id typed is not one the engine could hold.
+    pub const BAD_ID: &str = "An id is 1 to 128 letters, digits and . _ : - with no spaces.";
+    /// The engine holds no model run with that id.
+    pub const NO_RUN: &str = "The engine has no model run with this id.";
+    /// The engine holds no adoption with that id.
+    pub const NO_ADOPTION: &str = "The engine has no adoption with this id.";
+    /// The session may not read the run's data.
+    pub const RUN_NOT_ALLOWED: &str = "This engine session may not read this model run's data.";
+    /// The session may not read the adoption.
+    pub const ADOPTION_NOT_ALLOWED: &str = "This engine session may not read this adoption.";
+    /// The engine runs no adoption owner.
+    pub const ADOPTIONS_NOT_OPEN: &str = "The engine is not keeping adoptions just now.";
+    /// The engine could not read a part.
+    pub const NOT_OPEN: &str = "The engine could not read this just now. Try again in a \
+        moment.";
+
+    // A model run.
+    /// The model.
+    pub const MODEL: &str = "Model";
+    /// The model's role.
+    pub const ROLE: &str = "Role";
+    /// What made the run.
+    pub const MADE_BY: &str = "Made by";
+    /// The strategy the model serves.
+    pub const STRATEGY: &str = "Strategy";
+    /// The data it ran on.
+    pub const DATA: &str = "Data";
+    /// Who grades the forward test.
+    pub const GRADER: &str = "Graded by";
+    /// The training job that made the model.
+    pub const TRAINING_JOB: &str = "Training job";
+    /// How many trials.
+    pub const TRIALS: &str = "Trials";
+    /// A value the engine did not give.
+    pub const NOT_GIVEN: &str = "Not given";
+
+    /// What made a model run, from its code.
+    #[must_use]
+    pub fn producer(code: &str) -> String {
+        match code {
+            "training" => "Training".to_owned(),
+            "backtest" => "Backtest".to_owned(),
+            other => plain(other),
+        }
+    }
+
+    /// A model's role, from its code.
+    #[must_use]
+    pub fn role(code: &str) -> String {
+        match code {
+            "signal" => "Signal".to_owned(),
+            "decision" => "Decision".to_owned(),
+            other => plain(other),
+        }
+    }
+
+    /// `history, qualified provenance`.
+    #[must_use]
+    pub fn data(source: &str, provenance: Option<&str>) -> String {
+        let source = match source {
+            "history" => "Recorded history".to_owned(),
+            other => plain(other),
+        };
+        match provenance {
+            Some("qualified") => format!("{source}, provenance qualified"),
+            Some(other) => format!("{source}, provenance {}", plain(other)),
+            None => source,
+        }
+    }
+
+    /// An engine code as words: `max_drawdown` is `max drawdown`.
+    #[must_use]
+    pub fn plain(code: &str) -> String {
+        code.replace(['_', '-'], " ").trim().to_owned()
+    }
+
+    /// `3 trials`.
+    #[must_use]
+    pub fn trials(n: usize) -> String {
+        let unit = if n == 1 { "trial" } else { "trials" };
+        format!(
+            "{} {unit}",
+            en_in::quantity(i64::try_from(n).unwrap_or(i64::MAX))
+        )
+    }
+
+    /// `2 trials could not be read.`
+    #[must_use]
+    pub fn trials_unread(n: usize) -> String {
+        let verb = if n == 1 { "trial" } else { "trials" };
+        format!(
+            "{} {verb} could not be read.",
+            en_in::quantity(i64::try_from(n).unwrap_or(i64::MAX))
+        )
+    }
+
+    /// `Read at 10:30:00 IST`.
+    #[must_use]
+    pub fn read_at(clock: &str) -> String {
+        format!("Read at {clock}")
+    }
+
+    /// `Showing 12 of 15 trials.`
+    #[must_use]
+    pub fn trials_shown(shown: usize, total: usize) -> String {
+        format!(
+            "Showing the first {} of {}.",
+            en_in::quantity(i64::try_from(shown).unwrap_or(i64::MAX)),
+            trials(total)
+        )
+    }
+
+    // Trials side by side.
+    /// The heading over the trials.
+    pub const SIDE_BY_SIDE: &str = "Backtest and forward test, side by side";
+    /// A backtest's column.
+    pub const BACKTEST: &str = "Backtest";
+    /// A graded forward test's column.
+    pub const FORWARD_TEST: &str = "Forward test (held-out, graded)";
+    /// A trial with no evidence yet.
+    pub const UNFINISHED: &str = "Not finished";
+    /// A trial the desk could not read.
+    pub const NOT_READ: &str = "Not read";
+    /// The trial's state row.
+    pub const STATE: &str = "State";
+    /// The qualification row.
+    pub const QUALIFIES: &str = "Qualifies";
+    /// The suite row.
+    pub const SUITE: &str = "Suite";
+    /// The receipt row.
+    pub const RECEIPT: &str = "Receipt";
+    /// A metric a trial did not give.
+    pub const NO_FIGURE: &str = "Not given";
+    /// The trial qualifies.
+    pub const YES: &str = "Yes";
+    /// The trial does not qualify.
+    pub const NO: &str = "No";
+    /// No trial was read.
+    pub const NO_TRIALS: &str = "This model run has no trials yet.";
+    /// Walk-forward results.
+    pub const WALK_FORWARD_NOTE: &str = "Walk-forward results are not kept by the engine yet, \
+        so they are not shown. The terminal computes them when asked.";
+
+    /// A trial's state, from its code.
+    #[must_use]
+    pub fn trial_status(code: &str) -> &'static str {
+        match code {
+            "completed" => "Completed",
+            "partial" => "Partly done",
+            "failed" => "Failed",
+            "cancelled" => "Cancelled",
+            "unknown" => "No result yet",
+            _ => UNKNOWN,
+        }
+    }
+
+    /// A metric's label, from its code.
+    #[must_use]
+    pub fn metric(code: &str) -> String {
+        match code {
+            "total_return" => "Total return".to_owned(),
+            "cagr" => "CAGR".to_owned(),
+            "sharpe_ratio" => "Sharpe ratio".to_owned(),
+            "sortino_ratio" => "Sortino ratio".to_owned(),
+            "max_drawdown" => "Max drawdown".to_owned(),
+            "win_rate" => "Win rate".to_owned(),
+            "profit_factor" => "Profit factor".to_owned(),
+            "total_trades" => "Trades".to_owned(),
+            "expectancy" => "Expectancy per trade".to_owned(),
+            other => {
+                let mut words = plain(other);
+                if let Some(first) = words.get_mut(..1) {
+                    first.make_ascii_uppercase();
+                }
+                words
+            }
+        }
+    }
+
+    // An adoption.
+    /// The model it adopts.
+    pub const CANDIDATE: &str = "Model";
+    /// What was asked.
+    pub const KIND: &str = "Asked to";
+    /// The run it binds.
+    pub const RUN: &str = "Run";
+    /// Where it ended.
+    pub const OUTCOME: &str = "Outcome";
+    /// The last step it reached.
+    pub const STEP: &str = "Last step";
+    /// Why it was refused.
+    pub const REASON: &str = "Engine's reason";
+    /// The run before.
+    pub const BEFORE: &str = "Before";
+    /// The run after.
+    pub const AFTER: &str = "After";
+    /// The qualification heading.
+    pub const QUALIFICATION: &str = "Qualification evidence";
+    /// Whether an independent grader made it.
+    pub const INDEPENDENT: &str = "Independent grader";
+    /// The policy.
+    pub const POLICY: &str = "Policy";
+    /// When it stops counting.
+    pub const VALID_UNTIL: &str = "Valid until";
+    /// No qualification was attached.
+    pub const NO_QUALIFICATION: &str = "No qualification evidence was attached.";
+    /// The adopted-for-Practice line.
+    pub const ADOPTED_FOR_PRACTICE: &str = "Adopted for Practice";
+
+    /// What an adoption asked, from its code.
+    #[must_use]
+    pub fn kind(code: &str) -> String {
+        match code {
+            "adopt" => "Adopt".to_owned(),
+            "rollback" => "Roll back".to_owned(),
+            other => plain(other),
+        }
+    }
+
+    /// Where an adoption ended, from its code.
+    #[must_use]
+    pub fn outcome(code: &str) -> &'static str {
+        match code {
+            "completed" => "Adopted",
+            "refused" => "Refused",
+            "failed" => "Failed",
+            "rolled_back" => "Rolled back",
+            "pending" | "unknown" => "Not finished",
+            _ => UNKNOWN,
+        }
+    }
+
+    /// A step of an adoption, from its code.
+    #[must_use]
+    pub fn step(code: &str) -> String {
+        match code {
+            "commit_intent" => "Recorded the intent".to_owned(),
+            "verified" => "Verified".to_owned(),
+            other => plain(other),
+        }
+    }
+
+    /// An environment, from its code: `paper` is Practice.
+    #[must_use]
+    pub fn environment(code: &str) -> String {
+        match code {
+            "paper" => "Practice".to_owned(),
+            "live" => "Live".to_owned(),
+            other => plain(other),
+        }
+    }
+
+    /// `nifty-signal-v3 in Practice, generation 5`.
+    #[must_use]
+    pub fn bound(binding: Option<&str>, environment: &str, generation: i64) -> String {
+        format!(
+            "{} in {}, generation {}",
+            binding.unwrap_or(NOT_GIVEN),
+            self::environment(environment),
+            en_in::quantity(generation)
+        )
+    }
+
+    // The saved model's ONNX copy.
+    /// The line's label.
+    pub const ONNX: &str = "ONNX copy and manifest";
+    /// Present.
+    pub const PRESENT: &str = "Present";
+    /// Missing.
+    pub const MISSING: &str = "Missing";
+    /// Not checked.
+    pub const NOT_CHECKED: &str = "Not checked";
+    /// Under [`NOT_CHECKED`].
+    pub const NOT_CHECKED_DETAIL: &str = "The engine has no route yet that says whether a \
+        saved model has its ONNX copy and manifest beside it.";
+
+    // Later.
+    /// The heading of what the engine does not answer yet.
+    pub const LATER: &str = "Not shown yet";
+    /// What the engine does not answer yet.
+    pub const LATER_ITEMS: [&str; 5] = [
+        "A list of model runs and adoptions. Each is read by its id for now.",
+        "Walk-forward results. The engine computes them when asked and keeps none.",
+        "Signal retraining history.",
+        "Whether a saved model has its ONNX copy and manifest.",
+        "The Live qualification record itself. Only whether one exists is shown.",
+    ];
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5583,6 +5979,8 @@ mod tests {
             desk::SHORTCUT_CLOSE_JOURNAL,
             desk::SHORTCUT_AUTOMATION,
             desk::SHORTCUT_CLOSE_AUTOMATION,
+            desk::SHORTCUT_EVALUATION,
+            desk::SHORTCUT_CLOSE_EVALUATION,
         ];
         for label in labels {
             assert!(!label.is_empty());

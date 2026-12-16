@@ -24,6 +24,9 @@
 //!   has adapters for, and their rate limits, read only.
 //! - [`practice`]: Practice on the desk: whether the engine's session is
 //!   Practice, and the Practice account's funds, positions and orders.
+//! - [`evaluation`]: the Evaluation window's view model: the decision
+//!   model's state, a model run's backtest and forward test side by side,
+//!   and an adoption with its qualification evidence, read only.
 //! - [`studio`]: the Studio window's view model: whether Unsloth Studio is
 //!   installed, where its process stands and whether the desk holds its keys.
 //! - [`assistant`]: the Assistant's view model: a chat with a model that
@@ -42,6 +45,7 @@ pub mod brokers;
 pub mod data;
 pub mod en_in;
 pub mod engine;
+pub mod evaluation;
 pub mod journal;
 pub mod model;
 pub mod practice;
