@@ -68,6 +68,7 @@ mod strategy_view;
 mod studio;
 mod studio_window;
 mod top_bar;
+mod train_view;
 mod tray;
 mod video;
 mod watchlist;

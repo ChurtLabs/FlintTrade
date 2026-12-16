@@ -10,10 +10,11 @@ HTTP that bring that crate to life, in a Studio window of its own.
 
 A window of its own, like the Journal and Automation, opened from the View
 menu, the profile menu or Ctrl+Shift+U (Cmd+Shift+U on a Mac); Escape closes
-it. It has two tabs, **Engine** and **Assistant**. The Datasets, Training and
+it. It has three tabs, **Engine**, **Assistant** and **Train**. The Datasets and
 Evaluation tabs come in later steps of Phase 8. Settings is unchanged. The
 React terminal's AI chat (the AI Advisor widget) is frozen by the Assistant
-step: fixes only, as the [Assistant](#assistant) section lists.
+step, and its training form by the Train step: fixes only, as the
+[Assistant](#assistant) and [Train](#train) sections list.
 
 The Engine tab shows whether Studio is installed, the pinned version
 (2026.10.2 with its short commit), the install profile, the engine's state,
@@ -124,6 +125,81 @@ stays in the React terminal until a later step or phase.
 | Voice input | Later | Stays in React | Not part of this step |
 | The open symbol as context | Later | Stays in React | Not part of this step |
 | Cloud providers and keys | Merge | The Studio | Phase 8 moves AI to Studio; cloud AI only through the owner's own sign-in, decided later |
+
+## Train
+
+The Train tab fine-tunes a model, or a decision model, in Studio on this
+computer. It drives Studio only: the Laya sidecar the desk already uses is not
+touched, and a trained model is not put to use by this step. Every request goes
+with the engine key, FlintTrade's own guard, since Studio has no scopes at the
+pinned commit.
+
+- **The form.** A base model (a Hugging Face id or a folder Studio can read),
+  a dataset file (the full path of a `.parquet`, `.jsonl`, `.json` or `.csv`
+  file on this computer), the method (**LoRA**, **QLoRA** or **Full**), the
+  **Decision model** toggle and the settings: epochs, learning rate, batch
+  size, gradient accumulation, sequence length, a step limit, and the LoRA
+  rank and alpha for LoRA and QLoRA. An empty box leaves the field out of the
+  request, so Studio uses its own value, shown in grey: 1 epoch, `2e-4`,
+  batch 1, accumulation 1, 2048 tokens, rank 16 and alpha 16 at the pin. The
+  desk checks every box against the ranges Studio accepts before it sends
+  anything.
+- **Methods.** Studio takes `LoRA/QLoRA` and `Full Finetuning` (and
+  `Continued Pretraining`, not offered yet). LoRA sends `load_in_4bit` false,
+  QLoRA true, and Full false, since a full fine-tune is 16-bit.
+- **Decision models.** With the toggle on, QLoRA is not offered and
+  `load_in_4bit` is left out: Studio trains decision models in 16-bit, fills
+  every field left empty from the checkpoint's own recipe (2.5e-5 as a full
+  fine-tune's rate when the recipe has none), and lets only its owner start
+  the run. The engine key is minted by the owner, so it counts.
+- **Start.** The desk reads the file, refuses one over Studio's 500 MB upload
+  limit before reading it, and copies it into Studio with
+  `POST /api/hub/datasets/upload`, the route Studio's own pages use; there is
+  no training-only upload route at the pin. It then starts the run with the
+  stored path under a fresh start request id. When the start's answer is
+  lost, it asks `GET /api/train/start-requests/{id}` what became of it rather
+  than starting a second run, then acknowledges the request. Studio refuses a
+  start over the API while a chat answer is being written; the tab shows
+  Studio's words.
+- **While it runs.** Progress comes from `POST /api/train/progress`, a stream
+  of named events (`progress`, `heartbeat`, `complete`, `error`, `busy`),
+  opened again from the last event id when it breaks off. The tab shows the
+  phase, a progress bar, the step, loss, epoch and time left, and the loss
+  chart, which `GET /api/train/metrics` fills again when the tab opens on a
+  run already going. The status and the GPU (name, load, memory, temperature
+  and power from `GET /api/train/hardware`) are read every five seconds.
+- **Stop** asks Studio to stop that job at its next safe step and keep the
+  model so far (`POST /api/train/stop` with the job's id, so a newer run is
+  never stopped by mistake).
+- **Last runs** lists Studio's ten newest runs with how they ended, when they
+  started in IST, how long they took and their final loss, or Studio's words
+  when one failed.
+- **Never.** It places, changes or cancels no order, talks to no engine
+  route, and keeps no key or dataset bytes in a log. One run at a time:
+  Start is off while a run goes.
+
+Studio's run phases are `idle`, `loading_model`, `loading_dataset`,
+`configuring`, `training`, `finalizing`, `completed`, `error` and `stopped`;
+a run ends in `completed`, `error` or `stopped`. Past runs read `running`,
+`completed`, `stopped` or `error`. There is no `success`.
+
+### The React training form
+
+The Optional training section of the React terminal's Testing evidence
+panel is frozen by a comment in its source: fixes only.
+
+| React feature | Call | Where it goes | Reason |
+| --- | --- | --- | --- |
+| Start a training run | Merge | Train tab, Start training | The desk drives Studio itself, with a local dataset file |
+| Training method and format as free text | Merge | Method buttons; format `auto` | The desk offers only what Studio takes; Studio works the format out |
+| Decision training choice | Keep | Decision model toggle | Same choice; the desk also turns QLoRA off for it |
+| Request cancellation | Merge | Stop | Stop keeps the model so far and names the job |
+| Registered remote (Hugging Face) dataset | Later | Stays in React | The desk takes a local file first; the datasets crate comes later |
+| Prepared request with batch and run lineage | Later | Stays in React | Lineage moves with evaluation |
+| Reconcile an exact training job | Later | Stays in React | Moves with evaluation |
+| Training job evidence reads | Later | Stays in React | Moves with evaluation |
+| Delete training data (never enabled) | Cut | Not rebuilt | Studio has no deletion route at the pin |
+| Continued pretraining | Later | Not offered yet | Studio takes it, but not for decision models; a later step |
 
 ## Retire into Studio
 

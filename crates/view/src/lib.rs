@@ -29,6 +29,9 @@
 //! - [`assistant`]: the Assistant's view model: a chat with a model that
 //!   runs on this computer in Studio, its messages, models and status line.
 //!   It has no tools and never places an order.
+//! - [`training`]: the Studio window's Train tab: the training form and its
+//!   checks against Studio's limits, the run's progress and loss, the GPU
+//!   and the past runs. Training only makes a model.
 //!
 //! Like the core, this crate does no input or output and builds for
 //! WebAssembly, because the web client runs it in the browser.
@@ -45,5 +48,6 @@ pub mod practice;
 pub mod studio;
 pub mod system;
 pub mod theme;
+pub mod training;
 pub mod wire;
 pub mod words;

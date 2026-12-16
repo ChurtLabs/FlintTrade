@@ -3780,6 +3780,282 @@ pub mod assistant {
     }
 }
 
+/// The Studio window's Train tab: fine-tuning a model, or a decision model,
+/// in Unsloth Studio on this computer.
+pub mod training {
+    /// The Studio window's tab.
+    pub const TAB: &str = "Train";
+    /// Under the tab's title.
+    pub const ABOUT: &str = "Fine-tune a model on your own dataset in Studio, on this computer. \
+        The dataset file is copied into Studio and nothing is sent over the internet.";
+    /// What training cannot do.
+    pub const NO_ORDERS: &str = "Training only makes a model. It never places, changes or \
+        cancels an order, and it does not change the Laya model the desk already uses.";
+    /// Under the form.
+    pub const KEY_NOTE: &str = "Training uses the desk's engine key.";
+
+    // The form.
+    /// The form's heading.
+    pub const NEW_RUN: &str = "New run";
+    /// The base model field.
+    pub const MODEL: &str = "Base model";
+    /// Its hint.
+    pub const MODEL_HINT: &str = "A Hugging Face model id, or a folder Studio can read";
+    /// The dataset field.
+    pub const DATASET: &str = "Dataset file";
+    /// Its hint.
+    pub const DATASET_HINT: &str = "The full path of a .parquet, .jsonl, .json or .csv file";
+    /// The method choice.
+    pub const METHOD: &str = "Method";
+    /// LoRA.
+    pub const LORA: &str = "LoRA";
+    /// QLoRA.
+    pub const QLORA: &str = "QLoRA";
+    /// Full fine-tuning.
+    pub const FULL: &str = "Full";
+    /// Under the method choice.
+    pub const METHOD_DETAIL: &str = "LoRA trains a small adapter in 16-bit. QLoRA trains it on \
+        a 4-bit model, which needs less memory. Full trains every weight and needs the most \
+        memory.";
+    /// The decision-model toggle.
+    pub const DECISION: &str = "Decision model";
+    /// Under it.
+    pub const DECISION_DETAIL: &str = "For a Laya or Clef checkpoint. Studio fills the fields \
+        you leave empty from the checkpoint's own recipe, trains in 16-bit, and lets only its \
+        owner start the run.";
+    /// The hyper-parameters' heading.
+    pub const SETTINGS: &str = "Settings";
+    /// Under it.
+    pub const SETTINGS_DETAIL: &str = "Leave a field empty to use Studio's value, shown in grey.";
+    /// Epochs.
+    pub const EPOCHS: &str = "Epochs";
+    /// Learning rate.
+    pub const LEARNING_RATE: &str = "Learning rate";
+    /// Batch size.
+    pub const BATCH_SIZE: &str = "Batch size";
+    /// Gradient accumulation.
+    pub const GRAD_ACCUM: &str = "Gradient accumulation";
+    /// Sequence length.
+    pub const SEQ_LENGTH: &str = "Sequence length";
+    /// Step limit.
+    pub const MAX_STEPS: &str = "Step limit";
+    /// LoRA rank.
+    pub const LORA_R: &str = "LoRA rank";
+    /// LoRA alpha.
+    pub const LORA_ALPHA: &str = "LoRA alpha";
+    /// The placeholder of a decision model's empty field.
+    pub const FROM_RECIPE: &str = "From the recipe";
+    /// The step limit's placeholder: none, so the epochs decide.
+    pub const NO_STEP_LIMIT: &str = "None";
+
+    // The buttons.
+    /// Uploads the dataset and starts the run.
+    pub const START: &str = "Start training";
+    /// Stops the run and keeps what it learnt.
+    pub const STOP: &str = "Stop";
+    /// Reads the run, the hardware and the past runs again.
+    pub const REFRESH: &str = "Refresh";
+
+    // The run.
+    /// The live run's heading.
+    pub const RUN: &str = "This run";
+    /// No run yet.
+    pub const NO_RUN: &str = "No run in progress.";
+    /// The loss chart's label.
+    pub const LOSS: &str = "Loss";
+    /// The hardware heading.
+    pub const HARDWARE: &str = "Hardware";
+    /// Past runs heading.
+    pub const RUNS: &str = "Last runs";
+    /// No past runs.
+    pub const NO_RUNS: &str = "No runs yet.";
+
+    // Where Studio stands, and what the run is doing.
+    /// Studio is not running.
+    pub const NOT_RUNNING: &str = "Studio is not running. Start it in the Engine tab.";
+    /// Signing in to Studio.
+    pub const SIGNING_IN: &str = "Signing in to Studio";
+    /// Not signed in.
+    pub const NOT_SIGNED_IN: &str = "The desk is not signed in to Studio. The Engine tab says why.";
+    /// Ready for a run.
+    pub const READY: &str = "Ready to train.";
+    /// Copying the dataset into Studio.
+    pub const UPLOADING: &str = "Copying the dataset into Studio";
+    /// Asking Studio to start.
+    pub const STARTING: &str = "Asking Studio to start the run";
+    /// Asking Studio to stop.
+    pub const STOPPING: &str = "Asking Studio to stop at the next safe step";
+    /// Loading the model.
+    pub const LOADING_MODEL: &str = "Loading the model";
+    /// Loading the dataset.
+    pub const LOADING_DATASET: &str = "Loading the dataset";
+    /// Configuring.
+    pub const CONFIGURING: &str = "Getting the run ready";
+    /// Training.
+    pub const TRAINING: &str = "Training";
+    /// Saving.
+    pub const FINALIZING: &str = "Saving the model";
+    /// Done.
+    pub const COMPLETED: &str = "Finished";
+    /// Stopped.
+    pub const STOPPED: &str = "Stopped";
+    /// Failed.
+    pub const FAILED: &str = "Failed";
+    /// Running, in the past runs list.
+    pub const RUNNING: &str = "Running";
+
+    // What went wrong.
+    /// Studio refused the key.
+    pub const KEY_REFUSED: &str = "Studio did not accept the desk's key. The desk is signing in \
+        again; press Start training again in a moment.";
+    /// The key cannot do that.
+    pub const FORBIDDEN: &str = "Studio refused: the desk's key cannot do that.";
+    /// Studio went quiet.
+    pub const TIMED_OUT: &str = "Studio stopped answering.";
+    /// The progress stream stopped.
+    pub const BROKE_OFF: &str =
+        "The progress updates stopped. Press Refresh to read the run again.";
+    /// Too large an answer.
+    pub const TOO_LARGE: &str = "Studio's answer was too long for the desk to read.";
+    /// An answer the desk cannot read.
+    pub const UNREADABLE: &str = "Studio answered in a way the desk cannot read.";
+    /// The dataset file could not be read.
+    pub const DATASET_UNREADABLE: &str = "The desk could not read the dataset file.";
+    /// No base model.
+    pub const NEED_MODEL: &str = "Enter the base model.";
+    /// No dataset.
+    pub const NEED_DATASET: &str = "Enter the dataset file.";
+    /// A file Studio does not take.
+    pub const DATASET_TYPE: &str = "Studio takes .parquet, .jsonl, .json and .csv files only.";
+    /// QLoRA on a decision model.
+    pub const QLORA_DECISION: &str = "Decision models train in 16-bit, so choose LoRA or Full.";
+    /// The learning rate is not a number between 0 and 1.
+    pub const BAD_LEARNING_RATE: &str = "Enter the learning rate as a number above 0 and below 1, \
+        such as 2e-4.";
+
+    /// `Studio said: Training already active.`
+    #[must_use]
+    pub fn studio_said(detail: &str) -> String {
+        super::assistant::studio_said(detail)
+    }
+
+    /// A whole-number field out of range.
+    #[must_use]
+    pub fn out_of_range(field: &str, low: u32, high: u32) -> String {
+        format!(
+            "Enter {} as a whole number from {} to {}.",
+            field.to_lowercase(),
+            crate::en_in::quantity(i64::from(low)),
+            crate::en_in::quantity(i64::from(high))
+        )
+    }
+
+    /// A dataset over Studio's upload limit.
+    #[must_use]
+    pub fn dataset_too_large(limit_mb: u64) -> String {
+        format!(
+            "The dataset file is larger than the {} MB Studio takes in one upload.",
+            crate::en_in::quantity(i64::try_from(limit_mb).unwrap_or(i64::MAX))
+        )
+    }
+
+    /// `Step 12 of 60`.
+    #[must_use]
+    pub fn step_of(step: &str, total: &str) -> String {
+        format!("Step {step} of {total}")
+    }
+
+    /// `loss 1.2345`.
+    #[must_use]
+    pub fn loss(value: &str) -> String {
+        format!("loss {value}")
+    }
+
+    /// `epoch 1.50`.
+    #[must_use]
+    pub fn epoch(value: &str) -> String {
+        format!("epoch {value}")
+    }
+
+    /// `about 4 min left`.
+    #[must_use]
+    pub fn left(duration: &str) -> String {
+        format!("about {duration} left")
+    }
+
+    /// `took 12 min`.
+    #[must_use]
+    pub fn took(duration: &str) -> String {
+        format!("took {duration}")
+    }
+
+    /// `final loss 0.8123`.
+    #[must_use]
+    pub fn final_loss(value: &str) -> String {
+        format!("final loss {value}")
+    }
+
+    /// `NVIDIA GeForce RTX 4070 (cuda)`.
+    #[must_use]
+    pub fn device(name: &str, backend: &str) -> String {
+        format!("{name} ({backend})")
+    }
+
+    /// No GPU: training runs on the processor, if at all.
+    #[must_use]
+    pub fn no_gpu(backend: &str) -> String {
+        format!("No GPU found; Studio reports {backend}. Training needs a GPU.")
+    }
+
+    /// `45% busy`.
+    #[must_use]
+    pub fn busy(percent: &str) -> String {
+        format!("{percent} busy")
+    }
+
+    /// `6.20 GB of 12.00 GB`.
+    #[must_use]
+    pub fn memory(used: &str, total: &str) -> String {
+        format!("{used} GB of {total} GB")
+    }
+
+    /// `61 °C`.
+    #[must_use]
+    pub fn temperature(value: &str) -> String {
+        format!("{value} °C")
+    }
+
+    /// `180 W`.
+    #[must_use]
+    pub fn power(value: &str) -> String {
+        format!("{value} W")
+    }
+
+    /// The labels of the hardware lines.
+    pub const GPU: &str = "GPU";
+    /// Load.
+    pub const LOAD: &str = "Load";
+    /// Memory.
+    pub const MEMORY: &str = "Memory";
+    /// Temperature.
+    pub const TEMPERATURE: &str = "Temperature";
+    /// Power.
+    pub const POWER: &str = "Power";
+
+    /// `1 h 05 min`, `4 min 10 s`, `40 s`.
+    #[must_use]
+    pub fn duration(seconds: u64) -> String {
+        let (h, m, s) = (seconds / 3600, (seconds % 3600) / 60, seconds % 60);
+        if h > 0 {
+            format!("{h} h {m:02} min")
+        } else if m > 0 {
+            format!("{m} min {s:02} s")
+        } else {
+            format!("{s} s")
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

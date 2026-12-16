@@ -61,7 +61,7 @@ use crate::{
     },
     sound::{self, Cue, SoundOut},
     stats::FrameStats,
-    studio::{StudioRunner, chat::Conversation},
+    studio::{StudioRunner, chat::Conversation, train::Training},
     studio_window::StudioView,
     top_bar,
     tray::{self, Tray, TrayCommand},
@@ -140,6 +140,9 @@ pub struct Desk {
     /// window's Assistant tab and every Assistant widget share. Kept in
     /// memory only; it has no tools and never places an order.
     pub assistant: Entity<Conversation>,
+    /// Training in Studio, which the Studio window's Train tab drives. It
+    /// only makes a model and never places an order.
+    pub training: Entity<Training>,
     /// Where the sounds are played.
     sound: Box<dyn SoundOut>,
     /// Whether the desk was locked when last looked at, to play the start
@@ -279,6 +282,7 @@ impl Desk {
         };
         let studio = cx.new(|cx| StudioRunner::new(workspace, cx));
         let assistant = cx.new(|cx| Conversation::new(studio.clone(), cx));
+        let training = cx.new(|cx| Training::new(studio.clone(), cx));
         let notices = cx.new(|_| NoticeLog {
             history,
             board: notices::Board::default(),
@@ -406,6 +410,7 @@ impl Desk {
             practice,
             studio,
             assistant,
+            training,
             tray: None,
             tray_shown: false,
             applied: initial,

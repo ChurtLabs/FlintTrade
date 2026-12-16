@@ -19,6 +19,7 @@ pub mod install;
 pub mod keys;
 pub mod process;
 pub mod stream;
+pub mod train;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
