@@ -18,6 +18,8 @@
 //!   client that builds each request and reads each answer, without sending
 //!   anything itself.
 //! - [`sse`]: the reader for Studio's streamed chat answers.
+//! - [`owner`]: the desktop secret, the session it buys and minting
+//!   FlintTrade's two keys, which only the desk's runner does.
 //!
 //! The desk and the host bring the process handling and the HTTP transport.
 //! Nothing here places, changes or cancels an order.
@@ -27,6 +29,7 @@ pub mod client;
 pub mod install;
 pub mod key;
 pub mod launch;
+pub mod owner;
 pub mod pin;
 pub mod sse;
 pub mod watchdog;

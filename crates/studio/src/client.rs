@@ -28,6 +28,8 @@ pub enum Method {
     Get,
     /// POST.
     Post,
+    /// DELETE: revoking FlintTrade's own keys only.
+    Delete,
 }
 
 impl Method {
@@ -37,6 +39,7 @@ impl Method {
         match self {
             Self::Get => "GET",
             Self::Post => "POST",
+            Self::Delete => "DELETE",
         }
     }
 }
@@ -64,11 +67,30 @@ pub enum Route {
     TrainStatus,
     /// `POST /api/train/stop`: stop the current run.
     TrainStop,
+    /// `POST /api/auth/desktop-login`: trade the desktop secret for a
+    /// session. Needs no key; see [`crate::owner`].
+    DesktopLogin,
+    /// `GET /api/auth/api-keys`: the keys Studio holds. Needs the session.
+    ApiKeys,
+    /// `POST /api/auth/api-keys`: mint a key. Needs the session.
+    CreateApiKey,
+    /// `DELETE /api/auth/api-keys/{id}`: revoke a key. Needs the session.
+    RevokeApiKey,
 }
 
 impl Route {
+    /// Whether the route manages Studio's sign-in and keys, which only the
+    /// desk's runner builds, through [`crate::owner`].
+    #[must_use]
+    pub const fn is_owner(self) -> bool {
+        matches!(
+            self,
+            Self::DesktopLogin | Self::ApiKeys | Self::CreateApiKey | Self::RevokeApiKey
+        )
+    }
+
     /// Every route, in the order the docs list them.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 14] = [
         Self::Liveness,
         Self::Health,
         Self::Models,
@@ -79,6 +101,10 @@ impl Route {
         Self::TrainStart,
         Self::TrainStatus,
         Self::TrainStop,
+        Self::DesktopLogin,
+        Self::ApiKeys,
+        Self::CreateApiKey,
+        Self::RevokeApiKey,
     ];
 
     /// The route's method.
@@ -89,12 +115,16 @@ impl Route {
             | Self::Health
             | Self::Models
             | Self::InferenceStatus
-            | Self::TrainStatus => Method::Get,
+            | Self::TrainStatus
+            | Self::ApiKeys => Method::Get,
             Self::ChatCompletions
             | Self::Load
             | Self::Unload
             | Self::TrainStart
-            | Self::TrainStop => Method::Post,
+            | Self::TrainStop
+            | Self::DesktopLogin
+            | Self::CreateApiKey => Method::Post,
+            Self::RevokeApiKey => Method::Delete,
         }
     }
 
@@ -112,15 +142,23 @@ impl Route {
             Self::TrainStart => "/api/train/start",
             Self::TrainStatus => "/api/train/status",
             Self::TrainStop => "/api/train/stop",
+            Self::DesktopLogin => "/api/auth/desktop-login",
+            // The revoke path adds `/{id}`; see `crate::owner`.
+            Self::ApiKeys | Self::CreateApiKey | Self::RevokeApiKey => "/api/auth/api-keys",
         }
     }
 
-    /// The key role FlintTrade uses for the route; `None` when it needs no
-    /// key.
+    /// The key role FlintTrade uses for the route; `None` when it takes no
+    /// key (liveness, and the owner routes, which take the desktop secret or
+    /// the session instead).
     #[must_use]
     pub const fn needs(self) -> Option<Access> {
         match self {
-            Self::Liveness => None,
+            Self::Liveness
+            | Self::DesktopLogin
+            | Self::ApiKeys
+            | Self::CreateApiKey
+            | Self::RevokeApiKey => None,
             Self::Health | Self::Models | Self::ChatCompletions | Self::InferenceStatus => {
                 Some(Access::Inference)
             }
@@ -409,7 +447,7 @@ pub enum AnswerError {
     Unreadable(String),
 }
 
-fn detail(body: &[u8]) -> String {
+pub(crate) fn detail(body: &[u8]) -> String {
     match serde_json::from_slice::<ErrorBody>(body) {
         Ok(ErrorBody {
             detail: serde_json::Value::String(text),

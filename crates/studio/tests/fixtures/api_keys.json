@@ -1,0 +1,40 @@
+{
+  "api_keys": [
+    {
+      "id": 7,
+      "name": "flinttrade-assistant",
+      "key_prefix": "fixture0",
+      "created_at": "2026-12-15T04:30:00+00:00",
+      "last_used_at": "2026-12-15T05:00:00+00:00",
+      "expires_at": "2026-12-16T04:30:00+00:00",
+      "is_active": true
+    },
+    {
+      "id": 8,
+      "name": "flinttrade-engine",
+      "key_prefix": "fixture1",
+      "created_at": "2026-12-15T04:30:01+00:00",
+      "last_used_at": null,
+      "expires_at": "2026-12-16T04:30:01+00:00",
+      "is_active": true
+    },
+    {
+      "id": 5,
+      "name": "flinttrade-engine",
+      "key_prefix": "fixture2",
+      "created_at": "2026-12-14T04:30:01+00:00",
+      "last_used_at": null,
+      "expires_at": "2026-12-15T04:30:01+00:00",
+      "is_active": false
+    },
+    {
+      "id": 3,
+      "name": "notebook",
+      "key_prefix": "fixture3",
+      "created_at": "2026-12-01T09:00:00+00:00",
+      "last_used_at": null,
+      "expires_at": null,
+      "is_active": true
+    }
+  ]
+}
