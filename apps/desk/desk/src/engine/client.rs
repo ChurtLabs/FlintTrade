@@ -222,6 +222,7 @@ impl Client {
                 path,
                 bearer,
                 json: None,
+                content_type: None,
             },
             self.limits,
         )
@@ -265,6 +266,7 @@ impl Client {
                 path: route::SIGN_IN,
                 bearer: None,
                 json: Some(&body),
+                content_type: None,
             },
             self.limits,
         )
@@ -307,6 +309,7 @@ impl Client {
                 path: route::SIGN_OUT,
                 bearer: Some(session.bearer.as_str()),
                 json: None,
+                content_type: None,
             },
             self.limits,
         )
@@ -405,6 +408,7 @@ impl Client {
                 path: &path,
                 bearer: Some(session.bearer.as_str()),
                 json: Some(&body),
+                content_type: None,
             },
             self.limits,
         )
