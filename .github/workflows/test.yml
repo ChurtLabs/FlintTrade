@@ -565,7 +565,7 @@ jobs:
       - run: python scripts/check_local.py --secrets
 
   # The tick engine (flinttrade-backtest, the tick-level backtest simulator)
-  # carries real unit tests; cargo audit (supply-chain.yml) checks advisories,
+  # carries real unit tests; cargo-deny (supply-chain.yml) checks advisories,
   # not behaviour. The engine is plain Rust in the root workspace, so these
   # tests need no Python; its bindings (flinttrade-backtest-py, the tick_engine
   # module) are tested from Python in the Python lanes. The job keeps its name
@@ -588,7 +588,7 @@ jobs:
   # The Cargo workspace at the root (crates/, apps/, xtask/): the required
   # Rust lane from the migration plan. rust-toolchain.toml pins 1.100.1, and
   # rustfmt, clippy warnings and cargo-deny findings all fail the job.
-  # cargo-audit runs in supply-chain.yml with the reviewed allowlist.
+  # supply-chain.yml also runs cargo-deny's advisory check on every pull request.
   rust-workspace:
     needs: changed-surfaces
     if: github.event.pull_request.draft != true && needs.changed-surfaces.outputs.rust == 'true'

@@ -1,0 +1,732 @@
+//! The Studio window: Unsloth Studio, FlintTrade's local AI engine, as the
+//! desk installs, runs and signs in to it.
+//!
+//! A window of its own, as the Journal and Automation are, opened from the
+//! top bar's menu and the profile menu, or with its shortcut. It has three
+//! tabs:
+//!
+//! - Engine: whether Studio is installed, the pinned version, what the
+//!   install includes, where its process stands, its restarts, its address,
+//!   the keys and the log files, with Install, Start, Stop, Open Studio in
+//!   the browser and Get new keys.
+//! - Assistant: the models on this computer, loaded or not, with Load and
+//!   Unload (sent with the engine key), and the chat with the model in use
+//!   (sent with the Assistant's key), shared with every Assistant widget.
+//! - Train: fine-tune a model, or a decision model, in Studio on a dataset
+//!   file from this computer, with Start, Stop, the run's progress and
+//!   loss, the GPU and the last runs (sent with the engine key). It drives
+//!   Studio only; the Laya sidecar is untouched.
+//!
+//! Later tabs add datasets and evaluation.
+//!
+//! The window only shows [`crate::studio::StudioRunner`], the Assistant's
+//! [`crate::studio::chat::Conversation`] and [`crate::studio::train::Training`]
+//! and presses their buttons; closing it changes nothing, and Studio keeps
+//! running, and training, until Stop or until the desk quits. Nothing here
+//! places an order, and the Assistant has no tools. Every word comes from
+//! [`flinttrade_view::studio`], [`flinttrade_view::assistant`] and
+//! [`flinttrade_view::training`].
+
+use flinttrade_studio::install::Profile;
+use flinttrade_view::assistant::{self as chat_model, ModelRow};
+use flinttrade_view::studio::{self as model, Buttons, Engine};
+use flinttrade_view::system::{Line, Tone};
+use flinttrade_view::training::{self as train_model, Method};
+use flinttrade_view::words::assistant as aw;
+use flinttrade_view::words::studio as w;
+use flinttrade_view::words::training as tw;
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _,
+    button::{Button, ButtonVariants as _},
+    h_flex, v_flex,
+};
+use gpui_kit::{prelude::FluentBuilder as _, *};
+
+use crate::{
+    app::Desk,
+    assistant_view::ChatBox,
+    shortcuts::{CloseStudio, STUDIO_CONTEXT},
+    studio::StudioRunner,
+    train_view::{self, TrainForm},
+};
+
+/// The window's tabs. Later PRs add Datasets and Evaluation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    /// Install, start and stop.
+    Engine,
+    /// The models and the chat.
+    Assistant,
+    /// Fine-tuning a model.
+    Train,
+}
+
+impl Tab {
+    const ALL: [Self; 3] = [Self::Engine, Self::Assistant, Self::Train];
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Engine => w::ENGINE_TAB,
+            Self::Assistant => aw::TAB,
+            Self::Train => tw::TAB,
+        }
+    }
+}
+
+/// The Studio window's root view.
+pub struct StudioView {
+    desk: Entity<Desk>,
+    focus: FocusHandle,
+    tab: Tab,
+    chat: ChatBox,
+    train: TrainForm,
+    _subs: Vec<Subscription>,
+}
+
+impl StudioView {
+    /// The window on the running desk.
+    pub fn new(desk: Entity<Desk>, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
+        let studio = desk.read(cx).studio.clone();
+        let appearance = desk.read(cx).appearance.clone();
+        let assistant = desk.read(cx).assistant.clone();
+        let mut subs = vec![
+            cx.observe(&studio, |_, _, cx| cx.notify()),
+            cx.observe(&appearance, |_, _, cx| cx.notify()),
+        ];
+        let (chat, chat_subs) = ChatBox::new(assistant, window, cx);
+        subs.extend(chat_subs);
+        let training = desk.read(cx).training.clone();
+        let (train, train_subs) = TrainForm::new(training, window, cx);
+        subs.extend(train_subs);
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+        Self {
+            desk,
+            focus,
+            tab: Tab::Engine,
+            chat,
+            train,
+            _subs: subs,
+        }
+    }
+
+    fn studio(&self, cx: &App) -> Entity<StudioRunner> {
+        self.desk.read(cx).studio.clone()
+    }
+
+    fn header(&self, cx: &mut Context<'_, Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let tabs = h_flex()
+            .gap_1()
+            .children(Tab::ALL.iter().enumerate().map(|(i, &tab)| {
+                Button::new(("studio-tab", i))
+                    .small()
+                    .when(tab == self.tab, |b| b.primary())
+                    .when(tab != self.tab, |b| b.outline())
+                    .selected(tab == self.tab)
+                    .label(tab.name())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.tab = tab;
+                        if tab == Tab::Train {
+                            this.train.training.update(cx, |t, cx| t.refresh(cx));
+                        }
+                        cx.notify();
+                    }))
+            }));
+        v_flex()
+            .gap_2()
+            .p_4()
+            .border_b_1()
+            .border_color(theme.border)
+            .child(
+                div()
+                    .text_lg()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(w::TITLE),
+            )
+            .child(quiet(w::ABOUT, cx))
+            .child(tabs)
+            .into_any_element()
+    }
+
+    fn engine_tab(&self, cx: &mut Context<'_, Self>) -> AnyElement {
+        let studio = self.studio(cx);
+        let (status, profile) = studio.update(cx, |s, _| (s.status(), s.profile()));
+        let buttons = model::buttons(&status);
+        let lines = model::engine_lines(&status);
+        let installed = matches!(status.installed, model::Installed::Yes);
+        v_flex()
+            .gap_4()
+            .child(quiet(w::SAFETY_NOTE, cx))
+            .child(self.actions(buttons, installed, status.engine, cx))
+            .child(self.profile_choice(profile, buttons.install, cx))
+            .child(lines_list(&lines, cx))
+            .into_any_element()
+    }
+
+    fn assistant_tab(&self, cx: &mut Context<'_, Self>) -> AnyElement {
+        let conversation = self.chat.conversation.clone();
+        let (status, models) = {
+            let c = conversation.read(cx);
+            (c.status(), c.models().to_vec())
+        };
+        let rows = chat_model::model_rows(&models, &status);
+        let refresh = chat_model::chat_buttons(&status, false, false).refresh;
+        let theme = cx.theme().clone();
+        let picker = v_flex()
+            .gap_2()
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(aw::MODELS),
+                    )
+                    .child(
+                        Button::new("assistant-refresh")
+                            .small()
+                            .outline()
+                            .label(aw::REFRESH)
+                            .disabled(!refresh)
+                            .on_click({
+                                let conversation = conversation.clone();
+                                move |_, _, cx| conversation.update(cx, |c, cx| c.refresh(cx))
+                            }),
+                    ),
+            )
+            .when(rows.is_empty(), |this| this.child(quiet(aw::NO_MODELS, cx)))
+            .children(
+                rows.into_iter()
+                    .enumerate()
+                    .map(|(i, row)| model_row(i, row, &conversation, cx)),
+            )
+            .child(quiet(aw::MODELS_DETAIL, cx));
+        v_flex()
+            .size_full()
+            .min_h_0()
+            .gap_4()
+            .child(picker)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h(px(320.))
+                    .border_1()
+                    .border_color(theme.border)
+                    .rounded_md()
+                    .child(self.chat.render("studio-assistant-chat", false, cx)),
+            )
+            .into_any_element()
+    }
+
+    fn train_tab(&self, cx: &mut Context<'_, Self>) -> AnyElement {
+        let training = self.train.training.clone();
+        let (status, losses, hardware, runs) = {
+            let t = training.read(cx);
+            (
+                t.status(),
+                t.losses().to_vec(),
+                t.hardware().cloned(),
+                t.runs().to_vec(),
+            )
+        };
+        let buttons = train_model::buttons(&status);
+        let line = train_model::status_line(&status);
+        let theme = cx.theme().clone();
+
+        let methods = h_flex()
+            .gap_1()
+            .children(Method::ALL.iter().enumerate().map(|(i, &m)| {
+                let chosen = self.train.method == m;
+                Button::new(("train-method", i))
+                    .small()
+                    .when(chosen, |b| b.primary())
+                    .when(!chosen, |b| b.outline())
+                    .selected(chosen)
+                    .label(m.name())
+                    .disabled(!buttons.edit || !m.allowed(self.train.decision))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.train.set_method(m);
+                        cx.notify();
+                    }))
+            }));
+        let decision = self.train.decision;
+        let toggle = Button::new("train-decision")
+            .small()
+            .when(decision, |b| b.primary())
+            .when(!decision, |b| b.outline())
+            .selected(decision)
+            .label(tw::DECISION)
+            .disabled(!buttons.edit)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.train.set_decision(!decision, window, cx);
+                cx.notify();
+            }));
+        let form = v_flex()
+            .gap_3()
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(tw::NEW_RUN),
+            )
+            .child(train_view::labelled(tw::MODEL, &self.train.model, cx))
+            .child(train_view::labelled(tw::DATASET, &self.train.dataset, cx))
+            .child(
+                v_flex()
+                    .gap_1()
+                    .child(quiet(tw::METHOD, cx))
+                    .child(methods)
+                    .child(quiet(tw::METHOD_DETAIL, cx)),
+            )
+            .child(
+                v_flex()
+                    .gap_1()
+                    .child(h_flex().child(toggle))
+                    .child(quiet(tw::DECISION_DETAIL, cx)),
+            )
+            .child(
+                v_flex()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(tw::SETTINGS),
+                    )
+                    .child(quiet(tw::SETTINGS_DETAIL, cx))
+                    .child(train_view::settings(&self.train, cx)),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        Button::new("train-start")
+                            .small()
+                            .primary()
+                            .label(tw::START)
+                            .disabled(!buttons.start)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let form = this.train.form(cx);
+                                this.train.training.update(cx, |t, cx| t.start(&form, cx));
+                            })),
+                    )
+                    .child(
+                        Button::new("train-stop")
+                            .small()
+                            .outline()
+                            .label(tw::STOP)
+                            .disabled(!buttons.stop)
+                            .on_click({
+                                let training = training.clone();
+                                move |_, _, cx| training.update(cx, |t, cx| t.stop(cx))
+                            }),
+                    )
+                    .child(
+                        Button::new("train-refresh")
+                            .small()
+                            .outline()
+                            .label(tw::REFRESH)
+                            .disabled(!buttons.refresh)
+                            .on_click({
+                                let training = training.clone();
+                                move |_, _, cx| training.update(cx, |t, cx| t.refresh(cx))
+                            }),
+                    ),
+            )
+            .child(quiet(tw::KEY_NOTE, cx));
+
+        let chart = train_model::loss_chart(&losses);
+        let run = v_flex()
+            .gap_2()
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(tw::RUN),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(tone_colour(line.tone, cx))
+                    .child(line.text),
+            )
+            .when_some(status.progress, |this, progress| {
+                this.child(train_view::progress_bar(
+                    train_model::progress_fraction(&progress),
+                    cx,
+                ))
+                .child(quiet(train_model::progress_line(&progress), cx))
+            })
+            .when(!chart.points.is_empty(), |this| {
+                this.child(train_view::loss_chart(&chart, cx))
+            });
+
+        let hardware_lines = hardware
+            .as_ref()
+            .map(train_model::hardware_lines)
+            .unwrap_or_default();
+        let hardware = v_flex()
+            .gap_1()
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(tw::HARDWARE),
+            )
+            .child(lines_list(&hardware_lines, cx));
+
+        let rows = train_model::run_rows(&runs);
+        let past = v_flex()
+            .gap_1()
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(tw::RUNS),
+            )
+            .when(rows.is_empty(), |this| this.child(quiet(tw::NO_RUNS, cx)))
+            .children(rows.into_iter().map(|row| {
+                h_flex()
+                    .py_1()
+                    .gap_3()
+                    .items_start()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .text_sm()
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().child(row.title))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(row.detail),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w(px(96.))
+                            .flex_none()
+                            .text_color(tone_colour(row.tone, cx))
+                            .child(row.state),
+                    )
+            }));
+
+        v_flex()
+            .gap_4()
+            .child(quiet(tw::ABOUT, cx))
+            .child(quiet(tw::NO_ORDERS, cx))
+            .child(
+                h_flex()
+                    .gap_6()
+                    .items_start()
+                    .child(div().flex_1().min_w_0().child(form))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_4()
+                            .child(run)
+                            .child(hardware),
+                    ),
+            )
+            .child(past)
+            .into_any_element()
+    }
+
+    fn actions(
+        &self,
+        buttons: Buttons,
+        installed: bool,
+        engine: Engine,
+        cx: &mut Context<'_, Self>,
+    ) -> impl IntoElement {
+        let studio = self.studio(cx);
+        let running = engine.is_running();
+        h_flex()
+            .gap_2()
+            .flex_wrap()
+            .child(
+                Button::new("studio-install")
+                    .small()
+                    .outline()
+                    .label(if installed { w::REINSTALL } else { w::INSTALL })
+                    .disabled(!buttons.install)
+                    .on_click({
+                        let studio = studio.clone();
+                        move |_, _, cx| studio.update(cx, |s, cx| s.install(cx))
+                    }),
+            )
+            .child(
+                Button::new("studio-start")
+                    .small()
+                    .when(!running, |b| b.primary())
+                    .when(running, |b| b.outline())
+                    .label(w::START)
+                    .disabled(!buttons.start)
+                    .on_click({
+                        let studio = studio.clone();
+                        move |_, _, cx| studio.update(cx, |s, cx| s.start(cx))
+                    }),
+            )
+            .child(
+                Button::new("studio-stop")
+                    .small()
+                    .outline()
+                    .label(w::STOP)
+                    .disabled(!buttons.stop)
+                    .on_click({
+                        let studio = studio.clone();
+                        move |_, _, cx| studio.update(cx, |s, cx| s.stop(cx))
+                    }),
+            )
+            .child(
+                Button::new("studio-open")
+                    .small()
+                    .when(running, |b| b.primary())
+                    .when(!running, |b| b.outline())
+                    .label(w::OPEN)
+                    .disabled(!buttons.open)
+                    .on_click({
+                        let studio = studio.clone();
+                        move |_, _, cx| {
+                            if let Some(url) = studio.read(cx).browser_url() {
+                                cx.open_url(&url);
+                            }
+                        }
+                    }),
+            )
+            .child(
+                Button::new("studio-new-keys")
+                    .small()
+                    .outline()
+                    .label(w::NEW_KEYS)
+                    .disabled(!buttons.new_keys)
+                    .on_click(move |_, _, cx| studio.update(cx, |s, cx| s.new_keys(cx))),
+            )
+    }
+
+    fn profile_choice(
+        &self,
+        profile: Profile,
+        enabled: bool,
+        cx: &mut Context<'_, Self>,
+    ) -> impl IntoElement {
+        let studio = self.studio(cx);
+        let choice = |id: &'static str, label: &'static str, this: Profile| {
+            let studio = studio.clone();
+            Button::new(id)
+                .small()
+                .when(profile == this, |b| b.primary())
+                .when(profile != this, |b| b.outline())
+                .selected(profile == this)
+                .label(label)
+                .disabled(!enabled)
+                .on_click(move |_, _, cx| studio.update(cx, |s, cx| s.set_profile(this, cx)))
+        };
+        v_flex()
+            .gap_1()
+            .child(
+                h_flex()
+                    .gap_1()
+                    .child(choice(
+                        "studio-profile-chat",
+                        w::PROFILE_CHAT,
+                        Profile::ChatOnly,
+                    ))
+                    .child(choice(
+                        "studio-profile-training",
+                        w::PROFILE_TRAINING,
+                        Profile::Training,
+                    )),
+            )
+            .child(quiet(w::PROFILE_DETAIL, cx))
+    }
+}
+
+fn model_row(
+    i: usize,
+    row: ModelRow,
+    conversation: &Entity<crate::studio::chat::Conversation>,
+    cx: &App,
+) -> impl IntoElement {
+    let theme = cx.theme();
+    let id = row.id.clone();
+    let button = |n: usize, label: &'static str, live: bool| {
+        Button::new(("assistant-model", i * 3 + n))
+            .small()
+            .outline()
+            .label(label)
+            .disabled(!live)
+    };
+    h_flex()
+        .py_1()
+        .gap_3()
+        .items_center()
+        .border_b_1()
+        .border_color(theme.border)
+        .text_sm()
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(div().child(row.id.clone()))
+                .when_some(row.detail.clone(), |this, detail| {
+                    this.child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(detail),
+                    )
+                }),
+        )
+        .child(
+            div()
+                .w(px(96.))
+                .flex_none()
+                .text_color(tone_colour(row.tone, cx))
+                .child(if row.chosen { aw::CHOSEN } else { row.state }),
+        )
+        .child(button(0, aw::CHOOSE, row.can_choose).on_click({
+            let (conversation, id) = (conversation.clone(), id.clone());
+            move |_, _, cx| conversation.update(cx, |c, cx| c.choose(&id, cx))
+        }))
+        .child(button(1, aw::LOAD, row.can_load).on_click({
+            let (conversation, id) = (conversation.clone(), id.clone());
+            move |_, _, cx| conversation.update(cx, |c, cx| c.load(&id, cx))
+        }))
+        .child(button(2, aw::UNLOAD, row.can_unload).on_click({
+            let conversation = conversation.clone();
+            move |_, _, cx| conversation.update(cx, |c, cx| c.unload(&id, cx))
+        }))
+}
+
+fn quiet(text: impl Into<SharedString>, cx: &App) -> Div {
+    div()
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .child(text.into())
+}
+
+fn tone_colour(tone: Tone, cx: &App) -> Hsla {
+    let theme = cx.theme();
+    match tone {
+        Tone::Plain => theme.foreground,
+        Tone::Good => theme.success,
+        Tone::Warn => theme.warning,
+        Tone::Bad => theme.danger,
+    }
+}
+
+fn lines_list(lines: &[Line], cx: &App) -> impl IntoElement {
+    let theme = cx.theme();
+    v_flex()
+        .id("studio-engine")
+        .children(lines.iter().map(|line| {
+            h_flex()
+                .py_1()
+                .gap_3()
+                .items_start()
+                .border_b_1()
+                .border_color(theme.border)
+                .text_sm()
+                .child(
+                    div()
+                        .w(px(180.))
+                        .flex_none()
+                        .text_color(theme.muted_foreground)
+                        .child(line.label),
+                )
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .text_color(tone_colour(line.tone, cx))
+                                .child(line.value.clone()),
+                        )
+                        .when_some(line.detail.clone(), |this, detail| {
+                            this.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(detail),
+                            )
+                        }),
+                )
+        }))
+}
+
+impl Render for StudioView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let appearance = *self.desk.read(cx).appearance.read(cx);
+        let page = flinttrade_ui::colour::background(appearance.palette().page);
+        let theme = cx.theme().clone();
+        let header = self.header(cx);
+        let body = match self.tab {
+            Tab::Engine => self.engine_tab(cx),
+            Tab::Assistant => self.assistant_tab(cx),
+            Tab::Train => self.train_tab(cx),
+        };
+        v_flex()
+            .id("studio")
+            .key_context(STUDIO_CONTEXT)
+            .track_focus(&self.focus)
+            .on_action(|_: &CloseStudio, window, _| window.remove_window())
+            .size_full()
+            .bg(page)
+            .text_color(theme.foreground)
+            .child(header)
+            .child(
+                v_flex()
+                    .id("studio-body")
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .overflow_y_scroll()
+                    .p_4()
+                    .child(body),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[::core::prelude::v1::test]
+    fn the_window_has_the_engine_assistant_and_train_tabs() {
+        let names: Vec<&str> = Tab::ALL.iter().map(|t| t.name()).collect();
+        assert_eq!(names, [w::ENGINE_TAB, aw::TAB, tw::TAB]);
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_studio_code_reaches_no_engine_route() {
+        // The Studio window and runner talk to Studio only: never the
+        // engine's client, so they cannot place an order.
+        for source in [
+            include_str!("studio_window.rs"),
+            include_str!("studio/mod.rs"),
+            include_str!("studio/driver.rs"),
+            include_str!("studio/install.rs"),
+            include_str!("studio/keys.rs"),
+            include_str!("studio/process.rs"),
+            include_str!("studio/stream.rs"),
+            include_str!("studio/chat.rs"),
+            include_str!("studio/train.rs"),
+            include_str!("train_view.rs"),
+            include_str!("assistant_view.rs"),
+            include_str!("panels/assistant.rs"),
+        ] {
+            assert!(!source.contains(concat!("engine::", "client")));
+            assert!(!source.contains(concat!("Engine", "Link")));
+            assert!(!source.contains(concat!("0.0.0", ".0")));
+        }
+    }
+}

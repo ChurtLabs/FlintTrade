@@ -84,8 +84,8 @@ impl Address {
         })
     }
 
-    /// The address of a server the tests start on this computer.
-    #[cfg(test)]
+    /// A loopback socket address, such as Studio's or a server the tests
+    /// start on this computer.
     pub fn from_socket(socket: SocketAddr) -> Option<Self> {
         ip_is_loopback(socket.ip()).then_some(Self { socket })
     }
@@ -144,18 +144,23 @@ pub enum Method {
     Post,
     /// Saving the day's journal note only.
     Put,
+    /// Revoking the desk's own keys to Studio only.
+    Delete,
 }
 
 /// One request.
 pub struct Request<'a> {
-    /// GET, POST or PUT.
+    /// GET, POST, PUT or DELETE.
     pub method: Method,
     /// The path and query, starting with `/`.
     pub path: &'a str,
     /// The session, sent as `Authorization: Bearer`.
     pub bearer: Option<&'a str>,
-    /// A JSON body, for POST and PUT.
+    /// A body, for POST and PUT: JSON unless `content_type` says otherwise.
     pub json: Option<&'a [u8]>,
+    /// The body's type when it is not JSON: only Studio's dataset upload,
+    /// which is multipart.
+    pub content_type: Option<&'a str>,
 }
 
 /// The engine's answer.
@@ -232,6 +237,7 @@ fn encode(address: Address, request: &Request<'_>) -> Zeroizing<Vec<u8>> {
         Method::Get => "GET",
         Method::Post => "POST",
         Method::Put => "PUT",
+        Method::Delete => "DELETE",
     };
     let mut put = |text: &str| head.extend_from_slice(text.as_bytes());
     put(method);
@@ -249,7 +255,9 @@ fn encode(address: Address, request: &Request<'_>) -> Zeroizing<Vec<u8>> {
     }
     match request.json {
         Some(json) => {
-            put("Content-Type: application/json\r\nContent-Length: ");
+            put("Content-Type: ");
+            put(request.content_type.unwrap_or("application/json"));
+            put("\r\nContent-Length: ");
             put(&json.len().to_string());
             put("\r\n");
         }
@@ -404,6 +412,77 @@ fn dechunk(mut rest: &[u8], body_limit: usize) -> Result<Zeroizing<Vec<u8>>, Fai
     }
 }
 
+/// Sends one request the Studio crate built to Studio on this computer,
+/// through this same transport: the URL must start with `address`'s base
+/// URL, and the bearer is taken from the `Authorization` header. The
+/// request's header values and body are wiped once sent, since they may hold
+/// the desktop secret, the session or a key.
+///
+/// # Errors
+///
+/// [`Failure`] as for [`send`], and [`Failure::Broken`] for a request that is
+/// not for `address`.
+pub fn send_studio(
+    address: flinttrade_studio::launch::StudioAddress,
+    mut request: flinttrade_studio::client::Request,
+    limits: Limits,
+) -> Result<Response, Failure> {
+    let result = studio_exchange(address, &request, limits);
+    for (_, value) in &mut request.headers {
+        let mut bytes = std::mem::take(value).into_bytes();
+        bytes.fill(0);
+        std::hint::black_box(&bytes);
+    }
+    if let Some(body) = request.body.as_mut() {
+        body.fill(0);
+        std::hint::black_box(&body);
+    }
+    result
+}
+
+fn studio_exchange(
+    address: flinttrade_studio::launch::StudioAddress,
+    request: &flinttrade_studio::client::Request,
+    limits: Limits,
+) -> Result<Response, Failure> {
+    use flinttrade_studio::client::Method as StudioMethod;
+    let base = address.base_url();
+    let path = request
+        .url
+        .strip_prefix(&base)
+        .filter(|path| path.starts_with('/'))
+        .ok_or(Failure::Broken("not Studio's address"))?;
+    let socket = SocketAddr::new(address.ip(), address.port());
+    let to = Address::from_socket(socket).ok_or(Failure::Broken("not Studio's address"))?;
+    let bearer = request
+        .headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("Authorization"))
+        .and_then(|(_, value)| value.strip_prefix("Bearer "));
+    let content_type = request
+        .headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("Content-Type"))
+        .map(|(_, value)| value.as_str())
+        .filter(|value| *value != "application/json");
+    let method = match request.method {
+        StudioMethod::Get => Method::Get,
+        StudioMethod::Post => Method::Post,
+        StudioMethod::Delete => Method::Delete,
+    };
+    send(
+        to,
+        &Request {
+            method,
+            path,
+            bearer,
+            json: request.body.as_deref(),
+            content_type,
+        },
+        limits,
+    )
+}
+
 /// Writes `text` as a JSON string, quotes included, into `out`.
 pub fn json_string(out: &mut Vec<u8>, text: &[u8]) {
     out.push(b'"');
@@ -481,6 +560,7 @@ mod tests {
                 path: "/healthz",
                 bearer: None,
                 json: None,
+                content_type: None,
             },
         );
         let text = String::from_utf8(plain.to_vec()).expect("text");
@@ -496,6 +576,7 @@ mod tests {
                 path: "/v1/auth/logout",
                 bearer: Some(session),
                 json: None,
+                content_type: None,
             },
         );
         let text = String::from_utf8(posted.to_vec()).expect("text");
@@ -542,6 +623,47 @@ mod tests {
             )
             .map(|r| r.status),
             Err(Failure::Broken("chunk size"))
+        );
+    }
+
+    #[test]
+    fn studio_requests_go_through_the_same_transport() {
+        use flinttrade_studio::client::Client;
+        use flinttrade_studio::launch::StudioAddress;
+        use std::io::{Read as _, Write as _};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("port").port();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut seen = Vec::new();
+            let mut buf = [0_u8; 1024];
+            while !seen.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = stream.read(&mut buf).expect("read");
+                if n == 0 {
+                    break;
+                }
+                seen.extend_from_slice(&buf[..n]);
+            }
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 15\r\n\r\n{\"status\":\"ok\"}")
+                .expect("write");
+            String::from_utf8(seen).expect("text")
+        });
+        let address = StudioAddress::local(port).expect("address");
+        let response =
+            send_studio(address, Client::new(address).liveness(), Limits::DESK).expect("send");
+        assert_eq!(response.status, 200);
+        let seen = server.join().expect("server");
+        assert!(seen.starts_with("GET /api/liveness HTTP/1.1\r\n"), "{seen}");
+        assert!(!seen.contains("Authorization"));
+
+        // A request built for another address is refused, not sent.
+        let other = StudioAddress::local(port.wrapping_add(1).max(1)).expect("other");
+        assert_eq!(
+            send_studio(address, Client::new(other).liveness(), Limits::DESK).map(|r| r.status),
+            Err(Failure::Broken("not Studio's address"))
         );
     }
 

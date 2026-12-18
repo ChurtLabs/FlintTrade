@@ -1,6 +1,10 @@
 /**
  * Regime Detector Display Panel
  *
+ * FROZEN: no longer mounted. The AI Centre that showed this panel was
+ * replaced by a screen pointing to Unsloth Studio. Whether this panel moves to
+ * the desk or is cut is open ("Later" in docs/desk-studio.md).
+ *
  * Fetches the current market regime from the FlintTrade backend
  * (GET /ft-api/v1/ai/regime?symbol=NIFTY) and renders:
  *   - Big regime state badge with colour coding

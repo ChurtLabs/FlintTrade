@@ -4,6 +4,7 @@ from flinttrade_core import llm_provider_profiles as profile_module
 from flinttrade_core.llm_provider_profiles import (
     LLM_PROVIDER_BY_ID,
     LLM_PROVIDER_PROFILES,
+    RETIRED_LLM_PROVIDER_IDS,
     LLMProvider,
 )
 
@@ -23,10 +24,12 @@ def test_profiles_cover_every_llm_enum_exactly_once() -> None:
     assert set(LLM_PROVIDER_BY_ID) == {provider.value for provider in LLMProvider}
 
 
-def test_nvidia_is_present_and_claude_oauth_is_an_auth_mode() -> None:
-    assert LLM_PROVIDER_BY_ID["nvidia"].endpoint_template == ("https://integrate.api.nvidia.com/v1/chat/completions")
-    assert "oauth" in LLM_PROVIDER_BY_ID["anthropic"].auth_modes
+def test_retired_providers_and_claude_oauth_are_gone() -> None:
+    for retired in RETIRED_LLM_PROVIDER_IDS:
+        assert retired not in LLM_PROVIDER_BY_ID
+    assert LLM_PROVIDER_BY_ID["anthropic"].auth_modes == ("api_key",)
     assert "claude-code-oauth" not in LLM_PROVIDER_BY_ID
+    assert "chatgpt_oauth" in LLM_PROVIDER_BY_ID["openai"].auth_modes
 
 
 def test_core_profiles_do_not_publish_a_shadow_service_descriptor_authority() -> None:

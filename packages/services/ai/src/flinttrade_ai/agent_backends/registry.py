@@ -28,7 +28,6 @@ from typing import Any
 
 from flinttrade_ai.agent_backends.profiles import (
     AGENT_BACKEND_CATALOGUE,
-    AgentAuthMode,
     AgentBackendProfile,
 )
 from flinttrade_ai.agent_backends.session import AgentSession
@@ -46,8 +45,8 @@ class BackendStatus(StrEnum):
     """The outcome of :func:`detect_backend`.
 
     * ``not_installed`` — an agent runtime whose binary is not on ``PATH``.
-    * ``needs_config`` — an LLM backend whose provider/key (or OAuth token
-      shape) is not configured for this backend.
+    * ``needs_config`` — an LLM backend whose provider/key is not configured
+      for this backend.
     * ``installed`` — an agent runtime binary is on ``PATH`` but its
       ``--version`` probe did not confirm it runs.
     * ``ready`` — configured/verified and usable.
@@ -115,27 +114,6 @@ def backend_ids() -> list[str]:
 # --- detection ------------------------------------------------------------
 
 
-def _looks_like_oauth_token(token: str) -> bool:
-    """Return ``True`` if ``token`` looks like an Anthropic OAuth/credits token.
-
-    Mirrors Hermes' ``anthropic_adapter._is_oauth_token``: a token that is
-    ``sk-ant-`` (but *not* the standard ``sk-ant-api`` API key), a ``eyJ…``
-    JWT, or a ``cc-…`` Claude Code token is treated as OAuth (Bearer auth).
-    """
-    candidate = (token or "").strip()
-    if not candidate:
-        return False
-    if candidate.startswith("sk-ant-api"):
-        return False
-    if candidate.startswith("sk-ant-"):
-        return True
-    if candidate.startswith("cc-"):
-        return True
-    if candidate.startswith("eyJ"):
-        return True
-    return False
-
-
 def _resolve_llm_config() -> Any | None:
     """Return the live ``LLMConfig`` (provider + api_key), or ``None``.
 
@@ -154,8 +132,7 @@ def _detect_llm(profile: AgentBackendProfile, config: Any | None) -> BackendStat
     """Detect an LLM backend by its configured provider + key.
 
     Ready iff the active LLM provider matches the profile's provider and a
-    key is present. For the Anthropic pair, the token *shape* additionally
-    selects between the API-key and OAuth backends.
+    key is present.
     """
     cfg = config if config is not None else _resolve_llm_config()
     if cfg is None:
@@ -169,15 +146,6 @@ def _detect_llm(profile: AgentBackendProfile, config: Any | None) -> BackendStat
         return BackendStatus.NEEDS_CONFIG
     if not api_key:
         return BackendStatus.NEEDS_CONFIG
-
-    # The two Anthropic backends share an endpoint; the token shape decides
-    # which one the current config actually satisfies.
-    if profile.llm_provider == "anthropic":
-        is_oauth = _looks_like_oauth_token(api_key)
-        if profile.auth_mode == AgentAuthMode.OAUTH and not is_oauth:
-            return BackendStatus.NEEDS_CONFIG
-        if profile.auth_mode == AgentAuthMode.API_KEY and is_oauth:
-            return BackendStatus.NEEDS_CONFIG
 
     return BackendStatus.READY
 
@@ -295,10 +263,6 @@ def get_session(backend_id: str, **kwargs: Any) -> AgentSession:
         from flinttrade_ai.agent_backends.hermes_session import HermesACPSession
 
         return HermesACPSession(**kwargs)
-    if backend_id == "antigravity":
-        from flinttrade_ai.agent_backends.antigravity_session import AntigravitySession
-
-        return AntigravitySession(**kwargs)
     raise NotImplementedError(
         f"streaming AgentSession for backend {backend_id!r} is not implemented yet"
     )

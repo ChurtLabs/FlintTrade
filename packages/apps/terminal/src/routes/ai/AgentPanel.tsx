@@ -1,4 +1,9 @@
-/** Mode-scoped agent control plane with durable, simulated-money Practice evidence. */
+/**
+ * Mode-scoped agent control plane with durable, simulated-money Practice evidence.
+ *
+ * FROZEN: takes fixes only. Still mounted on the /ai screen in Practice so a
+ * running agent can be stopped; it moves to the desk later (docs/desk-studio.md).
+ */
 import { useEffect, useRef, useState } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bot, Loader2, Play, Square } from "lucide-react";

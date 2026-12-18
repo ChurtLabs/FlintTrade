@@ -6,15 +6,13 @@ provider config, or a CLI binary on ``PATH``), how to invoke it, and which
 auth model it uses. The registry (layer 2) turns these descriptions into
 detection + session-construction behaviour.
 
-Six backends are catalogued, in two categories:
-
-* **LLM providers** (``kind == "llm"``) — chat/completion backends driven by
-  the existing ``LLMClient``. Detection is *configured-if provider + key set*:
-  ``claude-code`` (Anthropic API key), ``claude-code-oauth`` (Anthropic OAuth
-  token), and ``cerebras``.
-* **Agent runtimes** — subprocess/entrypoint agents detected by whether their
-  CLI is on ``PATH``: ``codex`` (``cli_agent``), ``antigravity``
-  (``cli_agent``), and ``hermes`` (``acp_agent``).
+Two agent runtimes are catalogued. Both are subprocess/entrypoint agents
+detected by whether their CLI is on ``PATH``: ``codex`` (``cli_agent``) and
+``hermes`` (``acp_agent``). Cloud AI runs only through the operator's ChatGPT
+sign-in with Codex; local chat, RAG and training live in Unsloth Studio. The
+Claude Code, Cerebras and Antigravity (Gemini) backends were retired into
+Studio, see ``docs/desk-studio.md``. The ``llm`` kind stays so a registered
+chat backend is still described honestly, but none is catalogued.
 """
 
 from __future__ import annotations
@@ -42,16 +40,12 @@ class AgentAuthMode(StrEnum):
     """How a backend authenticates.
 
     * ``api_key`` — an operator-supplied API key (file-backed LLM secret).
-    * ``oauth`` — an operator-supplied OAuth token (Bearer; e.g. Claude Code
-      credits). Never harvested — the operator pastes it into the vault.
     * ``cli_managed`` — the CLI/entrypoint owns its own login (``codex
-      login``, ``agy``'s own flow, Hermes' own auth); FlintTrade never touches
-      those credentials.
+      login``, Hermes' own auth); FlintTrade never touches those credentials.
     * ``none`` — no auth required.
     """
 
     API_KEY = "api_key"
-    OAUTH = "oauth"
     CLI_MANAGED = "cli_managed"
     NONE = "none"
 
@@ -122,38 +116,6 @@ class AgentBackendProfile:
         }
 
 
-# --- LLM providers (driven through LLMClient) -----------------------------
-
-CLAUDE_CODE = AgentBackendProfile(
-    id="claude-code",
-    display_name="Claude Code (API key)",
-    kind=AgentBackendKind.LLM,
-    auth_mode=AgentAuthMode.API_KEY,
-    description="Anthropic Claude via an operator-supplied API key (x-api-key).",
-    llm_provider="anthropic",
-)
-
-CLAUDE_CODE_OAUTH = AgentBackendProfile(
-    id="claude-code-oauth",
-    display_name="Claude Code (OAuth + credits)",
-    kind=AgentBackendKind.LLM,
-    auth_mode=AgentAuthMode.OAUTH,
-    description=(
-        "Anthropic Claude via an operator-supplied OAuth token (Bearer). The "
-        "same endpoint as the API-key backend; auth is chosen by token shape."
-    ),
-    llm_provider="anthropic",
-)
-
-CEREBRAS = AgentBackendProfile(
-    id="cerebras",
-    display_name="Cerebras",
-    kind=AgentBackendKind.LLM,
-    auth_mode=AgentAuthMode.API_KEY,
-    description="Cerebras inference (OpenAI-compatible chat completions).",
-    llm_provider="cerebras",
-)
-
 # --- Agent runtimes (subprocess / ACP entrypoints) ------------------------
 
 CODEX = AgentBackendProfile(
@@ -164,16 +126,6 @@ CODEX = AgentBackendProfile(
     description="OpenAI Codex CLI app-server — newline-delimited JSON-RPC over stdio.",
     detect_binaries=("codex",),
     invocation=("codex", "app-server"),
-)
-
-ANTIGRAVITY = AgentBackendProfile(
-    id="antigravity",
-    display_name="Antigravity CLI",
-    kind=AgentBackendKind.CLI_AGENT,
-    auth_mode=AgentAuthMode.CLI_MANAGED,
-    description="Google Antigravity 'agy' CLI agent, spawned as a subprocess.",
-    detect_binaries=("agy",),
-    invocation=("agy",),
 )
 
 HERMES = AgentBackendProfile(
@@ -190,11 +142,7 @@ HERMES = AgentBackendProfile(
 # Ordered catalogue of every supported backend. The registry seeds itself
 # from this tuple; ``list_backends`` preserves this order.
 AGENT_BACKEND_CATALOGUE: tuple[AgentBackendProfile, ...] = (
-    CLAUDE_CODE,
-    CLAUDE_CODE_OAUTH,
-    CEREBRAS,
     CODEX,
-    ANTIGRAVITY,
     HERMES,
 )
 

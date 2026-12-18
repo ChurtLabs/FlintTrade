@@ -427,11 +427,8 @@ export function useSettingsState(): SettingsState {
       return llmProviderMutationPromiseRef.current ?? Promise.reject(new Error("LLM settings are already being saved"));
     }
 
-    const effectiveAuthMode: LlmAuthMode = provider === "anthropic" && authMode === "claude-code-oauth"
-      ? "claude-code-oauth"
-      : "api-key";
-    const providerConfigId = effectiveAuthMode === "claude-code-oauth" ? "claude-code-oauth" : provider;
-    const config = LLM_PROVIDERS.find((candidate) => candidate.id === providerConfigId);
+    const effectiveAuthMode: LlmAuthMode = authMode;
+    const config = LLM_PROVIDERS.find((candidate) => candidate.id === provider);
     if (!config) return Promise.reject(new Error(`Unsupported LLM provider: ${provider}`));
 
     let nextHost = "";
@@ -503,8 +500,7 @@ export function useSettingsState(): SettingsState {
 
     const current = useSettingsStore.getState().llm;
     const provider = (current.provider || "ollama") as LlmProvider;
-    const configId = current.authMode === "claude-code-oauth" ? "claude-code-oauth" : provider;
-    const config = LLM_PROVIDERS.find((candidate) => candidate.id === configId);
+    const config = LLM_PROVIDERS.find((candidate) => candidate.id === provider);
     if (!config?.requiresApiKey) return Promise.reject(new Error("The active provider has no stored credential"));
     const model = current.model.trim();
     if (!model) return Promise.reject(new Error("Model is required"));
@@ -673,9 +669,7 @@ export function useSettingsState(): SettingsState {
       const provider = (llm.provider || "ollama") as LlmProvider;
       return {
         provider,
-        authMode: provider === "anthropic" && llm.authMode === "claude-code-oauth"
-          ? "claude-code-oauth"
-          : "api-key",
+        authMode: "api-key",
         host: normaliseLlmHost(provider, llm.host),
         model: llm.model,
         apiKey: "",

@@ -151,6 +151,193 @@ def _read_evaluation(kind, identity):
         return jsonify({"status": "error", "message": "Unknown evidence identity"}), 404
 
 
+# Read-only lists for the desk's Evaluation window. ``guard_model_control`` has
+# already required a loopback caller and a full operator session holding
+# ``admin.services.read``; each list then keeps only the records the
+# single-record read of that record would serve to the same operator.
+
+_UNREADABLE = (ModelControlDenied, KeyError, ValueError, TypeError)
+
+
+def _paging():
+    """``(limit, offset)`` for a list, or a 400 response."""
+    from .evaluation_reads import page_args
+
+    try:
+        return page_args(request.args), None
+    except ValueError as exc:
+        message = "offset must be an integer" if exc.args == ("offset must be an integer",) else "limit must be an integer"
+        return None, (jsonify({"status": "error", "message": message}), 400)
+
+
+def _guarded_actor():
+    """The operator ``guard_model_control`` verified, or a 503 when that guard is not installed."""
+    actor = getattr(g, "model_control_actor", None)
+    if not isinstance(actor, str):
+        return None, (jsonify({"status": "unavailable", "message": "Core authority/qualified adapter not configured"}), 503)
+    return actor, None
+
+
+def _list_context():
+    """``(limit, offset, actor, run services)`` or an error response."""
+    window, error = _paging()
+    if error is not None:
+        return None, error
+    actor, error = _guarded_actor()
+    if error is not None:
+        return None, error
+    owner = current_app.config.get("MODEL_RUN_SERVICES")
+    if owner is None:
+        return None, (jsonify({"status": "unavailable", "message": "Core authority/qualified adapter not configured"}), 503)
+    if getattr(owner, "closed", False):
+        return None, (jsonify(status="error", code="model_services_closed"), 403)
+    return (*window, actor, owner), None
+
+
+@backtest_bp.get("/backtest/experiments")
+def list_evaluation_experiments():
+    """Experiments (model runs) this operator may read, newest first, as small summaries."""
+    from .evaluation_reads import experiment_summary, may_read_experiment, page
+
+    context, error = _list_context()
+    if error is not None:
+        return error
+    limit, offset, actor, owner = context
+    store = current_app.config.get("EVALUATION_STORE")  # Never opened or created by a list.
+    if store is None:
+        return jsonify({"status": "unavailable", "message": "Evaluation store unavailable"}), 503
+    try:
+        history = None
+        readable = []
+        for record in store.experiments_newest_first():
+            manifest = record["manifest"]
+            if not may_read_experiment(manifest, actor):
+                continue
+            try:
+                owner.authorise_evaluation(actor, "read", record["id"], experiment=True)
+            except _UNREADABLE:
+                continue
+            # The same data-scope check as the single-record read.
+            data = manifest.get("data")
+            if isinstance(data, dict) and "manifest_id" in data:
+                if history is None:
+                    history = _history_scope()
+                scope, refusal = history
+                if refusal is not None and refusal[1] != 403:
+                    return refusal
+                if refusal is not None or scope != data["scope"]:
+                    continue
+            readable.append(record)
+        rows, paging = page(readable, limit, offset)
+        experiments = [experiment_summary(row, store.trial(row["trials"][-1]) if row["trials"] else None)
+                       for row in rows]
+    except Exception:
+        logger.exception("Evaluation experiment list unavailable")
+        return jsonify({"status": "unavailable", "message": "Evaluation store unavailable"}), 503
+    return jsonify({"status": "success", "data": {"experiments": experiments, **paging}}), 200
+
+
+@backtest_bp.get("/backtest/adoptions")
+def list_adoptions():
+    """Adoptions this operator may read, newest first, as small summaries."""
+    from .evaluation_reads import adoption_summary, page
+
+    context, error = _list_context()
+    if error is not None:
+        return error
+    limit, offset, actor, owner = context
+    try:
+        readable = []
+        for identity in owner.adoption_ids():
+            try:
+                owner.authorise(actor, "adoption", "get", identity=identity, body={})
+            except _UNREADABLE:
+                continue
+            readable.append(identity)
+        rows, paging = page(readable, limit, offset)
+        adoptions = []
+        for identity in rows:
+            try:  # The existing single-record read, with its own session and run checks.
+                adoptions.append(adoption_summary(owner.adoptions.get(identity)))
+            except _UNREADABLE:
+                continue
+    except ModelControlDenied as exc:
+        return jsonify(status="error", code=exc.public_code), 403
+    except Exception:
+        logger.exception("Adoption list unavailable")
+        return jsonify({"status": "error", "message": "Outcome unavailable; reconcile before retry"}), 503
+    return jsonify({"status": "success", "data": {"adoptions": adoptions, **paging}}), 200
+
+
+@backtest_bp.get("/backtest/evaluation/retraining")
+def list_signal_retraining():
+    """Signal-model retraining attempts held since the engine started, newest first."""
+    from .evaluation_reads import page, retraining_record
+
+    window, error = _paging()
+    if error is None:
+        _actor, error = _guarded_actor()
+    if error is not None:
+        return error
+    limit, offset = window
+    retrainer = current_app.config.get("ML_SIGNAL_RETRAINER")
+    history = getattr(retrainer, "get_history", None)
+    if not callable(history):
+        return jsonify({"status": "unavailable", "message": "Signal retraining unavailable"}), 503
+    try:
+        rows, paging = page(list(history()), limit, offset)
+        attempts = [retraining_record(row) for row in rows]
+    except Exception:
+        logger.exception("Signal retraining history unavailable")
+        return jsonify({"status": "unavailable", "message": "Signal retraining unavailable"}), 503
+    return jsonify({"status": "success", "data": {"attempts": attempts, **paging}}), 200
+
+
+@backtest_bp.get("/backtest/evaluation/model-files")
+def list_model_files():
+    """Each saved tabular model and whether its ONNX copy and manifest are beside it and check out."""
+    from .evaluation_reads import model_file_check, model_folders, page, saved_models
+
+    window, error = _paging()
+    if error is None:
+        _actor, error = _guarded_actor()
+    if error is not None:
+        return error
+    limit, offset = window
+    try:
+        rows, paging = page(saved_models(model_folders(current_app.config)), limit, offset)
+        models = [check for check in (model_file_check(path) for path in rows) if check is not None]
+    except ImportError:
+        return jsonify({"status": "unavailable", "message": "Model export unavailable"}), 503
+    except Exception:
+        logger.exception("Model file check unavailable")
+        return jsonify({"status": "unavailable", "message": "Model files unavailable"}), 503
+    return jsonify({"status": "success", "data": {"models": models, **paging}}), 200
+
+
+@backtest_bp.get("/backtest/evaluation/live-qualification")
+def read_live_qualification():
+    """The Live qualification record the decision model's owner holds; read only."""
+    from .evaluation_reads import live_qualification_snapshot
+
+    _actor, error = _guarded_actor()
+    if error is not None:
+        return error
+    try:
+        from .laya_qualification import LayaQualificationOwner
+    except ImportError:
+        return jsonify({"status": "unavailable", "message": "Qualification owner unavailable"}), 503
+    owner = current_app.config.get("LAYA_QUALIFICATION_OWNER")
+    if type(owner) is not LayaQualificationOwner or owner.app is not current_app._get_current_object():
+        return jsonify({"status": "unavailable", "message": "Qualification owner unavailable"}), 503
+    try:
+        snapshot = live_qualification_snapshot(owner)
+    except Exception:
+        logger.exception("Live qualification record unavailable")
+        return jsonify({"status": "unavailable", "message": "Qualification owner unavailable"}), 503
+    return jsonify({"status": "success", "data": snapshot}), 200
+
+
 @backtest_bp.post("/backtest/evaluation/suites/<identity>/score")
 def score_evaluation_suite(identity):
     store = _evaluation_store()

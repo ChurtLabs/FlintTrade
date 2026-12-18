@@ -3195,13 +3195,15 @@ describe("LLMSection provider configuration", () => {
       .toHaveAttribute("placeholder", "gpt-4o-mini");
   });
 
-  it("offers NVIDIA with its intentionally blank unpinned model default", async () => {
+  it("offers no retired provider or Claude Code OAuth choice", async () => {
     renderOllama();
 
     fireEvent.click(screen.getByRole("combobox", { name: "LLM provider" }));
-    fireEvent.click(await screen.findByRole("option", { name: "NVIDIA NIM" }));
+    await screen.findByRole("option", { name: "OpenAI" });
 
-    expect(screen.getByRole("textbox", { name: "LLM model name" })).toHaveValue("");
+    for (const name of ["NVIDIA NIM", "Google Gemini", "Cerebras", "Claude Code (OAuth)"]) {
+      expect(screen.queryByRole("option", { name })).not.toBeInTheDocument();
+    }
   });
 
   it("requires a nonblank Custom model and associates the error with its field", async () => {
@@ -3223,51 +3225,6 @@ describe("LLMSection provider configuration", () => {
     expect(error).toHaveAttribute("id", "llm-settings-model-error");
     expect(error).toHaveAttribute("role", "alert");
     expect(onProviderChange).not.toHaveBeenCalled();
-  });
-
-  it("renders the persisted Claude Code OAuth auth marker as the active choice", () => {
-    render(
-      <LLMSection
-        settings={{
-          provider: "anthropic",
-          authMode: "claude-code-oauth",
-          host: "",
-          model: "claude-3-5-haiku-20241022",
-          apiKey: "",
-        }}
-        onChange={vi.fn()}
-        onProviderChange={vi.fn().mockResolvedValue(undefined)}
-      />,
-    );
-
-    expect(screen.getByRole("combobox", { name: "LLM provider" })).toHaveTextContent("Claude Code (OAuth)");
-    expect(screen.getByText(/Claude Code OAuth credential/i)).toBeInTheDocument();
-  });
-
-  it("commits Claude Code OAuth as Anthropic plus a separate auth marker", async () => {
-    const onProviderChange = vi.fn().mockResolvedValue(undefined);
-    render(
-      <LLMSection
-        settings={{ provider: "openai", host: "", model: "gpt-4o-mini", apiKey: "" }}
-        onChange={vi.fn()}
-        onProviderChange={onProviderChange}
-      />,
-    );
-
-    fireEvent.click(screen.getByRole("combobox", { name: "LLM provider" }));
-    fireEvent.click(await screen.findByRole("option", { name: "Claude Code (OAuth)" }));
-    fireEvent.change(screen.getByLabelText("Claude Code OAuth credential"), {
-      target: { value: "oauth-credential" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Apply provider" }));
-
-    await waitFor(() => expect(onProviderChange).toHaveBeenCalledWith(
-      "anthropic",
-      "",
-      "claude-3-5-haiku-20241022",
-      "oauth-credential",
-      "claude-code-oauth",
-    ));
   });
 
   it.each(["Hermes (Nous)", "Custom (OpenAI-compatible)"])(

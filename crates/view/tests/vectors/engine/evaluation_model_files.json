@@ -1,0 +1,77 @@
+{
+  "body": {
+    "data": {
+      "limit": 20,
+      "models": [
+        {
+          "feature_count": null,
+          "kind": "joblib",
+          "labels": null,
+          "manifest": false,
+          "manifest_check": "missing",
+          "model_kind": null,
+          "modified_at": "2026-12-15T10:10:00+05:30",
+          "name": "advisor.joblib",
+          "onnx": false,
+          "reason": null
+        },
+        {
+          "feature_count": null,
+          "kind": "joblib",
+          "labels": null,
+          "manifest": true,
+          "manifest_check": "invalid",
+          "model_kind": null,
+          "modified_at": "2026-12-15T10:11:00+05:30",
+          "name": "banknifty_signal.joblib",
+          "onnx": true,
+          "reason": "onnx_sha256_mismatch"
+        },
+        {
+          "feature_count": 4,
+          "kind": "joblib",
+          "labels": [
+            "SELL",
+            "HOLD",
+            "BUY"
+          ],
+          "manifest": true,
+          "manifest_check": "ok",
+          "model_kind": "lightgbm",
+          "modified_at": "2026-12-15T10:14:00+05:30",
+          "name": "nifty_signal_v3.joblib",
+          "onnx": true,
+          "reason": null
+        },
+        {
+          "feature_count": null,
+          "kind": "joblib",
+          "labels": null,
+          "manifest": true,
+          "manifest_check": "invalid",
+          "model_kind": null,
+          "modified_at": "2026-12-15T10:17:00+05:30",
+          "name": "sensex_signal.joblib",
+          "onnx": false,
+          "reason": "onnx_missing"
+        },
+        {
+          "feature_count": null,
+          "kind": "bundle",
+          "labels": null,
+          "manifest": true,
+          "manifest_check": "invalid",
+          "model_kind": null,
+          "modified_at": "2026-12-15T10:19:00+05:30",
+          "name": "signal_model_NSE_NIFTY_cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.bundle",
+          "onnx": false,
+          "reason": "not_json"
+        }
+      ],
+      "offset": 0,
+      "total": 5
+    },
+    "status": "success"
+  },
+  "status": 200
+}

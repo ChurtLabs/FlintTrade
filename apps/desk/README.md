@@ -70,6 +70,16 @@ and says so plainly in Demo. See [Journal](#journal). An **Automation**
 window (View menu, profile menu, the Automation widget, Ctrl+Shift+A or
 Cmd+Shift+A) shows the engine's strategies, scheduled jobs, scan alerts and
 order audit once signed in, read only. See [Automation](#automation).
+A **Studio** window (View menu, profile menu, Ctrl+Shift+U or Cmd+Shift+U)
+installs and runs the pinned Unsloth Studio on this computer when asked. See
+[Studio](#studio). An **Evaluation** window (View menu, profile menu,
+Ctrl+Shift+E or Cmd+Shift+E) reads the decision model's state and the Live
+qualification record, lists the engine's model runs and adoptions, shows a
+model run's backtest and forward test side by side and an adoption with its
+qualification evidence, and says whether each saved model's ONNX copy and
+manifest are ready and how signal retraining went, once signed in, read
+only. See
+[docs/desk-studio.md](../../docs/desk-studio.md#evaluation).
 
 ## Demo only
 
@@ -332,7 +342,7 @@ in the look of the reference desk: the display name with "Demo · Live
 locked", a **Theme** tile and a **Size** tile that open the theme list (each
 with its swatch) and the text-size list in place, a **Sound effects** switch,
 then **Profile** (Settings at the Profile section), **Settings**,
-**Journal**, **Automation**, **Lock** (with a PIN) and **Quit**, which asks
+**Journal**, **Automation**, **Evaluation**, **Lock** (with a PIN) and **Quit**, which asks
 first as everywhere else.
 
 ### The log file
@@ -443,6 +453,20 @@ that uses AI are cut.
   session ended, it says so and offers **Open System settings**. It shows
   nothing read, and never a made-up strategy, job or alert; Demo's examples
   stay in the Automation widget.
+
+## Studio
+
+A window of its own, opened from the View menu, the profile menu or
+Ctrl+Shift+U (Cmd+Shift+U on a Mac); Escape closes it. Its one tab for now,
+**Engine**, installs the pinned Unsloth Studio into `<workspace>/studio` on
+**Install**, starts it on `127.0.0.1:5120` on **Start**, keeps it running with
+`flinttrade_studio::watchdog`, stops the desk's own Studio on **Stop** or when
+the desk quits, and opens Studio's page in the browser while it runs. Each
+time Studio comes up the desk mints its two keys and keeps them in memory
+only. It places no order, never talks to the engine, binds nothing but this
+computer's own address and opens no tunnel. The output of the install and of
+Studio goes to `studio/install.log` and `studio/studio.log` in the workspace.
+[Desk Studio](../../docs/desk-studio.md) has the details.
 
 ## Practice
 
@@ -619,8 +643,7 @@ chart of that colour shows the call too. A new widget takes the default
 link colour from Settings > Appearance. Pomodoro, the calculator and video
 have no instrument and no link, and neither do safety and automation, which
 cover the whole account, nor the basket, the payoff, the strategy builder
-and the P&L dashboard, which work on the one basket and the whole account. The assistant keeps its colour for when it can
-answer. Depth follows its colour's instrument as the
+and the P&L dashboard, which work on the one basket and the whole account. The Assistant keeps its link colour like every widget, though nothing it says follows an instrument yet. Depth follows its colour's instrument as the
 chart does, and its FUT, ATM CE and ATM PE buttons set it for the colour.
 The option chain, open interest and the straddle read the one made-up
 underlying, so in Demo they look the same on every colour; they keep their
@@ -805,9 +828,10 @@ exactly as it was for a seed.
   own hosts are taken, and the link opened is one the desk builds from the
   video's ID and start, never the pasted text. The list is shared by every
   video widget and saved in `desk-videos.json` beside the layout.
-- **Assistant.** The assistant arrives with the Studio. Until then the
-  widget is its shell: an empty message list that says so, and a message
-  box and send button that are switched off. It never makes up a reply.
+- **Assistant.** A compact chat with the model running in the Studio,
+  sharing one conversation with the Studio window's Assistant tab: the
+  status line, the messages, a message box, Send, Stop and New chat. It has
+  no tools and places no orders; see [Desk Studio](../../docs/desk-studio.md#assistant).
 
 ## Control widgets
 
@@ -1028,8 +1052,8 @@ and the news empty state with no headline), the utilities (the pomodoro's
 periods, pausing, skipping, settings and sessions on a clock the tests set;
 the calculator's precedence, percent, division by zero, long entries and
 en-IN grouping, in `Decimal`; the video links taken and refused, the start
-times, the link the desk opens and the saved list; the assistant shell's
-words), the control widgets (the kill switch refusing new trades but not
+times, the link the desk opens and the saved list; the Assistant's
+words and view models), the control widgets (the kill switch refusing new trades but not
 exits, the breaker tripping at the limit, the share of the limit used, the
 made-up reconciliation, pausing and resuming the made-up strategies, and the
 scan alerts), the notices (each event's category, sound and whether it

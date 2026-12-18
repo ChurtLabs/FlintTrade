@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "name": "regime_forest",
+  "kind": "random_forest",
+  "onnx_sha256": "8b819a4f2b3a550b1be76a2832f23bea4c2054469f0a09688f26844acff102f4",
+  "input": {
+    "name": "features",
+    "dtype": "float32",
+    "features": [
+      "rsi_14",
+      "ema_ratio",
+      "atr_norm",
+      "bb_width",
+      "return_5"
+    ]
+  },
+  "output": {
+    "probabilities": "probabilities",
+    "labels": [
+      "BEAR",
+      "SIDEWAYS",
+      "BULL"
+    ]
+  }
+}

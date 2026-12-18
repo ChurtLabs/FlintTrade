@@ -1,0 +1,35 @@
+{
+  "body": {
+    "data": {
+      "experiments": [
+        {
+          "data_manifest_id": null,
+          "data_source": "history",
+          "end_date": null,
+          "exchange": null,
+          "id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          "initial_capital": "1000000.0",
+          "interval": "5m",
+          "latest_trial": {
+            "id": "cccccccccccccccccccccccccccccccc",
+            "status": "unknown"
+          },
+          "model": "nifty-signal-v3",
+          "producer": "training",
+          "provenance_status": "qualified",
+          "role": "signal",
+          "run_id": null,
+          "start_date": null,
+          "strategy": "NIFTY 5m signal",
+          "symbol": null,
+          "trial_count": 3
+        }
+      ],
+      "limit": 1,
+      "offset": 1,
+      "total": 2
+    },
+    "status": "success"
+  },
+  "status": 200
+}

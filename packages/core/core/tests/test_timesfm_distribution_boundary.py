@@ -41,7 +41,25 @@ def _contains_restricted_identifier(line: str) -> bool:
 
 
 _STATIC_LITERAL_PATTERN = r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|`(?:\\.|[^`\\])*`'
-_GUARD_STRUCTURE_DIGEST = "e0d74fc8dafe2b44cd050472f237038860a20ea214902427e9205619f3aa9b44"
+_GUARD_STRUCTURE_DIGEST = "7dc89cca9472fe2d3b572978d6121af5ea929396116d0a50af48f70c4cc84137"
+# The only model files allowed in the repository: three small ONNX models
+# trained on made-up data, used by the Rust scoring tests in crates/models to
+# show that the app scores like the Python models. Never loaded by the app or
+# shipped. Allowed by the repository owner on 18 Dec 2026. Each is pinned by
+# its SHA-256 and must stay under the size limit, so a changed or larger file
+# fails this guard and needs a new review.
+_REVIEWED_TEST_MODEL_LIMIT_BYTES = 64 * 1024
+_REVIEWED_TEST_MODELS = {
+    "crates/models/tests/vectors/advisor_catboost.onnx": (
+        "825774838628b22e4e6ee9207169282191223a6174b92639cc61eed3addd931f"
+    ),
+    "crates/models/tests/vectors/regime_forest.onnx": (
+        "8b819a4f2b3a550b1be76a2832f23bea4c2054469f0a09688f26844acff102f4"
+    ),
+    "crates/models/tests/vectors/signal_lightgbm.onnx": (
+        "572c815fdc1fd47554da13118d663628ff8e24eb51ce2a9bba86b0e55893699f"
+    ),
+}
 _RESTRICTED_IDENTIFIER_PATTERN = re.compile(
     r"t[._-]*i[._-]*m[._-]*e[._-]*s[._-]*f[._-]*m",
     flags=re.IGNORECASE,
@@ -358,9 +376,14 @@ def test_timesfm_has_no_runtime_artifact_or_dependency() -> None:
         ".tgz",
         ".zip",
     }
-    assert not {
+    blocked_artifacts = {
         path for path in tracked_files if any(path.lower().endswith(suffix) for suffix in blocked_artifact_suffixes)
     }
+    assert blocked_artifacts <= set(_REVIEWED_TEST_MODELS)
+    for path in blocked_artifacts:
+        content = (repository_root / path).read_bytes()
+        assert len(content) <= _REVIEWED_TEST_MODEL_LIMIT_BYTES, path
+        assert hashlib.sha256(content).hexdigest() == _REVIEWED_TEST_MODELS[path], path
 
 
 def test_neutral_catalogue_modules_import_no_provider_runtime_packages() -> None:
