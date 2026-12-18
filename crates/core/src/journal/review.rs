@@ -20,16 +20,16 @@
 //!   (`flinttrade_data.storage`), and its journal route sends it that way,
 //!   so a time with no offset is read as UTC.
 //!
-//! Money is exact: each amount is read through its float's shortest text
-//! ([`super::money::exact`]), so `0.1 + 0.2` is `0.3`. An amount that is not
-//! finite is not read at all. Sums saturate rather than overflow.
+//! Money is exact: each amount arrives as a decimal, read from the wire
+//! through its float's shortest text ([`super::money::wire`]), so
+//! `0.1 + 0.2` is `0.3`. Sums saturate rather than overflow.
 
 use std::collections::BTreeMap;
 
 use rust_decimal::Decimal;
 use time::{Date, Month, PrimitiveDateTime, Time, UtcOffset, Weekday};
 
-use super::{isotime, money};
+use super::isotime;
 use crate::ist::IstDateTime;
 
 /// The strategy the engine writes on a fill restored from a Practice backup.
@@ -96,10 +96,9 @@ pub struct Fill {
 }
 
 impl Fill {
-    /// Builds a fill from the values the engine sends. Amounts are floats on
-    /// the wire; each is read exactly, and one that is not finite is left
-    /// out. Prices and charges at or below zero are left out too, as the
-    /// terminal left them out.
+    /// Builds a fill from the values the engine sends, its amounts already
+    /// read exactly ([`super::money::wire`]). Prices and charges at or below
+    /// zero are left out, as the terminal left them out.
     #[must_use]
     #[allow(clippy::too_many_arguments)] // one argument per recorded column
     pub fn read(
@@ -109,15 +108,14 @@ impl Fill {
         exchange: &str,
         action: &str,
         quantity: i64,
-        price: f64,
-        entry: Option<f64>,
-        exit: Option<f64>,
-        pnl: Option<f64>,
-        fees: Option<f64>,
+        price: Decimal,
+        entry: Option<Decimal>,
+        exit: Option<Decimal>,
+        pnl: Option<Decimal>,
+        fees: Option<Decimal>,
         strategy: Option<&str>,
     ) -> Self {
-        let positive =
-            |value: Option<f64>| value.and_then(money::exact).filter(|v| *v > Decimal::ZERO);
+        let positive = |value: Option<Decimal>| value.filter(|v| *v > Decimal::ZERO);
         Self {
             at: fill_time(timestamp),
             order_id: order_id.filter(|id| !id.is_empty()).map(str::to_owned),
@@ -125,10 +123,10 @@ impl Fill {
             exchange: exchange.trim().to_owned(),
             side: Side::of(action),
             quantity,
-            price: money::exact(price).unwrap_or_default(),
+            price,
             entry: positive(entry),
             exit: positive(exit),
-            pnl: pnl.and_then(money::exact),
+            pnl,
             fees: positive(fees),
             strategy: strategy.unwrap_or_default().to_owned(),
         }
@@ -908,7 +906,7 @@ mod tests {
     }
 
     #[test]
-    fn amounts_read_exactly_and_odd_ones_are_left_out() {
+    fn odd_amounts_are_left_out() {
         let read = Fill::read(
             "2026-12-14T04:35:00",
             Some(""),
@@ -916,11 +914,11 @@ mod tests {
             "NFO",
             "sell",
             75,
-            0.1,
-            Some(0.0),
-            Some(112.35),
-            Some(0.1 + 0.2),
-            Some(f64::NAN),
+            d("0.1"),
+            Some(Decimal::ZERO),
+            Some(d("112.35")),
+            Some(d("0.30000000000000004")),
+            Some(d("-2")),
             None,
         );
         assert_eq!(read.symbol, "NIFTY26DEC24000CE");
@@ -929,7 +927,6 @@ mod tests {
         assert_eq!(read.price, d("0.1"));
         assert_eq!(read.entry, None);
         assert_eq!(read.exit, Some(d("112.35")));
-        // 0.1 + 0.2 is 0.30000000000000004 as a float, and reads as that.
         assert_eq!(read.pnl, Some(d("0.30000000000000004")));
         assert_eq!(read.fees, None);
         assert_eq!(Side::of("BUY"), Side::Buy);

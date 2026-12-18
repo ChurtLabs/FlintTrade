@@ -1199,6 +1199,13 @@ fn practice_answers_round_trip_and_read_as_the_desk_shows_them() {
 
     // A put held and a call bought and sold.
     let (_, funds) = round_trip::<Answer<PracticeFundsAnswer>>("practice_funds");
+    // Each amount is read exactly on arrival, through the float's shortest
+    // text, so the float's last digits are kept and none is added.
+    assert_eq!(
+        funds.data.funds.realized_pnl.to_string(),
+        "1458.7500000000014"
+    );
+    assert_eq!(funds.data.funds.estimated_charges.to_string(), "26.09");
     let (_, positions) = read_part_of::<Answer<PracticePositions>>("practice_positions");
     let rows = practice::position_rows(&positions.data);
     assert_eq!(rows.len(), 1);
