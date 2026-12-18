@@ -1,0 +1,6 @@
+# The repository's toolchain, with the WebAssembly target for ui/
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"
+targets = ["wasm32-unknown-unknown"]

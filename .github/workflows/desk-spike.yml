@@ -80,7 +80,7 @@ jobs:
 
   desktop:
     # macOS and Windows runners cost more, so they run only on request.
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && github.ref_name != 'spike/nsh-trial'
     strategy:
       fail-fast: false
       matrix:
@@ -116,4 +116,165 @@ jobs:
         with:
           name: flinttrade-desk-spike-${{ matrix.label }}
           path: apps/desk-spike/target/release/${{ matrix.binary }}
+          retention-days: 14
+
+  # The NSH trial (spikes/nsh-trial, Phase 10 of the Rust plan) runs only when
+  # this workflow is dispatched on its own branch. It is a comparison, never
+  # merged: these jobs leave with the branch.
+  nsh-trial-windows:
+    if: github.event_name == 'workflow_dispatch' && github.ref_name == 'spike/nsh-trial'
+    runs-on: windows-latest
+    timeout-minutes: 150
+    env:
+      NSH_REV: 22801a63cb5e9470749816632c5c786de011f0db # NSH 0.10.0
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: NSH 0.10.0 from source
+        run: |
+          git init -q "$RUNNER_TEMP/nsh"
+          cd "$RUNNER_TEMP/nsh"
+          git remote add origin https://github.com/longbridge/nsh
+          git fetch -q --depth 1 origin "$NSH_REV"
+          git checkout -q FETCH_HEAD
+          cargo build --release -p nsh-cli
+      - name: Tape server and the GPUI option chain
+        run: |
+          (cd spikes/nsh-trial/feed && cargo build --release --locked)
+          (cd spikes/nsh-trial/gpui-chain && cargo build --release --locked)
+      - name: The NSH option chain, packaged for Windows
+        run: |
+          "$RUNNER_TEMP/nsh/target/release/nsh.exe" package spikes/nsh-trial/nsh-chain --target windows -o "$RUNNER_TEMP/nsh-out"
+          find "$RUNNER_TEMP/nsh-out" -maxdepth 2 -type f -name "*.exe" -exec ls -l {} \;
+      - name: Run both against the tape
+        shell: pwsh
+        run: |
+          $nsh = Get-ChildItem "$env:RUNNER_TEMP/nsh-out" -Recurse -Filter *.exe | Select-Object -First 1
+          spikes/nsh-trial/bench/run-windows.ps1 -Name gpui-chain-windows -Exe spikes/nsh-trial/gpui-chain/target/release/nsh-trial-gpui-chain.exe
+          spikes/nsh-trial/bench/run-windows.ps1 -Name nsh-chain-windows -Exe $nsh.FullName -Env @{ NSH_FPS = "1"; RUST_LOG = "nsh::fps=info,nsh::startup=info,js=info" }
+      - name: Sum up
+        run: |
+          cd spikes/nsh-trial/bench
+          for n in gpui-chain-windows nsh-chain-windows; do
+            args=$(python -c "import json,sys; d=json.load(open(sys.argv[1], encoding='utf-8-sig')); print('--startup-ms', round(d['window_shown_ms'] or 0), '--peak-mb', d['peak_working_set_mb'], '--size-mb', d['size_mb'])" "out/$n.json")
+            python summarize.py "$n" "out/$n.log" $args | tee "out/$n.md" >> "$GITHUB_STEP_SUMMARY"
+            cat "out/$n.json" >> "$GITHUB_STEP_SUMMARY"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: nsh-trial-windows
+          path: spikes/nsh-trial/bench/out
+          retention-days: 14
+
+  nsh-trial-android:
+    if: github.event_name == 'workflow_dispatch' && github.ref_name == 'spike/nsh-trial'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    env:
+      NSH_REV: 22801a63cb5e9470749816632c5c786de011f0db # NSH 0.10.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Java 17 and the NDK the runner carries
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+      - name: NSH 0.10.0 from source
+        run: |
+          git init -q "$RUNNER_TEMP/nsh"
+          cd "$RUNNER_TEMP/nsh"
+          git remote add origin https://github.com/longbridge/nsh
+          git fetch -q --depth 1 origin "$NSH_REV"
+          git checkout -q FETCH_HEAD
+          rustup target add aarch64-linux-android armv7-linux-androideabi
+          cargo build --release -p nsh-cli
+      - name: NSH phone screen as an APK and an App Bundle
+        id: nsh
+        continue-on-error: true
+        run: |
+          nsh="$RUNNER_TEMP/nsh/target/release/nsh"
+          "$nsh" package spikes/nsh-trial/nsh-phone --target android -o "$RUNNER_TEMP/out/nsh-apk"
+          "$nsh" package spikes/nsh-trial/nsh-phone --target android --format aab -o "$RUNNER_TEMP/out/nsh-aab"
+      - name: Tauri 2 phone screen as an APK and an App Bundle
+        id: tauri
+        continue-on-error: true
+        working-directory: spikes/nsh-trial/tauri-phone
+        run: |
+          rustup target add wasm32-unknown-unknown aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+          cargo install --locked wasm-bindgen-cli@0.2.130 tauri-cli@2.13.1
+          bash build-ui.sh
+          cd src-tauri
+          cargo tauri android init --ci
+          cargo tauri android build --ci --apk --aab --target aarch64
+          mkdir -p "$RUNNER_TEMP/out/tauri"
+          find gen/android -name "*.apk" -o -name "*.aab" | xargs -I{} cp {} "$RUNNER_TEMP/out/tauri/"
+      - name: Sizes
+        if: always()
+        run: |
+          {
+            echo "### Phone screen, Android (NSH: ${{ steps.nsh.outcome }}, Tauri 2: ${{ steps.tauri.outcome }})"
+            echo '```'
+            find "$RUNNER_TEMP/out" -type f \( -name "*.apk" -o -name "*.aab" \) -exec ls -l {} \; || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: nsh-trial-android
+          path: ${{ runner.temp }}/out
+          retention-days: 14
+
+  nsh-trial-ios:
+    if: github.event_name == 'workflow_dispatch' && github.ref_name == 'spike/nsh-trial'
+    runs-on: macos-latest
+    timeout-minutes: 120
+    env:
+      NSH_REV: 22801a63cb5e9470749816632c5c786de011f0db # NSH 0.10.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: NSH 0.10.0 from source
+        run: |
+          git init -q "$RUNNER_TEMP/nsh"
+          cd "$RUNNER_TEMP/nsh"
+          git remote add origin https://github.com/longbridge/nsh
+          git fetch -q --depth 1 origin "$NSH_REV"
+          git checkout -q FETCH_HEAD
+          rustup target add aarch64-apple-ios-sim
+          cargo build --release -p nsh-cli
+      - name: NSH phone screen for the iOS simulator
+        id: nsh
+        continue-on-error: true
+        run: |
+          "$RUNNER_TEMP/nsh/target/release/nsh" package spikes/nsh-trial/nsh-phone --target ios-simulator -o "$RUNNER_TEMP/out/nsh"
+      - name: Tauri 2 phone screen for the iOS simulator
+        id: tauri
+        continue-on-error: true
+        working-directory: spikes/nsh-trial/tauri-phone
+        run: |
+          brew install xcodegen
+          rustup target add wasm32-unknown-unknown aarch64-apple-ios-sim
+          cargo install --locked wasm-bindgen-cli@0.2.130 tauri-cli@2.13.1
+          bash build-ui.sh
+          cd src-tauri
+          cargo tauri ios init --ci
+          cargo tauri ios build --ci --debug --target aarch64-sim
+          mkdir -p "$RUNNER_TEMP/out/tauri"
+          find gen/apple/build -name "*.app" -maxdepth 4 -exec cp -R {} "$RUNNER_TEMP/out/tauri/" \;
+      - name: Sizes
+        if: always()
+        run: |
+          {
+            echo "### Phone screen, iOS simulator (NSH: ${{ steps.nsh.outcome }}, Tauri 2: ${{ steps.tauri.outcome }})"
+            echo '```'
+            du -sh "$RUNNER_TEMP"/out/*/* 2>/dev/null || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: nsh-trial-ios
+          path: ${{ runner.temp }}/out
           retention-days: 14

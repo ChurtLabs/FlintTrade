@@ -1,0 +1,9 @@
+{
+  "name": "Option chain (NSH)",
+  "id": "in.flinttrade.trial.nsh-chain",
+  "capabilities": {
+    "windows": true,
+    "network": { "hosts": ["127.0.0.1"] },
+    "process": { "exit": true }
+  }
+}
