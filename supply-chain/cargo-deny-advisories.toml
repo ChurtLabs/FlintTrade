@@ -1,0 +1,29 @@
+# The Rust advisory check that supply-chain.yml runs on the root workspace for
+# every pull request:
+#
+#   cargo deny --locked --config supply-chain/cargo-deny-advisories.toml check advisories
+#
+# cargo-deny is the only Rust advisory check (the owner's choice on
+# 18 Dec 2026). It fails on every vulnerability, yanked crate, and
+# unmaintained or unsound warning anywhere in the dependency graph, not only
+# for direct dependencies as deny.toml does. Every ignored advisory needs a
+# reason and an expiry date, and an ignore that no longer matches fails too.
+
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+yanked = "deny"
+unmaintained = "all"
+unsound = "all"
+unused-ignored-advisory = "deny"
+ignore = [
+    # chrono reaches the workspace only through arrow 60, which the duckdb
+    # crate (flinttrade-store's DuckDB files and Parquet export) depends on
+    # unconditionally. FlintTrade calls no arrow or chrono API; its times are
+    # handled by flinttrade-core. The owner allowed this warning until
+    # 31 Mar 2027 (14 Dec 2026). Recheck when duckdb or arrow moves off chrono,
+    # or when an advisory names a vulnerability in it.
+    { id = "RUSTSEC-2026-0543", reason = "unmaintained chrono, only through duckdb's arrow; allowed until 31 Mar 2027", expiry = "2027-03-31" },
+]

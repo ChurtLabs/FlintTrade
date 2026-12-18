@@ -8,6 +8,10 @@ all-features = true
 version = 2
 yanked = "deny"
 # Every ignored advisory needs a reason and a review date beside it.
+# This file is shared by the root workspace, the desk and the desk spike, and
+# fails on unmaintained or unsound warnings for direct dependencies only.
+# supply-chain/cargo-deny-advisories.toml is the stricter advisory check that
+# supply-chain.yml runs on the root workspace for every pull request.
 ignore = []
 
 [licenses]

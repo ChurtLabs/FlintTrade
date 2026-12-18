@@ -15,7 +15,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
-AUDIT_JOBS = ("python-audit", "rust-audit", "node-audit")
+AUDIT_JOBS = ("python-audit", "rust-advisories", "node-audit")
 DEPENDENCY_JOBS = ("transitive-licences",)
 
 
@@ -153,7 +153,7 @@ def test_ordinary_source_and_documentation_changes_avoid_dependency_audits(path:
 
 def test_dependency_guards_and_audit_failure_semantics_are_preserved() -> None:
     jobs = _workflow("supply-chain.yml")["jobs"]
-    for name in ("python-audit", "rust-audit", "node-audit"):
+    for name in ("python-audit", "rust-advisories", "node-audit"):
         assert not jobs[name].get("continue-on-error", False)
     python_commands = "\n".join(step.get("run", "") for step in jobs["python-audit"]["steps"])
     for guard in (
