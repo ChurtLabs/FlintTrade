@@ -17,6 +17,12 @@
 //!
 //! The crate reads no files and keeps no state between calls: the caller
 //! hands it the manifest text and the model bytes.
+//!
+//! [`features`] holds the signal model's feature rows, labels and
+//! walk-forward split, ported from the Python trainer, so the rows the app
+//! scores or trains on are the trainer's own.
+
+pub mod features;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
