@@ -857,14 +857,15 @@ def test_current_beta_release_note_exists() -> None:
 
 
 def test_supply_chain_audits_ticks_and_verifies_electron_package() -> None:
-    """Cargo auditing and the authoritative Electron package gate retain their union."""
+    """Rust advisory checks and the authoritative Electron package gate retain their union."""
     workflow = (ROOT / ".github" / "workflows" / "supply-chain.yml").read_text(encoding="utf-8")
-    cargo_allowlist = (ROOT / "supply-chain" / "cargo-audit-allowlist.yml").read_text(encoding="utf-8")
-    cargo_script = (ROOT / "scripts" / "cargo-audit-with-allowlist.py").read_text(encoding="utf-8")
+    deny_text = (ROOT / "supply-chain" / "cargo-deny-advisories.toml").read_text(encoding="utf-8")
+    deny = tomllib.loads(deny_text)
 
-    assert "scripts/cargo-audit-with-allowlist.py" in workflow
+    # cargo-deny is the only Rust advisory check, on every pull request.
     # One Cargo.lock at the root covers every crate, the tick engine included.
-    assert "--manifest-dir . --report cargo-audit-report.json" in workflow
+    assert "cargo deny --locked --config supply-chain/cargo-deny-advisories.toml check advisories" in workflow
+    assert "cargo-audit" not in workflow
     assert "--manifest-dir packages/core/ticks" not in workflow
     assert "packages/apps/desktop/src-tauri" not in workflow
     package_workflow = (ROOT / ".github" / "workflows" / "test.yml").read_text(encoding="utf-8")
@@ -876,13 +877,13 @@ def test_supply_chain_audits_ticks_and_verifies_electron_package() -> None:
     package_document = yaml.safe_load(package_workflow)
     triggers = package_document.get("on", package_document.get(True))
     assert "schedule" in triggers and "workflow_dispatch" in triggers
-    cargo_entries = yaml.safe_load(cargo_allowlist)["allowlist"]
-    assert {entry["advisory"] for entry in cargo_entries} <= {"RUSTSEC-2026-0543"}
-    assert all("expires" in entry and "reason" in entry for entry in cargo_entries)
-    assert "Tauri" not in cargo_allowlist
-    assert "Vulnerabilities are never suppressed" in cargo_script
-    assert "Tauri" not in cargo_script
-    assert "RUSTSEC-2026-0194" not in cargo_allowlist
+    advisories = deny["advisories"]
+    assert advisories["unmaintained"] == "all" and advisories["unsound"] == "all"
+    assert advisories["yanked"] == "deny"
+    assert {entry["id"] for entry in advisories["ignore"]} <= {"RUSTSEC-2026-0543"}
+    assert all(entry["expiry"] and entry["reason"].strip() for entry in advisories["ignore"])
+    assert "Tauri" not in deny_text
+    assert "RUSTSEC-2026-0194" not in deny_text
 
 
 def test_dependency_provenance_gate_accepts_repo_local_cargo_patches() -> None:

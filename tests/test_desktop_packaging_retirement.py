@@ -133,21 +133,17 @@ def test_python_source_backend_entrypoint_survives_without_freezer_extra() -> No
     assert "pyinstaller" not in (ROOT / "uv.lock").read_text(encoding="utf-8").lower()
 
 
-def test_rust_audit_and_broker_licence_policy_match_the_electron_cutover() -> None:
-    cargo_allowlist = yaml.safe_load(
-        (ROOT / "supply-chain" / "cargo-audit-allowlist.yml").read_text(encoding="utf-8"),
-    )
-    cargo_script = (ROOT / "scripts" / "cargo-audit-with-allowlist.py").read_text(encoding="utf-8")
+def test_rust_advisory_and_broker_licence_policy_match_the_electron_cutover() -> None:
+    deny = tomllib.loads((ROOT / "supply-chain" / "cargo-deny-advisories.toml").read_text(encoding="utf-8"))
     licence_policy = yaml.safe_load((ROOT / "supply-chain" / "licence-allowlist.yml").read_text(encoding="utf-8"))
 
-    # Only dated, reviewed warnings may be listed: the owner chose on 14 Dec 2026
+    # Only dated, reasoned warnings may be ignored: the owner chose on 14 Dec 2026
     # to allow chrono's unmaintained warning until 31 Mar 2027.
-    for entry in cargo_allowlist["allowlist"]:
-        assert entry["advisory"].startswith("RUSTSEC-")
-        assert entry["kind"] in {"unmaintained", "unsound", "yanked", "notice"}
-        assert entry["reason"].strip() and entry["owner"].strip()
-        assert dt.date.fromisoformat(str(entry["expires"])) <= dt.date(2027, 3, 31)
-    assert "tauri" not in cargo_script.lower()
+    for entry in deny["advisories"]["ignore"]:
+        assert entry["id"].startswith("RUSTSEC-")
+        assert entry["reason"].strip()
+        assert dt.date.fromisoformat(entry["expiry"]) <= dt.date(2027, 3, 31)
+    assert not (ROOT / "scripts" / "cargo-audit-with-allowlist.py").exists()
     assert "MIT" in licence_policy["allowlist"]
     assert "LicenseRef-operator-cleared-broker-sdk" not in licence_policy["allowlist"]
 
