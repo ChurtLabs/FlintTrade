@@ -23,7 +23,7 @@ use std::{
 
 use flinttrade_view::{
     theme::DayResult,
-    words::{self, automation, desk, journal},
+    words::{self, automation, desk, evaluation, journal, studio},
 };
 use gpui_kit::component::dock::{PanelInfo, panel_handle, register_panel};
 use gpui_kit::*;
@@ -33,6 +33,7 @@ use crate::{
     basket::BasketStore,
     demo::MODE,
     engine::EngineLink,
+    evaluation_window::EvaluationView,
     gpu::GpuCheck,
     instrument::{LinkBus, Links},
     journal_window::JournalView,
@@ -56,10 +57,13 @@ use crate::{
     settings_panel::Section,
     settings_window::SettingsView,
     shortcuts::{
-        self, LockDesk, OpenAutomation, OpenJournal, OpenSettings, QuitDesk, ToggleNotices,
+        self, LockDesk, OpenAutomation, OpenEvaluation, OpenJournal, OpenSettings, OpenStudio,
+        QuitDesk, ToggleNotices,
     },
     sound::{self, Cue, SoundOut},
     stats::FrameStats,
+    studio::{StudioRunner, chat::Conversation, train::Training},
+    studio_window::StudioView,
     top_bar,
     tray::{self, Tray, TrayCommand},
     video::VideoStore,
@@ -130,6 +134,16 @@ pub struct Desk {
     /// The desk's mode (Demo or Practice) and the engine's Practice
     /// account, read while in Practice.
     pub practice: Entity<PracticeDesk>,
+    /// The Unsloth Studio the desk installs and runs, which the Studio
+    /// window shows. Stopped when the desk quits.
+    pub studio: Entity<StudioRunner>,
+    /// The Assistant's one conversation with Studio, which the Studio
+    /// window's Assistant tab and every Assistant widget share. Kept in
+    /// memory only; it has no tools and never places an order.
+    pub assistant: Entity<Conversation>,
+    /// Training in Studio, which the Studio window's Train tab drives. It
+    /// only makes a model and never places an order.
+    pub training: Entity<Training>,
     /// Where the sounds are played.
     sound: Box<dyn SoundOut>,
     /// Whether the desk was locked when last looked at, to play the start
@@ -149,6 +163,10 @@ pub struct Desk {
     opening_journal: bool,
     automation: Option<AnyWindowHandle>,
     opening_automation: bool,
+    evaluation: Option<AnyWindowHandle>,
+    opening_evaluation: bool,
+    studio_window: Option<AnyWindowHandle>,
+    opening_studio: bool,
     tray: Option<Tray>,
     tray_shown: bool,
     applied: Appearance,
@@ -193,6 +211,12 @@ impl Desk {
         });
         cx.on_action(|_: &OpenAutomation, cx| {
             Self::global(cx).update(cx, |d, cx| d.open_automation(cx));
+        });
+        cx.on_action(|_: &OpenEvaluation, cx| {
+            Self::global(cx).update(cx, |d, cx| d.open_evaluation(cx));
+        });
+        cx.on_action(|_: &OpenStudio, cx| {
+            Self::global(cx).update(cx, |d, cx| d.open_studio(cx));
         });
         cx.on_action(|_: &QuitDesk, cx| {
             Self::global(cx).update(cx, |d, cx| d.ask_quit(cx));
@@ -250,13 +274,21 @@ impl Desk {
         };
         let stats = cx.new(|_| FrameStats::new(None));
         let save = cx.new(|_| SaveRequest);
-        // A bench run keeps its notices in memory, so it writes nothing.
+        // A bench run keeps its notices in memory, so it writes nothing,
+        // and has no Studio folder.
+        let workspace = if options.bench.is_some() {
+            None
+        } else {
+            pin::place::resolve(options.workspace.as_deref())
+        };
         let history = if options.bench.is_some() {
             History::in_memory()
         } else {
-            let workspace = pin::place::resolve(options.workspace.as_deref());
             History::open(&notices::place(workspace.as_deref(), &options.layout))
         };
+        let studio = cx.new(|cx| StudioRunner::new(workspace, cx));
+        let assistant = cx.new(|cx| Conversation::new(studio.clone(), cx));
+        let training = cx.new(|cx| Training::new(studio.clone(), cx));
         let notices = cx.new(|_| NoticeLog {
             history,
             board: notices::Board::default(),
@@ -377,9 +409,16 @@ impl Desk {
             opening_journal: false,
             automation: None,
             opening_automation: false,
+            evaluation: None,
+            opening_evaluation: false,
+            studio_window: None,
+            opening_studio: false,
             settings_section: Section::FIRST,
             engine,
             practice,
+            studio,
+            assistant,
+            training,
             tray: None,
             tray_shown: false,
             applied: initial,
@@ -582,6 +621,40 @@ impl Desk {
         cx.defer(move |cx| open_automation(desk, cx));
     }
 
+    /// Opens the Evaluation window, or brings it to the front.
+    pub fn open_evaluation(&mut self, cx: &mut Context<'_, Self>) {
+        if let Some(handle) = self.evaluation {
+            if window_open(handle, cx) {
+                bring_to_front(handle, cx);
+                return;
+            }
+            self.evaluation = None;
+        }
+        if self.opening_evaluation {
+            return;
+        }
+        self.opening_evaluation = true;
+        let desk = cx.entity();
+        cx.defer(move |cx| open_evaluation(desk, cx));
+    }
+
+    /// Opens the Studio window, or brings it to the front.
+    pub fn open_studio(&mut self, cx: &mut Context<'_, Self>) {
+        if let Some(handle) = self.studio_window {
+            if window_open(handle, cx) {
+                bring_to_front(handle, cx);
+                return;
+            }
+            self.studio_window = None;
+        }
+        if self.opening_studio {
+            return;
+        }
+        self.opening_studio = true;
+        let desk = cx.entity();
+        cx.defer(move |cx| open_studio(desk, cx));
+    }
+
     /// Shows the quit question in the main window.
     pub fn ask_quit(&mut self, cx: &mut Context<'_, Self>) {
         self.quit_asked = true;
@@ -634,6 +707,12 @@ impl Desk {
         }
         if self.automation.is_some_and(|h| h.window_id() == id) {
             self.automation = None;
+        }
+        if self.evaluation.is_some_and(|h| h.window_id() == id) {
+            self.evaluation = None;
+        }
+        if self.studio_window.is_some_and(|h| h.window_id() == id) {
+            self.studio_window = None;
         }
         if self.main.as_ref().is_some_and(|(h, _)| h.window_id() == id) {
             self.main = None;
@@ -749,6 +828,7 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
     let videos = d.videos.clone();
     let basket = d.basket.clone();
     let practice = d.practice.clone();
+    let assistant = d.assistant.clone();
     let (m, a, st, sv, acc, ln) = (
         d.market.clone(),
         d.appearance.clone(),
@@ -808,6 +888,7 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
         basket,
         save: sv,
         practice,
+        assistant,
     };
     for kind in [
         WidgetKind::OptionChain,
@@ -1007,6 +1088,62 @@ fn open_automation(desk: Entity<Desk>, cx: &mut App) {
             match result {
                 Ok((handle, _)) => d.automation = Some(handle),
                 Err(e) => logbook::note(&format!("automation: cannot open the window ({e})")),
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+fn open_evaluation(desk: Entity<Desk>, cx: &mut App) {
+    let window_options = WindowOptions {
+        window_bounds: Some(WindowBounds::centered(None, size(px(1040.), px(720.)), cx)),
+        titlebar: Some(TitlebarOptions {
+            title: Some(format!("{} · {}", evaluation::TITLE, desk::APP_NAME).into()),
+            ..Default::default()
+        }),
+        window_min_size: Some(size(px(720.), px(480.))),
+        ..Default::default()
+    };
+    let opened = gpui_kit::open_window(window_options, cx, {
+        let desk = desk.clone();
+        move |window, cx| cx.new(|cx| EvaluationView::new(desk, window, cx))
+    });
+    cx.spawn(async move |cx| {
+        let result = opened.await;
+        desk.update(cx, |d, cx| {
+            d.opening_evaluation = false;
+            match result {
+                Ok((handle, _)) => d.evaluation = Some(handle),
+                Err(e) => logbook::note(&format!("evaluation: cannot open the window ({e})")),
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+fn open_studio(desk: Entity<Desk>, cx: &mut App) {
+    let window_options = WindowOptions {
+        window_bounds: Some(WindowBounds::centered(None, size(px(880.), px(680.)), cx)),
+        titlebar: Some(TitlebarOptions {
+            title: Some(format!("{} · {}", studio::TITLE, desk::APP_NAME).into()),
+            ..Default::default()
+        }),
+        window_min_size: Some(size(px(640.), px(480.))),
+        ..Default::default()
+    };
+    let opened = gpui_kit::open_window(window_options, cx, {
+        let desk = desk.clone();
+        move |window, cx| cx.new(|cx| StudioView::new(desk, window, cx))
+    });
+    cx.spawn(async move |cx| {
+        let result = opened.await;
+        desk.update(cx, |d, cx| {
+            d.opening_studio = false;
+            match result {
+                Ok((handle, _)) => d.studio_window = Some(handle),
+                Err(e) => logbook::note(&format!("studio: cannot open the window ({e})")),
             }
             cx.notify();
         });

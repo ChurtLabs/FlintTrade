@@ -263,6 +263,19 @@ class ModelRunServices:
                     serving=self.serving, authority=self.authority, qualification=self.qualification, clock=self.now)
             return self._activation
 
+    def adoption_ids(self) -> list[str]:
+        """Every adoption id, newest first, unfiltered; callers authorise each one.
+
+        Never creates the adoption database: with none yet there is nothing to list.
+        """
+        with self.lock:
+            if self.closed:
+                raise ModelControlDenied("model_services_closed")
+            started = self._activation is not None
+        if not started and not (self.workspace / "artifact-adoptions.sqlite").exists():
+            return []
+        return self._engine().ids()
+
     def _identity(self, selection: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         dispatcher = self.dispatcher()
         connection = dispatcher._connection(selection["connection_id"], selection["connection_revision"])

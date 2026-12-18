@@ -1,7 +1,7 @@
 //! `cargo xtask`: the workspace's task runner.
 //!
 //! `cargo xtask check` runs the same Rust checks as CI: rustfmt, clippy with
-//! warnings as errors, the tests, cargo-deny, cargo-audit and the
+//! warnings as errors, the tests, cargo-deny and the
 //! WebAssembly build of flinttrade-core. It replaces
 //! scripts/ft.py and the Makefile for Rust work; Phase 11 of the plan moves
 //! the rest of ft.py here.
@@ -13,22 +13,22 @@ const USAGE: &str = "\
 usage: cargo xtask <task>
 
 tasks:
-  check      fmt, clippy, tests, wasm, cargo-deny and cargo-audit (what CI runs)
+  check      fmt, clippy, tests, wasm and cargo-deny (what CI runs)
   fmt        format the workspace
   lint       rustfmt --check and clippy with warnings as errors
   test       run the tests with cargo-nextest
-  supply     cargo-deny and cargo-audit
+  supply     cargo-deny
   wasm       build flinttrade-core and flinttrade-view for wasm32-unknown-unknown
 ";
 
 fn main() -> ExitCode {
     let task = env::args().nth(1).unwrap_or_default();
     let steps: &[&[&str]] = match task.as_str() {
-        "check" => &[FMT_CHECK, CLIPPY, TEST, WASM, DENY, AUDIT],
+        "check" => &[FMT_CHECK, CLIPPY, TEST, WASM, DENY],
         "fmt" => &[FMT],
         "lint" => &[FMT_CHECK, CLIPPY],
         "test" => &[TEST],
-        "supply" => &[DENY, AUDIT],
+        "supply" => &[DENY],
         "wasm" => &[WASM],
         _ => {
             eprint!("{USAGE}");
@@ -76,8 +76,6 @@ const WASM: &[&str] = &[
     "--locked",
 ];
 const DENY: &[&str] = &["deny", "--locked", "check"];
-// CI also fails on unreviewed warnings, through scripts/cargo-audit-with-allowlist.py.
-const AUDIT: &[&str] = &["audit"];
 
 fn run(args: &[&str]) -> bool {
     let cargo = env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());

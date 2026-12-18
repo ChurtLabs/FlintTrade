@@ -126,14 +126,7 @@ def _make_app(monkeypatch, tmp_path: Path):
     monkeypatch.delenv("LLM_API_KEY", raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
-    monkeypatch.delenv("GROQ_API_KEY", raising=False)
     monkeypatch.delenv("GROK_API_KEY", raising=False)
-    monkeypatch.delenv("MISTRAL_API_KEY", raising=False)
-    monkeypatch.delenv("TOGETHER_API_KEY", raising=False)
-    monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
-    monkeypatch.delenv("CEREBRAS_API_KEY", raising=False)
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     monkeypatch.delenv("HERMES_API_KEY", raising=False)
     master_password = tmp_path / "master_password"
@@ -1445,16 +1438,15 @@ def test_legacy_environment_unsafe_custom_host_is_still_rejected_as_retired(
         LLMConfig.from_env()
 
 
-def test_claude_oauth_token_round_trips_through_the_operator_secret(monkeypatch, tmp_path: Path) -> None:
-    # A Claude Code OAuth token is an operator-supplied secret carried by the
-    # SAME file-backed LLM secret path as any API key — no keychain read, no
-    # OAuth flow. It must persist/resolve verbatim, load via from_env, and be
-    # recognised as an OAuth token by the client's classifier.
+def test_anthropic_api_key_round_trips_through_the_operator_secret(monkeypatch, tmp_path: Path) -> None:
+    # An Anthropic Console API key is an operator-supplied secret carried by the
+    # file-backed LLM secret path. Claude Code OAuth tokens are retired, so any
+    # token is sent as x-api-key; persistence just carries it verbatim.
     _make_app(monkeypatch, tmp_path)
-    from flinttrade_ai.llm_client import LLMConfig, is_anthropic_oauth_token
+    from flinttrade_ai.llm_client import LLMConfig
     from flinttrade_core.llm_config import persist_llm_config, resolve_llm_api_key
 
-    token = "sk-ant-oat01-" + "synthetic-test-token-" * 3
+    token = "sk-ant-api03-" + "synthetic-test-key-" * 3
     persist_llm_config({"provider": "anthropic", "model": "claude-sonnet-4", "api_key": token})
 
     assert resolve_llm_api_key() == token
@@ -1462,7 +1454,14 @@ def test_claude_oauth_token_round_trips_through_the_operator_secret(monkeypatch,
     cfg = LLMConfig.from_env()
     assert cfg.provider == "anthropic"
     assert cfg.api_key == token
-    assert is_anthropic_oauth_token(cfg.api_key) is True
+
+
+@pytest.mark.parametrize("provider", ["gemini", "nvidia", "cerebras"])
+def test_retired_cloud_provider_is_refused_with_a_clear_message(provider: str) -> None:
+    from flinttrade_core.llm_config import reject_retired_llm_provider
+
+    with pytest.raises(ValueError, match="retired"):
+        reject_retired_llm_provider(provider)
 
 
 def test_concurrent_first_workspace_patches_do_not_reinitialise_over_a_completed_write(

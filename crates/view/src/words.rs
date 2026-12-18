@@ -384,6 +384,14 @@ pub mod desk {
     pub const SHORTCUT_AUTOMATION: &str = "Open Automation";
     /// The shortcut list's line for closing the Automation window.
     pub const SHORTCUT_CLOSE_AUTOMATION: &str = "Close Automation (in Automation)";
+    /// The shortcut list's line for opening the Evaluation window.
+    pub const SHORTCUT_EVALUATION: &str = "Open Evaluation";
+    /// The shortcut list's line for closing the Evaluation window.
+    pub const SHORTCUT_CLOSE_EVALUATION: &str = "Close Evaluation (in Evaluation)";
+    /// The shortcut list's line for opening the Studio window.
+    pub const SHORTCUT_STUDIO: &str = "Open the Studio";
+    /// The shortcut list's line for closing the Studio window.
+    pub const SHORTCUT_CLOSE_STUDIO: &str = "Close the Studio (in the Studio)";
     /// Shortcut: locks the desk.
     pub const SHORTCUT_LOCK: &str = "Lock the desk (with a PIN)";
     /// Shortcut: asks to quit the desk.
@@ -1084,14 +1092,6 @@ pub mod desk {
     pub const VIDEO_DETAIL: &str = "Videos open in your web browser. The desk plays \
         nothing itself and makes no network calls. The list is saved with the desk's \
         settings.";
-
-    /// The assistant's empty state.
-    pub const ASSISTANT_COMING: &str = "The assistant arrives with the Studio";
-    /// Why the assistant does not answer yet.
-    pub const ASSISTANT_COMING_DETAIL: &str = "It comes in a later phase, with the Studio. \
-        Until then nothing is sent anywhere and no answers are made up.";
-    /// The assistant's message box, while it cannot be used.
-    pub const ASSISTANT_HINT: &str = "Ask anything (with the Studio)";
 
     /// The switch that stops new orders.
     pub const KILL_SWITCH: &str = "Kill switch";
@@ -3489,6 +3489,1274 @@ pub mod practice {
         account's realised and open P&L. The engine's own kill switch is shown as it reports it.";
 }
 
+/// The Studio window: Unsloth Studio, FlintTrade's local AI engine, as the
+/// desk installs it, runs it and signs in to it.
+pub mod studio {
+    /// The window's title and menu item.
+    pub const TITLE: &str = "Studio";
+
+    // The tabs.
+    /// The engine tab: install, start, stop.
+    pub const ENGINE_TAB: &str = "Engine";
+
+    /// Under the title.
+    pub const ABOUT: &str = "Unsloth Studio runs chat, model loading and training on this \
+        computer. The desk installs the version FlintTrade is pinned to, starts it on this \
+        computer's own address only, restarts it when it stops answering and signs in to it.";
+    /// Above the buttons.
+    pub const SAFETY_NOTE: &str = "Nothing here places an order. Studio listens on this \
+        computer only, with no public link, and its keys are kept in memory, never written \
+        down.";
+
+    // The buttons.
+    /// Installs Studio.
+    pub const INSTALL: &str = "Install";
+    /// Installs again over an install that is there.
+    pub const REINSTALL: &str = "Install again";
+    /// Starts Studio.
+    pub const START: &str = "Start";
+    /// Stops Studio.
+    pub const STOP: &str = "Stop";
+    /// Opens Studio's own screens in the browser.
+    pub const OPEN: &str = "Open Studio in the browser";
+    /// Signs in to Studio again for fresh keys.
+    pub const NEW_KEYS: &str = "Get new keys";
+    /// The chat-only install.
+    pub const PROFILE_CHAT: &str = "Chat and models";
+    /// The install with training.
+    pub const PROFILE_TRAINING: &str = "Chat, models and training";
+    /// Under the install choices.
+    pub const PROFILE_DETAIL: &str = "Training adds PyTorch, a large download. Chat and models \
+        works without it.";
+
+    // The lines.
+    /// Whether Studio is installed.
+    pub const INSTALLED: &str = "Installed";
+    /// The pinned version.
+    pub const VERSION: &str = "Version";
+    /// What the install includes.
+    pub const PROFILE: &str = "Includes";
+    /// Whether it runs.
+    pub const STATE: &str = "State";
+    /// Restarts since it was started.
+    pub const RESTARTS: &str = "Restarts";
+    /// Its address.
+    pub const ADDRESS: &str = "Address";
+    /// The keys.
+    pub const KEYS: &str = "Keys";
+    /// Studio's folder.
+    pub const FOLDER: &str = "Folder";
+    /// The install log.
+    pub const INSTALL_LOG: &str = "Install log";
+    /// Studio's own log.
+    pub const STUDIO_LOG: &str = "Studio log";
+    /// Whether the packages are hash-checked.
+    pub const PACKAGES: &str = "Packages";
+    /// Hash-checked against the lock.
+    pub const PACKAGES_LOCKED: &str = "Hash-checked against FlintTrade's lock";
+    /// The training profile has no lock.
+    pub const PACKAGES_TRAINING: &str = "Not hash-checked: the training profile has no lock yet";
+    /// This computer has no lock.
+    pub const PACKAGES_PLATFORM: &str = "Not hash-checked: no lock for this computer yet";
+    /// Under a profile or computer with no lock.
+    pub const PACKAGES_NOT_LOCKED_DETAIL: &str = "Unsloth's own installer chooses the package \
+        versions, as upstream ships it.";
+
+    // Installed or not.
+    /// Not installed.
+    pub const NOT_INSTALLED: &str = "Not installed";
+    /// Installed.
+    pub const YES_INSTALLED: &str = "Yes";
+    /// No workspace folder to install into.
+    pub const NO_WORKSPACE: &str = "No FlintTrade folder found";
+    /// Under [`NO_WORKSPACE`].
+    pub const NO_WORKSPACE_DETAIL: &str = "Start the desk with --workspace, or set \
+        FLINTTRADE_WORKSPACE_DIR, to choose where FlintTrade keeps its files.";
+    /// The install steps, as it runs.
+    pub const STEP_FETCH: &str = "Downloading Unsloth's source";
+    /// Checking out the pinned version.
+    pub const STEP_CHECK_OUT: &str = "Choosing the pinned version";
+    /// Checking that it is the pinned version.
+    pub const STEP_VERIFY: &str = "Checking the version";
+    /// Running Unsloth's installer.
+    pub const STEP_INSTALL: &str = "Running Unsloth's installer (this can take a while)";
+    /// Reinstalling every package from FlintTrade's lock.
+    pub const STEP_HASH_INSTALL: &str =
+        "Reinstalling every package from FlintTrade's lock, with its hashes checked";
+    /// Comparing the installed packages with the lock.
+    pub const STEP_CHECK_LOCK: &str = "Checking the installed packages against FlintTrade's lock";
+    /// Under a running step.
+    pub const INSTALLING_DETAIL: &str = "The install log shows its progress.";
+
+    // Why an install stopped.
+    /// Windows.
+    pub const REFUSED_WINDOWS: &str = "Not on Windows yet: Unsloth's Windows installer cannot \
+        be held to the pinned version";
+    /// A folder that is not a full path.
+    pub const REFUSED_FOLDER: &str = "The FlintTrade folder is not a full path";
+    /// A program could not start.
+    pub const COULD_NOT_START: &str = "A program the install needs could not start";
+    /// A step failed.
+    pub const STEP_FAILED: &str = "The install stopped at a step";
+    /// The checkout is another version.
+    pub const WRONG_COMMIT: &str = "The downloaded source is not the pinned version";
+    /// The installed packages are not the lock's.
+    pub const LOCK_MISMATCH: &str = "The installed packages differ from FlintTrade's lock";
+    /// Under an install fault.
+    pub const FAULT_DETAIL: &str = "The install log has the detail. Nothing was started.";
+
+    // Where Studio stands.
+    /// Not running.
+    pub const OFF: &str = "Stopped";
+    /// Starting its process.
+    pub const LAUNCHING: &str = "Starting";
+    /// Waiting for its first answer.
+    pub const STARTING: &str = "Starting, waiting for its first answer";
+    /// Answering.
+    pub const RUNNING: &str = "Running";
+    /// Answering after missing a check.
+    pub const SLOW: &str = "Running, but slow to answer";
+    /// Waiting to start again.
+    pub const RESTARTING: &str = "Stopped answering; starting again shortly";
+    /// Gave up.
+    pub const GAVE_UP: &str = "Stopped after restarting too often";
+    /// Under [`GAVE_UP`].
+    pub const GAVE_UP_DETAIL: &str = "The Studio log may say why. Press Start to try again.";
+    /// Another program has the port.
+    pub const PORT_TAKEN: &str = "Another program is using Studio's address";
+    /// Under [`PORT_TAKEN`].
+    pub const PORT_TAKEN_DETAIL: &str = "The desk does not stop programs it did not start. \
+        Close the other program, then press Start.";
+    /// Not installed, so cannot start.
+    pub const NEEDS_INSTALL: &str = "Install Studio first, then press Start.";
+
+    // The keys.
+    /// No keys while Studio is not running.
+    pub const KEYS_NONE: &str = "None while Studio is stopped";
+    /// Signing in.
+    pub const KEYS_MINTING: &str = "Signing in";
+    /// Both keys held.
+    pub const KEYS_READY: &str = "Ready: one for the Assistant, one for the engine";
+    /// Studio has several accounts.
+    pub const KEYS_ACCOUNTS: &str = "Not signed in: this Studio has several accounts";
+    /// Under [`KEYS_ACCOUNTS`].
+    pub const KEYS_ACCOUNTS_DETAIL: &str = "The desk signs in only to a Studio with one \
+        account. Sign in from Studio's own screens instead.";
+    /// The sign-in failed.
+    pub const KEYS_FAILED: &str = "Not signed in";
+    /// Why: no secret file could be made.
+    pub const KEY_NO_SECRET: &str = "Studio's sign-in file could not be made or read.";
+    /// Why: the file is not Studio's.
+    pub const KEY_BAD_SECRET: &str = "Studio's sign-in file is not in the shape Studio writes.";
+    /// Why: Studio refused the secret.
+    pub const KEY_REFUSED: &str = "Studio did not accept its sign-in file. Another program may \
+        have written a new one; press Get new keys.";
+    /// Why: Studio is slowing sign-ins down.
+    pub const KEY_TOO_MANY: &str = "Studio is slowing sign-ins down. Try again in a minute.";
+    /// Why: Studio stopped answering.
+    pub const KEY_UNREACHABLE: &str = "Studio stopped answering during the sign-in.";
+    /// Why: an answer the desk cannot read.
+    pub const KEY_UNREADABLE: &str = "Studio answered in a way the desk cannot read. The desk \
+        log has the detail.";
+    /// Why: Studio refused to make a key.
+    pub const KEY_MINT_REFUSED: &str = "Studio did not make the keys.";
+
+    /// `2026.10.2 (3e78986)`.
+    #[must_use]
+    pub fn version(release: &str, commit: &str) -> String {
+        let short: String = commit.chars().take(7).collect();
+        format!("{release} ({short})")
+    }
+
+    /// `2 in the last 30 minutes`.
+    #[must_use]
+    pub fn restarts(count: u32) -> String {
+        match count {
+            0 => "None".to_owned(),
+            n => format!(
+                "{} in the last 30 minutes",
+                crate::en_in::quantity(i64::from(n))
+            ),
+        }
+    }
+}
+
+/// The Assistant: a chat with a model that runs on this computer in Studio,
+/// in the Studio window's Assistant tab and the Assistant widget.
+pub mod assistant {
+    /// The Studio window's tab.
+    pub const TAB: &str = "Assistant";
+    /// Under the tab's title, and the widget's empty chat.
+    pub const ABOUT: &str = "Chat with a model that runs on this computer in Studio. Nothing \
+        is sent over the internet, and the conversation is kept only until the desk closes.";
+    /// What the Assistant cannot do.
+    pub const NO_ORDERS: &str = "The Assistant reads and writes text only. It cannot see your \
+        account, and it never places, changes or cancels an order.";
+
+    // The models.
+    /// The picker's heading.
+    pub const MODELS: &str = "Models";
+    /// Asks Studio for its models again.
+    pub const REFRESH: &str = "Refresh list";
+    /// Loads a model into memory.
+    pub const LOAD: &str = "Load";
+    /// Takes a model out of memory.
+    pub const UNLOAD: &str = "Unload";
+    /// Sends the chat to a loaded model.
+    pub const CHOOSE: &str = "Use for chat";
+    /// The model the chat goes to.
+    pub const CHOSEN: &str = "In use";
+    /// In memory.
+    pub const LOADED: &str = "Loaded";
+    /// Not in memory.
+    pub const NOT_LOADED: &str = "Not loaded";
+    /// Being loaded.
+    pub const LOADING: &str = "Loading";
+    /// Being taken out of memory.
+    pub const UNLOADING: &str = "Unloading";
+    /// No models on this computer.
+    pub const NO_MODELS: &str = "No models yet. Download one in Studio's own screens, then \
+        press Refresh list.";
+    /// Under the picker.
+    pub const MODELS_DETAIL: &str = "Loading and unloading use the desk's engine key. Chat \
+        uses the Assistant's own key, which can only chat and list models.";
+
+    // The chat.
+    /// You.
+    pub const YOU: &str = "You";
+    /// The model.
+    pub const ASSISTANT: &str = "Assistant";
+    /// The message box.
+    pub const HINT: &str = "Ask the Assistant";
+    /// Sends the message.
+    pub const SEND: &str = "Send";
+    /// Stops the answer being written.
+    pub const STOP: &str = "Stop";
+    /// Clears the conversation.
+    pub const NEW_CHAT: &str = "New chat";
+    /// An empty conversation.
+    pub const EMPTY: &str = "No messages yet";
+    /// Under an answer being written.
+    pub const WRITING: &str = "Writing";
+    /// Under an answer that was stopped.
+    pub const STOPPED: &str = "You stopped this answer.";
+    /// Asking Studio for its models.
+    pub const LISTING: &str = "Asking Studio for its models";
+
+    // Where the Assistant stands, and what went wrong.
+    /// Studio is not running.
+    pub const NOT_RUNNING: &str = "Studio is not running. Start it in the Studio window's \
+        Engine tab.";
+    /// Signing in to Studio.
+    pub const SIGNING_IN: &str = "Signing in to Studio";
+    /// Not signed in.
+    pub const NOT_SIGNED_IN: &str = "The desk is not signed in to Studio. The Studio window's \
+        Engine tab says why.";
+    /// No model loaded.
+    pub const NO_MODEL: &str = "Load a model in the Studio window's Assistant tab to start.";
+    /// Studio refused the key.
+    pub const KEY_REFUSED: &str = "Studio did not accept the desk's key. The desk is signing \
+        in again; send your message again in a moment.";
+    /// The key cannot do that.
+    pub const FORBIDDEN: &str = "Studio refused: the desk's key cannot do that.";
+    /// Studio went quiet.
+    pub const TIMED_OUT: &str = "Studio stopped answering.";
+    /// The answer stopped part way.
+    pub const BROKE_OFF: &str = "The answer stopped part way.";
+    /// The answer was too long.
+    pub const TOO_LARGE: &str = "The answer was too long for the desk to read.";
+    /// An answer the desk cannot read.
+    pub const UNREADABLE: &str = "Studio answered in a way the desk cannot read.";
+
+    /// `Studio said: No model loaded.`
+    #[must_use]
+    pub fn studio_said(detail: &str) -> String {
+        let detail = detail.trim();
+        if detail.is_empty() {
+            return "Studio could not answer.".to_owned();
+        }
+        let detail: String = detail.chars().take(300).collect();
+        if detail.ends_with(['.', '!', '?']) {
+            format!("Studio said: {detail}")
+        } else {
+            format!("Studio said: {detail}.")
+        }
+    }
+
+    /// `Ready: unsloth/gemma-3-1b-it`.
+    #[must_use]
+    pub fn ready(model: &str) -> String {
+        format!("Ready: {model}")
+    }
+
+    /// While a model loads.
+    #[must_use]
+    pub fn loading(model: &str) -> String {
+        format!("Loading {model}. A large model can take a few minutes.")
+    }
+
+    /// While a model is taken out of memory.
+    #[must_use]
+    pub fn unloading(model: &str) -> String {
+        format!("Unloading {model}")
+    }
+}
+
+/// The Studio window's Train tab: fine-tuning a model, or a decision model,
+/// in Unsloth Studio on this computer.
+pub mod training {
+    /// The Studio window's tab.
+    pub const TAB: &str = "Train";
+    /// Under the tab's title.
+    pub const ABOUT: &str = "Fine-tune a model on your own dataset in Studio, on this computer. \
+        The dataset file is copied into Studio and nothing is sent over the internet.";
+    /// What training cannot do.
+    pub const NO_ORDERS: &str = "Training only makes a model. It never places, changes or \
+        cancels an order, and it does not change the Laya model the desk already uses.";
+    /// Under the form.
+    pub const KEY_NOTE: &str = "Training uses the desk's engine key.";
+
+    // The form.
+    /// The form's heading.
+    pub const NEW_RUN: &str = "New run";
+    /// The base model field.
+    pub const MODEL: &str = "Base model";
+    /// Its hint.
+    pub const MODEL_HINT: &str = "A Hugging Face model id, or a folder Studio can read";
+    /// The dataset field.
+    pub const DATASET: &str = "Dataset file";
+    /// Its hint.
+    pub const DATASET_HINT: &str = "The full path of a .parquet, .jsonl, .json or .csv file";
+    /// The method choice.
+    pub const METHOD: &str = "Method";
+    /// LoRA.
+    pub const LORA: &str = "LoRA";
+    /// QLoRA.
+    pub const QLORA: &str = "QLoRA";
+    /// Full fine-tuning.
+    pub const FULL: &str = "Full";
+    /// Under the method choice.
+    pub const METHOD_DETAIL: &str = "LoRA trains a small adapter in 16-bit. QLoRA trains it on \
+        a 4-bit model, which needs less memory. Full trains every weight and needs the most \
+        memory.";
+    /// The decision-model toggle.
+    pub const DECISION: &str = "Decision model";
+    /// Under it.
+    pub const DECISION_DETAIL: &str = "For a Laya or Clef checkpoint. Studio fills the fields \
+        you leave empty from the checkpoint's own recipe, trains in 16-bit, and lets only its \
+        owner start the run.";
+    /// The hyper-parameters' heading.
+    pub const SETTINGS: &str = "Settings";
+    /// Under it.
+    pub const SETTINGS_DETAIL: &str = "Leave a field empty to use Studio's value, shown in grey.";
+    /// Epochs.
+    pub const EPOCHS: &str = "Epochs";
+    /// Learning rate.
+    pub const LEARNING_RATE: &str = "Learning rate";
+    /// Batch size.
+    pub const BATCH_SIZE: &str = "Batch size";
+    /// Gradient accumulation.
+    pub const GRAD_ACCUM: &str = "Gradient accumulation";
+    /// Sequence length.
+    pub const SEQ_LENGTH: &str = "Sequence length";
+    /// Step limit.
+    pub const MAX_STEPS: &str = "Step limit";
+    /// LoRA rank.
+    pub const LORA_R: &str = "LoRA rank";
+    /// LoRA alpha.
+    pub const LORA_ALPHA: &str = "LoRA alpha";
+    /// The placeholder of a decision model's empty field.
+    pub const FROM_RECIPE: &str = "From the recipe";
+    /// The step limit's placeholder: none, so the epochs decide.
+    pub const NO_STEP_LIMIT: &str = "None";
+
+    // The buttons.
+    /// Uploads the dataset and starts the run.
+    pub const START: &str = "Start training";
+    /// Stops the run and keeps what it learnt.
+    pub const STOP: &str = "Stop";
+    /// Reads the run, the hardware and the past runs again.
+    pub const REFRESH: &str = "Refresh";
+
+    // The run.
+    /// The live run's heading.
+    pub const RUN: &str = "This run";
+    /// No run yet.
+    pub const NO_RUN: &str = "No run in progress.";
+    /// The loss chart's label.
+    pub const LOSS: &str = "Loss";
+    /// The hardware heading.
+    pub const HARDWARE: &str = "Hardware";
+    /// Past runs heading.
+    pub const RUNS: &str = "Last runs";
+    /// No past runs.
+    pub const NO_RUNS: &str = "No runs yet.";
+
+    // Where Studio stands, and what the run is doing.
+    /// Studio is not running.
+    pub const NOT_RUNNING: &str = "Studio is not running. Start it in the Engine tab.";
+    /// Signing in to Studio.
+    pub const SIGNING_IN: &str = "Signing in to Studio";
+    /// Not signed in.
+    pub const NOT_SIGNED_IN: &str = "The desk is not signed in to Studio. The Engine tab says why.";
+    /// Ready for a run.
+    pub const READY: &str = "Ready to train.";
+    /// Copying the dataset into Studio.
+    pub const UPLOADING: &str = "Copying the dataset into Studio";
+    /// Asking Studio to start.
+    pub const STARTING: &str = "Asking Studio to start the run";
+    /// Asking Studio to stop.
+    pub const STOPPING: &str = "Asking Studio to stop at the next safe step";
+    /// Loading the model.
+    pub const LOADING_MODEL: &str = "Loading the model";
+    /// Loading the dataset.
+    pub const LOADING_DATASET: &str = "Loading the dataset";
+    /// Configuring.
+    pub const CONFIGURING: &str = "Getting the run ready";
+    /// Training.
+    pub const TRAINING: &str = "Training";
+    /// Saving.
+    pub const FINALIZING: &str = "Saving the model";
+    /// Done.
+    pub const COMPLETED: &str = "Finished";
+    /// Stopped.
+    pub const STOPPED: &str = "Stopped";
+    /// Failed.
+    pub const FAILED: &str = "Failed";
+    /// Running, in the past runs list.
+    pub const RUNNING: &str = "Running";
+
+    // What went wrong.
+    /// Studio refused the key.
+    pub const KEY_REFUSED: &str = "Studio did not accept the desk's key. The desk is signing in \
+        again; press Start training again in a moment.";
+    /// The key cannot do that.
+    pub const FORBIDDEN: &str = "Studio refused: the desk's key cannot do that.";
+    /// Studio went quiet.
+    pub const TIMED_OUT: &str = "Studio stopped answering.";
+    /// The progress stream stopped.
+    pub const BROKE_OFF: &str =
+        "The progress updates stopped. Press Refresh to read the run again.";
+    /// Too large an answer.
+    pub const TOO_LARGE: &str = "Studio's answer was too long for the desk to read.";
+    /// An answer the desk cannot read.
+    pub const UNREADABLE: &str = "Studio answered in a way the desk cannot read.";
+    /// The dataset file could not be read.
+    pub const DATASET_UNREADABLE: &str = "The desk could not read the dataset file.";
+    /// No base model.
+    pub const NEED_MODEL: &str = "Enter the base model.";
+    /// No dataset.
+    pub const NEED_DATASET: &str = "Enter the dataset file.";
+    /// A file Studio does not take.
+    pub const DATASET_TYPE: &str = "Studio takes .parquet, .jsonl, .json and .csv files only.";
+    /// QLoRA on a decision model.
+    pub const QLORA_DECISION: &str = "Decision models train in 16-bit, so choose LoRA or Full.";
+    /// The learning rate is not a number between 0 and 1.
+    pub const BAD_LEARNING_RATE: &str = "Enter the learning rate as a number above 0 and below 1, \
+        such as 2e-4.";
+
+    /// `Studio said: Training already active.`
+    #[must_use]
+    pub fn studio_said(detail: &str) -> String {
+        super::assistant::studio_said(detail)
+    }
+
+    /// A whole-number field out of range.
+    #[must_use]
+    pub fn out_of_range(field: &str, low: u32, high: u32) -> String {
+        format!(
+            "Enter {} as a whole number from {} to {}.",
+            field.to_lowercase(),
+            crate::en_in::quantity(i64::from(low)),
+            crate::en_in::quantity(i64::from(high))
+        )
+    }
+
+    /// A dataset over Studio's upload limit.
+    #[must_use]
+    pub fn dataset_too_large(limit_mb: u64) -> String {
+        format!(
+            "The dataset file is larger than the {} MB Studio takes in one upload.",
+            crate::en_in::quantity(i64::try_from(limit_mb).unwrap_or(i64::MAX))
+        )
+    }
+
+    /// `Step 12 of 60`.
+    #[must_use]
+    pub fn step_of(step: &str, total: &str) -> String {
+        format!("Step {step} of {total}")
+    }
+
+    /// `loss 1.2345`.
+    #[must_use]
+    pub fn loss(value: &str) -> String {
+        format!("loss {value}")
+    }
+
+    /// `epoch 1.50`.
+    #[must_use]
+    pub fn epoch(value: &str) -> String {
+        format!("epoch {value}")
+    }
+
+    /// `about 4 min left`.
+    #[must_use]
+    pub fn left(duration: &str) -> String {
+        format!("about {duration} left")
+    }
+
+    /// `took 12 min`.
+    #[must_use]
+    pub fn took(duration: &str) -> String {
+        format!("took {duration}")
+    }
+
+    /// `final loss 0.8123`.
+    #[must_use]
+    pub fn final_loss(value: &str) -> String {
+        format!("final loss {value}")
+    }
+
+    /// `NVIDIA GeForce RTX 4070 (cuda)`.
+    #[must_use]
+    pub fn device(name: &str, backend: &str) -> String {
+        format!("{name} ({backend})")
+    }
+
+    /// No GPU: training runs on the processor, if at all.
+    #[must_use]
+    pub fn no_gpu(backend: &str) -> String {
+        format!("No GPU found; Studio reports {backend}. Training needs a GPU.")
+    }
+
+    /// `45% busy`.
+    #[must_use]
+    pub fn busy(percent: &str) -> String {
+        format!("{percent} busy")
+    }
+
+    /// `6.20 GB of 12.00 GB`.
+    #[must_use]
+    pub fn memory(used: &str, total: &str) -> String {
+        format!("{used} GB of {total} GB")
+    }
+
+    /// `61 °C`.
+    #[must_use]
+    pub fn temperature(value: &str) -> String {
+        format!("{value} °C")
+    }
+
+    /// `180 W`.
+    #[must_use]
+    pub fn power(value: &str) -> String {
+        format!("{value} W")
+    }
+
+    /// The labels of the hardware lines.
+    pub const GPU: &str = "GPU";
+    /// Load.
+    pub const LOAD: &str = "Load";
+    /// Memory.
+    pub const MEMORY: &str = "Memory";
+    /// Temperature.
+    pub const TEMPERATURE: &str = "Temperature";
+    /// Power.
+    pub const POWER: &str = "Power";
+
+    /// `1 h 05 min`, `4 min 10 s`, `40 s`.
+    #[must_use]
+    pub fn duration(seconds: u64) -> String {
+        let (h, m, s) = (seconds / 3600, (seconds % 3600) / 60, seconds % 60);
+        if h > 0 {
+            format!("{h} h {m:02} min")
+        } else if m > 0 {
+            format!("{m} min {s:02} s")
+        } else {
+            format!("{s} s")
+        }
+    }
+}
+
+/// The Evaluation window: the decision model's state, model runs with their
+/// backtests and forward tests side by side, and adoptions. Read only.
+pub mod evaluation {
+    use crate::en_in;
+
+    /// The window's title and menu item.
+    pub const TITLE: &str = "Evaluation";
+    /// Opens the window.
+    pub const OPEN: &str = "Open Evaluation";
+
+    // Why there is nothing to show.
+    /// The heading when the engine is not signed in, Demo included.
+    pub const NEEDS_ENGINE: &str = "Evaluation needs a sign-in to the engine";
+    /// Under [`NEEDS_ENGINE`].
+    pub const NEEDS_ENGINE_DETAIL: &str = "This window shows the decision model's state, the \
+        engine's model runs with their backtests and forward tests, and its adoptions. Sign in \
+        to the engine in Settings, under System, to read them.";
+    /// Opens Settings at System.
+    pub const OPEN_SYSTEM: &str = "Open System settings";
+    /// The engine stopped answering.
+    pub const NOT_RUNNING: &str = "The engine is not running";
+    /// Under [`NOT_RUNNING`].
+    pub const NOT_RUNNING_DETAIL: &str = "Start FlintTrade on this computer, then sign in \
+        again in Settings, under System.";
+    /// The session ran out.
+    pub const SESSION_ENDED: &str = "The engine session ended";
+    /// Under [`SESSION_ENDED`].
+    pub const SESSION_ENDED_DETAIL: &str = "Sign in again in Settings, under System, to read \
+        the engine's evaluations.";
+    /// While reading.
+    pub const READING: &str = "Reading the engine's evaluations";
+    /// Reads again.
+    pub const REFRESH: &str = "Refresh";
+    /// The engine answered something the desk cannot read.
+    pub const UNREADABLE: &str = "This could not be read. The desk log has the detail.";
+    /// Above everything.
+    pub const READ_ONLY_NOTE: &str = "Read only. Nothing here trains, grades, qualifies or \
+        adopts a model.";
+    /// Where adopting happens for now.
+    pub const ADOPT_ELSEWHERE: &str = "Adopting a model for Practice happens in the terminal \
+        for now. This window shows what was adopted, and on what evidence.";
+
+    // The decision model.
+    /// The section's heading.
+    pub const DECISION_MODEL: &str = "Decision model (Laya)";
+    /// The Practice model's state.
+    pub const PRACTICE_MODEL: &str = "Practice";
+    /// The Live model's state.
+    pub const LIVE_MODEL: &str = "Live";
+    /// Whether a Live qualification record exists.
+    pub const LIVE_QUALIFICATION: &str = "Live qualification record";
+    /// Why it is not ready.
+    pub const WHY_NOT_READY: &str = "Why not ready";
+    /// The engine's answer time.
+    pub const READ_AT: &str = "Read at";
+    /// The model answers.
+    pub const READY: &str = "Ready";
+    /// The model answers with a fault.
+    pub const DEGRADED: &str = "Working with a fault";
+    /// The model does not answer.
+    pub const DOWN: &str = "Not running";
+    /// A state or code the desk does not know.
+    pub const UNKNOWN: &str = "Unknown";
+    /// A Live qualification record exists.
+    pub const RECORD_EXISTS: &str = "On record";
+    /// No Live qualification record exists.
+    pub const NO_RECORD: &str = "None";
+    /// Under the Live lines: the gate stays shut on the desk.
+    pub const LIVE_LOCKED: &str = "Live stays locked on this desk, whatever this record says.";
+
+    /// Why the decision model is not ready, from its code.
+    #[must_use]
+    pub fn reason(code: &str) -> &'static str {
+        match code {
+            "not_started" => "Not started",
+            "stopped" => "Stopped",
+            "port_in_use" => "Its port is taken by another program",
+            "still_loading" => "Still loading",
+            "downloading" => "Downloading the model",
+            "download_failed" => "The download failed",
+            "unreachable" => "Not answering on its port",
+            "wrong_revision" => "A different model revision is running",
+            "unverified" => "The model files could not be verified",
+            "key_rejected" => "The engine key was refused",
+            "key_missing" => "No engine key is set",
+            _ => UNKNOWN,
+        }
+    }
+
+    // Looking up a model run or an adoption.
+    /// The model run section's heading.
+    pub const MODEL_RUN: &str = "Model run";
+    /// The adoption section's heading.
+    pub const ADOPTION: &str = "Adoption";
+    /// The model run field's placeholder.
+    pub const RUN_ID_HINT: &str = "Model run id";
+    /// The adoption field's placeholder.
+    pub const ADOPTION_ID_HINT: &str = "Adoption id";
+    /// Reads the id typed.
+    pub const SHOW: &str = "Show";
+    /// The id typed is not one the engine could hold.
+    pub const BAD_ID: &str = "An id is 1 to 128 letters, digits and . _ : - with no spaces.";
+    /// The engine holds no model run with that id.
+    pub const NO_RUN: &str = "The engine has no model run with this id.";
+    /// The engine holds no adoption with that id.
+    pub const NO_ADOPTION: &str = "The engine has no adoption with this id.";
+    /// The session may not read the run's data.
+    pub const RUN_NOT_ALLOWED: &str = "This engine session may not read this model run's data.";
+    /// The session may not read the adoption.
+    pub const ADOPTION_NOT_ALLOWED: &str = "This engine session may not read this adoption.";
+    /// The engine runs no adoption owner.
+    pub const ADOPTIONS_NOT_OPEN: &str = "The engine is not keeping adoptions just now.";
+    /// The engine could not read a part.
+    pub const NOT_OPEN: &str = "The engine could not read this just now. Try again in a \
+        moment.";
+
+    // A model run.
+    /// The model.
+    pub const MODEL: &str = "Model";
+    /// The model's role.
+    pub const ROLE: &str = "Role";
+    /// What made the run.
+    pub const MADE_BY: &str = "Made by";
+    /// The strategy the model serves.
+    pub const STRATEGY: &str = "Strategy";
+    /// The data it ran on.
+    pub const DATA: &str = "Data";
+    /// Who grades the forward test.
+    pub const GRADER: &str = "Graded by";
+    /// The training job that made the model.
+    pub const TRAINING_JOB: &str = "Training job";
+    /// How many trials.
+    pub const TRIALS: &str = "Trials";
+    /// A value the engine did not give.
+    pub const NOT_GIVEN: &str = "Not given";
+
+    /// What made a model run, from its code.
+    #[must_use]
+    pub fn producer(code: &str) -> String {
+        match code {
+            "training" => "Training".to_owned(),
+            "backtest" => "Backtest".to_owned(),
+            other => plain(other),
+        }
+    }
+
+    /// A model's role, from its code.
+    #[must_use]
+    pub fn role(code: &str) -> String {
+        match code {
+            "signal" => "Signal".to_owned(),
+            "decision" => "Decision".to_owned(),
+            "trading" => "Trading".to_owned(),
+            "reasoning" => "Reasoning".to_owned(),
+            other => plain(other),
+        }
+    }
+
+    /// `history, qualified provenance`.
+    #[must_use]
+    pub fn data(source: &str, provenance: Option<&str>) -> String {
+        let source = match source {
+            "history" => "Recorded history".to_owned(),
+            other => plain(other),
+        };
+        match provenance {
+            Some("qualified") => format!("{source}, provenance qualified"),
+            Some(other) => format!("{source}, provenance {}", plain(other)),
+            None => source,
+        }
+    }
+
+    /// An engine code as words: `max_drawdown` is `max drawdown`.
+    #[must_use]
+    pub fn plain(code: &str) -> String {
+        code.replace(['_', '-'], " ").trim().to_owned()
+    }
+
+    /// `3 trials`.
+    #[must_use]
+    pub fn trials(n: usize) -> String {
+        let unit = if n == 1 { "trial" } else { "trials" };
+        format!(
+            "{} {unit}",
+            en_in::quantity(i64::try_from(n).unwrap_or(i64::MAX))
+        )
+    }
+
+    /// `2 trials could not be read.`
+    #[must_use]
+    pub fn trials_unread(n: usize) -> String {
+        let verb = if n == 1 { "trial" } else { "trials" };
+        format!(
+            "{} {verb} could not be read.",
+            en_in::quantity(i64::try_from(n).unwrap_or(i64::MAX))
+        )
+    }
+
+    /// `Read at 10:30:00 IST`.
+    #[must_use]
+    pub fn read_at(clock: &str) -> String {
+        format!("Read at {clock}")
+    }
+
+    /// `Showing 12 of 15 trials.`
+    #[must_use]
+    pub fn trials_shown(shown: usize, total: usize) -> String {
+        format!(
+            "Showing the first {} of {}.",
+            en_in::quantity(i64::try_from(shown).unwrap_or(i64::MAX)),
+            trials(total)
+        )
+    }
+
+    // Trials side by side.
+    /// The heading over the trials.
+    pub const SIDE_BY_SIDE: &str = "Backtest and forward test, side by side";
+    /// A backtest's column.
+    pub const BACKTEST: &str = "Backtest";
+    /// A graded forward test's column.
+    pub const FORWARD_TEST: &str = "Forward test (held-out, graded)";
+    /// A trial with no evidence yet.
+    pub const UNFINISHED: &str = "Not finished";
+    /// A trial the desk could not read.
+    pub const NOT_READ: &str = "Not read";
+    /// The trial's state row.
+    pub const STATE: &str = "State";
+    /// The qualification row.
+    pub const QUALIFIES: &str = "Qualifies";
+    /// The suite row.
+    pub const SUITE: &str = "Suite";
+    /// The receipt row.
+    pub const RECEIPT: &str = "Receipt";
+    /// A metric a trial did not give.
+    pub const NO_FIGURE: &str = "Not given";
+    /// The trial qualifies.
+    pub const YES: &str = "Yes";
+    /// The trial does not qualify.
+    pub const NO: &str = "No";
+    /// No trial was read.
+    pub const NO_TRIALS: &str = "This model run has no trials yet.";
+    /// Walk-forward results.
+    pub const WALK_FORWARD_NOTE: &str = "Walk-forward results are not shown: the engine \
+        stores none. The terminal computes them when asked.";
+
+    /// A trial's state, from its code.
+    #[must_use]
+    pub fn trial_status(code: &str) -> &'static str {
+        match code {
+            "completed" => "Completed",
+            "partial" => "Partly done",
+            "failed" => "Failed",
+            "cancelled" => "Cancelled",
+            "unknown" => "No result yet",
+            _ => UNKNOWN,
+        }
+    }
+
+    /// A metric's label, from its code.
+    #[must_use]
+    pub fn metric(code: &str) -> String {
+        match code {
+            "total_return" => "Total return".to_owned(),
+            "cagr" => "CAGR".to_owned(),
+            "sharpe_ratio" => "Sharpe ratio".to_owned(),
+            "sortino_ratio" => "Sortino ratio".to_owned(),
+            "max_drawdown" => "Max drawdown".to_owned(),
+            "win_rate" => "Win rate".to_owned(),
+            "profit_factor" => "Profit factor".to_owned(),
+            "total_trades" => "Trades".to_owned(),
+            "expectancy" => "Expectancy per trade".to_owned(),
+            other => {
+                let mut words = plain(other);
+                if let Some(first) = words.get_mut(..1) {
+                    first.make_ascii_uppercase();
+                }
+                words
+            }
+        }
+    }
+
+    // An adoption.
+    /// The model it adopts.
+    pub const CANDIDATE: &str = "Model";
+    /// What was asked.
+    pub const KIND: &str = "Asked to";
+    /// The run it binds.
+    pub const RUN: &str = "Run";
+    /// Where it ended.
+    pub const OUTCOME: &str = "Outcome";
+    /// The last step it reached.
+    pub const STEP: &str = "Last step";
+    /// Why it was refused.
+    pub const REASON: &str = "Engine's reason";
+    /// The run before.
+    pub const BEFORE: &str = "Before";
+    /// The run after.
+    pub const AFTER: &str = "After";
+    /// The qualification heading.
+    pub const QUALIFICATION: &str = "Qualification evidence";
+    /// Whether an independent grader made it.
+    pub const INDEPENDENT: &str = "Independent grader";
+    /// The policy.
+    pub const POLICY: &str = "Policy";
+    /// When it stops counting.
+    pub const VALID_UNTIL: &str = "Valid until";
+    /// No qualification was attached.
+    pub const NO_QUALIFICATION: &str = "No qualification evidence was attached.";
+    /// The adopted-for-Practice line.
+    pub const ADOPTED_FOR_PRACTICE: &str = "Adopted for Practice";
+
+    /// What an adoption asked, from its code.
+    #[must_use]
+    pub fn kind(code: &str) -> String {
+        match code {
+            "adopt" => "Adopt".to_owned(),
+            "rollback" => "Roll back".to_owned(),
+            other => plain(other),
+        }
+    }
+
+    /// Where an adoption ended, from its code.
+    #[must_use]
+    pub fn outcome(code: &str) -> &'static str {
+        match code {
+            "completed" => "Adopted",
+            "refused" => "Refused",
+            "failed" => "Failed",
+            "rolled_back" => "Rolled back",
+            "pending" | "unknown" => "Not finished",
+            _ => UNKNOWN,
+        }
+    }
+
+    /// A step of an adoption, from its code.
+    #[must_use]
+    pub fn step(code: &str) -> String {
+        match code {
+            "commit_intent" => "Recorded the intent".to_owned(),
+            "verified" => "Verified".to_owned(),
+            other => plain(other),
+        }
+    }
+
+    /// An environment, from its code: `paper` is Practice.
+    #[must_use]
+    pub fn environment(code: &str) -> String {
+        match code {
+            "paper" => "Practice".to_owned(),
+            "live" => "Live".to_owned(),
+            other => plain(other),
+        }
+    }
+
+    /// `nifty-signal-v3 in Practice, generation 5`.
+    #[must_use]
+    pub fn bound(binding: Option<&str>, environment: &str, generation: i64) -> String {
+        format!(
+            "{} in {}, generation {}",
+            binding.unwrap_or(NOT_GIVEN),
+            self::environment(environment),
+            en_in::quantity(generation)
+        )
+    }
+
+    // The lists.
+    /// The model runs list's heading.
+    pub const RUNS: &str = "Runs";
+    /// The adoptions list's heading.
+    pub const ADOPTIONS: &str = "Adoptions";
+    /// Under the lists' headings.
+    pub const PICK_TO_SHOW: &str = "Newest first. Pick one to show it in full below.";
+    /// Reads the next page.
+    pub const MORE: &str = "More";
+    /// Shows a row in full.
+    pub const SHOW_ROW: &str = "Show";
+    /// The engine holds no model run this session may read.
+    pub const NO_RUNS: &str = "The engine holds no model run this session may read.";
+    /// The engine holds no adoption this session may read.
+    pub const NO_ADOPTIONS: &str = "The engine holds no adoption this session may read.";
+    /// The session may not read the list.
+    pub const LIST_NOT_ALLOWED: &str = "This engine session may not read this list. Sign in \
+        again in Settings, under System, with the account password.";
+    /// Under the id boxes.
+    pub const BY_ID: &str = "Or type an id the terminal shows.";
+    /// A model run with no trials yet.
+    pub const NO_TRIALS_YET: &str = "No trials yet";
+
+    /// `Showing 20 of 45.`
+    #[must_use]
+    pub fn shown_of(shown: usize, total: u64) -> String {
+        format!(
+            "Showing {} of {}.",
+            en_in::quantity(i64::try_from(shown).unwrap_or(i64::MAX)),
+            en_in::quantity(i64::try_from(total).unwrap_or(i64::MAX))
+        )
+    }
+
+    /// `NIFTY on NSE`, or the symbol alone.
+    #[must_use]
+    pub fn instrument(symbol: &str, exchange: Option<&str>) -> String {
+        match exchange {
+            Some(exchange) => format!("{symbol} on {exchange}"),
+            None => symbol.to_owned(),
+        }
+    }
+
+    /// `5m bars`.
+    #[must_use]
+    pub fn bars(interval: &str) -> String {
+        format!("{interval} bars")
+    }
+
+    /// `2 Nov 2026 to 27 Nov 2026`.
+    #[must_use]
+    pub fn days(from: &str, to: &str) -> String {
+        format!("{from} to {to}")
+    }
+
+    /// `From 2 Nov 2026`.
+    #[must_use]
+    pub fn from_day(from: &str) -> String {
+        format!("From {from}")
+    }
+
+    /// `Up to 27 Nov 2026`.
+    #[must_use]
+    pub fn to_day(to: &str) -> String {
+        format!("Up to {to}")
+    }
+
+    /// `₹2,50,000.00 to start`.
+    #[must_use]
+    pub fn capital(amount: &str) -> String {
+        format!("{amount} to start")
+    }
+
+    /// `Newest trial: Completed`.
+    #[must_use]
+    pub fn newest_trial(status: &str) -> String {
+        format!("Newest trial: {status}")
+    }
+
+    /// `nifty-signal-v3 for practice-signal`.
+    #[must_use]
+    pub fn adoption_title(candidate: &str, run: &str) -> String {
+        format!("{candidate} for {run}")
+    }
+
+    /// `expected generation 4`, after what was asked.
+    #[must_use]
+    pub fn expected_generation(generation: i64) -> String {
+        format!("expected generation {}", en_in::quantity(generation))
+    }
+
+    /// `last step Verified`, after what was asked.
+    #[must_use]
+    pub fn last_step(step: &str) -> String {
+        format!("last step {step}")
+    }
+
+    // Saved model files.
+    /// The section's heading.
+    pub const MODEL_FILES: &str = "Model files";
+    /// Under the heading.
+    pub const MODEL_FILES_NOTE: &str = "Each saved model in the engine's model folders, and \
+        whether its ONNX copy and manifest are beside it and match. Read only.";
+    /// No saved model was found.
+    pub const NO_MODEL_FILES: &str = "The engine found no saved model.";
+    /// The ONNX copy and a matching manifest are beside the model.
+    pub const FILES_READY: &str = "Ready";
+    /// No ONNX copy is beside the model.
+    pub const MISSING_ONNX: &str = "Missing ONNX copy";
+    /// An ONNX copy but no manifest.
+    pub const MISSING_MANIFEST: &str = "Missing manifest";
+    /// The manifest does not match the export or the ONNX copy.
+    pub const MANIFEST_MISMATCH: &str = "Manifest does not match";
+    /// Under [`MISSING_ONNX`] when no manifest is there either.
+    pub const NO_MANIFEST_EITHER: &str = "No manifest is beside it either.";
+    /// Under [`MISSING_MANIFEST`].
+    pub const ONNX_WITHOUT_MANIFEST: &str = "The ONNX copy has no manifest beside it.";
+    /// A retrained signal bundle.
+    pub const BUNDLE: &str = "Retrained signal bundle";
+    /// A saved model.
+    pub const SAVED_MODEL: &str = "Saved model";
+    /// The model files summary line's label.
+    pub const READY_COUNT: &str = "Ready";
+
+    /// Why a manifest does not match, from the engine's code.
+    #[must_use]
+    pub fn manifest_reason(code: &str) -> String {
+        match code {
+            "schema" => "The manifest is not in the format the engine writes.".to_owned(),
+            "name" => "The manifest names a different model.".to_owned(),
+            "kind" => "The manifest gives a model kind the engine does not export.".to_owned(),
+            "input" => "The manifest's input does not match the export: its name, type or \
+                features."
+                .to_owned(),
+            "output" => "The manifest's output does not match the export: its probabilities \
+                or labels."
+                .to_owned(),
+            "onnx_sha256" => {
+                "The manifest's checksum for the ONNX copy is not a SHA-256.".to_owned()
+            }
+            "onnx_missing" => "The ONNX copy the manifest names is not there.".to_owned(),
+            "onnx_sha256_mismatch" => {
+                "The ONNX copy changed after the manifest was written.".to_owned()
+            }
+            "not_json" => "The manifest is not JSON.".to_owned(),
+            "too_large" => "The manifest is too large to be one the engine wrote, so it was \
+                not read."
+                .to_owned(),
+            "unreadable" => "The manifest could not be read.".to_owned(),
+            other => format!("The manifest does not match the export ({}).", plain(other)),
+        }
+    }
+
+    /// `LightGBM, 4 features, labels SELL, HOLD, BUY`.
+    #[must_use]
+    pub fn model_shape(
+        kind: Option<&str>,
+        features: Option<u64>,
+        labels: Option<&[String]>,
+    ) -> String {
+        let mut parts = Vec::new();
+        if let Some(kind) = kind {
+            parts.push(match kind {
+                "lightgbm" => "LightGBM".to_owned(),
+                "catboost" => "CatBoost".to_owned(),
+                "random_forest" => "Random forest".to_owned(),
+                other => plain(other),
+            });
+        }
+        if let Some(n) = features {
+            let unit = if n == 1 { "feature" } else { "features" };
+            parts.push(format!(
+                "{} {unit}",
+                en_in::quantity(i64::try_from(n).unwrap_or(i64::MAX))
+            ));
+        }
+        if let Some(labels) = labels.filter(|l| !l.is_empty()) {
+            parts.push(format!("labels {}", labels.join(", ")));
+        }
+        parts.join(", ")
+    }
+
+    /// `Saved model, written 15 Dec 2026, 10:14:00 IST`.
+    #[must_use]
+    pub fn written(kind: &str, at: Option<&str>) -> String {
+        match at {
+            Some(at) => format!("{kind}, written {at}"),
+            None => kind.to_owned(),
+        }
+    }
+
+    /// `1 of 5 ready`.
+    #[must_use]
+    pub fn ready_of(ready: usize, total: u64) -> String {
+        format!(
+            "{} of {} ready",
+            en_in::quantity(i64::try_from(ready).unwrap_or(i64::MAX)),
+            en_in::quantity(i64::try_from(total).unwrap_or(i64::MAX))
+        )
+    }
+
+    // Signal retraining.
+    /// The section's heading.
+    pub const RETRAINING: &str = "Retraining";
+    /// Under the heading.
+    pub const RETRAINING_NOTE: &str = "Signal model retraining attempts the engine holds since \
+        it started, newest first. Older ones are only in the engine's retraining log.";
+    /// No attempt yet.
+    pub const NO_RETRAINING: &str = "No retraining attempt since the engine started.";
+    /// The engine does not retrain signal models.
+    pub const RETRAINING_NOT_OPEN: &str = "Signal retraining is not running in the engine.";
+    /// The new model replaced the old one.
+    pub const ACCEPTED: &str = "Accepted";
+    /// The old model was kept.
+    pub const KEPT_OLD: &str = "Old model kept";
+    /// The attempt did not run to its end.
+    pub const NOT_COMPLETED: &str = "Did not finish";
+
+    /// `Test accuracy 58.74%, training 61.23%`.
+    #[must_use]
+    pub fn accuracy(test: &str, train: &str) -> String {
+        format!("Test accuracy {test}, training {train}")
+    }
+
+    /// `Drift 0.21, drifted` or `Drift 0.04`.
+    #[must_use]
+    pub fn drift(score: &str, drifted: bool) -> String {
+        if drifted {
+            format!("Drift {score}, drifted")
+        } else {
+            format!("Drift {score}")
+        }
+    }
+
+    /// `Took 42.4 seconds`.
+    #[must_use]
+    pub fn took(seconds: &str) -> String {
+        format!("Took {seconds} seconds")
+    }
+
+    // The Live qualification record.
+    /// The heading.
+    pub const LIVE_RECORD: &str = "Live qualification";
+    /// The suite line.
+    pub const SUITE_LINE: &str = "Qualification suite";
+    /// No suite is set up.
+    pub const NOT_SET_UP: &str = "Not set up";
+    /// The record line.
+    pub const RECORD_HELD: &str = "Record held";
+    /// No record is held.
+    pub const NONE_HELD: &str = "None held";
+    /// The record qualified.
+    pub const QUALIFIED: &str = "Qualified";
+    /// The record did not qualify.
+    pub const NOT_QUALIFIED: &str = "Did not qualify";
+    /// The model revision line.
+    pub const MODEL_REVISION: &str = "Model revision";
+    /// The policy revision line.
+    pub const POLICY_REVISION: &str = "Policy revision";
+    /// The expiry line.
+    pub const EXPIRES: &str = "Counts until";
+    /// The record ran out.
+    pub const RAN_OUT: &str = "Ran out";
+    /// Under [`RAN_OUT`].
+    pub const RAN_OUT_DETAIL: &str = "The engine checks the record again before Live uses it.";
+    /// The engine has no qualification owner.
+    pub const LIVE_RECORD_NOT_OPEN: &str = "The engine is not keeping a Live qualification \
+        record just now.";
+
+    /// `4 cases, a record counts for 10 minutes`.
+    #[must_use]
+    pub fn suite(cases: u64, lifetime: Option<&str>) -> String {
+        let unit = if cases == 1 { "case" } else { "cases" };
+        let count = en_in::quantity(i64::try_from(cases).unwrap_or(i64::MAX));
+        match lifetime {
+            Some(lifetime) => format!("{count} {unit}, a record counts for {lifetime}"),
+            None => format!("{count} {unit}"),
+        }
+    }
+
+    /// `On 4 cases`.
+    #[must_use]
+    pub fn on_cases(cases: u64) -> String {
+        let unit = if cases == 1 { "case" } else { "cases" };
+        format!(
+            "On {} {unit}",
+            en_in::quantity(i64::try_from(cases).unwrap_or(i64::MAX))
+        )
+    }
+
+    /// A span of seconds in words: `10 minutes`, `2 hours`, `45 seconds`.
+    #[must_use]
+    pub fn lifetime(seconds: u64) -> String {
+        let (n, unit) = if seconds >= 3600 && seconds.is_multiple_of(3600) {
+            (seconds / 3600, "hour")
+        } else if seconds >= 60 && seconds.is_multiple_of(60) {
+            (seconds / 60, "minute")
+        } else {
+            (seconds, "second")
+        };
+        let plural = if n == 1 { "" } else { "s" };
+        format!(
+            "{} {unit}{plural}",
+            en_in::quantity(i64::try_from(n).unwrap_or(i64::MAX))
+        )
+    }
+
+    // Later.
+    /// The heading of what the engine does not answer yet.
+    pub const LATER: &str = "Not shown";
+    /// What the engine does not answer yet.
+    pub const LATER_ITEMS: [&str; 1] =
+        ["Walk-forward results. The engine computes them when asked and stores none."];
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4373,8 +5641,6 @@ mod tests {
             desk::VIDEO_REMOVE,
             desk::VIDEO_FROM,
             desk::NO_VIDEOS,
-            desk::ASSISTANT_COMING,
-            desk::ASSISTANT_HINT,
             desk::KILL_SWITCH,
             desk::TURN_ON,
             desk::TURN_OFF,
@@ -4421,7 +5687,6 @@ mod tests {
             desk::VIDEO_LIST_FULL,
             desk::NO_VIDEOS_DETAIL,
             desk::VIDEO_DETAIL,
-            desk::ASSISTANT_COMING_DETAIL,
             desk::KILL_SWITCH_DETAIL,
             desk::KILL_SWITCH_ON_NOTICE,
             desk::KILL_SWITCH_OFF_NOTICE,
@@ -4485,8 +5750,6 @@ mod tests {
         assert!(desk::SAFETY_DETAIL.contains("made-up"));
         assert!(desk::AUTOMATION_DETAIL.contains("Nothing here places an order"));
         assert!(desk::VIDEO_DETAIL.contains("no network"));
-        assert!(desk::ASSISTANT_COMING.contains("Studio"));
-        assert!(desk::ASSISTANT_COMING_DETAIL.contains("no answers are made up"));
         for word in [desk::TURN_ON, desk::TURN_OFF, desk::PAUSE, desk::RESUME] {
             for &value in Mode::ALL {
                 assert_ne!(word, mode(value));
@@ -5021,6 +6284,8 @@ mod tests {
             desk::SHORTCUT_CLOSE_JOURNAL,
             desk::SHORTCUT_AUTOMATION,
             desk::SHORTCUT_CLOSE_AUTOMATION,
+            desk::SHORTCUT_EVALUATION,
+            desk::SHORTCUT_CLOSE_EVALUATION,
         ];
         for label in labels {
             assert!(!label.is_empty());
@@ -5277,5 +6542,179 @@ mod tests {
         assert_eq!(d::bar_length(86_400), "Daily bars");
         assert_eq!(d::bar_length(30), "30-second bars");
         assert_eq!(d::span("16 Dec 2026", "16 Dec 2026"), "16 Dec 2026");
+    }
+
+    #[test]
+    fn studio_words_are_plain_and_promise_no_orders() {
+        use super::studio as s;
+        let sentences = [
+            s::ABOUT,
+            s::SAFETY_NOTE,
+            s::PROFILE_DETAIL,
+            s::NO_WORKSPACE_DETAIL,
+            s::INSTALLING_DETAIL,
+            s::FAULT_DETAIL,
+            s::PACKAGES_NOT_LOCKED_DETAIL,
+            s::GAVE_UP_DETAIL,
+            s::PORT_TAKEN_DETAIL,
+            s::NEEDS_INSTALL,
+            s::KEYS_ACCOUNTS_DETAIL,
+            s::KEY_NO_SECRET,
+            s::KEY_BAD_SECRET,
+            s::KEY_REFUSED,
+            s::KEY_TOO_MANY,
+            s::KEY_UNREACHABLE,
+            s::KEY_UNREADABLE,
+            s::KEY_MINT_REFUSED,
+        ];
+        for sentence in sentences {
+            assert!(sentence.ends_with('.'), "{sentence}");
+            assert!(!sentence.contains("  "), "{sentence}");
+        }
+        let labels = [
+            s::TITLE,
+            s::ENGINE_TAB,
+            s::INSTALL,
+            s::REINSTALL,
+            s::START,
+            s::STOP,
+            s::OPEN,
+            s::NEW_KEYS,
+            s::PROFILE_CHAT,
+            s::PROFILE_TRAINING,
+            s::INSTALLED,
+            s::VERSION,
+            s::PROFILE,
+            s::STATE,
+            s::RESTARTS,
+            s::ADDRESS,
+            s::KEYS,
+            s::FOLDER,
+            s::INSTALL_LOG,
+            s::STUDIO_LOG,
+            s::NOT_INSTALLED,
+            s::YES_INSTALLED,
+            s::NO_WORKSPACE,
+            s::STEP_FETCH,
+            s::STEP_CHECK_OUT,
+            s::STEP_VERIFY,
+            s::STEP_INSTALL,
+            s::STEP_HASH_INSTALL,
+            s::STEP_CHECK_LOCK,
+            s::REFUSED_WINDOWS,
+            s::REFUSED_FOLDER,
+            s::COULD_NOT_START,
+            s::STEP_FAILED,
+            s::WRONG_COMMIT,
+            s::LOCK_MISMATCH,
+            s::PACKAGES,
+            s::PACKAGES_LOCKED,
+            s::PACKAGES_TRAINING,
+            s::PACKAGES_PLATFORM,
+            s::OFF,
+            s::LAUNCHING,
+            s::STARTING,
+            s::RUNNING,
+            s::SLOW,
+            s::RESTARTING,
+            s::GAVE_UP,
+            s::PORT_TAKEN,
+            s::KEYS_NONE,
+            s::KEYS_MINTING,
+            s::KEYS_READY,
+            s::KEYS_ACCOUNTS,
+            s::KEYS_FAILED,
+        ];
+        for label in labels {
+            assert!(!label.is_empty() && !label.ends_with('.'), "{label}");
+            assert_eq!(label.trim(), label);
+        }
+        for word in sentences.iter().chain(labels.iter()) {
+            let lower = word.to_lowercase();
+            for american in [
+                "color", "center", "behavior", "canceled", "gray", "realized",
+            ] {
+                assert!(!lower.contains(american), "{word}");
+            }
+            assert!(!lower.contains("password"), "{word}");
+        }
+        assert!(s::SAFETY_NOTE.contains("Nothing here places an order"));
+        assert_eq!(s::version("2026.10.2", "3e78986593"), "2026.10.2 (3e78986)");
+        assert_eq!(s::restarts(0), "None");
+        assert_eq!(s::restarts(1), "1 in the last 30 minutes");
+    }
+
+    #[test]
+    fn assistant_words_are_plain_and_promise_no_orders() {
+        use super::assistant as a;
+        let sentences = [
+            a::ABOUT,
+            a::NO_ORDERS,
+            a::NO_MODELS,
+            a::MODELS_DETAIL,
+            a::STOPPED,
+            a::NOT_RUNNING,
+            a::NOT_SIGNED_IN,
+            a::NO_MODEL,
+            a::KEY_REFUSED,
+            a::FORBIDDEN,
+            a::TIMED_OUT,
+            a::BROKE_OFF,
+            a::TOO_LARGE,
+            a::UNREADABLE,
+        ];
+        for sentence in sentences {
+            assert!(sentence.ends_with('.'), "{sentence}");
+            assert!(!sentence.contains("  "), "{sentence}");
+        }
+        let labels = [
+            a::TAB,
+            a::MODELS,
+            a::REFRESH,
+            a::LOAD,
+            a::UNLOAD,
+            a::CHOOSE,
+            a::CHOSEN,
+            a::LOADED,
+            a::NOT_LOADED,
+            a::LOADING,
+            a::UNLOADING,
+            a::YOU,
+            a::ASSISTANT,
+            a::HINT,
+            a::SEND,
+            a::STOP,
+            a::NEW_CHAT,
+            a::EMPTY,
+            a::WRITING,
+            a::LISTING,
+            a::SIGNING_IN,
+        ];
+        for label in labels {
+            assert!(!label.is_empty() && !label.ends_with('.'), "{label}");
+            assert_eq!(label.trim(), label);
+        }
+        for word in sentences.iter().chain(labels.iter()) {
+            let lower = word.to_lowercase();
+            for american in [
+                "color", "center", "behavior", "canceled", "gray", "realized",
+            ] {
+                assert!(!lower.contains(american), "{word}");
+            }
+        }
+        assert!(a::NO_ORDERS.contains("never places, changes or cancels an order"));
+        assert_eq!(
+            a::studio_said("No model loaded"),
+            "Studio said: No model loaded."
+        );
+        assert_eq!(a::studio_said(" Crashed. "), "Studio said: Crashed.");
+        assert_eq!(a::studio_said(""), "Studio could not answer.");
+        assert_eq!(
+            a::studio_said(&"x".repeat(400)).len(),
+            "Studio said: .".len() + 300
+        );
+        assert_eq!(a::ready("m"), "Ready: m");
+        assert!(a::loading("m").ends_with('.'));
+        assert_eq!(a::unloading("m"), "Unloading m");
     }
 }

@@ -1,0 +1,26 @@
+retry: 3000
+
+id: 0
+event: progress
+data: {"job_id":"job-7f3e2a","step":0,"total_steps":0,"loss":null,"learning_rate":null,"progress_percent":0.0,"epoch":null,"elapsed_seconds":null,"eta_seconds":null,"session_start_step":null,"grad_norm":null,"num_tokens":null,"eval_loss":null}
+
+id: 0
+event: heartbeat
+data: {"job_id":"job-7f3e2a","step":0,"total_steps":60,"loss":null,"learning_rate":null,"progress_percent":0.0,"epoch":null,"elapsed_seconds":4.1,"eta_seconds":null,"session_start_step":null,"grad_norm":null,"num_tokens":null,"eval_loss":null}
+
+id: 1
+event: progress
+data: {"job_id":"job-7f3e2a","step":1,"total_steps":60,"loss":2.412,"learning_rate":0.0002,"progress_percent":1.67,"epoch":0.02,"elapsed_seconds":9.8,"eta_seconds":348.0,"session_start_step":0,"grad_norm":3.21,"num_tokens":4096,"eval_loss":null}
+
+id: 2
+event: progress
+data: {"job_id":"job-7f3e2a","step":2,"total_steps":60,"loss":2.105,"learning_rate":0.000195,"progress_percent":3.33,"epoch":0.03,"elapsed_seconds":15.6,"eta_seconds":336.4,"session_start_step":0,"grad_norm":2.87,"num_tokens":8192,"eval_loss":null}
+
+id: 2
+event: heartbeat
+data: {"job_id":"job-7f3e2a","step":2,"total_steps":60,"loss":2.105,"learning_rate":0.000195,"progress_percent":3.33,"epoch":0.03,"elapsed_seconds":25.6,"eta_seconds":336.4,"session_start_step":0,"grad_norm":2.87,"num_tokens":8192,"eval_loss":null}
+
+id: 60
+event: complete
+data: {"job_id":"job-7f3e2a","step":60,"total_steps":60,"loss":0.884,"learning_rate":0.0,"progress_percent":100.0,"epoch":1.0,"elapsed_seconds":352.2,"eta_seconds":0.0,"session_start_step":0,"grad_norm":1.02,"num_tokens":245760,"eval_loss":null}
+

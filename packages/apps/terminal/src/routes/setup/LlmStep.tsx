@@ -177,8 +177,6 @@ export function LlmStep({ defaultValues, onComplete }: LlmStepProps) {
           ? "AI Settings opens after setup so you can confirm runtime and model downloads explicitly."
           : provider === "hermes"
             ? "Hermes uses the local host you provide and does not require an API key."
-            : provider === "claude-code-oauth"
-              ? "Add the Claude Code OAuth credential in AI Settings after setup; it is stored in a hardened local secret file."
             : provider === "custom"
               ? "Add the endpoint credential in AI Settings after setup; it is stored in a hardened local secret file."
               : "Add the provider credential in AI Settings after setup; it is stored in a hardened local secret file."}

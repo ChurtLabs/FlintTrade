@@ -1,3 +1,10 @@
+/**
+ * FROZEN (the experiment, trial and adoption reads only): readEvaluationEvidence
+ * for those three kinds takes fixes only. The native desk's Evaluation
+ * window (apps/desk) reads the same routes by exact id. The training-job
+ * read, scoring, training, adopting and reconcile stay here and are not
+ * frozen by this note. See docs/desk-studio.md.
+ */
 import { z } from "zod";
 import { buildHeaders, getBase, isDemoAuthSession, FtApiError } from "./ftApi.helpers";
 import { useAuthStore } from "@/stores/authStore";

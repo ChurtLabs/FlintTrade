@@ -1,6 +1,10 @@
 /**
  * AITutorPill.tsx
  *
+ * FROZEN: takes fixes only. Chat moves to Unsloth Studio in the desk's Studio
+ * window (the Assistant tab); this floating tutor goes when the terminal does.
+ * See docs/desk-studio.md ("Retire into Studio").
+ *
  * AI tutor assistant. App routes open it from the TopBar "Ask AI" button
  * (TOGGLE_AI_TUTOR_EVENT) and it drops down under the bar; other routes keep
  * the floating bottom-right pill.

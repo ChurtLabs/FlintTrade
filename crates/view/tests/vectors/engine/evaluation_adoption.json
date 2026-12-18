@@ -1,0 +1,132 @@
+{
+  "body": {
+    "data": {
+      "bound": {
+        "account": "practice",
+        "binding": "nifty-signal-v3",
+        "config_generation": 2,
+        "entries_armed": false,
+        "environment": "paper",
+        "frontier": "fills:12",
+        "generation": 5,
+        "protection_id": "protection-1",
+        "protection_verified": true,
+        "risk_fingerprint": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+        "role": "signal",
+        "run_id": "practice-signal"
+      },
+      "events": [
+        {
+          "grant": {
+            "account": "practice",
+            "environment": "paper",
+            "generation": 1,
+            "id": "grant-1",
+            "identity_scope": "practice-signal-scope",
+            "operation": "planned-adoption",
+            "risk_fingerprint": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+            "role": "signal",
+            "run_id": "practice-signal",
+            "valid_until": 1799989200.0
+          },
+          "phase": "commit_intent",
+          "prior": {
+            "account": "practice",
+            "binding": "nifty-signal-v2",
+            "config_generation": 2,
+            "entries_armed": false,
+            "environment": "paper",
+            "frontier": "fills:12",
+            "generation": 4,
+            "protection_id": "protection-1",
+            "protection_verified": true,
+            "risk_fingerprint": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+            "role": "signal",
+            "run_id": "practice-signal"
+          },
+          "qualification": {
+            "candidate": "nifty-signal-v3",
+            "identity": "sha256:4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c",
+            "identity_scope": "practice-signal-scope",
+            "independent": true,
+            "policy": "forward-v1",
+            "prospective": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "qualified": true,
+            "receipt": "forward-receipt-1",
+            "role": "signal",
+            "valid_until": 1799989200.0
+          },
+          "status": "unknown"
+        },
+        {
+          "bound": {
+            "account": "practice",
+            "binding": "nifty-signal-v3",
+            "config_generation": 2,
+            "entries_armed": false,
+            "environment": "paper",
+            "frontier": "fills:12",
+            "generation": 5,
+            "protection_id": "protection-1",
+            "protection_verified": true,
+            "risk_fingerprint": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+            "role": "signal",
+            "run_id": "practice-signal"
+          },
+          "phase": "verified",
+          "status": "completed"
+        }
+      ],
+      "grant": {
+        "account": "practice",
+        "environment": "paper",
+        "generation": 1,
+        "id": "grant-1",
+        "identity_scope": "practice-signal-scope",
+        "operation": "planned-adoption",
+        "risk_fingerprint": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+        "role": "signal",
+        "run_id": "practice-signal",
+        "valid_until": 1799989200.0
+      },
+      "id": "adopt-practice-signal-1",
+      "phase": "verified",
+      "prior": {
+        "account": "practice",
+        "binding": "nifty-signal-v2",
+        "config_generation": 2,
+        "entries_armed": false,
+        "environment": "paper",
+        "frontier": "fills:12",
+        "generation": 4,
+        "protection_id": "protection-1",
+        "protection_verified": true,
+        "risk_fingerprint": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+        "role": "signal",
+        "run_id": "practice-signal"
+      },
+      "qualification": {
+        "candidate": "nifty-signal-v3",
+        "identity": "sha256:4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c",
+        "identity_scope": "practice-signal-scope",
+        "independent": true,
+        "policy": "forward-v1",
+        "prospective": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "qualified": true,
+        "receipt": "forward-receipt-1",
+        "role": "signal",
+        "valid_until": 1799989200.0
+      },
+      "request": {
+        "candidate": "nifty-signal-v3",
+        "expected_generation": 4,
+        "kind": "adopt",
+        "role": "signal",
+        "run_id": "practice-signal"
+      },
+      "status": "completed"
+    },
+    "status": "success"
+  },
+  "status": 200
+}

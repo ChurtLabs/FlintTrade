@@ -316,6 +316,34 @@ The blueprint mounts at `/api/v1/strategies`. Backed by the
 | `strategies/<id>/logs` (**GET**) | Tail a strategy's logs. |
 | `strategies/<id>/schedule` (**POST**) · `strategies/scheduled` (**GET**) | Cron-schedule a strategy. |
 
+### Evaluation reads (`/api/v1/backtest/*`, GET only)
+
+Source: `packages/core/core/src/flinttrade_core/backtest_routes.py` and
+`evaluation_reads.py`. These read and never write. They take the same check
+as `GET /api/v1/backtest/experiments/<identity>`: a loopback caller, an
+allowed origin, and a full operator session JWT with `admin.services.read`.
+An API key is refused with HTTP 403 `operator_session_required`, and any
+other method is HTTP 403 `operation_forbidden`. Responses use
+`Cache-Control: no-store`. When the model-run services are not installed
+the routes answer HTTP 503 and serve nothing.
+
+Lists take `limit` (default 20, at most 100) and `offset` (default 0) and
+return `total`, `limit` and `offset` beside the rows. A `limit` or `offset`
+that is not an integer is HTTP 400 `limit must be an integer` or
+`offset must be an integer`. Amounts are decimal strings. Times are ISO-8601
+in IST with `+05:30`.
+
+| Endpoint | Purpose |
+|---|---|
+| `backtest/experiments` | Experiments (model runs), newest first, as small summaries: producer, role, strategy, model, run, instrument, interval, dates, `initial_capital`, data source and provenance, trial count, and the newest trial's id and status. A record is listed only when the single-record read would serve it to the same operator: the run's `evaluation.read` access, or the current data scope for a run-less history read. Experiments and trials carry no timestamps, so none is returned. |
+| `backtest/adoptions` | Adoptions, newest first: run, role, candidate, kind, expected generation, status, last phase and reason. A record is listed only when the run's `adoption.get` access allows it. With no adoption yet the list is empty, and the adoption database is not created. |
+| `backtest/evaluation/retraining` | Signal-model retraining attempts the engine holds in memory since it started (at most `max_history`), newest first: time, instrument, train and test accuracy, accepted, reason, duration and drift. Older attempts are only in `signal_retrain_log.jsonl` beside the models, which this route does not read. HTTP 503 when retraining is not wired. |
+| `backtest/evaluation/model-files` | Each saved `*.joblib` model and retrained `signal_model_*.bundle` in the model folders, by file name: whether `<name>.onnx` and `<name>.manifest.json` are beside it, and `manifest_check` `ok`, `missing` or `invalid` with a `reason` (`schema`, `name`, `kind`, `input`, `output`, `onnx_sha256`, `onnx_missing`, `onnx_sha256_mismatch`, `not_json`, `too_large`, `unreadable`). An `ok` manifest also gives the model kind, feature count and labels. Temporary copies, hidden files and links are skipped; no path is returned. |
+| `backtest/evaluation/live-qualification` | The Live qualification record the decision model's qualification owner holds: whether a suite is configured, its case count and lifetime, the retained record's revisions, and whether it has expired. It does not re-check the record against the running model, because that check retires stale evidence. Whether Live is admitted now is `decision_model_live_qualified` on `GET /api/v1/ping`. |
+
+Walk-forward results are not listed: `POST /v1/backtest/walkforward` returns
+its result and stores nothing.
+
 ### Trade journal (`/ft-api/api/v1/trades/*`)
 
 Source: `packages/core/core/src/flinttrade_core/operations_routes.py`. The

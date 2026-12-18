@@ -15,6 +15,10 @@ interface RiskLimits {
   maxOrdersPerMinute: number;
 }
 
+const RETIRED_LLM_PROVIDERS = new Set([
+  "gemini", "deepseek", "groq", "mistral", "together", "nvidia", "cerebras",
+]);
+
 interface LLMSettings {
   provider: string;
   authMode: LlmAuthMode;
@@ -27,9 +31,7 @@ function normaliseLlmSettings(settings: LLMSettings): LLMSettings {
   const provider = settings.provider.trim() || "ollama";
   return {
     ...settings,
-    authMode: provider === "anthropic" && settings.authMode === "claude-code-oauth"
-      ? "claude-code-oauth"
-      : "api-key",
+    authMode: "api-key",
     host: normaliseLlmHost(provider, settings.host),
     // Credentials live only in component-local drafts and the backend secret
     // file. Shared frontend state never owns a raw credential.
@@ -187,7 +189,7 @@ const storeImpl: StateCreator<SettingsStore, [["zustand/persist", unknown]]> = (
 
 const persistedStore = persist(storeImpl, {
   name: "flinttrade:settings",
-  version: 11,
+  version: 12,
   partialize: (state) => {
     const { llm, telegram, ...rest } = state;
     return {
@@ -337,20 +339,13 @@ const persistedStore = persist(storeImpl, {
       };
     }
 
-    // v9 -> v10: retain Claude Code OAuth as an explicit frontend auth choice
-    // while the backend continues to receive the real Anthropic provider.
+    // v9 -> v10 added a frontend auth choice; v11 -> v12 below retires the
+    // Claude Code OAuth value it could hold, so every state ends on "api-key".
     if (version < 10) {
       const oldLlm = (state.llm as Record<string, unknown> | undefined) ?? {};
-      const provider = String(oldLlm.provider ?? "").trim().toLowerCase();
       state = {
         ...state,
-        llm: {
-          ...oldLlm,
-          authMode: provider === "anthropic" && oldLlm.authMode === "claude-code-oauth"
-            ? "claude-code-oauth"
-            : "api-key",
-          apiKey: "",
-        } as LLMSettings,
+        llm: { ...oldLlm, authMode: "api-key", apiKey: "" } as LLMSettings,
       };
     }
 
@@ -358,6 +353,23 @@ const persistedStore = persist(storeImpl, {
     if (version < 11) {
       const { whatsapp: _whatsapp, ...rest } = state as Record<string, unknown> & { whatsapp?: unknown };
       state = rest;
+    }
+
+    // v11 -> v12: the Claude Code OAuth choice and the API-key-only clouds
+    // were retired (docs/desk-studio.md). Drop the OAuth auth mode, and clear
+    // a retired provider so the backend's own selection is shown instead.
+    if (version < 12) {
+      const oldLlm = (state.llm as Record<string, unknown> | undefined) ?? {};
+      const provider = String(oldLlm.provider ?? "").trim().toLowerCase();
+      state = {
+        ...state,
+        llm: {
+          ...oldLlm,
+          provider: RETIRED_LLM_PROVIDERS.has(provider) ? "" : oldLlm.provider,
+          authMode: "api-key",
+          apiKey: "",
+        } as LLMSettings,
+      };
     }
 
     return state;
