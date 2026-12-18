@@ -14,6 +14,14 @@ contributors:
     signed_artefact: {}
     notes: >-
       repository owner; recorded explicitly as repo-owner auto-attestation
+  - github_username: mario4tier
+    signed_on: 2026-12-17
+    gpg_fingerprint: "8B4BAADA7458B606517863F39D44BBAE23A5BFCB"
+    signed_artefact:
+      cla_text_sha256: "aba9fd045e55d5501f053660e26810bdcc726bd8cf074c11cc87d8622aa6c9f2"
+      pr_comment_url: "https://github.com/ChurtLabs/FlintTrade/pull/598#issuecomment-7827207593"
+    notes: >-
+      verified detached GPG signature over CLA.md at 206ee136
 
 cla_text_url: "https://github.com/ChurtLabs/FlintTrade/blob/main/CLA.md"
 require_signature_on_first_pr: true

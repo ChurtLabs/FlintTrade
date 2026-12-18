@@ -4,6 +4,7 @@ fingerprint declared in their CLA record (.github/cla-config.yml).
 
 Failure modes:
   - PR author has no entry in cla-config.yml        -> unsigned_cla
+  - contributor GPG key cannot be imported          -> key_import_failed
   - a PR commit has no/invalid GPG signature        -> unsigned_commit
   - a PR commit's GPG fingerprint != CLA fingerprint -> fingerprint_drift
   - declared cla_text_sha256 != current CLA.md hash  -> stale_cla_artefact
@@ -27,23 +28,33 @@ from __future__ import annotations
 import hashlib
 import os
 import pathlib
+import re
+import shutil
 import subprocess
 import sys
+import tempfile
+import urllib.error
+import urllib.request
 
 import yaml
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
 CLA_CONFIG = REPO / ".github" / "cla-config.yml"
 CLA_TEXT = REPO / "CLA.md"
+_GITHUB_USER_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,38})$")
 
 
-def _git(*args: str) -> str:
+def _git(*args: str, env: dict[str, str] | None = None) -> str:
     return subprocess.run(
-        ["git", *args], cwd=REPO, capture_output=True, text=True, check=False
+        ["git", *args], cwd=REPO, capture_output=True, text=True, check=False, env=env
     ).stdout.strip()
 
 
 class CommitRangeError(RuntimeError):
+    pass
+
+
+class KeyImportError(RuntimeError):
     pass
 
 
@@ -68,9 +79,66 @@ def _commit_range() -> list[str]:
     return [head] if head else []
 
 
-def _signature(sha: str) -> tuple[str, str]:
+def _keyring_has_key(fp: str, env: dict[str, str] | None = None) -> bool:
+    proc = subprocess.run(
+        ["gpg", "--batch", "--list-keys", fp],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+    return proc.returncode == 0
+
+
+def _fetch_github_gpg_keys(actor: str) -> bytes:
+    if not _GITHUB_USER_RE.match(actor):
+        raise KeyImportError(f"invalid GitHub username for key fetch: {actor!r}")
+    url = f"https://github.com/{actor}.gpg"
+    req = urllib.request.Request(url, headers={"User-Agent": "flinttrade-cla-check"})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:  # noqa: S310
+            data = resp.read()
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise KeyImportError(f"failed to fetch {url}: {exc}") from exc
+    if not data.strip():
+        raise KeyImportError(f"no public GPG keys published at {url}")
+    return data
+
+
+def _prepare_gpg_env(actor: str, fp: str) -> tuple[dict[str, str] | None, pathlib.Path | None]:
+    """Ensure ``fp`` is available to ``git log`` signature verification.
+
+    If the current keyring already has the key, return ``(None, None)``.
+    Otherwise, import ``https://github.com/<actor>.gpg`` into an isolated
+    temporary ``GNUPGHOME`` so CI runners can verify external fork commits
+    without polluting any local developer keyring.
+    """
+    if _keyring_has_key(fp):
+        return None, None
+    key_bytes = _fetch_github_gpg_keys(actor)
+    tmpdir = pathlib.Path(tempfile.mkdtemp(prefix="flinttrade-cla-gpg-"))
+    os.chmod(tmpdir, 0o700)
+    env = {**os.environ, "GNUPGHOME": str(tmpdir)}
+    proc = subprocess.run(
+        ["gpg", "--batch", "--import"],
+        input=key_bytes,
+        capture_output=True,
+        check=False,
+        env=env,
+    )
+    if proc.returncode != 0 or not _keyring_has_key(fp, env=env):
+        shutil.rmtree(tmpdir, ignore_errors=True)
+        stderr = proc.stderr.decode("utf-8", errors="replace").strip()
+        raise KeyImportError(
+            f"public key {fp} not found in https://github.com/{actor}.gpg"
+            + (f" ({stderr})" if stderr else "")
+        )
+    return env, tmpdir
+
+
+def _signature(sha: str, env: dict[str, str] | None = None) -> tuple[str, str]:
     """Return (status, fingerprint) for a commit. status is git's %G? code."""
-    out = _git("log", "-1", "--format=%G?%x1f%GF", sha)
+    out = _git("log", "-1", "--format=%G?%x1f%GF", sha, env=env)
     if "\x1f" in out:
         status, fp = out.split("\x1f", 1)
         return status.strip(), fp.strip().upper()
@@ -171,16 +239,29 @@ def main() -> int:
     if not commits:
         print("NOTE: no commits resolved for verification")
         return 0
-    for sha in commits:
-        status, commit_fp = _signature(sha)
-        # G = good signature, U = good with unknown validity (acceptable: key not in CI keyring)
-        if status not in ("G", "U"):
-            failures.append(f"unsigned_commit: {sha[:12]} signature status {status!r}")
-            continue
-        if commit_fp and not commit_fp.endswith(fp[-16:]):
-            failures.append(
-                f"fingerprint_drift: {sha[:12]} signed by {commit_fp} != CLA fingerprint {fp}"
-            )
+
+    gpg_env: dict[str, str] | None = None
+    gpg_tmpdir: pathlib.Path | None = None
+    try:
+        gpg_env, gpg_tmpdir = _prepare_gpg_env(actor, fp)
+    except KeyImportError as exc:
+        print(f"FAIL (key_import_failed): {exc}", file=sys.stderr)
+        return 1
+
+    try:
+        for sha in commits:
+            status, commit_fp = _signature(sha, env=gpg_env)
+            # G = good signature, U = good with unknown validity (acceptable: key not in CI keyring)
+            if status not in ("G", "U"):
+                failures.append(f"unsigned_commit: {sha[:12]} signature status {status!r}")
+                continue
+            if commit_fp and not commit_fp.endswith(fp[-16:]):
+                failures.append(
+                    f"fingerprint_drift: {sha[:12]} signed by {commit_fp} != CLA fingerprint {fp}"
+                )
+    finally:
+        if gpg_tmpdir is not None:
+            shutil.rmtree(gpg_tmpdir, ignore_errors=True)
 
     if failures:
         for f in failures:
