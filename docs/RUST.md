@@ -14,6 +14,7 @@ crates/
   backtest/         flinttrade-backtest: the tick engine (bar replay, fills, strategies, metrics, Monte Carlo)
   backtest-py/      flinttrade-backtest-py: PyO3 bindings, built by packages/core/ticks as tick_engine
   golden/           flinttrade-golden: records and replays golden contracts (temporary)
+  models/           flinttrade-models: runs the exported tabular models (ONNX, with tract), checked against their manifests
   host/             flinttrade-host: the process on port 5100, in front of Flask until the app is one process (temporary)
   py/               flinttrade-py: PyO3 bindings, built by packages/core/native as flinttrade_native
   store/            flinttrade-store: the workspace on disk, the vault and every other database, snapshots and restore
@@ -25,7 +26,7 @@ apps/               the apps; flinttrade-cli joins when it lands
 xtask/              cargo xtask: build, release and check tasks
 ```
 
-More crates join as the migration reaches them: flinttrade-brokers, flinttrade-models and flinttrade-runtime. Every crate in the workspace shares the one `Cargo.lock` and `rust-toolchain.toml` at the root; the desk under `apps/desk` keeps its own lock so GPUI stays out of it.
+More crates join as the migration reaches them: flinttrade-brokers and flinttrade-runtime. Every crate in the workspace shares the one `Cargo.lock` and `rust-toolchain.toml` at the root; the desk under `apps/desk` keeps its own lock so GPUI stays out of it.
 
 ### The tick engine
 
@@ -146,6 +147,16 @@ The desk's Studio window runs all of this: it installs the pinned version into `
 The Assistant chats with the model Studio has loaded, in the Studio window's Assistant tab and the Assistant widget, which share one conversation kept in memory only. It lists Studio's models and loads or unloads them with the engine's key, chats with the Assistant's key, and streams each answer over loopback with a two-minute idle limit and a 4 MiB cap. It has no tools and places no orders; AI order placement comes only after Phase 9. The React AI Advisor chat is frozen.
 
 Still to come in Phase 8: trading datasets, Laya and decision training, evaluation and adoption into Practice, ONNX inference for the tabular models inside the app, and retiring the AI Centre, providers, agent backends and RAG into Studio.
+
+### Tabular models
+
+`flinttrade-models` scores FlintTrade's tabular models inside the app, with no Python: the LightGBM signal model (`flinttrade_ai.signals`, 18 features, SELL, HOLD, BUY), the CatBoost stock advisor (`flinttrade_ai.advisor`, 16 features) and the backtest's scikit-learn regime forest (5 features, bear, sideways, bull). Training stays in Python; a trained model is exported to ONNX and run with `tract-onnx` 0.23.11, which is pure Rust and needs none of its optional features for these graphs (the ONNX-ML `TreeEnsembleClassifier`, with or without a softmax).
+
+- **Manifest.** Each model is two files: the ONNX graph and a FlintTrade model manifest (JSON, schema 1) with the model's kind, its input's name and type (float32), the feature names in the order the model reads them, the probability output's name, the class labels in its order and the ONNX file's SHA-256. `TabularModel::load` takes the manifest text and the model bytes, and refuses the model before it scores anything when the bytes do not hash to the pin, the graph has more than one input, the input's name, type or feature count differ from the manifest, the probability output is missing, or it gives a different number of probabilities than there are labels.
+- **Scoring.** `score` takes rows in the manifest's feature order and `score_named` one row as names and values in any order (a missing, unknown or repeated name is refused). Features and scores are floats, never money. The tree operators compare in 32-bit floats, so each feature is narrowed to `f32` on the way in, and a value that is not a finite `f32` (NaN, infinity, or beyond its range) is refused rather than read as a missing value. Each prediction carries the probabilities in label order and the most likely class, the first on a tie as Python's `max` picks.
+- **Golden vectors.** `scripts/record_models_vectors/tabular.py` trains one small model of each kind through FlintTrade's own Python code, saves and reloads it with joblib, exports it (onnxmltools for LightGBM, CatBoost's own exporter, skl2onnx for the forest, each with its ZipMap removed so the probabilities are a plain tensor) and writes the model, its manifest and 24 feature rows with the joblib model's probabilities to `crates/models/tests/vectors/` (about 130 KB in all). The rows are rounded to float32 before Python scores them, so both sides read the same numbers. `crates/models/tests/golden.rs` requires every probability within **1e-5** of joblib's and the same predicted class on every row; the largest gap recorded is 1.2e-7. The models are small stand-ins with fewer trees than production, because production models need market data that is not in the repository; the graphs are of the same kind.
+
+**Next step.** The crate has no caller yet. Signals reach the desk in a later pull request: the host or the desk loads an adopted model (only after adoption with qualification evidence, as `artifact_activation.py` requires today), computes the 18 signal features from the same bars the chart draws (a port of `engineer_features`), and scores each new bar. The chart then draws the SELL, HOLD and BUY probabilities as a strip under the price, and the option chain shows the latest signal for its underlying beside the expiry. A signal is advice only: it places no order, and the order path stays as Phase 9 leaves it. Saving a signal or advisor model now also writes its ONNX copy and manifest beside the joblib file, checked against the model before it is kept.
 
 ## Rules
 
