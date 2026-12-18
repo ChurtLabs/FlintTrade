@@ -867,6 +867,7 @@ fn link_failure(failure: Failure) -> LinkError {
         Failure::TimedOut => LinkError::Unreadable("the engine did not answer in time".into()),
         Failure::Broken(what) => LinkError::Unreadable(format!("broken answer ({what})")),
         Failure::TooLarge => LinkError::Unreadable("answer too large".into()),
+        Failure::Secure => LinkError::Unreadable("secure connection failed".into()),
     }
 }
 

@@ -1,15 +1,19 @@
 //! Studio's API keys.
 //!
-//! Studio mints keys that start `sk-unsloth-` and are sent as
+//! The user makes a key in Studio's own interface and types it into
+//! FlintTrade. Studio's keys start `sk-unsloth-` and are sent as
 //! `Authorization: Bearer <key>`. At the pinned commit a Studio key carries
-//! no scope: Studio does not limit a key to chat. FlintTrade still keeps two
-//! keys with separate roles, minted under separate names so either can be
-//! revoked alone: the Assistant's key, which the client lets reach only
-//! health, the model list, chat and the inference status, and the engine's
-//! key, which also loads and unloads models and trains. The split is
-//! FlintTrade's own guard, enforced in [`crate::client`], so the Assistant's
-//! code path can never build a training or loading request; it is not a
-//! limit Studio enforces.
+//! no scope: Studio does not limit a key to chat, so the one key the user
+//! gives reaches everything their Studio account can do.
+//!
+//! FlintTrade still gives each of its own code paths a role: the
+//! Assistant's, which the client lets reach only health, the model list,
+//! chat and the inference status, and the engine's, which also loads and
+//! unloads models and trains. The desk holds the user's one key under both
+//! roles ([`ApiKey::for_access`]) and hands the Assistant only the first, so
+//! the Assistant's code path can never build a training or loading request.
+//! That is FlintTrade's own guard, enforced in [`crate::client`]; it is not
+//! a limit Studio enforces.
 //!
 //! An [`ApiKey`] never prints: its `Debug` says only its role, it has no
 //! `Display`, no `Serialize` and no way to read it back but [`ApiKey::bearer`],
@@ -32,17 +36,6 @@ pub enum Access {
 }
 
 impl Access {
-    /// The name the key is minted under in Studio (`POST /api/auth/api-keys`
-    /// takes a name and an optional expiry), so Studio's key list shows which
-    /// is which and either can be revoked alone.
-    #[must_use]
-    pub const fn key_name(self) -> &'static str {
-        match self {
-            Self::Inference => "flinttrade-assistant",
-            Self::Full => "flinttrade-engine",
-        }
-    }
-
     /// Whether a key with this role may make a request that needs `needed`.
     #[must_use]
     pub const fn allows(self, needed: Self) -> bool {
@@ -70,26 +63,39 @@ pub struct ApiKey {
 }
 
 impl ApiKey {
-    /// Takes a key Studio minted, for the role `access`.
+    /// Takes a key made in Studio, for the role `access`.
     ///
     /// # Errors
     ///
-    /// [`KeyRefused`] when the text is not a Studio key.
+    /// [`KeyRefused`] when the text is not a Studio key. The refused text
+    /// is wiped before this returns.
     pub fn new(text: String, access: Access) -> Result<Self, KeyRefused> {
-        let Some(rest) = text.strip_prefix(KEY_PREFIX) else {
-            return Err(KeyRefused::NotAStudioKey);
-        };
         let tidy = |b: u8| b.is_ascii_alphanumeric() || b == b'-' || b == b'_';
-        if rest.is_empty() || !rest.bytes().all(tidy) {
-            return Err(KeyRefused::Malformed);
-        }
-        Ok(Self { text, access })
+        let refused = match text.strip_prefix(KEY_PREFIX) {
+            None => Some(KeyRefused::NotAStudioKey),
+            Some(rest) if rest.is_empty() || !rest.bytes().all(tidy) => Some(KeyRefused::Malformed),
+            Some(_) => None,
+        };
+        // Held as a key from here, so a refused text is wiped on drop too.
+        let key = Self { text, access };
+        refused.map_or(Ok(key), Err)
     }
 
     /// The key's role.
     #[must_use]
     pub const fn access(&self) -> Access {
         self.access
+    }
+
+    /// The same key under the role `access`: the desk holds the user's one
+    /// key once for the Assistant and once for the engine. The copy is wiped
+    /// when dropped too.
+    #[must_use]
+    pub fn for_access(&self, access: Access) -> Self {
+        Self {
+            text: self.text.clone(),
+            access,
+        }
     }
 
     /// The `Authorization` header's value. The caller sends it and drops it;
@@ -155,7 +161,14 @@ mod tests {
         assert!(!Access::Inference.allows(Access::Full));
         assert!(Access::Full.allows(Access::Inference));
         assert!(Access::Full.allows(Access::Full));
-        assert_eq!(Access::Inference.key_name(), "flinttrade-assistant");
-        assert_eq!(Access::Full.key_name(), "flinttrade-engine");
+    }
+
+    #[test]
+    fn one_key_is_held_under_both_roles() {
+        let typed = ApiKey::new("sk-unsloth-typed01".to_owned(), Access::Full).unwrap();
+        let assistant = typed.for_access(Access::Inference);
+        assert_eq!(assistant.access(), Access::Inference);
+        assert_eq!(assistant.bearer(), typed.bearer());
+        assert!(!format!("{assistant:?}").contains("typed01"));
     }
 }

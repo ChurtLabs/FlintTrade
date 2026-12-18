@@ -11,8 +11,8 @@
 //! - The model list and the chat go with the Assistant's key
 //!   ([`Access::Inference`]), which Studio lets chat and list models only.
 //! - Load and Unload go with the engine key ([`Access::Full`]).
-//! - When Studio answers 401, the conversation asks the runner for new keys
-//!   once, and the message can be sent again.
+//! - When Studio answers 401, the conversation tells the runner, which drops
+//!   the key; the user connects again with a key made in Studio.
 //!
 //! What it never does: it has no tools, so a model's answer is only text to
 //! show. Nothing here places, changes or cancels an order, talks to the
@@ -81,15 +81,13 @@ pub struct Conversation {
     cancel: Option<Arc<AtomicBool>>,
     /// Bumped by New chat, so an answer from before it is thrown away.
     round: u64,
-    /// Whether new keys were asked for since the last refusal.
-    asked_new_keys: bool,
     reach: Reach,
     _subs: Vec<Subscription>,
 }
 
 impl Conversation {
     /// An empty conversation on `runner`'s Studio. It lists the models once
-    /// the desk is signed in.
+    /// the desk is connected.
     pub fn new(runner: Entity<StudioRunner>, cx: &mut Context<'_, Self>) -> Self {
         let subs = vec![cx.observe(&runner, |this, runner, cx| {
             let reach = runner.read(cx).reach();
@@ -105,7 +103,6 @@ impl Conversation {
             problem: None,
             cancel: None,
             round: 0,
-            asked_new_keys: false,
             reach,
             _subs: subs,
         }
@@ -145,20 +142,19 @@ impl Conversation {
         self.reach = reach;
         match reach {
             Reach::Ready => {
-                self.asked_new_keys = false;
                 if was != Reach::Ready {
                     self.problem = None;
                     self.refresh(cx);
                 }
             }
-            Reach::NotRunning => {
-                // Studio's memory went with it.
+            Reach::NotConnected => {
+                // The next Studio may be another one.
                 self.models.clear();
                 if matches!(self.activity, Activity::Loading(_) | Activity::Unloading(_)) {
                     self.activity = Activity::Idle;
                 }
             }
-            Reach::SigningIn | Reach::NotSignedIn => {}
+            Reach::Connecting => {}
         }
         cx.notify();
     }
@@ -392,7 +388,7 @@ impl Conversation {
                 None
             }
             None => {
-                self.problem = Some(Problem::NotSignedIn);
+                self.problem = Some(Problem::NotConnected);
                 cx.notify();
                 None
             }
@@ -409,7 +405,7 @@ impl Conversation {
     ) {
         let address = self.runner.read(cx).address();
         let answer = cx.background_executor().spawn(async move {
-            match http::send_studio(address, request, limits) {
+            match http::send_studio(&address, request, limits) {
                 Ok(response) => client::read::<T>(response.status, &response.body)
                     .map_err(|error| problem_of_answer(&error)),
                 Err(failure) => Err(problem_of_failure(&failure)),
@@ -435,7 +431,7 @@ impl Conversation {
             .name("assistant-stream".to_owned())
             .spawn(move || {
                 let ended = stream::stream(
-                    address,
+                    &address,
                     request,
                     StreamLimits::ASSISTANT,
                     &cancel,
@@ -525,24 +521,20 @@ impl Conversation {
             };
         }
         if refused_key {
-            self.ask_new_keys(cx);
+            self.key_refused(cx);
         }
     }
 
     fn refused(&mut self, problem: Problem, cx: &mut Context<'_, Self>) {
         if problem == Problem::KeyRefused {
-            self.ask_new_keys(cx);
+            self.key_refused(cx);
         }
         self.problem = Some(problem);
     }
 
-    /// Studio refused a key: sign in again, once until the keys come back.
-    fn ask_new_keys(&mut self, cx: &mut Context<'_, Self>) {
-        if !self.asked_new_keys {
-            self.asked_new_keys = true;
-            logbook::note("assistant: Studio refused the key; asking for new keys");
-            self.runner.update(cx, |runner, cx| runner.new_keys(cx));
-        }
+    /// Studio refused the key: the runner drops it.
+    fn key_refused(&mut self, cx: &mut Context<'_, Self>) {
+        self.runner.update(cx, |runner, cx| runner.key_refused(cx));
     }
 }
 
@@ -559,7 +551,7 @@ fn problem_of_answer(error: &AnswerError) -> Problem {
 
 const fn problem_of_failure(failure: &Failure) -> Problem {
     match failure {
-        Failure::NotRunning => Problem::NotRunning,
+        Failure::NotRunning | Failure::Secure => Problem::NoAnswer,
         Failure::TimedOut => Problem::TimedOut,
         Failure::Broken(_) => Problem::Unreadable,
         Failure::TooLarge => Problem::TooLarge,
@@ -568,7 +560,7 @@ const fn problem_of_failure(failure: &Failure) -> Problem {
 
 fn problem_of_stream(failure: &StreamFailure) -> Problem {
     match failure {
-        StreamFailure::NotRunning => Problem::NotRunning,
+        StreamFailure::NotRunning | StreamFailure::Secure => Problem::NoAnswer,
         StreamFailure::TimedOut => Problem::TimedOut,
         StreamFailure::Broken(_) | StreamFailure::Stream(_) => Problem::Unreadable,
         StreamFailure::TooLarge => Problem::TooLarge,
@@ -603,10 +595,7 @@ mod tests {
             )),
             Problem::Unreadable
         );
-        assert_eq!(
-            problem_of_failure(&Failure::NotRunning),
-            Problem::NotRunning
-        );
+        assert_eq!(problem_of_failure(&Failure::NotRunning), Problem::NoAnswer);
     }
 
     #[::core::prelude::v1::test]

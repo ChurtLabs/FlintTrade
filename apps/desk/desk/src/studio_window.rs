@@ -1,35 +1,36 @@
-//! The Studio window: Unsloth Studio, FlintTrade's local AI engine, as the
-//! desk installs, runs and signs in to it.
+//! The Studio window: the desk's connection to Unsloth Studio, its
+//! Assistant and training.
 //!
 //! A window of its own, as the Journal and Automation are, opened from the
 //! top bar's menu and the profile menu, or with its shortcut. It has three
 //! tabs:
 //!
-//! - Engine: whether Studio is installed, the pinned version, what the
-//!   install includes, where its process stands, its restarts, its address,
-//!   the keys and the log files, with Install, Start, Stop, Open Studio in
-//!   the browser and Get new keys.
-//! - Assistant: the models on this computer, loaded or not, with Load and
-//!   Unload (sent with the engine key), and the chat with the model in use
-//!   (sent with the Assistant's key), shared with every Assistant widget.
+//! - Connection: Studio's address and an API key made in Studio, with
+//!   Connect, Disconnect and Open Studio in browser, and a status line (Not
+//!   connected, Connected, Address refused with why, Key refused, Studio
+//!   not reachable). The user installs and runs Studio with Studio's own
+//!   installer; the desk only connects to it.
+//! - Assistant: the models in Studio, loaded or not, with Load and Unload
+//!   (sent with the engine key), and the chat with the model in use (sent
+//!   with the Assistant's key), shared with every Assistant widget.
 //! - Train: fine-tune a model, or a decision model, in Studio on a dataset
 //!   file from this computer, with Start, Stop, the run's progress and
 //!   loss, the GPU and the last runs (sent with the engine key). It drives
 //!   Studio only; the Laya sidecar is untouched.
 //!
-//! Later tabs add datasets and evaluation.
-//!
 //! The window only shows [`crate::studio::StudioRunner`], the Assistant's
 //! [`crate::studio::chat::Conversation`] and [`crate::studio::train::Training`]
-//! and presses their buttons; closing it changes nothing, and Studio keeps
-//! running, and training, until Stop or until the desk quits. Nothing here
-//! places an order, and the Assistant has no tools. Every word comes from
+//! and presses their buttons; closing it changes nothing, and the desk stays
+//! connected until Disconnect or until it quits. The key box is masked and
+//! emptied as soon as Connect is pressed; the key is never saved. The
+//! address is saved with the desk's settings. Nothing here places an order,
+//! and the Assistant has no tools. Every word comes from
 //! [`flinttrade_view::studio`], [`flinttrade_view::assistant`] and
 //! [`flinttrade_view::training`].
 
-use flinttrade_studio::install::Profile;
+use flinttrade_studio::address::SUGGESTED;
 use flinttrade_view::assistant::{self as chat_model, ModelRow};
-use flinttrade_view::studio::{self as model, Buttons, Engine};
+use flinttrade_view::studio::{self as model, Buttons};
 use flinttrade_view::system::{Line, Tone};
 use flinttrade_view::training::{self as train_model, Method};
 use flinttrade_view::words::assistant as aw;
@@ -38,23 +39,26 @@ use flinttrade_view::words::training as tw;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
+    h_flex,
+    input::{Input, InputEvent, InputState},
+    v_flex,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 
 use crate::{
     app::Desk,
     assistant_view::ChatBox,
+    settings::Prefs,
     shortcuts::{CloseStudio, STUDIO_CONTEXT},
     studio::StudioRunner,
     train_view::{self, TrainForm},
 };
 
-/// The window's tabs. Later PRs add Datasets and Evaluation.
+/// The window's tabs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
-    /// Install, start and stop.
-    Engine,
+    /// The address, the key, Connect and Disconnect.
+    Connection,
     /// The models and the chat.
     Assistant,
     /// Fine-tuning a model.
@@ -62,11 +66,11 @@ pub enum Tab {
 }
 
 impl Tab {
-    const ALL: [Self; 3] = [Self::Engine, Self::Assistant, Self::Train];
+    const ALL: [Self; 3] = [Self::Connection, Self::Assistant, Self::Train];
 
     const fn name(self) -> &'static str {
         match self {
-            Self::Engine => w::ENGINE_TAB,
+            Self::Connection => w::CONNECTION_TAB,
             Self::Assistant => aw::TAB,
             Self::Train => tw::TAB,
         }
@@ -78,6 +82,8 @@ pub struct StudioView {
     desk: Entity<Desk>,
     focus: FocusHandle,
     tab: Tab,
+    address_box: Entity<InputState>,
+    key_box: Entity<InputState>,
     chat: ChatBox,
     train: TrainForm,
     _subs: Vec<Subscription>,
@@ -93,6 +99,28 @@ impl StudioView {
             cx.observe(&studio, |_, _, cx| cx.notify()),
             cx.observe(&appearance, |_, _, cx| cx.notify()),
         ];
+        let saved = studio.read(cx).address_text();
+        let address_box = cx.new(|cx| {
+            let mut state = InputState::new(window, cx).placeholder(SUGGESTED);
+            state.set_value(saved, window, cx);
+            state
+        });
+        let key_box = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(w::KEY_HINT)
+                .masked(true)
+        });
+        for input in [&address_box, &key_box] {
+            subs.push(cx.subscribe_in(
+                input,
+                window,
+                |this: &mut Self, _, ev: &InputEvent, window, cx| {
+                    if matches!(ev, InputEvent::PressEnter { .. }) {
+                        this.connect(window, cx);
+                    }
+                },
+            ));
+        }
         let (chat, chat_subs) = ChatBox::new(assistant, window, cx);
         subs.extend(chat_subs);
         let training = desk.read(cx).training.clone();
@@ -103,7 +131,9 @@ impl StudioView {
         Self {
             desk,
             focus,
-            tab: Tab::Engine,
+            tab: Tab::Connection,
+            address_box,
+            key_box,
             chat,
             train,
             _subs: subs,
@@ -149,19 +179,55 @@ impl StudioView {
             .into_any_element()
     }
 
-    fn engine_tab(&self, cx: &mut Context<'_, Self>) -> AnyElement {
-        let studio = self.studio(cx);
-        let (status, profile) = studio.update(cx, |s, _| (s.status(), s.profile()));
-        let buttons = model::buttons(&status);
-        let lines = model::engine_lines(&status);
-        let installed = matches!(status.installed, model::Installed::Yes);
+    fn connection_tab(&self, cx: &mut Context<'_, Self>) -> AnyElement {
+        let status = self.studio(cx).read(cx).status();
+        let buttons = model::buttons(status.connection);
+        let lines = model::connection_lines(&status);
         v_flex()
             .gap_4()
             .child(quiet(w::SAFETY_NOTE, cx))
-            .child(self.actions(buttons, installed, status.engine, cx))
-            .child(self.profile_choice(profile, buttons.install, cx))
+            .child(field(w::ADDRESS_BOX, &self.address_box, None, cx))
+            .child(field(
+                w::KEY_BOX,
+                &self.key_box,
+                Some(w::KEY_BOX_DETAIL),
+                cx,
+            ))
+            .child(self.actions(buttons, cx))
             .child(lines_list(&lines, cx))
+            .child(quiet(w::ANOTHER_MACHINE, cx))
             .into_any_element()
+    }
+
+    /// Connect: the typed key is taken out of its box at once, and the
+    /// address, when it passes its rules, is saved with the settings.
+    fn connect(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let studio = self.studio(cx);
+        if !model::buttons(studio.read(cx).connection()).connect {
+            return;
+        }
+        let address = self.address_box.read(cx).value().to_string();
+        let key = self.key_box.read(cx).value().to_string();
+        self.key_box
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        let Some(address) = studio.update(cx, |s, cx| s.connect(&address, key, cx)) else {
+            return;
+        };
+        let url = address.base_url();
+        self.address_box
+            .update(cx, |state, cx| state.set_value(url.clone(), window, cx));
+        let prefs = self.desk.read(cx).prefs.clone();
+        if prefs.studio_url != url {
+            self.desk.update(cx, |desk, cx| {
+                desk.set_prefs(
+                    Prefs {
+                        studio_url: url,
+                        ..prefs
+                    },
+                    cx,
+                );
+            });
+        }
     }
 
     fn assistant_tab(&self, cx: &mut Context<'_, Self>) -> AnyElement {
@@ -439,114 +505,64 @@ impl StudioView {
             .into_any_element()
     }
 
-    fn actions(
-        &self,
-        buttons: Buttons,
-        installed: bool,
-        engine: Engine,
-        cx: &mut Context<'_, Self>,
-    ) -> impl IntoElement {
+    fn actions(&self, buttons: Buttons, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let studio = self.studio(cx);
-        let running = engine.is_running();
         h_flex()
             .gap_2()
             .flex_wrap()
             .child(
-                Button::new("studio-install")
+                Button::new("studio-connect")
                     .small()
-                    .outline()
-                    .label(if installed { w::REINSTALL } else { w::INSTALL })
-                    .disabled(!buttons.install)
-                    .on_click({
-                        let studio = studio.clone();
-                        move |_, _, cx| studio.update(cx, |s, cx| s.install(cx))
-                    }),
+                    .when(!buttons.disconnect, |b| b.primary())
+                    .when(buttons.disconnect, |b| b.outline())
+                    .label(w::CONNECT)
+                    .disabled(!buttons.connect)
+                    .on_click(cx.listener(|this, _, window, cx| this.connect(window, cx))),
             )
             .child(
-                Button::new("studio-start")
-                    .small()
-                    .when(!running, |b| b.primary())
-                    .when(running, |b| b.outline())
-                    .label(w::START)
-                    .disabled(!buttons.start)
-                    .on_click({
-                        let studio = studio.clone();
-                        move |_, _, cx| studio.update(cx, |s, cx| s.start(cx))
-                    }),
-            )
-            .child(
-                Button::new("studio-stop")
+                Button::new("studio-disconnect")
                     .small()
                     .outline()
-                    .label(w::STOP)
-                    .disabled(!buttons.stop)
+                    .label(w::DISCONNECT)
+                    .disabled(!buttons.disconnect)
                     .on_click({
                         let studio = studio.clone();
-                        move |_, _, cx| studio.update(cx, |s, cx| s.stop(cx))
+                        move |_, _, cx| studio.update(cx, |s, cx| s.disconnect(cx))
                     }),
             )
             .child(
                 Button::new("studio-open")
                     .small()
-                    .when(running, |b| b.primary())
-                    .when(!running, |b| b.outline())
+                    .when(buttons.open, |b| b.primary())
+                    .when(!buttons.open, |b| b.outline())
                     .label(w::OPEN)
                     .disabled(!buttons.open)
-                    .on_click({
-                        let studio = studio.clone();
-                        move |_, _, cx| {
-                            if let Some(url) = studio.read(cx).browser_url() {
-                                cx.open_url(&url);
-                            }
+                    .on_click(move |_, _, cx| {
+                        if let Some(url) = studio.read(cx).browser_url() {
+                            cx.open_url(&url);
                         }
                     }),
             )
-            .child(
-                Button::new("studio-new-keys")
-                    .small()
-                    .outline()
-                    .label(w::NEW_KEYS)
-                    .disabled(!buttons.new_keys)
-                    .on_click(move |_, _, cx| studio.update(cx, |s, cx| s.new_keys(cx))),
-            )
     }
+}
 
-    fn profile_choice(
-        &self,
-        profile: Profile,
-        enabled: bool,
-        cx: &mut Context<'_, Self>,
-    ) -> impl IntoElement {
-        let studio = self.studio(cx);
-        let choice = |id: &'static str, label: &'static str, this: Profile| {
-            let studio = studio.clone();
-            Button::new(id)
-                .small()
-                .when(profile == this, |b| b.primary())
-                .when(profile != this, |b| b.outline())
-                .selected(profile == this)
-                .label(label)
-                .disabled(!enabled)
-                .on_click(move |_, _, cx| studio.update(cx, |s, cx| s.set_profile(this, cx)))
-        };
-        v_flex()
-            .gap_1()
-            .child(
-                h_flex()
-                    .gap_1()
-                    .child(choice(
-                        "studio-profile-chat",
-                        w::PROFILE_CHAT,
-                        Profile::ChatOnly,
-                    ))
-                    .child(choice(
-                        "studio-profile-training",
-                        w::PROFILE_TRAINING,
-                        Profile::Training,
-                    )),
-            )
-            .child(quiet(w::PROFILE_DETAIL, cx))
-    }
+/// A labelled text box, with a quiet line under it.
+fn field(
+    label: &'static str,
+    input: &Entity<InputState>,
+    detail: Option<&'static str>,
+    cx: &App,
+) -> impl IntoElement {
+    v_flex()
+        .gap_1()
+        .child(
+            div()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(label),
+        )
+        .child(div().w(px(420.)).child(Input::new(input).small()))
+        .when_some(detail, |this, detail| this.child(quiet(detail, cx)))
 }
 
 fn model_row(
@@ -626,7 +642,7 @@ fn tone_colour(tone: Tone, cx: &App) -> Hsla {
 fn lines_list(lines: &[Line], cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     v_flex()
-        .id("studio-engine")
+        .id("studio-lines")
         .children(lines.iter().map(|line| {
             h_flex()
                 .py_1()
@@ -670,7 +686,7 @@ impl Render for StudioView {
         let theme = cx.theme().clone();
         let header = self.header(cx);
         let body = match self.tab {
-            Tab::Engine => self.engine_tab(cx),
+            Tab::Connection => self.connection_tab(cx),
             Tab::Assistant => self.assistant_tab(cx),
             Tab::Train => self.train_tab(cx),
         };
@@ -701,9 +717,16 @@ mod tests {
     use super::*;
 
     #[::core::prelude::v1::test]
-    fn the_window_has_the_engine_assistant_and_train_tabs() {
+    fn the_window_has_the_connection_assistant_and_train_tabs() {
         let names: Vec<&str> = Tab::ALL.iter().map(|t| t.name()).collect();
-        assert_eq!(names, [w::ENGINE_TAB, aw::TAB, tw::TAB]);
+        assert_eq!(names, [w::CONNECTION_TAB, aw::TAB, tw::TAB]);
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_key_box_is_masked_and_emptied_on_connect() {
+        let source = include_str!("studio_window.rs");
+        assert!(source.contains(".placeholder(w::KEY_HINT).masked(true)"));
+        assert!(source.contains("state.set_value(\"\", window, cx)"));
     }
 
     #[::core::prelude::v1::test]
@@ -713,10 +736,7 @@ mod tests {
         for source in [
             include_str!("studio_window.rs"),
             include_str!("studio/mod.rs"),
-            include_str!("studio/driver.rs"),
-            include_str!("studio/install.rs"),
-            include_str!("studio/keys.rs"),
-            include_str!("studio/process.rs"),
+            include_str!("studio/net.rs"),
             include_str!("studio/stream.rs"),
             include_str!("studio/chat.rs"),
             include_str!("studio/train.rs"),

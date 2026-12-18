@@ -389,9 +389,9 @@ pub mod desk {
     /// The shortcut list's line for closing the Evaluation window.
     pub const SHORTCUT_CLOSE_EVALUATION: &str = "Close Evaluation (in Evaluation)";
     /// The shortcut list's line for opening the Studio window.
-    pub const SHORTCUT_STUDIO: &str = "Open the Studio";
+    pub const SHORTCUT_STUDIO: &str = "Open Unsloth Studio";
     /// The shortcut list's line for closing the Studio window.
-    pub const SHORTCUT_CLOSE_STUDIO: &str = "Close the Studio (in the Studio)";
+    pub const SHORTCUT_CLOSE_STUDIO: &str = "Close Unsloth Studio (in its window)";
     /// Shortcut: locks the desk.
     pub const SHORTCUT_LOCK: &str = "Lock the desk (with a PIN)";
     /// Shortcut: asks to quit the desk.
@@ -3489,184 +3489,145 @@ pub mod practice {
         account's realised and open P&L. The engine's own kill switch is shown as it reports it.";
 }
 
-/// The Studio window: Unsloth Studio, FlintTrade's local AI engine, as the
-/// desk installs it, runs it and signs in to it.
+/// The Studio window: the desk's connection to Unsloth Studio, which the
+/// user installs and runs with Studio's own installer.
 pub mod studio {
     /// The window's title and menu item.
-    pub const TITLE: &str = "Studio";
+    pub const TITLE: &str = "Unsloth Studio";
 
     // The tabs.
-    /// The engine tab: install, start, stop.
-    pub const ENGINE_TAB: &str = "Engine";
+    /// The connection tab: the address, the key, Connect and Disconnect.
+    pub const CONNECTION_TAB: &str = "Connection";
 
     /// Under the title.
-    pub const ABOUT: &str = "Unsloth Studio runs chat, model loading and training on this \
-        computer. The desk installs the version FlintTrade is pinned to, starts it on this \
-        computer's own address only, restarts it when it stops answering and signs in to it.";
-    /// Above the buttons.
-    pub const SAFETY_NOTE: &str = "Nothing here places an order. Studio listens on this \
-        computer only, with no public link, and its keys are kept in memory, never written \
-        down.";
+    pub const ABOUT: &str = "Unsloth Studio runs chat, model loading and training. Install \
+        and start it with its own installer, on this computer or on another machine on your own \
+        network. Make an API key in Unsloth Studio, then connect the desk to it here.";
+    /// Above the boxes.
+    pub const SAFETY_NOTE: &str = "Nothing here places an order. The key is kept in memory \
+        only, never written down, and is forgotten when you disconnect or close the desk.";
+    /// How to reach a Studio on another machine.
+    pub const ANOTHER_MACHINE: &str = "Unsloth Studio on another machine: start it there with its own \
+        --host option on a private network such as Tailscale, then type that machine's address \
+        here. Plain http is taken only for this computer and private networks; use https for \
+        anything else.";
 
-    // The buttons.
-    /// Installs Studio.
-    pub const INSTALL: &str = "Install";
-    /// Installs again over an install that is there.
-    pub const REINSTALL: &str = "Install again";
-    /// Starts Studio.
-    pub const START: &str = "Start";
-    /// Stops Studio.
-    pub const STOP: &str = "Stop";
+    // The boxes and buttons.
+    /// The address box's label.
+    pub const ADDRESS_BOX: &str = "Unsloth Studio's address";
+    /// The key box's label.
+    pub const KEY_BOX: &str = "API key";
+    /// The key box's hint.
+    pub const KEY_HINT: &str = "sk-unsloth-…";
+    /// Under the key box.
+    pub const KEY_BOX_DETAIL: &str = "Make a key in Unsloth Studio's own settings and paste it here. \
+        The desk keeps it in memory only.";
+    /// Checks the address and the key.
+    pub const CONNECT: &str = "Connect";
+    /// Drops the key from memory.
+    pub const DISCONNECT: &str = "Disconnect";
     /// Opens Studio's own screens in the browser.
-    pub const OPEN: &str = "Open Studio in the browser";
-    /// Signs in to Studio again for fresh keys.
-    pub const NEW_KEYS: &str = "Get new keys";
-    /// The chat-only install.
-    pub const PROFILE_CHAT: &str = "Chat and models";
-    /// The install with training.
-    pub const PROFILE_TRAINING: &str = "Chat, models and training";
-    /// Under the install choices.
-    pub const PROFILE_DETAIL: &str = "Training adds PyTorch, a large download. Chat and models \
-        works without it.";
+    pub const OPEN: &str = "Open Unsloth Studio in browser";
 
     // The lines.
-    /// Whether Studio is installed.
-    pub const INSTALLED: &str = "Installed";
-    /// The pinned version.
-    pub const VERSION: &str = "Version";
-    /// What the install includes.
-    pub const PROFILE: &str = "Includes";
-    /// Whether it runs.
-    pub const STATE: &str = "State";
-    /// Restarts since it was started.
-    pub const RESTARTS: &str = "Restarts";
+    /// Where the connection stands.
+    pub const STATUS: &str = "Status";
     /// Its address.
     pub const ADDRESS: &str = "Address";
-    /// The keys.
-    pub const KEYS: &str = "Keys";
-    /// Studio's folder.
-    pub const FOLDER: &str = "Folder";
-    /// The install log.
-    pub const INSTALL_LOG: &str = "Install log";
-    /// Studio's own log.
-    pub const STUDIO_LOG: &str = "Studio log";
-    /// Whether the packages are hash-checked.
-    pub const PACKAGES: &str = "Packages";
-    /// Hash-checked against the lock.
-    pub const PACKAGES_LOCKED: &str = "Hash-checked against FlintTrade's lock";
-    /// The training profile has no lock.
-    pub const PACKAGES_TRAINING: &str = "Not hash-checked: the training profile has no lock yet";
-    /// This computer has no lock.
-    pub const PACKAGES_PLATFORM: &str = "Not hash-checked: no lock for this computer yet";
-    /// Under a profile or computer with no lock.
-    pub const PACKAGES_NOT_LOCKED_DETAIL: &str = "Unsloth's own installer chooses the package \
-        versions, as upstream ships it.";
+    /// The key.
+    pub const KEY: &str = "Key";
+    /// The release the desk was written for.
+    pub const VERSION: &str = "Written for";
+    /// Under [`VERSION`].
+    pub const VERSION_DETAIL: &str = "The Unsloth Studio release the desk's screens were checked \
+        against. Another release may answer differently.";
 
-    // Installed or not.
-    /// Not installed.
-    pub const NOT_INSTALLED: &str = "Not installed";
-    /// Installed.
-    pub const YES_INSTALLED: &str = "Yes";
-    /// No workspace folder to install into.
-    pub const NO_WORKSPACE: &str = "No FlintTrade folder found";
-    /// Under [`NO_WORKSPACE`].
-    pub const NO_WORKSPACE_DETAIL: &str = "Start the desk with --workspace, or set \
-        FLINTTRADE_WORKSPACE_DIR, to choose where FlintTrade keeps its files.";
-    /// The install steps, as it runs.
-    pub const STEP_FETCH: &str = "Downloading Unsloth's source";
-    /// Checking out the pinned version.
-    pub const STEP_CHECK_OUT: &str = "Choosing the pinned version";
-    /// Checking that it is the pinned version.
-    pub const STEP_VERIFY: &str = "Checking the version";
-    /// Running Unsloth's installer.
-    pub const STEP_INSTALL: &str = "Running Unsloth's installer (this can take a while)";
-    /// Reinstalling every package from FlintTrade's lock.
-    pub const STEP_HASH_INSTALL: &str =
-        "Reinstalling every package from FlintTrade's lock, with its hashes checked";
-    /// Comparing the installed packages with the lock.
-    pub const STEP_CHECK_LOCK: &str = "Checking the installed packages against FlintTrade's lock";
-    /// Installing unsloth-zoo at the pinned version (Windows).
-    pub const STEP_PIN_ZOO: &str = "Installing unsloth-zoo at the pinned version";
-    /// Checking the environment's Python.
-    pub const STEP_CHECK_PYTHON: &str = "Checking Studio's Python version";
-    /// Under a running step.
-    pub const INSTALLING_DETAIL: &str = "The install log shows its progress.";
+    // Where the connection stands.
+    /// Not connected.
+    pub const NOT_CONNECTED: &str = "Not connected";
+    /// Under [`NOT_CONNECTED`].
+    pub const NOT_CONNECTED_DETAIL: &str = "Type Unsloth Studio's address and an API key, then press \
+        Connect.";
+    /// Checking.
+    pub const CONNECTING: &str = "Connecting";
+    /// Connected.
+    pub const CONNECTED: &str = "Connected";
+    /// The key was refused.
+    pub const KEY_REFUSED: &str = "Key refused";
+    /// Studio could not be reached.
+    pub const UNREACHABLE: &str = "Unsloth Studio not reachable";
 
-    // Why an install stopped.
-    /// Windows on a processor other than x86-64.
-    pub const REFUSED_WINDOWS_ARM: &str = "Not on this Windows yet: FlintTrade installs Studio \
-        on Windows only on x86-64 (Intel or AMD) processors";
-    /// A folder that is not a full path.
-    pub const REFUSED_FOLDER: &str = "The FlintTrade folder is not a full path";
-    /// A program could not start.
-    pub const COULD_NOT_START: &str = "A program the install needs could not start";
-    /// A step failed.
-    pub const STEP_FAILED: &str = "The install stopped at a step";
-    /// The checkout is another version.
-    pub const WRONG_COMMIT: &str = "The downloaded source is not the pinned version";
-    /// Studio's Python is another version than the lock's.
-    pub const WRONG_PYTHON: &str =
-        "Studio's Python is not the version FlintTrade's lock is for (3.13)";
-    /// The installed packages are not the lock's.
-    pub const LOCK_MISMATCH: &str = "The installed packages differ from FlintTrade's lock";
-    /// Under an install fault.
-    pub const FAULT_DETAIL: &str = "The install log has the detail. Nothing was started.";
+    // Why an address was refused.
+    /// Nothing typed.
+    pub const ADDRESS_EMPTY: &str = "type Unsloth Studio's address";
+    /// Not an address.
+    pub const ADDRESS_NOT_AN_ADDRESS: &str = "write it as http://host:port or https://host:port";
+    /// Another scheme.
+    pub const ADDRESS_SCHEME: &str = "only http and https are taken";
+    /// A user name or password in it.
+    pub const ADDRESS_USER_INFO: &str = "leave out the name and anything else before an @";
+    /// A path.
+    pub const ADDRESS_PATH: &str = "leave out any path after the port";
+    /// A query.
+    pub const ADDRESS_QUERY: &str = "leave out anything after a ?";
+    /// A fragment.
+    pub const ADDRESS_FRAGMENT: &str = "leave out anything after a #";
+    /// A bad host.
+    pub const ADDRESS_HOST: &str = "the host is not an IP address or a machine name";
+    /// A bad port.
+    pub const ADDRESS_PORT: &str = "the port must be a number from 1 to 65535";
+    /// An address nothing listens on.
+    pub const ADDRESS_UNUSABLE: &str = "no server can be reached at that address";
+    /// Plain http with a name.
+    pub const ADDRESS_HTTP_NAME: &str = "for plain http, type the machine's IP address, not \
+        its name, or use https";
+    /// Plain http off the private ranges.
+    pub const ADDRESS_HTTP_PUBLIC: &str = "plain http is taken only for this computer and \
+        private networks; use https";
 
-    // Where Studio stands.
-    /// Not running.
-    pub const OFF: &str = "Stopped";
-    /// Starting its process.
-    pub const LAUNCHING: &str = "Starting";
-    /// Waiting for its first answer.
-    pub const STARTING: &str = "Starting, waiting for its first answer";
-    /// Answering.
-    pub const RUNNING: &str = "Running";
-    /// Answering after missing a check.
-    pub const SLOW: &str = "Running, but slow to answer";
-    /// Waiting to start again.
-    pub const RESTARTING: &str = "Stopped answering; starting again shortly";
-    /// Gave up.
-    pub const GAVE_UP: &str = "Stopped after restarting too often";
-    /// Under [`GAVE_UP`].
-    pub const GAVE_UP_DETAIL: &str = "The Studio log may say why. Press Start to try again.";
-    /// Another program has the port.
-    pub const PORT_TAKEN: &str = "Another program is using Studio's address";
-    /// Under [`PORT_TAKEN`].
-    pub const PORT_TAKEN_DETAIL: &str = "The desk does not stop programs it did not start. \
-        Close the other program, then press Start.";
-    /// Not installed, so cannot start.
-    pub const NEEDS_INSTALL: &str = "Install Studio first, then press Start.";
+    // Why the key was refused.
+    /// No key typed.
+    pub const KEY_MISSING: &str = "Paste an API key made in Unsloth Studio.";
+    /// Not a Studio key.
+    pub const KEY_NOT_A_KEY: &str =
+        "That is not an Unsloth Studio key. Unsloth Studio's keys start sk-unsloth-.";
+    /// Studio refused it.
+    pub const KEY_REFUSED_DETAIL: &str = "Unsloth Studio did not accept the key. It may have been \
+        revoked or have run out. Make a new one in Unsloth Studio and connect again.";
 
-    // The keys.
-    /// No keys while Studio is not running.
-    pub const KEYS_NONE: &str = "None while Studio is stopped";
-    /// Signing in.
-    pub const KEYS_MINTING: &str = "Signing in";
-    /// Both keys held.
-    pub const KEYS_READY: &str = "Ready: one for the Assistant, one for the engine";
-    /// Studio has several accounts.
-    pub const KEYS_ACCOUNTS: &str = "Not signed in: this Studio has several accounts";
-    /// Under [`KEYS_ACCOUNTS`].
-    pub const KEYS_ACCOUNTS_DETAIL: &str = "The desk signs in only to a Studio with one \
-        account. Sign in from Studio's own screens instead.";
-    /// The sign-in failed.
-    pub const KEYS_FAILED: &str = "Not signed in";
-    /// Why: no secret file could be made.
-    pub const KEY_NO_SECRET: &str = "Studio's sign-in file could not be made or read.";
-    /// Why: the file is not Studio's.
-    pub const KEY_BAD_SECRET: &str = "Studio's sign-in file is not in the shape Studio writes.";
-    /// Why: Studio refused the secret.
-    pub const KEY_REFUSED: &str = "Studio did not accept its sign-in file. Another program may \
-        have written a new one; press Get new keys.";
-    /// Why: Studio is slowing sign-ins down.
-    pub const KEY_TOO_MANY: &str = "Studio is slowing sign-ins down. Try again in a minute.";
-    /// Why: Studio stopped answering.
-    pub const KEY_UNREACHABLE: &str = "Studio stopped answering during the sign-in.";
-    /// Why: an answer the desk cannot read.
-    pub const KEY_UNREADABLE: &str = "Studio answered in a way the desk cannot read. The desk \
-        log has the detail.";
-    /// Why: Studio refused to make a key.
-    pub const KEY_MINT_REFUSED: &str = "Studio did not make the keys.";
+    // Why Studio could not be reached.
+    /// Nothing answered.
+    pub const UNREACHABLE_NO_ANSWER: &str = "Nothing answered at that address. Check that \
+        Unsloth Studio is running there and that this computer can reach it.";
+    /// Another program answered.
+    pub const UNREACHABLE_NOT_STUDIO: &str = "Something answered at that address, but it is \
+        not Unsloth Studio.";
+    /// The encrypted connection failed.
+    pub const UNREACHABLE_SECURE: &str = "The encrypted connection could not be made. The \
+        server's certificate may not be trusted by this computer, or it may not speak https.";
+    /// Studio answered with an error.
+    pub const UNREACHABLE_FAILED: &str = "Unsloth Studio answered with an error. Its own log may say \
+        why.";
+
+    // The address and the key.
+    /// Over https.
+    pub const ENCRYPTED: &str = "Encrypted (https)";
+    /// Over plain http.
+    pub const NOT_ENCRYPTED: &str = "Not encrypted (plain http): this computer or a private \
+        network only";
+    /// A key is held.
+    pub const KEY_HELD: &str = "Held in memory";
+    /// No key held.
+    pub const KEY_NONE: &str = "None";
+    /// Under the key line.
+    pub const KEY_DETAIL: &str = "Never written to disk or to a log. It moves to FlintTrade's \
+        vault once the desk opens the vault.";
+
+    /// `Address refused: leave out any path after the port`.
+    #[must_use]
+    pub fn address_refused(reason: &str) -> String {
+        format!("Address refused: {reason}")
+    }
 
     /// `2026.10.2 (3e78986)`.
     #[must_use]
@@ -3674,28 +3635,16 @@ pub mod studio {
         let short: String = commit.chars().take(7).collect();
         format!("{release} ({short})")
     }
-
-    /// `2 in the last 30 minutes`.
-    #[must_use]
-    pub fn restarts(count: u32) -> String {
-        match count {
-            0 => "None".to_owned(),
-            n => format!(
-                "{} in the last 30 minutes",
-                crate::en_in::quantity(i64::from(n))
-            ),
-        }
-    }
 }
 
-/// The Assistant: a chat with a model that runs on this computer in Studio,
-/// in the Studio window's Assistant tab and the Assistant widget.
+/// The Assistant: a chat with a model in the Studio the desk is connected
+/// to, in the Studio window's Assistant tab and the Assistant widget.
 pub mod assistant {
     /// The Studio window's tab.
     pub const TAB: &str = "Assistant";
     /// Under the tab's title, and the widget's empty chat.
-    pub const ABOUT: &str = "Chat with a model that runs on this computer in Studio. Nothing \
-        is sent over the internet, and the conversation is kept only until the desk closes.";
+    pub const ABOUT: &str = "Chat with a model in the Unsloth Studio the desk is connected to, on this \
+        computer or on your own network. The conversation is kept only until the desk closes.";
     /// What the Assistant cannot do.
     pub const NO_ORDERS: &str = "The Assistant reads and writes text only. It cannot see your \
         account, and it never places, changes or cancels an order.";
@@ -3721,12 +3670,13 @@ pub mod assistant {
     pub const LOADING: &str = "Loading";
     /// Being taken out of memory.
     pub const UNLOADING: &str = "Unloading";
-    /// No models on this computer.
-    pub const NO_MODELS: &str = "No models yet. Download one in Studio's own screens, then \
+    /// No models in Studio.
+    pub const NO_MODELS: &str = "No models yet. Download one in Unsloth Studio's own screens, then \
         press Refresh list.";
     /// Under the picker.
-    pub const MODELS_DETAIL: &str = "Loading and unloading use the desk's engine key. Chat \
-        uses the Assistant's own key, which can only chat and list models.";
+    pub const MODELS_DETAIL: &str = "Loading and unloading go through the desk's engine \
+        side. Chat goes through the Assistant's side, which the desk lets only chat and list \
+        models.";
 
     // The chat.
     /// You.
@@ -3748,45 +3698,46 @@ pub mod assistant {
     /// Under an answer that was stopped.
     pub const STOPPED: &str = "You stopped this answer.";
     /// Asking Studio for its models.
-    pub const LISTING: &str = "Asking Studio for its models";
+    pub const LISTING: &str = "Asking Unsloth Studio for its models";
 
     // Where the Assistant stands, and what went wrong.
-    /// Studio is not running.
-    pub const NOT_RUNNING: &str = "Studio is not running. Start it in the Studio window's \
-        Engine tab.";
-    /// Signing in to Studio.
-    pub const SIGNING_IN: &str = "Signing in to Studio";
-    /// Not signed in.
-    pub const NOT_SIGNED_IN: &str = "The desk is not signed in to Studio. The Studio window's \
-        Engine tab says why.";
+    /// Not connected to Studio.
+    pub const NOT_CONNECTED: &str = "The desk is not connected to Unsloth Studio. Connect in the Unsloth Studio \
+        window's Connection tab.";
+    /// Checking the connection.
+    pub const CONNECTING: &str = "Connecting to Unsloth Studio";
     /// No model loaded.
-    pub const NO_MODEL: &str = "Load a model in the Studio window's Assistant tab to start.";
+    pub const NO_MODEL: &str =
+        "Load a model in the Unsloth Studio window's Assistant tab to start.";
     /// Studio refused the key.
-    pub const KEY_REFUSED: &str = "Studio did not accept the desk's key. The desk is signing \
-        in again; send your message again in a moment.";
+    pub const KEY_REFUSED: &str = "Unsloth Studio did not accept the key. The desk has dropped it; \
+        connect again in the Unsloth Studio window with a key made in Unsloth Studio.";
     /// The key cannot do that.
-    pub const FORBIDDEN: &str = "Studio refused: the desk's key cannot do that.";
+    pub const FORBIDDEN: &str = "Unsloth Studio refused: the desk's key cannot do that.";
     /// Studio went quiet.
-    pub const TIMED_OUT: &str = "Studio stopped answering.";
+    pub const TIMED_OUT: &str = "Unsloth Studio stopped answering.";
+    /// Nothing answered at Studio's address.
+    pub const NO_ANSWER: &str = "Unsloth Studio did not answer at its address. Check that it is \
+        running, then connect again.";
     /// The answer stopped part way.
     pub const BROKE_OFF: &str = "The answer stopped part way.";
     /// The answer was too long.
     pub const TOO_LARGE: &str = "The answer was too long for the desk to read.";
     /// An answer the desk cannot read.
-    pub const UNREADABLE: &str = "Studio answered in a way the desk cannot read.";
+    pub const UNREADABLE: &str = "Unsloth Studio answered in a way the desk cannot read.";
 
     /// `Studio said: No model loaded.`
     #[must_use]
     pub fn studio_said(detail: &str) -> String {
         let detail = detail.trim();
         if detail.is_empty() {
-            return "Studio could not answer.".to_owned();
+            return "Unsloth Studio could not answer.".to_owned();
         }
         let detail: String = detail.chars().take(300).collect();
         if detail.ends_with(['.', '!', '?']) {
-            format!("Studio said: {detail}")
+            format!("Unsloth Studio said: {detail}")
         } else {
-            format!("Studio said: {detail}.")
+            format!("Unsloth Studio said: {detail}.")
         }
     }
 
@@ -3810,18 +3761,19 @@ pub mod assistant {
 }
 
 /// The Studio window's Train tab: fine-tuning a model, or a decision model,
-/// in Unsloth Studio on this computer.
+/// in the Unsloth Studio the desk is connected to.
 pub mod training {
     /// The Studio window's tab.
     pub const TAB: &str = "Train";
     /// Under the tab's title.
-    pub const ABOUT: &str = "Fine-tune a model on your own dataset in Studio, on this computer. \
-        The dataset file is copied into Studio and nothing is sent over the internet.";
+    pub const ABOUT: &str = "Fine-tune a model on your own dataset in the Unsloth Studio the desk is \
+        connected to. The dataset file is copied into that Unsloth Studio.";
     /// What training cannot do.
     pub const NO_ORDERS: &str = "Training only makes a model. It never places, changes or \
         cancels an order, and it does not change the Laya model the desk already uses.";
     /// Under the form.
-    pub const KEY_NOTE: &str = "Training uses the desk's engine key.";
+    pub const KEY_NOTE: &str = "Training goes through the desk's engine side, with the key \
+        you connected with.";
 
     // The form.
     /// The form's heading.
@@ -3829,7 +3781,7 @@ pub mod training {
     /// The base model field.
     pub const MODEL: &str = "Base model";
     /// Its hint.
-    pub const MODEL_HINT: &str = "A Hugging Face model id, or a folder Studio can read";
+    pub const MODEL_HINT: &str = "A Hugging Face model id, or a folder Unsloth Studio can read";
     /// The dataset field.
     pub const DATASET: &str = "Dataset file";
     /// Its hint.
@@ -3849,13 +3801,14 @@ pub mod training {
     /// The decision-model toggle.
     pub const DECISION: &str = "Decision model";
     /// Under it.
-    pub const DECISION_DETAIL: &str = "For a Laya or Clef checkpoint. Studio fills the fields \
+    pub const DECISION_DETAIL: &str = "For a Laya or Clef checkpoint. Unsloth Studio fills the fields \
         you leave empty from the checkpoint's own recipe, trains in 16-bit, and lets only its \
         owner start the run.";
     /// The hyper-parameters' heading.
     pub const SETTINGS: &str = "Settings";
     /// Under it.
-    pub const SETTINGS_DETAIL: &str = "Leave a field empty to use Studio's value, shown in grey.";
+    pub const SETTINGS_DETAIL: &str =
+        "Leave a field empty to use Unsloth Studio's value, shown in grey.";
     /// Epochs.
     pub const EPOCHS: &str = "Epochs";
     /// Learning rate.
@@ -3900,20 +3853,19 @@ pub mod training {
     pub const NO_RUNS: &str = "No runs yet.";
 
     // Where Studio stands, and what the run is doing.
-    /// Studio is not running.
-    pub const NOT_RUNNING: &str = "Studio is not running. Start it in the Engine tab.";
-    /// Signing in to Studio.
-    pub const SIGNING_IN: &str = "Signing in to Studio";
-    /// Not signed in.
-    pub const NOT_SIGNED_IN: &str = "The desk is not signed in to Studio. The Engine tab says why.";
+    /// Not connected to Studio.
+    pub const NOT_CONNECTED: &str = "The desk is not connected to Unsloth Studio. Connect in the \
+        Connection tab.";
+    /// Checking the connection.
+    pub const CONNECTING: &str = "Connecting to Unsloth Studio";
     /// Ready for a run.
     pub const READY: &str = "Ready to train.";
     /// Copying the dataset into Studio.
-    pub const UPLOADING: &str = "Copying the dataset into Studio";
+    pub const UPLOADING: &str = "Copying the dataset into Unsloth Studio";
     /// Asking Studio to start.
-    pub const STARTING: &str = "Asking Studio to start the run";
+    pub const STARTING: &str = "Asking Unsloth Studio to start the run";
     /// Asking Studio to stop.
-    pub const STOPPING: &str = "Asking Studio to stop at the next safe step";
+    pub const STOPPING: &str = "Asking Unsloth Studio to stop at the next safe step";
     /// Loading the model.
     pub const LOADING_MODEL: &str = "Loading the model";
     /// Loading the dataset.
@@ -3935,19 +3887,22 @@ pub mod training {
 
     // What went wrong.
     /// Studio refused the key.
-    pub const KEY_REFUSED: &str = "Studio did not accept the desk's key. The desk is signing in \
-        again; press Start training again in a moment.";
+    pub const KEY_REFUSED: &str = "Unsloth Studio did not accept the key. The desk has dropped it; \
+        connect again in the Connection tab with a key made in Unsloth Studio.";
     /// The key cannot do that.
-    pub const FORBIDDEN: &str = "Studio refused: the desk's key cannot do that.";
+    pub const FORBIDDEN: &str = "Unsloth Studio refused: the desk's key cannot do that.";
     /// Studio went quiet.
-    pub const TIMED_OUT: &str = "Studio stopped answering.";
+    pub const TIMED_OUT: &str = "Unsloth Studio stopped answering.";
+    /// Nothing answered at Studio's address.
+    pub const NO_ANSWER: &str = "Unsloth Studio did not answer at its address. Check that it is \
+        running, then connect again.";
     /// The progress stream stopped.
     pub const BROKE_OFF: &str =
         "The progress updates stopped. Press Refresh to read the run again.";
     /// Too large an answer.
-    pub const TOO_LARGE: &str = "Studio's answer was too long for the desk to read.";
+    pub const TOO_LARGE: &str = "Unsloth Studio's answer was too long for the desk to read.";
     /// An answer the desk cannot read.
-    pub const UNREADABLE: &str = "Studio answered in a way the desk cannot read.";
+    pub const UNREADABLE: &str = "Unsloth Studio answered in a way the desk cannot read.";
     /// The dataset file could not be read.
     pub const DATASET_UNREADABLE: &str = "The desk could not read the dataset file.";
     /// No base model.
@@ -3955,7 +3910,8 @@ pub mod training {
     /// No dataset.
     pub const NEED_DATASET: &str = "Enter the dataset file.";
     /// A file Studio does not take.
-    pub const DATASET_TYPE: &str = "Studio takes .parquet, .jsonl, .json and .csv files only.";
+    pub const DATASET_TYPE: &str =
+        "Unsloth Studio takes .parquet, .jsonl, .json and .csv files only.";
     /// QLoRA on a decision model.
     pub const QLORA_DECISION: &str = "Decision models train in 16-bit, so choose LoRA or Full.";
     /// The learning rate is not a number between 0 and 1.
@@ -3983,7 +3939,7 @@ pub mod training {
     #[must_use]
     pub fn dataset_too_large(limit_mb: u64) -> String {
         format!(
-            "The dataset file is larger than the {} MB Studio takes in one upload.",
+            "The dataset file is larger than the {} MB Unsloth Studio takes in one upload.",
             crate::en_in::quantity(i64::try_from(limit_mb).unwrap_or(i64::MAX))
         )
     }
@@ -4033,7 +3989,7 @@ pub mod training {
     /// No GPU: training runs on the processor, if at all.
     #[must_use]
     pub fn no_gpu(backend: &str) -> String {
-        format!("No GPU found; Studio reports {backend}. Training needs a GPU.")
+        format!("No GPU found; Unsloth Studio reports {backend}. Training needs a GPU.")
     }
 
     /// `45% busy`.
@@ -6557,22 +6513,18 @@ mod tests {
         let sentences = [
             s::ABOUT,
             s::SAFETY_NOTE,
-            s::PROFILE_DETAIL,
-            s::NO_WORKSPACE_DETAIL,
-            s::INSTALLING_DETAIL,
-            s::FAULT_DETAIL,
-            s::PACKAGES_NOT_LOCKED_DETAIL,
-            s::GAVE_UP_DETAIL,
-            s::PORT_TAKEN_DETAIL,
-            s::NEEDS_INSTALL,
-            s::KEYS_ACCOUNTS_DETAIL,
-            s::KEY_NO_SECRET,
-            s::KEY_BAD_SECRET,
-            s::KEY_REFUSED,
-            s::KEY_TOO_MANY,
-            s::KEY_UNREACHABLE,
-            s::KEY_UNREADABLE,
-            s::KEY_MINT_REFUSED,
+            s::ANOTHER_MACHINE,
+            s::KEY_BOX_DETAIL,
+            s::VERSION_DETAIL,
+            s::NOT_CONNECTED_DETAIL,
+            s::KEY_MISSING,
+            s::KEY_NOT_A_KEY,
+            s::KEY_REFUSED_DETAIL,
+            s::UNREACHABLE_NO_ANSWER,
+            s::UNREACHABLE_NOT_STUDIO,
+            s::UNREACHABLE_SECURE,
+            s::UNREACHABLE_FAILED,
+            s::KEY_DETAIL,
         ];
         for sentence in sentences {
             assert!(sentence.ends_with('.'), "{sentence}");
@@ -6580,66 +6532,52 @@ mod tests {
         }
         let labels = [
             s::TITLE,
-            s::ENGINE_TAB,
-            s::INSTALL,
-            s::REINSTALL,
-            s::START,
-            s::STOP,
+            s::CONNECTION_TAB,
+            s::ADDRESS_BOX,
+            s::KEY_BOX,
+            s::KEY_HINT,
+            s::CONNECT,
+            s::DISCONNECT,
             s::OPEN,
-            s::NEW_KEYS,
-            s::PROFILE_CHAT,
-            s::PROFILE_TRAINING,
-            s::INSTALLED,
-            s::VERSION,
-            s::PROFILE,
-            s::STATE,
-            s::RESTARTS,
+            s::STATUS,
             s::ADDRESS,
-            s::KEYS,
-            s::FOLDER,
-            s::INSTALL_LOG,
-            s::STUDIO_LOG,
-            s::NOT_INSTALLED,
-            s::YES_INSTALLED,
-            s::NO_WORKSPACE,
-            s::STEP_FETCH,
-            s::STEP_CHECK_OUT,
-            s::STEP_VERIFY,
-            s::STEP_INSTALL,
-            s::STEP_HASH_INSTALL,
-            s::STEP_CHECK_LOCK,
-            s::STEP_PIN_ZOO,
-            s::STEP_CHECK_PYTHON,
-            s::REFUSED_WINDOWS_ARM,
-            s::REFUSED_FOLDER,
-            s::COULD_NOT_START,
-            s::STEP_FAILED,
-            s::WRONG_COMMIT,
-            s::WRONG_PYTHON,
-            s::LOCK_MISMATCH,
-            s::PACKAGES,
-            s::PACKAGES_LOCKED,
-            s::PACKAGES_TRAINING,
-            s::PACKAGES_PLATFORM,
-            s::OFF,
-            s::LAUNCHING,
-            s::STARTING,
-            s::RUNNING,
-            s::SLOW,
-            s::RESTARTING,
-            s::GAVE_UP,
-            s::PORT_TAKEN,
-            s::KEYS_NONE,
-            s::KEYS_MINTING,
-            s::KEYS_READY,
-            s::KEYS_ACCOUNTS,
-            s::KEYS_FAILED,
+            s::KEY,
+            s::VERSION,
+            s::NOT_CONNECTED,
+            s::CONNECTING,
+            s::CONNECTED,
+            s::KEY_REFUSED,
+            s::UNREACHABLE,
+            s::ENCRYPTED,
+            s::NOT_ENCRYPTED,
+            s::KEY_HELD,
+            s::KEY_NONE,
         ];
         for label in labels {
             assert!(!label.is_empty() && !label.ends_with('.'), "{label}");
             assert_eq!(label.trim(), label);
         }
-        for word in sentences.iter().chain(labels.iter()) {
+        // The reasons an address is refused follow "Address refused: ".
+        let reasons = [
+            s::ADDRESS_EMPTY,
+            s::ADDRESS_NOT_AN_ADDRESS,
+            s::ADDRESS_SCHEME,
+            s::ADDRESS_USER_INFO,
+            s::ADDRESS_PATH,
+            s::ADDRESS_QUERY,
+            s::ADDRESS_FRAGMENT,
+            s::ADDRESS_HOST,
+            s::ADDRESS_PORT,
+            s::ADDRESS_UNUSABLE,
+            s::ADDRESS_HTTP_NAME,
+            s::ADDRESS_HTTP_PUBLIC,
+        ];
+        for reason in reasons {
+            assert!(!reason.ends_with('.'), "{reason}");
+            assert!(reason.starts_with(|c: char| c.is_lowercase()), "{reason}");
+            assert!(!reason.contains("  "), "{reason}");
+        }
+        for word in sentences.iter().chain(labels.iter()).chain(reasons.iter()) {
             let lower = word.to_lowercase();
             for american in [
                 "color", "center", "behavior", "canceled", "gray", "realized",
@@ -6647,11 +6585,23 @@ mod tests {
                 assert!(!lower.contains(american), "{word}");
             }
             assert!(!lower.contains("password"), "{word}");
+            // The desk no longer installs, starts or signs in to Studio.
+            for gone in [
+                "install studio",
+                "start studio",
+                "sign in to studio",
+                "mint",
+            ] {
+                assert!(!lower.contains(gone), "{word}");
+            }
         }
         assert!(s::SAFETY_NOTE.contains("Nothing here places an order"));
+        assert!(s::KEY_DETAIL.contains("vault"));
         assert_eq!(s::version("2026.10.2", "3e78986593"), "2026.10.2 (3e78986)");
-        assert_eq!(s::restarts(0), "None");
-        assert_eq!(s::restarts(1), "1 in the last 30 minutes");
+        assert_eq!(
+            s::address_refused(s::ADDRESS_PATH),
+            "Address refused: leave out any path after the port"
+        );
     }
 
     #[test]
@@ -6663,11 +6613,11 @@ mod tests {
             a::NO_MODELS,
             a::MODELS_DETAIL,
             a::STOPPED,
-            a::NOT_RUNNING,
-            a::NOT_SIGNED_IN,
+            a::NOT_CONNECTED,
             a::NO_MODEL,
             a::KEY_REFUSED,
             a::FORBIDDEN,
+            a::NO_ANSWER,
             a::TIMED_OUT,
             a::BROKE_OFF,
             a::TOO_LARGE,
@@ -6698,7 +6648,7 @@ mod tests {
             a::EMPTY,
             a::WRITING,
             a::LISTING,
-            a::SIGNING_IN,
+            a::CONNECTING,
         ];
         for label in labels {
             assert!(!label.is_empty() && !label.ends_with('.'), "{label}");
@@ -6715,13 +6665,16 @@ mod tests {
         assert!(a::NO_ORDERS.contains("never places, changes or cancels an order"));
         assert_eq!(
             a::studio_said("No model loaded"),
-            "Studio said: No model loaded."
+            "Unsloth Studio said: No model loaded."
         );
-        assert_eq!(a::studio_said(" Crashed. "), "Studio said: Crashed.");
-        assert_eq!(a::studio_said(""), "Studio could not answer.");
+        assert_eq!(
+            a::studio_said(" Crashed. "),
+            "Unsloth Studio said: Crashed."
+        );
+        assert_eq!(a::studio_said(""), "Unsloth Studio could not answer.");
         assert_eq!(
             a::studio_said(&"x".repeat(400)).len(),
-            "Studio said: .".len() + 300
+            "Unsloth Studio said: .".len() + 300
         );
         assert_eq!(a::ready("m"), "Ready: m");
         assert!(a::loading("m").ends_with('.'));

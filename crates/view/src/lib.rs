@@ -29,10 +29,11 @@
 //!   backtest and forward test side by side, an adoption with its
 //!   qualification evidence, the saved models' ONNX copies and manifests,
 //!   signal retraining and the Live qualification record, read only.
-//! - [`studio`]: the Studio window's view model: whether Unsloth Studio is
-//!   installed, where its process stands and whether the desk holds its keys.
-//! - [`assistant`]: the Assistant's view model: a chat with a model that
-//!   runs on this computer in Studio, its messages, models and status line.
+//! - [`studio`]: the Studio window's view model: the desk's connection to
+//!   the Unsloth Studio the user runs, its address and whether the key was
+//!   taken, and why not.
+//! - [`assistant`]: the Assistant's view model: a chat with a model in the
+//!   Studio the desk is connected to, its messages, models and status line.
 //!   It has no tools and never places an order.
 //! - [`training`]: the Studio window's Train tab: the training form and its
 //!   checks against Studio's limits, the run's progress and loss, the GPU

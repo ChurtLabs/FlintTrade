@@ -1,137 +1,134 @@
-# Desk Studio: the desk runs Unsloth Studio
+# Desk Unsloth Studio: the desk connects to Unsloth Studio
 
-Phase 8 makes Unsloth Studio FlintTrade's local AI engine. `flinttrade-studio`
-holds the pin, the install plan, the launch command, the watchdog and the typed
-client as data with no input or output of its own (see the Studio section of
-[RUST.md](RUST.md)). This step gives the desk the processes and the loopback
-HTTP that bring that crate to life, in a Studio window of its own.
+Phase 8 makes Unsloth Studio FlintTrade's AI engine. The user installs and
+runs Unsloth Studio with Unsloth Studio's own installer, makes an API key in Unsloth Studio's own
+settings, and types Unsloth Studio's address and that key into the desk. FlintTrade
+does not install, start, stop or watch Unsloth Studio. `flinttrade-studio` holds the
+address rules, the key and the typed client as data with no input or output
+of its own (see the Unsloth Studio section of [RUST.md](RUST.md)); the desk brings the
+connection, in an Unsloth Studio window of its own.
+
+By the 18 December 2026 decision the desk no longer installs Unsloth Studio (on any
+system, Windows included), keeps no hashed lock of Unsloth Studio's packages, starts
+no Unsloth Studio process, runs no watchdog and does not sign in as Unsloth Studio's owner to
+make keys. Those parts and their tests were removed.
 
 ## Where it lives
 
 A window of its own, like the Journal and Automation, opened from the View
 menu, the profile menu or Ctrl+Shift+U (Cmd+Shift+U on a Mac); Escape closes
-it. It has three tabs, **Engine**, **Assistant** and **Train**. The Datasets
-tab comes in a later step of Phase 8. Evaluation is a window of its own, not a
-Studio tab, because it reads the engine and the Studio window reaches no engine
-route; see [Evaluation](#evaluation). Settings is unchanged. The
-React terminal's AI chat (the AI Advisor widget) is frozen by the Assistant
-step, and its training form by the Train step: fixes only, as the
-[Assistant](#assistant) and [Train](#train) sections list.
+it. It has three tabs, **Connection**, **Assistant** and **Train**. The
+Datasets tab comes in a later step of Phase 8. Evaluation is a window of its
+own, not an Unsloth Studio tab, because it reads the engine and the Unsloth Studio window
+reaches no engine route; see [Evaluation](#evaluation). Settings is
+unchanged. The React terminal's AI chat (the AI Advisor widget) is frozen by
+the Assistant step, and its training form by the Train step: fixes only, as
+the [Assistant](#assistant) and [Train](#train) sections list.
 
-The Engine tab shows whether Studio is installed, the pinned version
-(2026.10.2 with its short commit), the install profile, whether its packages
-are hash-checked against FlintTrade's lock, the engine's state, restarts in
-the last 30 minutes, its address, whether the desk holds its keys, and the
-paths of the Studio folder and its two logs.
+## Connection
 
-## What it runs
+The Connection tab has two boxes, three buttons and a few lines.
 
-Nothing starts until the user presses a button.
+- **Unsloth Studio's address.** Filled with the address saved last time, or
+  `http://127.0.0.1:8888` (Unsloth Studio's own default port) the first time.
+- **API key.** A masked box. Make a key in Unsloth Studio's own settings and paste
+  it here. The box is emptied as soon as **Connect** is pressed.
+- **Connect** checks the address first, on this computer, and sends nothing
+  if it is refused. Then it asks `GET /api/liveness`, with no key, whether
+  the server is Unsloth Studio, and only then `GET /api/inference/status` with the
+  key, a cheap read, to see whether Unsloth Studio takes it. Each request is sent
+  once.
+- **Disconnect** drops the key from memory. The Assistant and Train tabs
+  then say the desk is not connected.
+- **Open Unsloth Studio in browser** opens Unsloth Studio's own interface at the address,
+  while connected.
 
-- **Install** runs the pinned install plan for the chosen profile (**Chat and models** or
-  **Chat, models and training**) on a background thread: fetch the source
-  into `<workspace>/studio/src`, check out the pinned commit, check that the
-  commit is the pinned one, then run Unsloth's own installer with its home at
-  `<workspace>/studio/home` (`install.sh` on Linux and macOS, `install.ps1`
-  through Windows PowerShell on Windows). A source already there is not
-  fetched again. Every step's output goes to `<workspace>/studio/install.log`,
-  and the tab shows which step is running or which one stopped. The desk
-  opened without a workspace (the bench) has nowhere to install and says so.
-- **Windows.** On Windows on x86-64 (Intel or AMD) the desk runs the pinned
-  `install.ps1` with `powershell.exe -NoLogo -NoProfile -NonInteractive
-  -ExecutionPolicy RemoteSigned -File`, as Unsloth's own desktop app does.
-  That installer always asks for unsloth-zoo's main branch, so the desk runs
-  it with `UV_OVERRIDE` naming a file that holds unsloth-zoo at the pinned
-  commit, then installs unsloth-zoo at that commit itself (**Installing
-  unsloth-zoo at the pinned version**); the freeze check then requires that
-  commit. Windows on Arm is refused before anything runs.
-- **The hashed lock.** For **Chat and models** on Linux x86-64, Apple Silicon
-  and Windows x86-64, the install is held to FlintTrade's own lock
-  (`crates/studio/locks`, see its README): Unsloth's installer runs with
-  `UV_EXCLUDE_NEWER` set to the lock's date, the desk checks that Studio's
-  Python is 3.13 (the Windows installer can pick another it finds on the
-  computer, which stops the install), then the desk writes the lock to
-  `studio/home/flinttrade/studio-lock.txt` and reinstalls every locked
-  package with `uv pip install --require-hashes --no-deps --reinstall`, with a
-  uv cache of its own in `studio/home/flinttrade/uv-cache`, and finally
-  compares `uv pip freeze` with the lock. A package missing, extra or at
-  another version stops the install, and the install log lists what differs.
-  The Packages line says "Hash-checked against FlintTrade's lock". The
-  training profile, Linux on Arm and Intel Macs have no lock yet: there the
-  install is Unsloth's installer alone, as before, and the Packages line says
-  "Not hash-checked" and why. Training on Windows still gets the pinned
-  unsloth-zoo. Upstream pins only minimum versions for much of
-  the stack and publishes no hashes, which is why the lock is FlintTrade's
-  own.
-- **Start** first checks whether anything already answers on
-  `127.0.0.1:5120`. If something does, the desk starts nothing, stops nothing
-  and says another program has the address. Otherwise it runs
-  `studio/home/bin/unsloth studio --host 127.0.0.1 --port 5120 --silent
-  --no-cloudflare` with its output in `<workspace>/studio/studio.log`. On
-  Windows the installer's `unsloth.exe` is an unsigned launcher, so the desk
-  runs what it runs: `studio\home\unsloth_studio\Scripts\python.exe -X utf8
-  -c <Unsloth's own launcher lines> studio --host 127.0.0.1 --port 5120
-  --silent --no-cloudflare`, the same arguments.
-- **The watchdog** is `flinttrade_studio::watchdog`, driven every half second
-  by a steady clock. It probes `GET /api/liveness` through the desk's own
-  loopback transport (the same one the engine link uses), gives Studio two
-  minutes to come up, restarts it after three missed probes or an exit with
-  waits of 2, 5, 15 and 60 seconds, and gives up after five restarts in 30
-  minutes until the user presses Start again. A server on the port that
-  answers but is not Studio makes the desk stop its own process and stop
-  restarting.
-- **Stop** stops only the Studio the desk
-  started (its whole process group on Linux and macOS, asked first and forced
-  after five seconds; on Windows only its own process, so a helper Studio
-  started, such as llama-server, may outlive it), never another program. Quitting the desk stops it too.
-- **Open Studio in the browser** opens Studio's own page at its loopback address in the
-  system browser, only while Studio is running.
+The status line says one of: **Not connected**, **Connecting**,
+**Connected**, **Address refused** with the reason, **Key refused** (the key
+was missing, not an Unsloth Studio key, or Unsloth Studio did not accept it) or **Unsloth Studio not
+reachable** (nothing answered, something answered that is not Unsloth Studio, the
+encrypted connection failed, or Unsloth Studio answered with an error). Under it the
+tab shows the address and whether it is encrypted, whether the desk holds a
+key, and the Unsloth Studio release the desk was written for (2026.10.2 with its
+short commit).
 
-## Keys
+### Which addresses are taken
 
-Each time Studio comes up, the desk signs in as Studio's owner and mints the
-two keys `flinttrade-studio` describes: the Assistant's key and the engine's
-key. It writes the desktop secret with Studio's own
-`provision-desktop-auth` only when the secret file is missing, reads it, signs
-in for a session, revokes keys an earlier run left under FlintTrade's two
-names (keys under any other name are the owner's own and never touched), mints
-both keys for one day, then drops the session. On an install with several
-accounts Studio gives no session and the desk mints nothing, and says so.
-**Get new keys** mints them again.
+An address is a scheme, a host and a port, and nothing else: a name or
+password before an `@`, a path other than `/`, a query or a fragment is
+refused. Plain `http` is taken only for:
+
+- this computer: `127.0.0.0/8`, `::1` and the name `localhost`;
+- private networks: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` and IPv6
+  unique local addresses `fc00::/7`;
+- Tailscale: `100.64.0.0/10`.
+
+Over plain `http` a machine name other than `localhost` is refused, because
+a name could point anywhere; type the machine's IP address instead. `https`
+is taken for any host, and the desk checks Unsloth Studio's certificate against the
+computer's own trusted certificates (through rustls), with no way to skip
+the check.
+
+### Unsloth Studio on another machine
+
+Start Unsloth Studio there with its own `--host` set to that machine's address on a
+private network, such as its Tailscale address, and connect to
+`http://<that address>:8888`. For a machine reached over the internet, put
+Unsloth Studio behind `https`.
+
+### The key
+
+The key is held in memory only. It is wiped when dropped, it is never
+written to disk or to a log, and it never shows in debug output. The desk
+drops it on Disconnect, when it quits, and when Unsloth Studio refuses it later
+(answers 401); then connect again with a key made in Unsloth Studio. Until the desk
+opens FlintTrade's vault the key is typed again after each start; the key
+moves to the vault once the desk opens the vault. The vault is not changed
+by this step. The address is saved with the desk's other settings
+(`studio_url` in `desk-settings.json`); an address that would be refused is not
+kept.
+
+FlintTrade gives the one key two roles of its own, since Unsloth Studio's keys carry
+no scope at the pinned commit: the Assistant's role reaches health, models,
+chat and inference status only, and the engine's role also loading,
+unloading and training. The Assistant's code path cannot build a loading or
+training request.
 
 ## What it never does
 
 - It places, changes or cancels no order, and does not talk to the engine.
-- It binds nothing but `127.0.0.1` and opens no tunnel or public link.
-- It never writes a key, the session or the secret down, and never puts one
-  in a log; the keys live in memory and are overwritten when dropped.
-- It stops no program it did not start.
-- It installs or starts nothing on its own.
+- It installs, starts, stops and watches nothing; Unsloth Studio is the user's own.
+- It sends the key only after the address passed its rules and the server
+  answered as Unsloth Studio.
+- It never writes the key down, and never puts it in a log; the key lives in
+  memory and is overwritten when dropped.
+- It opens no tunnel or public link.
 
 ## Assistant
 
-The Assistant is a chat with a model running on this computer in Studio. It
-lives in two places that share **one conversation**: the Studio window's
+The Assistant is a chat with a model running in the Unsloth Studio the desk is
+connected to. It
+lives in two places that share **one conversation**: the Unsloth Studio window's
 Assistant tab and the Assistant widget in the Utilities group. A message sent
 in one shows in the other, and Stop or New chat in one acts on both.
 
-- **Models.** The tab lists Studio's models (`GET /v1/models`), each shown as
+- **Models.** The tab lists Unsloth Studio's models (`GET /v1/models`), each shown as
   loaded or not loaded, with **Refresh list**. **Use for chat** picks the
-  model the chat talks to. **Load** and **Unload** use the engine's key, since
-  Studio keeps those for its owner; listing models and chatting use the
-  Assistant's key only.
+  model the chat talks to. **Load** and **Unload** use the engine's role of
+  the key; listing models and chatting use the Assistant's role only.
 - **Chat.** A message list, a message box, **Send** (or Enter), **Stop** while
   the answer is being written and **New chat**. The answer streams in as
-  Studio writes it, over the desk's loopback transport: `127.0.0.1` only, a
-  short connect timeout, two minutes with no new text before it gives up, and
+  Unsloth Studio writes it, over the desk's own small transport to the connected
+  address: a short connect timeout, two minutes with no new text before it gives up, and
   at most 4 MiB in one answer. Stop closes the connection; the text so far
   stays and is marked stopped.
 - **Memory only.** The conversation lives in memory and is gone when the desk
   closes or New chat is pressed. Nothing of it is written to disk or a log.
-- **Plain problems.** When Studio is not running, is still signing in, has no
-  model chosen, refuses the key, times out, breaks off or sends something the
-  desk cannot read, the Assistant says so in everyday words. When Studio
-  refuses the key, the desk asks for new keys once and asks you to send again.
+- **Plain problems.** When the desk is not connected, Unsloth Studio does not answer,
+  has no model chosen, refuses the key, times out, breaks off or sends
+  something the desk cannot read, the Assistant says so in everyday words.
+  When Unsloth Studio refuses the key, the desk drops it and asks you to connect
+  again with a key made in Unsloth Studio.
 - **No tools, no orders.** The Assistant has no tools and cannot place,
   change or cancel an order, or read the account. Its system prompt says so,
   and the code gives it no path to the order gate. AI order placement comes
@@ -148,52 +145,53 @@ stays in the React terminal until a later step or phase.
 | React feature | Call | Where it goes | Reason |
 | --- | --- | --- | --- |
 | Chat with conversation memory | Keep | Assistant tab and widget | The desk sends the whole conversation each time, as the widget did |
-| Streamed answers | Keep | Assistant, over loopback | Studio streams; the desk reads it piece by piece |
-| Fallback to a whole answer | Cut | Not rebuilt | Studio always streams; a broken stream is said in words |
+| Streamed answers | Keep | Assistant | Unsloth Studio streams; the desk reads it piece by piece |
+| Fallback to a whole answer | Cut | Not rebuilt | Unsloth Studio always streams; a broken stream is said in words |
 | Conversation shared with the AI tutor pill | Merge | One conversation for tab and widget | The desk has one Assistant in two places |
 | Clear chat | Merge | New chat | Same act, one name |
-| Model status and the box switched off until ready | Merge | The status line and the model list | Studio's own state replaces the advisor probe |
+| Model status and the box switched off until ready | Merge | The status line and the model list | Unsloth Studio's own state replaces the advisor probe |
 | Order proposal cards (Approve, Reject) | Later | Stays in React | AI orders come only after Phase 9 |
 | Saved chats and their search | Later | Stays in React | The desk keeps chats in memory only for now |
 | Voice input | Later | Stays in React | Not part of this step |
 | The open symbol as context | Later | Stays in React | Not part of this step |
-| Cloud providers and keys | Merge | The Studio | Phase 8 moves AI to Studio; cloud AI only through the owner's own sign-in, decided later |
+| Cloud providers and keys | Merge | The Unsloth Studio | Phase 8 moves AI to Unsloth Studio; cloud AI only through the owner's own sign-in, decided later |
 
 ## Train
 
-The Train tab fine-tunes a model, or a decision model, in Studio on this
-computer. It drives Studio only: the Laya sidecar the desk already uses is not
+The Train tab fine-tunes a model, or a decision model, in the Unsloth Studio the desk
+is connected to. It drives Unsloth Studio only: the Laya sidecar the desk already uses is not
 touched, and a trained model is not put to use by this step. Every request goes
-with the engine key, FlintTrade's own guard, since Studio has no scopes at the
-pinned commit.
+with the engine's role of the key, FlintTrade's own guard, since Unsloth Studio has
+no scopes at the pinned commit.
 
-- **The form.** A base model (a Hugging Face id or a folder Studio can read),
+- **The form.** A base model (a Hugging Face id or a folder Unsloth Studio can read),
   a dataset file (the full path of a `.parquet`, `.jsonl`, `.json` or `.csv`
   file on this computer), the method (**LoRA**, **QLoRA** or **Full**), the
   **Decision model** toggle and the settings: epochs, learning rate, batch
   size, gradient accumulation, sequence length, a step limit, and the LoRA
   rank and alpha for LoRA and QLoRA. An empty box leaves the field out of the
-  request, so Studio uses its own value, shown in grey: 1 epoch, `2e-4`,
+  request, so Unsloth Studio uses its own value, shown in grey: 1 epoch, `2e-4`,
   batch 1, accumulation 1, 2048 tokens, rank 16 and alpha 16 at the pin. The
-  desk checks every box against the ranges Studio accepts before it sends
+  desk checks every box against the ranges Unsloth Studio accepts before it sends
   anything.
-- **Methods.** Studio takes `LoRA/QLoRA` and `Full Finetuning` (and
+- **Methods.** Unsloth Studio takes `LoRA/QLoRA` and `Full Finetuning` (and
   `Continued Pretraining`, not offered yet). LoRA sends `load_in_4bit` false,
   QLoRA true, and Full false, since a full fine-tune is 16-bit.
 - **Decision models.** With the toggle on, QLoRA is not offered and
-  `load_in_4bit` is left out: Studio trains decision models in 16-bit, fills
+  `load_in_4bit` is left out: Unsloth Studio trains decision models in 16-bit, fills
   every field left empty from the checkpoint's own recipe (2.5e-5 as a full
   fine-tune's rate when the recipe has none), and lets only its owner start
-  the run. The engine key is minted by the owner, so it counts.
-- **Start.** The desk reads the file, refuses one over Studio's 500 MB upload
-  limit before reading it, and copies it into Studio with
-  `POST /api/hub/datasets/upload`, the route Studio's own pages use; there is
+  the run. A key made by Unsloth Studio's owner account counts; with another
+  account's key the tab shows Unsloth Studio's refusal.
+- **Start.** The desk reads the file, refuses one over Unsloth Studio's 500 MB upload
+  limit before reading it, and copies it into Unsloth Studio with
+  `POST /api/hub/datasets/upload`, the route Unsloth Studio's own pages use; there is
   no training-only upload route at the pin. It then starts the run with the
   stored path under a fresh start request id. When the start's answer is
   lost, it asks `GET /api/train/start-requests/{id}` what became of it rather
-  than starting a second run, then acknowledges the request. Studio refuses a
+  than starting a second run, then acknowledges the request. Unsloth Studio refuses a
   start over the API while a chat answer is being written; the tab shows
-  Studio's words.
+  Unsloth Studio's words.
 - **While it runs.** Progress comes from `POST /api/train/progress`, a stream
   of named events (`progress`, `heartbeat`, `complete`, `error`, `busy`),
   opened again from the last event id when it breaks off. The tab shows the
@@ -201,17 +199,17 @@ pinned commit.
   chart, which `GET /api/train/metrics` fills again when the tab opens on a
   run already going. The status and the GPU (name, load, memory, temperature
   and power from `GET /api/train/hardware`) are read every five seconds.
-- **Stop** asks Studio to stop that job at its next safe step and keep the
+- **Stop** asks Unsloth Studio to stop that job at its next safe step and keep the
   model so far (`POST /api/train/stop` with the job's id, so a newer run is
   never stopped by mistake).
-- **Last runs** lists Studio's ten newest runs with how they ended, when they
-  started in IST, how long they took and their final loss, or Studio's words
+- **Last runs** lists Unsloth Studio's ten newest runs with how they ended, when they
+  started in IST, how long they took and their final loss, or Unsloth Studio's words
   when one failed.
 - **Never.** It places, changes or cancels no order, talks to no engine
   route, and keeps no key or dataset bytes in a log. One run at a time:
   Start is off while a run goes.
 
-Studio's run phases are `idle`, `loading_model`, `loading_dataset`,
+Unsloth Studio's run phases are `idle`, `loading_model`, `loading_dataset`,
 `configuring`, `training`, `finalizing`, `completed`, `error` and `stopped`;
 a run ends in `completed`, `error` or `stopped`. Past runs read `running`,
 `completed`, `stopped` or `error`. There is no `success`.
@@ -223,16 +221,16 @@ panel is frozen by a comment in its source: fixes only.
 
 | React feature | Call | Where it goes | Reason |
 | --- | --- | --- | --- |
-| Start a training run | Merge | Train tab, Start training | The desk drives Studio itself, with a local dataset file |
-| Training method and format as free text | Merge | Method buttons; format `auto` | The desk offers only what Studio takes; Studio works the format out |
+| Start a training run | Merge | Train tab, Start training | The desk drives Unsloth Studio itself, with a local dataset file |
+| Training method and format as free text | Merge | Method buttons; format `auto` | The desk offers only what Unsloth Studio takes; Unsloth Studio works the format out |
 | Decision training choice | Keep | Decision model toggle | Same choice; the desk also turns QLoRA off for it |
 | Request cancellation | Merge | Stop | Stop keeps the model so far and names the job |
 | Registered remote (Hugging Face) dataset | Later | Stays in React | The desk takes a local file first; the datasets crate comes later |
 | Prepared request with batch and run lineage | Later | Stays in React | Lineage moves with evaluation |
 | Reconcile an exact training job | Later | Stays in React | Moves with evaluation |
 | Training job evidence reads | Later | Stays in React | Moves with evaluation |
-| Delete training data (never enabled) | Cut | Not rebuilt | Studio has no deletion route at the pin |
-| Continued pretraining | Later | Not offered yet | Studio takes it, but not for decision models; a later step |
+| Delete training data (never enabled) | Cut | Not rebuilt | Unsloth Studio has no deletion route at the pin |
+| Continued pretraining | Later | Not offered yet | Unsloth Studio takes it, but not for decision models; a later step |
 
 ## Evaluation
 
@@ -330,7 +328,7 @@ comments in their source: fixes only.
 | Walk-forward card in the Lab | Later | Stays in React | The engine computes it on a POST and keeps no result to read |
 | Lists of runs and adoptions | Merge | Evaluation, Runs and Adoptions | React has none; the desk lists them from the engine's list routes, and a picked row is read by id as React reads one |
 
-## Retire into Studio
+## Retire into Unsloth Studio
 
 The operator's decisions of 15 Dec set what stays:
 
@@ -342,7 +340,7 @@ The operator's decisions of 15 Dec set what stays:
 - Local AI (chat, RAG, Data Recipes, training) runs in Unsloth Studio.
 
 Each row is one item and what happens to it. **Keep** stays as it is. **Move
-to Studio** means Studio now does the job: the React screen is frozen (fixes
+to Unsloth Studio** means Unsloth Studio now does the job: the React screen is frozen (fixes
 only) and the server code stays while other features import it. **Cut** was
 removed in this step, with its routes, settings and tests. **Later** needs a
 decision or a step of its own; the reason says why.
@@ -351,13 +349,13 @@ decision or a step of its own; the reason says why.
 
 | Item | Where | Decision | Reason |
 |---|---|---|---|
-| AI Centre route `/ai` | `terminal/src/routes/AIRoute.tsx` | Cut | Replaced by a small screen: "AI now lives in the desk's Studio window", with an **Open Unsloth Studio** link to `http://127.0.0.1:5120` only. The old route's own test went with it. |
+| AI Centre route `/ai` | `terminal/src/routes/AIRoute.tsx` | Cut | Replaced by a small screen: "AI now lives in the desk's Unsloth Studio window", with an **Open Unsloth Studio** link to `http://127.0.0.1:8888` (Unsloth Studio's own default port) only. The old route's own test went with it. |
 | Practice agent panel | `terminal/src/routes/ai/AgentPanel.tsx` | Keep (frozen) | Still shown on `/ai` in Practice, so a running Practice agent can be watched and stopped (square off). Moves to the desk later. |
 | Strategy suggestions, regime and sentiment panels | `terminal/src/routes/ai/{AISuggestionsPanel,RegimePanel,SentimentPanel}.tsx` | Later (frozen) | No longer mounted. They are market tools, not chat; whether they move to the desk or go is open. Their tests still run. |
-| AI Advisor chat widget | `terminal/src/widgets/utility/AIAdvisor` | Move to Studio | Frozen by the Assistant step (#582). Still in the widget catalogue until the terminal goes. |
-| AI tutor pill | `terminal/src/components/help/AITutorPill.tsx` | Move to Studio (frozen) | Chat is Studio's Assistant tab. Shown from the top bar until the terminal goes. |
-| Catalogue entry `ai-centre` | `terminal/src/layout/appCatalog.ts`, `appLayouts.ts`, `appWidgetFactory.tsx` | Keep | Renamed "AI in Studio"; it opens the new `/ai` screen. |
-| Catalogue entry `knowledge-library` | same files | Move to Studio | Opens the frozen knowledge screen below. |
+| AI Advisor chat widget | `terminal/src/widgets/utility/AIAdvisor` | Move to Unsloth Studio | Frozen by the Assistant step (#582). Still in the widget catalogue until the terminal goes. |
+| AI tutor pill | `terminal/src/components/help/AITutorPill.tsx` | Move to Unsloth Studio (frozen) | Chat is Unsloth Studio's Assistant tab. Shown from the top bar until the terminal goes. |
+| Catalogue entry `ai-centre` | `terminal/src/layout/appCatalog.ts`, `appLayouts.ts`, `appWidgetFactory.tsx` | Keep | Renamed "AI in Unsloth Studio"; it opens the new `/ai` screen. |
+| Catalogue entry `knowledge-library` | same files | Move to Unsloth Studio | Opens the frozen knowledge screen below. |
 | Model routing panel | `terminal/src/components/help/ModelRoutingPanel.tsx` | Later | Drives the service-task router, which still uses the cloud providers in the Later rows below. |
 | AI backends widget | `terminal/src/widgets/utility/AIBackends` | Keep | Now lists Codex and Hermes only. |
 
@@ -370,8 +368,8 @@ decision or a step of its own; the reason says why.
 | Anthropic `oauth` auth mode and Claude Code OAuth tokens | `llm_provider_profiles.py`, `llm_client.py`, terminal AI settings and setup step | Cut | No Claude Code. Anthropic keys are always sent as `x-api-key`; the terminal's settings store (v12) drops a stored OAuth choice. |
 | Anthropic, OpenRouter and Grok with an API key, and OpenAI with an API key | `llm_provider_profiles.py`, `service_task_protocols.py`, `service_task_dispatch.py` | Later | They feed the service-task router that agents on the order path use, and signed receipt fixtures name `openrouter_chat`. Removing them needs its own change and its own tests. |
 | Custom OpenAI-compatible host | `llm_provider_profiles.py` (`custom`), `unsloth_chat` protocol | Keep | This is how the engine reaches Unsloth Studio. |
-| Managed Ollama runtime | `ollama_runtime.py`, `local_ai_routes.py`, AI settings | Later | Studio replaces it, but the desk's Studio steps are still open (#582, #587). Retire it once they land. |
-| Hermes (Nous) provider and agent backend | `llm_provider_profiles.py`, `agent_backends/hermes_session.py` | Later | A local host, not a cloud key; whether it stays beside Studio is the operator's call. |
+| Managed Ollama runtime | `ollama_runtime.py`, `local_ai_routes.py`, AI settings | Later | Unsloth Studio replaces it, but the desk's Unsloth Studio steps are still open (#582, #587). Retire it once they land. |
+| Hermes (Nous) provider and agent backend | `llm_provider_profiles.py`, `agent_backends/hermes_session.py` | Later | A local host, not a cloud key; whether it stays beside Unsloth Studio is the operator's call. |
 | Service provider catalogue | `service_providers.py`, `service_profiles.py`, `service_provider_routes.py` | Keep | Derived from the profiles, so it shrank with them (17 AI descriptors). |
 
 ### Agent backends
@@ -392,10 +390,10 @@ decision or a step of its own; the reason says why.
 
 | Item | Where | Decision | Reason |
 |---|---|---|---|
-| Knowledge library, selector and version actions | `terminal/src/components/help/KnowledgeSelector.tsx`, `KnowledgeVersionActions.tsx`, `services/knowledgeApi.ts`, `services/knowledgeScope.ts` | Move to Studio (frozen) | Studio does RAG. |
-| Learning permissions (training consent) | `terminal/src/components/help/LearningPermissions.tsx` | Move to Studio (frozen) | Training moves to Studio's Train tab (#587). |
-| Knowledge ingest, store, runtime, RAG pipeline, memory RAG | `flinttrade_ai/knowledge_*.py`, `rag.py`, `rag_pipeline.py`, `memory_rag.py` | Move to Studio | Server code stays: the autonomous agent, trade reflection and the skill system import it, and the knowledge routes use it. |
-| Knowledge routes and task context | `flinttrade_core/knowledge_routes.py`, `knowledge_integration.py`, `knowledge_task_context.py` | Move to Studio | Server code stays: `training_integration` reads the learning-consent ledger from `knowledge_integration`. |
+| Knowledge library, selector and version actions | `terminal/src/components/help/KnowledgeSelector.tsx`, `KnowledgeVersionActions.tsx`, `services/knowledgeApi.ts`, `services/knowledgeScope.ts` | Move to Unsloth Studio (frozen) | Unsloth Studio does RAG. |
+| Learning permissions (training consent) | `terminal/src/components/help/LearningPermissions.tsx` | Move to Unsloth Studio (frozen) | Training moves to Unsloth Studio's Train tab (#587). |
+| Knowledge ingest, store, runtime, RAG pipeline, memory RAG | `flinttrade_ai/knowledge_*.py`, `rag.py`, `rag_pipeline.py`, `memory_rag.py` | Move to Unsloth Studio | Server code stays: the autonomous agent, trade reflection and the skill system import it, and the knowledge routes use it. |
+| Knowledge routes and task context | `flinttrade_core/knowledge_routes.py`, `knowledge_integration.py`, `knowledge_task_context.py` | Move to Unsloth Studio | Server code stays: `training_integration` reads the learning-consent ledger from `knowledge_integration`. |
 
 ### Other
 

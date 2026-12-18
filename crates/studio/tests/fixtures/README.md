@@ -28,14 +28,7 @@ up; the field names, types and fixed texts follow the source:
 | `train_runs.json` | `TrainingRunListResponse` from `studio/backend/routes/training_history.py`, `GET /api/train/runs` |
 | `dataset_uploaded.json`, `dataset_unsupported.json` | `studio/backend/hub/schemas/datasets.py`, `UploadDatasetResponse`, from `POST /api/hub/datasets/upload`, and its 400 for a file type it does not take |
 | `error_unauthorized.json`, `error_validation.json` | FastAPI's `{"detail": ...}` error bodies |
-| `desktop_login.json` | `studio/backend/models/users.py`, `Token`, from `POST /api/auth/desktop-login` |
-| `desktop_login_accounts.json` | the several-accounts answer `studio/backend/routes/auth.py` sends from the same route |
-| `error_desktop.json` | its 401 for a secret Studio does not hold |
-| `api_keys.json` | `studio/backend/models/auth.py`, `ApiKeyListResponse` |
-| `api_key_created.json` | `CreateApiKeyResponse` |
-| `api_key_revoked.json` | `DELETE /api/auth/api-keys/{key_id}`'s answer |
-| `error_keys_forbidden.json` | the 403 `studio/backend/routes/auth.py` sends when only keyless access let the caller in |
 
 When the pin moves, check each fixture against the new source in the same
-change. A recording from a live Studio replaces these once FlintTrade
-installs it on a test machine.
+change. A recording from a live Studio, started with its own installer on a
+test machine, can replace these later.

@@ -1,5 +1,5 @@
 //! The Studio window's Train tab, in words: fine-tuning a model, or a
-//! decision model, in Unsloth Studio on this computer.
+//! decision model, in the Unsloth Studio the desk is connected to.
 //!
 //! The desk's training entity fills the plain types here ([`Form`],
 //! [`TrainStatus`], [`Progress`], [`Hardware`], [`RunInfo`]) from what
@@ -417,14 +417,14 @@ pub enum Activity {
 /// Why a step of the tab did not happen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Problem {
-    /// Studio is not running.
-    NotRunning,
-    /// The desk holds no key to Studio.
-    NotSignedIn,
-    /// Studio did not accept the key; the desk is signing in again.
+    /// The desk is not connected to Studio, so it holds no key.
+    NotConnected,
+    /// Studio did not accept the key; the desk has dropped it.
     KeyRefused,
     /// Studio said the key cannot do that.
     Forbidden,
+    /// Nothing answered at Studio's address.
+    NoAnswer,
     /// Studio stopped answering.
     TimedOut,
     /// The progress stream stopped part way.
@@ -448,10 +448,10 @@ impl Problem {
     #[must_use]
     pub fn sentence(&self) -> String {
         match self {
-            Self::NotRunning => w::NOT_RUNNING.to_owned(),
-            Self::NotSignedIn => w::NOT_SIGNED_IN.to_owned(),
+            Self::NotConnected => w::NOT_CONNECTED.to_owned(),
             Self::KeyRefused => w::KEY_REFUSED.to_owned(),
             Self::Forbidden => w::FORBIDDEN.to_owned(),
+            Self::NoAnswer => w::NO_ANSWER.to_owned(),
             Self::TimedOut => w::TIMED_OUT.to_owned(),
             Self::BrokeOff => w::BROKE_OFF.to_owned(),
             Self::TooLarge => w::TOO_LARGE.to_owned(),
@@ -504,9 +504,8 @@ pub struct TrainStatus {
 pub fn status_line(status: &TrainStatus) -> StatusLine {
     let line = |text: String, tone| StatusLine { text, tone };
     match status.reach {
-        Reach::NotRunning => return line(w::NOT_RUNNING.to_owned(), Tone::Warn),
-        Reach::SigningIn => return line(w::SIGNING_IN.to_owned(), Tone::Plain),
-        Reach::NotSignedIn => return line(w::NOT_SIGNED_IN.to_owned(), Tone::Warn),
+        Reach::NotConnected => return line(w::NOT_CONNECTED.to_owned(), Tone::Warn),
+        Reach::Connecting => return line(w::CONNECTING.to_owned(), Tone::Plain),
         Reach::Ready => {}
     }
     match status.activity {
@@ -959,7 +958,7 @@ mod tests {
     #[test]
     fn the_status_line_goes_by_reach_then_work_then_the_run() {
         let mut status = TrainStatus::default();
-        assert_eq!(status_line(&status).text, w::NOT_RUNNING);
+        assert_eq!(status_line(&status).text, w::NOT_CONNECTED);
         status.reach = Reach::Ready;
         assert_eq!(status_line(&status).text, w::READY);
         status.activity = Activity::Uploading;
@@ -973,7 +972,7 @@ mod tests {
         status.problem = Some(Problem::StudioSaid("Training already active".to_owned()));
         assert_eq!(
             status_line(&status).text,
-            "Studio said: Training already active."
+            "Unsloth Studio said: Training already active."
         );
     }
 
@@ -996,7 +995,7 @@ mod tests {
             ..TrainStatus::default()
         };
         assert!(buttons(&status).start);
-        status.reach = Reach::NotRunning;
+        status.reach = Reach::NotConnected;
         let b = buttons(&status);
         assert!(!b.start && !b.stop && !b.refresh);
     }
@@ -1099,14 +1098,14 @@ mod tests {
             "14 Dec 2026, 10:00 IST · took 12 min 05 s · final loss 0.8123"
         );
         assert_eq!(rows[1].tone, Tone::Bad);
-        assert_eq!(rows[1].detail, "Studio said: CUDA out of memory.");
+        assert_eq!(rows[1].detail, "Unsloth Studio said: CUDA out of memory.");
     }
 
     #[test]
     fn problems_read_as_sentences() {
         assert_eq!(
             Problem::DatasetTooLarge(500).sentence(),
-            "The dataset file is larger than the 500 MB Studio takes in one upload."
+            "The dataset file is larger than the 500 MB Unsloth Studio takes in one upload."
         );
         assert_eq!(
             Problem::Form(FormProblem::OutOfRange(Field::BatchSize)).sentence(),

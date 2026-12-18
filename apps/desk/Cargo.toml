@@ -14,8 +14,8 @@ publish = false
 [workspace.dependencies]
 flinttrade-core = { path = "../../crates/core" }
 flinttrade-view = { path = "../../crates/view" }
-# The managed Unsloth Studio: its pin, install plan, watchdog and owner
-# routes, as data. The desk brings the processes and the loopback HTTP.
+# Unsloth Studio's routes, the address rules and the key, as data. The desk
+# brings the connection to the address the user gives.
 flinttrade-studio = { path = "../../crates/studio" }
 # The notice history (notices.db) only: no DuckDB and no command line.
 flinttrade-store = { path = "../../crates/store", default-features = false }
@@ -51,6 +51,12 @@ rusqlite = { version = "=0.44.0", features = ["bundled"] }
 sha2 = { version = "=0.11.3", default-features = false }
 subtle = { version = "=2.6.1", default-features = false }
 zeroize = { version = "=1.9.2", default-features = false, features = ["alloc"] }
+# An https address for Unsloth Studio on another computer (desk/src/studio/
+# net.rs). Both are already in this lock through gpui's HTTP client, at
+# these versions, so no new package comes in: ring as the crypto provider
+# (no aws-lc and its C build) and the system's own trusted certificates.
+rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = { version = "=0.8.5" }
 # The tray icon. On Linux it uses the pure-Rust StatusNotifierItem backend
 # over D-Bus (no GTK, no system library); on macOS and Windows the native
 # status item and notification-area icon.

@@ -790,9 +790,10 @@ any loopback server you run that answers `POST /v1/systemone`. Neither
 starts when it is listed, and neither is Ready by default. The decision model starts
 **Down**. Their default evidence scope is offline qualification until a
 Live qualification record exists. Do not vendor Unsloth Studio or bundle
-it in FlintTrade's packages. From Phase 8 the desk installs the pinned
-commit through Unsloth's own installer into the workspace; `flinttrade-studio`
-holds the plan (see docs/RUST.md, Studio). Pinned Unsloth training
+it in FlintTrade's packages. The user installs and runs Unsloth Studio with its own
+installer, and the desk connects to it by address and an API key made in
+Unsloth Studio; `flinttrade-studio` holds the address rules and the typed client
+(see docs/RUST.md, Unsloth Studio). Pinned Unsloth training
 jobs use revision `3e7898659344873423a9a09438c80d51bc056655`. Chat profiles
 stay separate from the `decision` service kind. The on-screen name for
 `llm:custom` is **Custom / operator-hosted Unsloth**. The managed Ollama

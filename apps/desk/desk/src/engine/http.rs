@@ -1,16 +1,21 @@
-//! A small HTTP/1.1 transport to the engine on this computer.
+//! A small HTTP/1.1 transport to the engine on this computer, and to Studio.
 //!
-//! The desk talks to one server, the engine's host on a loopback address,
+//! The desk talks to the engine's host on a loopback address,
 //! with a handful of JSON requests a minute. That needs no HTTP library:
 //! one blocking request per connection over [`std::net::TcpStream`], with a
 //! connect timeout, a deadline for the whole exchange and a size limit on
 //! the answer. It runs on the background executor, never the UI thread.
 //!
+//! Studio's requests go through the same exchange ([`send_studio`]), over
+//! the connection [`crate::studio::net`] opens to the address the user gave:
+//! plain to this computer or a private network, secure (`https`) to any
+//! other host.
+//!
 //! What it refuses to do keeps the session safe:
 //!
-//! - It connects only to a loopback address ([`Address`] cannot hold any
-//!   other), so the session is never sent across a network, and it never
-//!   asks DNS: `localhost` is taken as `127.0.0.1`.
+//! - It connects to the engine only at a loopback address ([`Address`]
+//!   cannot hold any other), so the session is never sent across a network,
+//!   and it never asks DNS: `localhost` is taken as `127.0.0.1`.
 //! - It sends each request once. A failed request is reported, never sent
 //!   again, so nothing the engine does can happen twice because of the desk.
 //! - It follows no redirect and keeps no cookie.
@@ -18,7 +23,7 @@
 //!   ([`Zeroizing`]), and nothing here writes a request or an answer to the
 //!   log.
 
-use std::io::{Read as _, Write as _};
+use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
@@ -84,8 +89,9 @@ impl Address {
         })
     }
 
-    /// A loopback socket address, such as Studio's or a server the tests
-    /// start on this computer.
+    /// A loopback socket address, such as a server the tests start on this
+    /// computer.
+    #[cfg(test)]
     pub fn from_socket(socket: SocketAddr) -> Option<Self> {
         ip_is_loopback(socket.ip()).then_some(Self { socket })
     }
@@ -144,13 +150,11 @@ pub enum Method {
     Post,
     /// Saving the day's journal note only.
     Put,
-    /// Revoking the desk's own keys to Studio only.
-    Delete,
 }
 
 /// One request.
 pub struct Request<'a> {
-    /// GET, POST, PUT or DELETE.
+    /// GET, POST or PUT.
     pub method: Method,
     /// The path and query, starting with `/`.
     pub path: &'a str,
@@ -191,6 +195,29 @@ pub enum Failure {
     Broken(&'static str),
     /// The answer was longer than [`Limits::body`].
     TooLarge,
+    /// The secure connection to Studio failed. The engine is never reached
+    /// this way.
+    Secure,
+}
+
+/// A connection the exchange can bound in time.
+trait Pipe: Read + Write {
+    /// Sets how long one read and one write may wait.
+    fn wait_at_most(&self, left: Duration) -> std::io::Result<()>;
+}
+
+impl Pipe for TcpStream {
+    fn wait_at_most(&self, left: Duration) -> std::io::Result<()> {
+        self.set_read_timeout(Some(left))?;
+        self.set_write_timeout(Some(left))
+    }
+}
+
+impl Pipe for crate::studio::net::Wire {
+    fn wait_at_most(&self, left: Duration) -> std::io::Result<()> {
+        self.set_read_timeout(left)?;
+        self.set_write_timeout(left)
+    }
 }
 
 /// Sends one request and reads the answer. Never sends it twice.
@@ -199,10 +226,27 @@ pub fn send(address: Address, request: &Request<'_>, limits: Limits) -> Result<R
     let mut stream = TcpStream::connect_timeout(&address.socket, limits.connect)
         .map_err(|_| Failure::NotRunning)?;
     let _ = stream.set_nodelay(true);
-    let head = encode(address, request);
+    exchange(
+        &mut stream,
+        &address.host_header(),
+        request,
+        limits,
+        started,
+    )
+}
+
+/// Writes `request` on an open connection and reads the answer.
+fn exchange(
+    stream: &mut impl Pipe,
+    host: &str,
+    request: &Request<'_>,
+    limits: Limits,
+    started: Instant,
+) -> Result<Response, Failure> {
+    let head = encode(host, request);
     let left = remaining(started, limits.total).ok_or(Failure::TimedOut)?;
     stream
-        .set_write_timeout(Some(left))
+        .wait_at_most(left)
         .map_err(|_| Failure::Broken("socket"))?;
     stream
         .write_all(&head)
@@ -213,7 +257,7 @@ pub fn send(address: Address, request: &Request<'_>, limits: Limits) -> Result<R
             .map_err(|e| timed_out_or(&e, "write"))?;
     }
     stream.flush().map_err(|e| timed_out_or(&e, "write"))?;
-    let raw = read_all(&mut stream, started, limits)?;
+    let raw = read_all(stream, started, limits)?;
     parse(&raw, limits.body)
 }
 
@@ -231,20 +275,19 @@ fn timed_out_or(error: &std::io::Error, what: &'static str) -> Failure {
 }
 
 /// The request line and headers, wiped when dropped: they hold the session.
-fn encode(address: Address, request: &Request<'_>) -> Zeroizing<Vec<u8>> {
+fn encode(host: &str, request: &Request<'_>) -> Zeroizing<Vec<u8>> {
     let mut head = Zeroizing::new(Vec::with_capacity(512));
     let method = match request.method {
         Method::Get => "GET",
         Method::Post => "POST",
         Method::Put => "PUT",
-        Method::Delete => "DELETE",
     };
     let mut put = |text: &str| head.extend_from_slice(text.as_bytes());
     put(method);
     put(" ");
     put(request.path);
     put(" HTTP/1.1\r\nHost: ");
-    put(&address.host_header());
+    put(host);
     put("\r\nUser-Agent: flinttrade-desk/");
     put(env!("CARGO_PKG_VERSION"));
     put("\r\nAccept: application/json\r\nConnection: close\r\n");
@@ -271,7 +314,7 @@ fn encode(address: Address, request: &Request<'_>) -> Zeroizing<Vec<u8>> {
 /// Reads until the server closes, the declared length is in, or a limit is
 /// reached.
 fn read_all(
-    stream: &mut TcpStream,
+    stream: &mut impl Pipe,
     started: Instant,
     limits: Limits,
 ) -> Result<Zeroizing<Vec<u8>>, Failure> {
@@ -283,7 +326,7 @@ fn read_all(
         }
         let left = remaining(started, limits.total).ok_or(Failure::TimedOut)?;
         stream
-            .set_read_timeout(Some(left))
+            .wait_at_most(left)
             .map_err(|_| Failure::Broken("socket"))?;
         let read = match stream.read(&mut chunk[..]) {
             Ok(read) => read,
@@ -412,18 +455,19 @@ fn dechunk(mut rest: &[u8], body_limit: usize) -> Result<Zeroizing<Vec<u8>>, Fai
     }
 }
 
-/// Sends one request the Studio crate built to Studio on this computer,
-/// through this same transport: the URL must start with `address`'s base
+/// Sends one request the Studio crate built to Studio at `address`,
+/// through this same exchange: the URL must start with `address`'s base
 /// URL, and the bearer is taken from the `Authorization` header. The
-/// request's header values and body are wiped once sent, since they may hold
-/// the desktop secret, the session or a key.
+/// request's header values and body are wiped once sent, since they hold
+/// the key.
 ///
 /// # Errors
 ///
-/// [`Failure`] as for [`send`], and [`Failure::Broken`] for a request that is
-/// not for `address`.
+/// [`Failure`] as for [`send`], [`Failure::Secure`] when an `https`
+/// connection fails its checks, and [`Failure::Broken`] for a request that
+/// is not for `address`.
 pub fn send_studio(
-    address: flinttrade_studio::launch::StudioAddress,
+    address: &flinttrade_studio::address::StudioAddress,
     mut request: flinttrade_studio::client::Request,
     limits: Limits,
 ) -> Result<Response, Failure> {
@@ -441,19 +485,19 @@ pub fn send_studio(
 }
 
 fn studio_exchange(
-    address: flinttrade_studio::launch::StudioAddress,
+    address: &flinttrade_studio::address::StudioAddress,
     request: &flinttrade_studio::client::Request,
     limits: Limits,
 ) -> Result<Response, Failure> {
+    use crate::studio::net::{self, Refused};
     use flinttrade_studio::client::Method as StudioMethod;
+    let started = Instant::now();
     let base = address.base_url();
     let path = request
         .url
         .strip_prefix(&base)
         .filter(|path| path.starts_with('/'))
         .ok_or(Failure::Broken("not Studio's address"))?;
-    let socket = SocketAddr::new(address.ip(), address.port());
-    let to = Address::from_socket(socket).ok_or(Failure::Broken("not Studio's address"))?;
     let bearer = request
         .headers
         .iter()
@@ -468,10 +512,14 @@ fn studio_exchange(
     let method = match request.method {
         StudioMethod::Get => Method::Get,
         StudioMethod::Post => Method::Post,
-        StudioMethod::Delete => Method::Delete,
     };
-    send(
-        to,
+    let mut wire = net::connect(address, limits.connect).map_err(|refused| match refused {
+        Refused::NoAnswer => Failure::NotRunning,
+        Refused::Secure => Failure::Secure,
+    })?;
+    exchange(
+        &mut wire,
+        &address.host_header(),
         &Request {
             method,
             path,
@@ -480,6 +528,7 @@ fn studio_exchange(
             content_type,
         },
         limits,
+        started,
     )
 }
 
@@ -554,7 +603,7 @@ mod tests {
     fn requests_carry_the_session_only_when_given() {
         let address = Address::parse(DEFAULT_URL).expect("address");
         let plain = encode(
-            address,
+            &address.host_header(),
             &Request {
                 method: Method::Get,
                 path: "/healthz",
@@ -570,7 +619,7 @@ mod tests {
         assert!(text.ends_with("\r\n\r\n"));
         let session = "abc.def.ghi";
         let posted = encode(
-            address,
+            &address.host_header(),
             &Request {
                 method: Method::Post,
                 path: "/v1/auth/logout",
@@ -628,8 +677,8 @@ mod tests {
 
     #[test]
     fn studio_requests_go_through_the_same_transport() {
+        use flinttrade_studio::address::StudioAddress;
         use flinttrade_studio::client::Client;
-        use flinttrade_studio::launch::StudioAddress;
         use std::io::{Read as _, Write as _};
         use std::net::TcpListener;
 
@@ -651,18 +700,28 @@ mod tests {
                 .expect("write");
             String::from_utf8(seen).expect("text")
         });
-        let address = StudioAddress::local(port).expect("address");
-        let response =
-            send_studio(address, Client::new(address).liveness(), Limits::DESK).expect("send");
+        let address = StudioAddress::parse(&format!("http://127.0.0.1:{port}")).expect("address");
+        let response = send_studio(
+            &address,
+            Client::new(address.clone()).liveness(),
+            Limits::DESK,
+        )
+        .expect("send");
         assert_eq!(response.status, 200);
         let seen = server.join().expect("server");
         assert!(seen.starts_with("GET /api/liveness HTTP/1.1\r\n"), "{seen}");
+        assert!(
+            seen.contains(&format!("Host: 127.0.0.1:{port}\r\n")),
+            "{seen}"
+        );
         assert!(!seen.contains("Authorization"));
 
         // A request built for another address is refused, not sent.
-        let other = StudioAddress::local(port.wrapping_add(1).max(1)).expect("other");
+        let other =
+            StudioAddress::parse(&format!("http://127.0.0.1:{}", port.wrapping_add(1).max(1)))
+                .expect("other");
         assert_eq!(
-            send_studio(address, Client::new(other).liveness(), Limits::DESK).map(|r| r.status),
+            send_studio(&address, Client::new(other).liveness(), Limits::DESK).map(|r| r.status),
             Err(Failure::Broken("not Studio's address"))
         );
     }

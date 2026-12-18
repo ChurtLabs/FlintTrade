@@ -114,13 +114,12 @@ pub struct Training {
     /// Bumped when the tab follows another job, so an older stream's events
     /// are thrown away.
     round: u64,
-    asked_new_keys: bool,
     _subs: Vec<Subscription>,
 }
 
 impl Training {
     /// Training on `runner`'s Studio. It reads Studio once the desk is
-    /// signed in.
+    /// connected.
     pub fn new(runner: Entity<StudioRunner>, cx: &mut Context<'_, Self>) -> Self {
         let subs = vec![cx.observe(&runner, |this, runner, cx| {
             let reach = runner.read(cx).reach();
@@ -145,7 +144,6 @@ impl Training {
             reopens: 0,
             watching: false,
             round: 0,
-            asked_new_keys: false,
             _subs: subs,
         }
     }
@@ -185,14 +183,14 @@ impl Training {
         self.reach = reach;
         match reach {
             Reach::Ready => {
-                self.asked_new_keys = false;
                 if was != Reach::Ready {
                     self.problem = None;
                     self.refresh(cx);
                 }
             }
-            Reach::NotRunning => {
-                // A run dies with Studio.
+            Reach::NotConnected => {
+                // Without the key the desk cannot follow a run; Studio
+                // keeps it going.
                 self.close_stream();
                 self.activity = Activity::Idle;
                 if self.phase.is_running() {
@@ -200,7 +198,7 @@ impl Training {
                 }
                 self.hardware = None;
             }
-            Reach::SigningIn | Reach::NotSignedIn => {}
+            Reach::Connecting => {}
         }
         cx.notify();
     }
@@ -551,7 +549,7 @@ impl Training {
             .spawn(move || {
                 let mut reader = ProgressReader::new();
                 let ended = stream::stream_with(
-                    address,
+                    &address,
                     request,
                     StreamLimits::TRAINING,
                     &cancel,
@@ -696,7 +694,7 @@ impl Training {
                 None
             }
             None => {
-                self.problem = Some(Problem::NotSignedIn);
+                self.problem = Some(Problem::NotConnected);
                 cx.notify();
                 None
             }
@@ -713,7 +711,7 @@ impl Training {
     ) {
         let address = self.runner.read(cx).address();
         let answer = cx.background_executor().spawn(async move {
-            match http::send_studio(address, request, limits) {
+            match http::send_studio(&address, request, limits) {
                 Ok(response) => client::read::<T>(response.status, &response.body)
                     .map_err(|error| problem_of_answer(&error)),
                 Err(failure) => Err(problem_of_failure(&failure)),
@@ -730,10 +728,8 @@ impl Training {
     }
 
     fn refused(&mut self, problem: Problem, cx: &mut Context<'_, Self>) {
-        if problem == Problem::KeyRefused && !self.asked_new_keys {
-            self.asked_new_keys = true;
-            logbook::note("training: Studio refused the key; asking for new keys");
-            self.runner.update(cx, |runner, cx| runner.new_keys(cx));
+        if problem == Problem::KeyRefused {
+            self.runner.update(cx, |runner, cx| runner.key_refused(cx));
         }
         self.problem = Some(problem);
     }
@@ -886,7 +882,7 @@ fn problem_of_answer(error: &AnswerError) -> Problem {
 
 const fn problem_of_failure(failure: &Failure) -> Problem {
     match failure {
-        Failure::NotRunning => Problem::NotRunning,
+        Failure::NotRunning | Failure::Secure => Problem::NoAnswer,
         Failure::TimedOut => Problem::TimedOut,
         Failure::Broken(_) => Problem::Unreadable,
         Failure::TooLarge => Problem::TooLarge,
@@ -895,7 +891,7 @@ const fn problem_of_failure(failure: &Failure) -> Problem {
 
 fn problem_of_stream(failure: &StreamFailure) -> Problem {
     match failure {
-        StreamFailure::NotRunning => Problem::NotRunning,
+        StreamFailure::NotRunning | StreamFailure::Secure => Problem::NoAnswer,
         StreamFailure::TimedOut => Problem::TimedOut,
         StreamFailure::Broken(_) | StreamFailure::Stream(_) => Problem::Unreadable,
         StreamFailure::TooLarge => Problem::TooLarge,

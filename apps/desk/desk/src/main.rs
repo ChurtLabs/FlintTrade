@@ -7,8 +7,8 @@
 //! an Automation window, which reads the engine's strategies, scheduled
 //! jobs and scan alerts once signed in, an Evaluation window, which reads
 //! the decision model's state, model runs and adoptions once signed in,
-//! and a Studio window, which installs
-//! and runs the pinned Unsloth Studio on this computer when asked. It ships its
+//! and a Studio window, which connects to the Unsloth Studio the user runs,
+//! by its address and an API key made in Studio. It ships its
 //! own typefaces, Barlow and Geist Mono (see `assets/fonts/FONTS.md`). The market is
 //! made up and orders are simulated in memory. Nothing here touches a
 //! network, a broker or FlintTrade's order path; there is no way to switch
