@@ -70,9 +70,9 @@ and says so plainly in Demo. See [Journal](#journal). An **Automation**
 window (View menu, profile menu, the Automation widget, Ctrl+Shift+A or
 Cmd+Shift+A) shows the engine's strategies, scheduled jobs, scan alerts and
 order audit once signed in, read only. See [Automation](#automation).
-A **Studio** window (View menu, profile menu, Ctrl+Shift+U or Cmd+Shift+U)
+An **Unsloth Studio** window (View menu, profile menu, Ctrl+Shift+U or Cmd+Shift+U)
 connects to the Unsloth Studio you run yourself, by its address and an API
-key made in Studio. See [Studio](#studio). An **Evaluation** window (View menu, profile menu,
+key made in Unsloth Studio. See [Unsloth Studio](#unsloth-studio). An **Evaluation** window (View menu, profile menu,
 Ctrl+Shift+E or Cmd+Shift+E) reads the decision model's state and the Live
 qualification record, lists the engine's model runs and adoptions, shows a
 model run's backtest and forward test side by side and an adoption with its
@@ -454,36 +454,36 @@ that uses AI are cut.
   nothing read, and never a made-up strategy, job or alert; Demo's examples
   stay in the Automation widget.
 
-## Studio
+## Unsloth Studio
 
 A window of its own, opened from the View menu, the profile menu or
 Ctrl+Shift+U (Cmd+Shift+U on a Mac); Escape closes it. It has three tabs:
 **Connection**, **Assistant** and **Train**.
 
-Install and run Unsloth Studio with Studio's own installer, and make an API
-key in Studio's own settings. Then, in the **Connection** tab:
+Install and run Unsloth Studio with Unsloth Studio's own installer, and make an API
+key in Unsloth Studio's own settings. Then, in the **Connection** tab:
 
-1. Type Studio's address. It starts as `http://127.0.0.1:8888`, Studio's own
+1. Type Unsloth Studio's address. It starts as `http://127.0.0.1:8888`, Unsloth Studio's own
    default on this computer, or the address saved last time.
 2. Paste the API key. The box is masked and emptied when you press Connect.
 3. Press **Connect**. The desk checks the address, asks the server whether
-   it is Studio, and then whether Studio takes the key.
+   it is Unsloth Studio, and then whether Unsloth Studio takes the key.
 
 The status line says **Not connected**, **Connecting**, **Connected**,
-**Address refused** with why, **Key refused** or **Studio not reachable**.
-**Disconnect** drops the key from memory. **Open Studio in browser** opens
-Studio's own interface while connected.
+**Address refused** with why, **Key refused** or **Unsloth Studio not reachable**.
+**Disconnect** drops the key from memory. **Open Unsloth Studio in browser** opens
+Unsloth Studio's own interface while connected.
 
 Plain `http` is taken only for this computer and private networks
 (`127.0.0.0/8`, `::1`, `localhost`, `10/8`, `172.16/12`, `192.168/16`,
 `fc00::/7` and Tailscale's `100.64.0.0/10`); `https` is taken for any host.
-For Studio on another machine, start it there with its own `--host` on a
+For Unsloth Studio on another machine, start it there with its own `--host` on a
 private network such as Tailscale. The key is held in memory only: never
 written to disk or to a log. It moves to FlintTrade's vault once the desk
 opens the vault; until then, paste it again after each start. The address is
 saved with the desk's settings. The desk does not install, start, stop or
-watch Studio, places no order and never talks to the engine from this
-window. [Desk Studio](../../docs/desk-studio.md) has the details.
+watch Unsloth Studio, places no order and never talks to the engine from this
+window. [Desk Unsloth Studio](../../docs/desk-studio.md) has the details.
 
 ## Practice
 
@@ -845,11 +845,11 @@ exactly as it was for a seed.
   own hosts are taken, and the link opened is one the desk builds from the
   video's ID and start, never the pasted text. The list is shared by every
   video widget and saved in `desk-videos.json` beside the layout.
-- **Assistant.** A compact chat with the model running in the Studio the
+- **Assistant.** A compact chat with the model running in the Unsloth Studio the
   desk is connected to,
-  sharing one conversation with the Studio window's Assistant tab: the
+  sharing one conversation with the Unsloth Studio window's Assistant tab: the
   status line, the messages, a message box, Send, Stop and New chat. It has
-  no tools and places no orders; see [Desk Studio](../../docs/desk-studio.md#assistant).
+  no tools and places no orders; see [Desk Unsloth Studio](../../docs/desk-studio.md#assistant).
 
 ## Control widgets
 
@@ -918,7 +918,7 @@ on a Mac).
   them in memory.
 
 Demo has no broker or feed to go down, no reconciliation to mismatch, no
-decision model to turn Degraded and no Studio job, so the System and AI
+decision model to turn Degraded and no Unsloth Studio job, so the System and AI
 categories hold only the scan alerts for now; the desk makes up nothing.
 
 ## Scalper

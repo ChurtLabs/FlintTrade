@@ -972,7 +972,7 @@ mod tests {
         status.problem = Some(Problem::StudioSaid("Training already active".to_owned()));
         assert_eq!(
             status_line(&status).text,
-            "Studio said: Training already active."
+            "Unsloth Studio said: Training already active."
         );
     }
 
@@ -1098,14 +1098,14 @@ mod tests {
             "14 Dec 2026, 10:00 IST · took 12 min 05 s · final loss 0.8123"
         );
         assert_eq!(rows[1].tone, Tone::Bad);
-        assert_eq!(rows[1].detail, "Studio said: CUDA out of memory.");
+        assert_eq!(rows[1].detail, "Unsloth Studio said: CUDA out of memory.");
     }
 
     #[test]
     fn problems_read_as_sentences() {
         assert_eq!(
             Problem::DatasetTooLarge(500).sentence(),
-            "The dataset file is larger than the 500 MB Studio takes in one upload."
+            "The dataset file is larger than the 500 MB Unsloth Studio takes in one upload."
         );
         assert_eq!(
             Problem::Form(FormProblem::OutOfRange(Field::BatchSize)).sentence(),

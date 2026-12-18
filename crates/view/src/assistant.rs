@@ -402,7 +402,10 @@ mod tests {
         assert_eq!(rows[0].note.as_deref(), Some(w::STOPPED));
         assert_eq!(rows[0].tone, Tone::Warn);
         assert_eq!(rows[1].tone, Tone::Bad);
-        assert_eq!(rows[1].note.as_deref(), Some("Studio said: Model crashed."));
+        assert_eq!(
+            rows[1].note.as_deref(),
+            Some("Unsloth Studio said: Model crashed.")
+        );
     }
 
     #[test]
