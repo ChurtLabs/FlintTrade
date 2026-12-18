@@ -34,6 +34,31 @@ fn price() -> impl Strategy<Value = Decimal> {
     (0_i64..10_000_000_000).prop_map(|units| Decimal::new(units, 4))
 }
 
+/// Finer and odder ticks than the equity grid: currency futures (0.0025),
+/// four- and eight-place steps of the kind Delta Exchange lists, a half
+/// rupee, and two steps that do not divide a rupee evenly (0.03, 0.007).
+fn fine_tick() -> impl Strategy<Value = Decimal> {
+    prop_oneof![
+        Just(Decimal::new(25, 4)),
+        Just(Decimal::new(1, 4)),
+        Just(Decimal::new(1, 8)),
+        Just(Decimal::new(5, 1)),
+        Just(Decimal::new(3, 2)),
+        Just(Decimal::new(7, 3)),
+    ]
+}
+
+/// Prices of either sign with up to ten places, about ±10^9: a commodity
+/// future can trade below zero, and a quote can carry more places than its
+/// tick.
+fn signed_price() -> impl Strategy<Value = Decimal> {
+    (
+        -10_000_000_000_000_000_000_i128..10_000_000_000_000_000_000,
+        0_u32..=10,
+    )
+        .prop_map(|(units, places)| Decimal::from_i128_with_scale(units, places))
+}
+
 proptest! {
     #[test]
     fn freeze_chunks_are_whole_lots_within_the_freeze(
@@ -88,6 +113,67 @@ proptest! {
             TickRounding::Up => prop_assert!(once >= value),
             TickRounding::Nearest => prop_assert!((once - value).abs() * Decimal::TWO <= step),
         }
+    }
+
+    /// The same, on fine and uneven ticks and on prices of either sign:
+    /// down is toward minus infinity, up toward plus infinity, and a price
+    /// exactly halfway between two ticks goes away from zero.
+    #[test]
+    fn tick_rounding_holds_on_fine_ticks_and_signed_prices(
+        value in signed_price(),
+        step in fine_tick(),
+        how in rounding(),
+    ) {
+        let once = round_to_tick(value, step, how).unwrap();
+        prop_assert!(is_on_tick(once, step).unwrap(), "{} on {} gave {}", value, step, once);
+        prop_assert_eq!(round_to_tick(once, step, how).unwrap(), once);
+        prop_assert!((once - value).abs() < step);
+        match how {
+            TickRounding::Down => prop_assert!(once <= value),
+            TickRounding::Up => prop_assert!(once >= value),
+            TickRounding::Nearest => {
+                let gap = (once - value).abs() * Decimal::TWO;
+                prop_assert!(gap <= step);
+                if gap == step {
+                    prop_assert!(once.abs() > value.abs(), "a tie goes away from zero");
+                }
+            }
+        }
+    }
+
+    /// A whole number of ticks is on the grid and rounds to itself; a
+    /// price a part of a tick off it is not on the grid.
+    #[test]
+    fn whole_ticks_are_on_the_grid(
+        ticks in -1_000_000_000_i64..1_000_000_000,
+        step in prop_oneof![tick(), fine_tick()],
+        part in 1_u32..100,
+        how in rounding(),
+    ) {
+        let on = Decimal::from(ticks) * step;
+        prop_assert!(is_on_tick(on, step).unwrap());
+        prop_assert_eq!(round_to_tick(on, step, how).unwrap(), on);
+        let off = on + step * Decimal::new(i64::from(part), 2);
+        prop_assert!(!is_on_tick(off, step).unwrap());
+    }
+
+    /// Halfway between two ticks, nearest goes away from zero on both sides
+    /// of zero.
+    #[test]
+    fn nearest_breaks_ties_away_from_zero(
+        ticks in 0_i64..1_000_000_000,
+        step in prop_oneof![tick(), fine_tick()],
+    ) {
+        let half = step / Decimal::TWO;
+        let above = Decimal::from(ticks) * step + half;
+        prop_assert_eq!(
+            round_to_tick(above, step, TickRounding::Nearest).unwrap(),
+            Decimal::from(ticks + 1) * step
+        );
+        prop_assert_eq!(
+            round_to_tick(-above, step, TickRounding::Nearest).unwrap(),
+            -Decimal::from(ticks + 1) * step
+        );
     }
 
     /// The breakdown adds up, and GST is 18% of the taxable services

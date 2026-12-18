@@ -6,6 +6,11 @@
 //! `run_batch()` executes multiple `SpreadBacktest` instances in parallel
 //! using Rayon, enabling fast parameter sweeps across many configurations.
 //!
+//! The configuration and the premiums arrive as floats, the way Python gives
+//! them. Once they pass the checks, each is read through its shortest decimal
+//! text and every fee, P&L and equity figure is an exact decimal
+//! ([`crate::money`]); a figure that does not fit a decimal is refused.
+//!
 //! # Example
 //! ```python
 //! from tick_engine import LegConfig, OptionType, SpreadBacktest, SpreadConfig
@@ -24,15 +29,19 @@
 //!
 //! result = backtest.run(ts, [call_p, put_p], entries, exits)
 //! assert result.total_trades == 1
+//! print(result.total_pnl)   # a decimal.Decimal
 //! ```
 
 use rayon::prelude::*;
+
+use flinttrade_core::Decimal;
 
 use crate::errors::EngineError;
 use crate::metrics::{
     avg_win_loss_ratio, max_consecutive_streaks, max_drawdown_frac, omega_ratio, payoff_ratio,
     recovery_factor, sharpe_ratio, sortino_ratio, sqn,
 };
+use crate::money;
 use crate::types::BacktestResult;
 
 // ---------------------------------------------------------------------------
@@ -140,22 +149,111 @@ impl SpreadConfig {
 }
 
 // ---------------------------------------------------------------------------
+// Money: the checked inputs as exact decimals
+// ---------------------------------------------------------------------------
+
+/// One leg's sizes as decimals.
+#[derive(Clone, Copy, Debug)]
+struct MoneyLeg {
+    /// Signed quantity: positive = long, negative = short.
+    quantity: Decimal,
+    /// The quantity without its sign.
+    size: Decimal,
+    /// Units per contract.
+    lot_size: Decimal,
+}
+
+/// A spread's money, read exactly from its configuration.
+#[derive(Clone, Debug)]
+struct Money {
+    initial_capital: Decimal,
+    fees: Decimal,
+    max_loss: Option<Decimal>,
+    target_profit: Option<Decimal>,
+    legs: Vec<MoneyLeg>,
+}
+
+/// Spread inputs that passed every check, with the money and the premiums
+/// read as exact decimals.
+#[derive(Clone, Debug)]
+struct CheckedSpread {
+    money: Money,
+    premiums: Vec<Vec<Decimal>>,
+}
+
+/// A float input as an exact decimal, or the error naming it.
+fn read_figure(value: f64, name: impl FnOnce() -> String) -> Result<Decimal, EngineError> {
+    money::from_f64(value).ok_or_else(|| {
+        invalid_spread_input(format!("{} must fit a decimal (at most 28 places)", name()))
+    })
+}
+
+fn read_money(config: &SpreadConfig) -> Result<Money, EngineError> {
+    let optional = |value: Option<f64>, name: &'static str| {
+        value
+            .map(|value| read_figure(value, || name.to_string()))
+            .transpose()
+    };
+    Ok(Money {
+        initial_capital: read_figure(config.initial_capital, || "initial_capital".into())?,
+        fees: read_figure(config.fees, || "fees".into())?,
+        max_loss: optional(config.max_loss, "max_loss")?,
+        target_profit: optional(config.target_profit, "target_profit")?,
+        legs: config
+            .legs
+            .iter()
+            .map(|leg| MoneyLeg {
+                quantity: Decimal::from(leg.quantity),
+                size: Decimal::from(leg.quantity.unsigned_abs()),
+                lot_size: Decimal::from(leg.lot_size),
+            })
+            .collect(),
+    })
+}
+
+/// Every premium as an exact decimal; the first one that does not fit, by
+/// series then bar, is the error.
+fn read_premiums(legs_premiums: &[Vec<f64>]) -> Result<Vec<Vec<Decimal>>, EngineError> {
+    let series: Vec<Result<Vec<Decimal>, usize>> = legs_premiums
+        .par_iter()
+        .map(|series| {
+            series
+                .iter()
+                .enumerate()
+                .map(|(bar_index, &premium)| money::from_f64(premium).ok_or(bar_index))
+                .collect()
+        })
+        .collect();
+    series
+        .into_iter()
+        .enumerate()
+        .map(|(series_index, read)| {
+            read.map_err(|bar_index| {
+                invalid_spread_input(format!(
+                    "legs_premiums[{series_index}][{bar_index}] must fit a decimal (at most 28 places)"
+                ))
+            })
+        })
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
 // Internal position state
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Debug)]
 struct LegState {
-    entry_premium: f64,
-    current_premium: f64,
-    config: LegConfig,
+    entry_premium: Decimal,
+    current_premium: Decimal,
+    leg: MoneyLeg,
 }
 
 impl LegState {
-    fn new(config: LegConfig, entry_premium: f64) -> Self {
+    fn new(leg: MoneyLeg, entry_premium: Decimal) -> Self {
         Self {
             entry_premium,
             current_premium: entry_premium,
-            config,
+            leg,
         }
     }
 
@@ -167,8 +265,8 @@ impl LegState {
     ///
     /// Long legs (quantity > 0) profit when premiums rise:
     ///   pnl = (+1) * (+75) * 50 = +3750  ← correct profit
-    fn unrealised_pnl(&self) -> Result<f64, EngineError> {
-        leg_unrealised_pnl(&self.config, self.entry_premium, self.current_premium)
+    fn unrealised_pnl(&self) -> Result<Decimal, EngineError> {
+        leg_unrealised_pnl(&self.leg, self.entry_premium, self.current_premium)
     }
 }
 
@@ -181,17 +279,15 @@ struct SpreadPosition {
     entry_time: i64,
     /// Net entry premium (positive = credit spread, negative = debit spread).
     #[allow(dead_code)]
-    entry_net_premium: f64,
+    entry_net_premium: Decimal,
 }
 
 impl SpreadPosition {
     fn new(legs: Vec<LegState>, entry_idx: usize, entry_time: i64) -> Result<Self, EngineError> {
-        let entry_net_premium = legs.iter().try_fold(0.0, |total, leg| {
-            let quantity_adjusted =
-                checked_spread_arithmetic(leg.entry_premium * leg.config.quantity as f64)?;
-            let leg_value =
-                checked_spread_arithmetic(quantity_adjusted * leg.config.lot_size as f64)?;
-            checked_spread_arithmetic(total + leg_value)
+        let entry_net_premium = legs.iter().try_fold(Decimal::ZERO, |total, leg| {
+            let quantity_adjusted = checked(money::mul(leg.entry_premium, leg.leg.quantity))?;
+            let leg_value = checked(money::mul(quantity_adjusted, leg.leg.lot_size))?;
+            checked(money::add(total, leg_value))
         })?;
         Ok(Self {
             legs,
@@ -201,13 +297,13 @@ impl SpreadPosition {
         })
     }
 
-    fn total_unrealised_pnl(&self) -> Result<f64, EngineError> {
-        self.legs.iter().try_fold(0.0, |total, leg| {
-            checked_spread_arithmetic(total + leg.unrealised_pnl()?)
+    fn total_unrealised_pnl(&self) -> Result<Decimal, EngineError> {
+        self.legs.iter().try_fold(Decimal::ZERO, |total, leg| {
+            checked(money::add(total, leg.unrealised_pnl()?))
         })
     }
 
-    fn update_premiums(&mut self, premiums: &[f64]) {
+    fn update_premiums(&mut self, premiums: &[Decimal]) {
         for (leg, &p) in self.legs.iter_mut().zip(premiums.iter()) {
             leg.current_premium = p;
         }
@@ -252,32 +348,34 @@ impl SpreadBacktest {
         entries: Vec<bool>,
         exits: Vec<bool>,
     ) -> Result<BacktestResult, EngineError> {
-        validate_inputs(&self.config, &timestamps, &legs_premiums, &entries, &exits)?;
-        self.simulate_inner(&timestamps, &legs_premiums, &entries, &exits)
+        let checked = validate_inputs(&self.config, &timestamps, &legs_premiums, &entries, &exits)?;
+        self.simulate_inner(&timestamps, &checked, &entries, &exits)
     }
 
     /// Core simulation logic (pure Rust, no PyO3 dependency).
     fn simulate_inner(
         &self,
         timestamps: &[i64],
-        legs_premiums: &[Vec<f64>],
+        checked_inputs: &CheckedSpread,
         entries: &[bool],
         exits: &[bool],
     ) -> Result<BacktestResult, EngineError> {
         let n = timestamps.len();
-        let initial_capital = self.config.initial_capital;
+        let money = &checked_inputs.money;
+        let legs_premiums = &checked_inputs.premiums;
+        let initial_capital = money.initial_capital;
 
         let mut capital = initial_capital;
         let mut position: Option<SpreadPosition> = None;
         let mut equity_curve = Vec::with_capacity(n + 1);
         equity_curve.push(capital);
 
-        let mut trade_pnls: Vec<f64> = Vec::new();
+        let mut trade_pnls: Vec<Decimal> = Vec::new();
         let mut trade_returns: Vec<f64> = Vec::new();
         let mut prev_equity = capital;
 
         for i in 0..n {
-            let current_premiums: Vec<f64> = legs_premiums.iter().map(|s| s[i]).collect();
+            let current_premiums: Vec<Decimal> = legs_premiums.iter().map(|s| s[i]).collect();
 
             // Update mark-to-market
             if let Some(ref mut pos) = position {
@@ -286,23 +384,23 @@ impl SpreadBacktest {
 
             let unrealised = match position.as_ref() {
                 Some(position) => position.total_unrealised_pnl()?,
-                None => 0.0,
+                None => Decimal::ZERO,
             };
 
             // Determine if we should exit
             let should_exit = position.is_some()
                 && (exits[i]
-                    || self.check_max_loss(unrealised)
-                    || self.check_target_profit(unrealised));
+                    || breaches_max_loss(money, unrealised)
+                    || reaches_target_profit(money, unrealised));
 
             if should_exit && let Some(pos) = position.take() {
                 let gross_pnl = pos.total_unrealised_pnl()?;
-                let fees = self.exit_fees(&pos)?;
-                let net_pnl = checked_spread_arithmetic(gross_pnl - fees)?;
-                capital = checked_spread_arithmetic(capital + net_pnl)?;
+                let fees = exit_fees(money, &pos)?;
+                let net_pnl = checked(money::sub(gross_pnl, fees))?;
+                capital = checked(money::add(capital, net_pnl))?;
 
-                let ret = if prev_equity > 0.0 {
-                    checked_spread_arithmetic(net_pnl / prev_equity)?
+                let ret = if prev_equity > Decimal::ZERO {
+                    money::ratio(net_pnl, prev_equity)
                 } else {
                     0.0
                 };
@@ -312,16 +410,15 @@ impl SpreadBacktest {
 
             // Open new position
             if position.is_none() && entries[i] {
-                let legs: Vec<LegState> = self
-                    .config
+                let legs: Vec<LegState> = money
                     .legs
                     .iter()
                     .zip(current_premiums.iter())
-                    .map(|(cfg, &prem)| LegState::new(cfg.clone(), prem))
+                    .map(|(leg, &prem)| LegState::new(*leg, prem))
                     .collect();
 
-                let entry_fees = self.entry_fees(&legs)?;
-                capital = checked_spread_arithmetic(capital - entry_fees)?;
+                let entry_fees = entry_fees(money, &legs)?;
+                capital = checked(money::sub(capital, entry_fees))?;
 
                 position = Some(SpreadPosition::new(legs, i, timestamps[i])?);
             }
@@ -329,9 +426,9 @@ impl SpreadBacktest {
             // Equity tracking
             let unrealised = match position.as_ref() {
                 Some(position) => position.total_unrealised_pnl()?,
-                None => 0.0,
+                None => Decimal::ZERO,
             };
-            let equity = checked_spread_arithmetic(capital + unrealised)?;
+            let equity = checked(money::add(capital, unrealised))?;
             equity_curve.push(equity);
             prev_equity = equity;
         }
@@ -339,21 +436,17 @@ impl SpreadBacktest {
         // Force-close any open position at end of data
         if let Some(pos) = position.take() {
             let gross_pnl = pos.total_unrealised_pnl()?;
-            let fees = self.exit_fees(&pos)?;
-            let net_pnl = checked_spread_arithmetic(gross_pnl - fees)?;
-            capital = checked_spread_arithmetic(capital + net_pnl)?;
+            let fees = exit_fees(money, &pos)?;
+            let net_pnl = checked(money::sub(gross_pnl, fees))?;
+            capital = checked(money::add(capital, net_pnl))?;
             trade_pnls.push(net_pnl);
-            trade_returns.push(if initial_capital > 0.0 {
-                checked_spread_arithmetic(net_pnl / initial_capital)?
-            } else {
-                0.0
-            });
+            trade_returns.push(money::ratio(net_pnl, initial_capital));
         }
         equity_curve.push(capital);
 
-        let total_pnl = checked_spread_arithmetic(capital - initial_capital)?;
+        let total_pnl = checked(money::sub(capital, initial_capital))?;
         let total_trades = trade_pnls.len();
-        let win_count = trade_pnls.iter().filter(|&&p| p > 0.0).count();
+        let win_count = trade_pnls.iter().filter(|&&p| p > Decimal::ZERO).count();
         let win_rate = if total_trades > 0 {
             win_count as f64 / total_trades as f64
         } else {
@@ -375,42 +468,35 @@ impl SpreadBacktest {
             sqn: sqn(&trade_returns),
             payoff_ratio: payoff_ratio(&trade_returns),
             recovery_factor: recovery_factor(
-                total_pnl,
-                checked_spread_arithmetic(max_dd * initial_capital)?,
+                money::to_f64(total_pnl),
+                max_dd * money::to_f64(initial_capital),
             ),
             max_consecutive_wins: mcw,
             max_consecutive_losses: mcl,
             avg_win_loss_ratio: avg_win_loss_ratio(&trade_pnls),
         })
     }
+}
 
-    fn check_max_loss(&self, unrealised: f64) -> bool {
-        self.config
-            .max_loss
-            .is_some_and(|limit| unrealised < -limit)
-    }
+fn breaches_max_loss(money: &Money, unrealised: Decimal) -> bool {
+    money.max_loss.is_some_and(|limit| unrealised < -limit)
+}
 
-    fn check_target_profit(&self, unrealised: f64) -> bool {
-        self.config
-            .target_profit
-            .is_some_and(|target| unrealised > target)
-    }
+fn reaches_target_profit(money: &Money, unrealised: Decimal) -> bool {
+    money
+        .target_profit
+        .is_some_and(|target| unrealised > target)
+}
 
-    fn entry_fees(&self, legs: &[LegState]) -> Result<f64, EngineError> {
-        total_side_fees(
-            &self.config,
-            legs.iter().map(|leg| (&leg.config, leg.entry_premium)),
-        )
-    }
+fn entry_fees(money: &Money, legs: &[LegState]) -> Result<Decimal, EngineError> {
+    total_side_fees(money, legs.iter().map(|leg| (&leg.leg, leg.entry_premium)))
+}
 
-    fn exit_fees(&self, pos: &SpreadPosition) -> Result<f64, EngineError> {
-        total_side_fees(
-            &self.config,
-            pos.legs
-                .iter()
-                .map(|leg| (&leg.config, leg.current_premium)),
-        )
-    }
+fn exit_fees(money: &Money, pos: &SpreadPosition) -> Result<Decimal, EngineError> {
+    total_side_fees(
+        money,
+        pos.legs.iter().map(|leg| (&leg.leg, leg.current_premium)),
+    )
 }
 
 fn invalid_spread_input(message: impl Into<String>) -> EngineError {
@@ -419,53 +505,60 @@ fn invalid_spread_input(message: impl Into<String>) -> EngineError {
     }
 }
 
-fn checked_spread_arithmetic(value: f64) -> Result<f64, EngineError> {
-    if value.is_finite() {
-        Ok(value)
-    } else {
-        Err(invalid_spread_input("spread arithmetic overflow"))
-    }
+/// A sum, difference or product that fits a decimal exactly, or the
+/// overflow error.
+fn checked(value: Option<Decimal>) -> Result<Decimal, EngineError> {
+    value.ok_or_else(|| invalid_spread_input("spread arithmetic overflow"))
 }
 
 fn leg_unrealised_pnl(
-    leg: &LegConfig,
-    entry_premium: f64,
-    current_premium: f64,
-) -> Result<f64, EngineError> {
-    let change = checked_spread_arithmetic(current_premium - entry_premium)?;
-    let quantity_adjusted = checked_spread_arithmetic((leg.quantity as f64) * change)?;
-    checked_spread_arithmetic(quantity_adjusted * (leg.lot_size as f64))
+    leg: &MoneyLeg,
+    entry_premium: Decimal,
+    current_premium: Decimal,
+) -> Result<Decimal, EngineError> {
+    let change = checked(money::sub(current_premium, entry_premium))?;
+    let quantity_adjusted = checked(money::mul(leg.quantity, change))?;
+    checked(money::mul(quantity_adjusted, leg.lot_size))
 }
 
-fn leg_side_fee(config: &SpreadConfig, leg: &LegConfig, premium: f64) -> Result<f64, EngineError> {
-    let quantity_adjusted =
-        checked_spread_arithmetic(premium.abs() * f64::from(leg.quantity.unsigned_abs()))?;
-    let lot_adjusted = checked_spread_arithmetic(quantity_adjusted * leg.lot_size as f64)?;
-    checked_spread_arithmetic(lot_adjusted * config.fees)
+fn leg_side_fee(money: &Money, leg: &MoneyLeg, premium: Decimal) -> Result<Decimal, EngineError> {
+    let quantity_adjusted = checked(money::mul(premium.abs(), leg.size))?;
+    let lot_adjusted = checked(money::mul(quantity_adjusted, leg.lot_size))?;
+    checked(money::mul(lot_adjusted, money.fees))
 }
 
 fn total_side_fees<'a>(
-    config: &SpreadConfig,
-    legs_and_premiums: impl IntoIterator<Item = (&'a LegConfig, f64)>,
-) -> Result<f64, EngineError> {
+    money: &Money,
+    legs_and_premiums: impl IntoIterator<Item = (&'a MoneyLeg, Decimal)>,
+) -> Result<Decimal, EngineError> {
     legs_and_premiums
         .into_iter()
-        .try_fold(0.0, |total, (leg, premium)| {
-            checked_spread_arithmetic(total + leg_side_fee(config, leg, premium)?)
+        .try_fold(Decimal::ZERO, |total, (leg, premium)| {
+            checked(money::add(total, leg_side_fee(money, leg, premium)?))
         })
 }
 
+/// Checks a run's inputs and reads its money as exact decimals.
+///
+/// The checks run in order: the configuration and the shape of the inputs,
+/// then each premium is finite and non-negative, then every figure fits a
+/// decimal, then no bar's arithmetic overflows.
 fn validate_inputs(
     config: &SpreadConfig,
     timestamps: &[i64],
     legs_premiums: &[Vec<f64>],
     entries: &[bool],
     exits: &[bool],
-) -> Result<(), EngineError> {
+) -> Result<CheckedSpread, EngineError> {
     validate_input_structure(config, timestamps, legs_premiums, entries, exits)?;
     validate_premiums_parallel(legs_premiums)?;
-    validate_spread_arithmetic(config, legs_premiums)?;
-    validate_cross_bar_arithmetic(config, legs_premiums, entries, exits)
+    let checked_inputs = CheckedSpread {
+        money: read_money(config)?,
+        premiums: read_premiums(legs_premiums)?,
+    };
+    validate_spread_arithmetic(&checked_inputs)?;
+    validate_cross_bar_arithmetic(&checked_inputs, entries, exits)?;
+    Ok(checked_inputs)
 }
 
 fn validate_input_structure(
@@ -566,47 +659,30 @@ fn validate_premiums_parallel(legs_premiums: &[Vec<f64>]) -> Result<(), EngineEr
     Ok(())
 }
 
-fn validate_spread_arithmetic(
-    config: &SpreadConfig,
-    legs_premiums: &[Vec<f64>],
-) -> Result<(), EngineError> {
+fn validate_spread_arithmetic(checked_inputs: &CheckedSpread) -> Result<(), EngineError> {
+    let money = &checked_inputs.money;
+    let legs_premiums = &checked_inputs.premiums;
+    let bar_fits = |bar_index: usize| -> Option<()> {
+        let mut net_premium = Decimal::ZERO;
+        let mut entry_fees = Decimal::ZERO;
+        for (leg, premiums) in money.legs.iter().zip(legs_premiums) {
+            let premium = premiums[bar_index];
+            let leg_value = money::mul(money::mul(premium, leg.quantity)?, leg.lot_size)?;
+            net_premium = money::add(net_premium, leg_value)?;
+            let fee = money::mul(
+                money::mul(money::mul(premium, leg.size)?, leg.lot_size)?,
+                money.fees,
+            )?;
+            entry_fees = money::add(entry_fees, fee)?;
+        }
+        money::sub(money.initial_capital, entry_fees).map(|_| ())
+    };
     let first_overflow = (0..legs_premiums[0].len())
         .into_par_iter()
-        .find_first(|&bar_index| {
-            let mut net_premium = 0.0;
-            let mut entry_fees = 0.0;
-            let mut exit_fees = 0.0;
-            for (leg, premiums) in config.legs.iter().zip(legs_premiums) {
-                let premium = premiums[bar_index];
-                let quantity_adjusted = premium * leg.quantity as f64;
-                let leg_value = quantity_adjusted * leg.lot_size as f64;
-                net_premium += leg_value;
-
-                let absolute_quantity_adjusted = premium * f64::from(leg.quantity.unsigned_abs());
-                let lot_adjusted = absolute_quantity_adjusted * leg.lot_size as f64;
-                let entry_fee = lot_adjusted * config.fees;
-                entry_fees += entry_fee;
-                exit_fees += entry_fee;
-
-                if !quantity_adjusted.is_finite()
-                    || !leg_value.is_finite()
-                    || !net_premium.is_finite()
-                    || !absolute_quantity_adjusted.is_finite()
-                    || !lot_adjusted.is_finite()
-                    || !entry_fee.is_finite()
-                    || !entry_fees.is_finite()
-                    || !exit_fees.is_finite()
-                {
-                    return true;
-                }
-            }
-            !(config.initial_capital - entry_fees).is_finite()
-        });
+        .find_first(|&bar_index| bar_fits(bar_index).is_none());
 
     if let Some(bar_index) = first_overflow {
-        return Err(invalid_spread_input(format!(
-            "spread arithmetic overflow at premium bar {bar_index}"
-        )));
+        return Err(overflow_at_bar(bar_index));
     }
     Ok(())
 }
@@ -617,39 +693,39 @@ fn overflow_at_bar(bar_index: usize) -> EngineError {
     ))
 }
 
-fn preflight_value(value: Result<f64, EngineError>, bar_index: usize) -> Result<f64, EngineError> {
+fn preflight_value<T>(value: Result<T, EngineError>, bar_index: usize) -> Result<T, EngineError> {
     value.map_err(|_| overflow_at_bar(bar_index))
 }
 
 fn preflight_position_pnl(
-    config: &SpreadConfig,
-    entry_premiums: &[f64],
-    legs_premiums: &[Vec<f64>],
+    money: &Money,
+    entry_premiums: &[Decimal],
+    legs_premiums: &[Vec<Decimal>],
     bar_index: usize,
-) -> Result<f64, EngineError> {
-    config
+) -> Result<Decimal, EngineError> {
+    money
         .legs
         .iter()
         .zip(entry_premiums)
         .zip(legs_premiums)
-        .try_fold(0.0, |total, ((leg, entry_premium), premiums)| {
+        .try_fold(Decimal::ZERO, |total, ((leg, entry_premium), premiums)| {
             let leg_pnl = preflight_value(
                 leg_unrealised_pnl(leg, *entry_premium, premiums[bar_index]),
                 bar_index,
             )?;
-            preflight_value(checked_spread_arithmetic(total + leg_pnl), bar_index)
+            preflight_value(checked(money::add(total, leg_pnl)), bar_index)
         })
 }
 
 fn preflight_side_fees(
-    config: &SpreadConfig,
-    legs_premiums: &[Vec<f64>],
+    money: &Money,
+    legs_premiums: &[Vec<Decimal>],
     bar_index: usize,
-) -> Result<f64, EngineError> {
+) -> Result<Decimal, EngineError> {
     preflight_value(
         total_side_fees(
-            config,
-            config
+            money,
+            money
                 .legs
                 .iter()
                 .zip(legs_premiums)
@@ -659,42 +735,42 @@ fn preflight_side_fees(
     )
 }
 
+/// Walks the run as the simulation will, so that a sum that does not fit a
+/// decimal is refused before any simulation in a batch starts. Returns are
+/// doubles worked from the money and cannot overflow: the largest decimal
+/// over the smallest positive one is about 8e56.
 fn validate_cross_bar_arithmetic(
-    config: &SpreadConfig,
-    legs_premiums: &[Vec<f64>],
+    checked_inputs: &CheckedSpread,
     entries: &[bool],
     exits: &[bool],
 ) -> Result<(), EngineError> {
-    let mut capital = config.initial_capital;
-    let mut prev_equity = capital;
-    let mut entry_premiums: Option<Vec<f64>> = None;
+    let money = &checked_inputs.money;
+    let legs_premiums = &checked_inputs.premiums;
+    let mut capital = money.initial_capital;
+    let mut entry_premiums: Option<Vec<Decimal>> = None;
 
     for bar_index in 0..entries.len() {
         let unrealised = match entry_premiums.as_deref() {
-            Some(entry) => preflight_position_pnl(config, entry, legs_premiums, bar_index)?,
-            None => 0.0,
+            Some(entry) => preflight_position_pnl(money, entry, legs_premiums, bar_index)?,
+            None => Decimal::ZERO,
         };
         let should_exit = entry_premiums.is_some()
             && (exits[bar_index]
-                || config.max_loss.is_some_and(|limit| unrealised < -limit)
-                || config
-                    .target_profit
-                    .is_some_and(|target| unrealised > target));
+                || breaches_max_loss(money, unrealised)
+                || reaches_target_profit(money, unrealised));
 
         if should_exit {
-            let exit_fees = preflight_side_fees(config, legs_premiums, bar_index)?;
-            let net_pnl =
-                preflight_value(checked_spread_arithmetic(unrealised - exit_fees), bar_index)?;
-            capital = preflight_value(checked_spread_arithmetic(capital + net_pnl), bar_index)?;
-            if prev_equity > 0.0 {
-                preflight_value(checked_spread_arithmetic(net_pnl / prev_equity), bar_index)?;
-            }
+            let exit_fees = preflight_side_fees(money, legs_premiums, bar_index)?;
+            let net_pnl = preflight_value(checked(money::sub(unrealised, exit_fees)), bar_index)?;
+            capital = preflight_value(checked(money::add(capital, net_pnl)), bar_index)?;
             entry_premiums = None;
         }
 
         if entry_premiums.is_none() && entries[bar_index] {
-            let entry_fees = preflight_side_fees(config, legs_premiums, bar_index)?;
-            capital = preflight_value(checked_spread_arithmetic(capital - entry_fees), bar_index)?;
+            let entry_fees = preflight_side_fees(money, legs_premiums, bar_index)?;
+            capital = preflight_value(checked(money::sub(capital, entry_fees)), bar_index)?;
+            // The net entry premium was checked for every bar by
+            // validate_spread_arithmetic.
             entry_premiums = Some(
                 legs_premiums
                     .iter()
@@ -704,26 +780,22 @@ fn validate_cross_bar_arithmetic(
         }
 
         let marked_pnl = match entry_premiums.as_deref() {
-            Some(entry) => preflight_position_pnl(config, entry, legs_premiums, bar_index)?,
-            None => 0.0,
+            Some(entry) => preflight_position_pnl(money, entry, legs_premiums, bar_index)?,
+            None => Decimal::ZERO,
         };
-        prev_equity = preflight_value(checked_spread_arithmetic(capital + marked_pnl), bar_index)?;
+        preflight_value(checked(money::add(capital, marked_pnl)), bar_index)?;
     }
 
     if let Some(entry) = entry_premiums.as_deref() {
         let final_bar = entries.len() - 1;
-        let gross_pnl = preflight_position_pnl(config, entry, legs_premiums, final_bar)?;
-        let exit_fees = preflight_side_fees(config, legs_premiums, final_bar)?;
-        let net_pnl = preflight_value(checked_spread_arithmetic(gross_pnl - exit_fees), final_bar)?;
-        capital = preflight_value(checked_spread_arithmetic(capital + net_pnl), final_bar)?;
-        preflight_value(
-            checked_spread_arithmetic(net_pnl / config.initial_capital),
-            final_bar,
-        )?;
+        let gross_pnl = preflight_position_pnl(money, entry, legs_premiums, final_bar)?;
+        let exit_fees = preflight_side_fees(money, legs_premiums, final_bar)?;
+        let net_pnl = preflight_value(checked(money::sub(gross_pnl, exit_fees)), final_bar)?;
+        capital = preflight_value(checked(money::add(capital, net_pnl)), final_bar)?;
     }
 
     preflight_value(
-        checked_spread_arithmetic(capital - config.initial_capital),
+        checked(money::sub(capital, money.initial_capital)),
         entries.len() - 1,
     )?;
     Ok(())
@@ -748,38 +820,39 @@ pub type RawSpreadBatchItem = (
     Vec<bool>,
     Vec<bool>,
 );
-fn validate_spread_batch(items: &[SpreadBatchItem]) -> Result<(), EngineError> {
-    for (backtest, timestamps, premiums, entries, exits) in items {
-        validate_inputs(&backtest.config, timestamps, premiums, entries, exits)?;
-    }
-    Ok(())
+
+/// A backtest with its timestamps, checked inputs and signals, ready to run.
+type CheckedBatchItem = (
+    SpreadBacktest,
+    Vec<i64>,
+    CheckedSpread,
+    Vec<bool>,
+    Vec<bool>,
+);
+
+fn check_spread_item(item: SpreadBatchItem) -> Result<CheckedBatchItem, EngineError> {
+    let (backtest, timestamps, premiums, entries, exits) = item;
+    let checked_inputs =
+        validate_inputs(&backtest.config, &timestamps, &premiums, &entries, &exits)?;
+    Ok((backtest, timestamps, checked_inputs, entries, exits))
 }
 
-fn execute_spread_batch(items: Vec<SpreadBatchItem>) -> Result<Vec<BacktestResult>, EngineError> {
+fn check_raw_item(item: RawSpreadBatchItem) -> Result<CheckedBatchItem, EngineError> {
+    let (name, config, timestamps, premiums, entries, exits) = item;
+    check_spread_item((
+        SpreadBacktest { name, config },
+        timestamps,
+        premiums,
+        entries,
+        exits,
+    ))
+}
+
+fn execute_batch(items: Vec<CheckedBatchItem>) -> Result<Vec<BacktestResult>, EngineError> {
     let results: Vec<_> = items
         .into_par_iter()
-        .map(|(backtest, timestamps, premiums, entries, exits)| {
-            backtest.simulate_inner(&timestamps, &premiums, &entries, &exits)
-        })
-        .collect();
-    results.into_iter().collect()
-}
-
-fn validate_raw_spread_batch(items: &[RawSpreadBatchItem]) -> Result<(), EngineError> {
-    for (_, config, timestamps, premiums, entries, exits) in items {
-        validate_inputs(config, timestamps, premiums, entries, exits)?;
-    }
-    Ok(())
-}
-
-fn execute_raw_spread_batch(
-    items: Vec<RawSpreadBatchItem>,
-) -> Result<Vec<BacktestResult>, EngineError> {
-    let results: Vec<_> = items
-        .into_par_iter()
-        .map(|(name, config, timestamps, premiums, entries, exits)| {
-            let backtest = SpreadBacktest { name, config };
-            backtest.simulate_inner(&timestamps, &premiums, &entries, &exits)
+        .map(|(backtest, timestamps, checked_inputs, entries, exits)| {
+            backtest.simulate_inner(&timestamps, &checked_inputs, &entries, &exits)
         })
         .collect();
     results.into_iter().collect()
@@ -793,6 +866,7 @@ fn execute_raw_spread_batch(
 ///
 /// # Example
 /// ```python
+/// from decimal import Decimal
 /// from tick_engine import run_spreads_batch, SpreadBacktest, SpreadConfig, LegConfig, OptionType
 ///
 /// config = SpreadConfig(initial_capital=1_000.0, fees=0.0)
@@ -800,11 +874,14 @@ fn execute_raw_spread_batch(
 /// backtest = SpreadBacktest("SHORT_CALL", config)
 /// items = [(backtest, [1, 2], [[10.0, 8.0]], [True, False], [False, True])]
 /// results = run_spreads_batch(items)
-/// assert results[0].total_pnl == 2.0
+/// assert results[0].total_pnl == Decimal("2")
 /// ```
 pub fn run_spreads_batch(items: Vec<SpreadBatchItem>) -> Result<Vec<BacktestResult>, EngineError> {
-    validate_spread_batch(&items)?;
-    execute_spread_batch(items)
+    let checked_items = items
+        .into_iter()
+        .map(check_spread_item)
+        .collect::<Result<Vec<_>, _>>()?;
+    execute_batch(checked_items)
 }
 
 /// Run `SpreadBacktest` items in parallel, validating each one as it is taken
@@ -822,13 +899,11 @@ pub fn run_spreads_batch_checked<E>(
 where
     E: From<EngineError>,
 {
-    let mut checked = Vec::new();
+    let mut checked_items = Vec::new();
     for item in items {
-        let item = item?;
-        validate_inputs(&item.0.config, &item.1, &item.2, &item.3, &item.4)?;
-        checked.push(item);
+        checked_items.push(check_spread_item(item?)?);
     }
-    Ok(execute_spread_batch(checked)?)
+    Ok(execute_batch(checked_items)?)
 }
 
 /// Run a batch of spread backtests supplied as raw parameter tuples.
@@ -838,8 +913,11 @@ where
 /// `(name, config, timestamps, legs_premiums, entries, exits)`.
 /// Invalid input returns `EngineError::InvalidSpreadInput`.
 pub fn run_batch(items: Vec<RawSpreadBatchItem>) -> Result<Vec<BacktestResult>, EngineError> {
-    validate_raw_spread_batch(&items)?;
-    execute_raw_spread_batch(items)
+    let checked_items = items
+        .into_iter()
+        .map(check_raw_item)
+        .collect::<Result<Vec<_>, _>>()?;
+    execute_batch(checked_items)
 }
 
 /// Run raw spread tuples in parallel, validating each one as it is taken from
@@ -852,13 +930,11 @@ pub fn run_batch_checked<E>(
 where
     E: From<EngineError>,
 {
-    let mut checked = Vec::new();
+    let mut checked_items = Vec::new();
     for item in items {
-        let item = item?;
-        validate_inputs(&item.1, &item.2, &item.3, &item.4, &item.5)?;
-        checked.push(item);
+        checked_items.push(check_raw_item(item?)?);
     }
-    Ok(execute_raw_spread_batch(checked)?)
+    Ok(execute_batch(checked_items)?)
 }
 
 // ---------------------------------------------------------------------------
@@ -943,6 +1019,14 @@ pub fn iron_condor_config(
 mod tests {
     use super::*;
 
+    fn d(text: &str) -> Decimal {
+        text.parse().expect("decimal")
+    }
+
+    fn ds(texts: &[&str]) -> Vec<Decimal> {
+        texts.iter().map(|text| d(text)).collect()
+    }
+
     fn make_ts(n: usize) -> Vec<i64> {
         (0..n as i64).collect()
     }
@@ -974,7 +1058,7 @@ mod tests {
         assert_eq!(result.strategy_name, "SHORT_STRADDLE");
         // Short straddle profits from theta: premiums fell → positive pnl
         assert!(
-            result.total_pnl > 0.0,
+            result.total_pnl > Decimal::ZERO,
             "expected positive pnl for short straddle with falling premiums"
         );
     }
@@ -1021,10 +1105,10 @@ mod tests {
 
         // Equality keeps the position open; the next bar crosses the limit.
         assert_eq!(result.total_trades, 1);
-        assert_eq!(result.total_pnl, -11.0);
+        assert_eq!(result.total_pnl, d("-11"));
         assert_eq!(
             result.equity_curve,
-            vec![100.0, 100.0, 90.0, 89.0, 89.0, 89.0]
+            ds(&["100", "100", "90", "89", "89", "89"])
         );
     }
 
@@ -1044,18 +1128,18 @@ mod tests {
             .unwrap();
 
         assert_eq!(result.total_trades, 1);
-        assert_eq!(result.total_pnl, 11.0);
+        assert_eq!(result.total_pnl, d("11"));
         assert_eq!(
             result.equity_curve,
-            vec![100.0, 100.0, 110.0, 111.0, 111.0, 111.0]
+            ds(&["100", "100", "110", "111", "111", "111"])
         );
     }
 
     #[test]
     fn test_absent_risk_limits_preserves_position_until_end() {
         for (premiums, expected_pnl) in [
-            (vec![20.0, 10.0, 9.0, 30.0], 10.0),
-            (vec![20.0, 30.0, 31.0, 5.0], -15.0),
+            (vec![20.0, 10.0, 9.0, 30.0], d("10")),
+            (vec![20.0, 30.0, 31.0, 5.0], d("-15")),
         ] {
             let mut cfg = SpreadConfig::new(100.0, 0.0, None, None);
             cfg.add_leg(LegConfig::new(OptionType::Call, 100.0, 1, 1));
@@ -1173,11 +1257,12 @@ mod tests {
     fn test_finite_leg_product_overflow_is_rejected() {
         let mut cfg = SpreadConfig::new(100_000.0, 0.0, None, None);
         cfg.add_leg(LegConfig::new(OptionType::Call, 19_800.0, 2, 1));
+        // 5e28 fits a decimal (the largest is about 7.9e28); twice it does not.
         let error = run_batch(vec![(
             "OVERFLOW".to_string(),
             cfg,
             vec![1, 2],
-            vec![vec![0.0, f64::MAX]],
+            vec![vec![0.0, 5e28]],
             vec![true, false],
             vec![false, true],
         )])
@@ -1187,11 +1272,34 @@ mod tests {
     }
 
     #[test]
+    fn test_premium_that_is_not_a_decimal_is_rejected() {
+        let mut cfg = SpreadConfig::new(100_000.0, 0.0, None, None);
+        cfg.add_leg(LegConfig::new(OptionType::Call, 19_800.0, 1, 1));
+        for premium in [f64::MAX, 1e-30] {
+            let error = run_batch(vec![(
+                "NOT_A_DECIMAL".to_string(),
+                cfg.clone(),
+                vec![1, 2],
+                vec![vec![0.0, premium]],
+                vec![true, false],
+                vec![false, true],
+            )])
+            .expect_err("a premium that does not fit a decimal was accepted");
+
+            assert_eq!(
+                error.to_string(),
+                "legs_premiums[0][1] must fit a decimal (at most 28 places)"
+            );
+        }
+    }
+
+    #[test]
     fn test_finite_leg_sum_overflow_is_rejected() {
         let mut cfg = SpreadConfig::new(100_000.0, 0.0, None, None);
         cfg.add_leg(LegConfig::new(OptionType::Call, 19_800.0, 1, 1));
         cfg.add_leg(LegConfig::new(OptionType::Put, 19_800.0, 1, 1));
-        let large_finite_premium = f64::MAX * 0.75;
+        // Each fits a decimal; the two together do not.
+        let large_finite_premium = 6e28;
 
         let error = run_batch(vec![(
             "OVERFLOW".to_string(),
@@ -1225,8 +1333,9 @@ mod tests {
             .expect("finite fee calculation should run");
 
         // Gross P&L is -12.0. Entry fee is 10 * 3 * 2 * 0.1 = 6.0;
-        // exit fee is 12 * 3 * 2 * 0.1 = 7.2.
-        assert!((result.total_pnl - -25.2).abs() < 1e-12);
+        // exit fee is 12 * 3 * 2 * 0.1 = 7.2. Exactly, with no float residue.
+        assert_eq!(result.total_pnl, d("-25.2"));
+        assert_eq!(result.equity_curve, ds(&["100", "94", "74.8", "74.8"]));
         assert_eq!(result.total_trades, 1);
     }
 
@@ -1235,7 +1344,8 @@ mod tests {
         let mut cfg = SpreadConfig::new(100.0, 0.0, None, None);
         cfg.add_leg(LegConfig::new(OptionType::Call, 100.0, 1, 1));
         cfg.add_leg(LegConfig::new(OptionType::Put, 100.0, -1, 1));
-        let large_finite_premium = f64::MAX * 0.75;
+        // Each fits a decimal; the position's P&L at bar 1 is twice one.
+        let large_finite_premium = 6e28;
         let timestamps = vec![1, 2];
         let premiums = vec![
             vec![0.0, large_finite_premium],
@@ -1254,7 +1364,10 @@ mod tests {
     }
 
     #[test]
-    fn test_force_close_return_overflow_is_rejected_by_preflight() {
+    fn test_capital_too_small_for_a_decimal_is_rejected() {
+        // A return used to overflow a double when the capital was 1e-300.
+        // That capital is not a decimal, so it is refused up front; a return
+        // worked from decimals cannot overflow.
         let mut cfg = SpreadConfig::new(1e-300, 1.0, None, None);
         cfg.add_leg(LegConfig::new(OptionType::Call, 100.0, 1, 100));
         let timestamps = vec![1, 2];
@@ -1263,12 +1376,32 @@ mod tests {
         let exits = vec![false, false];
 
         let error = validate_inputs(&cfg, &timestamps, &premiums, &entries, &exits)
-            .expect_err("force-close return overflow escaped preflight");
+            .expect_err("a capital that is not a decimal was accepted");
 
         assert_eq!(
             error.to_string(),
-            "spread arithmetic overflow at premium bar 1"
+            "initial_capital must fit a decimal (at most 28 places)"
         );
+    }
+
+    #[test]
+    fn test_tiny_capital_runs_with_finite_returns() {
+        let mut cfg = SpreadConfig::new(1e-10, 1.0, None, None);
+        cfg.add_leg(LegConfig::new(OptionType::Call, 100.0, 1, 100));
+
+        let result = SpreadBacktest::new("TINY".to_string(), cfg)
+            .run(
+                vec![1, 2],
+                vec![vec![1e7, 1e7]],
+                vec![true, false],
+                vec![false; 2],
+            )
+            .expect("a run on the smallest decimal capital");
+
+        // Fees of 1e9 a side on 1e-10 of capital.
+        assert_eq!(result.total_pnl, d("-2000000000"));
+        assert!(result.sharpe_ratio.is_finite() || result.sharpe_ratio.is_nan());
+        assert!(result.max_drawdown.is_finite());
     }
 
     #[test]
