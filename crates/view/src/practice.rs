@@ -11,14 +11,13 @@
 //!
 //! The Practice account is the engine's sandbox, read through
 //! [`PracticeFunds`], [`PracticePositions`] and [`PracticeOrders`]. Money
-//! arrives as floats; each amount is read exactly into a decimal before it
-//! is added or shown, and shown in rupees with Indian grouping. Times are
+//! arrives as floats and is read exactly into a decimal on arrival, before
+//! it is added or shown, and shown in rupees with Indian grouping. Times are
 //! shown in IST.
 
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::Mode;
 use flinttrade_core::ist::IstDateTime;
-use flinttrade_core::journal::money;
 use flinttrade_core::orders::status::OrderStatus;
 
 use crate::en_in;
@@ -131,12 +130,6 @@ pub fn check(
     }
 }
 
-/// An amount the engine sent as a float, exactly; zero when it is not a
-/// finite number that fits.
-fn exact(value: f64) -> Decimal {
-    money::exact(value).unwrap_or_default()
-}
-
 /// The tone of a P&L: good above zero, bad below, plain at zero (to the
 /// paisa).
 fn pnl_tone(value: Decimal) -> Tone {
@@ -155,12 +148,8 @@ fn pnl_tone(value: Decimal) -> Tone {
 /// paisa.
 #[must_use]
 pub fn mtm(funds: &PracticeFunds, positions: &PracticePositions) -> Decimal {
-    let open: Decimal = positions
-        .positions
-        .iter()
-        .map(|p| exact(p.unrealised_pnl))
-        .sum();
-    (exact(funds.realized_pnl) + open).round_dp(2)
+    let open: Decimal = positions.positions.iter().map(|p| p.unrealised_pnl).sum();
+    (funds.realized_pnl + open).round_dp(2)
 }
 
 /// One labelled figure.
@@ -177,12 +166,8 @@ pub struct Figure {
 /// The Practice account's figures, as the safety widget lists them.
 #[must_use]
 pub fn figures(funds: &PracticeFunds, positions: &PracticePositions) -> Vec<Figure> {
-    let open: Decimal = positions
-        .positions
-        .iter()
-        .map(|p| exact(p.unrealised_pnl))
-        .sum();
-    let booked = exact(funds.realized_pnl);
+    let open: Decimal = positions.positions.iter().map(|p| p.unrealised_pnl).sum();
+    let booked = funds.realized_pnl;
     let total = mtm(funds, positions);
     let plain = |label, value: Decimal| Figure {
         label,
@@ -195,8 +180,8 @@ pub fn figures(funds: &PracticeFunds, positions: &PracticePositions) -> Vec<Figu
         tone: pnl_tone(value),
     };
     vec![
-        plain(w::AVAILABLE, exact(funds.available_balance)),
-        plain(w::USED_MARGIN, exact(funds.used_margin)),
+        plain(w::AVAILABLE, funds.available_balance),
+        plain(w::USED_MARGIN, funds.used_margin),
         pnl(w::BOOKED, booked),
         pnl(w::OPEN, open),
         pnl(w::MTM, total),
@@ -242,7 +227,7 @@ pub struct PositionRow {
 }
 
 fn position_row(p: &PracticePosition) -> PositionRow {
-    let open = exact(p.unrealised_pnl);
+    let open = p.unrealised_pnl;
     let note = if p.expired == Some(true) {
         Some(w::EXPIRED)
     } else if p.restored {
@@ -255,8 +240,8 @@ fn position_row(p: &PracticePosition) -> PositionRow {
         exchange: p.exchange.trim().to_uppercase(),
         product: p.product.trim().to_uppercase(),
         net: en_in::quantity(p.net_qty),
-        average: en_in::rupees(exact(p.avg_price), 2),
-        realised: en_in::signed(exact(p.realised_pnl), 2),
+        average: en_in::rupees(p.avg_price, 2),
+        realised: en_in::signed(p.realised_pnl, 2),
         open: en_in::signed(open, 2),
         tone: pnl_tone(open),
         note,
@@ -301,7 +286,7 @@ fn order_row(o: &PracticeOrder) -> OrderRow {
         _ => Tone::Plain,
     };
     let order_type = o.order_type.trim().to_uppercase();
-    let limit = exact(o.price);
+    let limit = o.price;
     let price = if order_type == w::MARKET || limit.is_zero() {
         w::MARKET.to_owned()
     } else {
@@ -309,7 +294,6 @@ fn order_row(o: &PracticeOrder) -> OrderRow {
     };
     let filled_at = o
         .avg_fill_px
-        .map(exact)
         .filter(|p| p.is_sign_positive() && !p.is_zero())
         .map(|p| en_in::rupees(p, 2));
     OrderRow {
