@@ -184,14 +184,14 @@ Prices stay `f64` here because they only ever become ratios for the model; nothi
 ## Checks
 
 ```bash
-cargo xtask check    # what CI runs: fmt, clippy, tests, cargo-deny, cargo-audit
+cargo xtask check    # what CI runs: fmt, clippy, tests, cargo-deny
 cargo xtask lint     # fmt --check and clippy only
 cargo xtask test     # cargo-nextest
 cargo xtask fmt      # format everything
 cargo xtask wasm     # build flinttrade-core and flinttrade-view for WebAssembly (run `rustup target add wasm32-unknown-unknown` once first)
 ```
 
-`cargo xtask check` needs `cargo-nextest`, `cargo-deny` and `cargo-audit` installed. CI runs the `rust-workspace` job in `test.yml` on any change under `crates/`, `apps/` or `xtask/`, and `supply-chain.yml` runs cargo-audit for the workspace with the reviewed allowlist in `supply-chain/cargo-audit-allowlist.yml`.
+`cargo xtask check` needs `cargo-nextest` and `cargo-deny` installed. CI runs the `rust-workspace` job in `test.yml` on any change under `crates/`, `apps/` or `xtask/`, and `supply-chain.yml` runs cargo-deny's advisory check for the workspace on every pull request, because advisories arrive without any change to the code. cargo-deny is the only Rust advisory check. That run uses `supply-chain/cargo-deny-advisories.toml`, which fails on every vulnerability, yanked crate, and unmaintained or unsound warning anywhere in the dependency graph; each entry in its ignore list carries a reason and an expiry date, and an entry that no longer matches fails too. `deny.toml`, shared with the desk and the desk spike, fails on those warnings for direct dependencies only. The one entry is chrono's unmaintained warning (RUSTSEC-2026-0543), allowed until 31 Mar 2027.
 
 ## Python extensions
 
