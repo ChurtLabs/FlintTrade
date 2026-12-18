@@ -141,8 +141,8 @@ function App() {
   };
 
   const socket = new WebSocket("ws://127.0.0.1:7311/chain");
-  socket.onmessage = (event: { data: string }) => {
-    const message = JSON.parse(event.data);
+  socket.onmessage = (event) => {
+    const message = JSON.parse(String(event.data));
     if (message.done) {
       console.log("done");
       socket.close();

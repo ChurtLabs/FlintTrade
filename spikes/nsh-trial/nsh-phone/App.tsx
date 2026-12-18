@@ -50,8 +50,8 @@ function App() {
   socket.onopen = () => status.set("Live");
   socket.onclose = () => status.set("Disconnected");
   socket.onerror = () => status.set("Cannot reach the engine");
-  socket.onmessage = (event: { data: string }) => {
-    const message = JSON.parse(event.data);
+  socket.onmessage = (event) => {
+    const message = JSON.parse(String(event.data));
     if (!message.done) book.set(message as Book);
   };
 

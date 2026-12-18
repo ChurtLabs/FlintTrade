@@ -153,14 +153,14 @@ jobs:
         run: |
           $nsh = Get-ChildItem "$env:RUNNER_TEMP/nsh-out" -Recurse -Filter *.exe | Select-Object -First 1
           spikes/nsh-trial/bench/run-windows.ps1 -Name gpui-chain-windows -Exe spikes/nsh-trial/gpui-chain/target/release/nsh-trial-gpui-chain.exe
-          spikes/nsh-trial/bench/run-windows.ps1 -Name nsh-chain-windows -Exe $nsh.FullName -Env @{ NSH_FPS = "1"; RUST_LOG = "nsh::fps=info,nsh::startup=info,js=info" }
+          spikes/nsh-trial/bench/run-windows.ps1 -Name nsh-chain-windows -Exe $nsh.FullName -Env @{ NSH_FPS = "1"; RUST_LOG = "nsh::fps=info,nsh::startup=info,js=info" } -AppLog "$env:APPDATA\in.flinttrade.trial.nsh-chain\logs\app.log"
       - name: Sum up
         run: |
           cd spikes/nsh-trial/bench
           for n in gpui-chain-windows nsh-chain-windows; do
             args=$(python -c "import json,sys; d=json.load(open(sys.argv[1], encoding='utf-8-sig')); print('--startup-ms', round(d['window_shown_ms'] or 0), '--peak-mb', d['peak_working_set_mb'], '--size-mb', d['size_mb'])" "out/$n.json")
-            python summarize.py "$n" "out/$n.log" $args | tee "out/$n.md" >> "$GITHUB_STEP_SUMMARY"
-            cat "out/$n.json" >> "$GITHUB_STEP_SUMMARY"
+            python summarize.py "$n" "out/$n.log" $args | tee "out/$n.md" | tee -a "$GITHUB_STEP_SUMMARY"
+            cat "out/$n.json" | tee -a "$GITHUB_STEP_SUMMARY"
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -219,7 +219,7 @@ jobs:
             echo '```'
             find "$RUNNER_TEMP/out" -type f \( -name "*.apk" -o -name "*.aab" \) -exec ls -l {} \; || true
             echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -271,7 +271,7 @@ jobs:
             echo '```'
             du -sh "$RUNNER_TEMP"/out/*/* 2>/dev/null || true
             echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
