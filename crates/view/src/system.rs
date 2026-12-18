@@ -504,10 +504,8 @@ fn audit_row(event: &AuditEvent) -> AuditRow {
             order.push(quantity);
         }
         order.push(event.symbol.clone());
-        if event.price > 0.0
-            && let Some(price) = Decimal::from_f64(event.price)
-        {
-            order.push(format!("{} {}", w::AT, en_in::rupees(price, 2)));
+        if event.price > Decimal::ZERO {
+            order.push(format!("{} {}", w::AT, en_in::rupees(event.price, 2)));
         }
         parts.push(order.join(" "));
     }

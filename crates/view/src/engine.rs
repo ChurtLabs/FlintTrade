@@ -12,10 +12,11 @@
 //! The answers are read, never trusted: every field the engine may leave
 //! out is optional, an unknown status reads as [`Condition::Unknown`], and
 //! fields this crate does not know are ignored. Measurements (gigabytes,
-//! percentages, milliseconds) are `f64`, as the engine sends them. The one
-//! place money arrives as a float is the trade journal ([`JournalFill`]):
-//! each amount is read exactly into a decimal before any sum, through
-//! [`flinttrade_core::journal::review::Fill::read`].
+//! percentages, milliseconds) are `f64`, as the engine sends them. Money
+//! (rupees and prices: [`JournalFill`], [`AuditEvent`] and the Practice
+//! account's funds, positions and orders) arrives as floats too, but is read
+//! exactly into a [`Decimal`] on arrival through its shortest text
+//! ([`flinttrade_core::journal::money::wire`]), so no float reaches a sum.
 //!
 //! The data routes ([`TickStatus`], [`StoreSummary`], [`DatasetCatalogue`])
 //! read what the engine keeps; the catalogue's scope, which names the
@@ -49,6 +50,7 @@
 
 use std::collections::BTreeMap;
 
+use flinttrade_core::Decimal;
 use serde::{Deserialize, Serialize};
 
 /// The routes a client reads, as paths on the engine's address.
@@ -709,8 +711,8 @@ pub struct AuditEvent {
     #[serde(default)]
     pub quantity: f64,
     /// Price, on an order; 0 otherwise.
-    #[serde(default)]
-    pub price: f64,
+    #[serde(default, with = "flinttrade_core::journal::money::wire")]
+    pub price: Decimal,
     /// The safety layer, on a check.
     #[serde(default)]
     pub layer: String,
@@ -731,8 +733,8 @@ pub struct JournalPage {
     pub total: u64,
 }
 
-/// One fill the engine journalled. Amounts are floats on the wire; the
-/// review reads each exactly ([`flinttrade_core::journal::review::Fill`]).
+/// One fill the engine journalled. Amounts are floats on the wire, read
+/// exactly into decimals on arrival.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JournalFill {
     /// When it filled: ISO 8601, UTC with no offset, as the trade store
@@ -750,7 +752,8 @@ pub struct JournalFill {
     /// Units.
     pub quantity: i64,
     /// The fill price.
-    pub price: f64,
+    #[serde(with = "flinttrade_core::journal::money::wire")]
+    pub price: Decimal,
     /// The product (MIS, NRML, CNC).
     #[serde(default)]
     pub product: Option<String>,
@@ -758,20 +761,20 @@ pub struct JournalFill {
     #[serde(default)]
     pub strategy: Option<String>,
     /// The entry price, on a closing leg.
-    #[serde(default)]
-    pub entry_price: Option<f64>,
+    #[serde(default, with = "flinttrade_core::journal::money::wire::option")]
+    pub entry_price: Option<Decimal>,
     /// The exit price, on a closing leg.
-    #[serde(default)]
-    pub exit_price: Option<f64>,
+    #[serde(default, with = "flinttrade_core::journal::money::wire::option")]
+    pub exit_price: Option<Decimal>,
     /// The realised P&L, on a closing leg.
-    #[serde(default)]
-    pub pnl: Option<f64>,
+    #[serde(default, with = "flinttrade_core::journal::money::wire::option")]
+    pub pnl: Option<Decimal>,
     /// Slippage, when measured.
-    #[serde(default)]
-    pub slippage: Option<f64>,
+    #[serde(default, with = "flinttrade_core::journal::money::wire::option")]
+    pub slippage: Option<Decimal>,
     /// Charges.
-    #[serde(default)]
-    pub fees: Option<f64>,
+    #[serde(default, with = "flinttrade_core::journal::money::wire::option")]
+    pub fees: Option<Decimal>,
 }
 
 impl JournalFill {
@@ -1539,28 +1542,36 @@ pub struct PracticeFundsAnswer {
     pub funds: PracticeFunds,
 }
 
-/// The Practice account's funds, in rupees. Floats on the wire; a client
-/// reads each exactly into a decimal before it shows or adds one.
+/// The Practice account's funds, in rupees. Floats on the wire, read
+/// exactly into decimals on arrival.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PracticeFunds {
     /// The capital the account started with.
-    pub starting_capital: f64,
+    #[serde(with = "flinttrade_core::journal::money::wire")]
+    pub starting_capital: Decimal,
     /// Margin blocked by open positions and pending orders.
-    pub used_margin: f64,
+    #[serde(with = "flinttrade_core::journal::money::wire")]
+    pub used_margin: Decimal,
     /// Realised P&L since the account was last reset.
-    pub realized_pnl: f64,
+    #[serde(with = "flinttrade_core::journal::money::wire")]
+    pub realized_pnl: Decimal,
     /// Capital left after blocked margin.
-    pub available_balance: f64,
+    #[serde(with = "flinttrade_core::journal::money::wire")]
+    pub available_balance: Decimal,
     /// The ledger: starting capital plus realised P&L.
-    pub current_balance: f64,
+    #[serde(with = "flinttrade_core::journal::money::wire")]
+    pub current_balance: Decimal,
     /// The ledger with open option premium and equity applied.
-    pub ledger_balance: f64,
+    #[serde(with = "flinttrade_core::journal::money::wire")]
+    pub ledger_balance: Decimal,
     /// Whether futures MTM is settled into the ledger (never, in Practice).
     pub futures_mtm_in_ledger: bool,
     /// Charges estimated on the Practice fills.
-    pub estimated_charges: f64,
+    #[serde(with = "flinttrade_core::journal::money::wire")]
+    pub estimated_charges: Decimal,
     /// The ledger with open P&L added.
-    pub total_equity: f64,
+    #[serde(with = "flinttrade_core::journal::money::wire")]
+    pub total_equity: Decimal,
 }
 
 /// [`route::PRACTICE_POSITIONS`]'s data.
@@ -1583,11 +1594,14 @@ pub struct PracticePosition {
     /// Units held: positive long, negative short.
     pub net_qty: i64,
     /// The average price of the open units.
-    pub avg_price: f64,
+    #[serde(with = "flinttrade_core::journal::money::wire")]
+    pub avg_price: Decimal,
     /// P&L booked on this contract.
-    pub realised_pnl: f64,
+    #[serde(with = "flinttrade_core::journal::money::wire")]
+    pub realised_pnl: Decimal,
     /// P&L on the open units at the last mark.
-    pub unrealised_pnl: f64,
+    #[serde(with = "flinttrade_core::journal::money::wire")]
+    pub unrealised_pnl: Decimal,
     /// When it last changed (RFC 3339, UTC).
     pub updated_at: String,
     /// Whether it came back from a Practice backup.
@@ -1620,7 +1634,8 @@ pub struct PracticeOrder {
     /// Units ordered.
     pub quantity: i64,
     /// The limit price; 0 for a market order.
-    pub price: f64,
+    #[serde(with = "flinttrade_core::journal::money::wire")]
+    pub price: Decimal,
     /// MARKET, LIMIT, SL or SL-M.
     pub order_type: String,
     /// The product.
@@ -1631,8 +1646,12 @@ pub struct PracticeOrder {
     #[serde(default)]
     pub filled_qty: i64,
     /// The average fill price, once filled.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub avg_fill_px: Option<f64>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "flinttrade_core::journal::money::wire::option"
+    )]
+    pub avg_fill_px: Option<Decimal>,
     /// When it was placed (RFC 3339, UTC).
     pub created_at: String,
 }
