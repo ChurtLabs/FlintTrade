@@ -30,8 +30,9 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::client::{AnswerError, Request, Route, read};
+use crate::install::System;
 use crate::key::{Access, ApiKey, KeyRefused};
-use crate::launch::{LaunchCommand, StudioAddress};
+use crate::launch::{LaunchCommand, StudioAddress, unsloth_command};
 
 /// The desktop secret's file name, under `<home>/auth/`.
 pub const SECRET_FILE: &str = ".desktop_secret";
@@ -53,12 +54,8 @@ pub fn secret_path(home: &Path) -> PathBuf {
 /// (Studio's hidden `provision-desktop-auth`). It replaces any secret
 /// written before, so the runner runs it only when the file is missing.
 #[must_use]
-pub fn provision_command(home: &Path) -> LaunchCommand {
-    LaunchCommand {
-        program: home.join("bin").join("unsloth"),
-        args: vec!["studio".to_owned(), "provision-desktop-auth".to_owned()],
-        env: vec![("UNSLOTH_STUDIO_HOME", home.to_string_lossy().into_owned())],
-    }
+pub fn provision_command(home: &Path, system: System) -> LaunchCommand {
+    unsloth_command(home, system, &["studio", "provision-desktop-auth"])
 }
 
 fn wipe(text: &mut String) {
@@ -430,13 +427,20 @@ mod tests {
             secret_path(home),
             Path::new("/w/studio/home/auth/.desktop_secret")
         );
-        let command = provision_command(home);
+        let command = provision_command(home, System::Linux);
         assert_eq!(command.program, Path::new("/w/studio/home/bin/unsloth"));
         assert_eq!(command.args, ["studio", "provision-desktop-auth"]);
         assert_eq!(
             command.env,
             [("UNSLOTH_STUDIO_HOME", "/w/studio/home".to_owned())]
         );
+        let windows = provision_command(home, System::Windows);
+        assert_eq!(
+            windows.program,
+            Path::new("/w/studio/home/unsloth_studio/Scripts/python.exe")
+        );
+        assert_eq!(windows.args[4..], ["studio", "provision-desktop-auth"]);
+        assert_eq!(windows.cwd, home);
     }
 
     #[test]
