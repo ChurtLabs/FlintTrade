@@ -37,6 +37,14 @@ allow = [
     "Zlib",
 ]
 
+# Mozilla's list of trusted certificate authorities, as data. Only NSH's
+# test harness (nsh-testing, a dev-dependency of the desk's screens crate)
+# brings these in, through nsh-core's loader; the desk itself ships neither.
+exceptions = [
+    { crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] },
+    { crate = "webpki-root-certs", allow = ["CDLA-Permissive-2.0"] },
+]
+
 [licenses.private]
 ignore = true
 

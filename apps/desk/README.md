@@ -714,7 +714,11 @@ point), and the payoff and the strategy builder show them per position
   Only the nearest expiry trades in Demo, so open interest and the day's
   change show there, and the later ones are for looking and for payoffs.
   Clicking a price adds a buy (or, with **Click sells**, a sell) leg to the
-  basket. The view, the Greeks toggle, the OI unit, the strikes and the
+  basket. The **Table** view is an NSH screen (`flinttrade-screens`)
+  running inside the panel through `nsh-platform-gpui`: the desk sends it
+  the worded table and its own colours whenever either changes, and a click
+  on a price comes back to the desk, which adds the leg. The screen declares
+  that one post and may make no other. The view, the Greeks toggle, the OI unit, the strikes and the
   expiry are saved with the layout.
 - **Basket.** Each leg's side, CE, PE or FUT, strike, expiry and lots can be
   changed in place, with a multiplier for every leg and the net premium as
@@ -968,6 +972,7 @@ reports Metal and shows no notice.
 Cargo.toml          the desk's own workspace and lock, outside the root workspace
 rust-toolchain.toml Rust 1.100.1, as at the root
 ui/                 flinttrade-ui: reusable widgets (chart, option chain, line and bar plots, chip, Buy and Sell buttons), no app state
+screens/            flinttrade-screens: NSH screens the desk shows inside its panels (the option chain's table), drawn by NSH 0.10.1
 desk/               flinttrade-desk: the app (window, top bar, dock, layouts, widgets, Demo feed, order function, hotkeys, sounds, notices)
 ```
 
@@ -1035,7 +1040,11 @@ videos file, an entry that is not a video is dropped and the rest kept.
 
 ## Tests
 
-`cargo test` covers what does not need a window: the feed's determinism for a
+`cargo test` covers what does not need a window: the option chain's NSH
+screen run headless (it shows the strikes, figures and headings it is sent,
+and a click on a price posts that row and option to the desk), every NSH
+crate pinned at 0.10.1 in the lock, the table the desk sends holding every
+strike and figure of its chain, the feed's determinism for a
 seed, the option chain's pricing, the made-up open interest (the same for a
 seed, its shape, its drift through the day, carried or started afresh) and
 depth (the same for a seed, prices on the tick step either side of the last
