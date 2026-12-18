@@ -9,14 +9,20 @@
 //! Python needs: constructors with defaults, attribute access, strict numeric
 //! argument checks and `__repr__`. The simulation itself stays in the engine.
 //!
+//! Money (prices, fills, premiums, commissions, P&L, capital, equity) reaches
+//! Python as `decimal.Decimal`; money arguments take an `int`, `Decimal`,
+//! `str` or `float` (read through its shortest text). Bars and premium
+//! series are still lists of floats, each read the same way. Ratios, Greeks
+//! and quantities are floats.
+//!
 //! # Example (Python)
 //! ```python
 //! from tick_engine import TickSimulator
 //!
-//! sim = TickSimulator(initial_capital=100_000, slippage_pct=0.001, commission=20.0)
+//! sim = TickSimulator(initial_capital=100_000, slippage_pct="0.001", commission=20, tick_size="0.05")
 //! bars = [[t, o, h, l, c, v], ...]   # [timestamp, open, high, low, close, volume]
 //! result = sim.run_ema_crossover(bars, fast_period=9, slow_period=21)
-//! print(result)
+//! print(result.total_pnl)   # decimal.Decimal: money is exact
 //!
 //! from tick_engine import SessionTracker, SessionConfig
 //! tracker = SessionTracker(SessionConfig())
@@ -29,6 +35,7 @@
 use flinttrade_backtest::EngineError;
 use pyo3::prelude::*;
 
+mod money;
 mod monte_carlo;
 mod options;
 mod pairs;

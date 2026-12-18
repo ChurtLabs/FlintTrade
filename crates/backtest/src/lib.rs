@@ -3,6 +3,9 @@
 //! Plain Rust with no Python dependency. `flinttrade-backtest-py` wraps it as
 //! the `tick_engine` Python module. Provides:
 //! - Bar-by-bar simulation with configurable slippage, commission, lot size
+//!   and tick size
+//! - Money (prices, fills, charges, P&L, equity) as exact decimals
+//!   ([`money`]); ratios and option maths stay `f64`
 //! - Built-in EMA crossover strategy
 //! - Pairs trading with OLS cointegration signal
 //! - Options strategy (straddle / strangle) with Black-Scholes Greeks
@@ -21,18 +24,23 @@
 //! # Example
 //! ```
 //! use flinttrade_backtest::TickSimulator;
+//! use flinttrade_core::Decimal;
 //!
-//! let sim = TickSimulator::new(100_000.0, 0.001, 20.0, 1.0);
+//! let sim = TickSimulator::default();
 //! let bars = [
 //!     [1.0, 100.0, 101.0, 99.0, 100.5, 10.0],
 //!     [2.0, 101.0, 102.0, 100.0, 101.5, 10.0],
 //! ];
 //! let result = sim.run(&bars, &[1, 0]).unwrap();
 //! assert_eq!(result.total_trades, 1);
+//! // Bought at 101 × 1.001 = 101.101, closed at 101.5, two commissions of 20.
+//! assert_eq!(result.trades[0].entry_price, "101.101".parse::<Decimal>().unwrap());
+//! assert_eq!(result.total_pnl, "-39.601".parse::<Decimal>().unwrap());
 //! ```
 
 pub mod errors;
 pub mod metrics;
+pub mod money;
 pub mod monte_carlo;
 pub mod session;
 pub mod simulator;
@@ -40,6 +48,8 @@ pub mod strategies;
 pub mod types;
 
 pub use errors::EngineError;
+/// The engine's money type, re-exported for its bindings.
+pub use flinttrade_core::Decimal;
 pub use session::{SessionConfig, SessionState, SessionTracker, nse_cash_phase_on};
 pub use simulator::{Bar, SimulationResult, TickSimulator, Trade};
 pub use strategies::{

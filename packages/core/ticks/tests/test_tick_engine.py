@@ -11,6 +11,8 @@ Tests cover:
 from __future__ import annotations
 
 import math
+from decimal import Decimal
+
 import pytest
 
 # The extension is a required part of FlintTrade: `uv sync` builds it, and a
@@ -127,7 +129,8 @@ class TestBasicSimulation:
         signals = [1, 0, 0, -1, 0]
         r1 = sim1.run(bars, signals)
         r10 = sim10.run(bars, signals)
-        assert r10.total_pnl == pytest.approx(r1.total_pnl * 10.0)
+        # Money is exact, so ten lots make exactly ten times the P&L.
+        assert r10.total_pnl == r1.total_pnl * 10
 
 
 # ---------------------------------------------------------------------------
@@ -294,3 +297,80 @@ class TestDataClasses:
         assert t.entry_price == pytest.approx(105.0)
         assert t.exit_price == pytest.approx(115.0)
         assert t.pnl == pytest.approx(10.0)
+
+
+class TestExactMoney:
+    """Money is a ``decimal.Decimal``: no float residue in fills or P&L."""
+
+    BARS = [
+        [0, 100.0, 101.0, 99.0, 100.0, 1000.0],
+        [60, 100.1, 101.0, 99.0, 100.2, 1000.0],  # entry fill at 100.1
+        [120, 100.2, 101.0, 99.0, 100.3, 1000.0],  # exit fill at 100.2
+        [180, 100.3, 101.0, 99.0, 100.3, 1000.0],
+    ]
+
+    def test_money_comes_back_as_decimal(self) -> None:
+        result = TickSimulator(slippage_pct=0, commission=0).run(self.BARS, [1, -1, 0, 0])
+        trade = result.trades[0]
+        for value in (result.total_pnl, trade.entry_price, trade.exit_price, trade.pnl, *result.equity_curve):
+            assert isinstance(value, Decimal)
+        assert isinstance(result.sharpe_ratio, float)
+        assert isinstance(trade.qty, float)
+
+    def test_a_tenth_is_a_tenth(self) -> None:
+        # In floats 100.2 - 100.1 is 0.10000000000000853.
+        result = TickSimulator(slippage_pct=0, commission=0).run(self.BARS, [1, 0, 0, 0])
+        trade = result.trades[0]
+        assert trade.entry_price == Decimal("100.1")
+        assert result.total_pnl == Decimal("0.2")
+        assert result.equity_curve[-1] == Decimal("100000.2")
+
+    def test_slippage_and_commission_add_up_exactly(self) -> None:
+        sim = TickSimulator(initial_capital=100_000, slippage_pct="0.001", commission=20)
+        result = sim.run(self.BARS, [1, -1, 0, 0])
+        trade = result.trades[0]
+        assert trade.entry_price == Decimal("100.1") * Decimal("1.001")
+        assert trade.exit_price == Decimal("100.2") * Decimal("0.999")
+        assert trade.pnl == trade.exit_price - trade.entry_price
+        assert result.total_pnl == trade.pnl - 40
+
+    def test_tick_size_rounds_fills_against_the_trader(self) -> None:
+        sim = TickSimulator(slippage_pct="0.001", commission=0, tick_size="0.05")
+        result = sim.run(self.BARS, [1, -1, 0, 0])
+        trade = result.trades[0]
+        # A buy at 100.1 × 1.001 = 100.2001 rounds up to 100.25; a sell at
+        # 100.2 × 0.999 = 100.0998 rounds down to 100.05.
+        assert trade.entry_price == Decimal("100.25")
+        assert trade.exit_price == Decimal("100.05")
+        assert "tick=0.05" in repr(sim)
+
+    @pytest.mark.parametrize("value", [100_000, 100_000.0, "100000", Decimal("100000")])
+    def test_money_arguments_take_int_float_str_or_decimal(self, value: object) -> None:
+        result = TickSimulator(initial_capital=value, slippage_pct=0, commission=0).run(self.BARS, [0, 0, 0, 0])
+        assert result.equity_curve[0] == Decimal(100_000)
+
+    def test_a_float_argument_is_read_through_its_shortest_text(self) -> None:
+        sim = TickSimulator(slippage_pct=0, commission=0.1, lot_size=1.0)
+        result = sim.run(self.BARS, [1, -1, 0, 0])
+        assert result.total_pnl == Decimal("0.1") - Decimal("0.2")
+
+    @pytest.mark.parametrize(
+        ("kwargs", "error"),
+        [
+            ({"commission": True}, TypeError),
+            ({"commission": float("nan")}, ValueError),
+            ({"initial_capital": "1e30"}, ValueError),
+            ({"slippage_pct": "abc"}, ValueError),
+            ({"tick_size": 0}, ValueError),
+            ({"tick_size": "-0.05"}, ValueError),
+        ],
+    )
+    def test_bad_money_arguments_are_refused(self, kwargs: dict[str, object], error: type[Exception]) -> None:
+        with pytest.raises(error):
+            TickSimulator(**kwargs)
+
+    def test_a_nan_price_is_refused(self) -> None:
+        bars = [list(bar) for bar in self.BARS]
+        bars[2][1] = float("nan")
+        with pytest.raises(ValueError, match=r"bars\[2\] open must be a finite number"):
+            TickSimulator().run(bars, [1, 0, 0, 0])

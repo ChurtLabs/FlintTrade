@@ -17,10 +17,20 @@ here so the whole compiled surface is importable from Python rather than only
 the four core simulator types; the remaining surfaces (options, spreads, pairs,
 Monte Carlo, session tracking) are still awaiting consumers.
 
+Money
+-----
+Money is exact. Fills, premiums, fees, P&L, capital and equity come back as
+``decimal.Decimal``; money arguments take an ``int``, ``Decimal``, ``str`` or
+``float`` (a float is read through its shortest text, so ``101.35`` is
+exactly 101.35). Bars and premium series are lists of floats, read the same
+way. Ratios (Sharpe, drawdown, win rate), Greeks and quantities are floats.
+
 Core simulation
 ---------------
 ``TickSimulator``
     Main simulator. Accepts OHLCV bars and signals, returns ``SimulationResult``.
+    ``tick_size`` (optional) rounds each fill to the instrument's price step:
+    a buy up, a sell down.
 ``Bar``
     OHLCV bar (timestamp, open, high, low, close, volume).
 ``Trade``
@@ -65,11 +75,11 @@ Example
 >>> backtest = SpreadBacktest("SHORT_CALL", config)
 >>> result = backtest.run([1, 2], [[10.0, 8.0]], [True, False], [False, True])
 >>> (result.strategy_name, result.total_pnl)
-('SHORT_CALL', 2.0)
+('SHORT_CALL', Decimal('2'))
 >>> from tick_engine import run_spreads_batch
 >>> batch = run_spreads_batch([(backtest, [1, 2], [[10.0, 8.0]], [True, False], [False, True])])
 >>> [item.total_pnl for item in batch]
-[2.0]
+[Decimal('2')]
 """
 
 from tick_engine.tick_engine import (

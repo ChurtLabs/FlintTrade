@@ -1,7 +1,10 @@
 //! The shared `Tick`, `Signal` and `BacktestResult` classes.
 
+use flinttrade_backtest::Decimal;
 use flinttrade_backtest::types::{BacktestResult, Signal, Tick};
 use pyo3::prelude::*;
+
+use crate::money::{self, Money};
 
 /// A single price tick with OHLCV fields.
 ///
@@ -12,10 +15,11 @@ use pyo3::prelude::*;
 pub struct PyTick {
     /// Unix timestamp in seconds.
     pub timestamp: i64,
-    pub open: f64,
-    pub high: f64,
-    pub low: f64,
-    pub close: f64,
+    /// Prices, as `Decimal`s.
+    pub open: Money,
+    pub high: Money,
+    pub low: Money,
+    pub close: Money,
     pub volume: f64,
 }
 
@@ -23,10 +27,10 @@ impl From<Tick> for PyTick {
     fn from(tick: Tick) -> Self {
         PyTick {
             timestamp: tick.timestamp,
-            open: tick.open,
-            high: tick.high,
-            low: tick.low,
-            close: tick.close,
+            open: Money(tick.open),
+            high: Money(tick.high),
+            low: Money(tick.low),
+            close: Money(tick.close),
             volume: tick.volume,
         }
     }
@@ -35,14 +39,21 @@ impl From<Tick> for PyTick {
 #[pymethods]
 impl PyTick {
     #[new]
-    pub fn new(timestamp: i64, open: f64, high: f64, low: f64, close: f64, volume: f64) -> Self {
-        Tick::new(timestamp, open, high, low, close, volume).into()
+    pub fn new(
+        timestamp: i64,
+        open: Money,
+        high: Money,
+        low: Money,
+        close: Money,
+        volume: f64,
+    ) -> Self {
+        Tick::new(timestamp, open.0, high.0, low.0, close.0, volume).into()
     }
 
     fn __repr__(&self) -> String {
         format!(
             "Tick(ts={}, o={:.2}, h={:.2}, l={:.2}, c={:.2}, v={:.0})",
-            self.timestamp, self.open, self.high, self.low, self.close, self.volume
+            self.timestamp, self.open.0, self.high.0, self.low.0, self.close.0, self.volume
         )
     }
 }
@@ -58,8 +69,8 @@ pub struct PySignal {
     pub symbol: String,
     /// Signed quantity. Positive = buy; negative = sell.
     pub qty: f64,
-    /// Price hint (0.0 = use market).
-    pub price: f64,
+    /// Price hint, a `Decimal` (0 = use market).
+    pub price: Money,
     /// If true, flatten the current position before applying `qty`.
     pub close_position: bool,
 }
@@ -69,7 +80,7 @@ impl From<Signal> for PySignal {
         PySignal {
             symbol: signal.symbol,
             qty: signal.qty,
-            price: signal.price,
+            price: Money(signal.price),
             close_position: signal.close_position,
         }
     }
@@ -78,15 +89,18 @@ impl From<Signal> for PySignal {
 #[pymethods]
 impl PySignal {
     #[new]
-    #[pyo3(signature = (symbol, qty, price = 0.0, close_position = false))]
-    pub fn new(symbol: String, qty: f64, price: f64, close_position: bool) -> Self {
-        Signal::new(symbol, qty, price, close_position).into()
+    #[pyo3(
+        signature = (symbol, qty, price = Money(Decimal::ZERO), close_position = false),
+        text_signature = "(symbol, qty, price=0, close_position=False)"
+    )]
+    pub fn new(symbol: String, qty: f64, price: Money, close_position: bool) -> Self {
+        Signal::new(symbol, qty, price.0, close_position).into()
     }
 
     fn __repr__(&self) -> String {
         format!(
             "Signal({} qty={:.2} price={:.2})",
-            self.symbol, self.qty, self.price
+            self.symbol, self.qty, self.price.0
         )
     }
 }
@@ -97,8 +111,8 @@ impl PySignal {
 pub struct PyBacktestResult {
     /// Strategy identifier supplied at construction time.
     pub strategy_name: String,
-    /// Final net P&L (INR).
-    pub total_pnl: f64,
+    /// Final net P&L (INR), a `Decimal`.
+    pub total_pnl: Money,
     /// Annualised Sharpe ratio (252 trading-day basis).
     pub sharpe_ratio: f64,
     /// Annualised Sortino ratio.
@@ -109,8 +123,8 @@ pub struct PyBacktestResult {
     pub win_rate: f64,
     /// Total completed trades.
     pub total_trades: usize,
-    /// Capital at each bar.
-    pub equity_curve: Vec<f64>,
+    /// Capital at each bar, as `Decimal`s.
+    pub equity_curve: Vec<Money>,
     /// Omega ratio (gains / losses above the 0-return threshold).
     pub omega_ratio: f64,
     /// System Quality Number (Van Tharp).
@@ -131,13 +145,13 @@ impl From<BacktestResult> for PyBacktestResult {
     fn from(result: BacktestResult) -> Self {
         PyBacktestResult {
             strategy_name: result.strategy_name,
-            total_pnl: result.total_pnl,
+            total_pnl: Money(result.total_pnl),
             sharpe_ratio: result.sharpe_ratio,
             sortino_ratio: result.sortino_ratio,
             max_drawdown: result.max_drawdown,
             win_rate: result.win_rate,
             total_trades: result.total_trades,
-            equity_curve: result.equity_curve,
+            equity_curve: money::many(result.equity_curve),
             omega_ratio: result.omega_ratio,
             sqn: result.sqn,
             payoff_ratio: result.payoff_ratio,
@@ -155,7 +169,7 @@ impl PyBacktestResult {
         format!(
             "BacktestResult({} pnl={:.2}, sharpe={:.3}, dd={:.2}%, wr={:.1}%, trades={})",
             self.strategy_name,
-            self.total_pnl,
+            self.total_pnl.0,
             self.sharpe_ratio,
             self.max_drawdown * 100.0,
             self.win_rate * 100.0,
