@@ -1,3 +1,9 @@
+/*
+ * FROZEN: this screen takes fixes only. Knowledge and RAG move to Unsloth
+ * Studio, which the desk runs in its Studio window. The server knowledge code
+ * stays, because training and the knowledge ledger still use it. See
+ * docs/desk-studio.md ("Retire into Studio").
+ */
 import { z } from "zod";
 import { authoritativeKnowledgeScopeSchema, sameKnowledgeScope, type AuthoritativeKnowledgeScope, type KnowledgeBinding } from "./knowledgeScope";
 import { buildHeaders, getBase } from "./ftApi.helpers";

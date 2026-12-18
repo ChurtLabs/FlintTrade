@@ -982,6 +982,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "flinttrade-studio"
+version = "0.0.0"
+dependencies = [
+ "proptest",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "flinttrade-view"
 version = "0.0.0"
 dependencies = [

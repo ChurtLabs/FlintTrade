@@ -1,6 +1,6 @@
 //! The typed client: what the desk asks the engine, and what each answer
-//! means for the System panel, the Journal, the Brokers and Data sections
-//! and the Automation window.
+//! means for the System panel, the Journal, the Brokers and Data sections,
+//! and the Automation and Evaluation windows.
 //!
 //! Every call is one blocking request on the background executor. The
 //! answers are the shapes in [`flinttrade_view::engine`]; the HTTP status
@@ -9,11 +9,14 @@
 
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_view::engine::{
-    AccountStatusPage, ActionLogPage, Alive, Answer, AuditDay, AuthStatus, BrokerCatalogue,
-    DailyNote, DatasetCatalogue, Health, JobList, JournalPage, Latency, OperatorStatus,
-    PracticeFundsAnswer, PracticeOrders, PracticePositions, RateLimits, RunnerList, ScanAlertList,
-    SignedIn, StoreSummary, StrategyList, StrategyLog, TickStatus, VaultAccounts, route,
+    AccountStatusPage, ActionLogPage, Adoption, AdoptionPage, Alive, Answer, AuditDay, AuthStatus,
+    BrokerCatalogue, DailyNote, DatasetCatalogue, Experiment, ExperimentPage, Health, JobList,
+    JournalPage, Latency, LiveQualification, ModelFilePage, OperatorStatus, Ping,
+    PracticeFundsAnswer, PracticeOrders, PracticePositions, RateLimits, Refusal, RetrainingPage,
+    RunnerList, ScanAlertList, SignedIn, StoreSummary, StrategyList, StrategyLog, TickStatus,
+    Trial, VaultAccounts, route,
 };
+use flinttrade_view::evaluation;
 use serde::de::DeserializeOwned;
 use time::Date;
 use zeroize::Zeroizing;
@@ -90,6 +93,61 @@ impl<T> Part<T> {
             Self::NotAllowed | Self::NotOpen => None,
         }
     }
+}
+
+/// A read of one record by its exact id.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Lookup<T> {
+    /// The record.
+    Found(T),
+    /// The engine holds no record with that id (400 or 404).
+    Unknown,
+    /// The session may not read it (403).
+    NotAllowed,
+    /// The engine is not keeping these records just now (503).
+    NotOpen,
+}
+
+/// A read of a list or a check the engine keeps.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Listed<T> {
+    /// The answer.
+    Found(T),
+    /// The session may not read it (403).
+    NotAllowed,
+    /// The engine is not keeping it just now (503, or its services are
+    /// closing).
+    NotOpen,
+}
+
+/// Everything the Evaluation window lists, each part read on its own: the
+/// first page of model runs and of adoptions, the retraining attempts, the
+/// saved models' files and the Live qualification record.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EvaluationLists {
+    /// The newest model runs.
+    pub runs: Listed<ExperimentPage>,
+    /// The newest adoptions.
+    pub adoptions: Listed<AdoptionPage>,
+    /// The newest signal retraining attempts, at most
+    /// [`route::EVALUATION_MOST`].
+    pub retraining: Listed<RetrainingPage>,
+    /// The saved models, at most [`route::EVALUATION_MOST`].
+    pub model_files: Listed<ModelFilePage>,
+    /// The Live qualification record the engine holds.
+    pub live_qualification: Listed<LiveQualification>,
+}
+
+/// One model run with the trials the desk read of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunReading {
+    /// The run.
+    pub run: Experiment,
+    /// The trials read, in the run's order; at most
+    /// [`evaluation::MOST_TRIALS`].
+    pub trials: Vec<Trial>,
+    /// How many of those trials the engine would not give.
+    pub unread: usize,
 }
 
 /// Why a sign-in failed.
@@ -222,6 +280,7 @@ impl Client {
                 path,
                 bearer,
                 json: None,
+                content_type: None,
             },
             self.limits,
         )
@@ -265,6 +324,7 @@ impl Client {
                 path: route::SIGN_IN,
                 bearer: None,
                 json: Some(&body),
+                content_type: None,
             },
             self.limits,
         )
@@ -307,6 +367,7 @@ impl Client {
                 path: route::SIGN_OUT,
                 bearer: Some(session.bearer.as_str()),
                 json: None,
+                content_type: None,
             },
             self.limits,
         )
@@ -405,6 +466,7 @@ impl Client {
                 path: &path,
                 bearer: Some(session.bearer.as_str()),
                 json: Some(&body),
+                content_type: None,
             },
             self.limits,
         )
@@ -589,6 +651,138 @@ impl Client {
         })
     }
 
+    /// The engine's liveness with the decision model's state and whether a
+    /// Live qualification record exists. Public, but sent with the session
+    /// like every other read. Only a 200 is an answer.
+    pub fn ping(&self, session: &Session) -> Result<Ping, LinkError> {
+        let answer = self
+            .get(route::PING, Some(session.bearer.as_str()))
+            .map_err(link_failure)?;
+        match answer.status {
+            200 => read(&answer, "ping"),
+            401 => Err(LinkError::SessionEnded),
+            502 | 504 => Err(LinkError::NotRunning),
+            status => Err(unexpected("ping", status)),
+        }
+    }
+
+    fn lookup<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        what: &'static str,
+        session: &Session,
+    ) -> Result<Lookup<T>, LinkError> {
+        let answer = self
+            .get(path, Some(session.bearer.as_str()))
+            .map_err(link_failure)?;
+        lookup_of(&answer, what)
+    }
+
+    /// One model run, by its exact id.
+    pub fn experiment(&self, session: &Session, id: &str) -> Result<Lookup<Experiment>, LinkError> {
+        self.lookup(&route::experiment(id), "model run", session)
+    }
+
+    /// One trial of a model run, by its exact id.
+    pub fn trial(&self, session: &Session, id: &str) -> Result<Lookup<Trial>, LinkError> {
+        self.lookup(&route::trial(id), "trial", session)
+    }
+
+    /// One adoption, by its exact id.
+    pub fn adoption(&self, session: &Session, id: &str) -> Result<Lookup<Adoption>, LinkError> {
+        self.lookup(&route::adoption(id), "adoption", session)
+    }
+
+    fn listed<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        what: &'static str,
+        session: &Session,
+    ) -> Result<Listed<T>, LinkError> {
+        let answer = self
+            .get(path, Some(session.bearer.as_str()))
+            .map_err(link_failure)?;
+        listed_of(&answer, what)
+    }
+
+    /// One page of model runs, newest first, from `offset`.
+    pub fn experiments(
+        &self,
+        session: &Session,
+        offset: u64,
+    ) -> Result<Listed<ExperimentPage>, LinkError> {
+        let path = route::page(route::EXPERIMENTS, route::EVALUATION_PAGE, offset);
+        self.listed(&path, "model runs", session)
+    }
+
+    /// One page of adoptions, newest first, from `offset`.
+    pub fn adoptions(
+        &self,
+        session: &Session,
+        offset: u64,
+    ) -> Result<Listed<AdoptionPage>, LinkError> {
+        let path = route::page(route::ADOPTIONS, route::EVALUATION_PAGE, offset);
+        self.listed(&path, "adoptions", session)
+    }
+
+    /// The newest signal retraining attempts the engine holds.
+    pub fn retraining(&self, session: &Session) -> Result<Listed<RetrainingPage>, LinkError> {
+        let path = route::page(route::RETRAINING, route::EVALUATION_MOST, 0);
+        self.listed(&path, "retraining", session)
+    }
+
+    /// The saved models and whether their ONNX copies and manifests are
+    /// ready.
+    pub fn model_files(&self, session: &Session) -> Result<Listed<ModelFilePage>, LinkError> {
+        let path = route::page(route::MODEL_FILES, route::EVALUATION_MOST, 0);
+        self.listed(&path, "model files", session)
+    }
+
+    /// The Live qualification record the engine holds.
+    pub fn live_qualification(
+        &self,
+        session: &Session,
+    ) -> Result<Listed<LiveQualification>, LinkError> {
+        self.listed(route::LIVE_QUALIFICATION, "Live qualification", session)
+    }
+
+    /// Everything the Evaluation window lists: reads only. Stops at the
+    /// first failure that ends the link; a part the session may not read,
+    /// or the engine is not keeping, is said as such.
+    pub fn evaluation_lists(&self, session: &Session) -> Result<EvaluationLists, LinkError> {
+        Ok(EvaluationLists {
+            runs: self.experiments(session, 0)?,
+            adoptions: self.adoptions(session, 0)?,
+            retraining: self.retraining(session)?,
+            model_files: self.model_files(session)?,
+            live_qualification: self.live_qualification(session)?,
+        })
+    }
+
+    /// A model run and its first [`evaluation::MOST_TRIALS`] trials: reads
+    /// only. Stops at the first failure that ends the link.
+    pub fn run(&self, session: &Session, id: &str) -> Result<Lookup<RunReading>, LinkError> {
+        let run = match self.experiment(session, id)? {
+            Lookup::Found(run) => run,
+            Lookup::Unknown => return Ok(Lookup::Unknown),
+            Lookup::NotAllowed => return Ok(Lookup::NotAllowed),
+            Lookup::NotOpen => return Ok(Lookup::NotOpen),
+        };
+        let mut trials = Vec::new();
+        let mut unread = 0;
+        for trial_id in evaluation::trials_to_read(&run) {
+            match self.trial(session, trial_id)? {
+                Lookup::Found(trial) => trials.push(trial),
+                Lookup::Unknown | Lookup::NotAllowed | Lookup::NotOpen => unread += 1,
+            }
+        }
+        Ok(Lookup::Found(RunReading {
+            run,
+            trials,
+            unread,
+        }))
+    }
+
     /// Everything the System panel shows. Stops at the first failure that
     /// ends the link (not running, session ended); a part the session may
     /// not read is shown as such.
@@ -613,6 +807,46 @@ fn part_of<T: DeserializeOwned>(
         401 => Err(LinkError::SessionEnded),
         403 => Ok(Part::NotAllowed),
         503 => Ok(Part::NotOpen),
+        502 | 504 => Err(LinkError::NotRunning),
+        status => Err(unexpected(what, status)),
+    }
+}
+
+/// What an answer to a read of one record by its id means.
+fn lookup_of<T: DeserializeOwned>(
+    answer: &Response,
+    what: &'static str,
+) -> Result<Lookup<T>, LinkError> {
+    match answer.status {
+        200 => read::<Answer<T>>(answer, what).map(|a| Lookup::Found(a.data)),
+        400 | 404 => Ok(Lookup::Unknown),
+        401 => Err(LinkError::SessionEnded),
+        403 => Ok(Lookup::NotAllowed),
+        503 => Ok(Lookup::NotOpen),
+        502 | 504 => Err(LinkError::NotRunning),
+        status => Err(unexpected(what, status)),
+    }
+}
+
+/// What an answer to a read of a list or a check means. A 403 because the
+/// engine's model services are closing is not open, not refused.
+fn listed_of<T: DeserializeOwned>(
+    answer: &Response,
+    what: &'static str,
+) -> Result<Listed<T>, LinkError> {
+    match answer.status {
+        200 => read::<Answer<T>>(answer, what).map(|a| Listed::Found(a.data)),
+        401 => Err(LinkError::SessionEnded),
+        403 => {
+            let closing = serde_json::from_slice::<Refusal>(&answer.body)
+                .is_ok_and(|r| r.code.as_deref() == Some("model_services_closed"));
+            Ok(if closing {
+                Listed::NotOpen
+            } else {
+                Listed::NotAllowed
+            })
+        }
+        503 => Ok(Listed::NotOpen),
         502 | 504 => Err(LinkError::NotRunning),
         status => Err(unexpected(what, status)),
     }

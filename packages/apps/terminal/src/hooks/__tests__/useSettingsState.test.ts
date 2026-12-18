@@ -237,19 +237,19 @@ describe("useSettingsState", () => {
     expect(result.current.llm.model).toBe("qwen3:9b");
   });
 
-  it("accepts NVIDIA as a generated backend provider ID", async () => {
-    const provider: LlmProviderId = "nvidia";
+  it("accepts Grok as a generated backend provider ID", async () => {
+    const provider: LlmProviderId = "grok";
     mockFetchWithLlmConfig(undefined, {
       provider,
       host: "",
       model: "operator-selected-model",
       api_key_configured: true,
-      api_key_last4: "idia",
+      api_key_last4: "grok",
     });
 
     const { result } = renderHook(() => useSettingsState());
 
-    await waitFor(() => expect(result.current.llm.provider).toBe("nvidia"));
+    await waitFor(() => expect(result.current.llm.provider).toBe("grok"));
     expect(result.current.llm.model).toBe("operator-selected-model");
   });
 
@@ -588,37 +588,6 @@ describe("useSettingsState", () => {
       model: "claude-3-5-haiku",
       api_key: "sk-ant-replacement",
     }));
-  });
-
-  it("persists Claude Code OAuth as an auth marker without inventing a backend provider", async () => {
-    const fetchMock = mockFetchWithLlmConfig(undefined, {
-      provider: "openai",
-      host: "",
-      model: "gpt-4o-mini",
-      api_key_configured: true,
-      api_key_last4: "live",
-    });
-    const { result } = renderHook(() => useSettingsState());
-    await waitFor(() => expect(result.current.llm.provider).toBe("openai"));
-
-    await act(async () => {
-      await result.current.updateLLMProvider(
-        "anthropic",
-        "",
-        "claude-3-5-haiku-20241022",
-        "oauth-credential",
-        "claude-code-oauth",
-      );
-    });
-
-    expect((postCalls(fetchMock)[0][1] as RequestInit).body).toBe(JSON.stringify({
-      provider: "anthropic",
-      host: "",
-      model: "claude-3-5-haiku-20241022",
-      api_key: "oauth-credential",
-    }));
-    expect(result.current.llm.provider).toBe("anthropic");
-    expect(result.current.llm.authMode).toBe("claude-code-oauth");
   });
 
   it("removes a credential with a coherent full-provider transaction", async () => {

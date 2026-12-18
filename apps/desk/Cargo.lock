@@ -1789,6 +1789,7 @@ version = "0.0.0"
 dependencies = [
  "flinttrade-core",
  "flinttrade-store",
+ "flinttrade-studio",
  "flinttrade-ui",
  "flinttrade-view",
  "fontdb 0.23.0",
@@ -1827,6 +1828,14 @@ dependencies = [
  "sha2 0.11.3",
  "thiserror 2.0.21",
  "time",
+]
+
+[[package]]
+name = "flinttrade-studio"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

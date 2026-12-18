@@ -1,0 +1,53 @@
+{
+  "runs": [
+    {
+      "id": "job-7f3e2a",
+      "status": "completed",
+      "model_name": "unsloth/Qwen3-4B-Instruct-2507",
+      "project_name": "FlintTrade",
+      "dataset_name": "journal-2026-12.jsonl",
+      "display_name": null,
+      "started_at": "2026-12-16T05:12:30+00:00",
+      "ended_at": "2026-12-16T05:18:22+00:00",
+      "total_steps": 60,
+      "final_step": 60,
+      "final_loss": 0.884,
+      "output_dir": null,
+      "duration_seconds": 352.2,
+      "error_message": null,
+      "loss_sparkline": [2.412, 1.702, 1.211, 0.884],
+      "can_resume": false,
+      "resume_blocked_reason": null,
+      "resumed_later": false,
+      "artifacts_available": true,
+      "has_preview_model": false,
+      "preview_ref": null,
+      "preview_sig": null
+    },
+    {
+      "id": "job-41c9d0",
+      "status": "error",
+      "model_name": "unsloth/Qwen3-4B-Instruct-2507",
+      "project_name": null,
+      "dataset_name": "journal-2026-11.parquet",
+      "display_name": "November fills",
+      "started_at": "2026-12-15T10:02:11+00:00",
+      "ended_at": "2026-12-15T10:02:40+00:00",
+      "total_steps": null,
+      "final_step": null,
+      "final_loss": null,
+      "output_dir": null,
+      "duration_seconds": 29.0,
+      "error_message": "CUDA out of memory.",
+      "loss_sparkline": null,
+      "can_resume": false,
+      "resume_blocked_reason": null,
+      "resumed_later": false,
+      "artifacts_available": false,
+      "has_preview_model": false,
+      "preview_ref": null,
+      "preview_sig": null
+    }
+  ],
+  "total": 2
+}

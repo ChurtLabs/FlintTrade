@@ -1,0 +1,11 @@
+{
+  "job_id": "job-7f3e2a",
+  "loss_history": [2.412, 2.105, 1.876, 1.702],
+  "lr_history": [0.0002, 0.000195, 0.00019, 0.000185],
+  "step_history": [1, 2, 3, 4],
+  "grad_norm_history": [3.21, 2.87, 2.44],
+  "grad_norm_step_history": [1, 2, 4],
+  "current_loss": 1.702,
+  "current_lr": 0.000185,
+  "current_step": 4
+}

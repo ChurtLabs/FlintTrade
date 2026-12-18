@@ -141,22 +141,4 @@ describe("persistSetupChoices", () => {
       host: "",
     });
   });
-
-  it("stores Claude Code OAuth as an Anthropic backend with a separate auth marker", () => {
-    persistSetupChoices({
-      persona: "trader",
-      llm: {
-        provider: "claude-code-oauth",
-        model: "claude-3-5-haiku-20241022",
-        host: "",
-      },
-    });
-
-    expect(storeMocks.setLLMSetupDraft).toHaveBeenCalledWith({
-      provider: "anthropic",
-      authMode: "claude-code-oauth",
-      model: "claude-3-5-haiku-20241022",
-      host: "",
-    });
-  });
 });

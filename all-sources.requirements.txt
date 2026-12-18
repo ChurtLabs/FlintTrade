@@ -1093,6 +1093,29 @@ matplotlib-inline==0.2.2 \
 mibian==0.1.3 \
     --hash=sha256:62b17ea092bebe6a3f03d1811a5defb9ba31a03bc837a82087856037c866b2bc
     # via flinttrade-screener
+ml-dtypes==0.7.0 \
+    --hash=sha256:0d0e6250683fe6fd30cdd161102c1c5eb8a04715667fba4e42a4690cbc104620 \
+    --hash=sha256:0f22e5b28370e2e9c5ce88b66a8ebab28009abbe6fdb8a089a7078c657eb2da9 \
+    --hash=sha256:118495dabbee38719343ce7bcaa7e33f503378c4694311791389375c1854aec8 \
+    --hash=sha256:306a494aee4ec6e1fc88cd9d5ce8b84973edb0f05b884fcf3883cf3d79700ba5 \
+    --hash=sha256:313629f5d5d34f419e9b789aa8c8afb4710126449cb12959be2a2f1980a7598a \
+    --hash=sha256:364d3b29ef3d06cd7f6bdfd7bd235f8dba104d7aa0de77df31b804d47b7b904f \
+    --hash=sha256:3a71fe4a4c323e89058ba828f41d3995203c27c09fed64776173de05e4ad28d1 \
+    --hash=sha256:58828e7a44fdafb8380f98427fdccd418c12af2d875e00647439c832a1be5e14 \
+    --hash=sha256:67fd890fb09d1e068cfe1b4dc8e204430ae7632102b4a4f854b093b6f02b3950 \
+    --hash=sha256:69aeab7864e8a2beae8b4765945d44e826f82f8003a96a7c1cf3365b6abbaf2b \
+    --hash=sha256:6b1b2c9d2acef9d47f157d47c9bbbe12df5814dd7642cd649ad08b4b6c29bb62 \
+    --hash=sha256:6cc2f03294ca7fc24f231d6341e1f0afe53067cefa739b8c6d10614eb509c67b \
+    --hash=sha256:8be8a421dca82572fd554a026d42f8e7aec6c5c9ddae4bbc118cf04051d13445 \
+    --hash=sha256:92d06de5c9ffedb5e4c0809e9a3dec02f5457a9be864a89792f071b07d890a10 \
+    --hash=sha256:9a8befe9c3610745515af48696044366b0e15accfcad12350c457fba5443ed21 \
+    --hash=sha256:a34d838528a531724cfcb1ebd201c308176694e5dfa4fcebcfa2590fb96e7e12 \
+    --hash=sha256:b24d45184f7508a160d69edf78dd2ed20c9b53f9f1064f52d96f3b800ed98371 \
+    --hash=sha256:d0e87fdd2d380fa32f45e117687070b0e312b9f9a431bb0555edcd3a7821cb1d \
+    --hash=sha256:dc7ac1da0f25d6deef1b37d5653e0b7df63e5396738d7da967a4f80a202fd51f \
+    --hash=sha256:e621dfbc9bc7d75ded2782f58ff22f72eb9deb907e9f0fa09147eb3e6f4ae6aa \
+    --hash=sha256:f5472be87d269572fe6afe2daa46870ed86d1129270c52734fe8485b91b697b2
+    # via onnx
 multidict==7.1.0 \
     --hash=sha256:0631eb5f49f67de10bbdc3f64141326dbc62e8d319900966648381ce0845d8ca \
     --hash=sha256:08834fb8b20e1a985c70e8380a10940234b4162de62694458727330376e58b33 \
@@ -1290,7 +1313,10 @@ numpy==2.5.4 \
     #   lets-be-rational
     #   lightgbm
     #   matplotlib
+    #   ml-dtypes
     #   numba
+    #   onnx
+    #   onnxmltools
     #   optuna
     #   pandas
     #   py-lets-be-rational
@@ -1299,9 +1325,32 @@ numpy==2.5.4 \
     #   scikit-learn
     #   scipy
     #   seaborn
+    #   skl2onnx
     #   vectorbt
     #   vollib
     #   yfinance
+onnx==1.22.0 \
+    --hash=sha256:19e45e4af88e3fe3261458d4b8cc461957ae2782a358a3560503569bf3b23b72 \
+    --hash=sha256:2632406b8f523ef2e2873c363f90b20a3d88c0fbcfac757d3addffccf8f452c2 \
+    --hash=sha256:596fbf0490947533c1c1045ba860851dc9fb77471023dac9a71ba5b42ceab103 \
+    --hash=sha256:72ccebab3bac07215c204ce8848d42e78eaaa666badbf72d25cd359b9f269e3a \
+    --hash=sha256:82e9f27fc1223cb06d68a56bed6f9d3caf3d0dad1b61bce45006d529b15bd94c \
+    --hash=sha256:8e268cdc0547e3949799ffd4a44451dc2b9080b57d0824a2db680b6ec65506f0 \
+    --hash=sha256:955e02e1f6d385b53d52f9cd7b9cdf5caf417c300bcfe3c64c6d542be763845b \
+    --hash=sha256:a3a39fc4643867aecb33417fdddb11e308ee79d2d4a584b9d50cc7aec2091b13 \
+    --hash=sha256:ae5a563f281cd9d2845622cecf6c092a57e4ee1b138f66fdbbdd4200567a5e16 \
+    --hash=sha256:c21a0e59fd967a95b358e4a6e756d1f1eec2d304a83480f329f66e30d2bf0223 \
+    --hash=sha256:cc8b66b312f8f03a53e268afb67180a2d97dd12cc79e2b61361c6c0073448016 \
+    --hash=sha256:ef40c0aaf0b643857ea9306fc7eddce17eaf9fb0407e4801f1fc5758443a38e0 \
+    --hash=sha256:f3c120dcdb70ad738f3c061b32798f408ea299eb69f84dd69ab4a6bf3c2ec01f
+    # via
+    #   flinttrade-ai
+    #   onnxmltools
+    #   skl2onnx
+onnxmltools==1.17.0 \
+    --hash=sha256:5c0f99d2c8eef80b82d15f729340c70b188adf011957dbebb27d77edbb2963c8 \
+    --hash=sha256:a227fed9254347268feb3be70e81e97991c8b306f67897ae4040fefeacaaad8f
+    # via flinttrade-ai
 openchart==0.2.0 \
     --hash=sha256:8b276f5aed238c7c3d5c9c4bb44e0b070f31453882ee1e4f217fcc9fba9a842d \
     --hash=sha256:8e65a451dbe46c9fa7848a80f4de1804fd32d4621db78b02fd75f780325cc1ed
@@ -1321,6 +1370,7 @@ packaging==26.4 \
     #   flinttrade-gateway
     #   limits
     #   matplotlib
+    #   onnxmltools
     #   optuna
     #   plotly
     #   pytest
@@ -1524,6 +1574,8 @@ protobuf==5.29.6 \
     --hash=sha256:e3387f44798ac1106af0233c04fb8abf543772ff241169946f698b3a9a3d3ab9
     # via
     #   growwapi
+    #   onnx
+    #   onnxmltools
     #   upstox-python-sdk
     #   yfinance
 psutil==7.2.2 \
@@ -1974,6 +2026,7 @@ scikit-learn==1.10.0 \
     --hash=sha256:ff08ed42d77bb77d4ddd5287886e22e5f7680387e468ed6cd36bb74dccbaf6b8
     # via
     #   flinttrade-ai
+    #   skl2onnx
     #   vectorbt
 scipy==1.18.1 \
     --hash=sha256:011413b7426b75012840e35649e00fe0a2c3bae89fed433876e3a99251572efc \
@@ -2026,6 +2079,7 @@ scipy==1.18.1 \
     #   py-vollib-vectorized
     #   quantstats
     #   scikit-learn
+    #   skl2onnx
     #   vectorbt
     #   vollib
 seaborn==0.13.2 \
@@ -2051,6 +2105,12 @@ six==1.17.0 \
     #   catboost
     #   python-dateutil
     #   upstox-python-sdk
+skl2onnx==1.21.0 \
+    --hash=sha256:7f2176b79aa0a8b9700cb5e39412df1b9fa485aeae027ea3ba904a41903202c3 \
+    --hash=sha256:d184eba0bb573ac5f59510b107b06672ec5c449f3b1e6f1a91df47d7bc550fc0
+    # via
+    #   flinttrade-ai
+    #   onnxmltools
 soupsieve==4.1.3 \
     --hash=sha256:13f70186c8f40bf8d0ff7bbab09a18fb149600b465269207b5e5b588f55fda08 \
     --hash=sha256:7a390d1a57d1ab7bb228531e9b8a750a5ebf87db774e0ef6faeeac057d22a5bf
@@ -2146,6 +2206,7 @@ typing-extensions==4.16.0 \
     #   beautifulsoup4
     #   flask-limiter
     #   limits
+    #   onnx
     #   pydantic
     #   pydantic-core
     #   sqlalchemy

@@ -261,8 +261,9 @@ def test_walk_forward_split_purges_label_lookahead_before_validation(
         test_ratio=test_ratio,
     )
 
-    assert datasets[0].data == features.values[: validation_start - lookahead]
-    assert datasets[1].data == features.values[validation_start:sample_count]
+    # The trainer hands LightGBM 2-D arrays; compare them as plain rows.
+    assert datasets[0].data.tolist() == features.values[: validation_start - lookahead]
+    assert datasets[1].data.tolist() == features.values[validation_start:sample_count]
     assert len(datasets[0].data) + lookahead == validation_start
 
 

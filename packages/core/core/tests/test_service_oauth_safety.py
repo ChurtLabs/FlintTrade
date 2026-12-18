@@ -270,13 +270,25 @@ def test_oidc_metadata_does_not_follow_arbitrary_jwks_or_revoke_urls(flow):
     assert not any("169.254" in url for url in requests)
 
 
-@pytest.mark.parametrize(
-    "provider,auth", [("llm:anthropic", "oauth"), ("llm:grok", "api_key"), ("llm:custom", "api_key")]
-)
+@pytest.mark.parametrize("provider,auth", [("llm:grok", "api_key"), ("llm:custom", "api_key")])
 def test_unsupported_provider_never_contacts_an_external_service(flow, provider, auth):
     app, client, store, state, who = flow
     identifier, etag = create(client, provider, auth)
     assert post(client, identifier, etag, "start").status_code == 422
+    assert state["calls"] == []
+
+
+def test_retired_anthropic_sign_in_is_refused_before_any_external_call(flow):
+    # Claude Code OAuth was retired: an Anthropic connection is API key only,
+    # so the sign-in mode is refused when the connection is created.
+    app, client, store, state, who = flow
+    etag = client.get(BASE, headers=HEADERS).headers["ETag"]
+    response = client.post(
+        BASE,
+        headers={**HEADERS, "If-Match": etag, "Idempotency-Key": str(uuid4())},
+        json={"provider_id": "llm:anthropic", "auth_mode": "oauth", "label": "OAuth test", "model": "test-model-v1"},
+    )
+    assert response.status_code == 400
     assert state["calls"] == []
 
 

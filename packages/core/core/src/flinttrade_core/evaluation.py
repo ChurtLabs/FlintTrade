@@ -93,6 +93,17 @@ class EvaluationStore:
             raise KeyError(identity)
         return {"id": identity, "manifest": json.loads(row[0]), "trials": trials}
 
+    def experiments_newest_first(self):
+        """Every experiment with its trial ids, newest first. A read; it writes nothing."""
+        with self._db() as db:
+            rows = db.execute("SELECT id,manifest FROM experiments ORDER BY rowid DESC").fetchall()
+            pairs = db.execute("SELECT experiment,id FROM trials ORDER BY rowid").fetchall()
+        trials = {}
+        for experiment, trial in pairs:
+            trials.setdefault(experiment, []).append(trial)
+        return [{"id": identity, "manifest": json.loads(manifest), "trials": trials.get(identity, [])}
+                for identity, manifest in rows]
+
     def freeze(self, identity, partitions, *, evaluator, policy):
         """Trusted configuration operation. Partition rows never enter read models."""
         if not policy or not policy.get("thresholds") or not policy.get("budgets"):

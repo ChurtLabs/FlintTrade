@@ -1,0 +1,7 @@
+{
+  "access_token": "fixture-header.fixture-claims.fixture-session_01",
+  "refresh_token": "fixture-header.fixture-claims.fixture-refresh_01",
+  "token_type": "bearer",
+  "must_change_password": false,
+  "account_id": "acct-fixture-01"
+}
