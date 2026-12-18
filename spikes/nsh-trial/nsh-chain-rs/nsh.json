@@ -1,0 +1,7 @@
+{
+  "name": "Option chain (NSH Rust)",
+  "id": "in.flinttrade.trial.nsh-chain-rs",
+  "rust": ".",
+  "root": "App",
+  "appearance": "dark"
+}

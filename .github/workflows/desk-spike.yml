@@ -86,7 +86,7 @@ jobs:
 
   desktop:
     # macOS and Windows runners cost more, so they run only on request.
-    if: github.event_name == 'workflow_dispatch' && github.ref_name != 'spike/nsh-trial'
+    if: github.event_name == 'workflow_dispatch' && !startsWith(github.ref_name, 'spike/nsh-')
     strategy:
       fail-fast: false
       matrix:
@@ -128,20 +128,22 @@ jobs:
   # this workflow is dispatched on its own branch. It is a comparison, never
   # merged: these jobs leave with the branch.
   nsh-trial-windows:
-    if: github.event_name == 'workflow_dispatch' && github.ref_name == 'spike/nsh-trial'
+    if: github.event_name == 'workflow_dispatch' && startsWith(github.ref_name, 'spike/nsh-')
     runs-on: windows-latest
-    timeout-minutes: 150
+    timeout-minutes: 180
     env:
-      NSH_REV: 22801a63cb5e9470749816632c5c786de011f0db # NSH 0.10.0
+      NSH_REV: 138a434c038b0d7604eb8eaf82719aeb882629b2 # NSH v0.10.0 tag
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # In the trial's own folder: the Rust chain depends on NSH's crates by
+      # path (../nsh-src), as an app trying NSH from source does.
       - name: NSH 0.10.0 from source
         run: |
-          git init -q "$RUNNER_TEMP/nsh"
-          cd "$RUNNER_TEMP/nsh"
+          git init -q spikes/nsh-trial/nsh-src
+          cd spikes/nsh-trial/nsh-src
           git remote add origin https://github.com/longbridge/nsh
           git fetch -q --depth 1 origin "$NSH_REV"
           git checkout -q FETCH_HEAD
@@ -150,25 +152,44 @@ jobs:
         run: |
           (cd spikes/nsh-trial/feed && cargo build --release --locked)
           (cd spikes/nsh-trial/gpui-chain && cargo build --release --locked)
-      - name: The NSH option chain, packaged for Windows
+      - name: The NSH option chains (TSX and pure Rust), packaged for Windows
         run: |
-          "$RUNNER_TEMP/nsh/target/release/nsh.exe" package spikes/nsh-trial/nsh-chain --target windows -o "$RUNNER_TEMP/nsh-out"
-          find "$RUNNER_TEMP/nsh-out" -maxdepth 2 -type f -name "*.exe" -exec ls -l {} \;
-      - name: Run both against the tape
+          nsh=spikes/nsh-trial/nsh-src/target/release/nsh.exe
+          "$nsh" package spikes/nsh-trial/nsh-chain --target windows -o "$RUNNER_TEMP/nsh-out"
+          "$nsh" package spikes/nsh-trial/nsh-chain-rs --target windows -o "$RUNNER_TEMP/nsh-rs-out"
+          find "$RUNNER_TEMP/nsh-out" "$RUNNER_TEMP/nsh-rs-out" -maxdepth 3 -type f -name "*.exe" -exec ls -l {} \;
+      - name: Is QuickJS linked?
+        run: |
+          {
+            echo "### QuickJS strings in each packaged app"
+            echo '```'
+            for d in nsh-out nsh-rs-out; do
+              for f in $(find "$RUNNER_TEMP/$d" -maxdepth 3 -type f -name "*.exe" ! -name "*-setup.exe"); do
+                echo "$d $(basename "$f"): $(grep -a -o -i 'quickjs' "$f" | wc -l) matches, $(grep -a -o 'JS_NewRuntime' "$f" | wc -l) JS_NewRuntime"
+              done
+            done
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Run all three against the tape
         shell: pwsh
         run: |
           # The app itself, not the `-setup.exe` installer beside it.
           $nsh = Get-ChildItem "$env:RUNNER_TEMP/nsh-out" -Recurse -Filter *.exe | Where-Object { $_.Name -notlike "*-setup.exe" } | Select-Object -First 1
+          $rs = Get-ChildItem "$env:RUNNER_TEMP/nsh-rs-out" -Recurse -Filter *.exe | Where-Object { $_.Name -notlike "*-setup.exe" } | Select-Object -First 1
           spikes/nsh-trial/bench/run-windows.ps1 -Name gpui-chain-windows -Exe spikes/nsh-trial/gpui-chain/target/release/nsh-trial-gpui-chain.exe
           spikes/nsh-trial/bench/run-windows.ps1 -Name nsh-chain-windows -Exe $nsh.FullName -Env @{ NSH_FPS = "1"; RUST_LOG = "nsh::fps=info,nsh::startup=info,js=info" } -AppLog "$env:APPDATA\in.flinttrade.trial.nsh-chain\logs\app.log"
+          spikes/nsh-trial/bench/run-windows.ps1 -Name nsh-chain-rs-windows -Exe $rs.FullName -Env @{ NSH_FPS = "1"; RUST_LOG = "nsh::fps=info,nsh::startup=info,nsh-trial=info,nsh_trial_chain_rs=info" } -AppLog "$env:APPDATA\in.flinttrade.trial.nsh-chain-rs\logs\app.log"
+          Get-ChildItem "$env:APPDATA" -Directory -Filter "in.flinttrade*" | ForEach-Object { Get-ChildItem $_.FullName -Recurse | Select-Object FullName, Length }
       - name: Sum up
         run: |
           cd spikes/nsh-trial/bench
-          for n in gpui-chain-windows nsh-chain-windows; do
+          for n in gpui-chain-windows nsh-chain-windows nsh-chain-rs-windows; do
             args=$(python -c "import json,sys; d=json.load(open(sys.argv[1], encoding='utf-8-sig')); print('--startup-ms', round(d['window_shown_ms'] or 0), '--peak-mb', d['peak_working_set_mb'], '--size-mb', d['size_mb'])" "out/$n.json")
             python summarize.py "$n" "out/$n.log" $args | tee "out/$n.md" | tee -a "$GITHUB_STEP_SUMMARY"
             cat "out/$n.json" | tee -a "$GITHUB_STEP_SUMMARY"
           done
+          echo "--- nsh-chain-rs-windows.log head ---"
+          head -40 out/nsh-chain-rs-windows.log || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

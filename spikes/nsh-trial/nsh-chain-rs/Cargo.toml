@@ -1,0 +1,37 @@
+# The desk's option chain in NSH written only in Rust: no TSX, no QuickJS.
+# The same screen as ../nsh-chain (TSX) and ../gpui-chain (GPUI), on the
+# same tape, so the three can be compared. A spike: its own workspace,
+# never shipped. NSH comes from a checkout at ../nsh-src (CI clones the
+# 0.10.0 tag there; locally it is a link to a checkout).
+[workspace]
+
+[package]
+name = "nsh-trial-chain-rs"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[lib]
+name = "nsh_trial_chain_rs"
+
+[dependencies]
+nsh-core = { path = "../nsh-src/crates/nsh-core" }
+nsh-base = { path = "../nsh-src/crates/nsh-base", default-features = false }
+env_logger = "0.11"
+log = "0.4"
+serde_json = "1"
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+nsh-platform-linux = { path = "../nsh-src/crates/nsh-platform-linux", default-features = false, features = ["svg", "net"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+nsh-platform-windows = { path = "../nsh-src/crates/nsh-platform-windows", default-features = false, features = ["svg", "net"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+nsh-platform-macos = { path = "../nsh-src/crates/nsh-platform-macos", default-features = false, features = ["svg"] }
+
+[profile.release]
+debug = false
+strip = true
