@@ -180,7 +180,7 @@ def test_supply_chain_cla_job_checks_out_the_base_commit() -> None:
     steps = _cla_job()["steps"]
     checkouts = [s for s in steps if str(s.get("uses", "")).startswith("actions/checkout@")]
     assert len(checkouts) == 1
-    assert checkouts[0]["with"]["ref"] == "${{ github.event.pull_request.base.sha }}"
+    assert checkouts[0]["with"]["ref"] == "${{ github.base_ref }}"
     runs = [s for s in steps if "check-cla-gpg-binding.py" in str(s.get("run", ""))]
     assert len(runs) == 1
     assert "python scripts/check-cla-gpg-binding.py" in runs[0]["run"]
