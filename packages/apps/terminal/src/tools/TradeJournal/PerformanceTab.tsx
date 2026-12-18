@@ -1,4 +1,8 @@
 /**
+ * FROZEN: this tab takes fixes only. Its scores, equity curve, streaks and
+ * tables moved to the native desk's Journal > Performance (apps/desk). See
+ * docs/desk-journal.md.
+ *
  * PerformanceTab — longer-horizon performance metrics (Trade Review tool).
  *
  * Union of the retired TradePerformance widget and the tool's old Analytics

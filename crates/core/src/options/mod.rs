@@ -1,9 +1,10 @@
 //! Option maths: prices, Greeks, implied volatility, forwards and payoffs.
 //!
-//! One home for the option maths that FlintTrade keeps in six places today
-//! (the screener's `greeks.py`, `options_payoff.py`, `portfolio_greeks.py` and
+//! One home for the option maths that FlintTrade kept in six places (the
+//! screener's `greeks.py`, `options_payoff.py`, `portfolio_greeks.py` and
 //! `vol_surface.py`, the tick engine's `strategies/options.rs` and the
-//! terminal's `optionsMath.ts`). `docs/RUST.md` lists where they disagree.
+//! terminal's `optionsMath.ts`); the screener and the tick engine now call it.
+//! `docs/RUST.md` lists where the copies disagreed.
 //!
 //! - [`black76`] prices a European option on its **forward** and gives its
 //!   Greeks. It is the model the desk uses.
@@ -21,6 +22,11 @@
 //! - [`payoff`] gives the exact payoff at expiry of a multi-leg position, its
 //!   maximum profit and loss (which may be unbounded), its breakevens and its
 //!   probability of profit.
+//! - [`horizon`] looks at a position whose legs may expire on different days
+//!   on a chosen day: its profit or loss and Greeks at any price and time,
+//!   and at the first expiry its maximum profit and loss (bounded where they
+//!   are), breakevens and probability of profit, exact when every leg
+//!   expires then.
 //! - [`chain`] holds the screener's option-chain analytics: OI positioning,
 //!   the IV smile and term structure, straddle simulations, the futures
 //!   basis, gamma density and portfolio aggregates.
@@ -51,6 +57,7 @@ pub mod black_scholes;
 pub mod chain;
 pub mod expiry;
 pub mod forward;
+pub mod horizon;
 pub mod implied;
 pub mod normal;
 pub mod oi;

@@ -1,3 +1,11 @@
+/**
+ * FROZEN: this page takes fixes only. Its strategies, running strategies,
+ * schedules, scan alerts and execution log moved to the native desk's
+ * Automation window (apps/desk), read only. Uploading, starting, stopping and
+ * deleting strategies, pausing jobs and editing scan alerts stay here until
+ * they move; webhooks, Telegram and anything that uses AI are cut (the Studio
+ * replaces AI). See docs/desk-automation.md.
+ */
 import React, { useState, useEffect } from "react";
 import { useLocation } from "react-router";
 import { useQuery } from "@tanstack/react-query";

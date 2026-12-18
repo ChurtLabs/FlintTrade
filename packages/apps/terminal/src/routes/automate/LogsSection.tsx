@@ -1,4 +1,8 @@
 /**
+ * FROZEN: this section takes fixes only. The day's audit, with day paging and
+ * load more, moved to the native desk's Automation window (apps/desk). See
+ * docs/desk-automation.md.
+ *
  * LogsSection — Local audit log viewer.
  * Paginated by date, with load-more for large days.
  *

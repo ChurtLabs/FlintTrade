@@ -1,0 +1,44 @@
+{
+  "body": {
+    "data": {
+      "strategies": [
+        {
+          "exchange": "NSE",
+          "is_running": true,
+          "lifecycle": "ACTIVE",
+          "name": "nifty_orb",
+          "process_state": "running",
+          "quarantined": false,
+          "reason": "running",
+          "state": "ACTIVE",
+          "tick_count": 18430
+        },
+        {
+          "exchange": "NFO",
+          "is_running": true,
+          "lifecycle": "PAUSED",
+          "name": "banknifty_straddle",
+          "process_state": "running",
+          "quarantined": false,
+          "reason": "running",
+          "state": "PAUSED",
+          "tick_count": 6120
+        },
+        {
+          "exchange": "NFO",
+          "is_running": false,
+          "lifecycle": "ERROR",
+          "name": "finnifty_trend",
+          "ownership_retained": true,
+          "process_state": "unknown",
+          "quarantined": true,
+          "reason": "cleanup_unproven",
+          "state": "ERROR",
+          "tick_count": 940
+        }
+      ]
+    },
+    "status": "success"
+  },
+  "status": 200
+}

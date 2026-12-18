@@ -1,0 +1,55 @@
+{
+  "body": {
+    "data": {
+      "broker": {
+        "reason": "unavailable",
+        "status": "unknown"
+      },
+      "connected_read": {
+        "reason": "unavailable",
+        "status": "unknown"
+      },
+      "decision_model": {
+        "live_qualified": false,
+        "reason_code": "not_started",
+        "status": "down"
+      },
+      "dispatch": {
+        "reason": "unavailable",
+        "status": "unknown"
+      },
+      "kill_switch": {
+        "active": false,
+        "reason": "",
+        "status": "ok"
+      },
+      "live_unlocked": {
+        "status": "ok",
+        "value": false
+      },
+      "migration_blocked": {
+        "status": "ok",
+        "value": null
+      },
+      "mode": {
+        "status": "ok",
+        "value": "explore"
+      },
+      "session": {
+        "exchange": "NSE",
+        "order_close": "2026-12-16T15:30:00+05:30",
+        "order_entry": "open",
+        "phase": "continuous",
+        "reason": "within_hours",
+        "square_off": "2026-12-16T15:15:00+05:30",
+        "status": "ok"
+      },
+      "strategy": {
+        "reason": "unavailable",
+        "status": "unknown"
+      }
+    },
+    "status": "success"
+  },
+  "status": 200
+}

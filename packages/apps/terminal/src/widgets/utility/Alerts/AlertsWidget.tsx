@@ -1,4 +1,7 @@
 /**
+ * FROZEN: this widget takes fixes only. Price alerts are not in the native
+ * desk yet and stay here until they move (Later in docs/desk-automation.md).
+ *
  * AlertsWidget — Price alert management for FlintTrade terminal.
  *
  * Features:

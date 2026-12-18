@@ -18,6 +18,7 @@ publish = false
 flinttrade-core = { path = "crates/core" }
 flinttrade-backtest = { path = "crates/backtest" }
 flinttrade-view = { path = "crates/view" }
+flinttrade-automation = { path = "crates/automation" }
 # The Python extension needs only the SQLite stores: no DuckDB by default.
 flinttrade-store = { path = "crates/store", default-features = false }
 # flinttrade-core builds for wasm32-unknown-unknown, so these stay free of the
@@ -38,6 +39,10 @@ implied-vol = { version = "=2.1.0", default-features = false }
 # flinttrade-backtest only: parallel spread batches and its error type.
 rayon = "=1.12.0"
 thiserror = "=2.0.21"
+# flinttrade-models only: ONNX inference for the tabular models (LightGBM,
+# CatBoost, the scikit-learn forest), pure Rust. No default features: the
+# protobuf reader and the ONNX-ML tree operators need none of them.
+tract-onnx = { version = "=0.23.11", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

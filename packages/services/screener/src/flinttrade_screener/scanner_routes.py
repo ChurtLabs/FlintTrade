@@ -219,6 +219,31 @@ def _registry_data_fetcher(
     return _fetch
 
 
+def live_data_fetcher(registry: Any) -> Any:
+    """A fetcher of live OHLCV from the broker registry, or None without one.
+
+    Unlike ``/run``, this never falls back to sample data: the background
+    scan alerts must not notify on synthetic bars. None when there is no
+    registry, it is not connected, or it has no usable account. The fetcher
+    only reads history (``get_history``); it sends nothing to a broker.
+
+    Args:
+        registry: BrokerRegistry instance, or None.
+
+    Returns:
+        A callable ``(symbol, exchange, timeframe) -> list[dict]``, or None.
+    """
+    if registry is None:
+        return None
+    try:
+        if not registry.is_connected():
+            return None
+        return _registry_data_fetcher(registry)
+    except Exception as exc:
+        logger.warning("No live data for scan alerts: %s", exc)
+        return None
+
+
 # ---------------------------------------------------------------------------
 # POST /ft-api/v1/scanner/run
 # ---------------------------------------------------------------------------

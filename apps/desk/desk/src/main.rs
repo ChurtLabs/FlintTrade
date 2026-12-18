@@ -1,7 +1,14 @@
 //! FlintTrade's native desk, in Demo.
 //!
-//! One window with a top bar over a dock: a candlestick chart, the option
-//! chain and a scalper's order panel, and a Settings window. It ships its
+//! One window with a top bar over up to five saved layouts of widgets (the
+//! trading and tracking widgets; the utilities are listed as coming), made
+//! from ready-made templates or widget by widget, a Settings window, a
+//! Journal window, which reads the engine's trade journal once signed in,
+//! an Automation window, which reads the engine's strategies, scheduled
+//! jobs and scan alerts once signed in, an Evaluation window, which reads
+//! the decision model's state, model runs and adoptions once signed in,
+//! and a Studio window, which installs
+//! and runs the pinned Unsloth Studio on this computer when asked. It ships its
 //! own typefaces, Barlow and Geist Mono (see `assets/fonts/FONTS.md`). The market is
 //! made up and orders are simulated in memory. Nothing here touches a
 //! network, a broker or FlintTrade's order path; there is no way to switch
@@ -9,24 +16,66 @@
 //! a lock screen that checks FlintTrade's own PIN. Closing the window keeps
 //! the desk running in the tray, and quitting asks first. See README.md.
 
+mod analytics;
 mod app;
+mod assistant_view;
+mod automation_view;
+mod automation_window;
+mod basket;
+mod calc_pad;
+mod chain_view;
 mod demo;
+mod depth;
+mod depth_view;
+mod engine;
+mod evaluation_window;
 mod feed;
 mod fonts;
 mod gpu;
+mod heatmap_view;
+mod hotkeys;
+mod instrument;
+mod journal_window;
+mod layouts;
 mod lock;
 mod logbook;
 mod look;
 mod market;
+mod news_view;
+mod notice_panel;
+mod notices;
+mod oi_book;
+mod oi_view;
 mod options;
+mod order_gate;
+mod orders_view;
 mod panels;
+mod payoff_view;
 mod pin;
+mod pnl_view;
+mod pomodoro;
+mod positions_view;
+mod practice;
+mod practice_view;
+mod quotes;
+mod safety_view;
+mod scan_view;
 mod settings;
+mod settings_panel;
 mod settings_window;
 mod shortcuts;
+mod sound;
 mod stats;
+mod straddle_view;
+mod strategy_view;
+mod studio;
+mod studio_window;
 mod top_bar;
+mod train_view;
 mod tray;
+mod video;
+mod watchlist;
+mod widgets;
 mod workspace;
 
 use gpui_kit::*;

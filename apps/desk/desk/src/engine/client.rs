@@ -1,0 +1,890 @@
+//! The typed client: what the desk asks the engine, and what each answer
+//! means for the System panel, the Journal, the Brokers and Data sections,
+//! and the Automation and Evaluation windows.
+//!
+//! Every call is one blocking request on the background executor. The
+//! answers are the shapes in [`flinttrade_view::engine`]; the HTTP status
+//! decides the state (not running, signed out, not allowed), never the
+//! engine's English message.
+
+use flinttrade_core::ist::IstDateTime;
+use flinttrade_view::engine::{
+    AccountStatusPage, ActionLogPage, Adoption, AdoptionPage, Alive, Answer, AuditDay, AuthStatus,
+    BrokerCatalogue, DailyNote, DatasetCatalogue, Experiment, ExperimentPage, Health, JobList,
+    JournalPage, Latency, LiveQualification, ModelFilePage, OperatorStatus, Ping,
+    PracticeFundsAnswer, PracticeOrders, PracticePositions, RateLimits, Refusal, RetrainingPage,
+    RunnerList, ScanAlertList, SignedIn, StoreSummary, StrategyList, StrategyLog, TickStatus,
+    Trial, VaultAccounts, route,
+};
+use flinttrade_view::evaluation;
+use serde::de::DeserializeOwned;
+use time::Date;
+use zeroize::Zeroizing;
+
+use super::http::{self, Address, Failure, Limits, Method, Request, Response};
+
+/// The session the engine gave the desk: the same kind the React terminal
+/// holds. Kept in memory only and wiped when dropped. Its `Debug` leaves
+/// the session out, so it cannot reach a log line by accident.
+pub struct Session {
+    bearer: Zeroizing<String>,
+    /// The account's name, as the engine gave it.
+    pub username: Option<String>,
+    /// When the engine stops taking it (08:00 IST the next morning).
+    pub expires: Option<IstDateTime>,
+}
+
+impl std::fmt::Debug for Session {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Session")
+            .field("username", &self.username)
+            .field("expires", &self.expires)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Session {
+    /// Whether the engine has stopped taking it by `now`.
+    #[must_use]
+    pub fn expired(&self, now: IstDateTime) -> bool {
+        self.expires.is_some_and(|expires| now >= expires)
+    }
+
+    #[cfg(test)]
+    pub fn for_tests(bearer: &str) -> Self {
+        Self {
+            bearer: Zeroizing::new(bearer.to_owned()),
+            username: None,
+            expires: None,
+        }
+    }
+}
+
+/// Why a read failed as a whole.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkError {
+    /// Nothing answered at the address, or the host answered that the
+    /// engine behind it is down.
+    NotRunning,
+    /// The engine no longer takes the session.
+    SessionEnded,
+    /// The engine answered in a way the desk cannot read. The detail is for
+    /// the log and never holds the answer's body.
+    Unreadable(String),
+}
+
+/// One part of the panel: read, or refused for this session.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Part<T> {
+    /// What the engine sent.
+    Read(T),
+    /// The session may not read it (403).
+    NotAllowed,
+    /// The engine has not opened it (503).
+    NotOpen,
+}
+
+impl<T> Part<T> {
+    /// What was read, if it was.
+    #[must_use]
+    pub const fn read(&self) -> Option<&T> {
+        match self {
+            Self::Read(value) => Some(value),
+            Self::NotAllowed | Self::NotOpen => None,
+        }
+    }
+}
+
+/// A read of one record by its exact id.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Lookup<T> {
+    /// The record.
+    Found(T),
+    /// The engine holds no record with that id (400 or 404).
+    Unknown,
+    /// The session may not read it (403).
+    NotAllowed,
+    /// The engine is not keeping these records just now (503).
+    NotOpen,
+}
+
+/// A read of a list or a check the engine keeps.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Listed<T> {
+    /// The answer.
+    Found(T),
+    /// The session may not read it (403).
+    NotAllowed,
+    /// The engine is not keeping it just now (503, or its services are
+    /// closing).
+    NotOpen,
+}
+
+/// Everything the Evaluation window lists, each part read on its own: the
+/// first page of model runs and of adoptions, the retraining attempts, the
+/// saved models' files and the Live qualification record.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EvaluationLists {
+    /// The newest model runs.
+    pub runs: Listed<ExperimentPage>,
+    /// The newest adoptions.
+    pub adoptions: Listed<AdoptionPage>,
+    /// The newest signal retraining attempts, at most
+    /// [`route::EVALUATION_MOST`].
+    pub retraining: Listed<RetrainingPage>,
+    /// The saved models, at most [`route::EVALUATION_MOST`].
+    pub model_files: Listed<ModelFilePage>,
+    /// The Live qualification record the engine holds.
+    pub live_qualification: Listed<LiveQualification>,
+}
+
+/// One model run with the trials the desk read of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunReading {
+    /// The run.
+    pub run: Experiment,
+    /// The trials read, in the run's order; at most
+    /// [`evaluation::MOST_TRIALS`].
+    pub trials: Vec<Trial>,
+    /// How many of those trials the engine would not give.
+    pub unread: usize,
+}
+
+/// Why a sign-in failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SignInError {
+    /// Nothing answered.
+    NotRunning,
+    /// The password or the authenticator code is wrong (401).
+    Wrong,
+    /// Sign-in is locked after too many wrong passwords (423).
+    Locked,
+    /// The engine's own limit: five tries a minute (429).
+    TooManyTries,
+    /// Start-up is paused in the engine (409).
+    Paused,
+    /// Anything else.
+    Failed(String),
+}
+
+/// Everything the System panel shows, read in one go.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Snapshot {
+    /// The engine's health. Always readable with a session.
+    pub health: Health,
+    /// Order latency by broker.
+    pub latency: Part<Latency>,
+    /// The newest action log entries.
+    pub actions: Part<ActionLogPage>,
+    /// Today's order and safety audit.
+    pub audit: Part<AuditDay>,
+    /// When the desk read it.
+    pub read_at: IstDateTime,
+}
+
+/// Everything the Brokers section shows, read in one go. Each part is a
+/// read the React terminal's broker screens make; none carries a
+/// credential, a session or a secret.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BrokerSnapshot {
+    /// The brokers FlintTrade knows and which are open for sign-in.
+    pub catalogue: Part<BrokerCatalogue>,
+    /// The accounts in the credential vault. Not open when the vault is
+    /// closed.
+    pub accounts: Part<VaultAccounts>,
+    /// Each account's sign-in state.
+    pub status: Part<AccountStatusPage>,
+    /// The API rate limits in force, by broker.
+    pub limits: Part<RateLimits>,
+    /// When the desk read it.
+    pub read_at: IstDateTime,
+}
+
+/// Everything the Data section shows, read in one go. Each part is a read
+/// the React terminal's data screens make; none downloads, records or
+/// deletes anything.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DataSnapshot {
+    /// The engine's health, for its stores and disk.
+    pub health: Health,
+    /// Tick capture: its state, counts and symbols.
+    pub ticks: Part<TickStatus>,
+    /// The local price store, by bar length.
+    pub store: Part<StoreSummary>,
+    /// The recorded datasets and the native feeds.
+    pub datasets: Part<DatasetCatalogue>,
+    /// When the desk read it.
+    pub read_at: IstDateTime,
+}
+
+/// Everything the Automation window lists, read in one go. Each part is a
+/// read the React terminal's Automate page made; none starts, stops,
+/// pauses or changes anything.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AutomationSnapshot {
+    /// The uploaded strategies and their processes. Not open when the
+    /// engine runs no strategy runner.
+    pub strategies: Part<StrategyList>,
+    /// The strategies running inside the engine.
+    pub runners: Part<RunnerList>,
+    /// The scheduled jobs.
+    pub jobs: Part<JobList>,
+    /// The scan alerts. Not open when their store is not.
+    pub alerts: Part<ScanAlertList>,
+    /// When the desk read it.
+    pub read_at: IstDateTime,
+}
+
+/// The Practice account, read in one go. Each part is a read the React
+/// terminal makes in Practice; none places, changes or cancels an order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PracticeSnapshot {
+    /// Capital, margin and realised P&L.
+    pub funds: Part<PracticeFundsAnswer>,
+    /// The open positions.
+    pub positions: Part<PracticePositions>,
+    /// Today's orders.
+    pub orders: Part<PracticeOrders>,
+    /// When the desk read it.
+    pub read_at: IstDateTime,
+}
+
+/// The client for one engine address.
+#[derive(Debug, Clone, Copy)]
+pub struct Client {
+    address: Address,
+    limits: Limits,
+}
+
+impl Client {
+    /// A client with the desk's limits.
+    #[must_use]
+    pub const fn new(address: Address) -> Self {
+        Self {
+            address,
+            limits: Limits::DESK,
+        }
+    }
+
+    /// A client with other limits, for tests.
+    #[cfg(test)]
+    pub const fn with_limits(address: Address, limits: Limits) -> Self {
+        Self { address, limits }
+    }
+
+    fn get(&self, path: &str, bearer: Option<&str>) -> Result<Response, Failure> {
+        http::send(
+            self.address,
+            &Request {
+                method: Method::Get,
+                path,
+                bearer,
+                json: None,
+                content_type: None,
+            },
+            self.limits,
+        )
+    }
+
+    /// Whether the engine is up and whether an account is set up. Public:
+    /// needs no session.
+    pub fn status(&self) -> Result<AuthStatus, LinkError> {
+        let alive = self.get(route::ALIVE, None).map_err(link_failure)?;
+        match alive.status {
+            200 => {
+                let _: Alive = read(&alive, "alive")?;
+            }
+            502..=504 => return Err(LinkError::NotRunning),
+            status => return Err(unexpected("alive", status)),
+        }
+        let answer = self.get(route::AUTH_STATUS, None).map_err(link_failure)?;
+        match answer.status {
+            200 => read::<Answer<AuthStatus>>(&answer, "auth status").map(|a| a.data),
+            502..=504 => Err(LinkError::NotRunning),
+            status => Err(unexpected("auth status", status)),
+        }
+    }
+
+    /// Signs in with the account password, and the authenticator code when
+    /// one is set up: the same request the React terminal makes. Neither is
+    /// kept: the body is built in a buffer wiped when dropped.
+    pub fn sign_in(&self, password: &[u8], code: Option<&[u8]>) -> Result<Session, SignInError> {
+        let mut body = Zeroizing::new(Vec::with_capacity(password.len() + 64));
+        body.extend_from_slice(b"{\"password\":");
+        http::json_string(&mut body, password);
+        if let Some(code) = code {
+            body.extend_from_slice(b",\"totp_code\":");
+            http::json_string(&mut body, code);
+        }
+        body.push(b'}');
+        let answer = http::send(
+            self.address,
+            &Request {
+                method: Method::Post,
+                path: route::SIGN_IN,
+                bearer: None,
+                json: Some(&body),
+                content_type: None,
+            },
+            self.limits,
+        )
+        .map_err(|failure| match failure {
+            Failure::NotRunning => SignInError::NotRunning,
+            other => SignInError::Failed(format!("{other:?}")),
+        })?;
+        match answer.status {
+            200 => {
+                let signed_in: Answer<SignedIn> = serde_json::from_slice(&answer.body)
+                    .map_err(|e| SignInError::Failed(json_error("sign-in answer", &e)))?;
+                let SignedIn {
+                    token,
+                    username,
+                    expires_at,
+                    ..
+                } = signed_in.data;
+                Ok(Session {
+                    bearer: Zeroizing::new(token),
+                    username,
+                    expires: flinttrade_view::system::engine_time(&expires_at),
+                })
+            }
+            401 => Err(SignInError::Wrong),
+            409 => Err(SignInError::Paused),
+            423 => Err(SignInError::Locked),
+            429 => Err(SignInError::TooManyTries),
+            502..=504 => Err(SignInError::NotRunning),
+            status => Err(SignInError::Failed(format!("sign-in answered {status}"))),
+        }
+    }
+
+    /// Retires the session in the engine. Best effort: the desk forgets the
+    /// session whatever this answers.
+    pub fn sign_out(&self, session: &Session) -> Result<(), LinkError> {
+        let answer = http::send(
+            self.address,
+            &Request {
+                method: Method::Post,
+                path: route::SIGN_OUT,
+                bearer: Some(session.bearer.as_str()),
+                json: None,
+                content_type: None,
+            },
+            self.limits,
+        )
+        .map_err(link_failure)?;
+        match answer.status {
+            200 => Ok(()),
+            401 => Err(LinkError::SessionEnded),
+            502..=504 => Err(LinkError::NotRunning),
+            status => Err(unexpected("sign-out", status)),
+        }
+    }
+
+    /// The engine's health. A degraded engine answers 503 with the same
+    /// body, so both are read.
+    pub fn health(&self, session: &Session) -> Result<Health, LinkError> {
+        let answer = self
+            .get(route::HEALTH, Some(session.bearer.as_str()))
+            .map_err(link_failure)?;
+        match answer.status {
+            200 | 503 => read(&answer, "health"),
+            401 => Err(LinkError::SessionEnded),
+            502 | 504 => Err(LinkError::NotRunning),
+            status => Err(unexpected("health", status)),
+        }
+    }
+
+    fn part<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        what: &'static str,
+        session: &Session,
+    ) -> Result<Part<T>, LinkError> {
+        let answer = self
+            .get(path, Some(session.bearer.as_str()))
+            .map_err(link_failure)?;
+        part_of(&answer, what)
+    }
+
+    /// Order latency by broker.
+    pub fn latency(&self, session: &Session) -> Result<Part<Latency>, LinkError> {
+        self.part(route::LATENCY, "latency", session)
+    }
+
+    /// The newest action log entries.
+    pub fn actions(&self, session: &Session) -> Result<Part<ActionLogPage>, LinkError> {
+        self.part(route::ACTION_LOG, "action log", session)
+    }
+
+    /// Today's order and safety audit.
+    pub fn order_audit(&self, session: &Session) -> Result<Part<AuditDay>, LinkError> {
+        self.part(route::ORDER_AUDIT, "order audit", session)
+    }
+
+    /// The fills journalled over the IST days `start` to `end`, for one
+    /// strategy when given. The route answers 200 with an error status when
+    /// its store is not open; that reads as [`Part::NotOpen`], as a 503 does.
+    pub fn journal(
+        &self,
+        session: &Session,
+        start: Date,
+        end: Date,
+        strategy: Option<&str>,
+    ) -> Result<Part<JournalPage>, LinkError> {
+        let path = route::journal_fills(start, end, strategy);
+        let answer = self
+            .get(&path, Some(session.bearer.as_str()))
+            .map_err(link_failure)?;
+        if answer.status == 200 && !succeeded(&answer) {
+            return Ok(Part::NotOpen);
+        }
+        part_of(&answer, "journal")
+    }
+
+    /// The note for one IST day; empty when none was saved.
+    pub fn note(&self, session: &Session, day: Date) -> Result<Part<DailyNote>, LinkError> {
+        self.part(&route::journal_note(day), "journal note", session)
+    }
+
+    /// Saves the note for one IST day; empty text removes it. The only
+    /// write this link makes besides signing in and out, and not an order.
+    pub fn save_note(
+        &self,
+        session: &Session,
+        day: Date,
+        content: &str,
+    ) -> Result<Part<DailyNote>, LinkError> {
+        let mut body = Vec::with_capacity(content.len() + 16);
+        body.extend_from_slice(b"{\"content\":");
+        http::json_string(&mut body, content.as_bytes());
+        body.push(b'}');
+        let path = route::journal_note(day);
+        let answer = http::send(
+            self.address,
+            &Request {
+                method: Method::Put,
+                path: &path,
+                bearer: Some(session.bearer.as_str()),
+                json: Some(&body),
+                content_type: None,
+            },
+            self.limits,
+        )
+        .map_err(link_failure)?;
+        part_of(&answer, "journal note")
+    }
+
+    /// The brokers FlintTrade knows.
+    pub fn broker_catalogue(&self, session: &Session) -> Result<Part<BrokerCatalogue>, LinkError> {
+        self.part(route::BROKER_CATALOGUE, "broker catalogue", session)
+    }
+
+    /// The accounts in the credential vault.
+    pub fn broker_accounts(&self, session: &Session) -> Result<Part<VaultAccounts>, LinkError> {
+        self.part(route::BROKER_ACCOUNTS, "broker accounts", session)
+    }
+
+    /// Each account's sign-in state.
+    pub fn account_status(&self, session: &Session) -> Result<Part<AccountStatusPage>, LinkError> {
+        self.part(route::ACCOUNT_STATUS, "account status", session)
+    }
+
+    /// The API rate limits in force. This route answers a bare document,
+    /// not the usual `data` envelope.
+    pub fn rate_limits(&self, session: &Session) -> Result<Part<RateLimits>, LinkError> {
+        let answer = self
+            .get(route::RATE_LIMITS, Some(session.bearer.as_str()))
+            .map_err(link_failure)?;
+        match answer.status {
+            200 if succeeded(&answer) => read(&answer, "rate limits").map(Part::Read),
+            200 | 503 => Ok(Part::NotOpen),
+            401 => Err(LinkError::SessionEnded),
+            403 => Ok(Part::NotAllowed),
+            502 | 504 => Err(LinkError::NotRunning),
+            status => Err(unexpected("rate limits", status)),
+        }
+    }
+
+    /// Everything the Brokers section shows: four reads, nothing written.
+    /// Stops at the first failure that ends the link.
+    pub fn brokers(
+        &self,
+        session: &Session,
+        now: IstDateTime,
+    ) -> Result<BrokerSnapshot, LinkError> {
+        Ok(BrokerSnapshot {
+            catalogue: self.broker_catalogue(session)?,
+            accounts: self.broker_accounts(session)?,
+            status: self.account_status(session)?,
+            limits: self.rate_limits(session)?,
+            read_at: now,
+        })
+    }
+
+    /// Tick capture's state, counts and symbols.
+    pub fn tick_status(&self, session: &Session) -> Result<Part<TickStatus>, LinkError> {
+        self.part(route::TICK_STATUS, "tick status", session)
+    }
+
+    /// The local price store, by bar length. The route answers 500 when the
+    /// store cannot be read; that reads as [`Part::NotOpen`], as a 503 does.
+    pub fn store_summary(&self, session: &Session) -> Result<Part<StoreSummary>, LinkError> {
+        let answer = self
+            .get(route::STORE_SUMMARY, Some(session.bearer.as_str()))
+            .map_err(link_failure)?;
+        if answer.status == 500 {
+            return Ok(Part::NotOpen);
+        }
+        part_of(&answer, "price store")
+    }
+
+    /// The recorded datasets and the native feeds.
+    pub fn datasets(&self, session: &Session) -> Result<Part<DatasetCatalogue>, LinkError> {
+        self.part(route::DATASETS, "datasets", session)
+    }
+
+    /// Everything the Data section shows: four reads, nothing written.
+    /// Stops at the first failure that ends the link.
+    pub fn data(&self, session: &Session, now: IstDateTime) -> Result<DataSnapshot, LinkError> {
+        Ok(DataSnapshot {
+            health: self.health(session)?,
+            ticks: self.tick_status(session)?,
+            store: self.store_summary(session)?,
+            datasets: self.datasets(session)?,
+            read_at: now,
+        })
+    }
+
+    /// The strategies the operator uploaded, with their processes.
+    pub fn strategies(&self, session: &Session) -> Result<Part<StrategyList>, LinkError> {
+        self.part(route::STRATEGIES, "strategies", session)
+    }
+
+    /// The last lines of one uploaded strategy's log; `None` when the
+    /// engine no longer holds the strategy (404).
+    pub fn strategy_log(
+        &self,
+        session: &Session,
+        strategy_id: &str,
+    ) -> Result<Option<Part<StrategyLog>>, LinkError> {
+        let answer = self
+            .get(
+                &route::strategy_log(strategy_id),
+                Some(session.bearer.as_str()),
+            )
+            .map_err(link_failure)?;
+        if answer.status == 404 {
+            return Ok(None);
+        }
+        part_of(&answer, "strategy log").map(Some)
+    }
+
+    /// The strategies running inside the engine.
+    pub fn strategy_runners(&self, session: &Session) -> Result<Part<RunnerList>, LinkError> {
+        self.part(route::STRATEGY_RUNNERS, "strategy runners", session)
+    }
+
+    /// The scheduled jobs.
+    pub fn scheduled_jobs(&self, session: &Session) -> Result<Part<JobList>, LinkError> {
+        self.part(route::SCHEDULED_JOBS, "scheduled jobs", session)
+    }
+
+    /// The scan alerts.
+    pub fn scan_alerts(&self, session: &Session) -> Result<Part<ScanAlertList>, LinkError> {
+        self.part(route::SCAN_ALERTS, "scan alerts", session)
+    }
+
+    /// One page of an IST day's order and safety audit, from `offset`.
+    pub fn audit_page(
+        &self,
+        session: &Session,
+        day: Date,
+        offset: u64,
+    ) -> Result<Part<AuditDay>, LinkError> {
+        self.part(&route::audit_page(day, offset), "order audit", session)
+    }
+
+    /// Everything the Automation window lists: four reads, nothing written.
+    /// Stops at the first failure that ends the link.
+    pub fn automation(
+        &self,
+        session: &Session,
+        now: IstDateTime,
+    ) -> Result<AutomationSnapshot, LinkError> {
+        Ok(AutomationSnapshot {
+            strategies: self.strategies(session)?,
+            runners: self.strategy_runners(session)?,
+            jobs: self.scheduled_jobs(session)?,
+            alerts: self.scan_alerts(session)?,
+            read_at: now,
+        })
+    }
+
+    /// The session's own status: the mode its signed claim carries, the
+    /// Live unlock and the engine's kill switch. Only a 200 is an answer;
+    /// anything else ends the read, so an unreadable status never reads as
+    /// Practice.
+    pub fn operator_status(&self, session: &Session) -> Result<OperatorStatus, LinkError> {
+        let answer = self
+            .get(route::OPERATOR_STATUS, Some(session.bearer.as_str()))
+            .map_err(link_failure)?;
+        match answer.status {
+            200 => read::<Answer<OperatorStatus>>(&answer, "operator status").map(|a| a.data),
+            401 => Err(LinkError::SessionEnded),
+            502 | 504 => Err(LinkError::NotRunning),
+            status => Err(unexpected("operator status", status)),
+        }
+    }
+
+    /// The Practice account: three reads of the engine's sandbox, nothing
+    /// written. Stops at the first failure that ends the link.
+    pub fn practice(
+        &self,
+        session: &Session,
+        now: IstDateTime,
+    ) -> Result<PracticeSnapshot, LinkError> {
+        Ok(PracticeSnapshot {
+            funds: self.part(route::PRACTICE_FUNDS, "practice funds", session)?,
+            positions: self.part(route::PRACTICE_POSITIONS, "practice positions", session)?,
+            orders: self.part(route::PRACTICE_ORDERS, "practice orders", session)?,
+            read_at: now,
+        })
+    }
+
+    /// The engine's liveness with the decision model's state and whether a
+    /// Live qualification record exists. Public, but sent with the session
+    /// like every other read. Only a 200 is an answer.
+    pub fn ping(&self, session: &Session) -> Result<Ping, LinkError> {
+        let answer = self
+            .get(route::PING, Some(session.bearer.as_str()))
+            .map_err(link_failure)?;
+        match answer.status {
+            200 => read(&answer, "ping"),
+            401 => Err(LinkError::SessionEnded),
+            502 | 504 => Err(LinkError::NotRunning),
+            status => Err(unexpected("ping", status)),
+        }
+    }
+
+    fn lookup<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        what: &'static str,
+        session: &Session,
+    ) -> Result<Lookup<T>, LinkError> {
+        let answer = self
+            .get(path, Some(session.bearer.as_str()))
+            .map_err(link_failure)?;
+        lookup_of(&answer, what)
+    }
+
+    /// One model run, by its exact id.
+    pub fn experiment(&self, session: &Session, id: &str) -> Result<Lookup<Experiment>, LinkError> {
+        self.lookup(&route::experiment(id), "model run", session)
+    }
+
+    /// One trial of a model run, by its exact id.
+    pub fn trial(&self, session: &Session, id: &str) -> Result<Lookup<Trial>, LinkError> {
+        self.lookup(&route::trial(id), "trial", session)
+    }
+
+    /// One adoption, by its exact id.
+    pub fn adoption(&self, session: &Session, id: &str) -> Result<Lookup<Adoption>, LinkError> {
+        self.lookup(&route::adoption(id), "adoption", session)
+    }
+
+    fn listed<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        what: &'static str,
+        session: &Session,
+    ) -> Result<Listed<T>, LinkError> {
+        let answer = self
+            .get(path, Some(session.bearer.as_str()))
+            .map_err(link_failure)?;
+        listed_of(&answer, what)
+    }
+
+    /// One page of model runs, newest first, from `offset`.
+    pub fn experiments(
+        &self,
+        session: &Session,
+        offset: u64,
+    ) -> Result<Listed<ExperimentPage>, LinkError> {
+        let path = route::page(route::EXPERIMENTS, route::EVALUATION_PAGE, offset);
+        self.listed(&path, "model runs", session)
+    }
+
+    /// One page of adoptions, newest first, from `offset`.
+    pub fn adoptions(
+        &self,
+        session: &Session,
+        offset: u64,
+    ) -> Result<Listed<AdoptionPage>, LinkError> {
+        let path = route::page(route::ADOPTIONS, route::EVALUATION_PAGE, offset);
+        self.listed(&path, "adoptions", session)
+    }
+
+    /// The newest signal retraining attempts the engine holds.
+    pub fn retraining(&self, session: &Session) -> Result<Listed<RetrainingPage>, LinkError> {
+        let path = route::page(route::RETRAINING, route::EVALUATION_MOST, 0);
+        self.listed(&path, "retraining", session)
+    }
+
+    /// The saved models and whether their ONNX copies and manifests are
+    /// ready.
+    pub fn model_files(&self, session: &Session) -> Result<Listed<ModelFilePage>, LinkError> {
+        let path = route::page(route::MODEL_FILES, route::EVALUATION_MOST, 0);
+        self.listed(&path, "model files", session)
+    }
+
+    /// The Live qualification record the engine holds.
+    pub fn live_qualification(
+        &self,
+        session: &Session,
+    ) -> Result<Listed<LiveQualification>, LinkError> {
+        self.listed(route::LIVE_QUALIFICATION, "Live qualification", session)
+    }
+
+    /// Everything the Evaluation window lists: reads only. Stops at the
+    /// first failure that ends the link; a part the session may not read,
+    /// or the engine is not keeping, is said as such.
+    pub fn evaluation_lists(&self, session: &Session) -> Result<EvaluationLists, LinkError> {
+        Ok(EvaluationLists {
+            runs: self.experiments(session, 0)?,
+            adoptions: self.adoptions(session, 0)?,
+            retraining: self.retraining(session)?,
+            model_files: self.model_files(session)?,
+            live_qualification: self.live_qualification(session)?,
+        })
+    }
+
+    /// A model run and its first [`evaluation::MOST_TRIALS`] trials: reads
+    /// only. Stops at the first failure that ends the link.
+    pub fn run(&self, session: &Session, id: &str) -> Result<Lookup<RunReading>, LinkError> {
+        let run = match self.experiment(session, id)? {
+            Lookup::Found(run) => run,
+            Lookup::Unknown => return Ok(Lookup::Unknown),
+            Lookup::NotAllowed => return Ok(Lookup::NotAllowed),
+            Lookup::NotOpen => return Ok(Lookup::NotOpen),
+        };
+        let mut trials = Vec::new();
+        let mut unread = 0;
+        for trial_id in evaluation::trials_to_read(&run) {
+            match self.trial(session, trial_id)? {
+                Lookup::Found(trial) => trials.push(trial),
+                Lookup::Unknown | Lookup::NotAllowed | Lookup::NotOpen => unread += 1,
+            }
+        }
+        Ok(Lookup::Found(RunReading {
+            run,
+            trials,
+            unread,
+        }))
+    }
+
+    /// Everything the System panel shows. Stops at the first failure that
+    /// ends the link (not running, session ended); a part the session may
+    /// not read is shown as such.
+    pub fn snapshot(&self, session: &Session, now: IstDateTime) -> Result<Snapshot, LinkError> {
+        Ok(Snapshot {
+            health: self.health(session)?,
+            latency: self.latency(session)?,
+            actions: self.actions(session)?,
+            audit: self.order_audit(session)?,
+            read_at: now,
+        })
+    }
+}
+
+/// What an answer to a read of one part means.
+fn part_of<T: DeserializeOwned>(
+    answer: &Response,
+    what: &'static str,
+) -> Result<Part<T>, LinkError> {
+    match answer.status {
+        200 => read::<Answer<T>>(answer, what).map(|a| Part::Read(a.data)),
+        401 => Err(LinkError::SessionEnded),
+        403 => Ok(Part::NotAllowed),
+        503 => Ok(Part::NotOpen),
+        502 | 504 => Err(LinkError::NotRunning),
+        status => Err(unexpected(what, status)),
+    }
+}
+
+/// What an answer to a read of one record by its id means.
+fn lookup_of<T: DeserializeOwned>(
+    answer: &Response,
+    what: &'static str,
+) -> Result<Lookup<T>, LinkError> {
+    match answer.status {
+        200 => read::<Answer<T>>(answer, what).map(|a| Lookup::Found(a.data)),
+        400 | 404 => Ok(Lookup::Unknown),
+        401 => Err(LinkError::SessionEnded),
+        403 => Ok(Lookup::NotAllowed),
+        503 => Ok(Lookup::NotOpen),
+        502 | 504 => Err(LinkError::NotRunning),
+        status => Err(unexpected(what, status)),
+    }
+}
+
+/// What an answer to a read of a list or a check means. A 403 because the
+/// engine's model services are closing is not open, not refused.
+fn listed_of<T: DeserializeOwned>(
+    answer: &Response,
+    what: &'static str,
+) -> Result<Listed<T>, LinkError> {
+    match answer.status {
+        200 => read::<Answer<T>>(answer, what).map(|a| Listed::Found(a.data)),
+        401 => Err(LinkError::SessionEnded),
+        403 => {
+            let closing = serde_json::from_slice::<Refusal>(&answer.body)
+                .is_ok_and(|r| r.code.as_deref() == Some("model_services_closed"));
+            Ok(if closing {
+                Listed::NotOpen
+            } else {
+                Listed::NotAllowed
+            })
+        }
+        503 => Ok(Listed::NotOpen),
+        502 | 504 => Err(LinkError::NotRunning),
+        status => Err(unexpected(what, status)),
+    }
+}
+
+/// Whether a 200 answer says success. Only the status field is looked at.
+fn succeeded(answer: &Response) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Status {
+        status: String,
+    }
+    serde_json::from_slice::<Status>(&answer.body).is_ok_and(|s| s.status == "success")
+}
+
+fn link_failure(failure: Failure) -> LinkError {
+    match failure {
+        Failure::NotRunning => LinkError::NotRunning,
+        Failure::TimedOut => LinkError::Unreadable("the engine did not answer in time".into()),
+        Failure::Broken(what) => LinkError::Unreadable(format!("broken answer ({what})")),
+        Failure::TooLarge => LinkError::Unreadable("answer too large".into()),
+    }
+}
+
+fn unexpected(what: &str, status: u16) -> LinkError {
+    LinkError::Unreadable(format!("{what} answered {status}"))
+}
+
+fn read<T: DeserializeOwned>(answer: &Response, what: &str) -> Result<T, LinkError> {
+    serde_json::from_slice(&answer.body).map_err(|e| LinkError::Unreadable(json_error(what, &e)))
+}
+
+/// A JSON error for the log: its kind and place only. serde's own message
+/// can quote the answer, and a sign-in answer holds the session.
+fn json_error(what: &str, error: &serde_json::Error) -> String {
+    format!(
+        "{what}: unreadable JSON ({:?} at line {}, column {})",
+        error.classify(),
+        error.line(),
+        error.column()
+    )
+}

@@ -27,6 +27,7 @@
 pub mod contract;
 
 pub mod brokers;
+pub mod calculator;
 pub mod chart;
 pub mod codes;
 pub mod data;
@@ -38,6 +39,7 @@ pub mod journal;
 pub mod link;
 pub mod options;
 pub mod orders;
+pub mod scan;
 pub mod schedule;
 pub mod session;
 

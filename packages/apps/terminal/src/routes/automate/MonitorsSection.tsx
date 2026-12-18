@@ -1,4 +1,8 @@
 /**
+ * FROZEN: this section takes fixes only. The running strategies moved to the
+ * native desk's Automation window (apps/desk), read only; stopping one stays
+ * here until it moves. See docs/desk-automation.md.
+ *
  * MonitorsSection — Live strategy monitoring tab.
  * Auto-refreshes every 5 seconds. Allows stopping any running strategy.
  */

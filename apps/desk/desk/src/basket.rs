@@ -1,0 +1,519 @@
+//! The basket: option and future legs gathered before they are placed
+//! together, shared by the option chain, the basket, the payoff and the
+//! strategy builder widgets.
+//!
+//! A leg is bought or sold, a call, a put or the future, at a strike, on an
+//! expiry, in lots. Adding a contract already in the basket on the same
+//! side adds its lots to that leg rather than listing it twice. The basket
+//! is kept in memory for this run of the desk, as the design reference
+//! keeps it for a visit; it is not saved.
+//!
+//! Placing the basket turns every leg into a Demo order for
+//! [`crate::order_gate::submit`], one order per leg. The Demo account
+//! trades only the expiry that trades now (its options carry no expiry of
+//! their own), so a basket with a leg on a later expiry, or a leg that
+//! would carry more lots than one order may, is refused whole before any
+//! leg is sent.
+
+use flinttrade_core::codes::Side;
+use flinttrade_core::ist::IstDateTime;
+use flinttrade_core::options::payoff::LegKind;
+use flinttrade_view::words::desk;
+use gpui_kit::*;
+
+use crate::feed::STRIKE_STEP;
+use crate::instrument::Instrument;
+use crate::order_gate::{self, DemoOrder, Intent, Source};
+pub use crate::order_gate::{MAX_LOTS, MIN_LOTS};
+
+/// The most legs a basket holds.
+pub const MAX_LEGS: usize = 20;
+/// The largest multiplier: every leg's lots times this.
+pub const MAX_MULTIPLIER: u32 = 50;
+
+/// One leg of the basket.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BasketLeg {
+    /// Its id in this basket.
+    pub id: u64,
+    /// Bought or sold.
+    pub side: Side,
+    /// Call, put or the future.
+    pub kind: LegKind,
+    /// The strike in rupees. A future's leg keeps the strike it had as an
+    /// option, so that turning it back into one keeps it; the future itself
+    /// has none.
+    pub strike: u32,
+    /// The expiry cut-off.
+    pub expiry: IstDateTime,
+    /// Lots, before the basket's multiplier.
+    pub lots: u32,
+}
+
+impl BasketLeg {
+    /// The instrument this leg trades on the Demo account.
+    #[must_use]
+    pub const fn instrument(&self) -> Instrument {
+        match self.kind.option_kind() {
+            Some(kind) => Instrument::option(kind, self.strike),
+            None => Instrument::Future,
+        }
+    }
+
+    /// Whether `other` is the same contract on the same side. There is
+    /// one future, whatever strike and expiry its leg carries.
+    fn twin(&self, other: &Self) -> bool {
+        self.side == other.side
+            && self.kind == other.kind
+            && (self.kind == LegKind::Future
+                || (self.strike == other.strike && self.expiry == other.expiry))
+    }
+}
+
+/// A leg to add: everything but its id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NewLeg {
+    /// Bought or sold.
+    pub side: Side,
+    /// Call, put or the future.
+    pub kind: LegKind,
+    /// The strike in rupees; ignored for the future.
+    pub strike: u32,
+    /// The expiry cut-off.
+    pub expiry: IstDateTime,
+    /// Lots.
+    pub lots: u32,
+}
+
+/// Why the basket was not placed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BasketRefusal {
+    /// There is nothing in it.
+    Empty,
+    /// A leg is on an expiry the Demo account does not trade.
+    LaterExpiry,
+    /// A leg's lots times the multiplier are more than one order may carry.
+    TooManyLots,
+}
+
+impl BasketRefusal {
+    /// The refusal in words.
+    #[must_use]
+    pub const fn words(self) -> &'static str {
+        match self {
+            Self::Empty => desk::BASKET_EMPTY_REFUSED,
+            Self::LaterExpiry => desk::BASKET_LATER_EXPIRY,
+            Self::TooManyLots => desk::BASKET_TOO_MANY_LOTS,
+        }
+    }
+}
+
+/// The legs and the multiplier.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Basket {
+    legs: Vec<BasketLeg>,
+    next_id: u64,
+    multiplier: u32,
+}
+
+impl Default for Basket {
+    fn default() -> Self {
+        Self {
+            legs: Vec::new(),
+            next_id: 1,
+            multiplier: 1,
+        }
+    }
+}
+
+impl Basket {
+    /// The legs, in the order they were added.
+    #[must_use]
+    pub fn legs(&self) -> &[BasketLeg] {
+        &self.legs
+    }
+
+    /// Every leg's lots are taken this many times.
+    #[must_use]
+    pub const fn multiplier(&self) -> u32 {
+        self.multiplier
+    }
+
+    /// Whether there is nothing in it.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.legs.is_empty()
+    }
+
+    /// Adds a leg, or its lots to the same contract on the same side.
+    /// Returns the leg's id, or `None` when the basket is full.
+    pub fn add(&mut self, new: NewLeg) -> Option<u64> {
+        let leg = BasketLeg {
+            id: self.next_id,
+            side: new.side,
+            kind: new.kind,
+            strike: new.strike.max(step()),
+            expiry: new.expiry,
+            lots: order_gate::clamp_lots(i64::from(new.lots)),
+        };
+        if let Some(twin) = self.legs.iter_mut().find(|l| l.twin(&leg)) {
+            twin.lots = order_gate::clamp_lots(i64::from(twin.lots) + i64::from(leg.lots));
+            return Some(twin.id);
+        }
+        if self.legs.len() >= MAX_LEGS {
+            return None;
+        }
+        self.legs.push(leg);
+        self.next_id += 1;
+        Some(leg.id)
+    }
+
+    /// Adds every leg in `legs`; returns how many went in.
+    pub fn add_all(&mut self, legs: &[NewLeg]) -> usize {
+        legs.iter().filter(|&&l| self.add(l).is_some()).count()
+    }
+
+    fn edit(&mut self, id: u64, change: impl FnOnce(&mut BasketLeg)) {
+        if let Some(leg) = self.legs.iter_mut().find(|l| l.id == id) {
+            change(leg);
+        }
+    }
+
+    /// Takes a leg out.
+    pub fn remove(&mut self, id: u64) {
+        self.legs.retain(|l| l.id != id);
+    }
+
+    /// Empties the basket and puts the multiplier back to 1.
+    pub fn clear(&mut self) {
+        self.legs.clear();
+        self.multiplier = 1;
+    }
+
+    /// Buy becomes sell, sell becomes buy.
+    pub fn flip_side(&mut self, id: u64) {
+        self.edit(id, |l| l.side = l.side.opposite());
+    }
+
+    /// A call becomes a put, a put the future and the future a call again,
+    /// at the strike the leg had.
+    pub fn next_kind(&mut self, id: u64) {
+        self.edit(id, |l| {
+            l.kind = match l.kind {
+                LegKind::Call => LegKind::Put,
+                LegKind::Put => LegKind::Future,
+                LegKind::Future => LegKind::Call,
+            };
+        });
+    }
+
+    /// Moves an option leg's strike `steps` strikes up (or down), never
+    /// below the lowest strike step.
+    pub fn step_strike(&mut self, id: u64, steps: i64) {
+        self.edit(id, |l| {
+            if l.kind == LegKind::Future {
+                return;
+            }
+            let moved = i64::from(l.strike) + steps * i64::from(step());
+            l.strike = u32::try_from(moved.max(i64::from(step()))).unwrap_or(l.strike);
+        });
+    }
+
+    /// Adds `delta` lots to a leg, held to 1 to 500.
+    pub fn add_lots(&mut self, id: u64, delta: i64) {
+        self.edit(id, |l| {
+            l.lots = order_gate::clamp_lots(i64::from(l.lots) + delta);
+        });
+    }
+
+    /// Moves a leg to `expiry`.
+    pub fn set_expiry(&mut self, id: u64, expiry: IstDateTime) {
+        self.edit(id, |l| l.expiry = expiry);
+    }
+
+    /// Adds `delta` to the multiplier, held to 1 to [`MAX_MULTIPLIER`].
+    pub fn add_multiplier(&mut self, delta: i64) {
+        let next = (i64::from(self.multiplier) + delta).clamp(1, i64::from(MAX_MULTIPLIER));
+        self.multiplier = u32::try_from(next).unwrap_or(1);
+    }
+
+    /// A leg's lots with the multiplier: what its order carries.
+    #[must_use]
+    pub const fn order_lots(&self, leg: &BasketLeg) -> u32 {
+        leg.lots.saturating_mul(self.multiplier)
+    }
+
+    /// The Demo orders that place the basket, one per leg, in the order
+    /// they were added, when the account trades `tradable` (the expiry that
+    /// trades now). The whole basket is refused when a leg is on another
+    /// expiry or would carry more lots than one order may.
+    ///
+    /// # Errors
+    ///
+    /// The [`BasketRefusal`] that says why nothing is sent.
+    pub fn orders(&self, tradable: IstDateTime) -> Result<Vec<DemoOrder>, BasketRefusal> {
+        if self.legs.is_empty() {
+            return Err(BasketRefusal::Empty);
+        }
+        // The future trades at whatever expiry it rolls to; options only on
+        // the one that trades now.
+        if self
+            .legs
+            .iter()
+            .any(|l| l.kind != LegKind::Future && l.expiry != tradable)
+        {
+            return Err(BasketRefusal::LaterExpiry);
+        }
+        if self
+            .legs
+            .iter()
+            .any(|l| !(MIN_LOTS..=MAX_LOTS).contains(&self.order_lots(l)))
+        {
+            return Err(BasketRefusal::TooManyLots);
+        }
+        Ok(self
+            .legs
+            .iter()
+            .map(|l| {
+                DemoOrder::new(
+                    Intent::Trade {
+                        instrument: l.instrument(),
+                        side: l.side,
+                        lots: self.order_lots(l),
+                    },
+                    Source::Button,
+                )
+            })
+            .collect())
+    }
+}
+
+/// The strike step in whole rupees.
+fn step() -> u32 {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let step = STRIKE_STEP as u32;
+    step
+}
+
+/// The basket as a GPUI model, which every options tool observes.
+#[derive(Default)]
+pub struct BasketStore {
+    /// The basket.
+    pub basket: Basket,
+}
+
+impl BasketStore {
+    /// Changes the basket and tells every widget that watches it.
+    pub fn change(&mut self, cx: &mut Context<'_, Self>, edit: impl FnOnce(&mut Basket)) {
+        edit(&mut self.basket);
+        cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use time::{Date, Month, Time};
+
+    fn expiry(day: u8) -> IstDateTime {
+        IstDateTime::new(
+            Date::from_calendar_date(2026, Month::December, day).expect("date"),
+            Time::from_hms(15, 30, 0).expect("time"),
+        )
+    }
+
+    fn call(side: Side, strike: u32, lots: u32) -> NewLeg {
+        NewLeg {
+            side,
+            kind: LegKind::Call,
+            strike,
+            expiry: expiry(15),
+            lots,
+        }
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_same_contract_on_the_same_side_adds_lots() {
+        let mut b = Basket::default();
+        let a = b.add(call(Side::Buy, 24_000, 1)).expect("added");
+        assert_eq!(b.add(call(Side::Buy, 24_000, 2)), Some(a));
+        assert_eq!(b.legs().len(), 1);
+        assert_eq!(b.legs()[0].lots, 3);
+        // The other side, strike, kind or expiry is a leg of its own.
+        b.add(call(Side::Sell, 24_000, 1));
+        b.add(call(Side::Buy, 24_050, 1));
+        b.add(NewLeg {
+            kind: LegKind::Put,
+            ..call(Side::Buy, 24_000, 1)
+        });
+        b.add(NewLeg {
+            expiry: expiry(18),
+            ..call(Side::Buy, 24_000, 1)
+        });
+        assert_eq!(b.legs().len(), 5);
+        // Lots stay within 1 to 500.
+        b.add(call(Side::Buy, 24_000, 600));
+        assert_eq!(b.legs()[0].lots, MAX_LOTS);
+        // There is one future, whatever strike or expiry its leg carries.
+        let f = b
+            .add(NewLeg {
+                kind: LegKind::Future,
+                ..call(Side::Buy, 24_000, 1)
+            })
+            .expect("future");
+        let future = b.legs().iter().find(|l| l.id == f).expect("leg");
+        assert_eq!(future.instrument(), Instrument::Future);
+        let twin = b.add(NewLeg {
+            kind: LegKind::Future,
+            expiry: expiry(18),
+            ..call(Side::Buy, 23_500, 2)
+        });
+        assert_eq!(twin, Some(f));
+        assert_eq!(
+            b.legs()
+                .iter()
+                .filter(|l| l.kind == LegKind::Future)
+                .count(),
+            1
+        );
+    }
+
+    #[::core::prelude::v1::test]
+    fn legs_can_be_edited_in_place() {
+        let mut b = Basket::default();
+        let id = b.add(call(Side::Buy, 24_000, 2)).expect("added");
+        b.flip_side(id);
+        b.next_kind(id);
+        b.step_strike(id, 2);
+        b.add_lots(id, -1);
+        b.set_expiry(id, expiry(18));
+        let leg = b.legs()[0];
+        assert_eq!(
+            (leg.side, leg.kind, leg.strike, leg.lots, leg.expiry),
+            (Side::Sell, LegKind::Put, 24_100, 1, expiry(18))
+        );
+        assert_eq!(leg.instrument(), Instrument::Put { strike: 24_100 });
+        // Lots never drop below 1; strikes never below one step.
+        b.add_lots(id, -5);
+        b.step_strike(id, -10_000);
+        assert_eq!((b.legs()[0].lots, b.legs()[0].strike), (1, 50));
+        // A put becomes the future, which has no strike to move, and the
+        // future a call again at the strike the leg had.
+        let f = b
+            .add(NewLeg {
+                kind: LegKind::Put,
+                ..call(Side::Buy, 24_000, 1)
+            })
+            .expect("put");
+        b.next_kind(f);
+        b.step_strike(f, 3);
+        let future = b.legs()[1];
+        assert_eq!(
+            (future.kind, future.instrument()),
+            (LegKind::Future, Instrument::Future)
+        );
+        b.next_kind(f);
+        assert_eq!(
+            (b.legs()[1].kind, b.legs()[1].strike),
+            (LegKind::Call, 24_000)
+        );
+        // An id that is not there changes nothing.
+        let before = b.clone();
+        b.flip_side(999);
+        b.remove(999);
+        assert_eq!(b, before);
+        b.remove(id);
+        assert_eq!(b.legs().len(), 1);
+        b.add_multiplier(3);
+        b.clear();
+        assert!(b.is_empty() && b.multiplier() == 1);
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_multiplier_is_held_to_its_bounds() {
+        let mut b = Basket::default();
+        b.add_multiplier(-3);
+        assert_eq!(b.multiplier(), 1);
+        b.add_multiplier(4);
+        assert_eq!(b.multiplier(), 5);
+        b.add_multiplier(1_000);
+        assert_eq!(b.multiplier(), MAX_MULTIPLIER);
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_full_basket_takes_no_new_leg() {
+        let mut b = Basket::default();
+        let legs: Vec<NewLeg> = (0..30)
+            .map(|i| call(Side::Buy, 23_000 + 50 * i, 1))
+            .collect();
+        assert_eq!(b.add_all(&legs), MAX_LEGS);
+        assert_eq!(b.legs().len(), MAX_LEGS);
+        // A twin still adds its lots.
+        assert!(b.add(call(Side::Buy, 23_000, 1)).is_some());
+        assert_eq!(b.legs()[0].lots, 2);
+    }
+
+    #[::core::prelude::v1::test]
+    fn placing_makes_one_demo_order_per_leg_or_refuses_the_whole_basket() {
+        let now = expiry(15);
+        let mut b = Basket::default();
+        assert_eq!(b.orders(now), Err(BasketRefusal::Empty));
+        b.add(call(Side::Sell, 24_000, 2));
+        b.add(NewLeg {
+            kind: LegKind::Put,
+            ..call(Side::Sell, 24_000, 1)
+        });
+        b.add(NewLeg {
+            kind: LegKind::Future,
+            expiry: expiry(18),
+            ..call(Side::Buy, 0, 1)
+        });
+        b.add_multiplier(1);
+        let orders = b.orders(now).expect("orders");
+        let intents: Vec<Intent> = orders.iter().map(|o| o.intent).collect();
+        assert_eq!(
+            intents,
+            vec![
+                Intent::Trade {
+                    instrument: Instrument::Call { strike: 24_000 },
+                    side: Side::Sell,
+                    lots: 4
+                },
+                Intent::Trade {
+                    instrument: Instrument::Put { strike: 24_000 },
+                    side: Side::Sell,
+                    lots: 2
+                },
+                Intent::Trade {
+                    instrument: Instrument::Future,
+                    side: Side::Buy,
+                    lots: 2
+                },
+            ]
+        );
+        // Every order is a Demo button order.
+        assert!(
+            orders
+                .iter()
+                .all(|o| o.mode == crate::demo::MODE && o.source == Source::Button)
+        );
+        // A leg on a later expiry refuses the whole basket.
+        let mut later = b.clone();
+        later.add(NewLeg {
+            expiry: expiry(18),
+            ..call(Side::Buy, 24_200, 1)
+        });
+        assert_eq!(later.orders(now), Err(BasketRefusal::LaterExpiry));
+        // So do lots past one order's limit after the multiplier.
+        b.add_multiplier(MAX_MULTIPLIER.into());
+        b.add_lots(b.legs()[0].id, 499);
+        assert_eq!(b.orders(now), Err(BasketRefusal::TooManyLots));
+        for refusal in [
+            BasketRefusal::Empty,
+            BasketRefusal::LaterExpiry,
+            BasketRefusal::TooManyLots,
+        ] {
+            assert!(refusal.words().ends_with('.'));
+        }
+    }
+}

@@ -1,0 +1,93 @@
+{
+  "body": {
+    "data": {
+      "alerts": [
+        {
+          "conditions": [
+            {
+              "indicator": "rsi",
+              "operator": "above",
+              "params": {
+                "period": 14
+              },
+              "value": 70.0
+            }
+          ],
+          "cooldown_minutes": 60,
+          "created_ms": 1797395460000,
+          "enabled": true,
+          "every_minutes": 15,
+          "exchange": "NSE",
+          "id": 1,
+          "last_run_ms": 1797396360000,
+          "name": "RSI strong",
+          "symbols": [],
+          "timeframe": "1D",
+          "universe": "nifty50",
+          "updated_ms": 1797395460000
+        },
+        {
+          "conditions": [
+            {
+              "indicator": "volume_spike",
+              "operator": "above",
+              "params": {
+                "period": 20
+              },
+              "value": 2.5
+            },
+            {
+              "indicator": "rsi",
+              "operator": "crosses_above",
+              "params": {},
+              "value": 55.0
+            }
+          ],
+          "cooldown_minutes": 30,
+          "created_ms": 1797395520000,
+          "enabled": true,
+          "every_minutes": 5,
+          "exchange": "NSE",
+          "id": 2,
+          "last_run_ms": 1797396900000,
+          "name": "Bank volume burst",
+          "symbols": [],
+          "timeframe": "15m",
+          "universe": "niftybank",
+          "updated_ms": 1797395520000
+        },
+        {
+          "conditions": [
+            {
+              "indicator": "rsi",
+              "operator": "between",
+              "params": {},
+              "value": [
+                40.0,
+                60.0
+              ]
+            }
+          ],
+          "cooldown_minutes": 60,
+          "created_ms": 1797395580000,
+          "enabled": false,
+          "every_minutes": 15,
+          "exchange": "BSE",
+          "id": 3,
+          "last_run_ms": null,
+          "name": "Calm RSI",
+          "symbols": [
+            "TCS",
+            "HDFCBANK",
+            "SBIN"
+          ],
+          "timeframe": "1D",
+          "universe": "custom",
+          "updated_ms": 1797395580000
+        }
+      ]
+    },
+    "status": "success"
+  },
+  "status": 200
+}

@@ -3,9 +3,9 @@
 //! [`cdf`] uses Hart's double-precision algorithm 5666 as given by Graeme
 //! West ("Better approximations to cumulative normal functions", 2005), with
 //! an absolute error near 1e-15 across the real line. The tests check it
-//! against Python's `math.erfc` over a grid. Today's tick engine and the
-//! terminal use the Abramowitz–Stegun 26.2.17 approximation instead, whose
-//! error is up to 7.5e-8.
+//! against Python's `math.erfc` over a grid. The terminal uses the
+//! Abramowitz–Stegun 26.2.17 approximation instead, whose error is up to
+//! 7.5e-8, as the tick engine's own copy did before it moved onto this module.
 
 /// `1 / sqrt(2 * pi)`.
 const INV_SQRT_2PI: f64 = 0.398_942_280_401_432_7;

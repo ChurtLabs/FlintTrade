@@ -4346,6 +4346,21 @@ def create_flask_app(
 
     app.register_blueprint(scanner_bp)
 
+    # Scan alerts (/v1/scan-alerts/*): saved scans the cron job runs during
+    # market hours, sending a desktop notification on new matches. They never
+    # place, change or cancel orders. As with the journal, the blueprint is
+    # registered outside the try so a failed store yields the routes' 503.
+    from flinttrade_automation.scan_alert_routes import scan_alerts_bp  # noqa: PLC0415
+
+    try:
+        from flinttrade_automation.scan_alerts import ScanAlertStore  # noqa: PLC0415
+
+        app.config["SCAN_ALERTS"] = ScanAlertStore()
+    except Exception:  # defensive: never let scan alerts break boot
+        logger.warning("Scan alerts unavailable; /v1/scan-alerts returns 503", exc_info=True)
+        app.config["SCAN_ALERTS"] = None
+    app.register_blueprint(scan_alerts_bp)
+
     # Register OI analytics blueprint (/v1/oi/* — external: /ft-api/v1/oi/*)
     from flinttrade_screener.oi_analytics_routes import oi_analytics_bp  # noqa: PLC0415
 
@@ -6975,6 +6990,14 @@ class FlintTradeApp:
         self.cron.post_market_report_db = str(_workspace_dir() / "post_market_reports.duckdb")
         webhook_secret_store = flask_app.config.get("WEBHOOK_SECRET_STORE")
         self.cron.webhook_nonce_gc = getattr(webhook_secret_store, "gc_nonces", None)
+        # Scan alerts: the store the Flask factory opened, live broker data
+        # only (no sample fallback) and the shared session calendar for the
+        # market-hours gate. Notify-only; nothing here touches orders.
+        from flinttrade_screener.scanner_routes import live_data_fetcher  # noqa: PLC0415
+
+        self.cron.scan_alert_store = flask_app.config.get("SCAN_ALERTS")
+        self.cron.scan_alert_fetcher = lambda: live_data_fetcher(self.registry)
+        self.cron.scan_alert_calendar = self.time_scheduler.session_calendar
 
         # Wire the "optimise overnight" feature to a real engine. The cron slot
         # (make_overnight_optimise_job) existed but nothing injected an optimiser,

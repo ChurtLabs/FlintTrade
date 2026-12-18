@@ -1,4 +1,8 @@
 /**
+ * FROZEN: this section takes fixes only. The job list moved to the native
+ * desk's Automation window (apps/desk), read only; pause and resume stay here
+ * until they move. See docs/desk-automation.md.
+ *
  * CronSection — Schedules tab.
  * Lists all registered cron jobs with pause/resume controls.
  *

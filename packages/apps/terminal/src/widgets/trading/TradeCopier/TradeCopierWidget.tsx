@@ -1,3 +1,7 @@
+/**
+ * FROZEN: this widget takes fixes only. It is cut, not moved: Ditto itself
+ * is cut. See docs/desk-brokers.md.
+ */
 import { memo } from "react";
 import { Copy, ExternalLink } from "lucide-react";
 import { Badge } from "@/components/ui/badge";

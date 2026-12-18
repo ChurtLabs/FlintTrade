@@ -13,15 +13,16 @@ copy changed; review any diff before committing.
 
 Copies recorded, one file each:
 
-* ``tick_engine.json``: the tick engine's ``black_scholes_greeks``
 * ``terminal.json``: the terminal's ``optionsMath.ts``, through Node (skipped
   with a note when Node is not installed)
 * ``normal.json``: the standard normal from ``math.erfc``
 
 ``screener_greeks.json``, ``portfolio_rho.json``, ``payoff_engine.json``,
 ``vol_surface.json`` and ``rates.json`` hold the screener's Python copies'
-answers and default rates, recorded before those copies were deleted. They
-can no longer be recorded and stay as committed.
+answers and default rates, and ``tick_engine.json`` the tick engine's own
+``black_scholes_greeks``, recorded before those copies were deleted (the tick
+engine now calls ``flinttrade_core::options``). They can no longer be
+recorded and stay as committed.
 
 The independent reference is recorded separately, from a throwaway
 environment outside the repository that has ``py_vollib`` (never a project
@@ -120,34 +121,6 @@ def record_normal() -> None:
         for x in xs
     ]
     _write("normal.json", {"source": "math.erfc", "cases": rows})
-
-
-def record_tick_engine() -> None:
-    try:
-        import tick_engine
-    except ImportError:
-        print("tick_engine is not built; tick_engine.json left as it was", file=sys.stderr)
-        return
-    rows = []
-    for case in _cases(505, 300):
-        g = tick_engine.black_scholes_greeks(
-            case["spot"], case["strike"], case["rate"], case["vol"], case["years"], case["kind"] == "CE"
-        )
-        rows.append(
-            {
-                **case,
-                "degenerate": _degenerate(case),
-                "delta": g.delta,
-                "gamma": g.gamma,
-                "theta": g.theta,
-                "vega": g.vega,
-                "rho": g.rho,
-            }
-        )
-    _write(
-        "tick_engine.json",
-        {"copy": "packages/core/ticks/src/strategies/options.rs black_scholes_greeks", "cases": rows},
-    )
 
 
 def record_terminal() -> None:
@@ -262,7 +235,6 @@ def main() -> None:
         record_reference()
         return
     record_normal()
-    record_tick_engine()
     record_terminal()
 
 

@@ -1,8 +1,9 @@
 name: Desk
 # The native desk (apps/desk), Demo only so far. Pull requests and main pushes
-# that touch it, or the core and view crates it shares with the rest of
-# FlintTrade, get a Linux build, its tests, a supply-chain check of its
-# separate lock and a short start-up run on software rendering.
+# that touch it, or the crates it shares with the rest of FlintTrade (core,
+# view, and store with automation for the notice history), get a Linux
+# build, its tests, a supply-chain check of its separate lock and a short
+# start-up run on software rendering.
 on:
   pull_request:
     branches: [main]
@@ -11,6 +12,8 @@ on:
       - apps/desk/**
       - crates/core/**
       - crates/view/**
+      - crates/store/**
+      - crates/automation/**
       - deny.toml
       - .github/workflows/desk.yml
   push:
@@ -19,6 +22,8 @@ on:
       - apps/desk/**
       - crates/core/**
       - crates/view/**
+      - crates/store/**
+      - crates/automation/**
       - deny.toml
       - .github/workflows/desk.yml
 

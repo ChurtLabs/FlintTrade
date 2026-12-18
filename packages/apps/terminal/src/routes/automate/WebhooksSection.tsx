@@ -1,4 +1,7 @@
 /**
+ * FROZEN: this section takes fixes only. Webhooks are cut from the native
+ * desk and are not rebuilt there. See docs/desk-automation.md.
+ *
  * WebhooksSection — Manage generic (custom JSON) webhook endpoints.
  *
  * Two sub-areas surfaced via tabs:

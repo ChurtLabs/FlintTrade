@@ -4,28 +4,21 @@ Maintains a persistent list of (symbol, exchange, interval) items
 in SQLite.  The scheduler calls :meth:`DownloadWatchlist.get_enabled`
 and downloads OHLCV data for each item via the
 :class:`~flinttrade_historical.downloader.HistoricalDownloader`.
+
+The database (``watchlist.db``) is opened and written by the Rust store
+(``flinttrade_store::watchlist`` through ``flinttrade_native.WatchlistStore``)
+with the same table, statements and pragmas as before.
 """
 
 from __future__ import annotations
 
 import logging
-import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 
-from flinttrade_core.db import open_sqlite
+import flinttrade_native as native
 
 logger = logging.getLogger("flinttrade.historical.watchlist")
-
-_DDL = """
-CREATE TABLE IF NOT EXISTS watchlist (
-    symbol      TEXT NOT NULL,
-    exchange    TEXT NOT NULL,
-    interval    TEXT NOT NULL DEFAULT '1d',
-    enabled     INTEGER NOT NULL DEFAULT 1,
-    PRIMARY KEY (symbol, exchange)
-)
-"""
 
 
 @dataclass
@@ -61,11 +54,7 @@ class DownloadWatchlist:
 
     def __init__(self, db_path: Path) -> None:
         self._db_path = db_path
-        db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._conn = open_sqlite(str(db_path), durability="normal")
-        self._conn.row_factory = sqlite3.Row
-        self._conn.execute(_DDL)
-        self._conn.commit()
+        self._store = native.WatchlistStore(db_path)
         logger.info("DownloadWatchlist: SQLite at %s", db_path)
 
     # ------------------------------------------------------------------
@@ -88,18 +77,8 @@ class DownloadWatchlist:
         Returns:
             The created or updated :class:`WatchlistItem`.
         """
-        self._conn.execute(
-            """
-            INSERT INTO watchlist (symbol, exchange, interval, enabled)
-            VALUES (?, ?, ?, 1)
-            ON CONFLICT(symbol, exchange) DO UPDATE SET
-                interval = excluded.interval,
-                enabled  = 1
-            """,
-            (symbol.upper(), exchange.upper(), interval),
-        )
-        self._conn.commit()
-        item = WatchlistItem(symbol=symbol.upper(), exchange=exchange.upper(), interval=interval, enabled=True)
+        stored_symbol, stored_exchange = self._store.add(symbol, exchange, interval)
+        item = WatchlistItem(symbol=stored_symbol, exchange=stored_exchange, interval=interval, enabled=True)
         logger.info("Watchlist: added %s/%s interval=%s", symbol, exchange, interval)
         return item
 
@@ -110,11 +89,7 @@ class DownloadWatchlist:
             symbol: Instrument symbol.
             exchange: Exchange code.
         """
-        self._conn.execute(
-            "DELETE FROM watchlist WHERE symbol = ? AND exchange = ?",
-            (symbol.upper(), exchange.upper()),
-        )
-        self._conn.commit()
+        self._store.remove(symbol, exchange)
         logger.info("Watchlist: removed %s/%s", symbol, exchange)
 
     def list_items(self) -> list[WatchlistItem]:
@@ -123,15 +98,9 @@ class DownloadWatchlist:
         Returns:
             List of :class:`WatchlistItem` in insertion order.
         """
-        rows = self._conn.execute("SELECT symbol, exchange, interval, enabled FROM watchlist").fetchall()
         return [
-            WatchlistItem(
-                symbol=row["symbol"],
-                exchange=row["exchange"],
-                interval=row["interval"],
-                enabled=bool(row["enabled"]),
-            )
-            for row in rows
+            WatchlistItem(symbol=symbol, exchange=exchange, interval=interval, enabled=enabled)
+            for symbol, exchange, interval, enabled in self._store.list_items()
         ]
 
     def toggle(self, symbol: str, exchange: str, enabled: bool) -> None:
@@ -142,11 +111,7 @@ class DownloadWatchlist:
             exchange: Exchange code.
             enabled: ``True`` to enable, ``False`` to disable.
         """
-        self._conn.execute(
-            "UPDATE watchlist SET enabled = ? WHERE symbol = ? AND exchange = ?",
-            (1 if enabled else 0, symbol.upper(), exchange.upper()),
-        )
-        self._conn.commit()
+        self._store.toggle(symbol, exchange, enabled)
         state = "enabled" if enabled else "disabled"
         logger.info("Watchlist: %s %s/%s", state, symbol, exchange)
 
@@ -156,20 +121,14 @@ class DownloadWatchlist:
         Returns:
             List of :class:`WatchlistItem` with ``enabled=True``.
         """
-        rows = self._conn.execute("SELECT symbol, exchange, interval FROM watchlist WHERE enabled = 1").fetchall()
         return [
-            WatchlistItem(
-                symbol=row["symbol"],
-                exchange=row["exchange"],
-                interval=row["interval"],
-                enabled=True,
-            )
-            for row in rows
+            WatchlistItem(symbol=symbol, exchange=exchange, interval=interval, enabled=True)
+            for symbol, exchange, interval, _ in self._store.enabled_items()
         ]
 
     def close(self) -> None:
         """Close the SQLite connection."""
         try:
-            self._conn.close()
+            self._store.close()
         except Exception:
             pass

@@ -15,6 +15,26 @@ pub fn is_space(c: char) -> bool {
     is_py_space(c)
 }
 
+/// Python's truth value (`bool(value)`), as `x or default` tests it. A
+/// foreign object's own `__bool__` cannot run here, so it counts as true.
+#[must_use]
+pub fn truth(value: &Value) -> bool {
+    pyvalue::truth(value)
+}
+
+/// `row.get(key)` for a text key.
+///
+/// # Errors
+///
+/// [`Raise::Attribute`] when `row` is not a dict, as `get` on another object
+/// raised.
+pub fn get<'a>(row: &'a Value, key: &str) -> Result<Option<&'a Value>, Raise> {
+    match view(row) {
+        Py::Dict(dict) => Ok(dict.get(key)),
+        _ => Err(Raise::Attribute),
+    }
+}
+
 /// Python's `str(value)`.
 ///
 /// # Errors

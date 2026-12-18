@@ -1,0 +1,43 @@
+{
+  "body": {
+    "data": {
+      "datasets": [
+        {
+          "dataset_id": "native:quote",
+          "execution_authority": false,
+          "label": "Native quote — unavailable until read cutover",
+          "reason": "native_read_cutover_unavailable",
+          "source_kind": "native",
+          "status": "unavailable"
+        },
+        {
+          "dataset_id": "native:historical",
+          "execution_authority": false,
+          "label": "Native historical — unavailable until read cutover",
+          "reason": "native_read_cutover_unavailable",
+          "source_kind": "native",
+          "status": "unavailable"
+        },
+        {
+          "dataset_id": "native:ticks",
+          "execution_authority": false,
+          "label": "Native ticks — unavailable until read cutover",
+          "reason": "native_read_cutover_unavailable",
+          "source_kind": "native",
+          "status": "unavailable"
+        }
+      ],
+      "legacy_history": "unqualified_legacy",
+      "portfolio": "Explicit imported/manual records; not a broker book",
+      "scope": {
+        "account_id": null,
+        "environment": "local_history",
+        "generation": 1,
+        "principal_id": "recorded-principal",
+        "run_id": null
+      }
+    },
+    "status": "success"
+  },
+  "status": 200
+}

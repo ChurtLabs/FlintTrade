@@ -3,8 +3,12 @@
 //!
 //! All three live in the FlintTrade config folder: `desk-layout.json` holds
 //! the dock (panels, splits, tabs and each panel's own state, such as the
-//! chart's drawings), `desk-look.json` beside it holds the theme, the text
-//! size, the link colour and the typefaces, and `desk-settings.json` holds the idle lock.
+//! chart's drawings, for each of up to five layouts; see [`crate::layouts`]),
+//! `desk-look.json` beside it holds the theme, the text size, the link
+//! colour and the typefaces, and `desk-settings.json` holds the idle lock,
+//! the scalper hotkeys, the sounds switch, the display name and what
+//! closing the window does, with a format version so older files still load. The sounds themselves are
+//! written once into `desk-sounds/` beside them.
 //! A file that cannot be read is ignored and the default used.
 
 use std::{
@@ -22,9 +26,11 @@ pub const LAYOUT_FILE: &str = "desk-layout.json";
 pub const LOOK_FILE: &str = "desk-look.json";
 /// The settings file's name, in the layout file's folder.
 pub const PREFS_FILE: &str = "desk-settings.json";
+/// The folder the sounds are written into, in the layout file's folder.
+pub const SOUNDS_DIR: &str = "desk-sounds";
 
-/// The dock layout's format version. A saved layout of another version is
-/// ignored.
+/// The dock layout's format version, inside each saved layout. A saved
+/// dock of another version is ignored.
 pub const LAYOUT_VERSION: usize = 1;
 
 /// The theme, the text size, the link colour and the typefaces.
@@ -36,8 +42,8 @@ pub struct Look {
     /// The text size.
     #[serde(default)]
     pub text_size: TextSize,
-    /// The colour the panels are linked on. In Demo every panel follows the
-    /// one made-up future, so it only marks the panel tabs.
+    /// The link colour new widgets start on. Widgets on one colour follow
+    /// one instrument; each widget's own colour is kept in the layout.
     #[serde(default)]
     pub link_colour: LinkColour,
     /// The typeface for interface text. Looks saved before it was added
@@ -57,13 +63,61 @@ pub const IDLE_LOCK_MIN: u16 = 1;
 /// The longest idle lock, in minutes.
 pub const IDLE_LOCK_MAX: u16 = 120;
 
+/// The settings file's format version. Files written before it had one read
+/// as version 0 and load the same way; every save writes this version.
+pub const PREFS_VERSION: u32 = 1;
+
+/// The longest display name, in characters.
+pub const NAME_LIMIT: usize = 40;
+
 /// The desk's own settings, apart from the look.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Prefs {
+    /// The file's format version: 0 for a file from before versions, else
+    /// [`PREFS_VERSION`] or a later desk's.
+    #[serde(default)]
+    pub version: u32,
     /// Minutes without input before the desk locks itself, from
     /// [`IDLE_LOCK_MIN`] to [`IDLE_LOCK_MAX`].
     #[serde(default = "default_idle_minutes")]
     pub idle_lock_minutes: u16,
+    /// Whether Shift with an arrow key places Demo orders in the scalper.
+    /// Off until turned on; settings saved before it read as off.
+    #[serde(default)]
+    pub scalper_hotkeys: bool,
+    /// Whether the desk plays its sounds. On unless turned off; settings
+    /// saved before it read as on.
+    #[serde(default = "default_sounds")]
+    pub sounds: bool,
+    /// The name the profile menu shows; empty for the default. Kept on this
+    /// computer only. Settings saved before it read as empty.
+    #[serde(default)]
+    pub display_name: String,
+    /// Whether closing the main window hides the desk to the tray (when a
+    /// tray is shown) rather than asking to quit. On, as the desk always
+    /// did; settings saved before it read as on.
+    #[serde(default = "default_close_to_tray")]
+    pub close_to_tray: bool,
+    /// The engine's address on this computer, which the System section
+    /// reads. Only a loopback `http://host:port` is used; anything else, or
+    /// settings saved before it, reads as [`DEFAULT_ENGINE_URL`].
+    #[serde(default = "default_engine_url")]
+    pub engine_url: String,
+}
+
+/// The engine's address until the settings file names another.
+pub const DEFAULT_ENGINE_URL: &str = crate::engine::http::DEFAULT_URL;
+
+fn default_engine_url() -> String {
+    DEFAULT_ENGINE_URL.to_owned()
+}
+
+const fn default_sounds() -> bool {
+    true
+}
+
+const fn default_close_to_tray() -> bool {
+    true
 }
 
 const fn default_idle_minutes() -> u16 {
@@ -73,24 +127,85 @@ const fn default_idle_minutes() -> u16 {
 impl Default for Prefs {
     fn default() -> Self {
         Self {
+            version: PREFS_VERSION,
             idle_lock_minutes: IDLE_LOCK_DEFAULT,
+            scalper_hotkeys: false,
+            sounds: true,
+            display_name: String::new(),
+            close_to_tray: true,
+            engine_url: default_engine_url(),
         }
     }
 }
 
 impl Prefs {
-    /// These settings with every value inside its bounds.
+    /// These settings with every value inside its bounds, the display name
+    /// tidied and cut to [`NAME_LIMIT`] characters, and this desk's version.
     #[must_use]
     pub fn clamped(self) -> Self {
+        let tidied = tidy_name(&self.display_name);
+        let display_name = tidied
+            .chars()
+            .take(NAME_LIMIT)
+            .collect::<String>()
+            .trim_end()
+            .to_owned();
+        // An address the desk would not use is replaced, so the file never
+        // points the session anywhere but this computer.
+        let engine_url = crate::engine::http::Address::parse(&self.engine_url)
+            .map_or_else(|_| default_engine_url(), crate::engine::http::Address::url);
         Self {
+            version: PREFS_VERSION,
             idle_lock_minutes: clamp_idle_minutes(i32::from(self.idle_lock_minutes)),
+            display_name,
+            engine_url,
+            ..self
         }
     }
 
     /// The idle lock as a duration.
     #[must_use]
-    pub fn idle_lock(self) -> std::time::Duration {
-        std::time::Duration::from_secs(u64::from(self.clamped().idle_lock_minutes) * 60)
+    pub fn idle_lock(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(
+            u64::from(clamp_idle_minutes(i32::from(self.idle_lock_minutes))) * 60,
+        )
+    }
+}
+
+/// Why a display name was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NameRefused {
+    /// Longer than [`NAME_LIMIT`] characters once tidied.
+    TooLong,
+}
+
+/// `name` with control characters dropped, every run of spaces (tabs and
+/// new lines too) made one space and the ends trimmed.
+fn tidy_name(name: &str) -> String {
+    name.chars()
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .split(' ')
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// `name` tidied for saving: control characters dropped, runs of spaces
+/// made one and the ends trimmed. An empty result is the default name
+/// (`Ok` with an empty string).
+///
+/// # Errors
+///
+/// [`NameRefused::TooLong`] when the tidied name has more than
+/// [`NAME_LIMIT`] characters.
+pub fn clean_name(name: &str) -> Result<String, NameRefused> {
+    let tidied = tidy_name(name);
+    if tidied.chars().count() > NAME_LIMIT {
+        Err(NameRefused::TooLong)
+    } else {
+        Ok(tidied)
     }
 }
 
@@ -166,6 +281,12 @@ pub fn read_layout(path: &Path) -> Option<DockAreaState> {
 #[must_use]
 pub fn read_look(layout: &Path) -> Look {
     read_json(&look_path(layout)).unwrap_or_default()
+}
+
+/// The sounds folder that goes with the layout file `layout`.
+#[must_use]
+pub fn sounds_dir(layout: &Path) -> PathBuf {
+    layout.with_file_name(SOUNDS_DIR)
 }
 
 /// The settings file that goes with the layout file `layout`.
@@ -353,6 +474,11 @@ mod tests {
         );
         let prefs = Prefs {
             idle_lock_minutes: 42,
+            scalper_hotkeys: true,
+            sounds: false,
+            display_name: "Navya R".into(),
+            close_to_tray: false,
+            ..Prefs::default()
         };
         write_json(&prefs_path(&layout), &prefs).expect("write");
         assert_eq!(read_prefs(&layout), prefs);
@@ -371,6 +497,160 @@ mod tests {
         assert_eq!(clamp_idle_minutes(120), 120);
         assert_eq!(clamp_idle_minutes(121), 120);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[::core::prelude::v1::test]
+    fn settings_saved_before_hotkeys_and_sounds_still_read() {
+        let dir = scratch("old-prefs");
+        let layout = dir.join(LAYOUT_FILE);
+        std::fs::create_dir_all(&dir).expect("dir");
+        // Exactly what the previous version wrote.
+        std::fs::write(prefs_path(&layout), "{\n  \"idle_lock_minutes\": 30\n}").expect("write");
+        let prefs = read_prefs(&layout);
+        assert_eq!(prefs.idle_lock_minutes, 30);
+        // Hotkeys stay off and sounds on until changed.
+        assert!(!prefs.scalper_hotkeys);
+        assert!(prefs.sounds);
+        // Added later: the name is empty and closing hides to the tray; the
+        // read settings carry this desk's version, written at the next save.
+        assert_eq!(prefs.display_name, "");
+        assert!(prefs.close_to_tray);
+        assert_eq!(prefs.version, PREFS_VERSION);
+        assert_eq!(
+            Prefs {
+                idle_lock_minutes: 500,
+                scalper_hotkeys: true,
+                sounds: false,
+                ..Prefs::default()
+            }
+            .clamped(),
+            Prefs {
+                idle_lock_minutes: IDLE_LOCK_MAX,
+                scalper_hotkeys: true,
+                sounds: false,
+                ..Prefs::default()
+            }
+        );
+        assert_eq!(sounds_dir(&layout), dir.join(SOUNDS_DIR));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[::core::prelude::v1::test]
+    fn every_older_settings_file_still_loads() {
+        let dir = scratch("versions");
+        let layout = dir.join(LAYOUT_FILE);
+        std::fs::create_dir_all(&dir).expect("dir");
+        // Exactly what each earlier desk wrote: the first (idle lock only),
+        // then with the hotkeys, then with the sounds switch, none with a
+        // version.
+        for (text, hotkeys, sounds) in [
+            ("{\n  \"idle_lock_minutes\": 20\n}", false, true),
+            (
+                "{\n  \"idle_lock_minutes\": 20,\n  \"scalper_hotkeys\": true\n}",
+                true,
+                true,
+            ),
+            (
+                "{\n  \"idle_lock_minutes\": 20,\n  \"scalper_hotkeys\": false,\n  \"sounds\": false\n}",
+                false,
+                false,
+            ),
+        ] {
+            std::fs::write(prefs_path(&layout), text).expect("write");
+            let read: Prefs = read_json(&prefs_path(&layout)).expect("parse");
+            assert_eq!(read.version, 0, "{text}");
+            let prefs = read_prefs(&layout);
+            assert_eq!(
+                prefs,
+                Prefs {
+                    version: PREFS_VERSION,
+                    idle_lock_minutes: 20,
+                    scalper_hotkeys: hotkeys,
+                    sounds,
+                    display_name: String::new(),
+                    close_to_tray: true,
+                    engine_url: DEFAULT_ENGINE_URL.to_owned(),
+                },
+                "{text}"
+            );
+        }
+        // A save writes the version, and what is written reads back the same.
+        let saved = Prefs {
+            display_name: "Desk one".into(),
+            ..read_prefs(&layout)
+        };
+        write_json(&prefs_path(&layout), &saved).expect("write");
+        let text = std::fs::read_to_string(prefs_path(&layout)).expect("read");
+        assert!(text.contains("\"version\": 1"), "{text}");
+        assert!(text.contains("\"close_to_tray\": true"), "{text}");
+        assert_eq!(read_prefs(&layout), saved);
+        // A later desk's file, with a field this desk does not know, still
+        // loads what this desk knows.
+        std::fs::write(
+            prefs_path(&layout),
+            "{ \"version\": 9, \"idle_lock_minutes\": 45, \"display_name\": \"Later\", \"future\": [1, 2] }",
+        )
+        .expect("write");
+        let later = read_prefs(&layout);
+        assert_eq!(later.idle_lock_minutes, 45);
+        assert_eq!(later.display_name, "Later");
+        // A wrong type for a known field makes the file unreadable, so the
+        // defaults are used rather than half a file.
+        std::fs::write(prefs_path(&layout), "{ \"close_to_tray\": \"yes\" }").expect("write");
+        assert_eq!(read_prefs(&layout), Prefs::default());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_engine_address_stays_on_this_computer() {
+        let dir = scratch("engine-url");
+        let layout = dir.join(LAYOUT_FILE);
+        std::fs::create_dir_all(&dir).expect("dir");
+        // Settings saved before the address read the default.
+        std::fs::write(prefs_path(&layout), "{ \"idle_lock_minutes\": 20 }").expect("write");
+        assert_eq!(read_prefs(&layout).engine_url, DEFAULT_ENGINE_URL);
+        for (written, read) in [
+            ("http://127.0.0.1:5200", "http://127.0.0.1:5200"),
+            ("http://localhost:5100/", "http://127.0.0.1:5100"),
+            ("http://[::1]:5100", "http://[::1]:5100"),
+            ("http://192.168.1.20:5100", DEFAULT_ENGINE_URL),
+            ("https://127.0.0.1:5100", DEFAULT_ENGINE_URL),
+            ("http://example.com:5100", DEFAULT_ENGINE_URL),
+            ("", DEFAULT_ENGINE_URL),
+        ] {
+            let text = serde_json::json!({ "engine_url": written }).to_string();
+            std::fs::write(prefs_path(&layout), text).expect("write");
+            assert_eq!(read_prefs(&layout).engine_url, read, "{written}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[::core::prelude::v1::test]
+    fn display_names_are_tidied_and_bounded() {
+        assert_eq!(clean_name(""), Ok(String::new()));
+        assert_eq!(clean_name("   "), Ok(String::new()));
+        assert_eq!(clean_name("  Asha   K  "), Ok("Asha K".into()));
+        assert_eq!(clean_name("Asha\tK\nR"), Ok("Asha K R".into()));
+        assert_eq!(clean_name("Asha\u{7}K"), Ok("AshaK".into()));
+        // Counted in characters, not bytes: Tamil letters are three bytes each.
+        let tamil = "த".repeat(NAME_LIMIT);
+        assert_eq!(clean_name(&tamil), Ok(tamil.clone()));
+        assert_eq!(clean_name(&format!("{tamil}த")), Err(NameRefused::TooLong));
+        assert_eq!(clean_name(&"a".repeat(NAME_LIMIT)).map(|n| n.len()), Ok(40));
+        assert_eq!(
+            clean_name(&"a".repeat(NAME_LIMIT + 1)),
+            Err(NameRefused::TooLong)
+        );
+        // Spaces around a long name do not count against it.
+        assert!(clean_name(&format!("   {}   ", "a".repeat(NAME_LIMIT))).is_ok());
+        // A name too long on disk is cut to the limit rather than lost.
+        let long = Prefs {
+            display_name: format!("{} tail", "b".repeat(NAME_LIMIT - 1)),
+            ..Prefs::default()
+        }
+        .clamped();
+        assert_eq!(long.display_name, "b".repeat(NAME_LIMIT - 1));
+        assert!(long.display_name.chars().count() <= NAME_LIMIT);
     }
 
     #[::core::prelude::v1::test]

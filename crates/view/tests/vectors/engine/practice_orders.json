@@ -1,0 +1,70 @@
+{
+  "body": {
+    "data": {
+      "orders": [
+        {
+          "action": "SELL",
+          "avg_fill_px": 131.8,
+          "created_at": "2026-12-16T05:12:00+00:00",
+          "exchange": "NFO",
+          "fill_price": 131.8,
+          "fill_time": "2026-12-16T05:12:00+00:00",
+          "filled_qty": 75,
+          "order_id": "00000000-0000-0000-0000-000000000007",
+          "order_type": "LIMIT",
+          "price": 131.8,
+          "pricetype": "LIMIT",
+          "product": "NRML",
+          "quantity": 75,
+          "status": "COMPLETE",
+          "stop_triggered": false,
+          "strategy": "",
+          "symbol": "NIFTY29DEC2624000CE",
+          "trigger_price": 0.0
+        },
+        {
+          "action": "BUY",
+          "avg_fill_px": 112.35,
+          "created_at": "2026-12-16T05:11:00+00:00",
+          "exchange": "NFO",
+          "fill_price": 112.35,
+          "fill_time": "2026-12-16T05:11:00+00:00",
+          "filled_qty": 75,
+          "order_id": "00000000-0000-0000-0000-000000000004",
+          "order_type": "LIMIT",
+          "price": 112.35,
+          "pricetype": "LIMIT",
+          "product": "NRML",
+          "quantity": 75,
+          "status": "COMPLETE",
+          "stop_triggered": false,
+          "strategy": "",
+          "symbol": "NIFTY29DEC2624000CE",
+          "trigger_price": 0.0
+        },
+        {
+          "action": "BUY",
+          "avg_fill_px": 98.4,
+          "created_at": "2026-12-16T05:10:00+00:00",
+          "exchange": "NFO",
+          "fill_price": 98.4,
+          "fill_time": "2026-12-16T05:10:00+00:00",
+          "filled_qty": 75,
+          "order_id": "00000000-0000-0000-0000-000000000001",
+          "order_type": "LIMIT",
+          "price": 98.4,
+          "pricetype": "LIMIT",
+          "product": "NRML",
+          "quantity": 75,
+          "status": "COMPLETE",
+          "stop_triggered": false,
+          "strategy": "",
+          "symbol": "NIFTY29DEC2623900PE",
+          "trigger_price": 0.0
+        }
+      ]
+    },
+    "status": "success"
+  },
+  "status": 200
+}

@@ -20,15 +20,32 @@ import pytest
 
 pytestmark = pytest.mark.unit
 
-_EXPECTED_IDS = {
-    "claude-code",
-    "claude-code-oauth",
-    "cerebras",
-    "codex",
-    "antigravity",
-    "hermes",
-}
+_EXPECTED_IDS = {"codex", "hermes"}
 _VALID_STATUSES = {"not_installed", "needs_config", "installed", "ready"}
+
+
+@pytest.fixture()
+def chat_backend():
+    """Register a synthetic LLM backend so the route's LLM branch stays covered."""
+    from flinttrade_ai.agent_backends import registry
+    from flinttrade_ai.agent_backends.profiles import (
+        AgentAuthMode,
+        AgentBackendKind,
+        AgentBackendProfile,
+    )
+
+    profile = AgentBackendProfile(
+        id="test-chat",
+        display_name="Test chat",
+        kind=AgentBackendKind.LLM,
+        auth_mode=AgentAuthMode.API_KEY,
+        llm_provider="custom",
+    )
+    registry.register_backend(profile)
+    try:
+        yield profile.id
+    finally:
+        registry._REGISTRY.pop(profile.id, None)
 
 
 @pytest.fixture()
@@ -48,14 +65,13 @@ def client():
 # ======================================================================
 
 
-def test_backends_route_lists_all_six_with_statuses(client) -> None:
+def test_backends_route_lists_codex_and_hermes_with_statuses(client) -> None:
     resp = client.get("/api/v1/ai/agents/backends")
 
     assert resp.status_code == 200
     body = resp.get_json()
     assert body["status"] == "success"
     backends = body["data"]["backends"]
-    assert len(backends) == 6
     assert {b["id"] for b in backends} == _EXPECTED_IDS
     for b in backends:
         # The frontend contract: id, display_name, kind, status (+ richer fields).
@@ -66,21 +82,17 @@ def test_backends_route_lists_all_six_with_statuses(client) -> None:
 def test_backends_route_kinds_are_reported(client) -> None:
     resp = client.get("/api/v1/ai/agents/backends")
     kinds = {b["id"]: b["kind"] for b in resp.get_json()["data"]["backends"]}
-    assert kinds["claude-code"] == "llm"
-    assert kinds["cerebras"] == "llm"
-    assert kinds["codex"] == "cli_agent"
-    assert kinds["antigravity"] == "cli_agent"
-    assert kinds["hermes"] == "acp_agent"
+    assert kinds == {"codex": "cli_agent", "hermes": "acp_agent"}
 
 
-def test_backends_route_survives_detect_failure(client) -> None:
+def test_backends_route_survives_detect_failure(client, chat_backend) -> None:
     # A detection crash must degrade to an honest per-backend status, not 500.
     with patch("flinttrade_ai.agent_backends.detect_backend", side_effect=RuntimeError("boom")):
         resp = client.get("/api/v1/ai/agents/backends")
 
     assert resp.status_code == 200
     statuses = {b["id"]: b["status"] for b in resp.get_json()["data"]["backends"]}
-    assert statuses["claude-code"] == "needs_config"  # llm fallback
+    assert statuses[chat_backend] == "needs_config"  # llm fallback
     assert statuses["codex"] == "not_installed"  # agent fallback
 
 
@@ -101,14 +113,20 @@ def test_run_requires_prompt(client) -> None:
     assert "prompt" in resp.get_json()["message"]
 
 
+@pytest.mark.parametrize("retired", ["claude-code", "claude-code-oauth", "cerebras", "antigravity"])
+def test_run_retired_backend_404(client, retired) -> None:
+    resp = client.post("/api/v1/ai/agents/run", json={"backend_id": retired, "prompt": "hi"})
+    assert resp.status_code == 404
+
+
 def test_run_unknown_backend_404(client) -> None:
     resp = client.post("/api/v1/ai/agents/run", json={"backend_id": "nope", "prompt": "hi"})
     assert resp.status_code == 404
     assert "Unknown agent backend" in resp.get_json()["message"]
 
 
-def test_run_llm_backend_points_to_advisor(client) -> None:
-    resp = client.post("/api/v1/ai/agents/run", json={"backend_id": "claude-code", "prompt": "hi"})
+def test_run_llm_backend_points_to_advisor(client, chat_backend) -> None:
+    resp = client.post("/api/v1/ai/agents/run", json={"backend_id": chat_backend, "prompt": "hi"})
     assert resp.status_code == 400
     body = resp.get_json()
     assert body["code"] == "llm_backend_not_agent_run"

@@ -1,0 +1,53 @@
+{
+  "body": {
+    "data": {
+      "strategies": [
+        {
+          "log_path": "recorded-log-path/00000000-0000-4000-8000-000000000001.log",
+          "memory_mb": null,
+          "name": "nifty_breakout",
+          "pid": null,
+          "reason": "idle",
+          "state": "stopped",
+          "strategy_id": "00000000-0000-4000-8000-000000000001",
+          "uptime_seconds": null
+        },
+        {
+          "log_path": "recorded-log-path/00000000-0000-4000-8000-000000000002.log",
+          "memory_mb": null,
+          "name": "bank_mean_revert",
+          "ownership_retained": true,
+          "pid": 48402,
+          "reason": "tree_unreadable",
+          "state": "unknown",
+          "strategy_id": "00000000-0000-4000-8000-000000000002",
+          "uptime_seconds": null
+        },
+        {
+          "leader_exited": false,
+          "log_path": "recorded-log-path/00000000-0000-4000-8000-000000000001.log",
+          "memory_mb": 212.4,
+          "name": "nifty_orb",
+          "pid": 48213,
+          "reason": "running",
+          "state": "running",
+          "strategy_id": "00000000-0000-4000-8000-000000000003",
+          "uptime_seconds": 3725.5
+        },
+        {
+          "exit_code": 1,
+          "log_path": "recorded-log-path/00000000-0000-4000-8000-000000000001.log",
+          "memory_mb": null,
+          "name": "gap_fade",
+          "pid": null,
+          "reason": "exit_nonzero",
+          "state": "crashed",
+          "strategy_id": "00000000-0000-4000-8000-000000000004",
+          "uptime_seconds": null
+        }
+      ]
+    },
+    "status": "success"
+  },
+  "status": 200
+}

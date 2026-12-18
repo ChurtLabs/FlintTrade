@@ -1,0 +1,19 @@
+{
+  "body": {
+    "data": {
+      "funds": {
+        "available_balance": 1000000.0,
+        "current_balance": 1000000.0,
+        "estimated_charges": 0.0,
+        "futures_mtm_in_ledger": false,
+        "ledger_balance": 1000000.0,
+        "realized_pnl": 0.0,
+        "starting_capital": 1000000.0,
+        "total_equity": 1000000.0,
+        "used_margin": 0.0
+      }
+    },
+    "status": "success"
+  },
+  "status": 200
+}

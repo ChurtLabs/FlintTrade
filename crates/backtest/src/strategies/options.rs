@@ -7,9 +7,11 @@
 //! vectorised backtesting (from Python through `flinttrade-backtest-py`).
 //!
 //! # Black-Scholes Greeks
-//! `delta`, `gamma`, `theta`, `vega`, and `rho` are computed analytically
-//! using the standard BSM closed-form formulas.  Implied volatility must
-//! be supplied by the caller as implied volatility in the bar data.
+//! `delta`, `gamma`, `theta`, `vega`, and `rho` come from
+//! `flinttrade_core::options::black_scholes` through [`black_scholes_greeks`],
+//! a thin adapter that keeps this engine's call and its answers for inputs
+//! the core refuses (docs/RUST.md, "The tick engine").  Implied volatility
+//! must be supplied by the caller as implied volatility in the bar data.
 //!
 //! # Example
 //! ```python
@@ -29,7 +31,9 @@
 //! result = strat.run(spot_bars, call_bars, put_bars, entries, exits, 100_000.0)
 //! ```
 
-use std::f64::consts::PI;
+use flinttrade_core::options::black_scholes::BlackScholes;
+use flinttrade_core::options::{self as core_options, OptionKind, RiskFreeRate};
+use time::Date;
 
 use crate::errors::EngineError;
 use crate::metrics::{
@@ -54,7 +58,40 @@ pub struct Greeks {
     pub rho: f64,
 }
 
-/// Compute BSM Greeks analytically.
+impl Greeks {
+    /// Every Greek NaN: the answer for an input `flinttrade_core` refuses
+    /// (a spot, strike, rate or time that is not finite, or a volatility
+    /// that is not a number).
+    fn not_a_number() -> Self {
+        Self {
+            delta: f64::NAN,
+            gamma: f64::NAN,
+            theta: f64::NAN,
+            vega: f64::NAN,
+            rho: f64::NAN,
+        }
+    }
+}
+
+impl From<core_options::Greeks> for Greeks {
+    fn from(g: core_options::Greeks) -> Self {
+        Self {
+            delta: g.delta,
+            gamma: g.gamma,
+            theta: g.theta,
+            vega: g.vega,
+            rho: g.rho,
+        }
+    }
+}
+
+/// The date this engine's bare rate is carried under. The engine's call and
+/// its `OptionsConfig` take a rate with no date (their Python signatures fix
+/// that), and Black-Scholes reads only the rate, so the date is a marker,
+/// never read.
+const UNDATED: Date = Date::MIN;
+
+/// Black-Scholes Greeks on spot, from `flinttrade_core`.
 ///
 /// Args:
 ///     spot: Underlying price.
@@ -63,6 +100,18 @@ pub struct Greeks {
 ///     implied_volatility: Implied volatility (annual, e.g. 0.20 = 20%).
 ///     t: Time to expiry in **years**.
 ///     is_call: true for call, false for put.
+///
+/// The core's conventions: theta per calendar day (365), vega and rho per
+/// point (0.01), the normal distribution to about 1e-15. At or after expiry
+/// (`t <= 0`) the option is settled: delta 1 in the money (-1 for a put),
+/// 0 otherwise, every other Greek 0 (register rows "Greeks at or after
+/// expiry" and "Abramowitz and Stegun normal CDF", signed off 13 Dec 2026).
+///
+/// Kept from the engine's own copy, where the core would refuse or differ
+/// with no signed-off row: a spot or strike at or below zero, or a
+/// volatility at or below zero with time left, gives every Greek 0; an input
+/// the core refuses (not finite, or a volatility that is not a number) gives
+/// every Greek NaN.
 pub fn black_scholes_greeks(
     spot: f64,
     strike: f64,
@@ -71,48 +120,26 @@ pub fn black_scholes_greeks(
     t: f64,
     is_call: bool,
 ) -> Greeks {
-    if t <= 0.0 || implied_volatility <= 0.0 || spot <= 0.0 || strike <= 0.0 {
+    if spot <= 0.0 || strike <= 0.0 {
         return Greeks::default();
     }
-
-    let sqrt_t = t.sqrt();
-    let d1 = ((spot / strike).ln() + (r + 0.5 * implied_volatility * implied_volatility) * t)
-        / (implied_volatility * sqrt_t);
-    let d2 = d1 - implied_volatility * sqrt_t;
-
-    let nd1 = norm_cdf(d1);
-    let nd2 = norm_cdf(d2);
-    let nd1_neg = norm_cdf(-d1);
-    let nd2_neg = norm_cdf(-d2);
-    let phi_d1 = norm_pdf(d1);
-
-    let delta = if is_call { nd1 } else { nd1 - 1.0 };
-    let gamma = phi_d1 / (spot * implied_volatility * sqrt_t);
-    // Theta per calendar day (divide by 365)
-    let theta_annual = if is_call {
-        -(spot * phi_d1 * implied_volatility) / (2.0 * sqrt_t) - r * strike * (-r * t).exp() * nd2
+    let kind = if is_call {
+        OptionKind::Call
     } else {
-        -(spot * phi_d1 * implied_volatility) / (2.0 * sqrt_t)
-            + r * strike * (-r * t).exp() * nd2_neg
+        OptionKind::Put
     };
-    let theta = theta_annual / 365.0;
-    // Vega per 1% (multiply by 0.01)
-    let vega = spot * phi_d1 * sqrt_t * 0.01;
-    let rho = if is_call {
-        strike * t * (-r * t).exp() * nd2 * 0.01
-    } else {
-        -strike * t * (-r * t).exp() * nd2_neg * 0.01
-    };
-
-    let _ = nd1_neg; // used indirectly
-
-    Greeks {
-        delta,
-        gamma,
-        theta,
-        vega,
-        rho,
+    if t <= 0.0 {
+        return core_options::Greeks::settled(kind, spot, strike).into();
     }
+    if implied_volatility <= 0.0 {
+        return Greeks::default();
+    }
+    let Ok(rate) = RiskFreeRate::new(r, UNDATED) else {
+        return Greeks::not_a_number();
+    };
+    BlackScholes::new(kind, spot, strike, t, rate)
+        .and_then(|option| option.greeks(implied_volatility))
+        .map_or_else(|_| Greeks::not_a_number(), Greeks::from)
 }
 
 // ---------------------------------------------------------------------------
@@ -444,26 +471,6 @@ impl Strategy for OptionsStrategy {
 }
 
 // ---------------------------------------------------------------------------
-// BSM math helpers
-// ---------------------------------------------------------------------------
-
-/// Cumulative standard normal CDF (Abramowitz & Stegun approximation).
-fn norm_cdf(x: f64) -> f64 {
-    let t = 1.0 / (1.0 + 0.2316419 * x.abs());
-    let poly = t
-        * (0.319_381_53
-            + t * (-0.356_563_782
-                + t * (1.781_477_937 + t * (-1.821_255_978 + t * 1.330_274_429))));
-    let approx = 1.0 - norm_pdf(x) * poly;
-    if x >= 0.0 { approx } else { 1.0 - approx }
-}
-
-/// Standard normal PDF.
-fn norm_pdf(x: f64) -> f64 {
-    (-0.5 * x * x).exp() / (2.0 * PI).sqrt()
-}
-
-// ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
@@ -472,10 +479,40 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_norm_cdf_symmetry() {
-        assert!((norm_cdf(0.0) - 0.5).abs() < 1e-6);
-        assert!((norm_cdf(1.96) - 0.975).abs() < 0.001);
-        assert!((norm_cdf(-1.96) - 0.025).abs() < 0.001);
+    fn test_greeks_settle_at_expiry() {
+        let itm = black_scholes_greeks(19500.0, 19400.0, 0.065, 0.15, 0.0, true);
+        assert_eq!(
+            (itm.delta, itm.gamma, itm.theta, itm.vega, itm.rho),
+            (1.0, 0.0, 0.0, 0.0, 0.0)
+        );
+        let put = black_scholes_greeks(19500.0, 19600.0, 0.065, 0.15, -0.01, false);
+        assert_eq!(put.delta, -1.0);
+        let atm = black_scholes_greeks(19500.0, 19500.0, 0.065, 0.15, 0.0, true);
+        assert_eq!(atm.delta, 0.0);
+    }
+
+    #[test]
+    fn test_greeks_keep_the_engine_answers_for_refused_inputs() {
+        let zero = black_scholes_greeks(0.0, 19500.0, 0.065, 0.15, 0.1, true);
+        assert_eq!((zero.delta, zero.gamma, zero.rho), (0.0, 0.0, 0.0));
+        let flat = black_scholes_greeks(19500.0, 19400.0, 0.065, 0.0, 0.1, true);
+        assert_eq!((flat.delta, flat.theta, flat.rho), (0.0, 0.0, 0.0));
+        let nan = black_scholes_greeks(f64::NAN, 19500.0, 0.065, 0.15, 0.1, true);
+        assert!(nan.delta.is_nan() && nan.gamma.is_nan() && nan.rho.is_nan());
+    }
+
+    #[test]
+    fn test_greeks_are_core_black_scholes() {
+        let ours = black_scholes_greeks(24000.0, 24200.0, 0.065, 0.15, 0.05, false);
+        let rate = RiskFreeRate::new(0.065, UNDATED).unwrap();
+        let core = BlackScholes::new(OptionKind::Put, 24000.0, 24200.0, 0.05, rate)
+            .unwrap()
+            .greeks(0.15)
+            .unwrap();
+        assert_eq!(
+            (ours.delta, ours.gamma, ours.theta, ours.vega, ours.rho),
+            (core.delta, core.gamma, core.theta, core.vega, core.rho)
+        );
     }
 
     #[test]

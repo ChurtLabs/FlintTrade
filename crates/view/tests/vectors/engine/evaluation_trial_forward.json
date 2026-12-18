@@ -1,0 +1,83 @@
+{
+  "body": {
+    "data": {
+      "evidence": {
+        "candidate": {
+          "config": {
+            "initial_capital": 1000000.0,
+            "interval": "5m",
+            "lookahead": 5
+          },
+          "data": {
+            "digest": "1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d",
+            "provenance_status": "qualified",
+            "scope": {
+              "account_id": null,
+              "environment": "paper",
+              "generation": 1,
+              "principal_id": "recorder",
+              "run_id": null
+            },
+            "source": "history"
+          },
+          "evaluator": "independent-forward-v1",
+          "model": "nifty-signal-v3",
+          "producer": "training",
+          "role": "signal",
+          "schema_version": 1,
+          "skill": "none",
+          "strategy": {
+            "name": "NIFTY 5m signal",
+            "source_digest": "2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e"
+          },
+          "training_job": "train-nifty-signal-3"
+        },
+        "metrics": {
+          "max_drawdown": -7.1,
+          "sharpe_ratio": 1.08
+        },
+        "prospective": {
+          "candidate": {
+            "config": {
+              "initial_capital": 1000000.0,
+              "interval": "5m",
+              "lookahead": 5
+            },
+            "data": {
+              "digest": "1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d",
+              "provenance_status": "qualified",
+              "scope": {
+                "account_id": null,
+                "environment": "paper",
+                "generation": 1,
+                "principal_id": "recorder",
+                "run_id": null
+              },
+              "source": "history"
+            },
+            "evaluator": "independent-forward-v1",
+            "model": "nifty-signal-v3",
+            "producer": "training",
+            "role": "signal",
+            "schema_version": 1,
+            "skill": "none",
+            "strategy": {
+              "name": "NIFTY 5m signal",
+              "source_digest": "2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e"
+            },
+            "training_job": "train-nifty-signal-3"
+          },
+          "receipt": "forward-receipt-1"
+        },
+        "qualified": true,
+        "suite": "forward-suite-dec-2026",
+        "suite_digest": "793e1aaefce4c1a3655e1a1381f8391330937d76355b9a062fecb5e9f4da159c"
+      },
+      "experiment_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "status": "completed"
+    },
+    "status": "success"
+  },
+  "status": 200
+}

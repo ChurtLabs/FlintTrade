@@ -9,6 +9,8 @@ publish.workspace = true
 
 [dependencies]
 flinttrade-core = { workspace = true }
+flinttrade-store = { workspace = true }
+flinttrade-studio = { workspace = true }
 flinttrade-ui = { workspace = true }
 flinttrade-view = { workspace = true }
 gpui-kit = { workspace = true }

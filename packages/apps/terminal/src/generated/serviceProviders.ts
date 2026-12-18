@@ -16,8 +16,7 @@ export const LLM_PROVIDER_PROFILES = [
   {
     "apiKeyEnv": "ANTHROPIC_API_KEY",
     "authModes": [
-      "api_key",
-      "oauth"
+      "api_key"
     ],
     "defaultHost": "",
     "defaultModel": "claude-3-5-haiku-20241022",
@@ -44,48 +43,6 @@ export const LLM_PROVIDER_PROFILES = [
     "trustDestination": "https://api.openai.com"
   },
   {
-    "apiKeyEnv": "GEMINI_API_KEY",
-    "authModes": [
-      "api_key"
-    ],
-    "defaultHost": "",
-    "defaultModel": "gemini-2.0-flash",
-    "displayName": "Google Gemini",
-    "endpointTemplate": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-    "managedRuntime": false,
-    "providerId": "gemini",
-    "requiresHost": false,
-    "trustDestination": "https://generativelanguage.googleapis.com"
-  },
-  {
-    "apiKeyEnv": "DEEPSEEK_API_KEY",
-    "authModes": [
-      "api_key"
-    ],
-    "defaultHost": "",
-    "defaultModel": "deepseek-chat",
-    "displayName": "DeepSeek",
-    "endpointTemplate": "https://api.deepseek.com/v1/chat/completions",
-    "managedRuntime": false,
-    "providerId": "deepseek",
-    "requiresHost": false,
-    "trustDestination": "https://api.deepseek.com"
-  },
-  {
-    "apiKeyEnv": "GROQ_API_KEY",
-    "authModes": [
-      "api_key"
-    ],
-    "defaultHost": "",
-    "defaultModel": "llama-3.3-70b-versatile",
-    "displayName": "Groq",
-    "endpointTemplate": "https://api.groq.com/openai/v1/chat/completions",
-    "managedRuntime": false,
-    "providerId": "groq",
-    "requiresHost": false,
-    "trustDestination": "https://api.groq.com"
-  },
-  {
     "apiKeyEnv": "GROK_API_KEY",
     "authModes": [
       "api_key"
@@ -98,62 +55,6 @@ export const LLM_PROVIDER_PROFILES = [
     "providerId": "grok",
     "requiresHost": false,
     "trustDestination": "https://api.x.ai"
-  },
-  {
-    "apiKeyEnv": "MISTRAL_API_KEY",
-    "authModes": [
-      "api_key"
-    ],
-    "defaultHost": "",
-    "defaultModel": "mistral-small-latest",
-    "displayName": "Mistral",
-    "endpointTemplate": "https://api.mistral.ai/v1/chat/completions",
-    "managedRuntime": false,
-    "providerId": "mistral",
-    "requiresHost": false,
-    "trustDestination": "https://api.mistral.ai"
-  },
-  {
-    "apiKeyEnv": "TOGETHER_API_KEY",
-    "authModes": [
-      "api_key"
-    ],
-    "defaultHost": "",
-    "defaultModel": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
-    "displayName": "Together AI",
-    "endpointTemplate": "https://api.together.xyz/v1/chat/completions",
-    "managedRuntime": false,
-    "providerId": "together",
-    "requiresHost": false,
-    "trustDestination": "https://api.together.xyz"
-  },
-  {
-    "apiKeyEnv": "NVIDIA_API_KEY",
-    "authModes": [
-      "api_key"
-    ],
-    "defaultHost": "",
-    "defaultModel": "",
-    "displayName": "NVIDIA NIM",
-    "endpointTemplate": "https://integrate.api.nvidia.com/v1/chat/completions",
-    "managedRuntime": false,
-    "providerId": "nvidia",
-    "requiresHost": false,
-    "trustDestination": "https://integrate.api.nvidia.com"
-  },
-  {
-    "apiKeyEnv": "CEREBRAS_API_KEY",
-    "authModes": [
-      "api_key"
-    ],
-    "defaultHost": "",
-    "defaultModel": "llama-3.3-70b",
-    "displayName": "Cerebras",
-    "endpointTemplate": "https://api.cerebras.ai/v1/chat/completions",
-    "managedRuntime": false,
-    "providerId": "cerebras",
-    "requiresHost": false,
-    "trustDestination": "https://api.cerebras.ai"
   },
   {
     "apiKeyEnv": "OPENROUTER_API_KEY",

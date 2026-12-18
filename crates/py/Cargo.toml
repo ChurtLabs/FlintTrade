@@ -23,6 +23,9 @@ extension-module = ["pyo3/extension-module"]
 
 [dependencies]
 flinttrade-core = { workspace = true }
+# The maintenance scheduler's rules, the post-market report and the
+# notification texts.
+flinttrade-automation = { workspace = true }
 # The journal database. No DuckDB: the extension needs only the SQLite stores.
 flinttrade-store = { workspace = true }
 pyo3 = { workspace = true }

@@ -1,6 +1,10 @@
 /**
  * Market Sentiment Dashboard Panel
  *
+ * FROZEN: no longer mounted. The AI Centre that showed this panel was
+ * replaced by a screen pointing to Unsloth Studio. Whether this panel moves to
+ * the desk or is cut is open ("Later" in docs/desk-studio.md).
+ *
  * Fetches a structured AI-generated market summary from the FlintTrade
  * backend (GET /ft-api/v1/ai/sentiment/summary) and renders:
  *   - Big sentiment score gauge (-10 to +10, red → amber → green)

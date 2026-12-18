@@ -14,7 +14,12 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from .llm_provider_profiles import LLM_PROVIDER_BY_ID, LLM_PROVIDER_PROFILES
+from .llm_provider_profiles import (
+    LLM_PROVIDER_BY_ID,
+    LLM_PROVIDER_PROFILES,
+    RETIRED_LLM_PROVIDER_ERROR,
+    RETIRED_LLM_PROVIDER_IDS,
+)
 from .owner_file_lock import OwnerSafeFileLock, UnsafeFileLockPathError
 from .secure_file import (
     cleanup_pending_unlink,
@@ -44,8 +49,11 @@ _PROVIDER_API_KEY_ENV = {
 
 def reject_retired_llm_provider(provider: Any) -> None:
     """Reject a legacy provider before any runtime transition can begin."""
-    if str(provider or "").strip().lower() == "lmstudio":
+    name = str(provider or "").strip().lower()
+    if name == "lmstudio":
         raise ValueError(_LMSTUDIO_RETIRED_ERROR)
+    if name in RETIRED_LLM_PROVIDER_IDS:
+        raise ValueError(RETIRED_LLM_PROVIDER_ERROR)
 
 
 class LLMConfigConflictError(RuntimeError):

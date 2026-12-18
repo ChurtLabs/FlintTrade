@@ -1,5 +1,12 @@
-//! The main window's contents: the top bar over the dock, or the lock
-//! screen while the desk is locked, with the quit question over either.
+//! The main window's contents: the top bar and the layout bar over the
+//! dock, or the lock screen while the desk is locked, with the notice
+//! history drawer over the dock when it is open, and the quit question over
+//! everything.
+//!
+//! The layout bar holds a tab for each saved layout (up to five), the
+//! Layouts menu (add, remove, use a ready-made layout) and the Widgets
+//! panel. A layout with nothing in it shows the layout picker instead of
+//! the dock.
 //!
 //! The market, the account, the look and the lock belong to the running
 //! [`Desk`], so this window can close to the tray and open again on the
@@ -14,24 +21,33 @@ use std::{
 };
 
 use flinttrade_ui::colour;
-use flinttrade_view::words::desk;
-use gpui_kit::component::dock::{DockArea, DockEvent, DockLayout, DockSkin, panel_handle};
+use flinttrade_view::{theme::LinkColour, words::desk};
+use gpui_kit::component::dock::{
+    BasePanelView, DockArea, DockAreaState, DockEvent, DockPlacement, DockSkin, panel_handle,
+};
 use gpui_kit::component::{
-    ActiveTheme as _,
+    ActiveTheme as _, Disableable as _, IconName, Selectable as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
+    h_flex,
+    menu::{DropdownMenu as _, PopupMenuItem},
+    notification::Notification,
+    v_flex,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 
 use crate::{
     app::Desk,
     gpu,
+    layouts::{self, LayoutSet, Template},
     lock::{DeskLock, LockScreen},
     logbook,
     look::Appearance,
-    panels::{chain::ChainPanel, chart::ChartPanel, order::OrderPanel},
-    settings::{self, LAYOUT_VERSION},
+    notice_panel::{NoticePanel, OpenWidget},
+    panels::{WidgetHandles, built_widget, chart::ChartPanel, scalper::ScalperPanel},
+    settings::LAYOUT_VERSION,
+    sound::Cue,
     top_bar::TopBarView,
+    widgets::{WidgetGroup, WidgetKind},
 };
 
 /// The main window's root view.
@@ -41,25 +57,31 @@ pub struct Workspace {
     top_bar: Entity<TopBarView>,
     desk_lock: Entity<DeskLock>,
     lock_screen: Entity<LockScreen>,
+    notice_panel: Entity<NoticePanel>,
+    /// Whether the notice history was open when last looked at, to move the
+    /// focus into it and back.
+    notices_open: bool,
     /// The last key press, click, scroll or pointer move, for the idle lock.
     last_input: Rc<Cell<Instant>>,
     focus: FocusHandle,
     appearance: Entity<Appearance>,
     layout_path: PathBuf,
+    /// The saved layouts; the shown one's dock is refreshed from the dock
+    /// before each save.
+    layouts: LayoutSet,
     _subs: Vec<Subscription>,
     save_task: Option<Task<()>>,
 }
 
 impl Workspace {
-    /// Builds the window from the running desk, restoring the saved layout,
-    /// behind the lock screen when the desk is locked.
+    /// Builds the window from the running desk, restoring the saved layouts
+    /// (or Scalper Zone the first time), behind the lock screen when the
+    /// desk is locked.
     pub fn new(desk: Entity<Desk>, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         let gpu = gpu::classify(window.gpu_specs().as_ref(), cfg!(target_os = "macos"));
         let refresh = window.refresh_interval(cx);
         let d = desk.read(cx);
-        let (market, account, appearance, desk_lock, stats, save) = (
-            d.market.clone(),
-            d.account.clone(),
+        let (appearance, desk_lock, stats, save) = (
             d.appearance.clone(),
             d.desk_lock.clone(),
             d.stats.clone(),
@@ -67,64 +89,59 @@ impl Workspace {
         );
         let options = d.options.clone();
         let last_input = d.last_input.clone();
-        let continuous = options.continuous || options.bench.is_some();
         desk.update(cx, |d, cx| d.set_gpu(gpu, cx));
         stats.update(cx, |s, _| s.refresh = refresh);
 
-        let (dock, _skin) = DockSkin::dock_area("desk", Some(LAYOUT_VERSION), window, cx);
+        let (dock, skin) = DockSkin::dock_area("desk", Some(LAYOUT_VERSION), window, cx);
+        // Widgets can be closed from their tabs.
+        skin.set_close_button_visible(true, cx);
+        let link = appearance.read(cx).look.link_colour;
         let saved = if options.reset_layout {
             None
         } else {
-            settings::read_layout(&options.layout)
+            layouts::read_set(&options.layout)
         };
-        let restored =
-            saved.is_some_and(|state| dock.update(cx, |d, cx| d.load(state, window, cx)).is_ok());
-        if restored {
-            logbook::note(&format!(
-                "layout: restored from {}",
-                options.layout.display()
-            ));
-        } else {
-            logbook::note(&format!(
-                "layout: default (will save to {})",
-                options.layout.display()
-            ));
-            let chart = panel_handle(cx.new(|cx| {
-                ChartPanel::new(
-                    market.clone(),
-                    appearance.clone(),
-                    save.clone(),
-                    stats.clone(),
-                    continuous,
-                    None,
-                    cx,
-                )
-            }));
-            let chain = panel_handle(
-                cx.new(|cx| ChainPanel::new(market.clone(), appearance.clone(), window, cx)),
-            );
-            let order = panel_handle(cx.new(|cx| {
-                OrderPanel::new(
-                    market.clone(),
-                    account.clone(),
-                    appearance.clone(),
-                    window,
-                    cx,
-                )
-            }));
-            let layout = DockLayout::h_split()
-                .child(
-                    DockLayout::v_split()
-                        .child(DockLayout::tabs().panel_view(chart, cx), None)
-                        .child(DockLayout::tabs().panel_view(chain, cx), Some(px(300.))),
-                    None,
-                )
-                .child(DockLayout::tabs().panel_view(order, cx), Some(px(300.)));
-            dock.update(cx, |d, cx| d.set_center(layout, window, cx));
+        let restored = saved.is_some();
+        let layouts = saved.unwrap_or_else(|| LayoutSet::from_template(Template::Scalper, link));
+        let active = layouts.active().dock.clone();
+        let widgets = layouts::panel_names(&active).len();
+        if let Err(e) = dock.update(cx, |d, cx| d.load(active, window, cx)) {
+            logbook::note(&format!("layout: cannot load the saved layout ({e})"));
         }
+        logbook::note(&format!(
+            "layout: {} \"{}\", {} of {}, {widgets} widgets ({})",
+            if restored { "restored" } else { "default" },
+            layouts.active().name,
+            layouts.active + 1,
+            layouts.layouts.len(),
+            options.layout.display()
+        ));
 
         let lock_screen = cx.new(|cx| LockScreen::new(desk_lock.clone(), cx));
         let top_bar = cx.new(|cx| TopBarView::new(desk.clone(), cx));
+        let log = desk.read(cx).notices.clone();
+        let notice_panel = cx.new(|cx| NoticePanel::new(log.clone(), cx));
+        let on_open = cx.subscribe_in(
+            &notice_panel,
+            window,
+            |this, _, OpenWidget(kind), window, cx| this.show_widget(*kind, window, cx),
+        );
+        let on_notices = cx.observe_in(&log, window, |this, log, window, cx| {
+            let open = log.read(cx).board.open;
+            if open != this.notices_open {
+                this.notices_open = open;
+                if open {
+                    this.notice_panel
+                        .read(cx)
+                        .focus_handle(cx)
+                        .focus(window, cx);
+                } else {
+                    this.focus.focus(window, cx);
+                }
+            }
+            cx.notify();
+        });
+        let notices_open = log.read(cx).board.open;
         let focus = cx.focus_handle();
         if desk_lock.read(cx).is_locked() {
             lock_screen.update(cx, |screen, cx| screen.reset(cx));
@@ -182,11 +199,16 @@ impl Workspace {
             top_bar,
             desk_lock,
             lock_screen,
+            notice_panel,
+            notices_open,
             last_input,
             focus,
             appearance,
             layout_path: options.layout.clone(),
-            _subs: vec![on_dock, on_panel, on_look, on_lock, on_desk],
+            layouts,
+            _subs: vec![
+                on_dock, on_panel, on_look, on_lock, on_desk, on_open, on_notices,
+            ],
             save_task: None,
         };
         if !restored {
@@ -196,22 +218,370 @@ impl Workspace {
         this
     }
 
-    /// Writes the layout half a second after the last change.
+    /// Writes the layouts half a second after the last change.
     fn schedule_save(&mut self, cx: &mut Context<'_, Self>) {
-        let dock = self.dock.clone();
-        let path = self.layout_path.clone();
-        self.save_task = Some(cx.spawn(async move |_, cx| {
+        self.save_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(500))
                 .await;
-            cx.update(|cx| save_layout(&dock, &path, cx));
+            let _ = this.update(cx, |w, cx| w.save_now(cx));
         }));
     }
 
-    /// Writes the layout now, before the window closes or the desk quits.
+    /// Writes the layouts now, before the window closes or the desk quits.
     pub fn save_now(&mut self, cx: &mut Context<'_, Self>) {
         self.save_task = None;
-        save_layout(&self.dock, &self.layout_path, cx);
+        self.store_active(cx);
+        if let Err(e) = layouts::write_set(&self.layout_path, &self.layouts) {
+            logbook::note(&format!(
+                "layout: could not save {}: {e}",
+                self.layout_path.display()
+            ));
+        }
+    }
+
+    /// Copies the dock into the shown layout.
+    fn store_active(&mut self, cx: &App) {
+        let dock = self.dock.read(cx).dump(cx);
+        let active = self.layouts.active;
+        if let Some(layout) = self.layouts.layouts.get_mut(active) {
+            layout.dock = dock;
+        }
+    }
+
+    /// Shows `state` in the dock.
+    fn load(&mut self, state: DockAreaState, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if let Err(e) = self.dock.update(cx, |d, cx| d.load(state, window, cx)) {
+            logbook::note(&format!("layout: cannot load a layout ({e})"));
+        }
+        self.desk.read(cx).play(Cue::Tab);
+        self.schedule_save(cx);
+        cx.notify();
+    }
+
+    /// The link colour new widgets start on.
+    fn link(&self, cx: &App) -> LinkColour {
+        self.appearance.read(cx).look.link_colour
+    }
+
+    /// Shows saved layout `index`.
+    fn switch(&mut self, index: usize, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if index == self.layouts.active || index >= self.layouts.layouts.len() {
+            return;
+        }
+        self.store_active(cx);
+        self.layouts.active = index;
+        let state = self.layouts.active().dock.clone();
+        self.load(state, window, cx);
+    }
+
+    /// Adds an empty layout, which opens on the picker.
+    fn add_layout(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.store_active(cx);
+        if self
+            .layouts
+            .add(desk::NEW_LAYOUT, layouts::empty_state())
+            .is_none()
+        {
+            window.push_notification(Notification::warning(desk::LAYOUT_LIMIT), cx);
+            return;
+        }
+        let state = self.layouts.active().dock.clone();
+        self.load(state, window, cx);
+    }
+
+    /// Removes the shown layout.
+    fn remove_layout(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let active = self.layouts.active;
+        self.layouts.remove(active);
+        let state = self.layouts.active().dock.clone();
+        self.load(state, window, cx);
+    }
+
+    /// Fills the shown layout from `template`, named after it.
+    fn use_template(
+        &mut self,
+        template: Template,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let link = self.link(cx);
+        let active = self.layouts.active;
+        let current = self.layouts.active().name.clone();
+        let name = if current == template.name() {
+            current
+        } else {
+            self.layouts.unused_name(template.name())
+        };
+        if let Some(layout) = self.layouts.layouts.get_mut(active) {
+            layout.name = name;
+        }
+        self.load(layouts::template_state(template, link), window, cx);
+    }
+
+    /// Adds a new `kind` widget to the shown layout.
+    fn add_widget(&mut self, kind: WidgetKind, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if !kind.built() {
+            return;
+        }
+        let link = self.link(cx);
+        if self.dock.read(cx).is_empty(DockPlacement::Center, cx) {
+            self.load(layouts::single_widget_state(kind, link), window, cx);
+        } else if let Some(panel) = self.new_widget(kind, link, window, cx) {
+            self.dock.update(cx, |d, cx| {
+                d.add_panel_view(panel, DockPlacement::Center, None, window, cx);
+            });
+            self.desk.read(cx).play(Cue::Tab);
+            self.schedule_save(cx);
+        }
+        window.push_notification(
+            Notification::success(desk::WIDGET_ADDED).title(kind.name()),
+            cx,
+        );
+    }
+
+    /// Shows the widget a notice is about: closes the history when the
+    /// shown layout has one, else adds one.
+    fn show_widget(&mut self, kind: WidgetKind, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let dock = self.dock.read(cx).dump(cx);
+        let present = layouts::panel_names(&dock)
+            .iter()
+            .any(|name| name == kind.panel_name());
+        if !present {
+            self.add_widget(kind, window, cx);
+        }
+        let log = self.desk.read(cx).notices.clone();
+        log.update(cx, |l, cx| {
+            l.board.open = false;
+            cx.notify();
+        });
+    }
+
+    /// A new widget of `kind`, on `link`.
+    fn new_widget(
+        &self,
+        kind: WidgetKind,
+        link: LinkColour,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<std::sync::Arc<dyn BasePanelView>> {
+        let d = self.desk.read(cx);
+        let continuous = d.options.continuous || d.options.bench.is_some();
+        let (m, a, acc, ln, st, sv) = (
+            d.market.clone(),
+            d.appearance.clone(),
+            d.account.clone(),
+            d.links.clone(),
+            d.stats.clone(),
+            d.save.clone(),
+        );
+        Some(match kind {
+            WidgetKind::Chart => panel_handle(
+                cx.new(|cx| ChartPanel::new(m, a, ln, sv, st, continuous, None, link, cx)),
+            ),
+            WidgetKind::Scalper => panel_handle(cx.new(|cx| {
+                ScalperPanel::new(m, acc, a, sv, st, continuous, None, link, window, cx)
+            })),
+            kind => {
+                let handles = WidgetHandles {
+                    market: m,
+                    account: acc,
+                    appearance: a,
+                    links: ln,
+                    watch: d.watch.clone(),
+                    videos: d.videos.clone(),
+                    basket: d.basket.clone(),
+                    save: sv,
+                    practice: d.practice.clone(),
+                    assistant: d.assistant.clone(),
+                };
+                return built_widget(kind, &handles, None, link, cx);
+            }
+        })
+    }
+
+    /// The bar over the dock: a tab per layout, the Layouts menu and the
+    /// Widgets panel.
+    fn layout_bar(&self, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let active = self.layouts.active;
+        let tabs = self
+            .layouts
+            .layouts
+            .iter()
+            .enumerate()
+            .map(|(i, layout)| {
+                Button::new(("layout", i))
+                    .small()
+                    .when(i == active, |b| b.primary())
+                    .when(i != active, |b| b.ghost())
+                    .selected(i == active)
+                    .label(layout.name.clone())
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.switch(i, window, cx);
+                    }))
+            })
+            .collect::<Vec<_>>();
+        let can_add = self.layouts.can_add();
+        let this = cx.entity().downgrade();
+        let layouts_menu = Button::new("layouts-menu")
+            .small()
+            .ghost()
+            .icon(IconName::ChevronDown)
+            .label(desk::LAYOUTS)
+            .dropdown_menu({
+                let this = this.clone();
+                move |menu, _, _| {
+                    let act = |f: fn(&mut Workspace, &mut Window, &mut Context<'_, Workspace>)| {
+                        let this = this.clone();
+                        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                            let _ = this.update(cx, |w, cx| f(w, window, cx));
+                        }
+                    };
+                    let menu = menu
+                        .item(
+                            PopupMenuItem::new(desk::ADD_LAYOUT)
+                                .disabled(!can_add)
+                                .on_click(act(Workspace::add_layout)),
+                        )
+                        .item(
+                            PopupMenuItem::new(desk::REMOVE_LAYOUT)
+                                .on_click(act(Workspace::remove_layout)),
+                        )
+                        .separator()
+                        .label(desk::USE_TEMPLATE);
+                    Template::ALL.iter().fold(menu, |menu, &template| {
+                        let this = this.clone();
+                        menu.item(PopupMenuItem::new(template.name()).on_click(
+                            move |_, window, cx| {
+                                let _ =
+                                    this.update(cx, |w, cx| w.use_template(template, window, cx));
+                            },
+                        ))
+                    })
+                }
+            });
+        let widgets_menu = Button::new("widgets-menu")
+            .small()
+            .outline()
+            .icon(IconName::Plus)
+            .label(desk::WIDGETS)
+            .tooltip(desk::WIDGETS_DETAIL)
+            .dropdown_menu(move |menu, _, _| {
+                WidgetGroup::ALL.iter().fold(menu, |menu, (group, kinds)| {
+                    kinds.iter().fold(menu.label(group.name()), |menu, &kind| {
+                        let this = this.clone();
+                        let label = if kind.built() {
+                            kind.name().to_owned()
+                        } else {
+                            format!("{} · {}", kind.name(), desk::COMING_IN_PHASE_7)
+                        };
+                        menu.item(PopupMenuItem::new(label).disabled(!kind.built()).on_click(
+                            move |_, window, cx| {
+                                let _ = this.update(cx, |w, cx| w.add_widget(kind, window, cx));
+                            },
+                        ))
+                    })
+                })
+            });
+        h_flex()
+            .id("layout-bar")
+            .flex_none()
+            .px_2()
+            .py_1()
+            .gap_1()
+            .items_center()
+            .border_b_1()
+            .border_color(theme.border)
+            .children(tabs)
+            .child(
+                Button::new("add-layout")
+                    .small()
+                    .ghost()
+                    .icon(IconName::Plus)
+                    .tooltip(if can_add {
+                        desk::ADD_LAYOUT
+                    } else {
+                        desk::LAYOUT_LIMIT
+                    })
+                    .disabled(!can_add)
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.add_layout(window, cx);
+                    })),
+            )
+            .child(div().flex_1())
+            .child(layouts_menu)
+            .child(widgets_menu)
+    }
+
+    /// The picker an empty layout shows: the ready-made layouts.
+    fn picker(&self, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let cards = Template::ALL.iter().enumerate().map(|(i, &template)| {
+            let widgets = template
+                .tree()
+                .widgets()
+                .iter()
+                .map(|w| w.name())
+                .collect::<Vec<_>>()
+                .join(", ");
+            v_flex()
+                .id(("template", i))
+                .w(px(220.))
+                .p_3()
+                .gap_1()
+                .rounded(theme.radius_lg)
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.popover)
+                .cursor_pointer()
+                .hover(|s| s.border_color(theme.primary))
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(template.name()),
+                )
+                .child(div().text_xs().child(template.detail()))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(widgets),
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.use_template(template, window, cx);
+                }))
+        });
+        v_flex()
+            .id("layout-picker")
+            .size_full()
+            .items_center()
+            .justify_center()
+            .gap_4()
+            .p_6()
+            .child(
+                div()
+                    .text_lg()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(desk::PICK_LAYOUT),
+            )
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .justify_center()
+                    .items_stretch()
+                    .gap_3()
+                    .children(cards),
+            )
+            .child(
+                div()
+                    .max_w(px(560.))
+                    .text_center()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(desk::PICK_LAYOUT_DETAIL),
+            )
     }
 
     /// The quit question, over the window.
@@ -283,13 +653,6 @@ impl Workspace {
     }
 }
 
-fn save_layout(dock: &Entity<DockArea>, path: &std::path::Path, cx: &App) {
-    let state = dock.read(cx).dump(cx);
-    if let Err(e) = settings::write_json(path, &state) {
-        logbook::note(&format!("layout: could not save {}: {e}", path.display()));
-    }
-}
-
 /// The `--bench` report: the platform, the build, the binary's size and
 /// the frame timing.
 fn bench_report(frames: &str) -> String {
@@ -354,8 +717,18 @@ impl Render for Workspace {
         let root = if self.desk_lock.read(cx).is_locked() {
             root.child(self.lock_screen.clone())
         } else {
+            let empty = self.dock.read(cx).is_empty(DockPlacement::Center, cx);
+            let body = if empty {
+                self.picker(cx).into_any_element()
+            } else {
+                self.dock.clone().into_any_element()
+            };
             root.child(self.top_bar.clone())
-                .child(div().flex_1().min_h_0().child(self.dock.clone()))
+                .child(self.layout_bar(cx))
+                .child(div().flex_1().min_h_0().child(body))
+                .when(self.notices_open, |this| {
+                    this.child(self.notice_panel.clone())
+                })
         };
         root.when(self.desk.read(cx).quit_asked, |this| {
             this.child(self.quit_question(cx))

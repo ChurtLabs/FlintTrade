@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "name": "advisor_catboost",
+  "kind": "catboost",
+  "onnx_sha256": "825774838628b22e4e6ee9207169282191223a6174b92639cc61eed3addd931f",
+  "input": {
+    "name": "features",
+    "dtype": "float32",
+    "features": [
+      "pe_ratio",
+      "pb_ratio",
+      "roe",
+      "debt_to_equity",
+      "dividend_yield",
+      "market_cap",
+      "rsi_14",
+      "macd_signal",
+      "price_vs_200dma",
+      "price_vs_50dma",
+      "volatility_30d",
+      "return_1m",
+      "return_3m",
+      "return_6m",
+      "return_1y",
+      "sentiment_score"
+    ]
+  },
+  "output": {
+    "probabilities": "probability_tensor",
+    "labels": [
+      "SELL",
+      "HOLD",
+      "BUY"
+    ]
+  }
+}

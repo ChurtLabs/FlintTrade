@@ -18,12 +18,38 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
+import flinttrade_native as native
 from flask import Blueprint, current_app, has_app_context, jsonify, request
+from flinttrade_native import tagged
 
-from .historify_jobs import STATUS_REFUSED, HistorifyJobManager
+from .historify_jobs import HistorifyJobManager
 from .watchlist import DownloadWatchlist
 
 logger = logging.getLogger("flinttrade.historical.watchlist_routes")
+
+
+def _read_item(*, with_interval: bool) -> tuple[str, str, str | None] | tuple[Any, int]:
+    """Read a watchlist route's JSON body through the Rust core.
+
+    Returns:
+        ``(symbol, exchange, interval)`` stripped (``interval`` is ``None``
+        for a removal), or the 400 answer when a field is missing.
+
+    Raises:
+        AttributeError: The body is not an object or a field is not text,
+            as the routes raised before.
+        UnicodeEncodeError: A field holds an unpaired surrogate.
+    """
+    body = request.get_json(silent=True) or {}
+    text, _ = tagged.encode(body)
+    kind, *rest = native.watchlist_request(text, with_interval)
+    if kind == "item":
+        return rest[0], rest[1], rest[2]
+    if kind == "refused":
+        return jsonify({"status": "error", "message": rest[0]}), 400
+    if kind == "fault":
+        raise AttributeError(rest[0])
+    raise UnicodeEncodeError("utf-8", "", 0, 1, "surrogates not allowed")
 
 
 def _legacy_state_dir() -> Path:
@@ -148,15 +174,10 @@ def add_watchlist() -> tuple[Any, int]:
     Returns:
         JSON ``{"status": "success", "data": {...}}`` with the created item.
     """
-    body = request.get_json(silent=True) or {}
-    symbol = body.get("symbol", "").strip()
-    exchange = body.get("exchange", "").strip()
-    interval = body.get("interval", "1d").strip()
-
-    if not symbol:
-        return jsonify({"status": "error", "message": "symbol is required"}), 400
-    if not exchange:
-        return jsonify({"status": "error", "message": "exchange is required"}), 400
+    read = _read_item(with_interval=True)
+    if len(read) == 2:
+        return read  # type: ignore[return-value]
+    symbol, exchange, interval = read
 
     item = _get_watchlist().add(symbol, exchange, interval)
     return jsonify(
@@ -183,14 +204,10 @@ def remove_watchlist() -> tuple[Any, int]:
     Returns:
         JSON ``{"status": "success"}``.
     """
-    body = request.get_json(silent=True) or {}
-    symbol = body.get("symbol", "").strip()
-    exchange = body.get("exchange", "").strip()
-
-    if not symbol:
-        return jsonify({"status": "error", "message": "symbol is required"}), 400
-    if not exchange:
-        return jsonify({"status": "error", "message": "exchange is required"}), 400
+    read = _read_item(with_interval=False)
+    if len(read) == 2:
+        return read  # type: ignore[return-value]
+    symbol, exchange, _ = read
 
     _get_watchlist().remove(symbol, exchange)
     return jsonify({"status": "success"}), 200
@@ -231,7 +248,7 @@ def trigger_download() -> tuple[Any, int]:
     job = start_watchlist_download(from_date, to_date)
     if job is None:
         return jsonify({"status": "error", "message": "No enabled watchlist items to download"}), 400
-    status_code = 503 if job.error == "historical_owner_retired" else 507 if job.status == STATUS_REFUSED else 202
+    status_code = native.historify_start_status(job.status, job.error)
     return jsonify({"status": "success", "data": job.to_dict()}), status_code
 
 
@@ -247,9 +264,9 @@ def start_watchlist_download(from_date: date, to_date: date) -> Any | None:
     if not enabled:
         return None
 
-    symbols = sorted({(item.symbol, item.exchange) for item in enabled})
-    intervals = sorted({item.interval for item in enabled})
-    total = len(symbols) * len(intervals)
+    symbols, intervals, total = native.watchlist_download_plan(
+        [(item.symbol, item.exchange, item.interval) for item in enabled]
+    )
 
     try:
         app_obj = current_app._get_current_object()

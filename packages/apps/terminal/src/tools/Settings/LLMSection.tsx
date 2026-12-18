@@ -30,7 +30,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { FieldRow, SelectInput, TextInput, SectionTitle } from "./shared";
 import {
-  CLAUDE_CODE_OAUTH_PROVIDER,
   LLM_PROVIDERS,
   normaliseLlmHost,
   providerSelection,
@@ -70,7 +69,6 @@ import { testLlmConnection } from "@/services/ftApi.llm";
 
 type LlmProvider = LlmProviderId;
 
-const CLAUDE_CODE_OAUTH = CLAUDE_CODE_OAUTH_PROVIDER;
 const BUSY_STATES = new Set(["downloading", "extracting", "starting"]);
 const LOCKED_MODEL_ALIAS = /^flinttrade\/sha256-([0-9a-f]{64}):locked$/;
 const INVALID_MODEL_DIGEST_STATE_ERROR = "managed Ollama model digest state is invalid";
@@ -114,7 +112,7 @@ interface LLMSectionProps {
 }
 
 type TestStatus = "idle" | "testing" | "ok" | "error";
-type ProviderSelection = LlmProvider | typeof CLAUDE_CODE_OAUTH;
+type ProviderSelection = LlmProvider;
 type RuntimeMutationResponse = LocalAiStatus | LocalAiOperationResult;
 
 interface PendingRuntimeAdmission {
@@ -398,7 +396,6 @@ export function LLMSection({
     ?? activeSelection;
   const selectedProviderMapping = providerSelection(selectedProvider);
   const persistedProvider = selectedProviderMapping.provider as LlmProvider;
-  const isClaudeCodeOAuth = selectedProvider === CLAUDE_CODE_OAUTH;
   const isManagedOllama = selectedProvider === "ollama";
   const hydrationReady = hydrationState === "ready";
   const showManagedRuntime = hydrationReady && (isManagedOllama || activeSelection === "ollama");
@@ -1149,11 +1146,7 @@ export function LLMSection({
     try {
       if (!mountedRef.current) return false;
       if (config?.requiresApiKey) {
-        if (mapping.authMode === "claude-code-oauth") {
-          await onProviderChange(provider, nextHost, nextModel, replacementKey, mapping.authMode);
-        } else {
-          await onProviderChange(provider, nextHost, nextModel, replacementKey);
-        }
+        await onProviderChange(provider, nextHost, nextModel, replacementKey);
       } else {
         await onProviderChange(provider, nextHost, nextModel);
       }
@@ -1662,12 +1655,6 @@ export function LLMSection({
           </p>
         )}
       </FieldRow>
-
-      {isClaudeCodeOAuth && (
-        <p className="text-xs text-text-muted -mt-2">
-          Claude Code OAuth credential uses the Anthropic backend while remaining a separate authentication choice.
-        </p>
-      )}
 
       {showManagedRuntime && (
         <div
@@ -2461,12 +2448,10 @@ export function LLMSection({
 
       {showApiKey && (
         <FieldRow
-          label={isClaudeCodeOAuth ? "OAuth Credential" : "API Key"}
+          label="API Key"
           hint={providerDraft !== null
             ? "Required for this provider draft; stored only after activation succeeds."
-            : isClaudeCodeOAuth
-              ? "Kept local until you explicitly replace the stored OAuth value."
-              : "Kept local until you explicitly replace the stored credential."}
+            : "Kept local until you explicitly replace the stored credential."}
         >
           <TextInput
             value={displayedApiKey}
@@ -2478,8 +2463,8 @@ export function LLMSection({
               else setCredentialDraft(value);
             }}
             type="password"
-            placeholder={isClaudeCodeOAuth ? "OAuth credential" : "API key"}
-            aria-label={isClaudeCodeOAuth ? "Claude Code OAuth credential" : "LLM provider API key"}
+            placeholder="API key"
+            aria-label="LLM provider API key"
             aria-invalid={Boolean(credentialError)}
             aria-describedby={credentialError ? "llm-settings-credential-error" : undefined}
             disabled={formBusy}

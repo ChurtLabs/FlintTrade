@@ -1,13 +1,22 @@
 //! Frame timing for the smoothness check.
 //!
-//! The chart records the time between its paints and how long each paint
-//! took. `--bench` prints a summary of both and exits.
+//! One chart records the time between its paints and how long each paint
+//! took. `--bench` prints a summary of both and exits. With several charts
+//! open (a chart widget and the scalper's three, say), the first to paint
+//! is measured; another takes over only when that one has not painted for
+//! [`HANDOVER`], as when it was closed.
 
 use std::time::{Duration, Instant};
+
+/// How long the measured chart may go without painting before another
+/// chart is measured instead.
+pub const HANDOVER: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 pub struct FrameStats {
     last_paint: Option<Instant>,
+    /// The chart being measured.
+    measured: Option<u64>,
     /// Time between consecutive paints, in microseconds.
     pub intervals: Vec<u32>,
     /// Time spent painting the chart, in microseconds.
@@ -24,6 +33,23 @@ impl FrameStats {
             refresh,
             ..Default::default()
         }
+    }
+
+    /// Records a paint by the chart `chart`, if it is the one measured.
+    pub fn record_from(&mut self, chart: u64, started: Instant, finished: Instant) {
+        let other = self.measured.is_some_and(|m| m != chart);
+        let recent = self
+            .last_paint
+            .is_some_and(|last| started.saturating_duration_since(last) < HANDOVER);
+        if other && recent {
+            return;
+        }
+        if other {
+            // A new chart: the gap since the old one's last paint is not a frame.
+            self.last_paint = None;
+        }
+        self.measured = Some(chart);
+        self.record(started, finished);
     }
 
     pub fn record(&mut self, started: Instant, finished: Instant) {
@@ -115,5 +141,24 @@ mod tests {
         let report = stats.report(0.06);
         assert!(report.contains("frames            4"), "{report}");
         assert!(report.contains("late frames       1"), "{report}");
+    }
+
+    #[::core::prelude::v1::test]
+    fn one_chart_is_measured_at_a_time() {
+        let mut stats = FrameStats::new(None);
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        stats.record_from(1, at(0), at(1));
+        stats.record_from(2, at(5), at(6));
+        stats.record_from(1, at(16), at(17));
+        stats.record_from(2, at(21), at(22));
+        assert_eq!(stats.intervals, vec![16_000]);
+        assert_eq!(stats.paint_costs.len(), 2);
+        // Chart 1 stops painting: chart 2 takes over after the hand-over.
+        stats.record_from(2, at(1_100), at(1_101));
+        stats.record_from(2, at(1_116), at(1_117));
+        assert_eq!(stats.intervals, vec![16_000, 16_000]);
+        stats.record_from(1, at(1_120), at(1_121));
+        assert_eq!(stats.intervals.len(), 2);
     }
 }

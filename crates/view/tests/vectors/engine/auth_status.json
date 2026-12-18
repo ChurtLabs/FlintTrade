@@ -1,0 +1,16 @@
+{
+  "body": {
+    "data": {
+      "has_pin": true,
+      "is_locked": false,
+      "is_setup": true,
+      "migration_blocked": null,
+      "setup_finished": false,
+      "totp_enabled": false,
+      "vault_open": true,
+      "vault_presecured": true
+    },
+    "status": "success"
+  },
+  "status": 200
+}

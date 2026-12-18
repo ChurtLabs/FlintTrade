@@ -1,8 +1,10 @@
 //! The desk as one running app: what lives as long as the process, not as
 //! long as a window.
 //!
-//! [`Desk`] holds the made-up market, the Demo account, the look, the PIN
-//! lock, the settings and the tray. The main window ([`Workspace`]) and the
+//! [`Desk`] holds the made-up market, the Demo account, the link colours,
+//! the look, the PIN lock, the settings, the sounds, the notice history and
+//! the tray. It also watches the saved scans and says when a symbol starts
+//! to match one. The main window ([`Workspace`]) and the
 //! Settings window ([`SettingsView`]) are views onto it, so closing the main
 //! window to the tray keeps the market running and the Demo position open,
 //! and **Show desk** opens a new window on the same state, with the saved
@@ -21,31 +23,52 @@ use std::{
 
 use flinttrade_view::{
     theme::DayResult,
-    words::{self, desk},
+    words::{self, automation, desk, evaluation, journal, studio},
 };
 use gpui_kit::component::dock::{PanelInfo, panel_handle, register_panel};
 use gpui_kit::*;
 
 use crate::{
-    demo::{Account, MODE},
+    automation_window::AutomationView,
+    basket::BasketStore,
+    demo::MODE,
+    engine::EngineLink,
+    evaluation_window::EvaluationView,
     gpu::GpuCheck,
+    instrument::{LinkBus, Links},
+    journal_window::JournalView,
     lock::{DeskLock, Guard, IDLE_CHECK},
     logbook,
     look::{self, Appearance},
     market::Market,
+    notices::{self, History, NoticeLog, ScanWatch},
     options::Options,
+    order_gate::{self, Account},
     panels::{
-        SaveRequest,
-        chain::{self, ChainPanel},
+        SaveRequest, WidgetHandles, built_widget,
         chart::{self, ChartPanel},
-        order::{self, OrderPanel},
+        coming::{self, ComingPanel},
+        scalper::{self, ScalperPanel},
     },
+    pin,
+    practice::PracticeDesk,
+    scan_view,
     settings::{self, Look, Prefs},
+    settings_panel::Section,
     settings_window::SettingsView,
-    shortcuts::{self, LockDesk, OpenSettings, QuitDesk},
+    shortcuts::{
+        self, LockDesk, OpenAutomation, OpenEvaluation, OpenJournal, OpenSettings, OpenStudio,
+        QuitDesk, ToggleNotices,
+    },
+    sound::{self, Cue, SoundOut},
     stats::FrameStats,
+    studio::{StudioRunner, chat::Conversation, train::Training},
+    studio_window::StudioView,
     top_bar,
     tray::{self, Tray, TrayCommand},
+    video::VideoStore,
+    watchlist::WatchStore,
+    widgets::{COMING_PANEL, WidgetKind},
     workspace::Workspace,
 };
 
@@ -58,11 +81,12 @@ pub enum OnClose {
     AskToQuit,
 }
 
-/// What closing the main window does, given whether a tray icon exists and
-/// whether something shows it.
+/// What closing the main window does, given whether a tray icon exists,
+/// whether something shows it and whether Settings asks to keep running in
+/// the tray.
 #[must_use]
-pub const fn on_close(tray: bool, shown: bool) -> OnClose {
-    if tray && shown {
+pub const fn on_close(tray: bool, shown: bool, to_tray: bool) -> OnClose {
+    if tray && shown && to_tray {
         OnClose::HideToTray
     } else {
         OnClose::AskToQuit
@@ -77,6 +101,15 @@ pub struct Desk {
     pub market: Entity<Market>,
     /// The Demo account.
     pub account: Entity<Account>,
+    /// The watchlists and saved scans, kept in their own file beside the
+    /// layout.
+    pub watch: Entity<WatchStore>,
+    /// The saved videos, kept in their own file beside the layout.
+    pub videos: Entity<VideoStore>,
+    /// The basket the options tools share, kept in memory for this run.
+    pub basket: Entity<BasketStore>,
+    /// What each link colour follows.
+    pub links: Entity<LinkBus>,
     /// The look and the day's result.
     pub appearance: Entity<Appearance>,
     /// Whether the desk is locked.
@@ -85,8 +118,37 @@ pub struct Desk {
     pub stats: Entity<FrameStats>,
     /// Asks for the layout to be saved.
     pub save: Entity<SaveRequest>,
-    /// The idle lock.
+    /// The notice history and what its drawer shows.
+    pub notices: Entity<NoticeLog>,
+    /// What the saved scans matched, for their alerts.
+    scan_watch: ScanWatch,
+    /// The idle lock, the scalper hotkeys, the sounds switch, the display
+    /// name and what closing the window does.
     pub prefs: Prefs,
+    /// The section the Settings window shows; the profile menu can ask for
+    /// one.
+    pub settings_section: Section,
+    /// The link to the engine on this computer, which the System section
+    /// reads. Signed out when the desk locks or quits.
+    pub engine: Entity<EngineLink>,
+    /// The desk's mode (Demo or Practice) and the engine's Practice
+    /// account, read while in Practice.
+    pub practice: Entity<PracticeDesk>,
+    /// The Unsloth Studio the desk installs and runs, which the Studio
+    /// window shows. Stopped when the desk quits.
+    pub studio: Entity<StudioRunner>,
+    /// The Assistant's one conversation with Studio, which the Studio
+    /// window's Assistant tab and every Assistant widget share. Kept in
+    /// memory only; it has no tools and never places an order.
+    pub assistant: Entity<Conversation>,
+    /// Training in Studio, which the Studio window's Train tab drives. It
+    /// only makes a model and never places an order.
+    pub training: Entity<Training>,
+    /// Where the sounds are played.
+    sound: Box<dyn SoundOut>,
+    /// Whether the desk was locked when last looked at, to play the start
+    /// sound on unlocking.
+    was_locked: bool,
     /// The last key press, click, scroll or pointer move, for the idle lock.
     pub last_input: Rc<Cell<Instant>>,
     /// What the graphics check found, once the main window is open.
@@ -97,6 +159,14 @@ pub struct Desk {
     opening_main: bool,
     settings: Option<AnyWindowHandle>,
     opening_settings: bool,
+    journal: Option<AnyWindowHandle>,
+    opening_journal: bool,
+    automation: Option<AnyWindowHandle>,
+    opening_automation: bool,
+    evaluation: Option<AnyWindowHandle>,
+    opening_evaluation: bool,
+    studio_window: Option<AnyWindowHandle>,
+    opening_studio: bool,
     tray: Option<Tray>,
     tray_shown: bool,
     applied: Appearance,
@@ -116,6 +186,12 @@ impl Desk {
         cx.global::<DeskHandle>().0.clone()
     }
 
+    /// The running desk, if it has started.
+    #[must_use]
+    pub fn try_global(cx: &App) -> Option<Entity<Self>> {
+        cx.try_global::<DeskHandle>().map(|handle| handle.0.clone())
+    }
+
     /// Starts the desk: the shared state, the shortcuts, the tray and the
     /// main window.
     pub fn start(options: Options, guard: Guard, cx: &mut App) {
@@ -130,11 +206,30 @@ impl Desk {
         cx.on_action(|_: &OpenSettings, cx| {
             Self::global(cx).update(cx, |d, cx| d.open_settings(cx));
         });
+        cx.on_action(|_: &OpenJournal, cx| {
+            Self::global(cx).update(cx, |d, cx| d.open_journal(cx));
+        });
+        cx.on_action(|_: &OpenAutomation, cx| {
+            Self::global(cx).update(cx, |d, cx| d.open_automation(cx));
+        });
+        cx.on_action(|_: &OpenEvaluation, cx| {
+            Self::global(cx).update(cx, |d, cx| d.open_evaluation(cx));
+        });
+        cx.on_action(|_: &OpenStudio, cx| {
+            Self::global(cx).update(cx, |d, cx| d.open_studio(cx));
+        });
         cx.on_action(|_: &QuitDesk, cx| {
             Self::global(cx).update(cx, |d, cx| d.ask_quit(cx));
         });
         cx.on_action(|_: &LockDesk, cx| {
             Self::global(cx).update(cx, |d, cx| d.lock(cx));
+        });
+        cx.on_action(|_: &ToggleNotices, cx| {
+            let log = Self::global(cx).read(cx).notices.clone();
+            log.update(cx, |l, cx| {
+                l.board.open = !l.board.open;
+                cx.notify();
+            });
         });
 
         let closed = cx.on_window_closed({
@@ -147,6 +242,9 @@ impl Desk {
             d._subs.push(closed);
             d.start_tray(cx);
             d.show_main(cx);
+            if !d.was_locked {
+                d.play(Cue::Start);
+            }
         });
     }
 
@@ -154,6 +252,12 @@ impl Desk {
         let today = top_bar::now().date();
         let market = cx.new(|cx| Market::new(options.seed, today, options.tick, cx));
         let account = cx.new(|_| Account::default());
+        let watch = cx.new(|_| WatchStore::new(&options.layout));
+        let videos = cx.new(|_| VideoStore::new(&options.layout));
+        let basket = cx.new(|_| BasketStore::default());
+        let links = cx.new(|_| LinkBus {
+            links: Links::default(),
+        });
         let look = settings::read_look(&options.layout);
         let prefs = settings::read_prefs(&options.layout);
         let initial = Appearance {
@@ -163,23 +267,70 @@ impl Desk {
         look::apply(initial.look, initial.day, cx);
         let appearance = cx.new(|_| initial);
         let desk_lock = cx.new(|_| DeskLock::new(guard));
+        let engine = cx.new(|cx| EngineLink::new(&prefs.engine_url, cx));
+        let practice = {
+            let engine = engine.clone();
+            cx.new(|cx| PracticeDesk::new(engine, cx))
+        };
         let stats = cx.new(|_| FrameStats::new(None));
         let save = cx.new(|_| SaveRequest);
+        // A bench run keeps its notices in memory, so it writes nothing,
+        // and has no Studio folder.
+        let workspace = if options.bench.is_some() {
+            None
+        } else {
+            pin::place::resolve(options.workspace.as_deref())
+        };
+        let history = if options.bench.is_some() {
+            History::in_memory()
+        } else {
+            History::open(&notices::place(workspace.as_deref(), &options.layout))
+        };
+        let studio = cx.new(|cx| StudioRunner::new(workspace, cx));
+        let assistant = cx.new(|cx| Conversation::new(studio.clone(), cx));
+        let training = cx.new(|cx| Training::new(studio.clone(), cx));
+        let notices = cx.new(|_| NoticeLog {
+            history,
+            board: notices::Board::default(),
+        });
 
         let on_look = cx.observe(&appearance, |this, appearance, cx| {
             let now = *appearance.read(cx);
             this.apply(now, cx);
         });
-        // The day's result tints the P&L theme, so follow the book and the price.
+        // The day's result tints the P&L theme, so follow the books and the
+        // prices.
         let day_of = |market: &Entity<Market>, account: &Entity<Account>, cx: &App| {
-            let ltp = flinttrade_ui::chart::decimal(market.read(cx).feed.ltp);
-            account.read(cx).book.day_result(ltp)
+            let feed = &market.read(cx).feed;
+            account
+                .read(cx)
+                .day_result(|i| flinttrade_ui::chart::decimal(feed.price(i)))
         };
         let on_tick = {
             let account = account.clone();
             cx.observe(&market, move |this, market, cx| {
                 let day = day_of(&market, &account, cx);
                 this.set_day(day, cx);
+                // The MTM breaker watches every tick, not only orders; in
+                // Practice it watches the Practice account's MTM.
+                let loss = order_gate::current_mtm(this, cx);
+                if account.read(cx).halt().is_none()
+                    && loss.is_some_and(|loss| order_gate::breached(loss, order_gate::MTM_LIMIT))
+                {
+                    let main = this.main.as_ref().map(|(handle, _)| *handle);
+                    cx.defer(move |cx| trip_breaker(main, cx));
+                }
+                // The saved scans are worked out again as each candle
+                // closes.
+                let events = this.watch_scans(&market, cx);
+                if !events.is_empty() {
+                    let main = this.main.as_ref().map(|(handle, _)| *handle);
+                    cx.defer(move |cx| {
+                        for event in &events {
+                            announce_in(main, event, cx);
+                        }
+                    });
+                }
             })
         };
         let on_account = {
@@ -190,9 +341,18 @@ impl Desk {
             })
         };
         let on_lock = cx.observe(&desk_lock, |this, desk_lock, cx| {
-            if !desk_lock.read(cx).is_locked() {
-                this.last_input.set(Instant::now());
+            let locked = desk_lock.read(cx).is_locked();
+            if locked && !this.was_locked {
+                // A locked desk keeps no engine session.
+                this.engine.update(cx, |link, cx| link.sign_out(cx));
             }
+            if !locked {
+                this.last_input.set(Instant::now());
+                if this.was_locked {
+                    this.play(Cue::Start);
+                }
+            }
+            this.was_locked = locked;
             if let Some(tray) = &this.tray {
                 tray.set_lock_enabled(desk_lock.read(cx).has_pin());
             }
@@ -213,15 +373,31 @@ impl Desk {
             }
         });
 
+        // The bench measures frames, not sounds.
+        let sound: Box<dyn SoundOut> = if options.bench.is_some() {
+            Box::new(sound::Silent)
+        } else {
+            sound::output(settings::sounds_dir(&options.layout))
+        };
+        let was_locked = desk_lock.read(cx).is_locked();
+
         Self {
             options,
             market,
             account,
+            watch,
+            videos,
+            basket,
+            links,
             appearance,
             desk_lock,
             stats,
             save,
+            notices,
+            scan_watch: ScanWatch::default(),
             prefs,
+            sound,
+            was_locked,
             last_input: Rc::new(Cell::new(Instant::now())),
             gpu: None,
             quit_asked: false,
@@ -229,6 +405,20 @@ impl Desk {
             opening_main: false,
             settings: None,
             opening_settings: false,
+            journal: None,
+            opening_journal: false,
+            automation: None,
+            opening_automation: false,
+            evaluation: None,
+            opening_evaluation: false,
+            studio_window: None,
+            opening_studio: false,
+            settings_section: Section::FIRST,
+            engine,
+            practice,
+            studio,
+            assistant,
+            training,
             tray: None,
             tray_shown: false,
             applied: initial,
@@ -240,13 +430,68 @@ impl Desk {
     /// What closing the main window does now.
     #[must_use]
     pub fn on_close(&self) -> OnClose {
-        on_close(self.tray.is_some(), self.tray_shown)
+        on_close(
+            self.tray.is_some(),
+            self.tray_shown,
+            self.prefs.close_to_tray,
+        )
+    }
+
+    /// Whether the tray icon is shown, so closing can hide the desk there.
+    #[must_use]
+    pub fn tray_shown(&self) -> bool {
+        self.tray.is_some() && self.tray_shown
     }
 
     /// Whether a Demo position is open, which quitting would lose.
     #[must_use]
     pub fn position_open(&self, cx: &App) -> bool {
-        self.account.read(cx).book.net != 0
+        self.account.read(cx).position_open()
+    }
+
+    /// Plays `cue`, unless sounds are off. The safety alert cannot be
+    /// silenced while Live is on; this desk is Demo only.
+    pub fn play(&self, cue: Cue) {
+        if sound::audible(cue, self.prefs.sounds, MODE) {
+            self.sound.play(cue);
+        }
+    }
+
+    /// The saved scans' alerts for a candle that has just closed: what
+    /// started to match since the last one.
+    fn watch_scans(&mut self, market: &Entity<Market>, cx: &App) -> Vec<notices::Event> {
+        let feed = &market.read(cx).feed;
+        let mark = scan_view::closed_mark(feed);
+        if !self.scan_watch.due(mark) {
+            return Vec::new();
+        }
+        let now: Vec<_> = self
+            .watch
+            .read(cx)
+            .lists
+            .scans
+            .iter()
+            .filter(|scan| scan.usable())
+            .map(|scan| {
+                let found = scan_view::matches(scan, feed)
+                    .into_iter()
+                    .map(|m| m.instrument)
+                    .collect();
+                (scan.id, scan.name.clone(), found)
+            })
+            .collect();
+        self.scan_watch.look(mark, &now)
+    }
+
+    /// Plays `cue` whatever the switch says, for the previews in Settings.
+    pub fn preview(&self, cue: Cue) {
+        self.sound.play(cue);
+    }
+
+    /// Whether this computer can play the desk's sounds.
+    #[must_use]
+    pub fn sounds_available(&self) -> bool {
+        self.sound.available()
     }
 
     /// Where the log is written, when it is open.
@@ -274,17 +519,20 @@ impl Desk {
         });
     }
 
-    /// Changes and saves the idle lock.
+    /// Changes and saves the desk's settings: the idle lock, the hotkeys,
+    /// the sounds switch, the display name or what closing the window does.
     pub fn set_prefs(&mut self, prefs: Prefs, cx: &mut Context<'_, Self>) {
         let prefs = prefs.clamped();
         if prefs == self.prefs {
             return;
         }
-        self.prefs = prefs;
         let path = settings::prefs_path(&self.options.layout);
         if let Err(e) = settings::write_json(&path, &prefs) {
             logbook::note(&format!("settings: could not save {}: {e}", path.display()));
         }
+        let url = prefs.engine_url.clone();
+        self.prefs = prefs;
+        self.engine.update(cx, |link, cx| link.set_url(&url, cx));
         cx.notify();
     }
 
@@ -312,7 +560,17 @@ impl Desk {
         cx.defer(move |cx| open_main(desk, cx));
     }
 
-    /// Opens Settings, or brings it to the front.
+    /// Opens Settings on `section`, or brings it to the front there.
+    pub fn open_settings_at(&mut self, section: Section, cx: &mut Context<'_, Self>) {
+        if self.settings_section != section {
+            self.settings_section = section;
+            cx.notify();
+        }
+        self.open_settings(cx);
+    }
+
+    /// Opens Settings on the section it last showed, or brings it to the
+    /// front.
     pub fn open_settings(&mut self, cx: &mut Context<'_, Self>) {
         if let Some(handle) = self.settings {
             if window_open(handle, cx) {
@@ -327,6 +585,74 @@ impl Desk {
         self.opening_settings = true;
         let desk = cx.entity();
         cx.defer(move |cx| open_settings(desk, cx));
+    }
+
+    /// Opens the Journal, or brings it to the front.
+    pub fn open_journal(&mut self, cx: &mut Context<'_, Self>) {
+        if let Some(handle) = self.journal {
+            if window_open(handle, cx) {
+                bring_to_front(handle, cx);
+                return;
+            }
+            self.journal = None;
+        }
+        if self.opening_journal {
+            return;
+        }
+        self.opening_journal = true;
+        let desk = cx.entity();
+        cx.defer(move |cx| open_journal(desk, cx));
+    }
+
+    /// Opens the Automation window, or brings it to the front.
+    pub fn open_automation(&mut self, cx: &mut Context<'_, Self>) {
+        if let Some(handle) = self.automation {
+            if window_open(handle, cx) {
+                bring_to_front(handle, cx);
+                return;
+            }
+            self.automation = None;
+        }
+        if self.opening_automation {
+            return;
+        }
+        self.opening_automation = true;
+        let desk = cx.entity();
+        cx.defer(move |cx| open_automation(desk, cx));
+    }
+
+    /// Opens the Evaluation window, or brings it to the front.
+    pub fn open_evaluation(&mut self, cx: &mut Context<'_, Self>) {
+        if let Some(handle) = self.evaluation {
+            if window_open(handle, cx) {
+                bring_to_front(handle, cx);
+                return;
+            }
+            self.evaluation = None;
+        }
+        if self.opening_evaluation {
+            return;
+        }
+        self.opening_evaluation = true;
+        let desk = cx.entity();
+        cx.defer(move |cx| open_evaluation(desk, cx));
+    }
+
+    /// Opens the Studio window, or brings it to the front.
+    pub fn open_studio(&mut self, cx: &mut Context<'_, Self>) {
+        if let Some(handle) = self.studio_window {
+            if window_open(handle, cx) {
+                bring_to_front(handle, cx);
+                return;
+            }
+            self.studio_window = None;
+        }
+        if self.opening_studio {
+            return;
+        }
+        self.opening_studio = true;
+        let desk = cx.entity();
+        cx.defer(move |cx| open_studio(desk, cx));
     }
 
     /// Shows the quit question in the main window.
@@ -375,6 +701,18 @@ impl Desk {
     fn window_closed(&mut self, id: WindowId, cx: &mut Context<'_, Self>) {
         if self.settings.is_some_and(|h| h.window_id() == id) {
             self.settings = None;
+        }
+        if self.journal.is_some_and(|h| h.window_id() == id) {
+            self.journal = None;
+        }
+        if self.automation.is_some_and(|h| h.window_id() == id) {
+            self.automation = None;
+        }
+        if self.evaluation.is_some_and(|h| h.window_id() == id) {
+            self.evaluation = None;
+        }
+        if self.studio_window.is_some_and(|h| h.window_id() == id) {
+            self.studio_window = None;
         }
         if self.main.as_ref().is_some_and(|(h, _)| h.window_id() == id) {
             self.main = None;
@@ -481,39 +819,150 @@ impl Desk {
     }
 }
 
-/// The registry rebuilds panels from a saved layout by name.
+/// The registry rebuilds widgets from a saved layout by name. A widget
+/// saved without its own link colour starts on the one in Settings.
 fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
     let d = desk.read(cx);
     let continuous = d.options.continuous || d.options.bench.is_some();
-    let (m, a, st, sv, acc) = (
+    let watch = d.watch.clone();
+    let videos = d.videos.clone();
+    let basket = d.basket.clone();
+    let practice = d.practice.clone();
+    let assistant = d.assistant.clone();
+    let (m, a, st, sv, acc, ln) = (
         d.market.clone(),
         d.appearance.clone(),
         d.stats.clone(),
         d.save.clone(),
         d.account.clone(),
+        d.links.clone(),
     );
+    let saved_of = |info: &PanelInfo| match info {
+        PanelInfo::Panel(v) => Some(v.clone()),
+        _ => None,
+    };
     {
-        let (m, a, st, sv) = (m.clone(), a.clone(), st.clone(), sv.clone());
+        let (m, a, st, sv, ln) = (m.clone(), a.clone(), st.clone(), sv.clone(), ln.clone());
         register_panel(cx, chart::NAME, move |bcx, _, cx| {
-            let saved = match &bcx.state().info {
-                PanelInfo::Panel(v) => Some(v.clone()),
-                _ => None,
-            };
-            let (m, a, st, sv) = (m.clone(), a.clone(), st.clone(), sv.clone());
-            panel_handle(cx.new(|cx| ChartPanel::new(m, a, sv, st, continuous, saved.as_ref(), cx)))
+            let saved = saved_of(&bcx.state().info);
+            let link = a.read(cx).look.link_colour;
+            let (m, a, st, sv, ln) = (m.clone(), a.clone(), st.clone(), sv.clone(), ln.clone());
+            panel_handle(
+                cx.new(|cx| {
+                    ChartPanel::new(m, a, ln, sv, st, continuous, saved.as_ref(), link, cx)
+                }),
+            )
         });
     }
-    {
-        let (m, a) = (m.clone(), a.clone());
-        register_panel(cx, chain::NAME, move |_, window, cx| {
-            let (m, a) = (m.clone(), a.clone());
-            panel_handle(cx.new(|cx| ChainPanel::new(m, a, window, cx)))
+    // The scalper, and the order panel it replaced, which a layout saved
+    // before it may still name.
+    for name in [scalper::NAME, scalper::OLD_NAME] {
+        let (m, a, st, sv, acc) = (m.clone(), a.clone(), st.clone(), sv.clone(), acc.clone());
+        register_panel(cx, name, move |bcx, window, cx| {
+            let saved = saved_of(&bcx.state().info);
+            let link = a.read(cx).look.link_colour;
+            let (m, a, st, sv, acc) = (m.clone(), a.clone(), st.clone(), sv.clone(), acc.clone());
+            panel_handle(cx.new(|cx| {
+                ScalperPanel::new(
+                    m,
+                    acc,
+                    a,
+                    sv,
+                    st,
+                    continuous,
+                    saved.as_ref(),
+                    link,
+                    window,
+                    cx,
+                )
+            }))
         });
     }
-    register_panel(cx, order::NAME, move |_, window, cx| {
-        let (m, acc, a) = (m.clone(), acc.clone(), a.clone());
-        panel_handle(cx.new(|cx| OrderPanel::new(m, acc, a, window, cx)))
+    let handles = WidgetHandles {
+        market: m,
+        account: acc,
+        appearance: a.clone(),
+        links: ln,
+        watch,
+        videos,
+        basket,
+        save: sv,
+        practice,
+        assistant,
+    };
+    for kind in [
+        WidgetKind::OptionChain,
+        WidgetKind::OpenInterest,
+        WidgetKind::Straddle,
+        WidgetKind::Depth,
+        WidgetKind::Positions,
+        WidgetKind::Orders,
+        WidgetKind::Watchlists,
+        WidgetKind::News,
+        WidgetKind::Heatmap,
+        WidgetKind::Assistant,
+        WidgetKind::Pomodoro,
+        WidgetKind::Calculator,
+        WidgetKind::Video,
+        WidgetKind::Safety,
+        WidgetKind::Automation,
+        WidgetKind::Basket,
+        WidgetKind::Payoff,
+        WidgetKind::StrategyBuilder,
+        WidgetKind::PnlDashboard,
+    ] {
+        let handles = handles.clone();
+        register_panel(cx, kind.panel_name(), move |bcx, _, cx| {
+            let saved = saved_of(&bcx.state().info);
+            let link = handles.appearance.read(cx).look.link_colour;
+            built_widget(kind, &handles, saved.as_ref(), link, cx).unwrap_or_else(|| {
+                let a = handles.appearance.clone();
+                panel_handle(cx.new(|cx| ComingPanel::new(a, saved.as_ref(), link, cx)))
+            })
+        });
+    }
+    // A placeholder saved before its widget was built opens the widget.
+    register_panel(cx, COMING_PANEL, move |bcx, _, cx| {
+        let saved = saved_of(&bcx.state().info);
+        let link = a.read(cx).look.link_colour;
+        if let Some(panel) = coming::named_widget(saved.as_ref())
+            .and_then(|kind| built_widget(kind, &handles, saved.as_ref(), link, cx))
+        {
+            return panel;
+        }
+        let a = a.clone();
+        panel_handle(cx.new(|cx| ComingPanel::new(a, saved.as_ref(), link, cx)))
     });
+}
+
+/// Trips the MTM breaker, with its notice in the main window when there is
+/// one to show it in.
+/// Says `event` in the main window when it is open, else only as a sound
+/// and a line in the history.
+fn announce_in(main: Option<AnyWindowHandle>, event: &notices::Event, cx: &mut App) {
+    let shown = main.is_some_and(|handle| {
+        handle
+            .update(cx, |_, window, cx| {
+                notices::announce(event, Some(window), cx);
+            })
+            .is_ok()
+    });
+    if !shown {
+        notices::announce(event, None, cx);
+    }
+}
+
+fn trip_breaker(main: Option<AnyWindowHandle>, cx: &mut App) {
+    let shown = main.is_some_and(|handle| {
+        handle
+            .update(cx, |_, window, cx| {
+                order_gate::watch_breaker(Some(window), cx);
+            })
+            .is_ok()
+    });
+    if !shown {
+        order_gate::watch_breaker(None, cx);
+    }
 }
 
 /// Whether the window is still open. Unlike updating it, this also holds
@@ -590,16 +1039,134 @@ fn open_settings(desk: Entity<Desk>, cx: &mut App) {
     .detach();
 }
 
+fn open_journal(desk: Entity<Desk>, cx: &mut App) {
+    let window_options = WindowOptions {
+        window_bounds: Some(WindowBounds::centered(None, size(px(1040.), px(700.)), cx)),
+        titlebar: Some(TitlebarOptions {
+            title: Some(format!("{} · {}", journal::TITLE, desk::APP_NAME).into()),
+            ..Default::default()
+        }),
+        window_min_size: Some(size(px(720.), px(480.))),
+        ..Default::default()
+    };
+    let opened = gpui_kit::open_window(window_options, cx, {
+        let desk = desk.clone();
+        move |window, cx| cx.new(|cx| JournalView::new(desk, window, cx))
+    });
+    cx.spawn(async move |cx| {
+        let result = opened.await;
+        desk.update(cx, |d, cx| {
+            d.opening_journal = false;
+            match result {
+                Ok((handle, _)) => d.journal = Some(handle),
+                Err(e) => logbook::note(&format!("journal: cannot open the window ({e})")),
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+fn open_automation(desk: Entity<Desk>, cx: &mut App) {
+    let window_options = WindowOptions {
+        window_bounds: Some(WindowBounds::centered(None, size(px(1040.), px(700.)), cx)),
+        titlebar: Some(TitlebarOptions {
+            title: Some(format!("{} · {}", automation::TITLE, desk::APP_NAME).into()),
+            ..Default::default()
+        }),
+        window_min_size: Some(size(px(720.), px(480.))),
+        ..Default::default()
+    };
+    let opened = gpui_kit::open_window(window_options, cx, {
+        let desk = desk.clone();
+        move |window, cx| cx.new(|cx| AutomationView::new(desk, window, cx))
+    });
+    cx.spawn(async move |cx| {
+        let result = opened.await;
+        desk.update(cx, |d, cx| {
+            d.opening_automation = false;
+            match result {
+                Ok((handle, _)) => d.automation = Some(handle),
+                Err(e) => logbook::note(&format!("automation: cannot open the window ({e})")),
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+fn open_evaluation(desk: Entity<Desk>, cx: &mut App) {
+    let window_options = WindowOptions {
+        window_bounds: Some(WindowBounds::centered(None, size(px(1040.), px(720.)), cx)),
+        titlebar: Some(TitlebarOptions {
+            title: Some(format!("{} · {}", evaluation::TITLE, desk::APP_NAME).into()),
+            ..Default::default()
+        }),
+        window_min_size: Some(size(px(720.), px(480.))),
+        ..Default::default()
+    };
+    let opened = gpui_kit::open_window(window_options, cx, {
+        let desk = desk.clone();
+        move |window, cx| cx.new(|cx| EvaluationView::new(desk, window, cx))
+    });
+    cx.spawn(async move |cx| {
+        let result = opened.await;
+        desk.update(cx, |d, cx| {
+            d.opening_evaluation = false;
+            match result {
+                Ok((handle, _)) => d.evaluation = Some(handle),
+                Err(e) => logbook::note(&format!("evaluation: cannot open the window ({e})")),
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+fn open_studio(desk: Entity<Desk>, cx: &mut App) {
+    let window_options = WindowOptions {
+        window_bounds: Some(WindowBounds::centered(None, size(px(880.), px(680.)), cx)),
+        titlebar: Some(TitlebarOptions {
+            title: Some(format!("{} · {}", studio::TITLE, desk::APP_NAME).into()),
+            ..Default::default()
+        }),
+        window_min_size: Some(size(px(640.), px(480.))),
+        ..Default::default()
+    };
+    let opened = gpui_kit::open_window(window_options, cx, {
+        let desk = desk.clone();
+        move |window, cx| cx.new(|cx| StudioView::new(desk, window, cx))
+    });
+    cx.spawn(async move |cx| {
+        let result = opened.await;
+        desk.update(cx, |d, cx| {
+            d.opening_studio = false;
+            match result {
+                Ok((handle, _)) => d.studio_window = Some(handle),
+                Err(e) => logbook::note(&format!("studio: cannot open the window ({e})")),
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[::core::prelude::v1::test]
     fn closing_hides_to_the_tray_only_when_it_can_come_back() {
-        assert_eq!(on_close(true, true), OnClose::HideToTray);
+        assert_eq!(on_close(true, true, true), OnClose::HideToTray);
         // An icon nobody shows, no icon, or --no-tray: ask to quit.
-        assert_eq!(on_close(true, false), OnClose::AskToQuit);
-        assert_eq!(on_close(false, true), OnClose::AskToQuit);
-        assert_eq!(on_close(false, false), OnClose::AskToQuit);
+        assert_eq!(on_close(true, false, true), OnClose::AskToQuit);
+        assert_eq!(on_close(false, true, true), OnClose::AskToQuit);
+        assert_eq!(on_close(false, false, true), OnClose::AskToQuit);
+        // Settings chose to ask: ask, even with a tray to hide in.
+        for tray in [true, false] {
+            for shown in [true, false] {
+                assert_eq!(on_close(tray, shown, false), OnClose::AskToQuit);
+            }
+        }
     }
 }

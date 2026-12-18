@@ -1,8 +1,12 @@
 //! Indian market session tracker.
 //!
-//! Tracks NSE/BSE intraday session boundaries, pre-market, post-market,
-//! and squareoff windows using nanosecond-precision Unix timestamps with a
-//! fixed IST offset (UTC+5:30), taken from `flinttrade_core::ist::IST`.
+//! Tracks intraday session boundaries, pre-market, post-market and squareoff
+//! windows over caller-given minutes, using nanosecond-precision Unix
+//! timestamps with a fixed IST offset (UTC+5:30), taken from
+//! `flinttrade_core::ist::IST`. The venue presets take their order-entry
+//! hours from `flinttrade_core::session`, and the NSE cash phase is
+//! `flinttrade_core::session::nse_cash_phase`; the engine keeps no session
+//! clock of its own.
 //!
 //! # Example
 //! ```
@@ -16,10 +20,27 @@
 //! assert!(state.is_market_hours);
 //! ```
 
+use flinttrade_core::session::{CashPhase, Venue};
+use time::{Date, Month, Time};
+
 // ---------------------------------------------------------------------------
 // IST offset: UTC+5:30 = 19800 seconds
 // ---------------------------------------------------------------------------
 const IST_OFFSET_SECS: i64 = flinttrade_core::ist::IST.whole_seconds() as i64;
+
+/// Minutes past midnight of a clock time.
+fn minutes_of(time: Time) -> u32 {
+    u32::from(time.hour()) * 60 + u32::from(time.minute())
+}
+
+/// A venue's order-entry hours (open, close) from `flinttrade_core`, in
+/// minutes past IST midnight.
+fn gate_minutes(venue: Venue) -> (u32, u32) {
+    let (open, close) = venue
+        .gate_hours()
+        .expect("NSE, MCX and CDS have order-entry hours");
+    (minutes_of(open), minutes_of(close))
+}
 
 // ---------------------------------------------------------------------------
 // SessionConfig
@@ -68,34 +89,42 @@ impl SessionConfig {
         }
     }
 
-    /// NSE equity. Continuous 09:15–15:15; CAS book / non-CAS CTS to 15:30;
-    /// post-close ends 16:00 (as of Aug 2026). Squareoff at 15:25.
+    /// NSE equity: open and close are NSE's order-entry hours in
+    /// `flinttrade_core` (09:15–15:30), with pre-market from 09:00,
+    /// post-close to 16:00 and squareoff 5 minutes before the close (15:25).
+    /// The close is flat on every date; the dated closes and the scheduler's
+    /// square-off are in `flinttrade_core::session`.
     pub fn nse_equity() -> Self {
+        let (open, close) = gate_minutes(Venue::Nse);
         Self {
-            market_open_minutes: 9 * 60 + 15,
-            market_close_minutes: 15 * 60 + 30,
+            market_open_minutes: open,
+            market_close_minutes: close,
             pre_market_start_minutes: 9 * 60,
             post_market_end_minutes: 16 * 60,
             squareoff_buffer_minutes: 5,
         }
     }
 
-    /// MCX commodity (09:00–23:30 IST, squareoff at 23:25).
+    /// MCX commodity: MCX's order-entry hours in `flinttrade_core`
+    /// (09:00–23:30), squareoff at 23:25.
     pub fn mcx_commodity() -> Self {
+        let (open, close) = gate_minutes(Venue::Mcx);
         Self {
-            market_open_minutes: 9 * 60,
-            market_close_minutes: 23 * 60 + 30,
+            market_open_minutes: open,
+            market_close_minutes: close,
             pre_market_start_minutes: 8 * 60 + 45,
             post_market_end_minutes: 23 * 60 + 45,
             squareoff_buffer_minutes: 5,
         }
     }
 
-    /// CDS currency derivatives (09:00–17:00 IST).
+    /// CDS currency derivatives: CDS's order-entry hours in
+    /// `flinttrade_core` (09:00–17:00).
     pub fn cds_currency() -> Self {
+        let (open, close) = gate_minutes(Venue::Cds);
         Self {
-            market_open_minutes: 9 * 60,
-            market_close_minutes: 17 * 60,
+            market_open_minutes: open,
+            market_close_minutes: close,
             pre_market_start_minutes: 8 * 60 + 45,
             post_market_end_minutes: 17 * 60 + 15,
             squareoff_buffer_minutes: 5,
@@ -393,35 +422,64 @@ pub fn nse_cash_phase(minutes_from_midnight: u32) -> &'static str {
     nse_cash_phase_on(minutes_from_midnight, 2026, 8, 3)
 }
 
-/// NSE cash phase for a calendar date.
+/// NSE cash phase for a calendar date: `flinttrade_core::session::nse_cash_phase`
+/// through a thin adapter that keeps this engine's answers where the core
+/// differs and no signed-off register row says otherwise (docs/RUST.md):
+///
+/// - The core's reference-price minute (`cas-reference`, 15:30–15:31 from
+///   7 Dec 2026) reads `cas`, as the engine's clock always has.
+/// - The date is three numbers, as before. A triple that is not a date
+///   (month 13, day 0, 30 February) is read as the nearest date in the same
+///   order, so it falls on the same side of every dated change as the
+///   numbers compare: a month past 12 is 31 December, day 0 the first of the
+///   month, a day past the month's end its last day.
 ///
 /// Dates before 7 Dec 2026 keep the August 2026 windows. From 7 Dec 2026
 /// (NSE/CMTR/77355) continuous trading runs until 15:30, the closing
 /// auction is 15:30–15:40, and order matching is 15:40–15:45. The
-/// 15:45–15:50 interval is the transition, not matching.
+/// 15:45–15:50 interval is the transition, not matching. From 7 Sep 2026
+/// 09:00–09:15 is the pre-open (`pre-open`, `pre-open-matching`,
+/// `pre-open-buffer`), which the engine used to read as `closed` (register:
+/// pre-open phases modelled from 7 Sep 2026, signed off 13 Dec 2026).
 pub fn nse_cash_phase_on(
     minutes_from_midnight: u32,
     year: i32,
     month: u32,
     day: u32,
 ) -> &'static str {
-    let revised = year > 2026 || (year == 2026 && (month > 12 || (month == 12 && day >= 7)));
-    let continuous_end = if revised { 15 * 60 + 30 } else { 15 * 60 + 15 };
-    let cas_end = if revised { 15 * 60 + 40 } else { 15 * 60 + 35 };
-    let matching_end = if revised { 15 * 60 + 45 } else { 15 * 60 + 50 };
-    if (9 * 60 + 15..continuous_end).contains(&minutes_from_midnight) {
-        "continuous"
-    } else if (continuous_end..cas_end).contains(&minutes_from_midnight) {
-        "cas"
-    } else if (cas_end..matching_end).contains(&minutes_from_midnight) {
-        "matching"
-    } else if revised && (matching_end..15 * 60 + 50).contains(&minutes_from_midnight) {
-        "transition"
-    } else if (15 * 60 + 50..16 * 60).contains(&minutes_from_midnight) {
-        "post-close"
-    } else {
-        "closed"
+    match flinttrade_core::session::nse_cash_phase(
+        minutes_from_midnight,
+        session_date(year, month, day),
+    ) {
+        CashPhase::CasReference => CashPhase::Cas.code(),
+        phase => phase.code(),
     }
+}
+
+/// The date `year-month-day`, or for numbers that are not a date the
+/// nearest date in the same lexicographic order (see [`nse_cash_phase_on`]).
+fn session_date(year: i32, month: u32, day: u32) -> Date {
+    let year = year.clamp(Date::MIN.year(), Date::MAX.year());
+    let (month, day) = match month {
+        0 => (Month::January, 1),
+        1 => (Month::January, day),
+        2 => (Month::February, day),
+        3 => (Month::March, day),
+        4 => (Month::April, day),
+        5 => (Month::May, day),
+        6 => (Month::June, day),
+        7 => (Month::July, day),
+        8 => (Month::August, day),
+        9 => (Month::September, day),
+        10 => (Month::October, day),
+        11 => (Month::November, day),
+        12 => (Month::December, day),
+        _ => (Month::December, 31),
+    };
+    let day = u8::try_from(day)
+        .unwrap_or(u8::MAX)
+        .clamp(1, month.length(year));
+    Date::from_calendar_date(year, month, day).expect("a day within the month")
 }
 
 // ---------------------------------------------------------------------------
@@ -566,5 +624,47 @@ mod tests {
         assert_eq!(nse_cash_phase_on(15 * 60 + 44, 2026, 12, 7), "matching");
         assert_eq!(nse_cash_phase_on(15 * 60 + 45, 2026, 12, 7), "transition");
         assert_eq!(nse_cash_phase_on(15 * 60 + 50, 2026, 12, 7), "post-close");
+    }
+
+    #[test]
+    fn test_nse_cash_phase_pre_open_from_sep_7() {
+        assert_eq!(nse_cash_phase_on(9 * 60 + 5, 2026, 9, 6), "closed");
+        assert_eq!(nse_cash_phase_on(9 * 60 + 5, 2026, 9, 7), "pre-open");
+        assert_eq!(
+            nse_cash_phase_on(9 * 60 + 10, 2026, 9, 7),
+            "pre-open-matching"
+        );
+        assert_eq!(
+            nse_cash_phase_on(9 * 60 + 12, 2026, 9, 7),
+            "pre-open-buffer"
+        );
+        assert_eq!(nse_cash_phase(9 * 60 + 5), "closed");
+    }
+
+    #[test]
+    fn test_numbers_that_are_not_dates_keep_their_order() {
+        assert_eq!(nse_cash_phase_on(15 * 60 + 20, 2026, 13, 1), "continuous");
+        assert_eq!(nse_cash_phase_on(15 * 60 + 20, 2026, 12, 40), "continuous");
+        assert_eq!(nse_cash_phase_on(15 * 60 + 20, 2026, 12, 0), "cas");
+        assert_eq!(nse_cash_phase_on(15 * 60 + 20, 2026, 0, 5), "cas");
+        assert_eq!(
+            session_date(2026, 2, 30),
+            time::macros::date!(2026 - 02 - 28)
+        );
+        assert_eq!(
+            session_date(2026, 13, 1),
+            time::macros::date!(2026 - 12 - 31)
+        );
+        assert_eq!(
+            session_date(2026, 0, 9),
+            time::macros::date!(2026 - 01 - 01)
+        );
+    }
+
+    #[test]
+    fn test_presets_read_core_order_entry_hours() {
+        assert_eq!(gate_minutes(Venue::Nse), (9 * 60 + 15, 15 * 60 + 30));
+        assert_eq!(gate_minutes(Venue::Mcx), (9 * 60, 23 * 60 + 30));
+        assert_eq!(gate_minutes(Venue::Cds), (9 * 60, 17 * 60));
     }
 }

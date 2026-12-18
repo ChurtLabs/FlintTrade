@@ -11,6 +11,14 @@
 //! - [`aggregate`]: grouping bars into a larger interval and merging each
 //!   group.
 //! - [`manifest`]: the history publication's merge of several sources.
+//! - [`watchlist`]: the download watchlist's keys, its routes' reading of a
+//!   request and the download plan.
+//! - [`jobs`]: download job ids, progress, the time-remaining estimate and
+//!   the disk-space checks.
+//! - [`tracker`]: the expiry tracker's spellings of an expiry and its
+//!   snapshot rate limiter.
+//! - [`contracts`]: the master contracts' checksum and staleness.
+//! - [`cache`]: the OHLCV cache's TTL, freshness and incremental start.
 //!
 //! Like the rest of the crate this does no input or output: the broker
 //! calls, the stores and the clock stay with the caller, and dates arrive as
@@ -19,11 +27,17 @@
 //! Faults are codes; their wording stays with the caller.
 
 pub mod aggregate;
+pub mod cache;
 pub mod chunks;
+pub mod contracts;
 pub mod expiry;
 pub mod intervals;
+pub mod jobs;
 pub mod manifest;
 pub mod normalise;
+pub mod pynum;
+pub mod tracker;
+pub mod watchlist;
 
 use time::{Date, Duration, Month};
 

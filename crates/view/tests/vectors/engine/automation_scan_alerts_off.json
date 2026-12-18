@@ -1,0 +1,7 @@
+{
+  "body": {
+    "message": "Scan alerts are unavailable.",
+    "status": "error"
+  },
+  "status": 503
+}

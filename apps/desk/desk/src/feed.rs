@@ -5,7 +5,9 @@
 //! three seconds. Sessions run 09:15 to 15:30 IST on weekdays, starting the
 //! weekday before the day the desk opens, so the chart starts with a day of
 //! history. The option chain is repriced from the future with the core's
-//! Black-76. Nothing here talks to a network or a broker.
+//! Black-76. Ten made-up stocks walk beside the future on numbers of their
+//! own, for the watchlists, the heatmap and the scan views; they never
+//! change the future's walk. Nothing here talks to a network or a broker.
 
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -17,7 +19,11 @@ use flinttrade_core::options::expiry::years_to_expiry;
 use flinttrade_core::options::{Greeks, RiskFreeRate};
 use flinttrade_ui::chain::{Quote, Row};
 use flinttrade_ui::chart::{Candle, Series};
+use flinttrade_view::words::desk;
 use time::{Date, Duration, Time, Weekday};
+
+use crate::instrument::Instrument;
+use crate::oi_book::{self, OiBook};
 
 /// Candles kept in memory. Older ones are dropped.
 pub const MAX_CANDLES: usize = 3_000;
@@ -40,10 +46,15 @@ const WALK_VOL: f64 = 0.14;
 /// Trading seconds in a year: 252 sessions.
 const SECONDS_PER_YEAR: f64 = 252.0 * SESSION_SECONDS as f64;
 /// The chain expires at the close of every third session.
-const SESSIONS_PER_EXPIRY: u64 = 3;
-/// The made-up market's risk-free rate. The forward is the future itself,
-/// so the rate only discounts; Demo leaves it at nothing.
-const DEMO_RATE: f64 = 0.0;
+pub const SESSIONS_PER_EXPIRY: u64 = 3;
+/// The made-up market's risk-free rate: 6.5% a year, standing in for the
+/// 91-day Treasury bill yield. The chain that trades now is priced on the
+/// future itself, so there the rate only discounts; a later expiry's
+/// forward is the future carried at the rate to that expiry.
+pub const DEMO_RATE: f64 = 0.065;
+/// Expiries the option chain lists: the one that trades now and the next
+/// ones, each [`SESSIONS_PER_EXPIRY`] sessions after the one before.
+pub const EXPIRIES: usize = 4;
 
 fn hm(hour: u8, minute: u8) -> Time {
     Time::from_hms(hour, minute, 0).unwrap_or(Time::MIDNIGHT)
@@ -83,6 +94,30 @@ pub fn previous_weekday(date: Date) -> Date {
     previous
 }
 
+/// The made-up stocks' first prices, in [`desk::MADE_UP_STOCKS`]'s order.
+const STOCK_START: [f64; STOCKS] = [
+    1_240.0, 486.0, 152.4, 3_310.0, 812.0, 1_675.0, 274.0, 2_290.0, 98.6, 640.0,
+];
+/// The made-up stocks' annual volatilities.
+const STOCK_VOL: [f64; STOCKS] = [0.22, 0.18, 0.30, 0.26, 0.20, 0.24, 0.28, 0.19, 0.34, 0.25];
+/// How many made-up stocks there are.
+pub const STOCKS: usize = desk::MADE_UP_STOCKS.len();
+/// Mixed into the market's seed for the stocks' own numbers, so they never
+/// touch the future's walk.
+const STOCK_SEED: u64 = 0x5EED_0F57_0C45_0001;
+
+/// One made-up stock: its own walk and candles, kept in step with the
+/// future's (the same count, dropped together).
+#[derive(Clone, Debug)]
+pub struct Stock {
+    /// The last traded price.
+    pub ltp: f64,
+    /// The candles, oldest first.
+    pub candles: VecDeque<Candle>,
+    start: f64,
+    vol: f64,
+}
+
 /// xorshift64*: small, fast, and the same sequence on every machine.
 #[derive(Clone, Debug)]
 pub struct Rng(u64);
@@ -120,6 +155,7 @@ impl Rng {
 #[derive(Clone, Debug)]
 pub struct Feed {
     rng: Rng,
+    book_seed: u64,
     rate: RiskFreeRate,
     /// Market seconds since the first session opened.
     pub seconds: u64,
@@ -137,6 +173,11 @@ pub struct Feed {
     pub atm_strike: f64,
     /// The chain's expiry cut-off.
     pub expiry: IstDateTime,
+    /// The chain's made-up open interest.
+    pub oi: OiBook,
+    /// The made-up stocks, in [`desk::MADE_UP_STOCKS`]'s order.
+    pub stocks: Vec<Stock>,
+    stock_rng: Rng,
 }
 
 impl Feed {
@@ -146,23 +187,40 @@ impl Feed {
         let first = previous_weekday(today);
         let atm = (START_PRICE / STRIKE_STEP).round() * STRIKE_STEP;
         let rate = RiskFreeRate::new(DEMO_RATE, first).expect("the Demo rate is finite");
+        let strikes: Vec<f64> = (0..=2 * STRIKES_EACH_SIDE)
+            .map(|i| atm + (i as f64 - STRIKES_EACH_SIDE as f64) * STRIKE_STEP)
+            .collect();
         let mut feed = Self {
             rng: Rng::new(seed),
+            book_seed: seed,
             rate,
             seconds: 0,
             session_date: first,
             ltp: START_PRICE,
             candles: VecDeque::with_capacity(MAX_CANDLES),
             first_index: 0,
-            chain: (0..=2 * STRIKES_EACH_SIDE)
-                .map(|i| Row {
-                    strike: atm + (i as f64 - STRIKES_EACH_SIDE as f64) * STRIKE_STEP,
+            chain: strikes
+                .iter()
+                .map(|&strike| Row {
+                    strike,
                     call: Quote::default(),
                     put: Quote::default(),
                 })
                 .collect(),
             atm_strike: atm,
             expiry: IstDateTime::new(first, close_time()),
+            oi: OiBook::new(seed, &strikes),
+            stocks: STOCK_START
+                .iter()
+                .zip(STOCK_VOL)
+                .map(|(&start, vol)| Stock {
+                    ltp: start,
+                    candles: VecDeque::with_capacity(MAX_CANDLES),
+                    start,
+                    vol,
+                })
+                .collect(),
+            stock_rng: Rng::new(seed ^ STOCK_SEED),
         };
         // Start with a session of history so the chart has something to show.
         for _ in 0..SESSION_SECONDS {
@@ -170,6 +228,19 @@ impl Feed {
         }
         feed.reprice();
         feed
+    }
+
+    /// The rate the made-up chain is priced and discounted at.
+    #[must_use]
+    pub const fn rate(&self) -> RiskFreeRate {
+        self.rate
+    }
+
+    /// The market seed's own numbers for the order book, which change with
+    /// every tick but never touch the price walk.
+    #[must_use]
+    pub fn book_seed(&self) -> u64 {
+        self.book_seed
     }
 
     /// The market's clock: the IST moment of the last tick.
@@ -198,12 +269,29 @@ impl Feed {
         if self.seconds > 0 && self.seconds.is_multiple_of(SESSION_SECONDS) {
             self.session_date = next_weekday(self.session_date);
         }
-        if self.seconds.is_multiple_of(CANDLE_SECONDS) || self.candles.is_empty() {
+        let into = self.seconds % SESSION_SECONDS;
+        if into == 0 {
+            let session = self.seconds / SESSION_SECONDS;
+            let new_expiry = session.is_multiple_of(SESSIONS_PER_EXPIRY);
+            let at = self.time_of(self.seconds);
+            self.oi.open_session(at, self.ltp, new_expiry);
+        } else {
+            if into.is_multiple_of(oi_book::STEP_SECONDS) {
+                self.oi.step(self.ltp);
+            }
+            if into.is_multiple_of(oi_book::SNAPSHOT_SECONDS) {
+                let at = self.time_of(self.seconds);
+                self.oi.snapshot(at);
+            }
+        }
+        let new_candle = self.seconds.is_multiple_of(CANDLE_SECONDS) || self.candles.is_empty();
+        let time = self.time_of(self.seconds);
+        self.step_stocks(new_candle, time);
+        if new_candle {
             if self.candles.len() == MAX_CANDLES {
                 self.candles.pop_front();
                 self.first_index += 1;
             }
-            let time = self.time_of(self.seconds);
             self.candles.push_back(Candle {
                 time,
                 open: self.ltp,
@@ -219,6 +307,54 @@ impl Feed {
             c.volume += volume;
         }
         self.seconds += 1;
+    }
+
+    /// Moves every made-up stock one market second, on the stocks' own
+    /// numbers. A new candle starts at `time` when `new_candle`.
+    fn step_stocks(&mut self, new_candle: bool, time: IstDateTime) {
+        for stock in &mut self.stocks {
+            let sigma = stock.vol / SECONDS_PER_YEAR.sqrt();
+            let drift = (stock.start - stock.ltp) / stock.start * 1e-4;
+            let z = self.stock_rng.normal();
+            stock.ltp = round_to_tick(stock.ltp * (drift + sigma * z).exp());
+            let volume = 100 * (1 + self.stock_rng.next_u64() % 50);
+            if new_candle {
+                if stock.candles.len() == MAX_CANDLES {
+                    stock.candles.pop_front();
+                }
+                stock.candles.push_back(Candle {
+                    time,
+                    open: stock.ltp,
+                    high: stock.ltp,
+                    low: stock.ltp,
+                    close: stock.ltp,
+                    volume,
+                });
+            } else if let Some(c) = stock.candles.back_mut() {
+                c.high = c.high.max(stock.ltp);
+                c.low = c.low.min(stock.ltp);
+                c.close = stock.ltp;
+                c.volume += volume;
+            }
+        }
+    }
+
+    /// The made-up stock at `index`, if there is one.
+    #[must_use]
+    pub fn stock(&self, index: u8) -> Option<&Stock> {
+        self.stocks.get(usize::from(index))
+    }
+
+    /// The candles of `instrument` where the market keeps them itself: the
+    /// future's and each made-up stock's. Options are repriced from the
+    /// future's (see [`Self::series_for`]).
+    #[must_use]
+    pub fn own_candles(&self, instrument: Instrument) -> Option<&VecDeque<Candle>> {
+        match instrument {
+            Instrument::Future => Some(&self.candles),
+            Instrument::Stock { index } => self.stock(index).map(|s| &s.candles),
+            Instrument::Call { .. } | Instrument::Put { .. } => None,
+        }
     }
 
     /// The cut-off of the chain that trades now: the close of the last
@@ -241,23 +377,193 @@ impl Feed {
         self.expiry = self.current_expiry();
         let years = years_to_expiry(self.now(), self.expiry);
         self.atm_strike = (forward / STRIKE_STEP).round() * STRIKE_STEP;
-        for row in &mut self.chain {
+        let open_interest = self.oi.now();
+        let units = |oi: flinttrade_core::options::oi::OpenInterest| {
+            oi.in_units(u64::from(LOT)).unwrap_or(0)
+        };
+        for (row, oi) in self.chain.iter_mut().zip(&open_interest) {
             let iv = smile(forward, row.strike);
-            let distance = ((row.strike - forward) / STRIKE_STEP).abs();
-            let oi = (2_000_000.0 * (-distance / 6.0).exp()) as u64;
-            let strike_units = row.strike as u64;
             row.call = quote(
                 OptionKind::Call,
                 (forward, row.strike, years, iv),
                 self.rate,
-                oi + u64::from(LOT) * (strike_units % 7),
+                units(oi.call_oi()),
             );
             row.put = quote(
                 OptionKind::Put,
                 (forward, row.strike, years, iv),
                 self.rate,
-                oi + u64::from(LOT) * (strike_units % 5),
+                units(oi.put_oi()),
             );
+        }
+    }
+
+    /// The chain's expiries, nearest first: the one that trades now
+    /// ([`Self::expiry`]) and the next ones, [`EXPIRIES`] in all. Only the
+    /// first trades on the Demo account; the others are priced for looking
+    /// at and for payoffs.
+    #[must_use]
+    pub fn expiries(&self) -> Vec<IstDateTime> {
+        let mut out = Vec::with_capacity(EXPIRIES);
+        let mut date = self.expiry.date();
+        out.push(self.expiry);
+        while out.len() < EXPIRIES {
+            for _ in 0..SESSIONS_PER_EXPIRY {
+                date = next_weekday(date);
+            }
+            out.push(IstDateTime::new(date, close_time()));
+        }
+        out
+    }
+
+    /// The forward for `expiry`: the made-up future carried at the rate
+    /// from the expiry that trades now to that one (cost of carry, with no
+    /// dividend yield). The future itself for the expiry that trades now.
+    #[must_use]
+    pub fn forward_for(&self, expiry: IstDateTime) -> f64 {
+        let now = self.now();
+        let carry = years_to_expiry(now, expiry) - years_to_expiry(now, self.expiry);
+        self.ltp * (self.rate.rate() * carry).exp()
+    }
+
+    /// The chain for `expiry`, lowest strike first: the one that trades now
+    /// as repriced on every tick, or a later one priced the same way, with
+    /// the core's Black-76 on its own forward, and no open interest (the
+    /// made-up open interest covers only the expiry that trades now).
+    #[must_use]
+    pub fn chain_at(&self, expiry: IstDateTime) -> Vec<Row> {
+        if expiry == self.expiry {
+            return self.chain.clone();
+        }
+        let forward = self.forward_for(expiry);
+        let years = years_to_expiry(self.now(), expiry);
+        self.chain
+            .iter()
+            .map(|row| {
+                let iv = smile(forward, row.strike);
+                let terms = (forward, row.strike, years, iv);
+                Row {
+                    strike: row.strike,
+                    call: quote(OptionKind::Call, terms, self.rate, 0),
+                    put: quote(OptionKind::Put, terms, self.rate, 0),
+                }
+            })
+            .collect()
+    }
+
+    /// The made-up price of an option of `kind` at `strike` on `expiry`,
+    /// now, on the 0.05 step.
+    #[must_use]
+    pub fn option_price_at(&self, kind: OptionKind, strike: f64, expiry: IstDateTime) -> f64 {
+        let forward = self.forward_for(expiry);
+        let years = years_to_expiry(self.now(), expiry);
+        let iv = smile(forward, strike);
+        quote(kind, (forward, strike, years, iv), self.rate, 0).ltp
+    }
+
+    /// The made-up price of `instrument` now, on the 0.05 step.
+    #[must_use]
+    pub fn price(&self, instrument: Instrument) -> f64 {
+        match instrument {
+            Instrument::Future => self.ltp,
+            Instrument::Stock { index } => self.stock(index).map_or(0.0, |s| s.ltp),
+            Instrument::Call { strike } => {
+                self.option_at(OptionKind::Call, f64::from(strike), self.ltp, self.now())
+            }
+            Instrument::Put { strike } => {
+                self.option_at(OptionKind::Put, f64::from(strike), self.ltp, self.now())
+            }
+        }
+    }
+
+    /// An option of `kind` at `strike` priced with the core's Black-76 from
+    /// the future at `forward`, at the moment `at`, to the current expiry.
+    #[must_use]
+    pub fn option_at(&self, kind: OptionKind, strike: f64, forward: f64, at: IstDateTime) -> f64 {
+        let years = years_to_expiry(at, self.expiry);
+        let iv = smile(forward, strike);
+        quote(kind, (forward, strike, years, iv), self.rate, 0).ltp
+    }
+
+    /// The candles for `instrument`: the future's own, or an option's
+    /// repriced from them. `cache` keeps an option's candles between ticks,
+    /// so only the newest candle is repriced on a tick.
+    pub fn series_for(&self, instrument: Instrument, cache: &mut OptionCandles) -> Series {
+        let Some((kind, strike)) = instrument.as_option() else {
+            return match instrument {
+                Instrument::Stock { index } => self.stock_series(index),
+                _ => self.series(),
+            };
+        };
+        let key = (kind, strike, self.expiry);
+        let now = self.now();
+        let last_time = |c: &Candle| {
+            let end = IstDateTime::from_offset(
+                c.time.as_offset() + Duration::seconds(CANDLE_SECONDS as i64 - 1),
+            );
+            if end.unix_millis() > now.unix_millis() {
+                now
+            } else {
+                end
+            }
+        };
+        let reprice = |c: &Candle| {
+            let at = last_time(c);
+            let k = f64::from(strike);
+            let p = |forward| self.option_at(kind, k, forward, at);
+            let (open, high, low, close) = (p(c.open), p(c.high), p(c.low), p(c.close));
+            Candle {
+                time: c.time,
+                open,
+                high: open.max(high).max(low).max(close),
+                low: open.min(high).min(low).min(close),
+                close,
+                volume: c.volume,
+            }
+        };
+        if cache.key != Some(key) || cache.first_index > self.first_index {
+            cache.key = Some(key);
+            cache.first_index = self.first_index;
+            cache.candles = Vec::with_capacity(self.candles.len());
+        }
+        // Candles dropped from the front of the future's are dropped here.
+        let dropped = usize::try_from(self.first_index - cache.first_index).unwrap_or(usize::MAX);
+        if dropped > 0 {
+            cache.candles.drain(..dropped.min(cache.candles.len()));
+            cache.first_index = self.first_index;
+        }
+        // The newest cached candle may still be open, so it is repriced too.
+        let keep = cache
+            .candles
+            .len()
+            .saturating_sub(1)
+            .min(self.candles.len());
+        cache.candles.truncate(keep);
+        cache
+            .candles
+            .extend(self.candles.iter().skip(keep).map(reprice));
+        Series {
+            candles: Rc::new(cache.candles.clone()),
+            first_index: self.first_index,
+            last: self.price(instrument),
+            bar_seconds: i64::try_from(CANDLE_SECONDS).unwrap_or(60),
+        }
+    }
+
+    /// The candles of made-up stock `index`; none for a stock the market
+    /// does not have.
+    #[must_use]
+    pub fn stock_series(&self, index: u8) -> Series {
+        let stock = self.stock(index);
+        Series {
+            candles: Rc::new(
+                stock
+                    .map(|s| s.candles.iter().copied().collect())
+                    .unwrap_or_default(),
+            ),
+            first_index: self.first_index,
+            last: stock.map_or(0.0, |s| s.ltp),
+            bar_seconds: i64::try_from(CANDLE_SECONDS).unwrap_or(60),
         }
     }
 
@@ -271,6 +577,14 @@ impl Feed {
             bar_seconds: i64::try_from(CANDLE_SECONDS).unwrap_or(60),
         }
     }
+}
+
+/// An option's candles, repriced from the future's and kept between ticks.
+#[derive(Clone, Debug, Default)]
+pub struct OptionCandles {
+    key: Option<(OptionKind, u32, IstDateTime)>,
+    first_index: u64,
+    candles: Vec<Candle>,
 }
 
 /// One side of a strike priced with the core's Black-76. `terms` is the
@@ -367,13 +681,16 @@ mod tests {
     #[::core::prelude::v1::test]
     fn the_chain_keeps_put_call_parity_and_delta() {
         let feed = Feed::new(5, monday());
-        // Undiscounted: call - put = forward - strike, up to the tick rounding.
+        let years = years_to_expiry(feed.now(), feed.expiry);
+        let discount = (-DEMO_RATE * years).exp();
+        // call - put = (forward - strike) discounted, up to the tick rounding.
         for row in &feed.chain {
-            let parity = row.call.ltp - row.put.ltp - (feed.ltp - row.strike);
+            let parity = row.call.ltp - row.put.ltp - discount * (feed.ltp - row.strike);
             if row.call.ltp > TICK && row.put.ltp > TICK {
                 assert!(parity.abs() <= TICK + 1e-9, "{} {parity}", row.strike);
             }
-            assert!((row.call.delta - row.put.delta - 1.0).abs() < 1e-9);
+            // Black-76 deltas are discounted too.
+            assert!((row.call.delta - row.put.delta - discount).abs() < 1e-9);
             assert!(row.call.delta > 0.0 && row.call.delta < 1.0);
         }
         let atm = feed
@@ -417,6 +734,193 @@ mod tests {
         let series = feed.series();
         assert_eq!(series.candles.len(), MAX_CANDLES);
         assert_eq!(series.first_index, feed.first_index);
+    }
+
+    #[::core::prelude::v1::test]
+    fn option_prices_come_from_the_chain_pricing() {
+        let feed = Feed::new(5, monday());
+        let atm = feed.atm_strike;
+        let row = feed
+            .chain
+            .iter()
+            .find(|r| (r.strike - atm).abs() < 1e-6)
+            .expect("atm row");
+        let strike = atm as u32;
+        assert_eq!(feed.price(Instrument::Future), feed.ltp);
+        assert!((feed.price(Instrument::Call { strike }) - row.call.ltp).abs() < 1e-9);
+        assert!((feed.price(Instrument::Put { strike }) - row.put.ltp).abs() < 1e-9);
+    }
+
+    #[::core::prelude::v1::test]
+    fn option_candles_follow_the_future_and_update_on_each_tick() {
+        let mut feed = Feed::new(5, monday());
+        let strike = feed.atm_strike as u32;
+        let call = Instrument::Call { strike };
+        let put = Instrument::Put { strike };
+        let mut cache = OptionCandles::default();
+        let series = feed.series_for(call, &mut cache);
+        assert_eq!(series.candles.len(), feed.candles.len());
+        assert_eq!(series.first_index, feed.first_index);
+        for (option, future) in series.candles.iter().zip(&feed.candles) {
+            assert_eq!(option.time, future.time);
+            assert!(option.low <= option.open.min(option.close));
+            assert!(option.high >= option.open.max(option.close));
+            assert!(option.low >= TICK);
+        }
+        // The newest candle closes at the option's price now.
+        let newest = series.candles.last().expect("candle");
+        assert!((newest.close - series.last).abs() < 1e-9);
+        assert!((series.last - feed.price(call)).abs() < 1e-9);
+
+        // A tick reprices the newest candle only, and matches a fresh build.
+        for _ in 0..90 {
+            feed.step();
+        }
+        feed.reprice();
+        let ticked = feed.series_for(call, &mut cache);
+        let fresh = feed.series_for(call, &mut OptionCandles::default());
+        assert_eq!(ticked.candles, fresh.candles);
+        assert_eq!(ticked.last, feed.price(call));
+        // Another instrument through the same cache starts again.
+        let puts = feed.series_for(put, &mut cache);
+        assert_eq!(
+            puts.candles,
+            feed.series_for(put, &mut OptionCandles::default()).candles
+        );
+        // The future's own series is unchanged by the option path.
+        assert_eq!(
+            feed.series_for(Instrument::Future, &mut cache).candles,
+            feed.series().candles
+        );
+    }
+
+    #[::core::prelude::v1::test]
+    fn option_candles_drop_what_the_future_drops() {
+        let mut feed = Feed::new(3, monday());
+        let call = Instrument::Call {
+            strike: feed.atm_strike as u32,
+        };
+        let mut cache = OptionCandles::default();
+        let _ = feed.series_for(call, &mut cache);
+        for _ in 0..(CANDLE_SECONDS * MAX_CANDLES as u64) {
+            feed.step();
+        }
+        feed.reprice();
+        let series = feed.series_for(call, &mut cache);
+        assert_eq!(series.candles.len(), MAX_CANDLES);
+        assert_eq!(series.first_index, feed.first_index);
+        assert_eq!(series.candles[0].time, feed.candles[0].time);
+    }
+
+    #[::core::prelude::v1::test]
+    fn made_up_stocks_walk_beside_the_future_without_moving_it() {
+        let mut feed = Feed::new(9, monday());
+        assert_eq!(feed.stocks.len(), STOCKS);
+        assert_eq!(STOCKS, desk::MADE_UP_STOCKS.len());
+        for stock in &feed.stocks {
+            // The same candles as the future: one session, the same times.
+            assert_eq!(stock.candles.len(), feed.candles.len());
+            for (s, f) in stock.candles.iter().zip(&feed.candles) {
+                assert_eq!(s.time, f.time);
+                assert!(s.low <= s.open.min(s.close) && s.high >= s.open.max(s.close));
+            }
+            let t = stock.ltp / TICK;
+            assert!((t - t.round()).abs() < 1e-6 && stock.ltp >= TICK);
+        }
+        // Each stock has its own walk.
+        let lasts: Vec<u64> = feed.stocks.iter().map(|s| s.ltp.to_bits()).collect();
+        assert!(
+            lasts
+                .iter()
+                .enumerate()
+                .all(|(i, a)| !lasts[i + 1..].contains(a))
+        );
+        // The same seed gives the same stocks.
+        let again = Feed::new(9, monday());
+        for (a, b) in feed.stocks.iter().zip(&again.stocks) {
+            assert_eq!(a.candles, b.candles);
+        }
+        // Prices, candles and series per instrument.
+        let amber = Instrument::Stock { index: 0 };
+        assert_eq!(feed.price(amber), feed.stocks[0].ltp);
+        assert_eq!(feed.price(Instrument::Stock { index: 99 }), 0.0);
+        let series = feed.series_for(amber, &mut OptionCandles::default());
+        assert_eq!(series.candles.len(), feed.candles.len());
+        assert_eq!(series.last, feed.stocks[0].ltp);
+        assert!(
+            feed.own_candles(Instrument::Call { strike: 24_000 })
+                .is_none()
+        );
+        assert!(feed.stock_series(99).candles.is_empty());
+        // Dropping old candles keeps them in step.
+        for _ in 0..(CANDLE_SECONDS * MAX_CANDLES as u64) {
+            feed.step();
+        }
+        for stock in &feed.stocks {
+            assert_eq!(stock.candles.len(), MAX_CANDLES);
+            assert_eq!(stock.candles[0].time, feed.candles[0].time);
+        }
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_stocks_leave_the_futures_walk_as_it_was() {
+        // The future's walk reads only the market's own numbers: a market
+        // with the stocks' numbers taken away walks the same way.
+        let feed = Feed::new(11, monday());
+        let mut rng = Rng::new(11);
+        let mut ltp = START_PRICE;
+        let sigma = WALK_VOL / SECONDS_PER_YEAR.sqrt();
+        for _ in 0..SESSION_SECONDS {
+            let drift = (START_PRICE - ltp) / START_PRICE * 1e-4;
+            ltp *= (drift + sigma * rng.normal()).exp();
+            ltp = (ltp / TICK).round() * TICK;
+            let _ = rng.next_u64();
+        }
+        assert_eq!(ltp.to_bits(), feed.ltp.to_bits());
+    }
+
+    #[::core::prelude::v1::test]
+    fn later_expiries_are_priced_on_the_carried_future() {
+        let feed = Feed::new(5, monday());
+        let expiries = feed.expiries();
+        assert_eq!(expiries.len(), EXPIRIES);
+        assert_eq!(expiries[0], feed.expiry);
+        // Tuesday's expiry, then every third weekday after it.
+        let dates: Vec<Date> = expiries.iter().map(|e| e.date()).collect();
+        let day = |d: u8| Date::from_calendar_date(2026, Month::December, d).expect("date");
+        assert_eq!(dates, vec![day(15), day(18), day(23), day(28)]);
+        assert!(expiries.iter().all(|e| e.time() == close_time()));
+        // The chain that trades now is the repriced one, on the future.
+        assert_eq!(feed.chain_at(feed.expiry), feed.chain);
+        assert!((feed.forward_for(feed.expiry) - feed.ltp).abs() < 1e-9);
+        // A later one carries the future at the rate: F e^(r (T2 - T1)).
+        let later = expiries[2];
+        let now = feed.now();
+        let carry = years_to_expiry(now, later) - years_to_expiry(now, feed.expiry);
+        let forward = feed.forward_for(later);
+        assert!((forward - feed.ltp * (DEMO_RATE * carry).exp()).abs() < 1e-9);
+        assert!(forward > feed.ltp);
+        let chain = feed.chain_at(later);
+        let discount = (-DEMO_RATE * years_to_expiry(now, later)).exp();
+        for (row, near) in chain.iter().zip(&feed.chain) {
+            assert_eq!(row.strike, near.strike);
+            assert_eq!((row.call.oi, row.put.oi), (0, 0));
+            // A call on a later expiry is worth at least the near one (more
+            // time, a higher forward), and parity holds on the carried
+            // forward. A deep put can be worth less later: its strike is
+            // discounted for longer.
+            assert!(row.call.ltp >= near.call.ltp);
+            if row.call.ltp > TICK && row.put.ltp > TICK {
+                let parity = row.call.ltp - row.put.ltp - discount * (forward - row.strike);
+                assert!(parity.abs() <= TICK + 1e-9, "{} {parity}", row.strike);
+            }
+            let k = row.strike;
+            assert_eq!(
+                feed.option_price_at(OptionKind::Call, k, later),
+                row.call.ltp
+            );
+            assert_eq!(feed.option_price_at(OptionKind::Put, k, later), row.put.ltp);
+        }
     }
 
     #[::core::prelude::v1::test]

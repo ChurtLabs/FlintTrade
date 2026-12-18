@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from flinttrade_core.restored_fills import is_restored_from_backup
+import flinttrade_native
 
 logger = logging.getLogger("flinttrade.automation.post_market")
 
@@ -46,9 +46,7 @@ class StrategyPerformance:
 
     @property
     def win_rate(self) -> float:
-        if self.total_trades == 0:
-            return 0.0
-        return (self.winning_trades / self.total_trades) * 100
+        return flinttrade_native.automation_win_rate(self.winning_trades, self.total_trades)
 
 
 @dataclass
@@ -70,9 +68,7 @@ class DailyReport:
 
     @property
     def win_rate(self) -> float:
-        if self.total_trades == 0:
-            return 0.0
-        return (self.winning_trades / self.total_trades) * 100
+        return flinttrade_native.automation_win_rate(self.winning_trades, self.total_trades)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -91,74 +87,61 @@ class DailyReport:
 
 
 def build_report(trades: list[TradeEntry], report_date: str = "") -> DailyReport:
-    """Build a DailyReport from a list of trades."""
+    """Build a DailyReport from a list of trades.
+
+    The figures come from flinttrade-automation (``report::build``): fills
+    restored from a Practice backup stay in the P&L totals and the best and
+    worst trade but are not scored, and money is exact decimal arithmetic.
+    """
     d = report_date or datetime.now(IST).strftime("%Y-%m-%d")
     report = DailyReport(report_date=d, trades=trades)
 
     if not trades:
         return report
 
-    scored = [t for t in trades if not is_restored_from_backup(t.strategy)]
-    report.total_trades = len(scored)
-    report.winning_trades = sum(1 for t in scored if t.pnl > 0)
-    report.losing_trades = sum(1 for t in scored if t.pnl <= 0)
-    report.gross_pnl = sum(t.pnl for t in trades)
-    report.net_pnl = report.gross_pnl - report.fees
-
-    # Best/worst trades stay on the full book, including restored P&L.
-    report.best_trade = max(trades, key=lambda t: t.pnl)
-    report.worst_trade = min(trades, key=lambda t: t.pnl)
-
-    # Strategy breakdown excludes restored fills.
-    by_strategy: dict[str, list[TradeEntry]] = {}
-    for t in scored:
-        by_strategy.setdefault(t.strategy or "default", []).append(t)
-
-    for strat_name, strat_trades in by_strategy.items():
-        perf = StrategyPerformance(
-            strategy=strat_name,
-            total_trades=len(strat_trades),
-            winning_trades=sum(1 for t in strat_trades if t.pnl > 0),
-            losing_trades=sum(1 for t in strat_trades if t.pnl <= 0),
-            gross_pnl=sum(t.pnl for t in strat_trades),
-            net_pnl=sum(t.pnl for t in strat_trades),
+    figures = flinttrade_native.automation_report(
+        [t.pnl for t in trades], [t.strategy for t in trades]
+    )
+    report.total_trades = figures["total_trades"]
+    report.winning_trades = figures["winning_trades"]
+    report.losing_trades = figures["losing_trades"]
+    report.gross_pnl = figures["gross_pnl"]
+    report.fees = figures["fees"]
+    report.net_pnl = figures["net_pnl"]
+    report.best_trade = trades[figures["best"]]
+    report.worst_trade = trades[figures["worst"]]
+    report.strategy_breakdown = [
+        StrategyPerformance(
+            strategy=strategy,
+            total_trades=total,
+            winning_trades=winning,
+            losing_trades=losing,
+            gross_pnl=gross,
+            net_pnl=net,
         )
-        report.strategy_breakdown.append(perf)
-
-    report.strategy_breakdown.sort(key=lambda s: s.net_pnl, reverse=True)
+        for strategy, total, winning, losing, gross, net in figures["breakdown"]
+    ]
     return report
 
 
 def format_report_telegram(report: DailyReport) -> str:
-    """Format a daily report for Telegram."""
-    emoji = "🟢" if report.net_pnl >= 0 else "🔴"
-    lines = [
-        f"*Daily Report — {report.report_date}* {emoji}",
-        "",
-        f"Total Trades: {report.total_trades}",
-        f"Win Rate: {report.win_rate:.0f}%  ({report.winning_trades}W / {report.losing_trades}L)",
-        f"Gross P&L: {report.gross_pnl:+,.0f}",
-        f"Net P&L: {report.net_pnl:+,.0f}",
-    ]
+    """Format a daily report for Telegram (flinttrade-automation's ``message::daily_report``)."""
 
-    if report.best_trade:
-        lines.append(f"Best: {report.best_trade.symbol} {report.best_trade.pnl:+,.0f}")
-    if report.worst_trade:
-        lines.append(f"Worst: {report.worst_trade.symbol} {report.worst_trade.pnl:+,.0f}")
+    def named(trade: TradeEntry | None) -> tuple[str, float] | None:
+        return None if trade is None else (trade.symbol, trade.pnl)
 
-    if report.strategy_breakdown:
-        lines.append("")
-        lines.append("*Strategy Breakdown:*")
-        for s in report.strategy_breakdown:
-            se = "🟢" if s.net_pnl >= 0 else "🔴"
-            lines.append(f"  {se} {s.strategy}: {s.net_pnl:+,.0f} ({s.total_trades} trades, {s.win_rate:.0f}% win)")
-
-    if report.llm_analysis:
-        lines.append("")
-        lines.append("*AI Analysis:*")
-        lines.append(report.llm_analysis)
-
-    return "\n".join(lines)
+    return flinttrade_native.automation_report_text(
+        report.report_date,
+        report.total_trades,
+        report.winning_trades,
+        report.losing_trades,
+        report.gross_pnl,
+        report.net_pnl,
+        named(report.best_trade),
+        named(report.worst_trade),
+        [(s.strategy, s.net_pnl, s.total_trades, s.winning_trades) for s in report.strategy_breakdown],
+        report.llm_analysis,
+    )
 
 
 class PostMarketAnalysis:

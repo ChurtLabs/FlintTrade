@@ -2,9 +2,13 @@
 
 Providers:
 - Managed Ollama (local, backend-owned dynamic loopback endpoint)
-- Anthropic Claude (cloud; both a Console API key and a Claude Code OAuth token —
-  the auth scheme is chosen by token shape, see ``is_anthropic_oauth_token``)
-- OpenAI and other OpenAI-compatible clouds (incl. Cerebras)
+- Custom OpenAI-compatible host (for example Unsloth Studio's local API)
+- Anthropic Claude (cloud, Console API key)
+- OpenAI and the remaining OpenAI-compatible clouds
+
+Claude Code OAuth tokens and the Gemini, DeepSeek, Groq, Mistral, Together,
+NVIDIA and Cerebras providers were retired into Studio; see
+``docs/desk-studio.md``.
 
 Provider selection from .env: LLM_PROVIDER, LLM_HOST, LLM_MODEL.
 Retry with fallback: primary fails → fallback provider.
@@ -27,6 +31,8 @@ import httpx
 from flinttrade_core.llm_provider_profiles import (
     LLM_PROVIDER_BY_ID,
     LLM_PROVIDER_PROFILES,
+    RETIRED_LLM_PROVIDER_ERROR,
+    RETIRED_LLM_PROVIDER_IDS,
     LLMProvider as LLMProvider,
 )
 
@@ -38,8 +44,11 @@ _LMSTUDIO_RETIRED_ERROR = (
 
 
 def _reject_retired_provider(provider: str) -> None:
-    if (provider or "").strip().lower() == "lmstudio":
+    name = (provider or "").strip().lower()
+    if name == "lmstudio":
         raise ValueError(_LMSTUDIO_RETIRED_ERROR)
+    if name in RETIRED_LLM_PROVIDER_IDS:
+        raise ValueError(RETIRED_LLM_PROVIDER_ERROR)
 
 
 class _ProviderHTTPClient:
@@ -353,67 +362,12 @@ def _bounded_exception_class(exc: Exception) -> str:
     return _bounded_log_label(type(exc).__name__, limit=64)
 
 
-# Beta and identity headers Anthropic requires for Claude Code OAuth traffic.
-# Without the Claude Code fingerprint, Anthropic's infrastructure intermittently
-# rejects OAuth requests. Mirrors the Nous Hermes adapter's OAuth branch.
-_ANTHROPIC_OAUTH_BETAS = "claude-code-20250219,oauth-2025-04-20"
-_CLAUDE_CODE_USER_AGENT = "claude-code/1.0 (external, cli)"
-
-
-def is_anthropic_oauth_token(token: str) -> bool:
-    """Return True when an Anthropic credential is an OAuth / Claude Code token.
-
-    The Anthropic Messages API accepts two auth schemes and the right one is
-    determined purely by the credential's shape. A Claude Code OAuth / setup
-    token is sent as ``Authorization: Bearer`` with the Claude Code identity
-    headers; a regular Console API key keeps the standard ``x-api-key`` path.
-
-    A token is treated as OAuth when it:
-
-    - starts with ``sk-ant-`` but NOT ``sk-ant-api`` (setup tokens such as
-      ``sk-ant-oat-…`` and managed keys); or
-    - starts with ``eyJ`` (a JWT issued by the Anthropic OAuth flow); or
-    - starts with ``cc-`` (a Claude Code OAuth access token).
-
-    Anything else — a blank token, a Console API key (``sk-ant-api…``), or a
-    non-Anthropic key (MiniMax, Alibaba, …) — returns ``False`` so the standard
-    ``x-api-key`` path is used.
-
-    Args:
-        token: The operator-supplied Anthropic credential.
-
-    Returns:
-        ``True`` for an OAuth / Claude Code token, ``False`` otherwise.
-    """
-    # Trim on classification so a whitespace-wrapped credential (a trailing
-    # newline from a copy-paste or a config file) is matched by shape rather
-    # than being mis-classified and sent verbatim.
-    token = (token or "").strip()
-    if not token:
-        return False
-    # Regular Anthropic Console API key — x-api-key auth, never OAuth.
-    if token.startswith("sk-ant-api"):
-        return False
-    # Anthropic-issued setup tokens (sk-ant-oat-*) and managed keys.
-    if token.startswith("sk-ant-"):
-        return True
-    # JWT from the Anthropic OAuth flow.
-    if token.startswith("eyJ"):
-        return True
-    # Opaque Claude Code OAuth access token.
-    if token.startswith("cc-"):
-        return True
-    return False
-
-
 def _anthropic_headers(api_key: str) -> dict[str, str]:
-    """Build Anthropic Messages API headers, choosing auth by token shape.
+    """Build Anthropic Messages API headers for a Console API key.
 
-    A Claude Code OAuth token (per :func:`is_anthropic_oauth_token`) is sent as
-    ``Authorization: Bearer`` with the OAuth beta headers plus the Claude Code
-    identity (``user-agent``/``x-app``) and no ``x-api-key``; a regular Console
-    API key keeps the ``x-api-key`` header. This is the single header-resolution
-    point shared by the blocking and streaming Anthropic request paths.
+    The key is always sent as ``x-api-key``; Claude Code OAuth tokens are no
+    longer recognised. This is the single header-resolution point shared by the
+    blocking and streaming Anthropic request paths.
 
     Args:
         api_key: The operator-supplied Anthropic credential.
@@ -428,13 +382,7 @@ def _anthropic_headers(api_key: str) -> dict[str, str]:
         "Content-Type": "application/json",
         "anthropic-version": "2023-06-01",
     }
-    if is_anthropic_oauth_token(api_key):
-        headers["Authorization"] = f"Bearer {api_key}"
-        headers["anthropic-beta"] = _ANTHROPIC_OAUTH_BETAS
-        headers["user-agent"] = _CLAUDE_CODE_USER_AGENT
-        headers["x-app"] = "cli"
-    else:
-        headers["x-api-key"] = api_key
+    headers["x-api-key"] = api_key
     return headers
 
 
@@ -731,13 +679,7 @@ class LLMClient:
         temperature: float,
         max_tokens: int,
     ) -> LLMResponse:
-        """Anthropic Messages API.
-
-        Auth is chosen by token shape: an operator-supplied Claude Code OAuth
-        token is sent as ``Authorization: Bearer`` with the Claude Code identity
-        headers; a Console API key keeps ``x-api-key`` (see
-        :func:`is_anthropic_oauth_token`).
-        """
+        """Anthropic Messages API with a Console API key (``x-api-key``)."""
         url = "https://api.anthropic.com/v1/messages"
         headers = _anthropic_headers(cfg.api_key)
 

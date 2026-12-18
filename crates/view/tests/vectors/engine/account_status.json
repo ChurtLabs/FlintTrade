@@ -1,0 +1,96 @@
+{
+  "body": {
+    "data": {
+      "accounts": [
+        {
+          "account_id": "DH-SAMPLE-4821",
+          "authenticated": true,
+          "broker": "dhan",
+          "broker_display": "Dhan",
+          "checked_at": "2026-12-16T10:30:01+05:30",
+          "connected": true,
+          "enabled": true,
+          "error": "",
+          "expires_at": 1797474600,
+          "latency_ms": 0,
+          "login_retryable": false,
+          "name": "Dhan main",
+          "needs_reauth": false,
+          "source": "native"
+        },
+        {
+          "account_id": "DH-SAMPLE-6604",
+          "authenticated": false,
+          "broker": "dhan",
+          "broker_display": "Dhan",
+          "checked_at": "2026-12-16T10:30:01+05:30",
+          "connected": false,
+          "enabled": true,
+          "error": "Broker refused the sign-in. Sign in again.",
+          "expires_at": null,
+          "latency_ms": 0,
+          "login_retryable": false,
+          "name": "Dhan · DH-SAMPLE-6604",
+          "needs_reauth": true,
+          "source": "native"
+        },
+        {
+          "account_id": "NEO-SAMPLE-3307",
+          "authenticated": true,
+          "broker": "kotakneo",
+          "broker_display": "Kotak Neo",
+          "checked_at": "2026-12-16T10:30:01+05:30",
+          "connected": true,
+          "enabled": true,
+          "error": "",
+          "expires_at": 1797474600,
+          "latency_ms": 0,
+          "login_retryable": false,
+          "name": "Kotak Neo · NEO-SAMPLE-3307",
+          "needs_reauth": false,
+          "source": "native"
+        },
+        {
+          "account_id": "UP-SAMPLE-5562",
+          "authenticated": false,
+          "broker": "upstox",
+          "broker_display": "Upstox",
+          "checked_at": "2026-12-16T10:30:01+05:30",
+          "connected": false,
+          "enabled": true,
+          "error": "Broker login is temporarily unavailable; retry later.",
+          "expires_at": null,
+          "latency_ms": 0,
+          "login_retryable": true,
+          "name": "Upstox swing",
+          "needs_reauth": false,
+          "source": "native"
+        },
+        {
+          "account_id": "GW-SAMPLE-1190",
+          "authenticated": false,
+          "broker": "groww",
+          "broker_display": "Groww",
+          "checked_at": "2026-12-16T10:30:01+05:30",
+          "connected": false,
+          "enabled": false,
+          "error": "Native connect is coming soon.",
+          "expires_at": null,
+          "latency_ms": 0,
+          "login_retryable": false,
+          "name": "Groww · GW-SAMPLE-1190",
+          "needs_reauth": false,
+          "source": "native"
+        }
+      ],
+      "summary": {
+        "authenticated": 2,
+        "connected": 2,
+        "needs_reauth": 1,
+        "total": 5
+      }
+    },
+    "status": "success"
+  },
+  "status": 200
+}

@@ -1,4 +1,8 @@
 /**
+ * FROZEN: this panel takes fixes only. History downloads stay here while
+ * Historify waits on an owner decision; new data features go to the native
+ * desk's Settings > Data (apps/desk). See docs/desk-data.md.
+ *
  * HistoricalDownloadPanel — start and monitor bulk OHLCV downloads.
  *
  * Drives the backend download-job manager:

@@ -1,0 +1,71 @@
+{
+  "body": {
+    "broker": {
+      "accounts": [
+        {
+          "account_id": "dhan-main",
+          "connected": true
+        },
+        {
+          "account_id": "kotak-family",
+          "connected": false
+        }
+      ],
+      "connected": 1,
+      "disconnected": 1,
+      "status": "degraded",
+      "total": 2
+    },
+    "cpu": {
+      "cores": 16,
+      "scope": "host",
+      "status": "ok",
+      "used_pct": 23.4
+    },
+    "disk": {
+      "free_gb": 360.0,
+      "percent_used": 64.0,
+      "scope": "host",
+      "status": "ok",
+      "total_gb": 1000.0,
+      "used_gb": 640.0,
+      "used_pct": 64.0
+    },
+    "duckdb": {
+      "note": "no paths provided",
+      "status": "unavailable"
+    },
+    "gpu": {
+      "count": 1,
+      "name": "NVIDIA RTX A4000",
+      "scope": "host",
+      "status": "ok",
+      "total_mb": 16376.0,
+      "used_mb": 6144.0,
+      "used_pct": 37.0
+    },
+    "memory": {
+      "process": {
+        "percent": 1.26,
+        "rss_mb": 412.0,
+        "scope": "process",
+        "vms_mb": 2048.0
+      },
+      "scope": "host",
+      "status": "ok",
+      "total_mb": 32768.0,
+      "used_mb": 12288.0,
+      "used_pct": 37.5
+    },
+    "network": {
+      "bytes_recv": 9876543210,
+      "bytes_sent": 1234567890,
+      "scope": "host",
+      "status": "ok"
+    },
+    "observed_at": 1797399000.0,
+    "status": "degraded",
+    "vantage": "core"
+  },
+  "status": 503
+}

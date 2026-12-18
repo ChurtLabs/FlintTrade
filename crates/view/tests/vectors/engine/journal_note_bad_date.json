@@ -1,0 +1,7 @@
+{
+  "body": {
+    "message": "Date must be in YYYY-MM-DD format",
+    "status": "error"
+  },
+  "status": 400
+}

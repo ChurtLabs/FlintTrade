@@ -132,7 +132,6 @@ qa-*.png
 # === Generated audit/report artefacts (CI regenerates and uploads these; never commit) ===
 pip-audit-report.json
 pnpm-audit-report.json
-cargo-audit-report.json
 supply-chain/transitive-licences.json
 packages/apps/terminal/test-results/
 

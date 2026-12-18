@@ -8,6 +8,7 @@
 //! No hand-written `unsafe` lives here: a source test in
 //! packages/core/native fails if one appears.
 
+mod automation;
 mod chain;
 mod chart;
 mod data;
@@ -16,12 +17,15 @@ mod dhan_reads;
 mod feed;
 mod groww_reads;
 mod history;
+mod history_store;
 mod indicators;
 mod indmoney_reads;
 mod journal;
 mod kotakneo_reads;
 mod options;
 mod orders;
+mod scan;
+mod scan_alert;
 mod schedule;
 mod session;
 mod to_py;
@@ -425,6 +429,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     ] {
         module.add_function(function)?;
     }
+    automation::register(module)?;
     chain::register(module)?;
     chart::register(module)?;
     data::register(module)?;
@@ -439,8 +444,11 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     journal::register(module)?;
     options::register(module)?;
     orders::register(module)?;
+    scan::register(module)?;
+    scan_alert::register(module)?;
     schedule::register(module)?;
     session::register(module)?;
     history::register(module)?;
+    history_store::register(module)?;
     Ok(())
 }

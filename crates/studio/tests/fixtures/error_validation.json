@@ -1,0 +1,1 @@
+{"detail":[{"type":"literal_error","loc":["body","training_type"],"msg":"Input should be 'LoRA/QLoRA', 'Full Finetuning' or 'Continued Pretraining'","input":"lora"}]}

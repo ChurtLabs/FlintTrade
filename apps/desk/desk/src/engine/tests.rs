@@ -1,0 +1,1165 @@
+//! The client against a fake engine on 127.0.0.1: a listener in a thread
+//! that answers each connection from a script with the bodies recorded from
+//! the real routes, and keeps every request it saw. Nothing here reaches
+//! beyond this computer.
+
+use std::io::{Read as _, Write as _};
+use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use flinttrade_view::engine::Condition;
+use serde_json::Value;
+
+use super::client::{Client, LinkError, Listed, Lookup, Part, Session, SignInError};
+use super::http::{Address, Limits};
+use super::{LinkState, now_ist, state_without_session};
+
+/// A recorded answer from `crates/view/tests/vectors/engine/`.
+fn vector(name: &str) -> (u16, String) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../crates/view/tests/vectors/engine")
+        .join(format!("{name}.json"));
+    let text = std::fs::read_to_string(&path).expect("vector");
+    let value: Value = serde_json::from_str(&text).expect("json");
+    let status = u16::try_from(value["status"].as_u64().expect("status")).expect("u16");
+    (status, value["body"].to_string())
+}
+
+/// How the fake engine answers one connection.
+enum Reply {
+    /// With this status and body, sized.
+    Sized(u16, String),
+    /// With this status and body, chunked in small pieces.
+    Chunked(u16, String),
+    /// Closes without a word.
+    Hang,
+    /// Reads the request and says nothing until the client gives up.
+    Silent,
+    /// Raw bytes.
+    Raw(Vec<u8>),
+}
+
+fn recorded(name: &str) -> Reply {
+    let (status, body) = vector(name);
+    Reply::Sized(status, body)
+}
+
+struct Fake {
+    address: Address,
+    seen: Arc<Mutex<Vec<String>>>,
+    connections: Arc<AtomicUsize>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Fake {
+    /// Answers one connection per reply, in order, then stops listening.
+    fn start(replies: Vec<Reply>) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let address = Address::from_socket(listener.local_addr().expect("addr")).expect("loopback");
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let connections = Arc::new(AtomicUsize::new(0));
+        let thread = {
+            let seen = Arc::clone(&seen);
+            let connections = Arc::clone(&connections);
+            std::thread::spawn(move || {
+                for reply in replies {
+                    let Ok((mut stream, _)) = listener.accept() else {
+                        return;
+                    };
+                    connections.fetch_add(1, Ordering::SeqCst);
+                    if matches!(reply, Reply::Hang) {
+                        continue;
+                    }
+                    let request = read_request(&mut stream);
+                    seen.lock().expect("seen").push(request);
+                    answer(&mut stream, reply);
+                }
+                // Anything after the script is counted and closed, so a
+                // retry would show.
+                listener.set_nonblocking(true).expect("nonblocking");
+                std::thread::sleep(Duration::from_millis(200));
+                while listener.accept().is_ok() {
+                    connections.fetch_add(1, Ordering::SeqCst);
+                }
+            })
+        };
+        Self {
+            address,
+            seen,
+            connections,
+            thread: Some(thread),
+        }
+    }
+
+    fn client(&self) -> Client {
+        Client::with_limits(
+            self.address,
+            Limits {
+                connect: Duration::from_millis(500),
+                total: Duration::from_millis(800),
+                body: 64 * 1024,
+            },
+        )
+    }
+
+    /// Waits for the script to finish and gives back every request seen and
+    /// the number of connections.
+    fn finish(mut self) -> (Vec<String>, usize) {
+        if let Some(thread) = self.thread.take() {
+            thread.join().expect("fake engine");
+        }
+        let seen = self.seen.lock().expect("seen").clone();
+        (seen, self.connections.load(Ordering::SeqCst))
+    }
+}
+
+fn read_request(stream: &mut TcpStream) -> String {
+    stream
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .expect("timeout");
+    let mut raw = Vec::new();
+    let mut chunk = [0_u8; 4096];
+    loop {
+        if let Some(end) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+            let head = String::from_utf8_lossy(&raw[..end]).to_lowercase();
+            let length = head
+                .lines()
+                .find_map(|line| line.strip_prefix("content-length:"))
+                .and_then(|n| n.trim().parse::<usize>().ok())
+                .unwrap_or(0);
+            if raw.len() >= end + 4 + length {
+                break;
+            }
+        }
+        match stream.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => raw.extend_from_slice(&chunk[..n]),
+        }
+    }
+    String::from_utf8_lossy(&raw).into_owned()
+}
+
+fn answer(stream: &mut TcpStream, reply: Reply) {
+    let bytes = match reply {
+        Reply::Sized(status, body) => format!(
+            "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .into_bytes(),
+        Reply::Chunked(status, body) => {
+            let mut out = format!(
+                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n"
+            )
+            .into_bytes();
+            for piece in body.as_bytes().chunks(37) {
+                out.extend_from_slice(format!("{:x}\r\n", piece.len()).as_bytes());
+                out.extend_from_slice(piece);
+                out.extend_from_slice(b"\r\n");
+            }
+            out.extend_from_slice(b"0\r\n\r\n");
+            out
+        }
+        Reply::Silent => {
+            std::thread::sleep(Duration::from_millis(1500));
+            return;
+        }
+        Reply::Raw(bytes) => bytes,
+        Reply::Hang => return,
+    };
+    let _ = stream.write_all(&bytes);
+}
+
+/// The session in the recorded sign-in answer.
+fn recorded_session() -> Session {
+    let (_, body) = vector("sign_in");
+    let value: Value = serde_json::from_str(&body).expect("json");
+    Session::for_tests(value["data"]["token"].as_str().expect("session"))
+}
+
+/// A typed password with a quote and a backslash in it, so the sign-in
+/// body's escaping is tested. Built, not written out.
+fn typed_phrase() -> Vec<u8> {
+    let mut typed: Vec<u8> = (b'a'..=b'f').collect();
+    typed.extend_from_slice(b"\"\\ ");
+    typed.extend_from_slice("₹".as_bytes());
+    typed
+}
+
+#[test]
+fn nothing_listening_reads_as_not_running() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let address = Address::from_socket(listener.local_addr().expect("addr")).expect("loopback");
+    drop(listener);
+    let client = Client::new(address);
+    assert_eq!(client.status(), Err(LinkError::NotRunning));
+    assert_eq!(
+        client.sign_in(&typed_phrase(), None).map(|_| ()),
+        Err(SignInError::NotRunning)
+    );
+    assert_eq!(
+        client.health(&recorded_session()),
+        Err(LinkError::NotRunning)
+    );
+}
+
+#[test]
+fn the_host_without_flask_reads_as_not_running() {
+    let fake = Fake::start(vec![Reply::Sized(
+        502,
+        "{\"message\":\"Backend unavailable\",\"status\":\"error\"}".into(),
+    )]);
+    assert_eq!(fake.client().status(), Err(LinkError::NotRunning));
+    let (_, connections) = fake.finish();
+    assert_eq!(connections, 1);
+}
+
+#[test]
+fn the_sign_in_state_is_read_without_a_session() {
+    let fake = Fake::start(vec![recorded("alive"), recorded("auth_status")]);
+    let status = fake.client().status().expect("status");
+    assert!(status.is_setup && !status.is_locked && !status.totp_enabled);
+    let (seen, _) = fake.finish();
+    assert_eq!(seen.len(), 2);
+    assert!(seen[0].starts_with("GET /healthz HTTP/1.1\r\n"));
+    assert!(seen[1].starts_with("GET /v1/auth/status HTTP/1.1\r\n"));
+    for request in &seen {
+        assert!(
+            !request.to_lowercase().contains("authorization"),
+            "{request}"
+        );
+    }
+}
+
+#[test]
+fn signing_in_sends_the_same_request_as_the_terminal() {
+    let fake = Fake::start(vec![recorded("sign_in")]);
+    let session = fake
+        .client()
+        .sign_in(&typed_phrase(), Some(b"123456"))
+        .expect("signed in");
+    assert_eq!(session.username.as_deref(), Some("recorder"));
+    assert_eq!(
+        session
+            .expires
+            .map(flinttrade_view::system::moment_words)
+            .as_deref(),
+        Some("17 Dec 2026, 08:00:00 IST")
+    );
+    // The session never reaches a log line.
+    let debug = format!("{session:?}");
+    assert!(!debug.contains("recorded-session"), "{debug}");
+    let (seen, connections) = fake.finish();
+    assert_eq!(connections, 1);
+    let request = &seen[0];
+    assert!(request.starts_with("POST /v1/auth/login HTTP/1.1\r\n"));
+    assert!(request.contains("Content-Type: application/json\r\n"));
+    let body = request.split("\r\n\r\n").nth(1).expect("body");
+    let sent: Value = serde_json::from_str(body).expect("JSON body");
+    assert_eq!(
+        sent["password"].as_str().map(str::as_bytes),
+        Some(typed_phrase().as_slice())
+    );
+    assert_eq!(sent["totp_code"], "123456");
+    assert_eq!(sent.as_object().map(serde_json::Map::len), Some(2));
+}
+
+#[test]
+fn sign_in_refusals_are_told_apart() {
+    let fake = Fake::start(vec![
+        recorded("sign_in_refused"),
+        Reply::Sized(429, "{\"status\":\"error\"}".into()),
+        Reply::Sized(423, "{\"status\":\"error\"}".into()),
+        Reply::Sized(409, "{\"status\":\"error\"}".into()),
+    ]);
+    let client = fake.client();
+    let typed = typed_phrase();
+    assert_eq!(
+        client.sign_in(&typed, None).map(|_| ()),
+        Err(SignInError::Wrong)
+    );
+    assert_eq!(
+        client.sign_in(&typed, None).map(|_| ()),
+        Err(SignInError::TooManyTries)
+    );
+    assert_eq!(
+        client.sign_in(&typed, None).map(|_| ()),
+        Err(SignInError::Locked)
+    );
+    assert_eq!(
+        client.sign_in(&typed, None).map(|_| ()),
+        Err(SignInError::Paused)
+    );
+    let (seen, connections) = fake.finish();
+    assert_eq!(connections, 4, "one request per try, never repeated");
+    // Without an authenticator the code is not sent.
+    assert!(!seen[0].contains("totp_code"));
+}
+
+#[test]
+fn the_snapshot_reads_four_routes_with_the_session() {
+    let (_, health) = vector("health");
+    let fake = Fake::start(vec![
+        // The host may pass Flask's answer on chunked.
+        Reply::Chunked(503, health),
+        recorded("latency"),
+        recorded("action_log"),
+        recorded("audit_events"),
+    ]);
+    let session = recorded_session();
+    let snapshot = fake
+        .client()
+        .snapshot(&session, now_ist())
+        .expect("snapshot");
+    assert_eq!(snapshot.health.status, Condition::Degraded);
+    let Part::Read(latency) = &snapshot.latency else {
+        panic!("latency: {:?}", snapshot.latency);
+    };
+    assert_eq!(latency.len(), 2);
+    let Part::Read(actions) = &snapshot.actions else {
+        panic!("actions");
+    };
+    assert_eq!(actions.entries.len(), 4);
+    let Part::Read(audit) = &snapshot.audit else {
+        panic!("audit");
+    };
+    assert_eq!(audit.logs.len(), 4);
+    let (seen, connections) = fake.finish();
+    assert_eq!(connections, 4);
+    let paths: Vec<&str> = seen
+        .iter()
+        .map(|r| r.lines().next().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        paths,
+        vec![
+            "GET /api/v1/health HTTP/1.1",
+            "GET /api/v1/latency/stats HTTP/1.1",
+            "GET /v1/audit/log?per_page=10 HTTP/1.1",
+            "GET /v1/audit/events?limit=10 HTTP/1.1",
+        ],
+        "reads only, nothing written"
+    );
+    for request in &seen {
+        assert!(
+            request.contains("\r\nAuthorization: Bearer recorded-session\r\n"),
+            "{request}"
+        );
+    }
+}
+
+#[test]
+fn parts_the_session_may_not_read_are_marked() {
+    let fake = Fake::start(vec![
+        recorded("health"),
+        recorded("latency_empty"),
+        Reply::Sized(
+            403,
+            "{\"status\":\"error\",\"message\":\"Forbidden\"}".into(),
+        ),
+        Reply::Sized(
+            503,
+            "{\"status\":\"error\",\"message\":\"Audit log not initialised\"}".into(),
+        ),
+    ]);
+    let snapshot = fake
+        .client()
+        .snapshot(&recorded_session(), now_ist())
+        .expect("snapshot");
+    assert_eq!(snapshot.latency, Part::Read(Default::default()));
+    assert_eq!(snapshot.actions, Part::NotAllowed);
+    assert_eq!(snapshot.audit, Part::NotOpen);
+    fake.finish();
+}
+
+#[test]
+fn an_ended_session_stops_the_read() {
+    let fake = Fake::start(vec![recorded("session_ended")]);
+    assert_eq!(
+        fake.client().snapshot(&recorded_session(), now_ist()),
+        Err(LinkError::SessionEnded)
+    );
+    let (_, connections) = fake.finish();
+    assert_eq!(
+        connections, 1,
+        "nothing more is asked once the session ends"
+    );
+}
+
+#[test]
+fn signing_out_retires_the_session() {
+    let fake = Fake::start(vec![recorded("sign_out"), recorded("session_ended")]);
+    let client = fake.client();
+    let session = recorded_session();
+    assert_eq!(client.sign_out(&session), Ok(()));
+    assert_eq!(client.sign_out(&session), Err(LinkError::SessionEnded));
+    let (seen, _) = fake.finish();
+    assert!(seen[0].starts_with("POST /v1/auth/logout HTTP/1.1\r\n"));
+    assert!(seen[0].contains("Content-Length: 0\r\n"));
+}
+
+#[test]
+fn a_silent_engine_times_out_once_and_is_not_asked_again() {
+    let fake = Fake::start(vec![Reply::Silent]);
+    let result = fake.client().health(&recorded_session());
+    assert!(
+        matches!(result, Err(LinkError::Unreadable(ref why)) if why.contains("in time")),
+        "{result:?}"
+    );
+    let (_, connections) = fake.finish();
+    assert_eq!(connections, 1, "no retry");
+}
+
+#[test]
+fn a_dropped_connection_is_not_retried() {
+    let fake = Fake::start(vec![Reply::Hang]);
+    let result = fake.client().sign_in(&typed_phrase(), None);
+    assert!(matches!(result, Err(SignInError::Failed(_))), "{result:?}");
+    let (_, connections) = fake.finish();
+    assert_eq!(connections, 1, "a sign-in is never sent twice");
+}
+
+#[test]
+fn odd_answers_are_unreadable_not_trusted() {
+    let fake = Fake::start(vec![
+        Reply::Raw(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello".to_vec()),
+        Reply::Raw(b"HTTP/1.1 200 OK\r\nContent-Length: 999999\r\n\r\n".to_vec()),
+        Reply::Raw(b"garbage\r\n\r\n".to_vec()),
+        Reply::Sized(418, "{}".into()),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    for _ in 0..4 {
+        assert!(matches!(
+            client.health(&session),
+            Err(LinkError::Unreadable(_))
+        ));
+    }
+    fake.finish();
+}
+
+#[test]
+fn the_public_status_decides_what_the_section_offers() {
+    let (_, body) = vector("auth_status");
+    let answer: flinttrade_view::engine::Answer<flinttrade_view::engine::AuthStatus> =
+        serde_json::from_str(&body).expect("status");
+    let ready = answer.data;
+    assert_eq!(
+        state_without_session(&Ok(ready.clone()), false),
+        LinkState::SignedOut
+    );
+    assert_eq!(
+        state_without_session(&Ok(ready.clone()), true),
+        LinkState::SessionEnded
+    );
+    let locked = flinttrade_view::engine::AuthStatus {
+        is_locked: true,
+        ..ready.clone()
+    };
+    assert_eq!(
+        state_without_session(&Ok(locked), false),
+        LinkState::AccountLocked
+    );
+    let (_, body) = vector("auth_status_new");
+    let fresh: flinttrade_view::engine::Answer<flinttrade_view::engine::AuthStatus> =
+        serde_json::from_str(&body).expect("status");
+    assert_eq!(
+        state_without_session(&Ok(fresh.data), false),
+        LinkState::NotSetUp
+    );
+    let paused = flinttrade_view::engine::AuthStatus {
+        migration_blocked: Some("held".into()),
+        ..ready
+    };
+    assert_eq!(state_without_session(&Ok(paused), false), LinkState::Paused);
+    assert_eq!(
+        state_without_session(&Err(LinkError::NotRunning), true),
+        LinkState::NotRunning
+    );
+    assert_eq!(
+        state_without_session(&Err(LinkError::Unreadable("x".into())), false),
+        LinkState::Unreadable
+    );
+}
+
+#[test]
+fn the_journal_reads_fills_and_the_days_note_with_the_session() {
+    let fake = Fake::start(vec![
+        recorded("journal_fills"),
+        recorded("journal_note"),
+        recorded("journal_fills_empty"),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let start = time::macros::date!(2026 - 12 - 14);
+    let end = time::macros::date!(2026 - 12 - 16);
+    let Ok(Part::Read(page)) = client.journal(&session, start, end, None) else {
+        panic!("journal");
+    };
+    assert_eq!((page.trades.len(), page.total), (9, 9));
+    let Ok(Part::Read(note)) = client.note(&session, end) else {
+        panic!("note");
+    };
+    assert!(note.content.starts_with("Waited for the opening range"));
+    let Ok(Part::Read(page)) = client.journal(&session, start, end, Some("Breakout")) else {
+        panic!("journal");
+    };
+    assert!(page.trades.is_empty());
+    let (seen, connections) = fake.finish();
+    assert_eq!(connections, 3);
+    let lines: Vec<&str> = seen
+        .iter()
+        .map(|r| r.lines().next().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        lines,
+        vec![
+            "GET /api/v1/trades/journal?start_date=2026-12-14&end_date=2026-12-16&limit=1000 HTTP/1.1",
+            "GET /api/v1/journal/notes/2026-12-16 HTTP/1.1",
+            "GET /api/v1/trades/journal?start_date=2026-12-14&end_date=2026-12-16&limit=1000&strategy=Breakout HTTP/1.1",
+        ]
+    );
+    let (_, body) = vector("sign_in");
+    let value: Value = serde_json::from_str(&body).expect("json");
+    let bearer = value["data"]["token"].as_str().expect("session");
+    assert!(
+        seen.iter()
+            .all(|r| r.contains(&format!("Authorization: Bearer {bearer}")))
+    );
+}
+
+#[test]
+fn saving_the_note_puts_only_the_text() {
+    let fake = Fake::start(vec![recorded("journal_note_saved")]);
+    let day = time::macros::date!(2026 - 12 - 16);
+    let typed = "Kept the stop. \"Half size\" after two losses.\n₹ noted";
+    let Ok(Part::Read(saved)) = fake.client().save_note(&recorded_session(), day, typed) else {
+        panic!("save");
+    };
+    assert_eq!(saved.date, "2026-12-16");
+    let (seen, _) = fake.finish();
+    let request = &seen[0];
+    assert!(request.starts_with("PUT /api/v1/journal/notes/2026-12-16 HTTP/1.1"));
+    assert!(request.contains("Content-Type: application/json"));
+    let body = request.split("\r\n\r\n").nth(1).expect("body");
+    let sent: Value = serde_json::from_str(body).expect("json body");
+    assert_eq!(sent, serde_json::json!({ "content": typed }));
+}
+
+#[test]
+fn journal_refusals_are_told_apart() {
+    let fake = Fake::start(vec![
+        // The route answers 200 with an error status when its store is
+        // not open.
+        Reply::Sized(200, r#"{"status":"error","message":"not open"}"#.to_owned()),
+        Reply::Sized(503, r#"{"status":"error"}"#.to_owned()),
+        recorded("session_ended"),
+        recorded("journal_note_bad_date"),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let day = time::macros::date!(2026 - 12 - 16);
+    assert_eq!(client.journal(&session, day, day, None), Ok(Part::NotOpen));
+    assert_eq!(client.note(&session, day), Ok(Part::NotOpen));
+    assert_eq!(
+        client.save_note(&session, day, "x"),
+        Err(LinkError::SessionEnded)
+    );
+    assert!(matches!(
+        client.note(&session, day),
+        Err(LinkError::Unreadable(_))
+    ));
+    let (_, connections) = fake.finish();
+    assert_eq!(connections, 4, "nothing retried");
+}
+
+#[test]
+fn the_brokers_section_reads_four_routes_and_writes_nothing() {
+    let fake = Fake::start(vec![
+        recorded("broker_catalogue"),
+        recorded("broker_accounts"),
+        recorded("account_status"),
+        recorded("rate_limits"),
+    ]);
+    let snapshot = fake
+        .client()
+        .brokers(&recorded_session(), now_ist())
+        .expect("brokers");
+    let Part::Read(catalogue) = &snapshot.catalogue else {
+        panic!("catalogue: {:?}", snapshot.catalogue);
+    };
+    assert_eq!(catalogue.brokers.len(), 6);
+    let Part::Read(accounts) = &snapshot.accounts else {
+        panic!("accounts");
+    };
+    assert_eq!(accounts.accounts.len(), 5);
+    let Part::Read(status) = &snapshot.status else {
+        panic!("status");
+    };
+    assert_eq!(status.summary.total, 5);
+    let Part::Read(limits) = &snapshot.limits else {
+        panic!("limits");
+    };
+    assert_eq!(limits.limits.len(), 2);
+    let (seen, connections) = fake.finish();
+    assert_eq!(connections, 4);
+    let lines: Vec<&str> = seen
+        .iter()
+        .map(|r| r.lines().next().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        lines,
+        vec![
+            "GET /api/v1/native/brokers HTTP/1.1",
+            "GET /api/v1/native/accounts HTTP/1.1",
+            "GET /api/v1/accounts/status HTTP/1.1",
+            "GET /v1/rate-limits HTTP/1.1",
+        ],
+        "reads only, nothing written"
+    );
+    for request in &seen {
+        assert!(
+            request.contains("\r\nAuthorization: Bearer recorded-session\r\n"),
+            "{request}"
+        );
+        assert!(!request.contains("Content-Length: "), "no body sent");
+    }
+}
+
+#[test]
+fn a_closed_vault_and_no_limiter_read_as_such() {
+    let fake = Fake::start(vec![
+        recorded("broker_catalogue"),
+        recorded("broker_accounts_no_vault"),
+        recorded("account_status_empty"),
+        recorded("rate_limits_empty"),
+    ]);
+    let snapshot = fake
+        .client()
+        .brokers(&recorded_session(), now_ist())
+        .expect("brokers");
+    assert_eq!(snapshot.accounts, Part::NotOpen);
+    assert_eq!(snapshot.accounts.read(), None);
+    let Part::Read(status) = &snapshot.status else {
+        panic!("status");
+    };
+    assert!(status.accounts.is_empty());
+    let Part::Read(limits) = &snapshot.limits else {
+        panic!("limits");
+    };
+    assert!(limits.limits.is_empty());
+    fake.finish();
+}
+
+#[test]
+fn broker_refusals_are_told_apart() {
+    let fake = Fake::start(vec![
+        Reply::Sized(
+            403,
+            r#"{"status":"error","message":"Forbidden"}"#.to_owned(),
+        ),
+        Reply::Sized(200, r#"{"status":"error","message":"busy"}"#.to_owned()),
+        Reply::Sized(503, r#"{"status":"error"}"#.to_owned()),
+        recorded("session_ended"),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    assert_eq!(client.broker_catalogue(&session), Ok(Part::NotAllowed));
+    assert_eq!(client.rate_limits(&session), Ok(Part::NotOpen));
+    assert_eq!(client.rate_limits(&session), Ok(Part::NotOpen));
+    assert_eq!(
+        client.brokers(&session, now_ist()),
+        Err(LinkError::SessionEnded)
+    );
+    let (_, connections) = fake.finish();
+    assert_eq!(
+        connections, 4,
+        "nothing more is asked once the session ends"
+    );
+}
+
+#[test]
+fn the_data_section_reads_four_routes_and_writes_nothing() {
+    let fake = Fake::start(vec![
+        recorded("health"),
+        recorded("data_ticks"),
+        recorded("data_store"),
+        recorded("data_datasets"),
+    ]);
+    let snapshot = fake
+        .client()
+        .data(&recorded_session(), now_ist())
+        .expect("data");
+    let Part::Read(ticks) = &snapshot.ticks else {
+        panic!("ticks: {:?}", snapshot.ticks);
+    };
+    assert_eq!(ticks.persisted_tick_count, Some(147_900));
+    let Part::Read(store) = &snapshot.store else {
+        panic!("store");
+    };
+    assert_eq!(store.tables.len(), 5);
+    let Part::Read(datasets) = &snapshot.datasets else {
+        panic!("datasets");
+    };
+    assert_eq!(datasets.datasets.len(), 5);
+    let (seen, connections) = fake.finish();
+    assert_eq!(connections, 4);
+    let lines: Vec<&str> = seen
+        .iter()
+        .map(|r| r.lines().next().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        lines,
+        vec![
+            "GET /api/v1/health HTTP/1.1",
+            "GET /api/v1/data/ticks/status HTTP/1.1",
+            "GET /v1/historify/bars/summary HTTP/1.1",
+            "GET /api/v1/data/datasets HTTP/1.1",
+        ],
+        "reads only, nothing written"
+    );
+    for request in &seen {
+        assert!(
+            request.contains("\r\nAuthorization: Bearer recorded-session\r\n"),
+            "{request}"
+        );
+        assert!(!request.contains("Content-Length: "), "no body sent");
+    }
+}
+
+#[test]
+fn data_refusals_are_told_apart() {
+    let fake = Fake::start(vec![
+        Reply::Sized(
+            403,
+            r#"{"status":"error","code":"data_scope_unavailable"}"#.to_owned(),
+        ),
+        Reply::Sized(
+            503,
+            r#"{"status":"unavailable","code":"data_runtime_unavailable"}"#.to_owned(),
+        ),
+        Reply::Sized(
+            500,
+            r#"{"status":"error","message":"Local store summary failed"}"#.to_owned(),
+        ),
+        Reply::Sized(
+            401,
+            r#"{"status":"error","code":"operator_session_required"}"#.to_owned(),
+        ),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    assert_eq!(client.tick_status(&session), Ok(Part::NotAllowed));
+    assert_eq!(client.datasets(&session), Ok(Part::NotOpen));
+    assert_eq!(client.store_summary(&session), Ok(Part::NotOpen));
+    assert_eq!(
+        client.data(&session, now_ist()),
+        Err(LinkError::SessionEnded)
+    );
+    let (_, connections) = fake.finish();
+    assert_eq!(
+        connections, 4,
+        "nothing more is asked once the session ends"
+    );
+}
+
+#[test]
+fn the_automation_window_reads_four_routes_and_writes_nothing() {
+    let fake = Fake::start(vec![
+        recorded("automation_strategies_states"),
+        recorded("automation_monitors"),
+        recorded("automation_jobs"),
+        recorded("automation_scan_alerts"),
+        recorded("automation_strategy_log"),
+        recorded("automation_audit_page"),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let snapshot = client.automation(&session, now_ist()).expect("automation");
+    let Part::Read(strategies) = &snapshot.strategies else {
+        panic!("strategies: {:?}", snapshot.strategies);
+    };
+    assert_eq!(strategies.strategies.len(), 4);
+    let Part::Read(runners) = &snapshot.runners else {
+        panic!("runners");
+    };
+    assert_eq!(runners.strategies.len(), 3);
+    let Part::Read(jobs) = &snapshot.jobs else {
+        panic!("jobs");
+    };
+    assert_eq!(jobs.jobs.len(), 7);
+    let Part::Read(alerts) = &snapshot.alerts else {
+        panic!("alerts");
+    };
+    assert_eq!(alerts.alerts.len(), 3);
+    let id = strategies.strategies[0].strategy_id.clone();
+    let Ok(Some(Part::Read(log))) = client.strategy_log(&session, &id) else {
+        panic!("log");
+    };
+    assert_eq!(log.lines.len(), 5);
+    let day = time::Date::from_calendar_date(2026, time::Month::December, 16).expect("day");
+    let Ok(Part::Read(page)) = client.audit_page(&session, day, 2) else {
+        panic!("audit page");
+    };
+    assert_eq!((page.logs.len(), page.total), (2, 4));
+    let (seen, connections) = fake.finish();
+    assert_eq!(connections, 6);
+    let lines: Vec<&str> = seen
+        .iter()
+        .map(|r| r.lines().next().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        lines,
+        vec![
+            "GET /api/v1/strategies HTTP/1.1",
+            "GET /api/v1/backtest/strategies/running HTTP/1.1",
+            "GET /api/v1/cron/jobs HTTP/1.1",
+            "GET /v1/scan-alerts HTTP/1.1",
+            "GET /api/v1/strategies/00000000-0000-4000-8000-000000000001/logs?lines=100 HTTP/1.1",
+            "GET /v1/audit/events?date=2026-12-16&limit=50&offset=2 HTTP/1.1",
+        ],
+        "reads only, nothing written"
+    );
+    for request in &seen {
+        assert!(
+            request.contains("\r\nAuthorization: Bearer recorded-session\r\n"),
+            "{request}"
+        );
+        assert!(!request.contains("Content-Length: "), "no body sent");
+    }
+}
+
+#[test]
+fn automation_refusals_are_told_apart() {
+    let fake = Fake::start(vec![
+        recorded("automation_strategies_off"),
+        recorded("automation_scan_alerts_off"),
+        recorded("automation_strategy_log_gone"),
+        Reply::Sized(
+            403,
+            r#"{"status":"error","message":"Insufficient permissions"}"#.to_owned(),
+        ),
+        Reply::Sized(
+            401,
+            r#"{"status":"error","code":"operator_session_required"}"#.to_owned(),
+        ),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    assert_eq!(client.strategies(&session), Ok(Part::NotOpen));
+    assert_eq!(client.scan_alerts(&session), Ok(Part::NotOpen));
+    assert_eq!(client.strategy_log(&session, "gone"), Ok(None));
+    let day = time::Date::from_calendar_date(2026, time::Month::December, 16).expect("day");
+    assert_eq!(client.audit_page(&session, day, 0), Ok(Part::NotAllowed));
+    assert_eq!(
+        client.automation(&session, now_ist()),
+        Err(LinkError::SessionEnded)
+    );
+    let (_, connections) = fake.finish();
+    assert_eq!(
+        connections, 5,
+        "nothing more is asked once the session ends"
+    );
+}
+
+#[test]
+fn practice_reads_the_sessions_mode_and_the_practice_account_and_writes_nothing() {
+    use flinttrade_core::codes::Mode;
+    use flinttrade_view::practice::{self, ModeReading};
+
+    let fake = Fake::start(vec![
+        recorded("operator_status"),
+        recorded("practice_funds"),
+        recorded("practice_positions"),
+        recorded("practice_orders"),
+        recorded("operator_status_live"),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let now = now_ist();
+    let status = client.operator_status(&session).expect("status");
+    let reading = ModeReading::of(&status, now);
+    assert_eq!(reading.claim, Some(Mode::Practice));
+    assert_eq!(practice::check(true, Some(&reading), now), Ok(()));
+    let snapshot = client.practice(&session, now).expect("practice");
+    let Part::Read(funds) = &snapshot.funds else {
+        panic!("funds: {:?}", snapshot.funds);
+    };
+    let Part::Read(positions) = &snapshot.positions else {
+        panic!("positions");
+    };
+    let Part::Read(orders) = &snapshot.orders else {
+        panic!("orders");
+    };
+    assert_eq!(positions.positions.len(), 1);
+    assert_eq!(orders.orders.len(), 3);
+    assert_eq!(practice::mtm(&funds.funds, positions).to_string(), "840.00");
+    // A Live session never reads as Practice.
+    let live = client.operator_status(&session).expect("status");
+    assert_eq!(
+        practice::check(true, Some(&ModeReading::of(&live, now)), now),
+        Err(practice::Blocked::NotPractice(Mode::Live))
+    );
+    let (seen, connections) = fake.finish();
+    assert_eq!(connections, 5);
+    let lines: Vec<&str> = seen
+        .iter()
+        .map(|r| r.lines().next().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        lines,
+        vec![
+            "GET /api/v1/operator/status HTTP/1.1",
+            "GET /v1/sandbox/funds HTTP/1.1",
+            "GET /v1/sandbox/positions HTTP/1.1",
+            "GET /v1/sandbox/orders HTTP/1.1",
+            "GET /api/v1/operator/status HTTP/1.1",
+        ],
+        "reads only, nothing written"
+    );
+    for request in &seen {
+        assert!(
+            request.contains("\r\nAuthorization: Bearer recorded-session\r\n"),
+            "{request}"
+        );
+        assert!(!request.contains("Content-Length: "), "no body sent");
+    }
+}
+
+#[test]
+fn an_unreadable_mode_never_reads_as_practice() {
+    let fake = Fake::start(vec![
+        recorded("operator_status_signed_out"),
+        Reply::Sized(503, r#"{"status":"error"}"#.to_owned()),
+        Reply::Sized(200, r#"{"status":"success","data":{}}"#.to_owned()),
+        Reply::Sized(
+            503,
+            r#"{"status":"error","message":"Data sandbox engine not configured."}"#.to_owned(),
+        ),
+        Reply::Sized(503, r#"{"status":"error"}"#.to_owned()),
+        Reply::Sized(503, r#"{"status":"error"}"#.to_owned()),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    assert_eq!(
+        client.operator_status(&session),
+        Err(LinkError::SessionEnded)
+    );
+    assert!(matches!(
+        client.operator_status(&session),
+        Err(LinkError::Unreadable(_))
+    ));
+    assert!(matches!(
+        client.operator_status(&session),
+        Err(LinkError::Unreadable(_))
+    ));
+    let snapshot = client.practice(&session, now_ist()).expect("practice");
+    assert_eq!(snapshot.funds, Part::NotOpen);
+    assert_eq!(snapshot.positions, Part::NotOpen);
+    assert_eq!(snapshot.orders, Part::NotOpen);
+    let (_, connections) = fake.finish();
+    assert_eq!(connections, 6);
+}
+
+#[test]
+fn the_evaluation_window_reads_by_id_and_writes_nothing() {
+    use flinttrade_view::evaluation;
+
+    let fake = Fake::start(vec![
+        recorded("evaluation_ping_qualified"),
+        recorded("evaluation_experiment"),
+        recorded("evaluation_trial_backtest"),
+        recorded("evaluation_trial_forward"),
+        recorded("evaluation_trial_unfinished"),
+        recorded("evaluation_adoption"),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let ping = client.ping(&session).expect("ping");
+    assert_eq!(ping.decision_model_live_qualified, Some(true));
+    let run_id = "e".repeat(32);
+    let Ok(Lookup::Found(reading)) = client.run(&session, &run_id) else {
+        panic!("run");
+    };
+    assert_eq!((reading.trials.len(), reading.unread), (3, 0));
+    assert_eq!(
+        reading.run.manifest.model.as_deref(),
+        Some("nifty-signal-v3")
+    );
+    let Ok(Lookup::Found(adoption)) = client.adoption(&session, "adopt-practice-signal-1") else {
+        panic!("adoption");
+    };
+    assert_eq!(
+        evaluation::adopted_for_practice(&adoption),
+        Some("nifty-signal-v3")
+    );
+    let (seen, connections) = fake.finish();
+    assert_eq!(connections, 6);
+    let lines: Vec<String> = seen
+        .iter()
+        .map(|r| r.lines().next().unwrap_or_default().to_owned())
+        .collect();
+    let trial = |c: char| {
+        format!(
+            "GET /api/v1/backtest/trials/{} HTTP/1.1",
+            c.to_string().repeat(32)
+        )
+    };
+    assert_eq!(
+        lines,
+        vec![
+            "GET /api/v1/ping HTTP/1.1".to_owned(),
+            format!("GET /api/v1/backtest/experiments/{run_id} HTTP/1.1"),
+            trial('a'),
+            trial('b'),
+            trial('c'),
+            "GET /api/v1/backtest/adoptions/adopt-practice-signal-1 HTTP/1.1".to_owned(),
+        ],
+        "reads only, nothing written"
+    );
+    for request in &seen {
+        assert!(
+            request.contains("\r\nAuthorization: Bearer recorded-session\r\n"),
+            "{request}"
+        );
+        assert!(!request.contains("Content-Length: "), "no body sent");
+    }
+}
+
+#[test]
+fn evaluation_refusals_are_told_apart() {
+    let fake = Fake::start(vec![
+        recorded("evaluation_experiment_unknown"),
+        recorded("evaluation_experiment_refused"),
+        recorded("evaluation_adoption_unknown"),
+        recorded("evaluation_adoption_off"),
+        Reply::Sized(
+            401,
+            r#"{"status":"error","code":"operator_session_required"}"#.to_owned(),
+        ),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    assert_eq!(client.run(&session, "unknown-run"), Ok(Lookup::Unknown));
+    assert_eq!(
+        client.run(&session, "someone-elses"),
+        Ok(Lookup::NotAllowed)
+    );
+    assert_eq!(client.adoption(&session, "unknown"), Ok(Lookup::Unknown));
+    assert_eq!(client.adoption(&session, "any"), Ok(Lookup::NotOpen));
+    assert_eq!(client.ping(&session), Err(LinkError::SessionEnded));
+    let (_, connections) = fake.finish();
+    assert_eq!(connections, 5, "an unknown run reads no trial");
+}
+
+#[test]
+fn the_evaluation_lists_are_read_a_page_at_a_time_and_write_nothing() {
+    let fake = Fake::start(vec![
+        recorded("evaluation_experiments"),
+        recorded("evaluation_adoptions"),
+        recorded("evaluation_retraining"),
+        recorded("evaluation_model_files"),
+        recorded("evaluation_live_qualification"),
+        recorded("evaluation_experiments_more"),
+        recorded("evaluation_adoptions_empty"),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let lists = client.evaluation_lists(&session).expect("lists");
+    let Listed::Found(runs) = &lists.runs else {
+        panic!("runs");
+    };
+    assert_eq!((runs.total, runs.experiments.len()), (2, 1));
+    let Listed::Found(adoptions) = &lists.adoptions else {
+        panic!("adoptions");
+    };
+    assert_eq!(adoptions.adoptions[1].id, "adopt-practice-signal-1");
+    let Listed::Found(retraining) = &lists.retraining else {
+        panic!("retraining");
+    };
+    assert_eq!(retraining.attempts.len(), 2);
+    let Listed::Found(files) = &lists.model_files else {
+        panic!("model files");
+    };
+    assert_eq!(files.total, 5);
+    let Listed::Found(live) = &lists.live_qualification else {
+        panic!("live qualification");
+    };
+    assert_eq!(live.expired, Some(false));
+    let Ok(Listed::Found(more)) = client.experiments(&session, 1) else {
+        panic!("more runs");
+    };
+    assert_eq!(more.experiments[0].id, "e".repeat(32));
+    let Ok(Listed::Found(empty)) = client.adoptions(&session, 20) else {
+        panic!("more adoptions");
+    };
+    assert!(empty.adoptions.is_empty());
+    let (seen, connections) = fake.finish();
+    assert_eq!(connections, 7);
+    let lines: Vec<String> = seen
+        .iter()
+        .map(|r| r.lines().next().unwrap_or_default().to_owned())
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "GET /api/v1/backtest/experiments?limit=20&offset=0 HTTP/1.1",
+            "GET /api/v1/backtest/adoptions?limit=20&offset=0 HTTP/1.1",
+            "GET /api/v1/backtest/evaluation/retraining?limit=100&offset=0 HTTP/1.1",
+            "GET /api/v1/backtest/evaluation/model-files?limit=100&offset=0 HTTP/1.1",
+            "GET /api/v1/backtest/evaluation/live-qualification HTTP/1.1",
+            "GET /api/v1/backtest/experiments?limit=20&offset=1 HTTP/1.1",
+            "GET /api/v1/backtest/adoptions?limit=20&offset=20 HTTP/1.1",
+        ],
+        "reads only, nothing written"
+    );
+    for request in &seen {
+        assert!(
+            request.contains("\r\nAuthorization: Bearer recorded-session\r\n"),
+            "{request}"
+        );
+        assert!(!request.contains("Content-Length: "), "no body sent");
+    }
+}
+
+#[test]
+fn evaluation_list_refusals_are_told_apart() {
+    let fake = Fake::start(vec![
+        recorded("evaluation_experiments_refused"),
+        Reply::Sized(
+            403,
+            r#"{"status":"error","code":"model_services_closed"}"#.to_owned(),
+        ),
+        recorded("evaluation_retraining_off"),
+        Reply::Sized(
+            503,
+            r#"{"status":"unavailable","message":"Model files unavailable"}"#.to_owned(),
+        ),
+        recorded("evaluation_live_qualification_none"),
+        recorded("evaluation_experiments_bad_limit"),
+        Reply::Sized(
+            401,
+            r#"{"status":"error","code":"operator_session_required"}"#.to_owned(),
+        ),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let lists = client.evaluation_lists(&session).expect("lists");
+    assert_eq!(lists.runs, Listed::NotAllowed);
+    assert_eq!(lists.adoptions, Listed::NotOpen, "services closing");
+    assert_eq!(lists.retraining, Listed::NotOpen);
+    assert_eq!(lists.model_files, Listed::NotOpen);
+    let Listed::Found(none) = lists.live_qualification else {
+        panic!("no record");
+    };
+    assert!(none.record.is_none() && !none.configured);
+    assert!(matches!(
+        client.experiments(&session, 0),
+        Err(LinkError::Unreadable(_))
+    ));
+    assert_eq!(client.adoptions(&session, 0), Err(LinkError::SessionEnded));
+    let (_, connections) = fake.finish();
+    assert_eq!(connections, 7);
+}

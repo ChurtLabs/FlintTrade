@@ -1,0 +1,12 @@
+{
+  "body": {
+    "data": {
+      "expires_at": "2026-12-17T02:30:00+00:00",
+      "mode": "practice",
+      "token": "recorded-session",
+      "username": "recorder"
+    },
+    "status": "success"
+  },
+  "status": 200
+}

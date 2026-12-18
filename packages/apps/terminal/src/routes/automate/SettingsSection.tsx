@@ -1,3 +1,7 @@
+/**
+ * FROZEN: this section takes fixes only. Its links point at settings the
+ * native desk shows in Settings; Telegram is cut. See docs/desk-automation.md.
+ */
 /** Canonical settings destinations for automation operators. */
 
 import { Link } from "react-router";

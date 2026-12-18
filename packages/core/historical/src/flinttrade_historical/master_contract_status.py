@@ -20,13 +20,13 @@ Example::
 
 from __future__ import annotations
 
-import hashlib
 import logging
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import duckdb
+import flinttrade_native as native
 
 from flinttrade_core.workspace import duckdb_path
 
@@ -190,16 +190,8 @@ class MasterContractStatus:
             logger.debug("needs_sync(%s, %s): no prior sync", broker, exchange)
             return True
 
-        age_hours = (datetime.now(tz=UTC) - last).total_seconds() / 3600
-        stale = age_hours > max_age_hours
-        logger.debug(
-            "needs_sync(%s, %s): age=%.1fh max=%dh → %s",
-            broker,
-            exchange,
-            age_hours,
-            max_age_hours,
-            stale,
-        )
+        stale = native.contracts_is_stale(last.isoformat(), datetime.now(tz=UTC), max_age_hours)
+        logger.debug("needs_sync(%s, %s): last=%s max=%dh → %s", broker, exchange, last, max_age_hours, stale)
         return stale
 
     def all_statuses(self) -> list[dict[str, Any]]:
@@ -237,18 +229,12 @@ class MasterContractStatus:
             than *max_age_hours*, plus all brokers/exchanges with no record.
         """
         now = datetime.now(tz=UTC)
-        stale = []
-        for entry in self.all_statuses():
-            ts_str = entry.get("last_sync_utc", "")
-            try:
-                last = datetime.fromisoformat(ts_str)
-                if last.tzinfo is None:
-                    last = last.replace(tzinfo=UTC)
-                age_hours = (now - last).total_seconds() / 3600
-                if age_hours > max_age_hours:
-                    stale.append(entry)
-            except (ValueError, TypeError):
-                stale.append(entry)
+        # A time without an offset is UTC; an unreadable one is stale.
+        stale = [
+            entry
+            for entry in self.all_statuses()
+            if native.contracts_is_stale(entry.get("last_sync_utc", ""), now, max_age_hours)
+        ]
 
         logger.debug(
             "stale_contracts(max_age_hours=%d): %d stale out of %d total",
@@ -275,5 +261,4 @@ def checksum_for_symbols(symbols: list[str]) -> str:
     Returns:
         Hex-encoded SHA-256 digest (64 chars).
     """
-    content = "\n".join(sorted(symbols)).encode()
-    return hashlib.sha256(content).hexdigest()
+    return native.contracts_checksum(symbols)

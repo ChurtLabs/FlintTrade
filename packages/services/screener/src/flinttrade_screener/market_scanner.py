@@ -10,6 +10,13 @@ Contrast with ``scanner.py`` (code-execution based, fluxscan pattern): this
 module uses typed, serialisable Pydantic models that can be stored, transmitted
 as JSON, and edited in the UI without writing Python code.
 
+The condition check, the indicator figures, each condition's evaluation, the
+AND combination and score, and the rounding and order of matched symbols run
+in the Rust core (``flinttrade_core::scan``) through ``flinttrade_native``.
+This module keeps the Pydantic models and their messages, the symbol
+universes, reading each bar with ``float()``, the data fetcher loop, the
+condition labels, the clock and logging.
+
 Supported indicators
 --------------------
 - ``rsi``             — Relative Strength Index (14-period default)
@@ -42,6 +49,7 @@ import logging
 from datetime import UTC, datetime
 from typing import Any, Callable
 
+import flinttrade_native
 import numpy as np
 from pydantic import BaseModel, Field, model_validator
 
@@ -111,19 +119,20 @@ _UNIVERSES: dict[str, list[str]] = {
     "all_fno": _ALL_FNO_SYMBOLS,
 }
 
+
+def universe_codes() -> list[str]:
+    """The named universes a scan can run over (besides ``custom``), sorted."""
+    return sorted(_UNIVERSES)
+
 # ---------------------------------------------------------------------------
 # Pydantic models
 # ---------------------------------------------------------------------------
 
-_VALID_INDICATORS = frozenset({
-    "rsi", "macd_crossover", "volume_spike", "ema_cross",
-    "price_breakout", "bb_squeeze", "gap_up", "gap_down",
-    "atr_expansion", "near_support", "near_resistance",
-})
+_INDICATOR_CODES, _OPERATOR_CODES = flinttrade_native.scan_codes()
 
-_VALID_OPERATORS = frozenset({
-    "above", "below", "crosses_above", "crosses_below", "between",
-})
+_VALID_INDICATORS = frozenset(_INDICATOR_CODES)
+
+_VALID_OPERATORS = frozenset(_OPERATOR_CODES)
 
 
 class ScanCondition(BaseModel):
@@ -145,24 +154,22 @@ class ScanCondition(BaseModel):
 
     @model_validator(mode="after")
     def _validate_fields(self) -> ScanCondition:
-        if self.indicator not in _VALID_INDICATORS:
+        is_pair = isinstance(self.value, (tuple, list)) and len(self.value) == 2
+        fault = flinttrade_native.scan_check(self.indicator, self.operator, is_pair)
+        if fault == "unknown_indicator":
             raise ValueError(
                 f"Unknown indicator '{self.indicator}'. "
                 f"Valid indicators: {sorted(_VALID_INDICATORS)}"
             )
-        if self.operator not in _VALID_OPERATORS:
+        if fault == "unknown_operator":
             raise ValueError(
                 f"Unknown operator '{self.operator}'. "
                 f"Valid operators: {sorted(_VALID_OPERATORS)}"
             )
-        if self.operator == "between":
-            if not (
-                isinstance(self.value, (tuple, list))
-                and len(self.value) == 2
-            ):
-                raise ValueError(
-                    "Operator 'between' requires value to be a (low, high) tuple."
-                )
+        if fault == "between_needs_pair":
+            raise ValueError(
+                "Operator 'between' requires value to be a (low, high) tuple."
+            )
         return self
 
     @property
@@ -238,12 +245,20 @@ class ScanResult(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Indicator calculators
+# Indicator calculators (flinttrade_core::scan::figures)
 # ---------------------------------------------------------------------------
+
+
+def _floats(values: Any) -> list[float]:
+    """A 1-D price array as a list of floats."""
+    return np.asarray(values, dtype=float).tolist()
 
 
 def _rsi(closes: np.ndarray, period: int = 14) -> float:
     """Calculate RSI for the last bar from a close-price array.
+
+    The simple averages of the gains and losses over the last ``period + 1``
+    closes (not Wilder's smoothing).
 
     Args:
         closes: 1-D array of close prices, oldest first.
@@ -252,17 +267,7 @@ def _rsi(closes: np.ndarray, period: int = 14) -> float:
     Returns:
         RSI value in [0, 100], or 50.0 if insufficient data.
     """
-    if len(closes) < period + 1:
-        return 50.0
-    deltas = np.diff(closes[-(period + 1):])
-    gains = np.where(deltas > 0, deltas, 0.0)
-    losses = np.where(deltas < 0, -deltas, 0.0)
-    avg_gain = float(np.mean(gains))
-    avg_loss = float(np.mean(losses))
-    if avg_loss == 0:
-        return 100.0
-    rs = avg_gain / avg_loss
-    return 100.0 - (100.0 / (1.0 + rs))
+    return flinttrade_native.scan_rsi(_floats(closes), period)
 
 
 def _ema(values: np.ndarray, period: int) -> np.ndarray:
@@ -275,14 +280,7 @@ def _ema(values: np.ndarray, period: int) -> np.ndarray:
     Returns:
         EMA array; first ``period - 1`` values are NaN.
     """
-    result = np.full_like(values, np.nan, dtype=float)
-    if len(values) < period:
-        return result
-    k = 2.0 / (period + 1)
-    result[period - 1] = float(np.mean(values[:period]))
-    for i in range(period, len(values)):
-        result[i] = values[i] * k + result[i - 1] * (1.0 - k)
-    return result
+    return np.array(flinttrade_native.scan_ema(_floats(values), period), dtype=float)
 
 
 def _macd(closes: np.ndarray, fast: int = 12, slow: int = 26, signal: int = 9) -> tuple[float, float, float, float]:
@@ -298,23 +296,14 @@ def _macd(closes: np.ndarray, fast: int = 12, slow: int = 26, signal: int = 9) -
         Tuple of (macd_now, signal_now, macd_prev, signal_prev).
         Returns (0, 0, 0, 0) on insufficient data.
     """
-    if len(closes) < slow + signal:
-        return 0.0, 0.0, 0.0, 0.0
-    fast_ema = _ema(closes, fast)
-    slow_ema = _ema(closes, slow)
-    macd_line = fast_ema - slow_ema
-    valid = macd_line[~np.isnan(macd_line)]
-    if len(valid) < signal:
-        return 0.0, 0.0, 0.0, 0.0
-    # Re-build EMA on valid macd values only for signal line
-    signal_line = _ema(valid, signal)
-    if np.isnan(signal_line[-1]) or len(signal_line) < 2:
-        return 0.0, 0.0, 0.0, 0.0
-    return float(valid[-1]), float(signal_line[-1]), float(valid[-2]), float(signal_line[-2])
+    return flinttrade_native.scan_macd(_floats(closes), fast, slow, signal)
 
 
 def _atr(highs: np.ndarray, lows: np.ndarray, closes: np.ndarray, period: int = 14) -> float:
     """Calculate Average True Range for the most recent bar.
+
+    The simple mean of the last ``period`` true ranges (not Wilder's
+    smoothing).
 
     Args:
         highs:  High price array.
@@ -325,16 +314,7 @@ def _atr(highs: np.ndarray, lows: np.ndarray, closes: np.ndarray, period: int = 
     Returns:
         Current ATR value, or 0.0 on insufficient data.
     """
-    if len(closes) < period + 1:
-        return 0.0
-    tr = np.maximum(
-        highs[1:] - lows[1:],
-        np.maximum(
-            np.abs(highs[1:] - closes[:-1]),
-            np.abs(lows[1:] - closes[:-1]),
-        ),
-    )
-    return float(np.mean(tr[-period:]))
+    return flinttrade_native.scan_atr(_floats(highs), _floats(lows), _floats(closes), period)
 
 
 def _bollinger_width(closes: np.ndarray, period: int = 20, num_std: float = 2.0) -> float:
@@ -348,19 +328,29 @@ def _bollinger_width(closes: np.ndarray, period: int = 20, num_std: float = 2.0)
     Returns:
         Band width (upper - lower) / middle.  0.0 on insufficient data.
     """
-    if len(closes) < period:
-        return 0.0
-    window = closes[-period:]
-    mid = float(np.mean(window))
-    if mid == 0:
-        return 0.0
-    std = float(np.std(window, ddof=1))
-    return (2.0 * num_std * std) / mid
+    return flinttrade_native.scan_bollinger_width(_floats(closes), period, num_std)
 
 
 # ---------------------------------------------------------------------------
-# Condition evaluator
+# Condition evaluator (flinttrade_core::scan::evaluate)
 # ---------------------------------------------------------------------------
+
+
+def _columns(ohlcv: list[dict[str, Any]]) -> tuple[list[float], ...]:
+    """Each bar read with ``float()``: opens, highs, lows, closes, volumes.
+
+    Raises what ``float()`` or the bar's own lookup raises.
+    """
+    closes = [float(c["close"]) for c in ohlcv]
+    highs = [float(c["high"]) for c in ohlcv]
+    lows = [float(c["low"]) for c in ohlcv]
+    opens = [float(c["open"]) for c in ohlcv]
+    volumes = [float(c.get("volume", 0)) for c in ohlcv]
+    return opens, highs, lows, closes, volumes
+
+
+def _wire(condition: ScanCondition) -> tuple[Any, Any, Any, Any]:
+    return condition.indicator, condition.operator, condition.value, condition.params
 
 
 def _evaluate_single(
@@ -376,190 +366,16 @@ def _evaluate_single(
 
     Returns:
         True if the condition is satisfied for the most recent bar.
+
+    Raises:
+        Whatever reading a bar, a parameter or a figure raised.
     """
     if not ohlcv:
         return False
-
-    closes = np.array([float(c["close"]) for c in ohlcv], dtype=float)
-    highs = np.array([float(c["high"]) for c in ohlcv], dtype=float)
-    lows = np.array([float(c["low"]) for c in ohlcv], dtype=float)
-    opens = np.array([float(c["open"]) for c in ohlcv], dtype=float)
-    volumes = np.array([float(c.get("volume", 0)) for c in ohlcv], dtype=float)
-
-    ind = condition.indicator
-    op = condition.operator
-    val = condition.value
-    p = condition.params  # extra params
-
-    # ---- RSI ----
-    if ind == "rsi":
-        period = int(p.get("period", 14))
-        current = _rsi(closes, period=period)
-        if op == "above":
-            return current > float(val)  # type: ignore[arg-type]
-        if op == "below":
-            return current < float(val)  # type: ignore[arg-type]
-        if op == "between":
-            lo, hi = val  # type: ignore[misc]
-            return float(lo) <= current <= float(hi)
-
-    # ---- MACD crossover ----
-    elif ind == "macd_crossover":
-        fast = int(p.get("fast", 12))
-        slow = int(p.get("slow", 26))
-        signal = int(p.get("signal", 9))
-        m_now, s_now, m_prev, s_prev = _macd(closes, fast, slow, signal)
-        if op == "crosses_above":
-            return m_prev <= s_prev and m_now > s_now
-        if op == "crosses_below":
-            return m_prev >= s_prev and m_now < s_now
-        if op == "above":
-            return m_now > s_now
-        if op == "below":
-            return m_now < s_now
-
-    # ---- Volume spike ----
-    elif ind == "volume_spike":
-        avg_period = int(p.get("avg_period", 20))
-        if len(volumes) < avg_period + 1:
-            return False
-        avg_vol = float(np.mean(volumes[-(avg_period + 1):-1]))
-        if avg_vol == 0:
-            return False
-        multiplier = volumes[-1] / avg_vol
-        if op == "above":
-            return multiplier > float(val)  # type: ignore[arg-type]
-        if op == "below":
-            return multiplier < float(val)  # type: ignore[arg-type]
-        if op == "between":
-            lo, hi = val  # type: ignore[misc]
-            return float(lo) <= multiplier <= float(hi)
-
-    # ---- EMA cross ----
-    elif ind == "ema_cross":
-        fast_p = int(p.get("fast", 20))
-        slow_p = int(p.get("slow", 50))
-        fast_arr = _ema(closes, fast_p)
-        slow_arr = _ema(closes, slow_p)
-        if np.isnan(fast_arr[-1]) or np.isnan(slow_arr[-1]):
-            return False
-        if len(fast_arr) < 2 or np.isnan(fast_arr[-2]) or np.isnan(slow_arr[-2]):
-            return False
-        if op == "crosses_above":
-            return fast_arr[-2] <= slow_arr[-2] and fast_arr[-1] > slow_arr[-1]
-        if op == "crosses_below":
-            return fast_arr[-2] >= slow_arr[-2] and fast_arr[-1] < slow_arr[-1]
-        if op == "above":
-            return fast_arr[-1] > slow_arr[-1]
-        if op == "below":
-            return fast_arr[-1] < slow_arr[-1]
-
-    # ---- Price breakout ----
-    elif ind == "price_breakout":
-        n_days = int(p.get("days", 52))
-        if len(closes) < n_days + 1:
-            return False
-        window = closes[-(n_days + 1):-1]
-        current_close = closes[-1]
-        if op == "above":
-            return current_close > float(np.max(window))
-        if op == "below":
-            return current_close < float(np.min(window))
-
-    # ---- Bollinger squeeze ----
-    elif ind == "bb_squeeze":
-        period = int(p.get("period", 20))
-        squeeze_window = int(p.get("squeeze_window", 120))
-        width_now = _bollinger_width(closes, period)
-        if len(closes) < squeeze_window:
-            return False
-        widths_hist = np.array([
-            _bollinger_width(closes[:i], period)
-            for i in range(max(period, len(closes) - squeeze_window), len(closes))
-        ])
-        widths_hist = widths_hist[widths_hist > 0]
-        if len(widths_hist) == 0:
-            return False
-        min_width = float(np.min(widths_hist))
-        threshold = float(val) if not isinstance(val, (tuple, list)) else min_width * 1.05
-        if op in ("below", "crosses_below"):
-            return width_now <= threshold
-        if op in ("above", "crosses_above"):
-            return width_now >= threshold
-
-    # ---- Gap up ----
-    elif ind == "gap_up":
-        if len(closes) < 2:
-            return False
-        prev_close = closes[-2]
-        current_open = opens[-1]
-        if prev_close == 0:
-            return False
-        gap_pct = ((current_open - prev_close) / prev_close) * 100.0
-        if op == "above":
-            return gap_pct > float(val)  # type: ignore[arg-type]
-        if op == "between":
-            lo, hi = val  # type: ignore[misc]
-            return float(lo) <= gap_pct <= float(hi)
-
-    # ---- Gap down ----
-    elif ind == "gap_down":
-        if len(closes) < 2:
-            return False
-        prev_close = closes[-2]
-        current_open = opens[-1]
-        if prev_close == 0:
-            return False
-        gap_pct = ((prev_close - current_open) / prev_close) * 100.0
-        if op == "above":
-            return gap_pct > float(val)  # type: ignore[arg-type]
-        if op == "between":
-            lo, hi = val  # type: ignore[misc]
-            return float(lo) <= gap_pct <= float(hi)
-
-    # ---- ATR expansion ----
-    elif ind == "atr_expansion":
-        period = int(p.get("period", 14))
-        avg_period = int(p.get("avg_period", 20))
-        if len(closes) < period + avg_period + 1:
-            return False
-        current_atr = _atr(highs, lows, closes, period)
-        # ATR values over past avg_period bars (shift by 1 each bar)
-        atr_history = np.array([
-            _atr(highs[:i], lows[:i], closes[:i], period)
-            for i in range(
-                max(period + 1, len(closes) - avg_period),
-                len(closes),
-            )
-        ])
-        atr_history = atr_history[atr_history > 0]
-        if len(atr_history) == 0:
-            return False
-        avg_atr = float(np.mean(atr_history))
-        if avg_atr == 0:
-            return False
-        ratio = current_atr / avg_atr
-        if op == "above":
-            return ratio > float(val)  # type: ignore[arg-type]
-        if op == "below":
-            return ratio < float(val)  # type: ignore[arg-type]
-
-    # ---- Near support / resistance ----
-    elif ind in ("near_support", "near_resistance"):
-        # value is interpreted as the level price; params["pct"] is the band
-        level = float(val) if not isinstance(val, (tuple, list)) else float(val[0])  # type: ignore[index]
-        pct = float(p.get("pct", 1.0))
-        current_close = closes[-1]
-        if level == 0:
-            return False
-        distance_pct = abs(current_close - level) / level * 100.0
-        if op in ("below", "above"):
-            return distance_pct <= pct
-        if op == "between":
-            lo_pct, hi_pct = val  # type: ignore[misc]
-            return float(lo_pct) <= distance_pct <= float(hi_pct)
-
-    return False
+    (outcome,) = flinttrade_native.scan_evaluate([_wire(condition)], *_columns(ohlcv))
+    if isinstance(outcome, BaseException):
+        raise outcome
+    return outcome
 
 
 # ---------------------------------------------------------------------------
@@ -610,7 +426,7 @@ class MarketScanner:
             score descending then symbol ascending.
         """
         symbols = config.get_symbols()
-        results: list[ScanResult] = []
+        hits: list[tuple[str, float, float | None, float, list[str]]] = []
         now = datetime.now(UTC)
 
         for symbol in symbols:
@@ -631,20 +447,24 @@ class MarketScanner:
                 continue
 
             ltp = float(ohlcv[-1]["close"])
-            prev_close = float(ohlcv[-2]["close"]) if len(ohlcv) >= 2 else ltp
-            change_pct = ((ltp - prev_close) / prev_close * 100.0) if prev_close != 0 else 0.0
+            prev_close = float(ohlcv[-2]["close"]) if len(ohlcv) >= 2 else None
+            hits.append((symbol, ltp, prev_close, score, matched_names))
 
-            results.append(ScanResult(
-                symbol=symbol,
+        # Rounding (ltp and change to 2 places, score to 4) and the order
+        # (score descending, then symbol) come from the Rust core.
+        ranked = flinttrade_native.scan_rank([hit[:4] for hit in hits])
+        results = [
+            ScanResult(
+                symbol=hits[i][0],
                 exchange=self._exchange,
-                ltp=round(ltp, 2),
-                change_pct=round(change_pct, 2),
-                matched_conditions=matched_names,
+                ltp=ltp,
+                change_pct=change_pct,
+                matched_conditions=hits[i][4],
                 scan_time=now,
-                score=round(score, 4),
-            ))
-
-        results.sort(key=lambda r: (-r.score, r.symbol))
+                score=score,
+            )
+            for i, ltp, change_pct, score in ranked
+        ]
         logger.info(
             "Scan '%s' completed: %d/%d symbols matched",
             config.name, len(results), len(symbols),
@@ -671,16 +491,26 @@ class MarketScanner:
         if not conditions:
             return False, [], 0.0
 
-        matched_names: list[str] = []
-        for cond in conditions:
-            try:
-                if _evaluate_single(cond, ohlcv):
-                    matched_names.append(cond.label)
-            except Exception as exc:
+        try:
+            columns = _columns(ohlcv) if ohlcv else ([], [], [], [], [])
+        except Exception as exc:
+            # Every condition reads the bars first, so every one fails.
+            for cond in conditions:
                 logger.debug("Condition evaluation error (%s): %s", cond.label, exc)
+            outcomes: list[Any] = [False] * len(conditions)
+        else:
+            outcomes = flinttrade_native.scan_evaluate([_wire(c) for c in conditions], *columns)
 
-        score = len(matched_names) / len(conditions)
-        all_matched = len(matched_names) == len(conditions)
+        held: list[bool] = []
+        for cond, outcome in zip(conditions, outcomes, strict=True):
+            if isinstance(outcome, BaseException):
+                logger.debug("Condition evaluation error (%s): %s", cond.label, outcome)
+                held.append(False)
+            else:
+                held.append(bool(outcome))
+
+        all_matched, positions, score = flinttrade_native.scan_combine(held)
+        matched_names = [conditions[i].label for i in positions]
         return all_matched, matched_names, score
 
 

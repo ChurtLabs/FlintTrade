@@ -1,3 +1,7 @@
+/**
+ * FROZEN: this tab takes fixes only. It is cut, not moved: the Studio
+ * replaces AI in Phase 8. See docs/desk-journal.md.
+ */
 import { useState, useMemo } from "react";
 import { Brain, AlertCircle, Loader2 } from "lucide-react";
 import { computeAnalytics } from "@/lib/journalAnalytics";

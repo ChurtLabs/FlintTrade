@@ -1,0 +1,47 @@
+{
+  "body": {
+    "data": {
+      "connected": false,
+      "dropped_tick_count": 20,
+      "enabled": false,
+      "future_source_timestamp_rejections": 0,
+      "hint": "Native tick capture is unavailable until a native source is supported.",
+      "invalid_source_timestamp_rejections": 3,
+      "pending_tick_count": 340,
+      "persisted_tick_count": 147900,
+      "running": false,
+      "stale_source_timestamp_rejections": 12,
+      "tick_count": 148260,
+      "watchlist": {
+        "depth": [
+          {
+            "exchange": "BFO",
+            "symbol": "SENSEX26DECFUT"
+          }
+        ],
+        "ltp": [
+          {
+            "exchange": "NSE",
+            "symbol": "NIFTY"
+          },
+          {
+            "exchange": "NSE",
+            "symbol": "BANKNIFTY"
+          }
+        ],
+        "quote": [
+          {
+            "exchange": "NFO",
+            "symbol": "NIFTY26DECFUT"
+          },
+          {
+            "exchange": "NSE",
+            "symbol": "NIFTY"
+          }
+        ]
+      }
+    },
+    "status": "success"
+  },
+  "status": 200
+}

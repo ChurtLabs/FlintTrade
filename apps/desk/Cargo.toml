@@ -14,6 +14,11 @@ publish = false
 [workspace.dependencies]
 flinttrade-core = { path = "../../crates/core" }
 flinttrade-view = { path = "../../crates/view" }
+# The managed Unsloth Studio: its pin, install plan, watchdog and owner
+# routes, as data. The desk brings the processes and the loopback HTTP.
+flinttrade-studio = { path = "../../crates/studio" }
+# The notice history (notices.db) only: no DuckDB and no command line.
+flinttrade-store = { path = "../../crates/store", default-features = false }
 flinttrade-ui = { path = "ui" }
 gpui-kit = "0.13.0"
 # The same pins as the root workspace, so the shared crates build the same.
