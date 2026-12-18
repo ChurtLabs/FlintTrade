@@ -1,5 +1,0 @@
-# GPUI Kit 0.13 needs Rust 1.100. The main workspace uses the same 1.100.1.
-[toolchain]
-channel = "1.100.1"
-components = ["rustfmt", "clippy"]
-profile = "minimal"
