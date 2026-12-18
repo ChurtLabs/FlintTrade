@@ -12,6 +12,12 @@ on:
       - deny.toml
       - .github/workflows/desk-spike.yml
   workflow_dispatch:
+    inputs:
+      trial:
+        description: "NSH trial jobs to run on spike/nsh-trial"
+        type: choice
+        default: all
+        options: [all, windows]
 
 concurrency:
   group: desk-spike-${{ github.ref }}
@@ -151,7 +157,8 @@ jobs:
       - name: Run both against the tape
         shell: pwsh
         run: |
-          $nsh = Get-ChildItem "$env:RUNNER_TEMP/nsh-out" -Recurse -Filter *.exe | Select-Object -First 1
+          # The app itself, not the `-setup.exe` installer beside it.
+          $nsh = Get-ChildItem "$env:RUNNER_TEMP/nsh-out" -Recurse -Filter *.exe | Where-Object { $_.Name -notlike "*-setup.exe" } | Select-Object -First 1
           spikes/nsh-trial/bench/run-windows.ps1 -Name gpui-chain-windows -Exe spikes/nsh-trial/gpui-chain/target/release/nsh-trial-gpui-chain.exe
           spikes/nsh-trial/bench/run-windows.ps1 -Name nsh-chain-windows -Exe $nsh.FullName -Env @{ NSH_FPS = "1"; RUST_LOG = "nsh::fps=info,nsh::startup=info,js=info" } -AppLog "$env:APPDATA\in.flinttrade.trial.nsh-chain\logs\app.log"
       - name: Sum up
@@ -170,7 +177,7 @@ jobs:
           retention-days: 14
 
   nsh-trial-android:
-    if: github.event_name == 'workflow_dispatch' && github.ref_name == 'spike/nsh-trial'
+    if: github.event_name == 'workflow_dispatch' && github.ref_name == 'spike/nsh-trial' && inputs.trial != 'windows'
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     env:
@@ -228,7 +235,7 @@ jobs:
           retention-days: 14
 
   nsh-trial-ios:
-    if: github.event_name == 'workflow_dispatch' && github.ref_name == 'spike/nsh-trial'
+    if: github.event_name == 'workflow_dispatch' && github.ref_name == 'spike/nsh-trial' && inputs.trial != 'windows'
     runs-on: macos-latest
     timeout-minutes: 120
     env:
