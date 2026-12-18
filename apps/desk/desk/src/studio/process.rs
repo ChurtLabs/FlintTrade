@@ -58,9 +58,7 @@ impl StudioChild {
             .stdin(Stdio::null())
             .stdout(Stdio::from(out))
             .stderr(Stdio::from(err));
-        if let Some(home) = command.program.parent().and_then(Path::parent) {
-            cmd.current_dir(home);
-        }
+        cmd.current_dir(&command.cwd);
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt as _;
@@ -217,6 +215,7 @@ mod tests {
             program: "sh".into(),
             args: vec!["-c".to_owned(), "echo started; sleep 30".to_owned()],
             env: vec![("UNSLOTH_STUDIO_HOME", dir.to_string_lossy().into_owned())],
+            cwd: dir.clone(),
         };
         let mut child = StudioChild::spawn(&command, &log).expect("spawn");
         assert!(!child.exited());

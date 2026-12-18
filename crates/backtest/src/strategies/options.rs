@@ -13,6 +13,10 @@
 //! the core refuses (docs/RUST.md, "The tick engine").  Implied volatility
 //! must be supplied by the caller as implied volatility in the bar data.
 //!
+//! The Greeks are option maths on doubles. Premiums, fills, commissions, P&L
+//! and equity are exact decimals ([`crate::money`]): each bar's spot and
+//! premiums are read through their shortest decimal text.
+//!
 //! # Example
 //! ```python
 //! from tick_engine import OptionsStrategy, OptionsConfig, OptionStrategyType
@@ -31,8 +35,10 @@
 //! result = strat.run(spot_bars, call_bars, put_bars, entries, exits, 100_000.0)
 //! ```
 
+use flinttrade_core::Decimal;
 use flinttrade_core::options::black_scholes::BlackScholes;
 use flinttrade_core::options::{self as core_options, OptionKind, RiskFreeRate};
+use flinttrade_core::orders::tick::{TickRounding, round_to_tick};
 use time::Date;
 
 use crate::errors::EngineError;
@@ -40,6 +46,7 @@ use crate::metrics::{
     avg_win_loss_ratio, max_consecutive_streaks, max_drawdown_frac, omega_ratio, payoff_ratio,
     recovery_factor, sharpe_ratio, sortino_ratio, sqn,
 };
+use crate::money;
 use crate::types::{BacktestResult, Signal, Tick};
 
 use super::pairs::Strategy;
@@ -166,14 +173,14 @@ pub struct OptionsConfig {
     pub strategy_type: OptionStrategyType,
     /// Units per contract (e.g. 50 for NIFTY).
     pub lot_size: usize,
-    /// Strike spacing (e.g. 50.0 for NIFTY).
-    pub strike_interval: f64,
+    /// Strike spacing (e.g. 50 for NIFTY).
+    pub strike_interval: Decimal,
     /// True = sell premium; false = buy premium.
     pub short: bool,
     /// Flat commission per leg per trade in INR.
-    pub commission: f64,
+    pub commission: Decimal,
     /// One-way slippage fraction.
-    pub slippage_pct: f64,
+    pub slippage_pct: Decimal,
     /// Annual risk-free rate (e.g. 0.065).
     pub risk_free_rate: f64,
 }
@@ -183,10 +190,10 @@ impl Default for OptionsConfig {
         Self {
             strategy_type: OptionStrategyType::Straddle,
             lot_size: 50,
-            strike_interval: 50.0,
+            strike_interval: Decimal::from(50),
             short: true,
-            commission: 40.0,
-            slippage_pct: 0.001,
+            commission: Decimal::from(40),
+            slippage_pct: Decimal::new(1, 3),
             risk_free_rate: 0.065,
         }
     }
@@ -197,10 +204,10 @@ impl OptionsConfig {
     pub fn new(
         strategy_type: OptionStrategyType,
         lot_size: usize,
-        strike_interval: f64,
+        strike_interval: Decimal,
         short: bool,
-        commission: f64,
-        slippage_pct: f64,
+        commission: Decimal,
+        slippage_pct: Decimal,
         risk_free_rate: f64,
     ) -> Self {
         Self {
@@ -221,15 +228,15 @@ impl OptionsConfig {
 
 #[derive(Debug, Clone)]
 struct OptionPosition {
-    entry_call_premium: f64,
-    entry_put_premium: f64,
+    entry_call_premium: Decimal,
+    entry_put_premium: Decimal,
     #[allow(dead_code)]
-    call_strike: f64,
+    call_strike: Decimal,
     #[allow(dead_code)]
-    put_strike: f64,
+    put_strike: Decimal,
     #[allow(dead_code)]
     entry_time: i64,
-    lots: f64,
+    lots: Decimal,
 }
 
 // ---------------------------------------------------------------------------
@@ -263,6 +270,9 @@ impl OptionsStrategy {
     ///     entries:    Boolean list aligned with bars (true = enter at this bar).
     ///     exits:      Boolean list aligned with bars (true = exit at this bar).
     ///     initial_capital: Starting capital in INR.
+    ///
+    /// The spot close and the premiums are read through their shortest
+    /// decimal text; the volatility and the years to expiry stay doubles.
     pub fn run(
         &mut self,
         spot_bars: Vec<[f64; 6]>,
@@ -270,7 +280,7 @@ impl OptionsStrategy {
         put_bars: Vec<[f64; 6]>,
         entries: Vec<bool>,
         exits: Vec<bool>,
-        initial_capital: f64,
+        initial_capital: Decimal,
     ) -> Result<BacktestResult, EngineError> {
         let n = spot_bars.len();
         if call_bars.len() != n || put_bars.len() != n || entries.len() != n || exits.len() != n {
@@ -281,12 +291,22 @@ impl OptionsStrategy {
         if n == 0 {
             return Err(EngineError::invalid_input("bar arrays cannot be empty"));
         }
+        let read = |bars: &[[f64; 6]], column: usize, what: &str| {
+            bars.iter()
+                .enumerate()
+                .map(|(i, bar)| money::read(bar[column], || format!("{what}[{i}]")))
+                .collect::<Result<Vec<Decimal>, EngineError>>()
+        };
+        let spots = read(&spot_bars, 4, "spot_bars close")?;
+        let call_premiums = read(&call_bars, 1, "call_bars premium")?;
+        let put_premiums = read(&put_bars, 1, "put_bars premium")?;
+        let lot_size = Decimal::from(self.config.lot_size);
 
         let mut capital = initial_capital;
         let mut equity_curve = Vec::with_capacity(n + 1);
         equity_curve.push(capital);
 
-        let mut trade_pnls: Vec<f64> = Vec::new();
+        let mut trade_pnls: Vec<Decimal> = Vec::new();
         let mut trade_returns: Vec<f64> = Vec::new();
 
         self.position = None;
@@ -295,28 +315,34 @@ impl OptionsStrategy {
         // For a long  position: P&L = exit_premium  - entry_premium (profit from rise)
         // sign_pnl = +1 for short (entry - exit), -1 for long (entry - exit reversed)
         // The formula: pnl = sign_pnl * (entry - exit) * lots * lot_size
-        let sign_pnl = if self.config.short { 1.0_f64 } else { -1.0 };
+        let sign_pnl = if self.config.short {
+            Decimal::ONE
+        } else {
+            Decimal::NEGATIVE_ONE
+        };
+        let return_on = |pnl: Decimal| money::ratio(pnl, initial_capital);
 
         for i in 0..n {
-            let spot = spot_bars[i][4]; // close
-            let call_prem = call_bars[i][1];
-            let put_prem = put_bars[i][1];
+            let spot = spots[i];
+            let call_prem = call_premiums[i];
+            let put_prem = put_premiums[i];
             let call_implied_volatility = call_bars[i][2];
             let dte = call_bars[i][3]; // time to expiry in years
             let put_implied_volatility = put_bars[i][2];
 
             // Compute Greeks for monitoring (not used in simple P&L simulation)
+            let spot_f64 = money::to_f64(spot);
             let call_greeks = black_scholes_greeks(
-                spot,
-                self.call_strike(spot),
+                spot_f64,
+                money::to_f64(self.call_strike(spot, i)?),
                 self.config.risk_free_rate,
                 call_implied_volatility,
                 dte,
                 true,
             );
             let put_greeks = black_scholes_greeks(
-                spot,
-                self.put_strike(spot),
+                spot_f64,
+                money::to_f64(self.put_strike(spot, i)?),
                 self.config.risk_free_rate,
                 put_implied_volatility,
                 dte,
@@ -328,66 +354,54 @@ impl OptionsStrategy {
             if exits[i]
                 && let Some(ref pos) = self.position.take()
             {
-                let lots = pos.lots;
-                let lot_size = self.config.lot_size as f64;
-
-                let call_exit = self.exit_price(call_prem, true);
-                let put_exit = self.exit_price(put_prem, false);
-
-                let call_pnl = sign_pnl * (pos.entry_call_premium - call_exit) * lots * lot_size;
-                let put_pnl = sign_pnl * (pos.entry_put_premium - put_exit) * lots * lot_size;
-                let pnl = call_pnl + put_pnl - self.config.commission * 2.0 * lots;
-
-                capital += pnl;
-                let ret = pnl / initial_capital;
+                let call_exit = self.exit_price(call_prem, i)?;
+                let put_exit = self.exit_price(put_prem, i)?;
+                let pnl = self.realised(pos, call_exit, put_exit, sign_pnl, lot_size, i)?;
+                capital = money::add(capital, pnl).ok_or_else(|| overflow(i))?;
                 trade_pnls.push(pnl);
-                trade_returns.push(ret);
+                trade_returns.push(return_on(pnl));
             }
 
             // Check entry
             if entries[i] && self.position.is_none() {
-                let lots = 1.0;
-                capital -= self.config.commission * 2.0 * lots;
+                let lots = Decimal::ONE;
+                capital =
+                    money::sub(capital, self.commissions(lots, i)?).ok_or_else(|| overflow(i))?;
 
                 self.position = Some(OptionPosition {
-                    entry_call_premium: self.entry_price(call_prem, true),
-                    entry_put_premium: self.entry_price(put_prem, false),
-                    call_strike: self.call_strike(spot),
-                    put_strike: self.put_strike(spot),
+                    entry_call_premium: self.entry_price(call_prem, i)?,
+                    entry_put_premium: self.entry_price(put_prem, i)?,
+                    call_strike: self.call_strike(spot, i)?,
+                    put_strike: self.put_strike(spot, i)?,
                     entry_time: spot_bars[i][0] as i64,
                     lots,
                 });
             }
 
             // Mark-to-market equity
-            let unrealised = if let Some(ref pos) = self.position {
-                let lot_size = self.config.lot_size as f64;
-                sign_pnl * (pos.entry_call_premium - call_prem) * pos.lots * lot_size
-                    + sign_pnl * (pos.entry_put_premium - put_prem) * pos.lots * lot_size
-            } else {
-                0.0
+            let unrealised = match self.position {
+                Some(ref pos) => marked(pos, call_prem, put_prem, sign_pnl, lot_size)
+                    .ok_or_else(|| overflow(i))?,
+                None => Decimal::ZERO,
             };
-            equity_curve.push(capital + unrealised);
+            equity_curve.push(money::add(capital, unrealised).ok_or_else(|| overflow(i))?);
         }
 
         // Force-close at end
         if let Some(pos) = self.position.take() {
             let last = n - 1;
-            let lot_size = self.config.lot_size as f64;
-            let call_exit = self.exit_price(call_bars[last][1], true);
-            let put_exit = self.exit_price(put_bars[last][1], false);
-            let pnl = sign_pnl * (pos.entry_call_premium - call_exit) * pos.lots * lot_size
-                + sign_pnl * (pos.entry_put_premium - put_exit) * pos.lots * lot_size
-                - self.config.commission * 2.0 * pos.lots;
-            capital += pnl;
+            let call_exit = self.exit_price(call_premiums[last], last)?;
+            let put_exit = self.exit_price(put_premiums[last], last)?;
+            let pnl = self.realised(&pos, call_exit, put_exit, sign_pnl, lot_size, last)?;
+            capital = money::add(capital, pnl).ok_or_else(|| overflow(last))?;
             trade_pnls.push(pnl);
-            trade_returns.push(pnl / initial_capital);
+            trade_returns.push(return_on(pnl));
         }
         equity_curve.push(capital);
 
-        let total_pnl = capital - initial_capital;
+        let total_pnl = money::sub(capital, initial_capital).ok_or_else(|| overflow(n - 1))?;
         let total_trades = trade_pnls.len();
-        let win_count = trade_pnls.iter().filter(|&&p| p > 0.0).count();
+        let win_count = trade_pnls.iter().filter(|p| **p > Decimal::ZERO).count();
         let win_rate = if total_trades > 0 {
             win_count as f64 / total_trades as f64
         } else {
@@ -408,11 +422,37 @@ impl OptionsStrategy {
             omega_ratio: omega_ratio(&trade_returns),
             sqn: sqn(&trade_returns),
             payoff_ratio: payoff_ratio(&trade_returns),
-            recovery_factor: recovery_factor(total_pnl, max_dd * initial_capital),
+            recovery_factor: recovery_factor(
+                money::to_f64(total_pnl),
+                max_dd * money::to_f64(initial_capital),
+            ),
             max_consecutive_wins: mcw,
             max_consecutive_losses: mcl,
             avg_win_loss_ratio: avg_win_loss_ratio(&trade_pnls),
         })
+    }
+
+    /// The commission on both legs for `lots` lots.
+    fn commissions(&self, lots: Decimal, bar: usize) -> Result<Decimal, EngineError> {
+        money::mul(self.config.commission, Decimal::TWO)
+            .and_then(|both| money::mul(both, lots))
+            .ok_or_else(|| overflow(bar))
+    }
+
+    /// A closed position's P&L at these exit premiums, less both legs'
+    /// commission.
+    fn realised(
+        &self,
+        pos: &OptionPosition,
+        call_exit: Decimal,
+        put_exit: Decimal,
+        sign_pnl: Decimal,
+        lot_size: Decimal,
+        bar: usize,
+    ) -> Result<Decimal, EngineError> {
+        let gross =
+            marked(pos, call_exit, put_exit, sign_pnl, lot_size).ok_or_else(|| overflow(bar))?;
+        money::sub(gross, self.commissions(pos.lots, bar)?).ok_or_else(|| overflow(bar))
     }
 
     /// The strategy's configuration.
@@ -420,44 +460,87 @@ impl OptionsStrategy {
         &self.config
     }
 
-    /// ATM strike rounded to the nearest interval.
-    fn atm_strike(&self, spot: f64) -> f64 {
-        (spot / self.config.strike_interval).round() * self.config.strike_interval
+    /// ATM strike: the spot rounded to the nearest interval, a spot exactly
+    /// halfway going away from zero.
+    fn atm_strike(&self, spot: Decimal, bar: usize) -> Result<Decimal, EngineError> {
+        round_to_tick(spot, self.config.strike_interval, TickRounding::Nearest).map_err(|_| {
+            EngineError::invalid_input(format!(
+                "strike_interval must be positive and fit the spot at bar {bar}"
+            ))
+        })
     }
 
-    fn call_strike(&self, spot: f64) -> f64 {
+    fn call_strike(&self, spot: Decimal, bar: usize) -> Result<Decimal, EngineError> {
+        let atm = self.atm_strike(spot, bar)?;
         match self.config.strategy_type {
-            OptionStrategyType::Straddle => self.atm_strike(spot),
+            OptionStrategyType::Straddle => Ok(atm),
             // Strangle: call is one interval OTM
-            OptionStrategyType::Strangle => self.atm_strike(spot) + self.config.strike_interval,
+            OptionStrategyType::Strangle => {
+                money::add(atm, self.config.strike_interval).ok_or_else(|| overflow(bar))
+            }
         }
     }
 
-    fn put_strike(&self, spot: f64) -> f64 {
+    fn put_strike(&self, spot: Decimal, bar: usize) -> Result<Decimal, EngineError> {
+        let atm = self.atm_strike(spot, bar)?;
         match self.config.strategy_type {
-            OptionStrategyType::Straddle => self.atm_strike(spot),
+            OptionStrategyType::Straddle => Ok(atm),
             // Strangle: put is one interval OTM
-            OptionStrategyType::Strangle => self.atm_strike(spot) - self.config.strike_interval,
+            OptionStrategyType::Strangle => {
+                money::sub(atm, self.config.strike_interval).ok_or_else(|| overflow(bar))
+            }
         }
     }
 
-    fn entry_price(&self, premium: f64, _is_call: bool) -> f64 {
-        // Short entries sell at bid; long entries buy at ask.
-        if self.config.short {
-            premium * (1.0 - self.config.slippage_pct) // we receive bid
+    /// The premium moved by the slippage against the trader.
+    fn slipped(&self, premium: Decimal, up: bool, bar: usize) -> Result<Decimal, EngineError> {
+        let factor = if up {
+            money::add(Decimal::ONE, self.config.slippage_pct)
         } else {
-            premium * (1.0 + self.config.slippage_pct) // we pay ask
-        }
+            money::sub(Decimal::ONE, self.config.slippage_pct)
+        };
+        factor
+            .and_then(|factor| money::mul(premium, factor))
+            .ok_or_else(|| overflow(bar))
     }
 
-    fn exit_price(&self, premium: f64, _is_call: bool) -> f64 {
-        // On exit, direction reverses
-        if self.config.short {
-            premium * (1.0 + self.config.slippage_pct) // buy back at ask
-        } else {
-            premium * (1.0 - self.config.slippage_pct)
-        }
+    fn entry_price(&self, premium: Decimal, bar: usize) -> Result<Decimal, EngineError> {
+        // Short entries sell at bid (we receive less); long entries buy at
+        // ask (we pay more).
+        self.slipped(premium, !self.config.short, bar)
     }
+
+    fn exit_price(&self, premium: Decimal, bar: usize) -> Result<Decimal, EngineError> {
+        // On exit, direction reverses: a short buys back at ask.
+        self.slipped(premium, self.config.short, bar)
+    }
+}
+
+/// The position's P&L with both legs at these premiums, before commission.
+fn marked(
+    pos: &OptionPosition,
+    call_premium: Decimal,
+    put_premium: Decimal,
+    sign_pnl: Decimal,
+    lot_size: Decimal,
+) -> Option<Decimal> {
+    let leg = |entry: Decimal, now: Decimal| {
+        money::mul(
+            money::mul(money::mul(sign_pnl, money::sub(entry, now)?)?, pos.lots)?,
+            lot_size,
+        )
+    };
+    money::add(
+        leg(pos.entry_call_premium, call_premium)?,
+        leg(pos.entry_put_premium, put_premium)?,
+    )
+}
+
+/// The first bar whose money arithmetic does not fit a decimal.
+fn overflow(bar: usize) -> EngineError {
+    EngineError::invalid_input(format!(
+        "money arithmetic does not fit a decimal at bar {bar}"
+    ))
 }
 
 impl Strategy for OptionsStrategy {
@@ -572,17 +655,36 @@ mod tests {
         exits[20] = true;
 
         let result = strat
-            .run(spot, call, put, entries, exits, 100_000.0)
+            .run(spot, call, put, entries, exits, Decimal::from(100_000))
             .unwrap();
         assert_eq!(result.strategy_name, "NIFTY_STRADDLE");
-        assert!(result.total_trades >= 1);
+        assert_eq!(result.total_trades, 1);
+        // Sold at 195 and 197.5 less 0.1% slippage, bought back at 180 and
+        // 190 plus 0.1%, 50 units, 40 a leg on the way in and out:
+        // (194.805 - 180.18 + 197.3025 - 190.19) × 50 - 160.
+        assert_eq!(result.total_pnl, "926.8750".parse::<Decimal>().unwrap());
+        assert_eq!(
+            result.equity_curve.last().copied(),
+            Some(Decimal::from(100_000) + result.total_pnl)
+        );
     }
 
     #[test]
     fn test_atm_strike_rounding() {
         let cfg = OptionsConfig::default(); // strike_interval = 50
         let strat = OptionsStrategy::new("X".to_string(), cfg);
-        assert_eq!(strat.atm_strike(19834.0), 19850.0);
-        assert_eq!(strat.atm_strike(19810.0), 19800.0);
+        assert_eq!(
+            strat.atm_strike(Decimal::from(19834), 0).unwrap(),
+            Decimal::from(19850)
+        );
+        assert_eq!(
+            strat.atm_strike(Decimal::from(19810), 0).unwrap(),
+            Decimal::from(19800)
+        );
+        // Halfway goes away from zero, as f64::round did.
+        assert_eq!(
+            strat.atm_strike(Decimal::from(19825), 0).unwrap(),
+            Decimal::from(19850)
+        );
     }
 }

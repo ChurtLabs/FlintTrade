@@ -114,13 +114,13 @@ pub struct ProvisionProcess {
 
 impl Provision for ProvisionProcess {
     fn provision(&mut self, home: &Path) -> Result<(), ()> {
-        let command = owner::provision_command(home);
+        let command = owner::provision_command(home, super::install::this_system());
         let out = open_log(&self.log).map_err(drop)?;
         let err = out.try_clone().map_err(drop)?;
         let status = Command::new(&command.program)
             .args(&command.args)
             .envs(command.env.iter().map(|(k, v)| (*k, v.as_str())))
-            .current_dir(home)
+            .current_dir(&command.cwd)
             .stdin(Stdio::null())
             .stdout(Stdio::from(out))
             .stderr(Stdio::from(err))

@@ -22,10 +22,37 @@ pub const UNSLOTH_COMMIT: &str = "3e7898659344873423a9a09438c80d51bc056655";
 /// The Unsloth release at [`UNSLOTH_COMMIT`].
 pub const UNSLOTH_VERSION: &str = "2026.10.2";
 
+/// The unsloth-zoo commit, as a literal, so [`UNSLOTH_ZOO_REQUIREMENT`] can
+/// be built from it at compile time.
+macro_rules! zoo_commit {
+    () => {
+        "c43ec61ab74872a82fd4ba1565877de82d4c7128"
+    };
+}
+
 /// The unsloth-zoo commit installed with it: the last one on unsloth-zoo's
-/// main before [`UNSLOTH_COMMIT`]. The pinned installer takes it through
-/// `UNSLOTH_ZOO_REF`; without that it would install unsloth-zoo's main.
-pub const UNSLOTH_ZOO_COMMIT: &str = "c43ec61ab74872a82fd4ba1565877de82d4c7128";
+/// main before [`UNSLOTH_COMMIT`]. The pinned `install.sh` takes it through
+/// `UNSLOTH_ZOO_REF`; without that it would install unsloth-zoo's main. The
+/// pinned `install.ps1` does not read `UNSLOTH_ZOO_REF`, so on Windows the
+/// plan steers it with [`UNSLOTH_ZOO_REQUIREMENT`] as a uv override and then
+/// installs this commit itself (see [`crate::install`]).
+pub const UNSLOTH_ZOO_COMMIT: &str = zoo_commit!();
+pub(crate) use zoo_commit;
+
+/// [`UNSLOTH_ZOO_REQUIREMENT`], as a literal for `concat!`.
+macro_rules! zoo_requirement {
+    () => {
+        concat!(
+            "unsloth-zoo @ git+https://github.com/unslothai/unsloth-zoo@",
+            $crate::pin::zoo_commit!()
+        )
+    };
+}
+pub(crate) use zoo_requirement;
+
+/// unsloth-zoo at [`UNSLOTH_ZOO_COMMIT`], as a requirement: the same git URL
+/// the pinned installers overlay, with the commit after `@`.
+pub const UNSLOTH_ZOO_REQUIREMENT: &str = zoo_requirement!();
 
 /// The Diffusers main commit the pinned installer puts over the Diffusers
 /// release (`studio/backend/requirements/diffusers-main.txt` at
@@ -60,6 +87,16 @@ mod tests {
         assert!(!is_commit_id("main"));
         assert!(!is_commit_id("3E7898659344873423A9A09438C80D51BC056655"));
         assert!(!is_commit_id(&UNSLOTH_COMMIT[..39]));
+    }
+
+    #[test]
+    fn the_zoo_requirement_names_the_pinned_commit() {
+        assert_eq!(
+            UNSLOTH_ZOO_REQUIREMENT,
+            format!(
+                "unsloth-zoo @ git+https://github.com/unslothai/unsloth-zoo@{UNSLOTH_ZOO_COMMIT}"
+            )
+        );
     }
 
     #[test]

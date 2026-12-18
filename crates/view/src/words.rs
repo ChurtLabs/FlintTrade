@@ -3585,13 +3585,17 @@ pub mod studio {
         "Reinstalling every package from FlintTrade's lock, with its hashes checked";
     /// Comparing the installed packages with the lock.
     pub const STEP_CHECK_LOCK: &str = "Checking the installed packages against FlintTrade's lock";
+    /// Installing unsloth-zoo at the pinned version (Windows).
+    pub const STEP_PIN_ZOO: &str = "Installing unsloth-zoo at the pinned version";
+    /// Checking the environment's Python.
+    pub const STEP_CHECK_PYTHON: &str = "Checking Studio's Python version";
     /// Under a running step.
     pub const INSTALLING_DETAIL: &str = "The install log shows its progress.";
 
     // Why an install stopped.
-    /// Windows.
-    pub const REFUSED_WINDOWS: &str = "Not on Windows yet: Unsloth's Windows installer cannot \
-        be held to the pinned version";
+    /// Windows on a processor other than x86-64.
+    pub const REFUSED_WINDOWS_ARM: &str = "Not on this Windows yet: FlintTrade installs Studio \
+        on Windows only on x86-64 (Intel or AMD) processors";
     /// A folder that is not a full path.
     pub const REFUSED_FOLDER: &str = "The FlintTrade folder is not a full path";
     /// A program could not start.
@@ -3600,6 +3604,9 @@ pub mod studio {
     pub const STEP_FAILED: &str = "The install stopped at a step";
     /// The checkout is another version.
     pub const WRONG_COMMIT: &str = "The downloaded source is not the pinned version";
+    /// Studio's Python is another version than the lock's.
+    pub const WRONG_PYTHON: &str =
+        "Studio's Python is not the version FlintTrade's lock is for (3.13)";
     /// The installed packages are not the lock's.
     pub const LOCK_MISMATCH: &str = "The installed packages differ from FlintTrade's lock";
     /// Under an install fault.
@@ -6601,11 +6608,14 @@ mod tests {
             s::STEP_INSTALL,
             s::STEP_HASH_INSTALL,
             s::STEP_CHECK_LOCK,
-            s::REFUSED_WINDOWS,
+            s::STEP_PIN_ZOO,
+            s::STEP_CHECK_PYTHON,
+            s::REFUSED_WINDOWS_ARM,
             s::REFUSED_FOLDER,
             s::COULD_NOT_START,
             s::STEP_FAILED,
             s::WRONG_COMMIT,
+            s::WRONG_PYTHON,
             s::LOCK_MISMATCH,
             s::PACKAGES,
             s::PACKAGES_LOCKED,
