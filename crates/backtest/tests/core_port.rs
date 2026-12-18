@@ -16,7 +16,8 @@ use flinttrade_backtest::session::{SessionConfig, SessionTracker, nse_cash_phase
 use flinttrade_backtest::strategies::options::{
     OptionStrategyType, OptionsConfig, OptionsStrategy,
 };
-use flinttrade_backtest::{TickSimulator, black_scholes_greeks, nse_cash_phase_on};
+use flinttrade_backtest::{TickSimulator, black_scholes_greeks, money, nse_cash_phase_on};
+use flinttrade_core::Decimal;
 use flinttrade_core::indicators::Ema;
 use serde_json::Value;
 
@@ -61,6 +62,29 @@ fn plain(value: &Value) -> f64 {
 /// Exactly the same float: the same bits, or NaN for NaN.
 fn same(a: f64, b: f64) -> bool {
     a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan())
+}
+
+/// How far exact decimal money may sit from a float the copy computed:
+/// the copy rounded every product and sum to a double, so its figures carry
+/// that rounding, and the decimals do not. The largest gap in these runs is
+/// about 1.5e-10 rupees; a millionth of a paisa (1e-8 rupees) is well above
+/// that and far below any money that matters. Register:
+/// `tick-engine-decimal-money`.
+const MONEY_TOLERANCE: f64 = 1e-8;
+
+/// How far a ratio (a return statistic or a drawdown fraction) may move now
+/// that it is worked from exact money rather than rounded doubles: the
+/// largest relative gap in these runs is about 3e-13.
+const RATIO_RELATIVE: f64 = 1e-11;
+
+/// Exact money within [`MONEY_TOLERANCE`] of the copy's float.
+fn near_money(new: Decimal, old: f64) -> bool {
+    (money::to_f64(new) - old).abs() <= MONEY_TOLERANCE
+}
+
+/// A ratio within [`RATIO_RELATIVE`] of the copy's, or NaN for NaN.
+fn near_ratio(new: f64, old: f64) -> bool {
+    same(new, old) || (new - old).abs() <= RATIO_RELATIVE * old.abs().max(1.0)
 }
 
 fn minutes(value: &Value) -> u32 {
@@ -363,7 +387,15 @@ fn options_strategy_runs_are_unchanged() {
             (OptionStrategyType::Strangle, false),
         ])
     {
-        let config = OptionsConfig::new(kind, 50, 50.0, short, 40.0, 0.001, 0.065);
+        let config = OptionsConfig::new(
+            kind,
+            50,
+            Decimal::from(50),
+            short,
+            Decimal::from(40),
+            Decimal::new(1, 3),
+            0.065,
+        );
         let mut strat = OptionsStrategy::new("golden".to_string(), config);
         let n = 60;
         let spot: Vec<[f64; 6]> = (0..n)
@@ -399,9 +431,12 @@ fn options_strategy_runs_are_unchanged() {
         let entries: Vec<bool> = (0..n).map(|i| i % 15 == 3).collect();
         let exits: Vec<bool> = (0..n).map(|i| i % 15 == 11).collect();
         let result = strat
-            .run(spot, call, put, entries, exits, 100_000.0)
+            .run(spot, call, put, entries, exits, Decimal::from(100_000))
             .expect("options run");
-        assert!(same(result.total_pnl, recorded(&recorded_run["total_pnl"])));
+        assert!(near_money(
+            result.total_pnl,
+            recorded(&recorded_run["total_pnl"])
+        ));
         assert_eq!(
             result.total_trades as u64,
             recorded_run["total_trades"].as_u64().expect("trades")
@@ -414,8 +449,12 @@ fn options_strategy_runs_are_unchanged() {
             .collect();
         assert_eq!(result.equity_curve.len(), curve.len());
         for (a, b) in result.equity_curve.iter().zip(&curve) {
-            assert!(same(*a, *b));
+            assert!(near_money(*a, *b), "{a} against {b}");
         }
+        assert_eq!(
+            result.equity_curve.last().copied(),
+            Some(Decimal::from(100_000) + result.total_pnl)
+        );
     }
 }
 
@@ -481,8 +520,9 @@ fn ema_matches_the_engine_copy() {
 #[test]
 fn ema_crossover_results_are_unchanged() {
     let file = vectors("ema.json");
-    let sim = TickSimulator::new(100_000.0, 0.001, 20.0, 1.0);
+    let sim = TickSimulator::default();
     let mut compared = 0;
+    let mut refused = 0;
     for series in file["series"].as_array().expect("series") {
         let name = series["name"].as_str().expect("name");
         let closes: Vec<f64> = series["closes"]
@@ -517,27 +557,41 @@ fn ema_crossover_results_are_unchanged() {
                 );
                 continue;
             }
-            let new = new.expect("result");
-            if name == NAN_IN_SEED {
-                // See NAN_IN_SEED: the copy never signalled here.
+            let context = format!("{name} {fast}/{slow}");
+            if let Some(first) = closes.iter().position(|c| !c.is_finite()) {
+                // A NaN close is not a price. The copy priced fills and
+                // equity from it; the engine now refuses the bars, naming
+                // the first price that is not a number: that close, or the
+                // first bar's open, which copies it. Register:
+                // `tick-engine-decimal-money`.
+                let field = if first == 0 { "open" } else { "close" };
                 assert_eq!(
-                    old["total_trades"].as_u64(),
-                    Some(0),
-                    "{name} {fast}/{slow}"
+                    new.expect_err("a NaN close was priced").to_string(),
+                    format!(
+                        "bars[{first}] {field} must be a finite number that fits a decimal (at most 28 places)"
+                    ),
+                    "{context}"
                 );
+                if name == NAN_IN_SEED {
+                    // See NAN_IN_SEED: the copy never signalled here.
+                    assert_eq!(old["total_trades"].as_u64(), Some(0), "{context}");
+                }
+                refused += 1;
                 continue;
             }
-            let context = format!("{name} {fast}/{slow}");
+            let new = new.expect("result");
             assert!(
-                same(new.total_pnl, recorded(&old["total_pnl"])),
+                near_money(new.total_pnl, recorded(&old["total_pnl"])),
+                "{context}: {} against {}",
+                new.total_pnl,
+                recorded(&old["total_pnl"])
+            );
+            assert!(
+                near_ratio(new.sharpe_ratio, recorded(&old["sharpe_ratio"])),
                 "{context}"
             );
             assert!(
-                same(new.sharpe_ratio, recorded(&old["sharpe_ratio"])),
-                "{context}"
-            );
-            assert!(
-                same(new.max_drawdown, recorded(&old["max_drawdown"])),
+                near_ratio(new.max_drawdown, recorded(&old["max_drawdown"])),
                 "{context}"
             );
             assert_eq!(
@@ -550,19 +604,38 @@ fn ema_crossover_results_are_unchanged() {
             for (t, o) in new.trades.iter().zip(trades) {
                 assert_eq!(t.entry_time, recorded_int(&o[0]), "{context}");
                 assert_eq!(t.exit_time, recorded_int(&o[1]), "{context}");
-                assert!(same(t.entry_price, recorded(&o[2])), "{context}");
-                assert!(same(t.exit_price, recorded(&o[3])), "{context}");
+                assert!(near_money(t.entry_price, recorded(&o[2])), "{context}");
+                assert!(near_money(t.exit_price, recorded(&o[3])), "{context}");
                 assert!(same(t.qty, recorded(&o[4])), "{context}");
-                assert!(same(t.pnl, recorded(&o[5])), "{context}");
+                assert!(near_money(t.pnl, recorded(&o[5])), "{context}");
                 assert_eq!(i64::from(t.direction), o[6].as_i64().expect("direction"));
+                // Exactly: the P&L is the price move times direction and lot.
+                assert_eq!(
+                    t.pnl,
+                    (t.exit_price - t.entry_price)
+                        * Decimal::from(t.direction)
+                        * money::from_f64(t.qty).expect("lot"),
+                    "{context}"
+                );
             }
             let curve = old["equity_curve"].as_array().expect("curve");
             assert_eq!(new.equity_curve.len(), curve.len(), "{context}");
             for (a, b) in new.equity_curve.iter().zip(curve) {
-                assert!(same(*a, recorded(b)), "{context}");
+                assert!(near_money(*a, recorded(b)), "{context}");
             }
+            // Exactly: capital is the start, less a commission each way per
+            // trade, plus every trade's P&L.
+            let commissions = sim.commission * Decimal::from(2 * new.trades.len());
+            let pnl: Decimal = new.trades.iter().map(|t| t.pnl).sum();
+            assert_eq!(new.total_pnl, pnl - commissions, "{context}");
+            assert_eq!(
+                new.equity_curve.last().copied(),
+                Some(sim.initial_capital + new.total_pnl),
+                "{context}"
+            );
             compared += 1;
         }
     }
     assert!(compared > 40, "{compared} runs compared");
+    assert_eq!(refused, 16, "both NaN series, every crossover");
 }

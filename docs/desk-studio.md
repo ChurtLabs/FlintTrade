@@ -32,16 +32,25 @@ Nothing starts until the user presses a button.
   **Chat, models and training**) on a background thread: fetch the source
   into `<workspace>/studio/src`, check out the pinned commit, check that the
   commit is the pinned one, then run Unsloth's own installer with its home at
-  `<workspace>/studio/home`. A source already there is not fetched again. Every
-  step's output goes to `<workspace>/studio/install.log`, and the tab shows
-  which step is running or which one stopped. Windows is refused before
-  anything runs, since the pinned installer cannot be held to one version
-  there. The desk opened without a workspace (the bench) has nowhere to
-  install and says so.
-- **The hashed lock.** For **Chat and models** on Linux x86-64 and on Apple
-  Silicon, the install is held to FlintTrade's own lock
+  `<workspace>/studio/home` (`install.sh` on Linux and macOS, `install.ps1`
+  through Windows PowerShell on Windows). A source already there is not
+  fetched again. Every step's output goes to `<workspace>/studio/install.log`,
+  and the tab shows which step is running or which one stopped. The desk
+  opened without a workspace (the bench) has nowhere to install and says so.
+- **Windows.** On Windows on x86-64 (Intel or AMD) the desk runs the pinned
+  `install.ps1` with `powershell.exe -NoLogo -NoProfile -NonInteractive
+  -ExecutionPolicy RemoteSigned -File`, as Unsloth's own desktop app does.
+  That installer always asks for unsloth-zoo's main branch, so the desk runs
+  it with `UV_OVERRIDE` naming a file that holds unsloth-zoo at the pinned
+  commit, then installs unsloth-zoo at that commit itself (**Installing
+  unsloth-zoo at the pinned version**); the freeze check then requires that
+  commit. Windows on Arm is refused before anything runs.
+- **The hashed lock.** For **Chat and models** on Linux x86-64, Apple Silicon
+  and Windows x86-64, the install is held to FlintTrade's own lock
   (`crates/studio/locks`, see its README): Unsloth's installer runs with
-  `UV_EXCLUDE_NEWER` set to the lock's date, then the desk writes the lock to
+  `UV_EXCLUDE_NEWER` set to the lock's date, the desk checks that Studio's
+  Python is 3.13 (the Windows installer can pick another it finds on the
+  computer, which stops the install), then the desk writes the lock to
   `studio/home/flinttrade/studio-lock.txt` and reinstalls every locked
   package with `uv pip install --require-hashes --no-deps --reinstall`, with a
   uv cache of its own in `studio/home/flinttrade/uv-cache`, and finally
@@ -50,14 +59,19 @@ Nothing starts until the user presses a button.
   The Packages line says "Hash-checked against FlintTrade's lock". The
   training profile, Linux on Arm and Intel Macs have no lock yet: there the
   install is Unsloth's installer alone, as before, and the Packages line says
-  "Not hash-checked" and why. Upstream pins only minimum versions for much of
+  "Not hash-checked" and why. Training on Windows still gets the pinned
+  unsloth-zoo. Upstream pins only minimum versions for much of
   the stack and publishes no hashes, which is why the lock is FlintTrade's
   own.
 - **Start** first checks whether anything already answers on
   `127.0.0.1:5120`. If something does, the desk starts nothing, stops nothing
   and says another program has the address. Otherwise it runs
   `studio/home/bin/unsloth studio --host 127.0.0.1 --port 5120 --silent
-  --no-cloudflare` with its output in `<workspace>/studio/studio.log`.
+  --no-cloudflare` with its output in `<workspace>/studio/studio.log`. On
+  Windows the installer's `unsloth.exe` is an unsigned launcher, so the desk
+  runs what it runs: `studio\home\unsloth_studio\Scripts\python.exe -X utf8
+  -c <Unsloth's own launcher lines> studio --host 127.0.0.1 --port 5120
+  --silent --no-cloudflare`, the same arguments.
 - **The watchdog** is `flinttrade_studio::watchdog`, driven every half second
   by a steady clock. It probes `GET /api/liveness` through the desk's own
   loopback transport (the same one the engine link uses), gives Studio two
@@ -68,7 +82,8 @@ Nothing starts until the user presses a button.
   restarting.
 - **Stop** stops only the Studio the desk
   started (its whole process group on Linux and macOS, asked first and forced
-  after five seconds), never another program. Quitting the desk stops it too.
+  after five seconds; on Windows only its own process, so a helper Studio
+  started, such as llama-server, may outlive it), never another program. Quitting the desk stops it too.
 - **Open Studio in the browser** opens Studio's own page at its loopback address in the
   system browser, only while Studio is running.
 
