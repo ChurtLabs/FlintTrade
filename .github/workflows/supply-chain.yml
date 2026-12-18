@@ -307,10 +307,11 @@ jobs:
     # auto-attested; Identity H8 remains required for real external contributors.
     if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name != github.repository }}
     steps:
-      # Base commit only: the check script and CLA config must not come from the PR head.
+      # Base branch tip only: the check script and CLA config must not come from the PR head,
+      # and must reflect CLA ratifications merged to the base branch after the PR opened.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ github.base_ref }}
           fetch-depth: 0   # full history for GPG signature verification
       - name: Fetch pull request head commits for signature verification
         env:
