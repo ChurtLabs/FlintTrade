@@ -45,6 +45,10 @@ pub enum Step {
     Verify,
     /// Running Unsloth's installer.
     Install,
+    /// Installing unsloth-zoo at the pinned version (Windows).
+    PinZoo,
+    /// Checking that Studio's Python is the lock's.
+    CheckPython,
     /// Reinstalling every package from FlintTrade's lock, hashes checked.
     HashInstall,
     /// Comparing the installed packages with the lock.
@@ -60,6 +64,8 @@ impl Step {
             Self::CheckOut => w::STEP_CHECK_OUT,
             Self::Verify => w::STEP_VERIFY,
             Self::Install => w::STEP_INSTALL,
+            Self::PinZoo => w::STEP_PIN_ZOO,
+            Self::CheckPython => w::STEP_CHECK_PYTHON,
             Self::HashInstall => w::STEP_HASH_INSTALL,
             Self::CheckLock => w::STEP_CHECK_LOCK,
         }
@@ -69,8 +75,8 @@ impl Step {
 /// Why an install stopped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstallFault {
-    /// Windows: the installer cannot be held to the pin.
-    Windows,
+    /// Windows on a processor other than x86-64, which has no pinned plan.
+    WindowsNotX86_64,
     /// The workspace folder is not a full path.
     Folder,
     /// A program the install needs could not start.
@@ -79,6 +85,8 @@ pub enum InstallFault {
     StepFailed(Step),
     /// The checkout is another version.
     WrongCommit,
+    /// Studio's Python is another version than the lock's.
+    WrongPython,
     /// The installed packages are not the ones in FlintTrade's lock.
     LockMismatch,
 }
@@ -251,13 +259,14 @@ fn installed_line(installed: Installed) -> Line {
         ),
         Installed::Failed(fault) => {
             let value = match fault {
-                InstallFault::Windows => w::REFUSED_WINDOWS.to_owned(),
+                InstallFault::WindowsNotX86_64 => w::REFUSED_WINDOWS_ARM.to_owned(),
                 InstallFault::Folder => w::REFUSED_FOLDER.to_owned(),
                 InstallFault::CouldNotStart(step) => {
                     format!("{}: {}", w::COULD_NOT_START, step.label())
                 }
                 InstallFault::StepFailed(step) => format!("{}: {}", w::STEP_FAILED, step.label()),
                 InstallFault::WrongCommit => w::WRONG_COMMIT.to_owned(),
+                InstallFault::WrongPython => w::WRONG_PYTHON.to_owned(),
                 InstallFault::LockMismatch => w::LOCK_MISMATCH.to_owned(),
             };
             with_detail(line(w::INSTALLED, value, Tone::Bad), w::FAULT_DETAIL)
@@ -469,8 +478,12 @@ mod tests {
         assert_eq!(l.tone, Tone::Bad);
         assert!(l.value.contains(w::STEP_VERIFY));
         assert_eq!(l.detail.as_deref(), Some(w::FAULT_DETAIL));
-        let windows = installed_line(Installed::Failed(InstallFault::Windows));
-        assert_eq!(windows.value, w::REFUSED_WINDOWS);
+        let windows = installed_line(Installed::Failed(InstallFault::WindowsNotX86_64));
+        assert_eq!(windows.value, w::REFUSED_WINDOWS_ARM);
+        let python = installed_line(Installed::Failed(InstallFault::WrongPython));
+        assert_eq!(python.value, w::WRONG_PYTHON);
+        let zoo = installed_line(Installed::Failed(InstallFault::StepFailed(Step::PinZoo)));
+        assert!(zoo.value.contains(w::STEP_PIN_ZOO));
         let lock = installed_line(Installed::Failed(InstallFault::LockMismatch));
         assert_eq!(lock.value, w::LOCK_MISMATCH);
         assert_eq!(lock.tone, Tone::Bad);

@@ -24,7 +24,7 @@
 //!   required;
 //! - the two data-designer plugins, path-installed from the checkout;
 //! - on Linux, triton-kernels from triton's git (the installer names a
-//!   branch, so any commit);
+//!   branch, so any commit; the Windows installer skips it);
 //! - pip, which only Python's own `ensurepip` puts there.
 //!
 //! This module only reads text; nothing here runs or writes anything.
@@ -63,8 +63,15 @@ pub static MACOS_ARM64: Lock = Lock {
     text: include_str!("../locks/aarch64-apple-darwin.txt"),
 };
 
+/// Windows on x86-64, Python 3.13.
+pub static WINDOWS_X86_64: Lock = Lock {
+    target: "x86_64-pc-windows-msvc",
+    python: "3.13",
+    text: include_str!("../locks/x86_64-pc-windows-msvc.txt"),
+};
+
 /// Every committed lock.
-pub static LOCKS: [&Lock; 2] = [&LINUX_X86_64, &MACOS_ARM64];
+pub static LOCKS: [&Lock; 3] = [&LINUX_X86_64, &MACOS_ARM64, &WINDOWS_X86_64];
 
 /// Why a lock file is not well formed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -334,7 +341,9 @@ impl fmt::Display for FreezeMismatch {
     }
 }
 
-/// A `file://` URL's path, with `%XX` decoded.
+/// A `file://` URL's path, with `%XX` decoded. On Windows uv writes
+/// `file:///C:/…`, which reads here as `/C:/…`; [`windows_form`] takes the
+/// slash off.
 fn file_path(url: &str) -> Option<String> {
     let rest = url.strip_prefix("file://")?;
     let bytes = rest.as_bytes();
@@ -354,8 +363,34 @@ fn file_path(url: &str) -> Option<String> {
     Some(path.trim_end_matches('/').to_owned())
 }
 
+/// A Windows path (`C:\…`, or `/C:/…` from a `file:` URL) as the freeze
+/// check compares it: from the drive letter, with `/` for `\`, without a
+/// trailing `/`, and without case, as Windows compares names. `None` for any
+/// other path, which is compared as a [`Path`].
+fn windows_form(path: &str) -> Option<String> {
+    let bytes = path.as_bytes();
+    let drive_at = usize::from(bytes.first() == Some(&b'/'));
+    let drive = bytes.len() >= drive_at + 2
+        && bytes[drive_at].is_ascii_alphabetic()
+        && bytes[drive_at + 1] == b':';
+    drive.then(|| {
+        path[drive_at..]
+            .replace('\\', "/")
+            .trim_end_matches('/')
+            .to_lowercase()
+    })
+}
+
 fn same_path(url: &str, path: &Path) -> bool {
-    file_path(url).is_some_and(|p| Path::new(&p) == path)
+    let Some(found) = file_path(url) else {
+        return false;
+    };
+    let wanted = path.to_string_lossy();
+    match (windows_form(&found), windows_form(&wanted)) {
+        (Some(found), Some(wanted)) => found == wanted,
+        (None, None) => Path::new(&found) == path,
+        _ => false,
+    }
 }
 
 /// `git+<repo>@<commit>`, with an optional `#…` after it.
@@ -638,6 +673,30 @@ typing_extensions==4.16.0 \\
                 "file:///home/a%20b/studio/src/studio/backend",
             );
         assert_eq!(check_freeze(&freeze, expected(&source)), Ok(()));
+    }
+
+    #[test]
+    fn a_windows_checkout_matches_as_uv_writes_it_there() {
+        // uv writes `file:///C:/…` with `/`; the plan holds `C:\…`, and
+        // Windows does not tell names apart by case.
+        let source = PathBuf::from(r"C:\Users\Asha Rao\AppData\Roaming\flinttrade\studio\src");
+        let freeze = good_freeze()
+            .replace(
+                "-e file:///w/studio/src",
+                "-e file:///C:/Users/Asha%20Rao/AppData/Roaming/flinttrade/studio/src",
+            )
+            .replace(
+                "file:///w/studio/src/studio/backend",
+                "file:///c:/users/asha%20rao/appdata/roaming/flinttrade/studio/src/studio/backend",
+            );
+        assert_eq!(check_freeze(&freeze, expected(&source)), Ok(()));
+        // Another folder, or another drive, is still another source.
+        let other = freeze.replace("file:///C:/Users", "file:///D:/Users");
+        let mismatch = check_freeze(&other, expected(&source)).unwrap_err();
+        assert_eq!(mismatch.missing, ["unsloth"]);
+        // A drive path never matches a path without a drive.
+        assert!(!same_path("file:///C:/Users", Path::new("/Users")));
+        assert!(!same_path("file:///Users", Path::new(r"C:\Users")));
     }
 
     #[test]

@@ -12,6 +12,7 @@ use flinttrade_studio::install::{
     self, Arch, HashCheck, InstallFailed, InstallPlan, NotLocked, PlanRefused, Purpose, Runner,
     Step, StepOutput, System,
 };
+use flinttrade_studio::launch;
 use flinttrade_view::studio::{InstallFault, Packages, Step as ViewStep};
 
 use super::process::open_log;
@@ -45,6 +46,8 @@ pub const fn view_step(purpose: Purpose) -> ViewStep {
         Purpose::CheckOut => ViewStep::CheckOut,
         Purpose::Verify => ViewStep::Verify,
         Purpose::Install => ViewStep::Install,
+        Purpose::PinZoo => ViewStep::PinZoo,
+        Purpose::CheckPython => ViewStep::CheckPython,
         Purpose::HashInstall => ViewStep::HashInstall,
         Purpose::CheckLock => ViewStep::CheckLock,
     }
@@ -62,13 +65,14 @@ pub const fn view_packages(check: HashCheck) -> Packages {
 /// Why an install stopped, as the view words it.
 pub fn view_fault(failed: &InstallFailed) -> InstallFault {
     match failed {
-        InstallFailed::Refused(PlanRefused::WindowsNotPinnable) => InstallFault::Windows,
+        InstallFailed::Refused(PlanRefused::WindowsNotX86_64) => InstallFault::WindowsNotX86_64,
         InstallFailed::Refused(PlanRefused::RelativeFolder) => InstallFault::Folder,
         InstallFailed::CouldNotStart { purpose, .. } => {
             InstallFault::CouldNotStart(view_step(*purpose))
         }
         InstallFailed::StepFailed(purpose) => InstallFault::StepFailed(view_step(*purpose)),
         InstallFailed::WrongCommit { .. } => InstallFault::WrongCommit,
+        InstallFailed::WrongPython { .. } => InstallFault::WrongPython,
         InstallFailed::LockMismatch(_) => InstallFault::LockMismatch,
     }
 }
@@ -159,7 +163,7 @@ impl Exec for ProcessExec {
         }
         let out = self.file()?;
         let err = out.try_clone().map_err(|e| e.to_string())?;
-        let mut cmd = Command::new(step.program);
+        let mut cmd = Command::new(&step.program);
         cmd.args(&step.args)
             .envs(step.env.iter().map(|(k, v)| (*k, v.as_str())))
             .current_dir(&step.cwd)
@@ -171,13 +175,16 @@ impl Exec for ProcessExec {
             cmd.stdout(Stdio::from(out));
         }
         let mut child = cmd.spawn().map_err(|e| e.to_string())?;
-        let mut stdout = String::new();
+        let mut bytes = Vec::new();
         if let Some(mut pipe) = child.stdout.take() {
-            let _ = pipe.read_to_string(&mut stdout);
+            let _ = pipe.read_to_end(&mut bytes);
             if let Ok(mut log) = self.file() {
-                let _ = log.write_all(stdout.as_bytes());
+                let _ = log.write_all(&bytes);
             }
         }
+        // Text that is not UTF-8 (a Windows code page) is kept, marked, so
+        // a check that reads it fails rather than reading half of it.
+        let stdout = String::from_utf8_lossy(&bytes).into_owned();
         let status = child.wait().map_err(|e| e.to_string())?;
         Ok(StepOutput {
             success: status.success(),
@@ -216,9 +223,10 @@ pub fn install(
     result
 }
 
-/// Whether the Studio in `home` is installed: its own `unsloth` is there.
+/// Whether the Studio in `home` is installed: its own launcher is there,
+/// and on Windows its environment's Python too.
 pub fn installed(home: &Path) -> bool {
-    home.join("bin").join("unsloth").is_file()
+    launch::install_finished(home, this_system(), Path::is_file)
 }
 
 #[cfg(test)]
@@ -239,8 +247,12 @@ mod tests {
 
     /// What `uv pip freeze` prints after a good install from `plan()`.
     fn good_freeze() -> String {
+        freeze_of(&lock::LINUX_X86_64)
+    }
+
+    fn freeze_of(lock: &lock::Lock) -> String {
         let mut out = String::new();
-        for (name, version) in lock::pins(lock::LINUX_X86_64.text).expect("lock") {
+        for (name, version) in lock::pins(lock.text).expect("lock") {
             out.push_str(&format!("{name}=={version}\n"));
         }
         out.push_str("-e file:///nowhere/flinttrade/studio/src\n");
@@ -256,12 +268,16 @@ mod tests {
             self.ran.push(step.purpose);
             assert_eq!(
                 capture,
-                matches!(step.purpose, Purpose::Verify | Purpose::CheckLock)
+                matches!(
+                    step.purpose,
+                    Purpose::Verify | Purpose::CheckPython | Purpose::CheckLock
+                )
             );
             Ok(StepOutput {
                 success: self.fail != Some(step.purpose),
                 stdout: match step.purpose {
                     Purpose::Verify => format!("{}\n", self.head),
+                    Purpose::CheckPython => "3.13\n".to_owned(),
                     Purpose::CheckLock => self.freeze.clone().unwrap_or_else(good_freeze),
                     _ => String::new(),
                 },
@@ -299,6 +315,7 @@ mod tests {
                 Purpose::CheckOut,
                 Purpose::Verify,
                 Purpose::Install,
+                Purpose::CheckPython,
                 Purpose::HashInstall,
                 Purpose::CheckLock,
             ]
@@ -358,18 +375,58 @@ mod tests {
     }
 
     #[test]
-    fn windows_is_refused_before_anything_runs() {
+    fn windows_on_arm_is_refused_before_anything_runs() {
         let mut fake = Fake::default();
         let failed = install(
+            &plan(),
+            System::Windows,
+            Arch::Aarch64,
+            &mut fake,
+            Arc::default(),
+        )
+        .unwrap_err();
+        assert_eq!(view_fault(&failed), InstallFault::WindowsNotX86_64);
+        assert!(fake.ran.is_empty());
+    }
+
+    #[test]
+    fn windows_x86_runs_the_powershell_installer_then_the_pinned_zoo() {
+        let mut fake = Fake {
+            head: UNSLOTH_COMMIT,
+            freeze: Some(freeze_of(&lock::WINDOWS_X86_64)),
+            ..Fake::default()
+        };
+        install(
             &plan(),
             System::Windows,
             Arch::X86_64,
             &mut fake,
             Arc::default(),
         )
-        .unwrap_err();
-        assert_eq!(view_fault(&failed), InstallFault::Windows);
-        assert!(fake.ran.is_empty());
+        .expect("install");
+        assert_eq!(
+            fake.ran,
+            [
+                Purpose::Fetch,
+                Purpose::CheckOut,
+                Purpose::Verify,
+                Purpose::Install,
+                Purpose::PinZoo,
+                Purpose::CheckPython,
+                Purpose::HashInstall,
+                Purpose::CheckLock,
+            ]
+        );
+        assert!(fake.notes.iter().any(|n| n.starts_with(
+            "powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File"
+        )));
+        assert_eq!(view_step(Purpose::PinZoo), ViewStep::PinZoo);
+        assert_eq!(
+            view_fault(&InstallFailed::WrongPython {
+                found: "3.12".to_owned()
+            }),
+            InstallFault::WrongPython
+        );
     }
 
     #[test]
@@ -400,6 +457,10 @@ mod tests {
             Packages::HashChecked
         );
         assert_eq!(
+            view_packages(chat.hash_check(System::Windows, Arch::X86_64)),
+            Packages::HashChecked
+        );
+        assert_eq!(
             view_packages(chat.hash_check(System::Linux, Arch::Aarch64)),
             Packages::PlatformNotLocked
         );
@@ -420,7 +481,7 @@ mod tests {
         let lock_file = dir.join("home").join("flinttrade").join("studio-lock.txt");
         let step = Step {
             purpose: Purpose::HashInstall,
-            program: "sh",
+            program: "sh".to_owned(),
             args: vec![
                 "-c".to_owned(),
                 "cat \"$0\"".to_owned(),
@@ -454,7 +515,7 @@ mod tests {
         let mut exec = ProcessExec::new(log.clone());
         let step = |args: &[&str], expect: Option<&'static str>| Step {
             purpose: Purpose::Verify,
-            program: "sh",
+            program: "sh".to_owned(),
             args: args.iter().map(|a| (*a).to_owned()).collect(),
             env: vec![("FLINTTRADE_TEST", "x".to_owned())],
             cwd: dir.clone(),
