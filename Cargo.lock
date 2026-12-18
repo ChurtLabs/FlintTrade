@@ -874,6 +874,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "flinttrade-datasets"
+version = "0.0.0"
+dependencies = [
+ "duckdb",
+ "flinttrade-models",
+ "flinttrade-store",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror",
+ "time",
+]
+
+[[package]]
 name = "flinttrade-golden"
 version = "0.0.0"
 dependencies = [
@@ -906,7 +921,7 @@ dependencies = [
  "base64",
  "bytes",
  "clap",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "http",
  "http-body-util",
  "httpdate",

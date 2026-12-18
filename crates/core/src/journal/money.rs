@@ -11,6 +11,8 @@ use std::str::FromStr;
 
 use rust_decimal::Decimal;
 
+pub mod wire;
+
 /// A float's shortest text as an exact decimal; `None` when it is not finite
 /// or that text does not fit a [`Decimal`] exactly.
 #[must_use]

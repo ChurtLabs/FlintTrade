@@ -1,0 +1,27 @@
+[package]
+name = "flinttrade-datasets"
+description = "FlintTrade's trading datasets: signal features and labels from the candle history, split by fixed IST dates and written as Parquet with a manifest"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The same DuckDB release and build as flinttrade-store: it reads the candle
+# tables and writes the Parquet files.
+duckdb = { version = "=1.20001.0", default-features = false, features = ["bundled", "parquet"] }
+flinttrade-models = { path = "../models" }
+# The ohlcv tables' names, so the reader takes only those.
+flinttrade-store = { workspace = true, features = ["duckdb"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "=0.11.3"
+thiserror = { workspace = true }
+time = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+[lints]
+workspace = true
