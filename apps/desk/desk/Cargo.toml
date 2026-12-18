@@ -8,13 +8,16 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+async-channel = { workspace = true }
 flinttrade-core = { workspace = true }
+flinttrade-screens = { workspace = true }
 flinttrade-store = { workspace = true }
 flinttrade-studio = { workspace = true }
 flinttrade-ui = { workspace = true }
 flinttrade-view = { workspace = true }
 gpui-kit = { workspace = true }
 log = { workspace = true }
+nsh-platform-gpui = { workspace = true }
 pbkdf2 = { workspace = true }
 rusqlite = { workspace = true }
 rust_decimal = { workspace = true }
