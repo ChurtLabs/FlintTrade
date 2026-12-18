@@ -1,7 +1,7 @@
 # Desk
 
-FlintTrade's native desk, built with GPUI and GPUI Kit, in Demo, with a
-read-only Practice mode (see [Practice](#practice)). Phase 6
+FlintTrade's native desk, built with GPUI Kit 1.0 on GPUI Fast (Longbridge's GPUI, which NSH screens need), in Demo,
+with a read-only Practice mode (see [Practice](#practice)). Phase 6
 built the window, the top bar, the dock and the first panels; Phase 7 adds
 layout templates, saved layouts, the widgets panel, link colours, the Scalper
 widget with its hotkeys, sounds, the open interest, straddle and depth
@@ -9,8 +9,8 @@ widgets, the tracking widgets (positions, orders, watchlists with scan
 views, the heatmap and news), and the options tools: the full option chain,
 the basket, the payoff, the strategy builder and the P&L dashboard, the
 notice history behind a bell in the top bar and the futures basis on the
-straddle widget. It grew out of the Phase 0 spike in
-`apps/desk-spike`, which stays as it was.
+straddle widget. It grew out of the Phase 0 toolkit spike, which has since
+been removed.
 
 One window holds, inside a dock layout:
 
@@ -991,7 +991,9 @@ desk/               flinttrade-desk: the app (window, top bar, dock, layouts, wi
 
 The desk keeps its own `Cargo.lock` so GPUI's large dependency tree stays out
 of the root workspace. `.github/workflows/desk.yml` runs rustfmt, clippy,
-the tests, cargo-deny on this lock and a release build on Linux.
+the tests, cargo-deny on this lock, a release build and a short start-up
+run on Linux. Run it by hand (Actions > Desk > Run workflow) to also build
+the desk and run its tests on macOS and Windows.
 
 ## Run it
 

@@ -23,7 +23,6 @@ crates/
   view/             flinttrade-view: what the desk and the web client share, with no UI code: words, the en-IN formatter, view models, gateway messages
 apps/               the apps; flinttrade-cli joins when it lands
   desk/             flinttrade-desk (the app) and flinttrade-ui (its widgets), Demo only so far, outside the workspace with its own lock; see its README
-  desk-spike/       Phase 0 toolkit spike, outside the workspace with its own lock; see its README
 xtask/              cargo xtask: build, release and check tasks
 ```
 

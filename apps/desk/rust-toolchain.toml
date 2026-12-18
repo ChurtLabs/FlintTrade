@@ -1,4 +1,5 @@
-# GPUI Kit 0.13 needs Rust 1.100. The main workspace uses the same 1.100.1.
+# The desk builds GPUI Kit 1.0 on GPUI Fast with Rust 1.100.1, the same
+# toolchain as the main workspace.
 [toolchain]
 channel = "1.100.1"
 components = ["rustfmt", "clippy"]

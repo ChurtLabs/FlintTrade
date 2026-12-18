@@ -20,7 +20,11 @@ flinttrade-studio = { path = "../../crates/studio" }
 # The notice history (notices.db) only: no DuckDB and no command line.
 flinttrade-store = { path = "../../crates/store", default-features = false }
 flinttrade-ui = { path = "ui" }
-gpui-kit = "0.13.0"
+# GPUI Kit 1.0 on GPUI Fast, Longbridge's GPUI (the owner's call, 18 Dec
+# 2026: GPUI Kit with NSH screens inside it until NSH proves itself). NSH
+# draws inside a GPUI window only on GPUI Fast, so the desk builds GPUI Kit
+# on it instead of Zed's official gpui; every import stays the same.
+gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-fast", "component", "assets", "x11"] }
 # The same pins as the root workspace, so the shared crates build the same.
 rust_decimal = { version = "=1.43.0", default-features = false, features = ["serde-with-str", "std"] }
 serde = { version = "=1.0.230", features = ["derive"] }
@@ -33,7 +37,7 @@ pbkdf2 = { version = "=0.13.0", default-features = false, features = ["hmac"] }
 rusqlite = { version = "=0.44.0", features = ["bundled"] }
 sha2 = { version = "=0.11.3", default-features = false }
 subtle = { version = "=2.6.1", default-features = false }
-zeroize = { version = "=1.9.2", default-features = false }
+zeroize = { version = "=1.9.2", default-features = false, features = ["alloc"] }
 # An https address for Unsloth Studio on another computer (desk/src/studio/
 # net.rs). Both are already in this lock through gpui's HTTP client, at
 # these versions, so no new package comes in: ring as the crypto provider
