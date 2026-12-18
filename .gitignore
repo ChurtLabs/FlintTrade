@@ -123,8 +123,6 @@ qa-*.png
 /apps/*
 !/apps/desk/
 /apps/desk/target/
-!/apps/desk-spike/
-/apps/desk-spike/target/
 !/apps/web-spike/
 /apps/web-spike/target/
 /target/
