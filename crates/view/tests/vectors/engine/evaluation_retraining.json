@@ -1,0 +1,39 @@
+{
+  "body": {
+    "data": {
+      "attempts": [
+        {
+          "accepted": true,
+          "completed": true,
+          "drift_detected": true,
+          "drift_score": 0.2141,
+          "duration_seconds": 42.37,
+          "exchange": "NSE",
+          "reason": "Test accuracy improved on the incumbent",
+          "symbol": "NIFTY",
+          "test_accuracy": 0.5874,
+          "timestamp": "2026-12-16T10:50:00+05:30",
+          "train_accuracy": 0.6123
+        },
+        {
+          "accepted": false,
+          "completed": true,
+          "drift_detected": false,
+          "drift_score": 0.0412,
+          "duration_seconds": 38.04,
+          "exchange": "NSE",
+          "reason": "Test accuracy below the incumbent",
+          "symbol": "BANKNIFTY",
+          "test_accuracy": 0.5108,
+          "timestamp": "2026-12-16T09:50:00+05:30",
+          "train_accuracy": 0.5832
+        }
+      ],
+      "limit": 20,
+      "offset": 0,
+      "total": 2
+    },
+    "status": "success"
+  },
+  "status": 200
+}

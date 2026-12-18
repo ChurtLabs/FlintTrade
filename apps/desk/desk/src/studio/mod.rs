@@ -13,10 +13,13 @@
 //! - write a key, the session or the desktop secret anywhere, or put them
 //!   in a log.
 
+pub mod chat;
 pub mod driver;
 pub mod install;
 pub mod keys;
 pub mod process;
+pub mod stream;
+pub mod train;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -27,6 +30,7 @@ use flinttrade_studio::key::{Access, ApiKey};
 use flinttrade_studio::launch::{StudioAddress, launch_command};
 use flinttrade_studio::pin::{UNSLOTH_COMMIT, UNSLOTH_VERSION};
 use flinttrade_studio::watchdog::{Action, Policy, Probe};
+use flinttrade_view::assistant::Reach;
 use flinttrade_view::studio::{self as view, Installed, KeyFault, Keys, StudioStatus};
 use gpui_kit::*;
 
@@ -165,6 +169,23 @@ impl StudioRunner {
         }
     }
 
+    /// Studio's address on this computer.
+    pub const fn address(&self) -> StudioAddress {
+        self.address
+    }
+
+    /// Whether the Assistant can reach Studio: running, and signed in.
+    pub const fn reach(&self) -> Reach {
+        if !self.driver.running() {
+            return Reach::NotRunning;
+        }
+        match self.keys {
+            KeyState::None | KeyState::Minting => Reach::SigningIn,
+            KeyState::AccountsInUse | KeyState::Failed(_) => Reach::NotSignedIn,
+            KeyState::Ready(_) => Reach::Ready,
+        }
+    }
+
     fn installed(&self) -> bool {
         self.places
             .as_ref()
@@ -210,6 +231,11 @@ impl StudioRunner {
                 Profile::ChatOnly => view::Profile::Chat,
                 Profile::Training => view::Profile::Training,
             },
+            packages: install::view_packages(flinttrade_studio::install::hash_check(
+                self.profile,
+                install::this_system(),
+                install::this_arch(),
+            )),
             version: UNSLOTH_VERSION.to_owned(),
             commit: UNSLOTH_COMMIT.to_owned(),
             engine: self.driver.engine(),
@@ -239,7 +265,13 @@ impl StudioRunner {
         logbook::note("studio: installing the pinned version");
         let job = cx.background_executor().spawn(async move {
             let exec = install::ProcessExec::new(places.install_log.clone());
-            install::install(&plan, install::this_system(), exec, current)
+            install::install(
+                &plan,
+                install::this_system(),
+                install::this_arch(),
+                exec,
+                current,
+            )
         });
         cx.spawn(async move |this, cx| {
             let result = job.await;

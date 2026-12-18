@@ -1,0 +1,1 @@
+{"detail": "Cannot start training over the API while an inference request is in progress. Wait for it to finish, or start training from the Unsloth UI."}

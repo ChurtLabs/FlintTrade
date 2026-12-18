@@ -9,9 +9,10 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 
 use flinttrade_studio::install::{
-    self, InstallFailed, InstallPlan, PlanRefused, Purpose, Runner, Step, StepOutput, System,
+    self, Arch, HashCheck, InstallFailed, InstallPlan, NotLocked, PlanRefused, Purpose, Runner,
+    Step, StepOutput, System,
 };
-use flinttrade_view::studio::{InstallFault, Step as ViewStep};
+use flinttrade_view::studio::{InstallFault, Packages, Step as ViewStep};
 
 use super::process::open_log;
 
@@ -26,6 +27,17 @@ pub const fn this_system() -> System {
     }
 }
 
+/// This computer's processor, as the plan takes it.
+pub const fn this_arch() -> Arch {
+    if cfg!(target_arch = "x86_64") {
+        Arch::X86_64
+    } else if cfg!(target_arch = "aarch64") {
+        Arch::Aarch64
+    } else {
+        Arch::Other
+    }
+}
+
 /// The step as the view words it.
 pub const fn view_step(purpose: Purpose) -> ViewStep {
     match purpose {
@@ -33,6 +45,17 @@ pub const fn view_step(purpose: Purpose) -> ViewStep {
         Purpose::CheckOut => ViewStep::CheckOut,
         Purpose::Verify => ViewStep::Verify,
         Purpose::Install => ViewStep::Install,
+        Purpose::HashInstall => ViewStep::HashInstall,
+        Purpose::CheckLock => ViewStep::CheckLock,
+    }
+}
+
+/// Whether the plan's packages are hash-checked, as the view words it.
+pub const fn view_packages(check: HashCheck) -> Packages {
+    match check {
+        HashCheck::Locked(_) => Packages::HashChecked,
+        HashCheck::NotLocked(NotLocked::Training) => Packages::TrainingNotLocked,
+        HashCheck::NotLocked(NotLocked::Platform) => Packages::PlatformNotLocked,
     }
 }
 
@@ -46,6 +69,7 @@ pub fn view_fault(failed: &InstallFailed) -> InstallFault {
         }
         InstallFailed::StepFailed(purpose) => InstallFault::StepFailed(view_step(*purpose)),
         InstallFailed::WrongCommit { .. } => InstallFault::WrongCommit,
+        InstallFailed::LockMismatch(_) => InstallFault::LockMismatch,
     }
 }
 
@@ -103,7 +127,7 @@ impl<E: Exec> Runner for DeskRunner<E> {
         }
         self.exec
             .note(&format!("{} {}", step.program, step.args.join(" ")));
-        self.exec.exec(step, step.expect_stdout.is_some())
+        self.exec.exec(step, step.captures_stdout())
     }
 }
 
@@ -126,6 +150,13 @@ impl ProcessExec {
 impl Exec for ProcessExec {
     fn exec(&mut self, step: &Step, capture: bool) -> Result<StepOutput, String> {
         std::fs::create_dir_all(&step.cwd).map_err(|e| e.to_string())?;
+        if let Some(file) = &step.write_first {
+            if let Some(folder) = file.path.parent() {
+                std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+            }
+            std::fs::write(&file.path, file.text)
+                .map_err(|e| format!("{}: {e}", file.path.display()))?;
+        }
         let out = self.file()?;
         let err = out.try_clone().map_err(|e| e.to_string())?;
         let mut cmd = Command::new(step.program);
@@ -166,12 +197,19 @@ impl Exec for ProcessExec {
 pub fn install(
     plan: &InstallPlan,
     system: System,
+    arch: Arch,
     exec: impl Exec,
     current: Current,
 ) -> Result<(), InstallFailed> {
     let present = plan.source.join(".git").exists();
     let mut runner = DeskRunner::new(exec, current.clone(), present);
-    let result = install::run(plan, system, &mut runner);
+    let result = install::run(plan, system, arch, &mut runner);
+    if let Err(InstallFailed::LockMismatch(mismatch)) = &result {
+        // What differs goes to the install log, where the tab points.
+        runner.exec.note(&format!(
+            "the installed packages differ from FlintTrade's lock: {mismatch}"
+        ));
+    }
     if let Ok(mut current) = current.lock() {
         *current = None;
     }
@@ -187,7 +225,8 @@ pub fn installed(home: &Path) -> bool {
 mod tests {
     use super::*;
     use flinttrade_studio::install::Profile;
-    use flinttrade_studio::pin::UNSLOTH_COMMIT;
+    use flinttrade_studio::lock;
+    use flinttrade_studio::pin::{DIFFUSERS_MAIN_COMMIT, UNSLOTH_COMMIT, UNSLOTH_ZOO_COMMIT};
 
     #[derive(Default)]
     struct Fake {
@@ -195,18 +234,36 @@ mod tests {
         notes: Vec<String>,
         fail: Option<Purpose>,
         head: &'static str,
+        freeze: Option<String>,
+    }
+
+    /// What `uv pip freeze` prints after a good install from `plan()`.
+    fn good_freeze() -> String {
+        let mut out = String::new();
+        for (name, version) in lock::pins(lock::LINUX_X86_64.text).expect("lock") {
+            out.push_str(&format!("{name}=={version}\n"));
+        }
+        out.push_str("-e file:///nowhere/flinttrade/studio/src\n");
+        out.push_str(&format!(
+            "unsloth-zoo @ git+https://github.com/unslothai/unsloth-zoo@{UNSLOTH_ZOO_COMMIT}\n\
+             diffusers @ git+https://github.com/huggingface/diffusers.git@{DIFFUSERS_MAIN_COMMIT}\n"
+        ));
+        out
     }
 
     impl Exec for &mut Fake {
         fn exec(&mut self, step: &Step, capture: bool) -> Result<StepOutput, String> {
             self.ran.push(step.purpose);
-            assert_eq!(capture, step.purpose == Purpose::Verify);
+            assert_eq!(
+                capture,
+                matches!(step.purpose, Purpose::Verify | Purpose::CheckLock)
+            );
             Ok(StepOutput {
                 success: self.fail != Some(step.purpose),
-                stdout: if capture {
-                    format!("{}\n", self.head)
-                } else {
-                    String::new()
+                stdout: match step.purpose {
+                    Purpose::Verify => format!("{}\n", self.head),
+                    Purpose::CheckLock => self.freeze.clone().unwrap_or_else(good_freeze),
+                    _ => String::new(),
                 },
             })
         }
@@ -227,14 +284,23 @@ mod tests {
             ..Fake::default()
         };
         let current: Current = Arc::default();
-        install(&plan(), System::Linux, &mut fake, current.clone()).expect("install");
+        install(
+            &plan(),
+            System::Linux,
+            Arch::X86_64,
+            &mut fake,
+            current.clone(),
+        )
+        .expect("install");
         assert_eq!(
             fake.ran,
             [
                 Purpose::Fetch,
                 Purpose::CheckOut,
                 Purpose::Verify,
-                Purpose::Install
+                Purpose::Install,
+                Purpose::HashInstall,
+                Purpose::CheckLock,
             ]
         );
         assert!(fake.notes.iter().any(|n| n.starts_with("sh ./install.sh")));
@@ -249,7 +315,7 @@ mod tests {
         };
         let current: Current = Arc::default();
         let mut runner = DeskRunner::new(&mut fake, current, true);
-        install::run(&plan(), System::Linux, &mut runner).expect("install");
+        install::run(&plan(), System::Linux, Arch::X86_64, &mut runner).expect("install");
         assert_eq!(fake.ran[0], Purpose::CheckOut);
         assert!(fake.notes[0].contains("already here"));
     }
@@ -261,7 +327,14 @@ mod tests {
             fail: Some(Purpose::Install),
             ..Fake::default()
         };
-        let failed = install(&plan(), System::Linux, &mut fake, Arc::default()).unwrap_err();
+        let failed = install(
+            &plan(),
+            System::Linux,
+            Arch::X86_64,
+            &mut fake,
+            Arc::default(),
+        )
+        .unwrap_err();
         assert_eq!(
             view_fault(&failed),
             InstallFault::StepFailed(flinttrade_view::studio::Step::Install)
@@ -271,7 +344,14 @@ mod tests {
             head: "0000000",
             ..Fake::default()
         };
-        let failed = install(&plan(), System::MacOs, &mut other, Arc::default()).unwrap_err();
+        let failed = install(
+            &plan(),
+            System::MacOs,
+            Arch::Aarch64,
+            &mut other,
+            Arc::default(),
+        )
+        .unwrap_err();
         assert_eq!(view_fault(&failed), InstallFault::WrongCommit);
         // It stopped before the installer ran.
         assert!(!other.ran.contains(&Purpose::Install));
@@ -280,9 +360,89 @@ mod tests {
     #[test]
     fn windows_is_refused_before_anything_runs() {
         let mut fake = Fake::default();
-        let failed = install(&plan(), System::Windows, &mut fake, Arc::default()).unwrap_err();
+        let failed = install(
+            &plan(),
+            System::Windows,
+            Arch::X86_64,
+            &mut fake,
+            Arc::default(),
+        )
+        .unwrap_err();
         assert_eq!(view_fault(&failed), InstallFault::Windows);
         assert!(fake.ran.is_empty());
+    }
+
+    #[test]
+    fn a_lock_mismatch_stops_the_install_and_says_why_in_the_log() {
+        let mut fake = Fake {
+            head: UNSLOTH_COMMIT,
+            freeze: Some(good_freeze().replace("transformers==5.5.0\n", "")),
+            ..Fake::default()
+        };
+        let failed = install(
+            &plan(),
+            System::Linux,
+            Arch::X86_64,
+            &mut fake,
+            Arc::default(),
+        )
+        .unwrap_err();
+        assert_eq!(view_fault(&failed), InstallFault::LockMismatch);
+        let last = fake.notes.last().expect("a note");
+        assert!(last.contains("missing: transformers"), "{last}");
+    }
+
+    #[test]
+    fn the_packages_line_follows_the_plan() {
+        let chat = plan();
+        assert_eq!(
+            view_packages(chat.hash_check(System::Linux, Arch::X86_64)),
+            Packages::HashChecked
+        );
+        assert_eq!(
+            view_packages(chat.hash_check(System::Linux, Arch::Aarch64)),
+            Packages::PlatformNotLocked
+        );
+        let training =
+            InstallPlan::in_workspace(Path::new("/nowhere/flinttrade"), Profile::Training);
+        assert_eq!(
+            view_packages(training.hash_check(System::MacOs, Arch::Aarch64)),
+            Packages::TrainingNotLocked
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_process_runner_writes_the_lock_before_its_step() {
+        let dir =
+            std::env::temp_dir().join(format!("flinttrade-studio-lock-{}", std::process::id()));
+        let mut exec = ProcessExec::new(dir.join("install.log"));
+        let lock_file = dir.join("home").join("flinttrade").join("studio-lock.txt");
+        let step = Step {
+            purpose: Purpose::HashInstall,
+            program: "sh",
+            args: vec![
+                "-c".to_owned(),
+                "cat \"$0\"".to_owned(),
+                lock_file.to_string_lossy().into_owned(),
+            ],
+            env: Vec::new(),
+            cwd: dir.clone(),
+            expect_stdout: None,
+            check_freeze: None,
+            write_first: Some(flinttrade_studio::install::StepFile {
+                path: lock_file.clone(),
+                text: "anyio==4.13.0\n",
+            }),
+        };
+        let out = exec.exec(&step, true).expect("run");
+        assert!(out.success);
+        assert_eq!(out.stdout, "anyio==4.13.0\n");
+        assert_eq!(
+            std::fs::read_to_string(&lock_file).expect("lock"),
+            "anyio==4.13.0\n"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(unix)]
@@ -299,6 +459,8 @@ mod tests {
             env: vec![("FLINTTRADE_TEST", "x".to_owned())],
             cwd: dir.clone(),
             expect_stdout: expect,
+            check_freeze: None,
+            write_first: None,
         };
         let plain = exec
             .exec(&step(&["-c", "echo plain; echo err >&2"], None), false)

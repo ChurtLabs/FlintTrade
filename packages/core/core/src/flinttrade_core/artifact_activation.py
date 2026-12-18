@@ -66,6 +66,11 @@ class ArtifactActivation:
             result.update(event)
         return result
 
+    def ids(self):
+        """Every adoption id, newest first. A read; it writes nothing."""
+        with self._db() as db:
+            return [row[0] for row in db.execute("SELECT id FROM transitions ORDER BY rowid DESC")]
+
     def _event(self, identity, **body):
         with self._db() as db:
             db.execute("INSERT INTO events(transition_id,body) VALUES (?,?)", (identity, canonical(body)))

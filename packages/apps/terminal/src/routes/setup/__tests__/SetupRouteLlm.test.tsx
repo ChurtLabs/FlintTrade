@@ -197,20 +197,4 @@ describe("SetupRoute LLM hand-off", () => {
     }));
     expect(routeMocks.navigate).toHaveBeenCalledWith("/settings#llm");
   });
-
-  it("preserves Claude Code OAuth when navigating back to the AI step", () => {
-    routeMocks.llmChoice = {
-      provider: "claude-code-oauth",
-      model: "claude-3-5-haiku-20241022",
-      host: "",
-    };
-    render(<SetupRoute />);
-    reachAiStep();
-
-    fireEvent.click(screen.getByRole("button", { name: "Complete AI" }));
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
-
-    expect(screen.getByTestId("saved-llm-provider")).toHaveTextContent("claude-code-oauth");
-    expect(screen.getByTestId("saved-llm-model")).toHaveTextContent("claude-3-5-haiku-20241022");
-  });
 });

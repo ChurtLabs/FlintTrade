@@ -1,23 +1,26 @@
-//! The assistant widget's shell. The assistant arrives with the Studio, so
-//! for now the widget shows its frame: an empty message list that says so,
-//! and a message box and send button that are switched off. It never makes
-//! up a reply. It keeps its link colour, so it will follow the linked
-//! instrument once it can answer.
-
+//! The Assistant widget: a compact chat with a model that runs on this
+//! computer in Unsloth Studio.
+//!
+//! It shows the desk's one conversation (the Studio window's Assistant tab
+//! shows the same one), with its own message box: what is sent here appears
+//! there, and the other way round. It chats with the model the Assistant
+//! tab loaded, with the Assistant's key, which Studio lets only chat and
+//! list models.
+//!
+//! The Assistant has no tools. Its answers are text to read: it never
+//! places, changes or cancels an order, and it cannot see the account. It
+//! keeps its link colour, as every widget does, but nothing it says is
+//! sent anywhere else.
 use flinttrade_view::{theme::LinkColour, words::desk};
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, IconName, Sizable as _,
-    button::{Button, ButtonVariants as _},
     dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState},
-    h_flex,
-    input::{Input, InputState},
     menu::PopupMenu,
-    v_flex,
 };
 use gpui_kit::*;
 use serde_json::Value;
 
 use super::WidgetHandles;
+use crate::assistant_view::ChatBox;
 
 /// The name the layout knows this panel by.
 pub const NAME: &str = "Assistant";
@@ -27,7 +30,7 @@ pub struct AssistantPanel {
     h: WidgetHandles,
     link: LinkColour,
     /// The message box, made on the first draw, when there is a window.
-    input: Option<Entity<InputState>>,
+    chat: Option<ChatBox>,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
 }
@@ -48,7 +51,7 @@ impl AssistantPanel {
         Self {
             h: h.clone(),
             link: super::saved_link(saved, default_link),
-            input: None,
+            chat: None,
             focus: cx.focus_handle(),
             _subs: subs,
         }
@@ -101,60 +104,14 @@ impl Panel for AssistantPanel {
 
 impl Render for AssistantPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let theme = cx.theme().clone();
-        let input = self
-            .input
-            .get_or_insert_with(|| {
-                cx.new(|cx| InputState::new(window, cx).placeholder(desk::ASSISTANT_HINT))
-            })
-            .clone();
-        let messages = v_flex()
-            .id("assistant-messages")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .items_center()
-            .justify_center()
-            .gap_1()
-            .p_4()
-            .child(
-                div()
-                    .text_color(theme.muted_foreground)
-                    .child(gpui_kit::component::Icon::new(IconName::Bot).large()),
-            )
-            .child(
-                div()
-                    .text_base()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(desk::ASSISTANT_COMING),
-            )
-            .child(
-                div()
-                    .max_w(px(360.))
-                    .text_center()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(desk::ASSISTANT_COMING_DETAIL),
-            );
-        let compose = h_flex()
-            .flex_none()
-            .gap_1()
-            .px_2()
-            .py_1p5()
-            .border_t_1()
-            .border_color(theme.border)
-            .child(
-                div()
-                    .flex_1()
-                    .child(Input::new(&input).small().disabled(true)),
-            )
-            .child(
-                Button::new("assistant-send")
-                    .small()
-                    .primary()
-                    .icon(IconName::ArrowRight)
-                    .disabled(true),
-            );
-        v_flex().size_full().child(messages).child(compose)
+        if self.chat.is_none() {
+            let (chat, subs) = ChatBox::new(self.h.assistant.clone(), window, cx);
+            self.chat = Some(chat);
+            self._subs.extend(subs);
+        }
+        match &self.chat {
+            Some(chat) => chat.render("assistant-chat", true, cx),
+            None => div().into_any_element(),
+        }
     }
 }

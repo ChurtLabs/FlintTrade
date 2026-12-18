@@ -156,8 +156,11 @@ pub struct Request<'a> {
     pub path: &'a str,
     /// The session, sent as `Authorization: Bearer`.
     pub bearer: Option<&'a str>,
-    /// A JSON body, for POST and PUT.
+    /// A body, for POST and PUT: JSON unless `content_type` says otherwise.
     pub json: Option<&'a [u8]>,
+    /// The body's type when it is not JSON: only Studio's dataset upload,
+    /// which is multipart.
+    pub content_type: Option<&'a str>,
 }
 
 /// The engine's answer.
@@ -252,7 +255,9 @@ fn encode(address: Address, request: &Request<'_>) -> Zeroizing<Vec<u8>> {
     }
     match request.json {
         Some(json) => {
-            put("Content-Type: application/json\r\nContent-Length: ");
+            put("Content-Type: ");
+            put(request.content_type.unwrap_or("application/json"));
+            put("\r\nContent-Length: ");
             put(&json.len().to_string());
             put("\r\n");
         }
@@ -454,6 +459,12 @@ fn studio_exchange(
         .iter()
         .find(|(name, _)| name.eq_ignore_ascii_case("Authorization"))
         .and_then(|(_, value)| value.strip_prefix("Bearer "));
+    let content_type = request
+        .headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("Content-Type"))
+        .map(|(_, value)| value.as_str())
+        .filter(|value| *value != "application/json");
     let method = match request.method {
         StudioMethod::Get => Method::Get,
         StudioMethod::Post => Method::Post,
@@ -466,6 +477,7 @@ fn studio_exchange(
             path,
             bearer,
             json: request.body.as_deref(),
+            content_type,
         },
         limits,
     )
@@ -548,6 +560,7 @@ mod tests {
                 path: "/healthz",
                 bearer: None,
                 json: None,
+                content_type: None,
             },
         );
         let text = String::from_utf8(plain.to_vec()).expect("text");
@@ -563,6 +576,7 @@ mod tests {
                 path: "/v1/auth/logout",
                 bearer: Some(session),
                 json: None,
+                content_type: None,
             },
         );
         let text = String::from_utf8(posted.to_vec()).expect("text");

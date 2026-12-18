@@ -67,12 +67,21 @@ def _body() -> dict[str, Any]:
     return value
 
 
+#: Read-only lists. The guard requires the same session and read scope as the
+#: single-record reads; each list route then keeps only records that read allows.
+_READ_LISTS = frozenset({
+    "/api/v1/backtest/experiments", "/api/v1/backtest/adoptions", "/api/v1/backtest/evaluation/retraining",
+    "/api/v1/backtest/evaluation/model-files", "/api/v1/backtest/evaluation/live-qualification",
+})
+
+
 def guard_model_control() -> Any:
     """Install before the broad API guard; later guards cannot widen rejection."""
     match = re.fullmatch(r"/api/v1/backtest/(adoptions|training/jobs)(?:/([^/]+)(?:/(cancel|reconcile))?)?", request.path)
     evaluation = re.fullmatch(r"/api/v1/backtest/(trials|experiments)/([^/]+)|/api/v1/backtest/evaluation/suites/([^/]+)/score", request.path)
     configuration = request.path.startswith("/v1/model-runs/")
-    if match is None and evaluation is None and not configuration:
+    listing = request.path in _READ_LISTS
+    if match is None and evaluation is None and not configuration and not listing:
         return None
     g.model_control_family = True
     try:
@@ -85,6 +94,11 @@ def guard_model_control() -> Any:
         if request.headers.get("Sec-Fetch-Site") == "cross-site" or origin is not None and origin not in allowed:
             raise ModelControlDenied("origin_forbidden")
         who = principal()
+        if listing and request.method in {"GET", "HEAD"}:
+            g.model_control_actor = who.actor_ref
+            return None  # Each list filters with its records' own single-record check.
+        if listing and match is None:
+            raise ModelControlDenied("operation_forbidden")
         if configuration:
             g.model_control_actor = who.actor_ref
             return None  # Exact run and one-shot confirmation checked by the route.

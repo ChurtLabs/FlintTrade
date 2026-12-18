@@ -1,0 +1,44 @@
+{
+  "body": {
+    "data": {
+      "id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "manifest": {
+        "config": {
+          "initial_capital": 1000000.0,
+          "interval": "5m",
+          "lookahead": 5
+        },
+        "data": {
+          "digest": "1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d",
+          "provenance_status": "qualified",
+          "scope": {
+            "account_id": null,
+            "environment": "paper",
+            "generation": 1,
+            "principal_id": "recorder",
+            "run_id": null
+          },
+          "source": "history"
+        },
+        "evaluator": "independent-forward-v1",
+        "model": "nifty-signal-v3",
+        "producer": "training",
+        "role": "signal",
+        "schema_version": 1,
+        "skill": "none",
+        "strategy": {
+          "name": "NIFTY 5m signal",
+          "source_digest": "2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e"
+        },
+        "training_job": "train-nifty-signal-3"
+      },
+      "trials": [
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "cccccccccccccccccccccccccccccccc"
+      ]
+    },
+    "status": "success"
+  },
+  "status": 200
+}

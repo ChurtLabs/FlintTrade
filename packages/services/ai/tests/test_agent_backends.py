@@ -2,7 +2,7 @@
 
 Covers the four layers of ``flinttrade_ai.agent_backends``:
 
-* the declarative catalogue + registry (all six backends, correct kinds),
+* the declarative catalogue + registry (Codex and Hermes, correct kinds),
 * fail-closed detection (LLM config + CLI ``PATH`` probes, fully injected),
 * the Codex app-server JSON-RPC framing (handshake + turn + notification →
   AgentEvent) driven against a fake stdio pipe — no real codex required, and
@@ -33,8 +33,8 @@ from flinttrade_ai.agent_backends import (
     detect_backend,
     get_backend,
     get_session,
-    list_backends,
     project_codex_notification,
+    register_backend,
 )
 from flinttrade_ai.agent_backends.codex_session import CodexAppServerError
 
@@ -46,40 +46,31 @@ pytestmark = pytest.mark.unit
 # ======================================================================
 
 
-def test_catalogue_lists_all_six_backends() -> None:
+def test_catalogue_lists_codex_and_hermes() -> None:
     ids = backend_ids()
-    for expected in (
-        "claude-code",
-        "claude-code-oauth",
-        "cerebras",
-        "codex",
-        "antigravity",
-        "hermes",
-    ):
-        assert expected in ids
-    assert len(AGENT_BACKEND_CATALOGUE) == 6
+    assert "codex" in ids and "hermes" in ids
+    assert CATALOGUE_IDS == ("codex", "hermes")
     assert set(CATALOGUE_IDS) == set(ids) & set(CATALOGUE_IDS)
 
 
+def test_retired_backends_are_not_catalogued() -> None:
+    for retired in ("claude-code", "claude-code-oauth", "cerebras", "antigravity"):
+        assert retired not in CATALOGUE_IDS
+        with pytest.raises(KeyError):
+            get_backend(retired)
+
+
 def test_backend_kinds_are_correct() -> None:
-    kinds = {p.id: p.kind for p in list_backends()}
-    assert kinds["claude-code"] == AgentBackendKind.LLM
-    assert kinds["claude-code-oauth"] == AgentBackendKind.LLM
-    assert kinds["cerebras"] == AgentBackendKind.LLM
-    assert kinds["codex"] == AgentBackendKind.CLI_AGENT
-    assert kinds["antigravity"] == AgentBackendKind.CLI_AGENT
-    assert kinds["hermes"] == AgentBackendKind.ACP_AGENT
+    kinds = {p.id: p.kind for p in AGENT_BACKEND_CATALOGUE}
+    assert kinds == {"codex": AgentBackendKind.CLI_AGENT, "hermes": AgentBackendKind.ACP_AGENT}
 
 
-def test_llm_backends_carry_provider_agents_carry_binaries() -> None:
-    claude = get_backend("claude-code")
-    assert claude.is_llm and claude.llm_provider == "anthropic"
-    assert claude.detect_binaries == ()
-
+def test_agent_runtimes_carry_binaries() -> None:
     codex = get_backend("codex")
     assert codex.is_cli_agent and codex.requires_binary
     assert codex.detect_binaries == ("codex",)
     assert codex.invocation == ("codex", "app-server")
+    assert codex.llm_provider is None
 
     hermes = get_backend("hermes")
     assert hermes.is_acp_agent
@@ -149,52 +140,43 @@ def _cfg(provider: str, api_key: str) -> types.SimpleNamespace:
     return types.SimpleNamespace(provider=provider, api_key=api_key)
 
 
-def test_detect_llm_ready_when_provider_and_key_match() -> None:
-    status = detect_backend("cerebras", llm_config=_cfg("cerebras", "csk-abc123"))
+@pytest.fixture
+def chat_backend():
+    """Register a synthetic LLM backend for the generic detection path."""
+    from flinttrade_ai.agent_backends import registry
+    from flinttrade_ai.agent_backends.profiles import AgentAuthMode, AgentBackendProfile
+
+    profile = AgentBackendProfile(
+        id="test-chat",
+        display_name="Test chat",
+        kind=AgentBackendKind.LLM,
+        auth_mode=AgentAuthMode.API_KEY,
+        llm_provider="custom",
+    )
+    register_backend(profile)
+    try:
+        yield profile.id
+    finally:
+        registry._REGISTRY.pop(profile.id, None)
+
+
+def test_detect_llm_ready_when_provider_and_key_match(chat_backend: str) -> None:
+    status = detect_backend(chat_backend, llm_config=_cfg("custom", "key-abc123"))
     assert status == BackendStatus.READY
 
 
-def test_detect_llm_needs_config_on_provider_mismatch() -> None:
-    status = detect_backend("cerebras", llm_config=_cfg("anthropic", "sk-ant-api-xxx"))
+def test_detect_llm_needs_config_on_provider_mismatch(chat_backend: str) -> None:
+    status = detect_backend(chat_backend, llm_config=_cfg("openai", "key-abc123"))
     assert status == BackendStatus.NEEDS_CONFIG
 
 
-def test_detect_llm_needs_config_when_key_missing() -> None:
-    status = detect_backend("cerebras", llm_config=_cfg("cerebras", ""))
+def test_detect_llm_needs_config_when_key_missing(chat_backend: str) -> None:
+    status = detect_backend(chat_backend, llm_config=_cfg("custom", ""))
     assert status == BackendStatus.NEEDS_CONFIG
 
 
-def test_detect_llm_needs_config_when_no_config() -> None:
-    status = detect_backend("cerebras", llm_config=None)
-    # No injected config and no workspace in the test env → needs_config.
-    assert status in (BackendStatus.NEEDS_CONFIG, BackendStatus.READY)
-    # Force the honest no-config branch with an explicit empty namespace.
-    assert detect_backend("cerebras", llm_config=_cfg("", "")) == BackendStatus.NEEDS_CONFIG
-
-
-def test_detect_claude_api_key_vs_oauth_by_token_shape() -> None:
-    api_key_token = "sk-ant-api03-abcdef"
-    oauth_token = "sk-ant-oat01-abcdef"
-
-    # Standard API key → the api-key backend is ready, the oauth one is not.
-    assert detect_backend("claude-code", llm_config=_cfg("anthropic", api_key_token)) == BackendStatus.READY
-    assert (
-        detect_backend("claude-code-oauth", llm_config=_cfg("anthropic", api_key_token))
-        == BackendStatus.NEEDS_CONFIG
-    )
-
-    # OAuth-shaped token → the oauth backend is ready, the api-key one is not.
-    assert detect_backend("claude-code-oauth", llm_config=_cfg("anthropic", oauth_token)) == BackendStatus.READY
-    assert (
-        detect_backend("claude-code", llm_config=_cfg("anthropic", oauth_token)) == BackendStatus.NEEDS_CONFIG
-    )
-
-
-def test_detect_claude_oauth_accepts_jwt_and_cc_tokens() -> None:
-    for token in ("eyJhbGciOiJI.payload.sig", "cc-1234567890"):
-        assert (
-            detect_backend("claude-code-oauth", llm_config=_cfg("anthropic", token)) == BackendStatus.READY
-        )
+def test_detect_llm_needs_config_when_no_config(chat_backend: str) -> None:
+    assert detect_backend(chat_backend, llm_config=_cfg("", "")) == BackendStatus.NEEDS_CONFIG
 
 
 # ======================================================================
@@ -209,20 +191,18 @@ def test_get_session_codex_returns_session() -> None:
     assert session.backend_id == "codex"
 
 
-def test_get_session_llm_backend_raises_value_error() -> None:
+def test_get_session_llm_backend_raises_value_error(chat_backend: str) -> None:
     with pytest.raises(ValueError):
-        get_session("cerebras")
+        get_session(chat_backend)
 
 
 def test_get_session_builds_each_agent_runtime() -> None:
     """Every catalogued agent runtime now constructs a concrete AgentSession."""
-    from flinttrade_ai.agent_backends.antigravity_session import AntigravitySession
     from flinttrade_ai.agent_backends.hermes_session import HermesACPSession
 
     for backend_id, cls in (
         ("codex", CodexAppServerSession),
         ("hermes", HermesACPSession),
-        ("antigravity", AntigravitySession),
     ):
         session = get_session(backend_id, cwd="/tmp/flinttrade-agent")
         assert isinstance(session, cls)

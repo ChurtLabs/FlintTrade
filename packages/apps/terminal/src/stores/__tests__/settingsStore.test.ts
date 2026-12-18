@@ -117,23 +117,6 @@ describe("settingsStore", () => {
     expect(useSettingsStore.getState().llmSetupPending).toBe(false);
   });
 
-  it("stores the Claude Code OAuth marker separately from the backend provider", () => {
-    useSettingsStore.getState().setLLMSetupDraft({
-      provider: "anthropic",
-      authMode: "claude-code-oauth",
-      model: "claude-3-5-haiku-20241022",
-      host: "",
-    });
-
-    expect(useSettingsStore.getState().llm).toEqual({
-      provider: "anthropic",
-      authMode: "claude-code-oauth",
-      model: "claude-3-5-haiku-20241022",
-      host: "",
-      apiKey: "",
-    });
-  });
-
   // ---------------------------------------------------------------------------
   // theme field MUST NOT exist in v4
   // ---------------------------------------------------------------------------
@@ -218,10 +201,10 @@ describe("settingsStore", () => {
   });
 
   // ---------------------------------------------------------------------------
-  // v3 → v4 migration: google → gemini
+  // v3 → v4 migration: google → gemini, then v12 retires gemini
   // ---------------------------------------------------------------------------
 
-  it("migration: fixes llm.provider 'google' to 'gemini'", () => {
+  it("migration: carries llm.provider 'google' through 'gemini' to retired", () => {
     const store = useSettingsStore as unknown as {
       persist: { getOptions: () => { migrate?: (s: unknown, v: number) => unknown } };
     };
@@ -237,7 +220,7 @@ describe("settingsStore", () => {
 
     const migrated = migrate(v3State, 3) as Record<string, unknown>;
     const llm = migrated.llm as Record<string, unknown>;
-    expect(llm.provider).toBe("gemini");
+    expect(llm.provider).toBe("");
   });
 
   // ---------------------------------------------------------------------------
@@ -301,9 +284,10 @@ describe("settingsStore", () => {
     expect(risk.maxOrdersPerMinute).toBe(20);
     expect(risk).not.toHaveProperty("maxOrdersPerMin");
 
-    // v4 step: google → gemini
+    // v4 step: google → gemini; v12 step: gemini retired
     const llm = migrated.llm as Record<string, unknown>;
-    expect(llm.provider).toBe("gemini");
+    expect(llm.provider).toBe("");
+    expect(llm.authMode).toBe("api-key");
 
     // v4 step: new fields present with defaults
     expect(migrated).toHaveProperty("telegram");
@@ -412,6 +396,29 @@ describe("settingsStore", () => {
     expect(migrated.tickerMode).toBe("marquee");
     expect(migrated.tickerSpeed).toBe(30);
     expect(Array.isArray(migrated.tickerSymbols)).toBe(true);
+  });
+
+  it("migration v12: drops the Claude Code OAuth auth mode and clears retired providers", () => {
+    const store = useSettingsStore as unknown as {
+      persist: { getOptions: () => { migrate?: (s: unknown, v: number) => unknown } };
+    };
+    const migrate = store.persist.getOptions().migrate;
+    if (!migrate) throw new Error("migrate not configured");
+
+    const oauth = migrate({
+      llm: { provider: "anthropic", authMode: "claude-code-oauth", model: "claude-3-5-haiku-20241022", host: "" },
+    }, 11) as Record<string, unknown>;
+    expect(oauth.llm).toMatchObject({ provider: "anthropic", authMode: "api-key", apiKey: "" });
+
+    const retired = migrate({
+      llm: { provider: "nvidia", authMode: "api-key", model: "some-model", host: "" },
+    }, 11) as Record<string, unknown>;
+    expect(retired.llm).toMatchObject({ provider: "", model: "some-model", authMode: "api-key" });
+
+    const kept = migrate({
+      llm: { provider: "openai", authMode: "api-key", model: "gpt-4o-mini", host: "" },
+    }, 11) as Record<string, unknown>;
+    expect(kept.llm).toMatchObject({ provider: "openai", model: "gpt-4o-mini" });
   });
 
   it("migration: retires the default local LM Studio endpoint in favour of managed Ollama", () => {

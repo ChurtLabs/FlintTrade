@@ -45,6 +45,10 @@ pub enum Step {
     Verify,
     /// Running Unsloth's installer.
     Install,
+    /// Reinstalling every package from FlintTrade's lock, hashes checked.
+    HashInstall,
+    /// Comparing the installed packages with the lock.
+    CheckLock,
 }
 
 impl Step {
@@ -56,6 +60,8 @@ impl Step {
             Self::CheckOut => w::STEP_CHECK_OUT,
             Self::Verify => w::STEP_VERIFY,
             Self::Install => w::STEP_INSTALL,
+            Self::HashInstall => w::STEP_HASH_INSTALL,
+            Self::CheckLock => w::STEP_CHECK_LOCK,
         }
     }
 }
@@ -73,6 +79,21 @@ pub enum InstallFault {
     StepFailed(Step),
     /// The checkout is another version.
     WrongCommit,
+    /// The installed packages are not the ones in FlintTrade's lock.
+    LockMismatch,
+}
+
+/// Whether the install is checked against FlintTrade's hashed lock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Packages {
+    /// Every PyPI package is reinstalled from the lock with its hashes and
+    /// compared with it.
+    #[default]
+    HashChecked,
+    /// The training profile has no lock yet.
+    TrainingNotLocked,
+    /// This computer has no lock yet.
+    PlatformNotLocked,
 }
 
 /// Whether Studio is installed.
@@ -180,6 +201,8 @@ pub struct StudioStatus {
     pub installed: Installed,
     /// What the install includes.
     pub profile: Profile,
+    /// Whether the install is checked against FlintTrade's lock.
+    pub packages: Packages,
     /// The pinned release, `2026.10.2`.
     pub version: String,
     /// The pinned commit, in full.
@@ -235,9 +258,24 @@ fn installed_line(installed: Installed) -> Line {
                 }
                 InstallFault::StepFailed(step) => format!("{}: {}", w::STEP_FAILED, step.label()),
                 InstallFault::WrongCommit => w::WRONG_COMMIT.to_owned(),
+                InstallFault::LockMismatch => w::LOCK_MISMATCH.to_owned(),
             };
             with_detail(line(w::INSTALLED, value, Tone::Bad), w::FAULT_DETAIL)
         }
+    }
+}
+
+fn packages_line(packages: Packages) -> Line {
+    match packages {
+        Packages::HashChecked => line(w::PACKAGES, w::PACKAGES_LOCKED, Tone::Good),
+        Packages::TrainingNotLocked => with_detail(
+            line(w::PACKAGES, w::PACKAGES_TRAINING, Tone::Warn),
+            w::PACKAGES_NOT_LOCKED_DETAIL,
+        ),
+        Packages::PlatformNotLocked => with_detail(
+            line(w::PACKAGES, w::PACKAGES_PLATFORM, Tone::Warn),
+            w::PACKAGES_NOT_LOCKED_DETAIL,
+        ),
     }
 }
 
@@ -274,7 +312,8 @@ fn keys_line(keys: Keys) -> Line {
 }
 
 /// The Engine tab's lines, in order: installed, version, what it includes,
-/// state, restarts, address, keys, then the folder and the logs.
+/// whether its packages are hash-checked, state, restarts, address, keys,
+/// then the folder and the logs.
 #[must_use]
 pub fn engine_lines(status: &StudioStatus) -> Vec<Line> {
     let mut lines = vec![
@@ -285,6 +324,7 @@ pub fn engine_lines(status: &StudioStatus) -> Vec<Line> {
             Tone::Plain,
         ),
         line(w::PROFILE, status.profile.label(), Tone::Plain),
+        packages_line(status.packages),
         state_line(status),
         line(
             w::RESTARTS,
@@ -355,6 +395,7 @@ mod tests {
         StudioStatus {
             installed: Installed::Yes,
             profile: Profile::Chat,
+            packages: Packages::HashChecked,
             version: "2026.10.2".to_owned(),
             commit: "3e7898659344873423a9a09438c80d51bc056655".to_owned(),
             engine: Engine::Off,
@@ -384,6 +425,7 @@ mod tests {
                 w::INSTALLED,
                 w::VERSION,
                 w::PROFILE,
+                w::PACKAGES,
                 w::STATE,
                 w::RESTARTS,
                 w::ADDRESS,
@@ -405,7 +447,7 @@ mod tests {
         s.install_log = None;
         s.studio_log = None;
         let lines = engine_lines(&s);
-        assert_eq!(lines.len(), 7);
+        assert_eq!(lines.len(), 8);
         assert_eq!(find(&lines, w::INSTALLED).tone, Tone::Warn);
         let b = buttons(&s);
         assert!(!b.install && !b.start && !b.stop && !b.open);
@@ -429,6 +471,35 @@ mod tests {
         assert_eq!(l.detail.as_deref(), Some(w::FAULT_DETAIL));
         let windows = installed_line(Installed::Failed(InstallFault::Windows));
         assert_eq!(windows.value, w::REFUSED_WINDOWS);
+        let lock = installed_line(Installed::Failed(InstallFault::LockMismatch));
+        assert_eq!(lock.value, w::LOCK_MISMATCH);
+        assert_eq!(lock.tone, Tone::Bad);
+        let step = installed_line(Installed::Failed(InstallFault::StepFailed(
+            Step::HashInstall,
+        )));
+        assert!(step.value.contains(w::STEP_HASH_INSTALL));
+    }
+
+    #[test]
+    fn the_packages_line_says_whether_they_are_hash_checked() {
+        let checked = packages_line(Packages::HashChecked);
+        assert_eq!(
+            (checked.value.as_str(), checked.tone),
+            (w::PACKAGES_LOCKED, Tone::Good)
+        );
+        assert_eq!(checked.detail, None);
+        for (packages, value) in [
+            (Packages::TrainingNotLocked, w::PACKAGES_TRAINING),
+            (Packages::PlatformNotLocked, w::PACKAGES_PLATFORM),
+        ] {
+            let l = packages_line(packages);
+            assert_eq!(l.value, value);
+            assert_eq!(l.tone, Tone::Warn);
+            assert_eq!(l.detail.as_deref(), Some(w::PACKAGES_NOT_LOCKED_DETAIL));
+        }
+        let mut s = status();
+        s.installed = Installed::Installing(Step::CheckLock);
+        assert_eq!(installed_line(s.installed).value, w::STEP_CHECK_LOCK);
     }
 
     #[test]

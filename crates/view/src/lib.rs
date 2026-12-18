@@ -24,22 +24,36 @@
 //!   has adapters for, and their rate limits, read only.
 //! - [`practice`]: Practice on the desk: whether the engine's session is
 //!   Practice, and the Practice account's funds, positions and orders.
+//! - [`evaluation`]: the Evaluation window's view model: the decision
+//!   model's state, the model runs and adoptions listed, a model run's
+//!   backtest and forward test side by side, an adoption with its
+//!   qualification evidence, the saved models' ONNX copies and manifests,
+//!   signal retraining and the Live qualification record, read only.
 //! - [`studio`]: the Studio window's view model: whether Unsloth Studio is
 //!   installed, where its process stands and whether the desk holds its keys.
+//! - [`assistant`]: the Assistant's view model: a chat with a model that
+//!   runs on this computer in Studio, its messages, models and status line.
+//!   It has no tools and never places an order.
+//! - [`training`]: the Studio window's Train tab: the training form and its
+//!   checks against Studio's limits, the run's progress and loss, the GPU
+//!   and the past runs. Training only makes a model.
 //!
 //! Like the core, this crate does no input or output and builds for
 //! WebAssembly, because the web client runs it in the browser.
 
+pub mod assistant;
 pub mod automation;
 pub mod brokers;
 pub mod data;
 pub mod en_in;
 pub mod engine;
+pub mod evaluation;
 pub mod journal;
 pub mod model;
 pub mod practice;
 pub mod studio;
 pub mod system;
 pub mod theme;
+pub mod training;
 pub mod wire;
 pub mod words;

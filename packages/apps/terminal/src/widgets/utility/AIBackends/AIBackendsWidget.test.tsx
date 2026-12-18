@@ -32,12 +32,12 @@ async function* streamOf(events: AgentEvent[]): AsyncGenerator<AgentEvent, void,
 }
 
 const LLM_READY: BackendItem = {
-  id: "cerebras",
-  display_name: "Cerebras",
+  id: "test-chat",
+  display_name: "Test chat",
   kind: "llm",
   auth_mode: "api_key",
-  description: "Cerebras inference (OpenAI-compatible chat completions).",
-  llm_provider: "cerebras",
+  description: "Synthetic OpenAI-compatible chat backend.",
+  llm_provider: "custom",
   detect_binaries: [],
   invocation: [],
   requires_binary: false,
@@ -45,12 +45,12 @@ const LLM_READY: BackendItem = {
 };
 
 const LLM_NEEDS_CONFIG: BackendItem = {
-  id: "claude-code-oauth",
-  display_name: "Claude Code (OAuth + credits)",
+  id: "test-chat-unset",
+  display_name: "Test chat (unset)",
   kind: "llm",
-  auth_mode: "oauth",
-  description: "Anthropic Claude via an operator-supplied OAuth token.",
-  llm_provider: "anthropic",
+  auth_mode: "api_key",
+  description: "Synthetic chat backend with no key.",
+  llm_provider: "custom",
   detect_binaries: [],
   invocation: [],
   requires_binary: false,
@@ -93,7 +93,7 @@ describe("AIBackendsWidget", () => {
 
   it("lists backends badged by kind and status", async () => {
     renderWidget();
-    expect(await screen.findByText("Cerebras")).toBeInTheDocument();
+    expect(await screen.findByText("Test chat")).toBeInTheDocument();
     expect(screen.getByText("Codex CLI")).toBeInTheDocument();
     expect(screen.getByText("Hermes Agent (ACP)")).toBeInTheDocument();
     // Kind + status badges are rendered.
@@ -104,9 +104,9 @@ describe("AIBackendsWidget", () => {
 
   it("points LLM backends to Settings and never shows a run box", async () => {
     renderWidget();
-    await screen.findByText("Cerebras");
+    await screen.findByText("Test chat");
     // No prompt box for chat providers.
-    expect(screen.queryByLabelText("Prompt for Cerebras")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Prompt for Test chat")).not.toBeInTheDocument();
     // A Settings affordance exists.
     expect(screen.getAllByRole("button", { name: /settings/i }).length).toBeGreaterThan(0);
   });

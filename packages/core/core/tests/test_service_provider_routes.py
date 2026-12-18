@@ -46,7 +46,7 @@ def test_catalogue_route_is_authenticated_read_only_and_generic_forecast_only(mo
     assert response.status_code == 200
     body = response.get_json()
     assert body["status"] == "success"
-    assert body["data"]["count"] == 34
+    assert body["data"]["count"] == 26
     ids = {item["provider_id"] for item in body["data"]["providers"]}
     assert {
         "broker:dhan",
@@ -69,8 +69,8 @@ def test_catalogue_composition_preserves_contributor_order_and_static_payload(mo
     catalogue = app.config["SERVICE_PROVIDER_CATALOGUE"]
     ids = tuple(provider.provider_id for provider in catalogue.list())
     ai_ids = tuple(provider.provider_id for provider in ai_service_descriptors())
-    assert len(ai_ids) == 25
-    assert len(ids) == 34
+    assert len(ai_ids) == 17
+    assert len(ids) == 26
     assert ids[: len(ai_ids)] == ai_ids
     assert ids[len(ai_ids) : len(ai_ids) + 3] == (
         "market-data:native-history",
@@ -141,7 +141,7 @@ def test_ai_contribution_reads_static_profiles_without_runtime_io() -> None:
     ):
         descriptors = ai_service_descriptors()
 
-    assert len(descriptors) == 25
+    assert len(descriptors) == 17
 
 
 def test_historical_contribution_reads_static_profiles_without_runtime_io() -> None:
