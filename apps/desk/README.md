@@ -1,6 +1,6 @@
 # Desk
 
-FlintTrade's native desk, built with Zed's GPUI and GPUI Kit 1.0, in Demo,
+FlintTrade's native desk, built with GPUI Kit 1.0 on GPUI Fast (Longbridge's GPUI, which NSH screens need), in Demo,
 with a read-only Practice mode (see [Practice](#practice)). Phase 6
 built the window, the top bar, the dock and the first panels; Phase 7 adds
 layout templates, saved layouts, the widgets panel, link colours, the Scalper
