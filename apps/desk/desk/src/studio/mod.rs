@@ -373,7 +373,7 @@ impl StudioRunner {
         // a restart never leaves two.
         self.stop_child(cx);
         let address = self.address;
-        let command = launch_command(&places.home, address);
+        let command = launch_command(&places.home, address, install::this_system());
         let job = cx.background_executor().spawn(async move {
             if process::port_answers(address) {
                 return Launched::Taken;

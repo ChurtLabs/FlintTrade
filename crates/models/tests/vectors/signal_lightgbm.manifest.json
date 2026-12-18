@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "name": "signal_lightgbm",
+  "kind": "lightgbm",
+  "onnx_sha256": "572c815fdc1fd47554da13118d663628ff8e24eb51ce2a9bba86b0e55893699f",
+  "input": {
+    "name": "features",
+    "dtype": "float32",
+    "features": [
+      "return_1",
+      "return_5",
+      "return_10",
+      "high_low_range",
+      "close_vs_high",
+      "close_vs_low",
+      "volume_ratio_5",
+      "volume_ratio_20",
+      "rsi_14",
+      "macd",
+      "macd_signal",
+      "macd_hist",
+      "bb_pct",
+      "body_pct",
+      "ema_cross",
+      "pcr",
+      "max_pain_dist",
+      "iv_percentile"
+    ]
+  },
+  "output": {
+    "probabilities": "probabilities",
+    "labels": [
+      "SELL",
+      "HOLD",
+      "BUY"
+    ]
+  }
+}

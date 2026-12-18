@@ -14,6 +14,8 @@ Run `maturin develop` in packages/core/ticks/ to build.
 from __future__ import annotations
 
 import math
+from decimal import Decimal
+
 import pytest
 
 # The extension is a required part of FlintTrade: `uv sync` builds it, and a
@@ -188,7 +190,8 @@ class TestTickSimulatorConfigurations:
         r05 = sim05.run(bars, signals)
         # Only compare if there are trades to compare
         if r1.total_trades > 0:
-            assert r05.total_pnl == pytest.approx(r1.total_pnl * 0.5, abs=0.01)
+            # Money is exact: half a lot makes exactly half the P&L.
+            assert r05.total_pnl == r1.total_pnl * Decimal("0.5")
 
     def test_large_lot_size(self):
         """lot_size=100 scales P&L by 100x."""
@@ -199,7 +202,7 @@ class TestTickSimulatorConfigurations:
         r1 = sim1.run(bars, signals)
         r100 = sim100.run(bars, signals)
         if r1.total_trades > 0:
-            assert r100.total_pnl == pytest.approx(r1.total_pnl * 100.0, abs=0.01)
+            assert r100.total_pnl == r1.total_pnl * 100
 
     def test_commission_per_trade_subtracts_from_pnl(self):
         """Each round trip has 2 commission charges (entry + exit)."""
@@ -306,13 +309,14 @@ class TestSimulationResultMetrics:
 
     def test_total_pnl_equals_equity_diff(self):
         """total_pnl should match final equity minus initial capital."""
-        initial = 100_000.0
+        initial = 100_000
         sim = TickSimulator(initial_capital=initial, slippage_pct=0.0, commission=0.0)
         bars = make_bars(20)
         result = sim.run_ema_crossover(bars, fast_period=3, slow_period=8)
         if len(result.equity_curve) > 0:
             final_equity = result.equity_curve[-1]
-            assert final_equity == pytest.approx(initial + result.total_pnl, abs=1.0)
+            # Exactly, now that money is a Decimal.
+            assert final_equity == initial + result.total_pnl
 
     def test_result_repr_contains_class_name(self):
         sim = TickSimulator()
@@ -452,7 +456,7 @@ class TestEmaCrossoverExtended:
         bars = make_bars(50)
         r1 = sim1.run_ema_crossover(bars, fast_period=5, slow_period=15)
         r2 = sim2.run_ema_crossover(bars, fast_period=5, slow_period=15)
-        assert r2.equity_curve[0] == pytest.approx(r1.equity_curve[0] * 2.0)
+        assert r2.equity_curve[0] == r1.equity_curve[0] * 2
 
 
 # ---------------------------------------------------------------------------

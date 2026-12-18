@@ -5,6 +5,7 @@ from __future__ import annotations
 import doctest
 import inspect
 from collections.abc import Callable, Iterator
+from decimal import Decimal
 
 import pytest
 
@@ -105,7 +106,7 @@ def test_batch_preserves_valid_extraction_order_and_results(batch_runner: BatchR
     )
 
     assert [result.strategy_name for result in results] == ["rising", "falling"]
-    assert [result.total_pnl for result in results] == pytest.approx([2.0, -3.0])
+    assert [result.total_pnl for result in results] == [Decimal(2), Decimal(-3)]
 
 
 def test_spread_fees_charge_exactly_entry_and_exit_per_absolute_quantity() -> None:
@@ -119,8 +120,9 @@ def test_spread_fees_charge_exactly_entry_and_exit_per_absolute_quantity() -> No
         [False, True],
     )
 
-    assert result.total_pnl == pytest.approx(-25.2)
-    assert result.equity_curve == pytest.approx([100.0, 94.0, 74.8, 74.8])
+    # Exactly: money is a Decimal, with no float residue in the fees.
+    assert result.total_pnl == Decimal("-25.2")
+    assert result.equity_curve == [Decimal("100"), Decimal("94"), Decimal("74.8"), Decimal("74.8")]
 
 
 @pytest.mark.parametrize("runner_kind", ["object", "raw"])
@@ -179,7 +181,9 @@ def test_batch_preflight_rejects_cross_bar_aggregate_overflow(
     config = SpreadConfig(initial_capital=100.0, fees=0.0)
     config.add_leg(LegConfig(OptionType.Call, 100.0, 1, 1))
     config.add_leg(LegConfig(OptionType.Put, 100.0, -1, 1))
-    large_finite_premium = float.fromhex("0x1.fffffffffffffp+1023") * 0.75
+    # Each premium fits a decimal (the largest is about 7.9e28); the
+    # position's P&L at bar 1, twice one, does not.
+    large_finite_premium = 6e28
 
     with pytest.raises(ValueError, match="spread arithmetic overflow at premium bar 1"):
         configured_batch_runner(
@@ -189,7 +193,10 @@ def test_batch_preflight_rejects_cross_bar_aggregate_overflow(
 
 
 @pytest.mark.parametrize("runner_kind", ["object", "raw"])
-def test_batch_preflight_rejects_force_close_return_overflow(runner_kind: str) -> None:
+def test_batch_preflight_rejects_a_capital_that_is_not_a_decimal(runner_kind: str) -> None:
+    # This capital used to overflow the force-close return as a float. It is
+    # not a decimal (more than 28 places), so it is refused up front; a return
+    # worked from decimals cannot overflow.
     config = SpreadConfig(initial_capital=1e-300, fees=1.0)
     config.add_leg(LegConfig(OptionType.Call, 100.0, 1, 100))
     timestamps = [1, 2]
@@ -204,8 +211,19 @@ def test_batch_preflight_rejects_force_close_return_overflow(runner_kind: str) -
         item = ("overflow", config, timestamps, premiums, entries, exits)
         runner = run_batch
 
-    with pytest.raises(ValueError, match="spread arithmetic overflow at premium bar 1"):
+    with pytest.raises(ValueError, match=r"initial_capital must fit a decimal \(at most 28 places\)"):
         runner([item])
+
+
+@pytest.mark.parametrize("premium", [float.fromhex("0x1.fffffffffffffp+1023"), 1e-30])
+def test_batch_preflight_rejects_a_premium_that_is_not_a_decimal(
+    configured_batch_runner: ConfiguredBatchRunner, premium: float
+) -> None:
+    config = SpreadConfig(initial_capital=100.0, fees=0.0)
+    config.add_leg(LegConfig(OptionType.Call, 100.0, 1, 1))
+
+    with pytest.raises(ValueError, match=r"legs_premiums\[0\]\[1\] must fit a decimal \(at most 28 places\)"):
+        configured_batch_runner(config, [[0.0, premium]])
 
 
 def test_spread_binding_signatures_and_docs_match_python_contract() -> None:

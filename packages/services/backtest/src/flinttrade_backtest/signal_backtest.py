@@ -17,11 +17,24 @@ last bar's close with no slippage. The Sharpe ratio is annualised over 252
 trading days from per-trade equity returns, and max drawdown is the largest
 peak-to-trough fraction of the equity curve.
 
+Money is exact
+--------------
+Prices, fills, commissions, P&L, capital and equity are ``decimal.Decimal``.
+A float price or setting is read once through its shortest text (its
+``repr``), so ``101.35`` is exactly 101.35, and every sum, difference and
+product after that is exact. A figure that would need more than 28 decimal
+places, or a whole number past 96 bits (the limits of the Rust engine's
+decimal), is refused with ``ValueError`` rather than rounded. With
+``tick_size`` set, a buy fills at its slipped price rounded up to the
+instrument's tick and a sell rounded down. Ratios (Sharpe, drawdown, win
+rate) and returns are floats worked from the exact money.
+
 Engine selection (fail-closed)
 ------------------------------
 The pure-Python reference implementation is the **default** and replicates the
 Rust ``TickSimulator`` semantics operation-for-operation, so results are
-byte-equivalent. The accelerated path is opt-in and import-guarded. The
+identical: the same decimals, scale included, and the same ratios to the
+bit. The accelerated path is opt-in and import-guarded. The
 desktop bootstrap never compiles the extension: it installs the prebuilt wheel
 the app carries, and skips it when that wheel was built from other Rust sources
 than the checkout, so its absence must never break a caller.
@@ -33,10 +46,10 @@ than the checkout, so its absence must never break a caller.
   :class:`TickEngineNotAvailableError` when it is absent.
 
 The Rust engine supplies the simulation state (equity curve, trades, P&L)
-bit-for-bit; the two derived summary ratios (Sharpe, max drawdown) are always
-computed in Python from that state, because the Rust Sharpe reduction is
-sensitive to compiler FMA contraction and would otherwise drift by an ULP
-between build hosts.
+exactly, as decimals; the two derived summary ratios (Sharpe, max drawdown)
+are always computed in Python from that state, because the Rust Sharpe
+reduction is sensitive to compiler FMA contraction and would otherwise drift
+by an ULP between build hosts.
 
 Usage::
 
@@ -55,6 +68,16 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from decimal import (
+    ROUND_CEILING,
+    ROUND_FLOOR,
+    Context,
+    Decimal,
+    DivisionByZero,
+    InvalidOperation,
+    Overflow,
+    localcontext,
+)
 from typing import Any, Literal, Sequence
 
 try:
@@ -65,6 +88,17 @@ except ImportError:
 EngineName = Literal["python", "auto", "accelerated"]
 
 _ANNUALISATION_FACTOR: float = 252.0
+
+# Enough digits that no sum, difference or product of two engine figures
+# (at most 29 digits each) is rounded; whether the result fits the engine's
+# decimal is then checked explicitly.
+_EXACT = Context(prec=100, traps=[InvalidOperation, DivisionByZero, Overflow])
+
+# The Rust engine's decimal: at most 28 decimal places, a 96-bit coefficient.
+_MAX_SCALE = 28
+_MAX_COEFFICIENT = 2**96
+
+Money = Decimal | float | int | str
 
 
 class TickEngineNotAvailableError(RuntimeError):
@@ -85,19 +119,38 @@ def is_tick_engine_available() -> bool:
 class SignalBacktestConfig:
     """Configuration for a signal-array backtest.
 
-    Field defaults mirror ``tick_engine.TickSimulator`` exactly.
+    Field defaults mirror ``tick_engine.TickSimulator`` exactly. Money fields
+    take a ``Decimal``, ``int``, ``str`` or ``float`` (read through its
+    shortest text) and are held as ``Decimal``.
 
     Attributes:
         initial_capital: Starting capital in INR.
         slippage_pct: One-way slippage as a fraction (0.001 = 0.1%).
         commission: Flat per-order commission in INR.
-        lot_size: Units per trade.
+        lot_size: Units per trade (a quantity, so a float).
+        tick_size: The instrument's price step (e.g. ``Decimal("0.05")``),
+            or ``None`` to leave fills unrounded.
+
+    Raises:
+        TypeError: When a money field is a ``bool`` or not a number.
+        ValueError: When a money field is not a finite number that fits a
+            decimal, or ``tick_size`` is not positive.
     """
 
-    initial_capital: float = 100_000.0
-    slippage_pct: float = 0.001
-    commission: float = 20.0
+    initial_capital: Decimal = Decimal(100_000)
+    slippage_pct: Decimal = Decimal("0.001")
+    commission: Decimal = Decimal(20)
     lot_size: float = 1.0
+    tick_size: Decimal | None = None
+
+    def __post_init__(self) -> None:
+        for name in ("initial_capital", "slippage_pct", "commission"):
+            object.__setattr__(self, name, _money(getattr(self, name)))
+        if self.tick_size is not None:
+            tick = _money(self.tick_size)
+            if tick <= 0:
+                raise ValueError("invalid parameter: tick_size must be positive")
+            object.__setattr__(self, "tick_size", tick)
 
 
 @dataclass
@@ -116,10 +169,10 @@ class SignalTrade:
 
     entry_time: int
     exit_time: int
-    entry_price: float
-    exit_price: float
+    entry_price: Decimal
+    exit_price: Decimal
     qty: float
-    pnl: float
+    pnl: Decimal
     direction: int
 
 
@@ -128,25 +181,116 @@ class SignalBacktestResult:
     """Full output of a signal-array backtest.
 
     Attributes:
-        total_pnl: Net P&L (final capital minus initial capital).
+        total_pnl: Net P&L (final capital minus initial capital), exact.
         sharpe_ratio: Annualised Sharpe ratio over per-trade equity returns.
         max_drawdown: Maximum peak-to-trough drawdown fraction (0-1).
         win_rate: Fraction of trades that were profitable (0-1).
         total_trades: Number of completed trades.
         trades: Individual trade records.
-        equity_curve: Capital after each bar (length = n_bars + 1).
+        equity_curve: Capital after each bar (length = n_bars + 1), exact.
         engine: Which engine produced the result: ``"python"`` or
             ``"tick-engine"``.
     """
 
-    total_pnl: float
+    total_pnl: Decimal
     sharpe_ratio: float
     max_drawdown: float
     win_rate: float
     total_trades: int
     trades: list[SignalTrade] = field(default_factory=list)
-    equity_curve: list[float] = field(default_factory=list)
+    equity_curve: list[Decimal] = field(default_factory=list)
     engine: str = "python"
+
+
+# ---------------------------------------------------------------------------
+# Exact money (the rules of tick_engine's money.rs)
+# ---------------------------------------------------------------------------
+
+
+def _fits(value: Decimal) -> bool:
+    """Whether *value* is a finite number the engine's decimal holds exactly."""
+    _, digits, exponent = value.as_tuple()
+    if not isinstance(exponent, int):  # NaN or infinity
+        return False
+    coefficient = int("".join(map(str, digits)) or "0")
+    if exponent > 0:
+        coefficient *= 10**exponent
+    return -min(exponent, 0) <= _MAX_SCALE and coefficient < _MAX_COEFFICIENT
+
+
+def _whole(value: Decimal) -> Decimal:
+    """*value* written with no positive exponent, as the engine writes it."""
+    exponent = value.as_tuple().exponent
+    if isinstance(exponent, int) and exponent > 0:
+        with localcontext(_EXACT):
+            return value.quantize(Decimal(1))
+    return value
+
+
+def _from_float(value: float) -> Decimal | None:
+    """A float's shortest text as an exact decimal, or ``None`` when it is not
+    finite or does not fit; exactly the engine's ``money::from_f64``."""
+    if not math.isfinite(value):
+        return None
+    number = Decimal(repr(value))
+    # Rust prints an integral float with no point ("100"), Python with one
+    # ("100.0"); the engine's figure has no places.
+    if number == number.to_integral_value():
+        with localcontext(_EXACT):
+            number = number.quantize(Decimal(1))
+    return _plain_zero(number) if _fits(number) else None
+
+
+def _plain_zero(value: Decimal) -> Decimal:
+    """A zero without its sign (``-0.00`` is ``0.00``), as the engine keeps it."""
+    return value.copy_abs() if value.is_zero() else value
+
+
+def _money(value: Any) -> Decimal:
+    """A money argument as the Rust bindings read it.
+
+    Raises:
+        TypeError: For a ``bool`` or a value that is not a number.
+        ValueError: When the value is not a finite number that fits a decimal.
+    """
+    message = "money must be a finite number that fits a decimal (at most 28 places)"
+    if isinstance(value, bool):
+        raise TypeError("money must be a number, not a bool")
+    if isinstance(value, float):
+        number = _from_float(value)
+        if number is None:
+            raise ValueError(message)
+        return number
+    if isinstance(value, (int, str, Decimal)):
+        try:
+            number = _whole(Decimal(str(value).strip()))
+        except (InvalidOperation, ValueError) as exc:
+            raise ValueError(message) from exc
+        if not _fits(number):
+            raise ValueError(message)
+        return number
+    raise TypeError("money must be an int, float, Decimal or str")
+
+
+def _price(value: float, what: str) -> Decimal:
+    """A float read as money, or the engine's refusal naming *what*."""
+    number = _from_float(value)
+    if number is None:
+        raise ValueError(f"{what} must be a finite number that fits a decimal (at most 28 places)")
+    return number
+
+
+def _exact(value: Decimal, bar: int) -> Decimal:
+    """*value* if the engine's decimal holds it exactly, else its refusal."""
+    if not _fits(value):
+        raise ValueError(f"money arithmetic does not fit a decimal at bar {bar}")
+    return _plain_zero(value)
+
+
+def _ratio(numerator: Decimal, denominator: Decimal) -> float:
+    """``numerator / denominator`` in doubles from the nearest double to each,
+    as the engine's ``money::ratio`` works a return."""
+    return float(numerator) / float(denominator)
 
 
 # ---------------------------------------------------------------------------
@@ -177,10 +321,11 @@ def _sharpe_ratio(returns: Sequence[float]) -> float:
     return mean / std_dev * math.sqrt(_ANNUALISATION_FACTOR)
 
 
-def _max_drawdown_frac(equity: Sequence[float]) -> float:
+def _max_drawdown_frac(equity: Sequence[Decimal]) -> float:
     """Maximum peak-to-trough drawdown as a fraction (0.0-1.0).
 
-    Exact port of ``tick_engine::metrics::max_drawdown_frac``.
+    Exact port of ``tick_engine::metrics::max_drawdown_frac``: the fall from
+    the peak is exact money, and the fraction a double.
 
     Args:
         equity: Equity-curve values.
@@ -192,13 +337,15 @@ def _max_drawdown_frac(equity: Sequence[float]) -> float:
         return 0.0
     peak = equity[0]
     max_dd = 0.0
-    for e in equity:
-        if e > peak:
-            peak = e
-        if peak > 0.0:
-            dd = (peak - e) / peak
-            if dd > max_dd:
-                max_dd = dd
+    with localcontext(_EXACT):
+        for e in equity:
+            if e > peak:
+                peak = e
+            if peak > 0:
+                fall = peak - e
+                dd = _ratio(fall, peak) if _fits(fall) else math.nan
+                if dd > max_dd:
+                    max_dd = dd
     return max_dd
 
 
@@ -402,6 +549,20 @@ def bars_from_dicts(bars: Sequence[dict[str, Any]]) -> list[list[float]]:
 # ---------------------------------------------------------------------------
 
 
+def _fill(price: Decimal, buy: bool, config: SignalBacktestConfig, bar: int) -> Decimal:
+    """A fill at *price* moved by the slippage against the trader (up for a
+    buy, down for a sell), then onto the tick grid the same way; exactly the
+    engine's ``TickSimulator::fill``."""
+    with localcontext(_EXACT):
+        factor = Decimal(1) + config.slippage_pct if buy else Decimal(1) - config.slippage_pct
+        filled = _exact(price * _exact(factor, bar), bar)
+        tick = config.tick_size
+        if tick is None:
+            return filled
+        whole = (filled / tick).to_integral_value(rounding=ROUND_CEILING if buy else ROUND_FLOOR)
+        return _exact((whole * tick).quantize(tick), bar)
+
+
 def _run_python(
     bars: list[list[float]],
     signals: list[int],
@@ -410,8 +571,10 @@ def _run_python(
     """Run the pure-Python reference simulation.
 
     Operation-for-operation port of ``TickSimulator::run`` in tick_engine's
-    ``lib.rs``. Every arithmetic step is performed in the same order on IEEE
-    binary64 values, so the results are byte-equivalent to the Rust engine.
+    ``simulator.rs``. Prices are read through their shortest text and every
+    money step is exact, refused where the engine's decimal could not hold
+    it, so the results are the same decimals the Rust engine gives; returns
+    are doubles worked the same way.
 
     Args:
         bars: Validated 6-float rows.
@@ -420,47 +583,63 @@ def _run_python(
 
     Returns:
         The completed :class:`SignalBacktestResult` (``engine="python"``).
+
+    Raises:
+        ValueError: When a price or the lot size is not a finite number that
+            fits a decimal, or money arithmetic does not fit one.
     """
+    fields = ("open", "high", "low", "close")
+    prices = [
+        [_price(row[column], f"bars[{index}] {fields[column - 1]}") for column in range(1, 5)]
+        for index, row in enumerate(bars)
+    ]
+    lot = _price(config.lot_size, "lot_size")
+
     n = len(bars)
     capital = config.initial_capital
-    equity_curve: list[float] = [capital]
+    equity_curve: list[Decimal] = [capital]
 
     in_trade = False
-    entry_price = 0.0
+    entry_price = Decimal(0)
     entry_time = 0
     direction = 0
 
     trades: list[SignalTrade] = []
     trade_returns: list[float] = []
 
+    def close(exit_price: Decimal, bar: int) -> Decimal:
+        """Charge the commission and book the trade's P&L; returns the P&L."""
+        nonlocal capital
+        with localcontext(_EXACT):
+            pnl = _exact(_exact(_exact(exit_price - entry_price, bar) * direction, bar) * lot, bar)
+            capital = _exact(_exact(capital - config.commission, bar) + pnl, bar)
+        return pnl
+
+    def trade_return(bar: int) -> float:
+        prev_equity = equity_curve[-1]
+        if prev_equity > 0:
+            with localcontext(_EXACT):
+                return _ratio(_exact(capital - prev_equity, bar), prev_equity)
+        return 0.0
+
     for i in range(n - 1):
         signal = signals[i]
-        next_bar = bars[i + 1]
-        next_open = next_bar[1]
-        next_time = int(next_bar[0])
+        next_open = prices[i + 1][0]
+        next_time = int(bars[i + 1][0])
 
         if not in_trade and signal != 0:
-            if signal > 0:
-                fill_price = next_open * (1.0 + config.slippage_pct)
-            else:
-                fill_price = next_open * (1.0 - config.slippage_pct)
-            capital -= config.commission
+            fill_price = _fill(next_open, signal > 0, config, i + 1)
+            with localcontext(_EXACT):
+                capital = _exact(capital - config.commission, i + 1)
             entry_price = fill_price
             entry_time = next_time
             direction = signal
             in_trade = True
         elif in_trade and signal != 0 and signal != direction:
-            if direction > 0:
-                exit_price = next_open * (1.0 - config.slippage_pct)
-            else:
-                exit_price = next_open * (1.0 + config.slippage_pct)
-            capital -= config.commission
-            pnl = (exit_price - entry_price) * float(direction) * config.lot_size
-            capital += pnl
-
-            prev_equity = equity_curve[-1]
-            ret = (capital - prev_equity) / prev_equity if prev_equity > 0.0 else 0.0
-            trade_returns.append(ret)
+            # Closing a long sells; closing a short buys back.
+            exit_price = _fill(next_open, direction < 0, config, i + 1)
+            pnl = close(exit_price, i + 1)
+            trade_returns.append(trade_return(i + 1))
 
             trades.append(SignalTrade(
                 entry_time=entry_time,
@@ -476,16 +655,10 @@ def _run_python(
         equity_curve.append(capital)
 
     if in_trade:
-        last_bar = bars[n - 1]
-        exit_price = last_bar[4]
-        exit_time = int(last_bar[0])
-        capital -= config.commission
-        pnl = (exit_price - entry_price) * float(direction) * config.lot_size
-        capital += pnl
-
-        prev_equity = equity_curve[-1]
-        ret = (capital - prev_equity) / prev_equity if prev_equity > 0.0 else 0.0
-        trade_returns.append(ret)
+        exit_price = prices[n - 1][3]
+        exit_time = int(bars[n - 1][0])
+        pnl = close(exit_price, n - 1)
+        trade_returns.append(trade_return(n - 1))
 
         trades.append(SignalTrade(
             entry_time=entry_time,
@@ -498,9 +671,10 @@ def _run_python(
         ))
     equity_curve.append(capital)
 
-    total_pnl = capital - config.initial_capital
+    with localcontext(_EXACT):
+        total_pnl = _exact(capital - config.initial_capital, n - 1)
     total_trades = len(trades)
-    win_count = sum(1 for t in trades if t.pnl > 0.0)
+    win_count = sum(1 for t in trades if t.pnl > 0)
     win_rate = win_count / total_trades if total_trades > 0 else 0.0
 
     return SignalBacktestResult(
@@ -533,15 +707,15 @@ def _require_tick_engine() -> None:
 
 def _trade_returns_from_curve(
     signals: Sequence[int],
-    equity_curve: Sequence[float],
+    equity_curve: Sequence[Decimal],
 ) -> list[float]:
     """Recover per-trade equity returns from a completed equity curve.
 
     The close-event bar indices are a pure function of the signal sequence
     (they involve no price arithmetic), and both engines record capital after
     bar ``i`` at ``equity_curve[i + 1]``. Each close's return is therefore
-    exactly ``(curve[i + 1] - curve[i]) / curve[i]`` — the same expression, on
-    the same bits, that the engines evaluate internally.
+    ``(curve[i + 1] - curve[i]) / curve[i]``, the change exact and the
+    division in doubles, as the engines work it internally.
 
     Args:
         signals: The validated signal sequence the simulation ran on.
@@ -561,31 +735,34 @@ def _trade_returns_from_curve(
             in_trade = True
             direction = signal
         elif in_trade and signal != 0 and signal != direction:
-            prev = equity_curve[i]
-            curr = equity_curve[i + 1]
-            returns.append((curr - prev) / prev if prev > 0.0 else 0.0)
+            returns.append(_curve_return(equity_curve[i], equity_curve[i + 1]))
             in_trade = False
             direction = 0
 
     if in_trade:
-        prev = equity_curve[n - 1]
-        curr = equity_curve[n]
-        returns.append((curr - prev) / prev if prev > 0.0 else 0.0)
+        returns.append(_curve_return(equity_curve[n - 1], equity_curve[n]))
 
     return returns
+
+
+def _curve_return(prev: Decimal, curr: Decimal) -> float:
+    """The return from *prev* to *curr*, or 0.0 when *prev* is not positive."""
+    if prev > 0:
+        with localcontext(_EXACT):
+            return _ratio(curr - prev, prev)
+    return 0.0
 
 
 def _convert_rust_result(result: Any, signals: Sequence[int]) -> SignalBacktestResult:
     """Convert a ``tick_engine.SimulationResult`` to the shared result type.
 
     The primary simulation state (equity curve, trades, P&L, win rate) is
-    taken from the Rust engine bit-for-bit — its per-bar arithmetic contains
-    no fusable multiply-add chains, so it is byte-stable across builds. The
-    two derived summary statistics (Sharpe ratio and max drawdown) are
-    recomputed here in Python from that state: the Rust Sharpe reduction is
-    sensitive to floating-point contraction (FMA), so deriving it in Python
-    from the byte-equal equity curve keeps the full result bit-identical to
-    the pure-Python engine on every build host.
+    taken from the Rust engine as it stands: its money is exact decimals, the
+    same on every build. The two derived summary statistics (Sharpe ratio and
+    max drawdown) are recomputed here in Python from that state: the Rust
+    Sharpe reduction is sensitive to floating-point contraction (FMA), so
+    deriving it in Python keeps the full result identical to the pure-Python
+    engine on every build host.
 
     Args:
         result: A ``SimulationResult`` returned by ``TickSimulator``.
@@ -640,6 +817,7 @@ def _run_tick_engine(
         slippage_pct=config.slippage_pct,
         commission=config.commission,
         lot_size=config.lot_size,
+        tick_size=config.tick_size,
     )
     return _convert_rust_result(sim.run(bars, signals), signals)
 
@@ -670,8 +848,8 @@ def run_signal_backtest(
             (tick_engine required).
 
     Returns:
-        :class:`SignalBacktestResult`. The two engines produce byte-equivalent
-        results.
+        :class:`SignalBacktestResult`. The two engines produce the same
+        decimals and the same ratios.
 
     Raises:
         ValueError: On malformed inputs or an unknown *engine* value.
