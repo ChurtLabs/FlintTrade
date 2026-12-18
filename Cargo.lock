@@ -906,7 +906,7 @@ dependencies = [
  "base64",
  "bytes",
  "clap",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "http",
  "http-body-util",
  "httpdate",
