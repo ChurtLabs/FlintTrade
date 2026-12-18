@@ -9,6 +9,12 @@
 //!
 //! Hedge ratio is computed by rolling OLS regression of `leg1` on `leg2`.
 //!
+//! The regression and the Z-score are statistics on the closes as doubles.
+//! Fills, commissions, P&L and equity are exact decimals ([`crate::money`]);
+//! leg two's quantity is the lot size times the hedge ratio, a float estimate
+//! read through its shortest text, so its P&L is the one figure rounded (at
+//! 28 places, as `rust_decimal` multiplies).
+//!
 //! # Example
 //! ```python
 //! from tick_engine import PairsStrategy
@@ -20,11 +26,14 @@
 //! print(result)
 //! ```
 
+use flinttrade_core::Decimal;
+
 use crate::errors::EngineError;
 use crate::metrics::{
     avg_win_loss_ratio, max_consecutive_streaks, max_drawdown_frac, omega_ratio, payoff_ratio,
     recovery_factor, sharpe_ratio, sortino_ratio, sqn,
 };
+use crate::money;
 use crate::types::{BacktestResult, Signal, Tick};
 
 // ---------------------------------------------------------------------------
@@ -55,20 +64,20 @@ pub struct PairsStrategy {
     exit_z: f64,
     /// Lookback window for OLS and Z-score calculation.
     lookback: usize,
-    /// Lot size per leg.
+    /// Lot size per leg (a quantity, not money).
     lot_size: f64,
     /// Per-trade commission (INR flat).
-    commission: f64,
+    commission: Decimal,
     /// One-way slippage fraction.
-    slippage_pct: f64,
+    slippage_pct: Decimal,
 
     // ---- internal mutable state ----
     leg1_prices: Vec<f64>,
     leg2_prices: Vec<f64>,
     /// Current open position: 1 = long spread, -1 = short spread, 0 = flat.
     position: i8,
-    entry_leg1_price: f64,
-    entry_leg2_price: f64,
+    entry_leg1_price: Decimal,
+    entry_leg2_price: Decimal,
     entry_time: i64,
     /// Accumulated hedge ratio for position sizing.
     hedge_ratio: f64,
@@ -81,8 +90,8 @@ impl PairsStrategy {
         exit_z: f64,
         lookback: usize,
         lot_size: f64,
-        commission: f64,
-        slippage_pct: f64,
+        commission: Decimal,
+        slippage_pct: Decimal,
     ) -> Self {
         PairsStrategy {
             name,
@@ -95,8 +104,8 @@ impl PairsStrategy {
             leg1_prices: Vec::with_capacity(lookback + 1),
             leg2_prices: Vec::with_capacity(lookback + 1),
             position: 0,
-            entry_leg1_price: 0.0,
-            entry_leg2_price: 0.0,
+            entry_leg1_price: Decimal::ZERO,
+            entry_leg2_price: Decimal::ZERO,
             entry_time: 0,
             hedge_ratio: 1.0,
         }
@@ -104,13 +113,14 @@ impl PairsStrategy {
 
     /// Run a full backtest across two aligned bar series.
     ///
-    /// Each bar is `[timestamp, open, high, low, close, volume]`.
-    /// Both lists must have the same length.
+    /// Each bar is `[timestamp, open, high, low, close, volume]`, its prices
+    /// read through their shortest decimal text. Both lists must have the
+    /// same length.
     pub fn run(
         &mut self,
         leg1_bars: Vec<[f64; 6]>,
         leg2_bars: Vec<[f64; 6]>,
-        initial_capital: f64,
+        initial_capital: Decimal,
     ) -> Result<BacktestResult, EngineError> {
         if leg1_bars.len() != leg2_bars.len() {
             return Err(EngineError::invalid_input(format!(
@@ -124,57 +134,83 @@ impl PairsStrategy {
         }
 
         let n = leg1_bars.len();
+        let ticks = |bars: &[[f64; 6]], leg: &str| {
+            bars.iter()
+                .enumerate()
+                .map(|(i, b)| {
+                    let price = |column: usize, field: &str| {
+                        money::read(b[column], || format!("{leg}[{i}] {field}"))
+                    };
+                    Ok(Tick::new(
+                        b[0] as i64,
+                        price(1, "open")?,
+                        price(2, "high")?,
+                        price(3, "low")?,
+                        price(4, "close")?,
+                        b[5],
+                    ))
+                })
+                .collect::<Result<Vec<_>, EngineError>>()
+        };
+        let leg1 = ticks(&leg1_bars, "leg1_bars")?;
+        let leg2 = ticks(&leg2_bars, "leg2_bars")?;
+        let lot = money::read(self.lot_size, || "lot_size".to_owned())?;
+
         let mut capital = initial_capital;
         let mut equity_curve = Vec::with_capacity(n + 1);
         equity_curve.push(capital);
 
         // Trade-level tracking
-        let mut trade_pnls: Vec<f64> = Vec::new();
+        let mut trade_pnls: Vec<Decimal> = Vec::new();
         let mut trade_returns: Vec<f64> = Vec::new();
 
         // Reset strategy state
         self.reset_state();
 
-        for i in 0..n {
-            let b1 = &leg1_bars[i];
-            let b2 = &leg2_bars[i];
+        let both_legs = money::mul(self.commission, Decimal::TWO);
+        let up = money::add(Decimal::ONE, self.slippage_pct);
+        let down = money::sub(Decimal::ONE, self.slippage_pct);
+        let return_on = |pnl: Decimal| {
+            if initial_capital > Decimal::ZERO {
+                money::ratio(pnl, initial_capital)
+            } else {
+                0.0
+            }
+        };
 
-            let t1 = Tick::new(b1[0] as i64, b1[1], b1[2], b1[3], b1[4], b1[5]);
-            let t2 = Tick::new(b2[0] as i64, b2[1], b2[2], b2[3], b2[4], b2[5]);
+        for i in 0..n {
+            let t1 = &leg1[i];
+            let t2 = &leg2[i];
 
             // Update internal price buffers
-            self.push_prices(t1.close, t2.close);
+            self.push_prices(money::to_f64(t1.close), money::to_f64(t2.close));
 
             // Get the signal from the strategy core
-            let signal = self.compute_signal(&t1, &t2);
+            let signal = self.compute_signal(t1, t2);
 
             match signal {
-                // Flat → open long spread
-                (0, 1) => {
-                    capital -= self.commission * 2.0; // both legs
-                    self.position = 1;
-                    self.entry_leg1_price = t1.close * (1.0 + self.slippage_pct);
-                    self.entry_leg2_price = t2.close * (1.0 - self.slippage_pct);
-                    self.entry_time = t1.timestamp;
-                }
-                // Flat → open short spread
-                (0, -1) => {
-                    capital -= self.commission * 2.0;
-                    self.position = -1;
-                    self.entry_leg1_price = t1.close * (1.0 - self.slippage_pct);
-                    self.entry_leg2_price = t2.close * (1.0 + self.slippage_pct);
+                // Flat → open long spread (buy leg 1, sell leg 2)
+                (0, desired @ (1 | -1)) => {
+                    let (leg1_side, leg2_side) = if desired > 0 { (up, down) } else { (down, up) };
+                    let entry = (|| {
+                        Some((
+                            money::sub(capital, both_legs?)?,
+                            money::mul(t1.close, leg1_side?)?,
+                            money::mul(t2.close, leg2_side?)?,
+                        ))
+                    })();
+                    let (after, leg1_price, leg2_price) = entry.ok_or_else(|| overflow(i))?;
+                    capital = after;
+                    self.position = desired;
+                    self.entry_leg1_price = leg1_price;
+                    self.entry_leg2_price = leg2_price;
                     self.entry_time = t1.timestamp;
                 }
                 // Any open position → close on reversion
                 (_, 0) if self.position != 0 => {
-                    let pnl = self.close_position(t1.close, t2.close, &mut capital);
-                    let ret = if initial_capital > 0.0 {
-                        pnl / initial_capital
-                    } else {
-                        0.0
-                    };
+                    let pnl = self.close_position(t1.close, t2.close, lot, &mut capital, i)?;
                     trade_pnls.push(pnl);
-                    trade_returns.push(ret);
+                    trade_returns.push(return_on(pnl));
                 }
                 _ => {}
             }
@@ -185,20 +221,16 @@ impl PairsStrategy {
         // Force-close at the end
         if self.position != 0 {
             let last = n - 1;
-            let pnl = self.close_position(leg1_bars[last][4], leg2_bars[last][4], &mut capital);
-            let ret = if initial_capital > 0.0 {
-                pnl / initial_capital
-            } else {
-                0.0
-            };
+            let pnl =
+                self.close_position(leg1[last].close, leg2[last].close, lot, &mut capital, last)?;
             trade_pnls.push(pnl);
-            trade_returns.push(ret);
+            trade_returns.push(return_on(pnl));
         }
         equity_curve.push(capital);
 
-        let total_pnl = capital - initial_capital;
+        let total_pnl = money::sub(capital, initial_capital).ok_or_else(|| overflow(n - 1))?;
         let total_trades = trade_pnls.len();
-        let win_count = trade_pnls.iter().filter(|&&p| p > 0.0).count();
+        let win_count = trade_pnls.iter().filter(|p| **p > Decimal::ZERO).count();
         let win_rate = if total_trades > 0 {
             win_count as f64 / total_trades as f64
         } else {
@@ -206,7 +238,7 @@ impl PairsStrategy {
         };
 
         let max_dd = max_drawdown_frac(&equity_curve);
-        let max_dd_abs = max_dd * initial_capital;
+        let max_dd_abs = max_dd * money::to_f64(initial_capital);
 
         let (mcw, mcl) = max_consecutive_streaks(&trade_pnls);
 
@@ -222,7 +254,7 @@ impl PairsStrategy {
             omega_ratio: omega_ratio(&trade_returns),
             sqn: sqn(&trade_returns),
             payoff_ratio: payoff_ratio(&trade_returns),
-            recovery_factor: recovery_factor(total_pnl, max_dd_abs),
+            recovery_factor: recovery_factor(money::to_f64(total_pnl), max_dd_abs),
             max_consecutive_wins: mcw,
             max_consecutive_losses: mcl,
             avg_win_loss_ratio: avg_win_loss_ratio(&trade_pnls),
@@ -248,8 +280,8 @@ impl PairsStrategy {
         self.leg1_prices.clear();
         self.leg2_prices.clear();
         self.position = 0;
-        self.entry_leg1_price = 0.0;
-        self.entry_leg2_price = 0.0;
+        self.entry_leg1_price = Decimal::ZERO;
+        self.entry_leg2_price = Decimal::ZERO;
         self.entry_time = 0;
         self.hedge_ratio = 1.0;
     }
@@ -283,7 +315,7 @@ impl PairsStrategy {
         let std_r = (residuals.iter().map(|r| (r - mean_r).powi(2)).sum::<f64>()
             / (n - 1.0).max(1.0))
         .sqrt();
-        let current_spread = t1.close - hedge * t2.close;
+        let current_spread = money::to_f64(t1.close) - hedge * money::to_f64(t2.close);
         let z_score = if std_r > 1e-10 {
             (current_spread - mean_r) / std_r
         } else {
@@ -341,31 +373,47 @@ impl PairsStrategy {
     }
 
     /// Close current position and return realised P&L.
-    fn close_position(&mut self, leg1_exit: f64, leg2_exit: f64, capital: &mut f64) -> f64 {
-        let (l1_exit, l2_exit) = if self.position > 0 {
-            // Long spread exit: sell leg1, buy leg2
-            (
-                leg1_exit * (1.0 - self.slippage_pct),
-                leg2_exit * (1.0 + self.slippage_pct),
-            )
+    fn close_position(
+        &mut self,
+        leg1_exit: Decimal,
+        leg2_exit: Decimal,
+        lot: Decimal,
+        capital: &mut Decimal,
+        bar: usize,
+    ) -> Result<Decimal, EngineError> {
+        let up = money::add(Decimal::ONE, self.slippage_pct);
+        let down = money::sub(Decimal::ONE, self.slippage_pct);
+        // Long spread exit: sell leg1, buy leg2; short spread the reverse.
+        let (leg1_side, leg2_side) = if self.position > 0 {
+            (down, up)
         } else {
-            // Short spread exit: buy leg1, sell leg2
-            (
-                leg1_exit * (1.0 + self.slippage_pct),
-                leg2_exit * (1.0 - self.slippage_pct),
-            )
+            (up, down)
         };
+        let position = Decimal::from(self.position);
+        // The hedge ratio is an estimate, floored at 0.01, so it is finite and
+        // its shortest text is short enough to read.
+        let hedge = money::from_f64(self.hedge_ratio);
+        let pnl = (|| {
+            let l1_exit = money::mul(leg1_exit, leg1_side?)?;
+            let l2_exit = money::mul(leg2_exit, leg2_side?)?;
+            let leg1_pnl = money::mul(
+                money::mul(money::sub(l1_exit, self.entry_leg1_price)?, position)?,
+                lot,
+            )?;
+            let leg2_quantity_pnl = money::mul(
+                money::mul(money::sub(l2_exit, self.entry_leg2_price)?, -position)?,
+                lot,
+            )?;
+            // The one rounded product: a fractional quantity from a float.
+            let leg2_pnl = leg2_quantity_pnl.checked_mul(hedge?)?;
+            let gross = money::add(leg1_pnl, leg2_pnl)?;
+            money::sub(gross, money::mul(self.commission, Decimal::TWO)?)
+        })()
+        .ok_or_else(|| overflow(bar))?;
 
-        let leg1_pnl = (l1_exit - self.entry_leg1_price) * (self.position as f64) * self.lot_size;
-        let leg2_pnl = (l2_exit - self.entry_leg2_price)
-            * (-self.position as f64)
-            * self.lot_size
-            * self.hedge_ratio;
-        let pnl = leg1_pnl + leg2_pnl - self.commission * 2.0;
-
-        *capital += pnl;
+        *capital = money::add(*capital, pnl).ok_or_else(|| overflow(bar))?;
         self.position = 0;
-        pnl
+        Ok(pnl)
     }
 }
 
@@ -374,13 +422,21 @@ impl Strategy for PairsStrategy {
         // Single-leg interface: not the primary entry point for pairs;
         // use `run()` for the full simulation. This method is provided for
         // completeness with the `Strategy` trait.
-        self.push_prices(tick.close, tick.close);
+        let close = money::to_f64(tick.close);
+        self.push_prices(close, close);
         Vec::new()
     }
 
     fn name(&self) -> &str {
         &self.name
     }
+}
+
+/// The first bar whose money arithmetic does not fit a decimal.
+fn overflow(bar: usize) -> EngineError {
+    EngineError::invalid_input(format!(
+        "money arithmetic does not fit a decimal at bar {bar}"
+    ))
 }
 
 /// Z-score of the last element of a series.
@@ -416,13 +472,21 @@ mod tests {
 
     #[test]
     fn test_pairs_run_shape() {
-        let mut strat = PairsStrategy::new("TEST_PAIR".to_string(), 2.0, 0.5, 10, 1.0, 20.0, 0.001);
+        let mut strat = PairsStrategy::new(
+            "TEST_PAIR".to_string(),
+            2.0,
+            0.5,
+            10,
+            1.0,
+            Decimal::from(20),
+            Decimal::new(1, 3),
+        );
 
         let leg1: Vec<f64> = (0..50).map(|i| 100.0 + (i as f64) * 0.1).collect();
         let leg2: Vec<f64> = (0..50).map(|i| 50.0 + (i as f64) * 0.05).collect();
 
         let result = strat
-            .run(make_bars(&leg1), make_bars(&leg2), 100_000.0)
+            .run(make_bars(&leg1), make_bars(&leg2), Decimal::from(100_000))
             .unwrap();
         assert_eq!(result.equity_curve.len(), leg1.len() + 2);
         assert_eq!(result.strategy_name, "TEST_PAIR");
@@ -436,7 +500,15 @@ mod tests {
 
     #[test]
     fn test_ols_residuals_returns_hedge() {
-        let mut strat = PairsStrategy::new("P".to_string(), 2.0, 0.5, 5, 1.0, 0.0, 0.0);
+        let mut strat = PairsStrategy::new(
+            "P".to_string(),
+            2.0,
+            0.5,
+            5,
+            1.0,
+            Decimal::ZERO,
+            Decimal::ZERO,
+        );
         // Perfect linear relationship: leg1 = 2 * leg2
         for i in 0..5 {
             strat.push_prices(2.0 * i as f64, i as f64);
@@ -447,8 +519,75 @@ mod tests {
 
     #[test]
     fn test_mismatched_bar_lengths_error() {
-        let mut strat = PairsStrategy::new("P".to_string(), 2.0, 0.5, 10, 1.0, 20.0, 0.001);
-        let r = strat.run(make_bars(&[1.0, 2.0]), make_bars(&[1.0]), 100_000.0);
+        let mut strat = PairsStrategy::new(
+            "P".to_string(),
+            2.0,
+            0.5,
+            10,
+            1.0,
+            Decimal::from(20),
+            Decimal::new(1, 3),
+        );
+        let r = strat.run(
+            make_bars(&[1.0, 2.0]),
+            make_bars(&[1.0]),
+            Decimal::from(100_000),
+        );
         assert!(r.is_err());
+    }
+
+    #[test]
+    fn test_pairs_money_adds_up_exactly() {
+        let mut strat = PairsStrategy::new(
+            "P".to_string(),
+            1.0,
+            0.2,
+            10,
+            1.0,
+            Decimal::from(20),
+            Decimal::new(1, 3),
+        );
+        // Leg one swings about leg two so the spread crosses its bands.
+        let leg2: Vec<f64> = (0..80).map(|i| 50.0 + f64::from(i) * 0.05).collect();
+        let leg1: Vec<f64> = leg2
+            .iter()
+            .enumerate()
+            .map(|(i, p)| 2.0 * p + if i % 13 < 6 { 1.5 } else { -1.5 })
+            .collect();
+        let capital = Decimal::from(100_000);
+        let result = strat
+            .run(make_bars(&leg1), make_bars(&leg2), capital)
+            .unwrap();
+        assert!(result.total_trades > 0);
+        assert_eq!(result.equity_curve.first(), Some(&capital));
+        assert_eq!(
+            result.equity_curve.last().copied(),
+            Some(capital + result.total_pnl)
+        );
+    }
+
+    #[test]
+    fn test_pairs_refuses_a_price_that_is_not_a_decimal() {
+        let mut strat = PairsStrategy::new(
+            "P".to_string(),
+            2.0,
+            0.5,
+            5,
+            1.0,
+            Decimal::ZERO,
+            Decimal::ZERO,
+        );
+        let error = strat
+            .run(
+                make_bars(&[1.0, f64::NAN]),
+                make_bars(&[1.0, 2.0]),
+                Decimal::from(100),
+            )
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .starts_with("leg1_bars[1] open must be a finite number")
+        );
     }
 }

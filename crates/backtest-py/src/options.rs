@@ -1,12 +1,14 @@
 //! The options strategy classes: `Greeks`, `black_scholes_greeks`,
 //! `OptionStrategyType`, `OptionsConfig` and `OptionsStrategy`.
 
+use flinttrade_backtest::Decimal;
 use flinttrade_backtest::Strategy;
 use flinttrade_backtest::strategies::options::{
     self as engine, Greeks, OptionStrategyType, OptionsConfig, OptionsStrategy,
 };
 use pyo3::prelude::*;
 
+use crate::money::Money;
 use crate::types::PyBacktestResult;
 use crate::value_error;
 
@@ -104,14 +106,14 @@ pub struct PyOptionsConfig {
     pub strategy_type: PyOptionStrategyType,
     /// Units per contract (e.g. 50 for NIFTY).
     pub lot_size: usize,
-    /// Strike spacing (e.g. 50.0 for NIFTY).
-    pub strike_interval: f64,
+    /// Strike spacing (e.g. 50 for NIFTY), a `Decimal`.
+    pub strike_interval: Money,
     /// True = sell premium; false = buy premium.
     pub short: bool,
-    /// Flat commission per leg per trade in INR.
-    pub commission: f64,
-    /// One-way slippage fraction.
-    pub slippage_pct: f64,
+    /// Flat commission per leg per trade in INR, a `Decimal`.
+    pub commission: Money,
+    /// One-way slippage fraction, a `Decimal`.
+    pub slippage_pct: Money,
     /// Annual risk-free rate (e.g. 0.065).
     pub risk_free_rate: f64,
 }
@@ -121,10 +123,10 @@ impl From<OptionsConfig> for PyOptionsConfig {
         PyOptionsConfig {
             strategy_type: config.strategy_type.into(),
             lot_size: config.lot_size,
-            strike_interval: config.strike_interval,
+            strike_interval: Money(config.strike_interval),
             short: config.short,
-            commission: config.commission,
-            slippage_pct: config.slippage_pct,
+            commission: Money(config.commission),
+            slippage_pct: Money(config.slippage_pct),
             risk_free_rate: config.risk_free_rate,
         }
     }
@@ -135,10 +137,10 @@ impl From<PyOptionsConfig> for OptionsConfig {
         OptionsConfig::new(
             config.strategy_type.into(),
             config.lot_size,
-            config.strike_interval,
+            config.strike_interval.0,
             config.short,
-            config.commission,
-            config.slippage_pct,
+            config.commission.0,
+            config.slippage_pct.0,
             config.risk_free_rate,
         )
     }
@@ -147,32 +149,35 @@ impl From<PyOptionsConfig> for OptionsConfig {
 #[pymethods]
 impl PyOptionsConfig {
     #[new]
-    #[pyo3(signature = (
-        strategy_type = PyOptionStrategyType::Straddle,
-        lot_size = 50,
-        strike_interval = 50.0,
-        short = true,
-        commission = 40.0,
-        slippage_pct = 0.001,
-        risk_free_rate = 0.065
-    ))]
+    #[pyo3(
+        signature = (
+            strategy_type = PyOptionStrategyType::Straddle,
+            lot_size = 50,
+            strike_interval = Money(Decimal::from(50)),
+            short = true,
+            commission = Money(Decimal::from(40)),
+            slippage_pct = Money(Decimal::new(1, 3)),
+            risk_free_rate = 0.065
+        ),
+        text_signature = "(strategy_type=OptionStrategyType.Straddle, lot_size=50, strike_interval=50, short=True, commission=40, slippage_pct=Decimal('0.001'), risk_free_rate=0.065)"
+    )]
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         strategy_type: PyOptionStrategyType,
         lot_size: usize,
-        strike_interval: f64,
+        strike_interval: Money,
         short: bool,
-        commission: f64,
-        slippage_pct: f64,
+        commission: Money,
+        slippage_pct: Money,
         risk_free_rate: f64,
     ) -> Self {
         OptionsConfig::new(
             strategy_type.into(),
             lot_size,
-            strike_interval,
+            strike_interval.0,
             short,
-            commission,
-            slippage_pct,
+            commission.0,
+            slippage_pct.0,
             risk_free_rate,
         )
         .into()
@@ -181,7 +186,7 @@ impl PyOptionsConfig {
     fn __repr__(&self) -> String {
         format!(
             "OptionsConfig(type={:?}, lot={}, short={}, commission={:.0})",
-            self.strategy_type, self.lot_size, self.short, self.commission
+            self.strategy_type, self.lot_size, self.short, self.commission.0
         )
     }
 }
@@ -208,6 +213,8 @@ impl PyOptionsStrategy {
     ///     entries:    Boolean list aligned with bars (true = enter at this bar).
     ///     exits:      Boolean list aligned with bars (true = exit at this bar).
     ///     initial_capital: Starting capital in INR.
+    ///
+    /// Money comes back as `Decimal`.
     pub fn run(
         &mut self,
         spot_bars: Vec<[f64; 6]>,
@@ -215,7 +222,7 @@ impl PyOptionsStrategy {
         put_bars: Vec<[f64; 6]>,
         entries: Vec<bool>,
         exits: Vec<bool>,
-        initial_capital: f64,
+        initial_capital: Money,
     ) -> PyResult<PyBacktestResult> {
         self.0
             .run(
@@ -224,7 +231,7 @@ impl PyOptionsStrategy {
                 put_bars,
                 entries,
                 exits,
-                initial_capital,
+                initial_capital.0,
             )
             .map(PyBacktestResult::from)
             .map_err(value_error)

@@ -5,7 +5,12 @@
 //! or equity curve.
 //!
 //! All ratio functions accept a `returns` slice of **per-trade** fractional
-//! returns (e.g. 0.02 for +2%).
+//! returns (e.g. 0.02 for +2%). Returns and ratios are not money and stay
+//! `f64`; the trade P&L and equity they read are exact decimals.
+
+use flinttrade_core::Decimal;
+
+use crate::money;
 
 // ---------------------------------------------------------------------------
 // Risk-adjusted return ratios
@@ -176,24 +181,25 @@ pub fn recovery_factor(net_profit: f64, max_drawdown_abs: f64) -> f64 {
 /// # Example
 /// ```
 /// use flinttrade_backtest::metrics::max_consecutive_streaks;
+/// use flinttrade_core::Decimal;
 /// // W L W W L
-/// let pnls = [10.0_f64, -5.0, 8.0, 12.0, -3.0];
+/// let pnls = [10, -5, 8, 12, -3].map(Decimal::from);
 /// let (w, l) = max_consecutive_streaks(&pnls);
 /// assert_eq!(w, 2);
 /// assert_eq!(l, 1);
 /// ```
-pub fn max_consecutive_streaks(pnls: &[f64]) -> (usize, usize) {
+pub fn max_consecutive_streaks(pnls: &[Decimal]) -> (usize, usize) {
     let mut max_wins = 0usize;
     let mut max_losses = 0usize;
     let mut cur_wins = 0usize;
     let mut cur_losses = 0usize;
 
-    for &p in pnls {
-        if p > 0.0 {
+    for p in pnls {
+        if *p > Decimal::ZERO {
             cur_wins += 1;
             cur_losses = 0;
             max_wins = max_wins.max(cur_wins);
-        } else if p < 0.0 {
+        } else if *p < Decimal::ZERO {
             cur_losses += 1;
             cur_wins = 0;
             max_losses = max_losses.max(cur_losses);
@@ -207,9 +213,9 @@ pub fn max_consecutive_streaks(pnls: &[f64]) -> (usize, usize) {
 ///
 /// Returns the number of winning trades divided by the number of losing trades.
 /// Returns 0.0 when there are no losing trades.
-pub fn avg_win_loss_ratio(pnls: &[f64]) -> f64 {
-    let n_wins = pnls.iter().filter(|&&p| p > 0.0).count();
-    let n_losses = pnls.iter().filter(|&&p| p < 0.0).count();
+pub fn avg_win_loss_ratio(pnls: &[Decimal]) -> f64 {
+    let n_wins = pnls.iter().filter(|p| **p > Decimal::ZERO).count();
+    let n_losses = pnls.iter().filter(|p| **p < Decimal::ZERO).count();
     if n_losses == 0 {
         return if n_wins > 0 { f64::INFINITY } else { 0.0 };
     }
@@ -222,14 +228,18 @@ pub fn avg_win_loss_ratio(pnls: &[f64]) -> f64 {
 
 /// Maximum peak-to-trough drawdown as a fraction (0.0–1.0).
 ///
+/// The peak and the fall are exact; the fraction is the fall over the peak
+/// in doubles ([`money::ratio`]).
+///
 /// # Example
 /// ```
 /// use flinttrade_backtest::metrics::max_drawdown_frac;
-/// let eq = [100.0_f64, 110.0, 105.0, 90.0, 95.0, 112.0];
+/// use flinttrade_core::Decimal;
+/// let eq = [100, 110, 105, 90, 95, 112].map(Decimal::from);
 /// let dd = max_drawdown_frac(&eq);
-/// assert!((dd - (110.0 - 90.0) / 110.0).abs() < 1e-10);
+/// assert_eq!(dd, 20.0 / 110.0);
 /// ```
-pub fn max_drawdown_frac(equity: &[f64]) -> f64 {
+pub fn max_drawdown_frac(equity: &[Decimal]) -> f64 {
     if equity.is_empty() {
         return 0.0;
     }
@@ -239,8 +249,9 @@ pub fn max_drawdown_frac(equity: &[f64]) -> f64 {
         if e > peak {
             peak = e;
         }
-        if peak > 0.0 {
-            let dd = (peak - e) / peak;
+        if peak > Decimal::ZERO {
+            // Both are figures the engine already holds, so the fall fits.
+            let dd = money::sub(peak, e).map_or(f64::NAN, |fall| money::ratio(fall, peak));
             if dd > max_dd {
                 max_dd = dd;
             }
@@ -305,10 +316,14 @@ mod tests {
         assert_eq!(recovery_factor(100.0, 0.0), f64::INFINITY);
     }
 
+    fn decimals<const N: usize>(values: [i64; N]) -> [Decimal; N] {
+        values.map(Decimal::from)
+    }
+
     #[test]
     fn test_max_consecutive_streaks() {
         // W L W W L
-        let pnls = [10.0_f64, -5.0, 8.0, 12.0, -3.0];
+        let pnls = decimals([10, -5, 8, 12, -3]);
         let (w, l) = max_consecutive_streaks(&pnls);
         assert_eq!(w, 2);
         assert_eq!(l, 1);
@@ -316,16 +331,15 @@ mod tests {
 
     #[test]
     fn test_max_drawdown_frac_known_value() {
-        let eq = [100.0_f64, 110.0, 105.0, 90.0, 95.0, 112.0];
+        let eq = decimals([100, 110, 105, 90, 95, 112]);
         let dd = max_drawdown_frac(&eq);
         // peak=110, trough=90 → dd = 20/110
-        let expected = 20.0 / 110.0;
-        assert!((dd - expected).abs() < 1e-10);
+        assert_eq!(dd, 20.0 / 110.0);
     }
 
     #[test]
     fn test_avg_win_loss_ratio() {
-        let pnls = [10.0_f64, -5.0, 8.0, -3.0, 12.0];
+        let pnls = decimals([10, -5, 8, -3, 12]);
         // 3 wins, 2 losses → ratio = 1.5
         let r = avg_win_loss_ratio(&pnls);
         assert!((r - 1.5).abs() < 1e-10);
