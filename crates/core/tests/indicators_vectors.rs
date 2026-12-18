@@ -1,7 +1,6 @@
 //! Replays the indicator vectors recorded from the Python indicator copies
-//! (since removed; the vectors stay as the record of their numbers), and
-//! checks the port against TA-Lib, an independent reference recorded at the
-//! same time (TA-Lib is never a dependency; only its numbers are kept).
+//! (since removed; the vectors stay as the record of their numbers).
+//! `indicators_talib.rs` checks the port against TA-Lib.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -318,56 +317,4 @@ fn pivot_levels_match_python() {
             }
         }
     }
-}
-
-#[test]
-fn agrees_with_talib() {
-    let all = series();
-    let file = load("talib.json");
-    let mut checked = 0;
-    let mut problems = Vec::new();
-    for case in file["cases"].as_array().expect("cases") {
-        let skip: Vec<u64> = case["skip"]
-            .as_array()
-            .expect("skip")
-            .iter()
-            .map(|v| v.as_u64().expect("index"))
-            .collect();
-        let got = run(case, &all, false).expect("computes");
-        let output = case["output"].as_str().expect("output");
-        let Some((_, Series::Values(values))) = got.iter().find(|(n, _)| *n == output) else {
-            panic!("{}: no output {output}", label(case));
-        };
-        let reference = floats(&case["talib"]);
-        let tail = usize::try_from(case["tail"].as_u64().expect("tail")).expect("tail");
-        let tolerance = case["tolerance"].as_f64().expect("tolerance");
-        let start = values.len().saturating_sub(tail);
-        let mut compared = 0;
-        for i in start..values.len() {
-            let (a, b) = (values[i], reference[i]);
-            if a.is_nan() || b.is_nan() || skip.contains(&(i as u64)) {
-                continue;
-            }
-            if !close_enough(a, b, tolerance) {
-                problems.push(format!(
-                    "{} {output}[{i}]: rust {a} talib {b} ({})",
-                    label(case),
-                    case["note"]
-                ));
-                break;
-            }
-            compared += 1;
-        }
-        if compared <= 20 && problems.is_empty() {
-            problems.push(format!("{}: only {compared} values compared", label(case)));
-        }
-        checked += 1;
-    }
-    assert!(
-        problems.is_empty(),
-        "{} problems:\n{}",
-        problems.len(),
-        problems.join("\n")
-    );
-    assert!(checked >= 40, "only {checked} TA-Lib cases");
 }
