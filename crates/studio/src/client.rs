@@ -2,24 +2,26 @@
 //!
 //! [`Client`] builds each request as data ([`Request`]: method, URL, headers,
 //! body) and [`read`] turns each answer's status and body into the route's
-//! type. Sending is the caller's: the desk and the host have their own
-//! loopback HTTP. Keeping the client free of input and output lets the
-//! contract tests check every request and answer exactly.
+//! type. Sending is the caller's: the desk brings its own HTTP. Keeping the
+//! client free of input and output lets the contract tests check every
+//! request and answer exactly.
 //!
 //! [`Route::ALL`] is the whole surface FlintTrade uses. Each route names the
 //! key role it needs, and the client refuses to build a request with the
 //! Assistant's key for a route that needs the engine's, so the Assistant's
 //! code path can never load a model or train. Studio itself does not scope
-//! keys at the pinned commit; this is FlintTrade's guard.
+//! keys at the pinned commit; this is FlintTrade's guard. FlintTrade does
+//! not sign in to Studio, make keys or manage Studio's accounts: the user
+//! makes a key in Studio's own interface.
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use crate::address::StudioAddress;
 use crate::api::{
     ChatRequest, ErrorBody, LoadRequest, StopRequest, TrainingStartRequest, UnloadRequest,
 };
 use crate::key::{Access, ApiKey};
-use crate::launch::StudioAddress;
 
 /// An HTTP method.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -28,8 +30,6 @@ pub enum Method {
     Get,
     /// POST.
     Post,
-    /// DELETE: revoking FlintTrade's own keys only.
-    Delete,
 }
 
 impl Method {
@@ -39,7 +39,6 @@ impl Method {
         match self {
             Self::Get => "GET",
             Self::Post => "POST",
-            Self::Delete => "DELETE",
         }
     }
 }
@@ -82,30 +81,11 @@ pub enum Route {
     TrainRuns,
     /// `POST /api/hub/datasets/upload`: hand Studio a dataset file.
     DatasetUpload,
-    /// `POST /api/auth/desktop-login`: trade the desktop secret for a
-    /// session. Needs no key; see [`crate::owner`].
-    DesktopLogin,
-    /// `GET /api/auth/api-keys`: the keys Studio holds. Needs the session.
-    ApiKeys,
-    /// `POST /api/auth/api-keys`: mint a key. Needs the session.
-    CreateApiKey,
-    /// `DELETE /api/auth/api-keys/{id}`: revoke a key. Needs the session.
-    RevokeApiKey,
 }
 
 impl Route {
-    /// Whether the route manages Studio's sign-in and keys, which only the
-    /// desk's runner builds, through [`crate::owner`].
-    #[must_use]
-    pub const fn is_owner(self) -> bool {
-        matches!(
-            self,
-            Self::DesktopLogin | Self::ApiKeys | Self::CreateApiKey | Self::RevokeApiKey
-        )
-    }
-
     /// Every route, in the order the docs list them.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 17] = [
         Self::Liveness,
         Self::Health,
         Self::Models,
@@ -123,10 +103,6 @@ impl Route {
         Self::TrainHardware,
         Self::TrainRuns,
         Self::DatasetUpload,
-        Self::DesktopLogin,
-        Self::ApiKeys,
-        Self::CreateApiKey,
-        Self::RevokeApiKey,
     ];
 
     /// The route's method.
@@ -141,8 +117,7 @@ impl Route {
             | Self::TrainStartRequest
             | Self::TrainMetrics
             | Self::TrainHardware
-            | Self::TrainRuns
-            | Self::ApiKeys => Method::Get,
+            | Self::TrainRuns => Method::Get,
             Self::ChatCompletions
             | Self::Load
             | Self::Unload
@@ -150,10 +125,7 @@ impl Route {
             | Self::TrainStop
             | Self::TrainStartAcknowledge
             | Self::TrainProgress
-            | Self::DatasetUpload
-            | Self::DesktopLogin
-            | Self::CreateApiKey => Method::Post,
-            Self::RevokeApiKey => Method::Delete,
+            | Self::DatasetUpload => Method::Post,
         }
     }
 
@@ -179,23 +151,15 @@ impl Route {
             Self::TrainHardware => "/api/train/hardware",
             Self::TrainRuns => "/api/train/runs",
             Self::DatasetUpload => "/api/hub/datasets/upload",
-            Self::DesktopLogin => "/api/auth/desktop-login",
-            // The revoke path adds `/{id}`; see `crate::owner`.
-            Self::ApiKeys | Self::CreateApiKey | Self::RevokeApiKey => "/api/auth/api-keys",
         }
     }
 
     /// The key role FlintTrade uses for the route; `None` when it takes no
-    /// key (liveness, and the owner routes, which take the desktop secret or
-    /// the session instead).
+    /// key (liveness only).
     #[must_use]
     pub const fn needs(self) -> Option<Access> {
         match self {
-            Self::Liveness
-            | Self::DesktopLogin
-            | Self::ApiKeys
-            | Self::CreateApiKey
-            | Self::RevokeApiKey => None,
+            Self::Liveness => None,
             Self::Health | Self::Models | Self::ChatCompletions | Self::InferenceStatus => {
                 Some(Access::Inference)
             }
@@ -222,7 +186,7 @@ pub struct Request {
     pub route: Route,
     /// The method.
     pub method: Method,
-    /// The whole URL, on a loopback address.
+    /// The whole URL, under the Studio address the client was made for.
     pub url: String,
     /// The headers. The `Authorization` value is a secret: send it, never
     /// log it.
@@ -275,7 +239,7 @@ pub enum BuildRefused {
 }
 
 /// Builds requests to the Studio at one address.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Client {
     address: StudioAddress,
 }
@@ -289,12 +253,12 @@ impl Client {
 
     /// The Studio's address.
     #[must_use]
-    pub const fn address(self) -> StudioAddress {
-        self.address
+    pub const fn address(&self) -> &StudioAddress {
+        &self.address
     }
 
     fn build(
-        self,
+        &self,
         route: Route,
         key: Option<&ApiKey>,
         body: Option<Vec<u8>>,
@@ -306,7 +270,7 @@ impl Client {
     /// Builds a request to `path`, which is the route's path with its `{id}`
     /// put in or a query added, with a body of the given content type.
     fn build_at(
-        self,
+        &self,
         route: Route,
         key: Option<&ApiKey>,
         path: String,
@@ -334,7 +298,7 @@ impl Client {
     }
 
     fn post<T: Serialize>(
-        self,
+        &self,
         route: Route,
         key: &ApiKey,
         body: &T,
@@ -345,7 +309,7 @@ impl Client {
 
     /// `GET /api/liveness`, which needs no key.
     #[must_use]
-    pub fn liveness(self) -> Request {
+    pub fn liveness(&self) -> Request {
         match self.build(Route::Liveness, None, None) {
             Ok(request) => request,
             Err(_) => unreachable!("liveness needs no key"),
@@ -357,7 +321,7 @@ impl Client {
     /// # Errors
     ///
     /// [`BuildRefused::KeyTooNarrow`] never in practice: any key reaches it.
-    pub fn health(self, key: &ApiKey) -> Result<Request, BuildRefused> {
+    pub fn health(&self, key: &ApiKey) -> Result<Request, BuildRefused> {
         self.build(Route::Health, Some(key), None)
     }
 
@@ -366,7 +330,7 @@ impl Client {
     /// # Errors
     ///
     /// As [`Client::health`].
-    pub fn models(self, key: &ApiKey) -> Result<Request, BuildRefused> {
+    pub fn models(&self, key: &ApiKey) -> Result<Request, BuildRefused> {
         self.build(Route::Models, Some(key), None)
     }
 
@@ -375,7 +339,7 @@ impl Client {
     /// # Errors
     ///
     /// [`BuildRefused::StreamFlagMismatch`] when `chat.stream` is set.
-    pub fn chat(self, key: &ApiKey, chat: &ChatRequest) -> Result<Request, BuildRefused> {
+    pub fn chat(&self, key: &ApiKey, chat: &ChatRequest) -> Result<Request, BuildRefused> {
         if chat.stream {
             return Err(BuildRefused::StreamFlagMismatch);
         }
@@ -388,7 +352,7 @@ impl Client {
     /// # Errors
     ///
     /// [`BuildRefused::StreamFlagMismatch`] when `chat.stream` is not set.
-    pub fn chat_stream(self, key: &ApiKey, chat: &ChatRequest) -> Result<Request, BuildRefused> {
+    pub fn chat_stream(&self, key: &ApiKey, chat: &ChatRequest) -> Result<Request, BuildRefused> {
         if !chat.stream {
             return Err(BuildRefused::StreamFlagMismatch);
         }
@@ -408,7 +372,7 @@ impl Client {
     /// # Errors
     ///
     /// As [`Client::health`].
-    pub fn inference_status(self, key: &ApiKey) -> Result<Request, BuildRefused> {
+    pub fn inference_status(&self, key: &ApiKey) -> Result<Request, BuildRefused> {
         self.build(Route::InferenceStatus, Some(key), None)
     }
 
@@ -417,7 +381,7 @@ impl Client {
     /// # Errors
     ///
     /// [`BuildRefused::KeyTooNarrow`] with an inference key.
-    pub fn load(self, key: &ApiKey, load: &LoadRequest) -> Result<Request, BuildRefused> {
+    pub fn load(&self, key: &ApiKey, load: &LoadRequest) -> Result<Request, BuildRefused> {
         self.post(Route::Load, key, load)
     }
 
@@ -426,7 +390,7 @@ impl Client {
     /// # Errors
     ///
     /// [`BuildRefused::KeyTooNarrow`] with an inference key.
-    pub fn unload(self, key: &ApiKey, unload: &UnloadRequest) -> Result<Request, BuildRefused> {
+    pub fn unload(&self, key: &ApiKey, unload: &UnloadRequest) -> Result<Request, BuildRefused> {
         self.post(Route::Unload, key, unload)
     }
 
@@ -438,7 +402,7 @@ impl Client {
     /// [`BuildRefused::BadRequestId`] for a start request id Studio would
     /// refuse.
     pub fn train_start(
-        self,
+        &self,
         key: &ApiKey,
         start: &TrainingStartRequest,
     ) -> Result<Request, BuildRefused> {
@@ -453,7 +417,7 @@ impl Client {
     /// # Errors
     ///
     /// [`BuildRefused::KeyTooNarrow`] with an inference key.
-    pub fn train_status(self, key: &ApiKey) -> Result<Request, BuildRefused> {
+    pub fn train_status(&self, key: &ApiKey) -> Result<Request, BuildRefused> {
         self.build(Route::TrainStatus, Some(key), None)
     }
 
@@ -463,7 +427,7 @@ impl Client {
     ///
     /// [`BuildRefused::KeyTooNarrow`] with an inference key, and
     /// [`BuildRefused::BadRequestId`] for a job id Studio would refuse.
-    pub fn train_stop(self, key: &ApiKey, stop: &StopRequest) -> Result<Request, BuildRefused> {
+    pub fn train_stop(&self, key: &ApiKey, stop: &StopRequest) -> Result<Request, BuildRefused> {
         if !is_request_id(&stop.expected_job_id) {
             return Err(BuildRefused::BadRequestId);
         }
@@ -478,7 +442,7 @@ impl Client {
     ///
     /// [`BuildRefused::KeyTooNarrow`] with an inference key, and
     /// [`BuildRefused::BadRequestId`] for an id Studio would refuse.
-    pub fn train_start_request(self, key: &ApiKey, id: &str) -> Result<Request, BuildRefused> {
+    pub fn train_start_request(&self, key: &ApiKey, id: &str) -> Result<Request, BuildRefused> {
         if !is_request_id(id) {
             return Err(BuildRefused::BadRequestId);
         }
@@ -492,7 +456,7 @@ impl Client {
     /// # Errors
     ///
     /// As [`Client::train_start_request`].
-    pub fn train_acknowledge(self, key: &ApiKey, id: &str) -> Result<Request, BuildRefused> {
+    pub fn train_acknowledge(&self, key: &ApiKey, id: &str) -> Result<Request, BuildRefused> {
         if !is_request_id(id) {
             return Err(BuildRefused::BadRequestId);
         }
@@ -508,7 +472,7 @@ impl Client {
     /// [`BuildRefused::KeyTooNarrow`] with an inference key, and
     /// [`BuildRefused::BadRequestId`] for a job id Studio would refuse.
     pub fn train_metrics(
-        self,
+        &self,
         key: &ApiKey,
         job_id: Option<&str>,
     ) -> Result<Request, BuildRefused> {
@@ -529,7 +493,7 @@ impl Client {
     ///
     /// As [`Client::train_metrics`].
     pub fn train_progress(
-        self,
+        &self,
         key: &ApiKey,
         job_id: &str,
         last_event_id: Option<u64>,
@@ -557,7 +521,7 @@ impl Client {
     /// # Errors
     ///
     /// [`BuildRefused::KeyTooNarrow`] with an inference key.
-    pub fn train_hardware(self, key: &ApiKey) -> Result<Request, BuildRefused> {
+    pub fn train_hardware(&self, key: &ApiKey) -> Result<Request, BuildRefused> {
         self.build(Route::TrainHardware, Some(key), None)
     }
 
@@ -568,7 +532,7 @@ impl Client {
     ///
     /// [`BuildRefused::KeyTooNarrow`] with an inference key.
     pub fn train_runs(
-        self,
+        &self,
         key: &ApiKey,
         limit: u32,
         offset: u32,
@@ -590,7 +554,7 @@ impl Client {
     /// [`BuildRefused::BadDataset`] for an empty file or a type Studio does
     /// not take.
     pub fn dataset_upload(
-        self,
+        &self,
         key: &ApiKey,
         file_name: &str,
         bytes: &[u8],

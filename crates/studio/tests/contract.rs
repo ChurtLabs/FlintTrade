@@ -1,6 +1,7 @@
 //! Contract tests: every pinned route's request and answer, against the
 //! fixtures written from the pinned Unsloth source (see `fixtures/README.md`).
 
+use flinttrade_studio::address::StudioAddress;
 use flinttrade_studio::api::{
     Acknowledged, ChatCompletion, ChatMessage, ChatRequest, FinishReason, Hardware, Health,
     InferenceStatus, Liveness, LoadRequest, LoadResponse, ModelList, Role, RunStatus,
@@ -10,7 +11,6 @@ use flinttrade_studio::api::{
 };
 use flinttrade_studio::client::{AnswerError, BuildRefused, Client, Method, Route, read};
 use flinttrade_studio::key::{Access, ApiKey};
-use flinttrade_studio::launch::StudioAddress;
 use flinttrade_studio::progress::{ProgressEvent, ProgressReader};
 use flinttrade_studio::sse::{StreamEvent, StreamReader, answer_text};
 use serde_json::{Value, json};
@@ -21,7 +21,7 @@ fn fixture(name: &str) -> Vec<u8> {
 }
 
 fn client() -> Client {
-    Client::new(StudioAddress::local(5120).unwrap())
+    Client::new(StudioAddress::parse("http://127.0.0.1:5120").unwrap())
 }
 
 fn inference_key() -> ApiKey {
@@ -570,15 +570,11 @@ fn every_route_is_covered_and_scoped() {
         Route::TrainHardware,
         Route::TrainRuns,
         Route::DatasetUpload,
-        Route::DesktopLogin,
-        Route::ApiKeys,
-        Route::CreateApiKey,
-        Route::RevokeApiKey,
     ];
     assert_eq!(covered, Route::ALL);
     for route in Route::ALL {
         match route.needs() {
-            None => assert!(route == Route::Liveness || route.is_owner(), "{route:?}"),
+            None => assert_eq!(route, Route::Liveness),
             Some(Access::Inference) => assert!(
                 !route.path().starts_with("/api/train")
                     && !route.path().starts_with("/api/hub")
@@ -587,6 +583,29 @@ fn every_route_is_covered_and_scoped() {
             ),
             Some(Access::Full) => {}
         }
+    }
+}
+
+#[test]
+fn requests_go_under_the_address_the_user_gave() {
+    for (address, url) in [
+        (
+            "http://100.101.102.103:8888",
+            "http://100.101.102.103:8888/api/inference/status",
+        ),
+        (
+            "https://studio.example.net",
+            "https://studio.example.net:443/api/inference/status",
+        ),
+        (
+            "http://[fd7a:115c:a1e0::1]:8888/",
+            "http://[fd7a:115c:a1e0::1]:8888/api/inference/status",
+        ),
+    ] {
+        let client = Client::new(StudioAddress::parse(address).unwrap());
+        let request = client.inference_status(&inference_key()).unwrap();
+        assert_eq!(request.url, url);
+        assert_eq!(client.address().base_url() + "/api/inference/status", url);
     }
 }
 

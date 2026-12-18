@@ -1798,6 +1798,8 @@ dependencies = [
  "pbkdf2 0.13.0",
  "rusqlite",
  "rust_decimal",
+ "rustls",
+ "rustls-native-certs",
  "serde",
  "serde_json",
  "sha2 0.11.3",

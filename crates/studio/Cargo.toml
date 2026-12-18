@@ -1,6 +1,6 @@
 [package]
 name = "flinttrade-studio"
-description = "The managed Unsloth Studio engine: its pin, install plan, loopback launch, watchdog and a typed client for its pinned routes, with no input or output of its own"
+description = "A typed client for Unsloth Studio, which the user runs themselves: its checked address, its pinned routes, keys that never print and its stream readers, with no input or output of its own"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

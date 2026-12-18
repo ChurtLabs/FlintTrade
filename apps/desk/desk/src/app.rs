@@ -134,8 +134,8 @@ pub struct Desk {
     /// The desk's mode (Demo or Practice) and the engine's Practice
     /// account, read while in Practice.
     pub practice: Entity<PracticeDesk>,
-    /// The Unsloth Studio the desk installs and runs, which the Studio
-    /// window shows. Stopped when the desk quits.
+    /// The desk's connection to the Unsloth Studio the user runs, which
+    /// the Studio window shows. Its key is dropped when the desk quits.
     pub studio: Entity<StudioRunner>,
     /// The Assistant's one conversation with Studio, which the Studio
     /// window's Assistant tab and every Assistant widget share. Kept in
@@ -274,8 +274,7 @@ impl Desk {
         };
         let stats = cx.new(|_| FrameStats::new(None));
         let save = cx.new(|_| SaveRequest);
-        // A bench run keeps its notices in memory, so it writes nothing,
-        // and has no Studio folder.
+        // A bench run keeps its notices in memory, so it writes nothing.
         let workspace = if options.bench.is_some() {
             None
         } else {
@@ -286,7 +285,7 @@ impl Desk {
         } else {
             History::open(&notices::place(workspace.as_deref(), &options.layout))
         };
-        let studio = cx.new(|cx| StudioRunner::new(workspace, cx));
+        let studio = cx.new(|cx| StudioRunner::new(prefs.studio_address(), cx));
         let assistant = cx.new(|cx| Conversation::new(studio.clone(), cx));
         let training = cx.new(|cx| Training::new(studio.clone(), cx));
         let notices = cx.new(|_| NoticeLog {

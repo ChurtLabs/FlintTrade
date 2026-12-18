@@ -103,6 +103,12 @@ pub struct Prefs {
     /// settings saved before it, reads as [`DEFAULT_ENGINE_URL`].
     #[serde(default = "default_engine_url")]
     pub engine_url: String,
+    /// Unsloth Studio's address, saved when the user presses Connect in
+    /// the Studio window. Empty until then. Only an address that passes the
+    /// Studio address rules is kept; anything else reads as empty. The API
+    /// key is never saved here: the desk holds it in memory only.
+    #[serde(default)]
+    pub studio_url: String,
 }
 
 /// The engine's address until the settings file names another.
@@ -134,6 +140,7 @@ impl Default for Prefs {
             display_name: String::new(),
             close_to_tray: true,
             engine_url: default_engine_url(),
+            studio_url: String::new(),
         }
     }
 }
@@ -154,13 +161,26 @@ impl Prefs {
         // points the session anywhere but this computer.
         let engine_url = crate::engine::http::Address::parse(&self.engine_url)
             .map_or_else(|_| default_engine_url(), crate::engine::http::Address::url);
+        let studio_url = self
+            .studio_address()
+            .map_or_else(String::new, |a| a.base_url());
         Self {
             version: PREFS_VERSION,
             idle_lock_minutes: clamp_idle_minutes(i32::from(self.idle_lock_minutes)),
             display_name,
             engine_url,
+            studio_url,
             ..self
         }
+    }
+
+    /// The saved Studio address, when there is one that passes the rules.
+    #[must_use]
+    pub fn studio_address(&self) -> Option<flinttrade_studio::address::StudioAddress> {
+        if self.studio_url.trim().is_empty() {
+            return None;
+        }
+        flinttrade_studio::address::StudioAddress::parse(&self.studio_url).ok()
     }
 
     /// The idle lock as a duration.
@@ -570,6 +590,7 @@ mod tests {
                     display_name: String::new(),
                     close_to_tray: true,
                     engine_url: DEFAULT_ENGINE_URL.to_owned(),
+                    studio_url: String::new(),
                 },
                 "{text}"
             );
@@ -621,6 +642,35 @@ mod tests {
             let text = serde_json::json!({ "engine_url": written }).to_string();
             std::fs::write(prefs_path(&layout), text).expect("write");
             assert_eq!(read_prefs(&layout).engine_url, read, "{written}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[::core::prelude::v1::test]
+    fn only_an_allowed_studio_address_is_kept() {
+        let dir = scratch("studio-url");
+        let layout = dir.join(LAYOUT_FILE);
+        std::fs::create_dir_all(&dir).expect("dir");
+        // Settings saved before the address have none.
+        std::fs::write(prefs_path(&layout), "{ \"idle_lock_minutes\": 20 }").expect("write");
+        assert_eq!(read_prefs(&layout).studio_url, "");
+        assert_eq!(read_prefs(&layout).studio_address(), None);
+        for (written, read) in [
+            ("http://127.0.0.1:8888", "http://127.0.0.1:8888"),
+            ("http://localhost:8888/", "http://localhost:8888"),
+            ("http://100.101.102.103:8888", "http://100.101.102.103:8888"),
+            (
+                "https://studio.example.com",
+                "https://studio.example.com:443",
+            ),
+            ("http://8.8.8.8:8888", ""),
+            ("http://studio.example.com:8888", ""),
+            ("http://user@127.0.0.1:8888", ""),
+            ("", ""),
+        ] {
+            let text = serde_json::json!({ "studio_url": written }).to_string();
+            std::fs::write(prefs_path(&layout), text).expect("write");
+            assert_eq!(read_prefs(&layout).studio_url, read, "{written}");
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

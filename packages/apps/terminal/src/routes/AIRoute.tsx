@@ -2,11 +2,13 @@
  * AI now lives in the desk's Studio window.
  *
  * The old AI Centre (advisor chat, signals, suggestions, regime, sentiment and
- * agent panels) was retired. Local AI runs in Unsloth Studio, which the desk
- * runs and opens in its Studio window; cloud AI runs through Codex with the
- * operator's ChatGPT sign-in. See docs/desk-studio.md.
+ * agent panels) was retired. Local AI runs in Unsloth Studio, which the user
+ * installs and runs with Studio's own installer and the desk connects to in
+ * its Studio window; cloud AI runs through Codex with the operator's ChatGPT
+ * sign-in. See docs/desk-studio.md.
  *
- * The "Open Unsloth Studio" link points only at the local Studio address.
+ * The "Open Unsloth Studio" link points only at Studio's own default address
+ * on this computer (port 8888).
  * In Practice the Agent button stays here and opens the Autonomous Agent
  * panel, so a running Practice agent can still be watched and stopped (square
  * off) until that control moves to the desk. The panel and its reads exist
@@ -18,7 +20,7 @@ import { Bot, ExternalLink, X } from "lucide-react";
 import AgentPanel from "@/routes/ai/AgentPanel";
 import { useModeStore } from "@/stores/modeStore";
 
-export const UNSLOTH_STUDIO_URL = "http://127.0.0.1:5120";
+export const UNSLOTH_STUDIO_URL = "http://127.0.0.1:8888";
 
 const AGENT_PANEL_TITLE = "Autonomous Agent";
 

@@ -1,12 +1,13 @@
 //! Studio's streamed chat answers, read as they arrive.
 //!
 //! [`stream`] sends one request the Studio crate built (a streamed chat, so
-//! `Accept: text/event-stream`) to Studio on this computer and hands the
-//! answer's body to [`StreamReader`] piece by piece, so the Assistant shows
-//! the reply while the model writes it. It is the desk's loopback transport
-//! again, with what a long answer needs:
+//! `Accept: text/event-stream`) to Studio at the address the user gave and
+//! hands the answer's body to [`StreamReader`] piece by piece, so the
+//! Assistant shows the reply while the model writes it. It is the desk's
+//! small transport again, with what a long answer needs:
 //!
-//! - It connects only to a loopback address, and never asks DNS.
+//! - It connects through [`super::net`]: plain only to this computer or a
+//!   private network, secure (`https`) to any other host.
 //! - It sends the request once, follows no redirect and keeps no cookie.
 //! - It reads a body sent with a length, one sent until the server closes,
 //!   and one sent in chunks (Studio's server sends a stream in chunks).
@@ -22,12 +23,11 @@
 //! and nothing here writes a request or an answer to the log.
 
 use std::io::Write as _;
-use std::net::{SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use flinttrade_studio::address::StudioAddress;
 use flinttrade_studio::client::{self, AnswerError, Request};
-use flinttrade_studio::launch::StudioAddress;
 use flinttrade_studio::progress::{ProgressEvent, ProgressReader};
 use flinttrade_studio::sse::{StreamError, StreamEvent, StreamReader};
 use zeroize::Zeroizing;
@@ -138,6 +138,8 @@ pub enum Ended {
 pub enum StreamFailure {
     /// Nothing listens at the address, or it did not accept in time.
     NotRunning,
+    /// The secure connection failed its checks.
+    Secure,
     /// No bytes came for [`StreamLimits::idle`].
     TimedOut,
     /// The answer was not HTTP this transport reads, or broke off mid-way.
@@ -159,7 +161,7 @@ pub enum StreamFailure {
 ///
 /// [`StreamFailure`]; events already handed over stay handed over.
 pub fn stream(
-    address: StudioAddress,
+    address: &StudioAddress,
     request: Request,
     limits: StreamLimits,
     cancel: &AtomicBool,
@@ -182,7 +184,7 @@ pub fn stream(
 ///
 /// [`StreamFailure`]; events already handed over stay handed over.
 pub fn stream_with<R: Frames>(
-    address: StudioAddress,
+    address: &StudioAddress,
     mut request: Request,
     limits: StreamLimits,
     cancel: &AtomicBool,
@@ -207,37 +209,35 @@ fn wipe(request: &mut Request) {
 }
 
 fn exchange<R: Frames>(
-    address: StudioAddress,
+    address: &StudioAddress,
     request: &Request,
     limits: StreamLimits,
     cancel: &AtomicBool,
     reader: R,
     on_events: impl FnMut(Vec<R::Event>),
 ) -> Result<Ended, StreamFailure> {
-    let socket = SocketAddr::new(address.ip(), address.port());
-    if !socket.ip().is_loopback() {
-        return Err(StreamFailure::Broken("not Studio's address"));
-    }
     let path = request
         .url
         .strip_prefix(&address.base_url())
         .filter(|path| path.starts_with('/'))
         .ok_or(StreamFailure::Broken("not Studio's address"))?;
-    let head = encode(&socket, path, request)?;
+    let head = encode(&address.host_header(), path, request)?;
     if cancel.load(Ordering::Relaxed) {
         return Ok(Ended::Cancelled);
     }
-    let mut tcp = TcpStream::connect_timeout(&socket, limits.connect)
-        .map_err(|_| StreamFailure::NotRunning)?;
-    let _ = tcp.set_nodelay(true);
-    tcp.set_write_timeout(Some(limits.idle))
+    let mut tcp =
+        super::net::connect(address, limits.connect).map_err(|refused| match refused {
+            super::net::Refused::NoAnswer => StreamFailure::NotRunning,
+            super::net::Refused::Secure => StreamFailure::Secure,
+        })?;
+    tcp.set_write_timeout(limits.idle)
         .map_err(|_| StreamFailure::Broken("socket"))?;
     tcp.write_all(&head).map_err(|e| io_failure(&e, "write"))?;
     if let Some(body) = request.body.as_deref() {
         tcp.write_all(body).map_err(|e| io_failure(&e, "write"))?;
     }
     tcp.flush().map_err(|e| io_failure(&e, "write"))?;
-    tcp.set_read_timeout(Some(limits.poll))
+    tcp.set_read_timeout(limits.poll)
         .map_err(|_| StreamFailure::Broken("socket"))?;
     Reading::new(limits, cancel).run(&mut tcp, reader, on_events)
 }
@@ -250,17 +250,12 @@ fn io_failure(error: &std::io::Error, what: &'static str) -> StreamFailure {
 }
 
 /// The request line and headers, wiped when dropped: they hold the key.
-fn encode(
-    socket: &SocketAddr,
-    path: &str,
-    request: &Request,
-) -> Result<Zeroizing<Vec<u8>>, StreamFailure> {
+fn encode(host: &str, path: &str, request: &Request) -> Result<Zeroizing<Vec<u8>>, StreamFailure> {
     use flinttrade_studio::client::Method;
     let mut head = Zeroizing::new(Vec::with_capacity(512));
     let method = match request.method {
         Method::Get => "GET",
         Method::Post => "POST",
-        Method::Delete => "DELETE",
     };
     let clean = |text: &str| !text.contains(['\r', '\n']);
     if !clean(path) {
@@ -271,7 +266,7 @@ fn encode(
     put(" ");
     put(path);
     put(" HTTP/1.1\r\nHost: ");
-    put(&socket.to_string());
+    put(host);
     put("\r\nUser-Agent: flinttrade-desk/");
     put(env!("CARGO_PKG_VERSION"));
     put("\r\nConnection: close\r\n");
@@ -614,6 +609,10 @@ mod tests {
         ApiKey::new("sk-unsloth-fixture_inference".to_owned(), Access::Inference).expect("a key")
     }
 
+    fn local(port: u16) -> StudioAddress {
+        StudioAddress::parse(&format!("http://127.0.0.1:{port}")).expect("an address")
+    }
+
     fn chat(address: StudioAddress) -> Request {
         let request = ChatRequest {
             model: "unsloth/Qwen3-4B-Instruct-2507-GGUF".to_owned(),
@@ -678,7 +677,7 @@ mod tests {
             }
             thread::sleep(hold_open);
         });
-        (StudioAddress::local(port).expect("loopback"), seen)
+        (local(port), seen)
     }
 
     fn chunked(body: &[u8], size: usize) -> Vec<u8> {
@@ -707,7 +706,7 @@ mod tests {
     ) -> (Result<Ended, StreamFailure>, Vec<StreamEvent>) {
         let mut events = Vec::new();
         let cancel = AtomicBool::new(false);
-        let result = stream(address, chat(address), limits, &cancel, |batch| {
+        let result = stream(&address, chat(address.clone()), limits, &cancel, |batch| {
             events.extend(batch);
         });
         (result, events)
@@ -821,7 +820,7 @@ mod tests {
         let stop = Arc::clone(&cancel);
         let started = Instant::now();
         let mut events = Vec::new();
-        let result = stream(address, chat(address), quick(), &cancel, |batch| {
+        let result = stream(&address, chat(address.clone()), quick(), &cancel, |batch| {
             events.extend(batch);
             stop.store(true, Ordering::Relaxed);
         });
@@ -866,17 +865,16 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let port = listener.local_addr().expect("address").port();
         drop(listener);
-        let address = StudioAddress::local(port).expect("loopback");
-        let (result, _) = run(address, quick());
+        let (result, _) = run(local(port), quick());
         assert_eq!(result, Err(StreamFailure::NotRunning));
     }
 
     #[test]
     fn a_request_for_another_address_is_not_sent() {
         let (address, _) = serve(Vec::new(), 1, Duration::ZERO, Duration::ZERO);
-        let other = StudioAddress::local(address.port().wrapping_add(1).max(1)).expect("loopback");
+        let other = local(address.port().wrapping_add(1).max(1));
         let cancel = AtomicBool::new(false);
-        let result = stream(address, chat(other), quick(), &cancel, |_| {});
+        let result = stream(&address, chat(other), quick(), &cancel, |_| {});
         assert_eq!(result, Err(StreamFailure::Broken("not Studio's address")));
     }
 

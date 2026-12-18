@@ -1,5 +1,5 @@
-//! The Assistant's view model: a chat with a model that runs on this
-//! computer in Unsloth Studio, in words.
+//! The Assistant's view model: a chat with a model in the Unsloth Studio
+//! the desk is connected to, in words.
 //!
 //! The desk keeps one conversation, shown both in the Studio window's
 //! Assistant tab and in the Assistant widget. Its entity fills the plain
@@ -27,16 +27,16 @@ pub enum Speaker {
 /// Why an answer, a model list, a load or an unload did not happen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Problem {
-    /// Studio is not running.
-    NotRunning,
-    /// The desk holds no key to Studio.
-    NotSignedIn,
+    /// The desk is not connected to Studio, so it holds no key.
+    NotConnected,
     /// No model is loaded for chat.
     NoModel,
-    /// Studio did not accept the key; the desk is signing in again.
+    /// Studio did not accept the key; the desk has dropped it.
     KeyRefused,
     /// Studio said the key cannot do that.
     Forbidden,
+    /// Nothing answered at Studio's address.
+    NoAnswer,
     /// Studio stopped answering.
     TimedOut,
     /// The answer stopped part way.
@@ -54,11 +54,11 @@ impl Problem {
     #[must_use]
     pub fn sentence(&self) -> String {
         match self {
-            Self::NotRunning => w::NOT_RUNNING.to_owned(),
-            Self::NotSignedIn => w::NOT_SIGNED_IN.to_owned(),
+            Self::NotConnected => w::NOT_CONNECTED.to_owned(),
             Self::NoModel => w::NO_MODEL.to_owned(),
             Self::KeyRefused => w::KEY_REFUSED.to_owned(),
             Self::Forbidden => w::FORBIDDEN.to_owned(),
+            Self::NoAnswer => w::NO_ANSWER.to_owned(),
             Self::TimedOut => w::TIMED_OUT.to_owned(),
             Self::BrokeOff => w::BROKE_OFF.to_owned(),
             Self::TooLarge => w::TOO_LARGE.to_owned(),
@@ -168,7 +168,7 @@ pub fn message_rows(turns: &[Turn]) -> Vec<MessageRow> {
         .collect()
 }
 
-/// One model on this computer, as Studio lists it.
+/// One model in Studio, as Studio lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelInfo {
     /// Its id, which chat and load use.
@@ -182,14 +182,12 @@ pub struct ModelInfo {
 /// Whether the desk can reach Studio's Assistant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Reach {
-    /// Studio is not running.
+    /// Not connected: the desk holds no key.
     #[default]
-    NotRunning,
-    /// Studio runs; the desk is signing in.
-    SigningIn,
-    /// Studio runs, but the desk holds no key.
-    NotSignedIn,
-    /// Studio runs and the desk holds its keys.
+    NotConnected,
+    /// Checking the address and the key.
+    Connecting,
+    /// Connected: Studio took the key, which the desk holds in memory.
     Ready,
 }
 
@@ -239,9 +237,8 @@ pub struct StatusLine {
 pub fn status_line(status: &ChatStatus) -> StatusLine {
     let line = |text: String, tone| StatusLine { text, tone };
     match status.reach {
-        Reach::NotRunning => return line(w::NOT_RUNNING.to_owned(), Tone::Warn),
-        Reach::SigningIn => return line(w::SIGNING_IN.to_owned(), Tone::Plain),
-        Reach::NotSignedIn => return line(w::NOT_SIGNED_IN.to_owned(), Tone::Warn),
+        Reach::NotConnected => return line(w::NOT_CONNECTED.to_owned(), Tone::Warn),
+        Reach::Connecting => return line(w::CONNECTING.to_owned(), Tone::Plain),
         Reach::Ready => {}
     }
     match &status.activity {
@@ -426,11 +423,10 @@ mod tests {
     #[test]
     fn the_status_line_goes_by_reach_then_activity_then_model() {
         let mut s = ChatStatus::default();
-        assert_eq!(status_line(&s).text, w::NOT_RUNNING);
-        s.reach = Reach::SigningIn;
-        assert_eq!(status_line(&s).text, w::SIGNING_IN);
-        s.reach = Reach::NotSignedIn;
+        assert_eq!(status_line(&s).text, w::NOT_CONNECTED);
         assert_eq!(status_line(&s).tone, Tone::Warn);
+        s.reach = Reach::Connecting;
+        assert_eq!(status_line(&s).text, w::CONNECTING);
 
         let mut s = ready(None, false);
         assert_eq!(status_line(&s).text, w::NO_MODEL);
@@ -464,7 +460,7 @@ mod tests {
         assert!(!b.send && b.stop && !b.new_chat && !b.refresh);
 
         let mut off = s;
-        off.reach = Reach::NotRunning;
+        off.reach = Reach::NotConnected;
         let b = chat_buttons(&off, true, true);
         assert!(!b.send && !b.stop && b.new_chat && !b.refresh);
     }
@@ -486,7 +482,7 @@ mod tests {
         assert!(rows.iter().all(|r| !r.can_load && !r.can_unload));
 
         s.activity = Activity::Idle;
-        s.reach = Reach::NotRunning;
+        s.reach = Reach::NotConnected;
         assert!(
             model_rows(&models(), &s)
                 .iter()
@@ -497,8 +493,7 @@ mod tests {
     #[test]
     fn every_problem_reads_as_a_sentence() {
         for problem in [
-            Problem::NotRunning,
-            Problem::NotSignedIn,
+            Problem::NotConnected,
             Problem::NoModel,
             Problem::KeyRefused,
             Problem::Forbidden,

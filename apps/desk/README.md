@@ -71,8 +71,8 @@ window (View menu, profile menu, the Automation widget, Ctrl+Shift+A or
 Cmd+Shift+A) shows the engine's strategies, scheduled jobs, scan alerts and
 order audit once signed in, read only. See [Automation](#automation).
 A **Studio** window (View menu, profile menu, Ctrl+Shift+U or Cmd+Shift+U)
-installs and runs the pinned Unsloth Studio on this computer when asked. See
-[Studio](#studio). An **Evaluation** window (View menu, profile menu,
+connects to the Unsloth Studio you run yourself, by its address and an API
+key made in Studio. See [Studio](#studio). An **Evaluation** window (View menu, profile menu,
 Ctrl+Shift+E or Cmd+Shift+E) reads the decision model's state and the Live
 qualification record, lists the engine's model runs and adoptions, shows a
 model run's backtest and forward test side by side and an adoption with its
@@ -457,16 +457,33 @@ that uses AI are cut.
 ## Studio
 
 A window of its own, opened from the View menu, the profile menu or
-Ctrl+Shift+U (Cmd+Shift+U on a Mac); Escape closes it. Its one tab for now,
-**Engine**, installs the pinned Unsloth Studio into `<workspace>/studio` on
-**Install**, starts it on `127.0.0.1:5120` on **Start**, keeps it running with
-`flinttrade_studio::watchdog`, stops the desk's own Studio on **Stop** or when
-the desk quits, and opens Studio's page in the browser while it runs. Each
-time Studio comes up the desk mints its two keys and keeps them in memory
-only. It places no order, never talks to the engine, binds nothing but this
-computer's own address and opens no tunnel. The output of the install and of
-Studio goes to `studio/install.log` and `studio/studio.log` in the workspace.
-[Desk Studio](../../docs/desk-studio.md) has the details.
+Ctrl+Shift+U (Cmd+Shift+U on a Mac); Escape closes it. It has three tabs:
+**Connection**, **Assistant** and **Train**.
+
+Install and run Unsloth Studio with Studio's own installer, and make an API
+key in Studio's own settings. Then, in the **Connection** tab:
+
+1. Type Studio's address. It starts as `http://127.0.0.1:8888`, Studio's own
+   default on this computer, or the address saved last time.
+2. Paste the API key. The box is masked and emptied when you press Connect.
+3. Press **Connect**. The desk checks the address, asks the server whether
+   it is Studio, and then whether Studio takes the key.
+
+The status line says **Not connected**, **Connecting**, **Connected**,
+**Address refused** with why, **Key refused** or **Studio not reachable**.
+**Disconnect** drops the key from memory. **Open Studio in browser** opens
+Studio's own interface while connected.
+
+Plain `http` is taken only for this computer and private networks
+(`127.0.0.0/8`, `::1`, `localhost`, `10/8`, `172.16/12`, `192.168/16`,
+`fc00::/7` and Tailscale's `100.64.0.0/10`); `https` is taken for any host.
+For Studio on another machine, start it there with its own `--host` on a
+private network such as Tailscale. The key is held in memory only: never
+written to disk or to a log. It moves to FlintTrade's vault once the desk
+opens the vault; until then, paste it again after each start. The address is
+saved with the desk's settings. The desk does not install, start, stop or
+watch Studio, places no order and never talks to the engine from this
+window. [Desk Studio](../../docs/desk-studio.md) has the details.
 
 ## Practice
 
@@ -828,7 +845,8 @@ exactly as it was for a seed.
   own hosts are taken, and the link opened is one the desk builds from the
   video's ID and start, never the pasted text. The list is shared by every
   video widget and saved in `desk-videos.json` beside the layout.
-- **Assistant.** A compact chat with the model running in the Studio,
+- **Assistant.** A compact chat with the model running in the Studio the
+  desk is connected to,
   sharing one conversation with the Studio window's Assistant tab: the
   status line, the messages, a message box, Send, Stop and New chat. It has
   no tools and places no orders; see [Desk Studio](../../docs/desk-studio.md#assistant).

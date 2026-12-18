@@ -31,8 +31,8 @@ describe("AIRoute", () => {
     render(<AIRoute />);
 
     const link = screen.getByRole("link", { name: /Open Unsloth Studio/ });
-    expect(UNSLOTH_STUDIO_URL).toBe("http://127.0.0.1:5120");
-    expect(link).toHaveAttribute("href", "http://127.0.0.1:5120");
+    expect(UNSLOTH_STUDIO_URL).toBe("http://127.0.0.1:8888");
+    expect(link).toHaveAttribute("href", "http://127.0.0.1:8888");
     expect(link).toHaveAttribute("rel", "noreferrer noopener");
     expect(screen.getAllByRole("link")).toHaveLength(1);
   });
