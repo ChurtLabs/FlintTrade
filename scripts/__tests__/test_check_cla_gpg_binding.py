@@ -216,3 +216,74 @@ def test_commit_range_uses_the_pull_request_head_when_checked_out_at_base(monkey
     monkeypatch.setenv("PR_HEAD_SHA", pr_head)
 
     assert checker._commit_range() == [pr_head]
+
+
+@pytest.mark.unit
+def test_prepare_gpg_env_skips_fetch_when_key_already_in_keyring(monkeypatch) -> None:
+    checker = _load_checker()
+    monkeypatch.setattr(checker, "_keyring_has_key", lambda fp, env=None: True)
+
+    def _unexpected_fetch(actor: str) -> bytes:
+        raise AssertionError(f"unexpected network fetch for {actor}")
+
+    monkeypatch.setattr(checker, "_fetch_github_gpg_keys", _unexpected_fetch)
+    env, tmpdir = checker._prepare_gpg_env("someone", "8B4BAADA7458B606517863F39D44BBAE23A5BFCB")
+    assert env is None
+    assert tmpdir is None
+
+
+@pytest.mark.unit
+def test_main_fails_closed_when_key_import_fails(monkeypatch, tmp_path, capsys) -> None:
+    checker = _load_checker()
+    _clear_author_env(monkeypatch)
+    entry = """  - github_username: external-dev
+    gpg_fingerprint: "8B4BAADA7458B606517863F39D44BBAE23A5BFCB"
+    notes: signed CLA
+"""
+    monkeypatch.setattr(checker, "CLA_CONFIG", _write_config(tmp_path, entry))
+    monkeypatch.setenv("PR_AUTHOR", "external-dev")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    monkeypatch.setattr(checker, "_commit_range", lambda: ["deadbeef1234"])
+
+    def _fail_import(actor: str, fp: str):
+        raise checker.KeyImportError("network unavailable")
+
+    monkeypatch.setattr(checker, "_prepare_gpg_env", _fail_import)
+
+    assert checker.main() == 1
+    assert "key_import_failed" in capsys.readouterr().err
+
+
+@pytest.mark.unit
+def test_main_passes_imported_gpg_env_and_cleans_up(monkeypatch, tmp_path, capsys) -> None:
+    checker = _load_checker()
+    _clear_author_env(monkeypatch)
+    entry = """  - github_username: external-dev
+    gpg_fingerprint: "8B4BAADA7458B606517863F39D44BBAE23A5BFCB"
+    notes: signed CLA
+"""
+    monkeypatch.setattr(checker, "CLA_CONFIG", _write_config(tmp_path, entry))
+    monkeypatch.setenv("PR_AUTHOR", "external-dev")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    monkeypatch.setattr(checker, "_commit_range", lambda: ["deadbeef1234"])
+
+    fake_gnupg = tmp_path / "gnupg-temp"
+    fake_gnupg.mkdir()
+    seen_env: list[dict[str, str] | None] = []
+
+    monkeypatch.setattr(
+        checker,
+        "_prepare_gpg_env",
+        lambda actor, fp: ({"GNUPGHOME": str(fake_gnupg)}, fake_gnupg),
+    )
+
+    def _fake_sig(sha: str, env=None):
+        seen_env.append(env)
+        return ("U", "8B4BAADA7458B606517863F39D44BBAE23A5BFCB")
+
+    monkeypatch.setattr(checker, "_signature", _fake_sig)
+
+    assert checker.main() == 0
+    assert seen_env == [{"GNUPGHOME": str(fake_gnupg)}]
+    assert not fake_gnupg.exists()
+    assert "CLA GPG binding OK" in capsys.readouterr().out
