@@ -1,0 +1,10 @@
+{
+  "name": "FlintTrade Positions",
+  "id": "in.flinttrade.trial.positions",
+  "version": "0.0.1",
+  "appearance": "dark",
+  "capabilities": {
+    "windows": true,
+    "network": { "hosts": ["127.0.0.1", "10.0.2.2"] }
+  }
+}

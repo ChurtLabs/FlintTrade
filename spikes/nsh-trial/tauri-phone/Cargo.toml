@@ -1,0 +1,20 @@
+# The phone's positions screen in Tauri 2, for the NSH trial: a Dioxus 0.7
+# screen compiled to WebAssembly (ui/) inside a Tauri 2 shell (src-tauri/).
+# A spike: its own workspace, never shipped.
+[workspace]
+resolver = "3"
+members = ["ui", "src-tauri"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.100.1"
+license = "AGPL-3.0-only"
+publish = false
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

@@ -1,0 +1,19 @@
+# The NSH trial's market tape: one WebSocket server that both option-chain
+# screens (GPUI and NSH) and both phone screens (NSH and Tauri 2) read, so
+# every screen draws the same numbers at the same rate. A spike: its own
+# workspace and lock, outside the root workspace, never shipped.
+[workspace]
+
+[package]
+name = "nsh-trial-feed"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+flinttrade-core = { path = "../../../crates/core" }
+rust_decimal = { version = "=1.43.0", default-features = false, features = ["std"] }
+serde_json = { version = "=1.0.157" }
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+time = { version = "=0.3.55", default-features = false, features = ["std"] }

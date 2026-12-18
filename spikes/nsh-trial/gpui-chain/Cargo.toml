@@ -1,0 +1,27 @@
+# The desk's option chain, alone in a window, fed by the trial's tape, with
+# frame timing. It uses the desk's own widgets crate, GPUI Kit and pins
+# (its lock starts as a copy of apps/desk/Cargo.lock), so the numbers are
+# the shipped desk's. A spike: its own workspace, never shipped.
+[workspace]
+
+[package]
+name = "nsh-trial-gpui-chain"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100.1"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+flinttrade-core = { path = "../../../crates/core" }
+flinttrade-view = { path = "../../../crates/view" }
+flinttrade-ui = { path = "../../../apps/desk/ui" }
+gpui-kit = "0.13.0"
+rust_decimal = { version = "=1.43.0", default-features = false, features = ["serde-with-str", "std"] }
+serde_json = { version = "=1.0.157", features = ["float_roundtrip"] }
+async-channel = "2"
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+
+[profile.release]
+debug = false
+strip = true

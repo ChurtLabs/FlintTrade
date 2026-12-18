@@ -1,0 +1,5 @@
+target/
+.nsh/
+**/ui/dist/
+**/src-tauri/gen/
+node_modules/
