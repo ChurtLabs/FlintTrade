@@ -6,7 +6,9 @@ Covers:
 - EMA crossover signal generation.
 - Fail-closed behaviour when the flinttrade-ticks wheel is absent (simulated
   by monkeypatching, so these tests run everywhere).
-- Byte-equivalence between the pure-Python engine and the Rust tick_engine.
+- Equivalence between the pure-Python engine and the Rust tick_engine: the
+  same decimals (value and scale) and the same ratios to the bit.
+- Exact money: decimals for fills and P&L, the tick grid, and refusals.
   The extension is required: `uv sync` builds it, so these fail rather than
   skip when it is missing.
 """
@@ -16,6 +18,7 @@ from __future__ import annotations
 import random
 import struct
 from datetime import datetime, timezone
+from decimal import Decimal
 
 import pytest
 
@@ -81,24 +84,33 @@ def _float_bytes(value: float) -> bytes:
     return struct.pack("<d", value)
 
 
+def assert_same_money(a: object, b: object) -> None:
+    """Assert two money figures are the same decimal: value and scale."""
+    assert isinstance(a, Decimal), a
+    assert isinstance(b, Decimal), b
+    assert a == b
+    assert a.as_tuple().exponent == b.as_tuple().exponent, (a, b)
+
+
 def assert_results_byte_equal(a: SignalBacktestResult, b: SignalBacktestResult) -> None:
-    """Assert two results are byte-equivalent (ignoring the engine tag)."""
-    assert _float_bytes(a.total_pnl) == _float_bytes(b.total_pnl)
+    """Assert two results are identical (ignoring the engine tag): the same
+    decimals for money, the same bits for ratios."""
+    assert_same_money(a.total_pnl, b.total_pnl)
     assert _float_bytes(a.sharpe_ratio) == _float_bytes(b.sharpe_ratio)
     assert _float_bytes(a.max_drawdown) == _float_bytes(b.max_drawdown)
     assert _float_bytes(a.win_rate) == _float_bytes(b.win_rate)
     assert a.total_trades == b.total_trades
     assert len(a.equity_curve) == len(b.equity_curve)
     for ea, eb in zip(a.equity_curve, b.equity_curve):
-        assert _float_bytes(ea) == _float_bytes(eb)
+        assert_same_money(ea, eb)
     assert len(a.trades) == len(b.trades)
     for ta, tb in zip(a.trades, b.trades):
         assert ta.entry_time == tb.entry_time
         assert ta.exit_time == tb.exit_time
-        assert _float_bytes(ta.entry_price) == _float_bytes(tb.entry_price)
-        assert _float_bytes(ta.exit_price) == _float_bytes(tb.exit_price)
+        assert_same_money(ta.entry_price, tb.entry_price)
+        assert_same_money(ta.exit_price, tb.exit_price)
         assert _float_bytes(ta.qty) == _float_bytes(tb.qty)
-        assert _float_bytes(ta.pnl) == _float_bytes(tb.pnl)
+        assert_same_money(ta.pnl, tb.pnl)
         assert ta.direction == tb.direction
 
 
@@ -145,10 +157,10 @@ class TestPythonEngine:
         result = run_signal_backtest(make_bars(10), [0] * 10)
         assert result.engine == "python"
         assert result.total_trades == 0
-        assert result.total_pnl == 0.0
+        assert result.total_pnl == Decimal(0)
         assert result.trades == []
         assert len(result.equity_curve) == 11
-        assert all(e == 100_000.0 for e in result.equity_curve)
+        assert all(e == Decimal(100_000) for e in result.equity_curve)
 
     def test_single_long_round_trip_hand_computed(self) -> None:
         # Bars with known opens; slippage 1%, commission 10, lot 2.
@@ -166,18 +178,17 @@ class TestPythonEngine:
 
         assert result.total_trades == 1
         trade = result.trades[0]
-        entry = 100.0 * 1.01   # open of bar 1 + slippage
-        exit_ = 110.0 * 0.99   # open of bar 3 - slippage
-        assert trade.entry_price == entry
-        assert trade.exit_price == exit_
+        entry = Decimal("100") * Decimal("1.01")   # open of bar 1 + slippage
+        exit_ = Decimal("110") * Decimal("0.99")   # open of bar 3 - slippage
+        assert trade.entry_price == entry == Decimal("101.00")
+        assert trade.exit_price == exit_ == Decimal("108.90")
         assert trade.direction == 1
         assert trade.entry_time == 1_060
         assert trade.exit_time == 1_180
-        expected_pnl = (exit_ - entry) * 1.0 * 2.0
-        assert trade.pnl == expected_pnl
-        # Two commissions paid (entry + exit); approx because total_pnl
-        # accumulates through the running capital rather than in one step.
-        assert result.total_pnl == pytest.approx(expected_pnl - 20.0)
+        expected_pnl = (exit_ - entry) * 1 * 2
+        assert trade.pnl == expected_pnl == Decimal("15.80")
+        # Two commissions paid (entry + exit), exactly: money is a Decimal.
+        assert result.total_pnl == expected_pnl - 20 == Decimal("-4.20")
 
     def test_short_trade_slippage_signs(self) -> None:
         bars = make_bars(4, start_price=100.0, step=-1.0)
@@ -353,16 +364,16 @@ class TestRustEquivalence:
         raw = sim.run_ema_crossover(bars, fast_period=9, slow_period=21)
         assert raw.total_trades == py.total_trades
         assert raw.total_trades > 0
-        assert _float_bytes(raw.total_pnl) == _float_bytes(py.total_pnl)
+        assert_same_money(raw.total_pnl, py.total_pnl)
         assert len(raw.equity_curve) == len(py.equity_curve)
         for ea, eb in zip(raw.equity_curve, py.equity_curve):
-            assert _float_bytes(ea) == _float_bytes(eb)
+            assert_same_money(ea, eb)
         for ta, tb in zip(raw.trades, py.trades):
             assert ta.entry_time == tb.entry_time
             assert ta.exit_time == tb.exit_time
-            assert _float_bytes(ta.entry_price) == _float_bytes(tb.entry_price)
-            assert _float_bytes(ta.exit_price) == _float_bytes(tb.exit_price)
-            assert _float_bytes(ta.pnl) == _float_bytes(tb.pnl)
+            assert_same_money(ta.entry_price, tb.entry_price)
+            assert_same_money(ta.exit_price, tb.exit_price)
+            assert_same_money(ta.pnl, tb.pnl)
             assert int(ta.direction) == tb.direction
 
     def test_open_position_at_end_byte_equal(self) -> None:
@@ -385,3 +396,94 @@ class TestRustEquivalence:
     def test_auto_prefers_rust_when_available(self) -> None:
         result = run_signal_backtest(make_bars(10), [0] * 10, engine="auto")
         assert result.engine == "tick-engine"
+
+
+# ---------------------------------------------------------------------------
+# Exact money (both engines)
+# ---------------------------------------------------------------------------
+
+ENGINES = ["python", "accelerated"]
+
+
+class TestExactMoney:
+    @pytest.mark.parametrize("engine", ENGINES)
+    def test_a_tenth_is_a_tenth(self, engine: str) -> None:
+        # In floats 100.2 - 100.1 is 0.10000000000000853.
+        bars = [
+            [0, 100.0, 101.0, 99.0, 100.0, 1.0],
+            [60, 100.1, 101.0, 99.0, 100.1, 1.0],
+            [120, 100.2, 101.0, 99.0, 100.2, 1.0],
+        ]
+        cfg = SignalBacktestConfig(slippage_pct=0, commission=0)
+        result = run_signal_backtest(bars, [1, 0, 0], config=cfg, engine=engine)  # type: ignore[arg-type]
+        assert result.trades[0].pnl == Decimal("0.1")
+        assert result.equity_curve[-1] == Decimal("100000.1")
+
+    def test_config_reads_money_exactly(self) -> None:
+        cfg = SignalBacktestConfig(initial_capital=1_000, slippage_pct=0.0025, commission="45.50")
+        assert cfg.initial_capital == Decimal(1_000)
+        assert str(cfg.slippage_pct) == "0.0025"
+        assert str(cfg.commission) == "45.50"
+        assert str(SignalBacktestConfig(initial_capital=100.0).initial_capital) == "100"
+
+    @pytest.mark.parametrize(
+        ("kwargs", "error"),
+        [
+            ({"commission": True}, TypeError),
+            ({"commission": float("nan")}, ValueError),
+            ({"initial_capital": 1e30}, ValueError),
+            ({"slippage_pct": 1e-30}, ValueError),
+            ({"tick_size": 0}, ValueError),
+            ({"tick_size": "-0.05"}, ValueError),
+        ],
+    )
+    def test_bad_config_money_is_refused(self, kwargs: dict[str, object], error: type[Exception]) -> None:
+        with pytest.raises(error):
+            SignalBacktestConfig(**kwargs)  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize("engine", ENGINES)
+    def test_tick_size_rounds_fills_against_the_trader(self, engine: str) -> None:
+        bars = [
+            [0, 100.0, 101.0, 99.0, 100.0, 1.0],
+            [60, 100.1, 101.0, 99.0, 100.1, 1.0],
+            [120, 100.2, 101.0, 99.0, 100.2, 1.0],
+        ]
+        cfg = SignalBacktestConfig(slippage_pct="0.001", commission=0, tick_size="0.05")
+        result = run_signal_backtest(bars, [1, -1, 0], config=cfg, engine=engine)  # type: ignore[arg-type]
+        trade = result.trades[0]
+        # A buy at 100.1 x 1.001 = 100.2001 rounds up to 100.25; a sell at
+        # 100.2 x 0.999 = 100.0998 rounds down to 100.05.
+        assert str(trade.entry_price) == "100.25"
+        assert str(trade.exit_price) == "100.05"
+
+    def test_tick_size_engines_agree(self) -> None:
+        bars = make_random_walk_bars(400, seed=17, start_price=1_234.0)
+        signals = make_random_signals(400, seed=29)
+        cfg = SignalBacktestConfig(slippage_pct="0.0007", commission="11.8", lot_size=15.0, tick_size="0.05")
+        py = run_signal_backtest(bars, signals, config=cfg, engine="python")
+        rust = run_signal_backtest(bars, signals, config=cfg, engine="accelerated")
+        assert rust.total_trades > 0
+        last_close = Decimal(repr(bars[-1][4]))  # a forced close takes the close as it is
+        for trade in py.trades:
+            for price in (trade.entry_price, trade.exit_price):
+                assert price % Decimal("0.05") == 0 or price == last_close
+        assert_results_byte_equal(py, rust)
+
+    @pytest.mark.parametrize("engine", ENGINES)
+    def test_a_nan_price_is_refused_the_same_way(self, engine: str) -> None:
+        bars = make_bars(4)
+        bars[2][4] = float("nan")
+        with pytest.raises(ValueError, match=r"^bars\[2\] close must be a finite number that fits a decimal"):
+            run_signal_backtest(bars, [1, 0, 0, 0], engine=engine)  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize("engine", ENGINES)
+    def test_money_past_a_decimal_is_refused_the_same_way(self, engine: str) -> None:
+        # 6e28 fits a decimal; 25 lots of it do not.
+        bars = [
+            [0, 6e28, 6e28, 6e28, 6e28, 1.0],
+            [60, 6e28, 6e28, 6e28, 6e28, 1.0],
+            [120, 1.0, 1.0, 1.0, 1.0, 1.0],
+        ]
+        cfg = SignalBacktestConfig(slippage_pct=0, commission=0, lot_size=25.0)
+        with pytest.raises(ValueError, match=r"^money arithmetic does not fit a decimal at bar 2$"):
+            run_signal_backtest(bars, [1, -1, 0], config=cfg, engine=engine)  # type: ignore[arg-type]
