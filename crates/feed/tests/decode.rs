@@ -1,9 +1,9 @@
 //! Decoding feed frames built by hand, with no network.
 //!
-//! Most frames are prost messages built here and encoded to bytes. One is
-//! written byte by byte from the protobuf wire format, without prost, so the
-//! checked-in types are tested against the `.proto`'s tags and wire types
-//! and not only against themselves.
+//! Most frames are the Upstox SDK's own prost messages, built here and
+//! encoded to bytes. One is written byte by byte from the protobuf wire
+//! format, without prost, so the SDK's types are tested against the
+//! `.proto`'s tags and wire types and not only against themselves.
 
 use std::collections::HashMap;
 
@@ -11,16 +11,16 @@ use flinttrade_core::Decimal;
 use flinttrade_core::codes::Exchange;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_feed::FeedError;
-use flinttrade_feed::decode::{DepthLevel, FrameKind, MarketPhase, Refused, decode_frame};
+use flinttrade_feed::decode::decode_frame;
+use flinttrade_feed::model::{DepthLevel, Detail, FrameKind, MarketPhase, Refused};
 use flinttrade_feed::price::Ticks;
-use flinttrade_feed::proto::{
+use prost::Message;
+use time::macros::{date, time};
+use upstox_client::feeder::proto::{
     Feed, FeedResponse, FirstLevelWithGreeks, FullFeed, IndexFullFeed, Ltpc, MarketFullFeed,
     MarketInfo, MarketLevel, MarketStatus, OptionGreeks, Quote, RequestMode, Type, feed::FeedUnion,
     full_feed::FullFeedUnion,
 };
-use flinttrade_feed::subscribe::Mode;
-use prost::Message;
-use time::macros::{date, time};
 
 /// 18 Dec 2026, 10:30:12.345 IST.
 const TRADED_AT: i64 = 1_797_570_012_345;
@@ -88,12 +88,12 @@ fn reads_ltpc_mode_into_exact_decimals_in_ist() {
     let [quote] = frame.quotes.as_slice() else {
         panic!("one quote")
     };
-    assert_eq!(quote.key, "NSE_FO|35000");
+    assert_eq!(quote.instrument.to_string(), "NFO:35000");
     assert_eq!(
-        (quote.exchange, quote.token.as_str()),
+        (quote.exchange(), quote.instrument.token()),
         (Exchange::Nfo, "35000")
     );
-    assert_eq!(quote.mode, Some(Mode::Ltpc));
+    assert_eq!(quote.detail, Some(Detail::Last));
     // 101.07 is not on the ₹0.05 grid: the nearest tick.
     assert_eq!(quote.last_price, Some(d("101.05")));
     assert_eq!(
@@ -160,7 +160,7 @@ fn reads_full_mode_with_five_levels_volume_and_open_interest() {
         .expect("has a quote");
     assert_eq!(frame.kind, FrameKind::Snapshot);
     let quote = &frame.quotes[0];
-    assert_eq!(quote.mode, Some(Mode::Full));
+    assert_eq!(quote.detail, Some(Detail::Depth));
     assert_eq!(quote.last_price, Some(d("245.35")));
     assert_eq!(quote.volume, Some(1_234_500));
     assert_eq!(quote.open_interest, Some(3_456_750));
@@ -220,7 +220,7 @@ fn reads_option_greeks_mode_with_the_best_level() {
         .expect("decodes")
         .expect("has a quote");
     let quote = &frame.quotes[0];
-    assert_eq!(quote.mode, Some(Mode::OptionGreeks));
+    assert_eq!(quote.detail, Some(Detail::Greeks));
     assert_eq!(quote.last_price, Some(d("12.15")));
     assert_eq!(
         (quote.volume, quote.open_interest),
@@ -253,8 +253,8 @@ fn keeps_an_index_on_its_own_grid() {
         .expect("decodes")
         .expect("has a quote");
     let quote = &frame.quotes[0];
-    assert_eq!(quote.exchange, Exchange::NseIndex);
-    assert_eq!(quote.token, "Nifty 50");
+    assert_eq!(quote.exchange(), Exchange::NseIndex);
+    assert_eq!(quote.instrument.token(), "Nifty 50");
     assert_eq!(quote.last_price, Some(d("24123.47")));
     assert_eq!(quote.previous_close, Some(d("24010.20")));
     assert_eq!(quote.last_quantity, None);
@@ -264,7 +264,9 @@ fn keeps_an_index_on_its_own_grid() {
 #[test]
 fn rounds_to_an_instruments_own_tick() {
     let mut ticks = Ticks::nse_fno();
-    ticks.set("NSE_EQ|INE002A01018", d("0.10")).expect("tick");
+    ticks
+        .set(&"NSE:INE002A01018".parse().expect("id"), d("0.10"))
+        .expect("tick");
     let bytes = response(
         Type::LiveFeed,
         vec![(
@@ -422,7 +424,7 @@ fn leaves_out_an_instrument_it_cannot_read_and_keeps_the_rest() {
         .expect("decodes")
         .expect("has a quote");
     assert_eq!(frame.quotes.len(), 1);
-    assert_eq!(frame.quotes[0].key, "NSE_FO|1");
+    assert_eq!(frame.quotes[0].instrument.to_string(), "NFO:1");
     let refused = |key: &str, field: &'static str| Refused {
         key: key.to_owned(),
         field,
@@ -441,7 +443,7 @@ fn leaves_out_an_instrument_it_cannot_read_and_keeps_the_rest() {
 }
 
 #[test]
-fn quotes_come_in_key_order() {
+fn quotes_come_in_instrument_order() {
     let feed = |ltp| Feed {
         feed_union: Some(FeedUnion::Ltpc(ltpc(ltp, 1, 1.0))),
         request_mode: 0,
@@ -457,8 +459,13 @@ fn quotes_come_in_key_order() {
     let frame = decode_frame(&bytes, &Ticks::nse_fno())
         .expect("ok")
         .expect("quotes");
-    let keys: Vec<_> = frame.quotes.iter().map(|q| q.key.as_str()).collect();
-    assert_eq!(keys, ["BSE_FO|1", "NSE_FO|10", "NSE_FO|9"]);
+    let ids: Vec<_> = frame
+        .quotes
+        .iter()
+        .map(|q| q.instrument.to_string())
+        .collect();
+    // By exchange in FlintTrade's order (NFO before BFO), then token.
+    assert_eq!(ids, ["NFO:10", "NFO:9", "BFO:1"]);
 }
 
 // ---- The wire format by hand, without prost ----
@@ -543,8 +550,8 @@ fn reads_a_frame_written_from_the_proto_by_hand() {
         .expect("has a quote");
     assert_eq!(read.kind, FrameKind::Live);
     let quote = &read.quotes[0];
-    assert_eq!(quote.key, "NSE_FO|35000");
-    assert_eq!(quote.mode, Some(Mode::OptionGreeks));
+    assert_eq!(quote.instrument.to_string(), "NFO:35000");
+    assert_eq!(quote.detail, Some(Detail::Greeks));
     assert_eq!(quote.last_price, Some(d("101.05")));
     assert_eq!(quote.previous_close, Some(d("99.50")));
     assert_eq!(quote.last_quantity, Some(75));

@@ -1,22 +1,22 @@
 //! One-minute candles from the feed's quotes.
 //!
 //! [`CandleBuilder`] turns live quotes into one-minute OHLCV candles per
-//! instrument key, in IST. A quote counts only inside its venue's session
+//! instrument, in IST. A quote counts only inside its venue's session
 //! on its trade date, as [`flinttrade_core::session::market_hours`] gives
 //! it (a special session's hours on its day, the venue's ordinary hours
 //! otherwise): from the open, up to but not including the close. The
 //! minute a quote falls in is the minute of its last trade time.
 //!
-//! Prices are exact decimals, as decoded. Volume is worked from Upstox's
-//! cumulative volume traded today: each quote adds what the total grew by
+//! Prices are exact decimals, as decoded. Volume is worked from the
+//! broker's cumulative volume traded today: each quote adds what the total grew by
 //! since the one before it on the same day. The first total seen on a day
 //! (from a snapshot, given to [`CandleBuilder::baseline`], or from the first
 //! live quote) is only a starting point, since the minute it built up in is
 //! not known. A total that falls, or a new day, starts again from the
-//! total sent. Quotes in `ltpc` mode carry no total, so their candles have
-//! no volume.
+//! total sent. Quotes at [`Detail::Last`](crate::model::Detail::Last)
+//! carry no total, so their candles have no volume.
 //!
-//! A candle closes when a quote of a later minute arrives for its key, or
+//! A candle closes when a quote of a later minute arrives for its instrument, or
 //! when [`CandleBuilder::close_through`] is given a moment at or after its
 //! minute's end. A minute with no trade has no candle; none is made up.
 //! A quote older than the candle being built is late: its price is not
@@ -30,13 +30,13 @@ use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::session::{SpecialSession, Venue, builtin_special_sessions, market_hours};
 use time::{Date, Duration, Time};
 
-use crate::decode::Quote;
+use crate::model::{InstrumentId, Quote};
 
 /// One minute's candle for one instrument.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Candle {
-    /// Upstox's instrument key.
-    pub key: String,
+    /// The instrument.
+    pub instrument: InstrumentId,
     /// The start of the minute, IST.
     pub start: IstDateTime,
     /// The first trade's price in the minute.
@@ -61,8 +61,8 @@ struct Mark {
 #[derive(Debug, Clone)]
 pub struct CandleBuilder {
     specials: Vec<SpecialSession>,
-    building: BTreeMap<String, Candle>,
-    marks: BTreeMap<String, Mark>,
+    building: BTreeMap<InstrumentId, Candle>,
+    marks: BTreeMap<InstrumentId, Mark>,
 }
 
 impl Default for CandleBuilder {
@@ -83,19 +83,20 @@ impl CandleBuilder {
         }
     }
 
-    /// The candle being built for `key`, if any.
+    /// The candle being built for `instrument`, if any.
     #[must_use]
-    pub fn building(&self, key: &str) -> Option<&Candle> {
-        self.building.get(key)
+    pub fn building(&self, instrument: &InstrumentId) -> Option<&Candle> {
+        self.building.get(instrument)
     }
 
-    /// Takes a snapshot's quote as the starting point for its key's volume.
+    /// Takes a snapshot's quote as the starting point for its instrument's
+    /// volume.
     /// Its price and time are not used: a snapshot repeats a trade that may
     /// be minutes or a day old.
     pub fn baseline(&mut self, quote: &Quote) {
         if let (Some(total), Some(at)) = (quote.volume, quote.last_traded_at) {
             self.marks.insert(
-                quote.key.clone(),
+                quote.instrument.clone(),
                 Mark {
                     day: at.date(),
                     total,
@@ -109,7 +110,7 @@ impl CandleBuilder {
         let at = quote.last_traded_at?;
         let added = self.volume_added(quote, at.date());
         let Some(price) = quote.last_price else {
-            if let Some(candle) = self.building.get_mut(&quote.key) {
+            if let Some(candle) = self.building.get_mut(&quote.instrument) {
                 candle.volume = candle.volume.saturating_add(added);
             }
             return None;
@@ -119,7 +120,7 @@ impl CandleBuilder {
         }
         let start = minute_of(at);
         let fresh = |volume| Candle {
-            key: quote.key.clone(),
+            instrument: quote.instrument.clone(),
             start,
             open: price,
             high: price,
@@ -127,9 +128,9 @@ impl CandleBuilder {
             close: price,
             volume,
         };
-        match self.building.get_mut(&quote.key) {
+        match self.building.get_mut(&quote.instrument) {
             None => {
-                self.building.insert(quote.key.clone(), fresh(added));
+                self.building.insert(quote.instrument.clone(), fresh(added));
                 None
             }
             Some(candle) if start == candle.start => {
@@ -147,9 +148,10 @@ impl CandleBuilder {
         }
     }
 
-    /// Closes every candle whose minute has ended by `now`, in key order.
+    /// Closes every candle whose minute has ended by `now`, in instrument
+    /// order.
     pub fn close_through(&mut self, now: IstDateTime) -> Vec<Candle> {
-        let ended: Vec<String> = self
+        let ended: Vec<InstrumentId> = self
             .building
             .iter()
             .filter(|(_, candle)| minute_end(candle.start) <= now)
@@ -167,7 +169,9 @@ impl CandleBuilder {
         let Some(total) = quote.volume else {
             return 0;
         };
-        let before = self.marks.insert(quote.key.clone(), Mark { day, total });
+        let before = self
+            .marks
+            .insert(quote.instrument.clone(), Mark { day, total });
         match before {
             Some(mark) if mark.day == day && total >= mark.total => total - mark.total,
             _ => 0,
@@ -175,7 +179,7 @@ impl CandleBuilder {
     }
 
     fn in_session(&self, quote: &Quote, at: IstDateTime) -> bool {
-        let Ok(venue) = Venue::from_code(quote.exchange.code()) else {
+        let Ok(venue) = Venue::from_code(quote.exchange().code()) else {
             return false;
         };
         let Some((open, close)) = market_hours(&self.specials, venue, at.date()) else {

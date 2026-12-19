@@ -1,9 +1,13 @@
-//! One binary frame of the feed, read into FlintTrade's types.
+//! Upstox's V3 market data, read into FlintTrade's common price model.
 //!
-//! [`decode_frame`] reads a `FeedResponse` and gives a [`Frame`]: the
-//! quotes, one per instrument key in key order, and the market status per
-//! segment. Every price is an exact decimal on its instrument's tick
-//! ([`crate::price`]) and every time is IST.
+//! [`decode_frame`] reads one binary frame and [`decode_response`] one
+//! `FeedResponse` that the official Upstox SDK (`upstox_client`) already
+//! decoded. Both give a [`Frame`] of the broker-neutral types in
+//! [`crate::model`]: the quotes, one per instrument in instrument order,
+//! and the market status per segment. Every price is an exact decimal on
+//! its instrument's tick ([`crate::price`]) and every time is IST. Upstox's
+//! instrument keys (`NSE_FO|35000`) become FlintTrade's instrument ids
+//! (`NFO:35000`) here, and nothing past this module sees them.
 //!
 //! Upstox's protobuf is proto3, so a field it did not set reads as zero. A
 //! last price, previous close, trade time or depth price of zero therefore
@@ -20,157 +24,20 @@
 
 use flinttrade_core::Decimal;
 use flinttrade_core::brokers::upstox::{from_upstox_exchange, from_upstox_instrument_key};
-use flinttrade_core::codes::Exchange;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::journal::money;
 use prost::Message;
 use rust_decimal::prelude::ToPrimitive;
-
-use crate::FeedError;
-use crate::price::{Ticks, on_tick};
-use crate::proto::{
+use upstox_client::feeder::proto::{
     self, FeedResponse, MarketStatus, RequestMode, Type, feed::FeedUnion, full_feed::FullFeedUnion,
 };
-use crate::subscribe::Mode;
 
-/// What kind of message a frame was.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FrameKind {
-    /// The snapshot Upstox sends when keys are subscribed.
-    Snapshot,
-    /// A live update.
-    Live,
-    /// Market status per segment.
-    MarketInfo,
-}
-
-/// One decoded frame.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Frame {
-    /// Its kind.
-    pub kind: FrameKind,
-    /// When Upstox sent it, when it says.
-    pub sent_at: Option<IstDateTime>,
-    /// One quote per instrument key, in key order.
-    pub quotes: Vec<Quote>,
-    /// Each segment's market status, in segment order.
-    pub segments: Vec<SegmentStatus>,
-    /// The instruments left out because a field could not be read, in key
-    /// order.
-    pub refused: Vec<Refused>,
-}
-
-/// One instrument's update.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Quote {
-    /// Upstox's instrument key, as sent (`NSE_FO|35000`).
-    pub key: String,
-    /// The exchange the key's segment names.
-    pub exchange: Exchange,
-    /// The token after the segment.
-    pub token: String,
-    /// The mode it is subscribed in; `None` for one FlintTrade does not use.
-    pub mode: Option<Mode>,
-    /// Last traded price; `None` before the first trade.
-    pub last_price: Option<Decimal>,
-    /// Last traded quantity.
-    pub last_quantity: Option<u64>,
-    /// When the last trade happened, IST.
-    pub last_traded_at: Option<IstDateTime>,
-    /// Previous close.
-    pub previous_close: Option<Decimal>,
-    /// Volume traded today, cumulative, in the modes that carry it.
-    pub volume: Option<u64>,
-    /// Open interest, in the modes that carry it.
-    pub open_interest: Option<u64>,
-    /// IV and the Greeks, for an option in a mode that carries them.
-    pub greeks: Option<Greeks>,
-    /// Depth, best level first: five levels in `full` mode, the best level
-    /// in `option_greeks` mode, none in `ltpc` mode.
-    pub depth: Vec<DepthLevel>,
-}
-
-/// IV and an option's Greeks, as Upstox sends them. Not money, so they stay
-/// floats.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Greeks {
-    /// Implied volatility.
-    pub iv: f64,
-    /// Delta.
-    pub delta: f64,
-    /// Gamma.
-    pub gamma: f64,
-    /// Theta.
-    pub theta: f64,
-    /// Vega.
-    pub vega: f64,
-}
-
-/// One depth level.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DepthLevel {
-    /// Bid price; `None` when the level has no bid.
-    pub bid_price: Option<Decimal>,
-    /// Bid quantity.
-    pub bid_quantity: u64,
-    /// Ask price; `None` when the level has no ask.
-    pub ask_price: Option<Decimal>,
-    /// Ask quantity.
-    pub ask_quantity: u64,
-}
-
-/// A segment's market status.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MarketPhase {
-    /// Pre-open has started.
-    PreOpenStart,
-    /// Pre-open has ended.
-    PreOpenEnd,
-    /// The normal market is open.
-    Open,
-    /// The normal market has closed.
-    Closed,
-    /// The closing session has started.
-    ClosingStart,
-    /// The closing session has ended.
-    ClosingEnd,
-}
-
-impl MarketPhase {
-    /// The stable code.
-    #[must_use]
-    pub const fn code(self) -> &'static str {
-        match self {
-            Self::PreOpenStart => "pre_open_start",
-            Self::PreOpenEnd => "pre_open_end",
-            Self::Open => "open",
-            Self::Closed => "closed",
-            Self::ClosingStart => "closing_start",
-            Self::ClosingEnd => "closing_end",
-        }
-    }
-}
-
-/// One segment's status from a `market_info` message.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SegmentStatus {
-    /// Upstox's segment name, as sent (`NSE_FO`).
-    pub segment: String,
-    /// The exchange it names, when FlintTrade knows it.
-    pub exchange: Option<Exchange>,
-    /// The status; `None` for a value this crate does not know.
-    pub phase: Option<MarketPhase>,
-}
-
-/// An instrument left out of a frame.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Refused {
-    /// Upstox's instrument key, as sent.
-    pub key: String,
-    /// The field that could not be read: `instrument_key`, `ltp`, `ltt`,
-    /// `ltq`, `cp`, `vtt`, `oi`, `greeks` or `depth`.
-    pub field: &'static str,
-}
+use crate::FeedError;
+use crate::model::{
+    DepthLevel, Detail, Frame, FrameKind, Greeks, InstrumentId, MarketPhase, Quote, Refused,
+    SegmentStatus,
+};
+use crate::price::{Ticks, on_tick};
 
 /// Reads one binary frame.
 ///
@@ -183,8 +50,14 @@ pub struct Refused {
 pub fn decode_frame(bytes: &[u8], ticks: &Ticks) -> Result<Option<Frame>, FeedError> {
     let message =
         FeedResponse::decode(bytes).map_err(|error| FeedError::Malformed(error.to_string()))?;
+    Ok(decode_response(&message, ticks))
+}
+
+/// Reads one message the SDK decoded; `None` as [`decode_frame`] gives it.
+#[must_use]
+pub fn decode_response(message: &FeedResponse, ticks: &Ticks) -> Option<Frame> {
     let Ok(kind) = Type::try_from(message.r#type) else {
-        return Ok(None);
+        return None;
     };
     let kind = match kind {
         Type::InitialFeed => FrameKind::Snapshot,
@@ -194,7 +67,7 @@ pub fn decode_frame(bytes: &[u8], ticks: &Ticks) -> Result<Option<Frame>, FeedEr
 
     let mut keys: Vec<&String> = message.feeds.keys().collect();
     keys.sort();
-    let mut quotes = Vec::new();
+    let mut quotes: Vec<Quote> = Vec::new();
     let mut refused = Vec::new();
     for key in keys {
         let feed = &message.feeds[key];
@@ -221,15 +94,18 @@ pub fn decode_frame(bytes: &[u8], ticks: &Ticks) -> Result<Option<Frame>, FeedEr
     segments.sort_by(|a, b| a.segment.cmp(&b.segment));
 
     if quotes.is_empty() && segments.is_empty() && refused.is_empty() {
-        return Ok(None);
+        return None;
     }
-    Ok(Some(Frame {
+    // Two Upstox keys never name one instrument, but keep the order by
+    // FlintTrade's id, which is what the model promises.
+    quotes.sort_by(|a, b| a.instrument.cmp(&b.instrument));
+    Some(Frame {
         kind,
         sent_at: moment(message.current_ts),
         quotes,
         segments,
         refused,
-    }))
+    })
 }
 
 const fn phase(status: MarketStatus) -> MarketPhase {
@@ -303,10 +179,11 @@ fn parts(feed: &proto::Feed) -> Option<Parts> {
 /// `Err` with the field that could not be read.
 fn quote(key: &str, feed: &proto::Feed, ticks: &Ticks) -> Result<Option<Quote>, &'static str> {
     let (exchange, token) = from_upstox_instrument_key(key).map_err(|_| "instrument_key")?;
+    let instrument = InstrumentId::new(exchange, token).map_err(|_| "instrument_key")?;
     let Some(parts) = parts(feed) else {
         return Ok(None);
     };
-    let tick = ticks.for_key(key, exchange);
+    let tick = ticks.for_instrument(&instrument);
     let price = |value: f64, field: &'static str| -> Result<Option<Decimal>, &'static str> {
         if value == 0.0 {
             return Ok(None);
@@ -368,13 +245,11 @@ fn quote(key: &str, feed: &proto::Feed, ticks: &Ticks) -> Result<Option<Quote>, 
         .collect::<Result<Vec<_>, &'static str>>()?;
 
     Ok(Some(Quote {
-        key: key.to_owned(),
-        exchange,
-        token: token.to_owned(),
-        mode: match RequestMode::try_from(feed.request_mode) {
-            Ok(RequestMode::Ltpc) => Some(Mode::Ltpc),
-            Ok(RequestMode::FullD5) => Some(Mode::Full),
-            Ok(RequestMode::OptionGreeks) => Some(Mode::OptionGreeks),
+        instrument,
+        detail: match RequestMode::try_from(feed.request_mode) {
+            Ok(RequestMode::Ltpc) => Some(Detail::Last),
+            Ok(RequestMode::OptionGreeks) => Some(Detail::Greeks),
+            Ok(RequestMode::FullD5) => Some(Detail::Depth),
             Ok(RequestMode::FullD30) | Err(_) => None,
         },
         last_price,
