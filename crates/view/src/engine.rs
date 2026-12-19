@@ -106,6 +106,12 @@ pub mod route {
     /// how soon to use it, never a credential, and refuses other brokers
     /// and a signed-out account. See [`feed_authorize`].
     pub const FEED_AUTHORIZE: &str = "feed-authorize";
+    /// The last part of a broker account's feed instruments route: the
+    /// Upstox instrument keys of an index, its nearest future and its
+    /// nearest option expiry, for the desk's live prices. Needs an operator
+    /// session with `admin.accounts.read`; refuses other brokers, other
+    /// indices and a signed-out account. See [`feed_instruments`].
+    pub const FEED_INSTRUMENTS: &str = "feed-instruments";
     /// Each broker account's sign-in state and the counts over them, as
     /// the Accounts screen read it. Needs a session.
     pub const ACCOUNT_STATUS: &str = "/api/v1/accounts/status";
@@ -274,6 +280,18 @@ pub mod route {
         )
     }
 
+    /// [`FEED_INSTRUMENTS`] for one broker account and one index by its
+    /// FlintTrade name (`NIFTY`).
+    #[must_use]
+    pub fn feed_instruments(adapter: &str, account: &str, underlying: &str) -> String {
+        format!(
+            "{BROKER_ACCOUNTS}/{}/{}/{FEED_INSTRUMENTS}?underlying={}",
+            query_text(adapter),
+            query_text(account),
+            query_text(underlying)
+        )
+    }
+
     /// `2026-12-16`.
     #[must_use]
     pub fn iso_date(day: time::Date) -> String {
@@ -370,6 +388,86 @@ impl std::fmt::Debug for FeedAddress {
             .field("host", &self.host())
             .field("expires_hint_seconds", &self.expires_hint_seconds)
             .finish_non_exhaustive()
+    }
+}
+
+/// [`route::feed_instruments`]'s answer, inside an [`Answer`] whose status
+/// is `ok`: the Upstox instrument keys the desk's live prices subscribe to.
+/// Keys are not secret; the answer carries no credential.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FeedInstruments {
+    /// The index, by FlintTrade's name: `NIFTY`.
+    pub underlying: String,
+    /// The index itself.
+    pub index: FeedKey,
+    /// The nearest future on or after today.
+    pub future: FeedFuture,
+    /// The nearest option expiry on or after today, and its contracts.
+    pub options: FeedOptions,
+}
+
+/// One instrument's Upstox key: `NSE_INDEX|Nifty 50`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FeedKey {
+    /// The key.
+    pub instrument_key: String,
+}
+
+/// The nearest future.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FeedFuture {
+    /// Its key: `NSE_FO|49229`.
+    pub instrument_key: String,
+    /// Its expiry, `2026-12-29`.
+    #[serde(with = "iso_day")]
+    pub expiry: time::Date,
+}
+
+/// The nearest option expiry's contracts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FeedOptions {
+    /// The expiry, `2026-12-22`.
+    #[serde(with = "iso_day")]
+    pub expiry: time::Date,
+    /// One row a strike and kind, lowest strike first, the call before the
+    /// put.
+    pub contracts: Vec<FeedContract>,
+}
+
+/// One option contract.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FeedContract {
+    /// The strike in whole rupees, as text: `25950`.
+    pub strike: String,
+    /// `CE` or `PE`.
+    pub kind: String,
+    /// Its key: `NSE_FO|50110`.
+    pub instrument_key: String,
+}
+
+impl FeedContract {
+    /// The strike in whole rupees, when it is one.
+    #[must_use]
+    pub fn strike_rupees(&self) -> Option<u32> {
+        self.strike.parse().ok()
+    }
+}
+
+/// `2026-12-22` both ways, for the feed instruments' expiries.
+mod iso_day {
+    use serde::{Deserialize, Deserializer, Serializer, de::Error as _};
+
+    const FORMAT: &[time::format_description::BorrowedFormatItem<'_>] =
+        time::macros::format_description!("[year]-[month]-[day]");
+
+    pub fn serialize<S: Serializer>(day: &time::Date, s: S) -> Result<S::Ok, S::Error> {
+        let text = day.format(FORMAT).map_err(serde::ser::Error::custom)?;
+        s.serialize_str(&text)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<time::Date, D::Error> {
+        let text = String::deserialize(d)?;
+        time::Date::parse(&text, FORMAT).map_err(D::Error::custom)
     }
 }
 

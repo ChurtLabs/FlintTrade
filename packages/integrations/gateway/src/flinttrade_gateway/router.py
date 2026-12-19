@@ -1870,6 +1870,33 @@ class BrokerRouter:
         await self._throttle(adapter_id, "data")
         return await authorize(session)
 
+    async def market_feed_instruments(
+        self,
+        request_ctx: RequestContext,
+        *,
+        adapter_id: str,
+        account_id: str,
+        underlying: str,
+        today: Any,
+    ) -> dict[str, Any]:
+        """The instrument keys for one index's live prices, for one exact account (a read).
+
+        The same gate as :meth:`market_feed_authorize`: an adapter without
+        the verb is refused before any session lookup, then the per-account
+        ACL gate gives the session and the ``data`` throttle applies. Only
+        keys, strikes, kinds and expiries leave.
+
+        Raises:
+            UnsupportedCapabilityError: The adapter cannot list them.
+        """
+        adapter = self._adapters.get(adapter_id)
+        resolve = getattr(adapter, "feed_instruments", None)
+        if not callable(resolve):
+            raise UnsupportedCapabilityError(f"{adapter_id} cannot list feed instruments")
+        session = self._session_provider(request_ctx, adapter_id, account_id)
+        await self._throttle(adapter_id, "data")
+        return await resolve(session, underlying, today=today)
+
     def _verify_safety(
         self,
         request_ctx: RequestContext,

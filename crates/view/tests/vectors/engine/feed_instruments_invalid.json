@@ -1,0 +1,6 @@
+{
+  "body": {
+    "error": "account_read_invalid"
+  },
+  "status": 400
+}
