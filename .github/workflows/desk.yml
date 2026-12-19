@@ -22,6 +22,8 @@ env:
 jobs:
   linux:
     runs-on: ubuntu-26.04
+    permissions:
+      contents: write
     timeout-minutes: 60
     defaults:
       run:
@@ -52,3 +54,13 @@ jobs:
           name: desk-shots
           path: ${{ runner.temp }}/shots
           retention-days: 3
+      - name: Push the shots to a throwaway branch
+        if: always()
+        working-directory: ${{ runner.temp }}/shots
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q -b shots .
+          git add -A
+          git -c user.name=shots -c user.email=shots@localhost commit -qm "desk shots (throwaway)"
+          git push -f "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}" shots:refs/heads/tmp/desk-visuals-shots
