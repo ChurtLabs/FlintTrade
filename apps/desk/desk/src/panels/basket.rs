@@ -3,11 +3,12 @@
 //! expiry; lots), with a multiplier, the net premium at market, and Place
 //! basket.
 //!
-//! Place basket turns the legs into Demo orders ([`Basket::orders`]) and
-//! sends each through [`order_gate::submit`], in order, stopping at the
-//! first the gate refuses; the gate refuses them all while the kill switch
-//! is on or the MTM breaker has tripped. Nothing else here places an order.
-//! When every leg went, the basket is emptied.
+//! Place basket turns the legs into orders ([`Basket::orders`]) and hands
+//! each to [`order_gate::submit`], in order, stopping at the first the gate
+//! refuses. The gate sends no order yet, so it refuses the first leg and
+//! nothing is sent. Nothing else here places an order. The net premium
+//! needs market prices, and the desk has no broker price feed yet, so the
+//! widget shows its empty state until the market has prices.
 
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::Side;
@@ -109,7 +110,9 @@ impl BasketPanel {
 
     /// Moves a leg to the next expiry the chain lists, round to the first.
     fn next_expiry(&self, id: u64, cx: &mut Context<'_, Self>) {
-        let expiries = self.h.market.read(cx).feed.expiries();
+        let Some(expiries) = self.h.market.read(cx).feed.as_ref().map(|f| f.expiries()) else {
+            return;
+        };
         let now = self
             .h
             .basket
@@ -127,9 +130,11 @@ impl BasketPanel {
         self.edit(cx, |b| b.set_expiry(id, next));
     }
 
-    /// Places every leg through the Demo order gate, one order each.
+    /// Hands every leg to the desk order gate, one order each.
     fn place(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let tradable = self.h.market.read(cx).feed.expiry;
+        let Some(tradable) = self.h.market.read(cx).feed.as_ref().map(|f| f.expiry) else {
+            return;
+        };
         let orders = self.h.basket.read(cx).basket.orders(tradable);
         let orders = match orders {
             Ok(orders) => orders,
@@ -179,7 +184,9 @@ impl BasketPanel {
         let theme = cx.theme().clone();
         let colours = self.h.appearance.read(cx).chart_colours();
         let numbers = numbers_family(cx);
-        let feed = &self.h.market.read(cx).feed;
+        let Some(feed) = self.h.market.read(cx).feed.as_ref() else {
+            return h_flex();
+        };
         let price = payoff_view::entry_price(feed, &leg);
         let tradable = leg.kind == LegKind::Future || leg.expiry == feed.expiry;
         let lots = self.h.basket.read(cx).basket.order_lots(&leg);
@@ -339,7 +346,7 @@ impl Panel for BasketPanel {
     }
 }
 impl BasketPanel {
-    fn render_demo(&mut self, cx: &mut Context<'_, Self>) -> impl IntoElement {
+    fn render_market(&mut self, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let basket = self.h.basket.read(cx).basket.clone();
         if basket.is_empty() {
@@ -353,9 +360,16 @@ impl BasketPanel {
                 .child(super::foot_note(desk::BASKET_DETAIL, cx))
                 .into_any_element();
         }
-        let premium = {
-            let feed = &self.h.market.read(cx).feed;
-            net_premium(&basket, |l| payoff_view::entry_price(feed, l))
+        let Some(premium) = self
+            .h
+            .market
+            .read(cx)
+            .feed
+            .as_ref()
+            .map(|feed| net_premium(&basket, |l| payoff_view::entry_price(feed, l)))
+        else {
+            return super::empty_state(desk::NO_MARKET_DATA, desk::NO_MARKET_DATA_DETAIL, cx)
+                .into_any_element();
         };
         let header = h_flex()
             .px_2()
@@ -483,18 +497,22 @@ impl BasketPanel {
 
 impl Render for BasketPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        if self.h.market.read(cx).feed.is_none() {
+            return super::empty_state(desk::NO_MARKET_DATA, desk::NO_MARKET_DATA_DETAIL, cx)
+                .into_any_element();
+        }
         let practice = self.h.practice.read(cx).in_practice();
         if practice {
             return v_flex()
                 .size_full()
                 .child(crate::practice_view::banner(
-                    flinttrade_view::words::practice::DEMO_ONLY,
+                    flinttrade_view::words::practice::NOT_SENT_BANNER,
                     cx,
                 ))
-                .child(div().flex_1().min_h_0().child(self.render_demo(cx)))
+                .child(div().flex_1().min_h_0().child(self.render_market(cx)))
                 .into_any_element();
         }
-        self.render_demo(cx).into_any_element()
+        self.render_market(cx).into_any_element()
     }
 }
 

@@ -63,7 +63,7 @@ pub struct Inputs {
 }
 
 impl Inputs {
-    /// The made-up market's figures now.
+    /// The market's figures now.
     #[must_use]
     pub fn from_feed(feed: &Feed) -> Self {
         let years = flinttrade_core::options::expiry::years_to_expiry(feed.now(), feed.expiry);
@@ -96,7 +96,7 @@ impl Inputs {
     }
 
     fn rows(&self, priced: &Priced, strikes: &[StrikeOi]) -> Vec<ChainRow> {
-        // The made-up book is in contracts; any other unit (a test's) is
+        // The test book is in contracts; any other unit (a test's) is
         // put on each figure here.
         let mut rows = analytics::chain_rows(priced, strikes, self.lot);
         if self.unit != crate::oi_book::OI_UNIT {
@@ -509,7 +509,7 @@ mod tests {
     use time::{Date, Month};
 
     fn feed() -> Feed {
-        let mut feed = Feed::new(
+        let mut feed = Feed::test_market(
             9,
             Date::from_calendar_date(2026, Month::December, 14).expect("date"),
         );

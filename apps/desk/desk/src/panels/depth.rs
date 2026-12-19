@@ -1,11 +1,13 @@
-//! The depth widget: the made-up five-level book of the instrument on its
+//! The depth widget: the five-level book of the instrument on its
 //! link colour, bids beside asks with their quantities and orders, the
 //! total quantity each side, the spread and the day's open, high, low and
 //! previous close.
 //!
 //! Like the chart, a depth widget on a link colour shows what that colour
-//! follows, and one that is not linked keeps its own pick. The book is made
-//! up ([`crate::depth`]); nothing here places an order.
+//! follows, and one that is not linked keeps its own pick. Nothing here
+//! places an order. The desk has no broker price feed yet, so the widget
+//! shows its empty state until the market has prices; only the test market
+//! builds a book ([`crate::depth`]).
 
 use flinttrade_core::codes::OptionKind;
 use flinttrade_ui::widgets::numbers_family;
@@ -46,7 +48,8 @@ pub struct DepthPanel {
     /// The widget's own pick, kept for when it is not linked.
     own: Instrument,
     cache: OptionCandles,
-    view: DepthView,
+    /// What the widget shows; none while the market has no prices.
+    view: Option<DepthView>,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
 }
@@ -66,10 +69,11 @@ impl DepthPanel {
         let own = super::chart::saved_instrument(saved);
         let shown = links.read(cx).links.follow(link, own);
         let mut cache = OptionCandles::default();
-        let view = {
-            let feed = &market.read(cx).feed;
-            depth_view::build(feed, shown, &feed.series_for(shown, &mut cache))
-        };
+        let view = market
+            .read(cx)
+            .feed
+            .as_ref()
+            .map(|feed| depth_view::build(feed, shown, &feed.series_for(shown, &mut cache)));
         let on_tick = cx.observe(&market, |this, _, cx| this.refresh(cx));
         let on_links = cx.observe(&links, |this, _, cx| this.refresh(cx));
         let on_look = cx.observe(&appearance, |_, _, cx| cx.notify());
@@ -94,9 +98,11 @@ impl DepthPanel {
 
     fn refresh(&mut self, cx: &mut Context<'_, Self>) {
         let shown = self.shown(cx);
-        let feed = &self.market.read(cx).feed;
+        let Some(feed) = self.market.read(cx).feed.as_ref() else {
+            return;
+        };
         let series = feed.series_for(shown, &mut self.cache);
-        self.view = depth_view::build(feed, shown, &series);
+        self.view = Some(depth_view::build(feed, shown, &series));
         cx.notify();
     }
 
@@ -173,8 +179,12 @@ impl Render for DepthPanel {
         let colours = look.chart_colours();
         let (bid_ink, ask_ink) = (colours.up, colours.down);
         let shown = self.shown(cx);
+        let (Some(feed), Some(v)) = (self.market.read(cx).feed.as_ref(), self.view.as_ref()) else {
+            return super::empty_state(desk::NO_MARKET_DATA, desk::NO_MARKET_DATA_DETAIL, cx)
+                .into_any_element();
+        };
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let atm = self.market.read(cx).feed.atm_strike.round() as u32;
+        let atm = feed.atm_strike.round() as u32;
         let choices = [
             (Instrument::Future, desk::FUTURE.to_owned()),
             (
@@ -207,7 +217,6 @@ impl Render for DepthPanel {
             );
         let theme = cx.theme().clone();
         let numbers = numbers_family(cx);
-        let v = &self.view;
         let cell = |text: String| div().flex_1().min_w(px(44.)).child(text);
         let header = h_flex()
             .px_2()
@@ -403,14 +412,6 @@ impl Render for DepthPanel {
                     .child(totals)
                     .child(share),
             )
-            .child(
-                div()
-                    .flex_none()
-                    .px_2()
-                    .py_1()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(desk::DEPTH_MADE_UP),
-            )
+            .into_any_element()
     }
 }

@@ -1,8 +1,8 @@
-//! The made-up chain read through `flinttrade-core`'s option maths, as the
+//! The option chain read through `flinttrade-core`'s option maths, as the
 //! open interest and straddle widgets need it.
 //!
 //! The forward is the synthetic future from put-call parity on the chain's
-//! prices (`forward::from_put_call_parity`), not the made-up future: that is
+//! prices (`forward::from_put_call_parity`), not the future's own price: that is
 //! what a desk reading only option prices would have. Every IV is the core's
 //! implied volatility of a traded (rounded) price on that forward, and says
 //! why when there is none; every Greek is the core's Black-76 at that IV.
@@ -194,7 +194,7 @@ mod tests {
     use time::{Date, Month};
 
     fn feed() -> Feed {
-        Feed::new(
+        Feed::test_market(
             5,
             Date::from_calendar_date(2026, Month::December, 14).expect("date"),
         )
@@ -226,7 +226,7 @@ mod tests {
             .iter()
             .find(|s| (s.strike - feed.atm_strike).abs() < 1e-6)
             .expect("atm");
-        // The made-up smile priced the chain; the core gets it back.
+        // The test market's smile priced the chain; the core gets it back.
         let smile = crate::feed::smile(feed.ltp, atm.strike);
         let iv = atm.call.iv.value().expect("iv");
         assert!((iv - smile).abs() < 0.005, "{iv} {smile}");

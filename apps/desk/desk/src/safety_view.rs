@@ -1,19 +1,15 @@
-//! What the safety widget shows: the kill switch and the MTM breaker on the
-//! Demo account, the limits the Demo order gate enforces, and the decision
-//! model's state and the last reconciliation, which Demo makes up.
+//! What the safety widget shows: the kill switch and the MTM breaker of the
+//! desk order gate, and the limits the gate enforces.
 //!
 //! The kill switch and the breaker are the order gate's own (see
 //! [`crate::order_gate::Halt`]); this module only reads them. The day's MTM
-//! is the Demo account's P&L at the made-up prices, in `Decimal`.
+//! is the Practice account's, as the engine last reported it, in `Decimal`;
+//! zero outside Practice and before it is read.
 
-use flinttrade_core::{Decimal, ist::IstDateTime};
+use flinttrade_core::Decimal;
 use flinttrade_view::{en_in, words::desk};
-use time::Time;
 
 use crate::order_gate::{self, Account, Halt};
-
-/// How often Demo makes up a reconciliation, in minutes.
-pub const RECONCILE_EVERY: u8 = 5;
 
 /// The safety widget's figures.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,10 +22,6 @@ pub struct SafetyView {
     pub limit: Decimal,
     /// How much of the limit the day's loss has used, in percent, 0 to 100.
     pub used: Decimal,
-    /// Whether any position is open, for Exit all.
-    pub open: bool,
-    /// The made-up last reconciliation's time.
-    pub reconciled_at: Time,
 }
 
 impl SafetyView {
@@ -74,17 +66,14 @@ impl SafetyView {
     }
 }
 
-/// The widget's figures for `account`, whose P&L at the made-up prices is
-/// `mtm`, at `now`.
+/// The widget's figures for `account`, with the day's MTM `mtm`.
 #[must_use]
-pub fn build(account: &Account, mtm: Decimal, now: IstDateTime) -> SafetyView {
+pub fn build(account: &Account, mtm: Decimal) -> SafetyView {
     SafetyView {
         halt: account.halt(),
         mtm,
         limit: order_gate::MTM_LIMIT,
         used: used(mtm, order_gate::MTM_LIMIT),
-        open: account.position_open(),
-        reconciled_at: reconciled_at(now.time()),
     }
 }
 
@@ -103,14 +92,6 @@ pub fn used(mtm: Decimal, limit: Decimal) -> Decimal {
     share.min(Decimal::ONE_HUNDRED).round_dp(1)
 }
 
-/// The made-up last reconciliation: the last five-minute mark at or before
-/// `now`.
-#[must_use]
-pub fn reconciled_at(now: Time) -> Time {
-    let minute = now.minute() - now.minute() % RECONCILE_EVERY;
-    Time::from_hms(now.hour(), minute, 0).unwrap_or(now)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,10 +99,6 @@ mod tests {
 
     fn d(text: &str) -> Decimal {
         Decimal::from_str(text).expect("decimal")
-    }
-
-    fn at(h: u8, m: u8, s: u8) -> Time {
-        Time::from_hms(h, m, s).expect("time")
     }
 
     #[::core::prelude::v1::test]
@@ -140,39 +117,25 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn the_widget_reads_the_gates_switch_and_breaker() {
-        let now = IstDateTime::new(
-            time::Date::from_calendar_date(2026, time::Month::December, 15).expect("date"),
-            at(11, 48, 30),
-        );
         let mut account = Account::default();
-        let v = build(&account, d("-10625"), now);
+        let v = build(&account, d("-10625"));
         assert_eq!(v.halt, None);
-        assert!(!v.kill_switch() && !v.tripped() && !v.open);
+        assert!(!v.kill_switch() && !v.tripped());
         assert_eq!(v.breaker_word(), desk::ARMED);
         assert_eq!(v.used_text(), "42.5%");
         assert_eq!(v.limit, d("25000"));
-        assert_eq!(v.reconciled_at, at(11, 45, 0));
         order_gate::set_kill_switch(&mut account, true);
-        let v = build(&account, d("-10625"), now);
+        let v = build(&account, d("-10625"));
         assert!(v.kill_switch() && !v.tripped());
         // Past the limit reads as tripped even before the next check.
-        let v = build(&Account::default(), d("-25000"), now);
+        let v = build(&Account::default(), d("-25000"));
         assert!(v.tripped());
         assert_eq!(v.breaker_word(), desk::TRIPPED);
         let mut account = Account::default();
         order_gate::check_breaker(&mut account, d("-30000"), order_gate::MTM_LIMIT);
-        let v = build(&account, d("-30000"), now);
+        let v = build(&account, d("-30000"));
         assert_eq!(v.halt, Some(Halt::Breaker));
         assert!(v.tripped() && !v.kill_switch());
         assert_eq!(SafetyView::lots_text(), "1 to 500");
-    }
-
-    #[::core::prelude::v1::test]
-    fn the_made_up_reconciliation_falls_on_five_minute_marks() {
-        assert_eq!(reconciled_at(at(10, 0, 0)), at(10, 0, 0));
-        assert_eq!(reconciled_at(at(10, 4, 59)), at(10, 0, 0));
-        assert_eq!(reconciled_at(at(10, 5, 0)), at(10, 5, 0));
-        assert_eq!(reconciled_at(at(23, 59, 59)), at(23, 55, 0));
-        assert_eq!(en_in::time_hm(reconciled_at(at(14, 32, 1))), "14:30");
     }
 }

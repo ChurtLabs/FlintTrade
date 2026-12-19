@@ -1,6 +1,6 @@
 //! The straddle widget: the at-the-money straddle's premium through the
 //! session, or a custom straddle or strangle on any two strikes, beside the
-//! made-up future and the synthetic future from put-call parity; the
+//! future and the synthetic future from put-call parity; the
 //! at-the-money IV over the session, with gaps where there is none; the
 //! futures basis over the session (the future and the synthetic future less
 //! spot); the IV smile now; and the day P&L of the chosen straddle, short or
@@ -8,8 +8,10 @@
 //!
 //! Every figure is worked out by `flinttrade-core` in
 //! [`crate::straddle_view`]; this only draws. Nothing here places an order.
-//! In Demo there is one underlying, so the widget reads the same on every
-//! link colour; its colour is kept for when there are more.
+//! There is one underlying, so the widget reads the same on every link
+//! colour; its colour is kept for when there are more. The desk has no
+//! broker price feed yet, so the widget shows its empty state until the
+//! market has prices.
 
 use std::rc::Rc;
 
@@ -169,7 +171,8 @@ pub struct StraddlePanel {
     link: LinkColour,
     settings: Settings,
     session: Session,
-    view: StraddleView,
+    /// What the widget shows; none while the market has no prices.
+    view: Option<StraddleView>,
     /// The market second the view was worked out on.
     at: u64,
     focus: FocusHandle,
@@ -188,11 +191,17 @@ impl StraddlePanel {
         cx: &mut Context<'_, Self>,
     ) -> Self {
         let settings = Settings::saved(saved);
-        let feed = &market.read(cx).feed;
-        let (session, view) = Self::work_out(feed, settings, Session::default());
-        let at = feed.seconds;
+        let (session, view, at) = match market.read(cx).feed.as_ref() {
+            Some(feed) => {
+                let (session, view) = Self::work_out(feed, settings, Session::default());
+                (session, Some(view), feed.seconds)
+            }
+            None => (Session::default(), None, 0),
+        };
         let on_tick = cx.observe(&market, |this: &mut Self, market, cx| {
-            let seconds = market.read(cx).feed.seconds;
+            let Some(seconds) = market.read(cx).feed.as_ref().map(|f| f.seconds) else {
+                return;
+            };
             if seconds != this.at {
                 this.at = seconds;
                 this.rebuild(cx);
@@ -229,10 +238,13 @@ impl StraddlePanel {
     }
 
     fn rebuild(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(feed) = self.market.read(cx).feed.as_ref() else {
+            return;
+        };
         let session = std::mem::take(&mut self.session);
-        let (session, view) = Self::work_out(&self.market.read(cx).feed, self.settings, session);
+        let (session, view) = Self::work_out(feed, self.settings, session);
         self.session = session;
-        self.view = view;
+        self.view = Some(view);
         cx.notify();
     }
 
@@ -265,7 +277,10 @@ impl BasePanel for StraddlePanel {
 impl Panel for StraddlePanel {
     fn title(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         super::title(
-            format!("{} · {}", desk::WIDGET_STRADDLE, self.view.name),
+            self.view.as_ref().map_or_else(
+                || desk::WIDGET_STRADDLE.to_owned(),
+                |v| format!("{} · {}", desk::WIDGET_STRADDLE, v.name),
+            ),
             self.link,
             &self.appearance,
             cx,
@@ -344,12 +359,11 @@ fn figure(label: &str, value: String, ink: Option<Hsla>, cx: &App) -> Div {
 }
 
 impl StraddlePanel {
-    fn plot(&self, cx: &App) -> AnyElement {
+    fn plot(&self, v: &StraddleView, forward: f64, cx: &App) -> AnyElement {
         let look = *self.appearance.read(cx);
         let colours = look.chart_colours();
         let palette = look.palette();
         let accent = hsla(palette.accent);
-        let v = &self.view;
         let scale = look.text_scale();
         match self.settings.tab {
             Tab::Premium => Plot::new(
@@ -428,7 +442,6 @@ impl StraddlePanel {
                         .map(|p| Some(pick(p)).filter(|v| *v > 0.0))
                         .collect::<Vec<_>>()
                 };
-                let forward = self.market.read(cx).feed.ltp;
                 let strikes: Vec<f64> = points.iter().map(|p| p.0).collect();
                 let mut marks = Vec::new();
                 if let Some(i) = strikes
@@ -497,7 +510,7 @@ impl StraddlePanel {
             .into_any_element()
     }
 
-    fn legend(&self, cx: &App) -> Div {
+    fn legend(&self, v: &StraddleView, cx: &App) -> Div {
         let look = *self.appearance.read(cx);
         let colours = look.chart_colours();
         let palette = look.palette();
@@ -511,7 +524,7 @@ impl StraddlePanel {
         let row = h_flex().gap_3();
         match self.settings.tab {
             Tab::Premium => row
-                .child(key(hsla(palette.accent), self.view.name.clone()))
+                .child(key(hsla(palette.accent), v.name.clone()))
                 .child(key(colours.dim, desk::FUTURE.to_owned()))
                 .child(key(
                     hsla(palette.ink_warn),
@@ -532,9 +545,8 @@ impl StraddlePanel {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn controls(&self, cx: &mut Context<'_, Self>) -> Div {
+    fn controls(&self, (lowest, highest, atm): (u32, u32, u32), cx: &mut Context<'_, Self>) -> Div {
         let settings = self.settings;
-        let (lowest, highest, atm) = strikes(&self.market.read(cx).feed);
         let legs = settings.legs_or(atm);
         let toggle = |id: (&'static str, usize), label: String, chosen: bool| {
             Button::new(id)
@@ -727,8 +739,17 @@ impl Render for StraddlePanel {
         let look = *self.appearance.read(cx);
         let colours = look.chart_colours();
         let ink = |up: Option<bool>| up.map(|u| if u { colours.up } else { colours.down });
-        let controls = self.controls(cx);
-        let v = &self.view;
+        let market = self
+            .market
+            .read(cx)
+            .feed
+            .as_ref()
+            .map(|f| (strikes(f), f.ltp));
+        let (Some(v), Some((strikes, forward))) = (self.view.as_ref(), market) else {
+            return super::empty_state(desk::NO_MARKET_DATA, desk::NO_MARKET_DATA_DETAIL, cx)
+                .into_any_element();
+        };
+        let controls = self.controls(strikes, cx);
         let figures = h_flex().flex_wrap().gap_x_4().gap_y_1().px_2().py_1();
         let figures = if self.settings.tab == Tab::Basis {
             figures
@@ -800,9 +821,9 @@ impl Render for StraddlePanel {
                     .pt_1()
                     .text_xs()
                     .text_color(theme.muted_foreground)
-                    .child(self.legend(cx)),
+                    .child(self.legend(v, cx)),
             )
-            .child(div().flex_1().min_h_0().child(self.plot(cx)))
+            .child(div().flex_1().min_h_0().child(self.plot(v, forward, cx)))
             .child(
                 div()
                     .flex_none()
@@ -812,6 +833,7 @@ impl Render for StraddlePanel {
                     .text_color(theme.muted_foreground)
                     .child(note),
             )
+            .into_any_element()
     }
 }
 

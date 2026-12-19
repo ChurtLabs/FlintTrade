@@ -6,9 +6,8 @@
 //! its text and the widget it is about. [`announce`] shows its toast, plays
 //! its sound and records it in the [`History`]: fills and refusals, safety
 //! blocks and scan alerts. Scan alerts are kept quietly, with no toast or
-//! sound, since the made-up market runs twenty times faster than a real
-//! one by default (a candle closes every three seconds); a symbol is named
-//! for a scan at most once a made-up session. Safety notices do not fade:
+//! sound, since they can come often; a symbol is named for a scan at most
+//! once a session. Safety notices do not fade:
 //! they stay until acknowledged, which marks them read, and play the safety
 //! alert ([`Cue::Safety`]), which the sounds switch cannot silence while
 //! Live is on ([`crate::sound::audible`]).
@@ -22,14 +21,15 @@
 //! a copy in memory to draw from and writes every change through. A
 //! `--bench` run keeps its notices in memory only.
 //!
-//! Every notice comes from the Demo account. A broker or feed going down,
-//! a reconciliation mismatch, the decision model turning Degraded and a
-//! Studio job finishing have their categories ready, but Demo has none of
-//! them to report, and the desk makes none up.
+//! Every notice records the mode in effect when it was made, or No mode.
+//! A broker or feed going down, a reconciliation mismatch, the decision
+//! model turning Degraded and a Studio job finishing have their categories
+//! ready, but the desk reads none of them yet, and it makes none up.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use flinttrade_core::codes::Mode;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_store::notices::{Category, MAX_NOTICES, NewNotice, Notice, NoticeDb};
 use flinttrade_view::{
@@ -44,8 +44,7 @@ use gpui_kit::component::{
 use gpui_kit::*;
 
 use crate::{
-    app::Desk, demo::MODE, instrument::Instrument, logbook, order_gate::sticky, sound::Cue,
-    widgets::WidgetKind,
+    app::Desk, instrument::Instrument, logbook, order_gate::sticky, sound::Cue, widgets::WidgetKind,
 };
 
 /// The history's file beside the layout, when there is no workspace.
@@ -54,13 +53,16 @@ pub const FILE: &str = "desk-notices.db";
 /// Journal's search.
 pub const LISTED: usize = 200;
 /// Closed candles before a scan alert may name the same symbol again: a
-/// whole made-up session.
+/// whole session.
 pub const SCAN_COOLDOWN: u64 = crate::feed::SESSION_SECONDS / crate::feed::CANDLE_SECONDS;
 
-/// The account every notice on this desk comes from.
+/// The account a notice comes from: the mode in effect, or No mode.
 #[must_use]
-pub const fn account() -> &'static str {
-    words::mode(MODE)
+pub const fn account(mode: Option<Mode>) -> &'static str {
+    match mode {
+        Some(mode) => words::mode(mode),
+        None => words::top_bar::NO_MODE,
+    }
 }
 
 /// A category's name.
@@ -79,8 +81,6 @@ pub const fn category_name(category: Category) -> &'static str {
 pub enum Tone {
     /// Something to know.
     Info,
-    /// Something that went through.
-    Success,
     /// Something to look at.
     Warning,
     /// Something that did not go through.
@@ -101,7 +101,7 @@ pub struct Event {
     /// The widget it is about, if any.
     pub link: Option<WidgetKind>,
     /// Kept in the history only, with no toast or sound: for what comes
-    /// often, such as scan alerts on the fast made-up market.
+    /// often, such as scan alerts.
     pub quiet: bool,
 }
 
@@ -151,25 +151,26 @@ impl Event {
         !self.quiet || self.sticky()
     }
 
-    /// Its sound: the safety alert for a safety notice, the order sounds
-    /// for fills and refusals, and a soft tap for the rest.
+    /// Its sound: the safety alert for a safety notice, the failed-order
+    /// sound for refusals, and a soft tap for the rest. The desk fills no
+    /// order, so no notice sounds the filled-order cue yet.
     #[must_use]
     pub const fn cue(&self) -> Cue {
         match (self.category, self.tone) {
             (Category::Safety, _) => Cue::Safety,
-            (Category::Orders, Tone::Success) => Cue::OrderFilled,
             (Category::Orders, Tone::Error | Tone::Warning) => Cue::OrderFailed,
             (Category::Orders, Tone::Info) | (Category::System | Category::Ai, _) => Cue::Tab,
         }
     }
 
-    /// The event as the history records it, shown at `at`.
+    /// The event as the history records it, shown at `at` with `mode` in
+    /// effect.
     #[must_use]
-    pub fn record(&self, at: IstDateTime) -> NewNotice {
+    pub fn record(&self, mode: Option<Mode>, at: IstDateTime) -> NewNotice {
         NewNotice {
             at_ms: at.unix_millis(),
             category: self.category,
-            account: account().to_owned(),
+            account: account(mode).to_owned(),
             title: self.title.clone(),
             body: self.body.clone(),
             link: self.link.map(link_text),
@@ -496,8 +497,8 @@ pub struct Row {
     pub link: Option<(WidgetKind, &'static str)>,
     /// Whether it has been read.
     pub read: bool,
-    /// The row for a screen reader: `Unread. Safety, 10:20:30 IST, Demo.
-    /// Safety: Kill switch on.`
+    /// The row for a screen reader: `Unread. Safety, 10:20:30 IST,
+    /// Practice. Safety: Kill switch on.`
     pub label: String,
 }
 
@@ -666,7 +667,6 @@ impl NoticeLog {
 fn toast(event: &Event, id: i64, log: &Entity<NoticeLog>) -> Notification {
     let notice = match event.tone {
         Tone::Info => Notification::info(event.body.clone()),
-        Tone::Success => Notification::success(event.body.clone()),
         Tone::Warning => Notification::warning(event.body.clone()),
         Tone::Error => Notification::error(event.body.clone()),
     }
@@ -710,8 +710,9 @@ fn toast(event: &Event, id: i64, log: &Entity<NoticeLog>) -> Notification {
 pub fn announce(event: &Event, window: Option<&mut Window>, cx: &mut App) -> i64 {
     let desk = Desk::global(cx);
     let log = desk.read(cx).notices.clone();
+    let mode = desk.read(cx).practice.read(cx).mode();
     let id = log.update(cx, |l, cx| {
-        let id = l.history.record(&event.record(crate::top_bar::now()));
+        let id = l.history.record(&event.record(mode, crate::top_bar::now()));
         cx.notify();
         id
     });
@@ -747,15 +748,13 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn events_pick_their_sound_and_stay_when_they_are_safety() {
-        let fill = Event::new(Category::Orders, Tone::Success, "f", "b");
         let refused = Event::new(Category::Orders, Tone::Error, "r", "b");
         let halt = Event::new(Category::Safety, Tone::Error, "s", "b");
         let alert = Event::new(Category::System, Tone::Info, "a", "b");
-        assert_eq!(fill.cue(), Cue::OrderFilled);
         assert_eq!(refused.cue(), Cue::OrderFailed);
         assert_eq!(halt.cue(), Cue::Safety);
         // A safety notice sounds the alarm whatever its toast says.
-        for tone in [Tone::Info, Tone::Success, Tone::Warning] {
+        for tone in [Tone::Info, Tone::Warning] {
             assert_eq!(
                 Event::new(Category::Safety, tone, "s", "b").cue(),
                 Cue::Safety
@@ -767,29 +766,30 @@ mod tests {
             Cue::Tab
         );
         assert!(halt.sticky());
-        assert!(!fill.sticky() && !refused.sticky() && !alert.sticky());
+        assert!(!refused.sticky() && !alert.sticky());
         // Quiet events are kept without a toast, except safety, which is
         // always said aloud.
-        assert!(fill.loud() && alert.loud() && halt.loud());
+        assert!(refused.loud() && alert.loud() && halt.loud());
         assert!(!alert.clone().quiet().loud());
         assert!(halt.clone().quiet().loud());
     }
 
     #[::core::prelude::v1::test]
-    fn events_record_the_demo_account_and_their_link() {
+    fn events_record_the_mode_and_their_link() {
         let moment = at(15, 10, 20, 30);
         let e = Event::new(Category::Safety, Tone::Warning, "Safety", "Kill switch on.")
             .link(WidgetKind::Safety);
-        let n = e.record(moment);
+        let n = e.record(None, moment);
         assert_eq!(n.at_ms, moment.unix_millis());
-        assert_eq!(n.account, "Demo");
+        assert_eq!(n.account, words::top_bar::NO_MODE);
+        assert_eq!(e.record(Some(Mode::Practice), moment).account, "Practice");
         assert_eq!(n.category, Category::Safety);
         assert_eq!(n.link.as_deref(), Some("widget:safety"));
         assert_eq!(
             (n.title.as_str(), n.body.as_str()),
             ("Safety", "Kill switch on.")
         );
-        assert_eq!(event(Category::Orders, "x").record(moment).link, None);
+        assert_eq!(event(Category::Orders, "x").record(None, moment).link, None);
         // Every widget's link reads back; anything else names none.
         for &(_, kinds) in &crate::widgets::WidgetGroup::ALL {
             for &kind in kinds {
@@ -825,8 +825,8 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let mut saved = History::open(&path);
         assert!(saved.saved());
-        let id = saved.record(&event(Category::Safety, "kept").record(at(15, 10, 0, 0)));
-        saved.record(&event(Category::Orders, "gone").record(at(15, 10, 1, 0)));
+        let id = saved.record(&event(Category::Safety, "kept").record(None, at(15, 10, 0, 0)));
+        saved.record(&event(Category::Orders, "gone").record(None, at(15, 10, 1, 0)));
         assert!(saved.mark_read(id));
         let gone = saved.shown(None).next().expect("newest").id;
         assert!(saved.dismiss(gone));
@@ -845,9 +845,9 @@ mod tests {
     #[::core::prelude::v1::test]
     fn the_history_marks_dismisses_and_clears_through_the_store() {
         let mut h = history();
-        let a = h.record(&event(Category::Orders, "a").record(at(15, 10, 0, 0)));
-        let b = h.record(&event(Category::Safety, "b").record(at(15, 10, 0, 1)));
-        let c = h.record(&event(Category::System, "c").record(at(15, 10, 0, 2)));
+        let a = h.record(&event(Category::Orders, "a").record(None, at(15, 10, 0, 0)));
+        let b = h.record(&event(Category::Safety, "b").record(None, at(15, 10, 0, 1)));
+        let c = h.record(&event(Category::System, "c").record(None, at(15, 10, 0, 2)));
         let titles = |h: &History, f| h.shown(f).map(|n| n.title.clone()).collect::<Vec<_>>();
         assert_eq!(titles(&h, None), ["c", "b", "a"]);
         assert_eq!(titles(&h, Some(Category::Safety)), ["b"]);
@@ -870,8 +870,8 @@ mod tests {
         assert!(h.shown(None).next().is_none() && h.search("", None, 10).is_empty());
         // A history with no database still works for the run.
         let mut bare = History::new(None, false);
-        let x = bare.record(&event(Category::Ai, "x").record(at(15, 9, 30, 0)));
-        let y = bare.record(&event(Category::Ai, "y").record(at(15, 9, 31, 0)));
+        let x = bare.record(&event(Category::Ai, "x").record(None, at(15, 9, 30, 0)));
+        let y = bare.record(&event(Category::Ai, "y").record(None, at(15, 9, 31, 0)));
         assert!(y > x);
         assert_eq!(bare.search("X TEXT", None, 10).len(), 1);
         assert_eq!(bare.search("x", Some(Category::Orders), 10).len(), 0);
@@ -883,7 +883,7 @@ mod tests {
         for (category, title, body) in [
             (
                 Category::Orders,
-                "Demo order filled",
+                "Order not placed",
                 "BUY 2 lots NIFTY 24,000 CE",
             ),
             (Category::Safety, "Safety", "MTM breaker tripped"),
@@ -893,13 +893,16 @@ mod tests {
                 "RSI strong now matches: AMBER",
             ),
         ] {
-            h.record(&Event::new(category, Tone::Info, title, body).record(at(15, 11, 0, 0)));
+            h.record(
+                &Event::new(category, Tone::Info, title, body)
+                    .record(Some(Mode::Practice), at(15, 11, 0, 0)),
+            );
         }
         let titles = |found: Vec<Notice>| found.into_iter().map(|n| n.title).collect::<Vec<_>>();
         assert_eq!(titles(h.search("breaker", None, 10)), ["Safety"]);
         assert_eq!(titles(h.search("amber", None, 10)), ["Scan alert"]);
-        assert_eq!(h.search("demo", None, 10).len(), 3);
-        assert_eq!(h.search("demo", None, 2).len(), 2);
+        assert_eq!(h.search("practice", None, 10).len(), 3);
+        assert_eq!(h.search("practice", None, 2).len(), 2);
         assert!(h.search("breaker", Some(Category::Orders), 10).is_empty());
     }
 
@@ -927,9 +930,9 @@ mod tests {
         h.record(
             &Event::new(Category::Safety, Tone::Warning, "Safety", "Kill switch on.")
                 .link(WidgetKind::Safety)
-                .record(at(15, 10, 20, 30)),
+                .record(Some(Mode::Practice), at(15, 10, 20, 30)),
         );
-        h.record(&event(Category::Orders, "Yesterday").record(at(14, 15, 5, 0)));
+        h.record(&event(Category::Orders, "Yesterday").record(None, at(14, 15, 5, 0)));
         let (listed, total) = listed(&h, None, "");
         assert_eq!(total, 2);
         let rows = rows(&listed, today);
@@ -938,7 +941,7 @@ mod tests {
         assert_eq!(rows[0].when, "14 Dec 2026, 15:05 IST");
         assert_eq!(rows[0].link, None);
         assert_eq!(rows[1].when, "10:20:30 IST");
-        assert_eq!(rows[1].account, "Demo");
+        assert_eq!(rows[1].account, "Practice");
         assert_eq!(rows[1].category_name, "Safety");
         assert_eq!(
             rows[1].link,
@@ -946,7 +949,7 @@ mod tests {
         );
         assert_eq!(
             rows[1].label,
-            "Unread. Safety, 10:20:30 IST, Demo. Safety: Kill switch on."
+            "Unread. Safety, 10:20:30 IST, Practice. Safety: Kill switch on."
         );
         let id = rows[1].id;
         h.mark_read(id);
@@ -964,7 +967,7 @@ mod tests {
         let mut h = history();
         for i in 0..(LISTED + 5) {
             let s = u8::try_from(i % 60).expect("small");
-            h.record(&event(Category::Orders, "n").record(at(15, 11, 0, s)));
+            h.record(&event(Category::Orders, "n").record(None, at(15, 11, 0, s)));
         }
         let (shown, total) = listed(&h, None, "");
         let rows = rows(&shown, at(15, 12, 0, 0));
@@ -1010,8 +1013,7 @@ mod tests {
         assert_eq!(events[0].title, desk::SCAN_ALERT);
         assert_eq!(events[0].body, "RSI strong now matches: FUT");
         assert_eq!(events[0].link, Some(WidgetKind::Automation));
-        // Scan alerts come often on the fast made-up market: kept, not
-        // toasted.
+        // Scan alerts can come often: kept, not toasted.
         assert!(!events[0].loud());
         assert_eq!(SCAN_COOLDOWN, 375);
         assert!(watch.look(3, &scan(vec![amber, fut])).is_empty());

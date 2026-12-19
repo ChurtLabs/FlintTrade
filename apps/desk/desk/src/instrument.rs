@@ -1,12 +1,12 @@
-//! What a widget follows: the made-up future, one of its options or one of
-//! the made-up stocks, and
-//! the link colours that make widgets follow the same one.
+//! What a widget follows: the NIFTY future, one of its options or one of
+//! the test market's stocks, and the link colours that make widgets follow
+//! the same one.
 //!
 //! Widgets on the same [`LinkColour`] share one [`Instrument`] through
 //! [`Links`]: when a chart on Blue switches to a call, every chart on Blue
 //! shows that call. A widget that is not linked keeps its own instrument.
-//! In Demo there is one underlying, so the option chain and the scalper,
-//! which follow the underlying, read the same on every colour.
+//! There is one underlying, so the option chain and the scalper, which
+//! follow the underlying, read the same on every colour.
 
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::OptionKind;
@@ -18,14 +18,14 @@ use flinttrade_view::{
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
 
-/// The made-up future, an option on it at a strike in whole rupees, or a
-/// made-up stock.
+/// The future, an option on it at a strike in whole rupees, or one of the
+/// test market's stocks.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
 )]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum Instrument {
-    /// The made-up NIFTY future, which also stands in for spot.
+    /// The NIFTY future, which also stands in for spot.
     #[default]
     Future,
     /// A call on the future.
@@ -38,7 +38,8 @@ pub enum Instrument {
         /// The strike, in rupees.
         strike: u32,
     },
-    /// A made-up stock, by its place in `desk::MADE_UP_STOCKS`.
+    /// A test stock, by its place in `desk::TEST_STOCKS`. Only the test
+    /// market has any.
     Stock {
         /// Its place in the list.
         index: u8,
@@ -65,26 +66,26 @@ impl Instrument {
         }
     }
 
-    /// Every made-up stock, in the list's order.
+    /// Every test stock, in the list's order.
     #[must_use]
     pub fn stocks() -> Vec<Self> {
-        (0..desk::MADE_UP_STOCKS.len())
+        (0..desk::TEST_STOCKS.len())
             .filter_map(|i| u8::try_from(i).ok())
             .map(|index| Self::Stock { index })
             .collect()
     }
 
-    /// A made-up stock's code and name, or `None` for anything else (and
-    /// for a stock the list does not have).
+    /// A test stock's code and name, or `None` for anything else (and for
+    /// a stock the list does not have).
     #[must_use]
     pub fn stock(self) -> Option<(&'static str, &'static str)> {
         match self {
-            Self::Stock { index } => desk::MADE_UP_STOCKS.get(usize::from(index)).copied(),
+            Self::Stock { index } => desk::TEST_STOCKS.get(usize::from(index)).copied(),
             _ => None,
         }
     }
 
-    /// Whether the Demo market has this instrument: a stock it lists, the
+    /// Whether the market has this instrument: a stock it lists, the
     /// future, or an option at a strike on the chain's step.
     #[must_use]
     pub fn known(self) -> bool {
@@ -97,20 +98,21 @@ impl Instrument {
         }
     }
 
-    /// The symbol as orders and titles show it: `NIFTY FUT (made-up)`,
-    /// `NIFTY 24,000 CE (made-up)`, `AMBER (made-up)`.
+    /// The symbol as orders and titles show it: `NIFTY FUT`,
+    /// `NIFTY 24,000 CE`, `AMBER`.
     #[must_use]
     pub fn symbol(self) -> String {
         match (self.as_option(), self.stock()) {
             (Some((kind, strike)), _) => format!(
-                "{} {} {} {}",
-                desk::DEMO_UNDERLYING,
+                "{} {} {}",
+                desk::UNDERLYING,
                 en_in::number(Decimal::from(strike), 0),
                 words::option_kind(kind),
-                desk::MADE_UP
             ),
-            (None, Some((code, _))) => format!("{code} {}", desk::MADE_UP),
-            (None, None) if self == Self::Future => desk::DEMO_INSTRUMENT.to_owned(),
+            (None, Some((code, _))) => code.to_owned(),
+            (None, None) if self == Self::Future => {
+                format!("{} {}", desk::UNDERLYING, desk::FUTURE)
+            }
             (None, None) => desk::NOT_AVAILABLE.to_owned(),
         }
     }
@@ -131,11 +133,11 @@ impl Instrument {
     }
 
     /// The longer name a watchlist shows under the symbol: the stock's
-    /// company, or the made-up underlying for the future and its options.
+    /// company, or the symbol for the future and its options.
     #[must_use]
     pub fn name(self) -> String {
         match self.stock() {
-            Some((_, name)) => format!("{name} {}", desk::MADE_UP),
+            Some((_, name)) => name.to_owned(),
             None => self.symbol(),
         }
     }
@@ -202,10 +204,10 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn symbols_read_in_en_in() {
-        assert_eq!(Instrument::Future.symbol(), "NIFTY FUT (made-up)");
+        assert_eq!(Instrument::Future.symbol(), "NIFTY FUT");
         assert_eq!(
             Instrument::Call { strike: 24_000 }.symbol(),
-            "NIFTY 24,000 CE (made-up)"
+            "NIFTY 24,000 CE"
         );
         assert_eq!(Instrument::Put { strike: 23_950 }.short(), "23,950 PE");
         assert_eq!(Instrument::Future.short(), "FUT");
@@ -232,17 +234,17 @@ mod tests {
     }
 
     #[::core::prelude::v1::test]
-    fn made_up_stocks_read_as_made_up() {
+    fn test_stocks_read_by_code_and_name() {
         let amber = Instrument::Stock { index: 0 };
-        assert_eq!(amber.symbol(), "AMBER (made-up)");
+        assert_eq!(amber.symbol(), "AMBER");
         assert_eq!(amber.short(), "AMBER");
-        assert_eq!(amber.name(), "Amber Motors (made-up)");
+        assert_eq!(amber.name(), "Amber Motors");
         assert_eq!(amber.as_option(), None);
         assert!(amber.known());
         let missing = Instrument::Stock { index: 200 };
         assert!(!missing.known());
         assert_eq!(missing.short(), desk::NOT_AVAILABLE);
-        assert_eq!(Instrument::stocks().len(), desk::MADE_UP_STOCKS.len());
+        assert_eq!(Instrument::stocks().len(), desk::TEST_STOCKS.len());
         assert!(Instrument::Call { strike: 24_050 }.known());
         assert!(!Instrument::Call { strike: 24_010 }.known());
         assert!(!Instrument::Put { strike: 0 }.known());

@@ -187,12 +187,12 @@ codes! {
 codes! {
     /// The app's trading mode. The Mode chip shows it on every screen.
     ///
-    /// The codes are the ones the order routes use today; Demo keeps the
-    /// code `explore` it has always had.
+    /// There are two, and both need a connected broker. The codes are the
+    /// ones the order routes use today. Any other code, the old example
+    /// mode's included, is unknown.
     Mode, "mode" {
-        /// Synthetic market data, simulated orders, no broker.
-        Demo => "explore",
-        /// Real market data, simulated fills at real prices.
+        /// Real market data from a connected broker, simulated fills at real
+        /// prices.
         Practice => "practice",
         /// Real orders through the safety chain.
         Live => "live",
@@ -240,6 +240,9 @@ mod tests {
         assert!(Exchange::from_code("nse").is_err());
         assert!(OrderType::from_code("SLM").is_err());
         assert!(Side::from_code("").is_err());
+        // The example mode is gone; its old code reads like any unknown one.
+        assert!(Mode::from_code("explore").is_err());
+        assert_eq!(Mode::ALL, &[Mode::Practice, Mode::Live]);
     }
 
     #[test]

@@ -1,23 +1,19 @@
-//! The safety widget, FlintTrade's own: the Demo account's kill switch,
-//! Exit all, the MTM breaker against the day's loss limit, the limits the
-//! Demo order gate enforces, and the decision model's state and the last
-//! reconciliation, which Demo makes up.
+//! The safety widget, FlintTrade's own: the desk's kill switch, the MTM
+//! breaker against the day's loss limit and the limits the desk order gate
+//! enforces.
 //!
-//! The kill switch and the breaker live in the Demo order gate (see
-//! [`order_gate::Halt`]): while either is on the gate refuses new trades
-//! and still lets positions be closed. Exit all is a Demo order like any
-//! other and goes through [`order_gate::submit`]. Every safety notice stays
-//! on screen until it is closed. In Practice the breaker watches the
-//! Practice account's MTM, and a Practice card shows the account's figures
-//! and the engine's own kill switch ([`crate::practice_view`]). Live stays
-//! locked.
+//! The kill switch and the breaker live in the desk order gate (see
+//! [`order_gate::Halt`]): while either is on the gate refuses new trades.
+//! Every safety notice stays on screen until it is closed. The breaker
+//! watches the Practice account's MTM, so it watches nothing until Practice
+//! is in effect; in Practice a card shows the account's figures and the
+//! engine's own kill switch ([`crate::practice_view`]). Live stays locked.
 
 use flinttrade_core::Decimal;
 use flinttrade_ui::widgets::numbers_family;
 use flinttrade_view::{en_in, theme::LinkColour, words::desk};
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, IconName, Sizable as _,
-    button::{Button, ButtonVariants as _},
+    ActiveTheme as _,
     dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState},
     h_flex,
     switch::Switch,
@@ -28,7 +24,7 @@ use serde_json::Value;
 
 use super::WidgetHandles;
 use crate::{
-    order_gate, positions_view,
+    order_gate,
     safety_view::{self, SafetyView},
 };
 
@@ -47,7 +43,6 @@ impl SafetyPanel {
     /// A safety widget.
     pub fn new(h: &WidgetHandles, cx: &mut Context<'_, Self>) -> Self {
         let subs = vec![
-            cx.observe(&h.market, |this, _, cx| this.refresh(cx)),
             cx.observe(&h.account, |this, _, cx| this.refresh(cx)),
             cx.observe(&h.appearance, |_, _, cx| cx.notify()),
             cx.observe(&h.practice, |this, _, cx| this.refresh(cx)),
@@ -62,12 +57,10 @@ impl SafetyPanel {
     }
 
     fn read(h: &WidgetHandles, cx: &App) -> SafetyView {
-        let account = h.account.read(cx);
-        // In Practice the breaker watches the Practice account's MTM;
-        // before it is read there is no loss to show.
-        let mtm = order_gate::watched_mtm(account, h.market.read(cx), h.practice.read(cx))
-            .unwrap_or_default();
-        safety_view::build(account, mtm, crate::top_bar::now())
+        // The breaker watches the Practice account's MTM; outside Practice,
+        // and before it is read, there is no loss to show.
+        let mtm = order_gate::watched_mtm(h.practice.read(cx)).unwrap_or_default();
+        safety_view::build(h.account.read(cx), mtm)
     }
 
     fn refresh(&mut self, cx: &mut Context<'_, Self>) {
@@ -85,12 +78,6 @@ impl SafetyPanel {
         if !on {
             order_gate::watch_breaker(Some(window), cx);
         }
-        self.refresh(cx);
-    }
-
-    /// Exits every open position through the Demo order gate.
-    fn exit_all(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        order_gate::submit(positions_view::exit_all(), window, cx);
         self.refresh(cx);
     }
 
@@ -175,7 +162,7 @@ impl Panel for SafetyPanel {
 }
 
 impl SafetyPanel {
-    fn render_demo(&mut self, cx: &mut Context<'_, Self>) -> impl IntoElement {
+    fn render_desk(&mut self, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let numbers = numbers_family(cx);
         let v = self.view.clone();
@@ -198,18 +185,7 @@ impl SafetyPanel {
                                 this.set_kill_switch(*on, window, cx);
                             })),
                     )
-                    .child(div().flex_1())
-                    .child(
-                        Button::new("safety-exit-all")
-                            .small()
-                            .danger()
-                            .icon(IconName::Ban)
-                            .label(desk::EXIT_ALL)
-                            .disabled(!v.open)
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.exit_all(window, cx);
-                            })),
-                    ),
+                    .child(div().flex_1()),
             )
             .child(
                 div()
@@ -257,22 +233,6 @@ impl SafetyPanel {
                 div().text_color(theme.muted_foreground).child(desk::LOCKED),
             ));
 
-        let status = card(desk::SAFETY_CHECKS, None, cx)
-            .child(row(
-                desk::DECISION_MODEL,
-                div().text_color(colours.up).child(desk::MODEL_READY),
-            ))
-            .child(row(
-                desk::LAST_RECONCILIATION,
-                figure(en_in::time_hm(v.reconciled_at)),
-            ))
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(desk::RECONCILED),
-            );
-
         v_flex()
             .id("safety")
             .size_full()
@@ -282,7 +242,6 @@ impl SafetyPanel {
             .child(kill)
             .child(breaker)
             .child(limits)
-            .child(status)
             .child(
                 div()
                     .text_xs()
@@ -304,9 +263,9 @@ impl Render for SafetyPanel {
                         .p_2()
                         .child(crate::practice_view::safety_card(practice.read(cx), cx)),
                 )
-                .child(div().flex_1().min_h_0().child(self.render_demo(cx)))
+                .child(div().flex_1().min_h_0().child(self.render_desk(cx)))
                 .into_any_element();
         }
-        self.render_demo(cx).into_any_element()
+        self.render_desk(cx).into_any_element()
     }
 }

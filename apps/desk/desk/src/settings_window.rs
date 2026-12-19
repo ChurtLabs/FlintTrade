@@ -22,7 +22,7 @@
 //!
 //! The engine's sections (Security, Risk and safety, Practice, Data and
 //! System) list what they will hold, each marked as set in the
-//! engine for now, beside what the desk itself knows: the Demo order
+//! engine for now, beside what the desk itself knows: the desk order
 //! gate's fixed limits, the desk's own files and the graphics check. They
 //! change nothing, and nothing here changes how or whether an order is
 //! sent. System also reads the engine on this computer once signed in
@@ -606,7 +606,7 @@ impl SettingsView {
         let input = self.name_input(window, cx);
         let theme = cx.theme().clone();
         let d = self.desk.read(cx);
-        let profile = settings_panel::profile(&d.prefs);
+        let profile = settings_panel::profile(&d.prefs, d.practice.read(cx).mode());
         let has_pin = d.desk_lock.read(cx).has_pin();
         let desk = self.desk.clone();
         let identity = h_flex()
@@ -665,7 +665,7 @@ impl SettingsView {
                 ),
             )
             .child(note(profile.mode_detail, cx))
-            .child(note(w::MODE_ONLY_DEMO, cx));
+            .child(note(w::MODE_DETAIL, cx));
         // Shown, never offered: there is no control that opens Live here.
         let live = v_flex()
             .gap_1p5()
@@ -726,11 +726,11 @@ impl SettingsView {
         v_flex()
             .gap_4()
             .child(field(
-                w::DEMO_LIMITS,
+                w::DESK_LIMITS,
                 v_flex()
                     .gap_1p5()
-                    .child(rows(&settings_panel::demo_limits(), cx))
-                    .child(note(w::DEMO_LIMITS_DETAIL, cx)),
+                    .child(rows(&settings_panel::desk_limits(), cx))
+                    .child(note(w::DESK_LIMITS_DETAIL, cx)),
                 cx,
             ))
             .child(engine_part(Section::Risk, cx))

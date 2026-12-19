@@ -1,17 +1,14 @@
-//! The automation widget, FlintTrade's own: the strategies running, each
-//! with its trigger and its alert, and the alerts of the saved scans.
+//! The automation widget, FlintTrade's own: the alerts of the saved scans
+//! and what the engine runs.
 //!
-//! Demo runs no strategy: the strategies are made up and say so, and
-//! pausing or resuming one only changes this list, which is saved with the
-//! layout. The scan alerts are the saved scans' matches on the made-up
-//! candles now, as the scanner works them out. Nothing here places,
-//! changes or cancels an order.
-//!
-//! When the desk is signed in to the engine, the widget also shows what the
-//! engine runs: its uploaded strategies running and its scan alerts on, read
-//! every [`POLL`] (`GET /api/v1/strategies` and `GET /v1/scan-alerts`), with
-//! a button to the Automation window. Those two reads write nothing, and
-//! the Demo strategies and scan alerts above them stay as they were.
+//! The scan alerts are the saved scans' matches on the market's candles
+//! now, as the scanner works them out; the desk has no broker price feed
+//! yet, so there are none. When the desk is signed in to the engine, the
+//! widget also shows what the engine runs: its uploaded strategies running
+//! and its scan alerts on, read every [`POLL`] (`GET /api/v1/strategies`
+//! and `GET /v1/scan-alerts`), with a button to the Automation window.
+//! Those two reads write nothing. Nothing here places, changes or cancels
+//! an order.
 
 use std::collections::BTreeMap;
 
@@ -31,7 +28,7 @@ use serde_json::Value;
 use super::WidgetHandles;
 use crate::{
     app::Desk,
-    automation_view::{self, DEMO_JOBS, Paused, ScanAlert},
+    automation_view::{self, ScanAlert},
     engine::{EngineLink, POLL, client::LinkError},
     scan_view::ScanCache,
 };
@@ -53,7 +50,6 @@ const SHOWN_MATCHES: usize = 6;
 /// The automation panel.
 pub struct AutomationPanel {
     h: WidgetHandles,
-    paused: Paused,
     /// Each saved scan's matches, kept until the next candle closes.
     caches: BTreeMap<u32, ScanCache>,
     alerts: Vec<ScanAlert>,
@@ -66,8 +62,8 @@ pub struct AutomationPanel {
 }
 
 impl AutomationPanel {
-    /// An automation widget restored from `saved`, or a new one.
-    pub fn new(h: &WidgetHandles, saved: Option<&Value>, cx: &mut Context<'_, Self>) -> Self {
+    /// An automation widget.
+    pub fn new(h: &WidgetHandles, cx: &mut Context<'_, Self>) -> Self {
         let engine = Desk::global(cx).read(cx).engine.clone();
         let subs = vec![
             cx.observe(&h.market, |this, _, cx| this.refresh(cx)),
@@ -85,7 +81,6 @@ impl AutomationPanel {
         });
         let mut panel = Self {
             h: h.clone(),
-            paused: Paused::from_value(saved),
             caches: BTreeMap::new(),
             alerts: Vec::new(),
             engine,
@@ -160,7 +155,13 @@ impl AutomationPanel {
 
     fn refresh(&mut self, cx: &mut Context<'_, Self>) {
         let scans = self.h.watch.read(cx).lists.scans.clone();
-        let feed = &self.h.market.read(cx).feed;
+        let Some(feed) = self.h.market.read(cx).feed.as_ref() else {
+            if !self.alerts.is_empty() {
+                self.alerts.clear();
+                cx.notify();
+            }
+            return;
+        };
         let caches = &mut self.caches;
         caches.retain(|id, _| scans.iter().any(|s| s.id == *id));
         let alerts = automation_view::scan_alerts(&scans, |scan| {
@@ -176,12 +177,6 @@ impl AutomationPanel {
             self.alerts = alerts;
             cx.notify();
         }
-    }
-
-    fn toggle(&mut self, id: u32, cx: &mut Context<'_, Self>) {
-        self.paused.toggle(id);
-        self.h.save.update(cx, |_, cx| cx.notify());
-        cx.notify();
     }
 }
 
@@ -212,8 +207,7 @@ impl BasePanel for AutomationPanel {
     }
     fn dump(&self, _: &App) -> PanelState {
         let mut state = PanelState::new(self.panel_name());
-        let saved = serde_json::json!({ "paused": self.paused.to_value() });
-        state.info = PanelInfo::panel(super::with_link(saved, LinkColour::Unlinked));
+        state.info = PanelInfo::panel(super::with_link(Value::Null, LinkColour::Unlinked));
         state
     }
 }
@@ -234,71 +228,6 @@ impl Panel for AutomationPanel {
 impl Render for AutomationPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let up = self.h.appearance.read(cx).chart_colours().up;
-        let jobs = DEMO_JOBS.iter().map(|job| {
-            let paused = self.paused.is_paused(job.id);
-            let id = job.id;
-            v_flex()
-                .px_2()
-                .py_1p5()
-                .gap_0p5()
-                .border_b_1()
-                .border_color(theme.border)
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .items_center()
-                        .child(div().flex_none().size(px(8.)).rounded_full().bg(if paused {
-                            theme.muted_foreground
-                        } else {
-                            up
-                        }))
-                        .child(div().flex_1().min_w_0().text_sm().child(job.name)),
-                )
-                .child(
-                    h_flex()
-                        .flex_wrap()
-                        .gap_2()
-                        .items_center()
-                        .child(
-                            div()
-                                .flex_grow(1.)
-                                .text_xs()
-                                .text_color(if paused { theme.muted_foreground } else { up })
-                                .child(if paused {
-                                    desk::JOB_PAUSED
-                                } else {
-                                    desk::JOB_RUNNING
-                                }),
-                        )
-                        .child(
-                            Button::new(("job-toggle", id))
-                                .xsmall()
-                                .outline()
-                                .icon(if paused {
-                                    IconName::Play
-                                } else {
-                                    IconName::Pause
-                                })
-                                .label(if paused { desk::RESUME } else { desk::PAUSE })
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    this.toggle(id, cx);
-                                })),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child(format!("{}: {}", desk::TRIGGER, job.trigger)),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child(format!("{}: {}", desk::ALERT, job.alert)),
-                )
-        });
         let alerts =
             if self.alerts.is_empty() {
                 vec![
@@ -405,12 +334,6 @@ impl Render for AutomationPanel {
             .id("automation")
             .size_full()
             .overflow_y_scroll()
-            .child(heading(
-                desk::RUNNING_STRATEGIES,
-                format!("{} {} {}", self.paused.running(), desk::OF, DEMO_JOBS.len()),
-                cx,
-            ))
-            .children(jobs)
             .child(heading(
                 desk::SCAN_ALERTS,
                 self.alerts.len().to_string(),

@@ -3,17 +3,16 @@
 //!
 //! Through the session, minute by minute: the at-the-money straddle's
 //! premium (its strike following the money), a custom straddle or strangle
-//! on any two strikes, the made-up future, the synthetic future from
-//! put-call parity (`forward::from_put_call_parity`) and the at-the-money IV
-//! on that forward (the core's implied volatility, which says why when
-//! there is none). The futures basis through the session: the future and
-//! the synthetic future less spot, where the made-up spot is the future
-//! less its cost of carry at the Demo rate to expiry (the core's
-//! `forward::from_carry`, read backwards), so Demo's future trades at fair
-//! value. Now: the IV smile (`chain::smile::iv_smile`) and the day
-//! P&L of the chosen straddle, marked with the desk's Demo [`Book`] from
-//! the session's first minute. Every option price is the made-up market's
-//! Black-76 price, on the 0.05 step. Nothing here draws.
+//! on any two strikes, the future, the synthetic future from put-call
+//! parity (`forward::from_put_call_parity`) and the at-the-money IV on that
+//! forward (the core's implied volatility, which says why when there is
+//! none). The futures basis through the session: the future and the
+//! synthetic future less spot, where spot is the future less its cost of
+//! carry at the market's rate to expiry (the core's `forward::from_carry`,
+//! read backwards), so the future trades at fair value. Now: the IV smile
+//! (`chain::smile::iv_smile`) and the day P&L of the chosen straddle, as if
+//! its legs were opened at the session's first minute. Every option price
+//! is the market's, on the 0.05 step. Nothing here draws.
 
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::{OptionKind, Side};
@@ -31,7 +30,6 @@ use flinttrade_view::{
 use time::Date;
 
 use crate::analytics::{self, Iv};
-use crate::demo::Book;
 use crate::feed::{CANDLE_SECONDS, Feed, LOT, STRIKE_STEP};
 use crate::instrument::Instrument;
 
@@ -81,11 +79,11 @@ pub enum Strategy {
 pub struct Point {
     /// The minute's last moment (or now, for the minute under way).
     pub time: IstDateTime,
-    /// The made-up future's close.
+    /// The future's close.
     pub future: f64,
     /// The synthetic future from put-call parity.
     pub synthetic: Option<f64>,
-    /// The made-up spot: the future less its carry to expiry.
+    /// Spot: the future less its carry to expiry.
     pub spot: Option<f64>,
     /// The strike nearest the future.
     pub atm_strike: u32,
@@ -250,7 +248,7 @@ pub struct StraddleView {
     pub name: String,
     /// The premium through the session: `(minute, premium)`.
     pub premium: Vec<(f64, f64)>,
-    /// The made-up future through the session.
+    /// The future through the session.
     pub future: Vec<(f64, f64)>,
     /// The synthetic future through the session.
     pub synthetic: Vec<(f64, f64)>,
@@ -274,7 +272,7 @@ pub struct StraddleView {
     pub future_now: String,
     /// The synthetic future now.
     pub synthetic_now: String,
-    /// The made-up spot now.
+    /// Spot now.
     pub spot_now: String,
     /// The future less spot now, in points.
     pub basis_now: String,
@@ -364,10 +362,9 @@ pub fn day_pnl(
         ),
         Strategy::Custom => (legs.call, legs.put, first.call, first.put),
     };
+    let held = Decimal::from(side.sign() * units);
     let leg = |instrument: Instrument, entry: f64| {
-        let mut book = Book::default();
-        book.fill(side, units, decimal(entry));
-        book.pnl(decimal(feed.price(instrument)))
+        held * (decimal(feed.price(instrument)) - decimal(entry))
     };
     Some(
         leg(
@@ -585,7 +582,7 @@ mod tests {
     use time::Month;
 
     fn feed() -> Feed {
-        let mut feed = Feed::new(
+        let mut feed = Feed::test_market(
             4,
             Date::from_calendar_date(2026, Month::December, 14).expect("date"),
         );
@@ -650,7 +647,7 @@ mod tests {
             .implied_volatility(p.atm_put)
             .expect("iv");
         assert_eq!(p.atm_iv, Iv::Value((call_iv + put_iv) / 2.0));
-        // And near the made-up smile that priced it.
+        // And near the test market's smile that priced it.
         assert!((call_iv - crate::feed::smile(p.future, k)).abs() < 0.01);
     }
 
@@ -810,7 +807,7 @@ mod tests {
         assert!(smile.points.windows(2).all(|w| w[0].0 < w[1].0));
         assert!(smile.atm_iv.ends_with('%'));
         assert!(smile.skew.ends_with('%'));
-        // Near the money every strike has an IV, close to the made-up smile.
+        // Near the money every strike has an IV, close to the test market's smile.
         let near = smile
             .points
             .iter()

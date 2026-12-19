@@ -95,7 +95,7 @@ pub struct NewNotice {
     pub at_ms: i64,
     /// What it is about.
     pub category: Category,
-    /// The account it came from (`Demo` on the desk today).
+    /// The account it came from: the desk's mode then, such as `Practice`.
     pub account: String,
     /// Its title.
     pub title: String,

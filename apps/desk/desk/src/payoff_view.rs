@@ -7,7 +7,7 @@
 //! The maths is the core's ([`flinttrade_core::options::horizon`]): every
 //! leg is priced with Black-76 on its own expiry's forward, which is the
 //! reference future (the first expiry's) carried at the market rate. Each
-//! leg enters at today's made-up price and is priced at its strike's IV on
+//! leg enters at today's price and is priced at its strike's IV on
 //! its expiry, moved by the IV change; a strike with no IV takes the
 //! nearest strike's, and the view says so. Max profit and loss are
 //! "Unlimited" only when the core finds them unbounded (a long put's profit
@@ -30,7 +30,7 @@ use crate::basket::{Basket, BasketLeg};
 use crate::chain_view::{self, ChainView};
 use crate::feed::{Feed, LOT, next_weekday};
 use crate::instrument::Instrument;
-use crate::positions_view::pnl_text;
+use crate::pnl_words::pnl_text;
 
 /// Prices the payoff is worked out at.
 pub const POINTS: usize = 121;
@@ -104,7 +104,7 @@ pub fn reference_expiry(feed: &Feed, legs: &[BasketLeg]) -> Option<IstDateTime> 
     legs.iter().map(|l| leg_expiry(feed, l)).min()
 }
 
-/// A leg's made-up price now: what it enters the payoff at.
+/// A leg's price now: what it enters the payoff at.
 #[must_use]
 pub fn entry_price(feed: &Feed, leg: &BasketLeg) -> f64 {
     match leg.kind.option_kind() {
@@ -417,7 +417,7 @@ mod tests {
     use time::{Date, Month};
 
     fn feed() -> Feed {
-        Feed::new(
+        Feed::test_market(
             5,
             Date::from_calendar_date(2026, Month::December, 14).expect("date"),
         )

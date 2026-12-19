@@ -1,13 +1,14 @@
 //! The desk as one running app: what lives as long as the process, not as
 //! long as a window.
 //!
-//! [`Desk`] holds the made-up market, the Demo account, the link colours,
-//! the look, the PIN lock, the settings, the sounds, the notice history and
-//! the tray. It also watches the saved scans and says when a symbol starts
-//! to match one. The main window ([`Workspace`]) and the
+//! [`Desk`] holds the market (empty: the desk has no broker price feed
+//! yet), the order journal, the link colours, the look, the PIN lock, the
+//! settings, the sounds, the notice history and the tray. It also watches
+//! the saved scans and says when a symbol starts to match one, once a
+//! market is there to scan. The main window ([`Workspace`]) and the
 //! Settings window ([`SettingsView`]) are views onto it, so closing the main
-//! window to the tray keeps the market running and the Demo position open,
-//! and **Show desk** opens a new window on the same state, with the saved
+//! window to the tray keeps the desk and its engine session running, and
+//! **Show desk** opens a new window on the same state, with the saved
 //! layout.
 //!
 //! Closing the main window hides it to the tray when a tray icon is shown.
@@ -23,7 +24,7 @@ use std::{
 
 use flinttrade_view::{
     theme::DayResult,
-    words::{self, automation, desk, evaluation, journal, studio},
+    words::{automation, desk, evaluation, journal, studio},
 };
 use gpui_kit::component::dock::{PanelInfo, panel_handle, register_panel};
 use gpui_kit::*;
@@ -31,7 +32,6 @@ use gpui_kit::*;
 use crate::{
     automation_window::AutomationView,
     basket::BasketStore,
-    demo::MODE,
     engine::EngineLink,
     evaluation_window::EvaluationView,
     gpu::GpuCheck,
@@ -97,9 +97,9 @@ pub const fn on_close(tray: bool, shown: bool, to_tray: bool) -> OnClose {
 pub struct Desk {
     /// The command line.
     pub options: Options,
-    /// The made-up market.
+    /// The market. Empty: the desk has no broker price feed yet.
     pub market: Entity<Market>,
-    /// The Demo account.
+    /// The order journal and the kill switch and breaker.
     pub account: Entity<Account>,
     /// The watchlists and saved scans, kept in their own file beside the
     /// layout.
@@ -131,8 +131,8 @@ pub struct Desk {
     /// The link to the engine on this computer, which the System section
     /// reads. Signed out when the desk locks or quits.
     pub engine: Entity<EngineLink>,
-    /// The desk's mode (Demo or Practice) and the engine's Practice
-    /// account, read while in Practice.
+    /// The desk's mode (Practice, or none in effect) and the engine's
+    /// Practice account, read while in Practice.
     pub practice: Entity<PracticeDesk>,
     /// The desk's connection to the Unsloth Studio the user runs, which
     /// the Studio window shows. Its key is dropped when the desk quits.
@@ -249,8 +249,7 @@ impl Desk {
     }
 
     fn new(options: Options, guard: Guard, cx: &mut Context<'_, Self>) -> Self {
-        let today = top_bar::now().date();
-        let market = cx.new(|cx| Market::new(options.seed, today, options.tick, cx));
+        let market = cx.new(|_| Market::empty());
         let account = cx.new(|_| Account::default());
         let watch = cx.new(|_| WatchStore::new(&options.layout));
         let videos = cx.new(|_| VideoStore::new(&options.layout));
@@ -297,48 +296,34 @@ impl Desk {
             let now = *appearance.read(cx);
             this.apply(now, cx);
         });
-        // The day's result tints the P&L theme, so follow the books and the
-        // prices.
-        let day_of = |market: &Entity<Market>, account: &Entity<Account>, cx: &App| {
-            let feed = &market.read(cx).feed;
-            account
-                .read(cx)
-                .day_result(|i| flinttrade_ui::chart::decimal(feed.price(i)))
-        };
-        let on_tick = {
+        // The day's result tints the P&L theme, and the MTM breaker watches
+        // every reading of the Practice account, not only orders.
+        let on_practice = {
             let account = account.clone();
-            cx.observe(&market, move |this, market, cx| {
-                let day = day_of(&market, &account, cx);
-                this.set_day(day, cx);
-                // The MTM breaker watches every tick, not only orders; in
-                // Practice it watches the Practice account's MTM.
+            cx.observe(&practice, move |this, _, cx| {
                 let loss = order_gate::current_mtm(this, cx);
+                this.set_day(day_result(loss), cx);
                 if account.read(cx).halt().is_none()
                     && loss.is_some_and(|loss| order_gate::breached(loss, order_gate::MTM_LIMIT))
                 {
                     let main = this.main.as_ref().map(|(handle, _)| *handle);
                     cx.defer(move |cx| trip_breaker(main, cx));
                 }
-                // The saved scans are worked out again as each candle
-                // closes.
-                let events = this.watch_scans(&market, cx);
-                if !events.is_empty() {
-                    let main = this.main.as_ref().map(|(handle, _)| *handle);
-                    cx.defer(move |cx| {
-                        for event in &events {
-                            announce_in(main, event, cx);
-                        }
-                    });
-                }
             })
         };
-        let on_account = {
-            let market = market.clone();
-            cx.observe(&account, move |this, account, cx| {
-                let day = day_of(&market, &account, cx);
-                this.set_day(day, cx);
-            })
-        };
+        // The saved scans are worked out again as each candle closes, once
+        // a market is there to scan.
+        let on_tick = cx.observe(&market, move |this, market, cx| {
+            let events = this.watch_scans(&market, cx);
+            if !events.is_empty() {
+                let main = this.main.as_ref().map(|(handle, _)| *handle);
+                cx.defer(move |cx| {
+                    for event in &events {
+                        announce_in(main, event, cx);
+                    }
+                });
+            }
+        });
         let on_lock = cx.observe(&desk_lock, |this, desk_lock, cx| {
             let locked = desk_lock.read(cx).is_locked();
             if locked && !this.was_locked {
@@ -421,7 +406,7 @@ impl Desk {
             tray: None,
             tray_shown: false,
             applied: initial,
-            _subs: vec![on_look, on_tick, on_account, on_lock],
+            _subs: vec![on_look, on_practice, on_tick, on_lock],
             _tasks: vec![idle],
         }
     }
@@ -442,16 +427,10 @@ impl Desk {
         self.tray.is_some() && self.tray_shown
     }
 
-    /// Whether a Demo position is open, which quitting would lose.
-    #[must_use]
-    pub fn position_open(&self, cx: &App) -> bool {
-        self.account.read(cx).position_open()
-    }
-
     /// Plays `cue`, unless sounds are off. The safety alert cannot be
-    /// silenced while Live is on; this desk is Demo only.
+    /// silenced while Live is on; Live stays locked on this desk.
     pub fn play(&self, cue: Cue) {
-        if sound::audible(cue, self.prefs.sounds, MODE) {
+        if sound::audible(cue, self.prefs.sounds, top_bar::LIVE_OPEN) {
             self.sound.play(cue);
         }
     }
@@ -459,7 +438,9 @@ impl Desk {
     /// The saved scans' alerts for a candle that has just closed: what
     /// started to match since the last one.
     fn watch_scans(&mut self, market: &Entity<Market>, cx: &App) -> Vec<notices::Event> {
-        let feed = &market.read(cx).feed;
+        let Some(feed) = market.read(cx).feed.as_ref() else {
+            return Vec::new();
+        };
         let mark = scan_view::closed_mark(feed);
         if !self.scan_watch.due(mark) {
             return Vec::new();
@@ -856,24 +837,13 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
     // The scalper, and the order panel it replaced, which a layout saved
     // before it may still name.
     for name in [scalper::NAME, scalper::OLD_NAME] {
-        let (m, a, st, sv, acc) = (m.clone(), a.clone(), st.clone(), sv.clone(), acc.clone());
+        let (m, a, st, sv) = (m.clone(), a.clone(), st.clone(), sv.clone());
         register_panel(cx, name, move |bcx, window, cx| {
             let saved = saved_of(&bcx.state().info);
             let link = a.read(cx).look.link_colour;
-            let (m, a, st, sv, acc) = (m.clone(), a.clone(), st.clone(), sv.clone(), acc.clone());
+            let (m, a, st, sv) = (m.clone(), a.clone(), st.clone(), sv.clone());
             panel_handle(cx.new(|cx| {
-                ScalperPanel::new(
-                    m,
-                    acc,
-                    a,
-                    sv,
-                    st,
-                    continuous,
-                    saved.as_ref(),
-                    link,
-                    window,
-                    cx,
-                )
+                ScalperPanel::new(m, a, sv, st, continuous, saved.as_ref(), link, window, cx)
             }))
         });
     }
@@ -934,8 +904,16 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
     });
 }
 
-/// Trips the MTM breaker, with its notice in the main window when there is
-/// one to show it in.
+/// The day's result from the MTM the breaker watches, to the paisa: none
+/// before anything is read.
+fn day_result(mtm: Option<rust_decimal::Decimal>) -> DayResult {
+    match mtm.map(|m| m.round_dp(2)) {
+        Some(m) if m.is_sign_positive() && !m.is_zero() => DayResult::Profit,
+        Some(m) if m.is_sign_negative() && !m.is_zero() => DayResult::Loss,
+        _ => DayResult::None,
+    }
+}
+
 /// Says `event` in the main window when it is open, else only as a sound
 /// and a line in the history.
 fn announce_in(main: Option<AnyWindowHandle>, event: &notices::Event, cx: &mut App) {
@@ -951,6 +929,8 @@ fn announce_in(main: Option<AnyWindowHandle>, event: &notices::Event, cx: &mut A
     }
 }
 
+/// Trips the MTM breaker, with its notice in the main window when there is
+/// one to show it in.
 fn trip_breaker(main: Option<AnyWindowHandle>, cx: &mut App) {
     let shown = main.is_some_and(|handle| {
         handle
@@ -984,7 +964,7 @@ fn open_main(desk: Entity<Desk>, cx: &mut App) {
     let window_options = WindowOptions {
         window_bounds: Some(WindowBounds::centered(None, size(px(1440.), px(900.)), cx)),
         titlebar: Some(TitlebarOptions {
-            title: Some(format!("{} · {}", desk::APP_NAME, words::mode(MODE)).into()),
+            title: Some(desk::APP_NAME.into()),
             ..Default::default()
         }),
         ..Default::default()
@@ -1153,6 +1133,18 @@ fn open_studio(desk: Entity<Desk>, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[::core::prelude::v1::test]
+    fn the_day_follows_the_practice_mtm() {
+        use std::str::FromStr;
+        let d = |t: &str| rust_decimal::Decimal::from_str(t).expect("decimal");
+        // Nothing read, outside Practice included: no result.
+        assert_eq!(day_result(None), DayResult::None);
+        assert_eq!(day_result(Some(d("0.004"))), DayResult::None);
+        assert_eq!(day_result(Some(d("-0.004"))), DayResult::None);
+        assert_eq!(day_result(Some(d("12.5"))), DayResult::Profit);
+        assert_eq!(day_result(Some(d("-0.01"))), DayResult::Loss);
+    }
 
     #[::core::prelude::v1::test]
     fn closing_hides_to_the_tray_only_when_it_can_come_back() {

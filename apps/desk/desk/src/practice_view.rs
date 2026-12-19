@@ -1,7 +1,7 @@
 //! How the Positions, Orders and Safety widgets look in Practice: the
 //! engine's Practice account as [`crate::practice::PracticeDesk`] last read
-//! it, and the note the scalper, the option chain and the basket show while
-//! they stay Demo only. Every word comes from
+//! it, and the note the scalper, the option chain and the basket show in
+//! Practice, since the desk sends no order yet. Every word comes from
 //! [`flinttrade_view::words::practice`]; the rows from
 //! [`flinttrade_view::practice`]. Nothing here places an order.
 

@@ -379,9 +379,9 @@ impl Workspace {
             WidgetKind::Chart => panel_handle(
                 cx.new(|cx| ChartPanel::new(m, a, ln, sv, st, continuous, None, link, cx)),
             ),
-            WidgetKind::Scalper => panel_handle(cx.new(|cx| {
-                ScalperPanel::new(m, acc, a, sv, st, continuous, None, link, window, cx)
-            })),
+            WidgetKind::Scalper => panel_handle(
+                cx.new(|cx| ScalperPanel::new(m, a, sv, st, continuous, None, link, window, cx)),
+            ),
             kind => {
                 let handles = WidgetHandles {
                     market: m,
@@ -587,12 +587,7 @@ impl Workspace {
     /// The quit question, over the window.
     fn quit_question(&self, cx: &App) -> impl IntoElement {
         let theme = cx.theme();
-        let position = self.desk.read(cx).position_open(cx);
-        let note = if position {
-            desk::QUIT_DEMO_POSITION
-        } else {
-            desk::QUIT_DEMO_NOTE
-        };
+        let note = desk::QUIT_NOTE;
         let palette = self.appearance.read(cx).palette();
         let (keep, quit) = (self.desk.clone(), self.desk.clone());
         div()
@@ -625,11 +620,7 @@ impl Workspace {
                     .child(
                         div()
                             .text_sm()
-                            .text_color(if position {
-                                theme.warning
-                            } else {
-                                theme.muted_foreground
-                            })
+                            .text_color(theme.muted_foreground)
                             .child(note),
                     )
                     .child(

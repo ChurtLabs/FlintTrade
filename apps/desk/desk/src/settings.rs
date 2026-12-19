@@ -81,7 +81,8 @@ pub struct Prefs {
     /// [`IDLE_LOCK_MIN`] to [`IDLE_LOCK_MAX`].
     #[serde(default = "default_idle_minutes")]
     pub idle_lock_minutes: u16,
-    /// Whether Shift with an arrow key places Demo orders in the scalper.
+    /// Whether Shift with an arrow key sends an order from the scalper
+    /// through the desk's order gate.
     /// Off until turned on; settings saved before it read as off.
     #[serde(default)]
     pub scalper_hotkeys: bool,

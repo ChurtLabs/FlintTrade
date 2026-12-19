@@ -1,5 +1,5 @@
-//! The news widget. Demo has no news source and the desk never makes up a
-//! headline, so in Demo it shows its frame, its topic tabs and its
+//! The news widget. The desk has no news source yet and never makes up a
+//! headline, so it shows its frame, its topic tabs and its
 //! linked-instrument filter over a plain empty state that says news comes
 //! from a news feed in Practice and Live. Nothing here touches a network.
 
@@ -20,7 +20,7 @@ use serde_json::Value;
 use super::WidgetHandles;
 use crate::{
     instrument::Instrument,
-    news_view::{self, DemoNews, Filters, NewsView, Topic},
+    news_view::{self, Filters, NewsView, NoNews, Topic},
 };
 
 /// The name the layout knows this panel by.
@@ -172,7 +172,7 @@ impl Render for NewsPanel {
                         );
                     })),
             );
-        let body = match news_view::build(&DemoNews, filters, self.linked(cx)) {
+        let body = match news_view::build(&NoNews, filters, self.linked(cx)) {
             NewsView::Empty { title, detail } => v_flex()
                 .flex_1()
                 .items_center()

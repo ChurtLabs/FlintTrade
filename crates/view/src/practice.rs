@@ -6,8 +6,11 @@
 //! [`OperatorStatus`] ([`crate::engine::route::OPERATOR_STATUS`]), the same
 //! claim the order routes read. [`check`] says whether the desk may be in
 //! Practice: signed in, the claim read in the last [`FRESH_FOR_SECONDS`],
-//! and the claim exactly `practice` with Live not unlocked. Anything else,
-//! an unknown claim and a failed read included, is a [`Blocked`] reason.
+//! the claim exactly `practice` with Live not unlocked, and at least one
+//! broker session connected, as the engine's account status counts them
+//! ([`AccountSummary::connected`]). Anything else, an unknown claim (the
+//! old example mode's `explore` included), an unread broker count and a
+//! failed read, is a [`Blocked`] reason.
 //!
 //! The Practice account is the engine's sandbox, read through
 //! [`PracticeFunds`], [`PracticePositions`] and [`PracticeOrders`]. Money
@@ -22,7 +25,7 @@ use flinttrade_core::orders::status::OrderStatus;
 
 use crate::en_in;
 use crate::engine::{
-    OperatorStatus, PracticeFunds, PracticeOrder, PracticeOrders, PracticePosition,
+    AccountSummary, OperatorStatus, PracticeFunds, PracticeOrder, PracticeOrders, PracticePosition,
     PracticePositions,
 };
 use crate::system::Tone;
@@ -39,20 +42,28 @@ const CLOCK_SLACK_SECONDS: i64 = 5;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ModeReading {
     /// The mode the session's signed claim carries, when the engine knew it
-    /// and it was one of the three codes.
+    /// and it was one of the two codes.
     pub claim: Option<Mode>,
     /// Whether Live is unlocked on the session, when the engine knew it.
     pub live_unlocked: Option<bool>,
     /// Whether the engine's own kill switch is on, when it knew it.
     pub engine_kill_switch: Option<bool>,
+    /// How many broker sessions are signed in now, when the engine's
+    /// account status was read with the claim.
+    pub brokers_connected: Option<u32>,
     /// When the desk read it.
     pub read_at: IstDateTime,
 }
 
 impl ModeReading {
-    /// The reading in `status`, read at `read_at`.
+    /// The reading in `status` and, when it was read, the engine's account
+    /// status `brokers`, read at `read_at`.
     #[must_use]
-    pub fn of(status: &OperatorStatus, read_at: IstDateTime) -> Self {
+    pub fn of(
+        status: &OperatorStatus,
+        brokers: Option<&AccountSummary>,
+        read_at: IstDateTime,
+    ) -> Self {
         let claim = status
             .mode
             .known()
@@ -66,6 +77,7 @@ impl ModeReading {
             claim,
             live_unlocked: status.live_unlocked.known().copied(),
             engine_kill_switch,
+            brokers_connected: brokers.map(|summary| summary.connected),
             read_at,
         }
     }
@@ -86,6 +98,9 @@ pub enum Blocked {
     Unknown,
     /// The session is in another mode.
     NotPractice(Mode),
+    /// The session is Practice, but no broker session is connected, or the
+    /// engine could not say how many are.
+    NoBroker,
 }
 
 impl Blocked {
@@ -97,15 +112,16 @@ impl Blocked {
             Self::NotRead => w::BLOCKED_NOT_READ,
             Self::Stale => w::BLOCKED_STALE,
             Self::Unknown => w::BLOCKED_UNKNOWN,
-            Self::NotPractice(Mode::Demo) => w::BLOCKED_EXAMPLE,
-            Self::NotPractice(Mode::Live | Mode::Practice) => w::BLOCKED_LIVE,
+            Self::NotPractice(_) => w::BLOCKED_LIVE,
+            Self::NoBroker => w::BLOCKED_NO_BROKER,
         }
     }
 }
 
 /// Whether the desk may be in Practice at `now`: signed in, the session's
-/// mode read in the last [`FRESH_FOR_SECONDS`], and that mode exactly
-/// Practice with Live known to be locked on the session.
+/// mode read in the last [`FRESH_FOR_SECONDS`], that mode exactly Practice
+/// with Live known to be locked on the session, and at least one broker
+/// session connected in the same reading.
 ///
 /// # Errors
 ///
@@ -124,9 +140,13 @@ pub fn check(
         return Err(Blocked::Stale);
     }
     match (reading.claim, reading.live_unlocked) {
-        (Some(Mode::Practice), Some(false)) => Ok(()),
-        (Some(Mode::Practice) | None, _) => Err(Blocked::Unknown),
-        (Some(other), _) => Err(Blocked::NotPractice(other)),
+        (Some(Mode::Practice), Some(false)) => {}
+        (Some(Mode::Practice) | None, _) => return Err(Blocked::Unknown),
+        (Some(other), _) => return Err(Blocked::NotPractice(other)),
+    }
+    match reading.brokers_connected {
+        Some(connected) if connected > 0 => Ok(()),
+        _ => Err(Blocked::NoBroker),
     }
 }
 
@@ -347,9 +367,22 @@ mod tests {
         }
     }
 
+    fn brokers(connected: u32) -> AccountSummary {
+        AccountSummary {
+            total: 2,
+            connected,
+            authenticated: connected,
+            needs_reauth: 0,
+        }
+    }
+
+    fn reading(claim: Option<&str>, unlocked: Option<bool>, seconds: i64) -> ModeReading {
+        ModeReading::of(&status(claim, unlocked), Some(&brokers(1)), at(seconds))
+    }
+
     #[test]
     fn practice_needs_a_fresh_practice_claim() {
-        let practice = ModeReading::of(&status(Some("practice"), Some(false)), at(0));
+        let practice = reading(Some("practice"), Some(false), 0);
         assert_eq!(check(true, Some(&practice), at(0)), Ok(()));
         assert_eq!(check(true, Some(&practice), at(30)), Ok(()));
         assert_eq!(check(true, Some(&practice), at(31)), Err(Blocked::Stale));
@@ -360,27 +393,43 @@ mod tests {
         );
         assert_eq!(check(true, None, at(0)), Err(Blocked::NotRead));
 
-        let live = ModeReading::of(&status(Some("live"), Some(true)), at(0));
+        let live = reading(Some("live"), Some(true), 0);
         assert_eq!(
             check(true, Some(&live), at(0)),
             Err(Blocked::NotPractice(Mode::Live))
         );
-        let example = ModeReading::of(&status(Some("explore"), Some(false)), at(0));
-        assert_eq!(
-            check(true, Some(&example), at(0)),
-            Err(Blocked::NotPractice(Mode::Demo))
-        );
-        for unknown in [
-            status(None, Some(false)),
-            status(Some("PRACTICE "), Some(false)),
-            status(Some("paper"), Some(false)),
-            status(Some("practice"), None),
-            status(Some("practice"), Some(true)),
+        // The old example mode's claim is just an unknown claim now.
+        for (claim, unlocked) in [
+            (None, Some(false)),
+            (Some("explore"), Some(false)),
+            (Some("PRACTICE "), Some(false)),
+            (Some("paper"), Some(false)),
+            (Some("practice"), None),
+            (Some("practice"), Some(true)),
         ] {
-            let reading = ModeReading::of(&unknown, at(0));
-            assert_eq!(check(true, Some(&reading), at(0)), Err(Blocked::Unknown));
+            let unknown = reading(claim, unlocked, 0);
+            assert_eq!(check(true, Some(&unknown), at(0)), Err(Blocked::Unknown));
         }
         assert!(Blocked::NotPractice(Mode::Live).words().contains("Live"));
         assert!(Blocked::Stale.words().contains("30 seconds"));
+    }
+
+    #[test]
+    fn practice_needs_a_connected_broker() {
+        let claim = status(Some("practice"), Some(false));
+        let none = ModeReading::of(&claim, Some(&brokers(0)), at(0));
+        assert_eq!(check(true, Some(&none), at(0)), Err(Blocked::NoBroker));
+        let unread = ModeReading::of(&claim, None, at(0));
+        assert_eq!(unread.brokers_connected, None);
+        assert_eq!(check(true, Some(&unread), at(0)), Err(Blocked::NoBroker));
+        let two = ModeReading::of(&claim, Some(&brokers(2)), at(0));
+        assert_eq!(check(true, Some(&two), at(0)), Ok(()));
+        // The mode is checked first: Live with no broker still reads as Live.
+        let live = ModeReading::of(&status(Some("live"), Some(true)), None, at(0));
+        assert_eq!(
+            check(true, Some(&live), at(0)),
+            Err(Blocked::NotPractice(Mode::Live))
+        );
+        assert!(Blocked::NoBroker.words().contains("Connect a broker"));
     }
 }

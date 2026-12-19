@@ -1,6 +1,6 @@
 [package]
 name = "flinttrade-desk"
-description = "FlintTrade's native desk. This first version runs in Demo only: a made-up market, simulated fills, no broker."
+description = "FlintTrade's native desk. Practice and Live both need a connected broker; Live stays locked."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

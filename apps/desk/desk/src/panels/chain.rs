@@ -1,12 +1,14 @@
-//! The option-chain widget: the made-up chain on one of its expiries,
-//! repriced on every tick, as a table, an IV smile or a Greeks heatmap.
+//! The option-chain widget: the chain on one of its expiries, repriced on
+//! every tick, as a table, an IV smile or a Greeks heatmap. The desk has no
+//! broker price feed yet, so the widget shows its empty state until the
+//! market has prices.
 //!
 //! The figures come from [`crate::chain_view`]: the core's Black-76 on the
 //! synthetic future from put-call parity. A click on a call's or a put's
 //! price adds a leg to the basket the options tools share, bought or sold
-//! as the widget's toggle says; nothing here places an order. In Demo there
-//! is one underlying, so the chain reads the same on every link colour; its
-//! colour is kept for when there are more.
+//! as the widget's toggle says; nothing here places an order. There is one
+//! underlying, so the chain reads the same on every link colour; its colour
+//! is kept for when there are more.
 
 use std::rc::Rc;
 
@@ -223,10 +225,15 @@ impl ChainPanel {
         cx: &mut Context<'_, Self>,
     ) -> Self {
         let settings = ChainSettings::saved(saved);
-        let feed = &h.market.read(cx).feed;
-        let expiries = feed.expiries();
-        let expiry = expiries[settings.expiry.min(expiries.len() - 1)];
-        let view = chain_view::build(feed, expiry, settings.each_side);
+        let (expiries, view) = match h.market.read(cx).feed.as_ref() {
+            Some(feed) => {
+                let expiries = feed.expiries();
+                let expiry = expiries[settings.expiry.min(expiries.len() - 1)];
+                let view = chain_view::build(feed, expiry, settings.each_side);
+                (expiries, view)
+            }
+            None => (Vec::new(), ChainView::empty(crate::top_bar::now())),
+        };
         let on_tick = cx.observe(&h.market, |this: &mut Self, _, cx| this.rebuild(cx));
         let on_look = cx.observe(&h.appearance, |_, _, cx| cx.notify());
         Self {
@@ -246,10 +253,15 @@ impl ChainPanel {
     }
 
     fn rebuild(&mut self, cx: &mut Context<'_, Self>) {
-        let feed = &self.h.market.read(cx).feed;
+        let Some(feed) = self.h.market.read(cx).feed.as_ref() else {
+            return;
+        };
         // The expiries roll when one passes.
         self.expiries = feed.expiries();
-        let i = self.settings.expiry.min(self.expiries.len() - 1);
+        let i = self
+            .settings
+            .expiry
+            .min(self.expiries.len().saturating_sub(1));
         self.view = chain_view::build(feed, self.expiries[i], self.settings.each_side);
         cx.notify();
     }
@@ -690,7 +702,12 @@ impl BasePanel for ChainPanel {
 }
 impl Panel for ChainPanel {
     fn title(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        super::title(title(self.view.expiry), self.link, &self.h.appearance, cx)
+        let text = if self.h.market.read(cx).feed.is_some() {
+            title(self.view.expiry)
+        } else {
+            glossary::OPTION_CHAIN.to_owned()
+        };
+        super::title(text, self.link, &self.h.appearance, cx)
     }
     fn tab_name(&self, _: &App) -> Option<SharedString> {
         Some(glossary::OPTION_CHAIN.into())
@@ -708,7 +725,11 @@ impl Panel for ChainPanel {
     }
 }
 impl ChainPanel {
-    fn render_demo(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+    fn render_market(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> impl IntoElement {
         let atm_iv = self.view.atm_iv().map_or_else(
             || desk::NO_IV.to_owned(),
             |v| chain_view::iv_text(Iv::Value(v)),
@@ -746,18 +767,27 @@ impl ChainPanel {
 
 impl Render for ChainPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        if self.h.market.read(cx).feed.is_none() {
+            return super::empty_state(desk::NO_MARKET_DATA, desk::NO_MARKET_DATA_DETAIL, cx)
+                .into_any_element();
+        }
         let practice = self.h.practice.read(cx).in_practice();
         if practice {
             return v_flex()
                 .size_full()
                 .child(crate::practice_view::banner(
-                    flinttrade_view::words::practice::DEMO_ONLY,
+                    flinttrade_view::words::practice::NOT_SENT_BANNER,
                     cx,
                 ))
-                .child(div().flex_1().min_h_0().child(self.render_demo(window, cx)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(self.render_market(window, cx)),
+                )
                 .into_any_element();
         }
-        self.render_demo(window, cx).into_any_element()
+        self.render_market(window, cx).into_any_element()
     }
 }
 
@@ -791,7 +821,7 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn the_screen_gets_every_strike_and_figure_the_table_showed() {
-        let feed = crate::feed::Feed::new(
+        let feed = crate::feed::Feed::test_market(
             5,
             Date::from_calendar_date(2026, Month::December, 14).expect("date"),
         );

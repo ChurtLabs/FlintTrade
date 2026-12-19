@@ -1,8 +1,10 @@
-//! The watchlists widget: the desk's watchlists of Demo symbols as tabs,
-//! each row with its last price, change and change %. A fixed list is
-//! edited here (add, remove and move symbols; add, rename and remove
-//! lists); a scan view lists the made-up symbols that match a saved scan
-//! now, worked out with the core's scan conditions on the made-up candles.
+//! The watchlists widget: the desk's watchlists as tabs, each row with its
+//! last price, change and change %. A fixed list is edited here (add,
+//! remove and move symbols; add, rename and remove lists); a scan view
+//! lists the symbols that match a saved scan now, worked out with the
+//! core's scan conditions on the market's candles. The desk has no broker
+//! price feed yet, so the widget shows its empty state until the market has
+//! prices.
 //!
 //! Clicking a row shows its symbol on the widget's link colour. The
 //! watchlists themselves live in the [`WatchStore`] every widget shares,
@@ -244,7 +246,9 @@ impl WatchlistsPanel {
                 let Some(scan) = self.h.watch.read(cx).lists.scan(scan).cloned() else {
                     return Vec::new();
                 };
-                let feed = &self.h.market.read(cx).feed;
+                let Some(feed) = self.h.market.read(cx).feed.as_ref() else {
+                    return Vec::new();
+                };
                 self.scans
                     .matches(&scan, feed)
                     .iter()
@@ -353,10 +357,16 @@ impl WatchlistsPanel {
             .child(menu)
     }
 
-    /// The Add symbol button and its menu: the future, the made-up stocks
-    /// and options around the money, those on the list already greyed.
+    /// The Add symbol button and its menu: the future, the stocks and
+    /// options around the money, those on the list already greyed.
     fn add_symbol(&self, list: &Watchlist, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let atm = self.h.market.read(cx).feed.atm_strike;
+        let atm = self
+            .h
+            .market
+            .read(cx)
+            .feed
+            .as_ref()
+            .map_or(0.0, |feed| feed.atm_strike);
         let listed = list.items.clone();
         let full = list.items.len() >= watchlist::MAX_ITEMS;
         let this = cx.entity().downgrade();
@@ -456,6 +466,10 @@ fn num(text: String, width: f32, numbers: &SharedString) -> Div {
 impl Render for WatchlistsPanel {
     #[allow(clippy::too_many_lines)]
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        if self.h.market.read(cx).feed.is_none() {
+            return super::empty_state(desk::NO_MARKET_DATA, desk::NO_MARKET_DATA_DETAIL, cx)
+                .into_any_element();
+        }
         let theme = cx.theme().clone();
         let colours = self.h.appearance.read(cx).chart_colours();
         let numbers = numbers_family(cx);
@@ -518,11 +532,13 @@ impl Render for WatchlistsPanel {
                 )
                 .into_any_element()
         } else {
-            let feed = &self.h.market.read(cx).feed;
-            let quotes: Vec<_> = symbols
-                .iter()
-                .map(|&i| (i, quotes::quote(feed, i)))
-                .collect();
+            let quotes: Vec<_> = match self.h.market.read(cx).feed.as_ref() {
+                Some(feed) => symbols
+                    .iter()
+                    .map(|&i| (i, quotes::quote(feed, i)))
+                    .collect(),
+                None => Vec::new(),
+            };
             let header = h_flex()
                 .px_2()
                 .py_1()
@@ -661,15 +677,6 @@ impl Render for WatchlistsPanel {
             .child(tabs)
             .child(bar)
             .child(body)
-            .child(
-                div()
-                    .flex_none()
-                    .px_2()
-                    .py_1()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(desk::MADE_UP_STOCKS_NOTE),
-            )
             .into_any_element()
     }
 }

@@ -22,7 +22,7 @@ use flinttrade_view::{
     words::{self, desk, settings as w, top_bar},
 };
 
-use crate::{demo, gpu::GpuCheck, order_gate, safety_view::SafetyView, settings, video, watchlist};
+use crate::{gpu::GpuCheck, order_gate, safety_view::SafetyView, settings, video, watchlist};
 
 /// The release this desk was built from, as the repository's `VERSION`
 /// file says it, without its leading `v`.
@@ -105,7 +105,7 @@ pub enum Section {
     Sounds,
     /// What closing the window does.
     Window,
-    /// The Demo order gate's limits and the engine's risk limits.
+    /// The desk order gate's limits and the engine's risk limits.
     Risk,
     /// Practice capital and data (the engine's).
     Practice,
@@ -304,7 +304,8 @@ pub struct Profile {
 }
 
 impl Profile {
-    /// The line under the name in the profile menu: `Demo · Live locked`.
+    /// The line under the name in the profile menu: `Practice · Live
+    /// locked`.
     #[must_use]
     pub fn status_line(&self) -> String {
         format!("{} · {}", self.mode, self.live_lock)
@@ -332,23 +333,17 @@ pub fn initial(name: &str) -> String {
         .map_or_else(|| initial(w::DEFAULT_NAME), |c| c.to_uppercase().collect())
 }
 
-/// The profile for the saved settings `prefs` on this Demo-only desk.
-/// The Live lock is always shut: nothing on this desk can open it.
+/// The profile for the saved settings `prefs` with `mode` in effect, or
+/// none. Live stays locked in every mode until the order path moves: the
+/// Live lock is always shut, and nothing on this desk can open it.
 #[must_use]
-pub fn profile(prefs: &settings::Prefs) -> Profile {
-    profile_in(prefs, demo::MODE)
-}
-
-/// The profile in `mode`. Live stays locked in every mode until the order
-/// path moves (Phase 9).
-#[must_use]
-pub fn profile_in(prefs: &settings::Prefs, mode: Mode) -> Profile {
+pub fn profile(prefs: &settings::Prefs, mode: Option<Mode>) -> Profile {
     let name = shown_name(&prefs.display_name);
     Profile {
         initial: initial(&name),
         name,
-        mode: words::mode(mode),
-        mode_detail: words::mode_detail(mode),
+        mode: mode.map_or(top_bar::NO_MODE, words::mode),
+        mode_detail: mode.map_or(top_bar::NO_MODE_DETAIL, words::mode_detail),
         live_locked: true,
         live_lock: top_bar::LIVE_LOCKED,
     }
@@ -378,9 +373,9 @@ pub fn edit_name(prefs: &settings::Prefs, typed: &str) -> NameEdit {
     }
 }
 
-/// The Demo order gate's fixed limits, as the Risk section lists them.
+/// The desk order gate's fixed limits, as the Risk section lists them.
 #[must_use]
-pub fn demo_limits() -> Vec<Row> {
+pub fn desk_limits() -> Vec<Row> {
     vec![
         Row {
             label: w::LOTS_PER_ORDER,
@@ -519,17 +514,19 @@ mod tests {
     }
 
     #[::core::prelude::v1::test]
-    fn the_profile_is_demo_with_live_locked() {
-        let profile = profile(&Prefs::default());
+    fn the_profile_reads_no_mode_with_live_locked() {
+        let profile = profile(&Prefs::default(), None);
         assert_eq!(profile.name, w::DEFAULT_NAME);
         assert_eq!(profile.initial, "T");
-        assert_eq!(profile.mode, "Demo");
+        assert_eq!(profile.mode, top_bar::NO_MODE);
         assert!(profile.live_locked);
         assert_eq!(profile.live_lock, top_bar::LIVE_LOCKED);
-        assert_eq!(profile.status_line(), "Demo · Live locked");
+        assert_eq!(profile.status_line(), "No mode · Live locked");
+        let practice = super::profile(&Prefs::default(), Some(Mode::Practice));
+        assert_eq!(practice.status_line(), "Practice · Live locked");
         // Live stays locked whatever the mode reads.
         for &mode in Mode::ALL {
-            let p = profile_in(&Prefs::default(), mode);
+            let p = super::profile(&Prefs::default(), Some(mode));
             assert!(p.live_locked);
             assert_eq!(p.live_lock, top_bar::LIVE_LOCKED);
         }
@@ -537,8 +534,8 @@ mod tests {
             display_name: "kavya s".into(),
             ..Prefs::default()
         };
-        assert_eq!(super::profile(&named).name, "kavya s");
-        assert_eq!(super::profile(&named).initial, "K");
+        assert_eq!(super::profile(&named, None).name, "kavya s");
+        assert_eq!(super::profile(&named, None).initial, "K");
     }
 
     #[::core::prelude::v1::test]
@@ -579,12 +576,12 @@ mod tests {
             panic!("cleared");
         };
         assert_eq!(cleared.display_name, "");
-        assert_eq!(super::profile(&cleared).name, w::DEFAULT_NAME);
+        assert_eq!(super::profile(&cleared, None).name, w::DEFAULT_NAME);
     }
 
     #[::core::prelude::v1::test]
-    fn demo_limits_read_as_the_gate_enforces_them() {
-        let rows = demo_limits();
+    fn desk_limits_read_as_the_gate_enforces_them() {
+        let rows = desk_limits();
         assert_eq!(rows[0].label, w::LOTS_PER_ORDER);
         assert_eq!(rows[0].value, "1 to 500");
         assert_eq!(rows[1].label, w::BREAKER_LOSS);

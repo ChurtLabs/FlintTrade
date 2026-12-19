@@ -1,4 +1,4 @@
-//! What the depth widget shows: the made-up five-level book of the linked
+//! What the depth widget shows: the five-level book of the linked
 //! instrument ([`crate::depth`]) and its day's figures, in words with
 //! `flinttrade-view`. Nothing here draws.
 
@@ -178,7 +178,7 @@ mod tests {
     use time::{Date, Month};
 
     fn feed() -> Feed {
-        let mut feed = Feed::new(
+        let mut feed = Feed::test_market(
             6,
             Date::from_calendar_date(2026, Month::December, 14).expect("date"),
         );
@@ -194,7 +194,7 @@ mod tests {
         let feed = feed();
         let series = feed.series();
         let view = build(&feed, Instrument::Future, &series);
-        assert_eq!(view.name, "NIFTY FUT (made-up)");
+        assert_eq!(view.name, "NIFTY FUT");
         assert!(view.ltp.starts_with('₹'));
         assert_eq!(view.rows.len(), LEVELS);
         let book = depth::book(feed.book_seed(), Instrument::Future, feed.ltp, feed.seconds);
@@ -241,7 +241,7 @@ mod tests {
         };
         let series = feed.series_for(call, &mut OptionCandles::default());
         let view = build(&feed, call, &series);
-        assert!(view.name.ends_with("CE (made-up)"));
+        assert!(view.name.ends_with(" CE"));
         let future = build(&feed, Instrument::Future, &feed.series());
         assert_ne!(view.rows, future.rows);
         // Quantities are in units, whole lots.

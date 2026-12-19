@@ -1,23 +1,33 @@
-//! Made-up open interest for the Demo chain.
+//! Test data: open interest for the test market's chain
+//! ([`crate::feed::Feed::test_market`]). The shipped desk builds none.
 //!
 //! Nothing here comes from an exchange. Each expiry starts with a seeded
-//! profile around the made-up future: calls built up above it and puts
+//! profile around the test future: calls built up above it and puts
 //! below, more at round strikes. Through the session the figures drift as
 //! writers add out-of-the-money contracts and in-the-money ones are closed,
 //! with seeded noise, every few market seconds. The figures are in
-//! contracts, and the Demo market says so ([`OI_UNIT`]), so the core's GEX
+//! contracts, and the test market says so ([`OI_UNIT`]), so the core's GEX
 //! and max pain have a unit to work with.
 //!
 //! A snapshot is kept at the session's open and every
 //! [`SNAPSHOT_SECONDS`] after, for the change in open interest through the
 //! day.
 
+// Only the test market builds a book, so outside the tests it is unused.
+#![cfg_attr(
+    not(test),
+    allow(
+        dead_code,
+        reason = "only the tests build a market until a price feed exists"
+    )
+)]
+
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::options::oi::{OiUnit, OpenInterest};
 
 use crate::feed::{Rng, STRIKE_STEP};
 
-/// The unit the made-up open interest is in: contracts (lots).
+/// The unit the open interest is in: contracts (lots).
 pub const OI_UNIT: OiUnit = OiUnit::Contracts;
 /// Market seconds between snapshots: 15 minutes.
 pub const SNAPSHOT_SECONDS: u64 = 900;
@@ -30,7 +40,7 @@ const FLOOR: f64 = 50.0;
 /// Steps in a session, for spreading the day's drift.
 const STEPS_PER_SESSION: f64 = (crate::feed::SESSION_SECONDS / STEP_SECONDS) as f64;
 /// Kept apart from the price walk's numbers, so adding open interest did
-/// not change the made-up prices.
+/// not change the test prices.
 const STREAM: u64 = 0x9E37_79B9_7F4A_7C15;
 
 /// One strike's open interest and the day's traded contracts.
@@ -77,7 +87,7 @@ pub struct Snapshot {
     pub strikes: Vec<StrikeOi>,
 }
 
-/// The made-up open interest of the chain.
+/// The open interest of the test chain.
 #[derive(Clone, Debug)]
 pub struct OiBook {
     rng: Rng,

@@ -50,7 +50,7 @@ impl SettingsView {
     }
 
     /// Reads the engine every [`POLL`] while System is shown, and stops when
-    /// another section is. Demo never waits on it.
+    /// another section is.
     pub(super) fn sync_system_poll(&mut self, cx: &mut Context<'_, Self>) {
         let showing = self.section(cx) == Section::System;
         if !showing {

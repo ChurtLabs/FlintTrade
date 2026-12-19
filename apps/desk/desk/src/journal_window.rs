@@ -12,8 +12,8 @@
 //!   moment after typing stops, as the React tool saves it.
 //!
 //! The note is the only thing this window writes, and it is not an order:
-//! nothing here sends, changes or cancels an order. Without a session (Demo,
-//! signed out, engine not running) the window says so in plain words and
+//! nothing here sends, changes or cancels an order. Without a session
+//! (signed out, engine not running) the window says so in plain words and
 //! shows no fill at all; it never makes one up.
 //!
 //! Every figure and word comes from [`flinttrade_view::journal`].
@@ -52,7 +52,7 @@ use crate::{
         client::{LinkError, Part},
         now_ist,
     },
-    logbook, positions_view,
+    logbook, pnl_words,
     settings_panel::Section,
     shortcuts::{CloseJournal, JOURNAL_CONTEXT},
 };
@@ -1170,7 +1170,7 @@ fn performance(p: &Performance, desk: &Entity<Desk>, cx: &App) -> AnyElement {
         "journal-equity",
         Body::Lines(vec![Line::new(values, ink)]),
         slots,
-        Rc::new(|v| positions_view::pnl_axis(decimal(v))),
+        Rc::new(|v| pnl_words::pnl_axis(decimal(v))),
         colours,
     )
     .levels(vec![Mark {

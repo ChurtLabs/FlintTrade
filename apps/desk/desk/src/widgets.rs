@@ -58,7 +58,7 @@ pub enum WidgetKind {
     Payoff,
     /// Option strategies built around the money.
     StrategyBuilder,
-    /// The Demo account's P&L for the day.
+    /// The day's P&L, which needs a broker price feed.
     PnlDashboard,
 }
 

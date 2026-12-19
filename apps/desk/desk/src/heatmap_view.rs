@@ -185,7 +185,7 @@ pub fn mix(from: Rgba, to: Rgba, percent: u8) -> Rgba {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Source {
-    /// The Demo market: the made-up future and the made-up stocks. The
+    /// Every symbol in the market: the future and the stocks. The
     /// default.
     #[default]
     Market,
@@ -229,7 +229,7 @@ pub fn tiles(feed: &Feed, instruments: &[Instrument]) -> Vec<Tile> {
         .collect()
 }
 
-/// The Demo market's symbols, as the heatmap lists them.
+/// Every symbol in the market, as the heatmap lists them.
 #[must_use]
 pub fn market() -> Vec<Instrument> {
     std::iter::once(Instrument::Future)
@@ -357,7 +357,7 @@ mod tests {
     #[test]
     fn the_market_tiles_follow_the_quotes() {
         let monday = Date::from_calendar_date(2026, Month::December, 14).expect("date");
-        let mut feed = Feed::new(5, monday);
+        let mut feed = Feed::test_market(5, monday);
         for _ in 0..600 {
             feed.step();
         }

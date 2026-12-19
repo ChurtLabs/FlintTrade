@@ -8,12 +8,12 @@
 //! is kept in memory for this run of the desk, as the design reference
 //! keeps it for a visit; it is not saved.
 //!
-//! Placing the basket turns every leg into a Demo order for
-//! [`crate::order_gate::submit`], one order per leg. The Demo account
-//! trades only the expiry that trades now (its options carry no expiry of
-//! their own), so a basket with a leg on a later expiry, or a leg that
-//! would carry more lots than one order may, is refused whole before any
-//! leg is sent.
+//! Placing the basket turns every leg into an order for
+//! [`crate::order_gate::submit`], one order per leg; the gate sends none
+//! yet. Only the expiry that trades now trades (the desk's options carry no
+//! expiry of their own), so a basket with a leg on a later expiry, or a leg
+//! that would carry more lots than one order may, is refused whole before
+//! any leg is sent.
 
 use flinttrade_core::codes::Side;
 use flinttrade_core::ist::IstDateTime;
@@ -23,7 +23,7 @@ use gpui_kit::*;
 
 use crate::feed::STRIKE_STEP;
 use crate::instrument::Instrument;
-use crate::order_gate::{self, DemoOrder, Intent, Source};
+use crate::order_gate::{self, DeskOrder, Intent, Source};
 pub use crate::order_gate::{MAX_LOTS, MIN_LOTS};
 
 /// The most legs a basket holds.
@@ -51,7 +51,7 @@ pub struct BasketLeg {
 }
 
 impl BasketLeg {
-    /// The instrument this leg trades on the Demo account.
+    /// The instrument this leg trades.
     #[must_use]
     pub const fn instrument(&self) -> Instrument {
         match self.kind.option_kind() {
@@ -90,7 +90,7 @@ pub struct NewLeg {
 pub enum BasketRefusal {
     /// There is nothing in it.
     Empty,
-    /// A leg is on an expiry the Demo account does not trade.
+    /// A leg is on an expiry the desk does not trade.
     LaterExpiry,
     /// A leg's lots times the multiplier are more than one order may carry.
     TooManyLots,
@@ -243,15 +243,14 @@ impl Basket {
         leg.lots.saturating_mul(self.multiplier)
     }
 
-    /// The Demo orders that place the basket, one per leg, in the order
-    /// they were added, when the account trades `tradable` (the expiry that
-    /// trades now). The whole basket is refused when a leg is on another
+    /// The orders that place the basket, one per leg, in the order they
+    /// were added, when `tradable` is the expiry that trades now. The whole basket is refused when a leg is on another
     /// expiry or would carry more lots than one order may.
     ///
     /// # Errors
     ///
     /// The [`BasketRefusal`] that says why nothing is sent.
-    pub fn orders(&self, tradable: IstDateTime) -> Result<Vec<DemoOrder>, BasketRefusal> {
+    pub fn orders(&self, tradable: IstDateTime) -> Result<Vec<DeskOrder>, BasketRefusal> {
         if self.legs.is_empty() {
             return Err(BasketRefusal::Empty);
         }
@@ -275,7 +274,7 @@ impl Basket {
             .legs
             .iter()
             .map(|l| {
-                DemoOrder::new(
+                DeskOrder::new(
                     Intent::Trade {
                         instrument: l.instrument(),
                         side: l.side,
@@ -454,7 +453,7 @@ mod tests {
     }
 
     #[::core::prelude::v1::test]
-    fn placing_makes_one_demo_order_per_leg_or_refuses_the_whole_basket() {
+    fn placing_sends_one_order_per_leg_or_refuses_the_whole_basket() {
         let now = expiry(15);
         let mut b = Basket::default();
         assert_eq!(b.orders(now), Err(BasketRefusal::Empty));
@@ -491,12 +490,8 @@ mod tests {
                 },
             ]
         );
-        // Every order is a Demo button order.
-        assert!(
-            orders
-                .iter()
-                .all(|o| o.mode == crate::demo::MODE && o.source == Source::Button)
-        );
+        // Every order is a button order.
+        assert!(orders.iter().all(|o| o.source == Source::Button));
         // A leg on a later expiry refuses the whole basket.
         let mut later = b.clone();
         later.add(NewLeg {

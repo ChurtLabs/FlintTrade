@@ -77,7 +77,13 @@ impl StrategyPanel {
     }
 
     fn rebuild(&mut self, cx: &mut Context<'_, Self>) {
-        let feed = &self.h.market.read(cx).feed;
+        let Some(feed) = self.h.market.read(cx).feed.as_ref() else {
+            self.expiries.clear();
+            self.legs.clear();
+            self.view = None;
+            cx.notify();
+            return;
+        };
         let s = self.settings;
         self.expiries = feed.expiries();
         let expiry = self.expiries[s.expiry.min(self.expiries.len() - 1)];
@@ -270,6 +276,10 @@ impl Panel for StrategyPanel {
 }
 impl Render for StrategyPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        if self.h.market.read(cx).feed.is_none() {
+            return super::empty_state(desk::NO_MARKET_DATA, desk::NO_MARKET_DATA_DETAIL, cx)
+                .into_any_element();
+        }
         let theme = cx.theme().clone();
         let colours = self.h.appearance.read(cx).chart_colours();
         let legs = h_flex()
@@ -331,6 +341,7 @@ impl Render for StrategyPanel {
                 );
         }
         body.child(super::foot_note(desk::STRATEGY_DETAIL, cx))
+            .into_any_element()
     }
 }
 
