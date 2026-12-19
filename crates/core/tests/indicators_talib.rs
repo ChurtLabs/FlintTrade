@@ -105,13 +105,9 @@ fn ema(values: &[f64], period: usize) -> Vec<f64> {
 /// MACD from TA-Lib's EMA: TA-Lib's own MACD seeds the fast EMA on the bars
 /// ending at the slow EMA's first value, FlintTrade's on its own first bars.
 fn macd(d: &Ohlcv, period: usize) -> [Vec<f64>; 3] {
-    let n = d.close.len();
     let (fast, slow) = (ema(&d.close, period), ema(&d.close, 2 * period));
     let line: Vec<f64> = fast.iter().zip(&slow).map(|(f, s)| f - s).collect();
-    let mut signal = vec![f64::NAN; n];
-    if let Some(start) = line.iter().position(|v| !v.is_nan()) {
-        signal[start..].copy_from_slice(&ema(&line[start..], 9));
-    }
+    let signal = ema_from_first(&line, 9);
     let histogram = line.iter().zip(&signal).map(|(l, s)| l - s).collect();
     [line, signal, histogram]
 }
@@ -212,6 +208,12 @@ fn cases() -> Vec<Case> {
             });
             o
         }),
+        // TA-Lib's TRIX is the percentage change of a triple EMA of the
+        // close, FlintTrade's the change of a triple EMA of the log close
+        // times 10,000 (RUST.md, signed-off differences). TA-Lib's TRIX runs
+        // here on the log close, and its percentage is turned back into the
+        // change with TA-Lib's own triple EMA.
+        close("trix", trix),
         close("linreg", |d, p| {
             let [o] = talib(d.close.len(), |e, [o]| {
                 Core::new().linearreg(0, e, &d.close, p as i32, o)
@@ -470,6 +472,30 @@ fn cases() -> Vec<Case> {
             rule: Rule::All,
         },
     ]
+}
+
+/// TA-Lib's EMA of `values`, from its first value on, NaN before it.
+fn ema_from_first(values: &[f64], period: usize) -> Vec<f64> {
+    let mut out = vec![f64::NAN; values.len()];
+    if let Some(start) = values.iter().position(|v| !v.is_nan()) {
+        out[start..].copy_from_slice(&ema(&values[start..], period));
+    }
+    out
+}
+
+fn trix(d: &Ohlcv, p: usize) -> Vec<f64> {
+    let logs: Vec<f64> = d.close.iter().map(|c| c.ln()).collect();
+    let [percent] = talib(logs.len(), |e, [o]| {
+        Core::new().trix(0, e, &logs, p as i32, o)
+    });
+    let triple = ema_from_first(&ema_from_first(&ema(&logs, p), p), p);
+    let mut out = vec![f64::NAN; logs.len()];
+    for i in 1..logs.len() {
+        if !percent[i].is_nan() {
+            out[i] = percent[i] / 100.0 * triple[i - 1] * 10_000.0;
+        }
+    }
+    out
 }
 
 fn bbands(d: &Ohlcv, p: usize) -> [Vec<f64>; 3] {
