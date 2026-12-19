@@ -1860,3 +1860,60 @@ fn reads_the_one_time_feed_address() {
         assert_eq!((status, refusal.error.as_str()), (409, code), "{name}");
     }
 }
+
+/// The Upstox instrument keys for the desk's live prices, as the engine's
+/// route answered them in
+/// `packages/core/core/tests/test_native_feed_instruments.py`, which checks
+/// the route against these same files.
+#[test]
+fn reads_the_feed_instruments() {
+    use flinttrade_view::engine::{AccountReadRefusal, FeedInstruments, route};
+    use time::{Date, Month};
+
+    assert_eq!(
+        route::feed_instruments("upstox", "main", "NIFTY"),
+        "/api/v1/native/accounts/upstox/main/feed-instruments?underlying=NIFTY"
+    );
+
+    let (status, answer) = round_trip::<Answer<FeedInstruments>>("feed_instruments");
+    assert_eq!((status, answer.status.as_str()), (200, "ok"));
+    let book = answer.data;
+    assert_eq!(book.underlying, "NIFTY");
+    assert_eq!(book.index.instrument_key, "NSE_INDEX|Nifty 50");
+    assert_eq!(book.future.instrument_key, "NSE_FO|49229");
+    assert_eq!(
+        book.future.expiry,
+        Date::from_calendar_date(2026, Month::December, 29).expect("day")
+    );
+    assert_eq!(
+        book.options.expiry,
+        Date::from_calendar_date(2026, Month::December, 22).expect("day")
+    );
+    let strikes: Vec<(Option<u32>, &str, &str)> = book
+        .options
+        .contracts
+        .iter()
+        .map(|c| {
+            (
+                c.strike_rupees(),
+                c.kind.as_str(),
+                c.instrument_key.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        strikes,
+        [
+            (Some(25_950), "CE", "NSE_FO|50110"),
+            (Some(25_950), "PE", "NSE_FO|50111"),
+            (Some(26_000), "CE", "NSE_FO|50112"),
+            (Some(26_000), "PE", "NSE_FO|50113"),
+        ]
+    );
+
+    let (status, refusal) = round_trip::<AccountReadRefusal>("feed_instruments_invalid");
+    assert_eq!(
+        (status, refusal.error.as_str()),
+        (400, "account_read_invalid")
+    );
+}
