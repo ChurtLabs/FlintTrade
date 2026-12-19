@@ -26,6 +26,9 @@
 //! [`AccountStatusPage`], [`RateLimits`]) carry no credential: the catalogue
 //! names the fields each login method asks for, and those are not read
 //! here at all, nor are its setup notes for broker MCP servers.
+//! [`FeedAddress`] is the one exception that carries something secret: the
+//! one-time Upstox market-feed address, whose code is used once; it never
+//! carries the account's access token.
 //!
 //! The automation routes ([`StrategyList`], [`StrategyLog`],
 //! [`RunnerList`], [`JobList`], [`ScanAlertList`]) are read only: what was
@@ -97,6 +100,12 @@ pub mod route {
     /// state. Never a credential. Needs a session; answers 503 when the
     /// vault is not open.
     pub const BROKER_ACCOUNTS: &str = "/api/v1/native/accounts";
+    /// The last part of a broker account's one-time market-feed address
+    /// route: the Upstox feed address the desk opens itself. Needs an
+    /// operator session with `admin.accounts.read`; answers the address and
+    /// how soon to use it, never a credential, and refuses other brokers
+    /// and a signed-out account. See [`feed_authorize`].
+    pub const FEED_AUTHORIZE: &str = "feed-authorize";
     /// Each broker account's sign-in state and the counts over them, as
     /// the Accounts screen read it. Needs a session.
     pub const ACCOUNT_STATUS: &str = "/api/v1/accounts/status";
@@ -254,6 +263,17 @@ pub mod route {
         format!("{JOURNAL_NOTE}{}", iso_date(day))
     }
 
+    /// [`FEED_AUTHORIZE`] for one broker account, by its adapter and
+    /// account ids.
+    #[must_use]
+    pub fn feed_authorize(adapter: &str, account: &str) -> String {
+        format!(
+            "{BROKER_ACCOUNTS}/{}/{}/{FEED_AUTHORIZE}",
+            query_text(adapter),
+            query_text(account)
+        )
+    }
+
     /// `2026-12-16`.
     #[must_use]
     pub fn iso_date(day: time::Date) -> String {
@@ -303,6 +323,54 @@ pub struct Refusal {
     /// A stable code, on the few refusals that carry one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
+}
+
+/// A broker account read's refusal: `{"error": "account_read_..."}`, a
+/// stable code. A client words the refusal from the code and the HTTP
+/// status.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountReadRefusal {
+    /// `account_read_unauthorised`, `account_read_invalid`,
+    /// `account_read_unsupported` or `account_read_unavailable`.
+    pub error: String,
+}
+
+/// [`route::feed_authorize`]'s answer, inside an [`Answer`] whose status is
+/// `ok`: the one-time Upstox market-feed address.
+///
+/// The address carries a one-time code, so it is used once, at once, and
+/// never written to a file or a log: `Debug` shows only its scheme and host.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FeedAddress {
+    /// The `wss://` address to open.
+    pub authorized_redirect_uri: String,
+    /// How many seconds the engine gives the desk to open it; after that the
+    /// desk asks for a fresh one. FlintTrade's own bound: Upstox publishes
+    /// no lifetime for the address, only that it is single use.
+    pub expires_hint_seconds: u32,
+}
+
+impl FeedAddress {
+    /// The scheme and host, with no path or query: what may be shown or
+    /// logged.
+    #[must_use]
+    pub fn host(&self) -> &str {
+        let uri = self.authorized_redirect_uri.as_str();
+        let after_scheme = uri.find("://").map_or(0, |at| at + 3);
+        let end = uri[after_scheme..]
+            .find(['/', '?', '#'])
+            .map_or(uri.len(), |at| after_scheme + at);
+        &uri[..end]
+    }
+}
+
+impl std::fmt::Debug for FeedAddress {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FeedAddress")
+            .field("host", &self.host())
+            .field("expires_hint_seconds", &self.expires_hint_seconds)
+            .finish_non_exhaustive()
+    }
 }
 
 /// [`route::ALIVE`]'s answer.

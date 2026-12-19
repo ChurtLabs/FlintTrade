@@ -1824,3 +1824,39 @@ fn evaluation_lists_read_as_the_desk_shows_them() {
         Some((e::EXPIRES, e::RAN_OUT, Tone::Warn))
     );
 }
+
+/// The one-time Upstox feed address, as the engine's route answered it in
+/// `packages/core/core/tests/test_native_feed_authorize.py`, which checks the
+/// route against these same files.
+#[test]
+fn reads_the_one_time_feed_address() {
+    use flinttrade_view::engine::{AccountReadRefusal, FeedAddress, route};
+
+    assert_eq!(
+        route::feed_authorize("upstox", "main"),
+        "/api/v1/native/accounts/upstox/main/feed-authorize"
+    );
+    assert_eq!(
+        route::feed_authorize("upstox", "my account"),
+        "/api/v1/native/accounts/upstox/my%20account/feed-authorize"
+    );
+
+    let (status, answer) = round_trip::<Answer<FeedAddress>>("feed_authorize");
+    assert_eq!((status, answer.status.as_str()), (200, "ok"));
+    let address = answer.data;
+    assert!(address.authorized_redirect_uri.starts_with("wss://"));
+    assert_eq!(address.expires_hint_seconds, 30);
+    assert_eq!(address.host(), "wss://feed.example.invalid");
+    // The one-time code never reaches a log line.
+    let debug = format!("{address:?}");
+    assert!(!debug.contains("synthetic-one-time-code"), "{debug}");
+    assert!(debug.contains("feed.example.invalid"), "{debug}");
+
+    for (name, code) in [
+        ("feed_authorize_unsupported", "account_read_unsupported"),
+        ("feed_authorize_signed_out", "account_read_unavailable"),
+    ] {
+        let (status, refusal) = round_trip::<AccountReadRefusal>(name);
+        assert_eq!((status, refusal.error.as_str()), (409, code), "{name}");
+    }
+}

@@ -1,0 +1,73 @@
+"""BrokerRouter's market-feed address read: the ACL gate first, then the adapter."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any
+
+import pytest
+
+from flinttrade_core.exceptions import SafetyBypassError, UnsupportedCapabilityError
+from flinttrade_engine.request_context import RequestContext
+from flinttrade_gateway.brokers._base import Session
+from flinttrade_gateway.router import BrokerRouter
+
+pytestmark = pytest.mark.unit
+
+ADDRESS = "wss://feed.example.invalid/market-data-feeder/v3/feeds?code=synthetic"
+
+
+def _request_ctx(actor_id: str = "user-1") -> RequestContext:
+    return RequestContext(jti="jti-1", actor_type="human", actor_id=actor_id, mode="practice")
+
+
+class _Adapter:
+    broker_id = "upstox"
+
+    def __init__(self) -> None:
+        self.sessions: list[Any] = []
+
+    async def market_feed_authorize(self, session: Any) -> str:
+        self.sessions.append(session)
+        return ADDRESS
+
+
+def _provider(request_ctx: RequestContext, adapter_id: str, account_id: str) -> Session:
+    if request_ctx.actor_id != "user-1":
+        raise SafetyBypassError("actor is not authorised")
+    return Session(
+        access_token="tok",
+        expires_at=datetime.now(tz=timezone.utc).timestamp() + 3600,
+        account_id=account_id,
+        adapter_id=adapter_id,
+    )
+
+
+async def test_reads_the_address_through_the_acl_gate(*, backend_lease_factory) -> None:
+    adapter = _Adapter()
+    router = BrokerRouter({"upstox": adapter}, _provider, backend_lease_proof=backend_lease_factory())
+    address = await router.market_feed_authorize(_request_ctx(), adapter_id="upstox", account_id="main")
+    assert address == ADDRESS
+    assert [(s.adapter_id, s.account_id) for s in adapter.sessions] == [("upstox", "main")]
+
+    with pytest.raises(SafetyBypassError):
+        await router.market_feed_authorize(_request_ctx("other"), adapter_id="upstox", account_id="main")
+    assert len(adapter.sessions) == 1
+
+
+async def test_an_adapter_without_a_feed_is_refused_before_any_session(*, backend_lease_factory) -> None:
+    looked_up: list[str] = []
+
+    def provider(request_ctx: RequestContext, adapter_id: str, account_id: str) -> Session:
+        looked_up.append(adapter_id)
+        return _provider(request_ctx, adapter_id, account_id)
+
+    class _Bare:
+        broker_id = "dhan"
+
+    router = BrokerRouter({"dhan": _Bare()}, provider, backend_lease_proof=backend_lease_factory())
+    with pytest.raises(UnsupportedCapabilityError):
+        await router.market_feed_authorize(_request_ctx(), adapter_id="dhan", account_id="main")
+    with pytest.raises(UnsupportedCapabilityError):
+        await router.market_feed_authorize(_request_ctx(), adapter_id="nobody", account_id="main")
+    assert looked_up == []

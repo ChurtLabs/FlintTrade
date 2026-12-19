@@ -177,7 +177,7 @@ Prices stay `f64` here because they only ever become ratios for the model; nothi
 - **Candles.** `candle::CandleBuilder` makes one-minute OHLCV candles per instrument in IST from live quotes, only inside the venue's session on the trade date as `session::market_hours` gives it (special sessions included), open inclusive, close exclusive. Volume is what Upstox's cumulative day volume grew by; the first total of a day, a snapshot's included, is only the starting point. A minute with no trade has no candle.
 - **Subscriptions.** `subscribe::Subscriptions::plan` gives the unsubscribe, change-mode and subscribe requests that take a connection from the keys it holds to the keys wanted, in that order, as the JSON Upstox reads in a binary frame (the caller gives each `guid`). One connection holds at most 5000 `ltpc`, 3000 `option_greeks` or 2000 `full` keys when only one mode is in use, and 2000, 2000 and 1500 when more than one is; more is refused with a typed error. `full_d30` needs Upstox Plus and is refused.
 
-Nothing calls the crate yet; a later pull request wires the desk's quote widgets to it.
+The engine gives the desk the one-time feed address: `GET /api/v1/native/accounts/upstox/<account>/feed-authorize`, with an operator session holding `admin.accounts.read`, asks Upstox through the broker router (the account's ACL, the data rate limit) and answers only the address and a hint of how soon to use it, never the access token. Nothing calls the crate yet; a later pull request wires the desk's quote widgets to it.
 
 ## Rules
 

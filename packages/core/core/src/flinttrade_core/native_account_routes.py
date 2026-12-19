@@ -2857,6 +2857,97 @@ def _submit_live_positions_mtm(
         logger.error("Live position MTM submission failed closed (%s)", type(exc).__name__)
 
 
+# Brokers whose market feed the desk reads itself, given a one-time address.
+_FEED_AUTHORIZE_BROKERS = frozenset({"upstox"})
+# How soon the desk should open the address. Upstox's address is single use
+# and Upstox publishes no lifetime for it, so this is FlintTrade's own bound:
+# past it the desk asks for a fresh one rather than trying a stale one.
+FEED_AUTHORIZE_HINT_SECONDS = 30
+
+
+@native_accounts_bp.route("/accounts/<adapter_id>/<account_id>/feed-authorize", methods=["GET"])
+def native_feed_authorize(adapter_id: str, account_id: str) -> Any:
+    """One-time market-feed address for one signed-in account (a read).
+
+    Needs the operator's app session with ``admin.accounts.read``. The broker
+    router asks the adapter through the account's ACL and the data throttle.
+    The answer holds the address and a hint of how soon to use it, never the
+    access token, API key or secret, and is never cached. Errors carry only a
+    fixed code.
+    """
+    import asyncio  # noqa: PLC0415
+
+    from flinttrade_engine.request_context import RequestContext  # noqa: PLC0415
+
+    from .account_mutation_contracts import RegistrySessionUnavailable  # noqa: PLC0415
+    from .auth_routes import decode_token, require_operator_session, verify_operator_session_token  # noqa: PLC0415
+    from .auth_scopes import _session_token  # noqa: PLC0415
+    from .exceptions import SafetyBypassError  # noqa: PLC0415
+
+    def response(body: dict[str, Any], code: int) -> Any:
+        result = jsonify(body)
+        result.status_code = code
+        result.headers["Cache-Control"] = "no-store"
+        return result
+
+    auth_error = require_operator_session()
+    if auth_error is not None:
+        body, code = auth_error
+        body.status_code = code
+        body.headers["Cache-Control"] = "no-store"
+        return body
+    token = _session_token() or ""
+    try:
+        verified = verify_operator_session_token(token)
+        payload = decode_token(token)
+    except Exception:  # noqa: BLE001 - any failed check is the same refusal
+        return response({"error": "account_read_unauthorised"}, 403)
+    if "admin.accounts.read" not in verified.scopes:
+        return response({"error": "account_read_unauthorised"}, 403)
+    try:
+        selector = broker_selector_from_path(adapter_id, account_id)
+    except BrokerSelectorValidationError:
+        return response({"error": "account_read_invalid"}, 400)
+    if selector.adapter_id not in _FEED_AUTHORIZE_BROKERS:
+        return response({"error": "account_read_unsupported"}, 409)
+    router = current_app.config.get("BROKER_ROUTER")
+    authorize = getattr(router, "market_feed_authorize", None)
+    if not callable(authorize):
+        return response({"error": "account_read_unavailable"}, 409)
+    request_ctx = RequestContext(
+        payload["jti"],
+        "human",
+        payload["sub"],
+        payload["mode"],
+        selector=f"{selector.adapter_id}:{selector.account_id}",
+    )
+    try:
+        address = asyncio.run(
+            authorize(request_ctx, adapter_id=selector.adapter_id, account_id=selector.account_id)
+        )
+    except SafetyBypassError:
+        return response({"error": "account_read_unauthorised"}, 403)
+    except RegistrySessionUnavailable:
+        return response({"error": "account_read_unavailable"}, 409)
+    except Exception:  # noqa: BLE001 - never echo a broker error, which may quote the request
+        logger.warning(
+            "Feed address read failed for %s", selector_ref(selector.adapter_id, selector.account_id)
+        )
+        return response({"error": "account_read_unavailable"}, 409)
+    if type(address) is not str or not address.startswith("wss://"):
+        return response({"error": "account_read_unavailable"}, 409)
+    return response(
+        {
+            "status": "ok",
+            "data": {
+                "authorized_redirect_uri": address,
+                "expires_hint_seconds": FEED_AUTHORIZE_HINT_SECONDS,
+            },
+        },
+        200,
+    )
+
+
 @native_accounts_bp.route("/accounts/<adapter_id>/<account_id>/<kind>", methods=["GET"])
 def read_native_account(adapter_id: str, account_id: str, kind: str) -> Any:
     """Refuse broker HTTP reads before looking up account or provider authority.
