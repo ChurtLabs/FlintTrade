@@ -1,25 +1,23 @@
-//! Subscriptions: the requests that move a connection from the instruments
-//! it has to the instruments wanted.
+//! Upstox subscriptions: which mode each instrument is held in, and the
+//! requests that move a connection from the keys it holds to the keys
+//! wanted, within Upstox's per-connection limits.
 //!
-//! A request is JSON, sent as a binary WebSocket frame:
-//! `{"guid": "...", "method": "sub", "data": {"mode": "full",
-//! "instrumentKeys": ["NSE_FO|35000"]}}`. `method` is `sub`, `change_mode`
-//! or `unsub`; an `unsub` carries no mode. The caller gives each request's
-//! `guid`, so nothing here needs a clock or randomness.
-//!
-//! One connection holds at most, per mode: `ltpc` 5000 keys, `option_greeks`
-//! 3000 and `full` 2000 when it is the only mode in use; 2000, 2000 and 1500
-//! when more than one mode is in use. `full_d30` needs Upstox Plus and is
-//! refused.
+//! The official SDK (`upstox_client`) writes and sends each request and
+//! replays the held keys after a reconnect; this module decides what to
+//! ask for and refuses, before anything is sent, a plan one connection
+//! cannot hold. One connection holds at most, per mode: `ltpc` 5000 keys,
+//! `option_greeks` 3000 and `full` 2000 when it is the only mode in use;
+//! 2000, 2000 and 1500 when more than one mode is in use. `full_d30` needs
+//! Upstox Plus and is refused.
 
 use std::collections::BTreeMap;
 use std::fmt;
 
 use flinttrade_core::brokers::upstox::{from_upstox_instrument_key, to_upstox_instrument_key};
-use flinttrade_core::codes::Exchange;
-use serde::Serialize;
+use upstox_client::feeder::Mode as SdkMode;
 
 use crate::FeedError;
+use crate::model::{Detail, InstrumentId};
 
 /// A subscription mode FlintTrade uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -72,6 +70,38 @@ impl Mode {
             (Self::Full, false) => 1500,
         }
     }
+
+    /// The mode that carries `detail`.
+    #[must_use]
+    pub const fn for_detail(detail: Detail) -> Self {
+        match detail {
+            Detail::Last => Self::Ltpc,
+            Detail::Greeks => Self::OptionGreeks,
+            Detail::Depth => Self::Full,
+        }
+    }
+
+    /// The SDK's name for this mode.
+    #[must_use]
+    pub const fn sdk(self) -> SdkMode {
+        match self {
+            Self::Ltpc => SdkMode::Ltpc,
+            Self::OptionGreeks => SdkMode::OptionGreeks,
+            Self::Full => SdkMode::Full,
+        }
+    }
+
+    /// The mode for the SDK's; `None` for `full_d30`, which FlintTrade does
+    /// not use.
+    #[must_use]
+    pub const fn from_sdk(mode: SdkMode) -> Option<Self> {
+        match mode {
+            SdkMode::Ltpc => Some(Self::Ltpc),
+            SdkMode::OptionGreeks => Some(Self::OptionGreeks),
+            SdkMode::Full => Some(Self::Full),
+            SdkMode::FullD30 => None,
+        }
+    }
 }
 
 impl fmt::Display for Mode {
@@ -114,52 +144,26 @@ pub struct Request {
     pub keys: Vec<String>,
 }
 
-#[derive(Serialize)]
-struct Wire<'a> {
-    guid: &'a str,
-    method: &'a str,
-    data: WireData<'a>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct WireData<'a> {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    mode: Option<&'a str>,
-    instrument_keys: &'a [String],
-}
-
-impl Request {
-    /// The request as JSON text with `guid`.
-    #[must_use]
-    pub fn json(&self, guid: &str) -> String {
-        let wire = Wire {
-            guid,
-            method: self.method.code(),
-            data: WireData {
-                mode: self.mode.map(Mode::code),
-                instrument_keys: &self.keys,
-            },
-        };
-        // A struct of strings always serialises.
-        serde_json::to_string(&wire).unwrap_or_default()
-    }
-
-    /// The bytes of the binary frame to send: [`Request::json`] as UTF-8.
-    #[must_use]
-    pub fn frame(&self, guid: &str) -> Vec<u8> {
-        self.json(guid).into_bytes()
-    }
-}
-
-/// The Upstox key for an instrument FlintTrade names by exchange and token.
+/// The Upstox key for an instrument.
 ///
 /// # Errors
 ///
-/// [`FeedError::BadKey`] for an exchange Upstox does not serve or a token it
-/// cannot hold.
-pub fn key_for(exchange: Exchange, token: &str) -> Result<String, FeedError> {
-    to_upstox_instrument_key(exchange, token).map_err(|_| FeedError::BadKey(token.to_owned()))
+/// [`FeedError::BadKey`] for an exchange Upstox does not serve.
+pub fn key_for(instrument: &InstrumentId) -> Result<String, FeedError> {
+    to_upstox_instrument_key(instrument.exchange(), instrument.token())
+        .map_err(|_| FeedError::BadKey(instrument.to_string()))
+}
+
+/// The instrument an Upstox key names.
+///
+/// # Errors
+///
+/// [`FeedError::BadKey`] for a key that is not `SEGMENT|TOKEN` for a
+/// segment FlintTrade knows, or a token FlintTrade cannot name.
+pub fn instrument_for(key: &str) -> Result<InstrumentId, FeedError> {
+    let (exchange, token) =
+        from_upstox_instrument_key(key).map_err(|_| FeedError::BadKey(key.to_owned()))?;
+    InstrumentId::new(exchange, token).map_err(|_| FeedError::BadKey(key.to_owned()))
 }
 
 /// The keys one connection holds, each in its mode.
@@ -173,6 +177,13 @@ impl Subscriptions {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The keys a connection holds now, each in its mode, as the SDK
+    /// tracks them.
+    #[must_use]
+    pub fn from_held(held: BTreeMap<String, Mode>) -> Self {
+        Self { held }
     }
 
     /// The keys held, each in its mode.
@@ -266,7 +277,14 @@ impl Subscriptions {
     }
 }
 
-fn check_limits(wanted: &BTreeMap<String, Mode>) -> Result<(), FeedError> {
+/// Refuses `wanted` when it holds more keys in a mode than one connection
+/// may.
+///
+/// # Errors
+///
+/// [`FeedError::OverLimit`] for the first mode, in [`Mode::ALL`] order,
+/// over its limit.
+pub fn check_limits(wanted: &BTreeMap<String, Mode>) -> Result<(), FeedError> {
     let mut counts: BTreeMap<Mode, usize> = BTreeMap::new();
     for mode in wanted.values() {
         *counts.entry(*mode).or_default() += 1;
@@ -309,26 +327,15 @@ mod tests {
     }
 
     #[test]
-    fn writes_the_request_upstox_reads() {
-        let request = Request {
-            method: Method::Subscribe,
-            mode: Some(Mode::Full),
-            keys: vec!["NSE_FO|35000".to_owned(), "NSE_INDEX|Nifty 50".to_owned()],
-        };
-        assert_eq!(
-            request.json("g-1"),
-            r#"{"guid":"g-1","method":"sub","data":{"mode":"full","instrumentKeys":["NSE_FO|35000","NSE_INDEX|Nifty 50"]}}"#
-        );
-        let unsub = Request {
-            method: Method::Unsubscribe,
-            mode: None,
-            keys: vec!["NSE_FO|35000".to_owned()],
-        };
-        assert_eq!(
-            unsub.frame("g-2"),
-            br#"{"guid":"g-2","method":"unsub","data":{"instrumentKeys":["NSE_FO|35000"]}}"#
-                .to_vec()
-        );
+    fn maps_details_and_the_sdk_modes() {
+        assert_eq!(Mode::for_detail(Detail::Last), Mode::Ltpc);
+        assert_eq!(Mode::for_detail(Detail::Greeks), Mode::OptionGreeks);
+        assert_eq!(Mode::for_detail(Detail::Depth), Mode::Full);
+        for mode in Mode::ALL {
+            assert_eq!(Mode::from_sdk(mode.sdk()), Some(mode));
+            assert_eq!(mode.sdk().as_str(), mode.code());
+        }
+        assert_eq!(Mode::from_sdk(SdkMode::FullD30), None);
     }
 
     #[test]
@@ -414,11 +421,15 @@ mod tests {
             subs.plan(&want(&[("XX_FO|1", Mode::Ltpc)])),
             Err(FeedError::BadKey("XX_FO|1".to_owned()))
         );
+        let nfo: InstrumentId = "NFO:35000".parse().expect("id");
+        assert_eq!(key_for(&nfo), Ok("NSE_FO|35000".to_owned()));
+        let ncdex: InstrumentId = "NCDEX:1".parse().expect("id");
+        assert!(key_for(&ncdex).is_err());
         assert_eq!(
-            key_for(Exchange::Nfo, "35000"),
-            Ok("NSE_FO|35000".to_owned())
+            instrument_for("NSE_INDEX|Nifty 50").map(|i| i.to_string()),
+            Ok("NSE_INDEX:Nifty 50".to_owned())
         );
-        assert!(key_for(Exchange::Nfo, "").is_err());
+        assert!(instrument_for("NSE_FO|").is_err());
     }
 
     fn many(prefix: &str, count: usize, mode: Mode) -> Vec<(String, Mode)> {

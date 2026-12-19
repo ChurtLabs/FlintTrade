@@ -14,6 +14,8 @@ use hyper_util::client::legacy::Client;
 use hyper_util::rt::TokioExecutor;
 use tokio::process::{Child, Command};
 
+use crate::link::{LINK_ENV, LinkSecret};
+
 /// How the child is started.
 #[derive(Debug, Clone)]
 pub struct ChildSpec {
@@ -21,6 +23,9 @@ pub struct ChildSpec {
     pub command: Vec<String>,
     /// The port the host listens on, for the child's own absolute URLs.
     pub public_port: u16,
+    /// The private link's secret, given to the child in its environment
+    /// (always the host's own, whatever the caller's environment held).
+    pub link_secret: Option<LinkSecret>,
 }
 
 /// The running child.
@@ -50,8 +55,12 @@ impl Backend {
             .args(args)
             .env("FLINTTRADE_BACKEND_HOST", "127.0.0.1")
             .env("FLINTTRADE_BACKEND_PORT", port.to_string())
+            .env_remove(LINK_ENV)
             .stdin(Stdio::null())
             .kill_on_drop(true);
+        if let Some(secret) = &spec.link_secret {
+            command.env(LINK_ENV, secret.expose());
+        }
         // Flask builds these from its own port; behind the host they must
         // name the port the browser and brokers can reach.
         if std::env::var_os("FLINTTRADE_NATIVE_POSTBACK_BASE_URL").is_none() {
@@ -166,4 +175,39 @@ pub fn exit_code(status: ExitStatus) -> u8 {
         }
     }
     1
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// The child gets the host's own secret, never one the caller's
+    /// environment held, and none when the host gives none.
+    #[tokio::test]
+    async fn the_child_gets_the_hosts_link_secret_only() {
+        let secret = LinkSecret::generate().expect("secret");
+        let check = |expected: &str| ChildSpec {
+            command: vec![
+                "sh".to_owned(),
+                "-c".to_owned(),
+                format!("test \"${{{LINK_ENV}:-none}}\" = \"{expected}\""),
+            ],
+            public_port: 5100,
+            link_secret: None,
+        };
+        let mut given = check(secret.expose());
+        given.link_secret = Some(secret.clone());
+        let status = Backend::spawn(&given)
+            .expect("spawn")
+            .wait()
+            .await
+            .expect("wait");
+        assert!(status.success());
+        let status = Backend::spawn(&check("none"))
+            .expect("spawn")
+            .wait()
+            .await
+            .expect("wait");
+        assert!(status.success());
+    }
 }

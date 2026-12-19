@@ -7,12 +7,12 @@ use flinttrade_core::Decimal;
 use flinttrade_core::orders::tick::is_on_tick;
 use flinttrade_feed::decode::decode_frame;
 use flinttrade_feed::price::{NSE_FNO_TICK, Ticks, on_tick};
-use flinttrade_feed::proto::{
+use proptest::prelude::*;
+use prost::Message;
+use upstox_client::feeder::proto::{
     Feed, FeedResponse, FirstLevelWithGreeks, FullFeed, Ltpc, MarketFullFeed, MarketLevel,
     OptionGreeks, Quote, feed::FeedUnion, full_feed::FullFeedUnion,
 };
-use proptest::prelude::*;
-use prost::Message;
 
 fn tick() -> impl Strategy<Value = Decimal> {
     prop_oneof![

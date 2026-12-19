@@ -1,6 +1,6 @@
 [package]
 name = "flinttrade-feed"
-description = "Upstox's V3 market data feed without input or output: decodes its binary frames into exact decimals in IST, builds one-minute candles and plans subscriptions within Upstox's limits"
+description = "Live prices without input or output: FlintTrade's broker-neutral price model, Upstox's V3 feed (the official SDK's types) decoded into it in exact decimals and IST, one-minute candles, and subscriptions within Upstox's limits"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,10 +15,10 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 time = { workspace = true }
+upstox-rust = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }
-sha2 = "=0.11.3"
 
 [lints]
 workspace = true

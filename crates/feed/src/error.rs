@@ -13,7 +13,7 @@ pub enum FeedError {
     BadTick,
     /// An instrument key that is not `SEGMENT|TOKEN` for a segment
     /// FlintTrade knows.
-    #[error("{0:?} is not an Upstox instrument key FlintTrade reads")]
+    #[error("{0:?} is not an instrument FlintTrade can name on Upstox")]
     BadKey(String),
     /// A mode Upstox does not take, or one FlintTrade cannot use.
     #[error("{0:?} is not a feed mode FlintTrade can subscribe in")]

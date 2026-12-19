@@ -26,9 +26,14 @@
 //! [`AccountStatusPage`], [`RateLimits`]) carry no credential: the catalogue
 //! names the fields each login method asks for, and those are not read
 //! here at all, nor are its setup notes for broker MCP servers.
-//! [`FeedAddress`] is the one exception that carries something secret: the
-//! one-time Upstox market-feed address, whose code is used once; it never
-//! carries the account's access token.
+//!
+//! The live price routes ([`route::PRICE_STREAM`], [`PriceEvent`],
+//! [`PriceInstruments`]) are the engine host's own: it runs the broker's
+//! market data connection with the account's access token, which never
+//! leaves the engine, and streams FlintTrade's common price model:
+//! instruments by FlintTrade's exchange and token (`NFO:35000`), prices as
+//! exact decimal text, IST times. [`SseReader`] splits the stream's bytes
+//! into events with no input or output of its own.
 //!
 //! The automation routes ([`StrategyList`], [`StrategyLog`],
 //! [`RunnerList`], [`JobList`], [`ScanAlertList`]) are read only: what was
@@ -100,18 +105,26 @@ pub mod route {
     /// state. Never a credential. Needs a session; answers 503 when the
     /// vault is not open.
     pub const BROKER_ACCOUNTS: &str = "/api/v1/native/accounts";
-    /// The last part of a broker account's one-time market-feed address
-    /// route: the Upstox feed address the desk opens itself. Needs an
-    /// operator session with `admin.accounts.read`; answers the address and
-    /// how soon to use it, never a credential, and refuses other brokers
-    /// and a signed-out account. See [`feed_authorize`].
-    pub const FEED_AUTHORIZE: &str = "feed-authorize";
     /// The last part of a broker account's feed instruments route: the
     /// Upstox instrument keys of an index, its nearest future and its
     /// nearest option expiry, for the desk's live prices. Needs an operator
     /// session with `admin.accounts.read`; refuses other brokers, other
-    /// indices and a signed-out account. See [`feed_instruments`].
+    /// indices and a signed-out account. See [`feed_instruments`]. The desk
+    /// reads [`PRICE_INSTRUMENTS`] instead, which names the same
+    /// instruments by FlintTrade's ids.
     pub const FEED_INSTRUMENTS: &str = "feed-instruments";
+    /// Live prices for one broker account's instruments, as server-sent
+    /// events of [`super::PriceEvent`], from the engine host's own market
+    /// data connection. Needs an operator session with
+    /// `admin.accounts.read` that the account's ACL lists. See
+    /// [`price_stream`].
+    pub const PRICE_STREAM: &str = "/api/v1/prices/stream";
+    /// An index's instruments for live prices (the index, its nearest
+    /// future, its nearest option expiry's calls and puts), by FlintTrade's
+    /// ids. The same session as [`PRICE_STREAM`]. See [`price_instruments`].
+    pub const PRICE_INSTRUMENTS: &str = "/api/v1/prices/instruments";
+    /// The most instruments one [`PRICE_STREAM`] asks for.
+    pub const PRICE_STREAM_MOST: usize = 500;
     /// Each broker account's sign-in state and the counts over them, as
     /// the Accounts screen read it. Needs a session.
     pub const ACCOUNT_STATUS: &str = "/api/v1/accounts/status";
@@ -269,14 +282,35 @@ pub mod route {
         format!("{JOURNAL_NOTE}{}", iso_date(day))
     }
 
-    /// [`FEED_AUTHORIZE`] for one broker account, by its adapter and
-    /// account ids.
+    /// [`PRICE_STREAM`] for one broker account, by its adapter and account
+    /// ids, for `instruments` (FlintTrade's ids, `NFO:35000`) at `detail`
+    /// (`last`, `greeks` or `depth`).
     #[must_use]
-    pub fn feed_authorize(adapter: &str, account: &str) -> String {
+    pub fn price_stream(
+        adapter: &str,
+        account: &str,
+        instruments: &[&str],
+        detail: &str,
+    ) -> String {
+        let list: Vec<String> = instruments.iter().map(|id| query_text(id)).collect();
         format!(
-            "{BROKER_ACCOUNTS}/{}/{}/{FEED_AUTHORIZE}",
+            "{PRICE_STREAM}?account={}%2F{}&instruments={}&detail={}",
             query_text(adapter),
-            query_text(account)
+            query_text(account),
+            list.join(","),
+            query_text(detail)
+        )
+    }
+
+    /// [`PRICE_INSTRUMENTS`] for one broker account and one index by its
+    /// FlintTrade name (`NIFTY`).
+    #[must_use]
+    pub fn price_instruments(adapter: &str, account: &str, underlying: &str) -> String {
+        format!(
+            "{PRICE_INSTRUMENTS}?account={}%2F{}&underlying={}",
+            query_text(adapter),
+            query_text(account),
+            query_text(underlying)
         )
     }
 
@@ -351,44 +385,6 @@ pub struct AccountReadRefusal {
     /// `account_read_unauthorised`, `account_read_invalid`,
     /// `account_read_unsupported` or `account_read_unavailable`.
     pub error: String,
-}
-
-/// [`route::feed_authorize`]'s answer, inside an [`Answer`] whose status is
-/// `ok`: the one-time Upstox market-feed address.
-///
-/// The address carries a one-time code, so it is used once, at once, and
-/// never written to a file or a log: `Debug` shows only its scheme and host.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FeedAddress {
-    /// The `wss://` address to open.
-    pub authorized_redirect_uri: String,
-    /// How many seconds the engine gives the desk to open it; after that the
-    /// desk asks for a fresh one. FlintTrade's own bound: Upstox publishes
-    /// no lifetime for the address, only that it is single use.
-    pub expires_hint_seconds: u32,
-}
-
-impl FeedAddress {
-    /// The scheme and host, with no path or query: what may be shown or
-    /// logged.
-    #[must_use]
-    pub fn host(&self) -> &str {
-        let uri = self.authorized_redirect_uri.as_str();
-        let after_scheme = uri.find("://").map_or(0, |at| at + 3);
-        let end = uri[after_scheme..]
-            .find(['/', '?', '#'])
-            .map_or(uri.len(), |at| after_scheme + at);
-        &uri[..end]
-    }
-}
-
-impl std::fmt::Debug for FeedAddress {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("FeedAddress")
-            .field("host", &self.host())
-            .field("expires_hint_seconds", &self.expires_hint_seconds)
-            .finish_non_exhaustive()
-    }
 }
 
 /// [`route::feed_instruments`]'s answer, inside an [`Answer`] whose status
@@ -468,6 +464,326 @@ mod iso_day {
     pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<time::Date, D::Error> {
         let text = String::deserialize(d)?;
         time::Date::parse(&text, FORMAT).map_err(D::Error::custom)
+    }
+}
+
+/// [`route::PRICE_INSTRUMENTS`]'s answer, inside an [`Answer`] whose status
+/// is `ok`: [`FeedInstruments`] with each instrument named by FlintTrade's
+/// id (`NSE_INDEX:Nifty 50`, `NFO:49229`) instead of a broker's key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PriceInstruments {
+    /// The index, by FlintTrade's name: `NIFTY`.
+    pub underlying: String,
+    /// The index itself.
+    pub index: PriceInstrument,
+    /// The nearest future on or after today.
+    pub future: PriceFuture,
+    /// The nearest option expiry on or after today, and its contracts.
+    pub options: PriceOptions,
+}
+
+/// One instrument by FlintTrade's id.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PriceInstrument {
+    /// `EXCHANGE:TOKEN`: `NSE_INDEX:Nifty 50`.
+    pub instrument: String,
+}
+
+/// The nearest future.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PriceFuture {
+    /// `NFO:49229`.
+    pub instrument: String,
+    /// Its expiry, `2026-12-29`.
+    #[serde(with = "iso_day")]
+    pub expiry: time::Date,
+}
+
+/// The nearest option expiry's contracts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PriceOptions {
+    /// The expiry, `2026-12-22`.
+    #[serde(with = "iso_day")]
+    pub expiry: time::Date,
+    /// One row a strike and kind, lowest strike first, the call before the
+    /// put.
+    pub contracts: Vec<PriceContract>,
+}
+
+/// One option contract.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PriceContract {
+    /// The strike in whole rupees, as text: `25950`.
+    pub strike: String,
+    /// `CE` or `PE`.
+    pub kind: String,
+    /// `NFO:50110`.
+    pub instrument: String,
+}
+
+/// One message of [`route::PRICE_STREAM`]: the `data` of one server-sent
+/// event, JSON tagged by `type`. A type this crate does not know reads as
+/// [`PriceEvent::Unknown`], so a newer engine never breaks an older desk.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum PriceEvent {
+    /// One instrument's prices.
+    Quote(PriceQuote),
+    /// The feed connection's state.
+    Status(FeedStatus),
+    /// An exchange's market status, as the broker sent it.
+    Market(MarketState),
+    /// A type this crate does not know.
+    #[serde(other)]
+    Unknown,
+}
+
+impl PriceEvent {
+    /// Reads one event's `data`.
+    ///
+    /// # Errors
+    ///
+    /// The JSON error when `data` is not a price event.
+    pub fn read(data: &str) -> Result<Self, serde_json::Error> {
+        serde_json::from_str(data)
+    }
+
+    /// The server-sent event name the engine gives it: the `type`.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Quote(_) => "quote",
+            Self::Status(_) => "status",
+            Self::Market(_) => "market",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// One instrument's prices: every price exact, every time IST. A field the
+/// subscription's detail does not carry, or the broker has not sent yet, is
+/// absent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PriceQuote {
+    /// FlintTrade's id: `NFO:35000`.
+    pub instrument: String,
+    /// How much the engine subscribes it in: `last`, `greeks` or `depth`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// True for the last values the engine already held when the stream
+    /// opened (or the broker's own snapshot), false for a live update.
+    #[serde(default)]
+    pub snapshot: bool,
+    /// Last traded price, as decimal text: `"101.05"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_price: Option<Decimal>,
+    /// Last traded quantity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_quantity: Option<u64>,
+    /// When the last trade happened, IST.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_traded_at: Option<flinttrade_core::ist::IstDateTime>,
+    /// Previous close, as decimal text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_close: Option<Decimal>,
+    /// Volume traded today, cumulative.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume: Option<u64>,
+    /// Open interest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_interest: Option<u64>,
+    /// IV and the Greeks, for an option.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub greeks: Option<PriceGreeks>,
+    /// Depth, best level first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub depth: Vec<PriceLevel>,
+}
+
+/// IV and an option's Greeks, as the broker sends them; not money.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct PriceGreeks {
+    /// Implied volatility.
+    pub iv: f64,
+    /// Delta.
+    pub delta: f64,
+    /// Gamma.
+    pub gamma: f64,
+    /// Theta.
+    pub theta: f64,
+    /// Vega.
+    pub vega: f64,
+}
+
+/// One depth level; a side with no price has neither price nor quantity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PriceLevel {
+    /// Bid price, as decimal text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bid_price: Option<Decimal>,
+    /// Bid quantity.
+    #[serde(default)]
+    pub bid_quantity: u64,
+    /// Ask price, as decimal text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask_price: Option<Decimal>,
+    /// Ask quantity.
+    #[serde(default)]
+    pub ask_quantity: u64,
+}
+
+/// The feed connection's state, sent when it changes and first on every
+/// stream. Never carries a credential or a broker's error text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FeedStatus {
+    /// Where the connection is.
+    pub state: FeedState,
+    /// Why it stopped, when [`FeedState::Stopped`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<StopReason>,
+    /// Which reconnect attempt, when [`FeedState::Reconnecting`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempt: Option<u32>,
+    /// When the market next opens, IST, when stopped for the market.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_open: Option<flinttrade_core::ist::IstDateTime>,
+}
+
+/// Where the feed connection is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FeedState {
+    /// Opening.
+    Connecting,
+    /// Open: prices flow.
+    Connected,
+    /// Lost; the broker's client is trying again.
+    Reconnecting,
+    /// Not running: see [`StopReason`]. The last values stay on screen.
+    Stopped,
+    /// A state this crate does not know.
+    #[serde(other)]
+    Unknown,
+}
+
+/// Why the feed connection is not running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopReason {
+    /// The broker refused the account's sign-in: sign in to the broker
+    /// again. The engine does not retry until it holds a new sign-in.
+    SignInNeeded,
+    /// The market is closed: no connection until it opens again.
+    MarketClosed,
+    /// The broker could not be reached; the engine tries again later.
+    Unavailable,
+    /// The desk's own session ended: sign in to FlintTrade again.
+    SessionEnded,
+    /// A reason this crate does not know.
+    #[serde(other)]
+    Unknown,
+}
+
+/// An exchange's market status from the broker's feed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MarketState {
+    /// FlintTrade's exchange code: `NFO`.
+    pub exchange: String,
+    /// `pre_open_start`, `pre_open_end`, `open`, `closed`, `closing_start`
+    /// or `closing_end`.
+    pub phase: String,
+}
+
+/// A price stream's refusal before it opens: `{"error": "..."}`.
+/// `price_stream_invalid` (400) for a missing or unreadable account,
+/// instrument or detail, `price_stream_over_limit` (409) when one broker
+/// connection could not hold the instruments, and the account read codes
+/// of [`AccountReadRefusal`] (401, 403, 409) from the session and account
+/// checks.
+pub type PriceStreamRefusal = AccountReadRefusal;
+
+/// Splits a server-sent event stream into each event's `data`, with no input
+/// or output of its own: give it bytes as they arrive, take whole events.
+///
+/// Lines may end in `\n`, `\r\n` or `\r`; `data` lines of one event are
+/// joined with `\n`; comments (`: ...`, the engine's keep-alive) and the
+/// `event`, `id` and `retry` fields are skipped. A line longer than
+/// [`SseReader::MOST`] bytes ends the stream as broken.
+#[derive(Debug, Clone, Default)]
+pub struct SseReader {
+    line: Vec<u8>,
+    data: Option<String>,
+    after_cr: bool,
+    broken: bool,
+}
+
+impl SseReader {
+    /// The longest line read, in bytes.
+    pub const MOST: usize = 1 << 20;
+
+    /// A reader at the start of a stream.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Whether a line ran past [`Self::MOST`]; nothing more is read.
+    #[must_use]
+    pub const fn is_broken(&self) -> bool {
+        self.broken
+    }
+
+    /// Reads `bytes` and returns the `data` of every event they complete.
+    pub fn push(&mut self, bytes: &[u8]) -> Vec<String> {
+        let mut events = Vec::new();
+        for &byte in bytes {
+            if self.broken {
+                break;
+            }
+            match byte {
+                b'\n' if self.after_cr => self.after_cr = false,
+                b'\n' | b'\r' => {
+                    self.after_cr = byte == b'\r';
+                    let line = std::mem::take(&mut self.line);
+                    self.end_line(&line, &mut events);
+                }
+                _ => {
+                    self.after_cr = false;
+                    if self.line.len() >= Self::MOST {
+                        self.broken = true;
+                        self.line.clear();
+                    } else {
+                        self.line.push(byte);
+                    }
+                }
+            }
+        }
+        events
+    }
+
+    fn end_line(&mut self, line: &[u8], events: &mut Vec<String>) {
+        if line.is_empty() {
+            if let Some(data) = self.data.take() {
+                events.push(data);
+            }
+            return;
+        }
+        if line.first() == Some(&b':') {
+            return;
+        }
+        let text = String::from_utf8_lossy(line);
+        let (field, value) = text.split_once(':').unwrap_or((&text, ""));
+        if field != "data" {
+            return;
+        }
+        let value = value.strip_prefix(' ').unwrap_or(value);
+        match &mut self.data {
+            Some(data) => {
+                data.push('\n');
+                data.push_str(value);
+            }
+            None => self.data = Some(value.to_owned()),
+        }
     }
 }
 
