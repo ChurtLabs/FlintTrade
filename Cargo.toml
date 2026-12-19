@@ -39,6 +39,11 @@ implied-vol = { version = "=2.1.0", default-features = false }
 # TA-Lib, the reference the indicators are checked against, for
 # flinttrade-core's tests only.
 ta-lib = "=0.8.4"
+# flinttrade-feed only: Upstox's V3 market data feed is protobuf. The types
+# are checked in (crates/feed/src/proto.rs), so no prost-build or protoc. The
+# official upstox-rust SDK is not used: it always brings tokio, reqwest and
+# tokio-tungstenite, and its TLS features bring rustls or OpenSSL.
+prost = "=0.14.6"
 # flinttrade-backtest only: parallel spread batches and its error type.
 rayon = "=1.12.0"
 thiserror = "=2.0.21"
