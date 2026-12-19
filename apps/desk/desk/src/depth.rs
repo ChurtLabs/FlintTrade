@@ -1,8 +1,10 @@
-//! A made-up five-level order book for the Demo market.
+//! Test data: a five-level order book for the test market
+//! ([`crate::feed::Feed::test_market`]). The shipped desk has no market, so
+//! it builds none.
 //!
 //! Nothing here comes from an exchange. The book is built afresh from the
 //! market's seed, the tick and the instrument, around the instrument's
-//! made-up price: the best bid at or a tick below it, the best ask a tick or
+//! test price: the best bid at or a tick below it, the best ask a tick or
 //! two above, five price steps a side, each with a quantity in whole lots
 //! and a count of orders. The totals cover the whole book, of which these
 //! five levels are the top, as a broker's depth reports them.
@@ -66,7 +68,7 @@ fn at(ticks: i64) -> Decimal {
     Decimal::new(ticks * 5, 2)
 }
 
-/// The made-up book of `instrument` at `price`, for the market seeded with
+/// The test book of `instrument` at `price`, for the market seeded with
 /// `seed` at market second `second`. The same inputs give the same book.
 #[must_use]
 pub fn book(seed: u64, instrument: Instrument, price: f64, second: u64) -> Depth {

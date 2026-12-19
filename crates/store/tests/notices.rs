@@ -13,7 +13,7 @@ fn notice(at: i64, category: Category, title: &str, body: &str) -> NewNotice {
     NewNotice {
         at_ms: NOW + at,
         category,
-        account: "Demo".to_owned(),
+        account: "Practice".to_owned(),
         title: title.to_owned(),
         body: body.to_owned(),
         link: None,
@@ -36,7 +36,7 @@ fn notices_round_trip_newest_first_and_unread() {
     let filled = db
         .add(&NewNotice {
             link: Some("widget:orders".to_owned()),
-            ..notice(0, Category::Orders, "Demo order filled", "BUY 2 lots")
+            ..notice(0, Category::Orders, "Order not placed", "BUY 2 lots")
         })
         .expect("add");
     let halted = db
@@ -53,15 +53,15 @@ fn notices_round_trip_newest_first_and_unread() {
     let got = db.get(filled.id).expect("get").expect("there");
     assert_eq!(got, filled);
     assert_eq!(got.link.as_deref(), Some("widget:orders"));
-    assert_eq!(got.account, "Demo");
+    assert_eq!(got.account, "Practice");
     assert_eq!(got.at_ms, NOW);
     assert!(db.get(halted.id + 10).expect("get").is_none());
 
     let all = db.list(None, 10).expect("list");
-    assert_eq!(titles(&all), ["Safety", "Demo order filled"]);
+    assert_eq!(titles(&all), ["Safety", "Order not placed"]);
     assert_eq!(
         titles(&db.list(Some(Category::Orders), 10).expect("list")),
-        ["Demo order filled"]
+        ["Order not placed"]
     );
     assert!(db.list(Some(Category::Ai), 10).expect("list").is_empty());
     assert_eq!(db.list(None, 1).expect("list").len(), 1);
@@ -132,7 +132,7 @@ fn search_finds_title_text_and_account_in_either_case() {
     db.add(&notice(
         0,
         Category::Orders,
-        "Demo order filled",
+        "Order not placed",
         "BUY 2 lots NIFTY 24,000 CE",
     ))
     .expect("add");
@@ -153,14 +153,14 @@ fn search_finds_title_text_and_account_in_either_case() {
 
     assert_eq!(
         titles(&db.search("nifty", None, 10).expect("search")),
-        ["Demo order filled"]
+        ["Order not placed"]
     );
     assert_eq!(
         titles(&db.search("  BREAKER ", None, 10).expect("search")),
         ["Safety"]
     );
     // The account is searched too.
-    assert_eq!(db.search("demo", None, 10).expect("search").len(), 3);
+    assert_eq!(db.search("practice", None, 10).expect("search").len(), 3);
     // % and _ match themselves, not anything.
     assert_eq!(
         titles(&db.search("100%", None, 10).expect("search")),
@@ -215,7 +215,7 @@ fn the_history_survives_a_reopen_and_refuses_a_newer_schema() {
             .execute_batch(
                 "PRAGMA ignore_check_constraints = ON;
                  INSERT INTO notices (at_ms, category, account, title, body) \
-                 VALUES (1, 'weather', 'Demo', 't', 'b');",
+                 VALUES (1, 'weather', 'Practice', 't', 'b');",
             )
             .expect("insert");
         assert!(matches!(

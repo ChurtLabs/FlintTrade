@@ -67,10 +67,10 @@ complete, one with a bar missing), into
 words and states are in `flinttrade_view::data` and
 `flinttrade_view::words::data`.
 
-**Demo.** With no engine session (Demo, signed out, engine not running, session
-ended) the section says so in plain words, offers **Open System settings** to
-sign in, and shows no figure at all. Demo keeps no market data, and the section
-never makes any up.
+**No session.** With no engine session (signed out, engine not running,
+session ended) the section says so in plain words, offers **Open System
+settings** to sign in, and shows no figure at all. The section never makes any
+up.
 
 **Orders.** Nothing in the section downloads, records, compacts or deletes
 data, and nothing sends, changes or cancels an order. Live stays locked.

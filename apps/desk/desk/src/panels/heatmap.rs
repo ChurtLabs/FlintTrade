@@ -1,8 +1,10 @@
 //! The heatmap widget: one tile per symbol, all the same size, coloured by
 //! the change from the previous close in the theme's up and down colours,
-//! with a legend of the steps. It shows the Demo market (the made-up
-//! future and stocks) or any watchlist, a scan view's matches included.
-//! Clicking a tile shows its symbol on the widget's link colour.
+//! with a legend of the steps. It shows every symbol in the market (the
+//! future and the stocks) or any watchlist, a scan view's matches included.
+//! Clicking a tile shows its symbol on the widget's link colour. The desk
+//! has no broker price feed yet, so the widget shows its empty state until
+//! the market has prices.
 
 use flinttrade_ui::{colour::hsla, widgets::numbers_family};
 use flinttrade_view::{theme::LinkColour, words::desk};
@@ -31,7 +33,7 @@ pub const NAME: &str = "Heatmap";
 const TILE_W: f32 = 128.;
 const TILE_H: f32 = 64.;
 
-/// The source a widget saved, or the Demo market.
+/// The source a widget saved, or every symbol in the market.
 fn saved_source(saved: Option<&Value>) -> Source {
     saved
         .and_then(|v| v.get("source"))
@@ -73,25 +75,28 @@ impl HeatmapPanel {
         }
     }
 
-    /// The symbols the source holds now, and the source's name; the Demo
-    /// market when the watchlist is gone.
+    /// The symbols the source holds now, and the source's name; every
+    /// symbol in the market when the watchlist is gone.
     fn symbols(&mut self, cx: &App) -> (Vec<Instrument>, String) {
         let Source::Watchlist { id } = self.source else {
-            return (heatmap_view::market(), desk::DEMO_MARKET.to_owned());
+            return (heatmap_view::market(), desk::ALL_SYMBOLS.to_owned());
         };
         let lists = &self.h.watch.read(cx).lists;
         let Some(list) = lists.list(id) else {
-            return (heatmap_view::market(), desk::DEMO_MARKET.to_owned());
+            return (heatmap_view::market(), desk::ALL_SYMBOLS.to_owned());
         };
         let symbols = match list.scan.and_then(|s| lists.scan(s)) {
             Some(scan) => {
                 let scan = scan.clone();
-                let feed = &self.h.market.read(cx).feed;
-                self.scans
-                    .matches(&scan, feed)
-                    .iter()
-                    .map(|m| m.instrument)
-                    .collect()
+                match self.h.market.read(cx).feed.as_ref() {
+                    Some(feed) => self
+                        .scans
+                        .matches(&scan, feed)
+                        .iter()
+                        .map(|m| m.instrument)
+                        .collect(),
+                    None => Vec::new(),
+                }
             }
             None if list.scan.is_some() => Vec::new(),
             None => list.items.clone(),
@@ -162,11 +167,22 @@ impl Panel for HeatmapPanel {
 impl Render for HeatmapPanel {
     #[allow(clippy::too_many_lines)]
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        if self.h.market.read(cx).feed.is_none() {
+            return super::empty_state(desk::NO_MARKET_DATA, desk::NO_MARKET_DATA_DETAIL, cx)
+                .into_any_element();
+        }
         let theme = cx.theme().clone();
         let palette = self.h.appearance.read(cx).palette();
         let numbers = numbers_family(cx);
         let (symbols, source_name) = self.symbols(cx);
-        let tiles = heatmap_view::tiles(&self.h.market.read(cx).feed, &symbols);
+        let tiles = self
+            .h
+            .market
+            .read(cx)
+            .feed
+            .as_ref()
+            .map(|feed| heatmap_view::tiles(feed, &symbols))
+            .unwrap_or_default();
         let linked = self
             .h
             .links
@@ -200,7 +216,7 @@ impl Render for HeatmapPanel {
                             }),
                     )
                 };
-                let menu = pick(menu, Source::Market, desk::DEMO_MARKET.to_owned());
+                let menu = pick(menu, Source::Market, desk::ALL_SYMBOLS.to_owned());
                 lists.iter().fold(
                     menu.separator().label(desk::WIDGET_WATCHLISTS),
                     |menu, (id, name)| pick(menu, Source::Watchlist { id: *id }, name.clone()),
@@ -329,6 +345,7 @@ impl Render for HeatmapPanel {
                     .text_color(theme.muted_foreground)
                     .child(desk::HEATMAP_DETAIL),
             )
+            .into_any_element()
     }
 }
 

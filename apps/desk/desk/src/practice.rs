@@ -1,13 +1,17 @@
 //! Practice on the desk: the desk's mode, and the engine's Practice account.
 //!
-//! The desk starts in Demo. The Mode chip can switch it to Practice only
-//! while the desk is signed in to the engine and the engine reports, from
-//! the session's own signed claim, that the session is Practice with Live
-//! locked ([`flinttrade_view::practice::check`]). The claim is read with
-//! `GET /api/v1/operator/status` every [`POLL`] while signed in; a reading
+//! The desk has two modes, Practice and Live, and both need a connected
+//! broker. It opens with no mode in effect. The Mode chip can switch it to
+//! Practice only while the desk is signed in to the engine and the engine
+//! reports, from the session's own signed claim, that the session is
+//! Practice with Live locked, and at least one broker session is connected
+//! ([`flinttrade_view::practice::check`]). The claim is read with
+//! `GET /api/v1/operator/status` and the broker sessions with
+//! `GET /api/v1/accounts/status`, every [`POLL`] while signed in; a reading
 //! counts for 30 seconds. When the session ends, the engine stops, a read
-//! fails, the reading goes stale or the claim is anything but Practice, the
-//! desk goes back to Demo by itself and says why in a notice that stays.
+//! fails, the reading goes stale, the claim is anything but Practice or no
+//! broker is connected, the desk leaves Practice by itself, so no mode is
+//! in effect, and says why in a notice that stays. Live stays locked.
 //!
 //! In Practice the Positions, Orders and Safety widgets read the engine's
 //! Practice account (`GET /v1/sandbox/funds`, `/v1/sandbox/positions` and
@@ -23,6 +27,7 @@ use flinttrade_core::ist::IstDateTime;
 use flinttrade_store::notices::Category;
 use flinttrade_view::practice::{self, Blocked, ModeReading};
 use flinttrade_view::words::practice as w;
+use flinttrade_view::words::top_bar::NO_MODE;
 use gpui_kit::{App, Context, Entity, Subscription, Task};
 
 use crate::{
@@ -42,7 +47,7 @@ pub const POLL: Duration = Duration::from_secs(5);
 
 /// The desk's mode and what the engine said about Practice.
 pub struct PracticeDesk {
-    mode: Mode,
+    mode: Option<Mode>,
     reading: Option<ModeReading>,
     book: Option<PracticeSnapshot>,
     engine: Entity<EngineLink>,
@@ -52,7 +57,7 @@ pub struct PracticeDesk {
 }
 
 impl PracticeDesk {
-    /// In Demo, following `engine`'s session.
+    /// With no mode in effect, following `engine`'s session.
     pub fn new(engine: Entity<EngineLink>, cx: &mut Context<'_, Self>) -> Self {
         let poll = cx.spawn(async move |this, cx| {
             loop {
@@ -73,7 +78,7 @@ impl PracticeDesk {
             }
         });
         Self {
-            mode: Mode::Demo,
+            mode: None,
             reading: None,
             book: None,
             engine,
@@ -89,16 +94,17 @@ impl PracticeDesk {
         Desk::try_global(cx).map(|desk| desk.read(cx).practice.clone())
     }
 
-    /// The desk's mode: Demo or Practice. Never Live.
+    /// The desk's mode: Practice, or `None` while no mode is in effect.
+    /// Never Live.
     #[must_use]
-    pub const fn mode(&self) -> Mode {
+    pub const fn mode(&self) -> Option<Mode> {
         self.mode
     }
 
     /// Whether the desk is in Practice.
     #[must_use]
     pub fn in_practice(&self) -> bool {
-        self.mode == Mode::Practice
+        self.mode == Some(Mode::Practice)
     }
 
     /// What the engine last said about the session.
@@ -132,19 +138,10 @@ impl PracticeDesk {
     pub fn choose(&mut self, mode: Mode, cx: &mut Context<'_, Self>) -> Result<(), Blocked> {
         match mode {
             Mode::Live => Err(Blocked::NotPractice(Mode::Live)),
-            Mode::Demo => {
-                if self.mode != Mode::Demo {
-                    self.mode = Mode::Demo;
-                    self.book = None;
-                    logbook::note("mode: Demo");
-                    cx.notify();
-                }
-                Ok(())
-            }
             Mode::Practice => {
                 self.check(now_ist(), cx)?;
-                if self.mode != Mode::Practice {
-                    self.mode = Mode::Practice;
+                if !self.in_practice() {
+                    self.mode = Some(Mode::Practice);
                     logbook::note("mode: Practice");
                     notices::announce(
                         &Event::new(
@@ -166,16 +163,17 @@ impl PracticeDesk {
     }
 
     /// Leaves Practice when it no longer holds, with a notice that stays.
+    /// No mode is in effect after.
     fn follow(&mut self, cx: &mut Context<'_, Self>) {
-        if self.mode != Mode::Practice {
+        if !self.in_practice() {
             return;
         }
         let Err(why) = self.check(now_ist(), cx) else {
             return;
         };
-        self.mode = Mode::Demo;
+        self.mode = None;
         self.book = None;
-        logbook::note(&format!("mode: left Practice ({why:?})"));
+        logbook::note(&format!("mode: left Practice ({why:?}); {NO_MODE}"));
         notices::announce(
             &Event::new(
                 Category::Safety,
@@ -190,8 +188,9 @@ impl PracticeDesk {
         cx.notify();
     }
 
-    /// Reads the session's mode, and in Practice the account. One read at a
-    /// time; then checks that Practice still holds.
+    /// Reads the session's mode and the broker sessions, and in Practice
+    /// the account. One read at a time; then checks that Practice still
+    /// holds.
     pub fn refresh(&mut self, cx: &mut Context<'_, Self>) {
         self.follow(cx);
         if self.busy.is_some() {
@@ -209,8 +208,11 @@ impl PracticeDesk {
         } = reader;
         let job = cx.background_executor().spawn(async move {
             let status = client.operator_status(&session)?;
+            // Practice needs a connected broker. A count the session may not
+            // read, or a vault that is not open, counts as none.
+            let brokers = client.account_status(&session)?;
             let now = now_ist();
-            let reading = ModeReading::of(&status, now);
+            let reading = ModeReading::of(&status, brokers.read().map(|page| &page.summary), now);
             // The account is read only while the session still reads as
             // Practice.
             let book = if with_book && practice::check(true, Some(&reading), now).is_ok() {

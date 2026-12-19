@@ -1,6 +1,6 @@
 //! Command-line options.
 
-use std::{path::PathBuf, time::Duration};
+use std::path::PathBuf;
 
 use crate::{logbook, settings};
 
@@ -8,12 +8,10 @@ use crate::{logbook, settings};
 pub const USAGE: &str = "\
 flinttrade-desk [options]
 
-FlintTrade's native desk in Demo: a made-up market and simulated fills.
+FlintTrade's native desk. Practice and Live both need a connected broker.
 
   --bench <seconds>   redraw every frame for this long, print frame timing, exit
   --continuous        redraw every frame without exiting (shows the worst case)
-  --tick-ms <ms>      time between made-up ticks (default 50)
-  --seed <n>          seed for the made-up market (default 42)
   --layout <file>     layout file (default: in your config folder)
   --reset-layout      ignore the saved layout and start from the default
   --workspace <dir>   the FlintTrade workspace whose PIN locks the desk
@@ -32,10 +30,6 @@ pub struct Options {
     pub bench: Option<f64>,
     /// Redraw every frame.
     pub continuous: bool,
-    /// Time between ticks of the made-up market.
-    pub tick: Duration,
-    /// The made-up market's seed.
-    pub seed: u64,
     /// The layout file. The look file sits beside it.
     pub layout: PathBuf,
     /// Start from the default layout.
@@ -87,8 +81,6 @@ pub fn parse(
     let mut o = Options {
         bench: None,
         continuous: false,
-        tick: Duration::from_millis(50),
-        seed: 42,
         layout: default_layout,
         reset_layout: false,
         workspace: None,
@@ -113,16 +105,6 @@ pub fn parse(
                 o.bench = Some(seconds);
             }
             "--continuous" => o.continuous = true,
-            "--tick-ms" => {
-                let ms: u64 = value("--tick-ms")?
-                    .parse()
-                    .map_err(|e| bad("--tick-ms", &e))?;
-                if ms == 0 {
-                    return Err(bad("--tick-ms", &"must be at least 1"));
-                }
-                o.tick = Duration::from_millis(ms);
-            }
-            "--seed" => o.seed = value("--seed")?.parse().map_err(|e| bad("--seed", &e))?,
             "--layout" => o.layout = PathBuf::from(value("--layout")?),
             "--reset-layout" => o.reset_layout = true,
             "--workspace" => o.workspace = Some(PathBuf::from(value("--workspace")?)),
@@ -164,8 +146,6 @@ mod tests {
     #[::core::prelude::v1::test]
     fn defaults() {
         let o = read(&[]).expect("options");
-        assert_eq!(o.tick, Duration::from_millis(50));
-        assert_eq!(o.seed, 42);
         assert_eq!(o.layout, PathBuf::from("default.json"));
         assert!(o.bench.is_none() && !o.continuous && !o.reset_layout);
         assert!(o.workspace.is_none());
@@ -179,10 +159,6 @@ mod tests {
             "--bench",
             "20",
             "--continuous",
-            "--tick-ms",
-            "10",
-            "--seed",
-            "7",
             "--layout",
             "x.json",
             "--reset-layout",
@@ -195,8 +171,6 @@ mod tests {
         ])
         .expect("options");
         assert_eq!(o.bench, Some(20.0));
-        assert_eq!(o.tick, Duration::from_millis(10));
-        assert_eq!(o.seed, 7);
         assert_eq!(o.layout, PathBuf::from("x.json"));
         assert!(o.continuous && o.reset_layout);
         assert_eq!(o.workspace, Some(PathBuf::from("/tmp/ws")));
@@ -208,10 +182,11 @@ mod tests {
     fn mistakes_are_refused() {
         assert_eq!(read(&["--help"]), Err(OptionsError::Help));
         for args in [
-            &["--seed"][..],
-            &["--seed", "x"],
-            &["--tick-ms", "0"],
+            &["--bench"][..],
             &["--bench", "-1"],
+            // The old example market's options are gone.
+            &["--seed", "7"],
+            &["--tick-ms", "10"],
             &["--workspace"],
             &["--log"],
             &["--live"],

@@ -46,7 +46,7 @@ The React tool reads the same text as the browser's local time, so on an IST
 computer it shows each fill 5 hours 30 minutes early, and a fill after 18:30
 IST can land on the wrong calendar day. The desk does not copy that.
 
-**Demo.** With no engine session (Demo, signed out, engine not running,
+**No session.** With no engine session (signed out, engine not running,
 session ended) the Journal says so in plain words, offers **Open System
 settings** to sign in, and shows no fill at all. It never makes one up.
 
@@ -87,7 +87,7 @@ and every tab says so above its figures, so no score reads as the whole range.
 | (header) | Seven days by default | Keep | 7 days quick range, the default | A Journal screen outside the desk |
 | (header) | Refresh | Keep | Refresh | A Journal screen outside the desk |
 | (header) | The 1,000-fill cap and the note when the range is cut | Keep | The same cap and note on every tab | Journal into flinttrade-core |
-| (header) | Explore mode's sample fills | Cut | Not rebuilt: Demo shows a plain empty state, no made-up fills | Demo shows no fake trades |
+| (header) | Explore mode's sample fills | Cut | Not rebuilt: a plain empty state, no made-up fills | The desk has no example mode and shows no fake trades |
 | Log | Fills table with its columns | Keep | Fills | A Journal screen outside the desk |
 | Log | Side filter with counts | Keep | Fills: All, Buy, Sell with counts | A Journal screen outside the desk |
 | Log | Symbol search | Keep | Fills: symbol search | A Journal screen outside the desk |
@@ -134,8 +134,8 @@ and every tab says so above its figures, so no score reads as the whole range.
 
 Rows in the table: 47. **Keep:** 31, all built. **Merge:** 7, all built.
 **Cut:** 9, none rebuilt: the Coach tab's three rows, because the Studio
-replaces AI in Phase 8; Explore's sample fills, because Demo shows no made-up
-fills; the Session tab's three rows read from the broker's tradebook and order
+replaces AI in Phase 8; Explore's sample fills, because the desk has no example mode
+and shows no made-up fills; the Session tab's three rows read from the broker's tradebook and order
 book; and the two that live in the browser's storage.
 
 ## Open items

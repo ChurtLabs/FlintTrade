@@ -19,7 +19,7 @@
 //! nothing here sends, changes or cancels an order. The storage folders,
 //! dataset leases, the download list, history downloads, expired option
 //! chains and backups stay in the terminal for now. Without a session
-//! (Demo, signed out, engine not running) the section says so and shows no
+//! (signed out, engine not running) the section says so and shows no
 //! figure at all; it never makes one up.
 
 use flinttrade_view::data::{Data, DatasetRow, StoreRow, TickCapture};

@@ -871,17 +871,23 @@ fn practice_reads_the_sessions_mode_and_the_practice_account_and_writes_nothing(
 
     let fake = Fake::start(vec![
         recorded("operator_status"),
+        recorded("account_status"),
         recorded("practice_funds"),
         recorded("practice_positions"),
         recorded("practice_orders"),
         recorded("operator_status_live"),
+        recorded("operator_status"),
+        recorded("account_status_empty"),
     ]);
     let client = fake.client();
     let session = recorded_session();
     let now = now_ist();
+    // The desk reads the session's claim and the broker sessions together.
     let status = client.operator_status(&session).expect("status");
-    let reading = ModeReading::of(&status, now);
+    let brokers = client.account_status(&session).expect("brokers");
+    let reading = ModeReading::of(&status, brokers.read().map(|p| &p.summary), now);
     assert_eq!(reading.claim, Some(Mode::Practice));
+    assert!(reading.brokers_connected.is_some_and(|n| n > 0));
     assert_eq!(practice::check(true, Some(&reading), now), Ok(()));
     let snapshot = client.practice(&session, now).expect("practice");
     let Part::Read(funds) = &snapshot.funds else {
@@ -899,11 +905,20 @@ fn practice_reads_the_sessions_mode_and_the_practice_account_and_writes_nothing(
     // A Live session never reads as Practice.
     let live = client.operator_status(&session).expect("status");
     assert_eq!(
-        practice::check(true, Some(&ModeReading::of(&live, now)), now),
+        practice::check(true, Some(&ModeReading::of(&live, None, now)), now),
         Err(practice::Blocked::NotPractice(Mode::Live))
     );
+    // Practice with no broker connected is not Practice.
+    let status = client.operator_status(&session).expect("status");
+    let none = client.account_status(&session).expect("brokers");
+    let alone = ModeReading::of(&status, none.read().map(|p| &p.summary), now);
+    assert_eq!(alone.brokers_connected, Some(0));
+    assert_eq!(
+        practice::check(true, Some(&alone), now),
+        Err(practice::Blocked::NoBroker)
+    );
     let (seen, connections) = fake.finish();
-    assert_eq!(connections, 5);
+    assert_eq!(connections, 8);
     let lines: Vec<&str> = seen
         .iter()
         .map(|r| r.lines().next().unwrap_or_default())
@@ -912,10 +927,13 @@ fn practice_reads_the_sessions_mode_and_the_practice_account_and_writes_nothing(
         lines,
         vec![
             "GET /api/v1/operator/status HTTP/1.1",
+            "GET /api/v1/accounts/status HTTP/1.1",
             "GET /v1/sandbox/funds HTTP/1.1",
             "GET /v1/sandbox/positions HTTP/1.1",
             "GET /v1/sandbox/orders HTTP/1.1",
             "GET /api/v1/operator/status HTTP/1.1",
+            "GET /api/v1/operator/status HTTP/1.1",
+            "GET /api/v1/accounts/status HTTP/1.1",
         ],
         "reads only, nothing written"
     );

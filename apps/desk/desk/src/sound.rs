@@ -19,7 +19,6 @@ use std::{
     process::{Command, Stdio},
 };
 
-use flinttrade_core::codes::Mode;
 use flinttrade_view::words::desk;
 
 /// Samples per second.
@@ -32,7 +31,7 @@ pub enum Cue {
     Tab,
     /// A rising chime when the desk opens or unlocks.
     Start,
-    /// Four rising notes when a Demo order fills.
+    /// Four rising notes when an order fills.
     OrderFilled,
     /// A low thud when an order is refused.
     OrderFailed,
@@ -81,20 +80,21 @@ impl Cue {
     }
 }
 
-/// Whether the sounds switch may silence `cue` in `mode`. The safety alert
-/// cannot be silenced while Live is on: a missed kill-switch or limit
-/// notice can cost money. This desk runs in Demo only, so today every cue
-/// can be.
+/// Whether the sounds switch may silence `cue` while `live_open` says
+/// whether Live is on. The safety alert cannot be silenced while Live is
+/// on: a missed kill-switch or limit notice can cost money. Live stays
+/// locked on this desk, so today every cue can be.
 #[must_use]
-pub const fn mutable(cue: Cue, mode: Mode) -> bool {
-    !matches!((cue, mode), (Cue::Safety, Mode::Live))
+pub const fn mutable(cue: Cue, live_open: bool) -> bool {
+    !(matches!(cue, Cue::Safety) && live_open)
 }
 
-/// Whether `cue` plays in `mode` with the sounds switch `sounds_on`: always
-/// when it is on, and otherwise only a cue that cannot be silenced.
+/// Whether `cue` plays with the sounds switch `sounds_on` while
+/// `live_open` says whether Live is on: always when the switch is on, and
+/// otherwise only a cue that cannot be silenced.
 #[must_use]
-pub const fn audible(cue: Cue, sounds_on: bool, mode: Mode) -> bool {
-    sounds_on || !mutable(cue, mode)
+pub const fn audible(cue: Cue, sounds_on: bool, live_open: bool) -> bool {
+    sounds_on || !mutable(cue, live_open)
 }
 
 /// One sine tone in a recipe. Times are in seconds.
@@ -700,27 +700,26 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn the_safety_alert_cannot_be_silenced_while_live_is_on() {
-        // Live: the switch silences everything but the safety alert.
-        assert!(!mutable(Cue::Safety, Mode::Live));
-        assert!(audible(Cue::Safety, false, Mode::Live));
+        // Live on: the switch silences everything but the safety alert.
+        assert!(!mutable(Cue::Safety, true));
+        assert!(audible(Cue::Safety, false, true));
         for cue in Cue::ALL.into_iter().filter(|&c| c != Cue::Safety) {
-            assert!(mutable(cue, Mode::Live), "{cue:?}");
-            assert!(!audible(cue, false, Mode::Live), "{cue:?}");
+            assert!(mutable(cue, true), "{cue:?}");
+            assert!(!audible(cue, false, true), "{cue:?}");
         }
-        // Demo and Practice: the switch silences every cue, the safety
-        // alert included.
-        for mode in [Mode::Demo, Mode::Practice] {
-            for cue in Cue::ALL {
-                assert!(mutable(cue, mode), "{cue:?} {mode:?}");
-                assert!(!audible(cue, false, mode), "{cue:?} {mode:?}");
-            }
+        // Live off (Practice, or no mode): the switch silences every cue,
+        // the safety alert included.
+        for cue in Cue::ALL {
+            assert!(mutable(cue, false), "{cue:?}");
+            assert!(!audible(cue, false, false), "{cue:?}");
         }
-        // With the switch on every cue plays, in every mode.
-        for &mode in Mode::ALL {
-            assert!(Cue::ALL.into_iter().all(|c| audible(c, true, mode)));
+        // With the switch on every cue plays, Live on or off.
+        for live_open in [true, false] {
+            assert!(Cue::ALL.into_iter().all(|c| audible(c, true, live_open)));
         }
-        // This desk is Demo, so the rule never holds a sound on yet.
-        assert_eq!(crate::demo::MODE, Mode::Demo);
+        // Live stays locked on this desk, so the rule never holds a sound
+        // on yet.
+        const { assert!(!crate::top_bar::LIVE_OPEN) };
     }
 
     #[::core::prelude::v1::test]

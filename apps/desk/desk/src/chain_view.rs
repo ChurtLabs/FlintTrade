@@ -10,8 +10,8 @@
 //! delta and gamma on its price, theta per calendar day, vega per IV point.
 //! The money (ATM, in or out) is read on that forward too. Later expiries
 //! are priced on the future carried at the rate ([`Feed::chain_at`]); they
-//! have no change on the day and no open interest, because the made-up
-//! open interest and previous closes cover only the expiry that trades.
+//! have no change on the day and no open interest, because the test
+//! market's open interest and previous closes cover only the expiry that trades.
 
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::{OptionKind, Side as TradeSide};
@@ -37,7 +37,7 @@ use crate::quotes;
 pub const DEFAULT_EACH_SIDE: usize = 10;
 /// The fewest strikes each side.
 pub const MIN_EACH_SIDE: usize = 3;
-/// The most strikes each side: the whole made-up chain.
+/// The most strikes each side: the whole chain.
 pub const MAX_EACH_SIDE: usize = STRIKES_EACH_SIDE;
 
 /// The chain's views.
@@ -72,7 +72,7 @@ impl ChainLook {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OiUnit {
-    /// In lots (contracts), as the made-up market keeps it.
+    /// In lots (contracts), as the market keeps it.
     #[default]
     Lots,
     /// In units of the underlying: lots times the lot size.
@@ -368,7 +368,7 @@ impl ChainRow {
 pub struct ChainView {
     /// The expiry.
     pub expiry: IstDateTime,
-    /// Whether the Demo account trades it.
+    /// Whether it trades: only the nearest expiry does.
     pub tradable: bool,
     /// The synthetic future from put-call parity, when the prices give one.
     pub forward: Option<f64>,
@@ -379,6 +379,18 @@ pub struct ChainView {
 }
 
 impl ChainView {
+    /// A chain with no strikes, on `expiry`, for a market with no prices.
+    #[must_use]
+    pub const fn empty(expiry: IstDateTime) -> Self {
+        Self {
+            expiry,
+            tradable: false,
+            forward: None,
+            atm: 0.0,
+            rows: Vec::new(),
+        }
+    }
+
     /// The row of the strike nearest the forward.
     #[must_use]
     pub fn atm_row(&self) -> Option<usize> {
@@ -602,7 +614,7 @@ mod tests {
     use time::{Date, Month};
 
     fn feed() -> Feed {
-        Feed::new(
+        Feed::test_market(
             5,
             Date::from_calendar_date(2026, Month::December, 14).expect("date"),
         )

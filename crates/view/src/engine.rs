@@ -1527,7 +1527,8 @@ pub struct KillSwitchSection {
 /// dispatch, decision-model, session and strategy sections are not read.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OperatorStatus {
-    /// The session's signed mode claim: `practice`, `live` or `explore`.
+    /// The session's signed mode claim: `practice` or `live`. Any other
+    /// claim, the old engine's `explore` included, is read as unknown.
     pub mode: StatusSection<String>,
     /// Whether the session's claim unlocks Live.
     pub live_unlocked: StatusSection<bool>,

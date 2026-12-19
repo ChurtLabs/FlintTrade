@@ -621,7 +621,7 @@ fn broker_answers_round_trip_and_read_as_the_terminal_showed_them() {
         ]
     );
 
-    // Nothing read, nothing shown: Demo makes up no account.
+    // Nothing read, nothing shown: no account is made up.
     let nothing = Brokers::default();
     assert!(nothing.account_rows().is_empty());
     assert!(nothing.tiles().is_empty());
@@ -1154,33 +1154,48 @@ fn practice_answers_round_trip_and_read_as_the_desk_shows_them() {
     use flinttrade_core::codes::Mode;
     use flinttrade_core::ist::IstDateTime;
     use flinttrade_view::engine::{
-        OperatorStatus, PracticeFundsAnswer, PracticeOrders, PracticePositions,
+        AccountStatusPage, OperatorStatus, PracticeFundsAnswer, PracticeOrders, PracticePositions,
     };
     use flinttrade_view::practice::{self, Blocked, ModeReading};
     use std::str::FromStr;
 
     let now = IstDateTime::from_unix_millis(1_797_310_800_000).expect("time");
 
+    // The broker sessions, as the engine's account status counts them.
+    let (_, brokers) = round_trip::<Answer<AccountStatusPage>>("account_status");
+    let brokers = brokers.data.summary;
+    assert!(brokers.connected > 0);
+    let (_, no_brokers) = round_trip::<Answer<AccountStatusPage>>("account_status_empty");
+    let no_brokers = no_brokers.data.summary;
+
     // The session's mode, as the order routes read it.
     let (status, signed_in) = read_part_of::<Answer<OperatorStatus>>("operator_status");
     assert_eq!(status, 200);
-    let reading = ModeReading::of(&signed_in.data, now);
+    let reading = ModeReading::of(&signed_in.data, Some(&brokers), now);
     assert_eq!(reading.claim, Some(Mode::Practice));
     assert_eq!(reading.live_unlocked, Some(false));
     assert_eq!(reading.engine_kill_switch, Some(false));
     assert_eq!(practice::check(true, Some(&reading), now), Ok(()));
+    // Practice needs a connected broker as well.
+    let alone = ModeReading::of(&signed_in.data, Some(&no_brokers), now);
+    assert_eq!(
+        practice::check(true, Some(&alone), now),
+        Err(Blocked::NoBroker)
+    );
 
     let (_, live) = read_part_of::<Answer<OperatorStatus>>("operator_status_live");
-    let live = ModeReading::of(&live.data, now);
+    let live = ModeReading::of(&live.data, Some(&brokers), now);
     assert_eq!(
         practice::check(true, Some(&live), now),
         Err(Blocked::NotPractice(Mode::Live))
     );
+    // The old engine's example claim is just an unknown claim now.
     let (_, example) = read_part_of::<Answer<OperatorStatus>>("operator_status_explore");
-    let example = ModeReading::of(&example.data, now);
+    let example = ModeReading::of(&example.data, Some(&brokers), now);
+    assert_eq!(example.claim, None);
     assert_eq!(
         practice::check(true, Some(&example), now),
-        Err(Blocked::NotPractice(Mode::Demo))
+        Err(Blocked::Unknown)
     );
     let (status, refused) = round_trip::<Refusal>("operator_status_signed_out");
     assert_eq!((status, refused.status.as_str()), (401, "error"));

@@ -1,9 +1,9 @@
-//! A scan view: the symbols of the Demo market that match a saved scan now,
-//! worked out with `flinttrade_core::scan` on the made-up one-minute
-//! candles.
+//! A scan view: the symbols of the market that match a saved scan now,
+//! worked out with `flinttrade_core::scan` on its one-minute candles.
+//! With no price feed there are no candles and nothing matches.
 //!
-//! The scan reads the closed candles of the made-up future and of each
-//! made-up stock (the one still forming is left out, as the scanner reads
+//! The scan reads the closed candles of the future and of each
+//! stock (the one still forming is left out, as the scanner reads
 //! finished bars), the newest [`LOOKBACK`] of them. Options are not
 //! scanned: their candles are repriced from the future's, so they would
 //! only echo it. Every condition must hold, as in the scanner, and the
@@ -23,7 +23,7 @@ use crate::watchlist::{SavedScan, ScanRule};
 /// The most candles a scan reads per symbol, newest last.
 pub const LOOKBACK: usize = 500;
 
-/// What a scan view scans: the made-up future and the made-up stocks.
+/// What a scan view scans: the future and the stocks.
 #[must_use]
 pub fn universe() -> Vec<Instrument> {
     std::iter::once(Instrument::Future)
@@ -269,8 +269,8 @@ mod tests {
     }
 
     #[test]
-    fn a_scan_view_matches_the_demo_market_on_closed_candles() {
-        let mut feed = Feed::new(31, monday());
+    fn a_scan_view_matches_the_test_market_on_closed_candles() {
+        let mut feed = Feed::test_market(31, monday());
         for _ in 0..1_200 {
             feed.step();
         }
@@ -308,7 +308,7 @@ mod tests {
 
     #[test]
     fn the_cache_works_out_again_only_when_a_candle_closes() {
-        let mut feed = Feed::new(31, monday());
+        let mut feed = Feed::test_market(31, monday());
         for _ in 0..90 {
             feed.step();
         }

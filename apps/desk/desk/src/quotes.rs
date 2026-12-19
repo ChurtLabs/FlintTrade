@@ -1,4 +1,4 @@
-//! A Demo instrument's last price against its previous close, for the
+//! An instrument's last price against its previous close, for the
 //! watchlists, the heatmap and the positions widget. Nothing here draws.
 
 use flinttrade_core::Decimal;
@@ -103,30 +103,6 @@ pub fn quote(feed: &Feed, instrument: Instrument) -> Quote {
     Quote { last, prev_close }
 }
 
-/// `instrument`'s price at the close of the session before the one `feed`
-/// trades now: its previous close.
-#[must_use]
-pub fn prev_close(feed: &Feed, instrument: Instrument) -> Option<Decimal> {
-    quote(feed, instrument).prev_close
-}
-
-/// `instrument`'s price at the end of the candle at `position` in the
-/// future's candles: the candle's own close for the future and a stock, an
-/// option repriced from the future's close at that moment.
-#[must_use]
-pub fn price_at_candle(feed: &Feed, instrument: Instrument, position: usize) -> Option<Decimal> {
-    match instrument.as_option() {
-        None => feed
-            .own_candles(instrument)?
-            .get(position)
-            .map(|c| decimal(c.close)),
-        Some((kind, strike)) => feed
-            .candles
-            .get(position)
-            .map(|c| decimal(feed.option_at(kind, f64::from(strike), c.close, candle_end(c)))),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -143,7 +119,7 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn the_change_is_against_the_close_before() {
-        let mut feed = Feed::new(4, monday());
+        let mut feed = Feed::test_market(4, monday());
         for _ in 0..600 {
             feed.step();
         }
@@ -215,25 +191,5 @@ mod tests {
             prev_close: Some(Decimal::ZERO),
         };
         assert_eq!(zero.change_pct(), None);
-    }
-
-    #[::core::prelude::v1::test]
-    fn prices_at_a_candle_follow_each_instrument() {
-        let feed = Feed::new(4, monday());
-        let at = feed.candles.len() - 1;
-        assert_eq!(
-            price_at_candle(&feed, Instrument::Future, at),
-            Some(decimal(feed.candles[at].close))
-        );
-        assert_eq!(
-            price_at_candle(&feed, Instrument::Stock { index: 3 }, at),
-            Some(decimal(feed.stocks[3].candles[at].close))
-        );
-        assert!(price_at_candle(&feed, Instrument::Call { strike: 24_000 }, at).is_some());
-        assert_eq!(price_at_candle(&feed, Instrument::Future, at + 1), None);
-        assert_eq!(
-            price_at_candle(&feed, Instrument::Stock { index: 99 }, 0),
-            None
-        );
     }
 }

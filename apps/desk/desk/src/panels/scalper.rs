@@ -1,19 +1,20 @@
 //! The Scalper widget: call, spot and put charts side by side over a
-//! two-sided order panel, in Demo.
+//! two-sided order panel.
 //!
-//! The call and the put start at the at-the-money strike of the made-up
-//! future and stay there until moved with the strike buttons. Their prices
-//! come from the core's Black-76, as the option chain's do. Each side has
-//! Buy and Sell buttons and its own lots field, from 1 to 500. With the
-//! hotkeys on in Settings, Shift with an arrow key buys or sells while the
-//! widget has focus. Every order, from a button or a key, goes through the
-//! desk's one order function ([`order_gate::submit`]) and is filled in
-//! memory: there is no broker, no network and no link to FlintTrade's
-//! order path.
+//! The call and the put start at the at-the-money strike of the future and
+//! stay there until moved with the strike buttons. Each side has Buy and
+//! Sell buttons and its own lots field, from 1 to 500. With the hotkeys on
+//! in Settings, Shift with an arrow key buys or sells while the widget has
+//! focus. Every order, from a button or a key, goes through the desk's one
+//! order function ([`order_gate::submit`]), which sends nothing yet: there
+//! is no broker order path in the desk. The desk has no broker price feed
+//! yet either, so the widget shows its empty state until the market has
+//! prices.
 
 use flinttrade_core::{
     Decimal,
     codes::{OptionKind, Side},
+    ist::IstDateTime,
 };
 use flinttrade_ui::{
     chart::{ChartEvent, decimal},
@@ -21,11 +22,11 @@ use flinttrade_ui::{
 };
 use flinttrade_view::{
     en_in,
-    theme::{DayResult, LinkColour},
-    words::{self, desk, glossary},
+    theme::LinkColour,
+    words::{self, desk, glossary, practice as practice_words, top_bar},
 };
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, IconName, Sizable as _,
+    ActiveTheme as _, IconName, Sizable as _,
     button::{Button, ButtonVariants as _},
     dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState},
     h_flex,
@@ -39,13 +40,13 @@ use serde_json::{Value, json};
 use super::{SaveRequest, chart::LiveChart};
 use crate::{
     app::Desk,
-    demo::{Book, MODE},
     feed::{LOT, STRIKE_STEP},
     hotkeys::{hotkey_for, hotkey_order},
     instrument::Instrument,
     look::Appearance,
     market::Market,
-    order_gate::{self, Account, DemoOrder, Intent, MAX_LOTS, MIN_LOTS, Source, read_lots},
+    order_gate::{self, DeskOrder, Intent, MAX_LOTS, MIN_LOTS, Source, read_lots},
+    practice::PracticeDesk,
     shortcuts,
     stats::FrameStats,
 };
@@ -55,24 +56,6 @@ pub const NAME: &str = "Scalper";
 /// The name of the order panel it replaced. A layout saved with that panel
 /// opens this widget in its place.
 pub const OLD_NAME: &str = "Order";
-
-/// The position line: `Net 150 · Avg ₹24,010.05`.
-#[must_use]
-pub fn position_line(book: &Book) -> String {
-    format!(
-        "{} {} · {} {}",
-        glossary::NET_POSITION,
-        en_in::quantity(book.net),
-        glossary::AVERAGE_PRICE,
-        en_in::rupees(book.avg, 2)
-    )
-}
-
-/// The P&L line: `P&L +1,234.50`.
-#[must_use]
-pub fn pnl_line(label: &str, pnl: Decimal) -> String {
-    format!("{label} {}", en_in::signed(pnl, 2))
-}
 
 /// What `lots` lots cost at `price`: `Value ₹16,852.50`.
 #[must_use]
@@ -97,9 +80,18 @@ pub fn saved_lots(saved: Option<&Value>, side: &str) -> u32 {
         .map_or(MIN_LOTS, order_gate::clamp_lots)
 }
 
-/// The at-the-money strike of the made-up future, in rupees.
-fn atm_of(market: &Entity<Market>, cx: &App) -> u32 {
-    market.read(cx).feed.atm_strike.round() as u32
+/// The at-the-money strike of the future, in rupees, when the market has
+/// prices.
+fn atm_of(market: &Entity<Market>, cx: &App) -> Option<u32> {
+    let feed = market.read(cx).feed.as_ref()?;
+    Some(feed.atm_strike.round() as u32)
+}
+
+/// The prices the widget shows: the future, its expiry and each leg's.
+struct Quotes {
+    spot: Decimal,
+    expiry: IstDateTime,
+    legs: [Decimal; 2],
 }
 
 /// One side of the scalper: the call or the put.
@@ -127,7 +119,6 @@ impl Leg {
 /// The Scalper widget.
 pub struct ScalperPanel {
     market: Entity<Market>,
-    account: Entity<Account>,
     appearance: Entity<Appearance>,
     save: Entity<SaveRequest>,
     link: LinkColour,
@@ -142,7 +133,6 @@ impl ScalperPanel {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         market: Entity<Market>,
-        account: Entity<Account>,
         appearance: Entity<Appearance>,
         save: Entity<SaveRequest>,
         stats: Entity<FrameStats>,
@@ -153,7 +143,9 @@ impl ScalperPanel {
         cx: &mut Context<'_, Self>,
     ) -> Self {
         let chart_state = |name: &str| saved.and_then(|v| v.get("charts")?.get(name));
-        let atm = atm_of(&market, cx);
+        // With no prices the strikes start at nothing; they move to the
+        // money once the market has prices.
+        let atm = atm_of(&market, cx).unwrap_or_default();
         // The spot chart is the one timed for the frame-rate overlay and
         // the bench, when no chart widget is.
         let spot = LiveChart::new(
@@ -212,7 +204,9 @@ impl ScalperPanel {
             );
         }
         subs.push(cx.observe(&market, |this, _, cx| this.refresh(cx)));
-        subs.push(cx.observe(&account, |_, _, cx| cx.notify()));
+        if let Some(practice) = PracticeDesk::global(cx) {
+            subs.push(cx.observe(&practice, |_, _, cx| cx.notify()));
+        }
         subs.push(cx.observe(&appearance, |this, appearance, cx| {
             let look = *appearance.read(cx);
             this.spot.restyle(look, cx);
@@ -224,7 +218,6 @@ impl ScalperPanel {
         subs.push(cx.observe(&Desk::global(cx), |_, _, cx| cx.notify()));
         let mut this = Self {
             market,
-            account,
             appearance,
             save,
             link: super::saved_link(saved, default_link),
@@ -252,16 +245,20 @@ impl ScalperPanel {
     }
 
     fn refresh(&mut self, cx: &mut Context<'_, Self>) {
+        // Strikes that started with no prices go to the money.
+        if let Some(atm) = atm_of(&self.market, cx) {
+            for leg in &mut self.legs {
+                if leg.strike == 0 {
+                    leg.strike = atm;
+                }
+            }
+        }
         self.spot.show(&self.market, Instrument::Future, cx);
         for leg in &mut self.legs {
             let instrument = leg.instrument();
             leg.live.show(&self.market, instrument, cx);
         }
         cx.notify();
-    }
-
-    fn price(&self, instrument: Instrument, cx: &App) -> Decimal {
-        decimal(self.market.read(cx).feed.price(instrument))
     }
 
     fn hotkeys_on(cx: &App) -> bool {
@@ -272,10 +269,10 @@ impl ScalperPanel {
     fn move_strike(&mut self, kind: OptionKind, steps: i32, cx: &mut Context<'_, Self>) {
         let atm = atm_of(&self.market, cx);
         let leg = self.leg_mut(kind);
-        leg.strike = if steps == 0 {
-            atm
-        } else {
-            step_strike(leg.strike, steps)
+        leg.strike = match (steps, atm) {
+            (0, Some(atm)) => atm,
+            (0, None) => leg.strike,
+            _ => step_strike(leg.strike, steps),
         };
         self.refresh(cx);
     }
@@ -288,7 +285,7 @@ impl ScalperPanel {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        order_gate::submit(DemoOrder::new(intent, source), window, cx);
+        order_gate::submit(DeskOrder::new(intent, source), window, cx);
         cx.notify();
     }
 
@@ -351,24 +348,15 @@ impl ScalperPanel {
             .child(div().flex_1().min_h_0().child(chart.chart.clone()))
     }
 
-    /// One side's order card: strike, Buy and Sell, lots, value and the
-    /// position.
-    fn card(&self, kind: OptionKind, cx: &mut Context<'_, Self>) -> AnyElement {
+    /// One side's order card: strike, Buy and Sell, lots and value, at
+    /// `price`.
+    fn card(&self, kind: OptionKind, price: Decimal, cx: &mut Context<'_, Self>) -> AnyElement {
         let leg = self.leg(kind);
         let instrument = leg.instrument();
-        let price = self.price(instrument, cx);
-        let account = self.account.read(cx);
-        let book = account.book(instrument).cloned().unwrap_or_default();
-        let open = book.net != 0;
         let hotkeys = Self::hotkeys_on(cx);
         let mac = cfg!(target_os = "macos");
         let numbers = numbers_family(cx);
         let theme = cx.theme().clone();
-        let pnl_colour = match book.day_result(price) {
-            DayResult::Profit => theme.success,
-            DayResult::Loss => theme.danger,
-            DayResult::None => theme.foreground,
-        };
         let id = leg.key();
         let side_button = |side: Side, cx: &mut Context<'_, Self>| {
             let label = match (kind, side) {
@@ -408,15 +396,6 @@ impl ScalperPanel {
             strike_button(1, 0, cx),
             strike_button(2, 1, cx),
         );
-        let close = Button::new((id, 20_usize))
-            .xsmall()
-            .outline()
-            .label(desk::CLOSE_POSITION)
-            .disabled(!open)
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                let instrument = this.leg(kind).instrument();
-                this.send(Intent::Close { instrument }, Source::Button, window, cx);
-            }));
         v_flex()
             .flex_1()
             .min_w_0()
@@ -478,40 +457,15 @@ impl ScalperPanel {
                             .child(value_line(leg.lots, price)),
                     ),
             )
-            .child(
-                h_flex()
-                    .gap_2()
-                    .items_center()
-                    .text_xs()
-                    .font_family(numbers.clone())
-                    .child(position_line(&book))
-                    .child(
-                        div()
-                            .text_color(pnl_colour)
-                            .child(pnl_line(glossary::PNL, book.pnl(price))),
-                    )
-                    .child(div().flex_1())
-                    .child(close),
-            )
             .into_any_element()
     }
 
-    /// The middle of the order panel: the Demo P&L, Exit all and the
-    /// hotkeys' state.
+    /// The middle of the order panel: the mode in effect and the hotkeys'
+    /// state.
     fn centre(&self, cx: &mut Context<'_, Self>) -> AnyElement {
-        let feed = &self.market.read(cx).feed;
-        let account = self.account.read(cx);
-        let total = account.pnl(|i| decimal(feed.price(i)));
-        let open = account.position_open();
-        let last = account.last_order().map(|o| o.headline.clone());
+        let mode = PracticeDesk::global(cx).and_then(|p| p.read(cx).mode());
         let hotkeys = Self::hotkeys_on(cx);
-        let numbers = numbers_family(cx);
         let theme = cx.theme().clone();
-        let colour = match total.round_dp(2) {
-            p if p.is_zero() => theme.foreground,
-            p if p.is_sign_negative() => theme.danger,
-            _ => theme.success,
-        };
         v_flex()
             .w(px(220.))
             .flex_none()
@@ -522,44 +476,12 @@ impl ScalperPanel {
             .child(
                 Chip::new(
                     "scalper-mode",
-                    words::mode(MODE),
+                    mode.map_or(top_bar::NO_MODE, words::mode),
                     theme.warning,
                     theme.warning_foreground,
                 )
-                .tooltip(words::mode_detail(MODE)),
+                .tooltip(mode.map_or(top_bar::NO_MODE_DETAIL, words::mode_detail)),
             )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(desk::DEMO_PNL),
-            )
-            .child(
-                div()
-                    .text_xl()
-                    .text_color(colour)
-                    .font_family(numbers.clone())
-                    .child(en_in::signed(total, 2)),
-            )
-            .child(
-                Button::new("scalper-exit-all")
-                    .small()
-                    .danger()
-                    .label(desk::EXIT_ALL)
-                    .disabled(!open)
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.send(Intent::CloseAll, Source::Button, window, cx);
-                    })),
-            )
-            .when_some(last, |this, last| {
-                this.child(
-                    div()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .text_center()
-                        .child(last),
-                )
-            })
             .child(
                 div()
                     .text_xs()
@@ -607,12 +529,7 @@ impl BasePanel for ScalperPanel {
 }
 impl Panel for ScalperPanel {
     fn title(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        super::title(
-            format!("{} · {}", desk::SCALPER, words::mode(MODE)),
-            self.link,
-            &self.appearance,
-            cx,
-        )
+        super::title(desk::SCALPER, self.link, &self.appearance, cx)
     }
     fn tab_name(&self, _: &App) -> Option<SharedString> {
         Some(desk::SCALPER.into())
@@ -631,26 +548,22 @@ impl Panel for ScalperPanel {
 }
 
 impl ScalperPanel {
-    fn render_demo(&mut self, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let feed = &self.market.read(cx).feed;
-        let spot_price = decimal(feed.ltp);
-        let expiry = en_in::date_time(feed.expiry);
+    fn render_market(&mut self, quotes: &Quotes, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let spot_price = quotes.spot;
+        let expiry = en_in::date_time(quotes.expiry);
+        let prices = quotes.legs;
         let labels: Vec<String> = self
             .legs
             .iter()
-            .map(|leg| {
-                let instrument = leg.instrument();
-                format!(
-                    "{} · {}",
-                    instrument.short(),
-                    en_in::rupees(decimal(feed.price(instrument)), 2)
-                )
+            .zip(prices)
+            .map(|(leg, price)| {
+                format!("{} · {}", leg.instrument().short(), en_in::rupees(price, 2))
             })
             .collect();
         let spot_label = format!(
             "{} · {} · {}",
             desk::SPOT,
-            desk::DEMO_INSTRUMENT,
+            Instrument::Future.symbol(),
             en_in::rupees(spot_price, 2)
         );
         let theme = cx.theme().clone();
@@ -661,9 +574,9 @@ impl ScalperPanel {
             .child(self.chart_column(labels[0].clone(), &self.legs[0].live, cx))
             .child(self.chart_column(spot_label, &self.spot, cx))
             .child(self.chart_column(labels[1].clone(), &self.legs[1].live, cx));
-        let call = self.card(OptionKind::Call, cx);
+        let call = self.card(OptionKind::Call, prices[0], cx);
         let centre = self.centre(cx);
-        let put = self.card(OptionKind::Put, cx);
+        let put = self.card(OptionKind::Put, prices[1], cx);
         v_flex()
             .id("scalper")
             .key_context(NAME)
@@ -713,26 +626,42 @@ impl ScalperPanel {
                     .pb_1()
                     .text_xs()
                     .text_color(theme.muted_foreground)
-                    .child(desk::DEMO_FILLS_NOTE),
+                    .child(desk::ORDERS_NOT_SENT),
             )
     }
 }
 
 impl Render for ScalperPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let practice =
-            crate::practice::PracticeDesk::global(cx).is_some_and(|p| p.read(cx).in_practice());
+        let quotes = self.market.read(cx).feed.as_ref().map(|feed| Quotes {
+            spot: decimal(feed.ltp),
+            expiry: feed.expiry,
+            legs: self
+                .legs
+                .each_ref()
+                .map(|leg| decimal(feed.price(leg.instrument()))),
+        });
+        let Some(quotes) = quotes else {
+            return super::empty_state(desk::NO_MARKET_DATA, desk::NO_MARKET_DATA_DETAIL, cx)
+                .into_any_element();
+        };
+        let practice = PracticeDesk::global(cx).is_some_and(|p| p.read(cx).in_practice());
         if practice {
             return v_flex()
                 .size_full()
                 .child(crate::practice_view::banner(
-                    flinttrade_view::words::practice::DEMO_ONLY,
+                    practice_words::NOT_SENT_BANNER,
                     cx,
                 ))
-                .child(div().flex_1().min_h_0().child(self.render_demo(cx)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(self.render_market(&quotes, cx)),
+                )
                 .into_any_element();
         }
-        self.render_demo(cx).into_any_element()
+        self.render_market(&quotes, cx).into_any_element()
     }
 }
 
@@ -747,13 +676,6 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn lines_read_in_en_in() {
-        let mut book = Book::default();
-        book.fill(Side::Buy, 150, d("24010.05"));
-        assert_eq!(position_line(&book), "Net 150 · Avg ₹24,010.05");
-        book.fill(Side::Sell, 150_000, d("124010"));
-        assert_eq!(position_line(&book), "Net -1,49,850 · Avg ₹1,24,010.00");
-        assert_eq!(pnl_line(glossary::PNL, d("-1234.5")), "P&L -1,234.50");
-        assert_eq!(pnl_line(glossary::PNL, d("0.001")), "P&L 0.00");
         assert_eq!(value_line(2, d("112.35")), "Value ₹16,852.50");
         assert_eq!(value_line(500, d("300")), "Value ₹1,12,50,000.00");
     }

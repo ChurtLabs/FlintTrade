@@ -1,27 +1,27 @@
-//! The orders widget: today's Demo orders, newest first, as the Demo order
-//! gate's journal keeps them: the time in IST, the instrument, the side,
-//! the lots, the fill price and whether the gate filled or refused the
-//! order, with the gate's reason. It only reads: nothing here places,
-//! changes or cancels an order.
+//! The orders widget. In Practice it lists today's Practice orders the
+//! engine reports ([`crate::practice_view::orders`]). Outside Practice it
+//! lists today's orders at the desk order gate, newest first, as its
+//! journal keeps them: the time in IST, the mode, the instrument, the side,
+//! the lots and the gate's reason for refusing it. The desk sends no order
+//! yet. It only reads: nothing here places, changes or cancels an order.
 
 use flinttrade_ui::widgets::numbers_family;
 use flinttrade_view::{
     theme::LinkColour,
-    words::{desk, glossary},
+    words::{desk, glossary, settings},
 };
 use gpui_kit::component::{
-    ActiveTheme as _, Selectable as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
+    ActiveTheme as _,
     dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState},
     h_flex,
     menu::PopupMenu,
     v_flex,
 };
-use gpui_kit::{prelude::FluentBuilder as _, *};
+use gpui_kit::*;
 use serde_json::Value;
 
 use super::WidgetHandles;
-use crate::orders_view::{self, Filter, OrdersView};
+use crate::orders_view::{self, OrdersView};
 
 /// The name the layout knows this panel by.
 pub const NAME: &str = "Orders";
@@ -30,18 +30,9 @@ pub const NAME: &str = "Orders";
 pub struct OrdersPanel {
     h: WidgetHandles,
     link: LinkColour,
-    filter: Filter,
     view: OrdersView,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
-}
-
-/// The filter a widget saved, or All.
-fn saved_filter(saved: Option<&Value>) -> Filter {
-    saved
-        .and_then(|v| v.get("filter"))
-        .and_then(|v| serde_json::from_value(v.clone()).ok())
-        .unwrap_or_default()
 }
 
 impl OrdersPanel {
@@ -58,7 +49,6 @@ impl OrdersPanel {
         let mut panel = Self {
             h: h.clone(),
             link: super::saved_link(saved, default_link),
-            filter: saved_filter(saved),
             view: OrdersView::default(),
             focus: cx.focus_handle(),
             _subs: vec![
@@ -73,16 +63,8 @@ impl OrdersPanel {
 
     fn refresh(&mut self, cx: &mut Context<'_, Self>) {
         let today = crate::top_bar::now().date();
-        self.view = orders_view::build(self.h.account.read(cx).journal(), today, self.filter);
+        self.view = orders_view::build(self.h.account.read(cx).journal(), today);
         cx.notify();
-    }
-
-    fn set_filter(&mut self, filter: Filter, cx: &mut Context<'_, Self>) {
-        if filter != self.filter {
-            self.filter = filter;
-            self.refresh(cx);
-            self.h.save.update(cx, |_, cx| cx.notify());
-        }
     }
 
     fn set_link(&mut self, link: LinkColour, cx: &mut Context<'_, Self>) {
@@ -106,8 +88,7 @@ impl BasePanel for OrdersPanel {
     }
     fn dump(&self, _: &App) -> PanelState {
         let mut state = PanelState::new(self.panel_name());
-        let saved = super::with_link(serde_json::json!({ "filter": self.filter }), self.link);
-        state.info = PanelInfo::panel(saved);
+        state.info = PanelInfo::panel(super::with_link(Value::Null, self.link));
         state
     }
 }
@@ -137,56 +118,13 @@ fn cell(text: impl Into<SharedString>, width: f32) -> Div {
 }
 
 impl OrdersPanel {
-    fn render_demo(&mut self, cx: &mut Context<'_, Self>) -> impl IntoElement {
+    fn render_journal(&mut self, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let colours = self.h.appearance.read(cx).chart_colours();
         let numbers = numbers_family(cx);
         let v = &self.view;
-        let count = |filter: Filter| match filter {
-            Filter::All => v.filled + v.refused,
-            Filter::Filled => v.filled,
-            Filter::Refused => v.refused,
-        };
-        let filters = h_flex()
-            .flex_none()
-            .px_2()
-            .py_1()
-            .gap_1()
-            .items_center()
-            .border_b_1()
-            .border_color(theme.border)
-            .children(Filter::ALL.iter().enumerate().map(|(i, &filter)| {
-                let chosen = filter == self.filter;
-                Button::new(("orders-filter", i))
-                    .xsmall()
-                    .when(chosen, |b| b.primary())
-                    .when(!chosen, |b| b.ghost())
-                    .selected(chosen)
-                    .label(format!("{} ({})", filter.name(), count(filter)))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.set_filter(filter, cx);
-                    }))
-            }));
         let body = if v.rows.is_empty() {
-            v_flex()
-                .flex_1()
-                .items_center()
-                .justify_center()
-                .gap_1()
-                .p_4()
-                .child(
-                    div()
-                        .text_base()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(desk::NO_ORDERS),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child(desk::NO_ORDERS_DETAIL),
-                )
-                .into_any_element()
+            super::empty_state(desk::NO_ORDERS, desk::NO_ORDERS_DETAIL, cx).into_any_element()
         } else {
             let header = h_flex()
                 .px_2()
@@ -197,20 +135,20 @@ impl OrdersPanel {
                 .border_b_1()
                 .border_color(theme.border)
                 .child(cell(desk::TIME, 76.))
+                .child(cell(settings::MODE, 72.))
                 .child(div().flex_1().min_w(px(120.)).child(desk::INSTRUMENT))
                 .child(cell(desk::SIDE, 44.))
                 .child(cell(glossary::LOTS, 40.).text_right())
-                .child(cell(glossary::PRICE, 80.).text_right())
-                .child(cell(desk::STATUS, 140.))
+                .child(cell(desk::STATUS, 180.))
                 .child(cell(desk::PLACED_WITH, 56.));
             let rows = v.rows.iter().map(|r| {
-                let status_ink = if r.filled { colours.up } else { colours.down };
                 h_flex()
                     .px_2()
                     .py_0p5()
                     .gap_2()
                     .text_sm()
                     .child(cell(r.time.clone(), 76.).font_family(numbers.clone()))
+                    .child(cell(r.mode, 72.))
                     .child(
                         div()
                             .flex_1()
@@ -225,23 +163,16 @@ impl OrdersPanel {
                             .font_family(numbers.clone()),
                     )
                     .child(
-                        cell(r.price.clone(), 80.)
-                            .text_right()
-                            .font_family(numbers.clone()),
-                    )
-                    .child(
                         v_flex()
-                            .w(px(140.))
+                            .w(px(180.))
                             .flex_none()
-                            .child(div().text_color(status_ink).child(r.status))
-                            .when(!r.filled, |d| {
-                                d.child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(theme.muted_foreground)
-                                        .child(r.reason),
-                                )
-                            }),
+                            .child(div().text_color(colours.down).child(desk::REFUSED))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(r.reason),
+                            ),
                     )
                     .child(
                         cell(r.source, 56.)
@@ -257,15 +188,10 @@ impl OrdersPanel {
                 .child(v_flex().min_w(px(620.)).child(header).children(rows))
                 .into_any_element()
         };
-        v_flex().size_full().child(filters).child(body).child(
-            div()
-                .flex_none()
-                .px_2()
-                .py_1()
-                .text_xs()
-                .text_color(theme.muted_foreground)
-                .child(desk::ORDERS_DETAIL),
-        )
+        v_flex()
+            .size_full()
+            .child(body)
+            .child(super::foot_note(desk::ORDERS_DETAIL, cx))
     }
 }
 
@@ -275,23 +201,6 @@ impl Render for OrdersPanel {
         if practice.read(cx).in_practice() {
             return crate::practice_view::orders(practice.read(cx), cx);
         }
-        self.render_demo(cx).into_any_element()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[::core::prelude::v1::test]
-    fn the_filter_saves_and_old_state_loads() {
-        assert_eq!(saved_filter(None), Filter::All);
-        assert_eq!(saved_filter(Some(&json!({ "link": "blue" }))), Filter::All);
-        assert_eq!(
-            saved_filter(Some(&json!({ "filter": "refused" }))),
-            Filter::Refused
-        );
-        assert_eq!(saved_filter(Some(&json!({ "filter": "odd" }))), Filter::All);
+        self.render_journal(cx).into_any_element()
     }
 }

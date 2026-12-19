@@ -3,10 +3,11 @@
 //! strip of the chain's figures (PCR, max pain, net GEX).
 //!
 //! Every figure is worked out by `flinttrade-core` in [`crate::oi_view`];
-//! this only draws. In Demo there is one underlying, so the widget reads
-//! the same on every link colour; its colour is kept for when there are
-//! more. When the open interest's unit is not known, GEX, the flip and max
-//! pain say so instead of guessing.
+//! this only draws. There is one underlying, so the widget reads the same
+//! on every link colour; its colour is kept for when there are more. When
+//! the open interest's unit is not known, GEX, the flip and max pain say so
+//! instead of guessing. The desk has no broker price feed yet, so the
+//! widget shows its empty state until the market has prices.
 
 use std::rc::Rc;
 
@@ -124,7 +125,8 @@ pub struct OpenInterestPanel {
     save: Entity<SaveRequest>,
     link: LinkColour,
     settings: Settings,
-    view: OiView,
+    /// What the widget shows; none while the market has no prices.
+    view: Option<OiView>,
     /// The open interest step the view was worked out on.
     step: u64,
     focus: FocusHandle,
@@ -143,13 +145,16 @@ impl OpenInterestPanel {
         cx: &mut Context<'_, Self>,
     ) -> Self {
         let settings = Settings::saved(saved);
-        let feed = &market.read(cx).feed;
-        let view = oi_view::build(&Inputs::from_feed(feed), settings.each_side);
-        let step = feed.seconds / STEP_SECONDS;
+        let feed = market.read(cx).feed.as_ref();
+        let view = feed.map(|feed| oi_view::build(&Inputs::from_feed(feed), settings.each_side));
+        let step = feed.map_or(0, |feed| feed.seconds / STEP_SECONDS);
         // The open interest moves every few market seconds: work the
         // figures out again only then, not on every tick.
         let on_tick = cx.observe(&market, |this: &mut Self, market, cx| {
-            let step = market.read(cx).feed.seconds / STEP_SECONDS;
+            let Some(feed) = market.read(cx).feed.as_ref() else {
+                return;
+            };
+            let step = feed.seconds / STEP_SECONDS;
             if step != this.step {
                 this.step = step;
                 this.rebuild(cx);
@@ -170,8 +175,13 @@ impl OpenInterestPanel {
     }
 
     fn rebuild(&mut self, cx: &mut Context<'_, Self>) {
-        let feed = &self.market.read(cx).feed;
-        self.view = oi_view::build(&Inputs::from_feed(feed), self.settings.each_side);
+        let Some(feed) = self.market.read(cx).feed.as_ref() else {
+            return;
+        };
+        self.view = Some(oi_view::build(
+            &Inputs::from_feed(feed),
+            self.settings.each_side,
+        ));
         cx.notify();
     }
 
@@ -302,12 +312,11 @@ fn figure(label: &str, value: String, ink: Option<Hsla>, cx: &App) -> Div {
 }
 
 impl OpenInterestPanel {
-    fn plot(&self, cx: &App) -> AnyElement {
+    fn plot(&self, v: &OiView, cx: &App) -> AnyElement {
         let look = *self.appearance.read(cx);
         let colours = look.chart_colours();
         let palette = look.palette();
         let (calls, puts) = (colours.down, colours.up);
-        let v = &self.view;
         let strikes: Vec<f64> = v.bars.iter().map(|b| b.strike).collect();
         let n = strikes.len();
         let mut marks = vec![];
@@ -386,7 +395,7 @@ impl OpenInterestPanel {
                 );
                 Plot::new("oi-density", Body::Lines(vec![line]), n, left, colours).upright(marks)
             }
-            Tab::Tracker => return self.tracker(cx),
+            Tab::Tracker => return self.tracker(v, cx),
         };
         plot.x_labels(strike_labels(&strikes))
             .text_scale(scale)
@@ -418,11 +427,11 @@ impl OpenInterestPanel {
             .into_any_element()
     }
 
-    fn tracker(&self, cx: &App) -> AnyElement {
+    fn tracker(&self, v: &OiView, cx: &App) -> AnyElement {
         let theme = cx.theme();
         let look = *self.appearance.read(cx);
         let colours = look.chart_colours();
-        let t = &self.view.tracker;
+        let t = &v.tracker;
         let numbers = numbers_family(cx);
         let cell = |text: String, ink: Option<Hsla>| {
             div()
@@ -501,6 +510,10 @@ fn decimal(value: f64) -> Decimal {
 
 impl Render for OpenInterestPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        if self.view.is_none() || self.market.read(cx).feed.is_none() {
+            return super::empty_state(desk::NO_MARKET_DATA, desk::NO_MARKET_DATA_DETAIL, cx)
+                .into_any_element();
+        }
         let look = *self.appearance.read(cx);
         let colours = look.chart_colours();
         let palette = look.palette();
@@ -566,7 +579,9 @@ impl Render for OpenInterestPanel {
                         );
                     })),
             );
-        let v = &self.view;
+        let Some(v) = self.view.as_ref() else {
+            return div().into_any_element();
+        };
         let not_known = |text: &str| {
             if v.unit_known {
                 text.to_owned()
@@ -624,10 +639,12 @@ impl Render for OpenInterestPanel {
             _ => None,
         };
         let theme = cx.theme();
-        let note = if v.unit_known {
-            desk::OI_MADE_UP
+        let note = if settings.tab == Tab::Gex && v.gex.is_some() {
+            Some(desk::GEX_DETAIL)
+        } else if v.unit_known {
+            None
         } else {
-            desk::OI_UNIT_UNKNOWN
+            Some(desk::OI_UNIT_UNKNOWN)
         };
         v_flex()
             .size_full()
@@ -672,20 +689,19 @@ impl Render for OpenInterestPanel {
                         .child(key(calls, desk::CALL_OI)),
                 )
             })
-            .child(div().flex_1().min_h_0().child(self.plot(cx)))
-            .child(
-                div()
-                    .flex_none()
-                    .px_2()
-                    .py_1()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(if settings.tab == Tab::Gex && v.gex.is_some() {
-                        desk::GEX_DETAIL
-                    } else {
-                        note
-                    }),
-            )
+            .child(div().flex_1().min_h_0().child(self.plot(v, cx)))
+            .when_some(note, |d, note| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .px_2()
+                        .py_1()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(note),
+                )
+            })
+            .into_any_element()
     }
 }
 

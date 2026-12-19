@@ -1,13 +1,28 @@
-//! The made-up market Demo trades.
+//! The market model the desk's market widgets read, and the test data that
+//! fills it.
 //!
-//! A seeded random walk drives a NIFTY-like future. One tick is one market
-//! second, so with the default 50 ms tick a one-minute candle closes every
-//! three seconds. Sessions run 09:15 to 15:30 IST on weekdays, starting the
-//! weekday before the day the desk opens, so the chart starts with a day of
-//! history. The option chain is repriced from the future with the core's
-//! Black-76. Ten made-up stocks walk beside the future on numbers of their
-//! own, for the watchlists, the heatmap and the scan views; they never
-//! change the future's walk. Nothing here talks to a network or a broker.
+//! No broker price feed exists yet, so nothing in the shipped desk builds a
+//! [`Feed`]: the desk's [`crate::market::Market`] holds none, and every
+//! market widget shows its empty state. Only the tests build one, with
+//! [`Feed::test_market`]: test data, never shown to anyone.
+//!
+//! The test market: a seeded random walk drives a NIFTY-like future. One
+//! step is one market second. Sessions run through the trading day in IST
+//! on weekdays, starting the weekday before the day given, so a test chart
+//! starts with a day of history. The option chain is repriced from the
+//! future with the core's Black-76. Ten test stocks walk beside the future
+//! on numbers of their own, for the watchlist, heatmap and scan tests; they
+//! never change the future's walk. Nothing here talks to a network or a
+//! broker.
+
+// Only the tests build a market, so outside them its parts are never used.
+#![cfg_attr(
+    not(test),
+    allow(
+        dead_code,
+        reason = "only the tests build a market until a price feed exists"
+    )
+)]
 
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -23,7 +38,9 @@ use flinttrade_view::words::desk;
 use time::{Date, Duration, Time, Weekday};
 
 use crate::instrument::Instrument;
-use crate::oi_book::{self, OiBook};
+#[cfg(test)]
+use crate::oi_book;
+use crate::oi_book::OiBook;
 
 /// Candles kept in memory. Older ones are dropped.
 pub const MAX_CANDLES: usize = 3_000;
@@ -47,11 +64,11 @@ const WALK_VOL: f64 = 0.14;
 const SECONDS_PER_YEAR: f64 = 252.0 * SESSION_SECONDS as f64;
 /// The chain expires at the close of every third session.
 pub const SESSIONS_PER_EXPIRY: u64 = 3;
-/// The made-up market's risk-free rate: 6.5% a year, standing in for the
+/// The test market's risk-free rate: 6.5% a year, standing in for the
 /// 91-day Treasury bill yield. The chain that trades now is priced on the
 /// future itself, so there the rate only discounts; a later expiry's
 /// forward is the future carried at the rate to that expiry.
-pub const DEMO_RATE: f64 = 0.065;
+pub const TEST_RATE: f64 = 0.065;
 /// Expiries the option chain lists: the one that trades now and the next
 /// ones, each [`SESSIONS_PER_EXPIRY`] sessions after the one before.
 pub const EXPIRIES: usize = 4;
@@ -94,19 +111,19 @@ pub fn previous_weekday(date: Date) -> Date {
     previous
 }
 
-/// The made-up stocks' first prices, in [`desk::MADE_UP_STOCKS`]'s order.
+/// The test stocks' first prices, in [`desk::TEST_STOCKS`]'s order.
 const STOCK_START: [f64; STOCKS] = [
     1_240.0, 486.0, 152.4, 3_310.0, 812.0, 1_675.0, 274.0, 2_290.0, 98.6, 640.0,
 ];
-/// The made-up stocks' annual volatilities.
+/// The test stocks' annual volatilities.
 const STOCK_VOL: [f64; STOCKS] = [0.22, 0.18, 0.30, 0.26, 0.20, 0.24, 0.28, 0.19, 0.34, 0.25];
-/// How many made-up stocks there are.
-pub const STOCKS: usize = desk::MADE_UP_STOCKS.len();
+/// How many test stocks there are.
+pub const STOCKS: usize = desk::TEST_STOCKS.len();
 /// Mixed into the market's seed for the stocks' own numbers, so they never
 /// touch the future's walk.
 const STOCK_SEED: u64 = 0x5EED_0F57_0C45_0001;
 
-/// One made-up stock: its own walk and candles, kept in step with the
+/// One test stock: its own walk and candles, kept in step with the
 /// future's (the same count, dropped together).
 #[derive(Clone, Debug)]
 pub struct Stock {
@@ -151,7 +168,8 @@ impl Rng {
     }
 }
 
-/// The whole made-up market, advanced one tick at a time.
+/// The whole market: the future, its option chain and the stocks. Only
+/// [`Feed::test_market`] builds one.
 #[derive(Clone, Debug)]
 pub struct Feed {
     rng: Rng,
@@ -173,20 +191,22 @@ pub struct Feed {
     pub atm_strike: f64,
     /// The chain's expiry cut-off.
     pub expiry: IstDateTime,
-    /// The chain's made-up open interest.
+    /// The chain's open interest.
     pub oi: OiBook,
-    /// The made-up stocks, in [`desk::MADE_UP_STOCKS`]'s order.
+    /// The stocks, in [`desk::TEST_STOCKS`]'s order.
     pub stocks: Vec<Stock>,
     stock_rng: Rng,
 }
 
 impl Feed {
-    /// A market for `seed` whose history starts the weekday before `today`.
+    /// Test data: a market for `seed` whose history starts the weekday
+    /// before `today`.
+    #[cfg(test)]
     #[must_use]
-    pub fn new(seed: u64, today: Date) -> Self {
+    pub fn test_market(seed: u64, today: Date) -> Self {
         let first = previous_weekday(today);
         let atm = (START_PRICE / STRIKE_STEP).round() * STRIKE_STEP;
-        let rate = RiskFreeRate::new(DEMO_RATE, first).expect("the Demo rate is finite");
+        let rate = RiskFreeRate::new(TEST_RATE, first).expect("the test rate is finite");
         let strikes: Vec<f64> = (0..=2 * STRIKES_EACH_SIDE)
             .map(|i| atm + (i as f64 - STRIKES_EACH_SIDE as f64) * STRIKE_STEP)
             .collect();
@@ -230,7 +250,7 @@ impl Feed {
         feed
     }
 
-    /// The rate the made-up chain is priced and discounted at.
+    /// The rate the chain is priced and discounted at.
     #[must_use]
     pub const fn rate(&self) -> RiskFreeRate {
         self.rate
@@ -258,6 +278,7 @@ impl Feed {
     }
 
     /// Advances one market second. Call [`Feed::reprice`] after a batch.
+    #[cfg(test)]
     pub fn step(&mut self) {
         let sigma = WALK_VOL / SECONDS_PER_YEAR.sqrt();
         // A slow pull back toward the start keeps long runs on screen.
@@ -309,8 +330,9 @@ impl Feed {
         self.seconds += 1;
     }
 
-    /// Moves every made-up stock one market second, on the stocks' own
+    /// Moves every test stock one market second, on the stocks' own
     /// numbers. A new candle starts at `time` when `new_candle`.
+    #[cfg(test)]
     fn step_stocks(&mut self, new_candle: bool, time: IstDateTime) {
         for stock in &mut self.stocks {
             let sigma = stock.vol / SECONDS_PER_YEAR.sqrt();
@@ -339,14 +361,14 @@ impl Feed {
         }
     }
 
-    /// The made-up stock at `index`, if there is one.
+    /// The stock at `index`, if there is one.
     #[must_use]
     pub fn stock(&self, index: u8) -> Option<&Stock> {
         self.stocks.get(usize::from(index))
     }
 
     /// The candles of `instrument` where the market keeps them itself: the
-    /// future's and each made-up stock's. Options are repriced from the
+    /// future's and each stock's. Options are repriced from the
     /// future's (see [`Self::series_for`]).
     #[must_use]
     pub fn own_candles(&self, instrument: Instrument) -> Option<&VecDeque<Candle>> {
@@ -400,7 +422,7 @@ impl Feed {
 
     /// The chain's expiries, nearest first: the one that trades now
     /// ([`Self::expiry`]) and the next ones, [`EXPIRIES`] in all. Only the
-    /// first trades on the Demo account; the others are priced for looking
+    /// first trades; the others are priced for looking
     /// at and for payoffs.
     #[must_use]
     pub fn expiries(&self) -> Vec<IstDateTime> {
@@ -416,7 +438,7 @@ impl Feed {
         out
     }
 
-    /// The forward for `expiry`: the made-up future carried at the rate
+    /// The forward for `expiry`: the future carried at the rate
     /// from the expiry that trades now to that one (cost of carry, with no
     /// dividend yield). The future itself for the expiry that trades now.
     #[must_use]
@@ -429,7 +451,7 @@ impl Feed {
     /// The chain for `expiry`, lowest strike first: the one that trades now
     /// as repriced on every tick, or a later one priced the same way, with
     /// the core's Black-76 on its own forward, and no open interest (the
-    /// made-up open interest covers only the expiry that trades now).
+    /// open interest covers only the expiry that trades now).
     #[must_use]
     pub fn chain_at(&self, expiry: IstDateTime) -> Vec<Row> {
         if expiry == self.expiry {
@@ -451,7 +473,7 @@ impl Feed {
             .collect()
     }
 
-    /// The made-up price of an option of `kind` at `strike` on `expiry`,
+    /// The price of an option of `kind` at `strike` on `expiry`,
     /// now, on the 0.05 step.
     #[must_use]
     pub fn option_price_at(&self, kind: OptionKind, strike: f64, expiry: IstDateTime) -> f64 {
@@ -461,7 +483,7 @@ impl Feed {
         quote(kind, (forward, strike, years, iv), self.rate, 0).ltp
     }
 
-    /// The made-up price of `instrument` now, on the 0.05 step.
+    /// The price of `instrument` now, on the 0.05 step.
     #[must_use]
     pub fn price(&self, instrument: Instrument) -> f64 {
         match instrument {
@@ -550,7 +572,7 @@ impl Feed {
         }
     }
 
-    /// The candles of made-up stock `index`; none for a stock the market
+    /// The candles of stock `index`; none for a stock the market
     /// does not have.
     #[must_use]
     pub fn stock_series(&self, index: u8) -> Series {
@@ -628,7 +650,10 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn the_same_seed_gives_the_same_market() {
-        let (mut a, mut b) = (Feed::new(7, monday()), Feed::new(7, monday()));
+        let (mut a, mut b) = (
+            Feed::test_market(7, monday()),
+            Feed::test_market(7, monday()),
+        );
         for _ in 0..500 {
             a.step();
             b.step();
@@ -638,13 +663,13 @@ mod tests {
         assert_eq!(a.ltp.to_bits(), b.ltp.to_bits());
         assert_eq!(a.candles, b.candles);
         assert_eq!(a.chain, b.chain);
-        let c = Feed::new(8, monday());
+        let c = Feed::test_market(8, monday());
         assert_ne!(a.candles, c.candles);
     }
 
     #[::core::prelude::v1::test]
     fn history_is_one_session_on_the_weekday_before() {
-        let feed = Feed::new(1, monday());
+        let feed = Feed::test_market(1, monday());
         assert_eq!(feed.candles.len(), 375);
         let first = feed.candles.front().expect("candle");
         let last = feed.candles.back().expect("candle");
@@ -658,7 +683,7 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn the_next_session_opens_on_the_next_weekday() {
-        let mut feed = Feed::new(1, monday());
+        let mut feed = Feed::test_market(1, monday());
         feed.step();
         let open = feed.candles.back().expect("candle");
         assert_eq!(open.time, IstDateTime::new(monday(), hm(9, 15)));
@@ -667,7 +692,7 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn prices_stay_on_the_tick() {
-        let feed = Feed::new(3, monday());
+        let feed = Feed::test_market(3, monday());
         let ticks = feed.ltp / TICK;
         assert!((ticks - ticks.round()).abs() < 1e-6);
         for row in &feed.chain {
@@ -680,9 +705,9 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn the_chain_keeps_put_call_parity_and_delta() {
-        let feed = Feed::new(5, monday());
+        let feed = Feed::test_market(5, monday());
         let years = years_to_expiry(feed.now(), feed.expiry);
-        let discount = (-DEMO_RATE * years).exp();
+        let discount = (-TEST_RATE * years).exp();
         // call - put = (forward - strike) discounted, up to the tick rounding.
         for row in &feed.chain {
             let parity = row.call.ltp - row.put.ltp - discount * (feed.ltp - row.strike);
@@ -703,7 +728,7 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn the_expiry_rolls_every_third_session() {
-        let mut feed = Feed::new(1, monday());
+        let mut feed = Feed::test_market(1, monday());
         // Friday, Monday and Tuesday make the first run; it expires Tuesday.
         let tuesday = Date::from_calendar_date(2026, Month::December, 15).expect("date");
         assert_eq!(feed.expiry, IstDateTime::new(tuesday, close_time()));
@@ -725,7 +750,7 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn old_candles_are_dropped_past_the_limit() {
-        let mut feed = Feed::new(3, monday());
+        let mut feed = Feed::test_market(3, monday());
         for _ in 0..(CANDLE_SECONDS * MAX_CANDLES as u64) {
             feed.step();
         }
@@ -738,7 +763,7 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn option_prices_come_from_the_chain_pricing() {
-        let feed = Feed::new(5, monday());
+        let feed = Feed::test_market(5, monday());
         let atm = feed.atm_strike;
         let row = feed
             .chain
@@ -753,7 +778,7 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn option_candles_follow_the_future_and_update_on_each_tick() {
-        let mut feed = Feed::new(5, monday());
+        let mut feed = Feed::test_market(5, monday());
         let strike = feed.atm_strike as u32;
         let call = Instrument::Call { strike };
         let put = Instrument::Put { strike };
@@ -796,7 +821,7 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn option_candles_drop_what_the_future_drops() {
-        let mut feed = Feed::new(3, monday());
+        let mut feed = Feed::test_market(3, monday());
         let call = Instrument::Call {
             strike: feed.atm_strike as u32,
         };
@@ -814,9 +839,9 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn made_up_stocks_walk_beside_the_future_without_moving_it() {
-        let mut feed = Feed::new(9, monday());
+        let mut feed = Feed::test_market(9, monday());
         assert_eq!(feed.stocks.len(), STOCKS);
-        assert_eq!(STOCKS, desk::MADE_UP_STOCKS.len());
+        assert_eq!(STOCKS, desk::TEST_STOCKS.len());
         for stock in &feed.stocks {
             // The same candles as the future: one session, the same times.
             assert_eq!(stock.candles.len(), feed.candles.len());
@@ -836,7 +861,7 @@ mod tests {
                 .all(|(i, a)| !lasts[i + 1..].contains(a))
         );
         // The same seed gives the same stocks.
-        let again = Feed::new(9, monday());
+        let again = Feed::test_market(9, monday());
         for (a, b) in feed.stocks.iter().zip(&again.stocks) {
             assert_eq!(a.candles, b.candles);
         }
@@ -866,7 +891,7 @@ mod tests {
     fn the_stocks_leave_the_futures_walk_as_it_was() {
         // The future's walk reads only the market's own numbers: a market
         // with the stocks' numbers taken away walks the same way.
-        let feed = Feed::new(11, monday());
+        let feed = Feed::test_market(11, monday());
         let mut rng = Rng::new(11);
         let mut ltp = START_PRICE;
         let sigma = WALK_VOL / SECONDS_PER_YEAR.sqrt();
@@ -881,7 +906,7 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn later_expiries_are_priced_on_the_carried_future() {
-        let feed = Feed::new(5, monday());
+        let feed = Feed::test_market(5, monday());
         let expiries = feed.expiries();
         assert_eq!(expiries.len(), EXPIRIES);
         assert_eq!(expiries[0], feed.expiry);
@@ -898,10 +923,10 @@ mod tests {
         let now = feed.now();
         let carry = years_to_expiry(now, later) - years_to_expiry(now, feed.expiry);
         let forward = feed.forward_for(later);
-        assert!((forward - feed.ltp * (DEMO_RATE * carry).exp()).abs() < 1e-9);
+        assert!((forward - feed.ltp * (TEST_RATE * carry).exp()).abs() < 1e-9);
         assert!(forward > feed.ltp);
         let chain = feed.chain_at(later);
-        let discount = (-DEMO_RATE * years_to_expiry(now, later)).exp();
+        let discount = (-TEST_RATE * years_to_expiry(now, later)).exp();
         for (row, near) in chain.iter().zip(&feed.chain) {
             assert_eq!(row.strike, near.strike);
             assert_eq!((row.call.oi, row.put.oi), (0, 0));

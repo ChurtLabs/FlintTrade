@@ -51,9 +51,9 @@ use crate::{
 /// What the options, tracking, utility and control widgets are built on.
 #[derive(Clone)]
 pub struct WidgetHandles {
-    /// The made-up market.
+    /// The market: no feed until a broker price feed exists.
     pub market: Entity<Market>,
-    /// The Demo account: its books and its order journal.
+    /// The desk's order journal and its kill switch and breaker.
     pub account: Entity<Account>,
     /// The look.
     pub appearance: Entity<Appearance>,
@@ -124,7 +124,7 @@ pub fn built_widget(
         WidgetKind::Video => panel_handle(cx.new(|cx| video::VideoPanel::new(&h, cx))),
         WidgetKind::Safety => panel_handle(cx.new(|cx| safety::SafetyPanel::new(&h, cx))),
         WidgetKind::Automation => {
-            panel_handle(cx.new(|cx| automation::AutomationPanel::new(&h, saved, cx)))
+            panel_handle(cx.new(|cx| automation::AutomationPanel::new(&h, cx)))
         }
         WidgetKind::Basket => panel_handle(cx.new(|cx| basket::BasketPanel::new(&h, cx))),
         WidgetKind::Payoff => panel_handle(cx.new(|cx| payoff::PayoffPanel::new(&h, saved, cx))),
@@ -290,7 +290,6 @@ mod tests {
             // No widget fills a book, writes the account or names a mode
             // itself, and none reaches for a network.
             for banned in [
-                "demo_order_gate(",
                 ".fill(",
                 "account.update",
                 "Mode::",
@@ -303,25 +302,22 @@ mod tests {
                 assert!(!source.contains(banned), "{name} uses {banned}");
             }
         }
-        // Only the positions widget places orders, and only through the
-        // Demo order gate's submit: its Exit and Exit all.
-        let positions = sources[0].1;
-        assert_eq!(positions.matches("order_gate::submit(").count(), 2);
-        assert!(positions.contains("order_gate::submit(positions_view::exit(instrument)"));
-        assert!(positions.contains("order_gate::submit(positions_view::exit_all()"));
-        // The safety widget's one order is its Exit all, through the same
-        // gate; it turns the kill switch through the gate too.
+        // The safety widget places no order; it turns the kill switch
+        // through the gate.
         let safety = sources[1].1;
-        assert_eq!(safety.matches("order_gate::submit(").count(), 1);
-        assert!(safety.contains("order_gate::submit(positions_view::exit_all()"));
+        assert!(!safety.contains("order_gate::submit("));
         assert!(safety.contains("order_gate::kill_switch("));
-        // The basket places its legs through the same gate, one submit per
-        // leg of the orders the basket worked out.
+        // The basket hands its legs to the gate, one submit per leg of the
+        // orders the basket worked out; the gate sends none yet.
         let basket = sources[11].1;
         assert_eq!(basket.matches("order_gate::submit(").count(), 1);
         assert!(basket.contains("order_gate::submit(order, window, cx)"));
         assert!(basket.contains(".orders(tradable)"));
-        for (name, source) in sources[2..11].iter().chain(&sources[12..]) {
+        for (name, source) in [sources[0]]
+            .iter()
+            .chain(&sources[2..11])
+            .chain(&sources[12..])
+        {
             assert!(!source.contains("order_gate"), "{name} places orders");
         }
     }

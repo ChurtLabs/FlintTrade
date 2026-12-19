@@ -147,12 +147,19 @@ mod tests {
 
         let hello = ServerMessage::Hello {
             version: VERSION,
-            mode: Mode::Demo,
+            mode: Mode::Practice,
             live_open: false,
         };
         assert_eq!(
             serde_json::to_string(&hello).expect("json"),
-            r#"{"type":"hello","version":1,"mode":"explore","live_open":false}"#
+            r#"{"type":"hello","version":1,"mode":"practice","live_open":false}"#
+        );
+        // The old example mode's code is refused, not read as a mode.
+        assert!(
+            serde_json::from_str::<ServerMessage>(
+                r#"{"type":"hello","version":1,"mode":"explore","live_open":false}"#
+            )
+            .is_err()
         );
 
         let order = ServerMessage::Order {

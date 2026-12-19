@@ -1,12 +1,12 @@
 //! The desk's watchlists and saved scans, kept in `desk-watchlists.json`
 //! beside the layout file, shared by every watchlists and heatmap widget.
 //!
-//! A watchlist is a named list of Demo instruments (the made-up future, its
-//! options and the made-up stocks), or a scan view: a saved scan whose
-//! matches on the made-up candles stand in for the list (see
+//! A watchlist is a named list of instruments (the future, its options
+//! and the stocks), or a scan view: a saved scan whose matches on the
+//! market's candles stand in for the list (see
 //! [`crate::scan_view`]). The file is read leniently: an entry that cannot
-//! be read is dropped and the rest kept, an instrument the Demo market does
-//! not have is dropped, and a file saved before scans were added gets the
+//! be read is dropped and the rest kept, an instrument the desk does
+//! not know is dropped, and a file saved before scans were added gets the
 //! desk's ready-made scans. A missing or unreadable file starts from the
 //! seeded watchlists.
 
@@ -178,7 +178,7 @@ pub enum AddRefused {
     Listed,
     /// The list holds [`MAX_ITEMS`] already.
     Full,
-    /// The Demo market has no such instrument.
+    /// The desk knows no such instrument.
     Unknown,
 }
 
@@ -250,8 +250,8 @@ impl Default for Watchlists {
 }
 
 impl Watchlists {
-    /// The watchlists a desk starts with: the future and some made-up
-    /// stocks, a few options at the made-up market's first money, and a
+    /// The watchlists a desk starts with: the future and some
+    /// stocks, a few options around the money of the test market, and a
     /// scan view.
     #[must_use]
     pub fn seeded() -> Self {

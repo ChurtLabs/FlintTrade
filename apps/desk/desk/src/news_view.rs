@@ -1,7 +1,7 @@
 //! The News widget's figures.
 //!
-//! Demo has no news source, and the desk never makes up headlines, so in
-//! Demo the widget shows its frame and filters over a plain empty state.
+//! The desk has no news source yet, and it never makes up headlines, so
+//! the widget shows its frame and filters over a plain empty state.
 //! The shape of a story and the filters are here so a feed in Practice and
 //! Live can fill the same widget later. Nothing here touches a network.
 
@@ -51,7 +51,7 @@ impl Topic {
     }
 }
 
-/// One story, as a feed would give it. Demo has none.
+/// One story, as a feed would give it. There is none yet.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Story {
     /// When it was published, IST.
@@ -72,11 +72,11 @@ pub trait Feed {
     fn stories(&self) -> &[Story];
 }
 
-/// Demo's news: none. Demo has no news source and the desk makes up none.
+/// No news: the desk has no news source yet and makes up none.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct DemoNews;
+pub struct NoNews;
 
-impl Feed for DemoNews {
+impl Feed for NoNews {
     fn stories(&self) -> &[Story] {
         &[]
     }
@@ -121,7 +121,7 @@ pub struct Filters {
 }
 
 /// What `feed` shows through `filters`, with `linked` the instrument on the
-/// widget's link colour, if any. A Demo feed always shows the empty state.
+/// widget's link colour, if any. [`NoNews`] always shows the empty state.
 #[must_use]
 pub fn build(feed: &dyn Feed, filters: Filters, linked: Option<Instrument>) -> NewsView {
     let stories = feed.stories();
@@ -179,12 +179,12 @@ mod tests {
     }
 
     #[test]
-    fn demo_shows_the_empty_state_and_no_headlines() {
-        assert!(DemoNews.stories().is_empty());
+    fn no_news_shows_the_empty_state_and_no_headlines() {
+        assert!(NoNews.stories().is_empty());
         for topic in Topic::ALL {
             for linked_only in [false, true] {
                 let view = build(
-                    &DemoNews,
+                    &NoNews,
                     Filters { topic, linked_only },
                     Some(Instrument::Future),
                 );

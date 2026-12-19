@@ -1,4 +1,5 @@
-//! FlintTrade's native desk, in Demo.
+//! FlintTrade's native desk. Practice and Live both need a connected
+//! broker; Live stays locked.
 //!
 //! One window with a top bar over up to five saved layouts of widgets (the
 //! trading and tracking widgets; the utilities are listed as coming), made
@@ -9,10 +10,11 @@
 //! the decision model's state, model runs and adoptions once signed in,
 //! and a Studio window, which connects to the Unsloth Studio the user runs,
 //! by its address and an API key made in Studio. It ships its
-//! own typefaces, Barlow and Geist Mono (see `assets/fonts/FONTS.md`). The market is
-//! made up and orders are simulated in memory. Nothing here touches a
-//! network, a broker or FlintTrade's order path; there is no way to switch
-//! to Practice or Live. When the workspace has a PIN, the desk opens behind
+//! own typefaces, Barlow and Geist Mono (see `assets/fonts/FONTS.md`). The desk opens
+//! with no mode: Practice is chosen from the Mode chip once the engine
+//! confirms it and a broker is connected. The desk has no broker price
+//! feed yet, so the market widgets show an empty state, and no desk order
+//! is sent; there is no way to switch to Live. When the workspace has a PIN, the desk opens behind
 //! a lock screen that checks FlintTrade's own PIN. Closing the window keeps
 //! the desk running in the tray, and quitting asks first. See README.md.
 
@@ -24,7 +26,6 @@ mod automation_window;
 mod basket;
 mod calc_pad;
 mod chain_view;
-mod demo;
 mod depth;
 mod depth_view;
 mod engine;
@@ -52,9 +53,8 @@ mod orders_view;
 mod panels;
 mod payoff_view;
 mod pin;
-mod pnl_view;
+mod pnl_words;
 mod pomodoro;
-mod positions_view;
 mod practice;
 mod practice_view;
 mod quotes;

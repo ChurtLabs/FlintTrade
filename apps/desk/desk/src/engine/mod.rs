@@ -19,8 +19,7 @@
 //!   Other screens (the Journal, the Automation window, Settings > Brokers
 //!   and Data) read with its session through a [`Reader`].
 //!
-//! When the engine is not running the desk works as before: Demo never
-//! reads it.
+//! When the engine is not running the desk has no mode: Practice needs it.
 
 pub mod client;
 pub mod entry;

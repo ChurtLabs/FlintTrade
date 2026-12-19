@@ -19,7 +19,7 @@
 //! their last characters only. Connecting, signing in again, setting the
 //! primary account, removing an account and changing limits stay in the
 //! terminal for now, and nothing here sends, changes or cancels an order.
-//! Without a session (Demo, signed out, engine not running) the section
+//! Without a session (signed out, engine not running) the section
 //! says so and shows no account at all; it never makes one up.
 
 use flinttrade_view::brokers::{AccountRow, BrokerRow, Brokers, LimitRow};

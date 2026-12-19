@@ -1,4 +1,4 @@
-//! The chart widget: candles of the made-up future or one of its options,
+//! The chart widget: candles of the future or one of its options,
 //! with the chart's own drawing tools.
 //!
 //! A chart on a link colour shows what that colour follows: pick the call
@@ -62,7 +62,7 @@ pub fn saved_instrument(saved: Option<&Value>) -> Instrument {
         .unwrap_or_default()
 }
 
-/// A chart fed from the made-up market: the widget's chart and the
+/// A chart fed from the desk's market: the widget's chart and the
 /// scalper's three are each one of these.
 pub struct LiveChart {
     /// The chart itself.
@@ -98,9 +98,13 @@ impl LiveChart {
         }
     }
 
-    /// Shows `instrument`'s candles from the made-up market.
+    /// Shows `instrument`'s candles from the market; nothing changes while
+    /// the market has no prices.
     pub fn show(&mut self, market: &Entity<Market>, instrument: Instrument, cx: &mut App) {
-        let series = market.read(cx).feed.series_for(instrument, &mut self.cache);
+        let Some(feed) = market.read(cx).feed.as_ref() else {
+            return;
+        };
+        let series = feed.series_for(instrument, &mut self.cache);
         self.chart.update(cx, |c, cx| c.set_series(series, cx));
     }
 
@@ -224,8 +228,9 @@ impl ChartPanel {
         cx.notify();
     }
 
-    fn atm(&self, cx: &App) -> u32 {
-        self.market.read(cx).feed.atm_strike.round() as u32
+    fn atm(&self, cx: &App) -> Option<u32> {
+        let feed = self.market.read(cx).feed.as_ref()?;
+        Some(feed.atm_strike.round() as u32)
     }
 }
 
@@ -271,8 +276,15 @@ impl Panel for ChartPanel {
 impl Render for ChartPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let shown = self.shown(cx);
-        let atm = self.atm(cx);
-        let price = decimal(self.market.read(cx).feed.price(shown));
+        let (Some(atm), Some(feed)) = (self.atm(cx), self.market.read(cx).feed.as_ref()) else {
+            return super::empty_state(
+                words_desk::NO_MARKET_DATA,
+                words_desk::NO_MARKET_DATA_DETAIL,
+                cx,
+            )
+            .into_any_element();
+        };
+        let price = decimal(feed.price(shown));
         let choices = [
             (Instrument::Future, words_desk::FUTURE.to_owned()),
             (
@@ -339,6 +351,7 @@ impl Render for ChartPanel {
                     ),
             )
             .child(div().flex_1().min_h_0().child(self.live.chart.clone()))
+            .into_any_element()
     }
 }
 

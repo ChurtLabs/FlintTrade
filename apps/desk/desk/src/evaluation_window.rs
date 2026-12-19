@@ -31,8 +31,8 @@
 //! Picking a run or an adoption in a list reads it in full, as typing its
 //! id does. Nothing here trains, grades, qualifies or adopts a model, and
 //! nothing here sends, changes or cancels an order: adopting stays in the
-//! terminal for now, and Live stays locked. Without a session (Demo,
-//! signed out, engine not running) the window says so and shows nothing
+//! terminal for now, and Live stays locked. Without a session
+//! (signed out, engine not running) the window says so and shows nothing
 //! read; it never makes one up.
 //!
 //! Every word and figure comes from [`flinttrade_view::evaluation`].

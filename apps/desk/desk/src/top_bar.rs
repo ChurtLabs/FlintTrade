@@ -1,5 +1,6 @@
-//! The top bar: the app's name, the Mode chip (Demo or Practice; its menu
-//! switches between them and shows Live locked, see [`crate::practice`]),
+//! The top bar: the app's name, the Mode chip (Practice, or No mode until
+//! Practice is in effect; its menu opens Practice and shows Live locked,
+//! see [`crate::practice`]),
 //! the Live lock, whether the market is open, the feed and the IST clock, with the
 //! View menu (a quick theme pick, Settings, Lock and Quit) and, at the right
 //! end, the profile menu: the round button with the display name's first
@@ -69,7 +70,7 @@ pub fn toggle_list(open: Option<ProfileList>, clicked: ProfileList) -> Option<Pr
 }
 
 /// The Live lock stays shut: this desk cannot place a Live order.
-const LIVE_OPEN: bool = false;
+pub const LIVE_OPEN: bool = false;
 
 /// The wall-clock moment now, in IST.
 #[must_use]
@@ -81,28 +82,29 @@ pub fn now() -> IstDateTime {
         .unwrap_or_else(|| IstDateTime::from_offset(time::OffsetDateTime::UNIX_EPOCH))
 }
 
-/// The top bar's words at `at` with the desk in `mode` (Demo or Practice):
-/// Live locked, simulated prices, and whether NSE futures and options are
-/// open then. In Practice the chip's tooltip says what the desk does there.
+/// The top bar's words at `at` with the desk in `mode` (Practice, or `None`
+/// while no mode is in effect): Live locked, no prices (the desk has no
+/// broker price feed yet), and whether NSE futures and options are open
+/// then. In Practice the chip's tooltip says what the desk does there.
 #[must_use]
-pub fn model(mode: Mode, at: IstDateTime) -> TopBar {
+pub fn model(mode: Option<Mode>, at: IstDateTime) -> TopBar {
     let open = is_market_open(&Calendar::default(), Venue::Nfo, at, &Instrument::SEGMENT);
-    let mut bar = TopBar::new(mode, LIVE_OPEN, open, Feed::Simulated, at);
-    if mode == Mode::Practice {
+    let mut bar = TopBar::new(mode, LIVE_OPEN, open, Feed::NotConnected, at);
+    if mode == Some(Mode::Practice) {
         practice_words::CHIP_DETAIL.clone_into(&mut bar.mode_detail);
     }
     bar
 }
 
-/// The Mode chip's menu: Demo, Practice (open only when the engine has
-/// confirmed a Practice session), and Live, always locked.
+/// The Mode chip's menu: Practice (open only when the engine has confirmed
+/// a Practice session with a broker connected), and Live, always locked.
 fn mode_menu(
     menu: gpui_kit::component::menu::PopupMenu,
     practice: &Entity<PracticeDesk>,
     cx: &App,
 ) -> gpui_kit::component::menu::PopupMenu {
     let p = practice.read(cx);
-    let current = p.mode();
+    let in_practice = p.in_practice();
     let check = p.check(crate::engine::now_ist(), cx);
     let pick = |mode: Mode| {
         let practice = practice.clone();
@@ -122,19 +124,12 @@ fn mode_menu(
             }
         }
     };
-    let mut menu = menu
-        .label(practice_words::MODE_MENU)
-        .item(
-            PopupMenuItem::new(words::mode(Mode::Demo))
-                .checked(current == Mode::Demo)
-                .on_click(pick(Mode::Demo)),
-        )
-        .item(
-            PopupMenuItem::new(words::mode(Mode::Practice))
-                .checked(current == Mode::Practice)
-                .disabled(check.is_err() && current != Mode::Practice)
-                .on_click(pick(Mode::Practice)),
-        );
+    let mut menu = menu.label(practice_words::MODE_MENU).item(
+        PopupMenuItem::new(words::mode(Mode::Practice))
+            .checked(in_practice)
+            .disabled(check.is_err() && !in_practice)
+            .on_click(pick(Mode::Practice)),
+    );
     if let Err(why) = check {
         menu = menu.label(why.words());
     }
@@ -375,7 +370,7 @@ impl TopBarView {
     fn profile_menu(&self, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let desk = self.desk.clone();
         let view = cx.entity().downgrade();
-        let initial = settings_panel::profile(&desk.read(cx).prefs).initial;
+        let initial = settings_panel::profile(&desk.read(cx).prefs, None).initial;
         let button = Button::new("profile-button")
             .xsmall()
             .ghost()
@@ -452,7 +447,7 @@ fn menu_body(
 ) -> AnyElement {
     let theme = cx.theme().clone();
     let d = desk.read(cx);
-    let profile = settings_panel::profile(&d.prefs);
+    let profile = settings_panel::profile(&d.prefs, d.practice.read(cx).mode());
     let look = d.appearance.read(cx).look;
     let sounds = d.prefs.sounds;
     let has_pin = d.desk_lock.read(cx).has_pin();
@@ -782,35 +777,38 @@ mod tests {
     }
 
     #[::core::prelude::v1::test]
-    fn the_bar_always_reads_demo_and_live_locked() {
+    fn the_bar_reads_no_mode_until_practice_and_live_locked() {
         for moment in [at(14, 10, 0), at(14, 20, 0), at(13, 10, 0)] {
-            let bar = model(Mode::Demo, moment);
-            assert_eq!(bar.mode, "Demo");
+            let bar = model(None, moment);
+            assert_eq!(bar.mode, words::top_bar::NO_MODE);
+            assert_eq!(bar.mode_detail, words::top_bar::NO_MODE_DETAIL);
             assert_eq!(bar.live_lock, words::top_bar::LIVE_LOCKED);
-            assert_eq!(bar.feed, words::top_bar::FEED_SIMULATED);
+            assert_eq!(bar.feed, words::top_bar::FEED_NONE);
             // Practice reads Practice, and Live stays locked.
-            let bar = model(Mode::Practice, moment);
+            let bar = model(Some(Mode::Practice), moment);
             assert_eq!(bar.mode, "Practice");
             assert_eq!(bar.mode_detail, practice_words::CHIP_DETAIL);
             assert_eq!(bar.live_lock, words::top_bar::LIVE_LOCKED);
         }
-        assert_eq!(model(Mode::Demo, at(14, 9, 5)).clock, "09:05:00 IST");
+        assert_eq!(model(None, at(14, 9, 5)).clock, "09:05:00 IST");
+        // The old example mode is no mode at all now.
+        assert_eq!(Mode::ALL, &[Mode::Practice, Mode::Live]);
     }
 
     #[::core::prelude::v1::test]
     fn the_market_follows_nse_hours() {
         // Monday 14 December 2026.
         assert_eq!(
-            model(Mode::Demo, at(14, 10, 0)).market,
+            model(None, at(14, 10, 0)).market,
             words::top_bar::MARKET_OPEN
         );
         assert_eq!(
-            model(Mode::Demo, at(14, 20, 0)).market,
+            model(None, at(14, 20, 0)).market,
             words::top_bar::MARKET_CLOSED
         );
         // Sunday.
         assert_eq!(
-            model(Mode::Demo, at(13, 10, 0)).market,
+            model(None, at(13, 10, 0)).market,
             words::top_bar::MARKET_CLOSED
         );
     }

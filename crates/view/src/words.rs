@@ -23,7 +23,6 @@ use crate::theme::{InterfaceFace, LinkColour, NumbersFace, TextSize, ThemeId};
 #[must_use]
 pub const fn mode(value: Mode) -> &'static str {
     match value {
-        Mode::Demo => "Demo",
         Mode::Practice => "Practice",
         Mode::Live => "Live",
     }
@@ -33,7 +32,6 @@ pub const fn mode(value: Mode) -> &'static str {
 #[must_use]
 pub const fn mode_detail(value: Mode) -> &'static str {
     match value {
-        Mode::Demo => "Made-up market data. Orders are simulated and reach no broker.",
         Mode::Practice => {
             "Real market data from your broker. Orders fill at real prices but are not sent."
         }
@@ -252,13 +250,18 @@ pub mod top_bar {
     pub const FEED_LIVE: &str = "Prices live";
     /// Prices have stopped arriving.
     pub const FEED_STALE: &str = "Prices stale";
-    /// No feed is connected, as in Demo.
-    pub const FEED_SIMULATED: &str = "Simulated prices";
+    /// No broker feed is connected.
+    pub const FEED_NONE: &str = "No prices";
+    /// The Mode chip's word while no mode is in effect.
+    pub const NO_MODE: &str = "No mode";
+    /// The Mode chip's tooltip while no mode is in effect.
+    pub const NO_MODE_DETAIL: &str = "Practice and Live both need a connected broker. \
+        Sign in to the engine and connect a broker in Brokers, then choose Practice here.";
 }
 
 /// Words for order outcomes.
 pub mod orders {
-    /// An order in Demo or Practice that filled in the simulator.
+    /// An order in Practice that filled in the simulator.
     pub const SIMULATED_FILL: &str = "Simulated order filled. No order was sent to a broker.";
     /// An order the safety checks refused.
     pub const REFUSED: &str = "Order refused";
@@ -274,8 +277,6 @@ pub mod orders {
 pub mod desk {
     /// The app's name, in the window title.
     pub const APP_NAME: &str = "FlintTrade";
-    /// The made-up instrument Demo trades.
-    pub const DEMO_INSTRUMENT: &str = "NIFTY FUT (made-up)";
     /// The chart panel's tab.
     pub const CHART: &str = "Chart";
     /// The scalper's order panel's tab.
@@ -306,9 +307,9 @@ pub mod desk {
     pub const SOLD: &str = "Sold";
     /// Joins a fill's quantity to its price: `Bought 75 at ₹24,010.05`.
     pub const AT: &str = "at";
-    /// The order panel's footnote in Demo.
-    pub const DEMO_FILLS_NOTE: &str =
-        "Fills are simulated in this window only. Nothing is sent anywhere.";
+    /// The order panel's footnote: the desk sends no order yet.
+    pub const ORDERS_NOT_SENT: &str =
+        "Orders from this desk are not sent yet. Nothing is sent anywhere.";
     /// The lock screen's heading.
     pub const LOCKED_TITLE: &str = "Desk locked";
     /// Asks for the PIN on the lock screen.
@@ -452,11 +453,8 @@ pub mod desk {
     pub const TRAY_TOOLTIP: &str = "FlintTrade desk";
     /// The quit question.
     pub const QUIT_QUESTION: &str = "Quit the desk?";
-    /// Under the quit question, in Demo with nothing open.
-    pub const QUIT_DEMO_NOTE: &str = "The made-up market stops. Your layout and settings are kept.";
-    /// Under the quit question, in Demo with a position open.
-    pub const QUIT_DEMO_POSITION: &str = "A Demo position is open. Demo positions are kept in memory only, \
-        so it will be lost when the desk quits.";
+    /// Under the quit question.
+    pub const QUIT_NOTE: &str = "Your layout and settings are kept.";
     /// Closes the quit question and keeps the desk running.
     pub const KEEP_RUNNING: &str = "Keep running";
     /// The top bar's notice when the window is drawn without a graphics card.
@@ -554,15 +552,13 @@ pub mod desk {
     pub const LINK_WIDGET: &str = "Link colour of this widget";
     /// The chart's instrument menu.
     pub const INSTRUMENT: &str = "Instrument";
-    /// The made-up underlying's name in a symbol.
-    pub const DEMO_UNDERLYING: &str = "NIFTY";
-    /// Ends every made-up symbol.
-    pub const MADE_UP: &str = "(made-up)";
+    /// The underlying's name in a symbol.
+    pub const UNDERLYING: &str = "NIFTY";
     /// The future, as the chart's instrument menu names it.
     pub const FUTURE: &str = "FUT";
 
     // The scalper.
-    /// The scalper's spot chart: the made-up future stands in for spot.
+    /// The scalper's spot chart: the future stands in for spot.
     pub const SPOT: &str = "Spot";
     /// At the money.
     pub const ATM: &str = "ATM";
@@ -584,7 +580,7 @@ pub mod desk {
     pub const BUY_PUT: &str = "Buy put";
     /// Sells the put.
     pub const SELL_PUT: &str = "Sell put";
-    /// Closes every open Demo position.
+    /// Closes every open position.
     pub const EXIT_ALL: &str = "Exit all";
     /// One lot fewer.
     pub const LOT_LESS: &str = "One lot fewer";
@@ -592,38 +588,29 @@ pub mod desk {
     pub const LOT_MORE: &str = "One lot more";
     /// The order's value: premium times quantity.
     pub const VALUE: &str = "Value";
-    /// The scalper's total, across every Demo position.
-    pub const DEMO_PNL: &str = "Demo P&L";
     /// Under the order cards while the hotkeys are off.
     pub const HOTKEYS_OFF: &str = "Hotkeys are off. Turn them on in Settings, Shortcuts.";
     /// Under the order cards while the hotkeys are on.
     pub const HOTKEYS_ON: &str =
         "Hotkeys are on while this widget has focus: Shift with an arrow key.";
 
-    // Orders: the Demo order gate's refusals and the toasts.
-    /// Refused: only Demo orders are filled here.
-    pub const REFUSED_NOT_DEMO: &str = "Only Demo orders are filled on this desk. \
-        Practice and Live stay locked.";
+    // Orders: the desk order gate's refusals and the toasts.
+    /// Refused: no mode is in effect.
+    pub const REFUSED_NO_MODE: &str = "No mode is in effect, so nothing was sent. Practice \
+        needs the engine and a connected broker. Live stays locked.";
     /// Refused: the lots are outside 1 to 500.
     pub const REFUSED_LOTS: &str = "Lots must be from 1 to 500.";
-    /// Refused: nothing to close.
-    pub const REFUSED_NOTHING_OPEN: &str = "There is no open Demo position to close.";
-    /// Refused: the made-up market has no price for the instrument.
-    pub const REFUSED_NO_PRICE: &str = "The made-up market has no price for this instrument.";
-    /// A toast's heading for an order that filled.
-    pub const ORDER_FILLED: &str = "Demo order filled";
     /// A toast's heading for an order that was refused.
-    pub const ORDER_NOT_PLACED: &str = "Demo order not placed";
-    /// Every open Demo position was closed.
-    pub const EXITED_ALL: &str = "Every open Demo position was closed.";
+    pub const ORDER_NOT_PLACED: &str = "Order not placed";
 
     // Shortcuts: the scalper's hotkeys.
     /// The hotkeys setting's label.
     pub const SCALPER_HOTKEYS: &str = "Scalper hotkeys";
     /// Under the hotkeys setting.
-    pub const SCALPER_HOTKEYS_DETAIL: &str = "Shift with an arrow key places a Demo order \
-        from the Scalper widget that has focus. Off until you turn them on. \
-        Holding a key down places one order, not one for every repeat.";
+    pub const SCALPER_HOTKEYS_DETAIL: &str = "Shift with an arrow key sends an order to the \
+        desk's order gate from the Scalper widget that has focus; the gate sends nothing yet. \
+        Off until you turn them on. Holding a key down makes one order, not one for every \
+        repeat.";
     /// Shortcut: buys the call in the Scalper.
     pub const SHORTCUT_BUY_CALL: &str = "Buy call (Scalper, hotkeys on)";
     /// Shortcut: sells the call in the Scalper.
@@ -662,8 +649,8 @@ pub mod desk {
     pub const SOUND_SAFETY: &str = "Safety alert";
     /// Under the sounds setting: the safety alert's rule.
     pub const SAFETY_SOUND_DETAIL: &str = "While Live is on, the safety alert plays even with \
-        sound effects off, since a missed kill switch or limit can cost money. This desk runs \
-        in Demo only, so the switch silences it here.";
+        sound effects off, since a missed kill switch or limit can cost money. Live stays \
+        locked on this desk, so the switch silences it here.";
     /// No program to play sounds was found.
     pub const SOUNDS_UNAVAILABLE: &str = "The desk found no way to play sounds on this computer, \
         so it stays quiet. Toasts still show.";
@@ -724,9 +711,6 @@ pub mod desk {
         Above the flip dealers are taken to be long gamma, below it short.";
     /// The open interest figures' unit as shown.
     pub const OI_IN_UNITS: &str = "Open interest in units of the underlying.";
-    /// The made-up open interest's source.
-    pub const OI_MADE_UP: &str =
-        "Made-up open interest: seeded and evolving, not from an exchange.";
     /// The tracker's view of calls.
     pub const CALLS: &str = "Calls";
     /// The tracker's view of puts.
@@ -814,15 +798,20 @@ pub mod desk {
     pub const LOW: &str = "Low";
     /// The last price of the session before.
     pub const PREV_CLOSE: &str = "Prev. close";
-    /// The made-up book's source.
-    pub const DEPTH_MADE_UP: &str =
-        "Made-up order book: five levels a side, rebuilt on every tick.";
 
-    // The made-up stocks the Demo market adds beside the future.
+    // The market widgets' empty state: the desk has no price feed yet.
 
-    /// The made-up stocks: each one's code and name. None is a real
-    /// company; each is a seeded random walk.
-    pub const MADE_UP_STOCKS: [(&str, &str); 10] = [
+    /// A market widget's heading while no prices arrive.
+    pub const NO_MARKET_DATA: &str = "No market data. Connect a broker.";
+    /// Under [`NO_MARKET_DATA`].
+    pub const NO_MARKET_DATA_DETAIL: &str = "This widget shows prices from a connected broker. \
+        The desk has no broker price feed yet, so nothing is shown.";
+    /// A mode widget's heading while no mode is in effect.
+    pub const NO_MODE: &str = "No mode in effect";
+
+    /// Test data: the test market's stocks, each one's code and name. None
+    /// is a real company; each is a seeded random walk in the tests.
+    pub const TEST_STOCKS: [(&str, &str); 10] = [
         ("AMBER", "Amber Motors"),
         ("BAYLF", "Bayleaf Foods"),
         ("COBLT", "Cobalt Steel"),
@@ -834,9 +823,6 @@ pub mod desk {
         ("INKWL", "Inkwell Telecom"),
         ("JASPR", "Jasper Finance"),
     ];
-    /// What the made-up stocks are.
-    pub const MADE_UP_STOCKS_NOTE: &str =
-        "Made-up stocks: seeded random walks, not real companies.";
 
     // The tracking widgets: positions, orders, watchlists, heatmap and news.
 
@@ -862,35 +848,29 @@ pub mod desk {
     pub const TOTAL: &str = "Total";
     /// Closes one position.
     pub const EXIT: &str = "Exit";
-    /// No Demo position was ever opened.
-    pub const NO_POSITIONS: &str = "No positions";
     /// Where positions come from.
-    pub const NO_POSITIONS_DETAIL: &str =
-        "Demo positions opened from the Scalper show here, open and closed.";
+    pub const NO_POSITIONS_DETAIL: &str = "Positions show here in Practice, read from the \
+        engine's Practice account. Practice needs the engine and a connected broker.";
     /// The day P&L plot's heading.
     pub const PNL_THROUGH_SESSION: &str = "Day P&L through the session";
-    /// What the positions widget shows.
-    pub const POSITIONS_DETAIL: &str = "Demo positions, kept in memory and marked at the \
-        made-up prices. Exit and Exit all go through the Demo order gate.";
     /// When an order was placed, as a column heading.
     pub const TIME: &str = "Time";
     /// Where an order stands, as a column heading.
     pub const STATUS: &str = "Status";
-    /// An order the Demo order gate filled.
-    pub const FILLED: &str = "Filled";
-    /// An order the Demo order gate refused.
+    /// An order the desk order gate refused.
     pub const REFUSED: &str = "Refused";
     /// Every filter's first choice.
     pub const ALL: &str = "All";
     /// What a refused Exit all was for.
     pub const ALL_POSITIONS: &str = "All positions";
-    /// No Demo order today.
+    /// No order reached the desk order gate today.
     pub const NO_ORDERS: &str = "No orders today";
     /// Where orders come from.
-    pub const NO_ORDERS_DETAIL: &str = "Demo orders placed today show here, filled or refused.";
+    pub const NO_ORDERS_DETAIL: &str = "Orders made on this desk today show here with the \
+        order gate's reason for refusing each. The desk sends no order yet.";
     /// What the orders widget shows.
-    pub const ORDERS_DETAIL: &str = "Today's Demo orders and fills, newest first, \
-        with the order gate's reason for any it refused. Read only.";
+    pub const ORDERS_DETAIL: &str = "Today's orders at the desk order gate, newest first, \
+        with its reason for refusing each. Nothing was sent. Read only.";
     /// What placed an order, as a column heading.
     pub const PLACED_WITH: &str = "From";
     /// An order placed with a button.
@@ -927,7 +907,7 @@ pub mod desk {
     pub const MOVE_UP: &str = "Move up";
     /// Moves a symbol one row down.
     pub const MOVE_DOWN: &str = "Move down";
-    /// The heading over the made-up stocks in the add menu.
+    /// The heading over the stocks in the add menu.
     pub const STOCKS: &str = "Stocks";
     /// The heading over the options in the add menu.
     pub const OPTIONS: &str = "Options";
@@ -943,8 +923,7 @@ pub mod desk {
     /// Between the two ends of a range: "between 40 and 60".
     pub const AND: &str = "and";
     /// An empty watchlist.
-    pub const EMPTY_WATCHLIST: &str =
-        "This watchlist is empty. Add symbols from the Demo market with Add symbol.";
+    pub const EMPTY_WATCHLIST: &str = "This watchlist is empty. Add symbols with Add symbol.";
     /// What clicking a row does.
     pub const WATCHLIST_DETAIL: &str =
         "Click a row to show it on the widget's link colour. Saved with the desk's settings.";
@@ -955,8 +934,8 @@ pub mod desk {
     /// No symbol matches the scan.
     pub const NO_MATCHES: &str = "No symbol matches this scan now.";
     /// How a scan view is worked out.
-    pub const SCAN_DETAIL: &str = "Matches of every condition on the made-up one-minute \
-        candles of the future and the made-up stocks, checked as each candle closes.";
+    pub const SCAN_DETAIL: &str = "Matches of every condition on the one-minute candles, \
+        checked as each candle closes.";
     /// The scan that looks for strength.
     pub const SCAN_RSI_STRONG: &str = "RSI above 60";
     /// The scan that looks for weakness.
@@ -969,13 +948,13 @@ pub mod desk {
     pub const SCAN_VOLUME: &str = "Volume spike";
     /// The heatmap's source picker.
     pub const HEATMAP_SOURCE: &str = "Symbols";
-    /// Every Demo symbol but the options.
-    pub const DEMO_MARKET: &str = "Demo market";
+    /// Every symbol in the market but the options.
+    pub const ALL_SYMBOLS: &str = "Every symbol";
     /// What the heatmap shows.
     pub const HEATMAP_DETAIL: &str = "Each tile is one symbol, coloured by its change from \
         the previous close. Click a tile to show it on the widget's link colour.";
     /// Nothing to put on the heatmap.
-    pub const EMPTY_HEATMAP: &str = "Nothing to show. Pick the Demo market or a watchlist \
+    pub const EMPTY_HEATMAP: &str = "Nothing to show. Pick every symbol or a watchlist \
         with symbols in it.";
     /// Before the heatmap legend's highest step: "above +2.0%".
     pub const ABOVE: &str = "above";
@@ -994,10 +973,10 @@ pub mod desk {
     /// Shows only news on the linked instrument.
     pub const NEWS_LINKED_ONLY: &str = "Linked instrument only";
     /// The news widget's empty state.
-    pub const NO_NEWS: &str = "No news in Demo";
+    pub const NO_NEWS: &str = "No news source";
     /// Why there is no news.
     pub const NO_NEWS_DETAIL: &str = "News comes from a news feed in Practice and Live. \
-        Demo has no news source, so this widget shows no headlines.";
+        The desk has no news feed yet, so this widget shows no headlines.";
     /// A feed's stories, none of which pass the filters.
     pub const NO_NEWS_MATCH: &str = "No news for these filters";
     /// Why no story shows.
@@ -1096,8 +1075,7 @@ pub mod desk {
     /// The switch that stops new orders.
     pub const KILL_SWITCH: &str = "Kill switch";
     /// What the kill switch does.
-    pub const KILL_SWITCH_DETAIL: &str =
-        "While it is on, the Demo order gate refuses new orders. Exits still go through.";
+    pub const KILL_SWITCH_DETAIL: &str = "While it is on, the desk order gate refuses new orders.";
     /// Turns the kill switch on.
     pub const TURN_ON: &str = "Turn on";
     /// Turns the kill switch off.
@@ -1105,11 +1083,11 @@ pub mod desk {
     /// The title over a safety notice.
     pub const SAFETY_NOTICE: &str = "Safety";
     /// The kill switch was turned on.
-    pub const KILL_SWITCH_ON_NOTICE: &str = "Kill switch on. The Demo order gate refuses \
-        new orders until it is turned off. Exits still go through.";
+    pub const KILL_SWITCH_ON_NOTICE: &str = "Kill switch on. The desk order gate refuses \
+        new orders until it is turned off.";
     /// The kill switch was turned off.
     pub const KILL_SWITCH_OFF_NOTICE: &str =
-        "Kill switch off. The Demo order gate takes new orders again.";
+        "Kill switch off. The desk order gate takes new orders again.";
     /// The breaker on the day's marked-to-market loss.
     pub const MTM_BREAKER: &str = "MTM breaker";
     /// The breaker is watching.
@@ -1124,78 +1102,33 @@ pub mod desk {
     pub const LIMIT_USED: &str = "Limit used";
     /// The breaker tripped.
     pub const BREAKER_TRIPPED_NOTICE: &str = "MTM breaker tripped: the day's loss reached \
-        the limit. The Demo order gate refuses new orders. Exits still go through.";
-    /// The limits the Demo order gate enforces.
+        the limit. The desk order gate refuses new orders.";
+    /// The limits the desk order gate enforces.
     pub const RISK_LIMITS: &str = "Risk limits";
-    /// The safety widget's card for the decision model and the
-    /// reconciliation.
-    pub const SAFETY_CHECKS: &str = "Checks";
     /// Lots one order may carry.
     pub const LOTS_PER_ORDER: &str = "Lots per order";
-    /// The modes this desk cannot use.
-    pub const OTHER_MODES: &str = "Practice and Live";
-    /// Practice and Live cannot be opened here.
+    /// The mode this desk cannot open.
+    pub const OTHER_MODES: &str = "Live orders";
+    /// Live cannot be opened here.
     pub const LOCKED: &str = "Locked";
-    /// The decision model's state.
-    pub const DECISION_MODEL: &str = "Decision model (Laya)";
-    /// The decision model is ready.
-    pub const MODEL_READY: &str = "Ready";
-    /// When the book was last checked against the broker's.
-    pub const LAST_RECONCILIATION: &str = "Last reconciliation";
-    /// The books agreed.
-    pub const RECONCILED: &str = "Matched, no differences";
     /// What the safety widget shows.
-    pub const SAFETY_DETAIL: &str = "Demo: the decision model and the reconciliation are \
-        made-up values. The kill switch, the MTM breaker and Exit all act on the Demo book \
-        through the Demo order gate.";
+    pub const SAFETY_DETAIL: &str = "The kill switch and the MTM breaker act on the desk \
+        order gate. The breaker watches the Practice account's MTM, so it watches nothing \
+        until Practice is in effect.";
     /// An order refused while the kill switch is on.
     pub const REFUSED_KILL_SWITCH: &str = "The kill switch is on, so new orders are \
-        refused. Turn it off in the Safety widget. Exits still go through.";
+        refused. Turn it off in the Safety widget.";
     /// An order refused after the breaker tripped.
     pub const REFUSED_BREAKER: &str = "The MTM breaker has tripped: the day's loss \
-        reached the limit, so new orders are refused. Exits still go through.";
+        reached the limit, so new orders are refused.";
 
-    /// The strategies the automation widget lists.
-    pub const RUNNING_STRATEGIES: &str = "Strategies";
-    /// What starts a strategy.
-    pub const TRIGGER: &str = "Trigger";
-    /// What a strategy notifies on.
-    pub const ALERT: &str = "Alert";
-    /// A strategy that is running.
-    pub const JOB_RUNNING: &str = "Running";
-    /// A strategy that is paused.
-    pub const JOB_PAUSED: &str = "Paused";
-    /// Pauses a strategy.
-    pub const PAUSE: &str = "Pause";
-    /// Resumes a strategy.
-    pub const RESUME: &str = "Resume";
     /// The saved scans' matches now.
     pub const SCAN_ALERTS: &str = "Scan alerts";
     /// No saved scan matches now.
     pub const NO_SCAN_ALERTS: &str = "No saved scan matches now.";
     /// What the automation widget shows.
-    pub const AUTOMATION_DETAIL: &str = "Demo: made-up strategies, paused and resumed in \
-        memory. Nothing here places an order. Scan alerts are the saved scans' matches on \
-        the made-up candles now.";
-    /// A made-up strategy: selling the at-the-money straddle.
-    pub const JOB_STRADDLE: &str = "Short straddle at the money (made-up)";
-    /// When it starts.
-    pub const JOB_STRADDLE_TRIGGER: &str = "Every trading day at 09:20 IST";
-    /// What it notifies on.
-    pub const JOB_STRADDLE_ALERT: &str = "Stop-loss at 30% of the premium";
-    /// A made-up strategy: an opening-range breakout on the future.
-    pub const JOB_BREAKOUT: &str = "Opening-range breakout (made-up)";
-    /// When it starts.
-    pub const JOB_BREAKOUT_TRIGGER: &str = "A one-minute close above the first half hour's high";
-    /// What it notifies on.
-    pub const JOB_BREAKOUT_ALERT: &str = "Entry and exit";
-    /// A made-up strategy: an iron fly on expiry day.
-    pub const JOB_IRON_FLY: &str = "Expiry-day iron fly (made-up)";
-    /// When it starts.
-    pub const JOB_IRON_FLY_TRIGGER: &str = "Expiry day at 10:30 IST";
-    /// What it notifies on.
-    pub const JOB_IRON_FLY_ALERT: &str = "Half the credit kept";
-
+    pub const AUTOMATION_DETAIL: &str = "Scan alerts are the saved scans' matches on the \
+        market's candles now. Nothing here places an order.";
     // The options tools: the chain's views, the basket, the payoff, the
     // strategy builder and the P&L dashboard.
 
@@ -1243,13 +1176,12 @@ pub mod desk {
     /// Vega's unit.
     pub const PER_IV_POINT: &str = "per IV point";
     /// What the option chain shows.
-    pub const CHAIN_DETAIL: &str = "Demo: priced with the core's Black-76 on the synthetic \
+    pub const CHAIN_DETAIL: &str = "Priced with the core's Black-76 on the synthetic \
         future from put-call parity. Greeks are per unit: theta per day, vega per IV point. \
         Click a price to add a leg to the basket.";
     /// Why a later expiry shows no open interest and cannot be placed.
     pub const LATER_EXPIRY_NOTE: &str = "Later expiries are priced for looking at and for \
-        payoffs. The Demo account trades only the nearest, and the made-up open interest \
-        covers only that one.";
+        payoffs. Only the nearest trades, and the open interest covers only that one.";
     /// How the heatmap is shaded.
     pub const HEATMAP_SHADING: &str = "Each column is shaded from its own lowest to its \
         highest value.";
@@ -1288,19 +1220,19 @@ pub mod desk {
     pub const EMPTY_BASKET_DETAIL: &str = "Click a price in the option chain, or add a \
         strategy from the strategy builder.";
     /// What the basket does.
-    pub const BASKET_DETAIL: &str = "Demo: each leg is placed at market as its own order \
-        through the Demo order gate. Only the nearest expiry trades. The basket is kept for \
-        this run of the desk and is not saved.";
+    pub const BASKET_DETAIL: &str = "Each leg goes at market as its own order through the \
+        desk order gate, which sends nothing yet. Only the nearest expiry trades. The basket \
+        is kept for this run of the desk and is not saved.";
     /// A basket with nothing in it was not placed.
     pub const BASKET_EMPTY_REFUSED: &str = "The basket is empty, so nothing was placed.";
     /// A basket with a leg on a later expiry was not placed.
-    pub const BASKET_LATER_EXPIRY: &str = "A leg is on a later expiry, which the Demo \
-        account does not trade, so nothing was placed.";
+    pub const BASKET_LATER_EXPIRY: &str = "A leg is on a later expiry, which does not \
+        trade here, so nothing was placed.";
     /// A basket with a leg over the lots limit was not placed.
     pub const BASKET_TOO_MANY_LOTS: &str = "A leg's lots times the multiplier are more than \
         one order may carry, so nothing was placed.";
     /// The gate refused a leg part way through.
-    pub const BASKET_STOPPED: &str = "The Demo order gate refused a leg, so the legs after \
+    pub const BASKET_STOPPED: &str = "The desk order gate refused a leg, so the legs after \
         it were not sent.";
     /// Before the count of legs sent: "Legs sent: 3 of 3".
     pub const LEGS_SENT: &str = "Legs sent";
@@ -1400,8 +1332,9 @@ pub mod desk {
     /// The value of every fill.
     pub const TURNOVER: &str = "Turnover";
     /// What the P&L dashboard shows.
-    pub const PNL_DASHBOARD_DETAIL: &str = "Demo: the day's P&L on the Demo book, marked at \
-        the made-up prices. Demo keeps one session, so there is no calendar of past days.";
+    pub const PNL_DASHBOARD_DETAIL: &str = "The day's P&L through the session needs prices \
+        from a connected broker, and the desk has no broker price feed yet. In Practice, the \
+        Safety widget shows the Practice account's P&L.";
 
     // Notices: the toasts and the history behind the bell.
 
@@ -1464,11 +1397,10 @@ pub mod desk {
     pub const BASIS_PERCENT: &str = "Basis %";
     /// The synthetic future less the future.
     pub const PARITY_GAP: &str = "Parity less future";
-    /// What the basis view shows in Demo.
-    pub const BASIS_DETAIL: &str = "Demo: the made-up spot is the future less its carry at \
-        the Demo rate to expiry, so the future trades at fair value and its basis is that \
-        carry, shrinking to nothing at expiry. The synthetic future comes from put-call parity \
-        on the made-up chain.";
+    /// What the basis view shows.
+    pub const BASIS_DETAIL: &str = "Spot is the future less its carry at the market's rate \
+        to expiry, so the future trades at fair value and its basis is that carry, shrinking \
+        to nothing at expiry. The synthetic future comes from put-call parity on the chain.";
 }
 
 /// Words for the Settings panel: its groups and sections, the profile, the
@@ -1496,7 +1428,7 @@ pub mod settings {
     pub const SECURITY: &str = "Security";
     /// What closing the window does.
     pub const WINDOW: &str = "Window";
-    /// The risk limits and the Demo order gate's limits.
+    /// The risk limits and the desk order gate's limits.
     pub const RISK: &str = "Risk and safety";
     /// Practice capital and its data.
     pub const PRACTICE: &str = "Practice";
@@ -1525,9 +1457,10 @@ pub mod settings {
     pub const NAME_SAVED: &str = "Name saved.";
     /// The mode's label.
     pub const MODE: &str = "Mode";
-    /// Under the mode, in this Demo-only desk.
-    pub const MODE_ONLY_DEMO: &str = "This desk runs in Demo only. Practice comes with \
-        broker reads, and Live after the order path has moved and passed its checks.";
+    /// Under the mode: the two modes and what each needs.
+    pub const MODE_DETAIL: &str = "Practice and Live both need a connected broker. \
+        Practice opens once the engine confirms the session and a broker is connected; \
+        Live comes after the order path has moved and passed its checks.";
     /// The Live lock's label.
     pub const LIVE_ORDERS: &str = "Live orders";
     /// Under the Live lock: it is locked and cannot be unlocked here.
@@ -1568,15 +1501,15 @@ pub mod settings {
     pub const AUTHENTICATOR: &str = "Authenticator (TOTP)";
     /// Security: removing the account and its data.
     pub const DELETE_ACCOUNT: &str = "Delete account";
-    /// Risk: the heading over the Demo order gate's fixed limits.
-    pub const DEMO_LIMITS: &str = "Demo order gate";
+    /// Risk: the heading over the desk order gate's fixed limits.
+    pub const DESK_LIMITS: &str = "Desk order gate";
     /// Risk: the lots one order may carry.
     pub const LOTS_PER_ORDER: &str = "Lots in one order";
     /// Risk: the day loss at which the breaker trips.
     pub const BREAKER_LOSS: &str = "MTM breaker trips at a day loss of";
-    /// Risk: under the Demo limits.
-    pub const DEMO_LIMITS_DETAIL: &str = "Fixed in this desk's Demo order gate and \
-        cannot be changed. The kill switch and Exit all are in the Safety widget.";
+    /// Risk: under the desk limits.
+    pub const DESK_LIMITS_DETAIL: &str = "Fixed in this desk's order gate and cannot be \
+        changed. The kill switch is in the Safety widget.";
     /// Risk: the heading over the engine's limits.
     pub const ENGINE_LIMITS: &str = "Engine limits";
     /// Risk: new orders pause after this day loss, in percent.
@@ -1597,7 +1530,7 @@ pub mod settings {
     pub const MAX_NET_DELTA: &str = "Largest net delta";
     /// Risk: the largest net vega.
     pub const MAX_NET_VEGA: &str = "Largest net vega";
-    /// Practice: the made-up capital Practice trades with.
+    /// Practice: the capital Practice trades with.
     pub const PRACTICE_CAPITAL: &str = "Practice capital";
     /// Practice: clearing Practice's trades and positions.
     pub const PRACTICE_RESET: &str = "Reset Practice";
@@ -1697,7 +1630,7 @@ pub mod system {
     pub const NOT_RUNNING: &str = "The engine is not running";
     /// Under [`NOT_RUNNING`].
     pub const NOT_RUNNING_DETAIL: &str = "Start FlintTrade on this computer to see its \
-        health here. Demo runs without it.";
+        health here. Practice needs it.";
     /// The address is not on this computer, or not one the desk reads.
     pub const NOT_LOCAL: &str = "The engine address is not on this computer";
     /// Under [`NOT_LOCAL`].
@@ -1995,12 +1928,12 @@ pub mod journal {
     pub const REVERSED: &str = "The first day is after the last day.";
 
     // Why there is nothing to show.
-    /// The heading when the engine is not signed in, Demo included.
+    /// The heading when the engine is not signed in.
     pub const NEEDS_ENGINE: &str = "The journal needs the engine";
     /// Under [`NEEDS_ENGINE`].
     pub const NEEDS_ENGINE_DETAIL: &str = "The journal shows the fills FlintTrade records \
         and your daily notes. Sign in to the engine in Settings, under System, to read \
-        them. Demo has no journal, so nothing is shown here.";
+        them. Nothing is shown until then.";
     /// Opens Settings at System.
     pub const OPEN_SYSTEM: &str = "Open System settings";
     /// The engine stopped answering.
@@ -2378,13 +2311,13 @@ pub mod brokers {
     use crate::en_in;
 
     // Why there is nothing to show.
-    /// The heading when the engine is not signed in, Demo included.
+    /// The heading when the engine is not signed in.
     pub const NEEDS_ENGINE: &str = "Brokers need the engine";
     /// Under [`NEEDS_ENGINE`].
     pub const NEEDS_ENGINE_DETAIL: &str = "This section shows the broker accounts kept in \
         FlintTrade's vault, whether each is signed in, the brokers FlintTrade can sign in \
         to and their rate limits. Sign in to the engine in Settings, under System, to read \
-        them. Demo has no broker accounts, so none is shown here.";
+        them. None is shown until then.";
     /// Opens Settings at System.
     pub const OPEN_SYSTEM: &str = "Open System settings";
     /// The engine stopped answering.
@@ -2639,13 +2572,13 @@ pub mod data {
     use crate::en_in;
 
     // Why there is nothing to show.
-    /// The heading when the engine is not signed in, Demo included.
+    /// The heading when the engine is not signed in.
     pub const NEEDS_ENGINE: &str = "The engine's data needs a sign-in";
     /// Under [`NEEDS_ENGINE`].
     pub const NEEDS_ENGINE_DETAIL: &str = "This part shows what the engine keeps on this \
         computer: its stores and disk, tick capture, the local price store and the recorded \
-        datasets. Sign in to the engine in Settings, under System, to read them. Demo keeps \
-        no market data, so nothing is shown here.";
+        datasets. Sign in to the engine in Settings, under System, to read them. Nothing \
+        is shown until then.";
     /// Opens Settings at System.
     pub const OPEN_SYSTEM: &str = "Open System settings";
     /// The engine stopped answering.
@@ -2874,13 +2807,12 @@ pub mod automation {
     pub const OPEN: &str = "Open Automation";
 
     // Why there is nothing to show.
-    /// The heading when the engine is not signed in, Demo included.
+    /// The heading when the engine is not signed in.
     pub const NEEDS_ENGINE: &str = "Automation needs a sign-in to the engine";
     /// Under [`NEEDS_ENGINE`].
     pub const NEEDS_ENGINE_DETAIL: &str = "This window shows the strategies, scheduled jobs \
         and scan alerts the engine keeps, and the day's order audit. Sign in to the engine in \
-        Settings, under System, to read them. In Demo, the Automation widget keeps its own \
-        example jobs and scan alerts.";
+        Settings, under System, to read them. Nothing is shown until then.";
     /// Opens Settings at System.
     pub const OPEN_SYSTEM: &str = "Open System settings";
     /// The engine stopped answering.
@@ -3367,7 +3299,7 @@ pub mod practice {
     pub const CHIP_DETAIL: &str = "Practice: the Positions, Orders and Safety widgets read the \
         engine's Practice account. Practice orders are not sent from the desk.";
     /// A notice's heading when Practice could not be chosen.
-    pub const NOT_CHOSEN: &str = "Still in Demo";
+    pub const NOT_CHOSEN: &str = "Practice not chosen";
     /// The Live item, which stays locked.
     pub const LIVE_LOCKED_ITEM: &str = "Live (locked)";
     /// Under the Mode menu: what the Live lock means here.
@@ -3386,12 +3318,11 @@ pub mod practice {
     pub const BLOCKED_UNKNOWN: &str = "The engine could not confirm the session's mode.";
     /// The session is in Live.
     pub const BLOCKED_LIVE: &str = "The engine reports this session as Live, not Practice.";
-    /// The session is example data.
-    pub const BLOCKED_EXAMPLE: &str =
-        "The engine reports this session as example data, not Practice.";
+    /// No broker session is connected.
+    pub const BLOCKED_NO_BROKER: &str = "Connect a broker in Brokers to open Practice.";
 
     /// The notice heading when the desk leaves Practice by itself.
-    pub const LEFT_PRACTICE: &str = "Back in Demo";
+    pub const LEFT_PRACTICE: &str = "Left Practice";
     /// The notice heading when the desk enters Practice.
     pub const ENTERED_PRACTICE: &str = "Practice";
     /// The notice text on entering Practice.
@@ -3403,13 +3334,12 @@ pub mod practice {
     pub const ORDER_NOT_PLACED: &str = "Practice order not placed";
     /// Refused: the desk has no engine route it may place a Practice order on.
     pub const REFUSED_NOT_SENT: &str = "Practice orders are not sent from the desk yet. \
-        Nothing was sent. Place Practice orders in the terminal, or switch to Demo.";
+        Nothing was sent. Place Practice orders in the terminal.";
     /// Refused: the lots are outside 1 to 500.
     pub const REFUSED_LOTS: &str = "Lots must be from 1 to 500. Nothing was sent.";
 
     /// What the scalper, the option chain and the basket say in Practice.
-    pub const DEMO_ONLY: &str = "Demo only. Prices here are made up, and Practice orders \
-        are not sent from the desk.";
+    pub const NOT_SENT_BANNER: &str = "Practice orders are not sent from the desk yet.";
 
     // The Practice book.
     /// The Positions widget's heading in Practice.
@@ -4052,7 +3982,7 @@ pub mod evaluation {
     pub const OPEN: &str = "Open Evaluation";
 
     // Why there is nothing to show.
-    /// The heading when the engine is not signed in, Demo included.
+    /// The heading when the engine is not signed in.
     pub const NEEDS_ENGINE: &str = "Evaluation needs a sign-in to the engine";
     /// Under [`NEEDS_ENGINE`].
     pub const NEEDS_ENGINE_DETAIL: &str = "This window shows the decision model's state, the \
@@ -4822,7 +4752,6 @@ mod tests {
     fn desk_words_are_set_and_spelt_the_indian_english_way() {
         let all = [
             desk::APP_NAME,
-            desk::DEMO_INSTRUMENT,
             desk::CHART,
             desk::SCALPER,
             desk::VIEW_MENU,
@@ -4838,7 +4767,7 @@ mod tests {
             desk::BOUGHT,
             desk::SOLD,
             desk::AT,
-            desk::DEMO_FILLS_NOTE,
+            desk::ORDERS_NOT_SENT,
             desk::LOCKED_TITLE,
             desk::PIN_PROMPT,
             desk::PIN,
@@ -4888,8 +4817,7 @@ mod tests {
             desk::QUIT,
             desk::TRAY_TOOLTIP,
             desk::QUIT_QUESTION,
-            desk::QUIT_DEMO_NOTE,
-            desk::QUIT_DEMO_POSITION,
+            desk::QUIT_NOTE,
             desk::KEEP_RUNNING,
             desk::NO_GPU_NOTICE,
             desk::NO_GPU_DETAIL,
@@ -4918,7 +4846,7 @@ mod tests {
         );
         // The way back to the newest candle must not read as the Live mode.
         assert_ne!(desk::LATEST, mode(Mode::Live));
-        assert!(desk::DEMO_FILLS_NOTE.ends_with('.'));
+        assert!(desk::ORDERS_NOT_SENT.ends_with('.'));
     }
 
     #[test]
@@ -4962,8 +4890,7 @@ mod tests {
             desk::PATH_COPIED,
             desk::IDLE_LOCK_DETAIL,
             desk::IDLE_LOCK_NO_PIN,
-            desk::QUIT_DEMO_NOTE,
-            desk::QUIT_DEMO_POSITION,
+            desk::QUIT_NOTE,
             desk::NO_GPU_DETAIL,
         ] {
             assert!(sentence.ends_with('.'), "{sentence}");
@@ -4996,9 +4923,8 @@ mod tests {
                 .enumerate()
                 .all(|(i, a)| !sections[i + 1..].contains(a))
         );
-        // The quit question says what Demo loses, and never reads as Live.
-        assert!(desk::QUIT_DEMO_POSITION.contains("Demo"));
-        assert!(desk::QUIT_DEMO_POSITION.contains("lost"));
+        // The quit question says what is kept, and never reads as Live.
+        assert!(desk::QUIT_NOTE.contains("kept"));
         for word in [desk::QUIT, desk::KEEP_RUNNING, desk::SHOW_DESK] {
             for &value in Mode::ALL {
                 assert_ne!(word, mode(value));
@@ -5019,13 +4945,13 @@ mod tests {
             s::DISPLAY_NAME_DETAIL,
             s::NAME_TOO_LONG,
             s::NAME_SAVED,
-            s::MODE_ONLY_DEMO,
+            s::MODE_DETAIL,
             s::LIVE_LOCKED_DETAIL,
             s::SESSION_NO_PIN,
             s::ON_CLOSE_DETAIL,
             s::NO_TRAY,
             s::ENGINE_NOTE,
-            s::DEMO_LIMITS_DETAIL,
+            s::DESK_LIMITS_DETAIL,
             s::DESK_FILES_DETAIL,
             s::ABOUT_DETAIL,
             desk::SETTINGS_DETAIL,
@@ -5061,7 +4987,7 @@ mod tests {
             s::CHANGE_PIN,
             s::AUTHENTICATOR,
             s::DELETE_ACCOUNT,
-            s::DEMO_LIMITS,
+            s::DESK_LIMITS,
             s::LOTS_PER_ORDER,
             s::BREAKER_LOSS,
             s::ENGINE_LIMITS,
@@ -5206,8 +5132,7 @@ mod tests {
             desk::WIDGET_ADDED,
             desk::LINK_WIDGET,
             desk::INSTRUMENT,
-            desk::DEMO_UNDERLYING,
-            desk::MADE_UP,
+            desk::UNDERLYING,
             desk::FUTURE,
             desk::SPOT,
             desk::ATM,
@@ -5224,8 +5149,6 @@ mod tests {
             desk::LOT_LESS,
             desk::LOT_MORE,
             desk::VALUE,
-            desk::DEMO_PNL,
-            desk::ORDER_FILLED,
             desk::ORDER_NOT_PLACED,
             desk::SCALPER_HOTKEYS,
             desk::SHORTCUT_BUY_CALL,
@@ -5255,11 +5178,8 @@ mod tests {
             desk::COMING_DETAIL,
             desk::HOTKEYS_OFF,
             desk::HOTKEYS_ON,
-            desk::REFUSED_NOT_DEMO,
+            desk::REFUSED_NO_MODE,
             desk::REFUSED_LOTS,
-            desk::REFUSED_NOTHING_OPEN,
-            desk::REFUSED_NO_PRICE,
-            desk::EXITED_ALL,
             desk::SCALPER_HOTKEYS_DETAIL,
             desk::SOUNDS_DETAIL,
             desk::SOUNDS_UNAVAILABLE,
@@ -5310,12 +5230,9 @@ mod tests {
         // The lot bounds are the ones the desk enforces, and the refusal
         // never reads as if Practice or Live could be opened here.
         assert!(desk::REFUSED_LOTS.contains("1 to 500"));
-        assert!(desk::REFUSED_NOT_DEMO.contains("stay locked"));
+        assert!(desk::REFUSED_NO_MODE.contains("Live stays locked"));
+        assert!(desk::REFUSED_NO_MODE.contains("broker"));
         assert!(desk::COMING_IN_PHASE_7.contains("Phase 7"));
-        // The symbol parts read as a made-up instrument.
-        assert!(desk::DEMO_INSTRUMENT.starts_with(desk::DEMO_UNDERLYING));
-        assert!(desk::DEMO_INSTRUMENT.ends_with(desk::MADE_UP));
-        assert!(desk::DEMO_INSTRUMENT.contains(desk::FUTURE));
         for word in [desk::ON, desk::OFF, desk::EXIT_ALL, desk::SPOT] {
             for &value in Mode::ALL {
                 assert_ne!(word, mode(value));
@@ -5390,11 +5307,11 @@ mod tests {
             desk::OI_UNIT_UNKNOWN,
             desk::GEX_DETAIL,
             desk::OI_IN_UNITS,
-            desk::OI_MADE_UP,
             desk::TRACKER_DETAIL,
             desk::DAY_PNL_DETAIL,
             desk::FORWARD_NOTE,
-            desk::DEPTH_MADE_UP,
+            desk::NO_MARKET_DATA,
+            desk::NO_MARKET_DATA_DETAIL,
         ];
         let reasons: Vec<&str> = NoIv::ALL.iter().map(|&r| no_iv(r)).collect();
         let moods: Vec<&str> = PcrSentiment::ALL
@@ -5436,8 +5353,9 @@ mod tests {
         for what in ["GEX", "gamma flip", "max pain"] {
             assert!(desk::OI_UNIT_UNKNOWN.contains(what), "{what}");
         }
-        assert!(desk::OI_MADE_UP.starts_with("Made-up"));
-        assert!(desk::DEPTH_MADE_UP.starts_with("Made-up"));
+        // With no prices, a market widget says so and makes nothing up.
+        assert!(desk::NO_MARKET_DATA.contains("Connect a broker"));
+        assert!(desk::NO_MARKET_DATA_DETAIL.contains("no broker price feed"));
         assert!(desk::DAY_PNL_DETAIL.contains("Nothing is placed"));
     }
 
@@ -5455,11 +5373,10 @@ mod tests {
             desk::REALISED_PNL,
             desk::TOTAL,
             desk::EXIT,
-            desk::NO_POSITIONS,
+            desk::NO_MODE,
             desk::PNL_THROUGH_SESSION,
             desk::TIME,
             desk::STATUS,
-            desk::FILLED,
             desk::REFUSED,
             desk::ALL,
             desk::ALL_POSITIONS,
@@ -5492,7 +5409,7 @@ mod tests {
             desk::SCAN_MACD_UP,
             desk::SCAN_VOLUME,
             desk::HEATMAP_SOURCE,
-            desk::DEMO_MARKET,
+            desk::ALL_SYMBOLS,
             desk::ABOVE,
             desk::BELOW,
             desk::AND,
@@ -5506,9 +5423,7 @@ mod tests {
             desk::NO_NEWS_MATCH,
         ];
         let sentences = [
-            desk::MADE_UP_STOCKS_NOTE,
             desk::NO_POSITIONS_DETAIL,
-            desk::POSITIONS_DETAIL,
             desk::NO_ORDERS_DETAIL,
             desk::ORDERS_DETAIL,
             desk::WATCHLIST_LIMIT,
@@ -5526,7 +5441,7 @@ mod tests {
         ];
         let indicators: Vec<&str> = Indicator::ALL.iter().map(|&i| scan_indicator(i)).collect();
         let operators: Vec<&str> = Operator::ALL.iter().map(|&o| scan_operator(o)).collect();
-        let stocks: Vec<&str> = desk::MADE_UP_STOCKS
+        let stocks: Vec<&str> = desk::TEST_STOCKS
             .iter()
             .flat_map(|(code, name)| [*code, *name])
             .collect();
@@ -5558,16 +5473,16 @@ mod tests {
                     .all(|(i, a)| !names[i + 1..].contains(a))
             );
         }
-        // Made-up stock codes are short capitals, so they read as codes.
-        for (code, _) in desk::MADE_UP_STOCKS {
+        // Test stock codes are short capitals, so they read as codes.
+        for (code, _) in desk::TEST_STOCKS {
             assert!(code.len() <= 5 && code.bytes().all(|b| b.is_ascii_uppercase()));
         }
         // The news widget says why it is empty and never reads as Live.
         assert!(desk::NO_NEWS_DETAIL.contains("Practice and Live"));
         assert!(desk::NO_NEWS_DETAIL.contains("no headlines"));
-        assert!(desk::POSITIONS_DETAIL.contains("Demo order gate"));
+        assert!(desk::NO_POSITIONS_DETAIL.contains("connected broker"));
         assert!(desk::ORDERS_DETAIL.contains("Read only"));
-        assert!(desk::MADE_UP_STOCKS_NOTE.starts_with("Made-up"));
+        assert!(desk::ORDERS_DETAIL.contains("Nothing was sent"));
     }
 
     #[test]
@@ -5615,31 +5530,10 @@ mod tests {
             desk::DAY_LOSS_LIMIT,
             desk::LIMIT_USED,
             desk::RISK_LIMITS,
-            desk::SAFETY_CHECKS,
             desk::LOTS_PER_ORDER,
             desk::OTHER_MODES,
             desk::LOCKED,
-            desk::DECISION_MODEL,
-            desk::MODEL_READY,
-            desk::LAST_RECONCILIATION,
-            desk::RECONCILED,
-            desk::RUNNING_STRATEGIES,
-            desk::TRIGGER,
-            desk::ALERT,
-            desk::JOB_RUNNING,
-            desk::JOB_PAUSED,
-            desk::PAUSE,
-            desk::RESUME,
             desk::SCAN_ALERTS,
-            desk::JOB_STRADDLE,
-            desk::JOB_STRADDLE_TRIGGER,
-            desk::JOB_STRADDLE_ALERT,
-            desk::JOB_BREAKOUT,
-            desk::JOB_BREAKOUT_TRIGGER,
-            desk::JOB_BREAKOUT_ALERT,
-            desk::JOB_IRON_FLY,
-            desk::JOB_IRON_FLY_TRIGGER,
-            desk::JOB_IRON_FLY_ALERT,
         ];
         let sentences = [
             desk::POMODORO_DETAIL,
@@ -5687,7 +5581,6 @@ mod tests {
                 desk::POMODORO_SHORT_BREAK,
                 desk::POMODORO_LONG_BREAK,
             ],
-            &[desk::JOB_STRADDLE, desk::JOB_BREAKOUT, desk::JOB_IRON_FLY],
         ] {
             assert!(
                 names
@@ -5696,8 +5589,8 @@ mod tests {
                     .all(|(i, a)| !names[i + 1..].contains(a))
             );
         }
-        // The safety words keep exits open and never read as Live; the
-        // made-up strategies and values say so.
+        // The safety words say new orders are refused and never read as
+        // Live.
         for word in [
             desk::KILL_SWITCH_DETAIL,
             desk::KILL_SWITCH_ON_NOTICE,
@@ -5705,15 +5598,14 @@ mod tests {
             desk::REFUSED_KILL_SWITCH,
             desk::REFUSED_BREAKER,
         ] {
-            assert!(word.contains("Exits still go through"), "{word}");
+            assert!(word.contains("refuse"), "{word}");
+            assert!(!word.contains("Exits"), "{word}");
         }
-        for word in [desk::JOB_STRADDLE, desk::JOB_BREAKOUT, desk::JOB_IRON_FLY] {
-            assert!(word.ends_with(desk::MADE_UP), "{word}");
-        }
-        assert!(desk::SAFETY_DETAIL.contains("made-up"));
+        assert!(desk::SAFETY_DETAIL.contains("Practice"));
         assert!(desk::AUTOMATION_DETAIL.contains("Nothing here places an order"));
         assert!(desk::VIDEO_DETAIL.contains("no network"));
-        for word in [desk::TURN_ON, desk::TURN_OFF, desk::PAUSE, desk::RESUME] {
+        assert_eq!(desk::OTHER_MODES, "Live orders");
+        for word in [desk::TURN_ON, desk::TURN_OFF] {
             for &value in Mode::ALL {
                 assert_ne!(word, mode(value));
             }
@@ -5870,11 +5762,11 @@ mod tests {
         ] {
             assert!(word.ends_with("nothing was placed."), "{word}");
         }
-        assert!(desk::BASKET_DETAIL.contains("Demo order gate"));
+        assert!(desk::BASKET_DETAIL.contains("desk order gate"));
         assert!(desk::CHAIN_DETAIL.contains("per unit"));
         assert!(desk::PAYOFF_DETAIL.contains("every leg together"));
         assert!(desk::STRATEGY_DETAIL.contains("Nothing is placed here"));
-        assert!(desk::PNL_DASHBOARD_DETAIL.starts_with("Demo"));
+        assert!(desk::PNL_DASHBOARD_DETAIL.contains("no broker price feed"));
         for word in [desk::BUY, desk::SELL, desk::PLACE_BASKET] {
             for &value in Mode::ALL {
                 assert_ne!(word, mode(value));
@@ -5966,13 +5858,13 @@ mod tests {
             );
         }
         // The sounds list names the safety alert; its rule names Live and
-        // says Demo can silence it; the history says how much it keeps,
-        // in Indian grouping.
+        // says the switch can silence it while Live is locked; the history
+        // says how much it keeps, in Indian grouping.
         assert!(desk::SOUNDS_DETAIL.contains("safety alert"));
         assert!(desk::SAFETY_SOUND_DETAIL.contains("Live"));
-        assert!(desk::SAFETY_SOUND_DETAIL.contains("Demo only"));
+        assert!(desk::SAFETY_SOUND_DETAIL.contains("locked"));
         assert!(desk::NOTICES_DETAIL.contains("5,000"));
-        assert!(desk::BASIS_DETAIL.starts_with("Demo"));
+        assert!(desk::BASIS_DETAIL.starts_with("Spot"));
         for word in [desk::ACKNOWLEDGE, desk::DISMISS] {
             for &value in Mode::ALL {
                 assert_ne!(word, mode(value));
@@ -6266,8 +6158,8 @@ mod tests {
                 assert!(!word.to_lowercase().contains(cut), "{word}");
             }
         }
-        // Demo shows no made-up fill, and says so.
-        assert!(j::NEEDS_ENGINE_DETAIL.contains("Demo has no journal"));
+        // With no sign-in, no fill is made up, and it says so.
+        assert!(j::NEEDS_ENGINE_DETAIL.contains("Nothing is shown until then"));
         assert_eq!(j::fills(1), "1 fill");
         assert_eq!(j::fills(12_345), "12,345 fills");
         assert_eq!(j::losses(1), "1 loss");
@@ -6381,10 +6273,10 @@ mod tests {
                 assert!(!word.to_lowercase().contains(american), "{word}");
             }
         }
-        // Signing in never reads as turning on live orders, and Demo makes
-        // up no account.
+        // Signing in never reads as turning on live orders, and no account
+        // is made up before it.
         assert!(b::LIVE_NOTE.contains("does not turn on live orders"));
-        assert!(b::NEEDS_ENGINE_DETAIL.contains("Demo has no broker accounts"));
+        assert!(b::NEEDS_ENGINE_DETAIL.contains("None is shown until then"));
         assert_eq!(b::of(2, 5), "2 of 5");
         assert_eq!(b::accounts(1), "1 account");
         assert_eq!(b::accounts(12_345), "12,345 accounts");
@@ -6493,9 +6385,9 @@ mod tests {
                 assert!(!word.to_lowercase().contains(american), "{word}");
             }
         }
-        // The part reads and never writes, and Demo makes up no data.
+        // The part reads and never writes, and makes up no data.
         assert!(d::READ_ONLY_NOTE.contains("nothing here sends an order"));
-        assert!(d::NEEDS_ENGINE_DETAIL.contains("Demo keeps no market data"));
+        assert!(d::NEEDS_ENGINE_DETAIL.contains("Nothing is shown until then"));
         assert_eq!(d::count(147_900), "1,47,900");
         assert_eq!(d::bars_of(3, 4), "3 of 4 bars");
         assert_eq!(d::missing(1), "1 bar missing");

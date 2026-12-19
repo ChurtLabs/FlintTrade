@@ -32,7 +32,7 @@ use super::WidgetHandles;
 use crate::chain_view::Greek;
 use crate::look::Appearance;
 use crate::payoff_view::{self, MAX_IV_CHANGE, PayoffView};
-use crate::positions_view;
+use crate::pnl_words;
 
 /// The name the layout knows this panel by.
 pub const NAME: &str = "Payoff";
@@ -109,7 +109,7 @@ pub fn plot(
             Line::new(some(&view.on_target), accent).dashed(),
         ]),
         view.prices.len().max(2),
-        Rc::new(|v| positions_view::pnl_axis(decimal(v))),
+        Rc::new(|v| pnl_words::pnl_axis(decimal(v))),
         colours,
     )
     .x_labels(labels)
@@ -241,7 +241,12 @@ impl PayoffPanel {
     }
 
     fn rebuild(&mut self, cx: &mut Context<'_, Self>) {
-        let feed = &self.h.market.read(cx).feed;
+        let Some(feed) = self.h.market.read(cx).feed.as_ref() else {
+            self.days.clear();
+            self.view = None;
+            cx.notify();
+            return;
+        };
         let basket = &self.h.basket.read(cx).basket;
         self.days = payoff_view::reference_expiry(feed, basket.legs())
             .map_or_else(Vec::new, |r| payoff_view::target_days(feed, r));
@@ -294,6 +299,10 @@ impl Panel for PayoffPanel {
 }
 impl Render for PayoffPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        if self.h.market.read(cx).feed.is_none() {
+            return super::empty_state(desk::NO_MARKET_DATA, desk::NO_MARKET_DATA_DETAIL, cx)
+                .into_any_element();
+        }
         let Some(view) = self.view.clone() else {
             return v_flex()
                 .size_full()
@@ -309,11 +318,11 @@ impl Render for PayoffPanel {
         let last = self.days.len().saturating_sub(1);
         let target = s.target.min(last);
         let target_text = {
-            let feed = &self.h.market.read(cx).feed;
-            self.days.get(target).map_or_else(
-                || desk::NOW.to_owned(),
-                |d| payoff_view::target_text(feed, *d),
-            )
+            let feed = self.h.market.read(cx).feed.as_ref();
+            match (self.days.get(target), feed) {
+                (Some(d), Some(feed)) => payoff_view::target_text(feed, *d),
+                _ => desk::NOW.to_owned(),
+            }
         };
         let stepper = |id: &'static str, label: &'static str, off: bool| {
             Button::new(id).xsmall().ghost().label(label).disabled(off)

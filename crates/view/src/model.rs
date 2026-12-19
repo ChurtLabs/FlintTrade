@@ -15,8 +15,8 @@ use crate::{en_in, words};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Feed {
-    /// The simulator is ticking, as in Demo.
-    Simulated,
+    /// No broker feed is connected, so no prices arrive.
+    NotConnected,
     /// A broker feed is streaming.
     Live,
     /// A broker feed is connected but quiet past the staleness limit.
@@ -26,7 +26,7 @@ pub enum Feed {
 /// The top bar: the Mode chip, the Live lock, the feed and the clock.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TopBar {
-    /// The Mode chip's word.
+    /// The Mode chip's word: the mode in effect, or that there is none.
     pub mode: String,
     /// The Mode chip's tooltip.
     pub mode_detail: String,
@@ -41,19 +41,22 @@ pub struct TopBar {
 }
 
 impl TopBar {
-    /// The top bar for this state. `live_open` is whether the Live lock is
-    /// open; `market_open` comes from the core's session clock.
+    /// The top bar for this state. `mode` is the mode in effect, if any;
+    /// `live_open` is whether the Live lock is open; `market_open` comes
+    /// from the core's session clock.
     #[must_use]
     pub fn new(
-        mode: Mode,
+        mode: Option<Mode>,
         live_open: bool,
         market_open: bool,
         feed: Feed,
         now: IstDateTime,
     ) -> Self {
         Self {
-            mode: words::mode(mode).to_owned(),
-            mode_detail: words::mode_detail(mode).to_owned(),
+            mode: mode.map_or(words::top_bar::NO_MODE, words::mode).to_owned(),
+            mode_detail: mode
+                .map_or(words::top_bar::NO_MODE_DETAIL, words::mode_detail)
+                .to_owned(),
             live_lock: if live_open {
                 words::top_bar::LIVE_OPEN
             } else {
@@ -67,7 +70,7 @@ impl TopBar {
             }
             .to_owned(),
             feed: match feed {
-                Feed::Simulated => words::top_bar::FEED_SIMULATED,
+                Feed::NotConnected => words::top_bar::FEED_NONE,
                 Feed::Live => words::top_bar::FEED_LIVE,
                 Feed::Stale => words::top_bar::FEED_STALE,
             }
@@ -215,7 +218,6 @@ impl OrderConfirmation {
             price,
             product: words::product(ticket.product).to_owned(),
             mode_notice: match ticket.mode {
-                Mode::Demo => "Demo: this order is simulated and reaches no broker.",
                 Mode::Practice => {
                     "Practice: this order fills at real prices but is not sent to your broker."
                 }
@@ -237,16 +239,20 @@ mod tests {
     }
 
     #[test]
-    fn top_bar_in_demo() {
+    fn top_bar_with_and_without_a_mode() {
         let now = IstDateTime::new(
             Date::from_calendar_date(2026, Month::December, 14).expect("date"),
-            Time::from_hms(9, 15, 0).expect("time"),
+            Time::from_hms(10, 5, 0).expect("time"),
         );
-        let bar = TopBar::new(Mode::Demo, false, true, Feed::Simulated, now);
-        assert_eq!(bar.mode, "Demo");
+        let bar = TopBar::new(None, false, true, Feed::NotConnected, now);
+        assert_eq!(bar.mode, "No mode");
+        assert!(bar.mode_detail.contains("broker"));
         assert_eq!(bar.live_lock, "Live locked");
-        assert_eq!(bar.feed, "Simulated prices");
-        assert_eq!(bar.clock, "09:15:00 IST");
+        assert_eq!(bar.feed, "No prices");
+        assert_eq!(bar.clock, "10:05:00 IST");
+        let practice = TopBar::new(Some(Mode::Practice), false, true, Feed::Live, now);
+        assert_eq!(practice.mode, "Practice");
+        assert_eq!(practice.feed, "Prices live");
     }
 
     #[test]
@@ -291,7 +297,7 @@ mod tests {
         let market = OrderConfirmation::new(&OrderTicket {
             lots: 1,
             order_type: OrderType::Market,
-            mode: Mode::Demo,
+            mode: Mode::Live,
             ..ticket
         });
         assert_eq!(market.headline, "SELL 1 lot NIFTY26DEC24000CE");

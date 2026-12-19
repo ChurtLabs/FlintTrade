@@ -1,43 +1,23 @@
-//! The made-up market as a GPUI model: one timer advances it, every panel
-//! observes it.
-
-use std::time::Duration;
-
-use gpui_kit::*;
-use time::Date;
+//! The desk's market as a GPUI model, which every market widget observes.
+//!
+//! There is no broker price feed yet, so the shipped desk holds no market:
+//! [`Market::feed`] is `None`, nothing ticks, and every market widget shows
+//! its empty state. The tests build their market from the test data in
+//! [`crate::feed`] ([`crate::feed::Feed::test_market`]).
 
 use crate::feed::Feed;
 
-/// The made-up market.
+/// The desk's market.
 pub struct Market {
-    /// The market itself.
-    pub feed: Feed,
-    /// Ticks delivered since the window opened.
-    pub ticks: u64,
+    /// The prices, when a source provides them. Always `None` in the
+    /// shipped desk.
+    pub feed: Option<Feed>,
 }
 
 impl Market {
-    /// A market for `seed` that ticks every `tick`, with history from the
-    /// weekday before `today`.
-    pub fn new(seed: u64, today: Date, tick: Duration, cx: &mut Context<'_, Self>) -> Self {
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(tick).await;
-                let alive = this.update(cx, |m, cx| {
-                    m.feed.step();
-                    m.feed.reprice();
-                    m.ticks += 1;
-                    cx.notify();
-                });
-                if alive.is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
-        Self {
-            feed: Feed::new(seed, today),
-            ticks: 0,
-        }
+    /// A desk with no market data.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self { feed: None }
     }
 }

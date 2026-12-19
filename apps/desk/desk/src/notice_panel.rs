@@ -1,7 +1,7 @@
 //! The notice history: the drawer the bell in the top bar opens.
 //!
 //! It lists the newest notices first, each with its category, the time in
-//! IST, the account (always Demo here), its text and the widget it is
+//! IST, the mode it came in (Practice, or none), its text and the widget it is
 //! about. Chips pick a category: Orders, Safety, System or AI. A notice can
 //! be marked read, dismissed (deleted) or opened, which shows its widget,
 //! adding it to the layout when it is not there. Mark all read and Clear

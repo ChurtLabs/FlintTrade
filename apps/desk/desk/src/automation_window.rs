@@ -20,10 +20,9 @@
 //!
 //! Nothing here starts, stops, pauses, resumes, arms or changes a strategy,
 //! a job or an alert, and nothing here sends, changes or cancels an order:
-//! those stay in the terminal for now. Without a session (Demo, signed out,
-//! engine not running) the window says so and shows nothing read; it never
-//! makes one up. Demo's example jobs and scan alerts stay in the Automation
-//! widget.
+//! those stay in the terminal for now. Without a session (signed out, engine
+//! not running) the window says so and shows nothing read; it never
+//! makes one up. The saved scans' alerts stay in the Automation widget.
 //!
 //! Every word and figure comes from [`flinttrade_view::automation`].
 

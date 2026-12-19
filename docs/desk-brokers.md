@@ -67,9 +67,11 @@ hold the id (an account's name in the status list, a label) it is masked there
 too. The engine's English reasons for a failed sign-in are not shown: the state
 is worded from the answer's flags, as the desk words every engine state.
 
-**Demo.** With no engine session (Demo, signed out, engine not running, session
-ended) the section says so in plain words, offers **Open System settings** to
-sign in, and shows no account at all. It never makes one up.
+**No session.** With no engine session (signed out, engine not running,
+session ended) the section says so in plain words, offers **Open System
+settings** to sign in, and shows no account at all. It never makes one up.
+Practice and Live both need a connected broker: the desk offers Practice
+only while `/api/v1/accounts/status` counts at least one connected account.
 
 **Orders.** Nothing in the section sends, changes or cancels an order, and
 signing in to a broker does not open Live: the section says so at the top.
@@ -156,4 +158,5 @@ Ditto itself is cut; and the routing suggestions, which no React screen shows.
 - **Funds, holdings and positions.** The React broker screens do not show them
   (they are terminal widgets), so this section does not either.
 - **Explore.** The React Brokers page has no Explore sample accounts, so there
-  is nothing to cut there; Demo shows the plain empty state.
+  is nothing to cut there; without a session the desk shows the plain empty
+  state.
