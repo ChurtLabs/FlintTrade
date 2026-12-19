@@ -7,8 +7,8 @@
 //! - [`model`]: FlintTrade's common price model, the same for every
 //!   broker: instruments by FlintTrade's exchange and token, exact
 //!   decimals, IST.
-//! - [`decode`]: one Upstox V3 message (the official SDK's prost types)
-//!   into [`model::Frame`]: per instrument the last price, quantity and
+//! - `decode` (the `upstox` feature, on by default): one Upstox V3
+//!   message (the official SDK's prost types) into [`model::Frame`]: per instrument the last price, quantity and
 //!   trade time, the previous close, volume, open interest, the Greeks and
 //!   five depth levels; and the market status per segment. Every price
 //!   becomes an exact [`flinttrade_core::Decimal`] on the tick grid the
@@ -23,12 +23,17 @@
 //!   connection holds and what is wanted, within Upstox's per-connection
 //!   limits.
 //!
+//! Without the `upstox` feature the crate has no Upstox SDK in its tree
+//! (no tokio, reqwest or aws-lc): the desk builds it that way for its
+//! model and candles.
+//!
 //! The connection itself (the Upstox SDK's streamer: authorize, WebSocket,
 //! subscription replay and reconnects) runs in the engine host,
 //! `flinttrade-host`, which holds the access token. Nothing here places,
 //! changes or cancels an order, and nothing here holds a credential.
 
 pub mod candle;
+#[cfg(feature = "upstox")]
 pub mod decode;
 pub mod error;
 pub mod market;

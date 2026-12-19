@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use flinttrade_core::brokers::upstox::{from_upstox_instrument_key, to_upstox_instrument_key};
+#[cfg(feature = "upstox")]
 use upstox_client::feeder::Mode as SdkMode;
 
 use crate::FeedError;
@@ -81,7 +82,8 @@ impl Mode {
         }
     }
 
-    /// The SDK's name for this mode.
+    /// The SDK's name for this mode (the `upstox` feature).
+    #[cfg(feature = "upstox")]
     #[must_use]
     pub const fn sdk(self) -> SdkMode {
         match self {
@@ -92,7 +94,8 @@ impl Mode {
     }
 
     /// The mode for the SDK's; `None` for `full_d30`, which FlintTrade does
-    /// not use.
+    /// not use (the `upstox` feature).
+    #[cfg(feature = "upstox")]
     #[must_use]
     pub const fn from_sdk(mode: SdkMode) -> Option<Self> {
         match mode {
@@ -331,11 +334,14 @@ mod tests {
         assert_eq!(Mode::for_detail(Detail::Last), Mode::Ltpc);
         assert_eq!(Mode::for_detail(Detail::Greeks), Mode::OptionGreeks);
         assert_eq!(Mode::for_detail(Detail::Depth), Mode::Full);
-        for mode in Mode::ALL {
-            assert_eq!(Mode::from_sdk(mode.sdk()), Some(mode));
-            assert_eq!(mode.sdk().as_str(), mode.code());
+        #[cfg(feature = "upstox")]
+        {
+            for mode in Mode::ALL {
+                assert_eq!(Mode::from_sdk(mode.sdk()), Some(mode));
+                assert_eq!(mode.sdk().as_str(), mode.code());
+            }
+            assert_eq!(Mode::from_sdk(SdkMode::FullD30), None);
         }
-        assert_eq!(Mode::from_sdk(SdkMode::FullD30), None);
     }
 
     #[test]

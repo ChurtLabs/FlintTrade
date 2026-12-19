@@ -9,16 +9,32 @@ publish.workspace = true
 
 [dependencies]
 flinttrade-core = { workspace = true }
-prost = { workspace = true }
+prost = { workspace = true, optional = true }
 rust_decimal = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 time = { workspace = true }
-upstox-rust = { workspace = true }
+upstox-rust = { workspace = true, optional = true }
+
+# `upstox` (on by default; the engine host uses it): the `decode` module,
+# which reads the official Upstox SDK's prost types and so brings the SDK
+# (tokio, reqwest, aws-lc). The desk turns default features off and uses
+# only the model, prices, market hours, candles and subscriptions.
+[features]
+default = ["upstox"]
+upstox = ["dep:prost", "dep:upstox-rust"]
 
 [dev-dependencies]
 proptest = { workspace = true }
 
 [lints]
 workspace = true
+
+[[test]]
+name = "decode"
+required-features = ["upstox"]
+
+[[test]]
+name = "properties"
+required-features = ["upstox"]
