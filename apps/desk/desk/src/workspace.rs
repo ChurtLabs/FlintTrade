@@ -101,6 +101,8 @@ impl Workspace {
         } else {
             layouts::read_set(&options.layout)
         };
+        #[cfg(feature = "shots")]
+        let saved = crate::shots::layouts(link).or(saved);
         let restored = saved.is_some();
         let layouts = saved.unwrap_or_else(|| LayoutSet::from_template(Template::Scalper, link));
         let active = layouts.active().dock.clone();

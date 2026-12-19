@@ -6,27 +6,6 @@ name: Desk
 # start-up run on software rendering. A manual run also builds the desk and
 # runs its tests on macOS and Windows.
 on:
-  pull_request:
-    branches: [main]
-    types: [opened, synchronize, ready_for_review, reopened]
-    paths:
-      - apps/desk/**
-      - crates/core/**
-      - crates/view/**
-      - crates/store/**
-      - crates/automation/**
-      - deny.toml
-      - .github/workflows/desk.yml
-  push:
-    branches: [main]
-    paths:
-      - apps/desk/**
-      - crates/core/**
-      - crates/view/**
-      - crates/store/**
-      - crates/automation/**
-      - deny.toml
-      - .github/workflows/desk.yml
   workflow_dispatch:
 
 concurrency:
@@ -42,9 +21,8 @@ env:
 
 jobs:
   linux:
-    if: github.event.pull_request.draft != true
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: apps/desk
@@ -57,74 +35,20 @@ jobs:
             libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev \
             libx11-xcb-dev libxcb-xkb-dev libssl-dev libzstd-dev \
             libfontconfig-dev libfreetype-dev pkg-config \
-            xvfb mesa-vulkan-drivers
+            xvfb mesa-vulkan-drivers libxkbcommon-x11-0 xdotool x11-utils imagemagick
       - name: Install the desk's toolchain from its rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/desk
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
-        with:
-          tool: cargo-deny@0.22.3
-      - name: rustfmt
-        run: cargo fmt --check
-      - name: clippy (warnings are errors)
-        run: cargo clippy --all-targets --locked -- -D warnings
-      - name: Tests
-        run: cargo test --locked
-      - name: cargo-deny on the desk's lock
-        run: cargo deny --locked check
-      - name: Release build
-        run: cargo build --release --locked
-      - name: Start-up run on software rendering
-        # A CI runner has no GPU, so the frame numbers only catch large
-        # regressions. The run proves the window opens and closes cleanly.
-        run: |
-          xvfb-run -a -s "-screen 0 1600x1000x24" \
-            target/release/flinttrade-desk --bench 10 --reset-layout --layout "$RUNNER_TEMP/desk-layout.json" \
-            | tee "$RUNNER_TEMP/bench.txt"
-          size=$(wc -c < target/release/flinttrade-desk)
-          {
-            echo "### Desk, Linux release build: $((size / 1048576)) MB"
-            echo '```'
-            cat "$RUNNER_TEMP/bench.txt"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          save-if: false
+      - name: Release build with the screenshot harness
+        run: cargo build --release --locked -p flinttrade-desk --features shots
+      - name: Screenshots
+        run: OUT="$RUNNER_TEMP/shots" ./shots.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
         with:
-          name: flinttrade-desk-linux-x64
-          path: apps/desk/target/release/flinttrade-desk
-          retention-days: 14
-
-  desktop:
-    # macOS and Windows runners cost more, so they run only on request
-    # (tests/test_workflow_policy.py), and only a debug build and the tests.
-    # Linux above does the lints, the supply-chain check, the release build
-    # and the start-up run.
-    if: github.event_name == 'workflow_dispatch'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - label: macos-arm64
-            runner: macos-latest
-          - label: windows-x64
-            runner: windows-latest
-    name: ${{ matrix.label }}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: bash
-        working-directory: apps/desk
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install the desk's toolchain from its rust-toolchain.toml
-        run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: apps/desk
-      - name: Build
-        run: cargo build --locked
-      - name: Tests
-        run: cargo test --locked
+          name: desk-shots
+          path: ${{ runner.temp }}/shots
+          retention-days: 3

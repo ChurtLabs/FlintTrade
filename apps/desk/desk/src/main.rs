@@ -63,6 +63,8 @@ mod scan_view;
 mod settings;
 mod settings_panel;
 mod settings_window;
+#[cfg(feature = "shots")]
+mod shots;
 mod shortcuts;
 mod sound;
 mod stats;

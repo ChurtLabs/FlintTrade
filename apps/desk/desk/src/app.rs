@@ -242,6 +242,8 @@ impl Desk {
             d._subs.push(closed);
             d.start_tray(cx);
             d.show_main(cx);
+            #[cfg(feature = "shots")]
+            crate::shots::open_windows(d, cx);
             if !d.was_locked {
                 d.play(Cue::Start);
             }
@@ -249,6 +251,9 @@ impl Desk {
     }
 
     fn new(options: Options, guard: Guard, cx: &mut Context<'_, Self>) -> Self {
+        #[cfg(feature = "shots")]
+        let market = cx.new(|_| crate::shots::market());
+        #[cfg(not(feature = "shots"))]
         let market = cx.new(|_| Market::empty());
         let account = cx.new(|_| Account::default());
         let watch = cx.new(|_| WatchStore::new(&options.layout));

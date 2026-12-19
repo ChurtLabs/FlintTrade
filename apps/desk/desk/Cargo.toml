@@ -34,6 +34,10 @@ zeroize = { workspace = true }
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = { workspace = true }
 
+[features]
+# Screenshot harness, throwaway branch only.
+shots = []
+
 [dev-dependencies]
 fontdb = { workspace = true }
 skrifa = { workspace = true }

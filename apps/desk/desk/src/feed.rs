@@ -38,7 +38,7 @@ use flinttrade_view::words::desk;
 use time::{Date, Duration, Time, Weekday};
 
 use crate::instrument::Instrument;
-#[cfg(test)]
+#[cfg(any(test, feature = "shots"))]
 use crate::oi_book;
 use crate::oi_book::OiBook;
 
@@ -201,7 +201,7 @@ pub struct Feed {
 impl Feed {
     /// Test data: a market for `seed` whose history starts the weekday
     /// before `today`.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "shots"))]
     #[must_use]
     pub fn test_market(seed: u64, today: Date) -> Self {
         let first = previous_weekday(today);
@@ -278,7 +278,7 @@ impl Feed {
     }
 
     /// Advances one market second. Call [`Feed::reprice`] after a batch.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "shots"))]
     pub fn step(&mut self) {
         let sigma = WALK_VOL / SECONDS_PER_YEAR.sqrt();
         // A slow pull back toward the start keeps long runs on screen.
@@ -332,7 +332,7 @@ impl Feed {
 
     /// Moves every test stock one market second, on the stocks' own
     /// numbers. A new candle starts at `time` when `new_candle`.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "shots"))]
     fn step_stocks(&mut self, new_candle: bool, time: IstDateTime) {
         for stock in &mut self.stocks {
             let sigma = stock.vol / SECONDS_PER_YEAR.sqrt();
