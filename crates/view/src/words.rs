@@ -261,7 +261,7 @@ pub mod top_bar {
         Sign in to the engine and connect a broker in Brokers, then choose Practice here.";
 }
 
-/// Words for the desk's live prices from Upstox.
+/// Words for the desk's live prices, which the engine streams from Upstox.
 pub mod prices {
     /// The notice heading when live prices start.
     pub const STARTED: &str = "Live prices";
@@ -277,11 +277,13 @@ pub mod prices {
         "Live prices come from Upstox for now. Connect Upstox in Brokers.";
     /// No broker is connected at all.
     pub const NO_BROKER: &str = "Connect Upstox in Brokers to get live prices.";
-    /// The engine could not give the instrument keys or the feed address.
+    /// The engine does not let this session read the Upstox account's
+    /// prices (its access rules, or a session without the right).
     pub const ENGINE_REFUSED: &str =
-        "The engine could not open the Upstox price feed. The desk will try again.";
-    /// The connection dropped and the desk is trying again.
-    pub const RECONNECTING: &str = "The Upstox price feed dropped. The desk is connecting again.";
+        "The engine does not let this sign-in read live prices for the Upstox account.";
+    /// The prices dropped and are being opened again, by the engine or
+    /// the desk.
+    pub const RECONNECTING: &str = "Live prices dropped. FlintTrade is connecting again.";
     /// The market closed; the desk keeps the last prices.
     pub const MARKET_CLOSED: &str =
         "The market is closed. The last prices stay on the desk until the next session.";

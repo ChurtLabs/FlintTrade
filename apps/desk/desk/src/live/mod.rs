@@ -1,24 +1,30 @@
-//! Live prices from Upstox, for the chart and the watchlists.
+//! Live prices from the engine, for the chart and the watchlists.
+//!
+//! The engine host runs the broker's market data feed itself (Upstox's
+//! official SDK, with the account's access token, which never leaves the
+//! engine) and streams FlintTrade's common price model to the desk:
+//! `GET /api/v1/prices/stream`, server-sent events of quotes, the market
+//! status and the feed's status, every price an exact decimal and every
+//! time IST. The desk opens no connection to any broker.
 //!
 //! While the desk is in Practice ([`crate::practice`]), [`LiveFeed`] runs
-//! the feed on its own thread ([`source::run`]): it finds the connected
-//! Upstox account in the engine's broker accounts, reads the instrument
-//! keys from the engine, asks the engine for a one-time feed address for
-//! every connection, opens the WebSocket ([`socket`]), subscribes in `ltpc`
-//! mode to the NIFTY index, the nearest NIFTY future and the instruments
-//! the watchlists and the link colours show, and decodes each frame with
-//! `flinttrade-feed`. The frames land on the UI thread in
-//! [`crate::market::Market::live`] ([`prices::LivePrices`]).
+//! the stream on its own thread ([`source::run`]): it finds the connected
+//! Upstox account in the engine's broker accounts, reads NIFTY's
+//! instruments by FlintTrade's ids (`GET /api/v1/prices/instruments`),
+//! and opens the stream over the desk's engine link
+//! ([`crate::engine::stream`]) for the NIFTY index, the nearest NIFTY
+//! future and the instruments the watchlists and the link colours show.
+//! The quotes land on the UI thread in [`crate::market::Market::live`]
+//! ([`prices::LivePrices`]).
 //!
 //! When Practice ends, the engine session ends or the desk locks, the
-//! socket is closed and the live market cleared. Nothing here places,
-//! changes or cancels an order, and the only secret it touches is the
-//! one-time address, used once and never logged. The Upstox access token
-//! never leaves the engine.
+//! stream is closed and the live market cleared. Nothing here places,
+//! changes or cancels an order, and nothing here holds a broker
+//! credential: the only secret on the stream is the desk's own engine
+//! session, sent as on every other read.
 
 pub mod book;
 pub mod prices;
-pub mod socket;
 pub mod source;
 
 use std::collections::BTreeSet;
@@ -26,17 +32,18 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use flinttrade_core::ist::IstDateTime;
+use flinttrade_feed::model::InstrumentId;
 use flinttrade_store::notices::Category;
-use flinttrade_view::engine::{FeedInstruments, VaultAccount, VaultAccounts};
+use flinttrade_view::engine::{PriceEvent, PriceInstruments, VaultAccount, VaultAccounts};
 use flinttrade_view::words::prices as w;
 use gpui_kit::{App, Context, Entity, Subscription, Task};
-use zeroize::Zeroizing;
 
 use crate::{
     engine::{
         EngineLink, Reader,
         client::{BrokerRead, LinkError, Part},
         now_ist,
+        stream::{EventStream, Next},
     },
     instrument::{Instrument, LinkBus},
     logbook,
@@ -47,18 +54,19 @@ use crate::{
 };
 use prices::LivePrices;
 use source::{
-    Account, Accounts, Control, Ended, EngineFailure, EngineSide, Event, Pilot, Stage, Wake,
+    Account, Accounts, Control, DETAIL, Ended, EngineFailure, EngineSide, Event, Incoming, Pilot,
+    PriceStream, Stage, Wake,
 };
 
-/// The broker whose feed the desk reads. Only Upstox for now.
+/// The broker whose prices the desk reads. Only Upstox for now.
 pub const ADAPTER: &str = "upstox";
 /// The index the desk follows.
 pub const UNDERLYING: &str = "NIFTY";
 /// How often candles are closed and the top bar's staleness looked at
-/// while the feed runs.
+/// while the prices run.
 const SWEEP: Duration = Duration::from_secs(5);
 
-/// The live feed, one per desk.
+/// The live prices, one per desk.
 pub struct LiveFeed {
     practice: Entity<PracticeDesk>,
     engine: Entity<EngineLink>,
@@ -66,10 +74,10 @@ pub struct LiveFeed {
     watch: Entity<WatchStore>,
     links: Entity<LinkBus>,
     running: Option<Running>,
-    /// The engine session (by its generation) whose feed ended by itself:
+    /// The engine session (by its generation) whose prices ended by itself:
     /// not started again for it, so a refusal does not repeat every poll.
     ended_for: Option<u64>,
-    /// The instruments last sent to the feed.
+    /// The instruments last sent to the thread.
     sent: BTreeSet<Instrument>,
     _subs: Vec<Subscription>,
 }
@@ -155,16 +163,16 @@ impl LiveFeed {
         let (control, orders) = mpsc::channel();
         let (events, arrivals) = async_channel::bounded::<Event>(1024);
         let spawned = std::thread::Builder::new()
-            .name("flinttrade-feed".to_owned())
+            .name("flinttrade-prices".to_owned())
             .spawn(move || {
                 let mut pilot = ThreadPilot { orders, events };
-                source::run(EngineReads { reader }, socket::Wss, shown, &mut pilot);
+                source::run(EngineReads { reader }, shown, &mut pilot);
             });
         if spawned.is_err() {
-            logbook::note("prices: could not start the feed thread");
+            logbook::note("prices: could not start the prices thread");
             return;
         }
-        logbook::note("prices: feed started");
+        logbook::note("prices: started");
         let market = self.market.clone();
         let events_task = cx.spawn(async move |this, cx| {
             while let Ok(event) = arrivals.recv().await {
@@ -203,11 +211,11 @@ impl LiveFeed {
         cx.notify();
     }
 
-    /// Closes the socket, ends the thread and clears the live market.
+    /// Closes the stream, ends the thread and clears the live market.
     pub fn stop(&mut self, cx: &mut Context<'_, Self>) {
         if let Some(running) = self.running.take() {
             let _ = running.control.send(Control::Stop);
-            logbook::note("prices: feed stopped");
+            logbook::note("prices: stopped");
         }
         self.market.update(cx, |m, cx| {
             m.live = LivePrices::default();
@@ -224,7 +232,8 @@ impl LiveFeed {
         let had_prices = market.read(cx).live.has_prices();
         match event {
             Event::Book(book) => market.update(cx, |m, _| m.live.set_book(book)),
-            Event::Frame(frame, at) => market.update(cx, |m, _| m.live.apply(&frame, at)),
+            Event::Quote(quote, at) => market.update(cx, |m, _| m.live.apply(&quote, at)),
+            Event::Market(state) => market.update(cx, |m, _| m.live.set_market(&state)),
             Event::Stage(stage) => {
                 market.update(cx, |m, _| m.live.set_stage(stage));
                 if let Some(notice) = stage_notice(before, stage) {
@@ -233,7 +242,7 @@ impl LiveFeed {
             }
             Event::Ended(why) => {
                 market.update(cx, |m, _| m.live.set_ended());
-                logbook::note(&format!("prices: feed ended ({why:?})"));
+                logbook::note(&format!("prices: ended ({why:?})"));
                 if let Some(notice) = ended_notice(why) {
                     notices::announce(&notice, None, cx);
                 }
@@ -250,7 +259,7 @@ impl LiveFeed {
     }
 }
 
-/// The notice when the feed moves from `before` to `stage`, if one is due.
+/// The notice when the prices move from `before` to `stage`, if one is due.
 #[must_use]
 pub fn stage_notice(before: Option<Stage>, stage: Stage) -> Option<Notice> {
     if before == Some(stage) {
@@ -266,8 +275,9 @@ pub fn stage_notice(before: Option<Stage>, stage: Stage) -> Option<Notice> {
     Some(Notice::new(Category::System, tone, w::STOPPED, detail))
 }
 
-/// The notice when the feed ends by itself, if one is due. An engine that
-/// went away ends Practice, which has its own notice.
+/// The notice when the prices end by themselves, if one is due. An engine
+/// that went away, or a desk session that ended, ends Practice, which has
+/// its own notice.
 #[must_use]
 pub fn ended_notice(why: Ended) -> Option<Notice> {
     let detail = match why {
@@ -335,7 +345,40 @@ fn link_failure(error: &LinkError) -> EngineFailure {
     }
 }
 
+/// The engine's price stream, read event by event.
+struct EngineStream {
+    events: EventStream,
+}
+
+impl PriceStream for EngineStream {
+    fn next(&mut self, wait: Duration) -> Incoming {
+        match self.events.next(wait) {
+            Next::Data(data) => match PriceEvent::read(&data) {
+                Ok(event) => Incoming::event(event),
+                Err(e) => {
+                    // Its kind and place only: serde's message could quote
+                    // the event.
+                    logbook::note(&format!(
+                        "prices: an event could not be read (line {}, column {})",
+                        e.line(),
+                        e.column()
+                    ));
+                    Incoming::Quiet
+                }
+            },
+            Next::Quiet => Incoming::Quiet,
+            Next::Ended => Incoming::Closed,
+            Next::Broken(why) => {
+                logbook::note(&format!("prices: the stream broke ({why})"));
+                Incoming::Failed
+            }
+        }
+    }
+}
+
 impl EngineSide for EngineReads {
+    type Stream = EngineStream;
+
     fn accounts(&mut self) -> Result<Accounts, EngineFailure> {
         let Reader {
             client, session, ..
@@ -350,36 +393,42 @@ impl EngineSide for EngineReads {
         }
     }
 
-    fn instruments(&mut self, account: &Account) -> Result<FeedInstruments, EngineFailure> {
+    fn instruments(&mut self, account: &Account) -> Result<PriceInstruments, EngineFailure> {
         let Reader {
             client, session, ..
         } = &self.reader;
         match client
-            .feed_instruments(session, &account.adapter, &account.account, UNDERLYING)
+            .price_instruments(session, &account.adapter, &account.account, UNDERLYING)
             .map_err(|e| link_failure(&e))?
         {
-            BrokerRead::Read(book) => Ok(book),
+            BrokerRead::Read(read) => Ok(read),
             BrokerRead::NotAllowed => Err(EngineFailure::NotAllowed),
             BrokerRead::Unavailable => Err(EngineFailure::Unavailable),
         }
     }
 
-    fn address(&mut self, account: &Account) -> Result<Zeroizing<String>, EngineFailure> {
+    fn open(
+        &mut self,
+        account: &Account,
+        instruments: &BTreeSet<InstrumentId>,
+    ) -> Result<EngineStream, EngineFailure> {
         let Reader {
             client, session, ..
         } = &self.reader;
+        let ids: Vec<String> = instruments.iter().map(ToString::to_string).collect();
+        let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
         match client
-            .feed_address(session, &account.adapter, &account.account)
+            .price_stream(session, &account.adapter, &account.account, &ids, DETAIL)
             .map_err(|e| link_failure(&e))?
         {
-            BrokerRead::Read(address) => Ok(Zeroizing::new(address.authorized_redirect_uri)),
+            BrokerRead::Read(events) => Ok(EngineStream { events }),
             BrokerRead::NotAllowed => Err(EngineFailure::NotAllowed),
             BrokerRead::Unavailable => Err(EngineFailure::Unavailable),
         }
     }
 }
 
-/// The feed thread's side of the two channels.
+/// The prices thread's side of the two channels.
 struct ThreadPilot {
     orders: mpsc::Receiver<Control>,
     events: async_channel::Sender<Event>,
@@ -411,8 +460,8 @@ impl Pilot for ThreadPilot {
     }
 
     fn emit(&mut self, event: Event) {
-        if matches!(event, Event::Frame(..)) {
-            // A full queue means the UI is far behind: a frame may be
+        if matches!(event, Event::Quote(..)) {
+            // A full queue means the UI is far behind: a quote may be
             // dropped rather than the thread held up.
             let _ = self.events.try_send(event);
         } else {

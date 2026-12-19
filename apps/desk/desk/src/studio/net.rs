@@ -169,7 +169,7 @@ fn server_name(host: &Host) -> Option<ServerName<'static>> {
 
 /// The secure-connection settings, built once: the computer's trusted
 /// certificates, rustls's safe protocol versions, no client certificate.
-pub(crate) fn config() -> Option<Arc<ClientConfig>> {
+fn config() -> Option<Arc<ClientConfig>> {
     static CONFIG: OnceLock<Option<Arc<ClientConfig>>> = OnceLock::new();
     CONFIG
         .get_or_init(|| {

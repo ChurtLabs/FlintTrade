@@ -2,8 +2,8 @@
 //! fills it.
 //!
 //! Nothing in the shipped desk builds a [`Feed`]: the desk's
-//! [`crate::market::Market`] holds none, its live prices come from Upstox
-//! ([`crate::live`]), and the widgets that read only this model show their
+//! [`crate::market::Market`] holds none, its live prices come from the
+//! engine's price stream ([`crate::live`]), and the widgets that read only this model show their
 //! empty state. Only the tests build one, with
 //! [`Feed::test_market`]: test data, never shown to anyone.
 //!

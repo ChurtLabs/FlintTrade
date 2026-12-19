@@ -10,11 +10,11 @@
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_view::engine::{
     AccountStatusPage, ActionLogPage, Adoption, AdoptionPage, Alive, Answer, AuditDay, AuthStatus,
-    BrokerCatalogue, DailyNote, DatasetCatalogue, Experiment, ExperimentPage, FeedAddress,
-    FeedInstruments, Health, JobList, JournalPage, Latency, LiveQualification, ModelFilePage,
-    OperatorStatus, Ping, PracticeFundsAnswer, PracticeOrders, PracticePositions, RateLimits,
-    Refusal, RetrainingPage, RunnerList, ScanAlertList, SignedIn, StoreSummary, StrategyList,
-    StrategyLog, TickStatus, Trial, VaultAccounts, route,
+    BrokerCatalogue, DailyNote, DatasetCatalogue, Experiment, ExperimentPage, Health, JobList,
+    JournalPage, Latency, LiveQualification, ModelFilePage, OperatorStatus, Ping,
+    PracticeFundsAnswer, PracticeOrders, PracticePositions, PriceInstruments, RateLimits, Refusal,
+    RetrainingPage, RunnerList, ScanAlertList, SignedIn, StoreSummary, StrategyList, StrategyLog,
+    TickStatus, Trial, VaultAccounts, route,
 };
 use flinttrade_view::evaluation;
 use serde::de::DeserializeOwned;
@@ -22,6 +22,7 @@ use time::Date;
 use zeroize::Zeroizing;
 
 use super::http::{self, Address, Failure, Limits, Method, Request, Response};
+use super::stream::{self, EventStream, Opened, StreamLimits};
 
 /// The session the engine gave the desk: the same kind the React terminal
 /// holds. Kept in memory only and wiped when dropped. Its `Debug` leaves
@@ -497,32 +498,54 @@ impl Client {
         self.part(route::BROKER_ACCOUNTS, "broker accounts", session)
     }
 
-    /// The Upstox instrument keys for `underlying`'s live prices, through
-    /// one broker account. The engine asks Upstox, so this waits longer than
-    /// other reads.
-    pub fn feed_instruments(
+    /// `underlying`'s instruments for live prices (the index, its nearest
+    /// future, its nearest option expiry's contracts) by FlintTrade's ids,
+    /// through one broker account. The engine asks the broker, so this
+    /// waits longer than other reads.
+    pub fn price_instruments(
         &self,
         session: &Session,
         adapter: &str,
         account: &str,
         underlying: &str,
-    ) -> Result<BrokerRead<FeedInstruments>, LinkError> {
-        let path = route::feed_instruments(adapter, account, underlying);
+    ) -> Result<BrokerRead<PriceInstruments>, LinkError> {
+        let path = route::price_instruments(adapter, account, underlying);
         let answer = self.broker_get(&path, session)?;
-        broker_read_of(&answer, "feed instruments")
+        broker_read_of(&answer, "price instruments")
     }
 
-    /// A one-time Upstox feed address for one broker account. Used once,
-    /// at once; never logged ([`FeedAddress`]'s `Debug` shows only the host).
-    pub fn feed_address(
+    /// Opens the engine's live price stream for `instruments` (FlintTrade's
+    /// ids) through one broker account, at `detail`. The engine runs the
+    /// broker's feed itself; the desk reads only the common price model.
+    pub fn price_stream(
         &self,
         session: &Session,
         adapter: &str,
         account: &str,
-    ) -> Result<BrokerRead<FeedAddress>, LinkError> {
-        let path = route::feed_authorize(adapter, account);
-        let answer = self.broker_get(&path, session)?;
-        broker_read_of(&answer, "feed address")
+        instruments: &[&str],
+        detail: &str,
+    ) -> Result<BrokerRead<EventStream>, LinkError> {
+        let path = route::price_stream(adapter, account, instruments, detail);
+        let limits = if self.limits == Limits::DESK {
+            StreamLimits::DESK
+        } else {
+            StreamLimits {
+                open: self.limits,
+                idle: self.limits.total,
+            }
+        };
+        match stream::open(self.address, &path, session.bearer.as_str(), limits)
+            .map_err(link_failure)?
+        {
+            Opened::Stream(events) => Ok(BrokerRead::Read(events)),
+            Opened::Refused(answer) => match answer.status {
+                400 | 409 | 503 => Ok(BrokerRead::Unavailable),
+                401 => Err(LinkError::SessionEnded),
+                403 => Ok(BrokerRead::NotAllowed),
+                502 | 504 => Err(LinkError::NotRunning),
+                status => Err(unexpected("price stream", status)),
+            },
+        }
     }
 
     /// A GET the engine passes on to a broker, with [`Limits::BROKER`] unless

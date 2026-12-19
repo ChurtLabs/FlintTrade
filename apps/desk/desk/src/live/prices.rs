@@ -1,7 +1,8 @@
 //! The live market the chart and the watchlists read: each instrument's
 //! last price and previous close as exact decimals, and its one-minute
-//! candles from [`flinttrade_feed::candle::CandleBuilder`], fed by decoded
-//! frames. Prices become `f64` only where the chart draws them
+//! candles from [`flinttrade_feed::candle::CandleBuilder`], fed by the
+//! engine's price stream (FlintTrade's common price model, already exact
+//! and in IST). Prices become `f64` only where the chart draws them
 //! ([`LivePrices::series`]).
 
 use std::collections::{BTreeMap, VecDeque};
@@ -11,12 +12,13 @@ use std::time::Duration;
 use flinttrade_core::Decimal;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_feed::candle::{Candle as FeedCandle, CandleBuilder};
-use flinttrade_feed::decode::{Frame, FrameKind, MarketPhase};
+use flinttrade_feed::model::{DepthLevel, Detail, Greeks, InstrumentId, Quote as FeedQuote};
 use flinttrade_ui::chart::{Candle, Series};
+use flinttrade_view::engine::{MarketState, PriceQuote};
 use flinttrade_view::model::Feed;
 use rust_decimal::prelude::ToPrimitive as _;
 
-use super::book::{KeyBook, Target};
+use super::book::{IdBook, Target};
 use super::source::Stage;
 use crate::feed::{MAX_CANDLES, STRIKE_STEP};
 use crate::instrument::Instrument;
@@ -31,7 +33,7 @@ pub const STALE_AFTER: Duration = Duration::from_secs(30);
 pub struct LiveQuote {
     /// The last traded price.
     pub last: Decimal,
-    /// The previous session's close, when Upstox sent it.
+    /// The previous session's close, when the broker sent it.
     pub prev_close: Option<Decimal>,
     /// When it last traded, IST.
     pub traded_at: Option<IstDateTime>,
@@ -40,7 +42,7 @@ pub struct LiveQuote {
 /// The live market.
 #[derive(Debug, Clone, Default)]
 pub struct LivePrices {
-    book: Option<KeyBook>,
+    book: Option<IdBook>,
     quotes: BTreeMap<Target, LiveQuote>,
     candles: BTreeMap<Target, VecDeque<FeedCandle>>,
     dropped: BTreeMap<Target, u64>,
@@ -49,8 +51,8 @@ pub struct LivePrices {
     last_price_at: Option<IstDateTime>,
     /// Where the feed stands; `None` while it is not running.
     stage: Option<Stage>,
-    /// The NSE F&O segment's status from the last market-status message.
-    phase: Option<MarketPhase>,
+    /// Whether the broker's last market status for NFO said it has closed.
+    nfo_closed: bool,
 }
 
 impl LivePrices {
@@ -66,12 +68,12 @@ impl LivePrices {
         self.stage
     }
 
-    /// Takes a new day's keys. Prices of instruments the new book no longer
+    /// Takes a new day's ids. Prices of instruments the new book no longer
     /// names are dropped (an option of an expiry that has passed).
-    pub fn set_book(&mut self, book: KeyBook) {
+    pub fn set_book(&mut self, book: IdBook) {
         let keep = |target: &Target| match target {
             Target::Index => true,
-            Target::Instrument(instrument) => book.key(*instrument).is_some(),
+            Target::Instrument(instrument) => book.id(*instrument).is_some(),
         };
         self.quotes.retain(|target, _| keep(target));
         self.candles.retain(|target, _| keep(target));
@@ -89,43 +91,44 @@ impl LivePrices {
         self.stage = None;
     }
 
-    /// Takes one decoded frame that arrived `at`.
-    pub fn apply(&mut self, frame: &Frame, at: IstDateTime) {
-        for segment in &frame.segments {
-            if segment.segment == "NSE_FO" {
-                self.phase = segment.phase;
-            }
+    /// Takes the broker's market status for one exchange.
+    pub fn set_market(&mut self, market: &MarketState) {
+        if market.exchange == "NFO" {
+            self.nfo_closed = matches!(market.phase.as_str(), "closed" | "closing_end");
         }
+    }
+
+    /// Takes one quote from the engine's stream that arrived `at`. A quote
+    /// for an instrument the book does not name is ignored.
+    pub fn apply(&mut self, quote: &PriceQuote, at: IstDateTime) {
         let Some(book) = self.book.as_ref() else {
             return;
         };
-        let known: Vec<(Target, &flinttrade_feed::decode::Quote)> = frame
-            .quotes
-            .iter()
-            .filter_map(|quote| book.target(&quote.key).map(|target| (target, quote)))
-            .collect();
-        for (target, quote) in known {
-            let entry = self.quotes.get(&target).copied();
-            let last = quote.last_price.or(entry.map(|e| e.last));
-            let Some(last) = last else {
-                continue;
-            };
-            self.quotes.insert(
-                target,
-                LiveQuote {
-                    last,
-                    prev_close: quote.previous_close.or(entry.and_then(|e| e.prev_close)),
-                    traded_at: quote.last_traded_at.or(entry.and_then(|e| e.traded_at)),
-                },
-            );
-            if quote.last_price.is_some() {
-                self.last_price_at = Some(at);
-            }
-            if frame.kind == FrameKind::Snapshot {
-                self.builder.baseline(quote);
-            } else if let Some(closed) = self.builder.push(quote) {
-                self.keep(target, closed);
-            }
+        let Some(quote_model) = model_quote(quote) else {
+            return;
+        };
+        let Some(target) = book.target(&quote_model.instrument) else {
+            return;
+        };
+        let entry = self.quotes.get(&target).copied();
+        let Some(last) = quote.last_price.or(entry.map(|e| e.last)) else {
+            return;
+        };
+        self.quotes.insert(
+            target,
+            LiveQuote {
+                last,
+                prev_close: quote.previous_close.or(entry.and_then(|e| e.prev_close)),
+                traded_at: quote.last_traded_at.or(entry.and_then(|e| e.traded_at)),
+            },
+        );
+        if quote.last_price.is_some() {
+            self.last_price_at = Some(at);
+        }
+        if quote.snapshot {
+            self.builder.baseline(&quote_model);
+        } else if let Some(closed) = self.builder.push(&quote_model) {
+            self.keep(target, closed);
         }
         self.close_through(at);
     }
@@ -139,7 +142,7 @@ impl LivePrices {
             .builder
             .close_through(now)
             .into_iter()
-            .filter_map(|candle| book.target(&candle.key).map(|t| (t, candle)))
+            .filter_map(|candle| book.target(&candle.instrument).map(|t| (t, candle)))
             .collect();
         for (target, candle) in closed {
             self.keep(target, candle);
@@ -199,8 +202,8 @@ impl LivePrices {
         let building = self
             .book
             .as_ref()
-            .and_then(|book| book.key(instrument))
-            .and_then(|key| self.builder.building(key));
+            .and_then(|book| book.id(instrument))
+            .and_then(|id| self.builder.building(id));
         let candles: Vec<Candle> = self
             .candles
             .get(&target)
@@ -218,21 +221,17 @@ impl LivePrices {
     }
 
     /// The top bar's feed word at `now`, with the market `open` or not.
-    #[must_use]
     ///
-    /// Upstox's own word that NSE F&O has closed (a holiday the desk's
+    /// The broker's own word that NFO has closed (a holiday the desk's
     /// calendar does not know, say) counts as closed too.
+    #[must_use]
     pub fn feed_word(&self, now: IstDateTime, open: bool) -> Feed {
-        let closed_by_upstox = matches!(
-            self.phase,
-            Some(MarketPhase::Closed | MarketPhase::ClosingEnd)
-        );
         feed_word(
             self.stage,
             self.last_price_at,
             self.has_prices(),
             now,
-            open && !closed_by_upstox,
+            open && !self.nfo_closed,
         )
     }
 }
@@ -281,6 +280,38 @@ pub fn feed_word(
         Stage::Connecting | Stage::Retrying if has_prices => Feed::Stale,
         _ => Feed::NotConnected,
     }
+}
+
+/// A streamed quote in `flinttrade-feed`'s model, for the candle builder;
+/// `None` when its instrument does not read as an id.
+fn model_quote(quote: &PriceQuote) -> Option<FeedQuote> {
+    Some(FeedQuote {
+        instrument: quote.instrument.parse::<InstrumentId>().ok()?,
+        detail: quote.detail.as_deref().and_then(Detail::from_code),
+        last_price: quote.last_price,
+        last_quantity: quote.last_quantity,
+        last_traded_at: quote.last_traded_at,
+        previous_close: quote.previous_close,
+        volume: quote.volume,
+        open_interest: quote.open_interest,
+        greeks: quote.greeks.map(|g| Greeks {
+            iv: g.iv,
+            delta: g.delta,
+            gamma: g.gamma,
+            theta: g.theta,
+            vega: g.vega,
+        }),
+        depth: quote
+            .depth
+            .iter()
+            .map(|level| DepthLevel {
+                bid_price: level.bid_price,
+                bid_quantity: level.bid_quantity,
+                ask_price: level.ask_price,
+                ask_quantity: level.ask_quantity,
+            })
+            .collect(),
+    })
 }
 
 fn float(value: Decimal) -> f64 {

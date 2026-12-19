@@ -30,7 +30,6 @@ sha2 = { workspace = true }
 subtle = { workspace = true }
 time = { workspace = true }
 tray-icon = { workspace = true }
-tungstenite = { workspace = true }
 zeroize = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -38,7 +37,6 @@ zbus = { workspace = true }
 
 [dev-dependencies]
 fontdb = { workspace = true }
-prost = { workspace = true }
 skrifa = { workspace = true }
 
 [lints]

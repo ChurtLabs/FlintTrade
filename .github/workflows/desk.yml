@@ -1,7 +1,8 @@
 name: Desk
 # The native desk (apps/desk), Demo only so far. Pull requests and main pushes
 # that touch it, or the crates it shares with the rest of FlintTrade (core,
-# view, and store with automation for the notice history), get a Linux
+# view, feed for the live prices' model and candles, and store with
+# automation for the notice history), get a Linux
 # build, its tests, a supply-chain check of its separate lock and a short
 # start-up run on software rendering. A manual run also builds the desk and
 # runs its tests on macOS and Windows.
@@ -13,6 +14,7 @@ on:
       - apps/desk/**
       - crates/core/**
       - crates/view/**
+      - crates/feed/**
       - crates/store/**
       - crates/automation/**
       - deny.toml
@@ -23,6 +25,7 @@ on:
       - apps/desk/**
       - crates/core/**
       - crates/view/**
+      - crates/feed/**
       - crates/store/**
       - crates/automation/**
       - deny.toml

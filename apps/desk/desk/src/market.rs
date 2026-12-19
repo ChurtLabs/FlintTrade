@@ -1,8 +1,8 @@
 //! The desk's market as a GPUI model, which every market widget observes.
 //!
-//! It has two parts. [`Market::live`] holds the prices from Upstox's feed
-//! while the desk is in Practice ([`crate::live`]): the chart and the
-//! watchlists read it. [`Market::feed`] is the test market from
+//! It has two parts. [`Market::live`] holds the prices the engine streams
+//! from Upstox while the desk is in Practice ([`crate::live`]): the chart
+//! and the watchlists read it. [`Market::feed`] is the test market from
 //! [`crate::feed`] ([`crate::feed::Feed::test_market`]); only the tests
 //! build one, so in the shipped desk it is always `None`, and the widgets
 //! that read only it (the option chain, depth, open interest, the straddle,
@@ -21,7 +21,7 @@ use crate::quotes::{self, Quote};
 pub struct Market {
     /// The test market, for the tests. Always `None` in the shipped desk.
     pub feed: Option<Feed>,
-    /// The live prices from Upstox.
+    /// The live prices the engine streams from Upstox.
     pub live: LivePrices,
 }
 
@@ -42,7 +42,7 @@ impl Market {
     }
 
     /// `instrument`'s last price and previous close: from the test market
-    /// in the tests, else from the live feed.
+    /// in the tests, else from the live prices.
     #[must_use]
     pub fn quote(&self, instrument: Instrument) -> Option<Quote> {
         match &self.feed {
@@ -78,11 +78,10 @@ impl Market {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::live::book::{KeyBook, tests::engine_answer};
+    use crate::live::book::{IdBook, tests::engine_answer};
     use flinttrade_core::Decimal;
-    use flinttrade_core::codes::Exchange;
     use flinttrade_core::ist::IstDateTime;
-    use flinttrade_feed::decode::{Frame, FrameKind, Quote as FeedQuote};
+    use flinttrade_view::engine::PriceQuote;
     use time::{Date, Month, Time};
 
     fn at(h: u8, m: u8) -> IstDateTime {
@@ -92,13 +91,12 @@ mod tests {
         )
     }
 
-    fn quote(key: &str, last: &str, prev: &str, when: IstDateTime) -> FeedQuote {
-        let (_, token) = key.split_once('|').expect("key");
-        FeedQuote {
-            key: key.to_owned(),
-            exchange: Exchange::Nfo,
-            token: token.to_owned(),
-            mode: None,
+    /// A quote as the engine streams it.
+    fn quote(id: &str, last: &str, prev: &str, when: IstDateTime, snapshot: bool) -> PriceQuote {
+        PriceQuote {
+            instrument: id.to_owned(),
+            detail: Some("last".to_owned()),
+            snapshot,
             last_price: Some(last.parse().expect("price")),
             last_quantity: Some(75),
             last_traded_at: Some(when),
@@ -107,16 +105,6 @@ mod tests {
             open_interest: None,
             greeks: None,
             depth: Vec::new(),
-        }
-    }
-
-    fn frame(kind: FrameKind, quotes: Vec<FeedQuote>) -> Frame {
-        Frame {
-            kind,
-            sent_at: None,
-            quotes,
-            segments: Vec::new(),
-            refused: Vec::new(),
         }
     }
 
@@ -131,17 +119,13 @@ mod tests {
                 .series(Instrument::Future, &mut OptionCandles::default())
                 .is_none()
         );
-        market.live.set_book(KeyBook::from_engine(&engine_answer()));
-        market.live.apply(
-            &frame(
-                FrameKind::Snapshot,
-                vec![
-                    quote("NSE_FO|49229", "25978.15", "26001.00", at(10, 0)),
-                    quote("NSE_FO|50111", "88.40", "95.00", at(10, 0)),
-                ],
-            ),
-            at(10, 0),
-        );
+        market.live.set_book(IdBook::from_engine(&engine_answer()));
+        for q in [
+            quote("NFO:49229", "25978.15", "26001.00", at(10, 0), true),
+            quote("NFO:50111", "88.40", "95.00", at(10, 0), true),
+        ] {
+            market.live.apply(&q, at(10, 0));
+        }
         assert!(market.has_prices());
         assert!(
             market.feed.is_none(),
@@ -169,10 +153,7 @@ mod tests {
         // Live updates in one minute and the next: one closed candle.
         for (price, minute) in [("25980.00", 1), ("25990.50", 1), ("25985.25", 2)] {
             market.live.apply(
-                &frame(
-                    FrameKind::Live,
-                    vec![quote("NSE_FO|49229", price, "26001.00", at(10, minute))],
-                ),
+                &quote("NFO:49229", price, "26001.00", at(10, minute), false),
                 at(10, minute),
             );
         }

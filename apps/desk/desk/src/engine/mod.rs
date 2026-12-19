@@ -15,6 +15,7 @@
 //!
 //! - [`http`]: the loopback-only HTTP/1.1 transport.
 //! - [`client`]: the typed requests and what each answer means.
+//! - [`stream`]: the live price stream, read as it arrives.
 //! - [`EngineLink`]: the state the System panel draws, shared by the desk.
 //!   Other screens (the Journal, the Automation window, Settings > Brokers
 //!   and Data) read with its session through a [`Reader`].
@@ -24,6 +25,7 @@
 pub mod client;
 pub mod entry;
 pub mod http;
+pub mod stream;
 
 use std::sync::Arc;
 use std::time::Duration;

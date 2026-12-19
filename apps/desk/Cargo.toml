@@ -14,10 +14,11 @@ publish = false
 [workspace.dependencies]
 flinttrade-core = { path = "../../crates/core" }
 flinttrade-view = { path = "../../crates/view" }
-# Upstox's market data feed without input or output: decoding its frames
-# into exact decimals, one-minute candles and subscription requests. The
-# desk brings the socket.
-flinttrade-feed = { path = "../../crates/feed" }
+# FlintTrade's common price model and one-minute candles, without input or
+# output. Default features off: the `upstox` feature (the Upstox SDK's
+# decoder, with tokio, reqwest and aws-lc) is the engine host's alone. The
+# desk reads prices from the engine's stream, never from a broker.
+flinttrade-feed = { path = "../../crates/feed", default-features = false }
 # Unsloth Studio's routes, the address rules and the key, as data. The desk
 # brings the connection to the address the user gives.
 flinttrade-studio = { path = "../../crates/studio" }
@@ -61,11 +62,6 @@ zeroize = { version = "=1.9.2", default-features = false, features = ["alloc"] }
 # (no aws-lc and its C build) and the system's own trusted certificates.
 rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = { version = "=0.8.5" }
-# The WebSocket for Upstox's price feed (desk/src/live/socket.rs), over the
-# rustls stream above. Already in this lock through NSH, at this version;
-# only the handshake, none of its own TLS features, so no aws-lc and no
-# OpenSSL: the desk hands it a ring-based rustls stream.
-tungstenite = { version = "=0.28.0", default-features = false, features = ["handshake"] }
 # The tray icon. On Linux it uses the pure-Rust StatusNotifierItem backend
 # over D-Bus (no GTK, no system library); on macOS and Windows the native
 # status item and notification-area icon.
@@ -80,9 +76,6 @@ log = { version = "=0.4.35", default-features = false, features = ["std"] }
 # (fontdb picks the face, skrifa reads its tables for cosmic-text), at the
 # versions it already uses.
 fontdb = { version = "=0.23.0", default-features = false, features = ["std"] }
-# Tests only: encode Upstox feed frames from flinttrade-feed's proto types,
-# at the version that crate already brings into this lock.
-prost = { version = "=0.14.6" }
 skrifa = { version = "=0.44.0", default-features = false, features = ["std"] }
 
 # The same lints as the root workspace.

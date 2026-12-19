@@ -40,6 +40,8 @@ enum Reply {
     Silent,
     /// Raw bytes.
     Raw(Vec<u8>),
+    /// Raw bytes, then nothing until the client gives up.
+    Stall(Vec<u8>),
 }
 
 fn recorded(name: &str) -> Reply {
@@ -167,6 +169,11 @@ fn answer(stream: &mut TcpStream, reply: Reply) {
             return;
         }
         Reply::Raw(bytes) => bytes,
+        Reply::Stall(bytes) => {
+            let _ = stream.write_all(&bytes);
+            std::thread::sleep(Duration::from_millis(1000));
+            return;
+        }
         Reply::Hang => return,
     };
     let _ = stream.write_all(&bytes);
@@ -1183,55 +1190,231 @@ fn evaluation_list_refusals_are_told_apart() {
 }
 
 #[test]
-fn the_feed_reads_ask_the_engine_with_the_session_and_keep_the_code_out_of_logs() {
+fn the_price_instruments_are_read_with_the_session() {
     use super::client::BrokerRead;
 
     let fake = Fake::start(vec![
-        recorded("feed_instruments"),
-        recorded("feed_authorize"),
-        recorded("feed_authorize_signed_out"),
-        recorded("feed_instruments_invalid"),
+        recorded("price_instruments"),
+        recorded("feed_read_unavailable"),
         recorded("session_ended"),
     ]);
     let client = fake.client();
     let session = recorded_session();
-    let BrokerRead::Read(book) = client
-        .feed_instruments(&session, "upstox", "main", "NIFTY")
+    let BrokerRead::Read(read) = client
+        .price_instruments(&session, "upstox", "main", "NIFTY")
         .expect("read")
     else {
-        panic!("no keys");
+        panic!("no instruments");
     };
-    assert_eq!(book.future.instrument_key, "NSE_FO|49229");
-    assert_eq!(book.options.contracts.len(), 4);
-    let BrokerRead::Read(address) = client
-        .feed_address(&session, "upstox", "main")
-        .expect("read")
-    else {
-        panic!("no address");
-    };
-    assert!(address.authorized_redirect_uri.starts_with("wss://"));
-    assert!(!format!("{address:?}").contains("synthetic-one-time-code"));
+    assert_eq!(read.future.instrument, "NFO:49229");
+    assert_eq!(read.options.contracts.len(), 4);
     assert_eq!(
-        client.feed_address(&session, "upstox", "main"),
+        client.price_instruments(&session, "upstox", "main", "NIFTY"),
         Ok(BrokerRead::Unavailable)
     );
     assert_eq!(
-        client.feed_instruments(&session, "upstox", "main", "NIFTY"),
-        Ok(BrokerRead::Unavailable)
-    );
-    assert_eq!(
-        client.feed_address(&session, "upstox", "main"),
+        client.price_instruments(&session, "upstox", "main", "NIFTY"),
         Err(LinkError::SessionEnded)
     );
     let (seen, _) = fake.finish();
     assert!(seen[0].starts_with(
-        "GET /api/v1/native/accounts/upstox/main/feed-instruments?underlying=NIFTY HTTP/1.1\r\n"
+        "GET /api/v1/prices/instruments?account=upstox%2Fmain&underlying=NIFTY HTTP/1.1\r\n"
     ));
-    assert!(
-        seen[1].starts_with("GET /api/v1/native/accounts/upstox/main/feed-authorize HTTP/1.1\r\n")
-    );
     assert!(
         seen.iter()
             .all(|request| request.contains("\r\nAuthorization: Bearer recorded-session\r\n"))
     );
+}
+
+/// The recorded price stream's bytes.
+fn recorded_stream() -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../crates/view/tests/vectors/engine/price_stream.sse");
+    std::fs::read_to_string(path).expect("sse")
+}
+
+/// `body` as a chunked event stream in pieces of `size`.
+fn chunked_stream(body: &str, size: usize) -> Vec<u8> {
+    let mut out =
+        b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n"
+            .to_vec();
+    for piece in body.as_bytes().chunks(size) {
+        out.extend_from_slice(format!("{:x};ext=1\r\n", piece.len()).as_bytes());
+        out.extend_from_slice(piece);
+        out.extend_from_slice(b"\r\n");
+    }
+    out.extend_from_slice(b"0\r\n\r\n");
+    out
+}
+
+/// Every event's `data` until the stream ends or breaks.
+fn drain(stream: &mut super::stream::EventStream) -> (Vec<String>, super::stream::Next) {
+    use super::stream::Next;
+    let mut data = Vec::new();
+    loop {
+        match stream.next(Duration::from_millis(200)) {
+            Next::Data(text) => data.push(text),
+            Next::Quiet => {}
+            end => return (data, end),
+        }
+    }
+}
+
+#[test]
+fn the_price_stream_reads_the_recorded_events_as_they_arrive() {
+    use super::client::BrokerRead;
+    use super::stream::Next;
+    use flinttrade_view::engine::{FeedState, PriceEvent, StopReason};
+
+    let sse = recorded_stream();
+    // Chunked as the host's streamed body is, and to the close with no
+    // framing at all.
+    let fake = Fake::start(vec![
+        Reply::Raw(chunked_stream(&format!(": keep-alive\n\n{sse}"), 7)),
+        Reply::Raw(
+            format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n{sse}").into_bytes(),
+        ),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    for _ in 0..2 {
+        let BrokerRead::Read(mut stream) = client
+            .price_stream(
+                &session,
+                "upstox",
+                "main",
+                &["NFO:35000", "NSE_INDEX:Nifty 50"],
+                "last",
+            )
+            .expect("open")
+        else {
+            panic!("refused");
+        };
+        let (data, end) = drain(&mut stream);
+        assert_eq!(end, Next::Ended);
+        let events: Vec<PriceEvent> = data
+            .iter()
+            .map(|text| PriceEvent::read(text).expect("event"))
+            .collect();
+        let names: Vec<&str> = events.iter().map(PriceEvent::name).collect();
+        assert_eq!(
+            names,
+            [
+                "status", "status", "quote", "quote", "market", "status", "status"
+            ]
+        );
+        let PriceEvent::Quote(first) = &events[2] else {
+            panic!("a quote");
+        };
+        assert_eq!(first.last_price, Some("245.35".parse().expect("price")));
+        assert!(first.snapshot);
+        let PriceEvent::Status(last) = &events[6] else {
+            panic!("a status");
+        };
+        assert_eq!(
+            (last.state, last.reason),
+            (FeedState::Stopped, Some(StopReason::SignInNeeded))
+        );
+    }
+    let (seen, _) = fake.finish();
+    assert!(seen[0].starts_with(
+        "GET /api/v1/prices/stream?account=upstox%2Fmain&instruments=NFO%3A35000,NSE_INDEX%3ANifty%2050&detail=last HTTP/1.1\r\n"
+    ));
+    assert!(seen[0].contains("\r\nAccept: text/event-stream\r\n"));
+    assert!(seen[0].contains("\r\nAuthorization: Bearer recorded-session\r\n"));
+}
+
+#[test]
+fn a_refused_price_stream_reads_by_its_status() {
+    use super::client::BrokerRead;
+
+    let refusal = |status: u16, code: &str| {
+        Reply::Sized(status, serde_json::json!({ "error": code }).to_string())
+    };
+    let fake = Fake::start(vec![
+        refusal(409, "account_read_unavailable"),
+        refusal(400, "price_stream_invalid"),
+        refusal(403, "account_read_unauthorised"),
+        Reply::Chunked(401, r#"{"error": "Unauthorized"}"#.to_owned()),
+        refusal(502, "bad_gateway"),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let open = || {
+        client
+            .price_stream(&session, "upstox", "main", &["NFO:1"], "last")
+            .map(|read| match read {
+                BrokerRead::Read(_) => "stream",
+                BrokerRead::NotAllowed => "not allowed",
+                BrokerRead::Unavailable => "unavailable",
+            })
+    };
+    assert_eq!(open(), Ok("unavailable"));
+    assert_eq!(open(), Ok("unavailable"));
+    assert_eq!(open(), Ok("not allowed"));
+    assert_eq!(open(), Err(LinkError::SessionEnded));
+    assert_eq!(open(), Err(LinkError::NotRunning));
+    let (_, connections) = fake.finish();
+    assert_eq!(
+        connections, 5,
+        "each refusal is final: nothing is sent twice"
+    );
+}
+
+#[test]
+fn a_quiet_or_broken_price_stream_ends_as_broken() {
+    use super::client::BrokerRead;
+    use super::stream::Next;
+
+    let head =
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n";
+    let fake = Fake::start(vec![
+        // One event, then nothing past the idle limit (the test client's
+        // 800 ms).
+        Reply::Stall(format!("{head}a\r\ndata: {{}}\n\n\r\n").into_bytes()),
+        // A chunk size that is not hexadecimal.
+        Reply::Raw(format!("{head}zz\r\ndata: {{}}\n\n\r\n").into_bytes()),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let open = || match client
+        .price_stream(&session, "upstox", "main", &["NFO:1"], "last")
+        .expect("open")
+    {
+        BrokerRead::Read(stream) => stream,
+        _ => panic!("refused"),
+    };
+    let (data, end) = drain(&mut open());
+    assert_eq!(
+        (data, end),
+        (vec!["{}".to_owned()], Next::Broken("quiet too long"))
+    );
+    let (data, end) = drain(&mut open());
+    assert_eq!((data, end), (Vec::new(), Next::Broken("chunk size")));
+    fake.finish();
+}
+
+#[test]
+fn chunks_are_undone_however_the_bytes_are_split() {
+    use super::stream::Dechunker;
+
+    let body = "event: status\ndata: {\"type\":\"status\",\"state\":\"connected\"}\n\n";
+    let framed = chunked_stream(body, 5);
+    let start = framed
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .expect("head")
+        + 4;
+    let framed = &framed[start..];
+    for split in 1..framed.len() {
+        let mut dechunker = Dechunker::default();
+        let mut out = Vec::new();
+        for piece in framed.chunks(split) {
+            out.extend(dechunker.push(piece).expect("chunks"));
+        }
+        assert_eq!(String::from_utf8(out).expect("text"), body, "split {split}");
+        assert!(dechunker.is_done());
+    }
+    // A chunk not followed by its line end is broken.
+    assert!(Dechunker::default().push(b"3\r\nabcX\r\n").is_err());
 }
