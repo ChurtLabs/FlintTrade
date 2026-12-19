@@ -4,6 +4,103 @@ All notable changes to FlintTrade will be documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## 0.0.1 (2026-12-19)
+
+
+### Added
+
+* **ai:** write an ONNX copy and manifest beside saved tabular models ([#588](https://github.com/ChurtLabs/FlintTrade/issues/588)) ([2db0c50](https://github.com/ChurtLabs/FlintTrade/commit/2db0c50670ff61f756c26fda4b8acb99ce4a78a5))
+* **automation:** run the cron manager's rules and the post-market report on flinttrade-automation ([#563](https://github.com/ChurtLabs/FlintTrade/issues/563)) ([631deca](https://github.com/ChurtLabs/FlintTrade/commit/631deca68c9e0610051a96cf1300427090962a96))
+* **automation:** scan alerts that notify on new matches during market hours ([#564](https://github.com/ChurtLabs/FlintTrade/issues/564)) ([981a472](https://github.com/ChurtLabs/FlintTrade/commit/981a47257cea70a7151f5f74d2ebb36d1854c5ce))
+* **backtest:** exact decimal money on the tick ([#602](https://github.com/ChurtLabs/FlintTrade/issues/602)) ([16e3e4b](https://github.com/ChurtLabs/FlintTrade/commit/16e3e4be37a031a256b684aa2c44decad5e969ba))
+* **brokers:** decode Dhan's live feed in the Rust core ([#541](https://github.com/ChurtLabs/FlintTrade/issues/541)) ([23e406f](https://github.com/ChurtLabs/FlintTrade/commit/23e406f71d1f1d6af1f17dbae495c73b41653cbc))
+* **brokers:** read Dhan orders, positions, holdings, trades and funds in Rust ([#542](https://github.com/ChurtLabs/FlintTrade/issues/542)) ([69cd8b8](https://github.com/ChurtLabs/FlintTrade/commit/69cd8b8e3641cee1f08b94cdb832e145023a2d2d))
+* **brokers:** read INDmoney and Delta accounts in the Rust core ([#548](https://github.com/ChurtLabs/FlintTrade/issues/548)) ([b2edfe5](https://github.com/ChurtLabs/FlintTrade/commit/b2edfe523ca35291f34f65af93ddea700f0ec877))
+* **brokers:** read Kotak Neo orders, trades, positions, holdings and limits in Rust ([#543](https://github.com/ChurtLabs/FlintTrade/issues/543)) ([a847d7c](https://github.com/ChurtLabs/FlintTrade/commit/a847d7c9d68716cad9fdbc4f961fbd41ee99e932))
+* **brokers:** read Upstox and Groww orders, trades, positions, holdings and funds in Rust ([#545](https://github.com/ChurtLabs/FlintTrade/issues/545)) ([073b6e6](https://github.com/ChurtLabs/FlintTrade/commit/073b6e6fbba33a5d96d72e97bf2a4bda00dcb9d1))
+* **chart:** trade from the chart ([#483](https://github.com/ChurtLabs/FlintTrade/issues/483)) ([7220d33](https://github.com/ChurtLabs/FlintTrade/commit/7220d33c9ac43a047088eb3a200d8576ef4887f6))
+* **core:** add flinttrade-core's market codes, IST time and the WebAssembly build ([#503](https://github.com/ChurtLabs/FlintTrade/issues/503)) ([78b3fa6](https://github.com/ChurtLabs/FlintTrade/commit/78b3fa6540dfe1f1eda6aec68a8509489e233fdb))
+* **core:** cron schedules, the cron gate and market-calendar reads in the Rust core ([#556](https://github.com/ChurtLabs/FlintTrade/issues/556)) ([271f3b5](https://github.com/ChurtLabs/FlintTrade/commit/271f3b5224b4655718c970941da96b98a806b887))
+* **core:** historical-data maths in the Rust core ([#557](https://github.com/ChurtLabs/FlintTrade/issues/557)) ([c25d4ca](https://github.com/ChurtLabs/FlintTrade/commit/c25d4caeb4769a464835d0c945bd13cd93789a90))
+* **core:** option-chain analytics in the Rust core ([#558](https://github.com/ChurtLabs/FlintTrade/issues/558)) ([75200af](https://github.com/ChurtLabs/FlintTrade/commit/75200afc4ab3526ca88164c284daf8a22aa31838))
+* **core:** Phase 1 pure logic in flinttrade-core with Python bindings ([#522](https://github.com/ChurtLabs/FlintTrade/issues/522)) ([4c1255d](https://github.com/ChurtLabs/FlintTrade/commit/4c1255dee815870d71a10581b373b903dcaedc65))
+* **datasets:** build trading datasets and port the signal features ([#586](https://github.com/ChurtLabs/FlintTrade/issues/586)) ([823d0c0](https://github.com/ChurtLabs/FlintTrade/commit/823d0c044d1dc51308396add8a1097eaeda0b79a))
+* **desk:** add Practice mode that reads the engine's Practice account ([#578](https://github.com/ChurtLabs/FlintTrade/issues/578)) ([d2e666d](https://github.com/ChurtLabs/FlintTrade/commit/d2e666da6eb9f1068c76bdfe957da1def1b23818))
+* **desk:** Assistant chat with Studio, streamed, no tools ([#582](https://github.com/ChurtLabs/FlintTrade/issues/582)) ([86c6275](https://github.com/ChurtLabs/FlintTrade/commit/86c627594382878c3ae7aebeb174546f7bebf047))
+* **desk:** bundle Barlow and Geist Mono and choose typefaces in Settings ([#553](https://github.com/ChurtLabs/FlintTrade/issues/553)) ([54bbc2f](https://github.com/ChurtLabs/FlintTrade/commit/54bbc2fce4045c63b249ee706fc2db72d4e9e27a))
+* **desk:** GPUI toolkit spike with chart, option chain and demo order panel ([#502](https://github.com/ChurtLabs/FlintTrade/issues/502)) ([a989a45](https://github.com/ChurtLabs/FlintTrade/commit/a989a45c1f8489a0416642481e8a9018ed5ef8cc))
+* **desk:** layout templates, widgets panel, scalper widget with hotkeys and sounds (Demo) ([#566](https://github.com/ChurtLabs/FlintTrade/issues/566)) ([f022f1d](https://github.com/ChurtLabs/FlintTrade/commit/f022f1dc85bb76ce9730b0aaf20c06fcc8297183))
+* **desk:** list runs, adoptions, model files and retraining in the Evaluation window ([#593](https://github.com/ChurtLabs/FlintTrade/issues/593)) ([11ae5e9](https://github.com/ChurtLabs/FlintTrade/commit/11ae5e91392639a0b0461b37dd5881b3d3dc71e6))
+* **desk:** lock the desk with FlintTrade's PIN ([#551](https://github.com/ChurtLabs/FlintTrade/issues/551)) ([8ce6261](https://github.com/ChurtLabs/FlintTrade/commit/8ce6261944ba4f45fc8f1f9dcfb2974eaa89c271))
+* **desk:** native desk shell in Demo ([#549](https://github.com/ChurtLabs/FlintTrade/issues/549)) ([109fa30](https://github.com/ChurtLabs/FlintTrade/commit/109fa3000f84f75037434d5ae387cfcbe64dd1d8))
+* **desk:** native Journal window over the engine link ([#574](https://github.com/ChurtLabs/FlintTrade/issues/574)) ([f2f28e0](https://github.com/ChurtLabs/FlintTrade/commit/f2f28e09b3be067fe1c40f7221911a043bf7fbc3))
+* **desk:** native Settings panel and profile menu ([#572](https://github.com/ChurtLabs/FlintTrade/issues/572)) ([90c17b5](https://github.com/ChurtLabs/FlintTrade/commit/90c17b563939c61b84a4497b902dd5c891879357))
+* **desk:** notice history, safety alert and futures basis ([#571](https://github.com/ChurtLabs/FlintTrade/issues/571)) ([15fa130](https://github.com/ChurtLabs/FlintTrade/commit/15fa130e880f5ac09ee237aae53c4680368d4ee3))
+* **desk:** open interest, straddle and depth widgets (Demo) ([#567](https://github.com/ChurtLabs/FlintTrade/issues/567)) ([87c9071](https://github.com/ChurtLabs/FlintTrade/commit/87c90717cf74c47ad8192ec847989f688d2512c7))
+* **desk:** option chain table as an NSH screen ([#607](https://github.com/ChurtLabs/FlintTrade/issues/607)) ([284b061](https://github.com/ChurtLabs/FlintTrade/commit/284b06120f1d07b57a6b9aca6eb26b249cfc7e8d))
+* **desk:** option chain, basket, payoff and strategy tools (Demo) ([#570](https://github.com/ChurtLabs/FlintTrade/issues/570)) ([12cc3be](https://github.com/ChurtLabs/FlintTrade/commit/12cc3be66e1c345c54d100c489fa88031ba9d003))
+* **desk:** positions, orders, watchlists, heatmap and news widgets (Demo) ([#568](https://github.com/ChurtLabs/FlintTrade/issues/568)) ([0cf54b6](https://github.com/ChurtLabs/FlintTrade/commit/0cf54b67b83f756bf708491900140dfc02f9a80a))
+* **desk:** read model evaluations and adoptions in an Evaluation window ([#589](https://github.com/ChurtLabs/FlintTrade/issues/589)) ([0d2dcea](https://github.com/ChurtLabs/FlintTrade/commit/0d2dceac604ff66fc5172505e3d754a9a89d0ad4))
+* **desk:** read the engine over localhost and fill Settings &gt; System ([#573](https://github.com/ChurtLabs/FlintTrade/issues/573)) ([c75735a](https://github.com/ChurtLabs/FlintTrade/commit/c75735ab841441b95783b89c3fe9de16456bf0e6))
+* **desk:** read the engine's automation in an Automation window ([#577](https://github.com/ChurtLabs/FlintTrade/issues/577)) ([2334238](https://github.com/ChurtLabs/FlintTrade/commit/23342388482d03ff9b509e956d806dec8118753a))
+* **desk:** read the engine's data in Settings &gt; Data ([#576](https://github.com/ChurtLabs/FlintTrade/issues/576)) ([b3c45ed](https://github.com/ChurtLabs/FlintTrade/commit/b3c45edd61bf16935c8181aa92ab807e2dfa6cf1))
+* **desk:** read-only Brokers section in Settings ([#575](https://github.com/ChurtLabs/FlintTrade/issues/575)) ([393f663](https://github.com/ChurtLabs/FlintTrade/commit/393f663232f703c057a500c61d9d6cebe17975e7))
+* **desk:** run the pinned Unsloth Studio from a Studio window ([#581](https://github.com/ChurtLabs/FlintTrade/issues/581)) ([379faae](https://github.com/ChurtLabs/FlintTrade/commit/379faaeea63edff8ef690c09e6b2bd85bc26c588))
+* **desk:** Settings window, close to tray, guarded quit and GPU check ([#552](https://github.com/ChurtLabs/FlintTrade/issues/552)) ([b171b67](https://github.com/ChurtLabs/FlintTrade/commit/b171b67822ad1bb4f4e9229c7069523ff2bc2358))
+* **desk:** train models in Studio from the desk ([#587](https://github.com/ChurtLabs/FlintTrade/issues/587)) ([fb66d04](https://github.com/ChurtLabs/FlintTrade/commit/fb66d046b9c4a9e64814196b1c69819cbdf7657d))
+* **desk:** utility, safety and automation widgets (Demo) ([#569](https://github.com/ChurtLabs/FlintTrade/issues/569)) ([2aa2857](https://github.com/ChurtLabs/FlintTrade/commit/2aa2857b2911319c58ba68aa49111b359b32c80e))
+* **engine:** read-only lists and model-file checks for the evaluation window ([#592](https://github.com/ChurtLabs/FlintTrade/issues/592)) ([651ae62](https://github.com/ChurtLabs/FlintTrade/commit/651ae62a7e508ffcbcc25503bde525921838dc68))
+* **historical:** run the history store on the Rust core and store ([#560](https://github.com/ChurtLabs/FlintTrade/issues/560)) ([28f7c36](https://github.com/ChurtLabs/FlintTrade/commit/28f7c36c542006dbb845a64dab05a695efc32924))
+* **host:** serve port 5100 from a Rust host in front of Flask ([#540](https://github.com/ChurtLabs/FlintTrade/issues/540)) ([7366311](https://github.com/ChurtLabs/FlintTrade/commit/73663113b98d203470b9697568e38a8ce89ddd8a))
+* **journal:** run the trade journal on the Rust core and store ([#555](https://github.com/ChurtLabs/FlintTrade/issues/555)) ([2d7b709](https://github.com/ChurtLabs/FlintTrade/commit/2d7b70936bbcb905f869f321392aeeb3224dca81))
+* **models:** score the tabular models from ONNX with tract ([#583](https://github.com/ChurtLabs/FlintTrade/issues/583)) ([63db366](https://github.com/ChurtLabs/FlintTrade/commit/63db366eeaae9e9401016a44101f31d934afa141))
+* **native:** ship prebuilt Rust wheels in Docker and the desktop app ([#515](https://github.com/ChurtLabs/FlintTrade/issues/515)) ([6f4f1ca](https://github.com/ChurtLabs/FlintTrade/commit/6f4f1ca9a987cd494560eb5ea940f94eacf6863b))
+* **orders:** server-side stops, targets and trailing exits ([#484](https://github.com/ChurtLabs/FlintTrade/issues/484)) ([07ba2dd](https://github.com/ChurtLabs/FlintTrade/commit/07ba2ddee0d47012f15f333b1ef6f5adc1222c49))
+* **rust:** golden contract recorder and replayer ([#501](https://github.com/ChurtLabs/FlintTrade/issues/501)) ([b48e292](https://github.com/ChurtLabs/FlintTrade/commit/b48e29213676e046901a04b559b86fa51560ce18))
+* **screener:** run scan conditions on the Rust core ([#562](https://github.com/ChurtLabs/FlintTrade/issues/562)) ([1f7f879](https://github.com/ChurtLabs/FlintTrade/commit/1f7f879aeb1a8afbfb943d8767cfde6b08a39961))
+* **store:** add flinttrade-store with the workspace lease, SQLite open and snapshots ([#535](https://github.com/ChurtLabs/FlintTrade/issues/535)) ([9018819](https://github.com/ChurtLabs/FlintTrade/commit/90188198435dacbe8d1476114f9722e34ecd056c))
+* **store:** open and migrate the credential vault in Rust ([#537](https://github.com/ChurtLabs/FlintTrade/issues/537)) ([818499f](https://github.com/ChurtLabs/FlintTrade/commit/818499fea7b88c3de7d8edb89aad3a01e45632ad))
+* **store:** open, check and rebuild every workspace database ([#538](https://github.com/ChurtLabs/FlintTrade/issues/538)) ([d1ad314](https://github.com/ChurtLabs/FlintTrade/commit/d1ad314f651fc97ff33be90da18de49035841783))
+* **store:** open, check and rebuild the DuckDB files; Parquet export and import ([#539](https://github.com/ChurtLabs/FlintTrade/issues/539)) ([c4b830b](https://github.com/ChurtLabs/FlintTrade/commit/c4b830b8acca270859c0cb7439e47d06af1c9e95))
+* **studio:** add flinttrade-studio for the managed Unsloth Studio engine ([#579](https://github.com/ChurtLabs/FlintTrade/issues/579)) ([c85956e](https://github.com/ChurtLabs/FlintTrade/commit/c85956e6b984a716f01e57d32ac5edc1da437197))
+* **studio:** connect to Unsloth Studio by address and API key ([#608](https://github.com/ChurtLabs/FlintTrade/issues/608)) ([f9cf6e7](https://github.com/ChurtLabs/FlintTrade/commit/f9cf6e71f1819cef82cd6a60374a833baaf159fe))
+* **studio:** hash-check the managed Studio install against FlintTrade's own lock ([#594](https://github.com/ChurtLabs/FlintTrade/issues/594)) ([e5628aa](https://github.com/ChurtLabs/FlintTrade/commit/e5628aae742e5c5214eeab899721147a2ad13e1e))
+* **studio:** install the pinned Studio on Windows x86-64 ([#601](https://github.com/ChurtLabs/FlintTrade/issues/601)) ([f6facd0](https://github.com/ChurtLabs/FlintTrade/commit/f6facd0e76fab90fd5f94d90411c1cf307a3ba5c))
+* **studio:** sign in to the installed Studio with its desktop secret and mint FlintTrade's keys ([#580](https://github.com/ChurtLabs/FlintTrade/issues/580)) ([b087eaf](https://github.com/ChurtLabs/FlintTrade/commit/b087eaf81e2c1efd738d22b51990c030f0484002))
+* **terminal:** one design token set ([#488](https://github.com/ChurtLabs/FlintTrade/issues/488)) ([373422c](https://github.com/ChurtLabs/FlintTrade/commit/373422caf2622490cc4d858adf95a7c98673a749))
+* **terminal:** single shell bar with layout tabs ([#489](https://github.com/ChurtLabs/FlintTrade/issues/489)) ([9a40f9c](https://github.com/ChurtLabs/FlintTrade/commit/9a40f9cb11633aff836b73d5d0f155ec38033cbb))
+* **view:** shared words, en-IN formatter and view models for the desk and web client ([#544](https://github.com/ChurtLabs/FlintTrade/issues/544)) ([72e5186](https://github.com/ChurtLabs/FlintTrade/commit/72e518638268701377fb57ba017296b80e4019c9))
+* **view:** the desk's five themes, text sizes and link colours as data ([#546](https://github.com/ChurtLabs/FlintTrade/issues/546)) ([31bafc3](https://github.com/ChurtLabs/FlintTrade/commit/31bafc3d9eb032f82a1f9696cb292b36e1ea415e))
+
+
+### Fixed
+
+* **ai:** train signal models on arrays for LightGBM 4.7 ([#584](https://github.com/ChurtLabs/FlintTrade/issues/584)) ([53c2a98](https://github.com/ChurtLabs/FlintTrade/commit/53c2a98bfbfc0458676836a9be1c0e5afc566d28))
+* chart Live refusal and Practice limit exits ([#495](https://github.com/ChurtLabs/FlintTrade/issues/495)) ([ee8292c](https://github.com/ChurtLabs/FlintTrade/commit/ee8292c87e207018eec8d45d4efef1eb1650cac5))
+* **ci:** checkout base branch tip in cla-gpg-binding ([#609](https://github.com/ChurtLabs/FlintTrade/issues/609)) ([02dba46](https://github.com/ChurtLabs/FlintTrade/commit/02dba46e833047c0e9ddfe953350a3ec3861cad8))
+* **ci:** keep the existing desktop release channel when publishing ([#457](https://github.com/ChurtLabs/FlintTrade/issues/457)) ([cace4cb](https://github.com/ChurtLabs/FlintTrade/commit/cace4cbc9c837d1e7e0a5aa24cf856a36d4d48dd))
+* **data:** make QuestDB read-only by default ([#442](https://github.com/ChurtLabs/FlintTrade/issues/442)) ([3c5379a](https://github.com/ChurtLabs/FlintTrade/commit/3c5379a48194880f358031cf3d52370771ab775d))
+* **deps:** patch cross-spawn, tar and ws audit advisories ([#478](https://github.com/ChurtLabs/FlintTrade/issues/478)) ([f65742a](https://github.com/ChurtLabs/FlintTrade/commit/f65742af3743aa24d56e223b3256864c30bda2ab))
+* **gateway:** cap the order rate at 10 per second per exchange ([#439](https://github.com/ChurtLabs/FlintTrade/issues/439)) ([efb1bc1](https://github.com/ChurtLabs/FlintTrade/commit/efb1bc129c09a290f5ed6e284635f60da6e4685c))
+* **golden:** compare market timings the same on any day ([#525](https://github.com/ChurtLabs/FlintTrade/issues/525)) ([4ed761d](https://github.com/ChurtLabs/FlintTrade/commit/4ed761db550bed9cc03591564f651c247ca28caa))
+* **golden:** wait the full allowance for WebSocket replies on replay ([#524](https://github.com/ChurtLabs/FlintTrade/issues/524)) ([68c0375](https://github.com/ChurtLabs/FlintTrade/commit/68c037521959cefe4b1d2eae065341ce96240941))
+* keep a sign-in in the hour before 08:00 IST until the next morning ([#465](https://github.com/ChurtLabs/FlintTrade/issues/465)) ([ad73471](https://github.com/ChurtLabs/FlintTrade/commit/ad73471898b01a2b62eaa1304239d5ad152173bb))
+* **orders:** apply broker and exchange rules on the ticket and acknowledge Live once ([#458](https://github.com/ChurtLabs/FlintTrade/issues/458)) ([45d1de0](https://github.com/ChurtLabs/FlintTrade/commit/45d1de0170bd143a34ba0d544949595e49eaa392))
+* **orders:** keep a lost submit locked and reserve space for the unknown outcome ([#459](https://github.com/ChurtLabs/FlintTrade/issues/459)) ([5abb999](https://github.com/ChurtLabs/FlintTrade/commit/5abb999578856e26bb14b38b1c77de540a884a78))
+* **orders:** send Cancel All once and give every disabled action a reason ([#466](https://github.com/ChurtLabs/FlintTrade/issues/466)) ([5a9fdaa](https://github.com/ChurtLabs/FlintTrade/commit/5a9fdaa7102e712946ce0f43fd8da23fa5d160a6))
+* **orders:** update index freeze limits to NSE/FAOP/77683 ([#482](https://github.com/ChurtLabs/FlintTrade/issues/482)) ([421a62e](https://github.com/ChurtLabs/FlintTrade/commit/421a62e5bba6cc79f1315825f8bd9e5259cfcb48))
+* remove copy that promises unavailable features ([#468](https://github.com/ChurtLabs/FlintTrade/issues/468)) ([c8c6f53](https://github.com/ChurtLabs/FlintTrade/commit/c8c6f5311d47eebc72c8773f655a671e53cc52fd))
+
+
+### Changed
+
+* **ai:** retire the AI Centre's dropped providers and agent backends into Studio ([#591](https://github.com/ChurtLabs/FlintTrade/issues/591)) ([7b3fb9a](https://github.com/ChurtLabs/FlintTrade/commit/7b3fb9a8d0bbf557bc009d2416864b9bdc5b03e3))
+* **backtest:** move the tick engine into the Cargo workspace as flinttrade-backtest ([#521](https://github.com/ChurtLabs/FlintTrade/issues/521)) ([68ae952](https://github.com/ChurtLabs/FlintTrade/commit/68ae95238ccd3cf7855b88b16aad2108669f1307))
+* **backtest:** tick engine uses flinttrade-core sessions, option maths and EMA ([#565](https://github.com/ChurtLabs/FlintTrade/issues/565)) ([2bc6f44](https://github.com/ChurtLabs/FlintTrade/commit/2bc6f4476190f0fe49d0ac1fe5cf6d64b8d93f3b))
+* **core:** point the Phase 1 Python callers at flinttrade-core and delete the Python copies ([#526](https://github.com/ChurtLabs/FlintTrade/issues/526)) ([268389a](https://github.com/ChurtLabs/FlintTrade/commit/268389a27fafd61663ba82d7717538839c3648f6))
+* **desk:** drop Demo mode; Practice and Live only, both behind a broker ([#611](https://github.com/ChurtLabs/FlintTrade/issues/611)) ([d48293d](https://github.com/ChurtLabs/FlintTrade/commit/d48293da538b618b94666be980d513a633c16b37))
+* **view:** read wire money as exact decimals on arrival ([#604](https://github.com/ChurtLabs/FlintTrade/issues/604)) ([49098ce](https://github.com/ChurtLabs/FlintTrade/commit/49098ceec47fb2162e6f82a9ceba0b487b79c749))
+
 ## [Unreleased]
 
 ### Changed
