@@ -1,0 +1,84 @@
+warmup window 0x200001 [ "FlintTrade"] 1440x900
+layout-scalper-sample window 0x200001 [ "FlintTrade"] 1440x900
+layout-scalper-empty window 0x200001 [ "FlintTrade"] 1440x900
+layout-scalper-light-sample window 0x200001 [ "FlintTrade"] 1440x900
+layout-volatility-sample window 0x200001 [ "FlintTrade"] 1440x900
+layout-volatility-empty window 0x200001 [ "FlintTrade"] 1440x900
+layout-volatility-light-sample window 0x200001 [ "FlintTrade"] 1440x900
+layout-classic-sample window 0x200001 [ "FlintTrade"] 1440x900
+layout-classic-empty window 0x200001 [ "FlintTrade"] 1440x900
+layout-classic-light-sample window 0x200001 [ "FlintTrade"] 1440x900
+layout-watchlist-sample window 0x200001 [ "FlintTrade"] 1440x900
+layout-watchlist-empty window 0x200001 [ "FlintTrade"] 1440x900
+layout-watchlist-light-sample window 0x200001 [ "FlintTrade"] 1440x900
+layout-market-sample window 0x200001 [ "FlintTrade"] 1440x900
+layout-market-empty window 0x200001 [ "FlintTrade"] 1440x900
+layout-market-light-sample window 0x200001 [ "FlintTrade"] 1440x900
+theme-matte-classic-sample window 0x200001 [ "FlintTrade"] 1440x900
+theme-glass-classic-sample window 0x200001 [ "FlintTrade"] 1440x900
+theme-dark-classic-sample window 0x200001 [ "FlintTrade"] 1440x900
+theme-pnl-classic-sample window 0x200001 [ "FlintTrade"] 1440x900
+theme-light-classic-sample window 0x200001 [ "FlintTrade"] 1440x900
+widget-chart-sample window 0x200001 [ "FlintTrade"] 1440x900
+widget-option_chain-sample window 0x200001 [ "FlintTrade"] 1440x900
+widget-scalper-sample window 0x200001 [ "FlintTrade"] 1440x900
+widget-open_interest-sample window 0x200001 [ "FlintTrade"] 1440x900
+widget-straddle-sample window 0x200001 [ "FlintTrade"] 1440x900
+widget-depth-sample window 0x200001 [ "FlintTrade"] 1440x900
+widget-positions-sample window 0x200001 [ "FlintTrade"] 1440x900
+widget-orders-sample window 0x200001 [ "FlintTrade"] 1440x900
+widget-watchlists-sample window 0x200001 [ "FlintTrade"] 1440x900
+widget-news-sample window 0x200001 [ "FlintTrade"] 1440x900
+widget-heatmap-sample window 0x200001 [ "FlintTrade"] 1440x900
+widget-assistant-sample window 0x200001 [ "FlintTrade"] 1440x900
+widget-pomodoro-sample window 0x200001 [ "FlintTrade"] 1440x900
+widget-calculator-sample window 0x200001 [ "FlintTrade"] 1440x900
+widget-video-sample window 0x200001 [ "FlintTrade"] 1440x900
+widget-safety-sample window 0x200001 [ "FlintTrade"] 1440x900
+widget-automation-sample window 0x200001 [ "FlintTrade"] 1440x900
+widget-basket-sample window 0x200001 [ "FlintTrade"] 1440x900
+widget-payoff-sample window 0x200001 [ "FlintTrade"] 1440x900
+widget-strategy_builder-sample window 0x200001 [ "FlintTrade"] 1440x900
+widget-pnl_dashboard-sample window 0x200001 [ "FlintTrade"] 1440x900
+widget-option_chain-light-sample window 0x200001 [ "FlintTrade"] 1440x900
+widget-option_chain-glass-sample window 0x200001 [ "FlintTrade"] 1440x900
+widget-option_chain-empty window 0x200001 [ "FlintTrade"] 1440x900
+window-settings-00 window 0x200006 [ "Settings Â· FlintTrade"] 820x600
+window-settings-00 window 0x200001 [ "FlintTrade"] 1440x900
+window-settings-01 window 0x200006 [ "Settings Â· FlintTrade"] 820x600
+window-settings-01 window 0x200001 [ "FlintTrade"] 1440x900
+window-settings-02 window 0x200006 [ "Settings Â· FlintTrade"] 820x600
+window-settings-02 window 0x200001 [ "FlintTrade"] 1440x900
+window-settings-03 window 0x200006 [ "Settings Â· FlintTrade"] 820x600
+window-settings-03 window 0x200001 [ "FlintTrade"] 1440x900
+window-settings-04 window 0x200006 [ "Settings Â· FlintTrade"] 820x600
+window-settings-04 window 0x200001 [ "FlintTrade"] 1440x900
+window-settings-05 window 0x200006 [ "Settings Â· FlintTrade"] 820x600
+window-settings-05 window 0x200001 [ "FlintTrade"] 1440x900
+window-settings-06 window 0x200006 [ "Settings Â· FlintTrade"] 820x600
+window-settings-06 window 0x200001 [ "FlintTrade"] 1440x900
+window-settings-07 window 0x200006 [ "Settings Â· FlintTrade"] 820x600
+window-settings-07 window 0x200001 [ "FlintTrade"] 1440x900
+window-settings-08 window 0x200006 [ "Settings Â· FlintTrade"] 820x600
+window-settings-08 window 0x200001 [ "FlintTrade"] 1440x900
+window-settings-09 window 0x200006 [ "Settings Â· FlintTrade"] 820x600
+window-settings-09 window 0x200001 [ "FlintTrade"] 1440x900
+window-settings-10 window 0x200006 [ "Settings Â· FlintTrade"] 820x600
+window-settings-10 window 0x200001 [ "FlintTrade"] 1440x900
+window-settings-11 window 0x200006 [ "Settings Â· FlintTrade"] 820x600
+window-settings-11 window 0x200001 [ "FlintTrade"] 1440x900
+window-settings-12 window 0x200006 [ "Settings Â· FlintTrade"] 820x600
+window-settings-12 window 0x200001 [ "FlintTrade"] 1440x900
+window-settings-13 window 0x200006 [ "Settings Â· FlintTrade"] 820x600
+window-settings-13 window 0x200001 [ "FlintTrade"] 1440x900
+window-journal window 0x200006 [ "Journal Â· FlintTrade"] 1040x700
+window-journal window 0x200001 [ "FlintTrade"] 1440x900
+window-automation window 0x200006 [ "Automation Â· FlintTrade"] 1040x700
+window-automation window 0x200001 [ "FlintTrade"] 1440x900
+window-evaluation window 0x200006 [ "Evaluation Â· FlintTrade"] 1040x720
+window-evaluation window 0x200001 [ "FlintTrade"] 1440x900
+window-studio window 0x200006 [ "Unsloth Studio Â· FlintTrade"] 880x680
+window-studio window 0x200001 [ "FlintTrade"] 1440x900
+window-notices window 0x200001 [ "FlintTrade"] 1440x900
+window-settings-00-light window 0x200006 [ "Settings Â· FlintTrade"] 820x600
+window-settings-00-light window 0x200001 [ "FlintTrade"] 1440x900

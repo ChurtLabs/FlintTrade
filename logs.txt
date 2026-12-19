@@ -1,0 +1,1182 @@
+== warmup
+19 Dec 2026 21:13:44 IST  log: writing to /tmp/tmp.7LfV0oI4qG/desk.log
+19 Dec 2026 21:13:44 IST  pin: no account database in /tmp/tmp.7LfV0oI4qG/ws; the desk is not locked by a PIN
+19 Dec 2026 21:13:44 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:13:44 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:13:44 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:13:44 IST  notices: history in /tmp/tmp.7LfV0oI4qG/cfg/desk-notices.db
+19 Dec 2026 21:13:44 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:13:44 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:13:46 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:13:46 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:13:46 IST  layout: restored "Scalper Zone", 1 of 1, 5 widgets (/tmp/tmp.7LfV0oI4qG/cfg/desk-layout.json)
+19 Dec 2026 21:13:47 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.7LfV0oI4qG/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Scalper Zone", 1 of 1, 5 widgets (/tmp/tmp.7LfV0oI4qG/cfg/desk-layout.json)
+== layout-scalper-sample
+19 Dec 2026 21:14:01 IST  log: writing to /tmp/tmp.TP4AtvgneC/desk.log
+19 Dec 2026 21:14:01 IST  pin: no account database in /tmp/tmp.TP4AtvgneC/ws; the desk is not locked by a PIN
+19 Dec 2026 21:14:01 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:14:01 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:14:01 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:14:01 IST  notices: history in /tmp/tmp.TP4AtvgneC/cfg/desk-notices.db
+19 Dec 2026 21:14:01 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:14:01 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:14:01 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:14:01 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:14:01 IST  layout: restored "Scalper Zone", 1 of 1, 5 widgets (/tmp/tmp.TP4AtvgneC/cfg/desk-layout.json)
+19 Dec 2026 21:14:01 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.TP4AtvgneC/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Scalper Zone", 1 of 1, 5 widgets (/tmp/tmp.TP4AtvgneC/cfg/desk-layout.json)
+== layout-scalper-empty
+19 Dec 2026 21:14:11 IST  log: writing to /tmp/tmp.unpQnlcZE5/desk.log
+19 Dec 2026 21:14:11 IST  pin: no account database in /tmp/tmp.unpQnlcZE5/ws; the desk is not locked by a PIN
+19 Dec 2026 21:14:11 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:14:11 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:14:11 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:14:11 IST  notices: history in /tmp/tmp.unpQnlcZE5/cfg/desk-notices.db
+19 Dec 2026 21:14:11 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:14:11 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:14:11 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:14:11 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:14:11 IST  layout: restored "Scalper Zone", 1 of 1, 5 widgets (/tmp/tmp.unpQnlcZE5/cfg/desk-layout.json)
+19 Dec 2026 21:14:11 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.unpQnlcZE5/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Scalper Zone", 1 of 1, 5 widgets (/tmp/tmp.unpQnlcZE5/cfg/desk-layout.json)
+== layout-scalper-light-sample
+19 Dec 2026 21:14:21 IST  log: writing to /tmp/tmp.csDtR06Y5K/desk.log
+19 Dec 2026 21:14:21 IST  pin: no account database in /tmp/tmp.csDtR06Y5K/ws; the desk is not locked by a PIN
+19 Dec 2026 21:14:21 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:14:21 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:14:21 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:14:21 IST  notices: history in /tmp/tmp.csDtR06Y5K/cfg/desk-notices.db
+19 Dec 2026 21:14:21 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:14:21 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:14:21 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:14:21 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:14:21 IST  layout: restored "Scalper Zone", 1 of 1, 5 widgets (/tmp/tmp.csDtR06Y5K/cfg/desk-layout.json)
+19 Dec 2026 21:14:22 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.csDtR06Y5K/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Scalper Zone", 1 of 1, 5 widgets (/tmp/tmp.csDtR06Y5K/cfg/desk-layout.json)
+== layout-volatility-sample
+19 Dec 2026 21:14:31 IST  log: writing to /tmp/tmp.JFk5Pc8yne/desk.log
+19 Dec 2026 21:14:31 IST  pin: no account database in /tmp/tmp.JFk5Pc8yne/ws; the desk is not locked by a PIN
+19 Dec 2026 21:14:31 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:14:31 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:14:31 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:14:31 IST  notices: history in /tmp/tmp.JFk5Pc8yne/cfg/desk-notices.db
+19 Dec 2026 21:14:31 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:14:31 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:14:31 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:14:31 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:14:31 IST  layout: restored "Volatility Trading", 1 of 1, 10 widgets (/tmp/tmp.JFk5Pc8yne/cfg/desk-layout.json)
+19 Dec 2026 21:14:31 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:14:32 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.JFk5Pc8yne/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Volatility Trading", 1 of 1, 10 widgets (/tmp/tmp.JFk5Pc8yne/cfg/desk-layout.json)
+== layout-volatility-empty
+19 Dec 2026 21:14:41 IST  log: writing to /tmp/tmp.BL9s7bvNrJ/desk.log
+19 Dec 2026 21:14:41 IST  pin: no account database in /tmp/tmp.BL9s7bvNrJ/ws; the desk is not locked by a PIN
+19 Dec 2026 21:14:41 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:14:41 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:14:41 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:14:41 IST  notices: history in /tmp/tmp.BL9s7bvNrJ/cfg/desk-notices.db
+19 Dec 2026 21:14:41 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:14:41 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:14:42 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:14:42 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:14:42 IST  layout: restored "Volatility Trading", 1 of 1, 10 widgets (/tmp/tmp.BL9s7bvNrJ/cfg/desk-layout.json)
+19 Dec 2026 21:14:42 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.BL9s7bvNrJ/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Volatility Trading", 1 of 1, 10 widgets (/tmp/tmp.BL9s7bvNrJ/cfg/desk-layout.json)
+== layout-volatility-light-sample
+19 Dec 2026 21:14:52 IST  log: writing to /tmp/tmp.3Imp3HpuIO/desk.log
+19 Dec 2026 21:14:52 IST  pin: no account database in /tmp/tmp.3Imp3HpuIO/ws; the desk is not locked by a PIN
+19 Dec 2026 21:14:52 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:14:52 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:14:52 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:14:52 IST  notices: history in /tmp/tmp.3Imp3HpuIO/cfg/desk-notices.db
+19 Dec 2026 21:14:52 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:14:52 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:14:52 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:14:52 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:14:52 IST  layout: restored "Volatility Trading", 1 of 1, 10 widgets (/tmp/tmp.3Imp3HpuIO/cfg/desk-layout.json)
+19 Dec 2026 21:14:52 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:14:52 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.3Imp3HpuIO/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Volatility Trading", 1 of 1, 10 widgets (/tmp/tmp.3Imp3HpuIO/cfg/desk-layout.json)
+== layout-classic-sample
+19 Dec 2026 21:15:02 IST  log: writing to /tmp/tmp.HqyjOcaupp/desk.log
+19 Dec 2026 21:15:02 IST  pin: no account database in /tmp/tmp.HqyjOcaupp/ws; the desk is not locked by a PIN
+19 Dec 2026 21:15:02 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:15:02 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:15:02 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:15:02 IST  notices: history in /tmp/tmp.HqyjOcaupp/cfg/desk-notices.db
+19 Dec 2026 21:15:02 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:15:02 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:15:02 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:15:02 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:15:02 IST  layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.HqyjOcaupp/cfg/desk-layout.json)
+19 Dec 2026 21:15:02 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:15:02 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.HqyjOcaupp/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.HqyjOcaupp/cfg/desk-layout.json)
+== layout-classic-empty
+19 Dec 2026 21:15:12 IST  log: writing to /tmp/tmp.LYpxxcjFnM/desk.log
+19 Dec 2026 21:15:12 IST  pin: no account database in /tmp/tmp.LYpxxcjFnM/ws; the desk is not locked by a PIN
+19 Dec 2026 21:15:12 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:15:12 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:15:12 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:15:12 IST  notices: history in /tmp/tmp.LYpxxcjFnM/cfg/desk-notices.db
+19 Dec 2026 21:15:12 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:15:12 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:15:12 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:15:12 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:15:12 IST  layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.LYpxxcjFnM/cfg/desk-layout.json)
+19 Dec 2026 21:15:13 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.LYpxxcjFnM/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.LYpxxcjFnM/cfg/desk-layout.json)
+== layout-classic-light-sample
+19 Dec 2026 21:15:22 IST  log: writing to /tmp/tmp.vPo6PW6TTC/desk.log
+19 Dec 2026 21:15:22 IST  pin: no account database in /tmp/tmp.vPo6PW6TTC/ws; the desk is not locked by a PIN
+19 Dec 2026 21:15:22 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:15:22 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:15:22 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:15:22 IST  notices: history in /tmp/tmp.vPo6PW6TTC/cfg/desk-notices.db
+19 Dec 2026 21:15:22 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:15:22 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:15:22 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:15:22 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:15:22 IST  layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.vPo6PW6TTC/cfg/desk-layout.json)
+19 Dec 2026 21:15:22 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:15:23 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.vPo6PW6TTC/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.vPo6PW6TTC/cfg/desk-layout.json)
+== layout-watchlist-sample
+19 Dec 2026 21:15:32 IST  log: writing to /tmp/tmp.qKHiV9Zepj/desk.log
+19 Dec 2026 21:15:32 IST  pin: no account database in /tmp/tmp.qKHiV9Zepj/ws; the desk is not locked by a PIN
+19 Dec 2026 21:15:32 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:15:32 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:15:32 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:15:32 IST  notices: history in /tmp/tmp.qKHiV9Zepj/cfg/desk-notices.db
+19 Dec 2026 21:15:32 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:15:32 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:15:32 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:15:32 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:15:32 IST  layout: restored "Watchlist Driven", 1 of 1, 5 widgets (/tmp/tmp.qKHiV9Zepj/cfg/desk-layout.json)
+19 Dec 2026 21:15:33 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.qKHiV9Zepj/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Watchlist Driven", 1 of 1, 5 widgets (/tmp/tmp.qKHiV9Zepj/cfg/desk-layout.json)
+== layout-watchlist-empty
+19 Dec 2026 21:15:42 IST  log: writing to /tmp/tmp.uiE4A3Gk5I/desk.log
+19 Dec 2026 21:15:42 IST  pin: no account database in /tmp/tmp.uiE4A3Gk5I/ws; the desk is not locked by a PIN
+19 Dec 2026 21:15:42 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:15:42 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:15:42 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:15:42 IST  notices: history in /tmp/tmp.uiE4A3Gk5I/cfg/desk-notices.db
+19 Dec 2026 21:15:42 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:15:42 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:15:43 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:15:43 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:15:43 IST  layout: restored "Watchlist Driven", 1 of 1, 5 widgets (/tmp/tmp.uiE4A3Gk5I/cfg/desk-layout.json)
+19 Dec 2026 21:15:43 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.uiE4A3Gk5I/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Watchlist Driven", 1 of 1, 5 widgets (/tmp/tmp.uiE4A3Gk5I/cfg/desk-layout.json)
+== layout-watchlist-light-sample
+19 Dec 2026 21:15:53 IST  log: writing to /tmp/tmp.1ZXlVdqC5M/desk.log
+19 Dec 2026 21:15:53 IST  pin: no account database in /tmp/tmp.1ZXlVdqC5M/ws; the desk is not locked by a PIN
+19 Dec 2026 21:15:53 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:15:53 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:15:53 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:15:53 IST  notices: history in /tmp/tmp.1ZXlVdqC5M/cfg/desk-notices.db
+19 Dec 2026 21:15:53 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:15:53 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:15:53 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:15:53 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:15:53 IST  layout: restored "Watchlist Driven", 1 of 1, 5 widgets (/tmp/tmp.1ZXlVdqC5M/cfg/desk-layout.json)
+19 Dec 2026 21:15:53 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.1ZXlVdqC5M/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Watchlist Driven", 1 of 1, 5 widgets (/tmp/tmp.1ZXlVdqC5M/cfg/desk-layout.json)
+== layout-market-sample
+19 Dec 2026 21:16:03 IST  log: writing to /tmp/tmp.NmrckRIPHt/desk.log
+19 Dec 2026 21:16:03 IST  pin: no account database in /tmp/tmp.NmrckRIPHt/ws; the desk is not locked by a PIN
+19 Dec 2026 21:16:03 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:16:03 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:16:03 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:16:03 IST  notices: history in /tmp/tmp.NmrckRIPHt/cfg/desk-notices.db
+19 Dec 2026 21:16:03 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:16:03 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:16:03 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:16:03 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:16:03 IST  layout: restored "Market Watch", 1 of 1, 3 widgets (/tmp/tmp.NmrckRIPHt/cfg/desk-layout.json)
+19 Dec 2026 21:16:04 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.NmrckRIPHt/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Market Watch", 1 of 1, 3 widgets (/tmp/tmp.NmrckRIPHt/cfg/desk-layout.json)
+== layout-market-empty
+19 Dec 2026 21:16:13 IST  log: writing to /tmp/tmp.fBcOLX8y1w/desk.log
+19 Dec 2026 21:16:13 IST  pin: no account database in /tmp/tmp.fBcOLX8y1w/ws; the desk is not locked by a PIN
+19 Dec 2026 21:16:13 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:16:13 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:16:13 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:16:13 IST  notices: history in /tmp/tmp.fBcOLX8y1w/cfg/desk-notices.db
+19 Dec 2026 21:16:13 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:16:13 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:16:13 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:16:13 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:16:13 IST  layout: restored "Market Watch", 1 of 1, 3 widgets (/tmp/tmp.fBcOLX8y1w/cfg/desk-layout.json)
+19 Dec 2026 21:16:14 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.fBcOLX8y1w/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Market Watch", 1 of 1, 3 widgets (/tmp/tmp.fBcOLX8y1w/cfg/desk-layout.json)
+== layout-market-light-sample
+19 Dec 2026 21:16:23 IST  log: writing to /tmp/tmp.YytSTXWlUm/desk.log
+19 Dec 2026 21:16:23 IST  pin: no account database in /tmp/tmp.YytSTXWlUm/ws; the desk is not locked by a PIN
+19 Dec 2026 21:16:23 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:16:23 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:16:23 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:16:23 IST  notices: history in /tmp/tmp.YytSTXWlUm/cfg/desk-notices.db
+19 Dec 2026 21:16:23 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:16:23 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:16:23 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:16:23 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:16:23 IST  layout: restored "Market Watch", 1 of 1, 3 widgets (/tmp/tmp.YytSTXWlUm/cfg/desk-layout.json)
+19 Dec 2026 21:16:24 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.YytSTXWlUm/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Market Watch", 1 of 1, 3 widgets (/tmp/tmp.YytSTXWlUm/cfg/desk-layout.json)
+== theme-matte-classic-sample
+19 Dec 2026 21:16:33 IST  log: writing to /tmp/tmp.hImM0kEEnF/desk.log
+19 Dec 2026 21:16:33 IST  pin: no account database in /tmp/tmp.hImM0kEEnF/ws; the desk is not locked by a PIN
+19 Dec 2026 21:16:33 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:16:33 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:16:33 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:16:33 IST  notices: history in /tmp/tmp.hImM0kEEnF/cfg/desk-notices.db
+19 Dec 2026 21:16:33 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:16:33 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:16:33 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:16:33 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:16:33 IST  layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.hImM0kEEnF/cfg/desk-layout.json)
+19 Dec 2026 21:16:33 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:16:34 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.hImM0kEEnF/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.hImM0kEEnF/cfg/desk-layout.json)
+== theme-glass-classic-sample
+19 Dec 2026 21:16:43 IST  log: writing to /tmp/tmp.nHtcwN480s/desk.log
+19 Dec 2026 21:16:43 IST  pin: no account database in /tmp/tmp.nHtcwN480s/ws; the desk is not locked by a PIN
+19 Dec 2026 21:16:43 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:16:43 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:16:43 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:16:43 IST  notices: history in /tmp/tmp.nHtcwN480s/cfg/desk-notices.db
+19 Dec 2026 21:16:43 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:16:43 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:16:44 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:16:44 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:16:44 IST  layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.nHtcwN480s/cfg/desk-layout.json)
+19 Dec 2026 21:16:44 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:16:44 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.nHtcwN480s/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.nHtcwN480s/cfg/desk-layout.json)
+== theme-dark-classic-sample
+19 Dec 2026 21:16:54 IST  log: writing to /tmp/tmp.43kI1hq3Uc/desk.log
+19 Dec 2026 21:16:54 IST  pin: no account database in /tmp/tmp.43kI1hq3Uc/ws; the desk is not locked by a PIN
+19 Dec 2026 21:16:54 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:16:54 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:16:54 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:16:54 IST  notices: history in /tmp/tmp.43kI1hq3Uc/cfg/desk-notices.db
+19 Dec 2026 21:16:54 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:16:54 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:16:54 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:16:54 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:16:54 IST  layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.43kI1hq3Uc/cfg/desk-layout.json)
+19 Dec 2026 21:16:54 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:16:54 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.43kI1hq3Uc/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.43kI1hq3Uc/cfg/desk-layout.json)
+== theme-pnl-classic-sample
+19 Dec 2026 21:17:04 IST  log: writing to /tmp/tmp.gwIvRdPGU8/desk.log
+19 Dec 2026 21:17:04 IST  pin: no account database in /tmp/tmp.gwIvRdPGU8/ws; the desk is not locked by a PIN
+19 Dec 2026 21:17:04 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:17:04 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:17:04 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:17:04 IST  notices: history in /tmp/tmp.gwIvRdPGU8/cfg/desk-notices.db
+19 Dec 2026 21:17:04 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:17:04 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:17:04 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:17:04 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:17:04 IST  layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.gwIvRdPGU8/cfg/desk-layout.json)
+19 Dec 2026 21:17:04 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:17:04 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.gwIvRdPGU8/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.gwIvRdPGU8/cfg/desk-layout.json)
+== theme-light-classic-sample
+19 Dec 2026 21:17:14 IST  log: writing to /tmp/tmp.kposEzubAa/desk.log
+19 Dec 2026 21:17:14 IST  pin: no account database in /tmp/tmp.kposEzubAa/ws; the desk is not locked by a PIN
+19 Dec 2026 21:17:14 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:17:14 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:17:14 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:17:14 IST  notices: history in /tmp/tmp.kposEzubAa/cfg/desk-notices.db
+19 Dec 2026 21:17:14 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:17:14 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:17:14 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:17:14 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:17:14 IST  layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.kposEzubAa/cfg/desk-layout.json)
+19 Dec 2026 21:17:14 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:17:15 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.kposEzubAa/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.kposEzubAa/cfg/desk-layout.json)
+== widget-chart-sample
+19 Dec 2026 21:17:24 IST  log: writing to /tmp/tmp.d0sLfqzRGF/desk.log
+19 Dec 2026 21:17:24 IST  pin: no account database in /tmp/tmp.d0sLfqzRGF/ws; the desk is not locked by a PIN
+19 Dec 2026 21:17:24 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:17:24 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:17:24 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:17:24 IST  notices: history in /tmp/tmp.d0sLfqzRGF/cfg/desk-notices.db
+19 Dec 2026 21:17:24 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:17:24 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:17:24 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:17:24 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:17:24 IST  layout: restored "chart", 1 of 1, 1 widgets (/tmp/tmp.d0sLfqzRGF/cfg/desk-layout.json)
+19 Dec 2026 21:17:25 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.d0sLfqzRGF/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "chart", 1 of 1, 1 widgets (/tmp/tmp.d0sLfqzRGF/cfg/desk-layout.json)
+== widget-option_chain-sample
+19 Dec 2026 21:17:34 IST  log: writing to /tmp/tmp.5saSTdKY2g/desk.log
+19 Dec 2026 21:17:34 IST  pin: no account database in /tmp/tmp.5saSTdKY2g/ws; the desk is not locked by a PIN
+19 Dec 2026 21:17:34 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:17:34 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:17:34 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:17:34 IST  notices: history in /tmp/tmp.5saSTdKY2g/cfg/desk-notices.db
+19 Dec 2026 21:17:34 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:17:34 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:17:35 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:17:35 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:17:35 IST  layout: restored "option_chain", 1 of 1, 1 widgets (/tmp/tmp.5saSTdKY2g/cfg/desk-layout.json)
+19 Dec 2026 21:17:35 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:17:35 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.5saSTdKY2g/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "option_chain", 1 of 1, 1 widgets (/tmp/tmp.5saSTdKY2g/cfg/desk-layout.json)
+== widget-scalper-sample
+19 Dec 2026 21:17:44 IST  log: writing to /tmp/tmp.AJEwtVbJRY/desk.log
+19 Dec 2026 21:17:44 IST  pin: no account database in /tmp/tmp.AJEwtVbJRY/ws; the desk is not locked by a PIN
+19 Dec 2026 21:17:44 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:17:44 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:17:44 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:17:45 IST  notices: history in /tmp/tmp.AJEwtVbJRY/cfg/desk-notices.db
+19 Dec 2026 21:17:45 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:17:45 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:17:45 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:17:45 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:17:45 IST  layout: restored "scalper", 1 of 1, 1 widgets (/tmp/tmp.AJEwtVbJRY/cfg/desk-layout.json)
+19 Dec 2026 21:17:45 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.AJEwtVbJRY/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "scalper", 1 of 1, 1 widgets (/tmp/tmp.AJEwtVbJRY/cfg/desk-layout.json)
+== widget-open_interest-sample
+19 Dec 2026 21:17:55 IST  log: writing to /tmp/tmp.7AVBF5AZIN/desk.log
+19 Dec 2026 21:17:55 IST  pin: no account database in /tmp/tmp.7AVBF5AZIN/ws; the desk is not locked by a PIN
+19 Dec 2026 21:17:55 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:17:55 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:17:55 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:17:55 IST  notices: history in /tmp/tmp.7AVBF5AZIN/cfg/desk-notices.db
+19 Dec 2026 21:17:55 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:17:55 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:17:55 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:17:55 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:17:55 IST  layout: restored "open_interest", 1 of 1, 1 widgets (/tmp/tmp.7AVBF5AZIN/cfg/desk-layout.json)
+19 Dec 2026 21:17:56 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.7AVBF5AZIN/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "open_interest", 1 of 1, 1 widgets (/tmp/tmp.7AVBF5AZIN/cfg/desk-layout.json)
+== widget-straddle-sample
+19 Dec 2026 21:18:05 IST  log: writing to /tmp/tmp.5O3P5B5Brc/desk.log
+19 Dec 2026 21:18:05 IST  pin: no account database in /tmp/tmp.5O3P5B5Brc/ws; the desk is not locked by a PIN
+19 Dec 2026 21:18:05 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:18:05 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:18:05 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:18:05 IST  notices: history in /tmp/tmp.5O3P5B5Brc/cfg/desk-notices.db
+19 Dec 2026 21:18:05 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:18:05 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:18:05 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:18:05 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:18:05 IST  layout: restored "straddle", 1 of 1, 1 widgets (/tmp/tmp.5O3P5B5Brc/cfg/desk-layout.json)
+19 Dec 2026 21:18:06 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.5O3P5B5Brc/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "straddle", 1 of 1, 1 widgets (/tmp/tmp.5O3P5B5Brc/cfg/desk-layout.json)
+== widget-depth-sample
+19 Dec 2026 21:18:15 IST  log: writing to /tmp/tmp.xBLVfxL5nS/desk.log
+19 Dec 2026 21:18:15 IST  pin: no account database in /tmp/tmp.xBLVfxL5nS/ws; the desk is not locked by a PIN
+19 Dec 2026 21:18:15 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:18:15 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:18:15 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:18:15 IST  notices: history in /tmp/tmp.xBLVfxL5nS/cfg/desk-notices.db
+19 Dec 2026 21:18:15 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:18:15 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:18:15 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:18:15 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:18:15 IST  layout: restored "depth", 1 of 1, 1 widgets (/tmp/tmp.xBLVfxL5nS/cfg/desk-layout.json)
+19 Dec 2026 21:18:16 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.xBLVfxL5nS/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "depth", 1 of 1, 1 widgets (/tmp/tmp.xBLVfxL5nS/cfg/desk-layout.json)
+== widget-positions-sample
+19 Dec 2026 21:18:25 IST  log: writing to /tmp/tmp.HzbDqw7LcI/desk.log
+19 Dec 2026 21:18:25 IST  pin: no account database in /tmp/tmp.HzbDqw7LcI/ws; the desk is not locked by a PIN
+19 Dec 2026 21:18:25 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:18:25 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:18:25 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:18:25 IST  notices: history in /tmp/tmp.HzbDqw7LcI/cfg/desk-notices.db
+19 Dec 2026 21:18:25 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:18:25 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:18:25 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:18:25 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:18:25 IST  layout: restored "positions", 1 of 1, 1 widgets (/tmp/tmp.HzbDqw7LcI/cfg/desk-layout.json)
+19 Dec 2026 21:18:26 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.HzbDqw7LcI/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "positions", 1 of 1, 1 widgets (/tmp/tmp.HzbDqw7LcI/cfg/desk-layout.json)
+== widget-orders-sample
+19 Dec 2026 21:18:35 IST  log: writing to /tmp/tmp.gbIzAdCIKi/desk.log
+19 Dec 2026 21:18:35 IST  pin: no account database in /tmp/tmp.gbIzAdCIKi/ws; the desk is not locked by a PIN
+19 Dec 2026 21:18:35 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:18:35 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:18:35 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:18:35 IST  notices: history in /tmp/tmp.gbIzAdCIKi/cfg/desk-notices.db
+19 Dec 2026 21:18:35 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:18:35 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:18:36 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:18:36 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:18:36 IST  layout: restored "orders", 1 of 1, 1 widgets (/tmp/tmp.gbIzAdCIKi/cfg/desk-layout.json)
+19 Dec 2026 21:18:36 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.gbIzAdCIKi/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "orders", 1 of 1, 1 widgets (/tmp/tmp.gbIzAdCIKi/cfg/desk-layout.json)
+== widget-watchlists-sample
+19 Dec 2026 21:18:46 IST  log: writing to /tmp/tmp.tyO2bSdBdO/desk.log
+19 Dec 2026 21:18:46 IST  pin: no account database in /tmp/tmp.tyO2bSdBdO/ws; the desk is not locked by a PIN
+19 Dec 2026 21:18:46 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:18:46 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:18:46 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:18:46 IST  notices: history in /tmp/tmp.tyO2bSdBdO/cfg/desk-notices.db
+19 Dec 2026 21:18:46 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:18:46 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:18:46 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:18:46 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:18:46 IST  layout: restored "watchlists", 1 of 1, 1 widgets (/tmp/tmp.tyO2bSdBdO/cfg/desk-layout.json)
+19 Dec 2026 21:18:46 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.tyO2bSdBdO/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "watchlists", 1 of 1, 1 widgets (/tmp/tmp.tyO2bSdBdO/cfg/desk-layout.json)
+== widget-news-sample
+19 Dec 2026 21:18:56 IST  log: writing to /tmp/tmp.dhkQlUXH9n/desk.log
+19 Dec 2026 21:18:56 IST  pin: no account database in /tmp/tmp.dhkQlUXH9n/ws; the desk is not locked by a PIN
+19 Dec 2026 21:18:56 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:18:56 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:18:56 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:18:56 IST  notices: history in /tmp/tmp.dhkQlUXH9n/cfg/desk-notices.db
+19 Dec 2026 21:18:56 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:18:56 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:18:56 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:18:56 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:18:56 IST  layout: restored "news", 1 of 1, 1 widgets (/tmp/tmp.dhkQlUXH9n/cfg/desk-layout.json)
+19 Dec 2026 21:18:56 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.dhkQlUXH9n/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "news", 1 of 1, 1 widgets (/tmp/tmp.dhkQlUXH9n/cfg/desk-layout.json)
+== widget-heatmap-sample
+19 Dec 2026 21:19:06 IST  log: writing to /tmp/tmp.4UtvbLW22L/desk.log
+19 Dec 2026 21:19:06 IST  pin: no account database in /tmp/tmp.4UtvbLW22L/ws; the desk is not locked by a PIN
+19 Dec 2026 21:19:06 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:19:06 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:19:06 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:19:06 IST  notices: history in /tmp/tmp.4UtvbLW22L/cfg/desk-notices.db
+19 Dec 2026 21:19:06 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:19:06 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:19:06 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:19:06 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:19:06 IST  layout: restored "heatmap", 1 of 1, 1 widgets (/tmp/tmp.4UtvbLW22L/cfg/desk-layout.json)
+19 Dec 2026 21:19:07 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.4UtvbLW22L/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "heatmap", 1 of 1, 1 widgets (/tmp/tmp.4UtvbLW22L/cfg/desk-layout.json)
+== widget-assistant-sample
+19 Dec 2026 21:19:16 IST  log: writing to /tmp/tmp.BUQic1UNgT/desk.log
+19 Dec 2026 21:19:16 IST  pin: no account database in /tmp/tmp.BUQic1UNgT/ws; the desk is not locked by a PIN
+19 Dec 2026 21:19:16 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:19:16 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:19:16 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:19:16 IST  notices: history in /tmp/tmp.BUQic1UNgT/cfg/desk-notices.db
+19 Dec 2026 21:19:16 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:19:16 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:19:16 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:19:16 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:19:16 IST  layout: restored "assistant", 1 of 1, 1 widgets (/tmp/tmp.BUQic1UNgT/cfg/desk-layout.json)
+19 Dec 2026 21:19:17 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.BUQic1UNgT/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "assistant", 1 of 1, 1 widgets (/tmp/tmp.BUQic1UNgT/cfg/desk-layout.json)
+== widget-pomodoro-sample
+19 Dec 2026 21:19:26 IST  log: writing to /tmp/tmp.Qvl2RaheIQ/desk.log
+19 Dec 2026 21:19:26 IST  pin: no account database in /tmp/tmp.Qvl2RaheIQ/ws; the desk is not locked by a PIN
+19 Dec 2026 21:19:26 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:19:26 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:19:26 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:19:26 IST  notices: history in /tmp/tmp.Qvl2RaheIQ/cfg/desk-notices.db
+19 Dec 2026 21:19:26 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:19:26 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:19:26 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:19:26 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:19:26 IST  layout: restored "pomodoro", 1 of 1, 1 widgets (/tmp/tmp.Qvl2RaheIQ/cfg/desk-layout.json)
+19 Dec 2026 21:19:27 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.Qvl2RaheIQ/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "pomodoro", 1 of 1, 1 widgets (/tmp/tmp.Qvl2RaheIQ/cfg/desk-layout.json)
+== widget-calculator-sample
+19 Dec 2026 21:19:36 IST  log: writing to /tmp/tmp.l2bJYor24A/desk.log
+19 Dec 2026 21:19:36 IST  pin: no account database in /tmp/tmp.l2bJYor24A/ws; the desk is not locked by a PIN
+19 Dec 2026 21:19:36 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:19:36 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:19:36 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:19:36 IST  notices: history in /tmp/tmp.l2bJYor24A/cfg/desk-notices.db
+19 Dec 2026 21:19:36 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:19:36 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:19:37 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:19:37 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:19:37 IST  layout: restored "calculator", 1 of 1, 1 widgets (/tmp/tmp.l2bJYor24A/cfg/desk-layout.json)
+19 Dec 2026 21:19:37 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.l2bJYor24A/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "calculator", 1 of 1, 1 widgets (/tmp/tmp.l2bJYor24A/cfg/desk-layout.json)
+== widget-video-sample
+19 Dec 2026 21:19:46 IST  log: writing to /tmp/tmp.deAFH9u5w2/desk.log
+19 Dec 2026 21:19:46 IST  pin: no account database in /tmp/tmp.deAFH9u5w2/ws; the desk is not locked by a PIN
+19 Dec 2026 21:19:46 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:19:46 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:19:46 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:19:47 IST  notices: history in /tmp/tmp.deAFH9u5w2/cfg/desk-notices.db
+19 Dec 2026 21:19:47 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:19:47 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:19:47 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:19:47 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:19:47 IST  layout: restored "video", 1 of 1, 1 widgets (/tmp/tmp.deAFH9u5w2/cfg/desk-layout.json)
+19 Dec 2026 21:19:47 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.deAFH9u5w2/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "video", 1 of 1, 1 widgets (/tmp/tmp.deAFH9u5w2/cfg/desk-layout.json)
+== widget-safety-sample
+19 Dec 2026 21:19:57 IST  log: writing to /tmp/tmp.DLTJKpaZIy/desk.log
+19 Dec 2026 21:19:57 IST  pin: no account database in /tmp/tmp.DLTJKpaZIy/ws; the desk is not locked by a PIN
+19 Dec 2026 21:19:57 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:19:57 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:19:57 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:19:57 IST  notices: history in /tmp/tmp.DLTJKpaZIy/cfg/desk-notices.db
+19 Dec 2026 21:19:57 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:19:57 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:19:57 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:19:57 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:19:57 IST  layout: restored "safety", 1 of 1, 1 widgets (/tmp/tmp.DLTJKpaZIy/cfg/desk-layout.json)
+19 Dec 2026 21:19:57 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.DLTJKpaZIy/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "safety", 1 of 1, 1 widgets (/tmp/tmp.DLTJKpaZIy/cfg/desk-layout.json)
+== widget-automation-sample
+19 Dec 2026 21:20:07 IST  log: writing to /tmp/tmp.OUBT5y77qF/desk.log
+19 Dec 2026 21:20:07 IST  pin: no account database in /tmp/tmp.OUBT5y77qF/ws; the desk is not locked by a PIN
+19 Dec 2026 21:20:07 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:20:07 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:20:07 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:20:07 IST  notices: history in /tmp/tmp.OUBT5y77qF/cfg/desk-notices.db
+19 Dec 2026 21:20:07 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:20:07 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:20:07 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:20:07 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:20:07 IST  layout: restored "automation", 1 of 1, 1 widgets (/tmp/tmp.OUBT5y77qF/cfg/desk-layout.json)
+19 Dec 2026 21:20:07 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.OUBT5y77qF/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "automation", 1 of 1, 1 widgets (/tmp/tmp.OUBT5y77qF/cfg/desk-layout.json)
+== widget-basket-sample
+19 Dec 2026 21:20:17 IST  log: writing to /tmp/tmp.gc5cjCbwzJ/desk.log
+19 Dec 2026 21:20:17 IST  pin: no account database in /tmp/tmp.gc5cjCbwzJ/ws; the desk is not locked by a PIN
+19 Dec 2026 21:20:17 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:20:17 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:20:17 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:20:17 IST  notices: history in /tmp/tmp.gc5cjCbwzJ/cfg/desk-notices.db
+19 Dec 2026 21:20:17 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:20:17 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:20:17 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:20:17 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:20:17 IST  layout: restored "basket", 1 of 1, 1 widgets (/tmp/tmp.gc5cjCbwzJ/cfg/desk-layout.json)
+19 Dec 2026 21:20:18 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.gc5cjCbwzJ/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "basket", 1 of 1, 1 widgets (/tmp/tmp.gc5cjCbwzJ/cfg/desk-layout.json)
+== widget-payoff-sample
+19 Dec 2026 21:20:27 IST  log: writing to /tmp/tmp.YvzMqDppJQ/desk.log
+19 Dec 2026 21:20:27 IST  pin: no account database in /tmp/tmp.YvzMqDppJQ/ws; the desk is not locked by a PIN
+19 Dec 2026 21:20:27 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:20:27 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:20:27 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:20:27 IST  notices: history in /tmp/tmp.YvzMqDppJQ/cfg/desk-notices.db
+19 Dec 2026 21:20:27 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:20:27 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:20:27 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:20:27 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:20:27 IST  layout: restored "payoff", 1 of 1, 1 widgets (/tmp/tmp.YvzMqDppJQ/cfg/desk-layout.json)
+19 Dec 2026 21:20:28 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.YvzMqDppJQ/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "payoff", 1 of 1, 1 widgets (/tmp/tmp.YvzMqDppJQ/cfg/desk-layout.json)
+== widget-strategy_builder-sample
+19 Dec 2026 21:20:37 IST  log: writing to /tmp/tmp.bJiM2s20ko/desk.log
+19 Dec 2026 21:20:37 IST  pin: no account database in /tmp/tmp.bJiM2s20ko/ws; the desk is not locked by a PIN
+19 Dec 2026 21:20:37 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:20:37 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:20:37 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:20:37 IST  notices: history in /tmp/tmp.bJiM2s20ko/cfg/desk-notices.db
+19 Dec 2026 21:20:37 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:20:37 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:20:37 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:20:37 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:20:37 IST  layout: restored "strategy_builder", 1 of 1, 1 widgets (/tmp/tmp.bJiM2s20ko/cfg/desk-layout.json)
+19 Dec 2026 21:20:38 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.bJiM2s20ko/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "strategy_builder", 1 of 1, 1 widgets (/tmp/tmp.bJiM2s20ko/cfg/desk-layout.json)
+== widget-pnl_dashboard-sample
+19 Dec 2026 21:20:47 IST  log: writing to /tmp/tmp.4kgDwnRssv/desk.log
+19 Dec 2026 21:20:47 IST  pin: no account database in /tmp/tmp.4kgDwnRssv/ws; the desk is not locked by a PIN
+19 Dec 2026 21:20:47 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:20:47 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:20:47 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:20:47 IST  notices: history in /tmp/tmp.4kgDwnRssv/cfg/desk-notices.db
+19 Dec 2026 21:20:47 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:20:47 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:20:48 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:20:48 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:20:48 IST  layout: restored "pnl_dashboard", 1 of 1, 1 widgets (/tmp/tmp.4kgDwnRssv/cfg/desk-layout.json)
+19 Dec 2026 21:20:48 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.4kgDwnRssv/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "pnl_dashboard", 1 of 1, 1 widgets (/tmp/tmp.4kgDwnRssv/cfg/desk-layout.json)
+== widget-option_chain-light-sample
+19 Dec 2026 21:20:58 IST  log: writing to /tmp/tmp.cE7lLgqdng/desk.log
+19 Dec 2026 21:20:58 IST  pin: no account database in /tmp/tmp.cE7lLgqdng/ws; the desk is not locked by a PIN
+19 Dec 2026 21:20:58 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:20:58 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:20:58 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:20:58 IST  notices: history in /tmp/tmp.cE7lLgqdng/cfg/desk-notices.db
+19 Dec 2026 21:20:58 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:20:58 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:20:58 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:20:58 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:20:58 IST  layout: restored "option_chain", 1 of 1, 1 widgets (/tmp/tmp.cE7lLgqdng/cfg/desk-layout.json)
+19 Dec 2026 21:20:58 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:20:58 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.cE7lLgqdng/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "option_chain", 1 of 1, 1 widgets (/tmp/tmp.cE7lLgqdng/cfg/desk-layout.json)
+== widget-option_chain-glass-sample
+19 Dec 2026 21:21:08 IST  log: writing to /tmp/tmp.0aD1Ib0mft/desk.log
+19 Dec 2026 21:21:08 IST  pin: no account database in /tmp/tmp.0aD1Ib0mft/ws; the desk is not locked by a PIN
+19 Dec 2026 21:21:08 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:21:08 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:21:08 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:21:08 IST  notices: history in /tmp/tmp.0aD1Ib0mft/cfg/desk-notices.db
+19 Dec 2026 21:21:08 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:21:08 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:21:08 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:21:08 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:21:08 IST  layout: restored "option_chain", 1 of 1, 1 widgets (/tmp/tmp.0aD1Ib0mft/cfg/desk-layout.json)
+19 Dec 2026 21:21:08 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:21:08 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.0aD1Ib0mft/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "option_chain", 1 of 1, 1 widgets (/tmp/tmp.0aD1Ib0mft/cfg/desk-layout.json)
+== widget-option_chain-empty
+19 Dec 2026 21:21:18 IST  log: writing to /tmp/tmp.C8Uu2xxxgY/desk.log
+19 Dec 2026 21:21:18 IST  pin: no account database in /tmp/tmp.C8Uu2xxxgY/ws; the desk is not locked by a PIN
+19 Dec 2026 21:21:18 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:21:18 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:21:18 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:21:18 IST  notices: history in /tmp/tmp.C8Uu2xxxgY/cfg/desk-notices.db
+19 Dec 2026 21:21:18 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:21:18 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:21:18 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:21:18 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:21:18 IST  layout: restored "option_chain", 1 of 1, 1 widgets (/tmp/tmp.C8Uu2xxxgY/cfg/desk-layout.json)
+19 Dec 2026 21:21:19 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.C8Uu2xxxgY/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "option_chain", 1 of 1, 1 widgets (/tmp/tmp.C8Uu2xxxgY/cfg/desk-layout.json)
+== window-settings-00
+19 Dec 2026 21:21:28 IST  log: writing to /tmp/tmp.TRpfNEIZUz/desk.log
+19 Dec 2026 21:21:28 IST  pin: no account database in /tmp/tmp.TRpfNEIZUz/ws; the desk is not locked by a PIN
+19 Dec 2026 21:21:28 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:21:28 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:21:28 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:21:28 IST  notices: history in /tmp/tmp.TRpfNEIZUz/cfg/desk-notices.db
+19 Dec 2026 21:21:28 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:21:28 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:21:28 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:21:28 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:21:28 IST  layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.TRpfNEIZUz/cfg/desk-layout.json)
+19 Dec 2026 21:21:29 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.TRpfNEIZUz/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.TRpfNEIZUz/cfg/desk-layout.json)
+== window-settings-01
+19 Dec 2026 21:21:39 IST  log: writing to /tmp/tmp.yHErNO4GX8/desk.log
+19 Dec 2026 21:21:39 IST  pin: no account database in /tmp/tmp.yHErNO4GX8/ws; the desk is not locked by a PIN
+19 Dec 2026 21:21:39 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:21:39 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:21:39 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:21:39 IST  notices: history in /tmp/tmp.yHErNO4GX8/cfg/desk-notices.db
+19 Dec 2026 21:21:39 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:21:39 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:21:39 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:21:39 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:21:39 IST  layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.yHErNO4GX8/cfg/desk-layout.json)
+19 Dec 2026 21:21:39 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.yHErNO4GX8/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.yHErNO4GX8/cfg/desk-layout.json)
+== window-settings-02
+19 Dec 2026 21:21:49 IST  log: writing to /tmp/tmp.3n5eUUiM7s/desk.log
+19 Dec 2026 21:21:49 IST  pin: no account database in /tmp/tmp.3n5eUUiM7s/ws; the desk is not locked by a PIN
+19 Dec 2026 21:21:49 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:21:49 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:21:49 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:21:49 IST  notices: history in /tmp/tmp.3n5eUUiM7s/cfg/desk-notices.db
+19 Dec 2026 21:21:49 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:21:49 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:21:49 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:21:49 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:21:49 IST  layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.3n5eUUiM7s/cfg/desk-layout.json)
+19 Dec 2026 21:21:50 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.3n5eUUiM7s/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.3n5eUUiM7s/cfg/desk-layout.json)
+== window-settings-03
+19 Dec 2026 21:22:00 IST  log: writing to /tmp/tmp.MxU2Dk5i4a/desk.log
+19 Dec 2026 21:22:00 IST  pin: no account database in /tmp/tmp.MxU2Dk5i4a/ws; the desk is not locked by a PIN
+19 Dec 2026 21:22:00 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:22:00 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:22:00 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:22:00 IST  notices: history in /tmp/tmp.MxU2Dk5i4a/cfg/desk-notices.db
+19 Dec 2026 21:22:00 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:22:00 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:22:00 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:22:00 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:22:00 IST  layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.MxU2Dk5i4a/cfg/desk-layout.json)
+19 Dec 2026 21:22:01 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.MxU2Dk5i4a/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.MxU2Dk5i4a/cfg/desk-layout.json)
+== window-settings-04
+19 Dec 2026 21:22:10 IST  log: writing to /tmp/tmp.dTjuXd4mAx/desk.log
+19 Dec 2026 21:22:10 IST  pin: no account database in /tmp/tmp.dTjuXd4mAx/ws; the desk is not locked by a PIN
+19 Dec 2026 21:22:10 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:22:10 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:22:10 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:22:10 IST  notices: history in /tmp/tmp.dTjuXd4mAx/cfg/desk-notices.db
+19 Dec 2026 21:22:10 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:22:10 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:22:11 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:22:11 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:22:11 IST  layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.dTjuXd4mAx/cfg/desk-layout.json)
+19 Dec 2026 21:22:11 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.dTjuXd4mAx/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.dTjuXd4mAx/cfg/desk-layout.json)
+== window-settings-05
+19 Dec 2026 21:22:21 IST  log: writing to /tmp/tmp.Rq1sRQhTM8/desk.log
+19 Dec 2026 21:22:21 IST  pin: no account database in /tmp/tmp.Rq1sRQhTM8/ws; the desk is not locked by a PIN
+19 Dec 2026 21:22:21 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:22:21 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:22:21 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:22:21 IST  notices: history in /tmp/tmp.Rq1sRQhTM8/cfg/desk-notices.db
+19 Dec 2026 21:22:21 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:22:21 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:22:21 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:22:21 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:22:21 IST  layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.Rq1sRQhTM8/cfg/desk-layout.json)
+19 Dec 2026 21:22:22 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.Rq1sRQhTM8/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.Rq1sRQhTM8/cfg/desk-layout.json)
+== window-settings-06
+19 Dec 2026 21:22:31 IST  log: writing to /tmp/tmp.W4pVje4Chk/desk.log
+19 Dec 2026 21:22:31 IST  pin: no account database in /tmp/tmp.W4pVje4Chk/ws; the desk is not locked by a PIN
+19 Dec 2026 21:22:31 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:22:31 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:22:31 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:22:31 IST  notices: history in /tmp/tmp.W4pVje4Chk/cfg/desk-notices.db
+19 Dec 2026 21:22:31 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:22:31 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:22:32 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:22:32 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:22:32 IST  layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.W4pVje4Chk/cfg/desk-layout.json)
+19 Dec 2026 21:22:32 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.W4pVje4Chk/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.W4pVje4Chk/cfg/desk-layout.json)
+== window-settings-07
+19 Dec 2026 21:22:42 IST  log: writing to /tmp/tmp.EfImBJFemm/desk.log
+19 Dec 2026 21:22:42 IST  pin: no account database in /tmp/tmp.EfImBJFemm/ws; the desk is not locked by a PIN
+19 Dec 2026 21:22:42 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:22:42 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:22:42 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:22:42 IST  notices: history in /tmp/tmp.EfImBJFemm/cfg/desk-notices.db
+19 Dec 2026 21:22:42 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:22:42 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:22:42 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:22:42 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:22:42 IST  layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.EfImBJFemm/cfg/desk-layout.json)
+19 Dec 2026 21:22:43 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.EfImBJFemm/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.EfImBJFemm/cfg/desk-layout.json)
+== window-settings-08
+19 Dec 2026 21:22:53 IST  log: writing to /tmp/tmp.HUQfqy3zgh/desk.log
+19 Dec 2026 21:22:53 IST  pin: no account database in /tmp/tmp.HUQfqy3zgh/ws; the desk is not locked by a PIN
+19 Dec 2026 21:22:53 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:22:53 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:22:53 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:22:53 IST  notices: history in /tmp/tmp.HUQfqy3zgh/cfg/desk-notices.db
+19 Dec 2026 21:22:53 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:22:53 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:22:53 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:22:53 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:22:53 IST  layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.HUQfqy3zgh/cfg/desk-layout.json)
+19 Dec 2026 21:22:53 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.HUQfqy3zgh/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.HUQfqy3zgh/cfg/desk-layout.json)
+== window-settings-09
+19 Dec 2026 21:23:03 IST  log: writing to /tmp/tmp.oDcvnu9NA8/desk.log
+19 Dec 2026 21:23:03 IST  pin: no account database in /tmp/tmp.oDcvnu9NA8/ws; the desk is not locked by a PIN
+19 Dec 2026 21:23:03 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:23:03 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:23:03 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:23:03 IST  notices: history in /tmp/tmp.oDcvnu9NA8/cfg/desk-notices.db
+19 Dec 2026 21:23:03 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:23:03 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:23:03 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:23:03 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:23:03 IST  layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.oDcvnu9NA8/cfg/desk-layout.json)
+19 Dec 2026 21:23:04 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.oDcvnu9NA8/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.oDcvnu9NA8/cfg/desk-layout.json)
+== window-settings-10
+19 Dec 2026 21:23:14 IST  log: writing to /tmp/tmp.HVWPYw0q4b/desk.log
+19 Dec 2026 21:23:14 IST  pin: no account database in /tmp/tmp.HVWPYw0q4b/ws; the desk is not locked by a PIN
+19 Dec 2026 21:23:14 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:23:14 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:23:14 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:23:14 IST  notices: history in /tmp/tmp.HVWPYw0q4b/cfg/desk-notices.db
+19 Dec 2026 21:23:14 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:23:14 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:23:14 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:23:14 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:23:14 IST  layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.HVWPYw0q4b/cfg/desk-layout.json)
+19 Dec 2026 21:23:14 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.HVWPYw0q4b/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.HVWPYw0q4b/cfg/desk-layout.json)
+== window-settings-11
+19 Dec 2026 21:23:24 IST  log: writing to /tmp/tmp.6IjyoOw3wI/desk.log
+19 Dec 2026 21:23:24 IST  pin: no account database in /tmp/tmp.6IjyoOw3wI/ws; the desk is not locked by a PIN
+19 Dec 2026 21:23:24 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:23:24 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:23:24 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:23:24 IST  notices: history in /tmp/tmp.6IjyoOw3wI/cfg/desk-notices.db
+19 Dec 2026 21:23:24 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:23:24 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:23:24 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:23:24 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:23:24 IST  layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.6IjyoOw3wI/cfg/desk-layout.json)
+19 Dec 2026 21:23:25 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.6IjyoOw3wI/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.6IjyoOw3wI/cfg/desk-layout.json)
+== window-settings-12
+19 Dec 2026 21:23:35 IST  log: writing to /tmp/tmp.ahCjHEqMWX/desk.log
+19 Dec 2026 21:23:35 IST  pin: no account database in /tmp/tmp.ahCjHEqMWX/ws; the desk is not locked by a PIN
+19 Dec 2026 21:23:35 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:23:35 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:23:35 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:23:35 IST  notices: history in /tmp/tmp.ahCjHEqMWX/cfg/desk-notices.db
+19 Dec 2026 21:23:35 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:23:35 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:23:35 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:23:35 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:23:35 IST  layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.ahCjHEqMWX/cfg/desk-layout.json)
+19 Dec 2026 21:23:36 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.ahCjHEqMWX/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.ahCjHEqMWX/cfg/desk-layout.json)
+== window-settings-13
+19 Dec 2026 21:23:45 IST  log: writing to /tmp/tmp.jZW3qJSIEC/desk.log
+19 Dec 2026 21:23:45 IST  pin: no account database in /tmp/tmp.jZW3qJSIEC/ws; the desk is not locked by a PIN
+19 Dec 2026 21:23:45 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:23:45 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:23:45 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:23:45 IST  notices: history in /tmp/tmp.jZW3qJSIEC/cfg/desk-notices.db
+19 Dec 2026 21:23:45 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:23:45 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:23:46 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:23:46 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:23:46 IST  layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.jZW3qJSIEC/cfg/desk-layout.json)
+19 Dec 2026 21:23:46 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.jZW3qJSIEC/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.jZW3qJSIEC/cfg/desk-layout.json)
+== window-journal
+19 Dec 2026 21:23:56 IST  log: writing to /tmp/tmp.CSnGoI6vnX/desk.log
+19 Dec 2026 21:23:56 IST  pin: no account database in /tmp/tmp.CSnGoI6vnX/ws; the desk is not locked by a PIN
+19 Dec 2026 21:23:56 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:23:56 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:23:56 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:23:56 IST  notices: history in /tmp/tmp.CSnGoI6vnX/cfg/desk-notices.db
+19 Dec 2026 21:23:56 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:23:56 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:23:56 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:23:56 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:23:56 IST  layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.CSnGoI6vnX/cfg/desk-layout.json)
+19 Dec 2026 21:23:57 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.CSnGoI6vnX/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.CSnGoI6vnX/cfg/desk-layout.json)
+== window-automation
+19 Dec 2026 21:24:07 IST  log: writing to /tmp/tmp.2srokGDmn7/desk.log
+19 Dec 2026 21:24:07 IST  pin: no account database in /tmp/tmp.2srokGDmn7/ws; the desk is not locked by a PIN
+19 Dec 2026 21:24:07 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:24:07 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:24:07 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:24:07 IST  notices: history in /tmp/tmp.2srokGDmn7/cfg/desk-notices.db
+19 Dec 2026 21:24:07 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:24:07 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:24:07 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:24:07 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:24:07 IST  layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.2srokGDmn7/cfg/desk-layout.json)
+19 Dec 2026 21:24:07 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.2srokGDmn7/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.2srokGDmn7/cfg/desk-layout.json)
+== window-evaluation
+19 Dec 2026 21:24:17 IST  log: writing to /tmp/tmp.MdtBnnBWhm/desk.log
+19 Dec 2026 21:24:17 IST  pin: no account database in /tmp/tmp.MdtBnnBWhm/ws; the desk is not locked by a PIN
+19 Dec 2026 21:24:17 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:24:17 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:24:17 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:24:17 IST  notices: history in /tmp/tmp.MdtBnnBWhm/cfg/desk-notices.db
+19 Dec 2026 21:24:17 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:24:17 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:24:18 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:24:18 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:24:18 IST  layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.MdtBnnBWhm/cfg/desk-layout.json)
+19 Dec 2026 21:24:18 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.MdtBnnBWhm/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.MdtBnnBWhm/cfg/desk-layout.json)
+== window-studio
+19 Dec 2026 21:24:28 IST  log: writing to /tmp/tmp.aSVE3GIRzW/desk.log
+19 Dec 2026 21:24:28 IST  pin: no account database in /tmp/tmp.aSVE3GIRzW/ws; the desk is not locked by a PIN
+19 Dec 2026 21:24:28 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:24:28 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:24:28 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:24:28 IST  notices: history in /tmp/tmp.aSVE3GIRzW/cfg/desk-notices.db
+19 Dec 2026 21:24:28 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:24:28 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:24:28 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:24:28 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:24:28 IST  layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.aSVE3GIRzW/cfg/desk-layout.json)
+19 Dec 2026 21:24:29 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.aSVE3GIRzW/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.aSVE3GIRzW/cfg/desk-layout.json)
+== window-notices
+19 Dec 2026 21:24:39 IST  log: writing to /tmp/tmp.S6TUnFFbnZ/desk.log
+19 Dec 2026 21:24:39 IST  pin: no account database in /tmp/tmp.S6TUnFFbnZ/ws; the desk is not locked by a PIN
+19 Dec 2026 21:24:39 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:24:39 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:24:39 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:24:39 IST  notices: history in /tmp/tmp.S6TUnFFbnZ/cfg/desk-notices.db
+19 Dec 2026 21:24:39 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:24:39 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:24:39 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:24:39 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:24:39 IST  layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.S6TUnFFbnZ/cfg/desk-layout.json)
+19 Dec 2026 21:24:40 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.S6TUnFFbnZ/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.S6TUnFFbnZ/cfg/desk-layout.json)
+== window-settings-00-light
+19 Dec 2026 21:24:49 IST  log: writing to /tmp/tmp.7pL9paXb1u/desk.log
+19 Dec 2026 21:24:49 IST  pin: no account database in /tmp/tmp.7pL9paXb1u/ws; the desk is not locked by a PIN
+19 Dec 2026 21:24:49 IST  error gpui_platform_linux::linux::x11::client: Found no xinput mouse pointers.
+19 Dec 2026 21:24:49 IST  fonts: registered Barlow 400 (Barlow-Regular.ttf), Barlow 500 (Barlow-Medium.ttf), Barlow 600 (Barlow-SemiBold.ttf), Barlow 700 (Barlow-Bold.ttf), Geist Mono 400 (GeistMono-Regular.ttf), Geist Mono 500 (GeistMono-Medium.ttf), Geist Mono 700 (GeistMono-Bold.ttf); 1033 KB in all
+19 Dec 2026 21:24:49 IST  warn gpui::fast::text: failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: requested font family contains no font matching the other parameters: no font found
+19 Dec 2026 21:24:49 IST  notices: history in /tmp/tmp.7pL9paXb1u/cfg/desk-notices.db
+19 Dec 2026 21:24:49 IST  sound: no player found; the desk is silent
+19 Dec 2026 21:24:49 IST  tray: off (--no-tray); closing the window asks to quit
+19 Dec 2026 21:24:49 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files. Property change streams will not produce values.
+19 Dec 2026 21:24:49 IST  gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+19 Dec 2026 21:24:49 IST  layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.7pL9paXb1u/cfg/desk-layout.json)
+19 Dec 2026 21:24:50 IST  warn zbus::proxy: Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.portal.Desktop was not provided by any .service files. Property change streams will not produce values.
+notices: history in /tmp/tmp.7pL9paXb1u/cfg/desk-notices.db
+sound: no player found; the desk is silent
+tray: off (--no-tray); closing the window asks to quit
+gpu: software rendering on llvmpipe (LLVM 22.1.2, 256 bits) (llvmpipe, Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)); the chart may be slow
+layout: restored "Classic", 1 of 1, 8 widgets (/tmp/tmp.7pL9paXb1u/cfg/desk-layout.json)
