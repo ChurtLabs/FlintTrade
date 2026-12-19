@@ -14,6 +14,8 @@
 //!   becomes an exact [`flinttrade_core::Decimal`] on the tick grid the
 //!   moment it is read; times are IST.
 //! - [`price`]: the tick sizes prices are rounded to.
+//! - [`market`]: whether a feed is worth holding open now, from the
+//!   instruments' venues' session hours, and when that changes.
 //! - [`candle`]: one-minute OHLCV candles in IST, built from decoded quotes
 //!   inside the venue's session hours.
 //! - [`subscribe`]: which Upstox mode each instrument is held in, and the
@@ -29,6 +31,7 @@
 pub mod candle;
 pub mod decode;
 pub mod error;
+pub mod market;
 pub mod model;
 pub mod price;
 pub mod subscribe;

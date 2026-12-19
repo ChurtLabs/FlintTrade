@@ -11,7 +11,13 @@ use std::time::Duration;
 
 use anyhow::Result;
 use clap::Parser;
+use std::sync::Arc;
+
 use flinttrade_host::child::{Backend, ChildSpec, exit_code};
+use flinttrade_host::link::{FlaskLink, LinkSecret};
+use flinttrade_host::prices::hub::SystemClock;
+use flinttrade_host::prices::source::UpstoxConnector;
+use flinttrade_host::prices::{PriceService, ServiceConfig};
 use flinttrade_host::terminal::Terminal;
 use flinttrade_host::{Host, bind_loopback};
 use tokio::sync::watch;
@@ -62,9 +68,11 @@ async fn run(args: Args) -> Result<u8> {
     let listener = bind_loopback(args.listen).await?;
     let public_port = listener.local_addr()?.port();
     let terminal = args.dist.as_deref().and_then(Terminal::open);
+    let secret = LinkSecret::generate()?;
     let mut backend = Backend::spawn(&ChildSpec {
         command: args.command,
         public_port,
+        link_secret: Some(secret.clone()),
     })?;
 
     tokio::select! {
@@ -80,7 +88,13 @@ async fn run(args: Args) -> Result<u8> {
     }
 
     let (shutdown, receiver) = watch::channel(false);
-    let host = Host::new(terminal, backend.addr());
+    let prices = PriceService::new(
+        Arc::new(FlaskLink::new(backend.addr(), secret)),
+        Arc::new(UpstoxConnector::default()),
+        Arc::new(SystemClock),
+        ServiceConfig::default(),
+    );
+    let host = Host::new(terminal, backend.addr()).with_prices(prices);
     let server = tokio::spawn(host.serve(listener, receiver));
     println!("FLINTTRADE_HOST_READY listen={}", args.listen);
 
