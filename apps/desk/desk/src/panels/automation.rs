@@ -2,8 +2,8 @@
 //! and what the engine runs.
 //!
 //! The scan alerts are the saved scans' matches on the market's candles
-//! now, as the scanner works them out; the desk has no broker price feed
-//! yet, so there are none. When the desk is signed in to the engine, the
+//! now, as the scanner works them out; the scanner reads only the test
+//! market's candles, not the live prices yet, so there are none. When the desk is signed in to the engine, the
 //! widget also shows what the engine runs: its uploaded strategies running
 //! and its scan alerts on, read every [`POLL`] (`GET /api/v1/strategies`
 //! and `GET /v1/scan-alerts`), with a button to the Automation window.

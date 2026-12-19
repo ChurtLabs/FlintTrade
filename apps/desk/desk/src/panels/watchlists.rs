@@ -2,9 +2,12 @@
 //! last price, change and change %. A fixed list is edited here (add,
 //! remove and move symbols; add, rename and remove lists); a scan view
 //! lists the symbols that match a saved scan now, worked out with the
-//! core's scan conditions on the market's candles. The desk has no broker
-//! price feed yet, so the widget shows its empty state until the market has
-//! prices.
+//! core's scan conditions on the market's candles. In Practice with Upstox
+//! connected the prices are live ([`crate::live`]); a symbol with no live
+//! price (a test stock, or a strike Upstox does not list for the nearest
+//! expiry) shows dashes. Scan views need the test market's candle history,
+//! so with live prices they list no matches yet. With no prices at all the
+//! widget shows its empty state.
 //!
 //! Clicking a row shows its symbol on the widget's link colour. The
 //! watchlists themselves live in the [`WatchStore`] every widget shares,
@@ -360,13 +363,7 @@ impl WatchlistsPanel {
     /// The Add symbol button and its menu: the future, the stocks and
     /// options around the money, those on the list already greyed.
     fn add_symbol(&self, list: &Watchlist, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let atm = self
-            .h
-            .market
-            .read(cx)
-            .feed
-            .as_ref()
-            .map_or(0.0, |feed| feed.atm_strike);
+        let atm = self.h.market.read(cx).atm_strike().map_or(0.0, f64::from);
         let listed = list.items.clone();
         let full = list.items.len() >= watchlist::MAX_ITEMS;
         let this = cx.entity().downgrade();
@@ -466,7 +463,7 @@ fn num(text: String, width: f32, numbers: &SharedString) -> Div {
 impl Render for WatchlistsPanel {
     #[allow(clippy::too_many_lines)]
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        if self.h.market.read(cx).feed.is_none() {
+        if !self.h.market.read(cx).has_prices() {
             return super::empty_state(desk::NO_MARKET_DATA, desk::NO_MARKET_DATA_DETAIL, cx)
                 .into_any_element();
         }
@@ -532,13 +529,9 @@ impl Render for WatchlistsPanel {
                 )
                 .into_any_element()
         } else {
-            let quotes: Vec<_> = match self.h.market.read(cx).feed.as_ref() {
-                Some(feed) => symbols
-                    .iter()
-                    .map(|&i| (i, quotes::quote(feed, i)))
-                    .collect(),
-                None => Vec::new(),
-            };
+            let market = self.h.market.read(cx);
+            let quotes: Vec<(Instrument, Option<quotes::Quote>)> =
+                symbols.iter().map(|&i| (i, market.quote(i))).collect();
             let header = h_flex()
                 .px_2()
                 .py_1()
@@ -576,8 +569,11 @@ impl Render for WatchlistsPanel {
                 .enumerate()
                 .map(|(i, (instrument, quote))| {
                     let ink = quote
-                        .up()
+                        .and_then(|q| q.up())
                         .map(|u| if u { colours.up } else { colours.down });
+                    let text = |f: fn(&quotes::Quote) -> String| {
+                        quote.as_ref().map_or_else(|| desk::NO_VALUE.to_owned(), f)
+                    };
                     let chosen = instrument == linked && self.link != LinkColour::Unlinked;
                     h_flex()
                         .id(("watch-row", i))
@@ -605,13 +601,16 @@ impl Render for WatchlistsPanel {
                                         .child(instrument.name()),
                                 ),
                         )
-                        .child(num(quote.last_text(), 80., &numbers))
                         .child(
-                            num(quote.change_text(), 72., &numbers)
+                            num(text(quotes::Quote::last_text), 80., &numbers)
+                                .when(quote.is_none(), |d| d.text_color(theme.muted_foreground)),
+                        )
+                        .child(
+                            num(text(quotes::Quote::change_text), 72., &numbers)
                                 .when_some(ink, |d, ink| d.text_color(ink)),
                         )
                         .child(
-                            num(quote.change_pct_text(), 64., &numbers)
+                            num(text(quotes::Quote::change_pct_text), 64., &numbers)
                                 .when_some(ink, |d, ink| d.text_color(ink)),
                         )
                         .when(!is_scan, |d| {

@@ -38,6 +38,7 @@ use gpui_kit::{prelude::FluentBuilder as _, *};
 
 use crate::{
     app::Desk,
+    live::prices::LivePrices,
     notices::{self, Event, Tone},
     practice::PracticeDesk,
     settings::Look,
@@ -83,13 +84,21 @@ pub fn now() -> IstDateTime {
 }
 
 /// The top bar's words at `at` with the desk in `mode` (Practice, or `None`
-/// while no mode is in effect): Live locked, no prices (the desk has no
-/// broker price feed yet), and whether NSE futures and options are open
-/// then. In Practice the chip's tooltip says what the desk does there.
+/// while no mode is in effect): Live locked, no prices, and whether NSE
+/// futures and options are open then. In Practice the chip's tooltip says what the desk does there.
+#[cfg(test)]
 #[must_use]
 pub fn model(mode: Option<Mode>, at: IstDateTime) -> TopBar {
+    model_with(mode, at, &LivePrices::default())
+}
+
+/// [`model`] with the live prices' state: whether prices are live, stale,
+/// the last ones kept after the close, or not there at all.
+#[must_use]
+pub fn model_with(mode: Option<Mode>, at: IstDateTime, live: &LivePrices) -> TopBar {
     let open = is_market_open(&Calendar::default(), Venue::Nfo, at, &Instrument::SEGMENT);
-    let mut bar = TopBar::new(mode, LIVE_OPEN, open, Feed::NotConnected, at);
+    let feed: Feed = live.feed_word(at, open);
+    let mut bar = TopBar::new(mode, LIVE_OPEN, open, feed, at);
     if mode == Some(Mode::Practice) {
         practice_words::CHIP_DETAIL.clone_into(&mut bar.mode_detail);
     }
@@ -180,7 +189,7 @@ impl Render for TopBarView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let d = self.desk.read(cx);
         let practice = d.practice.clone();
-        let bar = model(practice.read(cx).mode(), now());
+        let bar = model_with(practice.read(cx).mode(), now(), &d.market.read(cx).live);
         let appearance = *d.appearance.read(cx);
         let slow_gpu = d.gpu.as_ref().is_some_and(crate::gpu::GpuCheck::is_slow);
         let page = colour::background(appearance.palette().page);

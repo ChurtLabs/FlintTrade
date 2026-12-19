@@ -12,8 +12,9 @@
 //! by its address and an API key made in Studio. It ships its
 //! own typefaces, Barlow and Geist Mono (see `assets/fonts/FONTS.md`). The desk opens
 //! with no mode: Practice is chosen from the Mode chip once the engine
-//! confirms it and a broker is connected. The desk has no broker price
-//! feed yet, so the market widgets show an empty state, and no desk order
+//! confirms it and a broker is connected. In Practice with Upstox
+//! connected the chart and the watchlists show live prices; the other
+//! market widgets show an empty state, and no desk order
 //! is sent; there is no way to switch to Live. When the workspace has a PIN, the desk opens behind
 //! a lock screen that checks FlintTrade's own PIN. Closing the window keeps
 //! the desk running in the tray, and quitting asks first. See README.md.
@@ -38,6 +39,7 @@ mod hotkeys;
 mod instrument;
 mod journal_window;
 mod layouts;
+mod live;
 mod lock;
 mod logbook;
 mod look;

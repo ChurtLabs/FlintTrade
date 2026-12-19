@@ -3,8 +3,10 @@
 //!
 //! A chart on a link colour shows what that colour follows: pick the call
 //! on one Blue chart and every Blue chart shows the call. A chart that is
-//! not linked keeps its own pick. Option candles are repriced from the
-//! future's with the core's Black-76, as the option chain is.
+//! not linked keeps its own pick. In Practice with Upstox connected the
+//! candles are the live one-minute candles ([`crate::live`]); in the tests
+//! they come from the test market, where option candles are repriced from
+//! the future's with the core's Black-76.
 
 use std::rc::Rc;
 
@@ -13,7 +15,7 @@ use flinttrade_ui::chart::{Chart, ChartEvent, decimal};
 use flinttrade_view::{
     en_in,
     theme::LinkColour,
-    words::{self, desk as words_desk},
+    words::{self, desk as words_desk, prices as prices_words},
 };
 use gpui_kit::component::{
     ActiveTheme as _, Selectable as _, Sizable as _,
@@ -98,13 +100,13 @@ impl LiveChart {
         }
     }
 
-    /// Shows `instrument`'s candles from the market; nothing changes while
-    /// the market has no prices.
+    /// Shows `instrument`'s candles from the market (the live prices, or
+    /// the test market in the tests); nothing changes while it has no
+    /// prices for it.
     pub fn show(&mut self, market: &Entity<Market>, instrument: Instrument, cx: &mut App) {
-        let Some(feed) = market.read(cx).feed.as_ref() else {
+        let Some(series) = market.read(cx).series(instrument, &mut self.cache) else {
             return;
         };
-        let series = feed.series_for(instrument, &mut self.cache);
         self.chart.update(cx, |c, cx| c.set_series(series, cx));
     }
 
@@ -229,8 +231,7 @@ impl ChartPanel {
     }
 
     fn atm(&self, cx: &App) -> Option<u32> {
-        let feed = self.market.read(cx).feed.as_ref()?;
-        Some(feed.atm_strike.round() as u32)
+        self.market.read(cx).atm_strike()
     }
 }
 
@@ -276,7 +277,8 @@ impl Panel for ChartPanel {
 impl Render for ChartPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let shown = self.shown(cx);
-        let (Some(atm), Some(feed)) = (self.atm(cx), self.market.read(cx).feed.as_ref()) else {
+        let market = self.market.read(cx);
+        let (Some(atm), true) = (self.atm(cx), market.has_prices()) else {
             return super::empty_state(
                 words_desk::NO_MARKET_DATA,
                 words_desk::NO_MARKET_DATA_DETAIL,
@@ -284,7 +286,10 @@ impl Render for ChartPanel {
             )
             .into_any_element();
         };
-        let price = decimal(feed.price(shown));
+        let price = match &market.feed {
+            Some(feed) => Some(decimal(feed.price(shown))),
+            None => market.live.live_quote(shown).map(|q| q.last),
+        };
         let choices = [
             (Instrument::Future, words_desk::FUTURE.to_owned()),
             (
@@ -347,7 +352,14 @@ impl Render for ChartPanel {
                         div()
                             .text_sm()
                             .font_family(theme.mono_font_family.clone())
-                            .child(format!("{} {}", shown.short(), en_in::rupees(price, 2))),
+                            .child(format!(
+                                "{} {}",
+                                shown.short(),
+                                price.map_or_else(
+                                    || prices_words::NO_LIVE_PRICE.to_owned(),
+                                    |p| en_in::rupees(p, 2)
+                                )
+                            )),
                     ),
             )
             .child(div().flex_1().min_h_0().child(self.live.chart.clone()))

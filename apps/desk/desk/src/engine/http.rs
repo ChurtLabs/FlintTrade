@@ -136,6 +136,15 @@ impl Limits {
         total: Duration::from_secs(6),
         body: 1 << 20,
     };
+
+    /// For reads the engine passes on to a broker (the live prices' keys
+    /// and feed address): 1.5 s to connect, 30 s in all, since the engine
+    /// waits on the broker's own pages, and 1 MiB of answer.
+    pub const BROKER: Self = Self {
+        connect: Duration::from_millis(1500),
+        total: Duration::from_secs(30),
+        body: 1 << 20,
+    };
 }
 
 /// The longest header block read.

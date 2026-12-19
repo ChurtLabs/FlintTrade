@@ -1,7 +1,7 @@
 //! The option-chain widget: the chain on one of its expiries, repriced on
-//! every tick, as a table, an IV smile or a Greeks heatmap. The desk has no
-//! broker price feed yet, so the widget shows its empty state until the
-//! market has prices.
+//! every tick, as a table, an IV smile or a Greeks heatmap. The widget does not
+//! read the live prices yet, so it shows its empty state outside the
+//! tests.
 //!
 //! The figures come from [`crate::chain_view`]: the core's Black-76 on the
 //! synthetic future from put-call parity. A click on a call's or a put's
