@@ -1,0 +1,6 @@
+{
+  "body": {
+    "error": "account_read_unsupported"
+  },
+  "status": 409
+}

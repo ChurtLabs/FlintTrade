@@ -1846,6 +1846,30 @@ class BrokerRouter:
         await self._throttle(adapter_id, "data")
         return await self._adapters[adapter_id].quotes(session, symbols)
 
+    async def market_feed_authorize(
+        self,
+        request_ctx: RequestContext,
+        *,
+        adapter_id: str,
+        account_id: str,
+    ) -> str:
+        """One-time market-feed address for one exact account (a read).
+
+        The session comes from the same per-account ACL gate as every read and
+        the ``data`` throttle applies. Only the address leaves: never the
+        session or its token.
+
+        Raises:
+            UnsupportedCapabilityError: The adapter has no market feed.
+        """
+        adapter = self._adapters.get(adapter_id)
+        authorize = getattr(adapter, "market_feed_authorize", None)
+        if not callable(authorize):
+            raise UnsupportedCapabilityError(f"{adapter_id} has no market feed")
+        session = self._session_provider(request_ctx, adapter_id, account_id)
+        await self._throttle(adapter_id, "data")
+        return await authorize(session)
+
     def _verify_safety(
         self,
         request_ctx: RequestContext,

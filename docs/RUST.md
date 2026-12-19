@@ -16,6 +16,7 @@ crates/
   golden/           flinttrade-golden: records and replays golden contracts (temporary)
   models/           flinttrade-models: runs the exported tabular models (ONNX, with tract), checked against their manifests
   datasets/         flinttrade-datasets: builds trading datasets (features, labels, date splits) from candle history as Parquet with a hashed manifest
+  feed/             flinttrade-feed: Upstox's V3 market data feed with no input or output: decodes frames into exact decimals in IST, builds one-minute candles, plans subscriptions
   host/             flinttrade-host: the process on port 5100, in front of Flask until the app is one process (temporary)
   py/               flinttrade-py: PyO3 bindings, built by packages/core/native as flinttrade_native
   store/            flinttrade-store: the workspace on disk, the vault and every other database, snapshots and restore
@@ -167,6 +168,16 @@ Still to come in Phase 8: trading datasets, Laya and decision training, evaluati
 - **Tests.** `crates/datasets/tests/build.rs` builds three weeks of fifteen-minute bars into a temporary DuckDB file and checks the reader, the split boundaries and purge count, that rows equal the features port's output, the Parquet round trip, the hashes and tamper detection, a byte-identical rebuild and the refusals.
 
 Prices stay `f64` here because they only ever become ratios for the model; nothing in a dataset is money. Nothing calls the crate yet; a later pull request wires it into training.
+
+### The Upstox market data feed
+
+`flinttrade-feed` is the part of the Upstox V3 market data feed that needs no socket, clock or thread; the desk brings the connection. It does not use Upstox's official Rust SDK (`upstox-rust` 1.1.0): that crate always brings tokio, reqwest, hyper and tokio-tungstenite, even with its default features off, and its two TLS features bring rustls with aws-lc-rs, or OpenSSL. The protobuf types are written instead from Upstox's published `MarketDataFeedV3.proto`, kept at `crates/feed/proto/` (MIT, Copyright 2026 Upstox; see NOTICE), in the form prost-build gives them, and checked in as `src/proto.rs`, so a build needs no `protoc`. `tests/proto_pin.rs` pins the `.proto`'s SHA-256, and one test writes a frame byte by byte from the `.proto` without prost.
+
+- **Decoding.** `decode::decode_frame` reads one binary frame into a `Frame`: its kind (snapshot, live or market status), when Upstox sent it, one `Quote` per instrument key in key order (last price, quantity and trade time, previous close, volume and open interest, IV and the Greeks, and five depth levels in `full` mode or the best level in `option_greeks` mode), and each segment's market status. Each price is read once through its shortest text (`journal::money::exact`) and moved to the nearest tick (`orders::tick::round_to_tick`): ₹0.05 by default, an instrument's own tick when given, 0.01 for an index. No float is kept past that point. Times are IST. A zero price or trade time, which proto3 sends for a field not set, reads as none, never ₹0. Bytes that are not a feed message are an error; an empty frame or one of an unknown kind is nothing; an instrument whose fields cannot be read (an unknown segment, a price that is not finite, a negative quantity, a fractional open interest) is left out and named in `Frame::refused`, and the rest of the frame still reads.
+- **Candles.** `candle::CandleBuilder` makes one-minute OHLCV candles per instrument in IST from live quotes, only inside the venue's session on the trade date as `session::market_hours` gives it (special sessions included), open inclusive, close exclusive. Volume is what Upstox's cumulative day volume grew by; the first total of a day, a snapshot's included, is only the starting point. A minute with no trade has no candle.
+- **Subscriptions.** `subscribe::Subscriptions::plan` gives the unsubscribe, change-mode and subscribe requests that take a connection from the keys it holds to the keys wanted, in that order, as the JSON Upstox reads in a binary frame (the caller gives each `guid`). One connection holds at most 5000 `ltpc`, 3000 `option_greeks` or 2000 `full` keys when only one mode is in use, and 2000, 2000 and 1500 when more than one is; more is refused with a typed error. `full_d30` needs Upstox Plus and is refused.
+
+The engine gives the desk the one-time feed address: `GET /api/v1/native/accounts/upstox/<account>/feed-authorize`, with an operator session holding `admin.accounts.read`, asks Upstox through the broker router (the account's ACL, the data rate limit) and answers only the address and a hint of how soon to use it, never the access token. Nothing calls the crate yet; a later pull request wires the desk's quote widgets to it.
 
 ## Rules
 
