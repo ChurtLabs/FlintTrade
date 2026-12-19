@@ -1,4 +1,4 @@
-"""BrokerRouter's market-feed address read: the ACL gate first, then the adapter."""
+"""BrokerRouter's market-feed reads: the ACL gate first, then the adapter."""
 
 from __future__ import annotations
 
@@ -43,16 +43,16 @@ def _provider(request_ctx: RequestContext, adapter_id: str, account_id: str) -> 
     )
 
 
-async def test_reads_the_address_through_the_acl_gate(*, backend_lease_factory) -> None:
+async def test_hands_the_session_over_only_through_the_acl_gate(*, backend_lease_factory) -> None:
     adapter = _Adapter()
     router = BrokerRouter({"upstox": adapter}, _provider, backend_lease_proof=backend_lease_factory())
-    address = await router.market_feed_authorize(_request_ctx(), adapter_id="upstox", account_id="main")
-    assert address == ADDRESS
-    assert [(s.adapter_id, s.account_id) for s in adapter.sessions] == [("upstox", "main")]
+    session = await router.market_feed_session(_request_ctx(), adapter_id="upstox", account_id="main")
+    assert (session.access_token, session.adapter_id, session.account_id) == ("tok", "upstox", "main")
+    # Nothing is asked of the broker.
+    assert adapter.sessions == []
 
     with pytest.raises(SafetyBypassError):
-        await router.market_feed_authorize(_request_ctx("other"), adapter_id="upstox", account_id="main")
-    assert len(adapter.sessions) == 1
+        await router.market_feed_session(_request_ctx("other"), adapter_id="upstox", account_id="main")
 
 
 async def test_an_adapter_without_a_feed_is_refused_before_any_session(*, backend_lease_factory) -> None:
@@ -67,9 +67,9 @@ async def test_an_adapter_without_a_feed_is_refused_before_any_session(*, backen
 
     router = BrokerRouter({"dhan": _Bare()}, provider, backend_lease_proof=backend_lease_factory())
     with pytest.raises(UnsupportedCapabilityError):
-        await router.market_feed_authorize(_request_ctx(), adapter_id="dhan", account_id="main")
+        await router.market_feed_session(_request_ctx(), adapter_id="dhan", account_id="main")
     with pytest.raises(UnsupportedCapabilityError):
-        await router.market_feed_authorize(_request_ctx(), adapter_id="nobody", account_id="main")
+        await router.market_feed_session(_request_ctx(), adapter_id="nobody", account_id="main")
     assert looked_up == []
 
 

@@ -27,10 +27,12 @@ from __future__ import annotations
 
 import concurrent.futures
 import functools
+import hmac
 import html
 import inspect
 import logging
 import math
+import os
 import queue
 import re
 import threading
@@ -2857,12 +2859,35 @@ def _submit_live_positions_mtm(
         logger.error("Live position MTM submission failed closed (%s)", type(exc).__name__)
 
 
-# Brokers whose market feed the desk reads itself, given a one-time address.
-_FEED_AUTHORIZE_BROKERS = frozenset({"upstox"})
-# How soon the desk should open the address. Upstox's address is single use
-# and Upstox publishes no lifetime for it, so this is FlintTrade's own bound:
-# past it the desk asks for a fresh one rather than trying a stale one.
-FEED_AUTHORIZE_HINT_SECONDS = 30
+# Brokers whose market feed the engine host runs.
+_FEED_BROKERS = frozenset({"upstox"})
+
+# The engine host's private link. flinttrade-host makes a random secret each
+# time it starts Flask, passes it in this variable, and sends it back in
+# HOST_LINK_HEADER on its own calls; its public proxy refuses the private
+# route and drops the header from every request it passes on.
+HOST_LINK_ENV = "FLINTTRADE_HOST_LINK_SECRET"
+HOST_LINK_HEADER = "X-FlintTrade-Host-Link"
+# A secret shorter than this is treated as none (the host sends 64 hex digits).
+_HOST_LINK_MIN = 32
+
+
+def take_host_link_secret() -> str:
+    """Takes the host link secret out of the environment; ``""`` when unset or short.
+
+    Removing it keeps it from every process this one starts later.
+    """
+    value = os.environ.pop(HOST_LINK_ENV, "").strip()
+    return value if len(value) >= _HOST_LINK_MIN else ""
+
+
+def _host_link_ok() -> bool:
+    """Whether the request carries the host link secret (compared in constant time)."""
+    expected = current_app.config.get("HOST_LINK_SECRET") or ""
+    presented = request.headers.get(HOST_LINK_HEADER, "")
+    if not isinstance(expected, str) or len(expected) < _HOST_LINK_MIN or not presented:
+        return False
+    return hmac.compare_digest(presented.encode("utf-8"), expected.encode("utf-8"))
 
 
 def _no_store(body: dict[str, Any], code: int) -> Any:
@@ -2909,7 +2934,7 @@ def _feed_read(adapter_id: str, account_id: str, verb: str, **kwargs: Any) -> tu
         selector = broker_selector_from_path(adapter_id, account_id)
     except BrokerSelectorValidationError:
         return None, _no_store({"error": "account_read_invalid"}, 400)
-    if selector.adapter_id not in _FEED_AUTHORIZE_BROKERS:
+    if selector.adapter_id not in _FEED_BROKERS:
         return None, _no_store({"error": "account_read_unsupported"}, 409)
     router = current_app.config.get("BROKER_ROUTER")
     read = getattr(router, verb, None)
@@ -2938,31 +2963,38 @@ def _feed_read(adapter_id: str, account_id: str, verb: str, **kwargs: Any) -> tu
     return value, None
 
 
-@native_accounts_bp.route("/accounts/<adapter_id>/<account_id>/feed-authorize", methods=["GET"])
-def native_feed_authorize(adapter_id: str, account_id: str) -> Any:
-    """One-time market-feed address for one signed-in account (a read).
+@native_accounts_bp.route("/accounts/<adapter_id>/<account_id>/host-feed-session", methods=["GET"])
+def native_host_feed_session(adapter_id: str, account_id: str) -> Any:
+    """The account's access token, for the engine host's market feed only.
 
-    Needs the operator's app session with ``admin.accounts.read``. The broker
-    router asks the adapter through the account's ACL and the data throttle.
-    The answer holds the address and a hint of how soon to use it, never the
-    access token, API key or secret, and is never cached. Errors carry only a
-    fixed code.
+    Private to ``flinttrade-host``: without the host link secret in
+    ``X-FlintTrade-Host-Link`` (compared in constant time) the answer is a
+    plain 404, as for a route that does not exist, and the host's public
+    proxy refuses this path from any client. The host forwards the desk's
+    own operator session, so the same checks as every feed read follow: a
+    session (401), ``admin.accounts.read`` (403), a valid selector (400),
+    an Upstox account (409 unsupported), the account's ACL (403) and a live,
+    unexpired broker session (409 ``account_read_unavailable``: sign in
+    again). The answer, never cached, is the access token and when it
+    expires; nothing here logs it.
     """
-    address, refusal = _feed_read(adapter_id, account_id, "market_feed_authorize")
+    if not _host_link_ok():
+        return _no_store({"status": "error", "message": "Not found"}, 404)
+    session, refusal = _feed_read(adapter_id, account_id, "market_feed_session")
     if refusal is not None:
         return refusal
-    if type(address) is not str or not address.startswith("wss://"):
+    token = getattr(session, "access_token", None)
+    expires_at = getattr(session, "expires_at", None)
+    if (
+        type(token) is not str
+        or not token
+        or isinstance(expires_at, bool)
+        or not isinstance(expires_at, (int, float))
+        or not math.isfinite(expires_at)
+        or expires_at <= time.time()
+    ):
         return _no_store({"error": "account_read_unavailable"}, 409)
-    return _no_store(
-        {
-            "status": "ok",
-            "data": {
-                "authorized_redirect_uri": address,
-                "expires_hint_seconds": FEED_AUTHORIZE_HINT_SECONDS,
-            },
-        },
-        200,
-    )
+    return _no_store({"status": "ok", "data": {"access_token": token, "expires_at": int(expires_at)}}, 200)
 
 
 # The indices the desk can ask instrument keys for, by FlintTrade's name.
@@ -3020,7 +3052,7 @@ def native_feed_instruments(adapter_id: str, account_id: str) -> Any:
     """The Upstox instrument keys for one index's live prices (a read).
 
     ``?underlying=NIFTY`` (the default and, for now, the only one). The same
-    checks as ``feed-authorize``. The answer names the index's key, the
+    checks as ``host-feed-session`` after its host link. The answer names the index's key, the
     nearest future's key and expiry, and the nearest option expiry with each
     strike's call and put key, resolved by the Upstox adapter from its
     option contracts and its instrument search on the account's own

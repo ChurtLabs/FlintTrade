@@ -116,9 +116,9 @@ def test_refuses_another_underlying_before_any_session(desk) -> None:
 
 def test_refuses_another_broker_and_a_signed_out_account(desk) -> None:
     app, adapter, provider = desk
-    assert _answer(_get(app, "dhan", token=_token())) == _vector("feed_authorize_unsupported")
+    assert _answer(_get(app, "dhan", token=_token())) == _vector("feed_read_unsupported")
     provider.signed_in = False
-    assert _answer(_get(app, token=_token())) == _vector("feed_authorize_signed_out")
+    assert _answer(_get(app, token=_token())) == _vector("feed_read_unavailable")
     assert adapter.calls == []
 
 
@@ -140,7 +140,7 @@ def test_never_echoes_a_broker_failure(desk) -> None:
 
     adapter.feed_instruments = fails
     response = _get(app, token=_token())
-    assert _answer(response) == _vector("feed_authorize_signed_out")
+    assert _answer(response) == _vector("feed_read_unavailable")
     assert ACCESS_TOKEN not in response.get_data(as_text=True)
 
 
@@ -163,7 +163,7 @@ def test_an_answer_out_of_shape_is_unavailable(desk, spoil) -> None:
     book = _book()
     spoil(book)
     adapter.answer = book
-    assert _answer(_get(app, token=_token())) == _vector("feed_authorize_signed_out")
+    assert _answer(_get(app, token=_token())) == _vector("feed_read_unavailable")
 
 
 def test_extra_fields_from_the_adapter_never_leave(desk) -> None:
