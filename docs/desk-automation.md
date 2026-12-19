@@ -38,9 +38,10 @@ terminal's Monitors and Strategies, and the Strategy Monitor widget),
 **Schedules**, **Scan alerts** and **Execution log**. Settings already holds
 what the Automate page's Settings section pointed to.
 
-The Automation widget stays on the dock. In Demo it keeps its made-up
-strategies (with Pause and Resume, saved with the layout) and the saved scans'
-matches on the made-up candles, unchanged. Once the desk is signed in to the
+The Automation widget stays on the dock. It shows the saved scans' matches on
+the market's candles (none until the desk has a broker price feed); the
+made-up example strategies it once listed are gone with the old example mode.
+Once the desk is signed in to the
 engine it adds a part **In the engine**: the engine's uploaded strategies
 running (1 of 4 running) and its scan alerts on (2 of 3 on), read every 30
 seconds, and **Open Automation**.
@@ -86,10 +87,10 @@ running and a crashed strategy process, and the in-process runners), into
 words and states are in `flinttrade_view::automation` and
 `flinttrade_view::words::automation`.
 
-**Demo.** With no engine session (Demo, signed out, engine not running,
+**No session.** With no engine session (signed out, engine not running,
 session ended) the window says so in plain words, offers **Open System
 settings** to sign in, and shows nothing read; it never makes a strategy, job
-or alert up. Demo's example strategies and scan alerts stay in the widget.
+or alert up.
 
 **Orders.** Nothing in the window or the widget's engine part starts, stops,
 pauses, resumes, arms or changes a strategy, a job, a trigger or an alert, and
@@ -134,7 +135,7 @@ From the top:
 | Schedules | Active, paused and off states | Keep | Schedules: On schedule, Paused, Off, in colour | Engine |
 | Schedules | Show system jobs | Keep | Schedules: **Show system jobs** | Engine |
 | Schedules | Pause and resume a job | Keep | Later: still in the terminal | A write that changes when jobs run; this step is read only |
-| Schedules | Example jobs in Explore, with pausing turned off | Merge | The Automation widget's made-up strategies in Demo, and the window's empty state | Demo makes nothing up in the window |
+| Schedules | Example jobs in Explore, with pausing turned off | Cut | Not rebuilt: the window's empty state without a session | The desk has no example mode and makes nothing up |
 | Monitors | Read the strategies running inside the engine, every 5 seconds | Keep | Strategies: Strategy monitor, every 30 seconds and on Refresh | Engine; the desk reads every engine panel on one 30-second beat |
 | Monitors | Each strategy: name, exchange, state, ticks processed | Keep | Strategy monitor: name, exchange, lifecycle in colour, ticks in Indian grouping | Engine |
 | Monitors | Quarantined strategies | Keep | Strategy monitor: the warning that it was set aside after a fault | Engine |
@@ -147,7 +148,7 @@ From the top:
 | Strategies | Start a strategy, with a confirmation | Keep | Later: still in the terminal | A write that can lead to orders |
 | Strategies | Stop and delete a strategy | Keep | Later: still in the terminal | A write; this step is read only |
 | Strategy Monitor widget | Uploaded strategies with a health roll-up and logs | Merge | The Automation window's Strategies tab, and the widget's In the engine part | One place for the engine's strategies |
-| Strategy Monitor widget | Sample strategies when the engine is not connected | Cut | Not rebuilt: the window shows nothing read without a session | The desk never makes engine data up; Demo's examples stay in the Automation widget |
+| Strategy Monitor widget | Sample strategies when the engine is not connected | Cut | Not rebuilt: the window shows nothing read without a session | The desk never makes engine data up |
 | Logs | Execution log: a day's order and safety audit, 50 events a page | Keep | Execution log, as System words the audit | Engine |
 | Logs | Pick a day, Load more, Showing N of M | Keep | Execution log: Previous day, Next day, Today, **Load more**, Showing 2 of 4 | Engine |
 | Logs | Columns: time, event, strategy, symbol, action, layer, verdict, reason | Merge | Execution log: time, event and one details column, as System shows the audit | One wording of the audit |
@@ -177,8 +178,8 @@ Telegram, because the plan cuts them; and anything that uses AI, which goes to
 the Studio.
 
 The scan alert rows are marked "no screen" because no React screen reads
-`/v1/scan-alerts`; the engine serves them and the desk's widget already showed
-Demo's. Strategy schedules (`/api/v1/strategies/scheduled`) and the
+`/v1/scan-alerts`; the engine serves them and the desk's widget shows the
+saved scans' own. Strategy schedules (`/api/v1/strategies/scheduled`) and the
 post-market report have engine code but no React screen either.
 
 ## Open items

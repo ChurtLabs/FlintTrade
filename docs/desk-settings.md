@@ -50,7 +50,7 @@ four groups:
 | Preferences | Shortcuts | Desk |
 | Preferences | Sounds | Desk |
 | Preferences | Window | Desk |
-| Trading | Risk and safety | Desk (Demo gate, read only) and engine |
+| Trading | Risk and safety | Desk (order gate, read only) and engine |
 | Trading | Practice | Engine, read only |
 | Trading | Brokers | Engine, read from it once signed in |
 | Data and system | Data | Desk files and engine |
@@ -63,7 +63,7 @@ four groups:
 | React section | Setting | Call | Where it goes | Reason (plan) |
 |---|---|---|---|---|
 | Profile | Display name | Merge | Profile: name shown in the profile menu, up to 40 characters, saved in `desk-settings.json` | One settings panel behind the profile menu |
-| Profile | Session mode chip | Merge | Profile: Mode (Demo only) and Live orders shown as locked | What only FlintTrade has: the Mode chip, the Live lock |
+| Profile | Session mode chip | Merge | Profile: the mode in effect (Practice, or none) and Live orders shown as locked | What only FlintTrade has: the Mode chip, the Live lock |
 | Profile | Gateway connected | Merge | System: broker sessions signed in, read from the engine | Latency and observability: a small System panel |
 | Profile | Lock now | Keep | Profile and the profile menu: Lock (with a PIN) | Vault, PIN, TOTP: kept |
 | Profile | Sign out | Merge | Lock and Quit in the profile menu; System signs the desk out of the engine, and locking or quitting does too | One settings panel behind the profile menu |
@@ -89,7 +89,7 @@ four groups:
 | Risk | MTM stop-loss, MTM target | Keep | Risk and safety, read only (waiting on the host) | Safety chain: Engine |
 | Risk | Opening risk capital, daily-loss pause and hard stop, reset the day's stop | Keep | Risk and safety, read only (waiting on the host) | Safety chain: Engine |
 | Risk | Sync limits to the engine | Merge | Not needed: the engine is the only owner | Safety chain: Engine |
-| Risk | Position lot and order-rate references | Cut | Not rebuilt; the Demo gate's own limits are shown instead | Position sizing: cut |
+| Risk | Position lot and order-rate references | Cut | Not rebuilt; the desk gate's own limits are shown instead | Position sizing: cut |
 | Leverage | Broker margin tiles | Cut | Not rebuilt | Leverage routes: cut |
 | Practice | Virtual capital, reset, export and import, exit price feed | Keep | Practice, read only (waiting on the host) | Practice sandbox: kept |
 | AI and LLM | Providers, keys, sign-in, managed Ollama, models, skills | Merge | The Studio, not Settings | AI Centre, LLM providers, managed Ollama: Merge, Studio |
@@ -108,7 +108,7 @@ four groups:
 | (page) | Restart services | Cut | Not rebuilt | Server hosting: cut |
 
 Settings that are new in the desk and have no React match: **Window** (keep the
-desk running in the tray when the window is closed, or ask to quit), the Demo
+desk running in the tray when the window is closed, or ask to quit), the desk
 order gate's limits (1 to 500 lots in one order, the MTM breaker at a ₹25,000
 day loss) shown read only under Risk and safety, the desk's own files under
 Data, and the graphics adapter under System.

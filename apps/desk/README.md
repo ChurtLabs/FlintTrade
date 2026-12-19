@@ -1,7 +1,8 @@
 # Desk
 
-FlintTrade's native desk, built with GPUI Kit 1.0 on GPUI Fast (Longbridge's GPUI, which NSH screens need), in Demo,
-with a read-only Practice mode (see [Practice](#practice)). Phase 6
+FlintTrade's native desk, built with GPUI Kit 1.0 on GPUI Fast (Longbridge's GPUI, which NSH screens need). It has two
+modes, Practice and Live, and both need a connected broker: Practice is
+read only for now (see [Practice](#practice)) and Live stays locked. Phase 6
 built the window, the top bar, the dock and the first panels; Phase 7 adds
 layout templates, saved layouts, the widgets panel, link colours, the Scalper
 widget with its hotkeys, sounds, the open interest, straddle and depth
@@ -14,9 +15,10 @@ been removed.
 
 One window holds, inside a dock layout:
 
-- **Top bar:** the Mode chip (Demo or Practice; its menu switches between
-  them and shows Live locked, see [Practice](#practice)), Live locked, whether the NSE F&O market is
-  open now, the feed status (simulated prices) and an IST clock.
+- **Top bar:** the Mode chip ("No mode" until Practice is chosen; its menu
+  offers Practice and shows Live locked, see [Practice](#practice)), Live
+  locked, whether the NSE F&O market is open now, the feed status ("No
+  prices": the desk has no broker price feed yet) and an IST clock.
   **Notices** (the bell) shows how many notices are unread and opens the
   notice history; see [Notices](#notices). The **View** menu has a quick
   theme list, Settings, Lock and Quit. The round initial at the right end is
@@ -26,8 +28,8 @@ One window holds, inside a dock layout:
   [Layouts and widgets](#layouts-and-widgets).
 - **Chart:** candles and volume painted on a canvas, a crosshair, pan (drag
   or sideways scroll), zoom (scroll), and trend-line and horizontal-line
-  drawings. **Latest** jumps back to the newest candle. It shows the made-up
-  future, or the at-the-money call or put.
+  drawings. **Latest** jumps back to the newest candle. It shows the
+  future, or the at-the-money call or put, once there are prices.
 - **Option chain:** the strikes around the money on four expiries, priced
   by `flinttrade-core`'s Black-76 on the synthetic future, with IV, the
   Greeks, open interest, an IV smile and a Greeks heatmap. Clicking a price
@@ -43,11 +45,17 @@ One window holds, inside a dock layout:
   futures basis through the session with the IV smile; and a five-level
   order book. See
   [Options widgets](#options-widgets).
-- **Positions, Orders, Watchlists, Heatmap and News:** the Demo book's
-  positions with their P&L and Exit buttons, today's Demo orders with the
-  gate's reasons, editable watchlists and scan views, a heatmap of the
-  change from the previous close, and an empty news frame (Demo has no news
-  source). See [Tracking widgets](#tracking-widgets).
+- **Positions, Orders, Watchlists, Heatmap and News:** the Practice
+  account's positions and orders, today's desk orders with the gate's
+  reasons, watchlists and scan views, a heatmap of the change from the
+  previous close, and an empty news frame (there is no news source yet).
+  See [Tracking widgets](#tracking-widgets).
+
+The desk has no broker price feed yet, so every widget that needs prices
+(the chart, the option chain, the basket, the payoff, the strategy builder,
+the P&L dashboard, the scalper, open interest, straddle, depth, watchlists
+and the heatmap) shows a plain empty state: "No market data. Connect a
+broker." Nothing on the desk makes up a price.
 
 When the workspace has a PIN, the desk opens behind a **lock screen** and
 shows no panel until FlintTrade's own PIN is entered. See [PIN lock](#pin-lock).
@@ -66,7 +74,7 @@ main window hides the desk to the system tray rather than quitting it, unless
 Settings > Window says to ask instead. See [Tray and quitting](#tray-and-quitting).
 A **Journal** window (View menu, profile menu, Ctrl+Shift+J or Cmd+Shift+J)
 shows the engine's trade journal once the desk is signed in to the engine,
-and says so plainly in Demo. See [Journal](#journal). An **Automation**
+and says so plainly when it is not. See [Journal](#journal). An **Automation**
 window (View menu, profile menu, the Automation widget, Ctrl+Shift+A or
 Cmd+Shift+A) shows the engine's strategies, scheduled jobs, scan alerts and
 order audit once signed in, read only. See [Automation](#automation).
@@ -81,36 +89,26 @@ manifest are ready and how signal retraining went, once signed in, read
 only. See
 [docs/desk-studio.md](../../docs/desk-studio.md#evaluation).
 
-## Demo only
+## Two modes
 
-- **No real data.** A seeded random walk stands in for a NIFTY future
-  ("NIFTY FUT (made-up)"). One tick is one market second, so with the default
-  50 ms tick a one-minute candle closes every three seconds. The made-up
-  session starts on the weekday before today, so its candle times are not
-  the real clock; the top bar's clock and market status are.
-- **Made-up open interest and depth.** Open interest per strike is seeded
-  from the market's seed and moves through the session (out-of-the-money
-  strikes build up, in-the-money ones unwind, with noise), carried from one
-  session to the next and started afresh on a new expiry; it is declared in
-  contracts. The five-level book of each instrument is made up from the seed,
-  the instrument and the market second, around its made-up price. Neither
-  comes from an exchange, and each widget says so.
-- **No orders.** The desk starts in Demo, nothing switches it to Live, and
-  Practice can be chosen only as [Practice](#practice) says, where orders
-  are refused before anything is sent. Buy, Sell, Close position and Exit all fill at once,
-  in memory, at the made-up price. There is no broker and no link to
-  FlintTrade's order path. The one connection the desk makes is to the
-  engine on this computer, to read it for Settings > System (see
-  [System and the engine](#system-and-the-engine)); Demo never waits on it.
-- **One order function.** Every order, from a button or a hotkey, goes
-  through `demo_order_gate` in `desk/src/order_gate.rs`. It refuses any mode
-  but Demo, lots outside 1 to 500 and an instrument with no price, fills
-  only in memory, and is the one place Phase 9's `gate_order` will replace.
-  In Practice, `order_gate::submit` takes the gate's Practice branch,
-  `practice_order_gate`, which refuses every order and sends nothing.
-  While the Safety widget's kill switch is on, or its MTM breaker has
-  tripped, it refuses every new trade; closing a position and Exit all
-  still go through.
+- **Practice and Live, both behind a broker.** The desk opens with no mode.
+  Practice can be chosen once the engine confirms a Practice session and a
+  connected broker; see [Practice](#practice). Live is shown locked and
+  nothing on the desk unlocks it. There is no example or made-up mode.
+- **No made-up market.** The desk has no broker price feed yet, so the
+  market behind the widgets is empty and the price widgets say so. The tick
+  simulator in `desk/src/feed.rs` (a seeded walk for a NIFTY future, its
+  options, ten stocks, open interest and a five-level book) is test data: it
+  is built only by `cargo test`, to check the widgets' figures, and never
+  runs in the app.
+- **No orders sent.** Every desk order, from a button, a hotkey or **Place
+  basket**, goes through one function, `order_gate` in
+  `desk/src/order_gate.rs`. It refuses with no mode, checks the engine's word
+  on the session in Practice, then the kill switch and MTM breaker, then the
+  lots (1 to 500), and then refuses anyway: Practice orders are not sent from
+  the desk yet. Every refusal is journalled. Nothing fills in memory. Phase
+  9's `gate_order` replaces it. The one connection the desk makes is to the
+  engine on this computer (see [System and the engine](#system-and-the-engine)).
 - **Shared rules.** Words come from `flinttrade-view`'s word list, and every
   price, quantity, amount, percentage, date and time goes through its en-IN
   formatter (lakh and crore, ₹, 24-hour IST). Colours, text sizes, corner
@@ -129,9 +127,8 @@ PIN in FlintTrade itself.
 - **Lock again** with **Lock** in the top bar, **Lock** in the View menu, or
   Ctrl+Shift+L (Cmd+Shift+L on a Mac), or **Lock** in the tray menu. The
   desk also locks itself after a time without a key press, click, scroll or
-  pointer move: 15 minutes unless changed in Settings, from 1 to 120. The
-  made-up market keeps running while the desk is locked.
-- **No workspace or no PIN:** the desk opens unlocked, in Demo, and the top
+  pointer move: 15 minutes unless changed in Settings, from 1 to 120.
+- **No workspace or no PIN:** the desk opens unlocked, with no mode, and the top
   bar says "No PIN lock".
 - **A PIN that cannot be read** (a damaged file, a missing table, a stored
   value not in FlintTrade's format): the desk stays locked and says so.
@@ -190,7 +187,7 @@ changes how or whether an order is sent.
 
 - **Profile:** the display name shown in the profile menu (up to 40
   characters; spaces are tidied, and an empty name shows "Trader"), with
-  **Save name** or Enter. The mode, Demo only, and **Live orders**, shown as
+  **Save name** or Enter. The mode in effect (or "No mode"), and **Live orders**, shown as
   locked with no control to unlock it. **Lock** (greyed out, with a note,
   when the workspace has no PIN).
 - **PIN lock:** the idle-lock time, in minutes, from 1 to 120 (default 15).
@@ -218,7 +215,7 @@ changes how or whether an order is sent.
 
 **Trading**
 
-- **Risk and safety:** the Demo order gate's own limits, read only (1 to 500
+- **Risk and safety:** the desk order gate's own limits, read only (1 to 500
   lots in one order; the MTM breaker trips at a ₹25,000 day loss), and the
   engine's limits: the daily-loss pause and hard stop, MTM stop-loss and
   target, opening risk capital, and the most open positions, margin in use,
@@ -273,7 +270,7 @@ locked.
   and no request is ever sent twice. Nothing here sends an order or changes a
   setting.
 - **When the engine is not running** System says so, and lists what it would
-  show as "Set in the engine for now"; the rest of the desk carries on in Demo.
+  show as "Set in the engine for now"; the desk has no mode until it can read the engine.
 - **The address** is `engine_url` in `desk-settings.json`. Only a loopback
   `http://host:port` is used; any other address is replaced by the default.
 
@@ -301,9 +298,10 @@ kept, merged or cut, and which writes stay in the terminal for now.
 - **What stays in the terminal.** Connecting an account, signing in again,
   setting the primary account, removing an account and changing rate limits.
   The section lists them so nobody looks for them here.
-- **Without the engine.** In Demo, signed out, with the engine stopped or the
+- **Without the engine.** Signed out, with the engine stopped or the
   session ended, it says so and offers **Open System settings**. It shows no
-  account at all, and never a made-up one.
+  account at all, and never a made-up one. Practice needs a connected broker
+  here.
 - **Orders.** Nothing here sends, changes or cancels an order. Signing in to a
   broker does not open Live, and the section says so.
 
@@ -329,17 +327,17 @@ kept, merged or cut, and which writes stay in the terminal for now.
   acquiring, reading and releasing a dataset, the download list, history
   downloads, the expired option chains, and backups (Phase 10). The section
   lists them so nobody looks for them here. The Bhavcopy fetch is cut.
-- **Without the engine.** In Demo, signed out, with the engine stopped or the
+- **Without the engine.** Signed out, with the engine stopped or the
   session ended, it says so and offers **Open System settings**. It shows no
-  figure at all: Demo keeps no market data.
+  figure at all.
 - **Orders.** Nothing here downloads, records or deletes data, or sends,
   changes or cancels an order.
 
 ### Profile menu
 
 The round initial at the right end of the top bar opens the profile menu,
-in the look of the reference desk: the display name with "Demo · Live
-locked", a **Theme** tile and a **Size** tile that open the theme list (each
+in the look of the reference desk: the display name with the mode
+("No mode" or "Practice") and "Live locked", a **Theme** tile and a **Size** tile that open the theme list (each
 with its swatch) and the text-size list in place, a **Sound effects** switch,
 then **Profile** (Settings at the Profile section), **Settings**,
 **Journal**, **Automation**, **Evaluation**, **Lock** (with a PIN) and **Quit**, which asks
@@ -379,7 +377,7 @@ merged or cut, and why the Coach tab and everything else that uses AI is cut.
 - **What it writes.** Only today's note, with `PUT` on the same route, 0.8
   seconds after typing stops, as the React tool did. Nothing in the Journal
   sends, changes or cancels an order.
-- **Without the engine.** In Demo, signed out, with the engine stopped or the
+- **Without the engine.** Signed out, with the engine stopped or the
   session ended, it says so in plain words and offers **Open System settings**
   to sign in. It shows no fill at all, and never a made-up one. Locking the
   desk signs the engine out, and the Journal forgets what it read.
@@ -449,10 +447,9 @@ that uses AI are cut.
   alerts; the post-market report; strategy schedules; and the overnight
   optimisation, which waits on a decision. The window lists them so nobody
   looks for them here.
-- **Without the engine.** In Demo, signed out, with the engine stopped or the
+- **Without the engine.** Signed out, with the engine stopped or the
   session ended, it says so and offers **Open System settings**. It shows
-  nothing read, and never a made-up strategy, job or alert; Demo's examples
-  stay in the Automation widget.
+  nothing read, and never a made-up strategy, job or alert.
 
 ## Unsloth Studio
 
@@ -487,23 +484,26 @@ window. [Desk Unsloth Studio](../../docs/desk-studio.md) has the details.
 
 ## Practice
 
-The Mode chip in the top bar opens a menu: **Demo**, **Practice** and
-**Live (locked)**, which cannot be chosen. Practice is the engine's Practice
-sandbox: the desk reads the Practice account the React terminal shows, and
-places no Practice order.
+The desk opens with no mode. The Mode chip in the top bar opens a menu:
+**Practice** and **Live (locked)**, which cannot be chosen. Practice is the
+engine's Practice sandbox: the desk reads the Practice account the React
+terminal shows, and places no Practice order.
 
 - **When Practice can be chosen.** Only while the desk is signed in to the
-  engine (Settings > System) and the engine has said, in the last 30
-  seconds, that the session's signed claim is Practice and Live is locked
-  on it. The desk asks with `GET /api/v1/operator/status` every 5 seconds
-  while signed in. When the menu cannot offer Practice, it says why: signed
-  out, not read yet, not confirmed in the last 30 seconds, the engine could
-  not say, or the session is Live or example data. The desk's sign-in always
-  gets a Practice session; it never asks for Live.
-- **Back to Demo by itself.** If the session ends, the engine stops, a read
-  fails, the reading goes stale or the claim is anything but Practice with
-  Live locked, the desk goes back to Demo and says why in a safety notice
-  that stays until it is closed.
+  engine (Settings > System), the engine has said, in the last 30 seconds,
+  that the session's signed claim is Practice and Live is locked on it, and
+  at least one broker account is connected. The desk asks with
+  `GET /api/v1/operator/status` and `GET /api/v1/accounts/status` (whose
+  summary counts the connected accounts) every 5 seconds while signed in.
+  When the menu cannot offer Practice, it says why: signed out, not read yet,
+  not confirmed in the last 30 seconds, the engine could not say, the
+  session is Live, or "Connect a broker in Brokers to open Practice." An old
+  engine's example mode reads as one the engine could not say. The desk's
+  sign-in always gets a Practice session; it never asks for Live.
+- **Leaving Practice by itself.** If the session ends, the engine stops, a
+  read fails, the reading goes stale, the broker disconnects or the claim is
+  anything but Practice with Live locked, the desk goes back to no mode and
+  says why in a safety notice that stays until it is closed.
 - **What it reads.** Every 5 seconds while in Practice, and only after the
   mode has been read as Practice again: `GET /v1/sandbox/funds`,
   `/v1/sandbox/positions` and `/v1/sandbox/orders`. Each is sent once and
@@ -520,41 +520,38 @@ places no Practice order.
   that serves Practice alone: `POST /api/v1/orders/place`, which the React
   terminal uses for Practice, is also the Live place route and routes by
   the session's claim. So the desk sends no Practice order. Every order, from
-  a button, a hotkey, Close, Exit all or **Place basket**, still goes through
-  `order_gate::submit`, which in Practice runs `practice_order_gate`. It
-  checks, in order: the engine's word on the session, read at the moment of
-  the order (signed out, not read, stale, unknown or not Practice is a
-  safety notice that stays); the desk's kill switch and MTM breaker, for a
-  new trade (closing a position and Exit all are not stopped by them); and
-  lots from 1 to 500. Then it refuses: "Practice orders are not sent from the
-  desk yet. Nothing was sent." Every refusal is journalled, in Practice, and
-  the Demo books are not touched.
-- **Kill switch and breaker.** The Safety widget's kill switch works the
-  same in Practice. The MTM breaker watches the Practice account's realised
-  and open P&L (the Practice MTM) on every tick instead of the Demo
-  account's, and trips at the same ₹25,000 day loss. Before the account has
-  been read there is no Practice MTM, so the breaker does not trip on
-  nothing. Hotkeys stay off by default.
-- **Still Demo only.** The scalper, the option chain and the basket keep
-  their made-up prices and say "Demo only" across the top: quotes and the
+  a button, a hotkey or **Place basket**, still goes through `order_gate`. It
+  checks, in order: a mode in effect; the engine's word on the session, read
+  at the moment of the order (signed out, not read, stale, unknown, no
+  broker or not Practice is a safety notice that stays); the desk's kill
+  switch and MTM breaker; and lots from 1 to 500. Then it refuses: "Practice
+  orders are not sent from the desk yet. Nothing was sent." Every refusal is
+  journalled with the mode it came in.
+- **Kill switch and breaker.** The Safety widget's kill switch works in
+  Practice. The MTM breaker watches the Practice account's realised and open
+  P&L (the Practice MTM) each time the account is read, and trips at a
+  ₹25,000 day loss. Before the account has been read there is no Practice
+  MTM, so the breaker does not trip on nothing. Hotkeys stay off by default.
+- **No prices yet.** The scalper, the option chain, the basket and the other
+  price widgets show "No market data. Connect a broker.": quotes and the
   option chain come from a broker's market data, which the desk does not
-  read yet. The chart, open interest, straddle, depth, watchlists, heatmap,
-  news, payoff, strategy builder, P&L dashboard, automation widget and the
-  utilities stay as they are in Demo.
+  read yet.
 
 ### Running a Practice day
 
 1. Start the engine in Practice: run it as usual, with its Practice sandbox
-   on. Sign in to the React terminal if you want to place Practice orders.
+   on, and connect a broker account in the React Brokers page. Sign in to
+   the React terminal if you want to place Practice orders.
 2. On the desk, open Settings > System and sign in to the engine with the
    account password (and the authenticator code when one is set up).
-3. Wait a few seconds for the mode to be read, then choose **Practice** from
-   the Mode chip. If it is greyed out, the line under it says why.
+3. Wait a few seconds for the mode and the brokers to be read, then choose
+   **Practice** from the Mode chip. If it is greyed out, the line under it
+   says why.
 4. Positions, Orders and Safety now show the Practice account. Place,
    change and cancel Practice orders in the React terminal; the desk shows
    them within 5 seconds.
-5. Choose **Demo** from the Mode chip to go back, or sign out; the desk goes
-   back to Demo by itself when the session ends at 08:00 IST.
+5. Sign out to leave Practice; the desk also leaves it by itself when the
+   session ends at 08:00 IST or the broker disconnects.
 
 ## Typefaces
 
@@ -596,13 +593,13 @@ The desk puts an icon in the system tray (the menu bar on a Mac, the
 notification area on Windows) with **Show desk**, **Lock**, **Settings** and
 **Quit**. Clicking the icon shows the desk.
 
-- **Closing the main window** hides the desk to the tray: the made-up market,
-  any Demo position and the lock keep running, and **Show desk** opens the
+- **Closing the main window** hides the desk to the tray: the engine link
+  and the lock keep running, and **Show desk** opens the
   window again with the saved layout. With **Ask to quit** in Settings >
   Window, closing asks the quit question instead.
 - **Quit** (tray menu, View menu or Ctrl+Q / Cmd+Q) always asks "Quit the
-  desk?" first. If a Demo position is open the question says it will be
-  lost, since Demo positions live in memory only.
+  desk?" first, and says the layout and settings are kept. The desk holds
+  no position of its own; Practice positions stay in the engine.
 - **No tray:** with `--no-tray`, or when nothing on the system can show a tray
   icon, closing the main window asks the same question instead of hiding.
 
@@ -662,15 +659,19 @@ have no instrument and no link, and neither do safety and automation, which
 cover the whole account, nor the basket, the payoff, the strategy builder
 and the P&L dashboard, which work on the one basket and the whole account. The Assistant keeps its link colour like every widget, though nothing it says follows an instrument yet. Depth follows its colour's instrument as the
 chart does, and its FUT, ATM CE and ATM PE buttons set it for the colour.
-The option chain, open interest and the straddle read the one made-up
-underlying, so in Demo they look the same on every colour; they keep their
-colour for when there are more.
+The option chain, open interest and the straddle read one underlying, so
+they look the same on every colour; they keep their colour for when there
+are more.
 
 ## Options widgets
 
-Every figure is worked out by `flinttrade-core`; the widgets only draw.
-Every word is from `flinttrade-view`'s word list and every number through
-its en-IN formatter. Each keeps its view and settings in the saved layout.
+These widgets need prices from a connected broker. The desk has no broker
+price feed yet, so each shows "No market data. Connect a broker." What
+follows is what they show once prices arrive; the tests check every figure
+on the test market. Every figure is worked out by `flinttrade-core`; the
+widgets only draw. Every word is from `flinttrade-view`'s word list and
+every number through its en-IN formatter. Each keeps its view and settings
+in the saved layout.
 
 - **Open interest.** Views: **OI by strike** (puts green, calls red),
   **OI change** since the open, **GEX** by strike (calls positive, puts
@@ -680,146 +681,86 @@ its en-IN formatter. Each keeps its view and settings in the saved layout.
   20, default 8). Above the plot: PCR of open interest with what it
   suggests, PCR of volume, max pain, call and put open interest and their
   change, net GEX, the gamma flip, the peak-gamma strike and the one-day
-  move. The spot (the synthetic future from put-call parity), max pain and
-  the flip are marked on the plots. The figures come from the core's chain
-  analytics (`chain::positioning::{pcr, oi_profile}`,
-  `chain::gamma::gamma_density`, `oi::{max_pain, gamma_exposure,
-  gamma_flip}`); Greeks and IVs from Black-76 on the made-up prices. When
-  the open interest's unit is not known, GEX, the gamma flip and max pain
-  show "Not available" with the reason, instead of a guess; Demo declares
-  its unit (contracts) so they can be worked out.
-- **Straddle.** **ATM straddle** follows the at-the-money straddle, its
-  strike moving with the money; **Custom** takes any call strike and any
-  put strike (equal strikes make a straddle, different ones a strangle).
-  Views: **Premium** through the session with the made-up future and the
-  synthetic future on the right axis, **IV over time** (the at-the-money IV
-  each minute, with a gap for a minute that has none), **Basis** (the future
-  less spot and the synthetic future less spot, each minute, with spot, the
-  basis in points and as a share of spot, and parity less future) and **IV
-  smile** now (call, put and mid IV by strike, with the skew). Demo has no
-  spot of its own, so the made-up spot is the future less its carry at the
-  6.5% Demo rate to expiry (the core's `forward::from_carry`, read
-  backwards): the future trades at fair value, its basis is that carry and
-  shrinks to nothing at expiry, and the synthetic basis shows how far
-  put-call parity on the made-up chain sits from it. IVs are the core's implied volatility on the synthetic future
-  from `forward::from_put_call_parity`; where there is none the widget says
-  why, in the core's words. **Short** or **Long** and **Lots** set the day
-  P&L, marked from the session's first minute with the Demo book. Nothing
-  is placed.
-- **Depth.** Five levels a side (orders, quantity and price), each
-  quantity drawn as a bar, the total bid and ask quantity with each side's
-  share, the spread, and the day's open, high, low and previous close.
+  move. The figures come from the core's chain analytics
+  (`chain::positioning::{pcr, oi_profile}`, `chain::gamma::gamma_density`,
+  `oi::{max_pain, gamma_exposure, gamma_flip}`); Greeks and IVs from
+  Black-76. When the open interest's unit is not known, GEX, the gamma flip
+  and max pain show "Not available" with the reason, instead of a guess.
+- **Straddle.** **ATM straddle** follows the at-the-money straddle;
+  **Custom** takes any call strike and any put strike. Views: **Premium**
+  through the session with the future and the synthetic future, **IV over
+  time**, **Basis** (the future and the synthetic future less spot, with
+  parity less future) and **IV smile** now. Spot is the future less its
+  carry at the market rate to expiry (the core's `forward::from_carry`, read
+  backwards). **Short** or **Long** and **Lots** set the day P&L of that
+  holding. Nothing is placed.
+- **Depth.** Five levels a side (orders, quantity and price), each quantity
+  drawn as a bar, the total bid and ask quantity with each side's share,
+  the spread, and the day's open, high, low and previous close.
 
 ## Option chain and tools
 
-The chain, the basket, the payoff and the strategy builder share one rate,
-6.5% in Demo (standing in for the 91-day Treasury bill), and one rule for
-units: the chain shows the Greeks per unit (theta per day, vega per IV
-point), and the payoff and the strategy builder show them per position
-(lots × lot size), each labelled. Every figure comes from `flinttrade-core`.
+These need prices too, and show the same empty state until a broker price
+feed exists. The chain, the basket, the payoff and the strategy builder
+share one rate (standing in for the 91-day Treasury bill) and one rule for
+units: the chain shows the Greeks per unit, and the payoff and the strategy
+builder per position (lots × lot size), each labelled.
 
 - **Option chain.** Views: **Table** (calls on the left, mirrored, puts on
   the right: LTP, change %, IV, the four Greeks when **Greeks** is on, time
-  value, intrinsic value, OI and its change, in lots or quantity), **IV
-  smile** (call and put IV by strike with the synthetic future marked) and
-  **Greeks heatmap** (each Greek shaded within its own column). The
-  at-the-money row is marked and in-the-money cells shaded. **−** and **+**
-  set the strikes either side (3 to 20, default 10). Four expiries, three
-  Demo sessions apart: each is priced by Black-76 on its own forward, the synthetic future from
-  put-call parity (`forward::from_put_call_parity`), with IVs from the
-  core's solver; a strike with no IV says **No IV**, never a made-up figure.
-  Only the nearest expiry trades in Demo, so open interest and the day's
-  change show there, and the later ones are for looking and for payoffs.
-  Clicking a price adds a buy (or, with **Click sells**, a sell) leg to the
-  basket. The **Table** view is an NSH screen (`flinttrade-screens`)
-  running inside the panel through `nsh-platform-gpui`: the desk sends it
-  the worded table and its own colours whenever either changes, and a click
-  on a price comes back to the desk, which adds the leg. The screen declares
-  that one post and may make no other. The view, the Greeks toggle, the OI unit, the strikes and the
+  value, intrinsic value, OI and its change), **IV smile** and **Greeks
+  heatmap**. Four expiries, each priced by Black-76 on its own synthetic
+  future from put-call parity, with IVs from the core's solver; a strike
+  with no IV says **No IV**, never a made-up figure. Clicking a price adds a
+  leg to the basket. The **Table** view is an NSH screen
+  (`flinttrade-screens`) running inside the panel through
+  `nsh-platform-gpui`: the desk sends it the worded table and its own
+  colours whenever either changes, and a click on a price comes back to the
+  desk, which adds the leg. The screen declares that one post and may make
+  no other. The view, the Greeks toggle, the OI unit, the strikes and the
   expiry are saved with the layout.
 - **Basket.** Each leg's side, CE, PE or FUT, strike, expiry and lots can be
-  changed in place, with a multiplier for every leg and the net premium as
-  a credit or a debit. **Place basket** sends the legs in order, each as its
-  own Demo order through the order gate, and stops at the first refusal
-  (the kill switch, the MTM breaker or any other reason the gate gives), so
-  nothing is placed behind a refusal. A basket with a later-expiry option
-  or a leg over 500 lots is refused whole. The basket lives in memory and
-  is cleared once every leg is sent.
+  changed in place, with a multiplier for every leg and the net premium.
+  **Place basket** sends the legs in order through the order gate and stops
+  at the first refusal; since the gate sends nothing yet, the first leg is
+  refused and nothing is placed. A basket with a later-expiry option or a
+  leg over 500 lots is refused whole.
 - **Payoff.** The basket's payoff at the first expiry and on a chosen day
-  before it (with an IV shift of ±20 points), the breakevens, the maximum
-  profit and loss (bounded where they are bounded: a long put's profit stops
-  at the strike less the premium), the probability of profit at the market
-  rate, and the net Greeks. It uses the core's `options::horizon`, which
-  also handles legs on later expiries (a calendar's far leg is valued at
-  Black-76 with the time it has left).
-- **Strategy builder.** Ten strategies in four outlooks (Bullish: bull call
-  spread, bull put spread; Bearish: bear put spread, bear call spread;
-  Neutral: short straddle, short strangle, iron condor; Others: long
-  straddle, long strangle, long call butterfly), built around the money on the
-  chosen expiry with a chosen gap between strikes and lots, with their
-  payoff and Greeks before **Add to basket**.
-- **P&L dashboard.** The Demo account's day P&L, realised and unrealised,
-  each position's day P&L as bars with the winners and losers, the best and
-  worst, the session's P&L track with its high and low, and this session's
-  filled and refused orders and turnover. Demo keeps one session, so there
-  is no calendar of past days.
+  before it, the breakevens, the bounded maximum profit and loss, the
+  probability of profit and the net Greeks, from the core's
+  `options::horizon`.
+- **Strategy builder.** Ten strategies in four outlooks, built around the
+  money on the chosen expiry, with their payoff and Greeks before **Add to
+  basket**.
+- **P&L dashboard.** The day's P&L through the session needs prices from a
+  connected broker, so it shows the empty state. In Practice, the Safety
+  widget shows the Practice account's P&L.
 
 ## Tracking widgets
 
 Every word is from `flinttrade-view`'s word list and every number, price,
-quantity, percentage and time through its en-IN formatter (lakh and crore
-grouping, ₹, 24-hour IST). Each widget keeps its link colour and its own
-settings in the saved layout.
+quantity, percentage and time through its en-IN formatter. Each widget keeps
+its link colour and its own settings in the saved layout.
 
-The Demo market has, beside the made-up NIFTY future and its options, ten
-made-up stocks (Amber Motors, Bayleaf Foods, Cobalt Steel, Dune Software,
-Egret Bank, Fernhill Pharma, Gullwing Power, Heron Cement, Inkwell Telecom
-and Jasper Finance), each walking on its own seeded numbers with its own
-one-minute candles. They are marked made up wherever they are named, they
-have no options and no depth, and adding them leaves the future's walk
-exactly as it was for a seed.
-
-- **Positions.** Open and closed positions from the in-memory Demo book
-  that the Demo order gate fills: instrument, side, lots and quantity,
-  average price, last price, day P&L and total P&L, with the totals (total,
-  day, unrealised, realised) and a small plot of the day P&L through the
-  session. The day P&L is the P&L made since the session opened, the
-  positions held then marked at the previous close. **Exit** on a row and
-  **Exit all** are Demo orders like any other: they go through the Demo
-  order gate, toast, sound and log as the Scalper's do. Clicking a row
-  shows its instrument on the widget's link colour.
-- **Orders.** Today's Demo orders, newest first, from the gate's journal:
-  time (IST), instrument, side, lots, price, filled or refused with the
-  gate's reason, and whether a button or a hotkey placed it. **All**,
-  **Filled** and **Refused** filter them. It only reads; nothing here
-  places, changes or cancels an order. The journal keeps the newest 5,000
-  orders in memory, like the book.
-- **Watchlists.** Tabs of watchlists (up to ten, each up to 50 symbols).
-  A new desk starts with **My watchlist** (the future and five made-up
-  stocks), **Options** (calls and puts near the money) and **RSI above
-  60**, a scan view. The **+** menu adds a watchlist or a scan view,
-  renames the open one and removes it; **Add symbol** offers the future,
-  the made-up stocks and calls and puts two strikes either side of the
-  money; each row has move up, move down and remove. Each row shows the
-  last price, the change and the change % from the previous close.
-  Clicking a row shows it on the widget's link colour. A **scan view**
-  lists the symbols (the future and the made-up stocks) that match a saved
-  scan now: every condition is evaluated with `flinttrade_core::scan` on
-  the closed one-minute candles (the newest 500), every condition must
-  hold, and the matches are in the scanner's order. It is worked out again
-  when a candle closes. Five scans come ready-made (RSI above 60, RSI below
-  40, fast EMA above slow, MACD above signal, volume spike).
-- **Heatmap.** One tile per symbol, all the same size, coloured by the
-  change from the previous close in the theme's up and down colours, in
-  seven steps (within 0.1%, up to 1%, up to 2%, beyond 2% either way), with
-  a legend. It shows the Demo market (the future and the made-up stocks)
-  or any watchlist, a scan view's matches included. Clicking a tile shows
-  it on the widget's link colour.
-- **News.** Demo has no news source and the desk makes up no headlines, so
-  the widget shows its topic tabs (All, Markets, Stocks, Commodities,
-  Other) and its linked-instrument filter over an empty state that says
-  news comes from a news feed in Practice and Live. There is no network
-  code; the frame and filters are ready for a feed.
+- **Positions.** In Practice, the Practice account's positions (see
+  [Practice](#practice)). With no mode it says "No mode in effect".
+- **Orders.** Today's desk orders, newest first, from the gate's journal:
+  time (IST), the mode, instrument, side, lots, the gate's reason and
+  whether a button or a hotkey placed it. In Practice it also lists the
+  Practice account's orders. It only reads. The journal keeps the newest
+  5,000 refusals in memory.
+- **Watchlists.** Tabs of watchlists (up to ten, each up to 50 symbols) and
+  scan views (a saved scan's matches, evaluated with `flinttrade_core::scan`
+  on the closed one-minute candles), saved in `desk-watchlists.json`. They
+  need prices, so the widget shows the empty state until a broker price
+  feed exists; the saved lists are kept.
+- **Heatmap.** One tile per symbol, coloured by the change from the previous
+  close in seven steps of the theme's colours. It needs prices too and
+  shows the empty state.
+- **News.** There is no news source yet and the desk makes up no headlines,
+  so the widget shows its topic tabs (All, Markets, Stocks, Commodities,
+  Other) and its linked-instrument filter over an empty state. There is no
+  network code; the frame and filters are ready for a feed.
 
 ## Utilities
 
@@ -857,62 +798,55 @@ exactly as it was for a seed.
 
 ## Control widgets
 
-FlintTrade's own, in Demo only.
+FlintTrade's own.
 
-- **Safety.** The **kill switch**: while it is on the Demo order gate
-  refuses every new trade, from a button or a hotkey, with a notice that
-  stays until it is closed; closing a position and **Exit all** still go
-  through. **Exit all** here is the same Demo order as the Positions
-  widget's, through the gate. The **MTM breaker** watches the Demo
-  account's day MTM (its P&L at the made-up prices, in `Decimal`) on every
-  tick and before every order; at a loss of ₹25,000 it trips, the gate
-  refuses new trades as for the kill switch, and a notice that stays says
-  so. Turning the kill switch off clears a tripped breaker, which trips
-  again at once if the loss is still past the limit. The widget shows the
-  day MTM, the limit and how much of it is used, the risk limits the gate
-  enforces (1 to 500 lots an order; Practice and Live locked), and the
-  decision model's (Laya's) state and the last reconciliation, which Demo
-  makes up (Ready, and matched at the last five-minute mark) and says so.
-  Nothing here touches a live order path or a broker.
-- **Automation.** The strategies running, each with its trigger and its
-  alert, and the scan alerts: each usable saved scan with what matches it
-  now on the made-up candles, as a scan view works it out. Demo runs no
-  strategy, so the three strategies are made up and say so; **Pause** and
-  **Resume** only change the list, which is saved with the layout. Nothing
-  here places, changes or cancels an order. Once the desk is signed in to the
-  engine, a part **In the engine** adds the engine's uploaded strategies
-  running and its scan alerts on (`GET /api/v1/strategies` and
-  `/v1/scan-alerts`, every 30 seconds) and **Open Automation**; the Demo
-  strategies and scan alerts above it are unchanged.
+- **Safety.** The **kill switch**: while it is on the desk order gate
+  refuses every order, from a button or a hotkey, with a notice that stays
+  until it is closed. The **MTM breaker** watches the Practice account's
+  day MTM (realised and open P&L, in `Decimal`) each time the account is
+  read and before every order; at a loss of ₹25,000 it trips, the gate
+  refuses orders as for the kill switch, and a notice that stays says so.
+  With no mode there is no MTM, so it does not trip. Turning the kill switch
+  off clears a tripped breaker, which trips again at once if the loss is
+  still past the limit. The widget shows the day MTM, the limit and how much
+  of it is used, the risk limits the gate enforces (1 to 500 lots an order;
+  Live locked), and in Practice the Practice account's card. Nothing here
+  touches a live order path or a broker.
+- **Automation.** The saved scans' alerts (each usable saved scan with what
+  matches it now on the market's candles; with no price feed, none) and,
+  once the desk is signed in to the engine, a part **In the engine** with the
+  engine's uploaded strategies running and its scan alerts on
+  (`GET /api/v1/strategies` and `/v1/scan-alerts`, every 30 seconds) and
+  **Open Automation**. Nothing here places, changes or cancels an order.
 
 ## Notices
 
-Every fill and refusal, every kill switch and MTM breaker change and every
+Every order refusal, every mode change, every kill switch and MTM breaker change and every
 scan alert is kept in the notice history, FlintTrade's notification centre
 on the desk. The bell (**Notices**) in the top bar shows how many are
 unread and opens the history over the dock (Ctrl+Shift+N, or Cmd+Shift+N
 on a Mac).
 
 - Each notice has its category (**Orders**, **Safety**, **System** or
-  **AI**), the time in IST (the date too when it is not today), the account
-  (always Demo here), its title and text, and the widget it is about.
+  **AI**), the time in IST (the date too when it is not today), the mode it
+  came in (Practice, or none), its title and text, and the widget it is about.
   **Open** shows that widget, adding it to the layout when it is not there.
 - Chips show one category or **All**; **Mark all read** and **Clear** act
   on what is shown; each notice can be marked read or dismissed. The search
-  box finds notices by title, text or account.
+  box finds notices by title, text or mode.
 - With the focus in the history, Up and Down (Home and End) choose a
   notice, Enter opens it, R marks it read, Delete dismisses it and Esc
   closes the history (or leaves the search box). A screen reader reads
   each notice whole and hears the unread count as it changes.
-- Fills and refusals show a toast and play their sound as before. Safety
+- Refusals show a toast and play their sound as before. Safety
   notices (the kill switch, the breaker, and an order refused because the
   account is halted) stay until **Acknowledge**, which marks them read, and
   play the safety alert. While Live is on, the safety alert plays even with
-  sounds off (a pure rule, `sound::audible`, with a test); the desk is Demo
-  only, so the switch silences it here.
+  sounds off (a pure rule, `sound::audible`, with a test); Live stays locked
+  on this desk, so the switch silences it here.
 - Scan alerts are kept without a toast or sound: a symbol that starts to
-  match a saved scan is named at most once a made-up session, and opening
-  the desk alerts nothing, since the made-up market runs fast.
+  match a saved scan is named at most once a session, and opening the desk
+  alerts nothing. With no price feed there are none yet.
 - The history is `flinttrade-store`'s notice database
   (`flinttrade_store::notices`): `notices.db` in the FlintTrade workspace
   when there is one (so it is in the workspace's snapshots and the Journal
@@ -921,33 +855,34 @@ on a Mac).
   notices are kept for the run and the history says so. `--bench` keeps
   them in memory.
 
-Demo has no broker or feed to go down, no reconciliation to mismatch, no
-decision model to turn Degraded and no Unsloth Studio job, so the System and AI
-categories hold only the scan alerts for now; the desk makes up nothing.
+The desk reads no broker feed, reconciliation, decision model state or
+Unsloth Studio job into notices yet, so the System and AI categories are
+empty for now; the desk makes up nothing.
 
 ## Scalper
 
 The Scalper replaces Phase 6's simple order panel; a layout saved with the
-old panel opens the Scalper in its place.
+old panel opens the Scalper in its place. It needs prices from a connected
+broker, so it shows "No market data. Connect a broker." until a broker
+price feed exists.
 
-- **Three charts:** the at-the-money call on the left, the made-up future in
-  the middle and the at-the-money put on the right, each priced on every
-  tick with `flinttrade-core`'s Black-76. Each chart has the same crosshair,
-  pan, zoom and drawing tools as the Chart widget, and keeps its own
-  drawings. **−**, **ATM** and **+** move a side's strike by one step; the
-  strike then stays put until moved again.
+- **Three charts:** the at-the-money call on the left, the future in the
+  middle and the at-the-money put on the right, each priced with
+  `flinttrade-core`'s Black-76. Each chart has the same crosshair, pan, zoom
+  and drawing tools as the Chart widget. **−**, **ATM** and **+** move a
+  side's strike by one step.
 - **Order panel:** each side has its lots (1 to 500; anything else is
   brought back inside, and letters are ignored), its value at the last
-  price, **Buy**, **Sell** and **Close position**, with net position, average
-  price and profit and loss. The middle shows Demo, the day's Demo P&L,
-  **Exit all** and the last order.
-- Each order shows a toast, plays the filled or failed sound and is written
+  price, **Buy** and **Sell**. The middle shows the mode, the hotkeys and
+  the last order. Every order goes through the order gate, which sends
+  nothing yet.
+- Each order shows a toast, plays the order not placed sound and is written
   to the log, with whether it came from a button or a hotkey.
 
 ### Hotkeys
 
 Off until switched on in **Settings > Shortcuts > Scalper hotkeys**. With
-the Scalper focused (click it), and Demo the mode:
+the Scalper focused (click it):
 
 ```text
 Shift+Up     buy call
@@ -972,7 +907,7 @@ the system's own player: `afplay` on a Mac, PowerShell's `SoundPlayer` on
 Windows, and `paplay`, `pw-play` or `aplay` on Linux. With no player the desk
 stays silent and Settings says so. **Settings > Sounds** turns them off and
 plays each one. While Live is on, the safety alert cannot be turned off;
-the desk is Demo only. `--bench` is always silent.
+Live stays locked on this desk. `--bench` is always silent.
 
 ## Graphics check
 
@@ -991,7 +926,7 @@ Cargo.toml          the desk's own workspace and lock, outside the root workspac
 rust-toolchain.toml Rust 1.100.1, as at the root
 ui/                 flinttrade-ui: reusable widgets (chart, option chain, line and bar plots, chip, Buy and Sell buttons), no app state
 screens/            flinttrade-screens: NSH screens the desk shows inside its panels (the option chain's table), drawn by NSH 0.10.1
-desk/               flinttrade-desk: the app (window, top bar, dock, layouts, widgets, Demo feed, order function, hotkeys, sounds, notices)
+desk/               flinttrade-desk: the app (window, top bar, dock, layouts, widgets, the test-only market, order function, hotkeys, sounds, notices)
 ```
 
 The desk keeps its own `Cargo.lock` so GPUI's large dependency tree stays out
@@ -1017,8 +952,6 @@ window-system libraries listed in `.github/workflows/desk.yml`.
 ```text
 --bench <seconds>   redraw every frame for this long, print frame timing, exit
 --continuous        redraw every frame without exiting (shows the worst case)
---tick-ms <ms>      time between made-up ticks (default 50)
---seed <n>          seed for the made-up market (default 42)
 --layout <file>     layout file (default: in your config folder)
 --reset-layout      ignore the saved layout and start from the default
 --workspace <dir>   the FlintTrade workspace whose PIN locks the desk
@@ -1062,51 +995,51 @@ videos file, an entry that is not a video is dropped and the rest kept.
 screen run headless (it shows the strikes, figures and headings it is sent,
 and a click on a price posts that row and option to the desk), every NSH
 crate pinned at 0.10.1 in the lock, the table the desk sends holding every
-strike and figure of its chain, the feed's determinism for a
-seed, the option chain's pricing, the made-up open interest (the same for a
+strike and figure of its chain, the test market's determinism for a
+seed (it is built only by the tests), the option chain's pricing, the test open interest (the same for a
 seed, its shape, its drift through the day, carried or started afresh) and
 depth (the same for a seed, prices on the tick step either side of the last
 price, whole lots, totals at least what is shown), each options widget's
 figures against the core's own functions and in en-IN words (including GEX,
 the flip and max pain held back when the unit is not known, the straddle's
 legs, synthetic future, IV and day P&L, and a thin book), the plots' axis
-steps and ranges, each widget's saved settings, Demo fills and profit and loss, the tracking
-widgets' figures (positions' day and total P&L with Decimal, the totals,
-their order and the session plot; today's orders with the gate's reasons
-and the filters; watchlist editing within its limits, saving and loading,
+steps and ranges, each widget's saved settings, the tracking
+widgets' figures (today's orders with the mode and the gate's reasons;
+watchlist editing within its limits, saving and loading,
 including a file saved before scan views and damaged entries; scan views
-evaluated with the core's conditions on the made-up candles and worked out
+evaluated with the core's conditions on the test market's candles and worked out
 again only when a candle closes; the heatmap's steps, colours and legend;
 and the news empty state with no headline), the utilities (the pomodoro's
 periods, pausing, skipping, settings and sessions on a clock the tests set;
 the calculator's precedence, percent, division by zero, long entries and
 en-IN grouping, in `Decimal`; the video links taken and refused, the start
 times, the link the desk opens and the saved list; the Assistant's
-words and view models), the control widgets (the kill switch refusing new trades but not
-exits, the breaker tripping at the limit, the share of the limit used, the
-made-up reconciliation, pausing and resuming the made-up strategies, and the
-scan alerts), the notices (each event's category, sound and whether it
-stays, the Demo account and the widget link it records, the history in
+words and view models), the control widgets (the kill switch refusing orders, the breaker
+tripping at the limit on the Practice MTM and not with no mode, the share of
+the limit used, and the scan alerts), the notices (each event's category, sound and whether it
+stays, the mode and the widget link it records, the history in
 `flinttrade-store` written through and read back after a restart, marking
 read, dismissing, clearing and searching, the list's keyboard moves, times
 in IST and counts in en-IN, the bell's count, refusals as orders or safety
 notices, and scan alerts named once as they start to match), the futures
-basis (the made-up spot carried back to the future by the core, the basis
-shrinking to nothing at expiry, and the view's words), Exit and Exit all going only through the Demo order gate and every order (filled or refused) in its
-journal, the made-up stocks leaving the future's walk as it was, the
+basis (spot carried back to the future by the core, the basis
+shrinking to nothing at expiry, and the view's words), every desk order
+going only through the order gate and journalled with nothing sent, the
+test stocks leaving the future's walk as it was, the
 theme-to-colour mapping and its contrast, saving and restoring the layouts
 (the five templates and their weights, a layout the dock can read, up to
 five layouts, a damaged entry dropped, and a layout file saved before
 Phase 7 still loading), the widget groups and that every widget is built, link
 colours following one instrument, the order function (lots clamped and
-validated, Demo only, nothing filled without a price, Exit all), the hotkey
+validated, refused with no mode, Practice refused without the engine's word
+or a connected broker, and nothing sent in any case), the hotkey
 mapping (off by default, key repeats and other modifiers ignored), the six
 sound recipes and the rule that keeps the safety alert on while Live is on (length, loudness, silence at each end, pitch and the WAV
 header), the look (including a look file saved before the typefaces were
 added) and the settings (every older settings file still loading, a file
 without a version or from a later desk, and the display name tidied and held
 to 40 characters), the Settings panel's sections, groups and owners, the
-profile it shows (Live always locked) and the Demo gate's limits in en-IN
+profile it shows (Live always locked) and the desk gate's limits in en-IN
 words, the profile menu's lists, the bundled fonts (each file's SHA-256 against
 `FONTS.md`, its family and weight as a font database reads them, the rupee
 sign and equal-width digits in Geist Mono, and the licence), the chart's
