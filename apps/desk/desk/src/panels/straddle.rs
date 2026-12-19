@@ -9,9 +9,9 @@
 //! Every figure is worked out by `flinttrade-core` in
 //! [`crate::straddle_view`]; this only draws. Nothing here places an order.
 //! There is one underlying, so the widget reads the same on every link
-//! colour; its colour is kept for when there are more. The desk has no
-//! broker price feed yet, so the widget shows its empty state until the
-//! market has prices.
+//! colour; its colour is kept for when there are more. The widget does not
+//! read the live prices yet, so it shows its empty state outside the
+//! tests.
 
 use std::rc::Rc;
 

@@ -1,6 +1,6 @@
 //! The P&L dashboard: the day's P&L through the session, by position, and
-//! the orders behind it, marked at market prices. The desk has no broker
-//! price feed yet, so it shows its empty state and says where the Practice
+//! the orders behind it, marked at market prices. It does not read the live
+//! prices yet, so it shows its empty state and says where the Practice
 //! account's figures are. Nothing here places an order.
 
 use flinttrade_view::{theme::LinkColour, words::desk};

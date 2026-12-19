@@ -2,9 +2,9 @@
 //! the change from the previous close in the theme's up and down colours,
 //! with a legend of the steps. It shows every symbol in the market (the
 //! future and the stocks) or any watchlist, a scan view's matches included.
-//! Clicking a tile shows its symbol on the widget's link colour. The desk
-//! has no broker price feed yet, so the widget shows its empty state until
-//! the market has prices.
+//! Clicking a tile shows its symbol on the widget's link colour. The widget
+//! does not read the live prices yet, so it shows its empty state outside
+//! the tests.
 
 use flinttrade_ui::{colour::hsla, widgets::numbers_family};
 use flinttrade_view::{theme::LinkColour, words::desk};

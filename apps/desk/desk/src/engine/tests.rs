@@ -1181,3 +1181,57 @@ fn evaluation_list_refusals_are_told_apart() {
     let (_, connections) = fake.finish();
     assert_eq!(connections, 7);
 }
+
+#[test]
+fn the_feed_reads_ask_the_engine_with_the_session_and_keep_the_code_out_of_logs() {
+    use super::client::BrokerRead;
+
+    let fake = Fake::start(vec![
+        recorded("feed_instruments"),
+        recorded("feed_authorize"),
+        recorded("feed_authorize_signed_out"),
+        recorded("feed_instruments_invalid"),
+        recorded("session_ended"),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let BrokerRead::Read(book) = client
+        .feed_instruments(&session, "upstox", "main", "NIFTY")
+        .expect("read")
+    else {
+        panic!("no keys");
+    };
+    assert_eq!(book.future.instrument_key, "NSE_FO|49229");
+    assert_eq!(book.options.contracts.len(), 4);
+    let BrokerRead::Read(address) = client
+        .feed_address(&session, "upstox", "main")
+        .expect("read")
+    else {
+        panic!("no address");
+    };
+    assert!(address.authorized_redirect_uri.starts_with("wss://"));
+    assert!(!format!("{address:?}").contains("synthetic-one-time-code"));
+    assert_eq!(
+        client.feed_address(&session, "upstox", "main"),
+        Ok(BrokerRead::Unavailable)
+    );
+    assert_eq!(
+        client.feed_instruments(&session, "upstox", "main", "NIFTY"),
+        Ok(BrokerRead::Unavailable)
+    );
+    assert_eq!(
+        client.feed_address(&session, "upstox", "main"),
+        Err(LinkError::SessionEnded)
+    );
+    let (seen, _) = fake.finish();
+    assert!(seen[0].starts_with(
+        "GET /api/v1/native/accounts/upstox/main/feed-instruments?underlying=NIFTY HTTP/1.1\r\n"
+    ));
+    assert!(
+        seen[1].starts_with("GET /api/v1/native/accounts/upstox/main/feed-authorize HTTP/1.1\r\n")
+    );
+    assert!(
+        seen.iter()
+            .all(|request| request.contains("\r\nAuthorization: Bearer recorded-session\r\n"))
+    );
+}

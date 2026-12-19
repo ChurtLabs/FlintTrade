@@ -71,3 +71,36 @@ async def test_an_adapter_without_a_feed_is_refused_before_any_session(*, backen
     with pytest.raises(UnsupportedCapabilityError):
         await router.market_feed_authorize(_request_ctx(), adapter_id="nobody", account_id="main")
     assert looked_up == []
+
+
+async def test_reads_the_feed_instruments_through_the_acl_gate(*, backend_lease_factory) -> None:
+    from datetime import date
+
+    calls: list[tuple[Any, str, date]] = []
+
+    class _Keys(_Adapter):
+        async def feed_instruments(self, session: Any, underlying: str, *, today: date) -> dict:
+            calls.append((session, underlying, today))
+            return {"underlying": underlying}
+
+    router = BrokerRouter({"upstox": _Keys()}, _provider, backend_lease_proof=backend_lease_factory())
+    today = date(2026, 12, 21)
+    book = await router.market_feed_instruments(
+        _request_ctx(), adapter_id="upstox", account_id="main", underlying="NIFTY", today=today
+    )
+    assert book == {"underlying": "NIFTY"}
+    assert [(s.account_id, u, t) for s, u, t in calls] == [("main", "NIFTY", today)]
+    with pytest.raises(SafetyBypassError):
+        await router.market_feed_instruments(
+            _request_ctx("other"), adapter_id="upstox", account_id="main", underlying="NIFTY", today=today
+        )
+    assert len(calls) == 1
+
+    class _Bare:
+        broker_id = "dhan"
+
+    bare = BrokerRouter({"dhan": _Bare()}, _provider, backend_lease_proof=backend_lease_factory())
+    with pytest.raises(UnsupportedCapabilityError):
+        await bare.market_feed_instruments(
+            _request_ctx(), adapter_id="dhan", account_id="main", underlying="NIFTY", today=today
+        )

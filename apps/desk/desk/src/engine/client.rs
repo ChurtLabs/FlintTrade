@@ -10,11 +10,11 @@
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_view::engine::{
     AccountStatusPage, ActionLogPage, Adoption, AdoptionPage, Alive, Answer, AuditDay, AuthStatus,
-    BrokerCatalogue, DailyNote, DatasetCatalogue, Experiment, ExperimentPage, Health, JobList,
-    JournalPage, Latency, LiveQualification, ModelFilePage, OperatorStatus, Ping,
-    PracticeFundsAnswer, PracticeOrders, PracticePositions, RateLimits, Refusal, RetrainingPage,
-    RunnerList, ScanAlertList, SignedIn, StoreSummary, StrategyList, StrategyLog, TickStatus,
-    Trial, VaultAccounts, route,
+    BrokerCatalogue, DailyNote, DatasetCatalogue, Experiment, ExperimentPage, FeedAddress,
+    FeedInstruments, Health, JobList, JournalPage, Latency, LiveQualification, ModelFilePage,
+    OperatorStatus, Ping, PracticeFundsAnswer, PracticeOrders, PracticePositions, RateLimits,
+    Refusal, RetrainingPage, RunnerList, ScanAlertList, SignedIn, StoreSummary, StrategyList,
+    StrategyLog, TickStatus, Trial, VaultAccounts, route,
 };
 use flinttrade_view::evaluation;
 use serde::de::DeserializeOwned;
@@ -93,6 +93,19 @@ impl<T> Part<T> {
             Self::NotAllowed | Self::NotOpen => None,
         }
     }
+}
+
+/// A read the engine passes on to a broker account.
+#[derive(Debug, Clone, PartialEq)]
+pub enum BrokerRead<T> {
+    /// The answer.
+    Read(T),
+    /// The session may not read it, or the account's ACL does not list the
+    /// operator (403).
+    NotAllowed,
+    /// The account is signed out or another broker's, the broker refused
+    /// (409), or the engine has not opened its accounts (503).
+    Unavailable,
 }
 
 /// A read of one record by its exact id.
@@ -484,6 +497,56 @@ impl Client {
         self.part(route::BROKER_ACCOUNTS, "broker accounts", session)
     }
 
+    /// The Upstox instrument keys for `underlying`'s live prices, through
+    /// one broker account. The engine asks Upstox, so this waits longer than
+    /// other reads.
+    pub fn feed_instruments(
+        &self,
+        session: &Session,
+        adapter: &str,
+        account: &str,
+        underlying: &str,
+    ) -> Result<BrokerRead<FeedInstruments>, LinkError> {
+        let path = route::feed_instruments(adapter, account, underlying);
+        let answer = self.broker_get(&path, session)?;
+        broker_read_of(&answer, "feed instruments")
+    }
+
+    /// A one-time Upstox feed address for one broker account. Used once,
+    /// at once; never logged ([`FeedAddress`]'s `Debug` shows only the host).
+    pub fn feed_address(
+        &self,
+        session: &Session,
+        adapter: &str,
+        account: &str,
+    ) -> Result<BrokerRead<FeedAddress>, LinkError> {
+        let path = route::feed_authorize(adapter, account);
+        let answer = self.broker_get(&path, session)?;
+        broker_read_of(&answer, "feed address")
+    }
+
+    /// A GET the engine passes on to a broker, with [`Limits::BROKER`] unless
+    /// the client was made with other limits for a test.
+    fn broker_get(&self, path: &str, session: &Session) -> Result<Response, LinkError> {
+        let limits = if self.limits == Limits::DESK {
+            Limits::BROKER
+        } else {
+            self.limits
+        };
+        http::send(
+            self.address,
+            &Request {
+                method: Method::Get,
+                path,
+                bearer: Some(session.bearer.as_str()),
+                json: None,
+                content_type: None,
+            },
+            limits,
+        )
+        .map_err(link_failure)
+    }
+
     /// Each account's sign-in state.
     pub fn account_status(&self, session: &Session) -> Result<Part<AccountStatusPage>, LinkError> {
         self.part(route::ACCOUNT_STATUS, "account status", session)
@@ -807,6 +870,21 @@ fn part_of<T: DeserializeOwned>(
         401 => Err(LinkError::SessionEnded),
         403 => Ok(Part::NotAllowed),
         503 => Ok(Part::NotOpen),
+        502 | 504 => Err(LinkError::NotRunning),
+        status => Err(unexpected(what, status)),
+    }
+}
+
+/// What an answer to a read the engine passes on to a broker means.
+fn broker_read_of<T: DeserializeOwned>(
+    answer: &Response,
+    what: &'static str,
+) -> Result<BrokerRead<T>, LinkError> {
+    match answer.status {
+        200 => read::<Answer<T>>(answer, what).map(|a| BrokerRead::Read(a.data)),
+        400 | 409 | 503 => Ok(BrokerRead::Unavailable),
+        401 => Err(LinkError::SessionEnded),
+        403 => Ok(BrokerRead::NotAllowed),
         502 | 504 => Err(LinkError::NotRunning),
         status => Err(unexpected(what, status)),
     }

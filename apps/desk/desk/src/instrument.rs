@@ -166,6 +166,12 @@ impl Links {
         slot(colour).map_or(own, |i| self.instruments[i])
     }
 
+    /// What every colour follows.
+    #[must_use]
+    pub const fn all(&self) -> [Instrument; 5] {
+        self.instruments
+    }
+
     /// Sets what `colour` follows. Returns whether anything changed; Not
     /// linked changes nothing here.
     pub fn set(&mut self, colour: LinkColour, instrument: Instrument) -> bool {

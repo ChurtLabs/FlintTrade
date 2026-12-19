@@ -37,7 +37,8 @@ import json
 import logging
 import math
 from copy import deepcopy
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any, AsyncIterator, Callable
 
 from flinttrade_core.broker_read_port import (
@@ -520,11 +521,15 @@ class UpstoxClient:
         *,
         page_number: int = 1,
         records: int = _INSTRUMENT_SEARCH_RECORDS,
+        **filters: str,
     ) -> dict[str, Any]:
+        # ``filters``: the SDK's own narrowing arguments (``exchanges``,
+        # ``segments``, ``instrument_types``), passed only when given.
         return self._instruments.search_instrument(
             query,
             page_number=page_number,
             records=records,
+            **filters,
         ).to_dict()
 
     # ---- market information ----
@@ -719,7 +724,9 @@ class UpstoxAdapter(BrokerAdapter):
             raise BrokerError("Upstox instrument search rows could not be normalised exactly")
         return rows, total_pages, total_records
 
-    async def _search_all_instruments(self, session: Session, query: str) -> list[dict[str, Any]]:
+    async def _search_all_instruments(
+        self, session: Session, query: str, **filters: str
+    ) -> list[dict[str, Any]]:
         rows: list[dict[str, Any]] = []
         declared_total_pages: int | None = None
         declared_total_records: int | None = None
@@ -730,6 +737,7 @@ class UpstoxAdapter(BrokerAdapter):
                 query,
                 page_number=page_number,
                 records=_INSTRUMENT_SEARCH_RECORDS,
+                **filters,
             )
             page_rows, total_pages, total_records = self._instrument_search_page(
                 resp,
@@ -1957,6 +1965,102 @@ class UpstoxAdapter(BrokerAdapter):
         else:
             resp = await self._call(client.expired_option_contracts, instrument_key, expiry)
         return M.from_upstox_instrument_rows(resp)
+
+    async def feed_instruments(self, session: Session, underlying: str, *, today: date) -> dict[str, Any]:
+        """The instrument keys the desk's live prices need, for one index (a read).
+
+        The index's key, its nearest future and its nearest expiry's option
+        contracts, each the first expiry on or after ``today`` (IST). The
+        options come from ``GET /v2/option/contract`` for the index, resolved
+        as :meth:`option_contracts` does; the future from the instrument
+        search narrowed to NSE futures, kept only when it names the same
+        index key. Only keys, strikes, kinds and expiries leave: never the
+        session.
+
+        Raises:
+            BrokerError: The index, its future or its options cannot be read
+                unambiguously.
+        """
+        name = str(underlying).strip().upper()
+        options = await self.option_contracts(session, name, "NSE_INDEX")
+        index_keys = {
+            str(row.get("underlying_key") or "").strip()
+            for row in options
+            if str(row.get("underlying_key") or "").strip()
+        }
+        if len(index_keys) != 1:
+            raise BrokerError(f"Upstox option contracts for {name} name no single index")
+        [index_key] = index_keys
+        if not index_key.startswith("NSE_INDEX|"):
+            raise BrokerError(f"Upstox option contracts for {name} name no NSE index")
+
+        def _expiry(row: dict[str, Any]) -> date | None:
+            try:
+                return date.fromisoformat(str(row.get("expiry") or "")[:10])
+            except ValueError:
+                return None
+
+        def _fo(row: dict[str, Any]) -> bool:
+            key = str(row.get("instrument_key") or "")
+            segment, separator, token = key.partition("|")
+            return segment == "NSE_FO" and separator == "|" and bool(token.strip())
+
+        listed = [
+            (expiry, row)
+            for row in options
+            if _fo(row)
+            and str(row.get("instrument_type") or "").upper() in {"CE", "PE"}
+            and (expiry := _expiry(row)) is not None
+            and expiry >= today
+        ]
+        if not listed:
+            raise BrokerError(f"Upstox lists no current option contracts for {name}")
+        option_expiry = min(expiry for expiry, _row in listed)
+        contracts: dict[tuple[str, str], str] = {}
+        for expiry, row in listed:
+            if expiry != option_expiry:
+                continue
+            strike = Decimal(str(row.get("strike_price"))).normalize()
+            if not strike.is_finite() or strike <= 0 or strike != strike.to_integral_value():
+                continue
+            kind = str(row.get("instrument_type")).upper()
+            place = (format(strike, "f"), kind)
+            if place in contracts and contracts[place] != row["instrument_key"]:
+                raise BrokerError(f"Upstox lists two {name} contracts at one strike")
+            contracts[place] = str(row["instrument_key"])
+
+        futures = await self._search_all_instruments(
+            session, name, exchanges="NSE", segments="FO", instrument_types="FUT"
+        )
+        current = [
+            (expiry, str(row["instrument_key"]))
+            for row in futures
+            if _fo(row)
+            and str(row.get("instrument_type") or "").upper() == "FUT"
+            and str(row.get("underlying_key") or "").strip() == index_key
+            and (expiry := _expiry(row)) is not None
+            and expiry >= today
+        ]
+        if not current:
+            raise BrokerError(f"Upstox lists no current future for {name}")
+        future_expiry = min(expiry for expiry, _key in current)
+        future_keys = {key for expiry, key in current if expiry == future_expiry}
+        if len(future_keys) != 1:
+            raise BrokerError(f"Upstox lists two {name} futures for one expiry")
+        return {
+            "underlying": name,
+            "index": {"instrument_key": index_key},
+            "future": {"instrument_key": future_keys.pop(), "expiry": future_expiry.isoformat()},
+            "options": {
+                "expiry": option_expiry.isoformat(),
+                "contracts": [
+                    {"strike": strike, "kind": kind, "instrument_key": key}
+                    for (strike, kind), key in sorted(
+                        contracts.items(), key=lambda item: (Decimal(item[0][0]), item[0][1])
+                    )
+                ],
+            },
+        }
 
     async def search_instruments(self, session: Session, query: str) -> list[dict]:
         """Instrument search (``GET /v2/instruments/search``) — a read."""

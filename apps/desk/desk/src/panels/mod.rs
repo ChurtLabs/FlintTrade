@@ -51,7 +51,8 @@ use crate::{
 /// What the options, tracking, utility and control widgets are built on.
 #[derive(Clone)]
 pub struct WidgetHandles {
-    /// The market: no feed until a broker price feed exists.
+    /// The market: live prices in Practice, and the test market in the
+    /// tests.
     pub market: Entity<Market>,
     /// The desk's order journal and its kill switch and breaker.
     pub account: Entity<Account>,
