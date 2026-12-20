@@ -1,8 +1,9 @@
 # Desk
 
 FlintTrade's native desk, built with GPUI Kit 1.0 on GPUI Fast (Longbridge's GPUI, which NSH screens need). It has two
-modes, Practice and Live, and both need a connected broker: Practice is
-read only for now (see [Practice](#practice)) and Live stays locked. Phase 6
+modes, Practice and Live, and both need a connected broker: Practice sends
+its orders to the engine's Practice account, where they are simulated at
+live prices (see [Practice](#practice)), and Live stays locked. Phase 6
 built the window, the top bar, the dock and the first panels; Phase 7 adds
 layout templates, saved layouts, the widgets panel, link colours, the Scalper
 widget with its hotkeys, sounds, the open interest, straddle and depth
@@ -106,13 +107,14 @@ only. See
   options, ten stocks, open interest and a five-level book) is test data: it
   is built only by `cargo test`, to check the widgets' figures, and never
   runs in the app.
-- **No orders sent.** Every desk order, from a button, a hotkey or **Place
-  basket**, goes through one function, `order_gate` in
+- **Practice orders only.** Every desk order, from a button, a hotkey or
+  **Place basket**, goes through one function, `order_gate` in
   `desk/src/order_gate.rs`. It refuses with no mode, checks the engine's word
   on the session in Practice, then the kill switch and MTM breaker, then the
-  lots (1 to 500), and then refuses anyway: Practice orders are not sent from
-  the desk yet. Every refusal is journalled. Nothing fills in memory. Phase
-  9's `gate_order` replaces it. The one connection the desk makes is to the
+  lots (1 to 500), then the contract and its live price, and sends what
+  passes to the engine's Practice account (see [Practice](#practice)). No
+  Live order is ever sent. Every order is journalled with what became of
+  it. Nothing fills in memory. Phase 9's `gate_order` takes over Live. The one connection the desk makes is to the
   engine on this computer (see [System and the engine](#system-and-the-engine)).
 - **Shared rules.** Words come from `flinttrade-view`'s word list, and every
   price, quantity, amount, percentage, date and time goes through its en-IN
@@ -492,8 +494,21 @@ window. [Desk Unsloth Studio](../../docs/desk-studio.md) has the details.
 The desk opens with no mode. The Mode chip in the top bar opens a menu:
 **Practice** and **Live (locked)**, which cannot be chosen. Practice is the
 engine's Practice sandbox: the desk reads the Practice account the React
-terminal shows, and places no Practice order.
+terminal shows, and sends its orders there, where they are simulated at
+live prices. Nothing reaches a broker.
 
+- **The mode changes only from the screen.** The desk's mode changes only
+  when a person picks **Practice** from the Mode chip's menu: `choose`
+  takes a `ScreenPick`, which only that click makes (a test checks that no
+  other file makes one). No widget, hotkey, the Assistant or anything
+  automated can change it, and the desk never asks the engine to change its
+  mode. On the engine's side the mode is the signed `mode` claim on each
+  session; it changes only through `POST /v1/auth/mode` (back to Practice)
+  and `POST /v1/auth/live` (into Live, with the PIN and the authenticator),
+  and both refuse the REST API key and in-process automation (Practice
+  agents, execution bindings, protection principals) with
+  `403 mode_switch_screen_only` before they read anything, so a refused call
+  changes nothing.
 - **When Practice can be chosen.** Only while the desk is signed in to the
   engine (Settings > System), the engine has said, in the last 30 seconds,
   that the session's signed claim is Practice and Live is locked on it, and
@@ -505,6 +520,16 @@ terminal shows, and places no Practice order.
   session is Live, or "Connect a broker in Brokers to open Practice." An old
   engine's example mode reads as one the engine could not say. The desk's
   sign-in always gets a Practice session; it never asks for Live.
+- **The Practice frame.** While the desk is in Practice, every window (the
+  desk, Settings, the Journal, Automation, Evaluation and Unsloth Studio) is
+  framed in the Practice violet, with a band across its top that says
+  "Practice. Orders are simulated in the engine's Practice account at live
+  prices. Nothing reaches a broker.", and the top bar takes a wash of the
+  same colour. The colour (`#8f7dff` with a `#34297f` band in the dark
+  themes, `#3f37c9` in Light) is used for nothing else: tests check it
+  stands apart from rises, falls, the accent, warnings and the link colours
+  in every theme. With no mode in effect a window keeps the theme's look,
+  and so would Live.
 - **Leaving Practice by itself.** If the session ends, the engine stops, a
   read fails, the reading goes stale, the broker disconnects or the claim is
   anything but Practice with Live locked, the desk goes back to no mode and
@@ -513,7 +538,8 @@ terminal shows, and places no Practice order.
   mode has been read as Practice again: `GET /v1/sandbox/funds`,
   `/v1/sandbox/positions` and `/v1/sandbox/orders`. Each is sent once and
   never retried. A 403 shows as not allowed and a 503 as the Practice
-  account not open. Nothing is written.
+  account not open. The account is read again as soon as an order is
+  answered.
 - **Positions** lists the open Practice positions (symbol, exchange,
   product, net quantity, average price, realised and open P&L, and whether a
   position was restored from a backup or has expired). **Orders** lists
@@ -521,41 +547,61 @@ terminal shows, and places no Practice order.
   fill price and status). **Safety** adds a Practice card: available
   capital, used margin, realised P&L, open P&L, the Practice MTM and the
   engine's own kill switch as the engine reports it.
-- **Orders are refused, and nothing is sent.** The engine has no order route
-  that serves Practice alone: `POST /api/v1/orders/place`, which the React
-  terminal uses for Practice, is also the Live place route and routes by
-  the session's claim. So the desk sends no Practice order. Every order, from
-  a button, a hotkey or **Place basket**, still goes through `order_gate`. It
-  checks, in order: a mode in effect; the engine's word on the session, read
-  at the moment of the order (signed out, not read, stale, unknown, no
-  broker or not Practice is a safety notice that stays); the desk's kill
-  switch and MTM breaker; and lots from 1 to 500. Then it refuses: "Practice
-  orders are not sent from the desk yet. Nothing was sent." Every refusal is
-  journalled with the mode it came in.
+- **Sending a Practice order.** The engine has one place route,
+  `POST /api/v1/orders/place`, for Practice and Live alike; it decides by
+  the session's signed mode claim. The desk sends Practice orders there and
+  nowhere else. Every order, from a Scalper button, a hotkey or **Place
+  basket**, goes through `order_gate`, which checks, in order: the desk is
+  in Practice (no mode, and Live, send nothing); the engine's word on the
+  session, read at the moment of the order (signed out, not read, stale, an
+  unreadable or unknown mode, no broker or not Practice is a safety notice
+  that stays, and nothing is sent); the desk's kill switch and MTM breaker;
+  lots from 1 to 500; and that the engine named the contract and its lot
+  and streamed its price in the last 30 seconds. What passes is sent:
+  - the contract by FlintTrade's own symbol (`NIFTY29DEC26FUT`,
+    `NIFTY22DEC2626000CE`) on NFO, the lot the broker lists for it (from
+    the engine's price instruments), and the lots times the lot as the
+    quantity, with product `MIS`;
+  - the future at market with its last live price marked as the live
+    price (`price_basis: ltp`), which the Practice account fills at; an
+    option as a limit at its last live price, since FlintTrade never sends
+    a plain market order on an option, which rests in the Practice account
+    until a price reaches it;
+  - prices as exact decimal text, with `X-FlintTrade-Mode: practice`, which
+    the engine checks against the signed claim: a session that is not
+    Practice is refused before anything is placed. The body never names a
+    mode, an account or a broker.
+
+  A toast says it was sent, and the engine's answer follows: filled,
+  resting at its limit, refused in the engine's own words (no capital, no
+  position to sell, the order rules, the rate limit) or, when the desk
+  cannot tell, "No clear answer from the engine. Check Practice orders
+  before trying again." Nothing is ever sent twice. The Orders widget's
+  journal keeps every order with what became of it.
 - **Kill switch and breaker.** The Safety widget's kill switch works in
   Practice. The MTM breaker watches the Practice account's realised and open
-  P&L (the Practice MTM) each time the account is read, and trips at a
-  ₹25,000 day loss. Before the account has been read there is no Practice
-  MTM, so the breaker does not trip on nothing. Hotkeys stay off by default.
-- **Prices.** With an Upstox account connected, the chart and the
-  watchlists show live prices (see [Live prices](#live-prices)). The
-  scalper, the option chain, the basket and the other price widgets still
-  show "No market data. Connect a broker.": they do not read the live
-  prices yet.
+  P&L (the Practice MTM) each time the account is read and before every
+  order, and trips at a ₹25,000 day loss. Before the account has been read
+  there is no Practice MTM, so the breaker does not trip on nothing. Hotkeys
+  stay off by default.
+- **Prices.** With an Upstox account connected, the chart, the watchlists
+  and the Scalper show live prices (see [Live prices](#live-prices)). The
+  option chain, the basket and the other price widgets still show "No
+  market data. Connect a broker.": they do not read the live prices yet.
 
 ### Running a Practice day
 
 1. Start the engine in Practice: run it as usual, with its Practice sandbox
-   on, and connect a broker account in the React Brokers page. Sign in to
-   the React terminal if you want to place Practice orders.
+   and tick capture on, and connect an Upstox account in the React Brokers
+   page.
 2. On the desk, open Settings > System and sign in to the engine with the
    account password (and the authenticator code when one is set up).
 3. Wait a few seconds for the mode and the brokers to be read, then choose
    **Practice** from the Mode chip. If it is greyed out, the line under it
-   says why.
-4. Positions, Orders and Safety now show the Practice account. Place,
-   change and cancel Practice orders in the React terminal; the desk shows
-   them within 5 seconds.
+   says why. The window takes the Practice frame.
+4. Trade from the Scalper: Buy and Sell on the call and the put, or the
+   hotkeys once they are on. Positions, Orders and Safety show the Practice
+   account within 5 seconds, and at once after each answer.
 5. Sign out to leave Practice; the desk also leaves it by itself when the
    session ends at 08:00 IST or the broker disconnects.
 
@@ -625,8 +671,8 @@ the price model and the candles only: the Upstox SDK (with tokio, reqwest
 and aws-lc) is behind that crate's `upstox` feature, which only the engine
 host turns on.
 
-Nothing here places, changes or cancels an order; the order gate still
-refuses every order.
+Nothing here places, changes or cancels an order. The Scalper and the order
+gate read the live prices for Practice orders (see [Practice](#practice)).
 
 ## Typefaces
 
@@ -797,8 +843,9 @@ builder per position (lots × lot size), each labelled.
 - **Basket.** Each leg's side, CE, PE or FUT, strike, expiry and lots can be
   changed in place, with a multiplier for every leg and the net premium.
   **Place basket** sends the legs in order through the order gate and stops
-  at the first refusal; since the gate sends nothing yet, the first leg is
-  refused and nothing is placed. A basket with a later-expiry option or a
+  at the first refusal. The basket is built on the test market's expiries
+  and shows its empty state in the shipped desk, so it sends nothing yet. A
+  basket with a later-expiry option or a
   leg over 500 lots is refused whole.
 - **Payoff.** The basket's payoff at the first expiry and on a chosen day
   before it, the breakevens, the bounded maximum profit and loss, the
@@ -953,10 +1000,15 @@ price feed exists.
 - **Order panel:** each side has its lots (1 to 500; anything else is
   brought back inside, and letters are ignored), its value at the last
   price, **Buy** and **Sell**. The middle shows the mode, the hotkeys and
-  the last order. Every order goes through the order gate, which sends
-  nothing yet.
-- Each order shows a toast, plays the order not placed sound and is written
-  to the log, with whether it came from a button or a hotkey.
+  the last order. Every order goes through the order gate, which in
+  Practice sends it to the engine's Practice account at the live price
+  (see [Practice](#practice)) and otherwise sends nothing. The Scalper
+  reads the live prices: the future, both options, the option expiry and
+  the lot the engine named; a price or a lot not yet sent shows as "Not
+  available", never made up.
+- Each order shows a toast and is written to the log, with whether it came
+  from a button or a hotkey: a refusal plays the order not placed sound,
+  and an order sent says so and then gives the engine's answer.
 
 ### Hotkeys
 
@@ -1116,15 +1168,22 @@ in IST and counts in en-IN, the bell's count, refusals as orders or safety
 notices, and scan alerts named once as they start to match), the futures
 basis (spot carried back to the future by the core, the basis
 shrinking to nothing at expiry, and the view's words), every desk order
-going only through the order gate and journalled with nothing sent, the
+going only through the order gate and journalled with what became of it,
+the
 test stocks leaving the future's walk as it was, the
 theme-to-colour mapping and its contrast, saving and restoring the layouts
 (the five templates and their weights, a layout the dock can read, up to
 five layouts, a damaged entry dropped, and a layout file saved before
 Phase 7 still loading), the widget groups and that every widget is built, link
 colours following one instrument, the order function (lots clamped and
-validated, refused with no mode, Practice refused without the engine's word
-or a connected broker, and nothing sent in any case), the hotkey
+validated, refused with no mode and in Live, Practice refused without the
+engine's word, a readable mode, a connected broker, the contract or a price
+streamed in the last 30 seconds; an order that passes sent as a Practice
+order with the body the engine reads; the engine's answers read as placed,
+refused or unknown; the client sending it only to the one place route with
+`X-FlintTrade-Mode: practice`, against a fake engine on loopback; the mode
+changing only from the Mode chip; and every window taking the Practice
+frame), the hotkey
 mapping (off by default, key repeats and other modifiers ignored), the six
 sound recipes and the rule that keeps the safety alert on while Live is on (length, loudness, silence at each end, pitch and the WAV
 header), the look (including a look file saved before the typefaces were

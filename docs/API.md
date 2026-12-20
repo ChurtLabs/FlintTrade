@@ -452,9 +452,9 @@ JWT-based. Source: `packages/core/core/src/flinttrade_core/auth_routes.py`.
 | `POST auth/login` | Sign in with password (argon2id-hashed). `totp_code` (or a backup code) is required only after authenticator enrolment (`totp_enabled`). Issues a Practice JWT (`mode` `practice`). A fresh login opens Practice. When `migration_blocked` is `two_operators`, this returns HTTP 409 with message `FlintTrade couldn't finish updating.` and does not issue a token. |
 | `POST auth/totp/enable` | Confirm optional authenticator enrolment. Session-bound. Body `{ "totp_code" }`. Sets `totp_enabled`; later logins then require a TOTP or backup code. |
 | `POST auth/pin` | Quick Unlock with the 6-digit PIN. Requires an existing session JWT. Body `{ "pin" }`. Reopens the Mode already on that session and never changes it. Practice stays Practice. An Example (sample-data) session stays that session. A session that is already Live stays Live and keeps the authenticator enrolment check (403 `totp_required` until enrolled). Connected (read) is a broker status, not a session Mode. A successful unlock revokes the presented session and returns a new token. The previous token stops working. There is no `/auth/me`. |
-| `POST auth/live` | Explicit Live switch, and the only route that enters Live. Requires an existing session JWT. Body `{ "pin" }`. Requires authenticator enrolment and mints a Live JWT with `live_mode_unlocked=true`, after revoking the presented session. Refuses 403 `totp_required` until the authenticator is enabled. |
+| `POST auth/live` | Explicit Live switch, and the only route that enters Live. Requires an existing session JWT. Body `{ "pin" }`. Requires authenticator enrolment and mints a Live JWT with `live_mode_unlocked=true`, after revoking the presented session. Refuses 403 `totp_required` until the authenticator is enabled. Refuses 403 `mode_switch_screen_only` for the REST API key or in-process automation, before the PIN is read (see [Mode system](#5-mode-system)). |
 | `POST auth/pin/set` | Set or change the PIN (password re-confirm). Requires an existing session JWT. Does not change Mode. |
-| `POST auth/mode` | **Downgrade only** to `practice`. Requires an existing session JWT. A body of `{ "mode": "practice" }` issues a fresh JWT and revokes the old `jti`. Any other value, including `explore`, `live`, and a missing `mode`, returns HTTP 400 before the current session is revoked. The body is `{ "status": "error", "message": "Only a downgrade to practice is allowed here. Switch to Live via POST /v1/auth/live with PIN verification." }` with no `code`. Live is entered only through `POST /v1/auth/live`. |
+| `POST auth/mode` | **Downgrade only** to `practice`. Requires an existing session JWT. A body of `{ "mode": "practice" }` issues a fresh JWT and revokes the old `jti`. Any other value, including `explore`, `live`, and a missing `mode`, returns HTTP 400 before the current session is revoked. The body is `{ "status": "error", "message": "Only a downgrade to practice is allowed here. Switch to Live via POST /v1/auth/live with PIN verification." }` with no `code`. Live is entered only through `POST /v1/auth/live`. Refuses 403 `mode_switch_screen_only` for the REST API key or in-process automation, before anything is read or revoked. |
 | `POST auth/logout` | Revoke the current JWT by `jti`. Requires an existing session JWT. |
 | `POST auth/forgot-password` | JWT-token email reset. Body `{ "email" }`. Reads Flask-Mail `MAIL` from the Flask app config. A normal backend start never assigns `MAIL` (only tests inject it), so this returns 503 (`Email service not configured.`) on a stock process. SMTP/SES env vars do not enable this pair. Missing email → 400. When `MAIL` is injected and `email` is present, always returns 200 (`If the email is registered, a reset link has been sent.`) so the address is not enumerated. Rate-limited to 3 requests per hour per client. |
 | `POST auth/reset-password` | Consume a reset JWT from `forgot-password`. Body `{ "token", "new_password" }`. The token lasts 1 hour. Password minimum 8 characters. Missing fields or an invalid / expired token → 400. Rate-limited to 5 requests per minute per client. A stock backend never issues these tokens because `forgot-password` stays 503. |
@@ -795,6 +795,36 @@ verification.` Live is entered only through `POST /v1/auth/live`, with the
 enrolment that call refuses 403 with `code: "totp_required"`. Quick Unlock
 (`POST /v1/auth/pin`) reopens the Mode already on the session. Its body is
 `{ "pin" }`. It keeps that Mode.
+
+**The mode changes only from a screen.** `POST /v1/auth/mode` and
+`POST /v1/auth/live` are for a person at a FlintTrade screen with the full
+session they signed in with. Both refuse, first and with HTTP 403
+`mode_switch_screen_only` (`The mode can be changed only from the
+FlintTrade screen you signed in on. Nothing was changed.`), a request that
+carries the REST API key (`X-API-Key`, whatever its value) and a request
+built inside the engine for automation (a Practice agent's order context,
+an execution binding or a protection principal). The refusal comes before
+the body, the PIN or the session is read: nothing is revoked or minted and
+no PIN attempt is spent. Scripts, webhooks, strategies and AI agents can
+therefore never change a session's mode. The guard is
+`flinttrade_core.mode_switch_guard`.
+
+**A mode that cannot be read sends nothing.** On the order routes a missing
+or empty claim is HTTP 401, and a claim that is not one of the three (a
+different spelling, a number, a list or an object) is HTTP 400
+`Invalid mode`. Neither falls back to Practice or Live, and nothing reaches
+the sandbox or a broker.
+
+**The desk's Practice orders.** The native desk sends Practice orders to
+`POST /api/v1/orders/place`, the same route Live uses, with
+`X-FlintTrade-Mode: practice`. The route decides by the signed claim: a
+Practice session places the order in the sandbox, and any other session is
+refused by the mode header check before anything is placed. The body is the
+contract by FlintTrade's own symbol (`NIFTY29DEC26FUT`,
+`NIFTY22DEC2626000CE`), `exchange` `NFO`, `action`, `quantity` (lots times
+the lot), `lot_size`, `product` `MIS`, and either `order_type` `MARKET` with
+the live `price` and `price_basis` `ltp` (the future) or `order_type`
+`LIMIT` at the live `price` (an option). Prices are exact decimal text.
 
 Authoritative coverage: `packages/core/core/tests/test_order_routes.py` asserts
 Example-data rejection, Practice routing, and Live gate / fail-closed
@@ -1189,6 +1219,7 @@ Not every endpoint emits `code`:
 | `gtt_unsupported` | `"variety": "gtt"` (any case or separator spelling) on place, routed place, exit-all, or a bracket, HTTP 422. `message` is `Not placed. GTT orders aren't supported right now.` The refusal is before the decision model, SafetySystem, and any broker call. |
 | `practice_unsupported` | Practice JWT hit an executor-direct route with no sandbox parity — HTTP 403. |
 | `live_locked` | A `mode_guard` Live path requires `live_mode_unlocked=true`, issued by the Live switch `POST /v1/auth/live`. |
+| `mode_switch_screen_only` | `POST /v1/auth/mode` or `POST /v1/auth/live` from the REST API key or in-process automation — HTTP 403, before anything is read. The mode changes only from a screen. |
 | `exit_position_unreadable` | An exit ticket (`exit_only: true`) on `POST /api/v1/orders/place` or `POST /api/v1/orders/<broker>/place` when the open position cannot be read just before sending, in Practice or Live. HTTP 409. Body: `status: "error"`, `code: "exit_position_unreadable"`, `message` `Open position could not be read. Order not sent.` Nothing is sent. |
 | `order_rule_blocked` (HTTP 429) | A place, modify or cancel would exceed 10 orders per second per exchange, or a broker order budget. The body has the same fields as the HTTP 400 row. A Live refusal also includes `affected_item`. When the per-exchange cap is hit, on Practice and Live, `message` names the action: `Regulation · Not placed. Limit is 10 orders per second per exchange. Retry in 1 second.`, `Regulation · Not modified. Limit is 10 orders per second per exchange. Retry in 1 second.` or `Regulation · Not cancelled. Limit is 10 orders per second per exchange. Retry in 1 second.` The MCP order tools call the same `POST /api/v1/orders/place` endpoint and return that text. The cap is enforced by FlintTrade's order rate limiter, not by evaluating the row per order. A Live place or modify that would exceed Dhan's budget is checked in the broker router after the safety layers and before the adapter call: 10 orders per second, 250 per minute, 1,000 per hour, 7,000 per day, and 25 modifications per order. That `message` is `Dhan · Not placed. Limit is {limit} orders per {window}. Retry in {wait}.`, or `Dhan · Not modified. …` for a modify, where `{window}` is `second`, `minute`, `hour` or `day` and `{wait}` reads like `1 second` or `35 seconds`. A 26th change to one order is `Dhan · This order has been modified 25 times. Place a new order.` The rows are listed in [Broker and Exchange Order Rules](BROKER_AND_EXCHANGE_RULES.md). This is not the `Rate limit exceeded` row below: that is FlintTrade's own per-route HTTP backstop, with `retry_after_ms` and no `code`. |
 | HTTP 429, message `Rate limit exceeded` | FlintTrade `@rate_limit` on the order proxy. No `RATE_LIMIT_EXCEEDED` enum. |
