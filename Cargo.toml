@@ -18,6 +18,7 @@ publish = false
 flinttrade-core = { path = "crates/core" }
 flinttrade-backtest = { path = "crates/backtest" }
 flinttrade-view = { path = "crates/view" }
+flinttrade-feed = { path = "crates/feed" }
 flinttrade-automation = { path = "crates/automation" }
 # The Python extension needs only the SQLite stores: no DuckDB by default.
 flinttrade-store = { path = "crates/store", default-features = false }
@@ -39,6 +40,12 @@ implied-vol = { version = "=2.1.0", default-features = false }
 # TA-Lib, the reference the indicators are checked against, for
 # flinttrade-core's tests only.
 ta-lib = "=0.8.4"
+# flinttrade-feed and flinttrade-host: Upstox's official Rust SDK (library
+# `upstox_client`). The host runs its V3 market data streamer (authorize,
+# connect, subscription replay, reconnects) and flinttrade-feed decodes its
+# prost types. Default features: rustls with aws-lc-rs and webpki roots.
+upstox-rust = "=1.1.0"
+prost = "=0.14.6"
 # flinttrade-backtest only: parallel spread batches and its error type.
 rayon = "=1.12.0"
 thiserror = "=2.0.21"

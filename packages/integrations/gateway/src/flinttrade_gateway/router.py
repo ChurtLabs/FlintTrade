@@ -40,7 +40,7 @@ from flinttrade_engine.safety import (
     require_backend_write_proof,
 )
 
-from .brokers._base import ROUTER_TOKEN as _ROUTER_TOKEN, AdapterSessionView, BrokerAdapter
+from .brokers._base import ROUTER_TOKEN as _ROUTER_TOKEN, AdapterSessionView, BrokerAdapter, Session
 from .routing_config import RoutingConfig, RoutingHint
 
 logger = logging.getLogger("flinttrade.gateway.router")
@@ -1845,6 +1845,58 @@ class BrokerRouter:
         session = self._session_provider(request_ctx, adapter_id, account_id)
         await self._throttle(adapter_id, "data")
         return await self._adapters[adapter_id].quotes(session, symbols)
+
+    async def market_feed_session(
+        self,
+        request_ctx: RequestContext,
+        *,
+        adapter_id: str,
+        account_id: str,
+    ) -> Session:
+        """The account's broker session, for the engine host's market feed only.
+
+        The engine host (``flinttrade-host``) runs the broker's own market
+        data client and needs the account's access token to authorize it.
+        This hands the session over through the same per-account ACL gate
+        as every read; it calls nothing at the broker, so no throttle
+        applies. Only the private host route in
+        ``flinttrade_core.native_account_routes`` may call it, and the token
+        never goes further than the host's memory.
+
+        Raises:
+            UnsupportedCapabilityError: The adapter has no market feed.
+        """
+        adapter = self._adapters.get(adapter_id)
+        if not callable(getattr(adapter, "market_feed_authorize", None)):
+            raise UnsupportedCapabilityError(f"{adapter_id} has no market feed")
+        return self._session_provider(request_ctx, adapter_id, account_id)
+
+    async def market_feed_instruments(
+        self,
+        request_ctx: RequestContext,
+        *,
+        adapter_id: str,
+        account_id: str,
+        underlying: str,
+        today: Any,
+    ) -> dict[str, Any]:
+        """The instrument keys for one index's live prices, for one exact account (a read).
+
+        The same gate as :meth:`market_feed_session`: an adapter without
+        the verb is refused before any session lookup, then the per-account
+        ACL gate gives the session and the ``data`` throttle applies. Only
+        keys, strikes, kinds and expiries leave.
+
+        Raises:
+            UnsupportedCapabilityError: The adapter cannot list them.
+        """
+        adapter = self._adapters.get(adapter_id)
+        resolve = getattr(adapter, "feed_instruments", None)
+        if not callable(resolve):
+            raise UnsupportedCapabilityError(f"{adapter_id} cannot list feed instruments")
+        session = self._session_provider(request_ctx, adapter_id, account_id)
+        await self._throttle(adapter_id, "data")
+        return await resolve(session, underlying, today=today)
 
     def _verify_safety(
         self,

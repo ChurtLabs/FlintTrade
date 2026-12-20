@@ -27,16 +27,18 @@ from __future__ import annotations
 
 import concurrent.futures
 import functools
+import hmac
 import html
 import inspect
 import logging
 import math
+import os
 import queue
 import re
 import threading
 import time
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -2855,6 +2857,221 @@ def _submit_live_positions_mtm(
         )
     except Exception as exc:  # noqa: BLE001 - a live MTM failure must not create a raw exit path
         logger.error("Live position MTM submission failed closed (%s)", type(exc).__name__)
+
+
+# Brokers whose market feed the engine host runs.
+_FEED_BROKERS = frozenset({"upstox"})
+
+# The engine host's private link. flinttrade-host makes a random secret each
+# time it starts Flask, passes it in this variable, and sends it back in
+# HOST_LINK_HEADER on its own calls; its public proxy refuses the private
+# route and drops the header from every request it passes on.
+HOST_LINK_ENV = "FLINTTRADE_HOST_LINK_SECRET"
+HOST_LINK_HEADER = "X-FlintTrade-Host-Link"
+# A secret shorter than this is treated as none (the host sends 64 hex digits).
+_HOST_LINK_MIN = 32
+
+
+def take_host_link_secret() -> str:
+    """Takes the host link secret out of the environment; ``""`` when unset or short.
+
+    Removing it keeps it from every process this one starts later.
+    """
+    value = os.environ.pop(HOST_LINK_ENV, "").strip()
+    return value if len(value) >= _HOST_LINK_MIN else ""
+
+
+def _host_link_ok() -> bool:
+    """Whether the request carries the host link secret (compared in constant time)."""
+    expected = current_app.config.get("HOST_LINK_SECRET") or ""
+    presented = request.headers.get(HOST_LINK_HEADER, "")
+    if not isinstance(expected, str) or len(expected) < _HOST_LINK_MIN or not presented:
+        return False
+    return hmac.compare_digest(presented.encode("utf-8"), expected.encode("utf-8"))
+
+
+def _no_store(body: dict[str, Any], code: int) -> Any:
+    result = jsonify(body)
+    result.status_code = code
+    result.headers["Cache-Control"] = "no-store"
+    return result
+
+
+def _feed_read(adapter_id: str, account_id: str, verb: str, **kwargs: Any) -> tuple[Any, Any]:
+    """Runs one broker-router feed read for an operator session.
+
+    Returns ``(value, None)`` on success or ``(None, refusal)`` with the
+    fixed-code, no-store refusal response. The checks, in order: an operator
+    session (401 otherwise), ``admin.accounts.read`` (403), a valid selector
+    (400), an Upstox account (409 unsupported), a router with the verb, the
+    account's ACL (403) and a live session (409 unavailable). A broker error
+    is never echoed.
+    """
+    import asyncio  # noqa: PLC0415
+
+    from flinttrade_engine.request_context import RequestContext  # noqa: PLC0415
+
+    from .account_mutation_contracts import RegistrySessionUnavailable  # noqa: PLC0415
+    from .auth_routes import decode_token, require_operator_session, verify_operator_session_token  # noqa: PLC0415
+    from .auth_scopes import _session_token  # noqa: PLC0415
+    from .exceptions import SafetyBypassError  # noqa: PLC0415
+
+    auth_error = require_operator_session()
+    if auth_error is not None:
+        body, code = auth_error
+        body.status_code = code
+        body.headers["Cache-Control"] = "no-store"
+        return None, body
+    token = _session_token() or ""
+    try:
+        verified = verify_operator_session_token(token)
+        payload = decode_token(token)
+    except Exception:  # noqa: BLE001 - any failed check is the same refusal
+        return None, _no_store({"error": "account_read_unauthorised"}, 403)
+    if "admin.accounts.read" not in verified.scopes:
+        return None, _no_store({"error": "account_read_unauthorised"}, 403)
+    try:
+        selector = broker_selector_from_path(adapter_id, account_id)
+    except BrokerSelectorValidationError:
+        return None, _no_store({"error": "account_read_invalid"}, 400)
+    if selector.adapter_id not in _FEED_BROKERS:
+        return None, _no_store({"error": "account_read_unsupported"}, 409)
+    router = current_app.config.get("BROKER_ROUTER")
+    read = getattr(router, verb, None)
+    if not callable(read):
+        return None, _no_store({"error": "account_read_unavailable"}, 409)
+    request_ctx = RequestContext(
+        payload["jti"],
+        "human",
+        payload["sub"],
+        payload["mode"],
+        selector=f"{selector.adapter_id}:{selector.account_id}",
+    )
+    try:
+        value = asyncio.run(
+            read(request_ctx, adapter_id=selector.adapter_id, account_id=selector.account_id, **kwargs)
+        )
+    except SafetyBypassError:
+        return None, _no_store({"error": "account_read_unauthorised"}, 403)
+    except RegistrySessionUnavailable:
+        return None, _no_store({"error": "account_read_unavailable"}, 409)
+    except Exception:  # noqa: BLE001 - never echo a broker error, which may quote the request
+        logger.warning(
+            "Feed read %s failed for %s", verb, selector_ref(selector.adapter_id, selector.account_id)
+        )
+        return None, _no_store({"error": "account_read_unavailable"}, 409)
+    return value, None
+
+
+@native_accounts_bp.route("/accounts/<adapter_id>/<account_id>/host-feed-session", methods=["GET"])
+def native_host_feed_session(adapter_id: str, account_id: str) -> Any:
+    """The account's access token, for the engine host's market feed only.
+
+    Private to ``flinttrade-host``: without the host link secret in
+    ``X-FlintTrade-Host-Link`` (compared in constant time) the answer is a
+    plain 404, as for a route that does not exist, and the host's public
+    proxy refuses this path from any client. The host forwards the desk's
+    own operator session, so the same checks as every feed read follow: a
+    session (401), ``admin.accounts.read`` (403), a valid selector (400),
+    an Upstox account (409 unsupported), the account's ACL (403) and a live,
+    unexpired broker session (409 ``account_read_unavailable``: sign in
+    again). The answer, never cached, is the access token and when it
+    expires; nothing here logs it.
+    """
+    if not _host_link_ok():
+        return _no_store({"status": "error", "message": "Not found"}, 404)
+    session, refusal = _feed_read(adapter_id, account_id, "market_feed_session")
+    if refusal is not None:
+        return refusal
+    token = getattr(session, "access_token", None)
+    expires_at = getattr(session, "expires_at", None)
+    if (
+        type(token) is not str
+        or not token
+        or isinstance(expires_at, bool)
+        or not isinstance(expires_at, (int, float))
+        or not math.isfinite(expires_at)
+        or expires_at <= time.time()
+    ):
+        return _no_store({"error": "account_read_unavailable"}, 409)
+    return _no_store({"status": "ok", "data": {"access_token": token, "expires_at": int(expires_at)}}, 200)
+
+
+# The indices the desk can ask instrument keys for, by FlintTrade's name.
+_FEED_UNDERLYINGS = frozenset({"NIFTY"})
+_FEED_KEY = re.compile(r"^NSE_(?:FO|INDEX)\|[^|\s][^|]{0,63}$")
+
+
+def _feed_instruments_body(value: Any, underlying: str) -> dict[str, Any] | None:
+    """The adapter's answer, checked field by field and rebuilt; ``None`` when off."""
+    try:
+        index_key = value["index"]["instrument_key"]
+        future = value["future"]
+        options = value["options"]
+        rows = options["contracts"]
+        if (
+            value.get("underlying") != underlying
+            or not isinstance(index_key, str)
+            or not index_key.startswith("NSE_INDEX|")
+            or not _FEED_KEY.match(index_key)
+            or not isinstance(future["instrument_key"], str)
+            or not future["instrument_key"].startswith("NSE_FO|")
+            or not _FEED_KEY.match(future["instrument_key"])
+            or not isinstance(rows, list)
+            or not rows
+            or len(rows) > 2_000
+        ):
+            return None
+        future_expiry = date.fromisoformat(future["expiry"]).isoformat()
+        option_expiry = date.fromisoformat(options["expiry"]).isoformat()
+        contracts = []
+        for row in rows:
+            strike, kind, key = row["strike"], row["kind"], row["instrument_key"]
+            if (
+                not isinstance(strike, str)
+                or not strike.isdigit()
+                or kind not in {"CE", "PE"}
+                or not isinstance(key, str)
+                or not key.startswith("NSE_FO|")
+                or not _FEED_KEY.match(key)
+            ):
+                return None
+            contracts.append({"strike": strike, "kind": kind, "instrument_key": key})
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
+    return {
+        "underlying": underlying,
+        "index": {"instrument_key": index_key},
+        "future": {"instrument_key": future["instrument_key"], "expiry": future_expiry},
+        "options": {"expiry": option_expiry, "contracts": contracts},
+    }
+
+
+@native_accounts_bp.route("/accounts/<adapter_id>/<account_id>/feed-instruments", methods=["GET"])
+def native_feed_instruments(adapter_id: str, account_id: str) -> Any:
+    """The Upstox instrument keys for one index's live prices (a read).
+
+    ``?underlying=NIFTY`` (the default and, for now, the only one). The same
+    checks as ``host-feed-session`` after its host link. The answer names the index's key, the
+    nearest future's key and expiry, and the nearest option expiry with each
+    strike's call and put key, resolved by the Upstox adapter from its
+    option contracts and its instrument search on the account's own
+    session. Never a credential; never cached. ``400 account_read_invalid``
+    for another underlying.
+    """
+    underlying = str(request.args.get("underlying") or "NIFTY").strip().upper()
+    if underlying not in _FEED_UNDERLYINGS:
+        return _no_store({"error": "account_read_invalid"}, 400)
+    today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    value, refusal = _feed_read(
+        adapter_id, account_id, "market_feed_instruments", underlying=underlying, today=today
+    )
+    if refusal is not None:
+        return refusal
+    body = _feed_instruments_body(value, underlying)
+    if body is None:
+        return _no_store({"error": "account_read_unavailable"}, 409)
+    return _no_store({"status": "ok", "data": body}, 200)
 
 
 @native_accounts_bp.route("/accounts/<adapter_id>/<account_id>/<kind>", methods=["GET"])

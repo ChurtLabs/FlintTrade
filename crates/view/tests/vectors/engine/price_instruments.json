@@ -1,0 +1,41 @@
+{
+  "body": {
+    "data": {
+      "future": {
+        "expiry": "2026-12-29",
+        "instrument": "NFO:49229"
+      },
+      "index": {
+        "instrument": "NSE_INDEX:Nifty 50"
+      },
+      "options": {
+        "contracts": [
+          {
+            "instrument": "NFO:50110",
+            "kind": "CE",
+            "strike": "25950"
+          },
+          {
+            "instrument": "NFO:50111",
+            "kind": "PE",
+            "strike": "25950"
+          },
+          {
+            "instrument": "NFO:50112",
+            "kind": "CE",
+            "strike": "26000"
+          },
+          {
+            "instrument": "NFO:50113",
+            "kind": "PE",
+            "strike": "26000"
+          }
+        ],
+        "expiry": "2026-12-22"
+      },
+      "underlying": "NIFTY"
+    },
+    "status": "ok"
+  },
+  "status": 200
+}

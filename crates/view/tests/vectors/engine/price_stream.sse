@@ -1,0 +1,21 @@
+event: status
+data: {"type":"status","state":"connecting"}
+
+event: status
+data: {"type":"status","state":"connected"}
+
+event: quote
+data: {"type":"quote","instrument":"NFO:35000","detail":"depth","snapshot":true,"last_price":"245.35","last_quantity":50,"last_traded_at":"2026-12-18T10:30:12.345+05:30","previous_close":"230.00","volume":1234500,"open_interest":3456750,"greeks":{"iv":14.25,"delta":0.52,"gamma":0.0012,"theta":-11.4,"vega":18.7},"depth":[{"bid_price":"245.30","bid_quantity":1500,"ask_price":"245.40","ask_quantity":900},{"bid_quantity":0,"ask_price":"245.60","ask_quantity":150}]}
+
+event: quote
+data: {"type":"quote","instrument":"NFO:35000","detail":"last","snapshot":false,"last_price":"246.00","last_quantity":75,"last_traded_at":"2026-12-18T10:30:12.345+05:30","previous_close":"99.50"}
+
+event: market
+data: {"type":"market","exchange":"NFO","phase":"open"}
+
+event: status
+data: {"type":"status","state":"reconnecting","attempt":1}
+
+event: status
+data: {"type":"status","state":"stopped","reason":"sign_in_needed"}
+

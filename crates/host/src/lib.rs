@@ -9,8 +9,16 @@
 //!
 //! It listens on loopback only: Flask trusts loopback callers, and behind the
 //! host every caller arrives from loopback.
+//!
+//! It also runs the engine's live prices ([`prices`]): the broker's own
+//! market data client, with the account's access token taken from Flask
+//! over a private link ([`link`]) and never passed on, streamed to the desk
+//! as FlintTrade's common price model. The public proxy refuses the private
+//! link's route and drops its header from every request it passes on.
 
 pub mod child;
+pub mod link;
+pub mod prices;
 pub mod proxy;
 pub mod terminal;
 
@@ -27,6 +35,8 @@ use hyper_util::rt::TokioIo;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
+use crate::link::{LINK_HEADER, is_private_path};
+use crate::prices::PriceService;
 use crate::proxy::{Body, Upstream};
 use crate::terminal::{Route, Terminal};
 
@@ -35,6 +45,7 @@ use crate::terminal::{Route, Terminal};
 pub struct Host {
     terminal: Option<Arc<Terminal>>,
     upstream: Upstream,
+    prices: Option<Arc<PriceService>>,
 }
 
 impl Host {
@@ -43,11 +54,36 @@ impl Host {
         Self {
             terminal: terminal.map(Arc::new),
             upstream: Upstream::new(upstream),
+            prices: None,
         }
     }
 
+    /// Serves the live price routes from `prices` too.
+    #[must_use]
+    pub fn with_prices(mut self, prices: Arc<PriceService>) -> Self {
+        self.prices = Some(prices);
+        self
+    }
+
     /// Answers one request.
-    pub async fn handle(&self, request: Request<Incoming>) -> Response<Body> {
+    pub async fn handle(&self, mut request: Request<Incoming>) -> Response<Body> {
+        // Flask's private link is the host's own: never from a client.
+        if is_private_path(request.uri().path()) {
+            return proxy::json_error(http::StatusCode::NOT_FOUND, "Not found");
+        }
+        request.headers_mut().remove(LINK_HEADER);
+        if let Some(prices) = &self.prices
+            && PriceService::serves(request.uri().path())
+        {
+            return prices
+                .handle(
+                    request.method(),
+                    request.uri().path(),
+                    request.uri().query(),
+                    request.headers(),
+                )
+                .await;
+        }
         let route = self.terminal.as_ref().map_or(Route::Pass, |terminal| {
             terminal.route(request.method(), request.uri().path())
         });

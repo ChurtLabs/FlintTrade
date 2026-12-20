@@ -4298,9 +4298,12 @@ def create_flask_app(
     app.config["BROKER_MGMT_WRITE_GUARD"] = require_operator_session
 
     # Native broker account capture + activation (Phase 1 G4) — /api/v1/native/*
-    from .native_account_routes import native_accounts_bp  # noqa: PLC0415
+    from .native_account_routes import native_accounts_bp, take_host_link_secret  # noqa: PLC0415
 
     app.register_blueprint(native_accounts_bp)
+    # The engine host's private link (flinttrade-host sets it when it starts
+    # this process); taken out of the environment so no child inherits it.
+    app.config["HOST_LINK_SECRET"] = take_host_link_secret()
 
     # Daily broker session refresh (Phase 1 G5) — rotator + 08:05 IST jobs +
     # /admin/credentials/rotation/* admin routes. The scheduler is created
