@@ -1013,3 +1013,56 @@ fn check_vector(name: &str, text: &str) {
         "{name} changed; record it again if meant"
     );
 }
+
+#[tokio::test]
+async fn a_stream_too_slow_for_a_status_is_dropped_and_its_instruments_with_it() {
+    use flinttrade_feed::model::{Detail, InstrumentId};
+    use flinttrade_host::prices::hub::Hub;
+
+    let connector = Arc::new(FakeConnector::default());
+    let clock = Arc::new(FakeClock(Mutex::new(trading())));
+    let hub = Hub::new(
+        Arc::clone(&connector) as Arc<dyn FeedConnector>,
+        Arc::clone(&clock) as Arc<dyn Clock>,
+        HubConfig {
+            retry_after: Duration::from_secs(30),
+            listener_buffer: 1,
+            longest_wait: Duration::from_secs(3600),
+        },
+    );
+    let credential = || FeedCredential {
+        token: AccessToken::new(TOKEN),
+        expires_at: 4_102_444_800,
+    };
+    let wants =
+        |id: &str| BTreeMap::from([(id.parse::<InstrumentId>().expect("an id"), Detail::Last)]);
+
+    // Each stream's one slot takes "connecting" and is never read.
+    let slow = hub
+        .attach(wants("NFO:35000"), credential())
+        .expect("attached");
+    let mut other = hub
+        .attach(wants("NFO:35001"), credential())
+        .expect("attached");
+    assert_eq!(connector.opens(), 1);
+    let _ = other.messages.recv().await.expect("connecting");
+
+    // "Connected" finds the first stream full: it ends, and the connection
+    // holds only what the second wants.
+    connector.connect();
+    settle().await;
+    assert_eq!(hub.streams(), 1);
+    assert_eq!(
+        connector.held().keys().cloned().collect::<Vec<_>>(),
+        vec!["NSE_FO|35001".to_owned()]
+    );
+
+    // "Reconnecting" finds the second full too: with no stream left the
+    // connection closes and the hub forgets its status.
+    connector.send(SourceEvent::Reconnecting { attempt: 1 });
+    settle().await;
+    assert_eq!(hub.streams(), 0);
+    assert!(connector.last().2.lock().expect("wire").closed);
+    assert!(hub.status().is_none());
+    drop((slow, other));
+}

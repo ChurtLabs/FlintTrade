@@ -283,7 +283,9 @@ impl Hub {
                 state.retry_at = None;
                 let mut closed = status(FeedState::Stopped, Some(StopReason::MarketClosed));
                 closed.next_open = opens;
-                set_status(state, closed);
+                if set_status(state, closed) {
+                    return self.reconcile_locked(state);
+                }
                 self.wake_at(state, opens);
                 return;
             }
@@ -296,10 +298,12 @@ impl Hub {
         });
         let Some(token) = usable.map(|credential| credential.token.clone()) else {
             close(state);
-            set_status(
+            if set_status(
                 state,
                 status(FeedState::Stopped, Some(StopReason::SignInNeeded)),
-            );
+            ) {
+                return self.reconcile_locked(state);
+            }
             self.wake_at(state, Some(closes));
             return;
         };
@@ -314,7 +318,9 @@ impl Hub {
             let sink = EventSink::new(state.generation, self.events.clone());
             state.conn = Some(self.connector.open(&token, sink));
             state.connected = false;
-            set_status(state, status(FeedState::Connecting, None));
+            if set_status(state, status(FeedState::Connecting, None)) {
+                return self.reconcile_locked(state);
+            }
         } else if state.connected {
             subscribe(state, &union);
         }
@@ -332,9 +338,12 @@ impl Hub {
             SourceEvent::Open => {
                 state.connected = true;
                 state.retry_at = None;
-                set_status(&mut state, status(FeedState::Connected, None));
-                let union = union(&state.listeners);
-                subscribe(&mut state, &union);
+                if set_status(&mut state, status(FeedState::Connected, None)) {
+                    self.reconcile_locked(&mut state);
+                } else {
+                    let union = union(&state.listeners);
+                    subscribe(&mut state, &union);
+                }
             }
             SourceEvent::Message(response) => {
                 let Some(frame) = decode_response(&response, &self.ticks) else {
@@ -369,15 +378,19 @@ impl Hub {
                 state.connected = false;
                 let mut again = status(FeedState::Reconnecting, None);
                 again.attempt = Some(attempt);
-                set_status(&mut state, again);
+                if set_status(&mut state, again) {
+                    self.reconcile_locked(&mut state);
+                }
             }
             SourceEvent::Rejected => {
                 close(&mut state);
                 state.refused = state.credential.take().map(|credential| credential.token);
-                set_status(
+                if set_status(
                     &mut state,
                     status(FeedState::Stopped, Some(StopReason::SignInNeeded)),
-                );
+                ) {
+                    self.reconcile_locked(&mut state);
+                }
             }
             SourceEvent::Stopped => {
                 close(&mut state);
@@ -385,11 +398,14 @@ impl Hub {
                     self.clock.now().as_offset() + self.config.retry_after,
                 );
                 state.retry_at = Some(retry_at);
-                set_status(
+                if set_status(
                     &mut state,
                     status(FeedState::Stopped, Some(StopReason::Unavailable)),
-                );
-                self.wake_at(&mut state, Some(retry_at));
+                ) {
+                    self.reconcile_locked(&mut state);
+                } else {
+                    self.wake_at(&mut state, Some(retry_at));
+                }
             }
         }
     }
@@ -472,17 +488,21 @@ fn close(state: &mut State) {
     state.generation += 1;
 }
 
-fn set_status(state: &mut State, next: FeedStatus) {
+/// Tells every stream `next`. A stream too slow to take it ends (its desk
+/// opens it again); gives whether one did, so the caller looks again at what
+/// the streams left still want.
+#[must_use]
+fn set_status(state: &mut State, next: FeedStatus) -> bool {
     if state.status.as_ref() == Some(&next) {
-        return;
+        return false;
     }
     let event = wire::status(&next);
     state.status = Some(next);
-    // A stream too slow to take its status ends; its desk opens it again.
     let slow = broadcast(state, &event);
-    for id in slow {
-        state.listeners.remove(&id);
+    for id in &slow {
+        state.listeners.remove(id);
     }
+    !slow.is_empty()
 }
 
 /// Sends `event` to every stream; gives the ids of those that could not take it.
