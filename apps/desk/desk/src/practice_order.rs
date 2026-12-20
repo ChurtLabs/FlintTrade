@@ -204,20 +204,20 @@ pub fn read_answer(status: u16, body: &[u8]) -> Option<Answer> {
     Some(match refusal {
         // The engine says it cannot tell either.
         Some(r) if r.order_outcome.as_deref() == Some("unknown") => Answer::Unknown,
-        // A refusal the engine wrote before placing anything.
-        Some(r) if (400..500).contains(&status) || matches!(status, 502 | 503) => {
-            if r.status == "error" && !r.message.trim().is_empty() {
-                Answer::Refused(plain(&r.message))
-            } else if matches!(status, 502 | 503) {
-                Answer::Refused(String::new())
-            } else {
-                Answer::Unknown
-            }
+        // A refusal the engine wrote before placing anything: a 4xx, or its
+        // 503 for a broker that is not connected, in its own words.
+        Some(r)
+            if ((400..500).contains(&status) || status == 503)
+                && r.status == "error"
+                && !r.message.trim().is_empty() =>
+        {
+            Answer::Refused(plain(&r.message))
         }
-        // The engine behind the host is not running: nothing was placed.
-        None if matches!(status, 502 | 503) => Answer::Refused(String::new()),
-        // Anything else, a 500 or a gateway timeout included, may have been
-        // placed.
+        // Anything else may have been placed: a 500, a gateway timeout, a
+        // 503 without the engine's words, and every 502. The host answers
+        // 502 when the engine's answer does not reach it, which can be after
+        // the engine took the order, and the engine's own 502 is a broker
+        // fault that can come after placing.
         _ => Answer::Unknown,
     })
 }
@@ -342,11 +342,18 @@ mod tests {
         }
         // The session ended: nothing placed, and the desk signs out.
         assert_eq!(read_answer(401, refused), None);
-        // The engine is down behind the host: nothing placed.
+        // A 502 may come after the engine took the order: the host's own
+        // (its answer lost on the way back) and the engine's (a broker
+        // fault) alike. So may a 503 without the engine's words.
+        let host = br#"{"message":"Backend unavailable","status":"error"}"#;
+        assert_eq!(read_answer(502, host), Some(Answer::Unknown));
+        assert_eq!(read_answer(502, refused), Some(Answer::Unknown));
+        assert_eq!(read_answer(502, b"Bad Gateway"), Some(Answer::Unknown));
         assert_eq!(
-            read_answer(502, b"Bad Gateway"),
-            Some(Answer::Refused(String::new()))
+            read_answer(503, b"Service Unavailable"),
+            Some(Answer::Unknown)
         );
+        assert_eq!(read_answer(503, b"{}"), Some(Answer::Unknown));
         // The engine says the outcome is unknown, or it broke, or the host
         // gave up waiting: unknown.
         let unknown = br#"{"status": "error", "order_outcome": "unknown", "message": "x"}"#;

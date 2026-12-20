@@ -7,11 +7,11 @@
 
 use flinttrade_view::{
     en_in,
-    words::{self, desk, top_bar},
+    words::{self, desk, practice as practice_words, top_bar},
 };
 use time::Date;
 
-use crate::order_gate::{Entry, Source};
+use crate::order_gate::{Entry, Outcome, Source};
 
 /// One order.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,6 +26,11 @@ pub struct Row {
     pub side: String,
     /// Lots asked for.
     pub lots: String,
+    /// What became of it, in a word or two: refused, sent, filled,
+    /// resting or not known.
+    pub outcome: &'static str,
+    /// How the outcome is coloured.
+    pub tone: Tone,
     /// What became of it: the gate's refusal or the engine's answer.
     pub reason: String,
     /// A button or a hotkey.
@@ -46,6 +51,35 @@ fn source(source: Source) -> &'static str {
     }
 }
 
+/// How an outcome is coloured in the journal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    /// Refused, by the gate or the engine: nothing was placed.
+    Refused,
+    /// Placed and filled.
+    Filled,
+    /// Sent, resting or not known: still open, or to be checked.
+    Open,
+}
+
+fn outcome_word(outcome: &Outcome) -> &'static str {
+    match outcome {
+        Outcome::Refused(_) | Outcome::EngineRefused(_) => desk::REFUSED,
+        Outcome::Sent => practice_words::OUTCOME_SENT,
+        Outcome::Filled { .. } => practice_words::OUTCOME_FILLED,
+        Outcome::Resting { .. } => practice_words::OUTCOME_RESTING,
+        Outcome::Unknown => practice_words::OUTCOME_UNKNOWN,
+    }
+}
+
+fn tone(outcome: &Outcome) -> Tone {
+    match outcome {
+        Outcome::Refused(_) | Outcome::EngineRefused(_) => Tone::Refused,
+        Outcome::Filled { .. } => Tone::Filled,
+        Outcome::Sent | Outcome::Resting { .. } | Outcome::Unknown => Tone::Open,
+    }
+}
+
 fn row(e: &Entry) -> Row {
     Row {
         time: en_in::time(e.placed.time()),
@@ -53,6 +87,8 @@ fn row(e: &Entry) -> Row {
         symbol: e.instrument.symbol(),
         side: words::side(e.side).to_owned(),
         lots: en_in::quantity(i64::from(e.lots)),
+        outcome: outcome_word(&e.outcome),
+        tone: tone(&e.outcome),
         reason: e.outcome.words(),
         source: source(e.source),
     }
@@ -182,8 +218,12 @@ mod tests {
         // Newest first: one sent and waiting, one the engine filled.
         assert_eq!(view.rows[0].time, "11:41:00");
         assert_eq!(view.rows[0].reason, practice_words::STATUS_SENT);
+        assert_eq!(view.rows[0].outcome, practice_words::OUTCOME_SENT);
+        assert_eq!(view.rows[0].tone, Tone::Open);
         assert_eq!(view.rows[0].lots, "2");
         assert_eq!(view.rows[1].reason, practice_words::STATUS_FILLED);
+        assert_eq!(view.rows[1].outcome, practice_words::OUTCOME_FILLED);
+        assert_eq!(view.rows[1].tone, Tone::Filled);
         let view = OrdersView {
             rows: view.rows[2..].to_vec(),
         };
@@ -201,6 +241,8 @@ mod tests {
             ("SELL", "900")
         );
         assert_eq!(refused.reason, desk::REFUSED_LOTS);
+        assert_eq!(refused.outcome, desk::REFUSED);
+        assert_eq!(refused.tone, Tone::Refused);
         // With no mode, the hotkey's order says where it came from and why.
         let first = &view.rows[2];
         assert_eq!(first.time, "10:02:05");

@@ -22,7 +22,7 @@ use gpui_kit::*;
 use serde_json::Value;
 
 use super::WidgetHandles;
-use crate::orders_view::{self, OrdersView};
+use crate::orders_view::{self, OrdersView, Tone};
 
 /// The name the layout knows this panel by.
 pub const NAME: &str = "Orders";
@@ -167,7 +167,15 @@ impl OrdersPanel {
                         v_flex()
                             .w(px(180.))
                             .flex_none()
-                            .child(div().text_color(colours.down).child(desk::REFUSED))
+                            .child(
+                                div()
+                                    .text_color(match r.tone {
+                                        Tone::Refused => colours.down,
+                                        Tone::Filled => colours.up,
+                                        Tone::Open => theme.foreground,
+                                    })
+                                    .child(r.outcome),
+                            )
                             .child(
                                 div()
                                     .text_xs()

@@ -3404,6 +3404,15 @@ pub mod practice {
     pub const UNKNOWN: &str =
         "No clear answer from the engine. Check Practice orders before trying again.";
 
+    /// The Orders widget's heading for an order sent and not yet answered.
+    pub const OUTCOME_SENT: &str = "Sent";
+    /// The Orders widget's heading for an order the engine filled.
+    pub const OUTCOME_FILLED: &str = "Filled";
+    /// The Orders widget's heading for an order resting at its limit.
+    pub const OUTCOME_RESTING: &str = "Resting";
+    /// The Orders widget's heading when the engine's answer is not known.
+    pub const OUTCOME_UNKNOWN: &str = "Not known";
+
     /// The Orders widget's status for an order sent and not yet answered.
     pub const STATUS_SENT: &str = "Sent, waiting for the engine";
     /// The Orders widget's status for an order the engine filled.
