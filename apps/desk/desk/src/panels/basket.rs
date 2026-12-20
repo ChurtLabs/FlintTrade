@@ -7,8 +7,8 @@
 //! each to [`order_gate::submit`], in order, stopping at the first the gate
 //! refuses. The gate sends no order yet, so it refuses the first leg and
 //! nothing is sent. Nothing else here places an order. The net premium
-//! needs market prices, and the desk has no broker price feed yet, so the
-//! widget shows its empty state until the market has prices.
+//! needs market prices, and the widget does not read the live prices yet,
+//! so it shows its empty state outside the tests.
 
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::Side;

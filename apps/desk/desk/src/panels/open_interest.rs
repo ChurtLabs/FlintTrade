@@ -6,8 +6,8 @@
 //! this only draws. There is one underlying, so the widget reads the same
 //! on every link colour; its colour is kept for when there are more. When
 //! the open interest's unit is not known, GEX, the flip and max pain say so
-//! instead of guessing. The desk has no broker price feed yet, so the
-//! widget shows its empty state until the market has prices.
+//! instead of guessing. The widget does not read the live prices
+//! yet, so it shows its empty state outside the tests.
 
 use std::rc::Rc;
 

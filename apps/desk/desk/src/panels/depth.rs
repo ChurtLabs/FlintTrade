@@ -5,9 +5,9 @@
 //!
 //! Like the chart, a depth widget on a link colour shows what that colour
 //! follows, and one that is not linked keeps its own pick. Nothing here
-//! places an order. The desk has no broker price feed yet, so the widget
-//! shows its empty state until the market has prices; only the test market
-//! builds a book ([`crate::depth`]).
+//! places an order. The widget does not read the live prices yet, so it
+//! shows its empty state; only the test market builds a book
+//! ([`crate::depth`]).
 
 use flinttrade_core::codes::OptionKind;
 use flinttrade_ui::widgets::numbers_family;

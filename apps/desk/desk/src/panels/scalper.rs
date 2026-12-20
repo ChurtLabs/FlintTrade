@@ -7,9 +7,8 @@
 //! in Settings, Shift with an arrow key buys or sells while the widget has
 //! focus. Every order, from a button or a key, goes through the desk's one
 //! order function ([`order_gate::submit`]), which sends nothing yet: there
-//! is no broker order path in the desk. The desk has no broker price feed
-//! yet either, so the widget shows its empty state until the market has
-//! prices.
+//! is no broker order path in the desk. The widget does not read the live
+//! prices yet either, so it shows its empty state outside the tests.
 
 use flinttrade_core::{
     Decimal,

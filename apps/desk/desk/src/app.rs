@@ -1,8 +1,8 @@
 //! The desk as one running app: what lives as long as the process, not as
 //! long as a window.
 //!
-//! [`Desk`] holds the market (empty: the desk has no broker price feed
-//! yet), the order journal, the link colours, the look, the PIN lock, the
+//! [`Desk`] holds the market (live Upstox prices for the chart and the
+//! watchlists in Practice, see [`crate::live`]), the order journal, the link colours, the look, the PIN lock, the
 //! settings, the sounds, the notice history and the tray. It also watches
 //! the saved scans and says when a symbol starts to match one, once a
 //! market is there to scan. The main window ([`Workspace`]) and the
@@ -35,8 +35,9 @@ use crate::{
     engine::EngineLink,
     evaluation_window::EvaluationView,
     gpu::GpuCheck,
-    instrument::{LinkBus, Links},
+    instrument::{Charted, LinkBus, Links},
     journal_window::JournalView,
+    live::LiveFeed,
     lock::{DeskLock, Guard, IDLE_CHECK},
     logbook,
     look::{self, Appearance},
@@ -97,8 +98,12 @@ pub const fn on_close(tray: bool, shown: bool, to_tray: bool) -> OnClose {
 pub struct Desk {
     /// The command line.
     pub options: Options,
-    /// The market. Empty: the desk has no broker price feed yet.
+    /// The market: live prices from Upstox in Practice, for the chart and
+    /// the watchlists.
     pub market: Entity<Market>,
+    /// The Upstox price feed, kept alive here: it follows Practice and the
+    /// engine session by itself.
+    _live: Entity<LiveFeed>,
     /// The order journal and the kill switch and breaker.
     pub account: Entity<Account>,
     /// The watchlists and saved scans, kept in their own file beside the
@@ -256,6 +261,7 @@ impl Desk {
         let basket = cx.new(|_| BasketStore::default());
         let links = cx.new(|_| LinkBus {
             links: Links::default(),
+            charted: Charted::default(),
         });
         let look = settings::read_look(&options.layout);
         let prefs = settings::read_prefs(&options.layout);
@@ -270,6 +276,16 @@ impl Desk {
         let practice = {
             let engine = engine.clone();
             cx.new(|cx| PracticeDesk::new(engine, cx))
+        };
+        let live = {
+            let (practice, engine, market, watch, links) = (
+                practice.clone(),
+                engine.clone(),
+                market.clone(),
+                watch.clone(),
+                links.clone(),
+            );
+            cx.new(|cx| LiveFeed::new(practice, engine, market, watch, links, cx))
         };
         let stats = cx.new(|_| FrameStats::new(None));
         let save = cx.new(|_| SaveRequest);
@@ -400,6 +416,7 @@ impl Desk {
             settings_section: Section::FIRST,
             engine,
             practice,
+            _live: live,
             studio,
             assistant,
             training,

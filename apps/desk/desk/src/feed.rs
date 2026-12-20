@@ -1,9 +1,10 @@
 //! The market model the desk's market widgets read, and the test data that
 //! fills it.
 //!
-//! No broker price feed exists yet, so nothing in the shipped desk builds a
-//! [`Feed`]: the desk's [`crate::market::Market`] holds none, and every
-//! market widget shows its empty state. Only the tests build one, with
+//! Nothing in the shipped desk builds a [`Feed`]: the desk's
+//! [`crate::market::Market`] holds none, its live prices come from the
+//! engine's price stream ([`crate::live`]), and the widgets that read only this model show their
+//! empty state. Only the tests build one, with
 //! [`Feed::test_market`]: test data, never shown to anyone.
 //!
 //! The test market: a seeded random walk drives a NIFTY-like future. One
@@ -18,10 +19,7 @@
 // Only the tests build a market, so outside them its parts are never used.
 #![cfg_attr(
     not(test),
-    allow(
-        dead_code,
-        reason = "only the tests build a market until a price feed exists"
-    )
+    allow(dead_code, reason = "only the tests build the test market")
 )]
 
 use std::collections::VecDeque;

@@ -21,6 +21,9 @@ pub enum Feed {
     Live,
     /// A broker feed is connected but quiet past the staleness limit.
     Stale,
+    /// The market is closed: the last prices are kept and shown, and the
+    /// feed waits for the next session.
+    Closed,
 }
 
 /// The top bar: the Mode chip, the Live lock, the feed and the clock.
@@ -73,6 +76,7 @@ impl TopBar {
                 Feed::NotConnected => words::top_bar::FEED_NONE,
                 Feed::Live => words::top_bar::FEED_LIVE,
                 Feed::Stale => words::top_bar::FEED_STALE,
+                Feed::Closed => words::top_bar::FEED_CLOSED,
             }
             .to_owned(),
             clock: en_in::clock(now),

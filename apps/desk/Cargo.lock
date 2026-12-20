@@ -1800,6 +1800,7 @@ version = "0.0.0"
 dependencies = [
  "async-channel",
  "flinttrade-core",
+ "flinttrade-feed",
  "flinttrade-screens",
  "flinttrade-store",
  "flinttrade-studio",
@@ -1823,6 +1824,18 @@ dependencies = [
  "tray-icon",
  "zbus 5.19.0",
  "zeroize",
+]
+
+[[package]]
+name = "flinttrade-feed"
+version = "0.0.0"
+dependencies = [
+ "flinttrade-core",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "time",
 ]
 
 [[package]]

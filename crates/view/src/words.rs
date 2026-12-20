@@ -252,11 +252,44 @@ pub mod top_bar {
     pub const FEED_STALE: &str = "Prices stale";
     /// No broker feed is connected.
     pub const FEED_NONE: &str = "No prices";
+    /// The market is closed: the last prices stay on the desk.
+    pub const FEED_CLOSED: &str = "Last prices";
     /// The Mode chip's word while no mode is in effect.
     pub const NO_MODE: &str = "No mode";
     /// The Mode chip's tooltip while no mode is in effect.
     pub const NO_MODE_DETAIL: &str = "Practice and Live both need a connected broker. \
         Sign in to the engine and connect a broker in Brokers, then choose Practice here.";
+}
+
+/// Words for the desk's live prices, which the engine streams from Upstox.
+pub mod prices {
+    /// The notice heading when live prices start.
+    pub const STARTED: &str = "Live prices";
+    /// The notice text when live prices start.
+    pub const STARTED_DETAIL: &str = "Prices from Upstox now reach the chart and the watchlists.";
+    /// The notice heading when live prices stop.
+    pub const STOPPED: &str = "Live prices stopped";
+    /// The Upstox sign-in ran out, as it does early every morning.
+    pub const SIGN_IN_AGAIN: &str =
+        "Your Upstox sign-in has ended. Sign in to Upstox again in Brokers to get live prices.";
+    /// No Upstox account is connected, but another broker is.
+    pub const UPSTOX_ONLY: &str =
+        "Live prices come from Upstox for now. Connect Upstox in Brokers.";
+    /// No broker is connected at all.
+    pub const NO_BROKER: &str = "Connect Upstox in Brokers to get live prices.";
+    /// The engine does not let this session read the Upstox account's
+    /// prices (its access rules, or a session without the right).
+    pub const ENGINE_REFUSED: &str =
+        "The engine does not let this sign-in read live prices for the Upstox account.";
+    /// The prices dropped and are being opened again, by the engine or
+    /// the desk.
+    pub const RECONNECTING: &str = "Live prices dropped. FlintTrade is connecting again.";
+    /// The market closed; the desk keeps the last prices.
+    pub const MARKET_CLOSED: &str =
+        "The market is closed. The last prices stay on the desk until the next session.";
+    /// A watchlist row with no live price: a test stock, or an option
+    /// outside the nearest expiry's strikes.
+    pub const NO_LIVE_PRICE: &str = "No live price for this symbol";
 }
 
 /// Words for order outcomes.
@@ -805,7 +838,8 @@ pub mod desk {
     pub const NO_MARKET_DATA: &str = "No market data. Connect a broker.";
     /// Under [`NO_MARKET_DATA`].
     pub const NO_MARKET_DATA_DETAIL: &str = "This widget shows prices from a connected broker. \
-        The desk has no broker price feed yet, so nothing is shown.";
+        For now live prices reach only the chart and the watchlists, in Practice with Upstox \
+        connected.";
     /// A mode widget's heading while no mode is in effect.
     pub const NO_MODE: &str = "No mode in effect";
 
@@ -1333,8 +1367,8 @@ pub mod desk {
     pub const TURNOVER: &str = "Turnover";
     /// What the P&L dashboard shows.
     pub const PNL_DASHBOARD_DETAIL: &str = "The day's P&L through the session needs prices \
-        from a connected broker, and the desk has no broker price feed yet. In Practice, the \
-        Safety widget shows the Practice account's P&L.";
+        from a connected broker, and this dashboard does not read the live prices yet. In \
+        Practice, the Safety widget shows the Practice account's P&L.";
 
     // Notices: the toasts and the history behind the bell.
 
@@ -5355,7 +5389,7 @@ mod tests {
         }
         // With no prices, a market widget says so and makes nothing up.
         assert!(desk::NO_MARKET_DATA.contains("Connect a broker"));
-        assert!(desk::NO_MARKET_DATA_DETAIL.contains("no broker price feed"));
+        assert!(desk::NO_MARKET_DATA_DETAIL.contains("only the chart and the watchlists"));
         assert!(desk::DAY_PNL_DETAIL.contains("Nothing is placed"));
     }
 
@@ -5766,7 +5800,7 @@ mod tests {
         assert!(desk::CHAIN_DETAIL.contains("per unit"));
         assert!(desk::PAYOFF_DETAIL.contains("every leg together"));
         assert!(desk::STRATEGY_DETAIL.contains("Nothing is placed here"));
-        assert!(desk::PNL_DASHBOARD_DETAIL.contains("no broker price feed"));
+        assert!(desk::PNL_DASHBOARD_DETAIL.contains("does not read the live prices yet"));
         for word in [desk::BUY, desk::SELL, desk::PLACE_BASKET] {
             for &value in Mode::ALL {
                 assert_ne!(word, mode(value));
@@ -6571,5 +6605,48 @@ mod tests {
         assert_eq!(a::ready("m"), "Ready: m");
         assert!(a::loading("m").ends_with('.'));
         assert_eq!(a::unloading("m"), "Unloading m");
+    }
+
+    #[test]
+    fn live_price_words_are_plain() {
+        use super::prices as p;
+        let sentences = [
+            p::STARTED_DETAIL,
+            p::SIGN_IN_AGAIN,
+            p::UPSTOX_ONLY,
+            p::NO_BROKER,
+            p::ENGINE_REFUSED,
+            p::RECONNECTING,
+            p::MARKET_CLOSED,
+            desk::NO_MARKET_DATA_DETAIL,
+        ];
+        for sentence in sentences {
+            assert!(sentence.ends_with('.'), "{sentence}");
+            assert!(!sentence.contains('!'), "{sentence}");
+            assert!(!sentence.contains(" - "), "{sentence}");
+            assert!(
+                !sentence.contains('\u{2014}') && !sentence.contains('\u{2013}'),
+                "{sentence}"
+            );
+            assert!(!sentence.contains("  "), "{sentence}");
+        }
+        for label in [
+            p::STARTED,
+            p::STOPPED,
+            p::NO_LIVE_PRICE,
+            top_bar::FEED_CLOSED,
+        ] {
+            assert!(!label.ends_with('.'), "{label}");
+            assert!(
+                label.chars().next().is_some_and(char::is_uppercase),
+                "{label}"
+            );
+        }
+        // The two notices the brief names, word for word.
+        assert_eq!(
+            p::UPSTOX_ONLY,
+            "Live prices come from Upstox for now. Connect Upstox in Brokers."
+        );
+        assert!(p::SIGN_IN_AGAIN.contains("Sign in to Upstox again in Brokers"));
     }
 }

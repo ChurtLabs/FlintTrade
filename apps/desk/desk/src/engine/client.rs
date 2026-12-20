@@ -12,9 +12,9 @@ use flinttrade_view::engine::{
     AccountStatusPage, ActionLogPage, Adoption, AdoptionPage, Alive, Answer, AuditDay, AuthStatus,
     BrokerCatalogue, DailyNote, DatasetCatalogue, Experiment, ExperimentPage, Health, JobList,
     JournalPage, Latency, LiveQualification, ModelFilePage, OperatorStatus, Ping,
-    PracticeFundsAnswer, PracticeOrders, PracticePositions, RateLimits, Refusal, RetrainingPage,
-    RunnerList, ScanAlertList, SignedIn, StoreSummary, StrategyList, StrategyLog, TickStatus,
-    Trial, VaultAccounts, route,
+    PracticeFundsAnswer, PracticeOrders, PracticePositions, PriceInstruments, RateLimits, Refusal,
+    RetrainingPage, RunnerList, ScanAlertList, SignedIn, StoreSummary, StrategyList, StrategyLog,
+    TickStatus, Trial, VaultAccounts, route,
 };
 use flinttrade_view::evaluation;
 use serde::de::DeserializeOwned;
@@ -22,6 +22,7 @@ use time::Date;
 use zeroize::Zeroizing;
 
 use super::http::{self, Address, Failure, Limits, Method, Request, Response};
+use super::stream::{self, EventStream, Opened, StreamLimits};
 
 /// The session the engine gave the desk: the same kind the React terminal
 /// holds. Kept in memory only and wiped when dropped. Its `Debug` leaves
@@ -93,6 +94,19 @@ impl<T> Part<T> {
             Self::NotAllowed | Self::NotOpen => None,
         }
     }
+}
+
+/// A read the engine passes on to a broker account.
+#[derive(Debug, Clone, PartialEq)]
+pub enum BrokerRead<T> {
+    /// The answer.
+    Read(T),
+    /// The session may not read it, or the account's ACL does not list the
+    /// operator (403).
+    NotAllowed,
+    /// The account is signed out or another broker's, the broker refused
+    /// (409), or the engine has not opened its accounts (503).
+    Unavailable,
 }
 
 /// A read of one record by its exact id.
@@ -484,6 +498,78 @@ impl Client {
         self.part(route::BROKER_ACCOUNTS, "broker accounts", session)
     }
 
+    /// `underlying`'s instruments for live prices (the index, its nearest
+    /// future, its nearest option expiry's contracts) by FlintTrade's ids,
+    /// through one broker account. The engine asks the broker, so this
+    /// waits longer than other reads.
+    pub fn price_instruments(
+        &self,
+        session: &Session,
+        adapter: &str,
+        account: &str,
+        underlying: &str,
+    ) -> Result<BrokerRead<PriceInstruments>, LinkError> {
+        let path = route::price_instruments(adapter, account, underlying);
+        let answer = self.broker_get(&path, session)?;
+        broker_read_of(&answer, "price instruments")
+    }
+
+    /// Opens the engine's live price stream for `instruments` (FlintTrade's
+    /// ids) through one broker account, at `detail`. The engine runs the
+    /// broker's feed itself; the desk reads only the common price model.
+    pub fn price_stream(
+        &self,
+        session: &Session,
+        adapter: &str,
+        account: &str,
+        instruments: &[&str],
+        detail: &str,
+    ) -> Result<BrokerRead<EventStream>, LinkError> {
+        let path = route::price_stream(adapter, account, instruments, detail);
+        let limits = if self.limits == Limits::DESK {
+            StreamLimits::DESK
+        } else {
+            StreamLimits {
+                open: self.limits,
+                idle: self.limits.total,
+            }
+        };
+        match stream::open(self.address, &path, session.bearer.as_str(), limits)
+            .map_err(link_failure)?
+        {
+            Opened::Stream(events) => Ok(BrokerRead::Read(events)),
+            Opened::Refused(answer) => match answer.status {
+                400 | 409 | 503 => Ok(BrokerRead::Unavailable),
+                401 => Err(LinkError::SessionEnded),
+                403 => Ok(BrokerRead::NotAllowed),
+                502 | 504 => Err(LinkError::NotRunning),
+                status => Err(unexpected("price stream", status)),
+            },
+        }
+    }
+
+    /// A GET the engine passes on to a broker, with [`Limits::BROKER`] unless
+    /// the client was made with other limits for a test.
+    fn broker_get(&self, path: &str, session: &Session) -> Result<Response, LinkError> {
+        let limits = if self.limits == Limits::DESK {
+            Limits::BROKER
+        } else {
+            self.limits
+        };
+        http::send(
+            self.address,
+            &Request {
+                method: Method::Get,
+                path,
+                bearer: Some(session.bearer.as_str()),
+                json: None,
+                content_type: None,
+            },
+            limits,
+        )
+        .map_err(link_failure)
+    }
+
     /// Each account's sign-in state.
     pub fn account_status(&self, session: &Session) -> Result<Part<AccountStatusPage>, LinkError> {
         self.part(route::ACCOUNT_STATUS, "account status", session)
@@ -807,6 +893,21 @@ fn part_of<T: DeserializeOwned>(
         401 => Err(LinkError::SessionEnded),
         403 => Ok(Part::NotAllowed),
         503 => Ok(Part::NotOpen),
+        502 | 504 => Err(LinkError::NotRunning),
+        status => Err(unexpected(what, status)),
+    }
+}
+
+/// What an answer to a read the engine passes on to a broker means.
+fn broker_read_of<T: DeserializeOwned>(
+    answer: &Response,
+    what: &'static str,
+) -> Result<BrokerRead<T>, LinkError> {
+    match answer.status {
+        200 => read::<Answer<T>>(answer, what).map(|a| BrokerRead::Read(a.data)),
+        400 | 409 | 503 => Ok(BrokerRead::Unavailable),
+        401 => Err(LinkError::SessionEnded),
+        403 => Ok(BrokerRead::NotAllowed),
         502 | 504 => Err(LinkError::NotRunning),
         status => Err(unexpected(what, status)),
     }

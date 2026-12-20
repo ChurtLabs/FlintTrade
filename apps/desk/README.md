@@ -17,8 +17,9 @@ One window holds, inside a dock layout:
 
 - **Top bar:** the Mode chip ("No mode" until Practice is chosen; its menu
   offers Practice and shows Live locked, see [Practice](#practice)), Live
-  locked, whether the NSE F&O market is open now, the feed status ("No
-  prices": the desk has no broker price feed yet) and an IST clock.
+  locked, whether the NSE F&O market is open now, the feed status ("Prices
+  live", "Prices stale", "Last prices" after the close, or "No prices"; see
+  [Live prices](#live-prices)) and an IST clock.
   **Notices** (the bell) shows how many notices are unread and opens the
   notice history; see [Notices](#notices). The **View** menu has a quick
   theme list, Settings, Lock and Quit. The round initial at the right end is
@@ -51,11 +52,14 @@ One window holds, inside a dock layout:
   previous close, and an empty news frame (there is no news source yet).
   See [Tracking widgets](#tracking-widgets).
 
-The desk has no broker price feed yet, so every widget that needs prices
-(the chart, the option chain, the basket, the payoff, the strategy builder,
-the P&L dashboard, the scalper, open interest, straddle, depth, watchlists
-and the heatmap) shows a plain empty state: "No market data. Connect a
-broker." Nothing on the desk makes up a price.
+In Practice with an Upstox account connected, the chart and the watchlists
+show live prices that the engine streams from Upstox's feed; see
+[Live prices](#live-prices).
+Every other widget that needs prices (the option chain, the basket, the
+payoff, the strategy builder, the P&L dashboard, the scalper, open
+interest, straddle, depth and the heatmap) does not read them yet and shows
+a plain empty state: "No market data. Connect a broker." Nothing on the
+desk makes up a price.
 
 When the workspace has a PIN, the desk opens behind a **lock screen** and
 shows no panel until FlintTrade's own PIN is entered. See [PIN lock](#pin-lock).
@@ -95,8 +99,9 @@ only. See
   Practice can be chosen once the engine confirms a Practice session and a
   connected broker; see [Practice](#practice). Live is shown locked and
   nothing on the desk unlocks it. There is no example or made-up mode.
-- **No made-up market.** The desk has no broker price feed yet, so the
-  market behind the widgets is empty and the price widgets say so. The tick
+- **No made-up market.** The only prices are Upstox's, in Practice, and
+  only the chart and the watchlists read them; the other price widgets
+  say they have no market data. The tick
   simulator in `desk/src/feed.rs` (a seeded walk for a NIFTY future, its
   options, ten stocks, open interest and a five-level book) is test data: it
   is built only by `cargo test`, to check the widgets' figures, and never
@@ -532,10 +537,11 @@ terminal shows, and places no Practice order.
   P&L (the Practice MTM) each time the account is read, and trips at a
   ₹25,000 day loss. Before the account has been read there is no Practice
   MTM, so the breaker does not trip on nothing. Hotkeys stay off by default.
-- **No prices yet.** The scalper, the option chain, the basket and the other
-  price widgets show "No market data. Connect a broker.": quotes and the
-  option chain come from a broker's market data, which the desk does not
-  read yet.
+- **Prices.** With an Upstox account connected, the chart and the
+  watchlists show live prices (see [Live prices](#live-prices)). The
+  scalper, the option chain, the basket and the other price widgets still
+  show "No market data. Connect a broker.": they do not read the live
+  prices yet.
 
 ### Running a Practice day
 
@@ -552,6 +558,96 @@ terminal shows, and places no Practice order.
    them within 5 seconds.
 5. Sign out to leave Practice; the desk also leaves it by itself when the
    session ends at 08:00 IST or the broker disconnects.
+
+## Live prices
+
+In Practice, with an Upstox account connected in Brokers, the chart and the
+watchlists show live prices. The engine runs Upstox's market feed itself
+and streams FlintTrade's own price model to the desk; the desk never opens
+a connection to Upstox, never holds the Upstox access token, and reads the
+same model whichever broker the engine's feed comes from. Only Upstox is
+read for now; with another broker connected and no Upstox account a notice
+says "Live prices come from Upstox for now. Connect Upstox in Brokers."
+
+- **What is read.** The NIFTY 50 index, the nearest NIFTY future (the
+  desk's future) and, on the nearest option expiry, the calls and puts the
+  watchlists, the link colours and the charts show (a chart on no colour
+  included), at the stream's `last` detail: the last price, its time and
+  quantity, and the previous close. The chart's at-the-money call and put
+  follow the future's last price on the 50-point grid, half way rounding
+  up. A chart whose instrument has no price yet draws no candles and says
+  "No live price for this symbol". When the next day's instruments name a
+  new future or a new expiry, the old contract's prices and candles are
+  dropped, even where the desk's name for it stays the same.
+- **How.** The desk finds the Upstox account with a session in the engine's
+  broker accounts (`GET /api/v1/native/accounts`, the primary one first)
+  and reads NIFTY's instruments once a day by FlintTrade's ids
+  (`GET /api/v1/prices/instruments?account=upstox%2F<account>&underlying=NIFTY`:
+  `NSE_INDEX:Nifty 50`, the future as `NFO:<token>`, each strike's call and
+  put). It then opens the engine's price stream,
+  `GET /api/v1/prices/stream?account=upstox%2F<account>&instruments=<ids>&detail=last`,
+  server-sent events of quotes, the market status and the feed's status.
+  The stream goes over the same loopback link as every other engine read
+  (`desk/src/engine/stream.rs`), with the same session, on a thread of its
+  own (`desk/src/live/`). Its body is read as it arrives (chunked or to the
+  close) and split into events by `flinttrade-view`'s `SseReader`; the
+  engine sends a keep-alive comment every 15 seconds, and a stream quiet
+  for 45 seconds counts as dropped. When the desk shows other options, the
+  stream is opened again for them at once. The stream takes at most 500
+  instruments: the index and the future come first, then every chart's
+  instrument, then the watchlists and link colours, so a long option
+  watchlist never leaves a chart without its price.
+- **Money stays exact.** Prices arrive as exact decimal text, times in IST.
+  Last prices and previous closes stay `Decimal`, and one-minute candles
+  come from `flinttrade-feed`'s `CandleBuilder` inside the NSE session.
+  Each instrument's minute follows its own trade times; the desk's clock
+  closes a quiet minute only five seconds after it ends, and a trade of a
+  minute that arrives later still joins that minute's candle. A candle's
+  open and close are its earliest and latest trades by trade time, not
+  by when they arrived, so a late trade from earlier in the minute never
+  changes its close. Prices
+  become floating point only where the chart draws them. The chart
+  starts with the minutes since the stream opened; there is no history
+  before that yet. The `last` detail carries no volume, so the candles have
+  none.
+- **The top bar.** "Prices live" while prices arrive, "Prices stale" after
+  30 seconds without one in the session (or while the engine reconnects to
+  Upstox), "Last prices" once the market has closed, and "No prices" when
+  nothing runs.
+- **What the engine says.** The stream's status events decide what the
+  desk does. `sign_in_needed` (Upstox refused the account's sign-in, as it
+  does once its session ends early every morning) closes the stream and a
+  notice says "Your Upstox sign-in has ended. Sign in to Upstox again in
+  Brokers to get live prices." The desk then only reads the broker
+  accounts once a minute, opening nothing, and opens the stream again on
+  its own once the account has a new session (its end time changes); an
+  Upstox account the engine reports signed out, or whose session's end has
+  passed, does the same. In case a new sign-in leaves the account's details
+  as they were, it also opens the stream again quietly every ten minutes:
+  the engine answers `sign_in_needed` at once while Upstox's token is still
+  the refused one, and the notice is not repeated. The token stays in the
+  engine. `market_closed` keeps the last prices,
+  closes the stream and waits for the next open the engine gave (looking
+  again at most every half hour); no stream is held open overnight.
+  `session_ended` (the desk's own engine session has ended) stops the
+  prices. `unavailable` closes the stream and opens it again after a wait.
+- **Reconnects.** A stream that drops, or that the engine could not open,
+  is opened again after a wait that doubles from one second to a minute.
+  The wait goes back to one second only after a stream has stayed open for
+  30 seconds, so a stream that connects and drops at once keeps doubling
+  it.
+  While the engine is reconnecting to Upstox the stream stays open and the
+  top bar says the prices are stale.
+- **Stopping.** Leaving Practice, signing out of the engine or locking the
+  desk closes the stream and clears the live prices.
+
+The desk depends on `flinttrade-feed` with its default features off, for
+the price model and the candles only: the Upstox SDK (with tokio, reqwest
+and aws-lc) is behind that crate's `upstox` feature, which only the engine
+host turns on.
+
+Nothing here places, changes or cancels an order; the order gate still
+refuses every order.
 
 ## Typefaces
 
@@ -751,9 +847,13 @@ its link colour and its own settings in the saved layout.
   5,000 refusals in memory.
 - **Watchlists.** Tabs of watchlists (up to ten, each up to 50 symbols) and
   scan views (a saved scan's matches, evaluated with `flinttrade_core::scan`
-  on the closed one-minute candles), saved in `desk-watchlists.json`. They
-  need prices, so the widget shows the empty state until a broker price
-  feed exists; the saved lists are kept.
+  on the closed one-minute candles), saved in `desk-watchlists.json`. In
+  Practice with Upstox connected each row shows its live last price and its
+  change from the previous close; a symbol with no live price (one of the
+  test market's made-up stocks, or a strike Upstox does not list for the
+  nearest expiry) shows dashes. Scan views read only the test market's
+  candles, so with live prices they list no matches yet. With no prices at
+  all the widget shows the empty state; the saved lists are kept.
 - **Heatmap.** One tile per symbol, coloured by the change from the previous
   close in seven steps of the theme's colours. It needs prices too and
   shows the empty state.
@@ -991,7 +1091,20 @@ videos file, an entry that is not a video is dropped and the rest kept.
 
 ## Tests
 
-`cargo test` covers what does not need a window: the option chain's NSH
+`cargo test` covers what does not need a window: the live prices without
+a network (the engine's quotes in FlintTrade's price model turned into
+exact last prices, previous closes and one-minute candles for the chart
+and the watchlists; the instrument ids from the engine's recorded answer;
+the top bar's live, stale, last and none words; the prices thread with a
+fake engine and clock: open, read, the backoff on a drop, the engine's
+reconnecting, `sign_in_needed` stopping until a new sign-in,
+`market_closed` waiting for the next open, `session_ended` stopping,
+`unavailable` backing off, a signed-out or missing Upstox account, other
+instruments shown opening the stream again, and a stop closing it; the
+stream client against a fake engine on loopback, fed the recorded
+`price_stream.sse` chunked, to the close, quiet past its limit and broken,
+and refused by status; and one run of the real engine reads against a fake
+engine that streams the recorded events), the option chain's NSH
 screen run headless (it shows the strikes, figures and headings it is sent,
 and a click on a price posts that row and option to the desk), every NSH
 crate pinned at 0.10.1 in the lock, the table the desk sends holding every

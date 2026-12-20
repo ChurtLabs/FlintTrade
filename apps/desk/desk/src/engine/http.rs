@@ -102,8 +102,13 @@ impl Address {
         format!("http://{}", self.socket)
     }
 
+    /// The socket address.
+    pub(super) const fn socket(self) -> SocketAddr {
+        self.socket
+    }
+
     /// The Host header: the address and port.
-    fn host_header(self) -> String {
+    pub(super) fn host_header(self) -> String {
         self.socket.to_string()
     }
 }
@@ -136,10 +141,21 @@ impl Limits {
         total: Duration::from_secs(6),
         body: 1 << 20,
     };
+
+    /// For reads the engine passes on to a broker (the live prices'
+    /// instruments, and the head of the price stream, which waits on the
+    /// engine's checks of the session and the account): 1.5 s to connect,
+    /// 30 s in all, since the engine waits on the broker's own pages, and
+    /// 1 MiB of answer.
+    pub const BROKER: Self = Self {
+        connect: Duration::from_millis(1500),
+        total: Duration::from_secs(30),
+        body: 1 << 20,
+    };
 }
 
 /// The longest header block read.
-const HEAD_LIMIT: usize = 16 * 1024;
+pub(super) const HEAD_LIMIT: usize = 16 * 1024;
 
 /// A request's method. Only these three are ever sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -261,13 +277,13 @@ fn exchange(
     parse(&raw, limits.body)
 }
 
-fn remaining(started: Instant, total: Duration) -> Option<Duration> {
+pub(super) fn remaining(started: Instant, total: Duration) -> Option<Duration> {
     total
         .checked_sub(started.elapsed())
         .filter(|left| !left.is_zero())
 }
 
-fn timed_out_or(error: &std::io::Error, what: &'static str) -> Failure {
+pub(super) fn timed_out_or(error: &std::io::Error, what: &'static str) -> Failure {
     match error.kind() {
         std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => Failure::TimedOut,
         _ => Failure::Broken(what),
@@ -276,6 +292,16 @@ fn timed_out_or(error: &std::io::Error, what: &'static str) -> Failure {
 
 /// The request line and headers, wiped when dropped: they hold the session.
 fn encode(host: &str, request: &Request<'_>) -> Zeroizing<Vec<u8>> {
+    encode_accepting(host, request, "application/json")
+}
+
+/// [`encode`] with another `Accept`: the price stream asks for
+/// `text/event-stream`.
+pub(super) fn encode_accepting(
+    host: &str,
+    request: &Request<'_>,
+    accept: &str,
+) -> Zeroizing<Vec<u8>> {
     let mut head = Zeroizing::new(Vec::with_capacity(512));
     let method = match request.method {
         Method::Get => "GET",
@@ -290,7 +316,9 @@ fn encode(host: &str, request: &Request<'_>) -> Zeroizing<Vec<u8>> {
     put(host);
     put("\r\nUser-Agent: flinttrade-desk/");
     put(env!("CARGO_PKG_VERSION"));
-    put("\r\nAccept: application/json\r\nConnection: close\r\n");
+    put("\r\nAccept: ");
+    put(accept);
+    put("\r\nConnection: close\r\n");
     if let Some(bearer) = request.bearer {
         put("Authorization: Bearer ");
         put(bearer);
@@ -345,7 +373,7 @@ fn read_all(
 
 /// Whether `raw` already holds a whole answer, so the transport need not
 /// wait for the server to close.
-fn complete(raw: &[u8]) -> bool {
+pub(super) fn complete(raw: &[u8]) -> bool {
     let Some(end) = find(raw, b"\r\n\r\n") else {
         return false;
     };
@@ -360,13 +388,13 @@ fn complete(raw: &[u8]) -> bool {
     }
 }
 
-enum Framing {
+pub(super) enum Framing {
     Length(usize),
     Chunked,
     UntilClose,
 }
 
-fn framing(head: &str) -> Framing {
+pub(super) fn framing(head: &str) -> Framing {
     let mut length = None;
     for line in head.split("\r\n").skip(1) {
         let Some((name, value)) = line.split_once(':') else {
@@ -385,14 +413,14 @@ fn framing(head: &str) -> Framing {
     length.map_or(Framing::UntilClose, Framing::Length)
 }
 
-fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+pub(super) fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack
         .windows(needle.len())
         .position(|window| window == needle)
 }
 
 /// Reads the status and the body out of a whole answer.
-fn parse(raw: &[u8], body_limit: usize) -> Result<Response, Failure> {
+pub(super) fn parse(raw: &[u8], body_limit: usize) -> Result<Response, Failure> {
     let end = find(raw, b"\r\n\r\n").ok_or(Failure::Broken("no header end"))?;
     if end > HEAD_LIMIT {
         return Err(Failure::TooLarge);

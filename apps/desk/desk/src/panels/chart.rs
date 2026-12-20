@@ -3,17 +3,19 @@
 //!
 //! A chart on a link colour shows what that colour follows: pick the call
 //! on one Blue chart and every Blue chart shows the call. A chart that is
-//! not linked keeps its own pick. Option candles are repriced from the
-//! future's with the core's Black-76, as the option chain is.
+//! not linked keeps its own pick. In Practice with Upstox connected the
+//! candles are the live one-minute candles ([`crate::live`]); in the tests
+//! they come from the test market, where option candles are repriced from
+//! the future's with the core's Black-76.
 
 use std::rc::Rc;
 
 use flinttrade_core::{Decimal, codes::OptionKind};
-use flinttrade_ui::chart::{Chart, ChartEvent, decimal};
+use flinttrade_ui::chart::{Chart, ChartEvent, Series, decimal};
 use flinttrade_view::{
     en_in,
     theme::LinkColour,
-    words::{self, desk as words_desk},
+    words::{self, desk as words_desk, prices as prices_words},
 };
 use gpui_kit::component::{
     ActiveTheme as _, Selectable as _, Sizable as _,
@@ -62,12 +64,35 @@ pub fn saved_instrument(saved: Option<&Value>) -> Instrument {
         .unwrap_or_default()
 }
 
+/// What a chart draws for `instrument`, and whether the market has prices
+/// for it. With none it draws an empty chart: never the candles of the
+/// instrument it showed before, under the new symbol.
+#[must_use]
+pub fn series_for(
+    market: &Market,
+    instrument: Instrument,
+    cache: &mut OptionCandles,
+) -> (Series, bool) {
+    match market.series(instrument, cache) {
+        Some(series) => (series, true),
+        None => (
+            Series {
+                bar_seconds: 60,
+                ..Series::default()
+            },
+            false,
+        ),
+    }
+}
+
 /// A chart fed from the desk's market: the widget's chart and the
 /// scalper's three are each one of these.
 pub struct LiveChart {
     /// The chart itself.
     pub chart: Entity<Chart>,
     cache: OptionCandles,
+    /// Whether the market had prices for what it shows.
+    priced: bool,
 }
 
 impl LiveChart {
@@ -95,17 +120,23 @@ impl LiveChart {
         Self {
             chart,
             cache: OptionCandles::default(),
+            priced: false,
         }
     }
 
-    /// Shows `instrument`'s candles from the market; nothing changes while
-    /// the market has no prices.
+    /// Shows `instrument`'s candles from the market (the live prices, or
+    /// the test market in the tests), or an empty chart while it has no
+    /// prices for it ([`series_for`]).
     pub fn show(&mut self, market: &Entity<Market>, instrument: Instrument, cx: &mut App) {
-        let Some(feed) = market.read(cx).feed.as_ref() else {
-            return;
-        };
-        let series = feed.series_for(instrument, &mut self.cache);
+        let (series, priced) = series_for(market.read(cx), instrument, &mut self.cache);
+        self.priced = priced;
         self.chart.update(cx, |c, cx| c.set_series(series, cx));
+    }
+
+    /// Whether the market had prices for what it shows.
+    #[must_use]
+    pub const fn priced(&self) -> bool {
+        self.priced
     }
 
     /// Follows a change of theme or text size.
@@ -164,6 +195,14 @@ impl ChartPanel {
                 this.save.update(cx, |_, cx| cx.notify());
             }
         });
+        // The live prices stream what this chart shows, linked or not, and
+        // stop once it closes.
+        let id = cx.entity_id().as_u64();
+        let bus = links.downgrade();
+        cx.on_release(move |_, cx| {
+            let _ = bus.update(cx, |l, cx| l.chart_shows(id, None, cx));
+        })
+        .detach();
         let mut this = Self {
             market,
             links,
@@ -199,6 +238,9 @@ impl ChartPanel {
 
     fn refresh(&mut self, cx: &mut Context<'_, Self>) {
         let shown = self.shown(cx);
+        let id = cx.entity_id().as_u64();
+        self.links
+            .update(cx, |l, cx| l.chart_shows(id, Some(shown), cx));
         let fps = self.stats.read(cx).fps;
         self.live.show(&self.market, shown, cx);
         self.live
@@ -229,8 +271,7 @@ impl ChartPanel {
     }
 
     fn atm(&self, cx: &App) -> Option<u32> {
-        let feed = self.market.read(cx).feed.as_ref()?;
-        Some(feed.atm_strike.round() as u32)
+        self.market.read(cx).atm_strike()
     }
 }
 
@@ -276,7 +317,8 @@ impl Panel for ChartPanel {
 impl Render for ChartPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let shown = self.shown(cx);
-        let (Some(atm), Some(feed)) = (self.atm(cx), self.market.read(cx).feed.as_ref()) else {
+        let market = self.market.read(cx);
+        let (Some(atm), true) = (self.atm(cx), market.has_prices()) else {
             return super::empty_state(
                 words_desk::NO_MARKET_DATA,
                 words_desk::NO_MARKET_DATA_DETAIL,
@@ -284,7 +326,10 @@ impl Render for ChartPanel {
             )
             .into_any_element();
         };
-        let price = decimal(feed.price(shown));
+        let price = match &market.feed {
+            Some(feed) => Some(decimal(feed.price(shown))),
+            None => market.live.live_quote(shown).map(|q| q.last),
+        };
         let choices = [
             (Instrument::Future, words_desk::FUTURE.to_owned()),
             (
@@ -347,10 +392,30 @@ impl Render for ChartPanel {
                         div()
                             .text_sm()
                             .font_family(theme.mono_font_family.clone())
-                            .child(format!("{} {}", shown.short(), en_in::rupees(price, 2))),
+                            .child(format!(
+                                "{} {}",
+                                shown.short(),
+                                price.map_or_else(
+                                    || prices_words::NO_LIVE_PRICE.to_owned(),
+                                    |p| en_in::rupees(p, 2)
+                                )
+                            )),
                     ),
             )
-            .child(div().flex_1().min_h_0().child(self.live.chart.clone()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .when(self.live.priced(), |d| d.child(self.live.chart.clone()))
+                    .when(!self.live.priced(), |d| {
+                        d.flex()
+                            .items_center()
+                            .justify_center()
+                            .text_sm()
+                            .text_color(theme.muted_foreground)
+                            .child(prices_words::NO_LIVE_PRICE)
+                    }),
+            )
             .into_any_element()
     }
 }
@@ -365,6 +430,48 @@ mod tests {
         assert_eq!(fps_label(59.6), "60 fps");
         assert_eq!(fps_label(f32::NAN), "0 fps");
         assert_eq!(fps_label(1234.0), "1,234 fps");
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_symbol_with_no_price_draws_an_empty_chart_not_the_last_ones() {
+        use crate::live::book::{IdBook, tests::engine_answer};
+        use flinttrade_core::ist::IstDateTime;
+        use flinttrade_view::engine::PriceQuote;
+        use time::{Date, Month, Time};
+
+        let at = |m: u8| {
+            IstDateTime::new(
+                Date::from_calendar_date(2026, Month::December, 14).expect("day"),
+                Time::from_hms(10, m, 0).expect("time"),
+            )
+        };
+        let mut market = Market::empty();
+        market.live.set_book(IdBook::from_engine(&engine_answer()));
+        for (price, minute) in [("26100.05", 1), ("26110.00", 2)] {
+            let quote = PriceQuote {
+                instrument: "NFO:49229".to_owned(),
+                detail: Some("last".to_owned()),
+                snapshot: false,
+                last_price: Some(price.parse().expect("price")),
+                last_quantity: Some(75),
+                last_traded_at: Some(at(minute)),
+                previous_close: None,
+                volume: None,
+                open_interest: None,
+                greeks: None,
+                depth: Vec::new(),
+            };
+            market.live.apply(&quote, at(minute));
+        }
+        let mut cache = OptionCandles::default();
+        let (future, priced) = series_for(&market, Instrument::Future, &mut cache);
+        assert!(priced);
+        assert_eq!(future.candles.len(), 2);
+        // The put has no quote yet: an empty chart, not the future's.
+        let (put, priced) = series_for(&market, Instrument::Put { strike: 25_950 }, &mut cache);
+        assert!(!priced);
+        assert!(put.candles.is_empty());
+        assert_eq!(put.bar_seconds, 60);
     }
 
     #[::core::prelude::v1::test]
