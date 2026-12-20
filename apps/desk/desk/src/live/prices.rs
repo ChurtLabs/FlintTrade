@@ -16,6 +16,7 @@ use flinttrade_feed::model::{DepthLevel, Detail, Greeks, InstrumentId, Quote as 
 use flinttrade_ui::chart::{Candle, Series};
 use flinttrade_view::engine::{MarketState, PriceQuote};
 use flinttrade_view::model::Feed;
+use rust_decimal::RoundingStrategy;
 use rust_decimal::prelude::ToPrimitive as _;
 
 use super::book::{IdBook, Target};
@@ -27,6 +28,10 @@ use crate::quotes::Quote;
 /// How long without a price during the session before the top bar says the
 /// prices are stale.
 pub const STALE_AFTER: Duration = Duration::from_secs(30);
+/// How long past a minute's end the desk's clock waits before it closes
+/// that minute's candle for an instrument that has not traded since: a
+/// trade of the minute may still be on its way.
+pub const CLOSE_GRACE: Duration = Duration::from_secs(5);
 
 /// One instrument's prices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,15 +73,20 @@ impl LivePrices {
         self.stage
     }
 
-    /// Takes a new day's ids. Prices of instruments the new book no longer
-    /// names are dropped (an option of an expiry that has passed).
+    /// Takes a new day's ids. Prices and candles are kept only where the
+    /// new book names the very same contract: an option of an expiry that
+    /// has passed is dropped, and so is the old future after a roll, even
+    /// though the desk still calls the new one [`Instrument::Future`] (or
+    /// the new expiry's option at that strike by the same name).
     pub fn set_book(&mut self, book: IdBook) {
-        let keep = |target: &Target| match target {
-            Target::Index => true,
-            Target::Instrument(instrument) => book.id(*instrument).is_some(),
+        let old = self.book.take();
+        let keep = |target: &Target| {
+            let now = book.id_of(*target);
+            now.is_some() && old.as_ref().is_some_and(|old| old.id_of(*target) == now)
         };
         self.quotes.retain(|target, _| keep(target));
         self.candles.retain(|target, _| keep(target));
+        self.dropped.retain(|target, _| keep(target));
         self.book = Some(book);
     }
 
@@ -100,6 +110,12 @@ impl LivePrices {
 
     /// Takes one quote from the engine's stream that arrived `at`. A quote
     /// for an instrument the book does not name is ignored.
+    ///
+    /// Its instrument's candle follows its own trade time: a later minute's
+    /// trade closes the minute before. Another instrument's quote never
+    /// closes this one's minute, so a trade at the end of a minute that
+    /// arrives after another instrument's next minute has begun still
+    /// lands in its own candle.
     pub fn apply(&mut self, quote: &PriceQuote, at: IstDateTime) {
         let Some(book) = self.book.as_ref() else {
             return;
@@ -130,17 +146,18 @@ impl LivePrices {
         } else if let Some(closed) = self.builder.push(&quote_model) {
             self.keep(target, closed);
         }
-        self.close_through(at);
     }
 
-    /// Closes every candle whose minute has ended by `now`.
+    /// Closes every candle whose minute ended at least [`CLOSE_GRACE`]
+    /// before `now`, for instruments that have not traded since.
     pub fn close_through(&mut self, now: IstDateTime) {
         let Some(book) = self.book.as_ref() else {
             return;
         };
+        let grace = time::Duration::seconds(CLOSE_GRACE.as_secs().cast_signed());
         let closed: Vec<(Target, FeedCandle)> = self
             .builder
-            .close_through(now)
+            .close_through(IstDateTime::from_offset(now.as_offset() - grace))
             .into_iter()
             .filter_map(|candle| book.target(&candle.instrument).map(|t| (t, candle)))
             .collect();
@@ -149,9 +166,21 @@ impl LivePrices {
         }
     }
 
+    /// Keeps a closed candle. A minute that closed already (a trade of it
+    /// came later than [`CLOSE_GRACE`]) takes the late trades into its
+    /// candle instead of drawing a second one.
     fn keep(&mut self, target: Target, candle: FeedCandle) {
         let list = self.candles.entry(target).or_default();
-        list.push_back(candle);
+        if let Some(kept) = list
+            .iter_mut()
+            .rev()
+            .find(|kept| kept.start == candle.start)
+        {
+            fold(kept, &candle);
+            return;
+        }
+        let at = list.partition_point(|kept| kept.start < candle.start);
+        list.insert(at, candle);
         while list.len() > MAX_CANDLES {
             list.pop_front();
             *self.dropped.entry(target).or_default() += 1;
@@ -189,7 +218,10 @@ impl LivePrices {
             .or_else(|| self.index())?
             .last;
         let step = Decimal::try_from(STRIKE_STEP).ok()?;
-        ((spot / step).round() * step).to_u32()
+        // Half way between two strikes goes up, as on the rest of the
+        // desk's strike grid.
+        ((spot / step).round_dp_with_strategy(0, RoundingStrategy::MidpointAwayFromZero) * step)
+            .to_u32()
     }
 
     /// `instrument`'s candles for the chart: the closed ones and the one
@@ -204,14 +236,23 @@ impl LivePrices {
             .as_ref()
             .and_then(|book| book.id(instrument))
             .and_then(|id| self.builder.building(id));
-        let candles: Vec<Candle> = self
-            .candles
-            .get(&target)
-            .into_iter()
-            .flatten()
-            .chain(building)
-            .map(drawn)
-            .collect();
+        let kept = self.candles.get(&target);
+        let mut candles: Vec<Candle> = kept.into_iter().flatten().map(drawn).collect();
+        if let Some(building) = building {
+            match kept.and_then(VecDeque::back) {
+                // A late trade of the last closed minute: drawn in it.
+                Some(last) if last.start == building.start => {
+                    let mut joined = last.clone();
+                    fold(&mut joined, building);
+                    if let Some(slot) = candles.last_mut() {
+                        *slot = drawn(&joined);
+                    }
+                }
+                // Of an older minute: drawn once it closes.
+                Some(last) if last.start > building.start => {}
+                _ => candles.push(drawn(building)),
+            }
+        }
         Some(Series {
             candles: Rc::new(candles),
             first_index: self.dropped.get(&target).copied().unwrap_or(0),
@@ -312,6 +353,15 @@ fn model_quote(quote: &PriceQuote) -> Option<FeedQuote> {
             })
             .collect(),
     })
+}
+
+/// Takes `later`, a candle of the same minute built from trades that came
+/// after `kept` closed, into `kept`.
+fn fold(kept: &mut FeedCandle, later: &FeedCandle) {
+    kept.high = kept.high.max(later.high);
+    kept.low = kept.low.min(later.low);
+    kept.close = later.close;
+    kept.volume = kept.volume.saturating_add(later.volume);
 }
 
 fn float(value: Decimal) -> f64 {

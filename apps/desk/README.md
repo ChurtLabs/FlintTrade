@@ -571,10 +571,14 @@ says "Live prices come from Upstox for now. Connect Upstox in Brokers."
 
 - **What is read.** The NIFTY 50 index, the nearest NIFTY future (the
   desk's future) and, on the nearest option expiry, the calls and puts the
-  watchlists and the link colours show, at the stream's `last` detail: the
-  last price, its time and quantity, and the previous close. The chart's
-  at-the-money call and put follow the future's last price on the 50-point
-  grid.
+  watchlists, the link colours and the charts show (a chart on no colour
+  included), at the stream's `last` detail: the last price, its time and
+  quantity, and the previous close. The chart's at-the-money call and put
+  follow the future's last price on the 50-point grid, half way rounding
+  up. A chart whose instrument has no price yet draws no candles and says
+  "No live price for this symbol". When the next day's instruments name a
+  new future or a new expiry, the old contract's prices and candles are
+  dropped, even where the desk's name for it stays the same.
 - **How.** The desk finds the Upstox account with a session in the engine's
   broker accounts (`GET /api/v1/native/accounts`, the primary one first)
   and reads NIFTY's instruments once a day by FlintTrade's ids
@@ -593,7 +597,10 @@ says "Live prices come from Upstox for now. Connect Upstox in Brokers."
 - **Money stays exact.** Prices arrive as exact decimal text, times in IST.
   Last prices and previous closes stay `Decimal`, and one-minute candles
   come from `flinttrade-feed`'s `CandleBuilder` inside the NSE session.
-  Prices become floating point only where the chart draws them. The chart
+  Each instrument's minute follows its own trade times; the desk's clock
+  closes a quiet minute only five seconds after it ends, and a trade of a
+  minute that arrives later still joins that minute's candle. Prices
+  become floating point only where the chart draws them. The chart
   starts with the minutes since the stream opened; there is no history
   before that yet. The `last` detail carries no volume, so the candles have
   none.
@@ -607,14 +614,22 @@ says "Live prices come from Upstox for now. Connect Upstox in Brokers."
   notice says "Your Upstox sign-in has ended. Sign in to Upstox again in
   Brokers to get live prices." The desk then only reads the broker
   accounts once a minute, opening nothing, and opens the stream again on
-  its own once the account has a new session; an Upstox account the engine
-  reports signed out does the same. `market_closed` keeps the last prices,
+  its own once the account has a new session (its end time changes); an
+  Upstox account the engine reports signed out, or whose session's end has
+  passed, does the same. In case a new sign-in leaves the account's details
+  as they were, it also opens the stream again quietly every ten minutes:
+  the engine answers `sign_in_needed` at once while Upstox's token is still
+  the refused one, and the notice is not repeated. The token stays in the
+  engine. `market_closed` keeps the last prices,
   closes the stream and waits for the next open the engine gave (looking
   again at most every half hour); no stream is held open overnight.
   `session_ended` (the desk's own engine session has ended) stops the
   prices. `unavailable` closes the stream and opens it again after a wait.
 - **Reconnects.** A stream that drops, or that the engine could not open,
   is opened again after a wait that doubles from one second to a minute.
+  The wait goes back to one second only after a stream has stayed open for
+  30 seconds, so a stream that connects and drops at once keeps doubling
+  it.
   While the engine is reconnecting to Upstox the stream stays open and the
   top bar says the prices are stale.
 - **Stopping.** Leaving Practice, signing out of the engine or locking the

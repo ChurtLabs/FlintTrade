@@ -97,6 +97,15 @@ impl IdBook {
         }
     }
 
+    /// The id `target` stands for today, when it has one.
+    #[must_use]
+    pub fn id_of(&self, target: Target) -> Option<&InstrumentId> {
+        match target {
+            Target::Index => self.index.as_ref(),
+            Target::Instrument(instrument) => self.id(instrument),
+        }
+    }
+
     /// What `id` stands for.
     #[must_use]
     pub fn target(&self, id: &InstrumentId) -> Option<Target> {

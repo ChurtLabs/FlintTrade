@@ -8,6 +8,8 @@
 //! There is one underlying, so the option chain and the scalper, which
 //! follow the underlying, read the same on every colour.
 
+use std::collections::BTreeMap;
+
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::OptionKind;
 use flinttrade_view::{
@@ -189,16 +191,55 @@ fn slot(colour: LinkColour) -> Option<usize> {
     LINKED.iter().position(|&c| c == colour)
 }
 
+/// What each chart widget shows, by the chart's id, linked or not. The
+/// live prices stream these too, so a chart that is not linked gets its
+/// own pick's prices.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Charted {
+    by_chart: BTreeMap<u64, Instrument>,
+}
+
+impl Charted {
+    /// Notes that chart `chart` shows `shown`, or nothing once it has
+    /// closed. Returns whether anything changed.
+    pub fn set(&mut self, chart: u64, shown: Option<Instrument>) -> bool {
+        match shown {
+            Some(instrument) => self.by_chart.insert(chart, instrument) != Some(instrument),
+            None => self.by_chart.remove(&chart).is_some(),
+        }
+    }
+
+    /// What the open charts show.
+    pub fn all(&self) -> impl Iterator<Item = Instrument> + '_ {
+        self.by_chart.values().copied()
+    }
+}
+
 /// The shared links, as a GPUI model every linked widget observes.
 pub struct LinkBus {
     /// The instruments per colour.
     pub links: Links,
+    /// What each chart shows.
+    pub charted: Charted,
 }
 
 impl LinkBus {
     /// Sets what `colour` follows and tells every widget watching.
     pub fn set(&mut self, colour: LinkColour, instrument: Instrument, cx: &mut Context<'_, Self>) {
         if self.links.set(colour, instrument) {
+            cx.notify();
+        }
+    }
+
+    /// Notes what chart `chart` shows (`None` once it has closed) and tells
+    /// the live prices when that changes.
+    pub fn chart_shows(
+        &mut self,
+        chart: u64,
+        shown: Option<Instrument>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if self.charted.set(chart, shown) {
             cx.notify();
         }
     }
@@ -237,6 +278,20 @@ mod tests {
         assert!(!links.set(LinkColour::Unlinked, call));
         assert_eq!(LINKED.len(), LinkColour::ALL.len() - 1);
         assert!(!LINKED.contains(&LinkColour::Unlinked));
+    }
+
+    #[::core::prelude::v1::test]
+    fn each_chart_notes_what_it_shows_until_it_closes() {
+        let mut charted = Charted::default();
+        let put = Instrument::Put { strike: 25_950 };
+        assert!(charted.set(7, Some(put)));
+        assert!(!charted.set(7, Some(put)));
+        assert!(charted.set(8, Some(Instrument::Future)));
+        assert_eq!(charted.all().collect::<Vec<_>>(), [put, Instrument::Future]);
+        assert!(charted.set(7, Some(Instrument::Call { strike: 26_000 })));
+        assert!(charted.set(7, None));
+        assert!(!charted.set(7, None));
+        assert_eq!(charted.all().collect::<Vec<_>>(), [Instrument::Future]);
     }
 
     #[::core::prelude::v1::test]
