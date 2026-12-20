@@ -309,6 +309,10 @@ _MODE_LIVE = "live"
 
 _VALID_MODES = frozenset({_MODE_EXPLORE, _MODE_PRACTICE, _MODE_LIVE})
 
+# A mode claim that is present but is not text. It is never a valid mode, so
+# every dispatcher refuses it with 400 and nothing is sent.
+_MODE_UNREADABLE = "unreadable"
+
 # Other place-shaped routes delegate here. They do not call the sandbox or a broker.
 _PLACE_ROUTE_REQUIRED = "Orders are placed through /api/v1/orders/place."
 
@@ -334,7 +338,10 @@ def _get_mode_from_jwt() -> str | None:
     Returns:
         The mode string (``"explore"``, ``"practice"``, or ``"live"``) from
         the JWT payload, or ``None`` if the token is absent, expired, or
-        invalid.
+        invalid. A claim that is present but not text (a number, a list, an
+        object) comes back as :data:`_MODE_UNREADABLE`, which no route
+        accepts, so an unreadable mode sends nothing and never falls back to
+        Practice or Live.
     """
     from .auth_routes import decode_token  # noqa: PLC0415
     from .practice_agent_adapter import PracticeAgentError  # noqa: PLC0415
@@ -361,7 +368,12 @@ def _get_mode_from_jwt() -> str | None:
     except (jwt.ExpiredSignatureError, jwt.InvalidTokenError):
         return None
 
-    return payload.get("mode") or None
+    claim = payload.get("mode")
+    if claim is None or claim == "":
+        return None
+    if not isinstance(claim, str):
+        return _MODE_UNREADABLE
+    return claim
 
 
 def _is_live_mode_unlocked() -> bool:
