@@ -417,6 +417,9 @@ pub struct FeedFuture {
     /// Its expiry, `2026-12-29`.
     #[serde(with = "iso_day")]
     pub expiry: time::Date,
+    /// Units in one lot of it, as the broker lists the contract: a
+    /// Practice order is a whole number of these.
+    pub lot_size: u32,
 }
 
 /// The nearest option expiry's contracts.
@@ -425,6 +428,9 @@ pub struct FeedOptions {
     /// The expiry, `2026-12-22`.
     #[serde(with = "iso_day")]
     pub expiry: time::Date,
+    /// Units in one lot of every contract on this expiry, as the broker
+    /// lists them.
+    pub lot_size: u32,
     /// One row a strike and kind, lowest strike first, the call before the
     /// put.
     pub contracts: Vec<FeedContract>,
@@ -497,6 +503,9 @@ pub struct PriceFuture {
     /// Its expiry, `2026-12-29`.
     #[serde(with = "iso_day")]
     pub expiry: time::Date,
+    /// Units in one lot of it, as the broker lists the contract: a
+    /// Practice order is a whole number of these.
+    pub lot_size: u32,
 }
 
 /// The nearest option expiry's contracts.
@@ -505,6 +514,9 @@ pub struct PriceOptions {
     /// The expiry, `2026-12-22`.
     #[serde(with = "iso_day")]
     pub expiry: time::Date,
+    /// Units in one lot of every contract on this expiry, as the broker
+    /// lists them.
+    pub lot_size: u32,
     /// One row a strike and kind, lowest strike first, the call before the
     /// put.
     pub contracts: Vec<PriceContract>,

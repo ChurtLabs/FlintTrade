@@ -9,10 +9,20 @@
 //! [`Instrument::Put`] at a strike are that expiry's contracts. The test
 //! market's made-up stocks have no id, so they get no live price. No
 //! broker's own key reaches the desk.
+//!
+//! The same answer carries the lot size of the future and of the option
+//! expiry, as the broker lists the contracts, so [`IdBook::contract`] can
+//! name an instrument's contract for a Practice order: FlintTrade's own
+//! symbol for it (`NIFTY29DEC26FUT`, `NIFTY22DEC2624000CE`), its exchange
+//! and its lot. An instrument with no id, or a lot the engine did not give,
+//! has no contract, and no order is made for it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use flinttrade_core::Decimal;
 use flinttrade_core::codes::OptionKind;
+use flinttrade_core::instrument::expiry::format_day_month_year;
+use flinttrade_core::instrument::symbol::{format_future_symbol, format_option_symbol};
 use flinttrade_feed::model::InstrumentId;
 use flinttrade_view::engine::PriceInstruments;
 use flinttrade_view::engine::route::PRICE_STREAM_MOST;
@@ -29,6 +39,22 @@ pub enum Target {
     Instrument(Instrument),
 }
 
+/// The exchange segment every contract here trades on.
+pub const EXCHANGE: &str = "NFO";
+
+/// The contract an instrument stands for, as a Practice order names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Contract {
+    /// FlintTrade's own symbol: `NIFTY29DEC26FUT`, `NIFTY22DEC2624000CE`.
+    pub symbol: String,
+    /// The exchange segment: [`EXCHANGE`].
+    pub exchange: &'static str,
+    /// Units in one lot, as the broker lists the contract.
+    pub lot_size: u32,
+    /// Whether it is an option, which trades only at a limit price.
+    pub option: bool,
+}
+
 /// The ids for one day.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct IdBook {
@@ -38,6 +64,10 @@ pub struct IdBook {
     pub future_expiry: Option<Date>,
     /// The options' expiry.
     pub option_expiry: Option<Date>,
+    /// Units in one lot of the future; `None` when the engine gave none.
+    pub future_lot: Option<u32>,
+    /// Units in one lot of the options; `None` when the engine gave none.
+    pub option_lot: Option<u32>,
     options: BTreeMap<(OptionKind, u32), InstrumentId>,
     targets: BTreeMap<InstrumentId, Target>,
 }
@@ -54,6 +84,8 @@ impl IdBook {
             future: id(&read.future.instrument),
             future_expiry: Some(read.future.expiry),
             option_expiry: Some(read.options.expiry),
+            future_lot: Some(read.future.lot_size).filter(|&lot| lot > 0),
+            option_lot: Some(read.options.lot_size).filter(|&lot| lot > 0),
             ..Self::default()
         };
         if let Some(index) = &book.index {
@@ -95,6 +127,39 @@ impl IdBook {
             }
             Instrument::Stock { .. } => None,
         }
+    }
+
+    /// The contract `instrument` stands for: the future, or an option
+    /// listed on the options' expiry. `None` for a test stock, an
+    /// instrument with no id, or a lot or expiry the engine did not give.
+    #[must_use]
+    pub fn contract(&self, instrument: Instrument, underlying: &str) -> Option<Contract> {
+        self.id(instrument)?;
+        let (symbol, lot_size, option) = match instrument.as_option() {
+            None if instrument == Instrument::Future => {
+                let expiry = format_day_month_year(self.future_expiry?);
+                (
+                    format_future_symbol(underlying, &expiry),
+                    self.future_lot?,
+                    false,
+                )
+            }
+            None => return None,
+            Some((kind, strike)) => {
+                let expiry = format_day_month_year(self.option_expiry?);
+                (
+                    format_option_symbol(underlying, &expiry, Decimal::from(strike), kind),
+                    self.option_lot?,
+                    true,
+                )
+            }
+        };
+        Some(Contract {
+            symbol,
+            exchange: EXCHANGE,
+            lot_size,
+            option,
+        })
     }
 
     /// What `id` stands for.
@@ -146,9 +211,11 @@ pub(crate) mod tests {
             future: PriceFuture {
                 instrument: "NFO:49229".to_owned(),
                 expiry: Date::from_calendar_date(2026, Month::December, 29).expect("day"),
+                lot_size: 65,
             },
             options: PriceOptions {
                 expiry: Date::from_calendar_date(2026, Month::December, 22).expect("day"),
+                lot_size: 65,
                 contracts: vec![
                     contract("25950", "CE", "NFO:50110"),
                     contract("25950", "PE", "NFO:50111"),
@@ -203,6 +270,54 @@ pub(crate) mod tests {
         // Half a rupee and another kind are left out.
         assert_eq!(book.target(&id("NFO:99")), None);
         assert_eq!(book.target(&id("NFO:98")), None);
+    }
+
+    #[test]
+    fn each_listed_instrument_names_its_contract() {
+        let book = IdBook::from_engine(&engine_answer());
+        assert_eq!(
+            book.contract(Instrument::Future, "NIFTY"),
+            Some(Contract {
+                symbol: "NIFTY29DEC26FUT".to_owned(),
+                exchange: "NFO",
+                lot_size: 65,
+                option: false,
+            })
+        );
+        assert_eq!(
+            book.contract(Instrument::Call { strike: 25_950 }, "NIFTY"),
+            Some(Contract {
+                symbol: "NIFTY22DEC2625950CE".to_owned(),
+                exchange: "NFO",
+                lot_size: 65,
+                option: true,
+            })
+        );
+        assert_eq!(
+            book.contract(Instrument::Put { strike: 26_000 }, "NIFTY")
+                .map(|c| c.symbol),
+            Some("NIFTY22DEC2626000PE".to_owned())
+        );
+        // Not listed, a test stock, an empty book: no contract.
+        assert_eq!(
+            book.contract(Instrument::Call { strike: 26_050 }, "NIFTY"),
+            None
+        );
+        assert_eq!(book.contract(Instrument::Stock { index: 0 }, "NIFTY"), None);
+        assert_eq!(
+            IdBook::default().contract(Instrument::Future, "NIFTY"),
+            None
+        );
+        // A lot the engine did not give is no contract, never a guess.
+        let mut no_lot = engine_answer();
+        no_lot.future.lot_size = 0;
+        no_lot.options.lot_size = 0;
+        let book = IdBook::from_engine(&no_lot);
+        assert_eq!(book.contract(Instrument::Future, "NIFTY"), None);
+        assert_eq!(
+            book.contract(Instrument::Call { strike: 25_950 }, "NIFTY"),
+            None
+        );
     }
 
     #[test]

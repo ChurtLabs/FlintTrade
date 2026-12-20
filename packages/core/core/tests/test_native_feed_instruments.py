@@ -156,6 +156,13 @@ def test_never_echoes_a_broker_failure(desk) -> None:
         lambda book: book["options"]["contracts"][0].update(kind="FUT"),
         lambda book: book["options"]["contracts"][0].update(instrument_key="NSE_FO|1|2"),
         lambda book: book["options"].pop("expiry"),
+        lambda book: book["future"].pop("lot_size"),
+        lambda book: book["future"].update(lot_size=0),
+        lambda book: book["future"].update(lot_size=True),
+        lambda book: book["future"].update(lot_size="65"),
+        lambda book: book["options"].update(lot_size=65.0),
+        lambda book: book["options"].update(lot_size=-65),
+        lambda book: book["options"].pop("lot_size"),
     ],
 )
 def test_an_answer_out_of_shape_is_unavailable(desk, spoil) -> None:

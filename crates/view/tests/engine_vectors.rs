@@ -1845,6 +1845,7 @@ fn reads_the_feed_instruments() {
     assert_eq!(book.underlying, "NIFTY");
     assert_eq!(book.index.instrument_key, "NSE_INDEX|Nifty 50");
     assert_eq!(book.future.instrument_key, "NSE_FO|49229");
+    assert_eq!((book.future.lot_size, book.options.lot_size), (65, 65));
     assert_eq!(
         book.future.expiry,
         Date::from_calendar_date(2026, Month::December, 29).expect("day")

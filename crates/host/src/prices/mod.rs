@@ -397,9 +397,11 @@ pub fn by_id(book: &FeedInstruments) -> Option<PriceInstruments> {
         future: PriceFuture {
             instrument: id(&book.future.instrument_key)?,
             expiry: book.future.expiry,
+            lot_size: book.future.lot_size,
         },
         options: PriceOptions {
             expiry: book.options.expiry,
+            lot_size: book.options.lot_size,
             contracts: book
                 .options
                 .contracts

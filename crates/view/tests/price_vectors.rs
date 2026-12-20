@@ -166,6 +166,7 @@ fn reads_the_instruments_by_flinttrades_ids() {
     assert_eq!(book.underlying, "NIFTY");
     assert_eq!(book.index.instrument, "NSE_INDEX:Nifty 50");
     assert_eq!(book.future.instrument, "NFO:49229");
+    assert_eq!((book.future.lot_size, book.options.lot_size), (65, 65));
     assert_eq!(
         book.options
             .contracts

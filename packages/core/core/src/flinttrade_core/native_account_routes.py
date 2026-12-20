@@ -3024,6 +3024,10 @@ def _feed_instruments_body(value: Any, underlying: str) -> dict[str, Any] | None
             return None
         future_expiry = date.fromisoformat(future["expiry"]).isoformat()
         option_expiry = date.fromisoformat(options["expiry"]).isoformat()
+        future_lot = _feed_lot_size(future["lot_size"])
+        option_lot = _feed_lot_size(options["lot_size"])
+        if future_lot is None or option_lot is None:
+            return None
         contracts = []
         for row in rows:
             strike, kind, key = row["strike"], row["kind"], row["instrument_key"]
@@ -3042,9 +3046,16 @@ def _feed_instruments_body(value: Any, underlying: str) -> dict[str, Any] | None
     return {
         "underlying": underlying,
         "index": {"instrument_key": index_key},
-        "future": {"instrument_key": future["instrument_key"], "expiry": future_expiry},
-        "options": {"expiry": option_expiry, "contracts": contracts},
+        "future": {"instrument_key": future["instrument_key"], "expiry": future_expiry, "lot_size": future_lot},
+        "options": {"expiry": option_expiry, "lot_size": option_lot, "contracts": contracts},
     }
+
+
+def _feed_lot_size(value: Any) -> int | None:
+    """A whole, positive number of units per lot, or ``None``."""
+    if type(value) is not int or value <= 0 or value > 100_000:
+        return None
+    return value
 
 
 @native_accounts_bp.route("/accounts/<adapter_id>/<account_id>/feed-instruments", methods=["GET"])
@@ -3053,8 +3064,8 @@ def native_feed_instruments(adapter_id: str, account_id: str) -> Any:
 
     ``?underlying=NIFTY`` (the default and, for now, the only one). The same
     checks as ``host-feed-session`` after its host link. The answer names the index's key, the
-    nearest future's key and expiry, and the nearest option expiry with each
-    strike's call and put key, resolved by the Upstox adapter from its
+    nearest future's key, expiry and lot size, and the nearest option expiry
+    with its lot size and each strike's call and put key, resolved by the Upstox adapter from its
     option contracts and its instrument search on the account's own
     session. Never a credential; never cached. ``400 account_read_invalid``
     for another underlying.
