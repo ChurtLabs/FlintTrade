@@ -58,6 +58,7 @@ mod pin;
 mod pnl_words;
 mod pomodoro;
 mod practice;
+mod practice_order;
 mod practice_view;
 mod quotes;
 mod safety_view;

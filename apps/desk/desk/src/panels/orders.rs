@@ -2,8 +2,9 @@
 //! engine reports ([`crate::practice_view::orders`]). Outside Practice it
 //! lists today's orders at the desk order gate, newest first, as its
 //! journal keeps them: the time in IST, the mode, the instrument, the side,
-//! the lots and the gate's reason for refusing it. The desk sends no order
-//! yet. It only reads: nothing here places, changes or cancels an order.
+//! the lots and what became of it: the gate's reason for refusing it, or
+//! the engine's answer for one sent to the Practice account. It only reads:
+//! nothing here places, changes or cancels an order.
 
 use flinttrade_ui::widgets::numbers_family;
 use flinttrade_view::{
@@ -171,7 +172,7 @@ impl OrdersPanel {
                                 div()
                                     .text_xs()
                                     .text_color(theme.muted_foreground)
-                                    .child(r.reason),
+                                    .child(r.reason.clone()),
                             ),
                     )
                     .child(

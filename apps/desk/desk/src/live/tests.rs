@@ -19,7 +19,7 @@ use flinttrade_view::model::Feed as FeedWord;
 use time::{Date, Month, Time};
 
 use super::book::{IdBook, tests::engine_answer};
-use super::prices::{LivePrices, STALE_AFTER, feed_word};
+use super::prices::{LivePrices, PriceRefusal, STALE_AFTER, feed_word};
 use super::source::{
     ACCOUNTS_STEP, Account, Accounts, CLOSED_AGAIN, CLOSED_STEP, Control, Ended, EngineFailure,
     EngineSide, Event, Incoming, Pilot, PriceStream, Stage, Wake, closed_wait, next_backoff,
@@ -124,6 +124,64 @@ fn a_quote_without_a_price_keeps_the_last_one() {
     let future = live.live_quote(Instrument::Future).expect("future");
     assert_eq!(future.last, d("26102.35"));
     assert_eq!(future.prev_close, Some(d("25990")));
+}
+
+#[test]
+fn an_order_uses_only_a_fresh_streamed_price() {
+    let mut live = live();
+    snapshot(&mut live);
+    let call = Instrument::Call { strike: 26_000 };
+    // Not streaming yet: no price for an order, even with one on screen.
+    assert_eq!(
+        live.order_price(Instrument::Future, at(10, 0, 1)),
+        Err(PriceRefusal::NoPrice)
+    );
+    live.set_stage(Stage::Streaming);
+    assert_eq!(
+        live.order_price(Instrument::Future, at(10, 0, 1)),
+        Ok(d("26102.35"))
+    );
+    assert_eq!(live.order_price(call, at(10, 0, 30)), Ok(d("181.10")));
+    // Thirty seconds is the most; a price from the desk's future is stale.
+    assert_eq!(
+        live.order_price(call, at(10, 0, 31)),
+        Err(PriceRefusal::Stale)
+    );
+    assert_eq!(
+        live.order_price(call, at(9, 59, 59)),
+        Err(PriceRefusal::Stale)
+    );
+    // A quote without a price does not make an old price new.
+    let mut quiet = quote(CALL_26000, "0", at(10, 0, 40), "166.05", false);
+    quiet.last_price = None;
+    live.apply(&quiet, at(10, 0, 40));
+    assert_eq!(
+        live.order_price(call, at(10, 0, 40)),
+        Err(PriceRefusal::Stale)
+    );
+    // Listed but never priced, not listed, a test stock, no book.
+    assert_eq!(
+        live.order_price(Instrument::Put { strike: 25_950 }, at(10, 0, 1)),
+        Err(PriceRefusal::NoPrice)
+    );
+    assert_eq!(
+        live.order_price(Instrument::Call { strike: 30_000 }, at(10, 0, 1)),
+        Err(PriceRefusal::NoContract)
+    );
+    assert_eq!(
+        live.order_price(Instrument::Stock { index: 0 }, at(10, 0, 1)),
+        Err(PriceRefusal::NoContract)
+    );
+    assert_eq!(
+        LivePrices::default().order_price(Instrument::Future, at(10, 0, 1)),
+        Err(PriceRefusal::NoContract)
+    );
+    // The feed stopping takes the price away at once.
+    live.set_ended();
+    assert_eq!(
+        live.order_price(Instrument::Future, at(10, 0, 1)),
+        Err(PriceRefusal::NoPrice)
+    );
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! The positions widget. In Practice it lists the open Practice positions
 //! the engine reports ([`crate::practice_view::positions`]); with no mode
-//! in effect it says where positions come from. It places no order: the
-//! desk sends none yet.
+//! in effect it says where positions come from. It places no order; the
+//! desk's orders go through the order gate.
 
 use flinttrade_view::{theme::LinkColour, words::desk};
 use gpui_kit::component::{

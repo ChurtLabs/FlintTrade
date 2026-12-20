@@ -776,7 +776,7 @@ impl Render for ChainPanel {
             return v_flex()
                 .size_full()
                 .child(crate::practice_view::banner(
-                    flinttrade_view::words::practice::NOT_SENT_BANNER,
+                    flinttrade_view::words::practice::BANNER,
                     cx,
                 ))
                 .child(

@@ -1,7 +1,10 @@
 //! Practice on the desk: the desk's mode, and the engine's Practice account.
 //!
 //! The desk has two modes, Practice and Live, and both need a connected
-//! broker. It opens with no mode in effect. The Mode chip can switch it to
+//! broker. It opens with no mode in effect. The mode changes only from the
+//! screen: [`PracticeDesk::choose`] takes a [`ScreenPick`], which only a
+//! click on the Mode chip's menu makes, so no widget, hotkey, the Assistant
+//! or anything automated can change it. The Mode chip can switch it to
 //! Practice only while the desk is signed in to the engine and the engine
 //! reports, from the session's own signed claim, that the session is
 //! Practice with Live locked, and at least one broker session is connected
@@ -16,9 +19,11 @@
 //! In Practice the Positions, Orders and Safety widgets read the engine's
 //! Practice account (`GET /v1/sandbox/funds`, `/v1/sandbox/positions` and
 //! `/v1/sandbox/orders`), the same reads the React terminal makes. Every
-//! read is a GET; nothing here places, changes or cancels an order. Practice
-//! orders are refused by the order gate before anything is sent
-//! ([`crate::order_gate`]).
+//! read is a GET; nothing here places, changes or cancels an order. Orders
+//! go through the order gate, which sends them to the engine's Practice
+//! account only while this module says the desk is in Practice
+//! ([`crate::order_gate`]). The engine's own mode is the session's signed
+//! claim; the desk never asks the engine to change it.
 
 use std::time::Duration;
 
@@ -28,7 +33,7 @@ use flinttrade_store::notices::Category;
 use flinttrade_view::practice::{self, Blocked, ModeReading};
 use flinttrade_view::words::practice as w;
 use flinttrade_view::words::top_bar::NO_MODE;
-use gpui_kit::{App, Context, Entity, Subscription, Task};
+use gpui_kit::{App, ClickEvent, Context, Entity, Subscription, Task};
 
 use crate::{
     app::Desk,
@@ -44,6 +49,21 @@ use crate::{
 
 /// How often the session's mode, and in Practice the account, is read.
 pub const POLL: Duration = Duration::from_secs(5);
+
+/// A person's pick of a mode on the screen. Only [`ScreenPick::clicked`]
+/// makes one, from the click on the Mode chip's menu item, and only the top
+/// bar calls it; nothing else in the desk can change the mode.
+#[derive(Debug)]
+pub struct ScreenPick(());
+
+impl ScreenPick {
+    /// The pick the person made with `click` on the Mode chip's menu.
+    #[must_use]
+    pub const fn clicked(click: &ClickEvent) -> Self {
+        let _ = click;
+        Self(())
+    }
+}
 
 /// The desk's mode and what the engine said about Practice.
 pub struct PracticeDesk {
@@ -129,13 +149,19 @@ impl PracticeDesk {
         practice::check(signed_in, self.reading.as_ref(), now)
     }
 
-    /// Switches the desk to `mode`. Practice only when [`Self::check`]
-    /// allows it; Live never.
+    /// Switches the desk to `mode`, picked on the screen. Practice only
+    /// when [`Self::check`] allows it; Live never.
     ///
     /// # Errors
     ///
     /// Why Practice could not be chosen; Live reads as not allowed.
-    pub fn choose(&mut self, mode: Mode, cx: &mut Context<'_, Self>) -> Result<(), Blocked> {
+    pub fn choose(
+        &mut self,
+        mode: Mode,
+        pick: ScreenPick,
+        cx: &mut Context<'_, Self>,
+    ) -> Result<(), Blocked> {
+        let ScreenPick(()) = pick;
         match mode {
             Mode::Live => Err(Blocked::NotPractice(Mode::Live)),
             Mode::Practice => {
@@ -244,5 +270,57 @@ impl PracticeDesk {
                 cx.notify();
             });
         }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// Every Rust source of the desk, by its path under `src`.
+    fn sources() -> Vec<(String, String)> {
+        fn walk(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
+            for entry in std::fs::read_dir(dir).expect("dir") {
+                let path = entry.expect("entry").path();
+                if path.is_dir() {
+                    walk(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let text = std::fs::read_to_string(&path).expect("source");
+                    out.push((path.display().to_string(), text));
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut out,
+        );
+        out
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_mode_changes_only_from_the_mode_chip() {
+        let pick = concat!("ScreenPick::", "clicked(");
+        let choose = concat!("p.choose(mode, ", "pick, cx)");
+        let mut picked_in = Vec::new();
+        for (path, text) in sources() {
+            if text.contains(pick) {
+                picked_in.push(path.clone());
+            }
+            if path.ends_with("top_bar.rs") {
+                assert_eq!(text.matches(pick).count(), 1);
+                assert_eq!(text.matches(choose).count(), 1);
+                // Made from the click itself, in the menu item's handler.
+                assert!(
+                    text.contains("move |click: &ClickEvent, window: &mut Window, cx: &mut App|")
+                );
+            } else {
+                assert!(!text.contains(choose), "{path} changes the mode");
+            }
+            // Nothing in the desk asks the engine to change its mode.
+            for route in [concat!("/v1/auth/", "mode"), concat!("/v1/auth/", "live")] {
+                assert!(!text.contains(route), "{path} names {route}");
+            }
+        }
+        assert_eq!(picked_in.len(), 1, "{picked_in:?}");
+        assert!(picked_in[0].ends_with("top_bar.rs"));
     }
 }

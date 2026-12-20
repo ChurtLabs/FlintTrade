@@ -171,6 +171,11 @@ pub mod route {
     /// order routes read, so it is how a client knows the session is
     /// Practice. Changes nothing.
     pub const OPERATOR_STATUS: &str = "/api/v1/operator/status";
+    /// The engine's one route that places an order, Practice and Live alike:
+    /// it decides by the session's signed mode claim and refuses a mode
+    /// header that disagrees with it. Needs a session. The desk sends
+    /// Practice orders here and nothing else.
+    pub const ORDER_PLACE: &str = "/api/v1/orders/place";
     /// The Practice account's funds: capital, margin, realised P&L. Needs a
     /// session; answers 503 when the engine runs no Practice sandbox. Reads
     /// the sandbox only, never a broker account.

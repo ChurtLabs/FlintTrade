@@ -1418,3 +1418,110 @@ fn chunks_are_undone_however_the_bytes_are_split() {
     // A chunk not followed by its line end is broken.
     assert!(Dechunker::default().push(b"3\r\nabcX\r\n").is_err());
 }
+
+#[test]
+fn a_practice_order_goes_to_the_one_place_route_marked_practice() {
+    use crate::live::book::Contract;
+    use crate::practice_order::{Answer, Ticket};
+    use flinttrade_core::codes::Side;
+
+    let call = Contract {
+        symbol: "NIFTY22DEC2626000CE".to_owned(),
+        exchange: "NFO",
+        lot_size: 65,
+        option: true,
+    };
+    let ticket = Ticket::new(&call, Side::Buy, 2, "181.10".parse().expect("price"));
+    let fake = Fake::start(vec![
+        Reply::Sized(
+            200,
+            r#"{"order_id":"SB-7","status":"PENDING","message":"Resting"}"#.to_owned(),
+        ),
+        // The engine's own refusal of a session that is not Practice.
+        Reply::Sized(
+            403,
+            r#"{"status":"error","message":"X-FlintTrade-Mode does not match the authenticated mode"}"#
+                .to_owned(),
+        ),
+        recorded("session_ended"),
+        Reply::Hang,
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    assert_eq!(
+        client.place_practice_order(&session, &ticket),
+        Ok(Answer::Placed {
+            order_id: "SB-7".to_owned(),
+            resting: true
+        })
+    );
+    assert_eq!(
+        client.place_practice_order(&session, &ticket),
+        Ok(Answer::Refused(
+            "X-FlintTrade-Mode does not match the authenticated mode".to_owned()
+        ))
+    );
+    assert_eq!(
+        client.place_practice_order(&session, &ticket),
+        Err(LinkError::SessionEnded)
+    );
+    // It went out and the line closed: whether it was placed is not known.
+    assert_eq!(
+        client.place_practice_order(&session, &ticket),
+        Ok(Answer::Unknown)
+    );
+    let (seen, connections) = fake.finish();
+    assert_eq!(connections, 4, "nothing retried");
+    for request in &seen {
+        assert!(request.starts_with("POST /api/v1/orders/place HTTP/1.1\r\n"));
+        assert!(request.contains("X-FlintTrade-Mode: practice\r\n"));
+        assert!(request.contains("Authorization: Bearer "));
+        assert!(!request.contains("X-API-Key"));
+        let body = request.split("\r\n\r\n").nth(1).expect("body");
+        let sent: Value = serde_json::from_str(body).expect("json body");
+        assert_eq!(
+            sent,
+            serde_json::json!({
+                "symbol": "NIFTY22DEC2626000CE",
+                "exchange": "NFO",
+                "action": "BUY",
+                "quantity": 130,
+                "lot_size": 65,
+                "product": "MIS",
+                "order_type": "LIMIT",
+                "price": "181.10",
+            })
+        );
+    }
+}
+
+#[test]
+fn with_no_engine_a_practice_order_is_not_sent() {
+    use crate::live::book::Contract;
+    use crate::practice_order::Ticket;
+    use flinttrade_core::codes::Side;
+
+    // A port nobody listens on.
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let address = Address::from_socket(listener.local_addr().expect("addr")).expect("loopback");
+    drop(listener);
+    let client = Client::with_limits(
+        address,
+        Limits {
+            connect: Duration::from_millis(300),
+            total: Duration::from_millis(500),
+            body: 1024,
+        },
+    );
+    let future = Contract {
+        symbol: "NIFTY29DEC26FUT".to_owned(),
+        exchange: "NFO",
+        lot_size: 65,
+        option: false,
+    };
+    let ticket = Ticket::new(&future, Side::Sell, 1, "26102.35".parse().expect("price"));
+    assert_eq!(
+        client.place_practice_order(&recorded_session(), &ticket),
+        Err(LinkError::NotRunning)
+    );
+}

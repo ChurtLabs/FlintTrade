@@ -40,7 +40,7 @@ use crate::{
     app::Desk,
     live::prices::LivePrices,
     notices::{self, Event, Tone},
-    practice::PracticeDesk,
+    practice::{PracticeDesk, ScreenPick},
     settings::Look,
     settings_panel::{self, Section},
     settings_window::avatar,
@@ -117,8 +117,9 @@ fn mode_menu(
     let check = p.check(crate::engine::now_ist(), cx);
     let pick = |mode: Mode| {
         let practice = practice.clone();
-        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-            let result = practice.update(cx, |p, cx| p.choose(mode, cx));
+        move |click: &ClickEvent, window: &mut Window, cx: &mut App| {
+            let pick = ScreenPick::clicked(click);
+            let result = practice.update(cx, |p, cx| p.choose(mode, pick, cx));
             if let Err(why) = result {
                 notices::announce(
                     &Event::new(

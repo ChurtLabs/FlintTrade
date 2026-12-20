@@ -9,8 +9,8 @@
 //! keeps it for a visit; it is not saved.
 //!
 //! Placing the basket turns every leg into an order for
-//! [`crate::order_gate::submit`], one order per leg; the gate sends none
-//! yet. Only the expiry that trades now trades (the desk's options carry no
+//! [`crate::order_gate::submit`], one order per leg; in Practice the gate
+//! sends each to the engine's Practice account. Only the expiry that trades now trades (the desk's options carry no
 //! expiry of their own), so a basket with a leg on a later expiry, or a leg
 //! that would carry more lots than one order may, is refused whole before
 //! any leg is sent.

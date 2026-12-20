@@ -1,0 +1,369 @@
+//! A Practice order as the desk sends it, and what the engine's answer
+//! means.
+//!
+//! The desk sends a Practice order to the engine's one place route,
+//! `POST /api/v1/orders/place` ([`route::ORDER_PLACE`]), the route Live
+//! orders use too. The engine decides by the session's signed mode claim,
+//! never by what the desk asks for: in Practice it places the order in its
+//! Practice account (the sandbox), simulated at the live price, and nothing
+//! reaches a broker. Every request also says `X-FlintTrade-Mode: practice`,
+//! which the engine checks against the signed claim and refuses when they
+//! differ, so a session that has become Live is refused before anything is
+//! sent ([`crate::engine::http::Request::practice_only`]).
+//!
+//! A [`Ticket`] is built only from the engine's own word: the contract the
+//! engine named ([`Contract`]: FlintTrade's symbol, the segment and the
+//! broker's lot) and the last price the engine streamed in the last 30
+//! seconds. The future goes at market with that price marked as the live
+//! price (`price_basis: ltp`); an option goes as a limit at that price,
+//! since FlintTrade never sends a plain market order on an option, and
+//! rests in the Practice account until a price reaches it. The quantity is
+//! the lots times the lot. Prices go as exact decimal text.
+//!
+//! [`read_answer`] turns the engine's answer into an [`Answer`]: placed
+//! (filled or resting), refused with the engine's own sentence, or unknown
+//! when the desk cannot tell whether the engine placed it.
+
+use flinttrade_core::Decimal;
+use flinttrade_core::codes::Side;
+use flinttrade_view::engine::route;
+use serde::Serialize;
+
+use crate::live::book::Contract;
+
+/// The product every desk Practice order uses: intraday.
+pub const PRODUCT: &str = "MIS";
+
+/// The most characters of the engine's sentence the desk shows.
+const MOST_WORDS: usize = 300;
+
+/// How the order is priced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pricing {
+    /// At market, filled at the live price sent with it.
+    Market,
+    /// A limit at the live price sent with it.
+    Limit,
+}
+
+/// One Practice order, ready to send.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ticket {
+    /// FlintTrade's symbol for the contract.
+    pub symbol: String,
+    /// The exchange segment.
+    pub exchange: &'static str,
+    /// Buy or sell.
+    pub side: Side,
+    /// How many lots.
+    pub lots: u32,
+    /// Units in one lot.
+    pub lot_size: u32,
+    /// At market or a limit.
+    pub pricing: Pricing,
+    /// The live price it goes with: the market order's fill price, or the
+    /// limit.
+    pub price: Decimal,
+}
+
+/// The body the engine reads.
+#[derive(Serialize)]
+struct Body<'a> {
+    symbol: &'a str,
+    exchange: &'a str,
+    action: &'a str,
+    quantity: u64,
+    lot_size: u32,
+    product: &'a str,
+    order_type: &'a str,
+    price: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    price_basis: Option<&'a str>,
+}
+
+impl Ticket {
+    /// `lots` lots of `contract` on `side` at `price`, the contract's last
+    /// live price.
+    #[must_use]
+    pub fn new(contract: &Contract, side: Side, lots: u32, price: Decimal) -> Self {
+        Self {
+            symbol: contract.symbol.clone(),
+            exchange: contract.exchange,
+            side,
+            lots,
+            lot_size: contract.lot_size,
+            pricing: if contract.option {
+                Pricing::Limit
+            } else {
+                Pricing::Market
+            },
+            price,
+        }
+    }
+
+    /// Units: the lots times the lot.
+    #[must_use]
+    pub fn quantity(&self) -> u64 {
+        u64::from(self.lots) * u64::from(self.lot_size)
+    }
+
+    /// The JSON body for [`route::ORDER_PLACE`].
+    #[must_use]
+    pub fn body(&self) -> Vec<u8> {
+        let (order_type, price_basis) = match self.pricing {
+            Pricing::Market => ("MARKET", Some("ltp")),
+            Pricing::Limit => ("LIMIT", None),
+        };
+        let body = Body {
+            symbol: &self.symbol,
+            exchange: self.exchange,
+            action: self.side.code(),
+            quantity: self.quantity(),
+            lot_size: self.lot_size,
+            product: PRODUCT,
+            order_type,
+            price: self.price.to_string(),
+            price_basis,
+        };
+        serde_json::to_vec(&body).unwrap_or_default()
+    }
+}
+
+/// What the engine did with an order the desk sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answer {
+    /// Placed in the Practice account: filled, or resting at its limit.
+    Placed {
+        /// The Practice order's id.
+        order_id: String,
+        /// Whether it rests unfilled at its limit.
+        resting: bool,
+    },
+    /// Refused by the engine, in its own words. Nothing was placed.
+    Refused(String),
+    /// The engine did not answer, or the desk cannot read whether it placed
+    /// the order: check Practice orders before trying again.
+    Unknown,
+}
+
+#[derive(serde::Deserialize)]
+struct Placed {
+    #[serde(default)]
+    order_id: String,
+    #[serde(default)]
+    status: String,
+}
+
+#[derive(serde::Deserialize)]
+struct Refusal {
+    #[serde(default)]
+    status: String,
+    #[serde(default)]
+    message: String,
+    #[serde(default)]
+    order_outcome: Option<String>,
+}
+
+/// The engine's sentence, kept short and on one line.
+fn plain(message: &str) -> String {
+    let line: String = message
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(MOST_WORDS)
+        .collect();
+    line.trim().to_owned()
+}
+
+/// What an answer with `status` and `body` from [`route::ORDER_PLACE`]
+/// means. `None` when the answer says the session has ended (401): nothing
+/// was placed, and the desk signs out.
+#[must_use]
+pub fn read_answer(status: u16, body: &[u8]) -> Option<Answer> {
+    if status == 401 {
+        return None;
+    }
+    if status == 200 {
+        let Ok(placed) = serde_json::from_slice::<Placed>(body) else {
+            return Some(Answer::Unknown);
+        };
+        let order_id = placed.order_id.trim().to_owned();
+        return Some(match placed.status.trim().to_ascii_uppercase().as_str() {
+            _ if order_id.is_empty() => Answer::Unknown,
+            "COMPLETE" => Answer::Placed {
+                order_id,
+                resting: false,
+            },
+            "PENDING" | "OPEN" => Answer::Placed {
+                order_id,
+                resting: true,
+            },
+            _ => Answer::Unknown,
+        });
+    }
+    let refusal = serde_json::from_slice::<Refusal>(body).ok();
+    Some(match refusal {
+        // The engine says it cannot tell either.
+        Some(r) if r.order_outcome.as_deref() == Some("unknown") => Answer::Unknown,
+        // A refusal the engine wrote before placing anything.
+        Some(r) if (400..500).contains(&status) || matches!(status, 502 | 503) => {
+            if r.status == "error" && !r.message.trim().is_empty() {
+                Answer::Refused(plain(&r.message))
+            } else if matches!(status, 502 | 503) {
+                Answer::Refused(String::new())
+            } else {
+                Answer::Unknown
+            }
+        }
+        // The engine behind the host is not running: nothing was placed.
+        None if matches!(status, 502 | 503) => Answer::Refused(String::new()),
+        // Anything else, a 500 or a gateway timeout included, may have been
+        // placed.
+        _ => Answer::Unknown,
+    })
+}
+
+/// The route the desk sends Practice orders to.
+pub const ROUTE: &str = route::ORDER_PLACE;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn d(text: &str) -> Decimal {
+        text.parse().expect("decimal")
+    }
+
+    fn future() -> Contract {
+        Contract {
+            symbol: "NIFTY29DEC26FUT".to_owned(),
+            exchange: "NFO",
+            lot_size: 75,
+            option: false,
+        }
+    }
+
+    fn call() -> Contract {
+        Contract {
+            symbol: "NIFTY22DEC2624000CE".to_owned(),
+            exchange: "NFO",
+            lot_size: 75,
+            option: true,
+        }
+    }
+
+    fn json(ticket: &Ticket) -> serde_json::Value {
+        serde_json::from_slice(&ticket.body()).expect("json")
+    }
+
+    /// The same bodies `packages/core/core/tests/test_desk_practice_place.py`
+    /// sends to the engine's place route, which places them in Practice.
+    #[test]
+    fn bodies_are_what_the_engine_reads() {
+        let fut = Ticket::new(&future(), Side::Buy, 1, d("24012.50"));
+        assert_eq!(fut.quantity(), 75);
+        assert_eq!(
+            json(&fut),
+            serde_json::json!({
+                "symbol": "NIFTY29DEC26FUT",
+                "exchange": "NFO",
+                "action": "BUY",
+                "quantity": 75,
+                "lot_size": 75,
+                "product": "MIS",
+                "order_type": "MARKET",
+                "price": "24012.50",
+                "price_basis": "ltp",
+            })
+        );
+        let opt = Ticket::new(&call(), Side::Buy, 1, d("112.35"));
+        assert_eq!(opt.pricing, Pricing::Limit);
+        assert_eq!(
+            json(&opt),
+            serde_json::json!({
+                "symbol": "NIFTY22DEC2624000CE",
+                "exchange": "NFO",
+                "action": "BUY",
+                "quantity": 75,
+                "lot_size": 75,
+                "product": "MIS",
+                "order_type": "LIMIT",
+                "price": "112.35",
+            })
+        );
+        // Lots times the lot, a sell, and the price exactly as streamed.
+        let many = Ticket::new(&call(), Side::Sell, 500, d("0.05"));
+        let body = json(&many);
+        assert_eq!(body["quantity"], 37_500);
+        assert_eq!(body["action"], "SELL");
+        assert_eq!(body["price"], "0.05");
+        assert_eq!(ROUTE, "/api/v1/orders/place");
+    }
+
+    #[test]
+    fn a_body_never_names_a_mode_account_or_broker() {
+        let text =
+            String::from_utf8(Ticket::new(&future(), Side::Sell, 3, d("1")).body()).expect("utf8");
+        for word in ["mode", "live", "broker", "account", "variety", "strategy"] {
+            assert!(!text.to_lowercase().contains(word), "{word}");
+        }
+    }
+
+    #[test]
+    fn answers_read_as_placed_refused_or_unknown() {
+        let placed = br#"{"order_id": "SB-1", "status": "COMPLETE", "message": "filled"}"#;
+        assert_eq!(
+            read_answer(200, placed),
+            Some(Answer::Placed {
+                order_id: "SB-1".to_owned(),
+                resting: false
+            })
+        );
+        let resting = br#"{"order_id": "SB-2", "status": "PENDING"}"#;
+        assert_eq!(
+            read_answer(200, resting),
+            Some(Answer::Placed {
+                order_id: "SB-2".to_owned(),
+                resting: true
+            })
+        );
+        // A 200 the desk cannot read, or with no id, may still be placed.
+        for body in [&b"{}"[..], b"not json", br#"{"status": "COMPLETE"}"#] {
+            assert_eq!(read_answer(200, body), Some(Answer::Unknown));
+        }
+        // The engine's refusals, in its own words.
+        let refused = br#"{"status": "error", "message": "Insufficient capital: need 1.00"}"#;
+        for status in [400, 403, 409, 429, 503] {
+            assert_eq!(
+                read_answer(status, refused),
+                Some(Answer::Refused(
+                    "Insufficient capital: need 1.00".to_owned()
+                ))
+            );
+        }
+        // The session ended: nothing placed, and the desk signs out.
+        assert_eq!(read_answer(401, refused), None);
+        // The engine is down behind the host: nothing placed.
+        assert_eq!(
+            read_answer(502, b"Bad Gateway"),
+            Some(Answer::Refused(String::new()))
+        );
+        // The engine says the outcome is unknown, or it broke, or the host
+        // gave up waiting: unknown.
+        let unknown = br#"{"status": "error", "order_outcome": "unknown", "message": "x"}"#;
+        assert_eq!(read_answer(500, unknown), Some(Answer::Unknown));
+        assert_eq!(read_answer(400, unknown), Some(Answer::Unknown));
+        assert_eq!(read_answer(500, b""), Some(Answer::Unknown));
+        assert_eq!(read_answer(504, refused), Some(Answer::Unknown));
+        assert_eq!(read_answer(400, b"{}"), Some(Answer::Unknown));
+        // A long or broken sentence is kept short and on one line.
+        let long = format!(
+            r#"{{"status": "error", "message": "a\nb{}"}}"#,
+            "c".repeat(900)
+        );
+        let Some(Answer::Refused(text)) = read_answer(400, long.as_bytes()) else {
+            panic!("refused");
+        };
+        assert!(text.starts_with("a b"));
+        assert_eq!(text.chars().count(), 300);
+    }
+}

@@ -1,7 +1,9 @@
-//! What the orders widget shows outside Practice: today's orders from the
-//! desk order gate's journal, newest first, each with the gate's reason for
-//! refusing it. The desk sends no order, so every one was refused. Read
-//! only: nothing here places, changes or cancels an order.
+//! What the orders widget shows from the desk order gate's journal: today's
+//! orders, newest first, each with what became of it: the gate's reason for
+//! refusing it, or, for one sent to the engine's Practice account, the
+//! engine's answer (waiting, filled, resting at its limit, refused in its
+//! own words, or not known). Read only: nothing here places, changes or
+//! cancels an order.
 
 use flinttrade_view::{
     en_in,
@@ -24,8 +26,8 @@ pub struct Row {
     pub side: String,
     /// Lots asked for.
     pub lots: String,
-    /// Why the gate refused it.
-    pub reason: &'static str,
+    /// What became of it: the gate's refusal or the engine's answer.
+    pub reason: String,
     /// A button or a hotkey.
     pub source: &'static str,
 }
@@ -51,7 +53,7 @@ fn row(e: &Entry) -> Row {
         symbol: e.instrument.symbol(),
         side: words::side(e.side).to_owned(),
         lots: en_in::quantity(i64::from(e.lots)),
-        reason: e.refusal.words(),
+        reason: e.outcome.words(),
         source: source(e.source),
     }
 }
@@ -73,9 +75,13 @@ pub fn build(journal: &[Entry], today: Date) -> OrdersView {
 mod tests {
     use super::*;
     use crate::instrument::Instrument;
-    use crate::order_gate::{Account, DeskOrder, Intent, Refusal, order_gate};
+    use crate::live::book::Contract;
+    use crate::live::prices::PriceRefusal;
+    use crate::order_gate::{Account, DeskOrder, Intent, Outcome, Refusal, order_gate};
+    use crate::practice_order::Ticket;
     use flinttrade_core::{codes::Mode, codes::Side, ist::IstDateTime};
     use flinttrade_view::practice::Blocked;
+    use flinttrade_view::words::practice as practice_words;
     use time::{Month, Time};
 
     fn day(n: u8) -> Date {
@@ -106,6 +112,7 @@ mod tests {
             &trade(call, Side::Buy, 1, Source::Button),
             None,
             Ok(()),
+            Err(PriceRefusal::NoPrice),
             at(day(14), 15, 0, 0),
             &mut a,
         );
@@ -113,6 +120,7 @@ mod tests {
             &trade(call, Side::Buy, 2, Source::Hotkey),
             None,
             Ok(()),
+            Err(PriceRefusal::NoPrice),
             at(day(15), 10, 2, 5),
             &mut a,
         );
@@ -120,6 +128,7 @@ mod tests {
             &trade(call, Side::Sell, 900, Source::Button),
             practice,
             Ok(()),
+            Err(PriceRefusal::NoPrice),
             at(day(15), 10, 3, 0),
             &mut a,
         );
@@ -127,8 +136,40 @@ mod tests {
             &trade(Instrument::Future, Side::Buy, 1, Source::Button),
             practice,
             Err(Blocked::NoBroker),
+            Err(PriceRefusal::NoPrice),
             at(day(15), 11, 30, 45),
             &mut a,
+        );
+        // Sent to the Practice account, then answered.
+        let future = Contract {
+            symbol: "NIFTY29DEC26FUT".to_owned(),
+            exchange: "NFO",
+            lot_size: 65,
+            option: false,
+        };
+        let sent = |lots| {
+            Ok(Ticket::new(
+                &future,
+                Side::Buy,
+                lots,
+                "26102.35".parse().expect("d"),
+            ))
+        };
+        for (lots, minute) in [(1, 40), (2, 41)] {
+            let _ = order_gate(
+                &trade(Instrument::Future, Side::Buy, lots, Source::Button),
+                practice,
+                Ok(()),
+                sent(lots),
+                at(day(15), 11, minute, 0),
+                &mut a,
+            );
+        }
+        a.answer(
+            4,
+            Outcome::Filled {
+                order_id: "SB-1".to_owned(),
+            },
         );
         a
     }
@@ -137,8 +178,15 @@ mod tests {
     fn todays_orders_read_newest_first_with_the_gates_reasons() {
         let a = account();
         let view = build(a.journal(), day(15));
-        assert_eq!(view.rows.len(), 3);
-        // Newest first.
+        assert_eq!(view.rows.len(), 5);
+        // Newest first: one sent and waiting, one the engine filled.
+        assert_eq!(view.rows[0].time, "11:41:00");
+        assert_eq!(view.rows[0].reason, practice_words::STATUS_SENT);
+        assert_eq!(view.rows[0].lots, "2");
+        assert_eq!(view.rows[1].reason, practice_words::STATUS_FILLED);
+        let view = OrdersView {
+            rows: view.rows[2..].to_vec(),
+        };
         let last = &view.rows[0];
         assert_eq!(last.time, "11:30:45");
         assert_eq!(last.mode, "Practice");
