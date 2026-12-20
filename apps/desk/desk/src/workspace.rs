@@ -166,6 +166,7 @@ impl Workspace {
         });
         let on_panel = cx.observe(&save, move |this, _, cx| this.schedule_save(cx));
         let on_look = cx.observe(&appearance, |_, _, cx| cx.notify());
+        let on_mode = crate::practice_frame::follow(cx);
 
         // Closing the window hides it to the tray or asks to quit.
         window.on_window_should_close(cx, {
@@ -206,9 +207,12 @@ impl Workspace {
             appearance,
             layout_path: options.layout.clone(),
             layouts,
-            _subs: vec![
+            _subs: [
                 on_dock, on_panel, on_look, on_lock, on_desk, on_open, on_notices,
-            ],
+            ]
+            .into_iter()
+            .chain(on_mode)
+            .collect(),
             save_task: None,
         };
         if !restored {
@@ -705,8 +709,11 @@ impl Render for Workspace {
             .on_scroll(move |_, _, _| scrolled());
         // While locked, the panels are not drawn at all, so nothing in them
         // can be seen, clicked or reached with the keyboard.
-        let root = if self.desk_lock.read(cx).is_locked() {
-            root.child(self.lock_screen.clone())
+        let content = if self.desk_lock.read(cx).is_locked() {
+            div()
+                .size_full()
+                .child(self.lock_screen.clone())
+                .into_any_element()
         } else {
             let empty = self.dock.read(cx).is_empty(DockPlacement::Center, cx);
             let body = if empty {
@@ -714,13 +721,21 @@ impl Render for Workspace {
             } else {
                 self.dock.clone().into_any_element()
             };
-            root.child(self.top_bar.clone())
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(self.top_bar.clone())
                 .child(self.layout_bar(cx))
                 .child(div().flex_1().min_h_0().child(body))
                 .when(self.notices_open, |this| {
                     this.child(self.notice_panel.clone())
                 })
+                .into_any_element()
         };
+        // In Practice the whole window is framed in the Practice colour.
+        let look = crate::practice_frame::current(self.appearance.read(cx).look.theme, cx);
+        let root = root.child(crate::practice_frame::frame(content, look));
         root.when(self.desk.read(cx).quit_asked, |this| {
             this.child(self.quit_question(cx))
         })

@@ -328,7 +328,10 @@ impl EvaluationView {
             adoption: ById::new(),
             lists: None,
             listing: None,
-            _subs: subs,
+            _subs: subs
+                .into_iter()
+                .chain(crate::practice_frame::follow(cx))
+                .collect(),
         };
         this.follow_link(cx);
         this
@@ -1240,8 +1243,9 @@ impl Focusable for EvaluationView {
     }
 }
 
-impl Render for EvaluationView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+impl EvaluationView {
+    /// The window's contents, which [`Render::render`] frames in Practice.
+    fn content(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let appearance = *self.desk.read(cx).appearance.read(cx);
         let page = flinttrade_ui::colour::background(appearance.palette().page);
         let theme = cx.theme().clone();
@@ -1302,6 +1306,15 @@ impl Render for EvaluationView {
                 .child(retraining)
                 .child(later(cx)),
         )
+    }
+}
+
+impl Render for EvaluationView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let theme = self.desk.read(cx).appearance.read(cx).look.theme;
+        let look = crate::practice_frame::current(theme, cx);
+        let content = self.content(window, cx).into_any_element();
+        crate::practice_frame::frame(content, look)
     }
 }
 

@@ -194,6 +194,7 @@ impl Render for TopBarView {
         let appearance = *d.appearance.read(cx);
         let slow_gpu = d.gpu.as_ref().is_some_and(crate::gpu::GpuCheck::is_slow);
         let page = colour::background(appearance.palette().page);
+        let practice_look = crate::practice_frame::current(appearance.look.theme, cx);
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let app = self.desk.clone();
@@ -213,7 +214,12 @@ impl Render for TopBarView {
             .px_3()
             .gap_3()
             .items_center()
-            .bg(page)
+            // In Practice the bar takes a wash of the Practice colour over
+            // the page behind it; otherwise it is the page itself.
+            .map(|this| match practice_look {
+                Some(look) => this.bg(colour::hsla(look.bar_tint)),
+                None => this.bg(page),
+            })
             .border_b_1()
             .border_color(theme.border)
             .child(

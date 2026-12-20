@@ -3411,6 +3411,10 @@ pub mod practice {
     /// The Orders widget's status for an order resting at its limit.
     pub const STATUS_RESTING: &str = "Resting in Practice";
 
+    /// The band across the top of every window in Practice.
+    pub const FRAME_BAND: &str = "Practice. Orders are simulated in the engine's Practice \
+        account at live prices. Nothing reaches a broker.";
+
     /// What the scalper, the option chain and the basket say in Practice.
     pub const BANNER: &str = "Practice: orders are simulated in the engine's Practice account.";
 
