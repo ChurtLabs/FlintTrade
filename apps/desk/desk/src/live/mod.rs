@@ -53,6 +53,7 @@ use crate::{
     practice::PracticeDesk,
     watchlist::WatchStore,
 };
+use book::Shown;
 use prices::LivePrices;
 use source::{
     Account, Accounts, Control, DETAIL, Ended, EngineFailure, EngineSide, Event, Incoming, Pilot,
@@ -79,7 +80,7 @@ pub struct LiveFeed {
     /// not started again for it, so a refusal does not repeat every poll.
     ended_for: Option<u64>,
     /// The instruments last sent to the thread.
-    sent: BTreeSet<Instrument>,
+    sent: Shown,
     _subs: Vec<Subscription>,
 }
 
@@ -114,13 +115,13 @@ impl LiveFeed {
             links,
             running: None,
             ended_for: None,
-            sent: BTreeSet::new(),
+            sent: Shown::default(),
             _subs: subs,
         }
     }
 
     /// The instruments the desk shows ([`desk_shows`]).
-    fn shown(&self, cx: &App) -> BTreeSet<Instrument> {
+    fn shown(&self, cx: &App) -> Shown {
         let watched = self
             .watch
             .read(cx)
@@ -263,17 +264,16 @@ impl LiveFeed {
 
 /// The instruments the desk shows: the future, the `watched` watchlist
 /// symbols, what each link colour follows and what each chart shows, so a
-/// chart that is not linked gets its own pick's prices too.
+/// chart that is not linked gets its own pick's prices too. The charts'
+/// instruments are noted apart as well: they are streamed first.
 #[must_use]
-pub fn desk_shows(
-    watched: impl IntoIterator<Item = Instrument>,
-    links: &LinkBus,
-) -> BTreeSet<Instrument> {
-    let mut shown = BTreeSet::from([Instrument::Future]);
-    shown.extend(watched);
-    shown.extend(links.links.all());
-    shown.extend(links.charted.all());
-    shown
+pub fn desk_shows(watched: impl IntoIterator<Item = Instrument>, links: &LinkBus) -> Shown {
+    let charts: BTreeSet<Instrument> = links.charted.all().collect();
+    let mut all = BTreeSet::from([Instrument::Future]);
+    all.extend(watched);
+    all.extend(links.links.all());
+    all.extend(charts.iter().copied());
+    Shown { charts, all }
 }
 
 /// The notice when the prices move from `before` to `stage`, if one is due.

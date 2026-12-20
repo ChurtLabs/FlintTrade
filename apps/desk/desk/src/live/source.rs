@@ -52,8 +52,7 @@ use flinttrade_view::engine::{
     FeedState, FeedStatus, MarketState, PriceEvent, PriceInstruments, PriceQuote, StopReason,
 };
 
-use super::book::IdBook;
-use crate::instrument::Instrument;
+use super::book::{IdBook, Shown};
 
 /// The longest wait between two attempts.
 pub const MAX_BACKOFF: Duration = Duration::from_secs(60);
@@ -199,7 +198,7 @@ pub trait EngineSide: Send {
 pub enum Control {
     /// The instruments the desk shows now, besides the index and the
     /// future.
-    Watch(BTreeSet<Instrument>),
+    Watch(Shown),
     /// Close and end.
     Stop,
 }
@@ -305,7 +304,7 @@ pub fn next_backoff(previous: Option<Duration>) -> Duration {
 /// The thread's state across streams.
 struct Feed<E> {
     engine: E,
-    watch: BTreeSet<Instrument>,
+    watch: Shown,
     book: Option<(IdBook, time::Date)>,
     backoff: Option<Duration>,
     halt: Option<Halt>,
@@ -330,7 +329,7 @@ enum After {
 
 /// Runs until [`Control::Stop`], the desk going away, or an [`Ended`]
 /// reason other than a sign-in to make again.
-pub fn run<E: EngineSide, P: Pilot>(engine: E, watch: BTreeSet<Instrument>, pilot: &mut P) {
+pub fn run<E: EngineSide, P: Pilot>(engine: E, watch: Shown, pilot: &mut P) {
     let mut feed = Feed {
         engine,
         watch,

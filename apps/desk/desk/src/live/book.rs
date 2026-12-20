@@ -29,6 +29,26 @@ pub enum Target {
     Instrument(Instrument),
 }
 
+/// What the desk shows, for the price stream.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Shown {
+    /// What the open charts show. These come first when the stream cannot
+    /// take everything, so a chart always has its price.
+    pub charts: BTreeSet<Instrument>,
+    /// Everything the desk shows, the charts' instruments among them.
+    pub all: BTreeSet<Instrument>,
+}
+
+impl FromIterator<Instrument> for Shown {
+    /// Instruments the desk shows, none of them on a chart.
+    fn from_iter<I: IntoIterator<Item = Instrument>>(iter: I) -> Self {
+        Self {
+            charts: BTreeSet::new(),
+            all: iter.into_iter().collect(),
+        }
+    }
+}
+
 /// The ids for one day.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct IdBook {
@@ -112,20 +132,25 @@ impl IdBook {
         self.targets.get(id).copied()
     }
 
-    /// The ids to stream: the index, the future and those of `watch` that
-    /// have an id, at most [`PRICE_STREAM_MOST`] (the index and the future
-    /// first, then the watched ones in the desk's order).
+    /// The ids to stream: the index, the future and those of `shown` that
+    /// have an id, at most [`PRICE_STREAM_MOST`]. The index and the future
+    /// come first, then what every chart shows, then the rest in the
+    /// desk's order, so a long option watchlist never crowds out a chart.
     #[must_use]
-    pub fn wanted(&self, watch: &BTreeSet<Instrument>) -> BTreeSet<InstrumentId> {
-        let mut wanted: BTreeSet<InstrumentId> =
-            self.index.iter().chain(&self.future).cloned().collect();
-        for &instrument in watch {
+    pub fn wanted(&self, shown: &Shown) -> BTreeSet<InstrumentId> {
+        let mut wanted = BTreeSet::new();
+        let ids = self.index.iter().chain(&self.future).chain(
+            shown
+                .charts
+                .iter()
+                .chain(&shown.all)
+                .filter_map(|&instrument| self.id(instrument)),
+        );
+        for id in ids {
             if wanted.len() >= PRICE_STREAM_MOST {
                 break;
             }
-            if let Some(id) = self.id(instrument) {
-                wanted.insert(id.clone());
-            }
+            wanted.insert(id.clone());
         }
         wanted
     }
@@ -217,7 +242,7 @@ pub(crate) mod tests {
     #[test]
     fn it_wants_the_index_the_future_and_what_the_desk_shows() {
         let book = IdBook::from_engine(&engine_answer());
-        let watch: BTreeSet<Instrument> = [
+        let watch: Shown = [
             Instrument::Future,
             Instrument::Call { strike: 26_000 },
             Instrument::Call { strike: 30_000 },
@@ -232,5 +257,46 @@ pub(crate) mod tests {
             .collect();
         assert_eq!(wanted, ["NFO:49229", "NFO:50112", "NSE_INDEX:Nifty 50"]);
         assert!(IdBook::default().wanted(&watch).is_empty());
+    }
+
+    #[test]
+    fn a_charts_pick_is_streamed_ahead_of_a_long_watchlist() {
+        let strikes: Vec<u32> = (0..300).map(|i| 20_000 + 50 * i).collect();
+        let mut answer = engine_answer();
+        answer.options.contracts = strikes
+            .iter()
+            .flat_map(|strike| {
+                [("CE", 0), ("PE", 1)].map(|(kind, n)| PriceContract {
+                    strike: strike.to_string(),
+                    kind: kind.to_owned(),
+                    instrument: format!("NFO:{}", 100_000 + strike * 2 + n),
+                })
+            })
+            .collect();
+        let book = IdBook::from_engine(&answer);
+        let mut shown: Shown = strikes
+            .iter()
+            .flat_map(|&strike| [Instrument::Call { strike }, Instrument::Put { strike }])
+            .chain([Instrument::Future])
+            .collect();
+        assert!(shown.all.len() > PRICE_STREAM_MOST);
+        // The chart shows the put at the top strike, which sorts last.
+        let charted = Instrument::Put {
+            strike: strikes[strikes.len() - 1],
+        };
+        assert_eq!(shown.all.last(), Some(&charted));
+        shown.charts.insert(charted);
+        let wanted = book.wanted(&shown);
+        assert_eq!(wanted.len(), PRICE_STREAM_MOST);
+        let id_of = |instrument| book.id(instrument).expect("id");
+        assert!(wanted.contains(id_of(charted)), "the chart's pick");
+        assert!(wanted.contains(id_of(Instrument::Future)));
+        assert!(wanted.contains(&id("NSE_INDEX:Nifty 50")));
+        // The rest fill up in the desk's order: the lowest call is in, the
+        // put just below the chart's is not.
+        assert!(wanted.contains(id_of(Instrument::Call { strike: 20_000 })));
+        assert!(!wanted.contains(id_of(Instrument::Put {
+            strike: strikes[strikes.len() - 2],
+        })));
     }
 }

@@ -18,7 +18,7 @@ use flinttrade_view::engine::{
 use flinttrade_view::model::Feed as FeedWord;
 use time::{Date, Month, Time};
 
-use super::book::{IdBook, tests::engine_answer};
+use super::book::{IdBook, Shown, tests::engine_answer};
 use super::prices::{CLOSE_GRACE, LivePrices, STALE_AFTER, feed_word};
 use super::source::{
     ACCOUNTS_STEP, Account, Accounts, CLOSED_AGAIN, CLOSED_STEP, Control, Ended, EngineFailure,
@@ -232,6 +232,70 @@ fn the_clock_closes_a_quiet_minute_after_a_grace_and_a_later_trade_joins_it() {
 }
 
 #[test]
+fn a_late_trade_from_earlier_in_the_minute_leaves_the_latest_trades_close() {
+    let mut live = live();
+    let tick = |live: &mut LivePrices, price: &str, traded: IstDateTime, arrived: IstDateTime| {
+        live.apply(&quote(FUTURE, price, traded, "25990.00", false), arrived);
+    };
+    tick(&mut live, "26100.00", at(10, 0, 30), at(10, 0, 30));
+    tick(&mut live, "26120.00", at(10, 0, 59), at(10, 0, 59));
+    live.close_through(at(10, 1, 30));
+    // A trade of 10:00:58 arrives after the clock closed the minute.
+    tick(&mut live, "26090.00", at(10, 0, 58), at(10, 1, 31));
+    let close = |live: &LivePrices| {
+        let drawn = live.series(Instrument::Future).expect("series");
+        assert_eq!(drawn.candles.len(), 1);
+        (drawn.candles[0].close, drawn.candles[0].low)
+    };
+    // Drawn joined while its late part is being built...
+    let (last, low) = close(&live);
+    assert!((last - 26_120.0).abs() < 1e-9, "close {last}");
+    assert!((low - 26_090.0).abs() < 1e-9);
+    // ...and once that part closes too.
+    live.close_through(at(10, 2, 0));
+    let (last, low) = close(&live);
+    assert!((last - 26_120.0).abs() < 1e-9, "close {last}");
+    assert!((low - 26_090.0).abs() < 1e-9);
+    // A late trade at the latest trade's time or after does close it.
+    tick(&mut live, "26115.00", at(10, 0, 59), at(10, 2, 1));
+    live.close_through(at(10, 3, 0));
+    let (last, _) = close(&live);
+    assert!((last - 26_115.0).abs() < 1e-9, "close {last}");
+    // The building minute's own close and open follow trade time too.
+    tick(&mut live, "26130.00", at(10, 3, 40), at(10, 3, 40));
+    tick(&mut live, "26125.00", at(10, 3, 20), at(10, 3, 41));
+    let drawn = live.series(Instrument::Future).expect("series");
+    let building = drawn.candles.last().expect("building");
+    assert_eq!(building.time, at(10, 3, 0));
+    assert!((building.close - 26_130.0).abs() < 1e-9);
+    assert!((building.open - 26_125.0).abs() < 1e-9);
+}
+
+#[test]
+fn a_late_trade_from_before_the_first_one_opens_the_minute() {
+    let mut live = live();
+    let tick = |live: &mut LivePrices, price: &str, traded: IstDateTime, arrived: IstDateTime| {
+        live.apply(&quote(FUTURE, price, traded, "25990.00", false), arrived);
+    };
+    tick(&mut live, "26100.00", at(10, 0, 30), at(10, 0, 30));
+    tick(&mut live, "26120.00", at(10, 0, 59), at(10, 0, 59));
+    live.close_through(at(10, 1, 30));
+    tick(&mut live, "26080.00", at(10, 0, 10), at(10, 1, 31));
+    let open = |live: &LivePrices| {
+        let drawn = live.series(Instrument::Future).expect("series");
+        assert_eq!(drawn.candles.len(), 1);
+        (drawn.candles[0].open, drawn.candles[0].close)
+    };
+    let (first, last) = open(&live);
+    assert!((first - 26_080.0).abs() < 1e-9, "open {first}");
+    assert!((last - 26_120.0).abs() < 1e-9, "close {last}");
+    live.close_through(at(10, 2, 0));
+    let (first, last) = open(&live);
+    assert!((first - 26_080.0).abs() < 1e-9, "open {first}");
+    assert!((last - 26_120.0).abs() < 1e-9, "close {last}");
+}
+
+#[test]
 fn a_rolled_future_or_expiry_drops_the_old_contracts_prices() {
     let mut live = live();
     snapshot(&mut live);
@@ -314,8 +378,10 @@ fn an_unlinked_charts_own_pick_is_streamed() {
     // A chart on no colour shows the put: no watchlist or colour has it.
     bus.charted.set(1, Some(put));
     let shown = desk_shows([Instrument::Stock { index: 0 }], &bus);
-    assert!(shown.contains(&put), "{shown:?}");
-    assert!(shown.contains(&call) && shown.contains(&Instrument::Future));
+    assert!(shown.all.contains(&put), "{shown:?}");
+    // The chart's pick is noted apart too, to be streamed first.
+    assert_eq!(shown.charts, BTreeSet::from([put]));
+    assert!(shown.all.contains(&call) && shown.all.contains(&Instrument::Future));
     let wanted: Vec<String> = IdBook::from_engine(&engine_answer())
         .wanted(&shown)
         .iter()
@@ -324,7 +390,7 @@ fn an_unlinked_charts_own_pick_is_streamed() {
     assert!(wanted.contains(&PUT_25950.to_owned()), "{wanted:?}");
     // Once that chart closes, the put is no longer asked for.
     bus.charted.set(1, None);
-    assert!(!desk_shows([], &bus).contains(&put));
+    assert!(!desk_shows([], &bus).all.contains(&put));
 }
 
 #[test]
@@ -722,7 +788,7 @@ fn feed(
     (calls, engine)
 }
 
-fn watching() -> BTreeSet<Instrument> {
+fn watching() -> Shown {
     [Instrument::Future, Instrument::Call { strike: 26_000 }]
         .into_iter()
         .collect()
@@ -1056,11 +1122,13 @@ fn showing_other_instruments_opens_the_stream_again_for_them() {
     );
     let mut pilot = FakePilot::new(at(10, 0, 0)).stop_at(8);
     // A test stock has no id: nothing to open again for.
-    let stock: BTreeSet<Instrument> = watching()
+    let stock: Shown = watching()
+        .all
         .into_iter()
         .chain([Instrument::Stock { index: 1 }])
         .collect();
-    let more: BTreeSet<Instrument> = watching()
+    let more: Shown = watching()
+        .all
         .into_iter()
         .chain([Instrument::Put { strike: 25_950 }])
         .collect();

@@ -593,13 +593,19 @@ says "Live prices come from Upstox for now. Connect Upstox in Brokers."
   close) and split into events by `flinttrade-view`'s `SseReader`; the
   engine sends a keep-alive comment every 15 seconds, and a stream quiet
   for 45 seconds counts as dropped. When the desk shows other options, the
-  stream is opened again for them at once.
+  stream is opened again for them at once. The stream takes at most 500
+  instruments: the index and the future come first, then every chart's
+  instrument, then the watchlists and link colours, so a long option
+  watchlist never leaves a chart without its price.
 - **Money stays exact.** Prices arrive as exact decimal text, times in IST.
   Last prices and previous closes stay `Decimal`, and one-minute candles
   come from `flinttrade-feed`'s `CandleBuilder` inside the NSE session.
   Each instrument's minute follows its own trade times; the desk's clock
   closes a quiet minute only five seconds after it ends, and a trade of a
-  minute that arrives later still joins that minute's candle. Prices
+  minute that arrives later still joins that minute's candle. A candle's
+  open and close are its earliest and latest trades by trade time, not
+  by when they arrived, so a late trade from earlier in the minute never
+  changes its close. Prices
   become floating point only where the chart draws them. The chart
   starts with the minutes since the stream opened; there is no history
   before that yet. The `last` detail carries no volume, so the candles have
