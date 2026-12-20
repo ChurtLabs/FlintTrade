@@ -18,15 +18,16 @@ use flinttrade_view::engine::{
 use flinttrade_view::model::Feed as FeedWord;
 use time::{Date, Month, Time};
 
-use super::book::{IdBook, tests::engine_answer};
-use super::prices::{LivePrices, PriceRefusal, STALE_AFTER, feed_word};
+use super::book::{IdBook, Shown, tests::engine_answer};
+use super::prices::{CLOSE_GRACE, LivePrices, PriceRefusal, STALE_AFTER, feed_word};
 use super::source::{
     ACCOUNTS_STEP, Account, Accounts, CLOSED_AGAIN, CLOSED_STEP, Control, Ended, EngineFailure,
-    EngineSide, Event, Incoming, Pilot, PriceStream, Stage, Wake, closed_wait, next_backoff,
-    reopen_at, run,
+    EngineSide, Event, Incoming, Pilot, PriceStream, REFUSED_RETRY, STEADY, Stage, Wake,
+    closed_wait, next_backoff, reopen_at, run,
 };
-use super::{ended_notice, pick_account, stage_notice};
-use crate::instrument::Instrument;
+use super::{desk_shows, ended_notice, pick_account, stage_notice};
+use crate::instrument::{Charted, Instrument, LinkBus, Links};
+use flinttrade_view::theme::LinkColour;
 
 const INDEX: &str = "NSE_INDEX:Nifty 50";
 const FUTURE: &str = "NFO:49229";
@@ -234,6 +235,178 @@ fn live_quotes_build_one_minute_candles_for_the_chart() {
 }
 
 #[test]
+fn another_instruments_quote_never_closes_this_ones_minute() {
+    let mut live = live();
+    live.apply(
+        &quote(FUTURE, "26100.05", at(10, 0, 30), "25990.00", false),
+        at(10, 0, 30),
+    );
+    // The call's next minute begins first...
+    live.apply(
+        &quote(CALL_26000, "181.10", at(10, 1, 0), "166.05", false),
+        at(10, 1, 0),
+    );
+    // ...then the future's last trade of 10:00 arrives.
+    live.apply(
+        &quote(FUTURE, "26111.00", at(10, 0, 59), "25990.00", false),
+        at(10, 1, 1),
+    );
+    live.apply(
+        &quote(FUTURE, "26105.00", at(10, 1, 5), "25990.00", false),
+        at(10, 1, 5),
+    );
+    let series = live.series(Instrument::Future).expect("series");
+    let times: Vec<IstDateTime> = series.candles.iter().map(|c| c.time).collect();
+    assert_eq!(times, [at(10, 0, 0), at(10, 1, 0)], "one candle a minute");
+    assert!((series.candles[0].close - 26_111.0).abs() < 1e-9);
+    assert!((series.candles[0].high - 26_111.0).abs() < 1e-9);
+}
+
+#[test]
+fn the_clock_closes_a_quiet_minute_after_a_grace_and_a_later_trade_joins_it() {
+    let mut live = live();
+    let tick = |live: &mut LivePrices, price: &str, traded: IstDateTime, arrived: IstDateTime| {
+        live.apply(&quote(FUTURE, price, traded, "25990.00", false), arrived);
+    };
+    tick(&mut live, "26100.00", at(10, 0, 30), at(10, 0, 30));
+    // Just past the minute: still open for a trade on its way.
+    assert!(CLOSE_GRACE >= Duration::from_secs(2));
+    live.close_through(at(10, 1, 1));
+    tick(&mut live, "26120.00", at(10, 0, 59), at(10, 1, 1));
+    // Well past it: closed. A trade of it that is later still joins it.
+    live.close_through(at(10, 1, 30));
+    tick(&mut live, "26090.00", at(10, 0, 58), at(10, 1, 31));
+    let drawn = live.series(Instrument::Future).expect("series");
+    assert_eq!(drawn.candles.len(), 1);
+    assert!((drawn.candles[0].high - 26_120.0).abs() < 1e-9);
+    assert!((drawn.candles[0].low - 26_090.0).abs() < 1e-9);
+    live.close_through(at(10, 2, 0));
+    tick(&mut live, "26101.00", at(10, 2, 3), at(10, 2, 3));
+    let drawn = live.series(Instrument::Future).expect("series");
+    let times: Vec<IstDateTime> = drawn.candles.iter().map(|c| c.time).collect();
+    assert_eq!(times, [at(10, 0, 0), at(10, 2, 0)]);
+    assert!((drawn.candles[0].low - 26_090.0).abs() < 1e-9);
+    assert!((drawn.candles[0].open - 26_100.0).abs() < 1e-9);
+}
+
+#[test]
+fn a_late_trade_from_earlier_in_the_minute_leaves_the_latest_trades_close() {
+    let mut live = live();
+    let tick = |live: &mut LivePrices, price: &str, traded: IstDateTime, arrived: IstDateTime| {
+        live.apply(&quote(FUTURE, price, traded, "25990.00", false), arrived);
+    };
+    tick(&mut live, "26100.00", at(10, 0, 30), at(10, 0, 30));
+    tick(&mut live, "26120.00", at(10, 0, 59), at(10, 0, 59));
+    live.close_through(at(10, 1, 30));
+    // A trade of 10:00:58 arrives after the clock closed the minute.
+    tick(&mut live, "26090.00", at(10, 0, 58), at(10, 1, 31));
+    let close = |live: &LivePrices| {
+        let drawn = live.series(Instrument::Future).expect("series");
+        assert_eq!(drawn.candles.len(), 1);
+        (drawn.candles[0].close, drawn.candles[0].low)
+    };
+    // Drawn joined while its late part is being built...
+    let (last, low) = close(&live);
+    assert!((last - 26_120.0).abs() < 1e-9, "close {last}");
+    assert!((low - 26_090.0).abs() < 1e-9);
+    // ...and once that part closes too.
+    live.close_through(at(10, 2, 0));
+    let (last, low) = close(&live);
+    assert!((last - 26_120.0).abs() < 1e-9, "close {last}");
+    assert!((low - 26_090.0).abs() < 1e-9);
+    // A late trade at the latest trade's time or after does close it.
+    tick(&mut live, "26115.00", at(10, 0, 59), at(10, 2, 1));
+    live.close_through(at(10, 3, 0));
+    let (last, _) = close(&live);
+    assert!((last - 26_115.0).abs() < 1e-9, "close {last}");
+    // The building minute's own close and open follow trade time too.
+    tick(&mut live, "26130.00", at(10, 3, 40), at(10, 3, 40));
+    tick(&mut live, "26125.00", at(10, 3, 20), at(10, 3, 41));
+    let drawn = live.series(Instrument::Future).expect("series");
+    let building = drawn.candles.last().expect("building");
+    assert_eq!(building.time, at(10, 3, 0));
+    assert!((building.close - 26_130.0).abs() < 1e-9);
+    assert!((building.open - 26_125.0).abs() < 1e-9);
+}
+
+#[test]
+fn a_late_trade_from_before_the_first_one_opens_the_minute() {
+    let mut live = live();
+    let tick = |live: &mut LivePrices, price: &str, traded: IstDateTime, arrived: IstDateTime| {
+        live.apply(&quote(FUTURE, price, traded, "25990.00", false), arrived);
+    };
+    tick(&mut live, "26100.00", at(10, 0, 30), at(10, 0, 30));
+    tick(&mut live, "26120.00", at(10, 0, 59), at(10, 0, 59));
+    live.close_through(at(10, 1, 30));
+    tick(&mut live, "26080.00", at(10, 0, 10), at(10, 1, 31));
+    let open = |live: &LivePrices| {
+        let drawn = live.series(Instrument::Future).expect("series");
+        assert_eq!(drawn.candles.len(), 1);
+        (drawn.candles[0].open, drawn.candles[0].close)
+    };
+    let (first, last) = open(&live);
+    assert!((first - 26_080.0).abs() < 1e-9, "open {first}");
+    assert!((last - 26_120.0).abs() < 1e-9, "close {last}");
+    live.close_through(at(10, 2, 0));
+    let (first, last) = open(&live);
+    assert!((first - 26_080.0).abs() < 1e-9, "open {first}");
+    assert!((last - 26_120.0).abs() < 1e-9, "close {last}");
+}
+
+#[test]
+fn a_rolled_future_or_expiry_drops_the_old_contracts_prices() {
+    let mut live = live();
+    snapshot(&mut live);
+    for (price, minute) in [("26100.05", 1), ("26110.00", 2)] {
+        live.apply(
+            &quote(FUTURE, price, at(10, minute, 0), "25990.00", false),
+            at(10, minute, 0),
+        );
+    }
+    assert!(live.series(Instrument::Future).is_some());
+    // The next book: a new future, and the 26,000 call of a new expiry.
+    let mut next = engine_answer();
+    next.future.instrument = "NFO:60001".to_owned();
+    for contract in &mut next.options.contracts {
+        if contract.instrument == CALL_26000 {
+            contract.instrument = "NFO:60002".to_owned();
+        }
+    }
+    live.set_book(IdBook::from_engine(&next));
+    assert_eq!(live.live_quote(Instrument::Future), None);
+    assert!(live.series(Instrument::Future).is_none());
+    assert_eq!(live.quote(Instrument::Call { strike: 26_000 }), None);
+    // The index is the same contract: kept.
+    assert_eq!(live.index().expect("index").last, d("26010.40"));
+    // The new future's own quotes come in under the desk's future.
+    live.apply(
+        &quote("NFO:60001", "26300.00", at(10, 3, 0), "26200.00", false),
+        at(10, 3, 0),
+    );
+    let series = live.series(Instrument::Future).expect("series");
+    assert_eq!(series.candles.len(), 1);
+    assert_eq!(series.first_index, 0);
+    assert!((series.last - 26_300.0).abs() < 1e-9);
+}
+
+#[test]
+fn the_money_strike_rounds_half_way_up_like_the_strike_grid() {
+    for (future, strike) in [
+        ("26025.00", 26_050),
+        ("26024.99", 26_000),
+        ("26075.00", 26_100),
+        ("25975.00", 26_000),
+    ] {
+        let mut live = live();
+        live.apply(
+            &quote(FUTURE, future, at(10, 0, 0), "25990.00", true),
+            at(10, 0, 0),
+        );
+        assert_eq!(live.atm_strike(), Some(strike), "{future}");
+    }
+}
+
+#[test]
 fn a_new_days_book_drops_options_it_no_longer_lists() {
     let mut live = live();
     live.apply(
@@ -249,6 +422,33 @@ fn a_new_days_book_drops_options_it_no_longer_lists() {
     live.set_book(IdBook::from_engine(&next));
     assert!(live.quote(Instrument::Future).is_some());
     assert_eq!(live.quote(Instrument::Put { strike: 25_950 }), None);
+}
+
+#[test]
+fn an_unlinked_charts_own_pick_is_streamed() {
+    let mut bus = LinkBus {
+        links: Links::default(),
+        charted: Charted::default(),
+    };
+    let call = Instrument::Call { strike: 26_000 };
+    let put = Instrument::Put { strike: 25_950 };
+    bus.links.set(LinkColour::Blue, call);
+    // A chart on no colour shows the put: no watchlist or colour has it.
+    bus.charted.set(1, Some(put));
+    let shown = desk_shows([Instrument::Stock { index: 0 }], &bus);
+    assert!(shown.all.contains(&put), "{shown:?}");
+    // The chart's pick is noted apart too, to be streamed first.
+    assert_eq!(shown.charts, BTreeSet::from([put]));
+    assert!(shown.all.contains(&call) && shown.all.contains(&Instrument::Future));
+    let wanted: Vec<String> = IdBook::from_engine(&engine_answer())
+        .wanted(&shown)
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert!(wanted.contains(&PUT_25950.to_owned()), "{wanted:?}");
+    // Once that chart closes, the put is no longer asked for.
+    bus.charted.set(1, None);
+    assert!(!desk_shows([], &bus).all.contains(&put));
 }
 
 #[test]
@@ -646,7 +846,7 @@ fn feed(
     (calls, engine)
 }
 
-fn watching() -> BTreeSet<Instrument> {
+fn watching() -> Shown {
     [Instrument::Future, Instrument::Call { strike: 26_000 }]
         .into_iter()
         .collect()
@@ -711,7 +911,7 @@ fn a_dropped_stream_is_opened_again_after_a_backoff() {
     assert_eq!(calls.opened.len(), 4);
     // The instruments are read once for the day, not per stream.
     assert_eq!(calls.instruments, 1);
-    // A quote resets the backoff; then one second, two, four.
+    // One second, then two, then four.
     assert_eq!(
         pilot.waits,
         [
@@ -722,6 +922,41 @@ fn a_dropped_stream_is_opened_again_after_a_backoff() {
     );
     assert_eq!(pilot.stages().last(), Some(&Stage::Streaming));
     assert!(pilot.ended().is_empty());
+}
+
+#[test]
+fn a_stream_that_drops_soon_after_connecting_keeps_doubling_the_backoff() {
+    let brief = || Ok(vec![connected(), priced(), Incoming::Closed]);
+    let (calls, engine) = feed(
+        vec![Ok(upstox("s1"))],
+        vec![brief(), brief(), brief(), brief()],
+    );
+    let mut pilot = FakePilot::new(at(10, 0, 0));
+    pilot.max_waits = 4;
+    run(engine, watching(), &mut pilot);
+    assert!(calls.lock().expect("calls").opened.len() >= 4);
+    assert_eq!(
+        pilot.waits[..4],
+        [1, 2, 4, 8].map(Duration::from_secs),
+        "connected and a quote are not enough to start again from a second"
+    );
+
+    // A stream that stayed up starts the backoff again from one second.
+    let mut steady = vec![connected()];
+    steady.extend((0..STEADY.as_secs() + 5).map(|_| Incoming::Quiet));
+    steady.push(Incoming::Closed);
+    let (_, engine) = feed(
+        vec![Ok(upstox("s1"))],
+        vec![
+            Ok(vec![Incoming::Closed]),
+            Ok(vec![Incoming::Failed]),
+            Ok(steady),
+        ],
+    );
+    let mut pilot = FakePilot::new(at(10, 0, 0));
+    pilot.max_waits = 3;
+    run(engine, watching(), &mut pilot);
+    assert_eq!(pilot.waits[..3], [1, 2, 1].map(Duration::from_secs));
 }
 
 #[test]
@@ -780,6 +1015,68 @@ fn sign_in_needed_stops_until_the_account_has_a_new_session() {
     assert_eq!(calls.lock().expect("calls").opened.len(), 2);
     assert_eq!(pilot.ended(), [Ended::SignInAgain]);
     assert_eq!(pilot.stages().last(), Some(&Stage::Streaming));
+}
+
+#[test]
+fn a_refused_session_is_looked_at_again_quietly_when_its_details_stay_the_same() {
+    // A new sign-in that left the account's details as they were: the
+    // stream is opened again every so often, and the desk is told to sign
+    // in again only once.
+    let (calls, engine) = feed(
+        vec![Ok(upstox("s1"))],
+        vec![
+            Ok(vec![connected(), stopped(StopReason::SignInNeeded)]),
+            Ok(vec![stopped(StopReason::SignInNeeded)]),
+            Ok(vec![
+                status(FeedState::Connecting, None),
+                connected(),
+                priced(),
+            ]),
+        ],
+    );
+    let mut pilot = FakePilot::new(at(10, 0, 0));
+    let steps = usize::try_from(REFUSED_RETRY.as_secs() / ACCOUNTS_STEP.as_secs()).expect("steps");
+    pilot.max_waits = 3 * steps;
+    pilot.orders.push_back((2 * steps + 60, Control::Stop));
+    run(engine, watching(), &mut pilot);
+    assert_eq!(calls.lock().expect("calls").opened.len(), 3);
+    assert_eq!(pilot.ended(), [Ended::SignInAgain]);
+    assert_eq!(pilot.quotes(), 1);
+    // No word of connecting from the desk's own looks: only the engine's.
+    assert_eq!(
+        pilot.stages(),
+        [
+            Stage::Connecting,
+            Stage::Streaming,
+            Stage::Connecting,
+            Stage::Streaming
+        ]
+    );
+    assert!(pilot.waits.iter().all(|w| *w == ACCOUNTS_STEP));
+    assert!(pilot.waits.len() >= 2 * steps - 2, "{}", pilot.waits.len());
+}
+
+#[test]
+fn an_account_whose_session_ended_by_the_clock_reads_signed_out() {
+    // The engine writes the end with a fraction of a second.
+    let now = at(10, 0, 0);
+    let unix = now.unix_millis() / 1000;
+    let ended =
+        serde_json::Number::from_f64(f64::from(u32::try_from(unix - 60).expect("secs")) + 0.25)
+            .expect("number");
+    let later =
+        serde_json::Number::from_f64(f64::from(u32::try_from(unix + 3_600).expect("secs")) + 0.25)
+            .expect("number");
+    let read = |at: serde_json::Number| {
+        pick_account(
+            &accounts(serde_json::json!({"accounts": [
+                {"adapter_id": "upstox", "account_id": "U1", "has_session": true, "expires_at": at}
+            ]})),
+            now,
+        )
+    };
+    assert_eq!(read(ended), Accounts::UpstoxSignedOut);
+    assert!(matches!(read(later), Accounts::Upstox(_)));
 }
 
 #[test]
@@ -883,11 +1180,13 @@ fn showing_other_instruments_opens_the_stream_again_for_them() {
     );
     let mut pilot = FakePilot::new(at(10, 0, 0)).stop_at(8);
     // A test stock has no id: nothing to open again for.
-    let stock: BTreeSet<Instrument> = watching()
+    let stock: Shown = watching()
+        .all
         .into_iter()
         .chain([Instrument::Stock { index: 1 }])
         .collect();
-    let more: BTreeSet<Instrument> = watching()
+    let more: Shown = watching()
+        .all
         .into_iter()
         .chain([Instrument::Put { strike: 25_950 }])
         .collect();

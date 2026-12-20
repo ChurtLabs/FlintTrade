@@ -13,7 +13,8 @@
 //! instruments by FlintTrade's ids (`GET /api/v1/prices/instruments`),
 //! and opens the stream over the desk's engine link
 //! ([`crate::engine::stream`]) for the NIFTY index, the nearest NIFTY
-//! future and the instruments the watchlists and the link colours show.
+//! future and the instruments the watchlists, the link colours and the
+//! charts show ([`desk_shows`]).
 //! The quotes land on the UI thread in [`crate::market::Market::live`]
 //! ([`prices::LivePrices`]).
 //!
@@ -52,6 +53,7 @@ use crate::{
     practice::PracticeDesk,
     watchlist::WatchStore,
 };
+use book::Shown;
 use prices::LivePrices;
 use source::{
     Account, Accounts, Control, DETAIL, Ended, EngineFailure, EngineSide, Event, Incoming, Pilot,
@@ -78,7 +80,7 @@ pub struct LiveFeed {
     /// not started again for it, so a refusal does not repeat every poll.
     ended_for: Option<u64>,
     /// The instruments last sent to the thread.
-    sent: BTreeSet<Instrument>,
+    sent: Shown,
     _subs: Vec<Subscription>,
 }
 
@@ -113,20 +115,21 @@ impl LiveFeed {
             links,
             running: None,
             ended_for: None,
-            sent: BTreeSet::new(),
+            sent: Shown::default(),
             _subs: subs,
         }
     }
 
-    /// The instruments the desk shows: the future, every fixed watchlist's
-    /// symbols and what each link colour follows.
-    fn shown(&self, cx: &App) -> BTreeSet<Instrument> {
-        let mut shown = BTreeSet::from([Instrument::Future]);
-        for list in &self.watch.read(cx).lists.lists {
-            shown.extend(list.items.iter().copied());
-        }
-        shown.extend(self.links.read(cx).links.all());
-        shown
+    /// The instruments the desk shows ([`desk_shows`]).
+    fn shown(&self, cx: &App) -> Shown {
+        let watched = self
+            .watch
+            .read(cx)
+            .lists
+            .lists
+            .iter()
+            .flat_map(|list| list.items.iter().copied());
+        desk_shows(watched, self.links.read(cx))
     }
 
     /// Starts in Practice, stops outside it.
@@ -259,6 +262,20 @@ impl LiveFeed {
     }
 }
 
+/// The instruments the desk shows: the future, the `watched` watchlist
+/// symbols, what each link colour follows and what each chart shows, so a
+/// chart that is not linked gets its own pick's prices too. The charts'
+/// instruments are noted apart as well: they are streamed first.
+#[must_use]
+pub fn desk_shows(watched: impl IntoIterator<Item = Instrument>, links: &LinkBus) -> Shown {
+    let charts: BTreeSet<Instrument> = links.charted.all().collect();
+    let mut all = BTreeSet::from([Instrument::Future]);
+    all.extend(watched);
+    all.extend(links.links.all());
+    all.extend(charts.iter().copied());
+    Shown { charts, all }
+}
+
 /// The notice when the prices move from `before` to `stage`, if one is due.
 #[must_use]
 pub fn stage_notice(before: Option<Stage>, stage: Stage) -> Option<Notice> {
@@ -298,13 +315,17 @@ pub fn ended_notice(why: Ended) -> Option<Notice> {
 #[must_use]
 pub fn pick_account(accounts: &VaultAccounts, now: IstDateTime) -> Accounts {
     let now_unix = now.unix_millis().div_euclid(1000);
+    // The engine writes the end in Unix seconds, often with a fraction.
+    let ends_later = |at: &serde_json::Number| {
+        at.as_i64().map_or_else(
+            || at.as_f64().is_none_or(|at| at > now_unix as f64),
+            |at| at > now_unix,
+        )
+    };
     let live = |a: &VaultAccount| {
         a.has_session == Some(true)
             && a.needs_relogin != Some(true)
-            && a.expires_at
-                .as_ref()
-                .and_then(serde_json::Number::as_i64)
-                .is_none_or(|at| at > now_unix)
+            && a.expires_at.as_ref().is_none_or(ends_later)
     };
     let upstox: Vec<&VaultAccount> = accounts
         .accounts

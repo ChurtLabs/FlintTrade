@@ -21,20 +21,25 @@
 //!    ([`EngineSide::instruments`]): the index, the nearest future and the
 //!    nearest expiry's options, by FlintTrade's ids.
 //! 3. It opens the stream for the index, the future and what the
-//!    watchlists and the link colours show, and passes on each quote, the
-//!    market status and the feed's status. When the desk shows other
-//!    instruments, the stream is opened again for them.
+//!    watchlists, the link colours and the charts show, and passes on each
+//!    quote, the market status and the feed's status. When the desk shows
+//!    other instruments, the stream is opened again for them.
 //! 4. The engine's status events decide what follows. `sign_in_needed`
 //!    closes the stream and says to sign in to Upstox again; the thread
 //!    then only reads the accounts every [`ACCOUNTS_STEP`] and opens the
-//!    stream again once the account has a new session. `market_closed`
+//!    stream again once the account has a new session, or quietly every
+//!    [`REFUSED_RETRY`] in case a new sign-in left the account's details
+//!    as they were (the engine answers `sign_in_needed` again at once
+//!    while its token is still the refused one). `market_closed`
 //!    keeps the last prices, closes the stream and waits for the next open
 //!    the engine gave (in steps of at most [`CLOSED_STEP`]).
 //!    `session_ended` ends the thread: the desk's own session has ended.
 //!    `unavailable` closes the stream and opens it again after a backoff.
 //! 5. A stream that drops, or stays quiet past the engine's keep-alive, is
 //!    opened again after a backoff that doubles from one second to
-//!    [`MAX_BACKOFF`].
+//!    [`MAX_BACKOFF`]. The backoff starts again from one second only once
+//!    a stream has stayed open for [`STEADY`]: a stream that connects and
+//!    drops at once keeps doubling it.
 //! 6. [`Control::Stop`] (Practice ended, the desk signed out or locked)
 //!    closes the stream and ends the thread.
 
@@ -47,8 +52,7 @@ use flinttrade_view::engine::{
     FeedState, FeedStatus, MarketState, PriceEvent, PriceInstruments, PriceQuote, StopReason,
 };
 
-use super::book::IdBook;
-use crate::instrument::Instrument;
+use super::book::{IdBook, Shown};
 
 /// The longest wait between two attempts.
 pub const MAX_BACKOFF: Duration = Duration::from_secs(60);
@@ -60,6 +64,13 @@ pub const CLOSED_AGAIN: Duration = Duration::from_secs(60);
 /// How often the accounts are read again while no Upstox account can be
 /// used.
 pub const ACCOUNTS_STEP: Duration = Duration::from_secs(60);
+/// How long a stream must stay open before its end starts the backoff
+/// again from one second.
+pub const STEADY: Duration = Duration::from_secs(30);
+/// How often the stream is opened again, without a word to the desk, after
+/// the engine said Upstox refused a session whose details have not changed
+/// since.
+pub const REFUSED_RETRY: Duration = Duration::from_secs(10 * 60);
 /// How long one read of the stream waits before the thread looks at the
 /// desk's orders.
 pub const READ_STEP: Duration = Duration::from_secs(1);
@@ -75,8 +86,9 @@ pub struct Account {
     /// The account's id at Upstox.
     pub account: String,
     /// When its session ends, as the engine wrote it: a new sign-in
-    /// changes it, which is how the thread knows to try again after the
-    /// engine said the old one was refused.
+    /// normally changes it, which is how the thread knows to try again at
+    /// once after the engine said the old one was refused. The broker's
+    /// token itself never reaches the desk.
     pub session: Option<String>,
 }
 
@@ -85,8 +97,12 @@ pub struct Account {
 enum Halt {
     /// The engine reports the Upstox account signed out.
     SignedOut,
-    /// The engine said Upstox refused this session.
-    Refused(Option<String>),
+    /// The engine said Upstox refused the session with these details, at
+    /// this time.
+    Refused {
+        session: Option<String>,
+        at: IstDateTime,
+    },
 }
 
 /// What the engine's account reads say about live prices.
@@ -182,7 +198,7 @@ pub trait EngineSide: Send {
 pub enum Control {
     /// The instruments the desk shows now, besides the index and the
     /// future.
-    Watch(BTreeSet<Instrument>),
+    Watch(Shown),
     /// Close and end.
     Stop,
 }
@@ -288,7 +304,7 @@ pub fn next_backoff(previous: Option<Duration>) -> Duration {
 /// The thread's state across streams.
 struct Feed<E> {
     engine: E,
-    watch: BTreeSet<Instrument>,
+    watch: Shown,
     book: Option<(IdBook, time::Date)>,
     backoff: Option<Duration>,
     halt: Option<Halt>,
@@ -313,7 +329,7 @@ enum After {
 
 /// Runs until [`Control::Stop`], the desk going away, or an [`Ended`]
 /// reason other than a sign-in to make again.
-pub fn run<E: EngineSide, P: Pilot>(engine: E, watch: BTreeSet<Instrument>, pilot: &mut P) {
+pub fn run<E: EngineSide, P: Pilot>(engine: E, watch: Shown, pilot: &mut P) {
     let mut feed = Feed {
         engine,
         watch,
@@ -337,18 +353,23 @@ pub fn run<E: EngineSide, P: Pilot>(engine: E, watch: BTreeSet<Instrument>, pilo
             feed.closed_until = None;
         }
         let account = match feed.engine.accounts() {
-            Ok(Accounts::Upstox(account))
-                if feed.halt != Some(Halt::Refused(account.session.clone())) =>
-            {
-                feed.halt = None;
-                account
-            }
-            Ok(Accounts::Upstox(_)) => {
-                if feed.wait(pilot, ACCOUNTS_STEP) {
-                    return;
+            Ok(Accounts::Upstox(account)) => match &feed.halt {
+                Some(Halt::Refused { session, at }) if *session == account.session => {
+                    if pilot.now() < later(*at, REFUSED_RETRY) {
+                        if feed.wait(pilot, ACCOUNTS_STEP) {
+                            return;
+                        }
+                        continue;
+                    }
+                    // Look again, quietly: the halt stays until the feed
+                    // connects.
+                    account
                 }
-                continue;
-            }
+                _ => {
+                    feed.halt = None;
+                    account
+                }
+            },
             Ok(Accounts::UpstoxSignedOut) => {
                 if feed.halt.is_none() {
                     pilot.emit(Event::Ended(Ended::SignInAgain));
@@ -380,8 +401,14 @@ pub fn run<E: EngineSide, P: Pilot>(engine: E, watch: BTreeSet<Instrument>, pilo
         match feed.stream(&account, pilot) {
             After::Stop => return,
             After::Ended(Ended::SignInAgain) => {
-                pilot.emit(Event::Ended(Ended::SignInAgain));
-                feed.halt = Some(Halt::Refused(account.session.clone()));
+                // Said once per refused session, not on every quiet look.
+                if !feed.probing() {
+                    pilot.emit(Event::Ended(Ended::SignInAgain));
+                }
+                feed.halt = Some(Halt::Refused {
+                    session: account.session.clone(),
+                    at: pilot.now(),
+                });
                 if feed.wait(pilot, ACCOUNTS_STEP) {
                     return;
                 }
@@ -401,7 +428,18 @@ pub fn run<E: EngineSide, P: Pilot>(engine: E, watch: BTreeSet<Instrument>, pilo
     }
 }
 
+/// `at` plus `wait`.
+fn later(at: IstDateTime, wait: Duration) -> IstDateTime {
+    IstDateTime::from_offset(at.as_offset() + time::Duration::seconds(wait.as_secs().cast_signed()))
+}
+
 impl<E: EngineSide> Feed<E> {
+    /// Whether this stream is a quiet look after Upstox refused the
+    /// session: the desk already said to sign in again.
+    const fn probing(&self) -> bool {
+        matches!(self.halt, Some(Halt::Refused { .. }))
+    }
+
     /// Takes every waiting order. `Some(true)` to stop, `Some(false)` when
     /// the desk shows other instruments.
     fn take_orders<P: Pilot>(&mut self, pilot: &mut P) -> Option<bool> {
@@ -477,21 +515,27 @@ impl<E: EngineSide> Feed<E> {
             self.book = None;
             return After::Retry;
         }
-        pilot.emit(Event::Stage(Stage::Connecting));
+        if !self.probing() {
+            pilot.emit(Event::Stage(Stage::Connecting));
+        }
         let mut stream = match self.engine.open(account, &wanted) {
             Ok(stream) => stream,
             Err(failure) => return self.failed(failure, pilot).unwrap_or(After::Again),
         };
+        let steady_at = later(pilot.now(), STEADY);
         loop {
             match self.take_orders(pilot) {
                 Some(true) => return After::Stop,
                 Some(false) if self.wanted() != wanted => return After::Again,
                 _ => {}
             }
+            if self.backoff.is_some() && pilot.now() >= steady_at {
+                self.backoff = None;
+            }
             match stream.next(READ_STEP) {
                 Incoming::Event(event) => match *event {
                     PriceEvent::Quote(quote) => {
-                        self.backoff = None;
+                        self.halt = None;
                         pilot.emit(Event::Quote(quote, pilot.now()));
                     }
                     PriceEvent::Market(market) => pilot.emit(Event::Market(market)),
@@ -514,7 +558,7 @@ impl<E: EngineSide> Feed<E> {
         match status.state {
             FeedState::Connecting => pilot.emit(Event::Stage(Stage::Connecting)),
             FeedState::Connected => {
-                self.backoff = None;
+                self.halt = None;
                 pilot.emit(Event::Stage(Stage::Streaming));
             }
             FeedState::Reconnecting => pilot.emit(Event::Stage(Stage::Retrying)),
