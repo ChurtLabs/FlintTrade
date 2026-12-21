@@ -2,8 +2,9 @@
 //! engine reports ([`crate::practice_view::orders`]). Outside Practice it
 //! lists today's orders at the desk order gate, newest first, as its
 //! journal keeps them: the time in IST, the mode, the instrument, the side,
-//! the lots and the gate's reason for refusing it. The desk sends no order
-//! yet. It only reads: nothing here places, changes or cancels an order.
+//! the lots and what became of it: the gate's reason for refusing it, or
+//! the engine's answer for one sent to the Practice account. It only reads:
+//! nothing here places, changes or cancels an order.
 
 use flinttrade_ui::widgets::numbers_family;
 use flinttrade_view::{
@@ -21,7 +22,7 @@ use gpui_kit::*;
 use serde_json::Value;
 
 use super::WidgetHandles;
-use crate::orders_view::{self, OrdersView};
+use crate::orders_view::{self, OrdersView, Tone};
 
 /// The name the layout knows this panel by.
 pub const NAME: &str = "Orders";
@@ -166,12 +167,20 @@ impl OrdersPanel {
                         v_flex()
                             .w(px(180.))
                             .flex_none()
-                            .child(div().text_color(colours.down).child(desk::REFUSED))
+                            .child(
+                                div()
+                                    .text_color(match r.tone {
+                                        Tone::Refused => colours.down,
+                                        Tone::Filled => colours.up,
+                                        Tone::Open => theme.foreground,
+                                    })
+                                    .child(r.outcome),
+                            )
                             .child(
                                 div()
                                     .text_xs()
                                     .text_color(theme.muted_foreground)
-                                    .child(r.reason),
+                                    .child(r.reason.clone()),
                             ),
                     )
                     .child(

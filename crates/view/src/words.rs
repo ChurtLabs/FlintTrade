@@ -340,9 +340,9 @@ pub mod desk {
     pub const SOLD: &str = "Sold";
     /// Joins a fill's quantity to its price: `Bought 75 at ₹24,010.05`.
     pub const AT: &str = "at";
-    /// The order panel's footnote: the desk sends no order yet.
-    pub const ORDERS_NOT_SENT: &str =
-        "Orders from this desk are not sent yet. Nothing is sent anywhere.";
+    /// The order panel's footnote: where the desk's orders go.
+    pub const ORDERS_FOOTNOTE: &str = "In Practice, orders go to the engine's Practice \
+        account. No Live order is sent from this desk.";
     /// The lock screen's heading.
     pub const LOCKED_TITLE: &str = "Desk locked";
     /// Asks for the PIN on the lock screen.
@@ -641,8 +641,8 @@ pub mod desk {
     pub const SCALPER_HOTKEYS: &str = "Scalper hotkeys";
     /// Under the hotkeys setting.
     pub const SCALPER_HOTKEYS_DETAIL: &str = "Shift with an arrow key sends an order to the \
-        desk's order gate from the Scalper widget that has focus; the gate sends nothing yet. \
-        Off until you turn them on. Holding a key down makes one order, not one for every \
+        desk's order gate from the Scalper widget that has focus; in Practice the gate sends it \
+        to the engine's Practice account. Off until you turn them on. Holding a key down makes one order, not one for every \
         repeat.";
     /// Shortcut: buys the call in the Scalper.
     pub const SHORTCUT_BUY_CALL: &str = "Buy call (Scalper, hotkeys on)";
@@ -900,11 +900,13 @@ pub mod desk {
     /// No order reached the desk order gate today.
     pub const NO_ORDERS: &str = "No orders today";
     /// Where orders come from.
-    pub const NO_ORDERS_DETAIL: &str = "Orders made on this desk today show here with the \
-        order gate's reason for refusing each. The desk sends no order yet.";
+    pub const NO_ORDERS_DETAIL: &str = "Orders made on this desk today show here: what the \
+        engine's Practice account did with each one sent, or the order gate's reason for \
+        refusing it.";
     /// What the orders widget shows.
-    pub const ORDERS_DETAIL: &str = "Today's orders at the desk order gate, newest first, \
-        with its reason for refusing each. Nothing was sent. Read only.";
+    pub const ORDERS_DETAIL: &str = "Today's orders at the desk order gate, newest first: \
+        the engine's answer for each one sent to the Practice account, or why the gate sent \
+        nothing. Read only.";
     /// What placed an order, as a column heading.
     pub const PLACED_WITH: &str = "From";
     /// An order placed with a button.
@@ -1254,8 +1256,9 @@ pub mod desk {
     pub const EMPTY_BASKET_DETAIL: &str = "Click a price in the option chain, or add a \
         strategy from the strategy builder.";
     /// What the basket does.
-    pub const BASKET_DETAIL: &str = "Each leg goes at market as its own order through the \
-        desk order gate, which sends nothing yet. Only the nearest expiry trades. The basket \
+    pub const BASKET_DETAIL: &str = "Each leg goes as its own order through the desk order \
+        gate, which in Practice sends it to the engine's Practice account. Only the nearest \
+        expiry trades. The basket \
         is kept for this run of the desk and is not saved.";
     /// A basket with nothing in it was not placed.
     pub const BASKET_EMPTY_REFUSED: &str = "The basket is empty, so nothing was placed.";
@@ -3330,8 +3333,9 @@ pub mod practice {
     /// The Mode chip's menu heading.
     pub const MODE_MENU: &str = "Mode";
     /// The Mode chip's tooltip in Practice.
-    pub const CHIP_DETAIL: &str = "Practice: the Positions, Orders and Safety widgets read the \
-        engine's Practice account. Practice orders are not sent from the desk.";
+    pub const CHIP_DETAIL: &str = "Practice: orders from this desk go to the engine's \
+        Practice account and are simulated at live prices. Nothing reaches a broker. Live \
+        stays locked.";
     /// A notice's heading when Practice could not be chosen.
     pub const NOT_CHOSEN: &str = "Practice not chosen";
     /// The Live item, which stays locked.
@@ -3360,20 +3364,68 @@ pub mod practice {
     /// The notice heading when the desk enters Practice.
     pub const ENTERED_PRACTICE: &str = "Practice";
     /// The notice text on entering Practice.
-    pub const ENTERED_PRACTICE_DETAIL: &str = "The Positions, Orders and Safety widgets \
-        now read the engine's Practice account. Practice orders are not sent from the desk.";
+    pub const ENTERED_PRACTICE_DETAIL: &str = "Orders from this desk now go to the engine's \
+        Practice account, simulated at live prices. Nothing reaches a broker. The whole window \
+        is framed in the Practice colour while it lasts.";
 
     // Orders in Practice.
     /// A toast's heading for a Practice order that was refused.
     pub const ORDER_NOT_PLACED: &str = "Practice order not placed";
-    /// Refused: the desk has no engine route it may place a Practice order on.
-    pub const REFUSED_NOT_SENT: &str = "Practice orders are not sent from the desk yet. \
-        Nothing was sent. Place Practice orders in the terminal.";
     /// Refused: the lots are outside 1 to 500.
     pub const REFUSED_LOTS: &str = "Lots must be from 1 to 500. Nothing was sent.";
+    /// Refused: the engine has not named this instrument's contract or lot.
+    pub const REFUSED_NO_CONTRACT: &str = "The engine has not named a listed contract and lot \
+        for this instrument. Nothing was sent.";
+    /// Refused: no live price for it is streaming.
+    pub const REFUSED_NO_PRICE: &str =
+        "No live price for this instrument is streaming. Nothing was sent.";
+    /// Refused: its live price is too old.
+    pub const REFUSED_STALE_PRICE: &str =
+        "The live price is more than 30 seconds old. Nothing was sent.";
+    /// Refused at the send: the engine is not running.
+    pub const REFUSED_NOT_RUNNING: &str = "The engine is not running. Nothing was sent.";
+    /// The engine refused it and gave no reason.
+    pub const ENGINE_REFUSED: &str = "The engine refused it. Nothing was placed.";
+
+    /// A toast's heading for a Practice order on its way.
+    pub const ORDER_SENT: &str = "Practice order sent";
+    /// The toast's text while the engine's answer is awaited.
+    pub const SENT_DETAIL: &str = "Sent to the engine's Practice account. Waiting for its answer.";
+    /// A toast's heading for a Practice order the engine placed.
+    pub const ORDER_PLACED: &str = "Practice order placed";
+    /// Placed and filled.
+    pub const FILLED: &str = "Filled in the Practice account at the live price.";
+    /// Placed, resting at its limit.
+    pub const RESTING: &str =
+        "Resting at its limit in the Practice account until a price reaches it.";
+    /// A toast's heading when the answer is not known.
+    pub const ORDER_UNKNOWN: &str = "Practice order status unknown";
+    /// The answer is not known.
+    pub const UNKNOWN: &str =
+        "No clear answer from the engine. Check Practice orders before trying again.";
+
+    /// The Orders widget's heading for an order sent and not yet answered.
+    pub const OUTCOME_SENT: &str = "Sent";
+    /// The Orders widget's heading for an order the engine filled.
+    pub const OUTCOME_FILLED: &str = "Filled";
+    /// The Orders widget's heading for an order resting at its limit.
+    pub const OUTCOME_RESTING: &str = "Resting";
+    /// The Orders widget's heading when the engine's answer is not known.
+    pub const OUTCOME_UNKNOWN: &str = "Not known";
+
+    /// The Orders widget's status for an order sent and not yet answered.
+    pub const STATUS_SENT: &str = "Sent, waiting for the engine";
+    /// The Orders widget's status for an order the engine filled.
+    pub const STATUS_FILLED: &str = "Filled in Practice";
+    /// The Orders widget's status for an order resting at its limit.
+    pub const STATUS_RESTING: &str = "Resting in Practice";
+
+    /// The band across the top of every window in Practice.
+    pub const FRAME_BAND: &str = "Practice. Orders are simulated in the engine's Practice \
+        account at live prices. Nothing reaches a broker.";
 
     /// What the scalper, the option chain and the basket say in Practice.
-    pub const NOT_SENT_BANNER: &str = "Practice orders are not sent from the desk yet.";
+    pub const BANNER: &str = "Practice: orders are simulated in the engine's Practice account.";
 
     // The Practice book.
     /// The Positions widget's heading in Practice.
@@ -4801,7 +4853,7 @@ mod tests {
             desk::BOUGHT,
             desk::SOLD,
             desk::AT,
-            desk::ORDERS_NOT_SENT,
+            desk::ORDERS_FOOTNOTE,
             desk::LOCKED_TITLE,
             desk::PIN_PROMPT,
             desk::PIN,
@@ -4880,7 +4932,7 @@ mod tests {
         );
         // The way back to the newest candle must not read as the Live mode.
         assert_ne!(desk::LATEST, mode(Mode::Live));
-        assert!(desk::ORDERS_NOT_SENT.ends_with('.'));
+        assert!(desk::ORDERS_FOOTNOTE.ends_with('.'));
     }
 
     #[test]
@@ -5516,7 +5568,7 @@ mod tests {
         assert!(desk::NO_NEWS_DETAIL.contains("no headlines"));
         assert!(desk::NO_POSITIONS_DETAIL.contains("connected broker"));
         assert!(desk::ORDERS_DETAIL.contains("Read only"));
-        assert!(desk::ORDERS_DETAIL.contains("Nothing was sent"));
+        assert!(desk::ORDERS_DETAIL.contains("Practice account"));
     }
 
     #[test]

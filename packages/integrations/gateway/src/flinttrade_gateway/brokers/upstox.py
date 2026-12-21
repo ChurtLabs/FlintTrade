@@ -38,7 +38,7 @@ import logging
 import math
 from copy import deepcopy
 from datetime import UTC, date, datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any, AsyncIterator, Callable
 
 from flinttrade_core.broker_read_port import (
@@ -591,6 +591,21 @@ class UpstoxPlacementAcknowledgement(str):
     def evidence_fields(self) -> dict[str, Any]:
         """Detach additive ACK evidence before scalar/JSON coercion loses it."""
         return {self.id_field: list(self.order_ids), "broker_response": deepcopy(self.broker_response)}
+
+
+
+def _lot_size(row: dict[str, Any]) -> int:
+    """A contract row's lot size as a whole number of units, or 0 when unreadable."""
+    raw = row.get("lot_size")
+    if isinstance(raw, bool):
+        return 0
+    try:
+        number = Decimal(str(raw))
+    except (InvalidOperation, ValueError):
+        return 0
+    if not number.is_finite() or number <= 0 or number != number.to_integral_value():
+        return 0
+    return int(number)
 
 
 class UpstoxAdapter(BrokerAdapter):
@@ -2017,9 +2032,11 @@ class UpstoxAdapter(BrokerAdapter):
             raise BrokerError(f"Upstox lists no current option contracts for {name}")
         option_expiry = min(expiry for expiry, _row in listed)
         contracts: dict[tuple[str, str], str] = {}
+        option_lots: set[int] = set()
         for expiry, row in listed:
             if expiry != option_expiry:
                 continue
+            option_lots.add(_lot_size(row))
             strike = Decimal(str(row.get("strike_price"))).normalize()
             if not strike.is_finite() or strike <= 0 or strike != strike.to_integral_value():
                 continue
@@ -2033,7 +2050,7 @@ class UpstoxAdapter(BrokerAdapter):
             session, name, exchanges="NSE", segments="FO", instrument_types="FUT"
         )
         current = [
-            (expiry, str(row["instrument_key"]))
+            (expiry, str(row["instrument_key"]), row)
             for row in futures
             if _fo(row)
             and str(row.get("instrument_type") or "").upper() == "FUT"
@@ -2043,16 +2060,29 @@ class UpstoxAdapter(BrokerAdapter):
         ]
         if not current:
             raise BrokerError(f"Upstox lists no current future for {name}")
-        future_expiry = min(expiry for expiry, _key in current)
-        future_keys = {key for expiry, key in current if expiry == future_expiry}
+        future_expiry = min(expiry for expiry, _key, _row in current)
+        future_keys = {key for expiry, key, _row in current if expiry == future_expiry}
         if len(future_keys) != 1:
             raise BrokerError(f"Upstox lists two {name} futures for one expiry")
+        future_lots = {_lot_size(row) for expiry, _key, row in current if expiry == future_expiry}
+        # One contract size for the future and one for the expiry's options:
+        # a Practice order is a whole number of lots of it. A missing, zero
+        # or mixed size is refused rather than guessed.
+        if 0 in future_lots or len(future_lots) != 1:
+            raise BrokerError(f"Upstox lists no single lot size for the {name} future")
+        if 0 in option_lots or len(option_lots) != 1:
+            raise BrokerError(f"Upstox lists no single lot size for the {name} options")
         return {
             "underlying": name,
             "index": {"instrument_key": index_key},
-            "future": {"instrument_key": future_keys.pop(), "expiry": future_expiry.isoformat()},
+            "future": {
+                "instrument_key": future_keys.pop(),
+                "expiry": future_expiry.isoformat(),
+                "lot_size": future_lots.pop(),
+            },
             "options": {
                 "expiry": option_expiry.isoformat(),
+                "lot_size": option_lots.pop(),
                 "contracts": [
                     {"strike": strike, "kind": kind, "instrument_key": key}
                     for (strike, kind), key in sorted(

@@ -171,6 +171,11 @@ pub mod route {
     /// order routes read, so it is how a client knows the session is
     /// Practice. Changes nothing.
     pub const OPERATOR_STATUS: &str = "/api/v1/operator/status";
+    /// The engine's one route that places an order, Practice and Live alike:
+    /// it decides by the session's signed mode claim and refuses a mode
+    /// header that disagrees with it. Needs a session. The desk sends
+    /// Practice orders here and nothing else.
+    pub const ORDER_PLACE: &str = "/api/v1/orders/place";
     /// The Practice account's funds: capital, margin, realised P&L. Needs a
     /// session; answers 503 when the engine runs no Practice sandbox. Reads
     /// the sandbox only, never a broker account.
@@ -417,6 +422,9 @@ pub struct FeedFuture {
     /// Its expiry, `2026-12-29`.
     #[serde(with = "iso_day")]
     pub expiry: time::Date,
+    /// Units in one lot of it, as the broker lists the contract: a
+    /// Practice order is a whole number of these.
+    pub lot_size: u32,
 }
 
 /// The nearest option expiry's contracts.
@@ -425,6 +433,9 @@ pub struct FeedOptions {
     /// The expiry, `2026-12-22`.
     #[serde(with = "iso_day")]
     pub expiry: time::Date,
+    /// Units in one lot of every contract on this expiry, as the broker
+    /// lists them.
+    pub lot_size: u32,
     /// One row a strike and kind, lowest strike first, the call before the
     /// put.
     pub contracts: Vec<FeedContract>,
@@ -497,6 +508,9 @@ pub struct PriceFuture {
     /// Its expiry, `2026-12-29`.
     #[serde(with = "iso_day")]
     pub expiry: time::Date,
+    /// Units in one lot of it, as the broker lists the contract: a
+    /// Practice order is a whole number of these.
+    pub lot_size: u32,
 }
 
 /// The nearest option expiry's contracts.
@@ -505,6 +519,9 @@ pub struct PriceOptions {
     /// The expiry, `2026-12-22`.
     #[serde(with = "iso_day")]
     pub expiry: time::Date,
+    /// Units in one lot of every contract on this expiry, as the broker
+    /// lists them.
+    pub lot_size: u32,
     /// One row a strike and kind, lowest strike first, the call before the
     /// put.
     pub contracts: Vec<PriceContract>,

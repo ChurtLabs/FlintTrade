@@ -42,7 +42,14 @@ the admission below. `place-smart`, `open-position`, and `close-position`
 are not mounted. The Practice sandbox has no place or square-off route.
 Settings → Practice does not place.
 
-1. The mode guard runs first. Example data stays HTTP 403 `mode_blocked`
+1. The mode guard runs first. The mode is the session's signed claim; a
+   missing claim is HTTP 401 and an unreadable or unknown one HTTP 400, and
+   neither falls back to Practice or Live. A `X-FlintTrade-Mode` header that
+   disagrees with the claim is HTTP 403; the desk sends `practice` on every
+   Practice order, so a Live session is refused there. The claim changes
+   only from a screen: `POST /v1/auth/mode` and `POST /v1/auth/live` refuse
+   the REST API key and in-process automation with HTTP 403
+   `mode_switch_screen_only`. Example data stays HTTP 403 `mode_blocked`
    (`Orders are not available for Example. Switch to Practice or Live to trade.`)
    and does not enter `Laya.admit`. The Terminal Order Pad records a sample
    fill on the client for example data (`Example order placed`, id starting

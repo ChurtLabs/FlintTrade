@@ -18,8 +18,11 @@ INDEX = "NSE_INDEX|Nifty 50"
 TODAY = date(2026, 12, 21)
 
 
-def _option(key: str, strike: float, kind: str, expiry: str, underlying: str = INDEX) -> dict[str, Any]:
+def _option(
+    key: str, strike: float, kind: str, expiry: str, underlying: str = INDEX, lot_size: Any = 75
+) -> dict[str, Any]:
     return {
+        "lot_size": lot_size,
         "instrument_key": key,
         "trading_symbol": f"NIFTY {int(strike)} {kind}",
         "segment": "NSE_FO",
@@ -30,8 +33,9 @@ def _option(key: str, strike: float, kind: str, expiry: str, underlying: str = I
     }
 
 
-def _future(key: str, expiry: str, underlying: str = INDEX) -> dict[str, Any]:
+def _future(key: str, expiry: str, underlying: str = INDEX, lot_size: Any = 65) -> dict[str, Any]:
     return {
+        "lot_size": lot_size,
         "instrument_key": key,
         "trading_symbol": f"NIFTY FUT {expiry}",
         "segment": "NSE_FO",
@@ -109,9 +113,10 @@ async def test_reads_the_index_the_nearest_future_and_the_nearest_options() -> N
     assert book == {
         "underlying": "NIFTY",
         "index": {"instrument_key": INDEX},
-        "future": {"instrument_key": "NSE_FO|49229", "expiry": "2026-12-29"},
+        "future": {"instrument_key": "NSE_FO|49229", "expiry": "2026-12-29", "lot_size": 65},
         "options": {
             "expiry": "2026-12-22",
+            "lot_size": 75,
             "contracts": [
                 {"strike": "25950", "kind": "CE", "instrument_key": "NSE_FO|50110"},
                 {"strike": "25950", "kind": "PE", "instrument_key": "NSE_FO|50111"},
@@ -163,6 +168,17 @@ async def test_on_expiry_day_that_day_still_counts() -> None:
         (_options(), [_future("NSE_FO|35001", "2026-12-24", underlying="NSE_INDEX|Nifty Bank")]),
         # Two futures for one expiry.
         (_options(), [_future("NSE_FO|3", "2026-12-29"), _future("NSE_FO|4", "2026-12-29")]),
+        # Two lot sizes on the nearest option expiry.
+        (
+            [_option("NSE_FO|1", 26000.0, "CE", "2026-12-22"),
+             _option("NSE_FO|2", 26000.0, "PE", "2026-12-22", lot_size=65)],
+            _futures(),
+        ),
+        # An option or the future with no lot size, a zero or a flag.
+        ([_option("NSE_FO|1", 26000.0, "CE", "2026-12-22", lot_size=None)], _futures()),
+        ([_option("NSE_FO|1", 26000.0, "CE", "2026-12-22", lot_size=0)], _futures()),
+        (_options(), [_future("NSE_FO|49229", "2026-12-29", lot_size=None)]),
+        (_options(), [_future("NSE_FO|49229", "2026-12-29", lot_size=True)]),
     ],
 )
 async def test_refuses_what_it_cannot_read_unambiguously(options, futures) -> None:

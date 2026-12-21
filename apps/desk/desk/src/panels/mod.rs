@@ -309,7 +309,7 @@ mod tests {
         assert!(!safety.contains("order_gate::submit("));
         assert!(safety.contains("order_gate::kill_switch("));
         // The basket hands its legs to the gate, one submit per leg of the
-        // orders the basket worked out; the gate sends none yet.
+        // orders the basket worked out; the gate decides what is sent.
         let basket = sources[11].1;
         assert_eq!(basket.matches("order_gate::submit(").count(), 1);
         assert!(basket.contains("order_gate::submit(order, window, cx)"));

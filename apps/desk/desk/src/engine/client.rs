@@ -1,6 +1,7 @@
 //! The typed client: what the desk asks the engine, and what each answer
 //! means for the System panel, the Journal, the Brokers and Data sections,
-//! and the Automation and Evaluation windows.
+//! the Automation and Evaluation windows, and the one order the desk sends:
+//! a Practice order ([`Client::place_practice_order`]).
 //!
 //! Every call is one blocking request on the background executor. The
 //! answers are the shapes in [`flinttrade_view::engine`]; the HTTP status
@@ -23,6 +24,7 @@ use zeroize::Zeroizing;
 
 use super::http::{self, Address, Failure, Limits, Method, Request, Response};
 use super::stream::{self, EventStream, Opened, StreamLimits};
+use crate::practice_order::{self, Answer as OrderAnswer, Ticket};
 
 /// The session the engine gave the desk: the same kind the React terminal
 /// holds. Kept in memory only and wiped when dropped. Its `Debug` leaves
@@ -295,6 +297,7 @@ impl Client {
                 bearer,
                 json: None,
                 content_type: None,
+                practice_only: false,
             },
             self.limits,
         )
@@ -339,6 +342,7 @@ impl Client {
                 bearer: None,
                 json: Some(&body),
                 content_type: None,
+                practice_only: false,
             },
             self.limits,
         )
@@ -382,6 +386,7 @@ impl Client {
                 bearer: Some(session.bearer.as_str()),
                 json: None,
                 content_type: None,
+                practice_only: false,
             },
             self.limits,
         )
@@ -481,11 +486,51 @@ impl Client {
                 bearer: Some(session.bearer.as_str()),
                 json: Some(&body),
                 content_type: None,
+                practice_only: false,
             },
             self.limits,
         )
         .map_err(link_failure)?;
         part_of(&answer, "journal note")
+    }
+
+    /// Sends one Practice order to the engine's one place route. The only
+    /// order this link sends, and the only request that carries
+    /// `X-FlintTrade-Mode: practice`, so the engine refuses it unless the
+    /// session's signed claim is Practice. A Live session is refused there
+    /// before anything is placed.
+    ///
+    /// # Errors
+    ///
+    /// [`LinkError::NotRunning`] when nothing answered, so nothing was
+    /// sent, and [`LinkError::SessionEnded`] when the engine no longer takes
+    /// the session, so nothing was placed. A request that went out with no
+    /// answer the desk can read is [`OrderAnswer::Unknown`], never an error.
+    pub fn place_practice_order(
+        &self,
+        session: &Session,
+        ticket: &Ticket,
+    ) -> Result<OrderAnswer, LinkError> {
+        let body = ticket.body();
+        let sent = http::send(
+            self.address,
+            &Request {
+                method: Method::Post,
+                path: practice_order::ROUTE,
+                bearer: Some(session.bearer.as_str()),
+                json: Some(&body),
+                content_type: None,
+                practice_only: true,
+            },
+            self.limits,
+        );
+        let answer = match sent {
+            Ok(answer) => answer,
+            Err(Failure::NotRunning) => return Err(LinkError::NotRunning),
+            // It went out; whether the engine placed it is not known.
+            Err(_) => return Ok(OrderAnswer::Unknown),
+        };
+        practice_order::read_answer(answer.status, &answer.body).ok_or(LinkError::SessionEnded)
     }
 
     /// The brokers FlintTrade knows.
@@ -564,6 +609,7 @@ impl Client {
                 bearer: Some(session.bearer.as_str()),
                 json: None,
                 content_type: None,
+                practice_only: false,
             },
             limits,
         )

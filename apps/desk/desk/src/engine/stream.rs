@@ -129,6 +129,7 @@ pub fn open(
             bearer: Some(bearer),
             json: None,
             content_type: None,
+            practice_only: false,
         },
         "text/event-stream",
     );

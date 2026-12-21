@@ -779,6 +779,7 @@ async fn names_an_index_by_flinttrades_ids() {
         serde_json::from_value(answer["data"].clone()).expect("instruments");
     assert_eq!(book.index.instrument, "NSE_INDEX:Nifty 50");
     assert_eq!(book.future.instrument, "NFO:49229");
+    assert_eq!((book.future.lot_size, book.options.lot_size), (65, 65));
     assert_eq!(book.options.contracts[0].instrument, "NFO:50110");
     assert!(!String::from_utf8_lossy(&body).contains('|'));
     check_vector(

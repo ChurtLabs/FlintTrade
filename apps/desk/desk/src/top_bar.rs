@@ -40,7 +40,7 @@ use crate::{
     app::Desk,
     live::prices::LivePrices,
     notices::{self, Event, Tone},
-    practice::PracticeDesk,
+    practice::{PracticeDesk, ScreenPick},
     settings::Look,
     settings_panel::{self, Section},
     settings_window::avatar,
@@ -117,8 +117,9 @@ fn mode_menu(
     let check = p.check(crate::engine::now_ist(), cx);
     let pick = |mode: Mode| {
         let practice = practice.clone();
-        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-            let result = practice.update(cx, |p, cx| p.choose(mode, cx));
+        move |click: &ClickEvent, window: &mut Window, cx: &mut App| {
+            let pick = ScreenPick::clicked(click);
+            let result = practice.update(cx, |p, cx| p.choose(mode, pick, cx));
             if let Err(why) = result {
                 notices::announce(
                     &Event::new(
@@ -193,6 +194,7 @@ impl Render for TopBarView {
         let appearance = *d.appearance.read(cx);
         let slow_gpu = d.gpu.as_ref().is_some_and(crate::gpu::GpuCheck::is_slow);
         let page = colour::background(appearance.palette().page);
+        let practice_look = crate::practice_frame::current(appearance.look.theme, cx);
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let app = self.desk.clone();
@@ -212,7 +214,12 @@ impl Render for TopBarView {
             .px_3()
             .gap_3()
             .items_center()
-            .bg(page)
+            // In Practice the bar takes a wash of the Practice colour over
+            // the page behind it; otherwise it is the page itself.
+            .map(|this| match practice_look {
+                Some(look) => this.bg(colour::hsla(look.bar_tint)),
+                None => this.bg(page),
+            })
             .border_b_1()
             .border_color(theme.border)
             .child(

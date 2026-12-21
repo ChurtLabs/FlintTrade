@@ -440,6 +440,54 @@ impl Palette {
     }
 }
 
+/// How every window of the desk looks while Practice is in effect: a frame
+/// round the window, a band across its top that says Practice, and a tint
+/// on the top bar. The colour is a violet no other part of any theme uses
+/// for meaning (not a rise, a fall, the accent, a warning or a link colour),
+/// so a Practice window is never taken for Live. Live has no look of its
+/// own: [`mode_look`] gives none for it, and the theme stays as it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct PracticeLook {
+    /// The frame round the window, and the band's edge.
+    pub frame: Rgba,
+    /// The band's ground.
+    pub band: Rgba,
+    /// The band's words.
+    pub band_ink: Rgba,
+    /// A wash of the frame colour laid over the top bar.
+    pub bar_tint: Rgba,
+}
+
+/// The Practice look in `theme`.
+#[must_use]
+pub const fn practice_look(theme: ThemeId) -> PracticeLook {
+    if theme.is_dark() {
+        PracticeLook {
+            frame: rgb(0x8f7dff),
+            band: rgb(0x34297f),
+            band_ink: rgb(0xf3f0ff),
+            bar_tint: rgba(0x8f7dff33),
+        }
+    } else {
+        PracticeLook {
+            frame: rgb(0x3f37c9),
+            band: rgb(0x3f37c9),
+            band_ink: rgb(0xffffff),
+            bar_tint: rgba(0x3f37c924),
+        }
+    }
+}
+
+/// The look a window takes in `mode`: the Practice look in Practice, and
+/// none with no mode or in Live, which keep the theme's own look.
+#[must_use]
+pub fn mode_look(
+    mode: Option<flinttrade_core::codes::Mode>,
+    theme: ThemeId,
+) -> Option<PracticeLook> {
+    (mode == Some(flinttrade_core::codes::Mode::Practice)).then(|| practice_look(theme))
+}
+
 /// The day's result, which tints the P&L theme's page. The other themes ignore it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -914,6 +962,81 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Where `colour` sits on the colour wheel, in degrees.
+    fn hue(colour: Rgba) -> f64 {
+        let (r, g, b) = (
+            f64::from(colour.r) / 255.0,
+            f64::from(colour.g) / 255.0,
+            f64::from(colour.b) / 255.0,
+        );
+        let max = r.max(g).max(b);
+        let min = r.min(g).min(b);
+        let span = max - min;
+        if span == 0.0 {
+            return 0.0;
+        }
+        let h = if max == r {
+            ((g - b) / span).rem_euclid(6.0)
+        } else if max == g {
+            (b - r) / span + 2.0
+        } else {
+            (r - g) / span + 4.0
+        };
+        h * 60.0
+    }
+
+    fn hue_gap(a: Rgba, b: Rgba) -> f64 {
+        let d = (hue(a) - hue(b)).abs();
+        d.min(360.0 - d)
+    }
+
+    #[test]
+    fn practice_stands_apart_in_every_theme() {
+        use flinttrade_core::codes::Mode;
+        for &theme in ThemeId::ALL {
+            let p = palette(theme, DayResult::None);
+            let look = practice_look(theme);
+            // Only Practice takes it; Live and no mode keep the theme.
+            assert_eq!(mode_look(Some(Mode::Practice), theme), Some(look));
+            assert_eq!(mode_look(Some(Mode::Live), theme), None);
+            assert_eq!(mode_look(None, theme), None);
+            // The band's words are easy to read, the frame stands off the
+            // ground, and the tint is a wash, not a fill.
+            let ratio = look.band_ink.contrast(look.band);
+            assert!(ratio >= 7.0, "{theme:?}: band words {ratio:.2}");
+            for ground in [p.base, p.surface, p.page.flat()] {
+                let ratio = look.frame.contrast(ground);
+                assert!(
+                    ratio >= 3.0,
+                    "{theme:?}: frame on {} {ratio:.2}",
+                    ground.hex()
+                );
+            }
+            assert!(look.bar_tint.a > 0 && look.bar_tint.a < 0x40);
+            // A colour of its own: far on the wheel from a rise, a fall, the
+            // accent, a warning and every link colour.
+            let mut others = vec![p.up, p.down, p.accent, p.ink_warn, p.chart.up, p.chart.down];
+            others.extend(
+                LinkColour::ALL
+                    .iter()
+                    .filter(|&&l| l != LinkColour::Unlinked)
+                    .map(|&l| p.link(l)),
+            );
+            for other in others {
+                let gap = hue_gap(look.frame, other);
+                assert!(
+                    gap >= 30.0,
+                    "{theme:?}: {} near {} ({gap:.0})",
+                    look.frame.hex(),
+                    other.hex()
+                );
+            }
+        }
+        // Dark themes share one look, as Light has its own.
+        assert_eq!(practice_look(ThemeId::Matte), practice_look(ThemeId::Dark));
+        assert_ne!(practice_look(ThemeId::Matte), practice_look(ThemeId::Light));
     }
 
     #[test]

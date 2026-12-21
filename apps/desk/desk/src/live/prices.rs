@@ -43,6 +43,19 @@ pub struct LiveQuote {
     pub prev_close: Option<Decimal>,
     /// When it last traded, IST.
     pub traded_at: Option<IstDateTime>,
+    /// When the desk last received a price for it, by the desk's clock.
+    pub seen_at: IstDateTime,
+}
+
+/// Why the live market has no price a Practice order may use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PriceRefusal {
+    /// The engine has not named this instrument's contract, or its lot.
+    NoContract,
+    /// No price has arrived for it, or the prices are not streaming now.
+    NoPrice,
+    /// Its last price arrived more than [`STALE_AFTER`] ago.
+    Stale,
 }
 
 /// The live market.
@@ -140,6 +153,10 @@ impl LivePrices {
                 last,
                 prev_close: quote.previous_close.or(entry.and_then(|e| e.prev_close)),
                 traded_at: quote.last_traded_at.or(entry.and_then(|e| e.traded_at)),
+                seen_at: match (quote.last_price, entry) {
+                    (None, Some(e)) => e.seen_at,
+                    _ => at,
+                },
             },
         );
         if quote.last_price.is_some() {
@@ -252,6 +269,41 @@ impl LivePrices {
     #[must_use]
     pub fn live_quote(&self, instrument: Instrument) -> Option<LiveQuote> {
         self.quotes.get(&Target::Instrument(instrument)).copied()
+    }
+
+    /// The day's ids and contracts, once the engine has named them.
+    #[must_use]
+    pub const fn book(&self) -> Option<&IdBook> {
+        self.book.as_ref()
+    }
+
+    /// The price a Practice order for `instrument` may use at `now`: its
+    /// last price, while the prices stream and it arrived in the last
+    /// [`STALE_AFTER`]. Never a price from the test market, a candle or a
+    /// close.
+    ///
+    /// # Errors
+    ///
+    /// Why there is no such price.
+    pub fn order_price(
+        &self,
+        instrument: Instrument,
+        now: IstDateTime,
+    ) -> Result<Decimal, PriceRefusal> {
+        let book = self.book.as_ref().ok_or(PriceRefusal::NoContract)?;
+        book.id(instrument).ok_or(PriceRefusal::NoContract)?;
+        if self.stage != Some(Stage::Streaming) {
+            return Err(PriceRefusal::NoPrice);
+        }
+        let quote = self.live_quote(instrument).ok_or(PriceRefusal::NoPrice)?;
+        let age = (now.as_offset() - quote.seen_at.as_offset()).whole_seconds();
+        if !(0..=STALE_AFTER.as_secs().cast_signed()).contains(&age) {
+            return Err(PriceRefusal::Stale);
+        }
+        if quote.last <= Decimal::ZERO {
+            return Err(PriceRefusal::NoPrice);
+        }
+        Ok(quote.last)
     }
 
     /// The index's prices.

@@ -181,6 +181,10 @@ pub struct Request<'a> {
     /// The body's type when it is not JSON: only Studio's dataset upload,
     /// which is multipart.
     pub content_type: Option<&'a str>,
+    /// Sends `X-FlintTrade-Mode: practice`: the engine refuses the request
+    /// unless the session's signed mode claim is Practice too. Only a
+    /// Practice order sets it, and no request can ask for another mode.
+    pub practice_only: bool,
 }
 
 /// The engine's answer.
@@ -323,6 +327,9 @@ pub(super) fn encode_accepting(
         put("Authorization: Bearer ");
         put(bearer);
         put("\r\n");
+    }
+    if request.practice_only {
+        put("X-FlintTrade-Mode: practice\r\n");
     }
     match request.json {
         Some(json) => {
@@ -554,6 +561,7 @@ fn studio_exchange(
             bearer,
             json: request.body.as_deref(),
             content_type,
+            practice_only: false,
         },
         limits,
         started,
@@ -638,6 +646,7 @@ mod tests {
                 bearer: None,
                 json: None,
                 content_type: None,
+                practice_only: false,
             },
         );
         let text = String::from_utf8(plain.to_vec()).expect("text");
@@ -654,11 +663,28 @@ mod tests {
                 bearer: Some(session),
                 json: None,
                 content_type: None,
+                practice_only: false,
             },
         );
         let text = String::from_utf8(posted.to_vec()).expect("text");
         assert!(text.contains("Authorization: Bearer abc.def.ghi\r\n"));
         assert!(text.contains("Content-Length: 0\r\n"));
+        assert!(!text.contains("X-FlintTrade-Mode"));
+        // A Practice order says so, and says nothing else about a mode.
+        let order = encode(
+            &address.host_header(),
+            &Request {
+                method: Method::Post,
+                path: "/api/v1/orders/place",
+                bearer: Some(session),
+                json: Some(b"{}"),
+                content_type: None,
+                practice_only: true,
+            },
+        );
+        let text = String::from_utf8(order.to_vec()).expect("text");
+        assert_eq!(text.matches("X-FlintTrade-Mode").count(), 1);
+        assert!(text.contains("X-FlintTrade-Mode: practice\r\n"));
     }
 
     #[test]

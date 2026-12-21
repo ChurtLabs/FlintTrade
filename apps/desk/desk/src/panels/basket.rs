@@ -5,10 +5,10 @@
 //!
 //! Place basket turns the legs into orders ([`Basket::orders`]) and hands
 //! each to [`order_gate::submit`], in order, stopping at the first the gate
-//! refuses. The gate sends no order yet, so it refuses the first leg and
-//! nothing is sent. Nothing else here places an order. The net premium
-//! needs market prices, and the widget does not read the live prices yet,
-//! so it shows its empty state outside the tests.
+//! refuses. Nothing else here places an order. The basket is built on the
+//! test market's expiries, and the widget does not read the live prices
+//! yet, so it shows its empty state outside the tests and sends nothing
+//! from the shipped desk.
 
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::Side;
@@ -506,7 +506,7 @@ impl Render for BasketPanel {
             return v_flex()
                 .size_full()
                 .child(crate::practice_view::banner(
-                    flinttrade_view::words::practice::NOT_SENT_BANNER,
+                    flinttrade_view::words::practice::BANNER,
                     cx,
                 ))
                 .child(div().flex_1().min_h_0().child(self.render_market(cx)))

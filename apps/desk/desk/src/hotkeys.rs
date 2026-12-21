@@ -5,7 +5,8 @@
 //! sends one order, not one per repeat. The scalper widget reads the key
 //! itself (these keys are not bound actions, so they reach a text field
 //! unchanged) and sends the order through the desk's one order function,
-//! which sends nothing yet.
+//! which in Practice sends it to the engine's Practice account and
+//! otherwise sends nothing.
 
 use flinttrade_core::codes::{OptionKind, Side};
 use flinttrade_view::words::desk;

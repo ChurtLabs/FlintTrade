@@ -6,14 +6,16 @@
 //! Sell buttons and its own lots field, from 1 to 500. With the hotkeys on
 //! in Settings, Shift with an arrow key buys or sells while the widget has
 //! focus. Every order, from a button or a key, goes through the desk's one
-//! order function ([`order_gate::submit`]), which sends nothing yet: there
-//! is no broker order path in the desk. The widget does not read the live
-//! prices yet either, so it shows its empty state outside the tests.
+//! order function ([`order_gate::submit`]), which in Practice sends it to
+//! the engine's Practice account at the live price and otherwise sends
+//! nothing. The widget reads the live prices the engine streams in
+//! Practice ([`Market::live`]): the future, the two options, the option
+//! expiry and its lot, as the engine named them. With no prices it shows
+//! its empty state. The tests also run it on the test market.
 
 use flinttrade_core::{
     Decimal,
     codes::{OptionKind, Side},
-    ist::IstDateTime,
 };
 use flinttrade_ui::{
     chart::{ChartEvent, decimal},
@@ -56,10 +58,10 @@ pub const NAME: &str = "Scalper";
 /// opens this widget in its place.
 pub const OLD_NAME: &str = "Order";
 
-/// What `lots` lots cost at `price`: `Value ₹16,852.50`.
+/// What `lots` lots of `lot` units cost at `price`: `Value ₹16,852.50`.
 #[must_use]
-pub fn value_line(lots: u32, price: Decimal) -> String {
-    let units = Decimal::from(i64::from(lots) * i64::from(LOT));
+pub fn value_line(lots: u32, lot: u32, price: Decimal) -> String {
+    let units = Decimal::from(i64::from(lots) * i64::from(lot));
     format!("{} {}", desk::VALUE, en_in::rupees(units * price, 2))
 }
 
@@ -82,15 +84,40 @@ pub fn saved_lots(saved: Option<&Value>, side: &str) -> u32 {
 /// The at-the-money strike of the future, in rupees, when the market has
 /// prices.
 fn atm_of(market: &Entity<Market>, cx: &App) -> Option<u32> {
-    let feed = market.read(cx).feed.as_ref()?;
-    Some(feed.atm_strike.round() as u32)
+    market.read(cx).atm_strike()
 }
 
-/// The prices the widget shows: the future, its expiry and each leg's.
+/// The prices the widget shows: the future, the options' expiry, each
+/// leg's price and the options' lot. A price or a lot the engine has not
+/// sent is `None`, never made up.
 struct Quotes {
-    spot: Decimal,
-    expiry: IstDateTime,
-    legs: [Decimal; 2],
+    spot: Option<Decimal>,
+    expiry: Option<String>,
+    legs: [Option<Decimal>; 2],
+    lot: Option<u32>,
+}
+
+/// The quotes for `legs` on `market`: the test market in the tests, else
+/// the live prices; `None` with no prices at all.
+fn quotes_of(market: &Market, legs: [Instrument; 2]) -> Option<Quotes> {
+    if let Some(feed) = market.feed.as_ref() {
+        return Some(Quotes {
+            spot: Some(decimal(feed.ltp)),
+            expiry: Some(en_in::date_time(feed.expiry)),
+            legs: legs.map(|leg| Some(decimal(feed.price(leg)))),
+            lot: Some(LOT),
+        });
+    }
+    if !market.live.has_prices() {
+        return None;
+    }
+    let book = market.live.book();
+    Some(Quotes {
+        spot: market.quote(Instrument::Future).map(|q| q.last),
+        expiry: book.and_then(|b| b.option_expiry).map(en_in::date),
+        legs: legs.map(|leg| market.quote(leg).map(|q| q.last)),
+        lot: book.and_then(|b| b.option_lot),
+    })
 }
 
 /// One side of the scalper: the call or the put.
@@ -348,8 +375,14 @@ impl ScalperPanel {
     }
 
     /// One side's order card: strike, Buy and Sell, lots and value, at
-    /// `price`.
-    fn card(&self, kind: OptionKind, price: Decimal, cx: &mut Context<'_, Self>) -> AnyElement {
+    /// `price` with `lot` units a lot, when the market has them.
+    fn card(
+        &self,
+        kind: OptionKind,
+        price: Option<Decimal>,
+        lot: Option<u32>,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
         let leg = self.leg(kind);
         let instrument = leg.instrument();
         let hotkeys = Self::hotkeys_on(cx);
@@ -414,12 +447,12 @@ impl ScalperPanel {
                             .font_family(numbers.clone())
                             .child(instrument.short()),
                     )
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_family(numbers.clone())
-                            .child(en_in::rupees(price, 2)),
-                    )
+                    .child(div().text_sm().font_family(numbers.clone()).child(
+                        price.map_or_else(
+                            || desk::NOT_AVAILABLE.to_owned(),
+                            |p| en_in::rupees(p, 2),
+                        ),
+                    ))
                     .child(div().flex_1())
                     .child(down)
                     .child(atm)
@@ -448,12 +481,18 @@ impl ScalperPanel {
                         "{} ({} {})",
                         glossary::LOTS,
                         glossary::LOT_SIZE,
-                        en_in::quantity(i64::from(LOT))
+                        lot.map_or_else(
+                            || desk::NOT_AVAILABLE.to_owned(),
+                            |lot| en_in::quantity(i64::from(lot))
+                        )
                     ))
                     .child(
                         div()
                             .font_family(numbers.clone())
-                            .child(value_line(leg.lots, price)),
+                            .child(match (price, lot) {
+                                (Some(price), Some(lot)) => value_line(leg.lots, lot, price),
+                                _ => String::new(),
+                            }),
                     ),
             )
             .into_any_element()
@@ -548,22 +587,26 @@ impl Panel for ScalperPanel {
 
 impl ScalperPanel {
     fn render_market(&mut self, quotes: &Quotes, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let spot_price = quotes.spot;
-        let expiry = en_in::date_time(quotes.expiry);
+        let shown = |price: Option<Decimal>| {
+            price.map_or_else(|| desk::NOT_AVAILABLE.to_owned(), |p| en_in::rupees(p, 2))
+        };
+        let expiry = quotes
+            .expiry
+            .clone()
+            .unwrap_or_else(|| desk::NOT_AVAILABLE.to_owned());
         let prices = quotes.legs;
+        let lot = quotes.lot;
         let labels: Vec<String> = self
             .legs
             .iter()
             .zip(prices)
-            .map(|(leg, price)| {
-                format!("{} · {}", leg.instrument().short(), en_in::rupees(price, 2))
-            })
+            .map(|(leg, price)| format!("{} · {}", leg.instrument().short(), shown(price)))
             .collect();
         let spot_label = format!(
             "{} · {} · {}",
             desk::SPOT,
             Instrument::Future.symbol(),
-            en_in::rupees(spot_price, 2)
+            shown(quotes.spot)
         );
         let theme = cx.theme().clone();
         let charts = h_flex()
@@ -573,9 +616,9 @@ impl ScalperPanel {
             .child(self.chart_column(labels[0].clone(), &self.legs[0].live, cx))
             .child(self.chart_column(spot_label, &self.spot, cx))
             .child(self.chart_column(labels[1].clone(), &self.legs[1].live, cx));
-        let call = self.card(OptionKind::Call, prices[0], cx);
+        let call = self.card(OptionKind::Call, prices[0], lot, cx);
         let centre = self.centre(cx);
-        let put = self.card(OptionKind::Put, prices[1], cx);
+        let put = self.card(OptionKind::Put, prices[1], lot, cx);
         v_flex()
             .id("scalper")
             .key_context(NAME)
@@ -625,21 +668,15 @@ impl ScalperPanel {
                     .pb_1()
                     .text_xs()
                     .text_color(theme.muted_foreground)
-                    .child(desk::ORDERS_NOT_SENT),
+                    .child(desk::ORDERS_FOOTNOTE),
             )
     }
 }
 
 impl Render for ScalperPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let quotes = self.market.read(cx).feed.as_ref().map(|feed| Quotes {
-            spot: decimal(feed.ltp),
-            expiry: feed.expiry,
-            legs: self
-                .legs
-                .each_ref()
-                .map(|leg| decimal(feed.price(leg.instrument()))),
-        });
+        let legs = self.legs.each_ref().map(Leg::instrument);
+        let quotes = quotes_of(self.market.read(cx), legs);
         let Some(quotes) = quotes else {
             return super::empty_state(desk::NO_MARKET_DATA, desk::NO_MARKET_DATA_DETAIL, cx)
                 .into_any_element();
@@ -648,10 +685,7 @@ impl Render for ScalperPanel {
         if practice {
             return v_flex()
                 .size_full()
-                .child(crate::practice_view::banner(
-                    practice_words::NOT_SENT_BANNER,
-                    cx,
-                ))
+                .child(crate::practice_view::banner(practice_words::BANNER, cx))
                 .child(
                     div()
                         .flex_1()
@@ -675,8 +709,9 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn lines_read_in_en_in() {
-        assert_eq!(value_line(2, d("112.35")), "Value ₹16,852.50");
-        assert_eq!(value_line(500, d("300")), "Value ₹1,12,50,000.00");
+        assert_eq!(value_line(2, 75, d("112.35")), "Value ₹16,852.50");
+        assert_eq!(value_line(500, 75, d("300")), "Value ₹1,12,50,000.00");
+        assert_eq!(value_line(2, 65, d("112.35")), "Value ₹14,605.50");
     }
 
     #[::core::prelude::v1::test]

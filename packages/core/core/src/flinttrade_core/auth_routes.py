@@ -10,6 +10,8 @@ Public endpoints (no session or API key required; see public_routes.py):
 Session-bound endpoints (valid session JWT required):
   - POST /v1/auth/pin      — PIN quick-unlock (restores the session Mode)
   - POST /v1/auth/live     — explicit Live switch (PIN + authenticator enrolment)
+  - POST /v1/auth/mode     — back to Practice
+    (both mode routes refuse the REST API key and in-process automation)
   - POST /v1/auth/pin/set  — set/change the quick-unlock PIN (password re-confirm)
   - POST /v1/auth/totp/enable — confirm optional authenticator enrolment
   - POST /v1/auth/logout   — invalidate the current session
@@ -1510,8 +1512,15 @@ def auth_live_confirm() -> tuple[Any, int]:
     """Explicit Live switch. PIN plus the existing authenticator enrolment check.
 
     This is the only PIN route that changes Mode to Live. Quick unlock
-    (``POST /v1/auth/pin``) restores the current session instead.
+    (``POST /v1/auth/pin``) restores the current session instead. Only a
+    person at a screen may call it: the REST API key and in-process
+    automation are refused first (:mod:`flinttrade_core.mode_switch_guard`).
     """
+    from .mode_switch_guard import screen_switch_refusal
+
+    refused = screen_switch_refusal("Live switch")
+    if refused is not None:
+        return refused
     loaded = _pin_reauth_session()
     if isinstance(loaded, tuple):
         return loaded
@@ -1678,7 +1687,8 @@ def auth_mode_switch() -> tuple[Any, int]:
     place live orders while the UI displayed Practice.
 
     Practice is a privilege reduction (the broker-free sandbox), so any
-    valid session token may request it. Example data is not a desk
+    valid full session may request it from a screen; the REST API key and
+    in-process automation may not (``mode_switch_guard``). Example data is not a desk
     downgrade: ``explore`` is refused before the current session is
     revoked, and an existing explore token stays valid until the next
     sign-in. Switching to Live goes through ``POST /v1/auth/live``
@@ -1698,8 +1708,15 @@ def auth_mode_switch() -> tuple[Any, int]:
         JSON ``{"status": "success", "data": {"token": <new_jwt>,
         "mode": <target>, "live_mode_unlocked": false}}`` on 200.
         401 if no/invalid token; 400 if requested mode is not a downgrade
-        target; 503 if auth service is not configured.
+        target; 403 ``mode_switch_screen_only`` for the REST API key or
+        in-process automation, checked before anything else; 503 if auth
+        service is not configured.
     """
+    from .mode_switch_guard import screen_switch_refusal
+
+    refused = screen_switch_refusal("Mode switch")
+    if refused is not None:
+        return refused
     target_mode = str((request.get_json(silent=True) or {}).get("mode", "")).strip().lower()
     if target_mode != "practice":
         return jsonify(

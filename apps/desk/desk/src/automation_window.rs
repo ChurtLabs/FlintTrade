@@ -172,7 +172,10 @@ impl AutomationView {
             audit: Audit::Idle,
             audit_with: None,
             audit_task: None,
-            _subs: subs,
+            _subs: subs
+                .into_iter()
+                .chain(crate::practice_frame::follow(cx))
+                .collect(),
         };
         this.follow_link(cx);
         this
@@ -1095,8 +1098,9 @@ impl Focusable for AutomationView {
     }
 }
 
-impl Render for AutomationView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+impl AutomationView {
+    /// The window's contents, which [`Render::render`] frames in Practice.
+    fn content(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let appearance = *self.desk.read(cx).appearance.read(cx);
         let page = flinttrade_ui::colour::background(appearance.palette().page);
         let theme = cx.theme().clone();
@@ -1147,6 +1151,15 @@ impl Render for AutomationView {
                 .child(body)
                 .child(later(cx)),
         )
+    }
+}
+
+impl Render for AutomationView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let theme = self.desk.read(cx).appearance.read(cx).look.theme;
+        let look = crate::practice_frame::current(theme, cx);
+        let content = self.content(window, cx).into_any_element();
+        crate::practice_frame::frame(content, look)
     }
 }
 
