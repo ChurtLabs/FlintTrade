@@ -26,7 +26,9 @@ pub fn nice_ticks(lo: f64, hi: f64, count: usize) -> Vec<f64> {
     out
 }
 
-fn nice_step(raw: f64) -> f64 {
+/// A round step near `raw`: 1, 2 or 5 times a power of ten.
+#[must_use]
+pub fn nice_step(raw: f64) -> f64 {
     let pow = 10f64.powf(raw.max(1e-12).log10().floor());
     let f = raw / pow;
     pow * if f < 1.5 {

@@ -30,6 +30,10 @@ one reaches it through any dependency, on any platform or feature.
 - `instrument.rs`, `basket.rs`, `watchlist.rs`, `settings.rs`: the
   instruments and link colours, the basket, the watchlists and scans, and
   the desk's settings files.
+- `chart_view.rs`: the candle chart with no UI: its zoom, pan, tool,
+  drawings and pointer, how candles and prices map to its area, which
+  candles show, the price grid, the time labels and the crosshair's
+  readout, which the NSH chart screens are drawn from.
 - `plot_scale.rs`: the small plots' scaling (round ticks, spans, slots),
   which the GPUI Kit plots and the NSH screens' plots share.
 - `candles.rs`, `chain_rows.rs`, `contrast.rs`: the chart's candles, the

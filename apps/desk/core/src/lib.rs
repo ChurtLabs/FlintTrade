@@ -31,6 +31,7 @@ pub mod calc_pad;
 pub mod candles;
 pub mod chain_rows;
 pub mod chain_view;
+pub mod chart_view;
 pub mod clock;
 pub mod contrast;
 pub mod depth;
