@@ -14,8 +14,8 @@ use flinttrade_core::scan::{
     evaluate::{self, Bars, Params},
     rank,
 };
-use flinttrade_ui::chart::Candle;
 
+use crate::candles::Candle;
 use crate::feed::Feed;
 use crate::instrument::Instrument;
 use crate::watchlist::{SavedScan, ScanRule};

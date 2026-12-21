@@ -22,7 +22,6 @@ use flinttrade_core::options::chain::smile::iv_smile;
 use flinttrade_core::options::expiry::years_to_expiry;
 use flinttrade_core::options::forward::from_carry;
 use flinttrade_core::options::implied::NoIv;
-use flinttrade_ui::chart::{Candle, decimal};
 use flinttrade_view::{
     en_in,
     words::{self, desk, no_iv},
@@ -30,6 +29,7 @@ use flinttrade_view::{
 use time::Date;
 
 use crate::analytics::{self, Iv};
+use crate::candles::{Candle, decimal};
 use crate::feed::{CANDLE_SECONDS, Feed, LOT, STRIKE_STEP};
 use crate::instrument::Instrument;
 

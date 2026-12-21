@@ -23,10 +23,10 @@ use flinttrade_core::options::expiry::years_to_expiry;
 use flinttrade_core::options::horizon::{self, TimedLeg};
 use flinttrade_core::options::payoff::{Extreme, Leg, LegKind, PayoffSummary};
 use flinttrade_core::options::{Greeks, RiskFreeRate};
-use flinttrade_ui::chart::decimal;
 use flinttrade_view::{en_in, words::desk};
 
 use crate::basket::{Basket, BasketLeg};
+use crate::candles::decimal;
 use crate::chain_view::{self, ChainView};
 use crate::feed::{Feed, LOT, next_weekday};
 use crate::instrument::Instrument;

@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 flinttrade-core = { workspace = true }
+flinttrade-desk-core = { workspace = true }
 flinttrade-view = { workspace = true }
 gpui-kit = { workspace = true }
 rust_decimal = { workspace = true }
