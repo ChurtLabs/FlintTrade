@@ -7001,6 +7001,15 @@ class FlintTradeApp:
         self.cron.scan_alert_store = flask_app.config.get("SCAN_ALERTS")
         self.cron.scan_alert_fetcher = lambda: live_data_fetcher(self.registry)
         self.cron.scan_alert_calendar = self.time_scheduler.session_calendar
+        # Practice intraday square-off: once the configured square-off time
+        # passes on a trading day, the Practice book closes open MIS positions
+        # at their live price, as a broker would. Practice ledger only.
+        from flinttrade_data.practice_square_off import make_practice_square_off_check  # noqa: PLC0415
+
+        self.cron.practice_square_off = make_practice_square_off_check(
+            lambda: flask_app.config.get("DATA_SANDBOX_ENGINE"),
+            lambda: self.time_scheduler.is_trading_day,
+        )
 
         # Wire the "optimise overnight" feature to a real engine. The cron slot
         # (make_overnight_optimise_job) existed but nothing injected an optimiser,
