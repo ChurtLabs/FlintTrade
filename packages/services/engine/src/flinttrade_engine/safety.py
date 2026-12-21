@@ -7,7 +7,9 @@ Layer 4: Daily P&L limits (reversible pause, latched new-order hard stop)
 Layer 5: Explicit kill switch (cancel all + close all)
 
 Additional guards (not part of the 5-layer per-order pipeline):
-- OvertradingGuard: per-symbol cooldown, consecutive-loss streak, daily trade count
+- OvertradingGuard: per-symbol cooldown, consecutive-loss streak, daily trade count.
+  SafetySystem.check_order runs it last, for new entries only, when the caller
+  passes ``overtrading_entry=True``; a strict reduction is never checked.
 - MTMCircuitBreaker: account-level daily MTM loss auto-exit
 """
 
@@ -1995,6 +1997,8 @@ class SafetyResult:
     verdict: SafetyVerdict
     layer: str
     reason: str = ""
+    code: str = ""
+    """A stable refusal code, set only by layers that have one (``OVERTRADE``)."""
 
     @property
     def passed(self) -> bool:
@@ -3648,8 +3652,12 @@ class SafetySystem:
         *,
         emergency_dispatcher: EmergencyDispatcher | None = None,
         reservation_db_path: str | Path | None = None,
+        overtrading_config: OvertradingConfig | None = None,
     ) -> None:
         cfg = config or SafetyConfig()
+        self._overtrading_config = overtrading_config or OvertradingConfig()
+        self._overtrading_guards: dict[str, OvertradingGuard] = {}
+        self._overtrading_lock = threading.Lock()
         self.l1_order = OrderValidation(cfg.price_deviation_pct, cfg.qty_limits, cfg.check_market_hours)
         self.l2_position = PositionLimits(cfg.max_positions, cfg.max_margin_pct)
         self.l3_portfolio = PortfolioRisk(cfg.max_net_delta, cfg.max_net_vega)
@@ -3834,6 +3842,60 @@ class SafetySystem:
             if not rows:
                 self._order_exposure_reservations.pop(selector, None)
 
+    def overtrading_guard(self, selector: str) -> OvertradingGuard:
+        """Return the one overtrading guard for an account selector."""
+        key = str(selector or "")
+        with self._overtrading_lock:
+            guard = self._overtrading_guards.get(key)
+            if guard is None:
+                guard = OvertradingGuard(self._overtrading_config)
+                self._overtrading_guards[key] = guard
+            return guard
+
+    def release_overtrading_entry(self, selector: str, order: Any) -> None:
+        """Give back an admitted entry that provably never reached the broker.
+
+        Never raises: a failure here only leaves the cooldown running.
+        """
+        try:
+            self.overtrading_guard(selector).release(str(getattr(order, "symbol", "") or ""))
+        except Exception:  # noqa: BLE001 - must never break the order path
+            logger.exception("Overtrading release failed")
+
+    def record_overtrading_result(self, selector: str, symbol: str, pnl: float) -> None:
+        """Feed one closed trade's realised P&L to the account's loss streak.
+
+        Never raises into its caller.
+        """
+        try:
+            value = float(pnl)
+            if math.isfinite(value):
+                self.overtrading_guard(selector).record_trade_result(str(symbol or ""), value)
+        except Exception:  # noqa: BLE001 - a fill feed must never break
+            logger.exception("Overtrading trade result could not be recorded")
+
+    def _overtrading_admission(
+        self,
+        order: Order,
+        selector: str,
+        at: datetime | None,
+    ) -> SafetyResult:
+        """Check and record one new entry; refuse, never raise, on a guard fault."""
+        try:
+            symbol = str(getattr(order, "symbol", "") or "")
+            allowed, code, reason = self.overtrading_guard(selector).admit(symbol, at)
+        except Exception:  # noqa: BLE001 - the guard never raises into the order path
+            logger.exception("Overtrading guard failed; the entry is refused")
+            return SafetyResult(
+                SafetyVerdict.FAIL,
+                "OVERTRADE",
+                "Overtrading guard unavailable; no order was sent",
+                code="overtrading_unavailable",
+            )
+        if allowed:
+            return SafetyResult(SafetyVerdict.PASS, "OVERTRADE")
+        return SafetyResult(SafetyVerdict.FAIL, "OVERTRADE", reason, code=code)
+
     def snapshot_config(self) -> SafetyConfig:
         """Return one coherent snapshot of every tuneable L1-L4 threshold."""
         with self._configuration_lock:
@@ -4010,10 +4072,16 @@ class SafetySystem:
         at: datetime | None = None,
         expiry_calendar: Sequence[date | str] | None = None,
         market_calendar: Any = None,
+        overtrading_entry: bool = False,
     ) -> list[SafetyResult]:
         """Run order through all 5 layers and return results.
 
-        Stops at the first failing layer (fail-fast).
+        Stops at the first failing layer (fail-fast). With
+        ``overtrading_entry=True`` (a route placing a new order) the
+        overtrading guard runs last, only after every layer passed and only
+        when the order is not a strict reduction of ``positions``. It
+        records the entry when it allows it; a refusal is one
+        ``OVERTRADE`` result with a ``code``.
         """
         with self._configuration_lock:
             return self._check_order_locked(
@@ -4030,6 +4098,7 @@ class SafetySystem:
                 at=at,
                 expiry_calendar=expiry_calendar,
                 market_calendar=market_calendar,
+                overtrading_entry=overtrading_entry,
             )
 
     def _check_order_locked(
@@ -4048,6 +4117,7 @@ class SafetySystem:
         at: datetime | None = None,
         expiry_calendar: Sequence[date | str] | None = None,
         market_calendar: Any = None,
+        overtrading_entry: bool = False,
     ) -> list[SafetyResult]:
         results: list[SafetyResult] = []
 
@@ -4094,6 +4164,15 @@ class SafetySystem:
         # L3 — portfolio greeks
         r3 = self.l3_portfolio.validate(net_delta, net_vega)
         results.append(r3)
+        if not r3.passed:
+            return results
+
+        # Overtrading — last, new entries only. A strict reduction (an exit)
+        # is never checked or counted: blocking an exit adds risk.
+        if overtrading_entry and not reducing:
+            r_over = self._overtrading_admission(order, selector, at)
+            if not r_over.passed:
+                results.append(r_over)
 
         return results
 
@@ -4135,9 +4214,12 @@ class OvertradingGuardState:
 class OvertradingGuard:
     """Additional trade-frequency and loss-streak safety guard.
 
-    This guard is **not** part of the 5-layer per-order pipeline.  It is
-    meant to be called *before* :meth:`SafetySystem.check_order` as a
-    pre-filter, or used independently inside strategy logic.
+    This guard is **not** one of the five layers. On Live,
+    :meth:`SafetySystem.check_order` runs it after L1-L5 pass, for a new
+    entry only (``overtrading_entry=True`` and not a strict reduction), with
+    one guard per account selector. On Practice the place route runs one
+    guard per Practice book after the decision model and before the sandbox.
+    Exits are never checked.
 
     Adapted from LLM-TradeBot's ``OvertradingGuard`` (decision_core_agent.py)
     and adapted to FlintTrade's time-based (rather than cycle-based) design.
@@ -4168,6 +4250,60 @@ class OvertradingGuard:
         self._symbol_state: dict[str, OvertradingGuardState] = defaultdict(OvertradingGuardState)
         self._consecutive_losses: int = 0
         self._pause_until: datetime | None = None
+        # One lock for every read and write, so an order route's check and
+        # record are one step and a fill thread's result cannot interleave.
+        self._lock = threading.RLock()
+        # The state each symbol had before its last admit, so an entry that
+        # provably never reached the broker or the sandbox can be given back.
+        self._admit_undo: dict[str, tuple[datetime, OvertradingGuardState]] = {}
+
+    @property
+    def config(self) -> OvertradingConfig:
+        """The thresholds this guard enforces."""
+        return self._cfg
+
+    @staticmethod
+    def _ist(at: datetime | None) -> datetime:
+        """Return *at* as an IST instant; a naive value is read as IST."""
+        if at is None:
+            return datetime.now(IST)
+        if at.tzinfo is None:
+            return at.replace(tzinfo=IST)
+        return at.astimezone(IST)
+
+    def _refusal(self, symbol: str, now: datetime) -> tuple[str, str]:
+        """Return ``(code, reason)`` for the first rule that refuses, else blanks."""
+        # 1. Consecutive-loss pause (global — not per symbol)
+        if self._pause_until is not None and now < self._pause_until:
+            remaining = int((self._pause_until - now).total_seconds())
+            return (
+                "overtrading_paused",
+                f"Trading paused after {self._consecutive_losses} consecutive losses — resumes in {remaining}s",
+            )
+
+        state = self._symbol_state[symbol]
+        self._reset_daily_count_if_needed(state, now)
+
+        # 2. Per-symbol cooldown
+        if state.last_order_at is not None:
+            elapsed = (now - state.last_order_at).total_seconds()
+            if elapsed < self._cfg.cooldown_seconds:
+                remaining = int(self._cfg.cooldown_seconds - elapsed)
+                return (
+                    "overtrading_cooldown",
+                    f"{symbol}: cooldown active — next order allowed in {remaining}s",
+                )
+
+        # 3. Daily trade count limit
+        if (
+            self._cfg.daily_trade_limit_per_symbol > 0
+            and state.daily_trade_count >= self._cfg.daily_trade_limit_per_symbol
+        ):
+            return (
+                "overtrading_daily_limit",
+                f"{symbol}: daily trade limit of {self._cfg.daily_trade_limit_per_symbol} reached",
+            )
+        return "", ""
 
     # ------------------------------------------------------------------
     # Public API
@@ -4184,40 +4320,57 @@ class OvertradingGuard:
             ``(allowed, reason)`` — if *allowed* is ``False``, *reason*
             describes which guard triggered.
         """
-        now = at or datetime.now(IST)
+        with self._lock:
+            _code, reason = self._refusal(symbol, self._ist(at))
+        return (not reason, reason)
 
-        # 1. Consecutive-loss pause (global — not per symbol)
-        if self._pause_until is not None and now < self._pause_until:
-            remaining = int((self._pause_until - now).total_seconds())
-            return (
-                False,
-                f"Trading paused after {self._consecutive_losses} consecutive losses — resumes in {remaining}s",
+    def admit(self, symbol: str, at: datetime | None = None) -> tuple[bool, str, str]:
+        """Check and, when allowed, record one new entry for *symbol* in one step.
+
+        The order routes call this once per new entry. An allowed entry
+        starts the symbol's cooldown and counts toward its daily limit at
+        once, so two entries racing for the same symbol cannot both pass.
+
+        Returns:
+            ``(allowed, code, reason)``. *code* is ``overtrading_paused``,
+            ``overtrading_cooldown`` or ``overtrading_daily_limit`` on a
+            refusal and empty when allowed.
+        """
+        now = self._ist(at)
+        with self._lock:
+            code, reason = self._refusal(symbol, now)
+            if reason:
+                return False, code, reason
+            state = self._symbol_state[symbol]
+            self._admit_undo[symbol] = (
+                now,
+                OvertradingGuardState(
+                    last_order_at=state.last_order_at,
+                    daily_trade_count=state.daily_trade_count,
+                    last_count_reset_date=state.last_count_reset_date,
+                ),
             )
+            self._record_order_locked(symbol, now)
+            return True, "", ""
 
-        state = self._symbol_state[symbol]
-        self._reset_daily_count_if_needed(state, now)
+    def release(self, symbol: str) -> bool:
+        """Give back the last :meth:`admit` for *symbol* when nothing came after it.
 
-        # 2. Per-symbol cooldown
-        if state.last_order_at is not None:
-            elapsed = (now - state.last_order_at).total_seconds()
-            if elapsed < self._cfg.cooldown_seconds:
-                remaining = int(self._cfg.cooldown_seconds - elapsed)
-                return (
-                    False,
-                    f"{symbol}: cooldown active — next order allowed in {remaining}s",
-                )
-
-        # 3. Daily trade count limit
-        if (
-            self._cfg.daily_trade_limit_per_symbol > 0
-            and state.daily_trade_count >= self._cfg.daily_trade_limit_per_symbol
-        ):
-            return (
-                False,
-                f"{symbol}: daily trade limit of {self._cfg.daily_trade_limit_per_symbol} reached",
-            )
-
-        return True, ""
+        Call this only when the admitted entry provably never reached the
+        broker or the sandbox. Returns whether the state was restored.
+        """
+        with self._lock:
+            undo = self._admit_undo.pop(symbol, None)
+            if undo is None:
+                return False
+            admitted_at, previous = undo
+            state = self._symbol_state[symbol]
+            if state.last_order_at != admitted_at:
+                return False
+            state.last_order_at = previous.last_order_at
+            state.daily_trade_count = previous.daily_trade_count
+            state.last_count_reset_date = previous.last_count_reset_date
+            return True
 
     def check_hold_duration(
         self,
@@ -4257,14 +4410,18 @@ class OvertradingGuard:
             symbol: Trading symbol.
             at:     Override "now" for testing.
         """
-        now = at or datetime.now(IST)
+        with self._lock:
+            self._admit_undo.pop(symbol, None)
+            self._record_order_locked(symbol, self._ist(at))
+
+    def _record_order_locked(self, symbol: str, now: datetime) -> None:
         state = self._symbol_state[symbol]
         self._reset_daily_count_if_needed(state, now)
         state.last_order_at = now
         state.daily_trade_count += 1
         logger.debug("OvertradingGuard: recorded order for %s (daily count=%d)", symbol, state.daily_trade_count)
 
-    def record_trade_result(self, symbol: str, pnl: float) -> None:
+    def record_trade_result(self, symbol: str, pnl: float, at: datetime | None = None) -> None:
         """Record the P&L outcome of a completed trade.
 
         Updates the consecutive-loss streak.  A loss is any trade where
@@ -4273,32 +4430,35 @@ class OvertradingGuard:
         Args:
             symbol: Trading symbol.
             pnl:    Realised P&L of the trade (negative = loss).
+            at:     Override "now" for testing.  Defaults to current IST time.
         """
-        if pnl < 0:
-            self._consecutive_losses += 1
-            if self._consecutive_losses >= self._cfg.max_consecutive_losses:
-                self._pause_until = datetime.now(IST) + timedelta(
-                    seconds=self._cfg.loss_pause_seconds,
-                )
-                logger.warning(
-                    "OvertradingGuard: %d consecutive losses — trading paused for %ds",
-                    self._consecutive_losses,
-                    self._cfg.loss_pause_seconds,
-                )
-        else:
-            self._consecutive_losses = 0
-        logger.debug(
-            "OvertradingGuard: trade result for %s pnl=%.2f consecutive_losses=%d",
-            symbol,
-            pnl,
-            self._consecutive_losses,
-        )
+        with self._lock:
+            if pnl < 0:
+                self._consecutive_losses += 1
+                if self._consecutive_losses >= self._cfg.max_consecutive_losses:
+                    self._pause_until = self._ist(at) + timedelta(
+                        seconds=self._cfg.loss_pause_seconds,
+                    )
+                    logger.warning(
+                        "OvertradingGuard: %d consecutive losses — trading paused for %ds",
+                        self._consecutive_losses,
+                        self._cfg.loss_pause_seconds,
+                    )
+            else:
+                self._consecutive_losses = 0
+            logger.debug(
+                "OvertradingGuard: trade result for %s pnl=%.2f consecutive_losses=%d",
+                symbol,
+                pnl,
+                self._consecutive_losses,
+            )
 
     def reset_daily(self) -> None:
         """Reset daily trade counts for all symbols (call at market open)."""
-        for state in self._symbol_state.values():
-            state.daily_trade_count = 0
-            state.last_count_reset_date = ""
+        with self._lock:
+            for state in self._symbol_state.values():
+                state.daily_trade_count = 0
+                state.last_count_reset_date = ""
         logger.info("OvertradingGuard: daily trade counts reset")
 
 

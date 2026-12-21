@@ -10,7 +10,7 @@ import pytest
 
 from flinttrade_core.models import Order
 from flinttrade_engine.request_context import RequestContext
-from flinttrade_engine.safety import SafetyConfig, SafetySystem, set_safety_gate_secret
+from flinttrade_engine.safety import OvertradingConfig, SafetyConfig, SafetySystem, set_safety_gate_secret
 from flinttrade_core.exceptions import SafetyBypassError
 from flinttrade_engine.laya import DecisionStatus, process_laya
 from flinttrade_engine.local_state_provider import DISPATCH_OUTCOME_UNKNOWN, OrderLifecycleLedger
@@ -27,7 +27,12 @@ def _laya_ready_for_open_place() -> None:
 
 
 def _passing_safety() -> SafetySystem:
-    return SafetySystem(SafetyConfig(check_market_hours=False))
+    # These tests send the same entry twice in a row on purpose; the
+    # overtrading cooldown is off here and covered in test_overtrading_on.py.
+    return SafetySystem(
+        SafetyConfig(check_market_hours=False),
+        overtrading_config=OvertradingConfig(cooldown_seconds=0),
+    )
 
 
 class _TokenCheckingAdapter:

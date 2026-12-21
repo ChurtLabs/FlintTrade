@@ -511,6 +511,7 @@ class TestMissingOrInvalidMode:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("practice_overtrading_off")
 class TestOrderRateLimiting:
     """The place path refuses an eleventh order in one second on one exchange."""
 
