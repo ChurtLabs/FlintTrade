@@ -27,7 +27,11 @@ and `POST /api/v1/orders/close-position`, which are not mounted. The
 Practice book under `/v1/sandbox/` can cancel or modify a resting order.
 It has no place route and no square-off route. Practice square-off is
 an opposite order on `POST /api/v1/orders/place`. Settings → Practice
-adjusts virtual capital and square-off times; it does not place.
+adjusts virtual capital and square-off times; it does not place. Once the
+configured square-off time passes on a trading day, the engine's
+`practice_square_off_job` closes open Practice MIS positions at their live
+price in the Practice book itself (fills tagged `SQUAREOFF`), as a broker's
+own square-off would; it calls no order route and no broker.
 
 | Route | What it does |
 |---|---|
