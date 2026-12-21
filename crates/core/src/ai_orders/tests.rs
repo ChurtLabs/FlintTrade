@@ -42,7 +42,7 @@ fn on() -> AiOrderPolicy {
             },
             Instrument {
                 exchange: Exchange::Nfo,
-                symbol: "NIFTY26JAN26000CE".to_owned(),
+                symbol: "NIFTY28JAN2726000CE".to_owned(),
             },
         ]),
         ..AiSettings::default()
@@ -61,7 +61,7 @@ fn order(quantity: &str) -> GateOrder {
 
 fn option(quantity: &str) -> GateOrder {
     let mut order = order(quantity);
-    order.symbol = "NIFTY26JAN26000CE".into();
+    order.symbol = "NIFTY28JAN2726000CE".into();
     order.exchange = "NFO".into();
     order.price = "120".into();
     order

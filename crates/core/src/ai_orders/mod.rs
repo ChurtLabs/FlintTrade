@@ -390,6 +390,26 @@ impl AiOrderPolicy {
         self.settings.max_lots_per_order.min(account_lots)
     }
 
+    /// Whether the AI may use its tools at all: AI orders are on and the
+    /// request is this AI's. The reads ask only this.
+    ///
+    /// # Errors
+    ///
+    /// [`AiRefusal::Disabled`] or [`AiRefusal::NotBound`].
+    pub fn check_access(
+        &self,
+        source: AiSource,
+        request: &RequestIdentity,
+    ) -> Result<(), AiRefusal> {
+        if !self.settings.enabled {
+            return Err(AiRefusal::Disabled);
+        }
+        if !is_bound(request, source) {
+            return Err(AiRefusal::NotBound);
+        }
+        Ok(())
+    }
+
     /// The policy's verdict on one action, in the order of the module's
     /// docs.
     ///
@@ -404,12 +424,7 @@ impl AiOrderPolicy {
         facts: &AiFacts,
     ) -> Result<(), AiRefusal> {
         let settings = &self.settings;
-        if !settings.enabled {
-            return Err(AiRefusal::Disabled);
-        }
-        if !is_bound(request, source) {
-            return Err(AiRefusal::NotBound);
-        }
+        self.check_access(source, request)?;
         let (order, new_order) = match action {
             AiAction::Cancel => return Ok(()),
             AiAction::Place(order) => (order, true),
