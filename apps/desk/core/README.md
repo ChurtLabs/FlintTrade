@@ -30,6 +30,8 @@ one reaches it through any dependency, on any platform or feature.
 - `instrument.rs`, `basket.rs`, `watchlist.rs`, `settings.rs`: the
   instruments and link colours, the basket, the watchlists and scans, and
   the desk's settings files.
+- `plot_scale.rs`: the small plots' scaling (round ticks, spans, slots),
+  which the GPUI Kit plots and the NSH screens' plots share.
 - `candles.rs`, `chain_rows.rs`, `contrast.rs`: the chart's candles, the
   chain table's rows and text colour by contrast, which `flinttrade-ui`
   re-exports for its widgets.

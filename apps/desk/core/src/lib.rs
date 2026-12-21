@@ -49,6 +49,7 @@ pub mod order_gate;
 pub mod orders_view;
 pub mod payoff_view;
 pub mod pin;
+pub mod plot_scale;
 pub mod pnl_words;
 pub mod pomodoro;
 pub mod practice_order;
