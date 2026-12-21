@@ -1175,7 +1175,7 @@ Cargo.toml          the desk's own workspace and lock, outside the root workspac
 rust-toolchain.toml Rust 1.100.1, as at the root
 core/               flinttrade-desk-core: the desk's logic with no UI toolkit (engine link, live prices, order gate, PIN lock, the widgets' view models, the test-only market, sounds, tray, settings files); see core/README.md
 ui/                 flinttrade-ui: reusable widgets (chart, option chain, line and bar plots, chip, Buy and Sell buttons), no app state
-screens/            flinttrade-screens: NSH screens the desk shows inside its panels (the option chain's table), drawn by NSH 0.10.1
+screens/            flinttrade-screens: NSH screens the desk shows (the option chain's table, and the main window's shell with --nsh-shell), drawn by NSH 0.10.1
 desk/               flinttrade-desk: the app (window, top bar, dock, layouts, widgets, hotkeys, notices) and the GPUI glue over the core
 ```
 
@@ -1213,7 +1213,42 @@ window-system libraries listed in `.github/workflows/desk.yml`.
 --log <file>        log file (default: in your log folder)
 --no-tray           no tray icon; closing the window asks to quit
 --gpu-info          print the graphics adapter the desk would use, then exit
+--nsh-shell         draw the main window's frame, layout bar and dock with NSH
+                    (a trial; see "The NSH shell")
 ```
+
+Under `--bench` the whole main window is also drawn every frame, and the
+report adds `window frames` and `window interval`: how often the window
+(frame, bars, dock and widgets) drew. Run it with and without `--nsh-shell`
+to compare the two shells.
+
+### The NSH shell
+
+The desk is moving from GPUI Kit to NSH one part at a time. `--nsh-shell`
+tries the first part: the main window's frame, its layout bar and its dock
+are NSH's, drawn by one NSH view (`flinttrade-screens`' `shell`) inside the
+window, and everything else is as before:
+
+- **The widgets are today's GPUI Kit widgets**, each placed in NSH's dock as
+  a native component, so they draw, take clicks, keys and typing, open their
+  menus and keep their state as before. The tab titles (with the link
+  colour's dot), each group's **···** menu (link colour and Close), the top
+  bar and the Layouts and Widgets menus are GPUI Kit's too, placed by the
+  shell.
+- **The dock** is NSH's port of GPUI Kit's: the same tabs, splits, drags,
+  drop zones and resizing. Its layouts are saved in the same file and the
+  same format, so either shell opens what the other saved. A widget the desk
+  does not know is kept as it was saved.
+- **The Practice frame** (the Practice band and the coloured edge) is drawn
+  by the shell in the same words and colours. **The lock screen**, the
+  notice history and the quit question stay GPUI Kit's, over the shell;
+  while the desk is locked the shell is not drawn at all.
+- **Not yet in the trial:** zooming a group from its menu, a middle click
+  to close a tab, and a title bar over a group with one widget (every group
+  shows its tabs).
+
+Without the option the desk is as it was. Later steps move the widgets
+themselves to NSH, a group at a time.
 
 ### Where the settings live
 
@@ -1270,7 +1305,12 @@ stream client against a fake engine on loopback, fed the recorded
 and refused by status; and one run of the real engine reads against a fake
 engine that streams the recorded events), the option chain's NSH
 screen run headless (it shows the strikes, figures and headings it is sent,
-and a click on a price posts that row and option to the desk), every NSH
+and a click on a price posts that row and option to the desk), the main
+window's NSH shell run headless (the layouts, a tab per widget it is sent,
+the Practice band only in Practice, a layout tab and a closed tab reported
+to the desk, a widget the desk adds, and the picker in place of an empty
+dock), every saved ready-made layout turned into the shell's keys and back
+widget for widget, every NSH
 crate pinned at 0.10.1 in the lock, the table the desk sends holding every
 strike and figure of its chain, the test market's determinism for a
 seed (it is built only by the tests), the option chain's pricing, the test open interest (the same for a

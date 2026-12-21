@@ -43,6 +43,9 @@ pub struct Tokens {
     pub font_sans: Option<String>,
     /// The numbers typeface, if the host has one.
     pub font_mono: Option<String>,
+    /// Colour tokens of the host's own beyond these, by name, such as the
+    /// Practice frame's ([`crate::shell::PRACTICE_FRAME_TOKEN`]).
+    pub extra: Vec<(String, String)>,
 }
 
 /// `tokens` as a theme file of shadcn/ui's, for
@@ -74,6 +77,9 @@ pub fn theme_json(tokens: &Tokens) -> String {
         ("down", &tokens.down),
     ] {
         colours.insert(key.to_owned(), Value::String(value.clone()));
+    }
+    for (key, value) in &tokens.extra {
+        colours.insert(key.clone(), Value::String(value.clone()));
     }
     let mut faces = Map::new();
     if let Some(sans) = &tokens.font_sans {
@@ -107,6 +113,7 @@ mod tests {
             down: "#dc2626".into(),
             font_sans: Some("Inter".into()),
             font_mono: None,
+            extra: vec![("practice-band".into(), "#7c3aed".into())],
         }
     }
 
@@ -127,5 +134,7 @@ mod tests {
         assert_eq!(hex(down.dark), 0xdc_26_26);
         assert_eq!(theme.font_sans.as_deref(), Some("Inter"));
         assert_eq!(theme.font_mono, None);
+        let band = theme.color("practice-band").expect("an extra token");
+        assert_eq!(hex(band.dark), 0x7c_3a_ed);
     }
 }

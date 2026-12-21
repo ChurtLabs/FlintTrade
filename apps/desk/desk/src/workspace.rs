@@ -20,8 +20,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+use flinttrade_screens::{shell::ShellState, theme::theme_json};
 use flinttrade_ui::colour;
-use flinttrade_view::{theme::LinkColour, words::desk};
+use flinttrade_view::{
+    theme::LinkColour,
+    words::{desk, practice as practice_words},
+};
 use gpui_kit::component::dock::{
     BasePanelView, DockArea, DockAreaState, DockEvent, DockPlacement, DockSkin, panel_handle,
 };
@@ -43,6 +47,7 @@ use crate::{
     logbook,
     look::Appearance,
     notice_panel::{NoticePanel, OpenWidget},
+    nsh_shell::{NshShell, Post},
     panels::{WidgetHandles, built_widget, chart::ChartPanel, scalper::ScalperPanel},
     settings::LAYOUT_VERSION,
     sound::Cue,
@@ -50,10 +55,33 @@ use crate::{
     widgets::{WidgetGroup, WidgetKind},
 };
 
+/// What draws the window's frame, layout bar and dock.
+enum Shell {
+    /// GPUI Kit's dock, with the layout bar and the frame drawn here.
+    Kit(Entity<DockArea>),
+    /// NSH's ([`crate::nsh_shell`]), with `--nsh-shell`.
+    Nsh(Box<NshShell>),
+}
+
+/// Shows `state` in `shell`'s dock.
+fn load_into(
+    shell: &mut Shell,
+    state: DockAreaState,
+    window: &mut Window,
+    cx: &mut App,
+) -> Result<(), String> {
+    match shell {
+        Shell::Kit(dock) => dock
+            .update(cx, |d, cx| d.load(state, window, cx))
+            .map_err(|e| e.to_string()),
+        Shell::Nsh(shell) => shell.load(state, window, cx),
+    }
+}
+
 /// The main window's root view.
 pub struct Workspace {
     desk: Entity<Desk>,
-    dock: Entity<DockArea>,
+    shell: Shell,
     top_bar: Entity<TopBarView>,
     desk_lock: Entity<DeskLock>,
     lock_screen: Entity<LockScreen>,
@@ -70,6 +98,10 @@ pub struct Workspace {
     /// before each save.
     layouts: LayoutSet,
     _subs: Vec<Subscription>,
+    /// The NSH shell's posts, read for as long as the window is open.
+    _tasks: Vec<Task<()>>,
+    /// `--bench` is timing the window.
+    bench: bool,
     save_task: Option<Task<()>>,
 }
 
@@ -92,9 +124,19 @@ impl Workspace {
         desk.update(cx, |d, cx| d.set_gpu(gpu, cx));
         stats.update(cx, |s, _| s.refresh = refresh);
 
-        let (dock, skin) = DockSkin::dock_area("desk", Some(LAYOUT_VERSION), window, cx);
-        // Widgets can be closed from their tabs.
-        skin.set_close_button_visible(true, cx);
+        let top_bar = cx.new(|cx| TopBarView::new(desk.clone(), cx));
+        let mut tasks = Vec::new();
+        let mut shell = if options.nsh_shell {
+            let (shell, posts) = NshShell::new(top_bar.clone(), window, cx);
+            tasks.push(posts);
+            logbook::note("shell: NSH (--nsh-shell)");
+            Shell::Nsh(Box::new(shell))
+        } else {
+            let (dock, skin) = DockSkin::dock_area("desk", Some(LAYOUT_VERSION), window, cx);
+            // Widgets can be closed from their tabs.
+            skin.set_close_button_visible(true, cx);
+            Shell::Kit(dock)
+        };
         let link = appearance.read(cx).look.link_colour;
         let saved = if options.reset_layout {
             None
@@ -105,7 +147,7 @@ impl Workspace {
         let layouts = saved.unwrap_or_else(|| LayoutSet::from_template(Template::Scalper, link));
         let active = layouts.active().dock.clone();
         let widgets = layouts::panel_names(&active).len();
-        if let Err(e) = dock.update(cx, |d, cx| d.load(active, window, cx)) {
+        if let Err(e) = load_into(&mut shell, active, window, cx) {
             logbook::note(&format!("layout: cannot load the saved layout ({e})"));
         }
         logbook::note(&format!(
@@ -118,7 +160,6 @@ impl Workspace {
         ));
 
         let lock_screen = cx.new(|cx| LockScreen::new(desk_lock.clone(), cx));
-        let top_bar = cx.new(|cx| TopBarView::new(desk.clone(), cx));
         let log = desk.read(cx).notices.clone();
         let notice_panel = cx.new(|cx| NoticePanel::new(log.clone(), cx));
         let on_open = cx.subscribe_in(
@@ -159,11 +200,19 @@ impl Workspace {
             cx.notify();
         });
         let on_desk = cx.observe(&desk, |_, _, cx| cx.notify());
-        let on_dock = cx.subscribe_in(&dock, window, move |this, _, ev: &DockEvent, _, cx| {
-            if let DockEvent::LayoutChanged = ev {
-                this.schedule_save(cx);
+        let on_dock = match &shell {
+            Shell::Kit(dock) => {
+                Some(
+                    cx.subscribe_in(dock, window, move |this, _, ev: &DockEvent, _, cx| {
+                        if let DockEvent::LayoutChanged = ev {
+                            this.schedule_save(cx);
+                        }
+                    }),
+                )
             }
-        });
+            // The shell's posts say when its dock changed.
+            Shell::Nsh(_) => None,
+        };
         let on_panel = cx.observe(&save, move |this, _, cx| this.schedule_save(cx));
         let on_look = cx.observe(&appearance, |_, _, cx| cx.notify());
         let on_mode = crate::practice_frame::follow(cx);
@@ -196,7 +245,7 @@ impl Workspace {
 
         let mut this = Self {
             desk,
-            dock,
+            shell,
             top_bar,
             desk_lock,
             lock_screen,
@@ -207,12 +256,13 @@ impl Workspace {
             appearance,
             layout_path: options.layout.clone(),
             layouts,
-            _subs: [
-                on_dock, on_panel, on_look, on_lock, on_desk, on_open, on_notices,
-            ]
-            .into_iter()
-            .chain(on_mode)
-            .collect(),
+            _subs: [on_panel, on_look, on_lock, on_desk, on_open, on_notices]
+                .into_iter()
+                .chain(on_dock)
+                .chain(on_mode)
+                .collect(),
+            _tasks: tasks,
+            bench: options.bench.is_some(),
             save_task: None,
         };
         if !restored {
@@ -244,9 +294,87 @@ impl Workspace {
         }
     }
 
+    /// The dock as it is now, in the saved format.
+    fn dump(&self, cx: &App) -> DockAreaState {
+        match &self.shell {
+            Shell::Kit(dock) => dock.read(cx).dump(cx),
+            Shell::Nsh(shell) => shell.dump(cx),
+        }
+    }
+
+    /// Whether the dock's centre holds no widget.
+    fn dock_is_empty(&self, cx: &App) -> bool {
+        match &self.shell {
+            Shell::Kit(dock) => dock.read(cx).is_empty(DockPlacement::Center, cx),
+            Shell::Nsh(shell) => shell.is_empty(),
+        }
+    }
+
+    /// What the NSH shell posted.
+    pub(crate) fn on_shell_post(
+        &mut self,
+        post: Post,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        match post {
+            Post::Layout(changed) => {
+                if let Shell::Nsh(shell) = &mut self.shell
+                    && shell.changed(changed)
+                {
+                    self.schedule_save(cx);
+                    cx.notify();
+                }
+            }
+            Post::Switch(index) => self.switch(index, window, cx),
+            Post::AddLayout => self.add_layout(window, cx),
+            Post::Removed(key) => {
+                if let Shell::Nsh(shell) = &mut self.shell {
+                    shell.removed(&key);
+                }
+            }
+        }
+    }
+
+    /// Sends the NSH shell what it shows besides the dock, and the desk's
+    /// colours.
+    fn sync_shell(&mut self, cx: &mut Context<'_, Self>) {
+        if !matches!(self.shell, Shell::Nsh(_)) {
+            return;
+        }
+        let appearance = *self.appearance.read(cx);
+        let practice = crate::practice_frame::current(appearance.look.theme, cx);
+        let theme = theme_json(&crate::nsh_look::tokens(&appearance, practice, cx));
+        let state = ShellState {
+            band: practice.map(|_| practice_words::FRAME_BAND.to_owned()),
+            frame_width: crate::practice_frame::FRAME_WIDTH,
+            top_bar_height: 32. * appearance.text_scale(),
+            layouts: self
+                .layouts
+                .layouts
+                .iter()
+                .map(|l| l.name.clone())
+                .collect(),
+            active: self.layouts.active,
+            can_add: self.layouts.can_add(),
+            add_label: if self.layouts.can_add() {
+                desk::ADD_LAYOUT
+            } else {
+                desk::LAYOUT_LIMIT
+            }
+            .to_owned(),
+            close_label: desk::CLOSE.to_owned(),
+            empty: self.dock_is_empty(cx),
+            font: cx.theme().font_family.to_string(),
+        };
+        if let Shell::Nsh(shell) = &mut self.shell {
+            shell.show(state, theme, appearance.text_scale(), cx);
+        }
+    }
+
     /// Copies the dock into the shown layout.
     fn store_active(&mut self, cx: &App) {
-        let dock = self.dock.read(cx).dump(cx);
+        let dock = self.dump(cx);
         let active = self.layouts.active;
         if let Some(layout) = self.layouts.layouts.get_mut(active) {
             layout.dock = dock;
@@ -255,7 +383,7 @@ impl Workspace {
 
     /// Shows `state` in the dock.
     fn load(&mut self, state: DockAreaState, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if let Err(e) = self.dock.update(cx, |d, cx| d.load(state, window, cx)) {
+        if let Err(e) = load_into(&mut self.shell, state, window, cx) {
             logbook::note(&format!("layout: cannot load a layout ({e})"));
         }
         self.desk.read(cx).play(Cue::Tab);
@@ -329,12 +457,15 @@ impl Workspace {
             return;
         }
         let link = self.link(cx);
-        if self.dock.read(cx).is_empty(DockPlacement::Center, cx) {
+        if self.dock_is_empty(cx) {
             self.load(layouts::single_widget_state(kind, link), window, cx);
         } else if let Some(panel) = self.new_widget(kind, link, window, cx) {
-            self.dock.update(cx, |d, cx| {
-                d.add_panel_view(panel, DockPlacement::Center, None, window, cx);
-            });
+            match &mut self.shell {
+                Shell::Kit(dock) => dock.update(cx, |d, cx| {
+                    d.add_panel_view(panel, DockPlacement::Center, None, window, cx);
+                }),
+                Shell::Nsh(shell) => shell.add_panel(panel, cx),
+            }
             self.desk.read(cx).play(Cue::Tab);
             self.schedule_save(cx);
         }
@@ -347,7 +478,7 @@ impl Workspace {
     /// Shows the widget a notice is about: closes the history when the
     /// shown layout has one, else adds one.
     fn show_widget(&mut self, kind: WidgetKind, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let dock = self.dock.read(cx).dump(cx);
+        let dock = self.dump(cx);
         let present = layouts::panel_names(&dock)
             .iter()
             .any(|name| name == kind.panel_name());
@@ -427,6 +558,41 @@ impl Workspace {
             })
             .collect::<Vec<_>>();
         let can_add = self.layouts.can_add();
+        let (layouts_menu, widgets_menu) = self.menus(cx);
+        let menus = self.layout_menus_of(layouts_menu, widgets_menu);
+        h_flex()
+            .id("layout-bar")
+            .flex_none()
+            .px_2()
+            .py_1()
+            .gap_1()
+            .items_center()
+            .border_b_1()
+            .border_color(theme.border)
+            .children(tabs)
+            .child(
+                Button::new("add-layout")
+                    .small()
+                    .ghost()
+                    .icon(IconName::Plus)
+                    .tooltip(if can_add {
+                        desk::ADD_LAYOUT
+                    } else {
+                        desk::LAYOUT_LIMIT
+                    })
+                    .disabled(!can_add)
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.add_layout(window, cx);
+                    })),
+            )
+            .child(div().flex_1())
+            .child(menus)
+    }
+
+    /// The Layouts menu (add, remove, use a ready-made layout) and the
+    /// Widgets menu.
+    fn menus(&self, cx: &mut Context<'_, Self>) -> (AnyElement, AnyElement) {
+        let can_add = self.layouts.can_add();
         let this = cx.entity().downgrade();
         let layouts_menu = Button::new("layouts-menu")
             .small()
@@ -488,38 +654,29 @@ impl Workspace {
                     })
                 })
             });
+        (
+            layouts_menu.into_any_element(),
+            widgets_menu.into_any_element(),
+        )
+    }
+
+    /// The Layouts and Widgets menus at the end of the layout bar.
+    fn layout_menus_of(&self, layouts_menu: AnyElement, widgets_menu: AnyElement) -> Div {
         h_flex()
-            .id("layout-bar")
-            .flex_none()
-            .px_2()
-            .py_1()
             .gap_1()
             .items_center()
-            .border_b_1()
-            .border_color(theme.border)
-            .children(tabs)
-            .child(
-                Button::new("add-layout")
-                    .small()
-                    .ghost()
-                    .icon(IconName::Plus)
-                    .tooltip(if can_add {
-                        desk::ADD_LAYOUT
-                    } else {
-                        desk::LAYOUT_LIMIT
-                    })
-                    .disabled(!can_add)
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.add_layout(window, cx);
-                    })),
-            )
-            .child(div().flex_1())
             .child(layouts_menu)
             .child(widgets_menu)
     }
 
+    /// The Layouts and Widgets menus alone, for the NSH shell's layout bar.
+    pub(crate) fn layout_menus(&self, cx: &mut Context<'_, Self>) -> Div {
+        let (layouts_menu, widgets_menu) = self.menus(cx);
+        self.layout_menus_of(layouts_menu, widgets_menu)
+    }
+
     /// The picker an empty layout shows: the ready-made layouts.
-    fn picker(&self, cx: &mut Context<'_, Self>) -> impl IntoElement {
+    pub(crate) fn picker(&self, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let cards = Template::ALL.iter().enumerate().map(|(i, &template)| {
             let widgets = template
@@ -680,7 +837,15 @@ fn bench_report(frames: &str) -> String {
 }
 
 impl Render for Workspace {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        self.sync_shell(cx);
+        if self.bench {
+            // Under --bench the whole window draws every frame, and each
+            // draw is counted, so the shells can be compared.
+            let stats = self.desk.read(cx).stats.clone();
+            stats.update(cx, |s, _| s.record_window(Instant::now()));
+            window.request_animation_frame();
+        }
         let page = colour::background(self.appearance.read(cx).palette().page);
         let input = |last: &Rc<Cell<Instant>>| {
             let last = last.clone();
@@ -709,17 +874,28 @@ impl Render for Workspace {
             .on_scroll(move |_, _, _| scrolled());
         // While locked, the panels are not drawn at all, so nothing in them
         // can be seen, clicked or reached with the keyboard.
-        let content = if self.desk_lock.read(cx).is_locked() {
+        let locked = self.desk_lock.read(cx).is_locked();
+        let content = if locked {
             div()
                 .size_full()
                 .child(self.lock_screen.clone())
                 .into_any_element()
+        } else if let Shell::Nsh(shell) = &self.shell {
+            // The shell draws the frame, the top bar's place, the layout bar
+            // and the dock; the notice history stays over it.
+            div()
+                .size_full()
+                .child(shell.view())
+                .when(self.notices_open, |this| {
+                    this.child(self.notice_panel.clone())
+                })
+                .into_any_element()
         } else {
-            let empty = self.dock.read(cx).is_empty(DockPlacement::Center, cx);
-            let body = if empty {
-                self.picker(cx).into_any_element()
-            } else {
-                self.dock.clone().into_any_element()
+            let body = match &self.shell {
+                Shell::Kit(dock) if !dock.read(cx).is_empty(DockPlacement::Center, cx) => {
+                    dock.clone().into_any_element()
+                }
+                _ => self.picker(cx).into_any_element(),
             };
             div()
                 .size_full()
@@ -733,8 +909,11 @@ impl Render for Workspace {
                 })
                 .into_any_element()
         };
-        // In Practice the whole window is framed in the Practice colour.
-        let look = crate::practice_frame::current(self.appearance.read(cx).look.theme, cx);
+        // In Practice the whole window is framed in the Practice colour (by
+        // the NSH shell itself while it shows).
+        let nsh_frames = matches!(self.shell, Shell::Nsh(_)) && !locked;
+        let look = crate::practice_frame::current(self.appearance.read(cx).look.theme, cx)
+            .filter(|_| !nsh_frames);
         let root = root.child(crate::practice_frame::frame(content, look));
         root.when(self.desk.read(cx).quit_asked, |this| {
             this.child(self.quit_question(cx))

@@ -70,18 +70,6 @@ const STRIKE_W: f32 = 76.;
 /// The id the NSH option-chain screen runs under.
 const SCREEN_APP_ID: &str = "com.churtlabs.flinttrade.desk";
 
-/// `c` as a CSS colour, `#rrggbb` or `#rrggbbaa`.
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn css(c: Hsla) -> String {
-    let c = c.to_rgb();
-    let [r, g, b, a] = [c.r, c.g, c.b, c.a].map(|v| (v.clamp(0., 1.) * 255.).round() as u8);
-    if a == u8::MAX {
-        format!("#{r:02x}{g:02x}{b:02x}")
-    } else {
-        format!("#{r:02x}{g:02x}{b:02x}{a:02x}")
-    }
-}
-
 /// The NSH screen that draws the table look, and what it was sent.
 struct Screen {
     view: Entity<AppView>,
@@ -516,26 +504,7 @@ impl ChainPanel {
 
     /// The desk's colours for the NSH screen.
     fn screen_tokens(&self, cx: &mut Context<'_, Self>) -> Tokens {
-        let theme = cx.theme().clone();
-        let colours = self.h.appearance.read(cx).chart_colours();
-        Tokens {
-            background: css(theme.background),
-            foreground: css(theme.foreground),
-            muted: css(theme.muted),
-            muted_foreground: css(theme.muted_foreground),
-            border: css(theme.border),
-            input: css(theme.input),
-            primary: css(theme.primary),
-            primary_foreground: css(theme.primary_foreground),
-            secondary: css(theme.secondary),
-            secondary_foreground: css(theme.secondary_foreground),
-            accent: css(theme.accent),
-            popover: css(theme.popover),
-            up: css(colours.up),
-            down: css(colours.down),
-            font_sans: Some(theme.font_family.to_string()),
-            font_mono: Some(numbers_family(cx).to_string()),
-        }
+        crate::nsh_look::tokens(self.h.appearance.read(cx), None, cx)
     }
 
     /// The NSH option-chain screen, started the first time it is shown.
@@ -938,11 +907,5 @@ mod tests {
         let json = serde_json::to_value(&table).expect("to json");
         let back: ChainTable = serde_json::from_value(json).expect("from json");
         assert_eq!(back, table);
-    }
-
-    #[::core::prelude::v1::test]
-    fn colours_go_to_the_screen_as_css() {
-        assert_eq!(css(hsla(0., 0., 1., 1.)), "#ffffff");
-        assert_eq!(css(hsla(0., 0., 0., 0.5)), "#00000080");
     }
 }

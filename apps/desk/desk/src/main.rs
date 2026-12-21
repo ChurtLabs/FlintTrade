@@ -38,6 +38,8 @@ mod lock;
 mod look;
 mod notice_panel;
 mod notices;
+mod nsh_look;
+mod nsh_shell;
 mod options;
 mod order_gate;
 mod panels;
