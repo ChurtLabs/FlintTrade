@@ -40,13 +40,38 @@
 //! the band's edge is inside it. The few inputs where float rounding put the
 //! Python on the other side of a limit are listed as `safety-exact-ratio` in
 //! the known-failures register in `docs/RUST.md`. Greeks stay floats.
+//!
+//! # Guards outside the layers
+//!
+//! Other rules decide whether an order may go out before or beside the five
+//! layers, each with its state passed in and returned and the clock as an
+//! argument:
+//!
+//! - [`rate`]: the per-second order cap per broker and exchange.
+//! - [`budget`]: a broker's published order budget (per second, minute,
+//!   hour and day) and modification cap, from the order rules table.
+//! - [`algo_tag`]: the algo id to stamp on an order, and the broker's
+//!   per-exchange per-second algo-order ceiling.
+//! - [`overtrading`]: the per-symbol cooldown, the loss-streak pause, the
+//!   daily count per symbol and the hold warning.
+//! - [`mtm`]: the MTM circuit breaker's per-account latch.
+//! - [`intraday`]: the symbols blocked for intraday (MIS) orders.
+//!
+//! They are pinned by the golden vectors of
+//! `scripts/record_core_vectors/safety_guards.py`. Nothing calls them yet.
 
+pub mod algo_tag;
+pub mod budget;
 mod config;
 pub mod daily;
 pub mod greeks;
+pub mod intraday;
 pub mod kill;
+pub mod mtm;
 pub mod order;
+pub mod overtrading;
 pub mod position;
+pub mod rate;
 mod ratio;
 
 use std::collections::BTreeMap;
