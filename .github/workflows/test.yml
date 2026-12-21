@@ -296,6 +296,16 @@ jobs:
           path: test-results/python-${{ matrix.shard }}.xml
           if-no-files-found: error
 
+      # Prints this shard's per-file test times, so the shard balance in
+      # scripts/pytest_shard_durations.json can be refreshed from the log.
+      - name: Print per-file test times
+        if: always() && steps.classify.outputs.python == 'true'
+        continue-on-error: true
+        run: |
+          uv run python scripts/update_shard_durations.py test-results/python-${{ matrix.shard }}.xml \
+            --min-seconds 0.5 --output test-results/durations-${{ matrix.shard }}.json
+          cat test-results/durations-${{ matrix.shard }}.json
+
   # Branch protection requires this exact name. This job runs shard 0 itself,
   # then waits for the root invariants and shards 1 to 4 in the same run and
   # fails unless every one of them succeeded. A failed, missing, cancelled,
@@ -369,6 +379,15 @@ jobs:
           name: python-shard-0
           path: test-results/python-0.xml
           if-no-files-found: error
+      # Prints this shard's per-file test times, so the shard balance in
+      # scripts/pytest_shard_durations.json can be refreshed from the log.
+      - name: Print per-file test times
+        if: always() && steps.classify.outputs.python == 'true'
+        continue-on-error: true
+        run: |
+          uv run python scripts/update_shard_durations.py test-results/python-0.xml \
+            --min-seconds 0.5 --output test-results/durations-0.json
+          cat test-results/durations-0.json
       # Runs even when this job's own shard failed, so the log names every
       # failing lane. The job still fails if any earlier step failed.
       - name: Require every Python check in this run
