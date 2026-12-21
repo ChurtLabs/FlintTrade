@@ -26,6 +26,7 @@
 #[macro_use]
 pub mod contract;
 
+pub mod accounts;
 pub mod brokers;
 pub mod calculator;
 pub mod chart;

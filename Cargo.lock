@@ -966,6 +966,7 @@ dependencies = [
 name = "flinttrade-core"
 version = "0.0.0"
 dependencies = [
+ "hmac",
  "implied-vol",
  "proptest",
  "rust_decimal",
