@@ -1,0 +1,1196 @@
+//! The Practice book's operations: place, fill, cancel, modify, mark,
+//! square off, settle, and change capital or policy.
+
+use std::collections::BTreeMap;
+
+use rust_decimal::{Decimal, RoundingStrategy};
+use time::Date;
+
+use super::config::{MAX_CAPITAL, PracticeConfig};
+use super::margin::estimate_margin;
+use super::{
+    Capital, DailyPnl, EXPIRY_STRATEGY, FillCharges, MAX_PRICE, MAX_QUANTITY, PracticeBook,
+    PracticeOrder, PracticePosition, PracticeStatus, PracticeTrade, PriceSource,
+    RESTORED_FROM_BACKUP, Refusal, SQUARE_OFF_STRATEGY,
+};
+use crate::codes::{OrderType, Product, Side};
+use crate::ist::IstDateTime;
+use crate::orders::charges::estimate_practice_fill;
+use crate::orders::expiry::contract_expiry_date;
+use crate::orders::rules::{
+    OrderFacts, RuleResult, blocking, evaluate, exit_open_quantity, rules_broker,
+};
+use crate::orders::symbol::parse_option_symbol;
+
+/// The exit rows an exit ticket answers with.
+const EXIT_RULES: &[&str] = &["exit-position-closed", "exit-quantity-capped"];
+
+/// A new Practice order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlaceRequest {
+    /// Contract symbol; trimmed and upper-cased.
+    pub symbol: String,
+    /// Exchange; trimmed and upper-cased.
+    pub exchange: String,
+    /// Buy or sell.
+    pub side: Side,
+    /// Units; must be positive.
+    pub quantity: i64,
+    /// The live price for a market order, else the limit (0 for SL-M).
+    pub price: Decimal,
+    /// Product.
+    pub product: Product,
+    /// Order type.
+    pub order_type: OrderType,
+    /// The stop trigger (0 when none).
+    pub trigger_price: Decimal,
+    /// A label kept on the order and its fill; trimmed.
+    pub strategy: String,
+    /// Where a completed fill's price came from.
+    pub price_source: Option<PriceSource>,
+    /// The order may only reduce the open position.
+    pub exit_only: bool,
+    /// A resting order fills at once at this price, when positive.
+    pub fill_price: Option<Decimal>,
+}
+
+impl PlaceRequest {
+    /// An intraday market order at `price`.
+    #[must_use]
+    pub fn market(symbol: &str, exchange: &str, side: Side, quantity: i64, price: Decimal) -> Self {
+        Self {
+            symbol: symbol.to_owned(),
+            exchange: exchange.to_owned(),
+            side,
+            quantity,
+            price,
+            product: Product::Mis,
+            order_type: OrderType::Market,
+            trigger_price: Decimal::ZERO,
+            strategy: String::new(),
+            price_source: None,
+            exit_only: false,
+            fill_price: None,
+        }
+    }
+}
+
+/// What a placed order became.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placed {
+    /// The order's number.
+    pub order_id: u64,
+    /// Complete (filled at once) or pending.
+    pub status: PracticeStatus,
+    /// The fill price when complete, else the order's price.
+    pub price: Decimal,
+    /// Where a completed fill's price came from.
+    pub price_source: Option<PriceSource>,
+    /// For an exit ticket, the exit rules' results (a capped quantity warns).
+    pub exit_results: Vec<RuleResult>,
+}
+
+/// Changes to a resting order; `None` keeps the order's own value.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ModifyRequest {
+    /// New units.
+    pub quantity: Option<i64>,
+    /// New limit.
+    pub price: Option<Decimal>,
+    /// New trigger.
+    pub trigger_price: Option<Decimal>,
+    /// New order type: LIMIT, SL or SL-M.
+    pub order_type: Option<OrderType>,
+}
+
+/// One option closed at expiry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Settled {
+    /// Contract symbol.
+    pub symbol: String,
+    /// Exchange.
+    pub exchange: String,
+    /// Product.
+    pub product: Product,
+    /// The signed quantity that was open.
+    pub quantity: i64,
+    /// The contract's expiry date.
+    pub expiry: Date,
+    /// The underlying's settlement price.
+    pub settlement_price: Decimal,
+    /// The per-unit value it closed at.
+    pub value: Decimal,
+}
+
+/// What an expiry settlement did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Settlement {
+    /// Options closed, in exchange, symbol and product order.
+    pub settled: Vec<Settled>,
+    /// Underlyings with an expired option but no settlement price, sorted.
+    pub needs_price: Vec<String>,
+}
+
+fn clean(text: &str) -> String {
+    text.trim().to_uppercase()
+}
+
+fn positive(value: Option<Decimal>) -> Option<Decimal> {
+    value.filter(|value| *value > Decimal::ZERO)
+}
+
+fn price_in_range(price: Decimal) -> bool {
+    price.abs() <= MAX_PRICE
+}
+
+fn quantity_of(quantity: i64) -> Result<u64, Refusal> {
+    let units = u64::try_from(quantity)
+        .ok()
+        .filter(|units| *units > 0)
+        .ok_or(Refusal::QuantityNotPositive)?;
+    if units > MAX_QUANTITY {
+        return Err(Refusal::OutOfRange);
+    }
+    Ok(units)
+}
+
+/// The order rules for the `practice` broker, as the sandbox asks them: the
+/// contract, side, order type and any price and trigger (zero is none).
+fn rule_refusal(
+    symbol: &str,
+    exchange: &str,
+    side: Side,
+    order_type: OrderType,
+    price: Decimal,
+    trigger: Decimal,
+    on: Date,
+) -> Result<(), Refusal> {
+    let mut facts = OrderFacts::new(symbol, exchange, order_type, side);
+    facts.price = Some(price).filter(|price| !price.is_zero());
+    facts.trigger_price = Some(trigger).filter(|trigger| !trigger.is_zero());
+    facts.broker = rules_broker("practice");
+    let results = evaluate(&facts, on).map_err(|error| Refusal::Unreadable(error.code()))?;
+    if blocking(&results).is_empty() {
+        Ok(())
+    } else {
+        Err(Refusal::OrderRules(results))
+    }
+}
+
+/// An exit ticket's quantity: the open size it may close, or a refusal.
+fn exit_admission(
+    symbol: &str,
+    exchange: &str,
+    side: Side,
+    quantity: u64,
+    net: i64,
+    on: Date,
+) -> Result<(u64, Vec<RuleResult>), Refusal> {
+    let open = exit_open_quantity(net, side);
+    let mut facts = OrderFacts::new(symbol, exchange, OrderType::Market, side);
+    facts.quantity = i64::try_from(quantity).ok();
+    facts.exit_only = true;
+    facts.open_quantity = Some(open);
+    let results: Vec<RuleResult> = evaluate(&facts, on)
+        .map_err(|error| Refusal::Unreadable(error.code()))?
+        .into_iter()
+        .filter(|result| EXIT_RULES.contains(&result.rule_id))
+        .collect();
+    match u64::try_from(open) {
+        Ok(open) if open >= 1 => Ok((quantity.min(open), results)),
+        _ => Err(Refusal::ExitRefused(results)),
+    }
+}
+
+impl PracticeBook {
+    // ------------------------------------------------------------------
+    // Orders
+    // ------------------------------------------------------------------
+
+    /// Accepts an order and fills it at once or leaves it resting.
+    ///
+    /// # Errors
+    ///
+    /// A [`Refusal`]; the book is unchanged.
+    pub fn place(&mut self, request: &PlaceRequest, now: IstDateTime) -> Result<Placed, Refusal> {
+        let symbol = clean(&request.symbol);
+        let exchange = clean(&request.exchange);
+        let strategy = request.strategy.trim().to_owned();
+        let side = request.side;
+        let order_type = request.order_type;
+        if symbol.is_empty() {
+            return Err(Refusal::SymbolRequired);
+        }
+        if exchange.is_empty() {
+            return Err(Refusal::ExchangeRequired);
+        }
+        let mut quantity = quantity_of(request.quantity)?;
+        let price = request.price;
+        let trigger = request.trigger_price;
+        rule_refusal(
+            &symbol,
+            &exchange,
+            side,
+            order_type,
+            price,
+            trigger,
+            now.date(),
+        )?;
+        if !price_in_range(price) || !price_in_range(trigger) {
+            return Err(Refusal::OutOfRange);
+        }
+        if order_type != OrderType::StopMarket && price <= Decimal::ZERO {
+            return Err(if order_type == OrderType::Market {
+                Refusal::NoLivePrice
+            } else {
+                Refusal::LimitPriceNotPositive
+            });
+        }
+        if matches!(order_type, OrderType::StopLimit | OrderType::StopMarket)
+            && trigger <= Decimal::ZERO
+        {
+            return Err(Refusal::TriggerNotPositive);
+        }
+
+        let margin_price = if price > Decimal::ZERO {
+            price
+        } else {
+            trigger
+        };
+        let product = request.product;
+        let mut exit_results = Vec::new();
+        if request.exit_only {
+            let net = self.net_quantity(&symbol, &exchange, product);
+            let (capped, results) =
+                exit_admission(&symbol, &exchange, side, quantity, net, now.date())?;
+            quantity = capped;
+            exit_results = results;
+        }
+        match side {
+            Side::Buy => {
+                let need = estimate_margin(
+                    &self.config,
+                    quantity,
+                    margin_price,
+                    &symbol,
+                    &exchange,
+                    side,
+                    product,
+                );
+                let available = self.capital_view().available;
+                if need > available {
+                    return Err(Refusal::InsufficientCapital { need, available });
+                }
+            }
+            Side::Sell => {
+                let held = self.held(&symbol, &exchange, product);
+                let pending = self.pending_sells(&symbol, &exchange, product, None);
+                if quantity.saturating_add(pending) > held {
+                    return Err(Refusal::InsufficientPosition {
+                        need: quantity,
+                        held,
+                        pending,
+                    });
+                }
+            }
+        }
+
+        let immediate = positive(request.fill_price).filter(|fill| price_in_range(*fill));
+        let complete = order_type == OrderType::Market || immediate.is_some();
+        let fill_price = immediate.unwrap_or(price);
+        let source = if complete { request.price_source } else { None };
+        let id = self.next_order_id;
+        self.next_order_id += 1;
+        self.orders.push(PracticeOrder {
+            id,
+            symbol: symbol.clone(),
+            exchange: exchange.clone(),
+            side,
+            quantity,
+            price,
+            trigger_price: trigger,
+            stop_triggered: false,
+            order_type,
+            product,
+            strategy: strategy.clone(),
+            status: if complete {
+                PracticeStatus::Complete
+            } else {
+                PracticeStatus::Pending
+            },
+            filled_qty: if complete { quantity } else { 0 },
+            fill_price: complete.then_some(fill_price),
+            fill_time: complete.then_some(now),
+            price_source: source,
+            created_at: now,
+            updated_at: now,
+        });
+        if complete {
+            self.record_trade(
+                id, &symbol, &exchange, side, quantity, fill_price, product, &strategy, source,
+                true, now,
+            );
+        }
+        self.refresh_used_margin();
+        Ok(Placed {
+            order_id: id,
+            status: if complete {
+                PracticeStatus::Complete
+            } else {
+                PracticeStatus::Pending
+            },
+            price: if complete { fill_price } else { price },
+            price_source: source,
+            exit_results,
+        })
+    }
+
+    /// Fills resting orders whose condition a live price meets, oldest first.
+    ///
+    /// `ticks` maps `EXCHANGE:SYMBOL`, or a bare `SYMBOL`, to a live price;
+    /// the qualified key wins. Answers the numbers of the orders filled.
+    pub fn check_pending_fills(
+        &mut self,
+        ticks: &BTreeMap<String, Decimal>,
+        now: IstDateTime,
+    ) -> Vec<u64> {
+        self.fill_pending(
+            |exchange, symbol| {
+                ticks
+                    .get(&format!("{exchange}:{symbol}"))
+                    .or_else(|| ticks.get(symbol))
+                    .copied()
+            },
+            now,
+        )
+    }
+
+    fn fill_pending(
+        &mut self,
+        ltp_of: impl Fn(&str, &str) -> Option<Decimal>,
+        now: IstDateTime,
+    ) -> Vec<u64> {
+        let mut pending: Vec<(IstDateTime, u64)> = self
+            .orders
+            .iter()
+            .filter(|order| {
+                order.status == PracticeStatus::Pending && order.strategy != RESTORED_FROM_BACKUP
+            })
+            .map(|order| (order.created_at, order.id))
+            .collect();
+        pending.sort_unstable();
+        let mut filled = Vec::new();
+        for (_, id) in pending {
+            let Some(index) = self.orders.iter().position(|order| order.id == id) else {
+                continue;
+            };
+            let order = self.orders[index].clone();
+            let Some(ltp) = ltp_of(&order.exchange, &order.symbol)
+                .filter(|ltp| *ltp > Decimal::ZERO && price_in_range(*ltp))
+            else {
+                continue;
+            };
+            let buy = order.side == Side::Buy;
+            let fill_price = match order.order_type {
+                OrderType::Limit => {
+                    let crosses = if buy {
+                        ltp <= order.price
+                    } else {
+                        ltp >= order.price
+                    };
+                    crosses.then_some(order.price)
+                }
+                OrderType::StopLimit => {
+                    let triggered_now = if buy {
+                        ltp >= order.trigger_price
+                    } else {
+                        ltp <= order.trigger_price
+                    };
+                    if triggered_now && !order.stop_triggered {
+                        let resting = &mut self.orders[index];
+                        resting.stop_triggered = true;
+                        resting.updated_at = now;
+                    }
+                    let triggered = order.stop_triggered || triggered_now;
+                    let crosses = if buy {
+                        ltp <= order.price
+                    } else {
+                        ltp >= order.price
+                    };
+                    (triggered && crosses).then_some(order.price)
+                }
+                OrderType::StopMarket => {
+                    let reached = if buy {
+                        ltp >= order.trigger_price
+                    } else {
+                        ltp <= order.trigger_price
+                    };
+                    reached.then_some(ltp)
+                }
+                OrderType::Market => None,
+            };
+            let Some(fill_price) = fill_price else {
+                continue;
+            };
+            let refused = if buy {
+                let committed = self.used_margin_with(&self.config, Some(id));
+                let proposed = estimate_margin(
+                    &self.config,
+                    order.quantity,
+                    fill_price,
+                    &order.symbol,
+                    &order.exchange,
+                    order.side,
+                    order.product,
+                );
+                committed + proposed > self.capital.current
+            } else {
+                order.quantity > self.held(&order.symbol, &order.exchange, order.product)
+            };
+            let resting = &mut self.orders[index];
+            resting.updated_at = now;
+            if refused {
+                resting.status = PracticeStatus::Rejected;
+                self.refresh_used_margin();
+                continue;
+            }
+            resting.status = PracticeStatus::Complete;
+            resting.filled_qty = resting.quantity;
+            resting.fill_price = Some(fill_price);
+            resting.fill_time = Some(now);
+            self.record_trade(
+                id,
+                &order.symbol,
+                &order.exchange,
+                order.side,
+                order.quantity,
+                fill_price,
+                order.product,
+                &order.strategy,
+                Some(PriceSource::Ltp),
+                true,
+                now,
+            );
+            self.refresh_used_margin();
+            filled.push(id);
+        }
+        filled
+    }
+
+    /// Cancels one resting order.
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::NotPending`] when the order is not resting.
+    pub fn cancel(&mut self, id: u64, now: IstDateTime) -> Result<(), Refusal> {
+        let order = self
+            .orders
+            .iter_mut()
+            .find(|order| order.id == id && order.status == PracticeStatus::Pending)
+            .ok_or(Refusal::NotPending)?;
+        order.status = PracticeStatus::Cancelled;
+        order.updated_at = now;
+        self.refresh_used_margin();
+        Ok(())
+    }
+
+    /// Cancels every resting order; answers how many.
+    pub fn cancel_all(&mut self, now: IstDateTime) -> usize {
+        let count = self.cancel_where(|_| true, now);
+        self.refresh_used_margin();
+        count
+    }
+
+    fn cancel_where(
+        &mut self,
+        matches: impl Fn(&PracticeOrder) -> bool,
+        now: IstDateTime,
+    ) -> usize {
+        let mut count = 0;
+        for order in &mut self.orders {
+            if order.status == PracticeStatus::Pending && matches(order) {
+                order.status = PracticeStatus::Cancelled;
+                order.updated_at = now;
+                count += 1;
+            }
+        }
+        count
+    }
+
+    /// Changes a resting order's quantity, prices or type. A changed SL
+    /// order waits for its trigger again.
+    ///
+    /// # Errors
+    ///
+    /// A [`Refusal`]; the book is unchanged.
+    pub fn modify(
+        &mut self,
+        id: u64,
+        request: &ModifyRequest,
+        now: IstDateTime,
+    ) -> Result<(), Refusal> {
+        let order = self
+            .orders
+            .iter()
+            .find(|order| order.id == id && order.status == PracticeStatus::Pending)
+            .ok_or(Refusal::NotPending)?
+            .clone();
+        let quantity = quantity_of(
+            request
+                .quantity
+                .unwrap_or(i64::try_from(order.quantity).unwrap_or(i64::MAX)),
+        )?;
+        let price = request.price.unwrap_or(order.price);
+        let trigger = request.trigger_price.unwrap_or(order.trigger_price);
+        let order_type = request.order_type.unwrap_or(order.order_type);
+        if order_type == OrderType::Market {
+            return Err(Refusal::InvalidModification);
+        }
+        rule_refusal(
+            &order.symbol,
+            &order.exchange,
+            order.side,
+            order_type,
+            price,
+            trigger,
+            now.date(),
+        )?;
+        if !price_in_range(price) || !price_in_range(trigger) {
+            return Err(Refusal::OutOfRange);
+        }
+        if order_type != OrderType::StopMarket && price <= Decimal::ZERO {
+            return Err(Refusal::LimitPriceNotPositive);
+        }
+        if order_type != OrderType::Limit && trigger <= Decimal::ZERO {
+            return Err(Refusal::TriggerNotPositive);
+        }
+        match order.side {
+            Side::Sell => {
+                let held = self.held(&order.symbol, &order.exchange, order.product);
+                let others =
+                    self.pending_sells(&order.symbol, &order.exchange, order.product, Some(id));
+                if quantity.saturating_add(others) > held {
+                    return Err(Refusal::ModifiedQuantityExceedsPosition);
+                }
+            }
+            Side::Buy => {
+                let margin_price = if price > Decimal::ZERO {
+                    price
+                } else {
+                    trigger
+                };
+                let proposed = estimate_margin(
+                    &self.config,
+                    quantity,
+                    margin_price,
+                    &order.symbol,
+                    &order.exchange,
+                    order.side,
+                    order.product,
+                );
+                let committed = self.used_margin_with(&self.config, Some(id));
+                if committed + proposed > self.capital.current {
+                    return Err(Refusal::ModifiedOrderExceedsCapital);
+                }
+            }
+        }
+        if let Some(resting) = self.orders.iter_mut().find(|resting| resting.id == id) {
+            resting.quantity = quantity;
+            resting.price = price;
+            resting.trigger_price = trigger;
+            resting.order_type = order_type;
+            resting.stop_triggered = false;
+            resting.updated_at = now;
+        }
+        self.refresh_used_margin();
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------
+    // Live prices
+    // ------------------------------------------------------------------
+
+    /// Applies one live price: marks the contract's open positions, fills
+    /// the resting orders it meets and marks again after a fill. A price that
+    /// is not positive, or a blank contract, changes nothing. Answers the
+    /// numbers of the orders filled.
+    pub fn process_tick(
+        &mut self,
+        exchange: &str,
+        symbol: &str,
+        ltp: Decimal,
+        now: IstDateTime,
+    ) -> Vec<u64> {
+        let exchange = clean(exchange);
+        let symbol = clean(symbol);
+        if exchange.is_empty() || symbol.is_empty() || ltp <= Decimal::ZERO || !price_in_range(ltp)
+        {
+            return Vec::new();
+        }
+        self.mark(&exchange, &symbol, ltp, now);
+        let filled = self.fill_pending(
+            |order_exchange, order_symbol| {
+                (order_exchange == exchange && order_symbol == symbol).then_some(ltp)
+            },
+            now,
+        );
+        if !filled.is_empty() {
+            self.mark(&exchange, &symbol, ltp, now);
+        }
+        filled
+    }
+
+    fn mark(&mut self, exchange: &str, symbol: &str, ltp: Decimal, now: IstDateTime) {
+        let mut marked = false;
+        for position in &mut self.positions {
+            if position.exchange == exchange && position.symbol == symbol && position.net_qty != 0 {
+                position.unrealised_pnl =
+                    (ltp - position.avg_price) * Decimal::from(position.net_qty);
+                position.updated_at = now;
+                position.price_source = None;
+                position.last_mark = Some(ltp);
+                marked = true;
+            }
+        }
+        if marked {
+            self.record_daily_pnl(now);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Square-off and expiry
+    // ------------------------------------------------------------------
+
+    /// Closes every open position at its live price and cancels every
+    /// resting order. Every mark is checked before anything changes.
+    /// Answers how many positions were closed.
+    ///
+    /// `ticks` is keyed as in [`Self::check_pending_fills`].
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::MissingMarks`] naming each `EXCHANGE:SYMBOL` with no
+    /// positive price; the book is unchanged.
+    pub fn square_off_all(
+        &mut self,
+        ticks: &BTreeMap<String, Decimal>,
+        now: IstDateTime,
+    ) -> Result<usize, Refusal> {
+        let mut open: Vec<(String, String, Product, i64)> = self
+            .positions
+            .iter()
+            .filter(|p| p.net_qty != 0)
+            .map(|p| (p.exchange.clone(), p.symbol.clone(), p.product, p.net_qty))
+            .collect();
+        if open.is_empty() {
+            return Ok(0);
+        }
+        open.sort_by(|a, b| (&a.0, &a.1, a.2.code()).cmp(&(&b.0, &b.1, b.2.code())));
+        let mut marks = Vec::with_capacity(open.len());
+        let mut missing = Vec::new();
+        for (exchange, symbol, _, _) in &open {
+            let mark = ticks
+                .get(&format!("{exchange}:{symbol}"))
+                .or_else(|| ticks.get(symbol))
+                .copied()
+                .filter(|mark| *mark > Decimal::ZERO && price_in_range(*mark));
+            match mark {
+                Some(mark) => marks.push(mark),
+                None => missing.push(format!("{exchange}:{symbol}")),
+            }
+        }
+        if !missing.is_empty() {
+            return Err(Refusal::MissingMarks(missing));
+        }
+        self.cancel_where(|_| true, now);
+        for ((exchange, symbol, product, net), mark) in open.iter().zip(marks) {
+            self.close_position(
+                exchange,
+                symbol,
+                *product,
+                *net,
+                mark,
+                SQUARE_OFF_STRATEGY,
+                true,
+                now,
+            );
+        }
+        self.refresh_used_margin();
+        self.record_daily_pnl(now);
+        Ok(open.len())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn close_position(
+        &mut self,
+        exchange: &str,
+        symbol: &str,
+        product: Product,
+        net: i64,
+        price: Decimal,
+        strategy: &str,
+        estimate_charges: bool,
+        now: IstDateTime,
+    ) {
+        let side = if net > 0 { Side::Sell } else { Side::Buy };
+        let quantity = net.unsigned_abs();
+        let id = self.next_order_id;
+        self.next_order_id += 1;
+        self.orders.push(PracticeOrder {
+            id,
+            symbol: symbol.to_owned(),
+            exchange: exchange.to_owned(),
+            side,
+            quantity,
+            price,
+            trigger_price: Decimal::ZERO,
+            stop_triggered: false,
+            order_type: OrderType::Market,
+            product,
+            strategy: strategy.to_owned(),
+            status: PracticeStatus::Complete,
+            filled_qty: quantity,
+            fill_price: Some(price),
+            fill_time: Some(now),
+            price_source: None,
+            created_at: now,
+            updated_at: now,
+        });
+        self.record_trade(
+            id,
+            symbol,
+            exchange,
+            side,
+            quantity,
+            price,
+            product,
+            strategy,
+            None,
+            estimate_charges,
+            now,
+        );
+    }
+
+    /// Closes every option whose expiry day is before `today` at its
+    /// intrinsic value from the underlying's settlement price (`max(0, price
+    /// - strike)` for a call, `max(0, strike - price)` for a put, to the
+    /// paisa, half to even), with no charges, and cancels the resting orders
+    /// on each settled contract. An option whose underlying has no price
+    /// stays open and its underlying is listed under `needs_price`.
+    ///
+    /// `prices` maps an underlying (`NIFTY`) to its settlement price.
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::SettlementPriceNotPositive`] for a price that is not
+    /// positive; the book is unchanged.
+    pub fn settle_expired_options(
+        &mut self,
+        prices: &BTreeMap<String, Decimal>,
+        today: Date,
+        now: IstDateTime,
+    ) -> Result<Settlement, Refusal> {
+        let mut settlement_prices = BTreeMap::new();
+        for (name, price) in prices {
+            if *price <= Decimal::ZERO || !price_in_range(*price) {
+                return Err(Refusal::SettlementPriceNotPositive(name.clone()));
+            }
+            settlement_prices.insert(clean(name), *price);
+        }
+        let mut open: Vec<&PracticePosition> =
+            self.positions.iter().filter(|p| p.net_qty != 0).collect();
+        open.sort_by(|a, b| {
+            (&a.exchange, &a.symbol, a.product.code()).cmp(&(
+                &b.exchange,
+                &b.symbol,
+                b.product.code(),
+            ))
+        });
+        let mut outcome = Settlement::default();
+        for position in open {
+            let Some(parts) = parse_option_symbol(&position.symbol) else {
+                continue;
+            };
+            let Ok(Some(expiry)) = contract_expiry_date(&parts.expiry, &position.exchange) else {
+                continue;
+            };
+            if expiry >= today {
+                continue;
+            }
+            let Some(settlement) = settlement_prices.get(&parts.underlying).copied() else {
+                if !outcome.needs_price.contains(&parts.underlying) {
+                    outcome.needs_price.push(parts.underlying.clone());
+                }
+                continue;
+            };
+            let Ok(strike) = parts.strike.parse::<Decimal>() else {
+                continue;
+            };
+            let intrinsic = if parts.option_type == "CE" {
+                settlement - strike
+            } else {
+                strike - settlement
+            };
+            let value = intrinsic
+                .max(Decimal::ZERO)
+                .round_dp_with_strategy(2, RoundingStrategy::MidpointNearestEven);
+            outcome.settled.push(Settled {
+                symbol: position.symbol.clone(),
+                exchange: position.exchange.clone(),
+                product: position.product,
+                quantity: position.net_qty,
+                expiry,
+                settlement_price: settlement,
+                value,
+            });
+        }
+        outcome.needs_price.sort();
+        if !outcome.settled.is_empty() {
+            for due in outcome.settled.clone() {
+                self.cancel_where(
+                    |order| order.symbol == due.symbol && order.exchange == due.exchange,
+                    now,
+                );
+                self.close_position(
+                    &due.exchange,
+                    &due.symbol,
+                    due.product,
+                    due.quantity,
+                    due.value,
+                    EXPIRY_STRATEGY,
+                    false,
+                    now,
+                );
+            }
+            self.refresh_used_margin();
+            self.record_daily_pnl(now);
+        }
+        Ok(outcome)
+    }
+
+    // ------------------------------------------------------------------
+    // Capital and policy
+    // ------------------------------------------------------------------
+
+    /// Adds (positive) or removes (negative) capital; answers the new
+    /// capital.
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::RemovesMoreThanCapital`] when the capital would go below
+    /// zero, [`Refusal::BelowCommittedMargin`] when it would go below the
+    /// blocked margin, and [`Refusal::OutOfRange`] for an amount past
+    /// [`MAX_CAPITAL`]; the book is unchanged.
+    pub fn adjust_capital(&mut self, amount: Decimal) -> Result<Decimal, Refusal> {
+        if amount.abs() > MAX_CAPITAL {
+            return Err(Refusal::OutOfRange);
+        }
+        let current = self.capital.current + amount;
+        if current < Decimal::ZERO {
+            return Err(Refusal::RemovesMoreThanCapital {
+                amount: amount.abs(),
+                current: self.capital.current,
+            });
+        }
+        if current < self.capital.used_margin {
+            return Err(Refusal::BelowCommittedMargin(self.capital.used_margin));
+        }
+        self.capital.current = current;
+        Ok(current)
+    }
+
+    /// Replaces the policy. A new starting capital moves the capital by the
+    /// difference, and the margin is worked out again under the new
+    /// leverage.
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::Config`] for a refused policy and
+    /// [`Refusal::PolicyBelowMargin`] when the new margin would be more
+    /// than the capital; the book is unchanged.
+    pub fn update_config(&mut self, config: PracticeConfig) -> Result<(), Refusal> {
+        config.validate().map_err(Refusal::Config)?;
+        let current =
+            self.capital.current + (config.starting_capital - self.config.starting_capital);
+        let margin = self.used_margin_with(&config, None);
+        if margin > current {
+            return Err(Refusal::PolicyBelowMargin(margin));
+        }
+        self.capital = Capital {
+            initial: config.starting_capital,
+            current,
+            used_margin: margin,
+        };
+        self.config = config;
+        Ok(())
+    }
+
+    /// Works out the blocked margin again: open positions at their average
+    /// price and resting buys at their limit, or trigger when there is none.
+    pub fn refresh_used_margin(&mut self) {
+        self.capital.used_margin = self.used_margin_with(&self.config, None);
+    }
+
+    fn used_margin_with(&self, config: &PracticeConfig, exclude: Option<u64>) -> Decimal {
+        let positions: Decimal = self
+            .positions
+            .iter()
+            .filter(|p| p.net_qty != 0)
+            .map(|p| {
+                let side = if p.net_qty > 0 { Side::Buy } else { Side::Sell };
+                estimate_margin(
+                    config,
+                    p.net_qty.unsigned_abs(),
+                    p.avg_price,
+                    &p.symbol,
+                    &p.exchange,
+                    side,
+                    p.product,
+                )
+            })
+            .sum();
+        let resting: Decimal = self
+            .orders
+            .iter()
+            .filter(|o| {
+                o.side == Side::Buy && o.status == PracticeStatus::Pending && Some(o.id) != exclude
+            })
+            .map(|o| {
+                let price = if o.price > Decimal::ZERO {
+                    o.price
+                } else {
+                    o.trigger_price
+                };
+                estimate_margin(
+                    config,
+                    o.quantity,
+                    price,
+                    &o.symbol,
+                    &o.exchange,
+                    o.side,
+                    o.product,
+                )
+            })
+            .sum();
+        positions + resting
+    }
+
+    // ------------------------------------------------------------------
+    // The position book
+    // ------------------------------------------------------------------
+
+    fn net_quantity(&self, symbol: &str, exchange: &str, product: Product) -> i64 {
+        self.position(symbol, exchange, product)
+            .map_or(0, |p| p.net_qty)
+    }
+
+    fn held(&self, symbol: &str, exchange: &str, product: Product) -> u64 {
+        u64::try_from(self.net_quantity(symbol, exchange, product)).unwrap_or(0)
+    }
+
+    fn pending_sells(
+        &self,
+        symbol: &str,
+        exchange: &str,
+        product: Product,
+        exclude: Option<u64>,
+    ) -> u64 {
+        self.orders
+            .iter()
+            .filter(|o| {
+                o.side == Side::Sell
+                    && o.status == PracticeStatus::Pending
+                    && o.symbol == symbol
+                    && o.exchange == exchange
+                    && o.product == product
+                    && Some(o.id) != exclude
+            })
+            .map(|o| o.quantity)
+            .sum()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn record_trade(
+        &mut self,
+        order_id: u64,
+        symbol: &str,
+        exchange: &str,
+        side: Side,
+        quantity: u64,
+        price: Decimal,
+        product: Product,
+        strategy: &str,
+        price_source: Option<PriceSource>,
+        estimate_charges: bool,
+        now: IstDateTime,
+    ) {
+        let charges = if estimate_charges {
+            match estimate_practice_fill(
+                symbol,
+                exchange,
+                product.code(),
+                side,
+                quantity,
+                price,
+                now.date(),
+            ) {
+                Ok(breakdown) => FillCharges::Estimated(breakdown),
+                Err(refused) => FillCharges::Unavailable(refused.code()),
+            }
+        } else {
+            FillCharges::NotEstimated
+        };
+        let id = self.next_trade_id;
+        self.next_trade_id += 1;
+        self.trades.push(PracticeTrade {
+            id,
+            order_id,
+            symbol: symbol.to_owned(),
+            exchange: exchange.to_owned(),
+            side,
+            quantity,
+            price,
+            product,
+            strategy: strategy.to_owned(),
+            price_source,
+            traded_at: now,
+            charges,
+        });
+        self.update_position(
+            symbol,
+            exchange,
+            product,
+            side,
+            quantity,
+            price,
+            price_source,
+            now,
+        );
+        self.record_daily_pnl(now);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn update_position(
+        &mut self,
+        symbol: &str,
+        exchange: &str,
+        product: Product,
+        side: Side,
+        quantity: u64,
+        price: Decimal,
+        price_source: Option<PriceSource>,
+        now: IstDateTime,
+    ) {
+        let units = Decimal::from(quantity);
+        let notional = units * price;
+        let signed = i64::try_from(quantity).unwrap_or(i64::MAX);
+        let Some(position) = self
+            .positions
+            .iter_mut()
+            .find(|p| p.symbol == symbol && p.exchange == exchange && p.product == product)
+        else {
+            let buy = side == Side::Buy;
+            self.positions.push(PracticePosition {
+                symbol: symbol.to_owned(),
+                exchange: exchange.to_owned(),
+                product,
+                net_qty: if buy { signed } else { -signed },
+                avg_price: price,
+                buy_qty: if buy { quantity } else { 0 },
+                buy_value: if buy { notional } else { Decimal::ZERO },
+                sell_qty: if buy { 0 } else { quantity },
+                sell_value: if buy { Decimal::ZERO } else { notional },
+                realised_pnl: Decimal::ZERO,
+                unrealised_pnl: Decimal::ZERO,
+                price_source,
+                last_mark: None,
+                updated_at: now,
+            });
+            return;
+        };
+        let net = position.net_qty;
+        let avg = position.avg_price;
+        let realised = position.realised_pnl;
+        let (new_net, new_avg, new_realised) = match side {
+            Side::Buy => {
+                let new_net = net.saturating_add(signed);
+                position.buy_qty = position.buy_qty.saturating_add(quantity);
+                position.buy_value += notional;
+                if net < 0 {
+                    // Covering a short realises (entry - cover) on the closed
+                    // quantity; a buy that crosses flat starts the long at its price.
+                    let closed = Decimal::from(quantity.min(net.unsigned_abs()));
+                    let new_avg = if new_net > 0 { price } else { avg };
+                    (new_net, new_avg, realised + closed * (avg - price))
+                } else {
+                    let new_avg = (Decimal::from(net) * avg + notional) / Decimal::from(new_net);
+                    (new_net, new_avg, realised)
+                }
+            }
+            Side::Sell => {
+                let new_net = net.saturating_sub(signed);
+                position.sell_qty = position.sell_qty.saturating_add(quantity);
+                position.sell_value += notional;
+                let new_realised = if net > 0 {
+                    let closed = Decimal::from(quantity.min(net.unsigned_abs()));
+                    realised + closed * (price - avg)
+                } else {
+                    realised
+                };
+                (new_net, avg, new_realised)
+            }
+        };
+        position.net_qty = new_net;
+        position.avg_price = new_avg;
+        position.realised_pnl = new_realised;
+        position.unrealised_pnl = if new_net == 0 {
+            Decimal::ZERO
+        } else {
+            (price - new_avg) * Decimal::from(new_net)
+        };
+        position.price_source = None;
+        position.updated_at = now;
+        let delta = new_realised - realised;
+        if !delta.is_zero() {
+            self.capital.current += delta;
+        }
+    }
+
+    fn record_daily_pnl(&mut self, at: IstDateTime) {
+        let session = at.date();
+        let realised: Decimal = self.positions.iter().map(|p| p.realised_pnl).sum();
+        let unrealised: Decimal = self.positions.iter().map(|p| p.unrealised_pnl).sum();
+        let todays = self.trades.iter().filter(|t| t.traded_at.date() == session);
+        let total_trades = todays.clone().count() as u64;
+        let charges: Decimal = todays.map(|t| t.charges.total()).sum();
+        let gross = realised + unrealised;
+        let net = gross - charges;
+        let index = self
+            .daily
+            .iter()
+            .position(|day| day.session_date == session);
+        let (previous_high, previous_drawdown) = index.map_or((net, Decimal::ZERO), |i| {
+            (self.daily[i].high_water_mark, self.daily[i].max_drawdown)
+        });
+        let high_water_mark = previous_high.max(net);
+        let row = DailyPnl {
+            session_date: session,
+            realised,
+            unrealised,
+            gross,
+            charges,
+            net,
+            total_trades,
+            high_water_mark,
+            max_drawdown: previous_drawdown.max(high_water_mark - net),
+            updated_at: at,
+        };
+        match index {
+            Some(i) => self.daily[i] = row,
+            None => {
+                self.daily.push(row);
+                self.daily.sort_by_key(|day| day.session_date);
+            }
+        }
+    }
+}
