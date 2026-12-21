@@ -1085,3 +1085,33 @@ class TestEodSyncJob:
         with_starter.eod_sync_starter = MagicMock()
         with_starter.register_builtin_jobs()
         assert "eod_sync_job" in {j["name"] for j in with_starter.list_jobs()}
+
+
+class TestPracticeSquareOffJob:
+    def test_registered_every_minute_only_when_the_check_is_injected(self):
+        from flinttrade_automation.cron_manager import PRACTICE_SQUARE_OFF_JOB, CronManager
+
+        without = CronManager()
+        without.register_builtin_jobs()
+        assert PRACTICE_SQUARE_OFF_JOB not in {job["name"] for job in without.list_jobs()}
+
+        check = MagicMock(return_value=None)
+        with_check = CronManager()
+        with_check.practice_square_off = check
+        with_check.register_builtin_jobs()
+        jobs = {job["name"]: job for job in with_check.list_jobs()}
+        assert jobs[PRACTICE_SQUARE_OFF_JOB]["trigger_type"] == "interval"
+        assert with_check._jobs[PRACTICE_SQUARE_OFF_JOB].trigger_args == {"minutes": 1}
+
+        with_check.run_now(PRACTICE_SQUARE_OFF_JOB)
+        check.assert_called_once_with()
+
+    def test_a_failing_check_is_recorded_and_does_not_escape(self):
+        from flinttrade_automation.cron_manager import PRACTICE_SQUARE_OFF_JOB, CronManager
+
+        cron = CronManager()
+        cron.practice_square_off = MagicMock(side_effect=RuntimeError("book closed"))
+        cron.register_builtin_jobs()
+        cron.run_now(PRACTICE_SQUARE_OFF_JOB)
+        history = cron.get_history(PRACTICE_SQUARE_OFF_JOB)
+        assert [entry.success for entry in history] == [False]

@@ -14,6 +14,10 @@ Additional optional jobs:
 8. scan_alert_job: every minute; runs each enabled scan alert when it is due
    and its exchange is in market hours, and notifies on new matches (it never
    places, changes or cancels an order)
+9. practice_square_off_job: every minute; the Practice book closes open
+   intraday (MIS) positions at their live price once the configured
+   square-off time is reached on a trading day (Practice ledger only, never
+   a broker)
 
 Note: Broker login (TOTP) is NOT handled by FlintTrade.
 broker manages broker authentication. See packages/services/automation/src/totp_login.py.
@@ -34,6 +38,11 @@ from flinttrade_native import tagged
 logger = logging.getLogger("flinttrade.automation.cron")
 
 IST = timezone(timedelta(hours=5, minutes=30))
+
+#: The Practice intraday square-off job: its name, what it is for and how often it runs.
+PRACTICE_SQUARE_OFF_JOB = "practice_square_off_job"
+PRACTICE_SQUARE_OFF_DESCRIPTION = "Close open intraday Practice positions at the configured square-off time"
+PRACTICE_SQUARE_OFF_MINUTES = 1
 
 
 class JobStatus(StrEnum):
@@ -588,6 +597,10 @@ class CronManager:
         # start_watchlist_download core). Opt-in — set by the app factory only
         # when workspace.json data.auto_sync.enabled is true.
         self.eod_sync_starter: Callable[[], Any] | None = None
+        # Injected Practice square-off check (zero-arg; built by the app from
+        # the Practice book and the session calendar). It acts on the Practice
+        # paper ledger only. Registered when set before register_builtin_jobs.
+        self.practice_square_off: Callable[[], Any] | None = None
         # Scan alerts (notify only, never orders): the alert store, a factory
         # for a live OHLCV fetcher (None without a connected broker) and the
         # session calendar for the market-hours gate. Set after construction
@@ -784,6 +797,16 @@ class CronManager:
                 "eod_sync_job",
                 handler=make_eod_sync_job(self.eod_sync_starter, self._holidays),
                 **DEFAULT_JOBS["eod_sync_job"],
+            )
+
+        # Practice intraday square-off — only when the app injects the check.
+        if self.practice_square_off is not None:
+            self.register(
+                PRACTICE_SQUARE_OFF_JOB,
+                handler=self.practice_square_off,
+                description=PRACTICE_SQUARE_OFF_DESCRIPTION,
+                trigger_type="interval",
+                trigger_args={"minutes": PRACTICE_SQUARE_OFF_MINUTES},
             )
 
     def _scan_alert_calendar(self) -> Any:
