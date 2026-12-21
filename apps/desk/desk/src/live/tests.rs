@@ -4,13 +4,13 @@
 //! streams the recorded `price_stream.sse`. Nothing here reaches beyond
 //! this computer.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use flinttrade_core::Decimal;
 use flinttrade_core::ist::IstDateTime;
-use flinttrade_feed::model::InstrumentId;
+use flinttrade_feed::model::{Detail, InstrumentId};
 use flinttrade_view::engine::{
     FeedState, FeedStatus, MarketState, PriceEvent, PriceInstruments, PriceQuote, StopReason,
     VaultAccounts,
@@ -25,8 +25,8 @@ use super::source::{
     EngineSide, Event, Incoming, Pilot, PriceStream, REFUSED_RETRY, STEADY, Stage, Wake,
     closed_wait, next_backoff, reopen_at, run,
 };
-use super::{desk_shows, ended_notice, pick_account, stage_notice};
-use crate::instrument::{Charted, Instrument, LinkBus, Links};
+use super::{StreamLists, desk_shows, ended_notice, pick_account, stage_notice};
+use crate::instrument::{Instrument, LinkBus};
 use flinttrade_view::theme::LinkColour;
 
 const INDEX: &str = "NSE_INDEX:Nifty 50";
@@ -426,10 +426,7 @@ fn a_new_days_book_drops_options_it_no_longer_lists() {
 
 #[test]
 fn an_unlinked_charts_own_pick_is_streamed() {
-    let mut bus = LinkBus {
-        links: Links::default(),
-        charted: Charted::default(),
-    };
+    let mut bus = LinkBus::default();
     let call = Instrument::Call { strike: 26_000 };
     let put = Instrument::Put { strike: 25_950 };
     bus.links.set(LinkColour::Blue, call);
@@ -442,13 +439,53 @@ fn an_unlinked_charts_own_pick_is_streamed() {
     assert!(shown.all.contains(&call) && shown.all.contains(&Instrument::Future));
     let wanted: Vec<String> = IdBook::from_engine(&engine_answer())
         .wanted(&shown)
-        .iter()
+        .keys()
         .map(ToString::to_string)
         .collect();
     assert!(wanted.contains(&PUT_25950.to_owned()), "{wanted:?}");
     // Once that chart closes, the put is no longer asked for.
     bus.charted.set(1, None);
     assert!(!desk_shows([], &bus).all.contains(&put));
+}
+
+#[test]
+fn the_chain_and_the_depth_widget_ask_for_more_detail_while_open() {
+    let mut bus = LinkBus::default();
+    let call = Instrument::Call { strike: 26_000 };
+    let put = Instrument::Put { strike: 26_000 };
+    let lower = Instrument::Put { strike: 25_950 };
+    bus.chains.set(7, Some(BTreeSet::from([call, put])));
+    bus.depths.set(8, Some(BTreeSet::from([lower])));
+    let shown = desk_shows([], &bus);
+    assert_eq!(shown.greeks, BTreeSet::from([call, put]));
+    assert_eq!(shown.depth, BTreeSet::from([lower]));
+    assert!(shown.all.is_superset(&BTreeSet::from([call, put, lower])));
+    let book = IdBook::from_engine(&engine_answer());
+    let wanted = book.wanted(&shown);
+    let detail = |id: &str| {
+        wanted
+            .get(&id.parse::<InstrumentId>().expect("id"))
+            .copied()
+    };
+    assert_eq!(detail(CALL_26000), Some(Detail::Greeks));
+    assert_eq!(detail("NFO:50113"), Some(Detail::Greeks));
+    assert_eq!(detail(PUT_25950), Some(Detail::Depth));
+    assert_eq!(detail(FUTURE), Some(Detail::Last));
+    assert_eq!(detail(INDEX), Some(Detail::Last));
+    // As the query names them: every one, and those raised.
+    let lists = StreamLists::of(&wanted);
+    assert_eq!(
+        lists.all(),
+        [FUTURE, PUT_25950, CALL_26000, "NFO:50113", INDEX]
+    );
+    assert_eq!(lists.greeks(), [CALL_26000, "NFO:50113"]);
+    assert_eq!(lists.depth(), [PUT_25950]);
+    // Once both close, everything goes back to the last price.
+    bus.chains.set(7, None);
+    bus.depths.set(8, None);
+    let shown = desk_shows([], &bus);
+    assert!(shown.greeks.is_empty() && shown.depth.is_empty());
+    assert!(book.wanted(&shown).values().all(|d| *d == Detail::Last));
 }
 
 #[test]
@@ -638,6 +675,8 @@ struct Calls {
     instruments: usize,
     /// Each stream opened, by its ids.
     opened: Vec<Vec<String>>,
+    /// Each stream opened, by its ids and their detail.
+    detailed: Vec<Vec<(String, Detail)>>,
     /// Streams dropped (closed).
     closed: usize,
 }
@@ -698,13 +737,19 @@ impl EngineSide for FakeEngine {
     fn open(
         &mut self,
         _: &Account,
-        instruments: &BTreeSet<InstrumentId>,
+        instruments: &BTreeMap<InstrumentId, Detail>,
     ) -> Result<FakeStream, EngineFailure> {
-        self.calls
-            .lock()
-            .expect("calls")
+        let mut calls = self.calls.lock().expect("calls");
+        calls
             .opened
-            .push(instruments.iter().map(ToString::to_string).collect());
+            .push(instruments.keys().map(ToString::to_string).collect());
+        calls.detailed.push(
+            instruments
+                .iter()
+                .map(|(id, detail)| (id.to_string(), *detail))
+                .collect(),
+        );
+        drop(calls);
         let incoming = self
             .streams
             .pop_front()
@@ -1202,6 +1247,41 @@ fn showing_other_instruments_opens_the_stream_again_for_them() {
     assert_eq!(calls.closed, 2);
 }
 
+#[test]
+fn a_chain_opening_on_shown_strikes_asks_for_their_greeks() {
+    let (calls, engine) = feed(
+        vec![Ok(upstox("s1"))],
+        vec![Ok(vec![connected()]), Ok(vec![connected()])],
+    );
+    let mut pilot = FakePilot::new(at(10, 0, 0)).stop_at(6);
+    // The same instruments, the call now on a chain: the stream is opened
+    // again for its Greeks.
+    let mut chained = watching();
+    chained.greeks.insert(Instrument::Call { strike: 26_000 });
+    pilot.orders.push_front((3, Control::Watch(chained)));
+    run(engine, watching(), &mut pilot);
+    let calls = calls.lock().expect("calls");
+    assert_eq!(calls.opened.len(), 2);
+    assert_eq!(calls.opened[0], calls.opened[1]);
+    let call_at = |n: usize| {
+        calls.detailed[n]
+            .iter()
+            .find(|(id, _)| id == CALL_26000)
+            .map(|(_, d)| *d)
+    };
+    assert_eq!(call_at(0), Some(Detail::Last));
+    assert_eq!(call_at(1), Some(Detail::Greeks));
+    // Nothing else is raised.
+    assert_eq!(
+        calls.detailed[1]
+            .iter()
+            .filter(|(_, d)| *d != Detail::Last)
+            .count(),
+        1
+    );
+    assert!(pilot.waits.is_empty());
+}
+
 // The real engine reads against a fake engine on 127.0.0.1.
 
 mod over_loopback {
@@ -1216,6 +1296,7 @@ mod over_loopback {
     use crate::engine::Reader;
     use crate::engine::client::{Client, Session};
     use crate::engine::http::{Address, Limits};
+    use crate::instrument::Instrument;
     use crate::live::EngineReads;
     use crate::live::source::{Ended, Event, run};
 
@@ -1356,7 +1437,10 @@ mod over_loopback {
         let mut pilot = FakePilot::new(at(10, 0, 0));
         // The fake clock only says which day it is; the stream is real.
         pilot.max_waits = 1;
-        run(EngineReads { reader }, watching(), &mut pilot);
+        // The call is on a chain: it is asked for with its Greeks.
+        let mut shown = watching();
+        shown.greeks.insert(Instrument::Call { strike: 26_000 });
+        run(EngineReads { reader }, shown, &mut pilot);
         let seen = fake.finish();
 
         // The events, in order, as the recorded stream sent them.
@@ -1417,7 +1501,11 @@ mod over_loopback {
             "{}",
             paths[2]
         );
-        assert!(paths[2].ends_with("&detail=last"), "{}", paths[2]);
+        assert!(
+            paths[2].ends_with("&detail=last&greeks=NFO%3A50112"),
+            "{}",
+            paths[2]
+        );
         for id in ["NFO%3A49229", "NFO%3A50112", "NSE_INDEX%3ANifty%2050"] {
             assert!(paths[2].contains(id), "{id} in {}", paths[2]);
         }

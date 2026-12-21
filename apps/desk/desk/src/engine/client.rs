@@ -560,7 +560,9 @@ impl Client {
     }
 
     /// Opens the engine's live price stream for `instruments` (FlintTrade's
-    /// ids) through one broker account, at `detail`. The engine runs the
+    /// ids) through one broker account: each at the last price, those of
+    /// `greeks` with their Greeks and those of `depth` with five levels
+    /// (both naming instruments of `instruments`). The engine runs the
     /// broker's feed itself; the desk reads only the common price model.
     pub fn price_stream(
         &self,
@@ -568,9 +570,10 @@ impl Client {
         adapter: &str,
         account: &str,
         instruments: &[&str],
-        detail: &str,
+        greeks: &[&str],
+        depth: &[&str],
     ) -> Result<BrokerRead<EventStream>, LinkError> {
-        let path = route::price_stream(adapter, account, instruments, detail);
+        let path = route::price_stream_detailed(adapter, account, instruments, greeks, depth);
         let limits = if self.limits == Limits::DESK {
             StreamLimits::DESK
         } else {

@@ -53,14 +53,13 @@ One window holds, inside a dock layout:
   previous close, and an empty news frame (there is no news source yet).
   See [Tracking widgets](#tracking-widgets).
 
-In Practice with an Upstox account connected, the chart and the watchlists
-show live prices that the engine streams from Upstox's feed; see
-[Live prices](#live-prices).
-Every other widget that needs prices (the option chain, the basket, the
-payoff, the strategy builder, the P&L dashboard, the scalper, open
-interest, straddle, depth and the heatmap) does not read them yet and shows
-a plain empty state: "No market data. Connect a broker." Nothing on the
-desk makes up a price.
+In Practice with an Upstox account connected, the chart, the watchlists,
+the option chain and the depth widget show live prices that the engine
+streams from Upstox's feed; see [Live prices](#live-prices).
+Every other widget that needs prices (the basket, the payoff, the strategy
+builder, the P&L dashboard, open interest, straddle and the heatmap) does
+not read them yet and shows a plain empty state: "No market data. Connect a
+broker." Nothing on the desk makes up a price.
 
 When the workspace has a PIN, the desk opens behind a **lock screen** and
 shows no panel until FlintTrade's own PIN is entered. See [PIN lock](#pin-lock).
@@ -101,8 +100,8 @@ only. See
   connected broker; see [Practice](#practice). Live is shown locked and
   nothing on the desk unlocks it. There is no example or made-up mode.
 - **No made-up market.** The only prices are Upstox's, in Practice, and
-  only the chart and the watchlists read them; the other price widgets
-  say they have no market data. The tick
+  only the chart, the watchlists, the option chain and the depth widget
+  read them; the other price widgets say they have no market data. The tick
   simulator in `desk/src/feed.rs` (a seeded walk for a NIFTY future, its
   options, ten stocks, open interest and a five-level book) is test data: it
   is built only by `cargo test`, to check the widgets' figures, and never
@@ -584,10 +583,11 @@ live prices. Nothing reaches a broker.
   order, and trips at a ₹25,000 day loss. Before the account has been read
   there is no Practice MTM, so the breaker does not trip on nothing. Hotkeys
   stay off by default.
-- **Prices.** With an Upstox account connected, the chart, the watchlists
-  and the Scalper show live prices (see [Live prices](#live-prices)). The
-  option chain, the basket and the other price widgets still show "No
-  market data. Connect a broker.": they do not read the live prices yet.
+- **Prices.** With an Upstox account connected, the chart, the watchlists,
+  the Scalper, the option chain and the depth widget show live prices (see
+  [Live prices](#live-prices)). The basket and the other price widgets
+  still show "No market data. Connect a broker.": they do not read the live
+  prices yet.
 
 ### Running a Practice day
 
@@ -607,9 +607,10 @@ live prices. Nothing reaches a broker.
 
 ## Live prices
 
-In Practice, with an Upstox account connected in Brokers, the chart and the
-watchlists show live prices. The engine runs Upstox's market feed itself
-and streams FlintTrade's own price model to the desk; the desk never opens
+In Practice, with an Upstox account connected in Brokers, the chart, the
+watchlists, the option chain and the depth widget show live prices. The
+engine runs Upstox's market feed itself and streams FlintTrade's own price
+model to the desk; the desk never opens
 a connection to Upstox, never holds the Upstox access token, and reads the
 same model whichever broker the engine's feed comes from. Only Upstox is
 read for now; with another broker connected and no Upstox account a notice
@@ -617,9 +618,13 @@ says "Live prices come from Upstox for now. Connect Upstox in Brokers."
 
 - **What is read.** The NIFTY 50 index, the nearest NIFTY future (the
   desk's future) and, on the nearest option expiry, the calls and puts the
-  watchlists, the link colours and the charts show (a chart on no colour
-  included), at the stream's `last` detail: the last price, its time and
-  quantity, and the previous close. The chart's at-the-money call and put
+  watchlists, the link colours, the charts (a chart on no colour included),
+  the option chains and the depth widgets show. Most are read at the
+  stream's `last` detail: the last price, its time and quantity, and the
+  previous close. The strikes an option chain shows are read at `greeks`
+  (also volume, open interest, IV, the Greeks and the best bid and ask),
+  and what a depth widget shows at `depth` (five levels a side); see
+  [Option chain and depth](#option-chain-and-depth). The chart's at-the-money call and put
   follow the future's last price on the 50-point grid, half way rounding
   up. A chart whose instrument has no price yet draws no candles and says
   "No live price for this symbol". When the next day's instruments name a
@@ -630,19 +635,26 @@ says "Live prices come from Upstox for now. Connect Upstox in Brokers."
   and reads NIFTY's instruments once a day by FlintTrade's ids
   (`GET /api/v1/prices/instruments?account=upstox%2F<account>&underlying=NIFTY`:
   `NSE_INDEX:Nifty 50`, the future as `NFO:<token>`, each strike's call and
-  put). It then opens the engine's price stream,
-  `GET /api/v1/prices/stream?account=upstox%2F<account>&instruments=<ids>&detail=last`,
+  put). It then opens one price stream,
+  `GET /api/v1/prices/stream?account=upstox%2F<account>&instruments=<ids>&detail=last&greeks=<ids>&depth=<ids>`
+  (every instrument at `last`, the chains' strikes raised to `greeks` and
+  the depth widgets' instruments to `depth`; an empty list is left out),
   server-sent events of quotes, the market status and the feed's status.
   The stream goes over the same loopback link as every other engine read
   (`desk/src/engine/stream.rs`), with the same session, on a thread of its
   own (`desk/src/live/`). Its body is read as it arrives (chunked or to the
   close) and split into events by `flinttrade-view`'s `SseReader`; the
   engine sends a keep-alive comment every 15 seconds, and a stream quiet
-  for 45 seconds counts as dropped. When the desk shows other options, the
-  stream is opened again for them at once. The stream takes at most 500
-  instruments: the index and the future come first, then every chart's
-  instrument, then the watchlists and link colours, so a long option
-  watchlist never leaves a chart without its price.
+  for 45 seconds counts as dropped. When the desk shows other options, or
+  wants one at another detail, the stream is opened again for them at once.
+  The stream takes at most 500 instruments: the index and the future come
+  first, then every chart's instrument, then the depth widgets', then the
+  option chains' strikes, then the watchlists and link colours, so a long
+  option watchlist never leaves a chart or a chain without its prices. 500
+  is below the fewest keys one Upstox connection holds in any mode beside
+  others (1500 in `full`), so the desk's stream alone never breaks Upstox's
+  per-mode limits; the engine refuses a stream that would with other
+  streams on the account, and the desk tries again after a wait.
 - **Money stays exact.** Prices arrive as exact decimal text, times in IST.
   Last prices and previous closes stay `Decimal`, and one-minute candles
   come from `flinttrade-feed`'s `CandleBuilder` inside the NSE session.
@@ -654,8 +666,8 @@ says "Live prices come from Upstox for now. Connect Upstox in Brokers."
   changes its close. Prices
   become floating point only where the chart draws them. The chart
   starts with the minutes since the stream opened; there is no history
-  before that yet. The `last` detail carries no volume, so the candles have
-  none.
+  before that yet. The `last` detail carries no volume, so the candles of
+  instruments read only at `last` have none.
 - **The top bar.** "Prices live" while prices arrive, "Prices stale" after
   30 seconds without one in the session (or while the engine reconnects to
   Upstox), "Last prices" once the market has closed, and "No prices" when
@@ -694,6 +706,42 @@ host turns on.
 
 Nothing here places, changes or cancels an order. The Scalper and the order
 gate read the live prices for Practice orders (see [Practice](#practice)).
+
+### Option chain and depth
+
+- **Option chain.** The nearest expiry the engine names (the only one it
+  lists for now), the strikes either side of the one nearest the future (or
+  the index before the future has traded), as many as the widget's
+  strikes-each-side setting. Each side shows the last price and its change
+  on the day, the best bid and ask, volume in units, open interest in lots
+  of the contract (Upstox counts it in units; the lot is the one the engine
+  gives), and the IV and Greeks as Upstox sends them, per unit (theta per
+  day, vega per IV point; Upstox's IV is in percent). Prices stay exact
+  `Decimal` as sent; IV and the Greeks are floats, as the price model has
+  them. The synthetic future is the core's put-call parity on the live last
+  prices (read with no rate: the desk has no rate source for live prices
+  yet, and over the days to a weekly expiry the rate moves it by paise),
+  and the money, intrinsic and time values are read on it. OI change shows
+  a dash: the feed sends no open interest at the open to count from. The
+  smile and the Greeks heatmap read the same figures. A strike not priced
+  yet shows dashes and "No IV".
+- **Which strikes are streamed.** Each chain tells the live prices the
+  calls and puts it shows, two strikes wider either side, and only those
+  are streamed at `greeks`. While every strike shown stays among them (the
+  future moves less than two strikes) nothing changes; past that, or when
+  the strikes-each-side setting changes, the chain names the new window and
+  the stream is opened again. A chain that closes stops asking.
+- **Depth.** The five levels a side Upstox sends in full mode for the
+  instrument the widget shows (on its link colour, or its own pick), prices
+  exact as sent, with the spread. Upstox's levels carry no count of orders
+  and the stream no whole-book totals, so those read "Not available" and
+  the bar under the book splits the five levels shown. The day's open, high
+  and low come from the live one-minute candles, the previous close and the
+  change from the quote. A depth widget that closes stops asking.
+- **Empty and closed.** With no prices (not in Practice, no Upstox account,
+  the contracts not read yet) both keep their "No market data. Connect a
+  broker." empty state. Once the market closes they keep the last values,
+  as the chart does. Leaving Practice clears them.
 
 ## Typefaces
 
@@ -807,10 +855,10 @@ are more.
 
 ## Options widgets
 
-These widgets need prices from a connected broker. The desk has no broker
-price feed yet, so each shows "No market data. Connect a broker." What
-follows is what they show once prices arrive; the tests check every figure
-on the test market. Every figure is worked out by `flinttrade-core`; the
+These widgets need prices from a connected broker. Depth reads the live
+prices in Practice; open interest and the straddle do not yet, so each
+shows "No market data. Connect a broker." What follows is what they show
+once prices arrive; the tests check every figure on the test market. Every figure is worked out by `flinttrade-core`; the
 widgets only draw. Every word is from `flinttrade-view`'s word list and
 every number through its en-IN formatter. Each keeps its view and settings
 in the saved layout.
@@ -838,22 +886,29 @@ in the saved layout.
   holding. Nothing is placed.
 - **Depth.** Five levels a side (orders, quantity and price), each quantity
   drawn as a bar, the total bid and ask quantity with each side's share,
-  the spread, and the day's open, high, low and previous close.
+  the spread, and the day's open, high, low and previous close. With live
+  prices it reads Upstox's five levels, which carry no order counts or
+  whole-book totals; see [Option chain and depth](#option-chain-and-depth).
 
 ## Option chain and tools
 
-These need prices too, and show the same empty state until a broker price
-feed exists. The chain, the basket, the payoff and the strategy builder
-share one rate (standing in for the 91-day Treasury bill) and one rule for
-units: the chain shows the Greeks per unit, and the payoff and the strategy
-builder per position (lots × lot size), each labelled.
+These need prices too, and show the same empty state with no prices. The
+option chain reads the live prices in Practice (see
+[Option chain and depth](#option-chain-and-depth)); the basket, the payoff
+and the strategy builder do not yet. On the test market the chain, the
+basket, the payoff and the strategy builder share one rate (standing in for
+the 91-day Treasury bill); the live chain reads parity with none. All share
+one rule for units: the chain shows the Greeks per unit, and the payoff and
+the strategy builder per position (lots × lot size), each labelled.
 
 - **Option chain.** Views: **Table** (calls on the left, mirrored, puts on
-  the right: LTP, change %, IV, the four Greeks when **Greeks** is on, time
-  value, intrinsic value, OI and its change), **IV smile** and **Greeks
-  heatmap**. Four expiries, each priced by Black-76 on its own synthetic
-  future from put-call parity, with IVs from the core's solver; a strike
-  with no IV says **No IV**, never a made-up figure. Clicking a price adds a
+  the right: LTP, change %, best bid and ask, IV, the four Greeks when
+  **Greeks** is on, time value, intrinsic value, volume, OI and its change),
+  **IV smile** and **Greeks heatmap**. On the test market, four expiries,
+  each priced by Black-76 on its own synthetic future from put-call parity,
+  with IVs from the core's solver; on the live prices, the nearest expiry
+  with Upstox's own IV and Greeks. A strike with no IV says **No IV**,
+  never a made-up figure. Clicking a price adds a
   leg to the basket. The **Table** view is an NSH screen
   (`flinttrade-screens`) running inside the panel through
   `nsh-platform-gpui`: the desk sends it the worded table and its own
@@ -1153,6 +1208,15 @@ reconnecting, `sign_in_needed` stopping until a new sign-in,
 `market_closed` waiting for the next open, `session_ended` stopping,
 `unavailable` backing off, a signed-out or missing Upstox account, other
 instruments shown opening the stream again, and a stop closing it; the
+detail asked per instrument (the chains' strikes at `greeks`, the depth
+widgets' at `depth`, the rest at `last`), its priority and the 500 cap
+within Upstox's per-mode limits, and a chain opening on shown strikes
+opening the stream again for their Greeks; the live option chain built
+from `greeks` quotes (exact prices, best bid and ask, volume, open
+interest in lots, Upstox's IV and Greeks, parity on the live prices) and
+the strikes it streams with their margin; the live depth ladder from
+`depth` quotes; and both with nothing sent, and keeping the last values
+once the market closes; the
 stream client against a fake engine on loopback, fed the recorded
 `price_stream.sse` chunked, to the close, quiet past its limit and broken,
 and refused by status; and one run of the real engine reads against a fake

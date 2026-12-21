@@ -1,8 +1,11 @@
-//! The live market the chart and the watchlists read: each instrument's
-//! last price and previous close as exact decimals, and its one-minute
-//! candles from [`flinttrade_feed::candle::CandleBuilder`], fed by the
-//! engine's price stream (FlintTrade's common price model, already exact
-//! and in IST). Prices become `f64` only where the chart draws them
+//! The live market the chart, the watchlists, the option chain and the
+//! depth widget read: each instrument's last price and previous close as
+//! exact decimals, its one-minute candles from
+//! [`flinttrade_feed::candle::CandleBuilder`], and, for what the chain and
+//! the depth widget show, the volume, open interest, IV, Greeks and depth
+//! the stream carries at those details ([`LiveDetail`]). All of it comes
+//! from the engine's price stream (FlintTrade's common price model, already
+//! exact and in IST). Prices become `f64` only where they are drawn
 //! ([`LivePrices::series`]).
 
 use std::collections::{BTreeMap, VecDeque};
@@ -14,7 +17,7 @@ use flinttrade_core::ist::IstDateTime;
 use flinttrade_feed::candle::{Candle as FeedCandle, CandleBuilder};
 use flinttrade_feed::model::{DepthLevel, Detail, Greeks, InstrumentId, Quote as FeedQuote};
 use flinttrade_ui::chart::{Candle, Series};
-use flinttrade_view::engine::{MarketState, PriceQuote};
+use flinttrade_view::engine::{MarketState, PriceGreeks, PriceLevel, PriceQuote};
 use flinttrade_view::model::Feed;
 use rust_decimal::RoundingStrategy;
 use rust_decimal::prelude::ToPrimitive as _;
@@ -47,6 +50,59 @@ pub struct LiveQuote {
     pub seen_at: IstDateTime,
 }
 
+/// What more than the last price the stream carries for one instrument, at
+/// the `greeks` detail (an option chain's strike) or the `depth` detail
+/// (what a depth widget shows): kept as last sent, so a closed market keeps
+/// showing the last values.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct LiveDetail {
+    /// Volume traded today, cumulative, in units.
+    pub volume: Option<u64>,
+    /// Open interest, as the broker sends it (Upstox: in units).
+    pub open_interest: Option<u64>,
+    /// IV and the Greeks, as the broker sends them.
+    pub greeks: Option<PriceGreeks>,
+    /// Depth, best level first: the best bid and ask at the `greeks`
+    /// detail, five levels at the `depth` detail. Prices exact.
+    pub depth: Vec<PriceLevel>,
+    /// When the desk last received any of these, by its clock.
+    pub seen_at: Option<IstDateTime>,
+}
+
+impl LiveDetail {
+    /// Takes what `quote` carries; what it leaves out keeps its last value.
+    fn take(&mut self, quote: &PriceQuote, at: IstDateTime) {
+        let mut took = false;
+        if let Some(volume) = quote.volume {
+            self.volume = Some(volume);
+            took = true;
+        }
+        if let Some(oi) = quote.open_interest {
+            self.open_interest = Some(oi);
+            took = true;
+        }
+        if let Some(greeks) = quote.greeks {
+            self.greeks = Some(greeks);
+            took = true;
+        }
+        if !quote.depth.is_empty() {
+            self.depth.clone_from(&quote.depth);
+            took = true;
+        }
+        if took {
+            self.seen_at = Some(at);
+        }
+    }
+
+    /// The best bid and ask prices, when the book has them.
+    #[must_use]
+    pub fn best(&self) -> (Option<Decimal>, Option<Decimal>) {
+        self.depth
+            .first()
+            .map_or((None, None), |level| (level.bid_price, level.ask_price))
+    }
+}
+
 /// Why the live market has no price a Practice order may use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PriceRefusal {
@@ -63,6 +119,7 @@ pub enum PriceRefusal {
 pub struct LivePrices {
     book: Option<IdBook>,
     quotes: BTreeMap<Target, LiveQuote>,
+    details: BTreeMap<Target, LiveDetail>,
     candles: BTreeMap<Target, VecDeque<Kept>>,
     dropped: BTreeMap<Target, u64>,
     builder: CandleBuilder,
@@ -102,6 +159,7 @@ impl LivePrices {
             now.is_some() && old.as_ref().is_some_and(|old| old.id_of(*target) == now)
         };
         self.quotes.retain(|target, _| keep(target));
+        self.details.retain(|target, _| keep(target));
         self.candles.retain(|target, _| keep(target));
         self.dropped.retain(|target, _| keep(target));
         self.book = Some(book);
@@ -143,6 +201,14 @@ impl LivePrices {
         let Some(target) = book.target(&quote_model.instrument) else {
             return;
         };
+        // The book's side is kept even before the first trade.
+        let carries_more = quote.volume.is_some()
+            || quote.open_interest.is_some()
+            || quote.greeks.is_some()
+            || !quote.depth.is_empty();
+        if carries_more {
+            self.details.entry(target).or_default().take(quote, at);
+        }
         let entry = self.quotes.get(&target).copied();
         let Some(last) = quote.last_price.or(entry.map(|e| e.last)) else {
             return;
@@ -269,6 +335,12 @@ impl LivePrices {
     #[must_use]
     pub fn live_quote(&self, instrument: Instrument) -> Option<LiveQuote> {
         self.quotes.get(&Target::Instrument(instrument)).copied()
+    }
+
+    /// What more than the last price the stream sent for `instrument`.
+    #[must_use]
+    pub fn detail(&self, instrument: Instrument) -> Option<&LiveDetail> {
+        self.details.get(&Target::Instrument(instrument))
     }
 
     /// The day's ids and contracts, once the engine has named them.
