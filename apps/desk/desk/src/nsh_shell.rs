@@ -14,6 +14,13 @@
 //!   key replaced by what the widget saves ([`NshShell::dump`]). The two
 //!   docks' files are the same (NSH's dock is a port of GPUI Kit's, with the
 //!   same format), so either shell reads what the other wrote.
+//! - A widget drawn by an NSH screen ([`crate::screen_host`]: positions,
+//!   orders, the P&L dashboard, safety, news, the calculator and the
+//!   pomodoro) is not placed as a native component: the shell draws its
+//!   screen itself, in its place in the dock. The widget's panel stays here
+//!   for its state, its saved state, its title and its menu; what its
+//!   screen shows is sent under its key each time the panel changes, and a
+//!   press on it comes back as [`Post::Act`].
 //! - The lock screen, the notice history and the quit question stay GPUI
 //!   Kit's, over the shell; while the desk is locked the shell is not drawn
 //!   at all.
@@ -24,6 +31,7 @@ use flinttrade_screens::shell::{
     self as screen, ADD_LAYOUT_POST, Action, LAYOUT_EVENT, LAYOUT_POST, LayoutChanged, PANEL_EVENT,
     PanelAction, REMOVED_POST, Removed, STATE_EVENT, SWITCH_POST, ShellState, ShownLayout, Switch,
 };
+use flinttrade_screens::tracking::{ACT_POST, Act, Screen};
 use flinttrade_view::words::desk;
 use gpui_kit::component::{
     ActiveTheme as _, IconName, Sizable as _,
@@ -40,7 +48,12 @@ use nsh_platform_gpui::{
 };
 use serde_json::{Value, json};
 
-use crate::{logbook, top_bar::TopBarView, workspace::Workspace};
+use crate::{
+    logbook,
+    screen_host::{self, Feed},
+    top_bar::TopBarView,
+    workspace::Workspace,
+};
 
 /// The id the shell runs under.
 const APP_ID: &str = "com.churtlabs.flinttrade.desk.shell";
@@ -55,15 +68,24 @@ pub enum Post {
     AddLayout,
     /// A widget left the dock.
     Removed(String),
+    /// A press on a widget's NSH screen.
+    Act(Act),
 }
 
 /// One widget the shell shows.
 enum Entry {
-    /// A widget of this build.
-    Panel(Arc<dyn BasePanelView>),
+    /// A widget of this build, and its screen when NSH draws it.
+    Panel(Arc<dyn BasePanelView>, Option<Watched>),
     /// A saved widget this build does not know: kept as it was saved, so
     /// the next save does not lose it.
     Unknown(Value),
+}
+
+/// A widget drawn by an NSH screen: what feeds the screen, and the watch
+/// that sends it what the widget shows whenever the widget changes.
+struct Watched {
+    feed: Rc<dyn Feed>,
+    _watch: Subscription,
 }
 
 /// The widgets the shell shows, by key.
@@ -83,9 +105,35 @@ impl Book {
 
     fn panel(&self, key: &str) -> Option<Arc<dyn BasePanelView>> {
         match self.entries.get(key) {
-            Some(Entry::Panel(panel)) => Some(panel.clone()),
+            Some(Entry::Panel(panel, _)) => Some(panel.clone()),
             _ => None,
         }
+    }
+
+    /// The widget the shell places as a native component: not one drawn by
+    /// an NSH screen, which the shell draws itself.
+    fn placed(&self, key: &str) -> Option<Arc<dyn BasePanelView>> {
+        match self.entries.get(key) {
+            Some(Entry::Panel(panel, None)) => Some(panel.clone()),
+            _ => None,
+        }
+    }
+
+    /// The feed of the widget `key`'s NSH screen.
+    fn feed(&self, key: &str) -> Option<Rc<dyn Feed>> {
+        match self.entries.get(key) {
+            Some(Entry::Panel(_, Some(watched))) => Some(watched.feed.clone()),
+            _ => None,
+        }
+    }
+
+    /// The keys of the widgets drawn by NSH screens.
+    fn screen_keys(&self) -> Vec<String> {
+        self.entries
+            .iter()
+            .filter(|(_, e)| matches!(e, Entry::Panel(_, Some(_))))
+            .map(|(k, _)| k.clone())
+            .collect()
     }
 
     /// The widgets shown, for tests and the log.
@@ -161,6 +209,12 @@ impl NshShell {
             }),
         );
         host.handle(ADD_LAYOUT_POST, read(&tx, |_| Some(Post::AddLayout)));
+        host.handle(
+            ACT_POST,
+            read(&tx, |v| {
+                serde_json::from_value::<Act>(v.clone()).ok().map(Post::Act)
+            }),
+        );
         host.handle(
             REMOVED_POST,
             read(&tx, |v| {
@@ -240,12 +294,24 @@ impl NshShell {
             next: self.book.borrow().next,
             entries: HashMap::new(),
         };
+        let host = self.view.read(cx).host();
         replace_leaves(&mut value, &mut |leaf| {
-            let entry = build(leaf, window, cx);
+            let key = format!("w{}", book.next + 1);
+            let entry = match build(leaf, window, cx) {
+                Entry::Panel(panel, _) => {
+                    let watched = watch(&host, &key, &panel, cx);
+                    Entry::Panel(panel, watched)
+                }
+                unknown @ Entry::Unknown(_) => unknown,
+            };
             keyed_leaf(&book.insert(entry))
         });
         let keyed: nsh_base::dock::DockAreaState =
             serde_json::from_value(value).map_err(|e| e.to_string())?;
+        // The screens of the widgets shown before are forgotten.
+        for key in self.book.borrow().screen_keys() {
+            screen_host::send(&host, &key, None);
+        }
         *self.book.borrow_mut() = book;
         self.version = version;
         self.serial += 1;
@@ -267,7 +333,7 @@ impl NshShell {
             replace_leaves(&mut value, &mut |leaf| {
                 let key = leaf_key(leaf);
                 match key.as_deref().and_then(|k| book.entries.get(k)) {
-                    Some(Entry::Panel(panel)) => {
+                    Some(Entry::Panel(panel, _)) => {
                         serde_json::to_value(panel.dump(cx)).unwrap_or(Value::Null)
                     }
                     Some(Entry::Unknown(saved)) => saved.clone(),
@@ -301,8 +367,11 @@ impl NshShell {
     }
 
     /// Adds `panel` to the dock's centre.
-    pub fn add_panel(&mut self, panel: Arc<dyn BasePanelView>, cx: &App) {
-        let key = self.book.borrow_mut().insert(Entry::Panel(panel));
+    pub fn add_panel(&mut self, panel: Arc<dyn BasePanelView>, cx: &mut App) {
+        let host = self.view.read(cx).host();
+        let key = format!("w{}", self.book.borrow().next + 1);
+        let watched = watch(&host, &key, &panel, cx);
+        let key = self.book.borrow_mut().insert(Entry::Panel(panel, watched));
         let action = PanelAction {
             action: Action::Add,
             panel: key,
@@ -324,9 +393,50 @@ impl NshShell {
     }
 
     /// A widget left the dock for good.
-    pub fn removed(&mut self, key: &str) {
-        self.book.borrow_mut().entries.remove(key);
+    pub fn removed(&mut self, key: &str, cx: &App) {
+        let gone = self.book.borrow_mut().entries.remove(key);
+        if let Some(Entry::Panel(_, Some(_))) = gone {
+            screen_host::send(&self.view.read(cx).host(), key, None);
+        }
     }
+
+    /// A press on the NSH screen of the widget `act.key`: handed to the
+    /// widget.
+    pub fn act(&mut self, act: Act, window: &mut Window, cx: &mut App) {
+        let feed = self.book.borrow().feed(&act.key);
+        if let Some(feed) = feed {
+            feed.act(act.action, window, cx);
+        }
+    }
+}
+
+/// When an NSH screen draws `panel`, under `key`: sends it what the widget
+/// shows now, and again each time the widget changes.
+fn watch(
+    host: &nsh_engine::HostChannel,
+    key: &str,
+    panel: &Arc<dyn BasePanelView>,
+    cx: &mut App,
+) -> Option<Watched> {
+    let feed = screen_host::feed(panel)?;
+    let first = feed.screen(cx);
+    screen_host::send(host, key, Some(&first));
+    let sent = Rc::new(RefCell::new(first));
+    let changed: Box<dyn Fn(&mut App)> = {
+        let (host, key, feed) = (host.clone(), key.to_owned(), feed.clone());
+        Box::new(move |cx| {
+            let screen: Screen = feed.screen(cx);
+            if *sent.borrow() != screen {
+                screen_host::send(&host, &key, Some(&screen));
+                *sent.borrow_mut() = screen;
+            }
+        })
+    };
+    let watch = feed.watch(changed, cx);
+    Some(Watched {
+        feed,
+        _watch: watch,
+    })
 }
 
 /// A leaf of a saved layout: a widget, as `{"info": {"panel": ...}}`.
@@ -385,7 +495,7 @@ fn build(leaf: &Value, window: &mut Window, cx: &mut App) -> Entry {
     let context =
         PanelBuildContext::new(WeakEntity::<DockArea>::new_invalid(), &state, &state.info);
     match PanelRegistry::build_panel(&state.panel_name, context, window, cx) {
-        Some(panel) => Entry::Panel(panel),
+        Some(panel) => Entry::Panel(panel, None),
         None => {
             logbook::note(&format!(
                 "layout: no widget called \"{}\"; kept as saved",
@@ -552,7 +662,9 @@ struct PanelSlot {
 
 impl NativeComponent for PanelSlot {
     fn render(&mut self, _: &mut Window, cx: &mut App) -> Option<AnyElement> {
-        let panel = self.book.borrow().panel(self.key.as_deref()?)?;
+        // A widget drawn by an NSH screen is the shell's to draw, never
+        // GPUI Kit's here.
+        let panel = self.book.borrow().placed(self.key.as_deref()?)?;
         // GPUI Kit's tab groups pad a widget's top the same way.
         Some(
             kit_text(panel.view(), cx)
@@ -572,7 +684,7 @@ impl NativeComponent for PanelSlot {
             self.focus = self
                 .key
                 .as_deref()
-                .and_then(|key| self.book.borrow().panel(key))
+                .and_then(|key| self.book.borrow().placed(key))
                 .map(|panel| panel.focus_handle(cx));
         }
     }
@@ -695,6 +807,49 @@ mod tests {
                 "{template:?}"
             );
         }
+    }
+
+    #[::core::prelude::v1::test]
+    fn widgets_drawn_by_nsh_screens_keep_their_saved_state_through_keys() {
+        use crate::widgets::WidgetKind as W;
+        let kinds = [
+            W::Positions,
+            W::Orders,
+            W::PnlDashboard,
+            W::Safety,
+            W::News,
+            W::Calculator,
+            W::Pomodoro,
+        ];
+        let saved = layouts::tabs_state(&kinds, LinkColour::Green);
+        let mut value = serde_json::to_value(&saved).unwrap();
+        let mut book = Book::default();
+        let mut originals = HashMap::new();
+        replace_leaves(&mut value, &mut |leaf| {
+            let key = book.insert(Entry::Unknown(leaf.clone()));
+            originals.insert(key.clone(), leaf.clone());
+            keyed_leaf(&key)
+        });
+        let keyed: nsh_base::dock::DockAreaState =
+            serde_json::from_value(value).expect("NSH reads the keyed layout");
+        let mut back = serde_json::to_value(&keyed).unwrap();
+        replace_leaves(&mut back, &mut |leaf| {
+            originals[&leaf_key(leaf).expect("a keyed leaf")].clone()
+        });
+        let back: DockAreaState = serde_json::from_value(back).expect("GPUI Kit reads it");
+        assert_eq!(
+            layouts::panel_names(&back),
+            kinds.map(|k| k.panel_name().to_owned())
+        );
+        // Each widget's own saved state (its link colour, its settings)
+        // comes back as it was saved.
+        assert_eq!(
+            serde_json::to_value(&back).unwrap(),
+            serde_json::to_value(&saved).unwrap()
+        );
+        // None of them is drawn as a native component: a book of widgets
+        // NSH screens draw places none.
+        assert!(book.screen_keys().is_empty());
     }
 
     #[::core::prelude::v1::test]

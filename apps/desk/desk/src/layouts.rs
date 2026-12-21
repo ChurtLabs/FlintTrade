@@ -308,6 +308,13 @@ pub fn single_widget_state(kind: WidgetKind, link: LinkColour) -> DockAreaState 
     dock(node_state(&pane(1.0, &[kind]), 0, NOMINAL, link))
 }
 
+/// A dock holding `kinds` in one tab group, for the tests.
+#[cfg(test)]
+#[must_use]
+pub fn tabs_state(kinds: &[WidgetKind], link: LinkColour) -> DockAreaState {
+    dock(node_state(&pane(1.0, kinds), 0, NOMINAL, link))
+}
+
 /// The widgets' panel names in a saved dock, in order.
 #[must_use]
 pub fn panel_names(state: &DockAreaState) -> Vec<String> {

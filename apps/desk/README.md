@@ -1016,7 +1016,7 @@ its link colour and its own settings in the saved layout.
   whether breaks and focus start by themselves, with a button back to the
   usual times. When a period ends it plays the timer sound, unless
   Settings > Sounds is off. The timer runs on a steady clock, not the wall
-  clock; its rules are a pure state machine in `desk/src/pomodoro.rs`
+  clock; its rules are a pure state machine in `core/src/pomodoro.rs`
   tested on a clock the tests set. The settings are saved with the layout.
 - **Calculator.** A display over a pad (digits, the point, + − × ÷, %,
   back, C and =) that also takes the keyboard while it has focus (digits,
@@ -1175,7 +1175,7 @@ Cargo.toml          the desk's own workspace and lock, outside the root workspac
 rust-toolchain.toml Rust 1.100.1, as at the root
 core/               flinttrade-desk-core: the desk's logic with no UI toolkit (engine link, live prices, order gate, PIN lock, the widgets' view models, the test-only market, sounds, tray, settings files); see core/README.md
 ui/                 flinttrade-ui: reusable widgets (chart, option chain, line and bar plots, chip, Buy and Sell buttons), no app state
-screens/            flinttrade-screens: NSH screens the desk shows (the option chain's table, and the main window's shell with --nsh-shell), drawn by NSH 0.10.1
+screens/            flinttrade-screens: NSH screens the desk shows (the option chain's table, the tracking and utility widgets, and the main window's shell with --nsh-shell), drawn by NSH 0.10.1
 desk/               flinttrade-desk: the app (window, top bar, dock, layouts, widgets, hotkeys, notices) and the GPUI glue over the core
 ```
 
@@ -1229,9 +1229,18 @@ tries the first part: the main window's frame, its layout bar and its dock
 are NSH's, drawn by one NSH view (`flinttrade-screens`' `shell`) inside the
 window, and everything else is as before:
 
-- **The widgets are today's GPUI Kit widgets**, each placed in NSH's dock as
-  a native component, so they draw, take clicks, keys and typing, open their
-  menus and keep their state as before. The tab titles (with the link
+- **The tracking and utility widgets are NSH screens**: positions,
+  orders, the P&L dashboard, safety, news, the calculator and the pomodoro
+  (`flinttrade-screens`' `tracking`). The shell draws each in its place in
+  the dock; the widget's panel keeps its state, its saved state, its title
+  and its menu, sends the screen what to show each time it changes, and
+  takes the screen's presses back (`desk/src/screen_host.rs`). Without
+  `--nsh-shell` the same screens draw inside the GPUI Kit widgets, each on
+  an NSH surface of its own, as the option chain's table does, so both
+  shells show the same screens and there is one copy of each.
+- **The other widgets are today's GPUI Kit widgets**, each placed in NSH's
+  dock as a native component, so they draw, take clicks, keys and typing,
+  open their menus and keep their state as before. The tab titles (with the link
   colour's dot), each group's **···** menu (link colour and Close), the top
   bar and the Layouts and Widgets menus are GPUI Kit's too, placed by the
   shell.
@@ -1308,8 +1317,15 @@ screen run headless (it shows the strikes, figures and headings it is sent,
 and a click on a price posts that row and option to the desk), the main
 window's NSH shell run headless (the layouts, a tab per widget it is sent,
 the Practice band only in Practice, a layout tab and a closed tab reported
-to the desk, a widget the desk adds, and the picker in place of an empty
-dock), every saved ready-made layout turned into the shell's keys and back
+to the desk, a widget the desk adds, the picker in place of an empty
+dock, and a widget sent as a screen drawn in its place, its press posted
+with its key), the tracking and utility widgets' NSH screens run headless
+(a board's heading, columns, rows and empty states; the safety cards and
+the kill switch asking the desk, which shows only what the desk says
+back; the news topics and filter; the calculator's keys and the desk's
+sum; the pomodoro's buttons, settings and clock), every saved ready-made
+layout, and a layout of every widget an NSH screen draws, turned into the
+shell's keys and back
 widget for widget, every NSH
 crate pinned at 0.10.1 in the lock, the table the desk sends holding every
 strike and figure of its chain, the test market's determinism for a

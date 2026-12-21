@@ -330,7 +330,12 @@ impl Workspace {
             Post::AddLayout => self.add_layout(window, cx),
             Post::Removed(key) => {
                 if let Shell::Nsh(shell) = &mut self.shell {
-                    shell.removed(&key);
+                    shell.removed(&key, cx);
+                }
+            }
+            Post::Act(act) => {
+                if let Shell::Nsh(shell) = &mut self.shell {
+                    shell.act(act, window, cx);
                 }
             }
         }
