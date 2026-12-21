@@ -316,7 +316,7 @@ fn iv_text(iv: Iv) -> String {
     match iv {
         Iv::Value(v) => en_in::percent(decimal(v * 100.0), 2),
         Iv::None(why) => format!("{}: {}", desk::NO_IV, no_iv(why)),
-        Iv::NoForward => format!("{}: {}", desk::NO_IV, desk::NOT_AVAILABLE),
+        Iv::NoForward | Iv::NotSent => format!("{}: {}", desk::NO_IV, desk::NOT_AVAILABLE),
     }
 }
 

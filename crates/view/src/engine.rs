@@ -123,7 +123,10 @@ pub mod route {
     /// future, its nearest option expiry's calls and puts), by FlintTrade's
     /// ids. The same session as [`PRICE_STREAM`]. See [`price_instruments`].
     pub const PRICE_INSTRUMENTS: &str = "/api/v1/prices/instruments";
-    /// The most instruments one [`PRICE_STREAM`] asks for.
+    /// The most instruments one [`PRICE_STREAM`] asks for, whatever their
+    /// detail. It is below the fewest keys one Upstox connection holds in
+    /// any one mode while more than one mode is in use (1500 in `full`),
+    /// so one stream alone never breaks the broker's per-mode limits.
     pub const PRICE_STREAM_MOST: usize = 500;
     /// Each broker account's sign-in state and the counts over them, as
     /// the Accounts screen read it. Needs a session.
@@ -305,6 +308,37 @@ pub mod route {
             list.join(","),
             query_text(detail)
         )
+    }
+
+    /// [`PRICE_STREAM`] with each instrument at its own detail: every one
+    /// of `instruments` at `last`, those of `greeks` (the option chain's
+    /// strikes) raised to `greeks` and those of `depth` (what a depth
+    /// widget shows) to `depth`. `greeks` and `depth` name instruments of
+    /// `instruments`; an empty list is left out of the query.
+    #[must_use]
+    pub fn price_stream_detailed(
+        adapter: &str,
+        account: &str,
+        instruments: &[&str],
+        greeks: &[&str],
+        depth: &[&str],
+    ) -> String {
+        let list = |ids: &[&str]| -> String {
+            ids.iter()
+                .map(|id| query_text(id))
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        let mut path = price_stream(adapter, account, instruments, "last");
+        for (name, ids) in [("greeks", greeks), ("depth", depth)] {
+            if !ids.is_empty() {
+                path.push('&');
+                path.push_str(name);
+                path.push('=');
+                path.push_str(&list(ids));
+            }
+        }
+        path
     }
 
     /// [`PRICE_INSTRUMENTS`] for one broker account and one index by its

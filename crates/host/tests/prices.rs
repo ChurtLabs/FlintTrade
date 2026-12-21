@@ -287,6 +287,20 @@ async fn open(
         .await
 }
 
+/// Opens a stream with each instrument at its own detail.
+async fn open_detailed(
+    rig: &Rig,
+    instruments: &[&str],
+    greeks: &[&str],
+    depth: &[&str],
+) -> Response<Body> {
+    let path = route::price_stream_detailed("upstox", "main", instruments, greeks, depth);
+    let (path, query) = path.split_once('?').expect("query");
+    rig.service
+        .handle(&Method::GET, path, Some(query), &headers(Some(DESK)))
+        .await
+}
+
 /// Reads a stream until `done` holds for the events read so far, or two
 /// seconds pass. Gives the events and the raw text.
 async fn read_until(
@@ -471,6 +485,43 @@ async fn desks_share_one_connection_holding_the_union() {
     assert!(rig.connector.last().2.lock().expect("wire").closed);
     assert_eq!(hub.status(), None);
     assert!(hub.wanted().is_empty());
+}
+
+#[tokio::test]
+async fn one_stream_holds_each_instrument_at_its_own_detail() {
+    let rig = rig();
+    // The desk's one stream: the index and the future at last, two chain
+    // strikes with their Greeks, and the depth widget's call in full.
+    let mut desk = Stream::new(
+        open_detailed(
+            &rig,
+            &["NSE_INDEX:Nifty 50", "NFO:49229", "NFO:50112", "NFO:50113"],
+            &["NFO:50112", "NFO:50113"],
+            &["NFO:50112"],
+        )
+        .await,
+    );
+    desk.status(FeedState::Connecting, None).await;
+    rig.connector.connect();
+    desk.status(FeedState::Connected, None).await;
+    assert_eq!(rig.connector.opens(), 1);
+    assert_eq!(
+        rig.connector.held(),
+        BTreeMap::from([
+            ("NSE_FO|49229".to_owned(), Mode::Ltpc),
+            ("NSE_FO|50112".to_owned(), Mode::Full),
+            ("NSE_FO|50113".to_owned(), Mode::OptionGreeks),
+            ("NSE_INDEX|Nifty 50".to_owned(), Mode::Ltpc),
+        ])
+    );
+
+    // A raised instrument that is not among the instruments is refused,
+    // and opens nothing more.
+    let stray = open_detailed(&rig, &["NFO:49229"], &["NFO:1"], &[]).await;
+    assert_eq!(stray.status(), StatusCode::BAD_REQUEST);
+    let body = stray.into_body().collect().await.expect("body").to_bytes();
+    assert_eq!(&body[..], br#"{"error":"price_stream_invalid"}"#);
+    assert_eq!(rig.connector.opens(), 1);
 }
 
 #[tokio::test]

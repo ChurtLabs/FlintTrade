@@ -1,4 +1,5 @@
-//! Live prices from the engine, for the chart and the watchlists.
+//! Live prices from the engine, for the chart, the watchlists, the option
+//! chain, the open interest widget and the depth widget.
 //!
 //! The engine host runs the broker's market data feed itself (Upstox's
 //! official SDK, with the account's access token, which never leaves the
@@ -13,8 +14,11 @@
 //! instruments by FlintTrade's ids (`GET /api/v1/prices/instruments`),
 //! and opens the stream over the desk's engine link
 //! ([`crate::engine::stream`]) for the NIFTY index, the nearest NIFTY
-//! future and the instruments the watchlists, the link colours and the
-//! charts show ([`desk_shows`]).
+//! future and the instruments the watchlists, the link colours, the
+//! charts, the option chains, the open interest widgets and the depth
+//! widgets show ([`desk_shows`]), each at its detail: the chains' and the
+//! open interest widgets' strikes with their Greeks and open interest, the
+//! depth widgets' instruments with five levels, the rest at the last price.
 //! The quotes land on the UI thread in [`crate::market::Market::live`]
 //! ([`prices::LivePrices`]).
 //!
@@ -24,16 +28,17 @@
 //! credential: the only secret on the stream is the desk's own engine
 //! session, sent as on every other read.
 
+pub mod baseline;
 pub mod book;
 pub mod prices;
 pub mod source;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc;
 use std::time::Duration;
 
 use flinttrade_core::ist::IstDateTime;
-use flinttrade_feed::model::InstrumentId;
+use flinttrade_feed::model::{Detail, InstrumentId};
 use flinttrade_store::notices::Category;
 use flinttrade_view::engine::{PriceEvent, PriceInstruments, VaultAccount, VaultAccounts};
 use flinttrade_view::words::prices as w;
@@ -56,7 +61,7 @@ use crate::{
 use book::Shown;
 use prices::LivePrices;
 use source::{
-    Account, Accounts, Control, DETAIL, Ended, EngineFailure, EngineSide, Event, Incoming, Pilot,
+    Account, Accounts, Control, Ended, EngineFailure, EngineSide, Event, Incoming, Pilot,
     PriceStream, Stage, Wake,
 };
 
@@ -220,8 +225,13 @@ impl LiveFeed {
             let _ = running.control.send(Control::Stop);
             logbook::note("prices: stopped");
         }
+        // The day's first open interest figures are kept in memory, so a
+        // lock or a pause does not restart the count of the change in open
+        // interest; everything else is cleared.
         self.market.update(cx, |m, cx| {
+            let baselines = m.live.take_oi_baselines();
             m.live = LivePrices::default();
+            m.live.restore_oi_baselines(baselines);
             cx.notify();
         });
         cx.notify();
@@ -263,17 +273,30 @@ impl LiveFeed {
 }
 
 /// The instruments the desk shows: the future, the `watched` watchlist
-/// symbols, what each link colour follows and what each chart shows, so a
-/// chart that is not linked gets its own pick's prices too. The charts'
-/// instruments are noted apart as well: they are streamed first.
+/// symbols, what each link colour follows, what each chart shows (so a
+/// chart that is not linked gets its own pick's prices too), the calls and
+/// puts the option chains and the open interest widgets show and what each
+/// depth widget shows. The
+/// charts', the depth widgets' and the chains' instruments are noted apart
+/// as well: they are streamed first, the depth widgets' with five levels
+/// and the chains' with their Greeks.
 #[must_use]
 pub fn desk_shows(watched: impl IntoIterator<Item = Instrument>, links: &LinkBus) -> Shown {
     let charts: BTreeSet<Instrument> = links.charted.all().collect();
+    let depth = links.depths.all();
+    let greeks = links.chains.all();
     let mut all = BTreeSet::from([Instrument::Future]);
     all.extend(watched);
     all.extend(links.links.all());
     all.extend(charts.iter().copied());
-    Shown { charts, all }
+    all.extend(depth.iter().copied());
+    all.extend(greeks.iter().copied());
+    Shown {
+        charts,
+        depth,
+        greeks,
+        all,
+    }
 }
 
 /// The notice when the prices move from `before` to `stage`, if one is due.
@@ -431,21 +454,72 @@ impl EngineSide for EngineReads {
     fn open(
         &mut self,
         account: &Account,
-        instruments: &BTreeSet<InstrumentId>,
+        instruments: &BTreeMap<InstrumentId, Detail>,
     ) -> Result<EngineStream, EngineFailure> {
         let Reader {
             client, session, ..
         } = &self.reader;
-        let ids: Vec<String> = instruments.iter().map(ToString::to_string).collect();
-        let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+        let lists = StreamLists::of(instruments);
         match client
-            .price_stream(session, &account.adapter, &account.account, &ids, DETAIL)
+            .price_stream(
+                session,
+                &account.adapter,
+                &account.account,
+                &lists.all(),
+                &lists.greeks(),
+                &lists.depth(),
+            )
             .map_err(|e| link_failure(&e))?
         {
             BrokerRead::Read(events) => Ok(EngineStream { events }),
             BrokerRead::NotAllowed => Err(EngineFailure::NotAllowed),
             BrokerRead::Unavailable => Err(EngineFailure::Unavailable),
         }
+    }
+}
+
+/// The instruments of one stream as the engine's query names them: every
+/// one, and those raised to the Greeks or to five levels.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StreamLists {
+    all: Vec<String>,
+    greeks: Vec<String>,
+    depth: Vec<String>,
+}
+
+impl StreamLists {
+    /// The lists for `instruments`, each at its detail.
+    #[must_use]
+    pub fn of(instruments: &BTreeMap<InstrumentId, Detail>) -> Self {
+        let mut lists = Self::default();
+        for (id, detail) in instruments {
+            let id = id.to_string();
+            match detail {
+                Detail::Last => {}
+                Detail::Greeks => lists.greeks.push(id.clone()),
+                Detail::Depth => lists.depth.push(id.clone()),
+            }
+            lists.all.push(id);
+        }
+        lists
+    }
+
+    /// Every instrument.
+    #[must_use]
+    pub fn all(&self) -> Vec<&str> {
+        self.all.iter().map(String::as_str).collect()
+    }
+
+    /// Those wanted with their Greeks.
+    #[must_use]
+    pub fn greeks(&self) -> Vec<&str> {
+        self.greeks.iter().map(String::as_str).collect()
+    }
+
+    /// Those wanted with five levels.
+    #[must_use]
+    pub fn depth(&self) -> Vec<&str> {
+        self.depth.iter().map(String::as_str).collect()
     }
 }
 
