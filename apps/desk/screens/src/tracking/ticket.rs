@@ -442,7 +442,7 @@ pub(super) fn draw(key: String, form: Memo<TicketForm>) -> AnyElement {
         let key = key.clone();
         button()
             .test_id(id)
-            .accessibility_label(move || Some(SharedString::from(shown.with(|t| name(t)))))
+            .accessibility_label(move || Some(SharedString::from(shown.with(name))))
             .rounded_sm()
             .w(px(28.0))
             .h(px(28.0))
