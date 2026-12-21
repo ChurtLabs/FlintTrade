@@ -867,6 +867,131 @@ pub fn leg_for(
     }
 }
 
+/// The table's number columns on one side, from the strike outwards, with
+/// the Greeks when they are shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Column {
+    /// The last price, which a press adds to the basket.
+    Ltp,
+    /// The change on the day, in percent.
+    Change,
+    /// The best bid.
+    Bid,
+    /// The best ask.
+    Ask,
+    /// Implied volatility.
+    Iv,
+    /// A Greek.
+    Greek(Greek),
+    /// The price above the intrinsic value.
+    TimeValue,
+    /// The value at the forward.
+    Intrinsic,
+    /// Volume today.
+    Volume,
+    /// Open interest.
+    Oi,
+    /// Its change since the open, or a dash where the feed sent none.
+    OiChange,
+}
+
+impl Column {
+    /// Its heading.
+    #[must_use]
+    pub const fn heading(self) -> &'static str {
+        match self {
+            Self::Ltp => glossary::LTP,
+            Self::Change => desk::CHANGE_PCT,
+            Self::Bid => desk::BID,
+            Self::Ask => desk::ASK,
+            Self::Volume => desk::VOLUME,
+            Self::Iv => glossary::IV,
+            Self::Greek(g) => g.name(),
+            Self::TimeValue => desk::TIME_VALUE,
+            Self::Intrinsic => desk::INTRINSIC,
+            Self::Oi => glossary::OI,
+            Self::OiChange => desk::OI_CHANGE,
+        }
+    }
+}
+
+/// The table's columns on one side, from the strike outwards: the Greeks
+/// between IV and the time value when `greeks`.
+#[must_use]
+pub fn columns(greeks: bool) -> Vec<Column> {
+    let mut out = vec![
+        Column::Ltp,
+        Column::Change,
+        Column::Bid,
+        Column::Ask,
+        Column::Iv,
+    ];
+    if greeks {
+        out.extend(Greek::ALL.map(Column::Greek));
+    }
+    out.extend([
+        Column::TimeValue,
+        Column::Intrinsic,
+        Column::Volume,
+        Column::Oi,
+        Column::OiChange,
+    ]);
+    out
+}
+
+impl SideCell {
+    /// Its figure in `column`, open interest counted in `unit`.
+    #[must_use]
+    pub fn cell_text(&self, column: Column, unit: OiUnit) -> String {
+        match column {
+            Column::Ltp => self.ltp_text(),
+            Column::Change => self.change_text(),
+            Column::Bid => self.bid_text(),
+            Column::Ask => self.ask_text(),
+            Column::Volume => self.volume_text(),
+            Column::Iv => self.iv_text(),
+            Column::Greek(g) => self.greek_text(g),
+            Column::TimeValue => self.time_value_text(),
+            Column::Intrinsic => self.intrinsic_text(),
+            Column::Oi => self.oi_text(unit),
+            Column::OiChange => self.oi_change_text(unit),
+        }
+    }
+
+    /// Whether its figure in `column` rose (`Some(true)`) or fell: only the
+    /// change on the day is coloured.
+    #[must_use]
+    pub fn rose(&self, column: Column) -> Option<bool> {
+        match (column, self.change_pct) {
+            (Column::Change, Some(c)) => Some(!c.is_sign_negative()),
+            _ => None,
+        }
+    }
+}
+
+/// The labels under the smile: about six strikes, by their place.
+#[must_use]
+pub fn smile_labels(strikes: &[f64]) -> Vec<(f64, String)> {
+    let every = (strikes.len() / 6).max(1);
+    #[allow(clippy::cast_precision_loss)]
+    strikes
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| i % every == 0)
+        .map(|(i, s)| (i as f64, en_in::number(decimal(*s), 0)))
+        .collect()
+}
+
+/// A heatmap column's heading: `CE Delta`.
+#[must_use]
+pub fn heat_heading((kind, greek): (OptionKind, Greek)) -> String {
+    format!(
+        "{} {}",
+        flinttrade_view::words::option_kind(kind),
+        greek.name()
+    )
+}
+
 /// The expiry's place in the list, in words: `15 Dec 2026` for the one that
 /// trades and the same for the others.
 #[must_use]
@@ -885,6 +1010,56 @@ mod tests {
             5,
             Date::from_calendar_date(2026, Month::December, 14).expect("date"),
         )
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_table_shows_greeks_on_request_and_words_every_column() {
+        let plain = columns(false);
+        assert_eq!(plain.first(), Some(&Column::Ltp));
+        assert_eq!(plain.last(), Some(&Column::OiChange));
+        assert!(!plain.iter().any(|c| matches!(c, Column::Greek(_))));
+        let greeks = columns(true);
+        assert_eq!(greeks.len(), plain.len() + 4);
+        let headings: Vec<&str> = greeks.iter().map(|c| c.heading()).collect();
+        assert!(headings.contains(&"Gamma") && headings.contains(&"Intrinsic"));
+        let feed = feed();
+        let view = build(&feed, feed.expiry, 3);
+        let call = view.rows[0].call;
+        assert_eq!(call.cell_text(Column::Ltp, OiUnit::Lots), call.ltp_text());
+        assert_eq!(
+            call.cell_text(Column::OiChange, OiUnit::Quantity),
+            call.oi_change_text(OiUnit::Quantity)
+        );
+        assert_eq!(call.rose(Column::Ltp), None);
+        assert_eq!(
+            call.rose(Column::Change),
+            call.change_pct.map(|c| !c.is_sign_negative())
+        );
+        // No open interest at the open to count from: a dash, never a 0.
+        let mut live = call;
+        live.oi_change = None;
+        assert_eq!(
+            live.cell_text(Column::OiChange, OiUnit::Lots),
+            desk::NO_VALUE
+        );
+        assert_eq!(
+            heat_heading(HEAT_COLUMNS[5]),
+            format!(
+                "{} Gamma",
+                flinttrade_view::words::option_kind(OptionKind::Put)
+            )
+        );
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_smile_is_labelled_at_about_six_strikes() {
+        let strikes: Vec<f64> = (0..21).map(|i| 23_500.0 + 50.0 * f64::from(i)).collect();
+        let labels = smile_labels(&strikes);
+        assert_eq!(labels.len(), 7);
+        assert_eq!(labels[0], (0.0, "23,500".to_owned()));
+        assert_eq!(labels[1], (3.0, "23,650".to_owned()));
+        assert!(smile_labels(&[]).is_empty());
+        assert_eq!(smile_labels(&[24_000.0]).len(), 1);
     }
 
     #[::core::prelude::v1::test]

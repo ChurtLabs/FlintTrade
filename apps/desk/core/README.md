@@ -36,9 +36,12 @@ one reaches it through any dependency, on any platform or feature.
   readout, which the NSH chart screens are drawn from.
 - `plot_scale.rs`: the small plots' scaling (round ticks, spans, slots),
   which the GPUI Kit plots and the NSH screens' plots share.
+- `chain_view.rs` also holds the option chain's table columns and their
+  words, the smile's strike labels and the heatmap's headings, which the
+  NSH chain screen is worded from.
 - `candles.rs`, `chain_rows.rs`, `contrast.rs`: the chart's candles, the
-  chain table's rows and text colour by contrast, which `flinttrade-ui`
-  re-exports for its widgets.
+  chain's rows as the analytics and the test market make them, and text
+  colour by contrast.
 - `studio/`: the connection to Unsloth Studio (`net`) and its streams
   (`stream`).
 - `sound.rs`, `tray.rs`, `logbook.rs`, `clock.rs`: the alert sounds, the
