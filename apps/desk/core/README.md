@@ -22,8 +22,8 @@ one reaches it through any dependency, on any platform or feature.
 - The widgets' view models (`chain_view`, `oi_view`, `straddle_view`,
   `depth_view`, `payoff_view`, `strategy_view`, `heatmap_view`,
   `watch_view`, `scan_view`, `news_view`, `orders_view`, `safety_view`,
-  `practice_sheet`), the calculator's keys (`calc_pad`), the pomodoro
-  timer's rules (`pomodoro`) and the market model they read
+  `ticket_view`, `practice_sheet`), the calculator's keys (`calc_pad`),
+  the pomodoro timer's rules (`pomodoro`) and the market model they read
   (`market`, `quotes`, `analytics`, `oi_book`, `depth`, `pnl_words`).
 - `feed.rs`: the tick simulator. Test data only: nothing in the shipped
   desk builds a `Feed`.

@@ -7,9 +7,10 @@
 //! ([`basket`]) and the straddle ([`straddle`]), with their small plots
 //! ([`plot`]) and the parts they share ([`options`]); the candle chart
 //! ([`candles`]), the Scalper ([`scalper`]), the option chain
-//! ([`chain`]), the Assistant ([`assistant`]), and pages of blocks
-//! ([`page`]): the automation and video widgets, the placeholder for a
-//! widget this desk does not know, and the desk's windows.
+//! ([`chain`]), the Assistant ([`assistant`]), the order ticket
+//! ([`ticket`]), and pages of blocks ([`page`]): the automation and video
+//! widgets, the placeholder for a widget this desk does not know, and the
+//! desk's windows.
 //!
 //! The host keeps each widget's state and works out what it shows, worded
 //! and formatted, as a [`Screen`]; it sends it in event [`SCREEN_EVENT`]
@@ -18,14 +19,17 @@
 //! buttons, a watchlist's menus and rows, a heatmap's tiles, an options
 //! widget's views, steppers and basket legs, what the pointer does on a
 //! chart, the Scalper's orders, strikes and lots, the chain's controls and
-//! a press on one of its prices, the Assistant's Send, Stop and New chat)
-//! posts an [`Act`] as
+//! a press on one of its prices, the Assistant's Send, Stop and New chat,
+//! the order ticket's pick, side, lots, Live limit and Send) posts an
+//! [`Act`] as
 //! [`ACT_POST`], with the widget's key. The screens keep nothing of their
 //! own but what the host sent last, so a widget keeps its state wherever
 //! it is drawn. Nothing here places an order: the safety screen's kill
 //! switch only asks the host to turn the desk's switch, and the basket's
-//! Place basket and the Scalper's Buy and Sell (and its hotkeys) only ask
-//! the host to hand their orders to the order gate, which decides.
+//! Place basket, the Scalper's Buy and Sell (and its hotkeys) and the order
+//! ticket's Send only ask the host to hand their orders to the order gate,
+//! which decides. The order ticket shows Live locked and posts no Send in
+//! Live, whatever the host sent.
 //!
 //! A screen is shown two ways:
 //!
@@ -52,6 +56,7 @@ pub mod pomodoro;
 pub mod safety;
 pub mod scalper;
 pub mod straddle;
+pub mod ticket;
 pub mod watchlists;
 
 use nsh_base::{button, switch, theme};
@@ -79,6 +84,7 @@ pub use pomodoro::Pomodoro;
 pub use safety::Safety;
 pub use scalper::Scalper;
 pub use straddle::Straddle;
+pub use ticket::{TicketAction, TicketForm};
 pub use watchlists::Watchlists;
 
 /// The event that carries a [`Shown`] from the host.
@@ -148,6 +154,8 @@ pub enum Screen {
     Chain(Box<Chain>),
     /// The Assistant.
     Assistant(Box<Assistant>),
+    /// The order ticket.
+    Ticket(Box<TicketForm>),
     /// A page of blocks: the automation and video widgets, the placeholder
     /// for a widget this desk does not know, and the desk's windows.
     Page(Box<Page>),
@@ -174,6 +182,7 @@ enum Kind {
     Scalper,
     Chain,
     Assistant,
+    Ticket,
     Page,
 }
 
@@ -198,6 +207,7 @@ impl Screen {
             Self::Scalper(_) => Kind::Scalper,
             Self::Chain(_) => Kind::Chain,
             Self::Assistant(_) => Kind::Assistant,
+            Self::Ticket(_) => Kind::Ticket,
             Self::Page(_) => Kind::Page,
         }
     }
@@ -418,6 +428,13 @@ pub enum Action {
     Stop,
     /// Assistant: forget the conversation.
     NewChat,
+    /// Order ticket: what the user did on it. Only a request: the host
+    /// decides, and Send goes to its order gate. The ticket posts no Send
+    /// in Live.
+    Ticket {
+        /// What the user did.
+        ticket: TicketAction,
+    },
     /// A page: a button, a tab or a cell that presses, by its id.
     Press {
         /// The id.
@@ -671,6 +688,13 @@ pub fn draw(key: String, screen: Memo<Option<Screen>>) -> AnyElement {
                 computed(move || match screen.with(Clone::clone) {
                     Some(Screen::Assistant(a)) => *a,
                     _ => Assistant::default(),
+                }),
+            ),
+            Some(Kind::Ticket) => ticket::draw(
+                key,
+                computed(move || match screen.with(Clone::clone) {
+                    Some(Screen::Ticket(t)) => *t,
+                    _ => TicketForm::default(),
                 }),
             ),
             Some(Kind::Page) => page::draw(

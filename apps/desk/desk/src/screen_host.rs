@@ -2,9 +2,9 @@
 //! the positions, orders, P&L dashboard, safety, news, calculator,
 //! pomodoro, watchlists and heatmap widgets, the options widgets
 //! (payoff, strategy builder, depth, open interest, basket, straddle), the
-//! chart widget, the Scalper, the option chain, the Assistant, the
-//! automation and video widgets and the placeholder for a widget this desk
-//! does not know: every widget.
+//! chart widget, the Scalper, the option chain, the Assistant, the order
+//! ticket, the automation and video widgets and the placeholder for a
+//! widget this desk does not know: every widget.
 //!
 //! Each stays a GPUI Kit dock panel, which keeps the widget's state, its
 //! saved state, its title and its tab menu, and works out what the screen
@@ -179,7 +179,7 @@ pub fn feed(panel: &Arc<dyn BasePanelView>) -> Option<Rc<dyn Feed>> {
     use crate::panels::{
         assistant, automation, basket, calculator, chain, chart, coming, depth, heatmap, news,
         open_interest, orders, payoff, pnl, pomodoro, positions, safety, scalper, straddle,
-        strategy, video, watchlists,
+        strategy, ticket, video, watchlists,
     };
     let view = panel.view();
     let view = match view.downcast::<positions::PositionsPanel>() {
@@ -255,6 +255,10 @@ pub fn feed(panel: &Arc<dyn BasePanelView>) -> Option<Rc<dyn Feed>> {
         Err(view) => view,
     };
     let view = match view.downcast::<assistant::AssistantPanel>() {
+        Ok(e) => return Some(Rc::new(e)),
+        Err(view) => view,
+    };
+    let view = match view.downcast::<ticket::TicketPanel>() {
         Ok(e) => return Some(Rc::new(e)),
         Err(view) => view,
     };

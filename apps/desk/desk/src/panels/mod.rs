@@ -21,6 +21,7 @@ pub mod safety;
 pub mod scalper;
 pub mod straddle;
 pub mod strategy;
+pub mod ticket;
 pub mod video;
 pub mod watchlists;
 
@@ -71,7 +72,8 @@ pub struct WidgetHandles {
     pub assistant: Entity<crate::studio::chat::Conversation>,
 }
 
-/// The option chain, open interest, straddle, depth, positions, orders,
+/// The option chain, open interest, straddle, depth, order ticket,
+/// positions, orders,
 /// watchlists, news, heatmap, assistant, pomodoro, calculator, video,
 /// safety, automation, basket, payoff, strategy builder or P&L dashboard
 /// widget, restored from `saved` or new on `link`; `None` for any other
@@ -105,6 +107,9 @@ pub fn built_widget(
         WidgetKind::Depth => panel_handle(cx.new(|cx| {
             depth::DepthPanel::new(h.market, h.appearance, h.links, h.save, saved, link, cx)
         })),
+        WidgetKind::OrderTicket => {
+            panel_handle(cx.new(|cx| ticket::TicketPanel::new(&h, saved, link, cx)))
+        }
         WidgetKind::Positions => {
             panel_handle(cx.new(|cx| positions::PositionsPanel::new(&h, saved, link, cx)))
         }

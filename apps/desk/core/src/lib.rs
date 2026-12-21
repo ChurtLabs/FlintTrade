@@ -14,7 +14,8 @@
 //! - [`practice_order`]: a Practice order as the engine's place route
 //!   reads it.
 //! - [`pin`]: FlintTrade's PIN lock, read from the workspace.
-//! - The widgets' view models (`*_view`), the market model they read
+//! - The widgets' view models (`*_view`, the order ticket's
+//!   [`ticket_view`] among them), the market model they read
 //!   ([`market`], [`feed`], [`quotes`], [`analytics`], [`oi_book`],
 //!   [`depth`]), the basket, the watchlists and the settings files.
 //! - [`studio`]: the connection to Unsloth Studio and its streams.
@@ -63,6 +64,7 @@ pub mod sound;
 pub mod straddle_view;
 pub mod strategy_view;
 pub mod studio;
+pub mod ticket_view;
 pub mod tray;
 pub mod watch_view;
 pub mod watchlist;
