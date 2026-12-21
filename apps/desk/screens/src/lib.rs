@@ -9,14 +9,18 @@
 //!
 //! The host and a screen talk over NSH's host channel, in JSON:
 //!
-//! - the host sends an event ([`chain::CHAIN_EVENT`]) with what to draw;
-//! - the screen posts a message ([`chain::PICK_POST`]) when the user
-//!   presses something the host acts on.
+//! - the host sends an event ([`chain::CHAIN_EVENT`],
+//!   [`ticket::TICKET_EVENT`]) with what to draw;
+//! - the screen posts a message ([`chain::PICK_POST`],
+//!   [`ticket::TICKET_POST`]) when the user presses something the host
+//!   acts on.
 //!
 //! The screen keeps nothing between surfaces: each surface has its own
 //! copy of what the host sent last.
 
 pub mod chain;
 pub mod theme;
+pub mod ticket;
 
 pub use chain::OptionChain;
+pub use ticket::OrderTicket;
