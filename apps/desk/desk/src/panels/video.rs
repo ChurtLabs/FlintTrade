@@ -145,7 +145,7 @@ pub fn page(videos: &[Video], refused: Option<AddRefused>, emptied: u64) -> Page
             Table {
                 columns: vec![
                     numbers,
-                    crate::page::column("", 76.0, false),
+                    crate::page::column("", 124.0, false),
                     crate::page::column("", 84.0, false),
                 ],
                 rows,
