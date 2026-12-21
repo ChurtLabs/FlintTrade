@@ -17,6 +17,8 @@
 //! copy of what the host sent last.
 
 pub mod chain;
+pub mod shell;
 pub mod theme;
 
 pub use chain::OptionChain;
+pub use shell::DeskShell;

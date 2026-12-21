@@ -1810,6 +1810,8 @@ dependencies = [
  "fontdb 0.23.0",
  "gpui-kit",
  "log",
+ "nsh-base",
+ "nsh-engine",
  "nsh-platform-gpui",
  "rust_decimal",
  "serde",

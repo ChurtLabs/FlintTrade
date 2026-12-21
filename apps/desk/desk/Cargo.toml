@@ -19,6 +19,10 @@ flinttrade-ui = { workspace = true }
 flinttrade-view = { workspace = true }
 gpui-kit = { workspace = true }
 log = { workspace = true }
+# The main window's shell on NSH (`--nsh-shell`): the dock's saved format,
+# and the host channel's calls.
+nsh-base = { workspace = true }
+nsh-engine = { workspace = true }
 nsh-platform-gpui = { workspace = true }
 rust_decimal = { workspace = true }
 serde = { workspace = true }

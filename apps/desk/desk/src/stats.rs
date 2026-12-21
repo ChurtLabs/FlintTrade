@@ -25,6 +25,11 @@ pub struct FrameStats {
     pub fps: f32,
     /// The display's refresh period, when the platform reports it.
     pub refresh: Option<Duration>,
+    /// When the main window last drew, under `--bench`.
+    last_window: Option<Instant>,
+    /// Time between the main window's draws under `--bench`, in
+    /// microseconds: the whole window, frame, bars, dock and widgets.
+    pub window_intervals: Vec<u32>,
 }
 
 impl FrameStats {
@@ -70,6 +75,15 @@ impl FrameStats {
             .push(micros(finished.saturating_duration_since(started)));
     }
 
+    /// Records a draw of the whole main window, at `at`.
+    pub fn record_window(&mut self, at: Instant) {
+        if let Some(prev) = self.last_window {
+            self.window_intervals
+                .push(micros(at.saturating_duration_since(prev)));
+        }
+        self.last_window = Some(at);
+    }
+
     /// A plain-text summary of everything recorded so far.
     pub fn report(&self, seconds: f64) -> String {
         let frames = self.intervals.len();
@@ -101,6 +115,15 @@ impl FrameStats {
         out.push_str(&format!(
             "late frames       {late} ({:.2}%) over 1.5x the refresh period\n",
             100.0 * late as f64 / frames.max(1) as f64
+        ));
+        out.push_str(&format!(
+            "window frames     {} in {seconds:.1} s ({:.1} fps)\n",
+            self.window_intervals.len(),
+            self.window_intervals.len() as f64 / seconds.max(1e-9)
+        ));
+        out.push_str(&format!(
+            "window interval   {}\n",
+            summary(&self.window_intervals)
         ));
         out
     }
@@ -141,6 +164,20 @@ mod tests {
         let report = stats.report(0.06);
         assert!(report.contains("frames            4"), "{report}");
         assert!(report.contains("late frames       1"), "{report}");
+        assert!(report.contains("window frames     0"), "{report}");
+    }
+
+    #[::core::prelude::v1::test]
+    fn window_draws_are_counted_apart_from_the_chart() {
+        let mut stats = FrameStats::new(None);
+        let t0 = Instant::now();
+        for gap in [0u64, 16, 33, 50] {
+            stats.record_window(t0 + Duration::from_millis(gap));
+        }
+        assert_eq!(stats.window_intervals.len(), 3);
+        assert!(stats.intervals.is_empty());
+        let report = stats.report(0.05);
+        assert!(report.contains("window frames     3"), "{report}");
     }
 
     #[::core::prelude::v1::test]
