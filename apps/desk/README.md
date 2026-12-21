@@ -1303,6 +1303,12 @@ window, and everything else is as before:
   link colour's dot), each group's **···** menu (link colour and Close),
   the top bar and the Layouts and Widgets menus are GPUI Kit's, placed by
   the shell.
+- **The Automation and Evaluation windows are NSH pages too**, each inside
+  its GPUI Kit window, which keeps the Practice frame and Escape to
+  close; their reads, their rules and what they never write are as
+  before. The Evaluation window's id boxes keep what is typed while the
+  page changes. The Settings, Journal and Studio windows are still GPUI
+  Kit's.
 - **The dock** is NSH's port of GPUI Kit's: the same tabs, splits, drags,
   drop zones and resizing. Its layouts are saved in the same file and the
   same format, so either shell opens what the other saved. A widget the desk
