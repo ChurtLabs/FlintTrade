@@ -825,7 +825,19 @@ fn check_order_vectors() {
                 });
                 assert_eq!(state, recorded, "{name}: L4 state");
             }
-            Err(error) => input_error_matches(error, &case["results"]),
+            Err(error) => {
+                input_error_matches(error.input, &case["results"]);
+                // L4 ran before L1 raised, and the engine had already
+                // stored its change.
+                let capital = error.daily_effect.freeze;
+                let recorded =
+                    (!case["l4_state"].is_null()).then(|| amount(&case["l4_state"]["capital"]));
+                assert_eq!(
+                    capital, recorded,
+                    "{name}: L4 capital frozen before L1 raised"
+                );
+                assert_eq!(error.daily_effect.latch, None, "{name}");
+            }
         }
     }
 }

@@ -980,8 +980,8 @@ pub fn admit_order(
         Ok(check) => check,
         Err(error) => {
             return Admission {
-                daily_effect: daily::Effect::default(),
-                outcome: Err(AdmissionRefusal::Invalid(error)),
+                daily_effect: error.daily_effect,
+                outcome: Err(AdmissionRefusal::Invalid(error.input)),
             };
         }
     };
