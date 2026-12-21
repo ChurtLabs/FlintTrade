@@ -3,10 +3,10 @@
 
 use flinttrade_core::Decimal;
 use flinttrade_core::ist::IstDateTime;
-use flinttrade_ui::chart::{Candle, decimal};
 use flinttrade_view::{en_in, words::desk};
 use time::Duration;
 
+use crate::candles::{Candle, decimal};
 use crate::feed::{CANDLE_SECONDS, Feed};
 use crate::instrument::Instrument;
 

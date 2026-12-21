@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 async-channel = { workspace = true }
 flinttrade-core = { workspace = true }
+flinttrade-desk-core = { workspace = true }
 flinttrade-feed = { workspace = true }
 flinttrade-screens = { workspace = true }
 flinttrade-store = { workspace = true }
@@ -19,23 +20,16 @@ flinttrade-view = { workspace = true }
 gpui-kit = { workspace = true }
 log = { workspace = true }
 nsh-platform-gpui = { workspace = true }
-pbkdf2 = { workspace = true }
-rusqlite = { workspace = true }
 rust_decimal = { workspace = true }
-rustls = { workspace = true }
-rustls-native-certs = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
-subtle = { workspace = true }
 time = { workspace = true }
-tray-icon = { workspace = true }
 zeroize = { workspace = true }
 
-[target.'cfg(target_os = "linux")'.dependencies]
-zbus = { workspace = true }
-
 [dev-dependencies]
+# The core's test helpers, for the desk's tests only.
+flinttrade-desk-core = { workspace = true, features = ["testing"] }
 fontdb = { workspace = true }
 skrifa = { workspace = true }
 

@@ -86,7 +86,7 @@ impl OiBaselines {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::live::book::tests::engine_answer;
+    use crate::live::book::testing::engine_answer;
     use time::{Month, Time};
 
     fn at(day: u8, h: u8, m: u8) -> IstDateTime {

@@ -1,0 +1,804 @@
+//! The one way an order is made on this desk.
+//!
+//! Every order, from a button or a hotkey, from any widget, goes through
+//! the desk's `submit` and [`order_gate`]. The gate checks, in order: that a mode is
+//! in effect (anything else is [`Refusal::NoMode`], and Live is never the
+//! desk's mode); that the engine reports the session as Practice with Live
+//! locked and a broker connected, read in the last 30 seconds (anything
+//! else, a failed or unreadable read and a signed-out desk included, is
+//! [`Refusal::Practice`]); that the account is not halted; the lots; and
+//! that the engine has named the instrument's contract and streamed its
+//! price in the last 30 seconds ([`Refusal::Price`]). An order that passes
+//! every check is sent to the engine's one place route as a Practice order
+//! ([`crate::practice_order`]); every other order is refused and nothing is
+//! sent. The engine checks again by the session's signed claim and refuses
+//! the order unless the session is Practice, so a Live order is never sent
+//! from this desk and never placed from it.
+//!
+//! The [`Account`] keeps a journal of every order that reached the gate,
+//! with what became of it: the gate's refusal, or the engine's answer once
+//! it comes. Only this module writes it.
+//!
+//! The account can also be halted, by the safety widget's kill switch or by
+//! the MTM breaker when the day's loss reaches its limit ([`Halt`]). While
+//! it is, the gate refuses every new trade.
+
+use flinttrade_core::{
+    Decimal,
+    codes::{Mode, Side},
+    ist::IstDateTime,
+};
+use flinttrade_view::{
+    practice::Blocked,
+    words::{desk, practice as practice_words},
+};
+
+use crate::{
+    engine::client::LinkError,
+    instrument::Instrument,
+    live::{UNDERLYING, prices::LivePrices, prices::PriceRefusal},
+    practice_order::{Answer, Ticket},
+};
+
+/// The fewest lots one order may carry.
+pub const MIN_LOTS: u32 = 1;
+/// The most lots one order may carry.
+pub const MAX_LOTS: u32 = 500;
+
+/// Lots held to [`MIN_LOTS`]..=[`MAX_LOTS`].
+#[must_use]
+pub fn clamp_lots(lots: i64) -> u32 {
+    let clamped = lots.clamp(i64::from(MIN_LOTS), i64::from(MAX_LOTS));
+    u32::try_from(clamped).unwrap_or(MIN_LOTS)
+}
+
+/// Lots read from a field: a whole number, held to the limits. `None` when
+/// the text is not a whole number.
+#[must_use]
+pub fn read_lots(text: &str) -> Option<u32> {
+    let text = text.trim();
+    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    // Too many digits for an i64 is still "more than the most".
+    Some(text.parse::<i64>().map_or(MAX_LOTS, clamp_lots))
+}
+
+/// What an order asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Intent {
+    /// A market order of `lots` lots of `instrument` on `side`.
+    Trade {
+        /// What to trade.
+        instrument: Instrument,
+        /// Buy or sell.
+        side: Side,
+        /// How many lots, from [`MIN_LOTS`] to [`MAX_LOTS`].
+        lots: u32,
+    },
+}
+
+/// Where an order came from, for the log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// A button.
+    Button,
+    /// A scalper hotkey.
+    Hotkey,
+}
+
+/// An order on its way to the gate. The gate, not the widget, decides
+/// which mode it is in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeskOrder {
+    /// What it asks for.
+    pub intent: Intent,
+    /// Where it came from.
+    pub source: Source,
+}
+
+impl DeskOrder {
+    /// An order for `intent` from `source`.
+    #[must_use]
+    pub const fn new(intent: Intent, source: Source) -> Self {
+        Self { intent, source }
+    }
+}
+
+/// One line of the journal: an order that reached the gate, and what
+/// became of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    /// Its number in this run of the desk, so the engine's answer finds it.
+    pub id: u64,
+    /// When it was made, IST.
+    pub placed: IstDateTime,
+    /// The mode in effect, if any.
+    pub mode: Option<Mode>,
+    /// Where it came from.
+    pub source: Source,
+    /// What it was for.
+    pub instrument: Instrument,
+    /// Buy or sell.
+    pub side: Side,
+    /// How many lots it asked for.
+    pub lots: u32,
+    /// The live price it was sent with, when it was sent.
+    pub price: Option<Decimal>,
+    /// What became of it.
+    pub outcome: Outcome,
+}
+
+/// The most journal lines kept; older ones are dropped first.
+pub const MAX_JOURNAL: usize = 5_000;
+
+/// Why the gate refused an order. Nothing was sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// No mode is in effect: the desk is not in Practice, and Live stays
+    /// locked.
+    NoMode,
+    /// The lots were outside [`MIN_LOTS`]..=[`MAX_LOTS`].
+    Lots(u32),
+    /// The account is halted, so new trades are refused.
+    Halted(Halt),
+    /// A Practice order, refused because the engine did not confirm that
+    /// the session is Practice with a broker connected: signed out, not
+    /// read, stale, unknown, another mode or no broker.
+    Practice(Blocked),
+    /// A Practice order with no contract the engine named, or no live price
+    /// streamed in the last 30 seconds.
+    Price(PriceRefusal),
+    /// A Practice order that passed every check, refused at the send
+    /// because the engine was not running.
+    NotRunning,
+}
+
+/// What became of an order at the gate.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// The gate refused it. Nothing was sent.
+    Refused(Refusal),
+    /// Sent to the engine's Practice account; its answer has not come yet.
+    Sent,
+    /// The engine placed it in the Practice account and it filled.
+    Filled {
+        /// The Practice order's id.
+        order_id: String,
+    },
+    /// The engine placed it in the Practice account, resting at its limit.
+    Resting {
+        /// The Practice order's id.
+        order_id: String,
+    },
+    /// The engine refused it, in its own words when it gave them. Nothing
+    /// was placed.
+    EngineRefused(String),
+    /// Sent, and the desk cannot tell whether the engine placed it.
+    Unknown,
+}
+
+impl Outcome {
+    /// What became of it, in words.
+    #[must_use]
+    pub fn words(&self) -> String {
+        match self {
+            Self::Refused(refusal) => refusal.words().to_owned(),
+            Self::Sent => practice_words::STATUS_SENT.to_owned(),
+            Self::Filled { .. } => practice_words::STATUS_FILLED.to_owned(),
+            Self::Resting { .. } => practice_words::STATUS_RESTING.to_owned(),
+            Self::EngineRefused(why) if why.is_empty() => practice_words::ENGINE_REFUSED.to_owned(),
+            Self::EngineRefused(why) => why.clone(),
+            Self::Unknown => practice_words::UNKNOWN.to_owned(),
+        }
+    }
+
+    /// The engine's answer, as an outcome.
+    #[must_use]
+    pub fn of(answer: Answer) -> Self {
+        match answer {
+            Answer::Placed {
+                order_id,
+                resting: false,
+            } => Self::Filled { order_id },
+            Answer::Placed {
+                order_id,
+                resting: true,
+            } => Self::Resting { order_id },
+            Answer::Refused(why) => Self::EngineRefused(why),
+            Answer::Unknown => Self::Unknown,
+        }
+    }
+}
+
+/// What the gate decided.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Decision {
+    /// Refused; nothing is sent.
+    Refused(Refusal),
+    /// Send `ticket` to the engine's Practice account; its answer goes to
+    /// the journal line `id`.
+    Send {
+        /// The journal line.
+        id: u64,
+        /// The order to send.
+        ticket: Ticket,
+    },
+}
+
+/// Why the account is halted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Halt {
+    /// The kill switch is on.
+    KillSwitch,
+    /// The MTM breaker tripped: the day's loss reached its limit.
+    Breaker,
+}
+
+impl Refusal {
+    /// Why, in words.
+    #[must_use]
+    pub const fn words(self) -> &'static str {
+        match self {
+            Self::NoMode => desk::REFUSED_NO_MODE,
+            Self::Lots(_) => desk::REFUSED_LOTS,
+            Self::Halted(Halt::KillSwitch) => desk::REFUSED_KILL_SWITCH,
+            Self::Halted(Halt::Breaker) => desk::REFUSED_BREAKER,
+            Self::Practice(why) => why.words(),
+            Self::Price(PriceRefusal::NoContract) => practice_words::REFUSED_NO_CONTRACT,
+            Self::Price(PriceRefusal::NoPrice) => practice_words::REFUSED_NO_PRICE,
+            Self::Price(PriceRefusal::Stale) => practice_words::REFUSED_STALE_PRICE,
+            Self::NotRunning => practice_words::REFUSED_NOT_RUNNING,
+        }
+    }
+}
+
+/// The desk's order journal and its halt, shared by every widget. Only
+/// [`order_gate`] and the safety functions here change it.
+#[derive(Default)]
+pub struct Account {
+    journal: Vec<Entry>,
+    halt: Option<Halt>,
+    next_id: u64,
+}
+
+impl Account {
+    /// Every order that reached the gate, oldest first (up to
+    /// [`MAX_JOURNAL`]).
+    #[must_use]
+    pub fn journal(&self) -> &[Entry] {
+        &self.journal
+    }
+
+    /// Why the account is halted, if it is.
+    #[must_use]
+    pub const fn halt(&self) -> Option<Halt> {
+        self.halt
+    }
+
+    fn note(&mut self, entry: Entry) {
+        if self.journal.len() == MAX_JOURNAL {
+            self.journal.remove(0);
+        }
+        self.journal.push(entry);
+    }
+
+    /// Records what became of the order on journal line `id`: the engine's
+    /// answer, or a refusal at the send. Only a line still waiting changes.
+    /// Returns whether one did.
+    pub fn answer(&mut self, id: u64, outcome: Outcome) -> bool {
+        match self.journal.iter_mut().rev().find(|e| e.id == id) {
+            Some(entry) if entry.outcome == Outcome::Sent => {
+                entry.outcome = outcome;
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Turns the kill switch on or off. Turning it off also clears a tripped
+/// breaker, which trips again at once if the day's loss is still past its
+/// limit (see [`check_breaker`]). Returns whether anything changed.
+pub fn set_kill_switch(account: &mut Account, on: bool) -> bool {
+    let next = on.then_some(Halt::KillSwitch);
+    let changed = account.halt != next;
+    account.halt = next;
+    changed
+}
+
+/// Trips the MTM breaker when `mtm`, the day's marked-to-market P&L, is a
+/// loss of `limit` or more and nothing halts the account yet. Returns
+/// whether it tripped now.
+pub fn check_breaker(account: &mut Account, mtm: Decimal, limit: Decimal) -> bool {
+    if account.halt.is_some() || !breached(mtm, limit) {
+        return false;
+    }
+    account.halt = Some(Halt::Breaker);
+    true
+}
+
+/// Whether `mtm` is a loss of `limit` or more, to the paisa.
+#[must_use]
+pub fn breached(mtm: Decimal, limit: Decimal) -> bool {
+    mtm.round_dp(2) <= -limit.abs()
+}
+
+/// The desk's single order function. `mode` is the mode in effect, if any,
+/// `check` whether the engine reports the session as Practice right now
+/// ([`practice_view::check`]) and `priced` the order as the engine's
+/// contract and live price make it ([`ticket_for`]). Checks the mode, then
+/// the engine's word, then the halt, the lots and the price, and decides:
+/// refuse, or send to the engine's Practice account. The order is
+/// journalled at `placed` with the decision.
+pub fn order_gate(
+    order: &DeskOrder,
+    mode: Option<Mode>,
+    check: Result<(), Blocked>,
+    priced: Result<Ticket, PriceRefusal>,
+    placed: IstDateTime,
+    account: &mut Account,
+) -> Decision {
+    let decided = decide(order, mode, check, priced, account.halt);
+    let Intent::Trade {
+        instrument,
+        side,
+        lots,
+    } = order.intent;
+    let id = account.next_id;
+    account.next_id += 1;
+    let (outcome, price) = match &decided {
+        Ok(ticket) => (Outcome::Sent, Some(ticket.price)),
+        Err(refusal) => (Outcome::Refused(*refusal), None),
+    };
+    account.note(Entry {
+        id,
+        placed,
+        mode,
+        source: order.source,
+        instrument,
+        side,
+        lots,
+        price,
+        outcome,
+    });
+    match decided {
+        Ok(ticket) => Decision::Send { id, ticket },
+        Err(refusal) => Decision::Refused(refusal),
+    }
+}
+
+fn decide(
+    order: &DeskOrder,
+    mode: Option<Mode>,
+    check: Result<(), Blocked>,
+    priced: Result<Ticket, PriceRefusal>,
+    halt: Option<Halt>,
+) -> Result<Ticket, Refusal> {
+    // Practice is the only mode an order goes out in. Live is never the
+    // desk's mode, and no mode sends nothing.
+    if mode != Some(Mode::Practice) {
+        return Err(Refusal::NoMode);
+    }
+    check.map_err(Refusal::Practice)?;
+    if let Some(halt) = halt {
+        return Err(Refusal::Halted(halt));
+    }
+    let Intent::Trade { lots, .. } = order.intent;
+    if !(MIN_LOTS..=MAX_LOTS).contains(&lots) {
+        return Err(Refusal::Lots(lots));
+    }
+    let ticket = priced.map_err(Refusal::Price)?;
+    // The ticket is for this order and nothing else.
+    if ticket.lots != lots {
+        return Err(Refusal::Lots(lots));
+    }
+    Ok(ticket)
+}
+
+/// `intent` as a Practice order on the live market at `now`: the contract
+/// the engine named and its last live price.
+///
+/// # Errors
+///
+/// Why there is no such order to send.
+pub fn ticket_for(
+    live: &LivePrices,
+    intent: Intent,
+    now: IstDateTime,
+) -> Result<Ticket, PriceRefusal> {
+    let Intent::Trade {
+        instrument,
+        side,
+        lots,
+    } = intent;
+    let contract = live
+        .book()
+        .and_then(|book| book.contract(instrument, UNDERLYING))
+        .ok_or(PriceRefusal::NoContract)?;
+    let price = live.order_price(instrument, now)?;
+    Ok(Ticket::new(&contract, side, lots, price))
+}
+
+/// The day's loss at which the MTM breaker trips: ₹25,000.
+pub const MTM_LIMIT: Decimal = Decimal::from_parts(25_000, 0, 0, false, 0);
+
+/// What the engine's answer to the send means for the journal: `None` when
+/// the session ended, which the engine link is told of, so the desk signs
+/// out and leaves Practice.
+#[must_use]
+pub fn sent_outcome(result: &Result<Answer, LinkError>) -> Option<Outcome> {
+    match result {
+        Ok(answer) => Some(Outcome::of(answer.clone())),
+        Err(LinkError::NotRunning) => Some(Outcome::Refused(Refusal::NotRunning)),
+        Err(LinkError::SessionEnded) => None,
+        // An answer that could not be read: it may have been placed.
+        Err(LinkError::Unreadable(_)) => Some(Outcome::Unknown),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::live::book::{IdBook, testing::engine_answer};
+    use crate::live::source::Stage;
+    use crate::practice_order::Pricing;
+    use flinttrade_view::engine::PriceQuote;
+    use flinttrade_view::practice as practice_view;
+    use std::str::FromStr;
+
+    fn d(text: &str) -> Decimal {
+        Decimal::from_str(text).expect("decimal")
+    }
+
+    const CALL: Instrument = Instrument::Call { strike: 26_000 };
+    const PUT: Instrument = Instrument::Put { strike: 25_950 };
+
+    fn placed() -> IstDateTime {
+        let date = time::Date::from_calendar_date(2026, time::Month::December, 15).expect("date");
+        let at = time::Time::from_hms(10, 20, 30).expect("time");
+        IstDateTime::new(date, at)
+    }
+
+    fn trade(instrument: Instrument, side: Side, lots: u32) -> DeskOrder {
+        DeskOrder::new(
+            Intent::Trade {
+                instrument,
+                side,
+                lots,
+            },
+            Source::Button,
+        )
+    }
+
+    /// The engine's word on the session, read `age` seconds before
+    /// [`placed`], with `brokers` broker sessions connected.
+    fn reading(
+        claim: Option<Mode>,
+        unlocked: Option<bool>,
+        brokers: Option<u32>,
+        age: i64,
+    ) -> practice_view::ModeReading {
+        let read_at =
+            IstDateTime::from_unix_millis(placed().unix_millis() - age * 1000).expect("time");
+        practice_view::ModeReading {
+            claim,
+            live_unlocked: unlocked,
+            engine_kill_switch: Some(false),
+            brokers_connected: brokers,
+            read_at,
+        }
+    }
+
+    /// What [`submit`] would hand the gate at [`placed`].
+    fn practice_check(
+        signed_in: bool,
+        reading: Option<practice_view::ModeReading>,
+    ) -> Result<(), Blocked> {
+        practice_view::check(signed_in, reading.as_ref(), placed())
+    }
+
+    fn confirmed() -> Result<(), Blocked> {
+        practice_check(
+            true,
+            Some(reading(Some(Mode::Practice), Some(false), Some(1), 2)),
+        )
+    }
+
+    /// The live market as the engine streams it: the recorded ids and lots,
+    /// a price for the future, the 26,000 call and the 25,950 put a second
+    /// before [`placed`].
+    fn live() -> LivePrices {
+        let mut live = LivePrices::default();
+        live.set_book(IdBook::from_engine(&engine_answer()));
+        live.set_stage(Stage::Streaming);
+        let at = IstDateTime::from_unix_millis(placed().unix_millis() - 1000).expect("time");
+        for (id, last) in [
+            ("NFO:49229", "26102.35"),
+            ("NFO:50112", "181.10"),
+            ("NFO:50111", "95.05"),
+        ] {
+            live.apply(
+                &PriceQuote {
+                    instrument: id.to_owned(),
+                    detail: Some("last".to_owned()),
+                    snapshot: true,
+                    last_price: Some(d(last)),
+                    last_quantity: None,
+                    last_traded_at: Some(at),
+                    previous_close: None,
+                    volume: None,
+                    open_interest: None,
+                    greeks: None,
+                    depth: Vec::new(),
+                },
+                at,
+            );
+        }
+        live
+    }
+
+    fn priced(order: &DeskOrder) -> Result<Ticket, PriceRefusal> {
+        ticket_for(&live(), order.intent, placed())
+    }
+
+    fn every_order() -> Vec<DeskOrder> {
+        vec![
+            trade(CALL, Side::Buy, 1),
+            trade(PUT, Side::Sell, 3),
+            DeskOrder::new(
+                Intent::Trade {
+                    instrument: Instrument::Future,
+                    side: Side::Sell,
+                    lots: 2,
+                },
+                Source::Hotkey,
+            ),
+        ]
+    }
+
+    fn gate(order: &DeskOrder, mode: Option<Mode>, check: Result<(), Blocked>) -> Decision {
+        order_gate(
+            order,
+            mode,
+            check,
+            priced(order),
+            placed(),
+            &mut Account::default(),
+        )
+    }
+
+    #[test]
+    fn lots_are_clamped_and_validated() {
+        assert_eq!(clamp_lots(0), 1);
+        assert_eq!(clamp_lots(-7), 1);
+        assert_eq!(clamp_lots(250), 250);
+        assert_eq!(clamp_lots(501), 500);
+        assert_eq!(read_lots(" 3 "), Some(3));
+        assert_eq!(read_lots("0"), Some(1));
+        assert_eq!(read_lots("900"), Some(MAX_LOTS));
+        assert_eq!(read_lots("99999999999999999999999"), Some(MAX_LOTS));
+        assert_eq!(read_lots("-2"), None);
+        assert_eq!(read_lots("1.5"), None);
+        assert_eq!(read_lots(""), None);
+        // The gate refuses lots a field would have clamped, in Practice.
+        for lots in [0, MAX_LOTS + 1, u32::MAX] {
+            let order = trade(CALL, Side::Buy, lots);
+            assert_eq!(
+                gate(&order, Some(Mode::Practice), confirmed()),
+                Decision::Refused(Refusal::Lots(lots))
+            );
+        }
+    }
+
+    #[test]
+    fn a_confirmed_practice_order_is_sent_at_the_live_price() {
+        assert_eq!(confirmed(), Ok(()));
+        let mut account = Account::default();
+        let order = trade(CALL, Side::Buy, 2);
+        let Decision::Send { id, ticket } = order_gate(
+            &order,
+            Some(Mode::Practice),
+            confirmed(),
+            priced(&order),
+            placed(),
+            &mut account,
+        ) else {
+            panic!("sent");
+        };
+        assert_eq!(ticket.symbol, "NIFTY22DEC2626000CE");
+        assert_eq!(ticket.exchange, "NFO");
+        assert_eq!(
+            (ticket.lots, ticket.lot_size, ticket.quantity()),
+            (2, 65, 130)
+        );
+        assert_eq!(ticket.pricing, Pricing::Limit);
+        assert_eq!(ticket.price, d("181.10"));
+        let entry = account.journal().last().expect("journalled");
+        assert_eq!(entry.id, id);
+        assert_eq!(entry.outcome, Outcome::Sent);
+        assert_eq!(entry.price, Some(d("181.10")));
+        // The future goes at market, marked as the live price.
+        let future = DeskOrder::new(
+            Intent::Trade {
+                instrument: Instrument::Future,
+                side: Side::Sell,
+                lots: 1,
+            },
+            Source::Hotkey,
+        );
+        let Decision::Send { id: next, ticket } = gate(&future, Some(Mode::Practice), confirmed())
+        else {
+            panic!("sent");
+        };
+        assert_eq!(next, 0, "each account numbers its own lines");
+        assert_eq!(ticket.pricing, Pricing::Market);
+        assert_eq!(ticket.price, d("26102.35"));
+        assert_eq!(ticket.symbol, "NIFTY29DEC26FUT");
+    }
+
+    #[test]
+    fn the_engines_answer_finds_its_line() {
+        let mut account = Account::default();
+        let mut ids = Vec::new();
+        for order in every_order() {
+            let Decision::Send { id, .. } = order_gate(
+                &order,
+                Some(Mode::Practice),
+                confirmed(),
+                priced(&order),
+                placed(),
+                &mut account,
+            ) else {
+                panic!("sent");
+            };
+            ids.push(id);
+        }
+        assert_eq!(ids, [0, 1, 2]);
+        let filled = Outcome::of(Answer::Placed {
+            order_id: "SB-1".to_owned(),
+            resting: false,
+        });
+        assert!(account.answer(1, filled.clone()));
+        // An answer comes once; a line not waiting does not change.
+        assert!(!account.answer(1, Outcome::Unknown));
+        assert!(!account.answer(99, Outcome::Unknown));
+        assert!(account.answer(0, Outcome::of(Answer::Refused("No.".to_owned()))));
+        assert!(account.answer(2, Outcome::of(Answer::Unknown)));
+        let outcomes: Vec<&Outcome> = account.journal().iter().map(|e| &e.outcome).collect();
+        assert_eq!(
+            outcomes,
+            [
+                &Outcome::EngineRefused("No.".to_owned()),
+                &filled,
+                &Outcome::Unknown
+            ]
+        );
+        // A refused line never takes an answer.
+        let order = trade(CALL, Side::Buy, 0);
+        let _ = order_gate(
+            &order,
+            None,
+            confirmed(),
+            priced(&order),
+            placed(),
+            &mut account,
+        );
+        assert!(!account.answer(3, filled));
+    }
+
+    #[test]
+    fn the_kill_switch_turns_on_and_off() {
+        let mut account = Account::default();
+        assert_eq!(account.halt(), None);
+        assert!(set_kill_switch(&mut account, true));
+        assert!(!set_kill_switch(&mut account, true));
+        assert_eq!(account.halt(), Some(Halt::KillSwitch));
+        assert!(set_kill_switch(&mut account, false));
+        assert_eq!(account.halt(), None);
+    }
+
+    #[test]
+    fn the_breaker_trips_at_the_day_loss_limit() {
+        let mut account = Account::default();
+        let limit = d("25000");
+        assert_eq!(MTM_LIMIT, limit);
+        // Short of the limit, or a profit: armed.
+        assert!(!check_breaker(&mut account, d("-24999.99"), limit));
+        assert!(!check_breaker(&mut account, d("-24999.994"), limit));
+        assert!(!check_breaker(&mut account, d("1000"), limit));
+        assert_eq!(account.halt(), None);
+        // At the limit, to the paisa: tripped, once.
+        assert!(breached(d("-24999.995"), limit));
+        assert!(check_breaker(&mut account, d("-25000"), limit));
+        assert!(!check_breaker(&mut account, d("-30000"), limit));
+        assert_eq!(account.halt(), Some(Halt::Breaker));
+        let order = trade(CALL, Side::Buy, 1);
+        assert_eq!(
+            order_gate(
+                &order,
+                Some(Mode::Practice),
+                confirmed(),
+                priced(&order),
+                placed(),
+                &mut account
+            ),
+            Decision::Refused(Refusal::Halted(Halt::Breaker))
+        );
+        assert!(
+            Refusal::Halted(Halt::Breaker)
+                .words()
+                .contains("MTM breaker")
+        );
+        // The kill switch takes over from it; turning that off clears both,
+        // and the breaker trips again while the loss is still there.
+        set_kill_switch(&mut account, true);
+        assert_eq!(account.halt(), Some(Halt::KillSwitch));
+        assert!(!check_breaker(&mut account, d("-30000"), limit));
+        set_kill_switch(&mut account, false);
+        assert!(check_breaker(&mut account, d("-30000"), limit));
+        set_kill_switch(&mut account, false);
+        assert!(!check_breaker(&mut account, d("-100"), limit));
+        assert_eq!(account.halt(), None);
+    }
+
+    #[test]
+    fn the_journal_keeps_the_newest_orders() {
+        let mut account = Account::default();
+        let order = trade(CALL, Side::Buy, 0);
+        for _ in 0..(MAX_JOURNAL + 3) {
+            let _ = order_gate(
+                &order,
+                None,
+                confirmed(),
+                priced(&order),
+                placed(),
+                &mut account,
+            );
+        }
+        assert_eq!(account.journal().len(), MAX_JOURNAL);
+        assert_eq!(account.journal()[0].id, 3);
+    }
+
+    #[test]
+    fn a_halted_desk_refuses_every_trade() {
+        for halt in [Halt::KillSwitch, Halt::Breaker] {
+            let mut account = Account {
+                halt: Some(halt),
+                ..Account::default()
+            };
+            for order in [trade(CALL, Side::Buy, 1), trade(PUT, Side::Sell, 0)] {
+                assert_eq!(
+                    order_gate(
+                        &order,
+                        Some(Mode::Practice),
+                        confirmed(),
+                        priced(&order),
+                        placed(),
+                        &mut account
+                    ),
+                    Decision::Refused(Refusal::Halted(halt))
+                );
+            }
+            // The engine's word comes before the halt.
+            let order = trade(CALL, Side::Buy, 1);
+            assert_eq!(
+                order_gate(
+                    &order,
+                    Some(Mode::Practice),
+                    practice_check(false, None),
+                    priced(&order),
+                    placed(),
+                    &mut account
+                ),
+                Decision::Refused(Refusal::Practice(Blocked::SignedOut))
+            );
+            assert_eq!(account.halt(), Some(halt));
+        }
+        assert!(
+            Refusal::Halted(Halt::KillSwitch)
+                .words()
+                .contains("kill switch")
+        );
+    }
+}
