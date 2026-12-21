@@ -963,6 +963,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "flinttrade-brokers"
+version = "0.0.0"
+dependencies = [
+ "flinttrade-core",
+ "reqwest",
+ "rust_decimal",
+ "serde_json",
+ "time",
+ "tokio",
+ "upstox-rust",
+]
+
+[[package]]
 name = "flinttrade-core"
 version = "0.0.0"
 dependencies = [
