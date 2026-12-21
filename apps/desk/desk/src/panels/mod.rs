@@ -92,7 +92,15 @@ pub fn built_widget(
             panel_handle(cx.new(|cx| chain::ChainPanel::new(&h, saved, link, cx)))
         }
         WidgetKind::OpenInterest => panel_handle(cx.new(|cx| {
-            open_interest::OpenInterestPanel::new(h.market, h.appearance, h.save, saved, link, cx)
+            open_interest::OpenInterestPanel::new(
+                h.market,
+                h.appearance,
+                h.save,
+                h.links,
+                saved,
+                link,
+                cx,
+            )
         })),
         WidgetKind::Straddle => panel_handle(cx.new(|cx| {
             straddle::StraddlePanel::new(h.market, h.appearance, h.save, saved, link, cx)

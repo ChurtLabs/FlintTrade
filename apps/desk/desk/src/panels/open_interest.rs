@@ -6,10 +6,24 @@
 //! this only draws. There is one underlying, so the widget reads the same
 //! on every link colour; its colour is kept for when there are more. When
 //! the open interest's unit is not known, GEX, the flip and max pain say so
-//! instead of guessing. The widget does not read the live prices
-//! yet, so it shows its empty state outside the tests.
+//! instead of guessing.
+//!
+//! In Practice with Upstox connected it reads the live prices the option
+//! chain reads: the nearest expiry's strikes around the money, at the
+//! `greeks` detail, which carries open interest and volume. It names those
+//! strikes on the link bus as a chain does
+//! ([`crate::instrument::LinkBus::chain_shows`]), with the same margin, so
+//! the stream carries them in the chain's place in the order of priority.
+//! The change counts from the first figure the desk saw today for each
+//! contract, kept in memory only; the widget says when that was after the
+//! open. The figures are worked out again at most once a second
+//! ([`LIVE_EVERY`]). With no prices it shows its empty state; once the
+//! market closes it keeps the last values. In the tests the figures come
+//! from the test market.
 
+use std::collections::BTreeSet;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use flinttrade_core::Decimal;
 use flinttrade_ui::{
@@ -32,11 +46,25 @@ use serde_json::{Value, json};
 
 use super::SaveRequest;
 use crate::{
+    chain_view,
+    instrument::LinkBus,
     look::Appearance,
     market::Market,
     oi_book::STEP_SECONDS,
     oi_view::{self, DEFAULT_EACH_SIDE, Inputs, MAX_EACH_SIDE, MIN_EACH_SIDE, OiView},
 };
+
+/// The shortest time between two workings-out on the live prices: quotes
+/// arrive many times a second, and the IVs, GEX and gamma flip need not
+/// follow every one.
+pub const LIVE_EVERY: Duration = Duration::from_secs(1);
+
+/// Whether the live figures are due to be worked out again at `now`, last
+/// worked out at `last`.
+#[must_use]
+pub fn live_due(last: Option<Instant>, now: Instant) -> bool {
+    last.is_none_or(|last| now.saturating_duration_since(last) >= LIVE_EVERY)
+}
 
 /// The name the layout knows this panel by.
 pub const NAME: &str = "OpenInterest";
@@ -123,12 +151,20 @@ pub struct OpenInterestPanel {
     market: Entity<Market>,
     appearance: Entity<Appearance>,
     save: Entity<SaveRequest>,
+    links: Entity<LinkBus>,
     link: LinkColour,
     settings: Settings,
     /// What the widget shows; none while the market has no prices.
     view: Option<OiView>,
     /// The open interest step the view was worked out on.
     step: u64,
+    /// When the view was last worked out on the live prices.
+    live_at: Option<Instant>,
+    /// A working-out held back by [`LIVE_EVERY`], due when it ends, so the
+    /// last change before a quiet spell (or the prices clearing) is shown.
+    held: Option<Task<()>>,
+    /// The strikes whose open interest the live prices are asked for.
+    streamed: BTreeSet<u32>,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
 }
@@ -140,18 +176,34 @@ impl OpenInterestPanel {
         market: Entity<Market>,
         appearance: Entity<Appearance>,
         save: Entity<SaveRequest>,
+        links: Entity<LinkBus>,
         saved: Option<&Value>,
         default_link: LinkColour,
         cx: &mut Context<'_, Self>,
     ) -> Self {
         let settings = Settings::saved(saved);
         let feed = market.read(cx).feed.as_ref();
-        let view = feed.map(|feed| oi_view::build(&Inputs::from_feed(feed), settings.each_side));
         let step = feed.map_or(0, |feed| feed.seconds / STEP_SECONDS);
-        // The open interest moves every few market seconds: work the
-        // figures out again only then, not on every tick.
+        // The test market's open interest moves every few market seconds:
+        // work the figures out again only then, not on every tick. The
+        // live prices' at most every [`LIVE_EVERY`].
         let on_tick = cx.observe(&market, |this: &mut Self, market, cx| {
             let Some(feed) = market.read(cx).feed.as_ref() else {
+                let now = Instant::now();
+                if live_due(this.live_at, now) {
+                    this.rebuild(cx);
+                } else if this.held.is_none() {
+                    let wait = this
+                        .live_at
+                        .map_or(Duration::ZERO, |at| LIVE_EVERY.saturating_sub(now - at));
+                    this.held = Some(cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(wait).await;
+                        let _ = this.update(cx, |this, cx| {
+                            this.held = None;
+                            this.rebuild(cx);
+                        });
+                    }));
+                }
                 return;
             };
             let step = feed.seconds / STEP_SECONDS;
@@ -161,28 +213,70 @@ impl OpenInterestPanel {
             }
         });
         let on_look = cx.observe(&appearance, |_, _, cx| cx.notify());
-        Self {
+        // The live prices stop streaming this widget's strikes once it
+        // closes.
+        let id = cx.entity_id().as_u64();
+        let bus = links.downgrade();
+        cx.on_release(move |_, cx| {
+            let _ = bus.update(cx, |l, cx| l.chain_shows(id, None, cx));
+        })
+        .detach();
+        let mut this = Self {
             market,
             appearance,
             save,
+            links,
             link: super::saved_link(saved, default_link),
             settings,
-            view,
+            view: None,
             step,
+            live_at: None,
+            held: None,
+            streamed: BTreeSet::new(),
             focus: cx.focus_handle(),
             _subs: vec![on_tick, on_look],
-        }
+        };
+        this.rebuild(cx);
+        this
     }
 
     fn rebuild(&mut self, cx: &mut Context<'_, Self>) {
-        let Some(feed) = self.market.read(cx).feed.as_ref() else {
+        let market = self.market.read(cx);
+        if let Some(feed) = market.feed.as_ref() {
+            self.view = Some(oi_view::build(
+                &Inputs::from_feed(feed),
+                self.settings.each_side,
+            ));
+            cx.notify();
             return;
+        }
+        let live = &market.live;
+        let view = Inputs::from_live(live, self.settings.each_side, crate::top_bar::now())
+            .map(|inputs| oi_view::build(&inputs, self.settings.each_side));
+        // The strikes to stream with their open interest, as a chain
+        // showing as many would ask for.
+        let streamed = match (live.book(), live.atm_strike()) {
+            (Some(book), Some(centre)) => chain_view::streamed_strikes(
+                &book.strikes(),
+                centre,
+                self.settings.each_side,
+                &self.streamed,
+            ),
+            _ => BTreeSet::new(),
         };
-        self.view = Some(oi_view::build(
-            &Inputs::from_feed(feed),
-            self.settings.each_side,
-        ));
-        cx.notify();
+        self.live_at = Some(Instant::now());
+        if streamed != self.streamed {
+            self.streamed = streamed;
+            let options =
+                (!self.streamed.is_empty()).then(|| chain_view::options_at(&self.streamed));
+            let id = cx.entity_id().as_u64();
+            self.links
+                .update(cx, |l, cx| l.chain_shows(id, options, cx));
+        }
+        if view != self.view {
+            self.view = view;
+            cx.notify();
+        }
     }
 
     fn change(&mut self, settings: Settings, cx: &mut Context<'_, Self>) {
@@ -344,13 +438,11 @@ impl OpenInterestPanel {
         let plot = match self.settings.tab {
             Tab::Oi | Tab::Change => {
                 let change = self.settings.tab == Tab::Change;
-                let pick = |b: &oi_view::Bars, call: bool| {
-                    Some(match (change, call) {
-                        (false, true) => b.call,
-                        (false, false) => b.put,
-                        (true, true) => b.call_change,
-                        (true, false) => b.put_change,
-                    })
+                let pick = |b: &oi_view::Bars, call: bool| match (change, call) {
+                    (false, true) => Some(b.call),
+                    (false, false) => Some(b.put),
+                    (true, true) => b.call_change,
+                    (true, false) => b.put_change,
                 };
                 let body = Body::Bars(vec![
                     PlotBars {
@@ -441,9 +533,9 @@ impl OpenInterestPanel {
                 .when_some(ink, |d, ink| d.text_color(ink))
                 .child(text)
         };
-        let ink = |v: i64| match v.signum() {
-            1 => Some(colours.up),
-            -1 => Some(colours.down),
+        let ink = |v: Option<i64>| match v.map(i64::signum) {
+            Some(1) => Some(colours.up),
+            Some(-1) => Some(colours.down),
             _ => None,
         };
         let header = h_flex()
@@ -481,7 +573,7 @@ impl OpenInterestPanel {
                         .children(
                             values
                                 .iter()
-                                .map(|v| cell(oi_view::change_text(*v), ink(*v))),
+                                .map(|v| cell(oi_view::change_or_dash(*v), ink(*v))),
                         )
                 }))
         };
@@ -498,10 +590,31 @@ impl OpenInterestPanel {
                     .py_1()
                     .text_xs()
                     .text_color(theme.muted_foreground)
-                    .child(desk::TRACKER_DETAIL),
+                    .child(if v.live {
+                        desk::OI_TRACKER_LIVE_DETAIL
+                    } else {
+                        desk::TRACKER_DETAIL
+                    }),
             )
             .into_any_element()
     }
+}
+
+/// The notes at the widget's foot on `tab`: from when the change counts,
+/// when that is after the open; what the view shows or why figures are
+/// missing; and, on the live prices, where the figures come from.
+#[must_use]
+pub fn notes(view: &OiView, tab: Tab) -> Vec<String> {
+    let mut notes: Vec<String> = view.counted_from.iter().cloned().collect();
+    if tab == Tab::Gex && view.gex.is_some() {
+        notes.push(desk::GEX_DETAIL.to_owned());
+    } else if !view.unit_known {
+        notes.push(desk::OI_UNIT_UNKNOWN.to_owned());
+    }
+    if view.live {
+        notes.push(desk::OI_LIVE_DETAIL.to_owned());
+    }
+    notes
 }
 
 fn decimal(value: f64) -> Decimal {
@@ -510,7 +623,7 @@ fn decimal(value: f64) -> Decimal {
 
 impl Render for OpenInterestPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        if self.view.is_none() || self.market.read(cx).feed.is_none() {
+        if self.view.is_none() {
             return super::empty_state(desk::NO_MARKET_DATA, desk::NO_MARKET_DATA_DETAIL, cx)
                 .into_any_element();
         }
@@ -639,13 +752,7 @@ impl Render for OpenInterestPanel {
             _ => None,
         };
         let theme = cx.theme();
-        let note = if settings.tab == Tab::Gex && v.gex.is_some() {
-            Some(desk::GEX_DETAIL)
-        } else if v.unit_known {
-            None
-        } else {
-            Some(desk::OI_UNIT_UNKNOWN)
-        };
+        let notes = notes(v, settings.tab);
         v_flex()
             .size_full()
             .child(
@@ -690,17 +797,15 @@ impl Render for OpenInterestPanel {
                 )
             })
             .child(div().flex_1().min_h_0().child(self.plot(v, cx)))
-            .when_some(note, |d, note| {
-                d.child(
-                    div()
-                        .flex_none()
-                        .px_2()
-                        .py_1()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child(note),
-                )
-            })
+            .children(notes.into_iter().map(|note| {
+                div()
+                    .flex_none()
+                    .px_2()
+                    .py_1()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(note)
+            }))
             .into_any_element()
     }
 }
@@ -738,6 +843,64 @@ mod tests {
         assert_eq!(
             super::super::with_link(json!(Settings::default()), LinkColour::Green),
             json!({ "tab": "oi", "each_side": DEFAULT_EACH_SIDE, "link": "green" })
+        );
+    }
+
+    #[::core::prelude::v1::test]
+    fn live_figures_are_worked_out_at_most_once_a_second() {
+        let start = Instant::now();
+        assert!(live_due(None, start));
+        assert!(!live_due(Some(start), start));
+        assert!(!live_due(Some(start), start + Duration::from_millis(999)));
+        assert!(live_due(Some(start), start + LIVE_EVERY));
+    }
+
+    fn view(live: bool, counted_from: Option<&str>, unit_known: bool) -> OiView {
+        OiView {
+            forward: 26_000.0,
+            atm: 26_000.0,
+            unit_known,
+            bars: Vec::new(),
+            call_oi: String::new(),
+            put_oi: String::new(),
+            call_change: desk::NO_VALUE.to_owned(),
+            put_change: desk::NO_VALUE.to_owned(),
+            counted_from: counted_from.map(str::to_owned),
+            live,
+            pcr: String::new(),
+            pcr_volume: String::new(),
+            most_call: String::new(),
+            most_put: String::new(),
+            max_pain: None,
+            max_pain_text: desk::NOT_AVAILABLE.to_owned(),
+            gex: None,
+            density: None,
+            tracker: oi_view::Tracker {
+                strikes: Vec::new(),
+                rows: Vec::new(),
+            },
+        }
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_notes_say_where_the_change_counts_from() {
+        // The test market: nothing to add.
+        assert!(notes(&view(false, None, true), Tab::Oi).is_empty());
+        // Live: where the figures come from, and from when the change
+        // counts when that is after the open, first.
+        let from = desk::oi_counted_from("11:00", true);
+        assert_eq!(
+            notes(&view(true, Some(&from), true), Tab::Change),
+            vec![from.clone(), desk::OI_LIVE_DETAIL.to_owned()]
+        );
+        assert_eq!(
+            notes(&view(true, None, true), Tab::Oi),
+            vec![desk::OI_LIVE_DETAIL.to_owned()]
+        );
+        // An unknown unit still says what it holds back.
+        assert_eq!(
+            notes(&view(false, None, false), Tab::Oi),
+            vec![desk::OI_UNIT_UNKNOWN.to_owned()]
         );
     }
 

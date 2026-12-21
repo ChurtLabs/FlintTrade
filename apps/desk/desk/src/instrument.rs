@@ -216,7 +216,8 @@ impl Charted {
 }
 
 /// What each widget of one kind shows, by the widget's id: the option
-/// chain's strikes on show, or a depth widget's instrument. The live prices
+/// chain's or the open interest widget's strikes on show, or a depth
+/// widget's instrument. The live prices
 /// stream these at more detail than the rest: the chain's with their
 /// Greeks, the depth widgets' with five levels.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -248,7 +249,7 @@ pub struct LinkBus {
     pub links: Links,
     /// What each chart shows.
     pub charted: Charted,
-    /// The strikes each option chain shows.
+    /// The strikes each option chain and each open interest widget shows.
     pub chains: WidgetShows,
     /// What each depth widget shows.
     pub depths: WidgetShows,
@@ -263,7 +264,8 @@ impl LinkBus {
     }
 
     /// Notes the calls and puts option chain `chain` shows (`None` once it has
-    /// closed) and tells the live prices when that changes.
+    /// closed) and tells the live prices when that changes. An open
+    /// interest widget notes its strikes here too: it needs the same detail.
     pub fn chain_shows(
         &mut self,
         chain: u64,
