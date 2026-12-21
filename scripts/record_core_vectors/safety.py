@@ -14,6 +14,12 @@ drives the real Python classes on made-up inputs and writes
     order.json        L1 field checks, market hours with a holiday calendar,
                       market orders in limit-only entry, quantities, validity
                       and the price band around the LTP
+    positions.json    L2 open-position count and margin, and the strict
+                      reduction that passes either limit
+    portfolio.json    L3 net delta and net vega
+    config.json       SafetyConfig.from_mapping: accepted settings, or why not
+    check_order.json  SafetySystem.check_order: the layers in order, stopping
+                      at the first refusal
 
 Every number Python prints in a refusal is recorded as Python printed it. The
 Rust compares money exactly in decimals where Python divided floats; where
@@ -39,7 +45,7 @@ from typing import Any
 
 import flinttrade_native
 
-from flinttrade_core.models import Order
+from flinttrade_core.models import Order, Position
 from flinttrade_engine.daily_pnl_state import InMemoryDailyPnLStateStore
 from flinttrade_engine.safety import (
     L5_EMERGENCY_POLICY,
@@ -48,6 +54,10 @@ from flinttrade_engine.safety import (
     EmergencyVerbOutcome,
     KillSwitch,
     OrderValidation,
+    PortfolioRisk,
+    PositionLimits,
+    SafetyConfig,
+    SafetySystem,
 )
 
 MONDAY = datetime(2026, 12, 21, 11, 0, tzinfo=timezone(timedelta(hours=5, minutes=30)))
@@ -942,11 +952,385 @@ def record_order() -> None:
     write("order.json", {"cases": cases})
 
 
+# ---------------------------------------------------------------------------
+# L2: position limits
+# ---------------------------------------------------------------------------
+
+
+def pos(symbol: str, quantity: str, exchange: str = "NSE", product: str = "MIS") -> Position:
+    return Position(symbol=symbol, exchange=exchange, product=product, quantity=quantity)
+
+
+def position_fields(p: Position) -> dict[str, Any]:
+    return {"symbol": p.symbol, "exchange": p.exchange, "product": p.product, "quantity": p.quantity}
+
+
+def full_order_fields(o: Order) -> dict[str, Any]:
+    return {
+        **order_fields(o),
+        "action": getattr(o.action, "value", o.action),
+        "product": getattr(o.product, "value", o.product),
+    }
+
+
+def l2_exact(limits: PositionLimits, python: dict[str, Any], used: Any, total: Any, reduction: bool) -> Any:
+    if not (python["passed"] or python["reason"].startswith("Margin usage")) or reduction:
+        return None
+    u, t = exact(used), exact(total)
+    if u is None or t is None or t <= 0:
+        return None
+    margin = ratio_pct(u, t)
+    limit = exact(limits.max_margin_pct)
+    assert limit is not None
+    if margin >= limit:
+        return {
+            "passed": False,
+            "layer": "L2_POSITION",
+            "reason": f"Margin usage {one_place(margin)}% exceeds limit of {limits.max_margin_pct}%",
+        }
+    return {"passed": True, "layer": "L2_POSITION", "reason": ""}
+
+
+def record_positions() -> None:
+    cases: list[dict[str, Any]] = []
+
+    def case(
+        name: str,
+        positions: list[Position],
+        used: Any = 0.0,
+        total: Any = 0.0,
+        o: Order | None = None,
+        *,
+        max_positions: int = 5,
+        max_margin_pct: float = 60.0,
+    ) -> None:
+        limits = PositionLimits(max_positions, max_margin_pct)
+        python = result(limits.validate(positions, used, total, order=o))
+        active = [p for p in positions if PositionLimits._qty(p.quantity) != 0]
+        reduction = PositionLimits._is_strict_reduction(o, active)
+        entry: dict[str, Any] = {
+            "name": name,
+            "limits": {"max_positions": limits.max_positions, "max_margin_pct": limits.max_margin_pct},
+            "positions": [position_fields(p) for p in positions],
+            "used_margin": used,
+            "total_balance": total,
+            "order": None if o is None else full_order_fields(o),
+            "strict_reduction": PositionLimits._is_strict_reduction(o, positions),
+            "result": python,
+        }
+        if python["passed"] or python["reason"].startswith("Margin usage"):
+            expected = l2_exact(limits, python, used, total, reduction)
+            if expected is not None and expected != python:
+                entry["register"] = REGISTER
+                entry["rust"] = expected
+        cases.append(entry)
+
+    five = [pos(f"S{i}", "10") for i in range(5)]
+    four = five[:4]
+    case("no positions", [])
+    case("four open", four)
+    case("five open: at the limit", five)
+    case("six open", [*five, pos("S5", "-3")])
+    case("zero quantities are not open", [*four, pos("Z1", "0"), pos("Z2", "0.0"), pos("Z3", "-0")])
+    case(
+        "unreadable quantities are not open",
+        [*four, pos("U1", "abc"), pos("U2", "inf"), pos("U3", "nan"), pos("U4", "")],
+    )
+    case("fractional quantities truncate", [*four, pos("F1", "0.9"), pos("F2", "-0.5"), pos("F3", "1.5")])
+    case("at the limit, selling part of a long passes", five, o=order(symbol="S0", action="SELL", quantity="4"))
+    case("at the limit, selling all of a long passes", five, o=order(symbol="S0", action="SELL", quantity="10"))
+    case("at the limit, selling more than the long", five, o=order(symbol="S0", action="SELL", quantity="11"))
+    case("at the limit, buying more of a long", five, o=order(symbol="S0", action="BUY", quantity="1"))
+    case("at the limit, a new symbol", five, o=order(symbol="NEW", action="SELL", quantity="1"))
+    case(
+        "at the limit, buying back a short",
+        [*four, pos("SH", "-20")],
+        o=order(symbol="SH", action="BUY", quantity="20"),
+    )
+    case(
+        "at the limit, another product does not reduce",
+        five,
+        o=order(symbol="S0", action="SELL", quantity="1", product="NRML"),
+    )
+    case(
+        "at the limit, another exchange does not reduce",
+        five,
+        o=order(symbol="S0", action="SELL", quantity="1", exchange="BSE"),
+    )
+    case(
+        "codes compare stripped and upper-cased",
+        [*four, pos(" s0 ", "10", exchange="nse ", product=" mis")],
+        o=order(symbol="S0", action="SELL", quantity="3"),
+    )
+    case(
+        "net over several rows of one contract",
+        [*four, pos("NET", "10"), pos("NET", "-4")],
+        o=order(symbol="NET", action="SELL", quantity="6"),
+    )
+    case(
+        "net over several rows, more than the net",
+        [*four, pos("NET", "10"), pos("NET", "-4")],
+        o=order(symbol="NET", action="SELL", quantity="7"),
+    )
+    case(
+        "an order quantity that does not read",
+        five,
+        o=order(symbol="S0", action="SELL", quantity="x"),
+    )
+    case("margin under the limit", [], 50_000.0, 100_000.0)
+    case("margin exactly at the limit", [], 60_000.0, 100_000.0)
+    case("margin over the limit", [], 75_123.45, 100_000.0)
+    case("margin with no balance is not checked", [], 90_000.0, 0.0)
+    case("margin with a negative balance is not checked", [], 90_000.0, -1.0)
+    case("negative margin", [], -10.0, 100.0)
+    case(
+        "margin at the limit, a reduction passes",
+        four,
+        70_000.0,
+        100_000.0,
+        order(symbol="S1", action="SELL", quantity="10"),
+    )
+    case("margin at the limit, an increase", four, 70_000.0, 100_000.0, order(symbol="S1", action="BUY", quantity="10"))
+    case("no positions allowed", [], max_positions=0)
+    case("no margin allowed", [], 0.0, 100.0, max_margin_pct=0.0)
+    case("a fractional margin limit", [], 33.33, 100.0, max_margin_pct=33.33)
+    case("float lands under the margin limit", [], 57.0, 100.0, max_margin_pct=57.0)
+    case("float lands over: no difference", [], 7.0, 100.0, max_margin_pct=7.0)
+    case("margin of a third", [], 1.0, 3.0, max_margin_pct=33.0)
+    case("custom position limit", [pos("A", "1"), pos("B", "1")], max_positions=2)
+    write("positions.json", {"cases": cases})
+
+
+# ---------------------------------------------------------------------------
+# L3: Greeks limits
+# ---------------------------------------------------------------------------
+
+
+def record_portfolio() -> None:
+    cases: list[dict[str, Any]] = []
+    for delta, vega, max_delta, max_vega in (
+        (0.0, 0.0, 500.0, 10_000.0),
+        (500.0, 0.0, 500.0, 10_000.0),
+        (-500.0, 0.0, 500.0, 10_000.0),
+        (500.04, 0.0, 500.0, 10_000.0),
+        (-512.36, 0.0, 500.0, 10_000.0),
+        (0.0, 10_000.0, 500.0, 10_000.0),
+        (0.0, 10_000.01, 500.0, 10_000.0),
+        (0.0, -25_000.55, 500.0, 10_000.0),
+        (600.0, 20_000.0, 500.0, 10_000.0),
+        (0.04, 0.0, 0.0, 0.0),
+        (-0.04, 0.0, 0.0, 0.0),
+        (0.0, 0.05, 0.0, 0.0),
+        (0.25, 0.0, 0.0, 0.0),
+        (0.35, 0.0, 0.0, 10.0),
+        (123.45, 1.0, 100.5, 10.0),
+        (99.0, 12.75, 100.5, 10.0),
+        (1e6, 0.0, 500.0, 10_000.0),
+    ):
+        risk = PortfolioRisk(max_delta, max_vega)
+        cases.append(
+            {
+                "net_delta": delta,
+                "net_vega": vega,
+                "limits": {"max_net_delta": max_delta, "max_net_vega": max_vega},
+                "result": result(risk.validate(delta, vega)),
+            }
+        )
+    risk = PortfolioRisk()
+    nan_case = result(risk.validate(math.nan, math.nan))
+    write(
+        "portfolio.json",
+        {
+            "cases": cases,
+            "nan_passes": nan_case["passed"],
+            "defaults": {"max_net_delta": risk.max_net_delta, "max_net_vega": risk.max_net_vega},
+        },
+    )
+
+
+# ---------------------------------------------------------------------------
+# Configuration
+# ---------------------------------------------------------------------------
+
+
+def record_config() -> None:
+    base = SafetyConfig().to_mapping()
+    cases: list[dict[str, Any]] = []
+
+    def case(name: str, changes: dict[str, Any], *, drop: tuple[str, ...] = ()) -> None:
+        mapping = {**base, **changes}
+        for key in drop:
+            mapping.pop(key, None)
+        try:
+            outcome: dict[str, Any] = {"config": SafetyConfig.from_mapping(mapping).to_mapping()}
+        except ValueError as exc:
+            outcome = raised(exc)
+        cases.append({"name": name, "mapping": mapping, "outcome": outcome})
+
+    case("defaults", {})
+    case("missing one", {}, drop=("max_positions",))
+    case("missing two", {}, drop=("pnl_kill_pct", "check_market_hours"))
+    case("unknown one", {"max_orders": 3})
+    case("missing and unknown", {"extra": 1, "another": 2}, drop=("qty_limits",))
+    case("ints read as floats", {"price_deviation_pct": 7, "max_net_delta": 250, "pnl_pause_pct": 2, "pnl_kill_pct": 9})
+    case("price band as text", {"price_deviation_pct": "5"})
+    case("price band as a boolean", {"price_deviation_pct": True})
+    case("price band as null", {"price_deviation_pct": None})
+    case("price band negative", {"price_deviation_pct": -0.5})
+    case("price band zero", {"price_deviation_pct": 0})
+    case("price band 100", {"price_deviation_pct": 100})
+    case("price band over 100", {"price_deviation_pct": 100.5})
+    case("max positions as a float", {"max_positions": 5.0})
+    case("max positions as a boolean", {"max_positions": True})
+    case("max positions negative", {"max_positions": -1})
+    case("max positions zero", {"max_positions": 0})
+    case("margin over 100", {"max_margin_pct": 101})
+    case("margin as text", {"max_margin_pct": "60"})
+    case("delta negative", {"max_net_delta": -1.0})
+    case("vega zero", {"max_net_vega": 0})
+    case("vega huge", {"max_net_vega": 1e300})
+    case("pause zero", {"pnl_pause_pct": 0})
+    case("hard stop equal to pause", {"pnl_pause_pct": 5.0, "pnl_kill_pct": 5.0})
+    case("hard stop under pause", {"pnl_pause_pct": 5.0, "pnl_kill_pct": 4.0})
+    case("pause negative", {"pnl_pause_pct": -1.0})
+    case("market hours as a number", {"check_market_hours": 1})
+    case("market hours off", {"check_market_hours": False})
+    case("quantity limits empty", {"qty_limits": {}})
+    case("quantity limits a list", {"qty_limits": [["NSE", 10]]})
+    case("quantity limits normalised", {"qty_limits": {" nse ": 10, "mcx": 5}})
+    case("quantity limit for a blank exchange", {"qty_limits": {"  ": 10}})
+    case("quantity limit zero", {"qty_limits": {"NSE": 0}})
+    case("quantity limit as a float", {"qty_limits": {"NSE": 10.0}})
+    case("quantity limit as a boolean", {"qty_limits": {"NSE": True}})
+    case("quantity limit negative after a good one", {"qty_limits": {"NSE": 10, "bse": -1}})
+    case("first failure wins", {"price_deviation_pct": 200, "max_positions": -1})
+    write("config.json", {"cases": cases})
+
+
+# ---------------------------------------------------------------------------
+# The composite check
+# ---------------------------------------------------------------------------
+
+
+def record_check_order() -> None:
+    cases: list[dict[str, Any]] = []
+
+    def case(
+        name: str,
+        o: Order,
+        *,
+        kill: str | None = None,
+        ltp: Any = None,
+        positions: list[Position] | None = None,
+        used: float = 0.0,
+        total: float = 0.0,
+        delta: float = 0.0,
+        vega: float = 0.0,
+        pnl: Any = 0.0,
+        capital: Any = 100_000.0,
+        at: datetime = MONDAY,
+        expiry_calendar: tuple[date, ...] | None = None,
+        config: dict[str, Any] | None = None,
+    ) -> None:
+        mapping = {**SafetyConfig().to_mapping(), **(config or {})}
+        system = SafetySystem(SafetyConfig.from_mapping(mapping))
+        if kill is not None:
+            system.l5_kill.activate(kill)
+        try:
+            python: Any = [
+                result(r)
+                for r in system.check_order(
+                    o,
+                    selector="dhan:main",
+                    ltp=ltp,
+                    positions=positions,
+                    used_margin=used,
+                    total_balance=total,
+                    net_delta=delta,
+                    net_vega=vega,
+                    daily_pnl=pnl,
+                    starting_capital=capital,
+                    at=at,
+                    expiry_calendar=expiry_calendar,
+                    market_calendar=Scheduler([]),
+                )
+            ]
+        except Exception as exc:  # noqa: BLE001 - recorded
+            python = raised(exc)
+        state = system.l4_pnl.state("dhan:main", at=at)
+        cases.append(
+            {
+                "name": name,
+                "config": mapping,
+                "kill": kill,
+                "order": full_order_fields(o),
+                "ltp": ltp,
+                "positions": [position_fields(p) for p in positions or []],
+                "used_margin": used,
+                "total_balance": total,
+                "net_delta": delta,
+                "net_vega": vega,
+                "daily_pnl": as_float(pnl),
+                "starting_capital": as_float(capital),
+                "at": at.isoformat(),
+                "expiry_calendar": None if expiry_calendar is None else [d.isoformat() for d in expiry_calendar],
+                "results": python,
+                "l4_state": None
+                if state is None
+                else {"capital": state.opening_risk_capital, "paused": state.paused, "killed": state.killed},
+            }
+        )
+
+    five = [pos(f"S{i}", "10") for i in range(5)]
+    option = "NIFTY29DEC2624500CE"
+    case("every layer passes", order(), ltp=2450.0, total=100_000.0, used=10_000.0)
+    case("kill switch stops at L5", order(), kill="manual stop")
+    case("kill switch with an empty reason", order(), kill="")
+    case("daily pause stops at L4", order(), pnl=-3500.0)
+    case("daily hard stop stops at L4", order(), pnl=-20_000.0)
+    case("daily P&L unavailable", order(), pnl=math.nan)
+    case("opening capital unavailable", order(), capital=0.0)
+    case("L1 refuses the exchange", order(exchange="NSE_INDEX"))
+    case("L1 refuses the band", order(price="2700"), ltp=2450.0)
+    case("L1 raises on the quantity", order(quantity="ten"))
+    case("L1 market closed", order(exchange="MCX", symbol="GOLD"), at=ist(2026, 12, 21, 7, 0))
+    case("L2 at max positions", order(), positions=five)
+    case("L2 at max positions, a reduction passes", order(symbol="S2", action="SELL", quantity="5"), positions=five)
+    case("L2 margin", order(), used=65_000.0, total=100_000.0)
+    case("L3 delta", order(), delta=-750.0)
+    case("L3 vega", order(), vega=10_500.0)
+    case(
+        "an exit is not blocked by an unconfirmed expiry",
+        order(
+            exchange="NFO", symbol=option, action="SELL", pricetype="MARKET", price="0", quantity="75", product="NRML"
+        ),
+        positions=[pos(option, "150", exchange="NFO", product="NRML")],
+        expiry_calendar=(date(2027, 1, 5),),
+    )
+    case(
+        "an increase is blocked by an unconfirmed expiry",
+        order(
+            exchange="NFO", symbol=option, action="BUY", pricetype="MARKET", price="0", quantity="75", product="NRML"
+        ),
+        positions=[pos(option, "150", exchange="NFO", product="NRML")],
+        expiry_calendar=(date(2027, 1, 5),),
+    )
+    case("custom limits", order(quantity="200"), config={"qty_limits": {"NSE": 100}})
+    case("market hours off", order(), at=ist(2026, 12, 27, 11, 0), config={"check_market_hours": False})
+    case("L4 refuses before L1 would", order(exchange="CRYPTO"), pnl=-5000.0)
+    case("L5 refuses before L4 would", order(), kill="stop", pnl=-50_000.0)
+    write("check_order.json", {"cases": cases})
+
+
 def main() -> None:
     logging.disable(logging.CRITICAL)
     record_kill_switch()
     record_daily_pnl()
     record_order()
+    record_positions()
+    record_portfolio()
+    record_config()
+    record_check_order()
 
 
 if __name__ == "__main__":

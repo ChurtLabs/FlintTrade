@@ -20,8 +20,8 @@ use flinttrade_core::safety::kill::{
     WriteRefusal, activation_failure,
 };
 use flinttrade_core::safety::{
-    InputError, KillReason, LayerResult, MarketContext, MarketHours, OrderFields, Refusal, daily,
-    order,
+    self, InputError, KillReason, LayerResult, MarketContext, MarketHours, OrderFields,
+    PositionFields, Refusal, SafetyConfig, daily, greeks, order, position,
 };
 use flinttrade_core::session::Calendar;
 use serde::Deserialize;
@@ -223,6 +223,24 @@ fn reason_text(refusal: &Refusal) -> String {
             decimal_float(*ltp),
             py_float(*limit_pct)
         ),
+        Refusal::PositionsAtLimit { open, limit } => {
+            format!("Already at max positions ({open}/{limit})")
+        }
+        Refusal::MarginAtLimit {
+            margin_pct,
+            limit_pct,
+        } => format!(
+            "Margin usage {}% exceeds limit of {}%",
+            one_place(*margin_pct),
+            py_float(*limit_pct)
+        ),
+        Refusal::NetDeltaAboveLimit { delta, limit } => format!(
+            "Net delta {delta:.1} exceeds limit of ±{}",
+            py_float(*limit)
+        ),
+        Refusal::NetVegaAboveLimit { vega, limit } => {
+            format!("Net vega {vega:.1} exceeds limit of ±{}", py_float(*limit))
+        }
     }
 }
 
@@ -748,5 +766,241 @@ fn order_vectors() {
             &market,
         );
         record(result, expected(case, "result"), name);
+    }
+}
+
+#[test]
+fn defaults_match_the_engine() {
+    let config = SafetyConfig::default();
+    assert_eq!(config.order_limits(), order::Limits::default());
+    assert_eq!(config.daily_limits(), daily::Limits::default());
+    assert_eq!(config.position_limits(), position::Limits::default());
+    assert_eq!(config.greeks_limits(), greeks::Limits::default());
+    assert_eq!(safety::default_qty_limits().len(), 9);
+}
+
+// ---------------------------------------------------------------------------
+// L2: position limits
+// ---------------------------------------------------------------------------
+
+fn positions(value: &Value) -> Vec<PositionFields<'_>> {
+    value
+        .as_array()
+        .expect("positions")
+        .iter()
+        .map(|p| PositionFields {
+            symbol: s(&p["symbol"]),
+            exchange: s(&p["exchange"]),
+            product: s(&p["product"]),
+            quantity: s(&p["quantity"]),
+        })
+        .collect()
+}
+
+fn amount(value: &Value) -> Decimal {
+    money(value).expect("amount")
+}
+
+#[test]
+fn position_vectors() {
+    let file = load(include_str!("vectors/safety/positions.json"));
+    let cases = list(&file, "cases");
+    assert!(cases.len() >= 30, "only {} position cases", cases.len());
+    for case in cases {
+        let name = s(&case["name"]);
+        let limits = position::Limits {
+            max_positions: case["limits"]["max_positions"].as_i64().expect("max"),
+            max_margin_pct: case["limits"]["max_margin_pct"].as_f64().expect("pct"),
+        };
+        let open = positions(&case["positions"]);
+        let order = (!case["order"].is_null()).then(|| order_fields(&case["order"]));
+        assert_eq!(
+            position::is_strict_reduction(order.as_ref(), &open),
+            case["strict_reduction"].as_bool().expect("flag"),
+            "{name}: strict reduction"
+        );
+        let result = position::check(
+            &limits,
+            &open,
+            amount(&case["used_margin"]),
+            amount(&case["total_balance"]),
+            order.as_ref(),
+        );
+        assert_eq!(as_recorded(&result), *expected(case, "result"), "{name}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// L3: Greeks limits
+// ---------------------------------------------------------------------------
+
+#[test]
+fn portfolio_vectors() {
+    let file = load(include_str!("vectors/safety/portfolio.json"));
+    for case in list(&file, "cases") {
+        let limits = greeks::Limits {
+            max_net_delta: case["limits"]["max_net_delta"].as_f64().expect("delta"),
+            max_net_vega: case["limits"]["max_net_vega"].as_f64().expect("vega"),
+        };
+        let result = greeks::check(
+            &limits,
+            case["net_delta"].as_f64().expect("delta"),
+            case["net_vega"].as_f64().expect("vega"),
+        );
+        assert_eq!(as_recorded(&result), case["result"], "{case}");
+    }
+    assert_eq!(
+        greeks::check(&greeks::Limits::default(), f64::NAN, f64::NAN).passed(),
+        file["nan_passes"].as_bool().expect("flag")
+    );
+    let defaults = greeks::Limits::default();
+    assert_eq!(
+        file["defaults"]["max_net_delta"].as_f64(),
+        Some(defaults.max_net_delta)
+    );
+    assert_eq!(
+        file["defaults"]["max_net_vega"].as_f64(),
+        Some(defaults.max_net_vega)
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Configuration
+// ---------------------------------------------------------------------------
+
+fn config_error(error: &safety::ConfigError) -> String {
+    use safety::ConfigError as E;
+    match error {
+        E::NotAnObject => "not a mapping".into(),
+        E::Fields { missing, unknown } => {
+            let mut details = Vec::new();
+            if !missing.is_empty() {
+                details.push(format!("missing {}", missing.join(", ")));
+            }
+            if !unknown.is_empty() {
+                details.push(format!("unknown {}", unknown.join(", ")));
+            }
+            format!("invalid safety configuration: {}", details.join("; "))
+        }
+        E::NotNumeric(name) => format!("{name} must be numeric"),
+        E::OutOfRange(name) => format!("{name} is outside its permitted range"),
+        E::MaxPositionsNotInteger => "max_positions must be an integer".into(),
+        E::MaxPositionsNegative => "max_positions cannot be negative".into(),
+        E::PnlLimitsOrder => "pnl_kill_pct must be greater than the positive pnl_pause_pct".into(),
+        E::CheckMarketHoursNotBoolean => "check_market_hours must be a boolean".into(),
+        E::QtyLimitsEmpty => "qty_limits must be a non-empty mapping".into(),
+        E::QtyLimitsBlankExchange => "qty_limits contains an empty exchange".into(),
+        E::QtyLimitNotPositive(exchange) => {
+            format!("qty_limits.{exchange} must be a positive integer")
+        }
+    }
+}
+
+fn config_json(config: &SafetyConfig) -> Value {
+    json!({
+        "price_deviation_pct": config.price_deviation_pct,
+        "qty_limits": config.qty_limits,
+        "max_positions": config.max_positions,
+        "max_margin_pct": config.max_margin_pct,
+        "max_net_delta": config.max_net_delta,
+        "max_net_vega": config.max_net_vega,
+        "pnl_pause_pct": config.pnl_pause_pct,
+        "pnl_kill_pct": config.pnl_kill_pct,
+        "check_market_hours": config.check_market_hours,
+    })
+}
+
+#[test]
+fn config_vectors() {
+    let file = load(include_str!("vectors/safety/config.json"));
+    for case in list(&file, "cases") {
+        let name = s(&case["name"]);
+        let outcome = match SafetyConfig::from_json(&case["mapping"]) {
+            Ok(config) => {
+                assert_eq!(
+                    config.clone().validated().as_ref(),
+                    Ok(&config),
+                    "{name}: a read configuration validates"
+                );
+                json!({"config": config_json(&config)})
+            }
+            Err(error) => raised("ValueError", &config_error(&error)),
+        };
+        assert_eq!(outcome, case["outcome"], "{name}");
+    }
+    assert_eq!(
+        SafetyConfig::from_json(&list(&file, "cases")[0]["mapping"]),
+        Ok(SafetyConfig::default())
+    );
+}
+
+// ---------------------------------------------------------------------------
+// The composite check
+// ---------------------------------------------------------------------------
+
+#[test]
+fn check_order_vectors() {
+    let file = load(include_str!("vectors/safety/check_order.json"));
+    for case in list(&file, "cases") {
+        let name = s(&case["name"]);
+        let config = SafetyConfig::from_json(&case["config"]).expect("config");
+        let mut switch = KillSwitch::new();
+        if let Some(reason) = case["kill"].as_str() {
+            switch.activate(reason);
+        }
+        let open = positions(&case["positions"]);
+        let calendar = Calendar::default();
+        let expiry = expiries(&case["expiry_calendar"]);
+        let inputs = safety::OrderCheckInputs {
+            selector: "dhan:main",
+            ltp: money(&case["ltp"]),
+            positions: &open,
+            used_margin: amount(&case["used_margin"]),
+            total_balance: amount(&case["total_balance"]),
+            net_delta: case["net_delta"].as_f64().expect("delta"),
+            net_vega: case["net_vega"].as_f64().expect("vega"),
+            daily_pnl: money(&case["daily_pnl"]),
+            starting_capital: money(&case["starting_capital"]),
+            daily_state: daily::StoredState::Missing,
+            daily_latch_faulted: false,
+            market: MarketContext {
+                calendar: &calendar,
+                at: IstDateTime::from_offset(instant(&case["at"])),
+                expiry_calendar: expiry.as_deref(),
+                risk_increasing: true,
+            },
+        };
+        match safety::check_order(&config, &switch, &order_fields(&case["order"]), &inputs) {
+            Ok(check) => {
+                let results: Vec<Value> = check.results.iter().map(as_recorded).collect();
+                assert_eq!(Value::Array(results), case["results"], "{name}");
+                assert_eq!(
+                    check.passed(),
+                    case["results"]
+                        .as_array()
+                        .expect("results")
+                        .iter()
+                        .all(|r| r["passed"] == true)
+                );
+                let state = check.daily_effect.freeze.map(|capital| {
+                    let frozen = daily::State::frozen(capital);
+                    let state = check
+                        .daily_effect
+                        .latch
+                        .map_or(frozen.clone(), |latch| daily::latched(&frozen, latch));
+                    (state.opening_risk_capital, state.paused, state.killed)
+                });
+                let recorded = (!case["l4_state"].is_null()).then(|| {
+                    let r = &case["l4_state"];
+                    (
+                        amount(&r["capital"]),
+                        r["paused"] == true,
+                        r["killed"] == true,
+                    )
+                });
+                assert_eq!(state, recorded, "{name}: L4 state");
+            }
+            Err(error) => input_error_matches(error, &case["results"]),
+        }
     }
 }

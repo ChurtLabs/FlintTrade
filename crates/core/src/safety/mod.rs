@@ -11,8 +11,11 @@
 //! - **L1** ([`order`]): the order's own fields: a tradeable exchange, the
 //!   market open for it, a symbol, quantities inside the exchange limit, a
 //!   known validity and a limit price near the last traded price.
-//! - **L2**: the open-position count and the margin in use (to follow).
-//! - **L3**: the portfolio's net delta and net vega (to follow).
+//! - **L2** ([`position`]): the open-position count and the margin in use.
+//! - **L3** ([`greeks`]): the portfolio's net delta and net vega.
+//!
+//! [`check_order`] runs them in that order and stops at the first refusal,
+//! as the engine's `SafetySystem.check_order` does.
 //!
 //! These are the decision rules of `flinttrade_engine.safety`, ported with
 //! the same inputs, verdicts, defaults and edge cases and pinned by golden
@@ -38,15 +41,20 @@
 //! Python on the other side of a limit are listed as `safety-exact-ratio` in
 //! the known-failures register in `docs/RUST.md`. Greeks stay floats.
 
+mod config;
 pub mod daily;
+pub mod greeks;
 pub mod kill;
 pub mod order;
+pub mod position;
 mod ratio;
 
 use std::collections::BTreeMap;
 
 use rust_decimal::Decimal;
 use time::{Date, Time};
+
+pub use config::{ConfigError, SafetyConfig};
 
 use crate::ist::IstDateTime;
 use crate::session::{Calendar, Reason};
@@ -263,6 +271,34 @@ pub enum Refusal {
         /// The band, in percent.
         limit_pct: f64,
     },
+    /// L2: as many positions are open as allowed.
+    PositionsAtLimit {
+        /// Open positions.
+        open: usize,
+        /// The limit.
+        limit: i64,
+    },
+    /// L2: the margin in use is at or above the limit.
+    MarginAtLimit {
+        /// Margin in use, in percent of the balance.
+        margin_pct: Decimal,
+        /// The limit, in percent.
+        limit_pct: f64,
+    },
+    /// L3: the absolute net delta is above the limit.
+    NetDeltaAboveLimit {
+        /// The net delta.
+        delta: f64,
+        /// The limit on either side of zero.
+        limit: f64,
+    },
+    /// L3: the absolute net vega is above the limit.
+    NetVegaAboveLimit {
+        /// The net vega.
+        vega: f64,
+        /// The limit on either side of zero.
+        limit: f64,
+    },
 }
 
 impl Refusal {
@@ -290,6 +326,8 @@ impl Refusal {
             | Self::ValidityUnknown { .. }
             | Self::PriceOutsideBand { .. }
             | Self::PriceUnbounded { .. } => Layer::Order,
+            Self::PositionsAtLimit { .. } | Self::MarginAtLimit { .. } => Layer::Position,
+            Self::NetDeltaAboveLimit { .. } | Self::NetVegaAboveLimit { .. } => Layer::Portfolio,
         }
     }
 
@@ -317,6 +355,10 @@ impl Refusal {
             Self::ValidityUnknown { .. } => "validity_unknown",
             Self::PriceOutsideBand { .. } => "price_outside_band",
             Self::PriceUnbounded { .. } => "price_unbounded",
+            Self::PositionsAtLimit { .. } => "positions_at_limit",
+            Self::MarginAtLimit { .. } => "margin_at_limit",
+            Self::NetDeltaAboveLimit { .. } => "net_delta_above_limit",
+            Self::NetVegaAboveLimit { .. } => "net_vega_above_limit",
         }
     }
 }
@@ -343,6 +385,19 @@ pub struct OrderFields<'a> {
     pub quantity1: Option<&'a str>,
     /// The validity, when given.
     pub validity: Option<&'a str>,
+}
+
+/// One open position as a broker reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PositionFields<'a> {
+    /// The contract symbol.
+    pub symbol: &'a str,
+    /// The exchange code.
+    pub exchange: &'a str,
+    /// The product.
+    pub product: &'a str,
+    /// The signed net quantity, as text.
+    pub quantity: &'a str,
 }
 
 /// The market an order is checked against: the holiday calendar, the
@@ -379,6 +434,144 @@ impl InputError {
             Self::PriceNotNumber => "price_not_number",
         }
     }
+}
+
+/// Everything [`check_order`] reads besides the order.
+#[derive(Debug, Clone)]
+pub struct OrderCheckInputs<'a> {
+    /// The account selector (`adapter_id:account_id`).
+    pub selector: &'a str,
+    /// The last traded price, when known.
+    pub ltp: Option<Decimal>,
+    /// The account's open positions.
+    pub positions: &'a [PositionFields<'a>],
+    /// Margin in use.
+    pub used_margin: Decimal,
+    /// The account balance.
+    pub total_balance: Decimal,
+    /// The portfolio's net delta.
+    pub net_delta: f64,
+    /// The portfolio's net vega.
+    pub net_vega: f64,
+    /// The day's P&L; `None` when it is not a finite number.
+    pub daily_pnl: Option<Decimal>,
+    /// The opening capital the caller sees now; frozen for the session the
+    /// first time the account is checked. `None` when it is not a number.
+    pub starting_capital: Option<Decimal>,
+    /// The account's L4 state for the session.
+    pub daily_state: daily::StoredState,
+    /// Whether an L4 latch could not be stored earlier this session.
+    pub daily_latch_faulted: bool,
+    /// The calendar, instant and expiry dates. `risk_increasing` is worked
+    /// out from the order and the positions and is ignored here.
+    pub market: MarketContext<'a>,
+}
+
+/// What [`check_order`] decided.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OrderCheck {
+    /// One result per layer run, in order; the last is the refusal, if any.
+    pub results: Vec<LayerResult>,
+    /// What L4 asks the caller to store, when it ran.
+    pub daily_effect: daily::Effect,
+}
+
+impl OrderCheck {
+    /// Whether every layer passed.
+    #[must_use]
+    pub fn passed(&self) -> bool {
+        self.results.iter().all(LayerResult::passed)
+    }
+}
+
+/// Runs the five layers in the engine's order, L5, L4, L1, L2, L3, and
+/// stops at the first refusal.
+///
+/// # Errors
+///
+/// [`InputError`] when L1 meets a quantity or price the Python's `int()` or
+/// `float()` raises on.
+pub fn check_order(
+    config: &SafetyConfig,
+    kill_switch: &kill::KillSwitch,
+    order: &OrderFields<'_>,
+    inputs: &OrderCheckInputs<'_>,
+) -> Result<OrderCheck, InputError> {
+    let mut results = Vec::with_capacity(5);
+    let mut daily_effect = daily::Effect::default();
+
+    let r5 = kill_switch.validate();
+    let stop = !r5.passed();
+    results.push(r5);
+    if stop {
+        return Ok(OrderCheck {
+            results,
+            daily_effect,
+        });
+    }
+
+    let l4 = daily::check(
+        &config.daily_limits(),
+        &daily::Inputs {
+            daily_pnl: inputs.daily_pnl,
+            observed_opening_capital: inputs.starting_capital,
+            selector: inputs.selector,
+            stored: inputs.daily_state.clone(),
+            latch_faulted: inputs.daily_latch_faulted,
+        },
+    );
+    daily_effect = l4.effect;
+    let stop = !l4.result.passed();
+    results.push(l4.result);
+    if stop {
+        return Ok(OrderCheck {
+            results,
+            daily_effect,
+        });
+    }
+
+    // The symbol carries the contract's expiry; an exit is not blocked when
+    // the calendar does not confirm it.
+    let reducing = position::is_strict_reduction(Some(order), inputs.positions);
+    let market = MarketContext {
+        risk_increasing: !reducing,
+        ..inputs.market
+    };
+    let r1 = order::check(&config.order_limits(), order, inputs.ltp, &market)?;
+    let stop = !r1.passed();
+    results.push(r1);
+    if stop {
+        return Ok(OrderCheck {
+            results,
+            daily_effect,
+        });
+    }
+
+    let r2 = position::check(
+        &config.position_limits(),
+        inputs.positions,
+        inputs.used_margin,
+        inputs.total_balance,
+        Some(order),
+    );
+    let stop = !r2.passed();
+    results.push(r2);
+    if stop {
+        return Ok(OrderCheck {
+            results,
+            daily_effect,
+        });
+    }
+
+    results.push(greeks::check(
+        &config.greeks_limits(),
+        inputs.net_delta,
+        inputs.net_vega,
+    ));
+    Ok(OrderCheck {
+        results,
+        daily_effect,
+    })
 }
 
 /// The engine's per-exchange single-order quantity limits.
