@@ -1,15 +1,17 @@
 //! The desk's colours and typefaces for NSH screens: the GPUI Kit theme in
-//! effect, the chart's rise and fall colours and, in Practice, the Practice
-//! frame's colours, as an NSH theme file ([`flinttrade_screens::theme`]).
+//! effect, the chart's rise and fall colours, the link colours, the
+//! heatmap's steps and, in Practice, the Practice frame's colours, as an
+//! NSH theme file ([`flinttrade_screens::theme`]).
 
 use flinttrade_screens::shell::{PRACTICE_BAND_TOKEN, PRACTICE_FRAME_TOKEN, PRACTICE_INK_TOKEN};
-use flinttrade_screens::theme::{Tokens, link_token};
+use flinttrade_screens::theme::{Tokens, heat_ink_token, heat_token};
 use flinttrade_ui::colour;
 use flinttrade_ui::widgets::numbers_family;
 use flinttrade_view::theme::{LinkColour, PracticeLook};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
 
+use crate::heatmap_view::Bucket;
 use crate::look::Appearance;
 
 /// `c` as a CSS colour, `#rrggbb` or `#rrggbbaa`.
@@ -32,14 +34,18 @@ pub fn tokens(appearance: &Appearance, practice: Option<PracticeLook>, cx: &App)
     let theme = cx.theme();
     let colours = appearance.chart_colours();
     let palette = appearance.palette();
-    let links = LinkColour::ALL
-        .iter()
-        .filter(|&&c| c != LinkColour::Unlinked)
-        .filter_map(|&c| {
-            let name = serde_json::to_value(c).ok()?.as_str()?.to_owned();
-            Some((link_token(&name), css(colour::hsla(palette.link(c)))))
-        });
+    let links = LinkColour::ALL.iter().filter_map(|&c| {
+        Some((
+            crate::screen_host::link_token(c)?,
+            css(colour::hsla(palette.link(c))),
+        ))
+    });
     let mut extra: Vec<(String, String)> = links.collect();
+    // The heatmap's steps and the text on them.
+    for (i, step) in Bucket::ALL.iter().enumerate() {
+        extra.push((heat_token(i), css(colour::hsla(step.colour(&palette)))));
+        extra.push((heat_ink_token(i), css(colour::hsla(step.ink(&palette)))));
+    }
     extra.extend(practice.into_iter().flat_map(|look| {
         vec![
             (

@@ -15,8 +15,8 @@
 //!   docks' files are the same (NSH's dock is a port of GPUI Kit's, with the
 //!   same format), so either shell reads what the other wrote.
 //! - A widget drawn by an NSH screen ([`crate::screen_host`]: positions,
-//!   orders, the P&L dashboard, safety, news, the calculator and the
-//!   pomodoro) is not placed as a native component: the shell draws its
+//!   orders, the P&L dashboard, safety, news, the calculator, the
+//!   pomodoro, the watchlists and the heatmap) is not placed as a native component: the shell draws its
 //!   screen itself, in its place in the dock. The widget's panel stays here
 //!   for its state, its saved state, its title and its menu; what its
 //!   screen shows is sent under its key each time the panel changes, and a
@@ -820,6 +820,8 @@ mod tests {
             W::News,
             W::Calculator,
             W::Pomodoro,
+            W::Watchlists,
+            W::Heatmap,
         ];
         let saved = layouts::tabs_state(&kinds, LinkColour::Green);
         let mut value = serde_json::to_value(&saved).unwrap();
@@ -850,6 +852,87 @@ mod tests {
         // None of them is drawn as a native component: a book of widgets
         // NSH screens draw places none.
         assert!(book.screen_keys().is_empty());
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_watchlist_and_a_heatmap_keep_their_saved_state_in_both_shells() {
+        use crate::panels::{saved_link, with_link};
+        use crate::widgets::WidgetKind as W;
+        use crate::{heatmap_view, watch_view};
+        // A watchlist open on list 3 on Blue, and a heatmap of watchlist 2
+        // on Purple, as their panels save them.
+        let mut dock = serde_json::to_value(layouts::tabs_state(
+            &[W::Watchlists, W::Heatmap],
+            LinkColour::Green,
+        ))
+        .unwrap();
+        let states = [
+            with_link(json!({ "list": 3 }), LinkColour::Blue),
+            with_link(
+                json!({ "source": heatmap_view::Source::Watchlist { id: 2 } }),
+                LinkColour::Purple,
+            ),
+        ];
+        let mut next = states.iter();
+        replace_leaves(&mut dock, &mut |leaf| {
+            let mut leaf = leaf.clone();
+            leaf["info"]["panel"] = next.next().expect("a state").clone();
+            leaf
+        });
+        let saved: DockAreaState = serde_json::from_value(dock).expect("a dock");
+
+        // The GPUI Kit shell: the layouts file and back.
+        let dir = std::env::temp_dir().join(format!(
+            "flinttrade-desk-watch-layout-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("scratch");
+        let path = dir.join("layouts.json");
+        let mut set = layouts::LayoutSet::from_template(Template::Classic, LinkColour::Green);
+        set.add("Watch", saved.clone()).expect("room for a layout");
+        layouts::write_set(&path, &set).expect("write");
+        let read = layouts::read_set(&path).expect("read");
+        let _ = std::fs::remove_dir_all(&dir);
+        let kit = read.layouts[1].dock.clone();
+        assert_eq!(kit, saved);
+
+        // The NSH shell: the dock by keys and back.
+        let mut value = serde_json::to_value(&kit).unwrap();
+        let mut book = Book::default();
+        let mut originals = HashMap::new();
+        replace_leaves(&mut value, &mut |leaf| {
+            let key = book.insert(Entry::Unknown(leaf.clone()));
+            originals.insert(key.clone(), leaf.clone());
+            keyed_leaf(&key)
+        });
+        let keyed: nsh_base::dock::DockAreaState =
+            serde_json::from_value(value).expect("NSH reads the keyed layout");
+        let mut back = serde_json::to_value(&keyed).unwrap();
+        replace_leaves(&mut back, &mut |leaf| {
+            originals[&leaf_key(leaf).expect("a keyed leaf")].clone()
+        });
+
+        // Each panel reads back what it saved.
+        let mut panels = Vec::new();
+        replace_leaves(&mut back, &mut |leaf| {
+            panels.push(leaf["info"]["panel"].clone());
+            leaf.clone()
+        });
+        assert_eq!(watch_view::saved_list(Some(&panels[0])), Some(3));
+        assert_eq!(
+            saved_link(Some(&panels[0]), LinkColour::Green),
+            LinkColour::Blue
+        );
+        assert_eq!(
+            heatmap_view::saved_source(Some(&panels[1])),
+            heatmap_view::Source::Watchlist { id: 2 }
+        );
+        assert_eq!(
+            saved_link(Some(&panels[1]), LinkColour::Green),
+            LinkColour::Purple
+        );
+        let back: DockAreaState = serde_json::from_value(back).expect("GPUI Kit reads it");
+        assert_eq!(back, saved);
     }
 
     #[::core::prelude::v1::test]

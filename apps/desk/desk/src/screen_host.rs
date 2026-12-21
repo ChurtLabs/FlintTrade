@@ -1,6 +1,6 @@
 //! The widgets drawn by NSH screens ([`flinttrade_screens::tracking`]):
-//! the positions, orders, P&L dashboard, safety, news, calculator and
-//! pomodoro widgets.
+//! the positions, orders, P&L dashboard, safety, news, calculator,
+//! pomodoro, watchlists and heatmap widgets.
 //!
 //! Each stays a GPUI Kit dock panel, which keeps the widget's state, its
 //! saved state, its title and its tab menu, and works out what the screen
@@ -19,12 +19,13 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use flinttrade_screens::theme::theme_json;
+use flinttrade_screens::theme::{self, theme_json};
 use flinttrade_screens::tracking::{
     self, ACT_POST, Act, Action, SCREEN_EVENT, Screen, Shown, Tone,
     board::{Board, Body, Cell, Column, Heading, Table},
 };
 use flinttrade_view::system::Tone as StateTone;
+use flinttrade_view::theme::LinkColour;
 use gpui_kit::component::dock::BasePanelView;
 use gpui_kit::*;
 use nsh_platform_gpui::{App as NshApp, AppOptions, AppView};
@@ -169,7 +170,9 @@ impl<P: ScreenPanel> Feed for Entity<P> {
 
 /// The feed of `panel`, when an NSH screen draws it.
 pub fn feed(panel: &Arc<dyn BasePanelView>) -> Option<Rc<dyn Feed>> {
-    use crate::panels::{calculator, news, orders, pnl, pomodoro, positions, safety};
+    use crate::panels::{
+        calculator, heatmap, news, orders, pnl, pomodoro, positions, safety, watchlists,
+    };
     let view = panel.view();
     let view = match view.downcast::<positions::PositionsPanel>() {
         Ok(e) => return Some(Rc::new(e)),
@@ -195,10 +198,29 @@ pub fn feed(panel: &Arc<dyn BasePanelView>) -> Option<Rc<dyn Feed>> {
         Ok(e) => return Some(Rc::new(e)),
         Err(view) => view,
     };
-    match view.downcast::<pomodoro::PomodoroPanel>() {
+    let view = match view.downcast::<pomodoro::PomodoroPanel>() {
+        Ok(e) => return Some(Rc::new(e)),
+        Err(view) => view,
+    };
+    let view = match view.downcast::<watchlists::WatchlistsPanel>() {
+        Ok(e) => return Some(Rc::new(e)),
+        Err(view) => view,
+    };
+    match view.downcast::<heatmap::HeatmapPanel>() {
         Ok(e) => Some(Rc::new(e)),
         Err(_) => None,
     }
+}
+
+/// The theme token of link colour `colour` ([`theme::link_token`]), none
+/// when the widget is not linked.
+#[must_use]
+pub fn link_token(colour: LinkColour) -> Option<String> {
+    if colour == LinkColour::Unlinked {
+        return None;
+    }
+    let name = serde_json::to_value(colour).ok()?.as_str()?.to_owned();
+    Some(theme::link_token(&name))
 }
 
 /// The colour of a state's tone.
@@ -287,6 +309,12 @@ mod tests {
                 text: w::NOT_READ.to_owned()
             }
         );
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_link_colour_names_its_token_and_unlinked_none() {
+        assert_eq!(link_token(LinkColour::Blue).as_deref(), Some("link-blue"));
+        assert_eq!(link_token(LinkColour::Unlinked), None);
     }
 
     #[::core::prelude::v1::test]

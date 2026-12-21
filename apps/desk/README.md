@@ -54,10 +54,11 @@ One window holds, inside a dock layout:
   See [Tracking widgets](#tracking-widgets).
 
 In Practice with an Upstox account connected, the chart, the watchlists,
-the option chain, open interest and the depth widget show live prices that
-the engine streams from Upstox's feed; see [Live prices](#live-prices).
-Every other widget that needs prices (the basket, the payoff, the strategy
-builder, the P&L dashboard, straddle and the heatmap) does
+the heatmap, the option chain, open interest and the depth widget show live
+prices that the engine streams from Upstox's feed; see
+[Live prices](#live-prices). Every other widget that needs prices (the
+basket, the payoff, the strategy builder, the P&L dashboard and straddle)
+does
 not read them yet and shows a plain empty state: "No market data. Connect a
 broker." Nothing on the desk makes up a price.
 
@@ -100,8 +101,8 @@ only. See
   connected broker; see [Practice](#practice). Live is shown locked and
   nothing on the desk unlocks it. There is no example or made-up mode.
 - **No made-up market.** The only prices are Upstox's, in Practice, and
-  only the chart, the watchlists, the option chain, open interest and the
-  depth widget read them; the other price widgets say they have no market
+  only the chart, the watchlists, the heatmap, the option chain, open
+  interest and the depth widget read them; the other price widgets say they have no market
   data. The tick
   simulator in `core/src/feed.rs` (a seeded walk for a NIFTY future, its
   options, ten stocks, open interest and a five-level book) is test data: it
@@ -611,8 +612,8 @@ live prices. Nothing reaches a broker.
 ## Live prices
 
 In Practice, with an Upstox account connected in Brokers, the chart, the
-watchlists, the option chain, open interest and the depth widget show live
-prices. The
+watchlists, the heatmap, the option chain, open interest and the depth
+widget show live prices. The
 engine runs Upstox's market feed itself and streams FlintTrade's own price
 model to the desk; the desk never opens
 a connection to Upstox, never holds the Upstox access token, and reads the
@@ -999,8 +1000,12 @@ its link colour and its own settings in the saved layout.
   candles, so with live prices they list no matches yet. With no prices at
   all the widget shows the empty state; the saved lists are kept.
 - **Heatmap.** One tile per symbol, coloured by the change from the previous
-  close in seven steps of the theme's colours. It needs prices too and
-  shows the empty state.
+  close in seven steps of the theme's colours, of every symbol in the market
+  or of a watchlist (a scan view's matches included). In Practice with
+  Upstox connected the tiles show the live prices the watchlists and link
+  colours already read (it asks for no instrument of its own); a symbol
+  with no live price shows dashes on the flat step. With no prices at all
+  it shows the empty state.
 - **News.** There is no news source yet and the desk makes up no headlines,
   so the widget shows its topic tabs (All, Markets, Stocks, Commodities,
   Other) and its linked-instrument filter over an empty state. There is no
@@ -1230,14 +1235,17 @@ are NSH's, drawn by one NSH view (`flinttrade-screens`' `shell`) inside the
 window, and everything else is as before:
 
 - **The tracking and utility widgets are NSH screens**: positions,
-  orders, the P&L dashboard, safety, news, the calculator and the pomodoro
-  (`flinttrade-screens`' `tracking`). The shell draws each in its place in
+  orders, the P&L dashboard, safety, news, the calculator, the pomodoro,
+  the watchlists and the heatmap (`flinttrade-screens`' `tracking`). The shell draws each in its place in
   the dock; the widget's panel keeps its state, its saved state, its title
   and its menu, sends the screen what to show each time it changes, and
   takes the screen's presses back (`desk/src/screen_host.rs`). Without
   `--nsh-shell` the same screens draw inside the GPUI Kit widgets, each on
   an NSH surface of its own, as the option chain's table does, so both
-  shells show the same screens and there is one copy of each.
+  shells show the same screens and there is one copy of each. A price
+  tick changes only figures: the watchlist's rows stay in the same NSH
+  `DataTable`, which keeps its scroll and draws again only the rows whose
+  figures changed, and the heatmap's tiles are kept by their symbol.
 - **The other widgets are today's GPUI Kit widgets**, each placed in NSH's
   dock as a native component, so they draw, take clicks, keys and typing,
   open their menus and keep their state as before. The tab titles (with the link
@@ -1323,8 +1331,13 @@ with its key), the tracking and utility widgets' NSH screens run headless
 (a board's heading, columns, rows and empty states; the safety cards and
 the kill switch asking the desk, which shows only what the desk says
 back; the news topics and filter; the calculator's keys and the desk's
-sum; the pomodoro's buttons, settings and clock), every saved ready-made
-layout, and a layout of every widget an NSH screen draws, turned into the
+sum; the pomodoro's buttons, settings and clock; the watchlists' rows,
+tabs, menus, renaming and row buttons, a price tick that keeps the table
+and its scroll, and the heatmap's tiles, legend and source menu, a tick
+keeping each tile), every saved ready-made
+layout, a layout of every widget an NSH screen draws, and a watchlist and
+a heatmap with their saved list, source and link colours through the
+layouts file and the NSH shell's keys, turned into the
 shell's keys and back
 widget for widget, every NSH
 crate pinned at 0.10.1 in the lock, the table the desk sends holding every
