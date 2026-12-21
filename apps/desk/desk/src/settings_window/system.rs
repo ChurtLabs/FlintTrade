@@ -4,43 +4,55 @@
 //!
 //! Read only. Without a session it shows how the link stands, a sign-in
 //! form when the engine runs, and the same "set in the engine" list as the
-//! other engine sections.
+//! other engine sections. The password and authenticator code boxes are
+//! the page's masked boxes: the page never sends them text, what is typed
+//! is held in a wiped buffer ([`SecretEntry`]) until Sign in hands it to
+//! the engine link, and both boxes are emptied then and whenever another
+//! section is shown. Nothing here logs or saves them.
 
-use flinttrade_view::system::{self as model, LatencyRow, Line, Tone};
-use flinttrade_view::words::{settings as sw, system as w};
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
+use flinttrade_screens::tracking::{
+    Tone as PageTone,
+    board::{Cell, Column, Table},
+    page::{Field, Look},
 };
-use gpui_kit::{prelude::FluentBuilder as _, *};
+use flinttrade_view::system::{self as model, LatencyRow, Tone};
+use flinttrade_view::words::{settings as sw, system as w};
+use gpui_kit::*;
+use zeroize::Zeroize as _;
 
-use super::{SettingsView, engine_part, field, note, rows};
+use super::{SettingsView, engine_part, press, rows};
 use crate::engine::{
     EngineLink, LinkState, POLL, SignInNote,
     client::{Part, Snapshot},
-    entry::{self, Kind, SecretEntry},
+    entry::{Kind, SecretEntry},
 };
+use crate::page::{Builder, button, column, note, state_tone};
 use crate::settings_panel::{self, Section};
 
 /// The sign-in form's typed values and the section's reading loop.
 pub struct SystemForm {
     password: SecretEntry,
     code: SecretEntry,
-    active: Kind,
-    focus: FocusHandle,
+    /// Moves when both boxes should empty.
+    reset: u64,
     poll: Option<Task<()>>,
 }
 
 impl SystemForm {
-    pub fn new(cx: &mut App) -> Self {
+    pub fn new() -> Self {
         Self {
             password: SecretEntry::new(Kind::Password),
             code: SecretEntry::new(Kind::Code),
-            active: Kind::Password,
-            focus: cx.focus_handle(),
+            reset: 0,
             poll: None,
         }
+    }
+
+    /// Wipes what was typed and empties both boxes.
+    fn clear(&mut self) {
+        self.password.clear();
+        self.code.clear();
+        self.reset += 1;
     }
 }
 
@@ -55,8 +67,7 @@ impl SettingsView {
         let showing = self.section(cx) == Section::System;
         if !showing {
             if self.system.poll.take().is_some() {
-                self.system.password.clear();
-                self.system.code.clear();
+                self.system.clear();
             }
             return;
         }
@@ -74,7 +85,25 @@ impl SettingsView {
         }));
     }
 
-    fn submit_sign_in(&mut self, cx: &mut Context<'_, Self>) {
+    /// A masked box changed: the buffer takes what it holds now, and the
+    /// posted copy is wiped.
+    pub(super) fn secret_typed(
+        &mut self,
+        kind: Kind,
+        mut text: String,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let entry = match kind {
+            Kind::Password => &mut self.system.password,
+            Kind::Code => &mut self.system.code,
+        };
+        entry.fill(&text);
+        text.zeroize();
+        // Sign in's rule follows what is typed.
+        cx.notify();
+    }
+
+    pub(super) fn submit_sign_in(&mut self, cx: &mut Context<'_, Self>) {
         let desk = self.desk.read(cx);
         if desk.desk_lock.read(cx).is_locked() {
             return;
@@ -86,85 +115,33 @@ impl SettingsView {
         }
         let password = self.system.password.take();
         let code = wants_code.then(|| self.system.code.take());
-        self.system.code.clear();
-        self.system.active = Kind::Password;
+        self.system.clear();
         link.update(cx, |link, cx| link.sign_in(password, code, cx));
         cx.notify();
     }
 
-    fn sign_out_engine(&mut self, cx: &mut Context<'_, Self>) {
+    pub(super) fn sign_out_engine(&mut self, cx: &mut Context<'_, Self>) {
         let link = self.engine_link(cx);
         link.update(cx, |link, cx| link.sign_out(cx));
     }
 
-    fn on_sign_in_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<'_, Self>) {
-        let wants_code = self.engine_link(cx).read(cx).wants_code();
-        let key = event.keystroke.key.as_str();
-        if key == "enter" {
-            self.submit_sign_in(cx);
-            cx.stop_propagation();
-            cx.notify();
-            return;
-        }
-        let form = &mut self.system;
-        if key == "tab" && wants_code {
-            form.active = match form.active {
-                Kind::Password => Kind::Code,
-                Kind::Code => Kind::Password,
-            };
-            cx.stop_propagation();
-            cx.notify();
-            return;
-        }
-        let entry = match form.active {
-            Kind::Code if wants_code => &mut form.code,
-            _ => &mut form.password,
-        };
-        let handled = match key {
-            "backspace" => {
-                entry.pop();
-                true
-            }
-            "escape" => {
-                entry.clear();
-                true
-            }
-            _ => entry::typed_char(&event.keystroke).is_some_and(|c| entry.push(c)),
-        };
-        if handled {
-            cx.stop_propagation();
-            cx.notify();
-        }
-    }
-
-    pub(super) fn system_section(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) -> AnyElement {
+    /// The section: the graphics check, the link, then what was read or
+    /// the settings the engine holds.
+    pub(super) fn system_page(&self, b: &mut Builder, cx: &App) {
         let graphics = settings_panel::graphics(self.desk.read(cx).gpu.as_ref());
+        b.heading("graphics", sw::GRAPHICS, None);
+        rows(b, "graphics-rows", &[graphics]);
         let link = LinkView::of(self.engine_link(cx).read(cx));
-        let mut body = v_flex()
-            .gap_4()
-            .child(field(sw::GRAPHICS, rows(&[graphics], cx), cx))
-            .child(field(w::ENGINE, self.link_part(&link, window, cx), cx));
+        b.heading("engine", w::ENGINE, None);
+        self.link_part(b, &link, cx);
         match (link.state, &link.snapshot) {
-            (LinkState::SignedIn, Some(snapshot)) => {
-                body = body.children(snapshot_parts(snapshot, cx));
-            }
-            _ => body = body.child(engine_part(Section::System, cx)),
+            (LinkState::SignedIn, Some(snapshot)) => snapshot_parts(b, snapshot),
+            _ => engine_part(b, Section::System),
         }
-        body.into_any_element()
     }
 
     /// Where the link stands, and what can be done from here.
-    fn link_part(
-        &self,
-        link: &LinkView,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) -> AnyElement {
-        let theme = cx.theme().clone();
+    fn link_part(&self, b: &mut Builder, link: &LinkView, cx: &App) {
         let state = link.state;
         let (headline, detail): (String, Option<&'static str>) = match state {
             LinkState::Checking => (w::CHECKING.into(), None),
@@ -201,157 +178,102 @@ impl SettingsView {
             | LinkState::SigningIn => Tone::Plain,
             _ => Tone::Warn,
         };
-        let colour = tone_colour(tone, cx);
-        let mut part = v_flex()
-            .id("engine-link")
-            .gap_1p5()
-            .child(div().text_sm().text_color(colour).child(headline))
-            .when_some(detail, |this, detail| this.child(note(detail, cx)));
+        b.text("link-state", headline, state_tone(tone));
+        if let Some(detail) = detail {
+            b.quiet("link-detail", detail);
+        }
         let signing = matches!(
             state,
             LinkState::SignedOut | LinkState::SessionEnded | LinkState::SigningIn
         );
         if signing {
-            part = part.child(self.sign_in_form(link, window, cx));
+            let locked = self.desk.read(cx).desk_lock.read(cx).is_locked();
+            sign_in_form(b, link, &self.system, locked);
         }
-        let mut actions = h_flex().gap_2().items_center();
+        let mut actions = Vec::new();
         if state == LinkState::SignedIn {
-            actions = actions.child(
-                Button::new("engine-sign-out")
-                    .small()
-                    .outline()
-                    .label(w::SIGN_OUT)
-                    .on_click(cx.listener(|this, _, _, cx| this.sign_out_engine(cx))),
-            );
-        }
-        if state != LinkState::NotLocal && state != LinkState::SigningIn {
-            let link_entity = self.engine_link(cx);
-            actions = actions.child(
-                Button::new("engine-refresh")
-                    .small()
-                    .outline()
-                    .label(w::REFRESH)
-                    .disabled(link.busy)
-                    .on_click(move |_, _, cx| link_entity.update(cx, |l, cx| l.refresh(cx))),
-            );
-        }
-        if let Some(snapshot) = &link.snapshot {
-            actions = actions.child(div().text_xs().text_color(theme.muted_foreground).child(
-                format!("{} {}", w::READ_AT, model::moment_words(snapshot.read_at)),
+            actions.push(button(
+                press::ENGINE_SIGN_OUT,
+                w::SIGN_OUT,
+                Look::Outline,
+                false,
             ));
         }
-        part = part.child(actions);
+        if state != LinkState::NotLocal && state != LinkState::SigningIn {
+            actions.push(button(
+                press::ENGINE_REFRESH,
+                w::REFRESH,
+                Look::Outline,
+                link.busy,
+            ));
+        }
+        if let Some(snapshot) = &link.snapshot {
+            actions.push(note(
+                format!("{} {}", w::READ_AT, model::moment_words(snapshot.read_at)),
+                PageTone::Muted,
+            ));
+        }
+        if !actions.is_empty() {
+            b.controls("link-actions", actions);
+        }
         let address = link
             .url
             .clone()
             .unwrap_or_else(|| crate::settings::DEFAULT_ENGINE_URL.to_owned());
-        part.child(
-            h_flex()
-                .gap_3()
-                .text_xs()
-                .text_color(theme.muted_foreground)
-                .child(w::ENGINE_ADDRESS)
-                .child(
-                    div()
-                        .font_family(theme.mono_font_family.clone())
-                        .child(address),
-                ),
+        b.controls(
+            "engine-address",
+            vec![
+                note(w::ENGINE_ADDRESS, PageTone::Muted),
+                note(address, PageTone::Plain),
+            ],
         )
-        .child(note(w::ENGINE_ADDRESS_DETAIL, cx))
-        .into_any_element()
+        .quiet("engine-address-detail", w::ENGINE_ADDRESS_DETAIL);
     }
+}
 
-    fn sign_in_form(
-        &self,
-        link: &LinkView,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) -> impl IntoElement {
-        let theme = cx.theme().clone();
-        let form = &self.system;
-        let wants_code = link.wants_code;
-        let focused = form.focus.is_focused(window);
-        let busy = link.state == LinkState::SigningIn;
-        let locked = self.desk.read(cx).desk_lock.read(cx).is_locked();
-        let masked = |entry: &SecretEntry, active: bool, id: &'static str, kind: Kind| {
-            let shown = "●".repeat(entry.len().min(32));
-            div()
-                .id(id)
-                .w(px(260.))
-                .h(px(30.))
-                .px_2()
-                .flex()
-                .items_center()
-                .border_1()
-                .rounded(theme.radius)
-                .border_color(if active && focused {
-                    theme.ring
-                } else {
-                    theme.input
-                })
-                .bg(theme.background)
-                .cursor_text()
-                .font_family(theme.mono_font_family.clone())
-                .child(shown)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.system.active = kind;
-                    this.system.focus.focus(window, cx);
-                    cx.notify();
-                }))
-        };
-        let note_line = link.note.map(|n| match n {
-            SignInNote::Wrong => w::WRONG_SIGN_IN,
-            SignInNote::TooManyTries => w::TOO_MANY_TRIES,
-            SignInNote::Failed => w::SIGN_IN_FAILED,
-        });
-        let ready = !form.password.is_empty() && (!wants_code || !form.code.is_empty());
-        v_flex()
-            .id("engine-sign-in")
-            .key_context("EngineSignIn")
-            .track_focus(&form.focus)
-            .on_key_down(cx.listener(Self::on_sign_in_key))
-            .gap_2()
-            .pt_1()
-            .child(
-                h_flex()
-                    .gap_3()
-                    .items_center()
-                    .child(div().w(px(150.)).text_sm().child(w::PASSWORD))
-                    .child(masked(
-                        &form.password,
-                        form.active == Kind::Password || !wants_code,
-                        "engine-password",
-                        Kind::Password,
-                    )),
-            )
-            .when(wants_code, |this| {
-                this.child(
-                    h_flex()
-                        .gap_3()
-                        .items_center()
-                        .child(div().w(px(150.)).text_sm().child(w::AUTHENTICATOR_CODE))
-                        .child(masked(
-                            &form.code,
-                            form.active == Kind::Code,
-                            "engine-code",
-                            Kind::Code,
-                        )),
-                )
-                .child(note(w::AUTHENTICATOR_DETAIL, cx))
-            })
-            .child(
-                h_flex().gap_2().items_center().child(
-                    Button::new("engine-sign-in-button")
-                        .small()
-                        .primary()
-                        .label(if busy { w::SIGNING_IN } else { w::SIGN_IN })
-                        .disabled(busy || locked || !ready)
-                        .on_click(cx.listener(|this, _, _, cx| this.submit_sign_in(cx))),
-                ),
-            )
-            .when_some(note_line, |this, line| {
-                this.child(div().text_xs().text_color(theme.danger).child(line))
-            })
+/// A masked box of the sign-in form: it is never sent text, and Return
+/// signs in.
+fn secret_box(label: &str, reset: u64) -> Field {
+    Field {
+        label: Some(label.to_owned()),
+        value: None,
+        masked: true,
+        submit: Some(press::ENGINE_SIGN_IN.to_owned()),
+        reset,
+        width: Some(260.0),
+        ..Field::default()
+    }
+}
+
+/// The password and, when the engine asks for one, the authenticator
+/// code, with Sign in and why the last try failed.
+fn sign_in_form(b: &mut Builder, link: &LinkView, form: &SystemForm, locked: bool) {
+    let busy = link.state == LinkState::SigningIn;
+    let ready = !form.password.is_empty() && (!link.wants_code || !form.code.is_empty());
+    b.field(press::ENGINE_PASSWORD, secret_box(w::PASSWORD, form.reset));
+    if link.wants_code {
+        b.field(
+            press::ENGINE_CODE,
+            secret_box(w::AUTHENTICATOR_CODE, form.reset),
+        )
+        .quiet("authenticator-detail", w::AUTHENTICATOR_DETAIL);
+    }
+    b.controls(
+        "sign-in",
+        vec![button(
+            press::ENGINE_SIGN_IN,
+            if busy { w::SIGNING_IN } else { w::SIGN_IN },
+            Look::Primary,
+            busy || locked || !ready,
+        )],
+    );
+    let note_line = link.note.map(|n| match n {
+        SignInNote::Wrong => w::WRONG_SIGN_IN,
+        SignInNote::TooManyTries => w::TOO_MANY_TRIES,
+        SignInNote::Failed => w::SIGN_IN_FAILED,
+    });
+    if let Some(line) = note_line {
+        b.small("sign-in-note", line, PageTone::Bad);
     }
 }
 
@@ -383,226 +305,229 @@ impl LinkView {
 }
 
 /// Health, latency, the action log and the order audit, as read.
-fn snapshot_parts(snapshot: &Snapshot, cx: &App) -> Vec<AnyElement> {
+fn snapshot_parts(b: &mut Builder, snapshot: &Snapshot) {
     let health = model::health(&snapshot.health);
     let mut lines = vec![health.overall.clone()];
     lines.extend(health.lines.iter().cloned());
-    let mut parts = vec![field(sw::ENGINE_HEALTH, health_lines(&lines, cx), cx).into_any_element()];
-    let latency = match &snapshot.latency {
-        Part::Read(latency) if latency.is_empty() => note(w::NO_LATENCY, cx).into_any_element(),
-        Part::Read(latency) => latency_table(&model::latency(latency), cx).into_any_element(),
-        Part::NotAllowed => note(w::AUDIT_NOT_ALLOWED, cx).into_any_element(),
-        Part::NotOpen => note(w::NO_LATENCY, cx).into_any_element(),
-    };
-    parts.push(field(sw::ORDER_LATENCY, latency, cx).into_any_element());
-    let actions = match &snapshot.actions {
-        Part::Read(page) if page.entries.is_empty() => note(w::NO_ACTIONS, cx).into_any_element(),
-        Part::Read(page) => {
-            let rows: Vec<[String; 4]> = model::actions(page)
-                .into_iter()
-                .map(|r| [r.time, r.action, r.by, r.details])
-                .collect();
-            let tones: Vec<Tone> = model::actions(page).iter().map(|r| r.tone).collect();
-            table(
-                "engine-actions",
-                [w::TIME, w::ACTION, w::WHO, w::DETAILS],
-                &rows,
-                &tones,
-                cx,
-            )
-            .into_any_element()
-        }
-        Part::NotAllowed => note(w::AUDIT_NOT_ALLOWED, cx).into_any_element(),
-        Part::NotOpen => note(w::AUDIT_NOT_OPEN, cx).into_any_element(),
-    };
-    parts.push(
-        field(
-            w::ACTIONS,
-            v_flex()
-                .gap_1p5()
-                .child(note(w::ACTIONS_DETAIL, cx))
-                .child(actions),
-            cx,
-        )
-        .into_any_element(),
-    );
-    let audit = match &snapshot.audit {
-        Part::Read(day) if day.logs.is_empty() => note(w::NO_EVENTS, cx).into_any_element(),
-        Part::Read(day) => {
-            let built = model::audit(day);
-            let tones: Vec<Tone> = built.iter().map(|r| r.tone).collect();
-            let rows: Vec<[String; 4]> = built
-                .into_iter()
-                .map(|r| [r.time, r.event, String::new(), r.details])
-                .collect();
-            table(
-                "engine-audit",
-                [w::TIME, w::EVENT, "", w::DETAILS],
-                &rows,
-                &tones,
-                cx,
-            )
-            .into_any_element()
-        }
-        Part::NotAllowed => note(w::AUDIT_NOT_ALLOWED, cx).into_any_element(),
-        Part::NotOpen => note(w::AUDIT_NOT_OPEN, cx).into_any_element(),
-    };
-    parts.push(
-        field(
-            w::ORDER_AUDIT,
-            v_flex()
-                .gap_1p5()
-                .child(note(w::ORDER_AUDIT_DETAIL, cx))
-                .child(audit),
-            cx,
-        )
-        .into_any_element(),
-    );
-    parts
-}
+    b.heading("health", sw::ENGINE_HEALTH, None)
+        .line_list("health-lines", &lines);
 
-fn tone_colour(tone: Tone, cx: &App) -> Hsla {
-    let theme = cx.theme();
-    match tone {
-        Tone::Plain => theme.foreground,
-        Tone::Good => theme.success,
-        Tone::Warn => theme.warning,
-        Tone::Bad => theme.danger,
+    b.heading("latency", sw::ORDER_LATENCY, None);
+    match &snapshot.latency {
+        Part::Read(latency) if latency.is_empty() => {
+            b.quiet("latency-none", w::NO_LATENCY);
+        }
+        Part::Read(latency) => latency_table(b, &model::latency(latency)),
+        Part::NotAllowed => {
+            b.quiet("latency-refused", w::AUDIT_NOT_ALLOWED);
+        }
+        Part::NotOpen => {
+            b.quiet("latency-none", w::NO_LATENCY);
+        }
+    }
+
+    b.heading("actions", w::ACTIONS, None)
+        .quiet("actions-detail", w::ACTIONS_DETAIL);
+    match &snapshot.actions {
+        Part::Read(page) if page.entries.is_empty() => {
+            b.quiet("actions-none", w::NO_ACTIONS);
+        }
+        Part::Read(page) => {
+            let rows = model::actions(page)
+                .into_iter()
+                .map(|r| {
+                    vec![
+                        Cell::toned(r.time, PageTone::Muted),
+                        Cell::toned(r.action, state_tone(r.tone)),
+                        Cell::plain(r.by),
+                        Cell::plain(r.details),
+                    ]
+                })
+                .collect();
+            b.table(
+                "actions-rows",
+                Table {
+                    columns: vec![
+                        small(column(w::TIME, 170.0, false)),
+                        column(w::ACTION, 170.0, false),
+                        column(w::WHO, 90.0, false),
+                        small(column(w::DETAILS, 200.0, true)),
+                    ],
+                    rows,
+                },
+            );
+        }
+        Part::NotAllowed => {
+            b.quiet("actions-refused", w::AUDIT_NOT_ALLOWED);
+        }
+        Part::NotOpen => {
+            b.quiet("actions-closed", w::AUDIT_NOT_OPEN);
+        }
+    }
+
+    b.heading("audit", w::ORDER_AUDIT, None)
+        .quiet("audit-detail", w::ORDER_AUDIT_DETAIL);
+    match &snapshot.audit {
+        Part::Read(day) if day.logs.is_empty() => {
+            b.quiet("audit-none", w::NO_EVENTS);
+        }
+        Part::Read(day) => {
+            let rows = model::audit(day)
+                .into_iter()
+                .map(|r| {
+                    vec![
+                        Cell::toned(r.time, PageTone::Muted),
+                        Cell::toned(r.event, state_tone(r.tone)),
+                        Cell::plain(r.details),
+                    ]
+                })
+                .collect();
+            b.table(
+                "audit-rows",
+                Table {
+                    columns: vec![
+                        small(column(w::TIME, 170.0, false)),
+                        column(w::EVENT, 170.0, false),
+                        small(column(w::DETAILS, 200.0, true)),
+                    ],
+                    rows,
+                },
+            );
+        }
+        Part::NotAllowed => {
+            b.quiet("audit-refused", w::AUDIT_NOT_ALLOWED);
+        }
+        Part::NotOpen => {
+            b.quiet("audit-closed", w::AUDIT_NOT_OPEN);
+        }
     }
 }
 
-fn health_lines(lines: &[Line], cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
-    v_flex()
-        .id("engine-health")
-        .children(lines.iter().map(|line| {
-            h_flex()
-                .py_1()
-                .gap_3()
-                .items_start()
-                .border_b_1()
-                .border_color(theme.border)
-                .text_sm()
-                .child(
-                    div()
-                        .w(px(240.))
-                        .flex_none()
-                        .text_color(theme.muted_foreground)
-                        .child(line.label),
-                )
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .text_color(tone_colour(line.tone, cx))
-                                .child(line.value.clone()),
-                        )
-                        .when_some(line.detail.clone(), |this, detail| {
-                            this.child(
-                                div()
-                                    .text_xs()
-                                    .text_color(theme.muted_foreground)
-                                    .child(detail),
-                            )
-                        }),
-                )
-        }))
+/// A column in the small size.
+fn small(c: Column) -> Column {
+    Column { small: true, ..c }
 }
 
-fn latency_table(rows: &[LatencyRow], cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
-    let cell = |text: String, width: f32| div().w(px(width)).flex_none().child(text);
-    let head = h_flex()
-        .py_1()
-        .border_b_1()
-        .border_color(theme.border)
-        .text_xs()
-        .text_color(theme.muted_foreground)
-        .child(cell(w::BROKER.into(), 140.))
-        .child(cell(w::ORDERS.into(), 70.))
-        .child(cell(w::AVERAGE.into(), 90.))
-        .child(cell(w::P50.into(), 90.))
-        .child(cell(w::P95.into(), 90.))
-        .child(cell(w::P99.into(), 90.));
-    v_flex()
-        .id("engine-latency")
-        .child(head)
-        .children(rows.iter().map(|row| {
-            h_flex()
-                .py_1()
-                .border_b_1()
-                .border_color(theme.border)
-                .text_sm()
-                .font_family(theme.mono_font_family.clone())
-                .child(cell(row.broker.clone(), 140.))
-                .child(cell(row.orders.clone(), 70.))
-                .child(cell(row.average.clone(), 90.))
-                .child(cell(row.p50.clone(), 90.))
-                .child(cell(row.p95.clone(), 90.))
-                .child(
-                    div()
-                        .w(px(90.))
-                        .flex_none()
-                        .text_color(tone_colour(row.tone, cx))
-                        .child(row.p99.clone()),
-                )
-        }))
+/// A column of figures.
+fn figures(c: Column) -> Column {
+    Column { numbers: true, ..c }
 }
 
-/// A four-column list: time, what, who (left out when empty), details.
-fn table(
-    id: &'static str,
-    heads: [&'static str; 4],
-    rows: &[[String; 4]],
-    tones: &[Tone],
-    cx: &App,
-) -> impl IntoElement {
-    let theme = cx.theme();
-    let with_who = !heads[2].is_empty();
-    let head = h_flex()
-        .py_1()
-        .gap_3()
-        .border_b_1()
-        .border_color(theme.border)
-        .text_xs()
-        .text_color(theme.muted_foreground)
-        .child(div().w(px(170.)).flex_none().child(heads[0]))
-        .child(div().w(px(170.)).flex_none().child(heads[1]))
-        .when(with_who, |this| {
-            this.child(div().w(px(90.)).flex_none().child(heads[2]))
-        })
-        .child(div().flex_1().min_w_0().child(heads[3]));
-    v_flex()
-        .id(id)
-        .child(head)
-        .children(rows.iter().zip(tones).map(|(row, &tone)| {
-            h_flex()
-                .py_1()
-                .gap_3()
-                .items_start()
-                .border_b_1()
-                .border_color(theme.border)
-                .text_sm()
-                .child(
-                    div()
-                        .w(px(170.))
-                        .flex_none()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child(row[0].clone()),
-                )
-                .child(
-                    div()
-                        .w(px(170.))
-                        .flex_none()
-                        .text_color(tone_colour(tone, cx))
-                        .child(row[1].clone()),
-                )
-                .when(with_who, |this| {
-                    this.child(div().w(px(90.)).flex_none().child(row[2].clone()))
+fn latency_table(b: &mut Builder, rows: &[LatencyRow]) {
+    b.table(
+        "latency-rows",
+        Table {
+            columns: vec![
+                column(w::BROKER, 140.0, false),
+                figures(column(w::ORDERS, 70.0, false)),
+                figures(column(w::AVERAGE, 90.0, false)),
+                figures(column(w::P50, 90.0, false)),
+                figures(column(w::P95, 90.0, false)),
+                figures(column(w::P99, 90.0, false)),
+            ],
+            rows: rows
+                .iter()
+                .map(|row| {
+                    vec![
+                        Cell::plain(row.broker.clone()),
+                        Cell::plain(row.orders.clone()),
+                        Cell::plain(row.average.clone()),
+                        Cell::plain(row.p50.clone()),
+                        Cell::plain(row.p95.clone()),
+                        Cell::toned(row.p99.clone(), state_tone(row.tone)),
+                    ]
                 })
-                .child(div().flex_1().min_w_0().text_xs().child(row[3].clone()))
-        }))
+                .collect(),
+        },
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flinttrade_screens::tracking::page::Part as Block;
+
+    fn link(state: LinkState, wants_code: bool) -> LinkView {
+        LinkView {
+            state,
+            url: None,
+            wants_code,
+            note: None,
+            username: None,
+            expires: None,
+            busy: false,
+            snapshot: None,
+        }
+    }
+
+    fn fields(b: Builder) -> Vec<Field> {
+        b.finish()
+            .blocks
+            .into_iter()
+            .filter_map(|b| match b.part {
+                Block::Field { field } => Some(field),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_sign_in_boxes_are_masked_and_never_sent_text() {
+        let mut form = SystemForm::new();
+        form.password.fill("correct horse");
+        form.code.fill("123456");
+        let mut b = Builder::window();
+        sign_in_form(&mut b, &link(LinkState::SignedOut, true), &form, false);
+        let page = b.finish();
+        let json = serde_json::to_string(&page).expect("a page");
+        assert!(!json.contains("correct horse") && !json.contains("123456"));
+        let mut b = Builder::window();
+        sign_in_form(&mut b, &link(LinkState::SignedOut, true), &form, false);
+        let boxes = fields(b);
+        assert_eq!(boxes.len(), 2);
+        for f in &boxes {
+            assert!(f.masked);
+            assert_eq!(f.value, None);
+            assert_eq!(f.submit.as_deref(), Some(press::ENGINE_SIGN_IN));
+        }
+    }
+
+    #[::core::prelude::v1::test]
+    fn clearing_the_form_wipes_both_and_empties_the_boxes() {
+        let mut form = SystemForm::new();
+        form.password.fill("pw");
+        form.code.fill("1");
+        let before = form.reset;
+        form.clear();
+        assert!(form.password.is_empty() && form.code.is_empty());
+        assert_eq!(form.reset, before + 1);
+    }
+
+    #[::core::prelude::v1::test]
+    fn sign_in_waits_for_what_the_engine_asks_and_an_open_desk() {
+        let sign_in = |form: &SystemForm, wants_code: bool, locked: bool| {
+            let mut b = Builder::window();
+            sign_in_form(
+                &mut b,
+                &link(LinkState::SignedOut, wants_code),
+                form,
+                locked,
+            );
+            b.finish()
+                .blocks
+                .into_iter()
+                .find(|b| b.id == "sign-in")
+                .map(|b| b.part)
+        };
+        let off = |part: Option<Block>| {
+            matches!(part, Some(Block::Controls { controls })
+                if controls[0] == button(press::ENGINE_SIGN_IN, w::SIGN_IN, Look::Primary, true))
+        };
+        let mut form = SystemForm::new();
+        assert!(off(sign_in(&form, false, false)), "nothing typed");
+        form.password.fill("pw");
+        assert!(!off(sign_in(&form, false, false)));
+        assert!(off(sign_in(&form, true, false)), "the code is missing");
+        assert!(off(sign_in(&form, false, true)), "the desk is locked");
+    }
 }
