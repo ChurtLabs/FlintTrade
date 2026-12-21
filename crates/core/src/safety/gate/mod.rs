@@ -34,7 +34,7 @@
 //! (`None` when it is not held). Secrets are never read from the
 //! environment or files.
 
-mod canonical;
+pub(crate) mod canonical;
 mod ledger;
 
 use hmac::{Hmac, KeyInit, Mac};
