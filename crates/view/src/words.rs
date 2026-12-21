@@ -3271,6 +3271,7 @@ pub mod automation {
             "eod_sync_job" => Some("End-of-day data sync"),
             "webhook_nonce_gc_job" => Some("Webhook replay protection clean-up"),
             "scan_alert_job" => Some("Scan alerts"),
+            "practice_square_off_job" => Some("Practice intraday square-off"),
             "pre-market-screener" => Some("Pre-market screener"),
             "eod-position-snapshot" => Some("End-of-day position snapshot"),
             _ => None,

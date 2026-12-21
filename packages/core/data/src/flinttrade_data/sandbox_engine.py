@@ -23,9 +23,9 @@ import re
 import threading
 import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, fields
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time as dt_time
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -311,6 +311,25 @@ def _intrinsic_value(option_type: str, strike: float, settlement: float) -> floa
 
 def _practice_today() -> date:
     return datetime.now(tz=IST).date()
+
+
+#: Strategy label on every square-off fill, so the journal and desk can show why it closed.
+SQUARE_OFF_STRATEGY = "SQUAREOFF"
+
+#: Intraday product a broker squares off at the configured square-off time.
+INTRADAY_PRODUCT = "MIS"
+
+#: Exchanges that use the commodity square-off time; every other exchange uses the equity one.
+_COMMODITY_SQUARE_OFF_EXCHANGES = frozenset({"MCX", "MCX_COMM"})
+
+#: A mark older than this is not a live price for the intraday square-off.
+SQUARE_OFF_MARK_MAX_AGE_S = 120.0
+
+
+def _square_off_cutoff(config: SandboxConfig, exchange: str) -> dt_time:
+    """The configured square-off time (IST) that applies to ``exchange``."""
+    text = config.mcx_squareoff_time if exchange in _COMMODITY_SQUARE_OFF_EXCHANGES else config.squareoff_time
+    return dt_time.fromisoformat(text)
 
 
 # ---------------------------------------------------------------------------
@@ -1456,7 +1475,7 @@ class SandboxEngine:
                         quantity=quantity,
                         price=fill_price,
                         product=str(product),
-                        strategy="SQUAREOFF",
+                        strategy=SQUARE_OFF_STRATEGY,
                         traded_at=now,
                     )
                 self._update_used_margin(now)
@@ -1466,6 +1485,185 @@ class SandboxEngine:
                 self._conn.execute("ROLLBACK")
                 raise
             return len(positions)
+
+    def square_off_intraday(
+        self,
+        *,
+        trading_day: Callable[[str, date], bool],
+        now: datetime | None = None,
+        max_mark_age_s: float = SQUARE_OFF_MARK_MAX_AGE_S,
+    ) -> dict[str, list[Any]]:
+        """Close open intraday (MIS) Practice positions past the square-off time, as a broker would.
+
+        An exchange is due when ``trading_day(exchange, today)`` is true and the
+        IST clock is at or after its configured square-off time (the commodity
+        time for MCX, the equity time for every other exchange). On a due
+        exchange this cancels every resting MIS order, then closes every open
+        MIS position at its live price: the latest tick mark, if it is no older
+        than ``max_mark_age_s``. NRML and CNC positions and their orders are
+        never touched.
+
+        A position with no live price stays open and is listed under
+        ``needs_price``; the next check retries it. Nothing is closed at a
+        made-up price. Every change rests on the Practice ledger alone, so a
+        repeated check, or one after a restart, finds the closed positions flat
+        and does nothing more; a position opened after the square-off time is
+        closed on the next check.
+
+        Returns ``{"closed": [...], "cancelled": [...], "needs_price": [...],
+        "skipped": [...]}``. ``closed`` holds one dict per square-off fill,
+        ``cancelled`` the cancelled order ids, ``needs_price`` the instruments
+        still waiting for a live price, and ``skipped`` the exchanges with open
+        MIS business that are not trading today.
+        """
+        at = (now or datetime.now(tz=IST)).astimezone(IST)
+        today = at.date()
+        clock = at.timetz().replace(tzinfo=None)
+        stamp = at.timestamp()
+        result: dict[str, list[Any]] = {"closed": [], "cancelled": [], "needs_price": [], "skipped": []}
+
+        with self._lock:
+            positions = self._conn.execute(
+                """SELECT position_id, symbol, exchange, product, net_qty
+                   FROM positions WHERE net_qty != 0 AND UPPER(product) = ?
+                   ORDER BY exchange, symbol""",
+                (INTRADAY_PRODUCT,),
+            ).fetchall()
+            resting = self._conn.execute(
+                """SELECT order_id, exchange FROM orders
+                   WHERE status = 'PENDING' AND UPPER(product) = ?
+                   ORDER BY created_at, order_id""",
+                (INTRADAY_PRODUCT,),
+            ).fetchall()
+            exchanges = sorted({str(row[2]) for row in positions} | {str(row[1]) for row in resting})
+            if not exchanges:
+                return result
+
+            due: set[str] = set()
+            for exchange in exchanges:
+                if clock < _square_off_cutoff(self.config, exchange):
+                    continue
+                try:
+                    trading = bool(trading_day(exchange, today))
+                except Exception:  # noqa: BLE001 - an unreadable calendar is not a trading day
+                    logger.exception("Practice square-off could not read the session calendar for %s", exchange)
+                    trading = False
+                if trading:
+                    due.add(exchange)
+                else:
+                    result["skipped"].append(exchange)
+            if not due:
+                return result
+
+            closing: list[tuple[str, str, str, int, float]] = []
+            for position_id, symbol, exchange, product, net_qty in positions:
+                if exchange not in due:
+                    continue
+                mark = self._conn.execute(
+                    "SELECT ltp, tick_ts FROM mtm WHERE position_id = ? ORDER BY tick_ts DESC, id DESC LIMIT 1",
+                    (position_id,),
+                ).fetchone()
+                price = _positive_or_none(mark[0]) if mark else None
+                fresh = mark is not None and 0 <= stamp - float(mark[1]) <= max_mark_age_s
+                if price is None or not fresh:
+                    result["needs_price"].append(f"{exchange}:{symbol}")
+                    continue
+                closing.append((str(symbol), str(exchange), str(product), int(net_qty), price))
+
+            cancel_ids = [str(order_id) for order_id, exchange in resting if exchange in due]
+            if not cancel_ids and not closing:
+                self._log_square_off_waits(result["needs_price"])
+                return result
+
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                for order_id in cancel_ids:
+                    self._conn.execute(
+                        """UPDATE orders SET status = 'CANCELLED', updated_at = ?
+                           WHERE order_id = ? AND status = 'PENDING'""",
+                        (stamp, order_id),
+                    )
+                for symbol, exchange, product, net_qty, price in closing:
+                    action = "SELL" if net_qty > 0 else "BUY"
+                    quantity = abs(net_qty)
+                    order_id = str(uuid.uuid4())
+                    self._conn.execute(
+                        """INSERT INTO orders
+                           (order_id, symbol, exchange, action, quantity, price,
+                            trigger_price, pricetype, product, strategy, status,
+                            filled_qty, avg_fill_px, fill_time, price_source, created_at, updated_at)
+                           VALUES (?, ?, ?, ?, ?, ?, 0.0, 'MARKET', ?, ?, 'COMPLETE', ?, ?, ?, 'ltp', ?, ?)""",
+                        (
+                            order_id,
+                            symbol,
+                            exchange,
+                            action,
+                            quantity,
+                            price,
+                            product,
+                            SQUARE_OFF_STRATEGY,
+                            quantity,
+                            price,
+                            stamp,
+                            stamp,
+                            stamp,
+                        ),
+                    )
+                    self._record_trade(
+                        order_id=order_id,
+                        symbol=symbol,
+                        exchange=exchange,
+                        action=action,
+                        quantity=quantity,
+                        price=price,
+                        product=product,
+                        strategy=SQUARE_OFF_STRATEGY,
+                        traded_at=stamp,
+                        price_source="ltp",
+                    )
+                    result["closed"].append(
+                        {
+                            "order_id": order_id,
+                            "symbol": symbol,
+                            "exchange": exchange,
+                            "product": product,
+                            "action": action,
+                            "quantity": quantity,
+                            "price": price,
+                            "reason": "square-off",
+                        }
+                    )
+                self._update_used_margin(stamp)
+                self._record_daily_pnl(stamp)
+                self._conn.execute("COMMIT")
+            except BaseException:
+                self._conn.execute("ROLLBACK")
+                raise
+            result["cancelled"] = cancel_ids
+            if closing:
+                self._retire_flat_exits()
+            for fill in result["closed"]:
+                logger.info(
+                    "Practice square-off closed %s:%s %s %d at %.2f (order %s)",
+                    fill["exchange"],
+                    fill["symbol"],
+                    fill["action"],
+                    fill["quantity"],
+                    fill["price"],
+                    fill["order_id"],
+                )
+            if cancel_ids:
+                logger.info("Practice square-off cancelled %d resting MIS order(s)", len(cancel_ids))
+            self._log_square_off_waits(result["needs_price"])
+            return result
+
+    @staticmethod
+    def _log_square_off_waits(needs_price: list[str]) -> None:
+        if needs_price:
+            logger.warning(
+                "Practice square-off is waiting for a live price for %s; it retries on the next check",
+                ", ".join(needs_price),
+            )
 
     def settle_expired_options(
         self,
