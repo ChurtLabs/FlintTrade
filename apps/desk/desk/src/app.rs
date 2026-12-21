@@ -35,7 +35,7 @@ use crate::{
     engine::EngineLink,
     evaluation_window::EvaluationView,
     gpu::GpuCheck,
-    instrument::{Charted, LinkBus, Links},
+    instrument::LinkBus,
     journal_window::JournalView,
     live::LiveFeed,
     lock::{DeskLock, Guard, IDLE_CHECK},
@@ -259,10 +259,7 @@ impl Desk {
         let watch = cx.new(|_| WatchStore::new(&options.layout));
         let videos = cx.new(|_| VideoStore::new(&options.layout));
         let basket = cx.new(|_| BasketStore::default());
-        let links = cx.new(|_| LinkBus {
-            links: Links::default(),
-            charted: Charted::default(),
-        });
+        let links = cx.new(|_| LinkBus::default());
         let look = settings::read_look(&options.layout);
         let prefs = settings::read_prefs(&options.layout);
         let initial = Appearance {

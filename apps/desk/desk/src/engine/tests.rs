@@ -1284,7 +1284,8 @@ fn the_price_stream_reads_the_recorded_events_as_they_arrive() {
                 "upstox",
                 "main",
                 &["NFO:35000", "NSE_INDEX:Nifty 50"],
-                "last",
+                &[],
+                &["NFO:35000"],
             )
             .expect("open")
         else {
@@ -1318,7 +1319,7 @@ fn the_price_stream_reads_the_recorded_events_as_they_arrive() {
     }
     let (seen, _) = fake.finish();
     assert!(seen[0].starts_with(
-        "GET /api/v1/prices/stream?account=upstox%2Fmain&instruments=NFO%3A35000,NSE_INDEX%3ANifty%2050&detail=last HTTP/1.1\r\n"
+        "GET /api/v1/prices/stream?account=upstox%2Fmain&instruments=NFO%3A35000,NSE_INDEX%3ANifty%2050&detail=last&depth=NFO%3A35000 HTTP/1.1\r\n"
     ));
     assert!(seen[0].contains("\r\nAccept: text/event-stream\r\n"));
     assert!(seen[0].contains("\r\nAuthorization: Bearer recorded-session\r\n"));
@@ -1342,7 +1343,7 @@ fn a_refused_price_stream_reads_by_its_status() {
     let session = recorded_session();
     let open = || {
         client
-            .price_stream(&session, "upstox", "main", &["NFO:1"], "last")
+            .price_stream(&session, "upstox", "main", &["NFO:1"], &[], &[])
             .map(|read| match read {
                 BrokerRead::Read(_) => "stream",
                 BrokerRead::NotAllowed => "not allowed",
@@ -1378,7 +1379,7 @@ fn a_quiet_or_broken_price_stream_ends_as_broken() {
     let client = fake.client();
     let session = recorded_session();
     let open = || match client
-        .price_stream(&session, "upstox", "main", &["NFO:1"], "last")
+        .price_stream(&session, "upstox", "main", &["NFO:1"], &[], &[])
         .expect("open")
     {
         BrokerRead::Read(stream) => stream,

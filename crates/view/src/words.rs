@@ -817,6 +817,8 @@ pub mod desk {
     pub const ASK: &str = "Ask";
     /// Orders at a price level.
     pub const ORDERS: &str = "Orders";
+    /// Units traded today, as an option chain column.
+    pub const VOLUME: &str = "Volume";
     /// Units bid in the whole book.
     pub const TOTAL_BID: &str = "Total bid qty";
     /// Units offered in the whole book.
@@ -838,8 +840,8 @@ pub mod desk {
     pub const NO_MARKET_DATA: &str = "No market data. Connect a broker.";
     /// Under [`NO_MARKET_DATA`].
     pub const NO_MARKET_DATA_DETAIL: &str = "This widget shows prices from a connected broker. \
-        For now live prices reach only the chart and the watchlists, in Practice with Upstox \
-        connected.";
+        For now live prices reach only the chart, the watchlists, the option chain and the depth \
+        widget, in Practice with Upstox connected.";
     /// A mode widget's heading while no mode is in effect.
     pub const NO_MODE: &str = "No mode in effect";
 
@@ -1215,6 +1217,11 @@ pub mod desk {
     pub const CHAIN_DETAIL: &str = "Priced with the core's Black-76 on the synthetic \
         future from put-call parity. Greeks are per unit: theta per day, vega per IV point. \
         Click a price to add a leg to the basket.";
+    /// Under the option chain on the live prices.
+    pub const CHAIN_LIVE_DETAIL: &str = "The nearest expiry, live from Upstox: IV and Greeks \
+        as Upstox sends them, per unit (theta per day, vega per IV point); the synthetic future \
+        from put-call parity on the last prices. Open interest is in lots; OI change needs the \
+        open's figure, which the feed does not send. Click a price to add a leg to the basket.";
     /// Why a later expiry shows no open interest and cannot be placed.
     pub const LATER_EXPIRY_NOTE: &str = "Later expiries are priced for looking at and for \
         payoffs. Only the nearest trades, and the open interest covers only that one.";
@@ -5381,6 +5388,7 @@ mod tests {
             desk::BID,
             desk::ASK,
             desk::ORDERS,
+            desk::VOLUME,
             desk::TOTAL_BID,
             desk::TOTAL_ASK,
             desk::SPREAD,
@@ -5398,6 +5406,7 @@ mod tests {
             desk::FORWARD_NOTE,
             desk::NO_MARKET_DATA,
             desk::NO_MARKET_DATA_DETAIL,
+            desk::CHAIN_LIVE_DETAIL,
         ];
         let reasons: Vec<&str> = NoIv::ALL.iter().map(|&r| no_iv(r)).collect();
         let moods: Vec<&str> = PcrSentiment::ALL
@@ -5441,7 +5450,13 @@ mod tests {
         }
         // With no prices, a market widget says so and makes nothing up.
         assert!(desk::NO_MARKET_DATA.contains("Connect a broker"));
-        assert!(desk::NO_MARKET_DATA_DETAIL.contains("only the chart and the watchlists"));
+        assert!(
+            desk::NO_MARKET_DATA_DETAIL
+                .contains("only the chart, the watchlists, the option chain and the depth widget")
+        );
+        // The live chain says whose IV it shows and why a column is empty.
+        assert!(desk::CHAIN_LIVE_DETAIL.contains("Upstox"));
+        assert!(desk::CHAIN_LIVE_DETAIL.contains("OI change"));
         assert!(desk::DAY_PNL_DETAIL.contains("Nothing is placed"));
     }
 

@@ -8,7 +8,7 @@
 //! There is one underlying, so the option chain and the scalper, which
 //! follow the underlying, read the same on every colour.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::OptionKind;
@@ -215,18 +215,75 @@ impl Charted {
     }
 }
 
+/// What each widget of one kind shows, by the widget's id: the option
+/// chain's strikes on show, or a depth widget's instrument. The live prices
+/// stream these at more detail than the rest: the chain's with their
+/// Greeks, the depth widgets' with five levels.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WidgetShows {
+    by_widget: BTreeMap<u64, BTreeSet<Instrument>>,
+}
+
+impl WidgetShows {
+    /// Notes that widget `widget` shows `shown`, or nothing once it has
+    /// closed. Returns whether anything changed.
+    pub fn set(&mut self, widget: u64, shown: Option<BTreeSet<Instrument>>) -> bool {
+        match shown {
+            Some(shown) => self.by_widget.insert(widget, shown.clone()) != Some(shown),
+            None => self.by_widget.remove(&widget).is_some(),
+        }
+    }
+
+    /// What every open widget of the kind shows, each instrument once.
+    #[must_use]
+    pub fn all(&self) -> BTreeSet<Instrument> {
+        self.by_widget.values().flatten().copied().collect()
+    }
+}
+
 /// The shared links, as a GPUI model every linked widget observes.
+#[derive(Default)]
 pub struct LinkBus {
     /// The instruments per colour.
     pub links: Links,
     /// What each chart shows.
     pub charted: Charted,
+    /// The strikes each option chain shows.
+    pub chains: WidgetShows,
+    /// What each depth widget shows.
+    pub depths: WidgetShows,
 }
 
 impl LinkBus {
     /// Sets what `colour` follows and tells every widget watching.
     pub fn set(&mut self, colour: LinkColour, instrument: Instrument, cx: &mut Context<'_, Self>) {
         if self.links.set(colour, instrument) {
+            cx.notify();
+        }
+    }
+
+    /// Notes the calls and puts option chain `chain` shows (`None` once it has
+    /// closed) and tells the live prices when that changes.
+    pub fn chain_shows(
+        &mut self,
+        chain: u64,
+        shown: Option<BTreeSet<Instrument>>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if self.chains.set(chain, shown) {
+            cx.notify();
+        }
+    }
+
+    /// Notes what depth widget `depth` shows (`None` once it has closed)
+    /// and tells the live prices when that changes.
+    pub fn depth_shows(
+        &mut self,
+        depth: u64,
+        shown: Option<Instrument>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if self.depths.set(depth, shown.map(|i| BTreeSet::from([i]))) {
             cx.notify();
         }
     }
@@ -282,6 +339,18 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn each_chart_notes_what_it_shows_until_it_closes() {
+        let mut chains = WidgetShows::default();
+        let (call, put) = (
+            Instrument::Call { strike: 26_000 },
+            Instrument::Put { strike: 26_000 },
+        );
+        assert!(chains.set(1, Some(BTreeSet::from([call, put]))));
+        assert!(!chains.set(1, Some(BTreeSet::from([call, put]))));
+        assert!(chains.set(2, Some(BTreeSet::from([put]))));
+        assert_eq!(chains.all(), BTreeSet::from([call, put]));
+        assert!(chains.set(1, None));
+        assert_eq!(chains.all(), BTreeSet::from([put]));
+        assert!(!chains.set(1, None));
         let mut charted = Charted::default();
         let put = Instrument::Put { strike: 25_950 };
         assert!(charted.set(7, Some(put)));

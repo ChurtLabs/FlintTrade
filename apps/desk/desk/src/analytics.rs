@@ -25,6 +25,9 @@ pub enum Iv {
     None(NoIv),
     /// The chain gave no forward to work it out on.
     NoForward,
+    /// The broker has not sent one: a live strike before its first quote
+    /// with the Greeks.
+    NotSent,
 }
 
 impl Iv {

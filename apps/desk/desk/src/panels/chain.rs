@@ -1,15 +1,22 @@
 //! The option-chain widget: the chain on one of its expiries, repriced on
-//! every tick, as a table, an IV smile or a Greeks heatmap. The widget does not
-//! read the live prices yet, so it shows its empty state outside the
-//! tests.
+//! every tick, as a table, an IV smile or a Greeks heatmap.
 //!
-//! The figures come from [`crate::chain_view`]: the core's Black-76 on the
-//! synthetic future from put-call parity. A click on a call's or a put's
+//! In Practice with Upstox connected it reads the live prices: the nearest
+//! expiry's strikes around the money, each side's last price, change,
+//! best bid and ask, volume, open interest, and the IV and Greeks Upstox
+//! sends ([`chain_view::build_live`]). It tells the live prices which
+//! strikes it shows ([`crate::instrument::LinkBus::chain_shows`]), so the
+//! stream carries their Greeks and no others'. With no prices (no broker,
+//! not in Practice) it shows its empty state; once the market closes it
+//! keeps the last values. In the tests the figures come from the test
+//! market: the core's Black-76 on the synthetic future from put-call
+//! parity. A click on a call's or a put's
 //! price adds a leg to the basket the options tools share, bought or sold
 //! as the widget's toggle says; nothing here places an order. There is one
 //! underlying, so the chain reads the same on every link colour; its colour
 //! is kept for when there are more.
 
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use flinttrade_core::Decimal;
@@ -104,22 +111,32 @@ pub fn title(expiry: IstDateTime) -> String {
 enum Column {
     Ltp,
     Change,
+    Bid,
+    Ask,
     Iv,
     Greek(Greek),
     TimeValue,
     Intrinsic,
+    Volume,
     Oi,
     OiChange,
 }
 
 fn columns(greeks: bool) -> Vec<Column> {
-    let mut out = vec![Column::Ltp, Column::Change, Column::Iv];
+    let mut out = vec![
+        Column::Ltp,
+        Column::Change,
+        Column::Bid,
+        Column::Ask,
+        Column::Iv,
+    ];
     if greeks {
         out.extend(Greek::ALL.map(Column::Greek));
     }
     out.extend([
         Column::TimeValue,
         Column::Intrinsic,
+        Column::Volume,
         Column::Oi,
         Column::OiChange,
     ]);
@@ -130,6 +147,9 @@ const fn heading(column: Column) -> &'static str {
     match column {
         Column::Ltp => glossary::LTP,
         Column::Change => desk::CHANGE_PCT,
+        Column::Bid => desk::BID,
+        Column::Ask => desk::ASK,
+        Column::Volume => desk::VOLUME,
         Column::Iv => glossary::IV,
         Column::Greek(g) => g.name(),
         Column::TimeValue => desk::TIME_VALUE,
@@ -144,6 +164,9 @@ fn cell_text(side: &SideCell, column: Column, unit: OiUnit) -> String {
     match column {
         Column::Ltp => side.ltp_text(),
         Column::Change => side.change_text(),
+        Column::Bid => side.bid_text(),
+        Column::Ask => side.ask_text(),
+        Column::Volume => side.volume_text(),
         Column::Iv => side.iv_text(),
         Column::Greek(g) => side.greek_text(g),
         Column::TimeValue => side.time_value_text(),
@@ -210,6 +233,11 @@ pub struct ChainPanel {
     settings: ChainSettings,
     expiries: Vec<IstDateTime>,
     view: ChainView,
+    /// Whether there is a chain to show: the test market's, or the live
+    /// prices' once the contracts and a price have arrived.
+    shown: bool,
+    /// The strikes whose Greeks the live prices are asked for.
+    streamed: BTreeSet<u32>,
     screen: Option<Screen>,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
@@ -225,23 +253,24 @@ impl ChainPanel {
         cx: &mut Context<'_, Self>,
     ) -> Self {
         let settings = ChainSettings::saved(saved);
-        let (expiries, view) = match h.market.read(cx).feed.as_ref() {
-            Some(feed) => {
-                let expiries = feed.expiries();
-                let expiry = expiries[settings.expiry.min(expiries.len() - 1)];
-                let view = chain_view::build(feed, expiry, settings.each_side);
-                (expiries, view)
-            }
-            None => (Vec::new(), ChainView::empty(crate::top_bar::now())),
-        };
         let on_tick = cx.observe(&h.market, |this: &mut Self, _, cx| this.rebuild(cx));
         let on_look = cx.observe(&h.appearance, |_, _, cx| cx.notify());
-        Self {
+        // The live prices stop streaming this chain's strikes' Greeks once
+        // it closes.
+        let id = cx.entity_id().as_u64();
+        let bus = h.links.downgrade();
+        cx.on_release(move |_, cx| {
+            let _ = bus.update(cx, |l, cx| l.chain_shows(id, None, cx));
+        })
+        .detach();
+        let mut this = Self {
             h: h.clone(),
             link: super::saved_link(saved, default_link),
             settings,
-            expiries,
-            view,
+            expiries: Vec::new(),
+            view: ChainView::empty(crate::top_bar::now()),
+            shown: false,
+            streamed: BTreeSet::new(),
             screen: None,
             focus: cx.focus_handle(),
             _subs: vec![
@@ -249,21 +278,64 @@ impl ChainPanel {
                 on_look,
                 cx.observe(&h.practice, |_, _, cx| cx.notify()),
             ],
-        }
+        };
+        this.rebuild(cx);
+        this
     }
 
     fn rebuild(&mut self, cx: &mut Context<'_, Self>) {
-        let Some(feed) = self.h.market.read(cx).feed.as_ref() else {
+        let market = self.h.market.read(cx);
+        if let Some(feed) = market.feed.as_ref() {
+            // The expiries roll when one passes.
+            self.expiries = feed.expiries();
+            let i = self
+                .settings
+                .expiry
+                .min(self.expiries.len().saturating_sub(1));
+            self.view = chain_view::build(feed, self.expiries[i], self.settings.each_side);
+            self.shown = true;
+            cx.notify();
             return;
+        }
+        let live = &market.live;
+        let now = crate::top_bar::now();
+        let view = chain_view::build_live(live, self.settings.each_side, now);
+        // The strikes to stream with their Greeks: kept while the shown
+        // ones stay among them.
+        let streamed = match (live.book(), live.atm_strike()) {
+            (Some(book), Some(centre)) => chain_view::streamed_strikes(
+                &book.strikes(),
+                centre,
+                self.settings.each_side,
+                &self.streamed,
+            ),
+            _ => BTreeSet::new(),
         };
-        // The expiries roll when one passes.
-        self.expiries = feed.expiries();
-        let i = self
-            .settings
-            .expiry
-            .min(self.expiries.len().saturating_sub(1));
-        self.view = chain_view::build(feed, self.expiries[i], self.settings.each_side);
-        cx.notify();
+        let changed_view =
+            self.shown != view.is_some() || view.as_ref().is_some_and(|v| *v != self.view);
+        match view {
+            Some(view) => {
+                self.expiries = vec![view.expiry];
+                self.view = view;
+                self.shown = true;
+            }
+            None => {
+                self.expiries.clear();
+                self.shown = false;
+            }
+        }
+        if streamed != self.streamed {
+            self.streamed = streamed;
+            let options =
+                (!self.streamed.is_empty()).then(|| chain_view::options_at(&self.streamed));
+            let id = cx.entity_id().as_u64();
+            self.h
+                .links
+                .update(cx, |l, cx| l.chain_shows(id, options, cx));
+        }
+        if changed_view {
+            cx.notify();
+        }
     }
 
     fn change(&mut self, settings: ChainSettings, cx: &mut Context<'_, Self>) {
@@ -327,10 +399,11 @@ impl ChainPanel {
                         this.change(ChainSettings { mode, ..s }, cx);
                     }))
             }));
+        let shown_expiry = s.expiry.min(self.expiries.len().saturating_sub(1));
         let expiries = h_flex()
             .gap_1()
             .children(self.expiries.iter().enumerate().map(|(i, e)| {
-                let chosen = i == s.expiry;
+                let chosen = i == shown_expiry;
                 Button::new(("chain-expiry", i))
                     .xsmall()
                     .when(chosen, |b| b.primary())
@@ -702,7 +775,7 @@ impl BasePanel for ChainPanel {
 }
 impl Panel for ChainPanel {
     fn title(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let text = if self.h.market.read(cx).feed.is_some() {
+        let text = if self.shown {
             title(self.view.expiry)
         } else {
             glossary::OPTION_CHAIN.to_owned()
@@ -761,13 +834,20 @@ impl ChainPanel {
             .when(!self.view.tradable, |d| {
                 d.child(super::foot_note(desk::LATER_EXPIRY_NOTE, cx))
             })
-            .child(super::foot_note(desk::CHAIN_DETAIL, cx))
+            .child(super::foot_note(
+                if self.h.market.read(cx).feed.is_some() {
+                    desk::CHAIN_DETAIL
+                } else {
+                    desk::CHAIN_LIVE_DETAIL
+                },
+                cx,
+            ))
     }
 }
 
 impl Render for ChainPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        if self.h.market.read(cx).feed.is_none() {
+        if !self.shown {
             return super::empty_state(desk::NO_MARKET_DATA, desk::NO_MARKET_DATA_DETAIL, cx)
                 .into_any_element();
         }
