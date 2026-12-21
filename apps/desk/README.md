@@ -42,6 +42,8 @@ One window holds, inside a dock layout:
   session. See [Option chain and tools](#option-chain-and-tools).
 - **Scalper:** the call, the future and the put side by side, each with its
   own chart, and a two-sided order panel. See [Scalper](#scalper).
+- **Order ticket:** one order at a time, in the desk's mode, with Live
+  shown locked. See [Order ticket](#order-ticket).
 - **Open interest, Straddle and Depth:** open interest by strike with PCR,
   max pain, GEX and the gamma flip; the straddle's premium, IV and the
   futures basis through the session with the IV smile; and a five-level
@@ -868,7 +870,8 @@ only one leaves an empty layout and the picker). Switching layouts plays the tab
 
 The **Widgets** menu adds a widget to the layout shown, in five groups:
 
-- **Trading:** Chart, Option chain, Scalper, Open interest, Straddle, Depth
+- **Trading:** Chart, Option chain, Scalper, Open interest, Straddle, Depth,
+  Order ticket
 - **Tracking:** Positions, Orders, Watchlists, News, Heatmap
 - **Utilities:** Assistant, Pomodoro, Calculator, Video
 - **Control:** Safety, Automation
@@ -1144,6 +1147,53 @@ Each uses that side's lots. A held key places one order, not one for each
 repeat, and the keys do nothing while a lots field is being typed in. The
 Buy and Sell buttons show their key when hotkeys are on.
 
+## Order ticket
+
+The Order ticket (Widgets > Trading) places one order at a time. It is an
+NSH screen (`flinttrade-screens`' `ticket`), shown inside the desk through
+`nsh-platform-gpui`, as the option chain's table is: the desk sends it the
+whole ticket, worded and checked by `flinttrade-desk-core`'s
+`ticket_view`, and the screen posts back what the user does. The same
+screen runs headless in the tests, and later on the other platforms.
+
+- **The mode is shown, never chosen.** The ticket shows the desk's mode
+  (Practice, or No mode) and where to change it: the Mode chip in the top
+  bar. Beside it, always, **Live locked** with its reason: "Live unlocks
+  after the Rust order path passes its checks. Nothing on the desk unlocks
+  it."
+- **Instrument:** the widget's link colour's instrument, or its own pick:
+  the future, or the call or put at the money. The ticket asks the live
+  prices to stream it, as a chart does, and shows the contract the engine
+  named and its lot.
+- **Practice defaults:** product MIS (intraday); the future at MARKET at
+  the live price; an option as a LIMIT at the live price, prefilled. These
+  are what the order gate's `ticket_for` builds, and the ticket shows that
+  order, so what it shows is what is sent. The price follows the live
+  price and cannot be typed in Practice: the gate sends at the live price,
+  and a limit of the user's own waits for the Rust order path.
+- **Lots** from 1 to 500, typed or with **−** and **+**: more than 500 is
+  held to 500 and 0 to 1, and said so; anything that is not a whole number
+  stops the button. Units, the live price with the time it came (IST), and
+  the estimated value (units times the price, exact to the paisa) are
+  shown beside them.
+- **The order gate's verdict** shows before anything is pressed: the gate's
+  own checks (`order_gate::preview`, the same code the gate runs), so the
+  ticket says "Ready" or why the gate would refuse (no mode, the engine's
+  word, the kill switch or the breaker, no contract or no fresh price).
+- **Send** ("BUY in Practice", "SELL in Practice") hands the order to the
+  desk's one order function, `order_gate::submit`, as the scalper's buttons
+  do; nothing new talks to the engine. The **Last order** line then shows
+  the journal's heading for it (Refused, Sent, Filled, Resting or Not
+  known), what it was, when, and the gate's or the engine's words.
+- **Live is laid out and locked.** If the desk were ever in Live, the
+  ticket would lay out as every Live order will be: a LIMIT only, never
+  MARKET, typed and moved to the nearest ₹0.05 tick, within NSE's option
+  price band (40% of the live price or ₹20, whichever is wider, from the
+  order-rules table; the future has no band row, so a Live limit on it
+  could not be priced). Its button reads **Live locked** and is disabled,
+  the screen posts no Send in Live whatever it is sent, the view model
+  builds no order in Live, and the gate refuses any mode but Practice.
+
 ## Sounds
 
 Six short sounds: tab change (switching layouts), start (the desk opens or
@@ -1175,7 +1225,7 @@ Cargo.toml          the desk's own workspace and lock, outside the root workspac
 rust-toolchain.toml Rust 1.100.1, as at the root
 core/               flinttrade-desk-core: the desk's logic with no UI toolkit (engine link, live prices, order gate, PIN lock, the widgets' view models, the test-only market, sounds, tray, settings files); see core/README.md
 ui/                 flinttrade-ui: reusable widgets (chart, option chain, line and bar plots, chip, Buy and Sell buttons), no app state
-screens/            flinttrade-screens: NSH screens the desk shows inside its panels (the option chain's table), drawn by NSH 0.10.1
+screens/            flinttrade-screens: NSH screens the desk shows inside its panels (the option chain's table, the order ticket), drawn by NSH 0.10.1
 desk/               flinttrade-desk: the app (window, top bar, dock, layouts, widgets, hotkeys, notices) and the GPUI glue over the core
 ```
 
@@ -1270,7 +1320,15 @@ stream client against a fake engine on loopback, fed the recorded
 and refused by status; and one run of the real engine reads against a fake
 engine that streams the recorded events), the option chain's NSH
 screen run headless (it shows the strikes, figures and headings it is sent,
-and a click on a price posts that row and option to the desk), every NSH
+and a click on a price posts that row and option to the desk), the order
+ticket's NSH screen run headless (Practice's defaults for an option and the
+future, Live shown locked with its reason, no MARKET and no Send posted in
+Live even when the host enables it, typed and stepped lots, a typed Live
+limit, and a refusal and a fill shown), its view model (the defaults per
+instrument type matching the gate's own ticket, Live building no order
+whatever is entered, the Live layout a LIMIT within the band, prices
+snapped to the 0.05 tick and lots to 1 to 500, the gate's verdict equal to
+the gate's decision, and the journal's headings), every NSH
 crate pinned at 0.10.1 in the lock, the table the desk sends holding every
 strike and figure of its chain, the test market's determinism for a
 seed (it is built only by the tests), the option chain's pricing, the test open interest (the same for a

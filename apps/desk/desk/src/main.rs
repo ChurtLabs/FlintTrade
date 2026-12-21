@@ -64,7 +64,7 @@ mod workspace;
 use flinttrade_desk_core::{
     analytics, chain_view, depth_view, feed, heatmap_view, logbook, market, news_view, oi_book,
     oi_view, orders_view, payoff_view, pin, pnl_words, practice_order, quotes, scan_view, sound,
-    straddle_view, strategy_view, tray,
+    straddle_view, strategy_view, ticket_view, tray,
 };
 use gpui_kit::*;
 

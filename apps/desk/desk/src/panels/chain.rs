@@ -57,6 +57,7 @@ use crate::chain_view::{
     self, ChainLook, ChainRow, ChainSettings, ChainView, Greek, HEAT_COLUMNS, MAX_EACH_SIDE,
     MIN_EACH_SIDE, OiUnit, SideCell,
 };
+use crate::look::Appearance;
 use crate::payoff_view::slot_of;
 
 /// The name the layout knows this panel by.
@@ -67,18 +68,43 @@ const COL_W: f32 = 66.;
 /// The strike column's width in the heatmap.
 const STRIKE_W: f32 = 76.;
 
-/// The id the NSH option-chain screen runs under.
-const SCREEN_APP_ID: &str = "com.churtlabs.flinttrade.desk";
+/// The id the desk's NSH screens run under.
+pub(super) const SCREEN_APP_ID: &str = "com.churtlabs.flinttrade.desk";
 
 /// `c` as a CSS colour, `#rrggbb` or `#rrggbbaa`.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn css(c: Hsla) -> String {
+pub(super) fn css(c: Hsla) -> String {
     let c = c.to_rgb();
     let [r, g, b, a] = [c.r, c.g, c.b, c.a].map(|v| (v.clamp(0., 1.) * 255.).round() as u8);
     if a == u8::MAX {
         format!("#{r:02x}{g:02x}{b:02x}")
     } else {
         format!("#{r:02x}{g:02x}{b:02x}{a:02x}")
+    }
+}
+
+/// The desk's colours for an NSH screen: the GPUI Kit theme's, with the
+/// chart's rise and fall colours as `up` and `down`.
+pub(super) fn screen_tokens(appearance: &Entity<Appearance>, cx: &App) -> Tokens {
+    let theme = cx.theme().clone();
+    let colours = appearance.read(cx).chart_colours();
+    Tokens {
+        background: css(theme.background),
+        foreground: css(theme.foreground),
+        muted: css(theme.muted),
+        muted_foreground: css(theme.muted_foreground),
+        border: css(theme.border),
+        input: css(theme.input),
+        primary: css(theme.primary),
+        primary_foreground: css(theme.primary_foreground),
+        secondary: css(theme.secondary),
+        secondary_foreground: css(theme.secondary_foreground),
+        accent: css(theme.accent),
+        popover: css(theme.popover),
+        up: css(colours.up),
+        down: css(colours.down),
+        font_sans: Some(theme.font_family.to_string()),
+        font_mono: Some(numbers_family(cx).to_string()),
     }
 }
 
@@ -514,30 +540,6 @@ impl ChainPanel {
             )
     }
 
-    /// The desk's colours for the NSH screen.
-    fn screen_tokens(&self, cx: &mut Context<'_, Self>) -> Tokens {
-        let theme = cx.theme().clone();
-        let colours = self.h.appearance.read(cx).chart_colours();
-        Tokens {
-            background: css(theme.background),
-            foreground: css(theme.foreground),
-            muted: css(theme.muted),
-            muted_foreground: css(theme.muted_foreground),
-            border: css(theme.border),
-            input: css(theme.input),
-            primary: css(theme.primary),
-            primary_foreground: css(theme.primary_foreground),
-            secondary: css(theme.secondary),
-            secondary_foreground: css(theme.secondary_foreground),
-            accent: css(theme.accent),
-            popover: css(theme.popover),
-            up: css(colours.up),
-            down: css(colours.down),
-            font_sans: Some(theme.font_family.to_string()),
-            font_mono: Some(numbers_family(cx).to_string()),
-        }
-    }
-
     /// The NSH option-chain screen, started the first time it is shown.
     fn screen(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> Entity<AppView> {
         if let Some(screen) = &self.screen {
@@ -603,7 +605,7 @@ impl ChainPanel {
     fn table(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> AnyElement {
         let view = self.screen(window, cx);
         let (table, strikes) = screen_table(&self.view, &self.settings);
-        let theme = theme_json(&self.screen_tokens(cx));
+        let theme = theme_json(&screen_tokens(&self.h.appearance, cx));
         if let Some(screen) = self.screen.as_mut() {
             if screen.theme != theme {
                 if let Err(e) = view.update(cx, |v, cx| v.set_theme_json(&theme, cx)) {
