@@ -6,8 +6,8 @@
 //! ([`depth`]), open interest ([`open_interest`]), the basket
 //! ([`basket`]) and the straddle ([`straddle`]), with their small plots
 //! ([`plot`]) and the parts they share ([`options`]); the candle chart
-//! ([`candles`]), the Scalper ([`scalper`]) and the option chain
-//! ([`chain`]).
+//! ([`candles`]), the Scalper ([`scalper`]), the option chain
+//! ([`chain`]) and the Assistant ([`assistant`]).
 //!
 //! The host keeps each widget's state and works out what it shows, worded
 //! and formatted, as a [`Screen`]; it sends it in event [`SCREEN_EVENT`]
@@ -16,7 +16,8 @@
 //! buttons, a watchlist's menus and rows, a heatmap's tiles, an options
 //! widget's views, steppers and basket legs, what the pointer does on a
 //! chart, the Scalper's orders, strikes and lots, the chain's controls and
-//! a press on one of its prices) posts an [`Act`] as
+//! a press on one of its prices, the Assistant's Send, Stop and New chat)
+//! posts an [`Act`] as
 //! [`ACT_POST`], with the widget's key. The screens keep nothing of their
 //! own but what the host sent last, so a widget keeps its state wherever
 //! it is drawn. Nothing here places an order: the safety screen's kill
@@ -31,6 +32,7 @@
 //! - on a surface of its own ([`root`]), one widget per surface, as the
 //!   GPUI Kit desk mounts it in a widget there (the key is then empty).
 
+pub mod assistant;
 pub mod basket;
 pub mod board;
 pub mod calculator;
@@ -55,6 +57,7 @@ use nsh_core::element::Root;
 use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
+pub use assistant::Assistant;
 pub use basket::Basket;
 pub use board::Board;
 pub use calculator::Calculator;
@@ -139,6 +142,8 @@ pub enum Screen {
     Scalper(Box<Scalper>),
     /// The option chain.
     Chain(Box<Chain>),
+    /// The Assistant.
+    Assistant(Box<Assistant>),
 }
 
 /// Which screen, without its figures.
@@ -161,6 +166,7 @@ enum Kind {
     Candles,
     Scalper,
     Chain,
+    Assistant,
 }
 
 impl Screen {
@@ -183,6 +189,7 @@ impl Screen {
             Self::Candles(_) => Kind::Candles,
             Self::Scalper(_) => Kind::Scalper,
             Self::Chain(_) => Kind::Chain,
+            Self::Assistant(_) => Kind::Assistant,
         }
     }
 }
@@ -392,6 +399,16 @@ pub enum Action {
         /// Which.
         flag: chain::Flag,
     },
+    /// Assistant: send the box's text. Only a request: the host sends it
+    /// when it can and says so ([`Assistant::cleared`]).
+    Send {
+        /// The text.
+        text: String,
+    },
+    /// Assistant: stop the answer being written.
+    Stop,
+    /// Assistant: forget the conversation.
+    NewChat,
 }
 
 /// The colour of a word or a figure.
@@ -607,6 +624,13 @@ pub fn draw(key: String, screen: Memo<Option<Screen>>) -> AnyElement {
                     }),
                 )
             }
+            Some(Kind::Assistant) => assistant::draw(
+                key,
+                computed(move || match screen.with(Clone::clone) {
+                    Some(Screen::Assistant(a)) => *a,
+                    _ => Assistant::default(),
+                }),
+            ),
             Some(Kind::Chain) => {
                 let first = screen.with_untracked(Clone::clone);
                 let Some(Screen::Chain(first)) = first else {
