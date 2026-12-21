@@ -21,7 +21,8 @@ one reaches it through any dependency, on any platform or feature.
 - `pin/`: FlintTrade's PIN lock, read from the workspace.
 - The widgets' view models (`chain_view`, `oi_view`, `straddle_view`,
   `depth_view`, `payoff_view`, `strategy_view`, `heatmap_view`,
-  `scan_view`, `news_view`, `orders_view`) and the market model they read
+  `scan_view`, `news_view`, `orders_view`, `ticket_view`) and the market
+  model they read
   (`market`, `quotes`, `analytics`, `oi_book`, `depth`, `pnl_words`).
 - `feed.rs`: the tick simulator. Test data only: nothing in the shipped
   desk builds a `Feed`.
