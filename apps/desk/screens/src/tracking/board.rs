@@ -104,6 +104,10 @@ pub struct Cell {
     /// A second, quiet line under it.
     #[serde(default)]
     pub note: Option<String>,
+    /// On a page ([`super::page`]): it is a button posting
+    /// [`super::Action::Press`] with this id.
+    #[serde(default)]
+    pub press: Option<String>,
 }
 
 impl Cell {
@@ -123,6 +127,18 @@ impl Cell {
             text: text.into(),
             tone,
             note: None,
+            press: None,
+        }
+    }
+
+    /// A button with `label` posting [`super::Action::Press`] `id`, on a
+    /// page.
+    #[must_use]
+    pub fn press(label: impl Into<String>, id: impl Into<String>) -> Self {
+        Self {
+            text: label.into(),
+            press: Some(id.into()),
+            ..Self::default()
         }
     }
 }

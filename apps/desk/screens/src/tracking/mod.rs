@@ -7,7 +7,9 @@
 //! ([`basket`]) and the straddle ([`straddle`]), with their small plots
 //! ([`plot`]) and the parts they share ([`options`]); the candle chart
 //! ([`candles`]), the Scalper ([`scalper`]), the option chain
-//! ([`chain`]) and the Assistant ([`assistant`]).
+//! ([`chain`]), the Assistant ([`assistant`]), and pages of blocks
+//! ([`page`]): the automation and video widgets, the placeholder for a
+//! widget this desk does not know, and the desk's windows.
 //!
 //! The host keeps each widget's state and works out what it shows, worded
 //! and formatted, as a [`Screen`]; it sends it in event [`SCREEN_EVENT`]
@@ -43,6 +45,7 @@ pub mod heatmap;
 pub mod news;
 pub mod open_interest;
 pub mod options;
+pub mod page;
 pub mod payoff;
 pub mod plot;
 pub mod pomodoro;
@@ -70,6 +73,7 @@ pub use open_interest::OpenInterest;
 pub use options::{
     Chart, Choice, Choices, Dial, Figure, Group, Key, LegEdit, Notice, Stepper, Swatch,
 };
+pub use page::Page;
 pub use payoff::{Payoff, Strategy};
 pub use pomodoro::Pomodoro;
 pub use safety::Safety;
@@ -144,6 +148,9 @@ pub enum Screen {
     Chain(Box<Chain>),
     /// The Assistant.
     Assistant(Box<Assistant>),
+    /// A page of blocks: the automation and video widgets, the placeholder
+    /// for a widget this desk does not know, and the desk's windows.
+    Page(Box<Page>),
 }
 
 /// Which screen, without its figures.
@@ -167,6 +174,7 @@ enum Kind {
     Scalper,
     Chain,
     Assistant,
+    Page,
 }
 
 impl Screen {
@@ -190,6 +198,7 @@ impl Screen {
             Self::Scalper(_) => Kind::Scalper,
             Self::Chain(_) => Kind::Chain,
             Self::Assistant(_) => Kind::Assistant,
+            Self::Page(_) => Kind::Page,
         }
     }
 }
@@ -409,6 +418,39 @@ pub enum Action {
     Stop,
     /// Assistant: forget the conversation.
     NewChat,
+    /// A page: a button, a tab or a cell that presses, by its id.
+    Press {
+        /// The id.
+        id: String,
+    },
+    /// A page: a switch, by its id.
+    Check {
+        /// The id.
+        id: String,
+        /// On.
+        on: bool,
+    },
+    /// A page: what is now in the box `id`. For a masked box this is the
+    /// secret being typed: the host keeps it in memory only, and never
+    /// sends it back or logs it.
+    Field {
+        /// The box's id: its block's.
+        id: String,
+        /// Its text.
+        text: String,
+    },
+}
+
+impl Action {
+    /// The act without the text of a box, for a log line.
+    #[must_use]
+    pub fn quiet(&self) -> String {
+        match self {
+            Self::Field { id, .. } => format!("field {id}"),
+            Self::Send { .. } => "send".to_owned(),
+            other => format!("{other:?}"),
+        }
+    }
 }
 
 /// The colour of a word or a figure.
@@ -629,6 +671,13 @@ pub fn draw(key: String, screen: Memo<Option<Screen>>) -> AnyElement {
                 computed(move || match screen.with(Clone::clone) {
                     Some(Screen::Assistant(a)) => *a,
                     _ => Assistant::default(),
+                }),
+            ),
+            Some(Kind::Page) => page::draw(
+                key,
+                computed(move || match screen.with(Clone::clone) {
+                    Some(Screen::Page(p)) => *p,
+                    _ => Page::default(),
                 }),
             ),
             Some(Kind::Chain) => {

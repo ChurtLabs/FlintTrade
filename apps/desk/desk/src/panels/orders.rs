@@ -203,6 +203,7 @@ pub fn journal_board(view: &OrdersView) -> Board {
                             text: r.outcome.to_owned(),
                             tone: ink,
                             note: Some(r.reason.clone()),
+                            press: None,
                         },
                         Cell::toned(r.source, Ink::Muted),
                     ]

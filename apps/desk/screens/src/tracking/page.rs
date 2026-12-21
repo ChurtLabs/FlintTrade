@@ -1,0 +1,918 @@
+//! A page of blocks: what the desk's windows (Automation, Evaluation,
+//! Studio's Connection and Train tabs) and its simplest widgets
+//! (automation, video, and the placeholder for a widget this desk does not
+//! know) show, built by the host from its view models.
+//!
+//! The host sends the whole page each time it changes. Each block is kept
+//! by its id and drawn again only when its kind changes; within one kind,
+//! it follows its own figures. So a field keeps its text, caret and focus
+//! while the rest of the page changes around it, a table keeps its scroll,
+//! and a plot records again only when its lines move.
+//!
+//! A press only asks the host ([`Action::Press`], [`Action::Check`],
+//! [`Action::Field`]); nothing here reads the engine, places an order or
+//! holds a secret. A field marked [`Field::masked`] is drawn with its
+//! characters hidden, and the host never sends its text back: it posts what
+//! is typed, and the host empties it by moving [`Field::reset`].
+
+use nsh_base::{DataTableAlign, DataTableCell, DataTableClasses, DataTableColumn, DataTableRows};
+use nsh_base::{button, data_table, input, theme};
+use nsh_core::prelude::*;
+use nsh_core::{KeyboardType, SubmitBehavior};
+use serde::{Deserialize, Serialize};
+
+use super::assistant::{self, Assistant};
+use super::board::Table;
+use super::plot::{self, Plot};
+use super::{Action, Tone, empty_state, ink, labelled_switch, numbers, post};
+
+/// A table row's height.
+const ROW_H: f32 = 30.0;
+/// A table row's height with a second line.
+const ROW_H_NOTE: f32 = 44.0;
+/// A table's header height.
+const HEADER_H: f32 = 26.0;
+
+/// What a page shows.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Page {
+    /// The blocks, top to bottom.
+    pub blocks: Vec<Block>,
+    /// A widget's page: closer together, with no margin round it.
+    #[serde(default)]
+    pub dense: bool,
+}
+
+/// One block, kept by its id.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Block {
+    /// Who it is, unique on the page.
+    pub id: String,
+    /// What it shows.
+    #[serde(flatten)]
+    pub part: Part,
+}
+
+impl Block {
+    /// Block `id` showing `part`.
+    #[must_use]
+    pub fn new(id: impl Into<String>, part: Part) -> Self {
+        Self {
+            id: id.into(),
+            part,
+        }
+    }
+}
+
+/// What a block shows.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "part", rename_all = "snake_case")]
+pub enum Part {
+    /// The window's title.
+    Title {
+        /// The words.
+        text: String,
+    },
+    /// A section's heading, with a quiet word beside it (a count).
+    Heading {
+        /// The words.
+        text: String,
+        /// Beside it.
+        #[serde(default)]
+        aside: Option<String>,
+    },
+    /// A line of words.
+    Text {
+        /// The words.
+        text: String,
+        /// Their colour.
+        #[serde(default)]
+        tone: Tone,
+        /// Small (else the body size).
+        #[serde(default)]
+        small: bool,
+        /// In the numbers typeface.
+        #[serde(default)]
+        mono: bool,
+    },
+    /// A heading and how to fill the page, centred.
+    Empty {
+        /// The heading.
+        heading: String,
+        /// How to fill it.
+        detail: String,
+    },
+    /// Figures in tiles that wrap.
+    Tiles {
+        /// The tiles.
+        tiles: Vec<Tile>,
+    },
+    /// Buttons, tabs, switches and notes in a row that wraps.
+    Controls {
+        /// Left to right.
+        controls: Vec<Control>,
+    },
+    /// A table (NSH's `DataTable`), as tall as its rows; a cell with
+    /// [`super::board::Cell::press`] is a button.
+    Table {
+        /// The table.
+        table: Table,
+    },
+    /// A box to type in.
+    Field {
+        /// The box.
+        field: Field,
+    },
+    /// Log lines in the numbers typeface.
+    Lines {
+        /// The lines.
+        lines: Vec<LogLine>,
+    },
+    /// A plot, scaled and worded by the host.
+    Plot {
+        /// The plot.
+        plot: Box<Plot>,
+        /// Its height in points.
+        height: f32,
+    },
+    /// The Assistant's chat ([`assistant`]): its presses come as the
+    /// Assistant widget's do.
+    Chat {
+        /// The chat.
+        chat: Box<Assistant>,
+        /// Its height in points.
+        height: f32,
+    },
+    /// A line across.
+    Rule,
+}
+
+/// A figure in a tile.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tile {
+    /// What it is.
+    pub label: String,
+    /// The figure.
+    pub value: String,
+    /// Its colour.
+    #[serde(default)]
+    pub tone: Tone,
+}
+
+/// How a button looks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Look {
+    /// The one main act.
+    Primary,
+    /// An act beside others.
+    #[default]
+    Outline,
+    /// A quiet act.
+    Ghost,
+}
+
+/// One thing in a row of controls.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "control", rename_all = "snake_case")]
+pub enum Control {
+    /// A button, posting [`Action::Press`] with its id.
+    Button {
+        /// Its id.
+        id: String,
+        /// Its words.
+        label: String,
+        /// How it looks.
+        #[serde(default)]
+        look: Look,
+        /// It takes no presses.
+        #[serde(default)]
+        disabled: bool,
+    },
+    /// A tab, posting [`Action::Press`] with its id.
+    Tab {
+        /// Its id.
+        id: String,
+        /// Its words.
+        label: String,
+        /// It is the one shown.
+        chosen: bool,
+    },
+    /// A switch, posting [`Action::Check`] with its id.
+    Switch {
+        /// Its id.
+        id: String,
+        /// Its words.
+        label: String,
+        /// On.
+        on: bool,
+    },
+    /// Words between them.
+    Note {
+        /// The words.
+        text: String,
+        /// Their colour.
+        #[serde(default)]
+        tone: Tone,
+    },
+}
+
+/// A box to type in.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Field {
+    /// Its label over it.
+    #[serde(default)]
+    pub label: Option<String>,
+    /// The words in it while empty.
+    #[serde(default)]
+    pub hint: String,
+    /// The text it takes when it first shows and each time
+    /// [`Field::reset`] moves; never sent for a masked field.
+    #[serde(default)]
+    pub value: Option<String>,
+    /// Its characters are hidden (an API key, a PIN, a password), and the
+    /// host never sends its text back.
+    #[serde(default)]
+    pub masked: bool,
+    /// A number: the keyboard for figures (the host reads the text).
+    #[serde(default)]
+    pub numeric: bool,
+    /// What is wrong with what was typed, under it.
+    #[serde(default)]
+    pub error: Option<String>,
+    /// It takes no typing.
+    #[serde(default)]
+    pub readonly: bool,
+    /// What Return presses ([`Action::Press`]), if anything.
+    #[serde(default)]
+    pub submit: Option<String>,
+    /// When it moves, the box takes [`Field::value`] (or empties).
+    #[serde(default)]
+    pub reset: u64,
+    /// Its width in points; it takes the row otherwise.
+    #[serde(default)]
+    pub width: Option<f32>,
+}
+
+/// One line of a log.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogLine {
+    /// When.
+    #[serde(default)]
+    pub time: Option<String>,
+    /// How serious.
+    #[serde(default)]
+    pub level: Option<String>,
+    /// What it says.
+    pub text: String,
+    /// Its colour.
+    #[serde(default)]
+    pub tone: Tone,
+}
+
+/// Which block, without its figures: a block is drawn again only when
+/// this changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Title,
+    Heading,
+    Text,
+    Empty,
+    Tiles,
+    Controls,
+    Table,
+    Field,
+    Lines,
+    Plot,
+    Chat,
+    Rule,
+}
+
+impl Part {
+    const fn kind(&self) -> Kind {
+        match self {
+            Self::Title { .. } => Kind::Title,
+            Self::Heading { .. } => Kind::Heading,
+            Self::Text { .. } => Kind::Text,
+            Self::Empty { .. } => Kind::Empty,
+            Self::Tiles { .. } => Kind::Tiles,
+            Self::Controls { .. } => Kind::Controls,
+            Self::Table { .. } => Kind::Table,
+            Self::Field { .. } => Kind::Field,
+            Self::Lines { .. } => Kind::Lines,
+            Self::Plot { .. } => Kind::Plot,
+            Self::Chat { .. } => Kind::Chat,
+            Self::Rule => Kind::Rule,
+        }
+    }
+}
+
+/// The page `page` holds, for the widget or window `key`.
+pub(super) fn draw(key: String, page: Memo<Page>) -> AnyElement {
+    let dense = computed(move || page.with(|p| p.dense));
+    let ids =
+        computed(move || page.with(|p| p.blocks.iter().map(|b| b.id.clone()).collect::<Vec<_>>()));
+    scroll()
+        .test_id("page")
+        .flex_1()
+        .min_h_0()
+        .child(dynamic(move || {
+            let dense = dense.get();
+            let key = key.clone();
+            view()
+                .w_full()
+                .when(dense, |v| v.gap_1().py_1())
+                .when(!dense, |v| v.gap_3().p_4())
+                .child(each(
+                    move || ids.get(),
+                    String::clone,
+                    move |id, _| block(key.clone(), page, id.get_untracked(), dense),
+                ))
+                .into_element()
+        }))
+        .into_element()
+}
+
+/// Block `id`, drawn again only when its kind changes.
+fn block(key: String, page: Memo<Page>, id: String, dense: bool) -> AnyElement {
+    let name = id.clone();
+    let part = computed(move || {
+        page.with(|p| p.blocks.iter().find(|b| b.id == id).map(|b| b.part.clone()))
+    });
+    let kind = computed(move || part.with(|p| p.as_ref().map(Part::kind)));
+    dynamic(move || {
+        let key = key.clone();
+        let Some(kind) = kind.get() else {
+            return view().into_element();
+        };
+        // Inside a widget the blocks keep the widget's own margin.
+        let pad = move |v: View| if dense { v.px_2() } else { v };
+        match kind {
+            Kind::Title => text(move || match part.get() {
+                Some(Part::Title { text }) => text,
+                _ => String::new(),
+            })
+            .text_lg()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(move || theme().foreground)
+            .into_element(),
+            Kind::Heading => pad(heading(part)).into_element(),
+            Kind::Text => pad(view().child(words(part))).into_element(),
+            Kind::Empty => {
+                let found = move || match part.get() {
+                    Some(Part::Empty { heading, detail }) => (heading, detail),
+                    _ => (String::new(), String::new()),
+                };
+                empty_state(move || found().0, move || found().1).into_element()
+            }
+            Kind::Tiles => pad(tiles(part)).into_element(),
+            Kind::Controls => pad(controls(key, part)).into_element(),
+            Kind::Table => table(
+                key,
+                computed(move || match part.get() {
+                    Some(Part::Table { table }) => table,
+                    _ => Table::default(),
+                }),
+            ),
+            Kind::Field => pad(field(key, name.clone(), part)).into_element(),
+            Kind::Lines => pad(lines(part)).into_element(),
+            Kind::Plot => {
+                let shown = computed(move || match part.get() {
+                    Some(Part::Plot { plot, .. }) => *plot,
+                    _ => Plot::default(),
+                });
+                let height = move || match part.get() {
+                    Some(Part::Plot { height, .. }) => height,
+                    _ => 160.0,
+                };
+                view()
+                    .w_full()
+                    .h(move || px(height()))
+                    .child(plot::draw("page-plot", shown))
+                    .into_element()
+            }
+            Kind::Chat => {
+                let chat = computed(move || match part.get() {
+                    Some(Part::Chat { chat, .. }) => *chat,
+                    _ => Assistant::default(),
+                });
+                let height = move || match part.get() {
+                    Some(Part::Chat { height, .. }) => height,
+                    _ => 360.0,
+                };
+                view()
+                    .w_full()
+                    .h(move || px(height()))
+                    .rounded_md()
+                    .border_1()
+                    .border_color(move || theme().border)
+                    .child(assistant::draw(key, chat))
+                    .into_element()
+            }
+            Kind::Rule => view()
+                .w_full()
+                .h(px(1.0))
+                .bg(move || theme().border)
+                .into_element(),
+        }
+    })
+}
+
+fn heading(part: Memo<Option<Part>>) -> View {
+    let found = computed(move || match part.get() {
+        Some(Part::Heading { text, aside }) => (text, aside),
+        _ => (String::new(), None),
+    });
+    view()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .child(
+            text(move || found.get().0)
+                .flex_1()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(move || theme().foreground),
+        )
+        .child(
+            text(move || found.get().1.unwrap_or_default())
+                .text_xs()
+                .text_color(move || theme().muted_foreground),
+        )
+}
+
+fn words(part: Memo<Option<Part>>) -> Text {
+    let found = computed(move || match part.get() {
+        Some(Part::Text {
+            text,
+            tone,
+            small,
+            mono,
+        }) => (text, tone, small, mono),
+        _ => (String::new(), Tone::Plain, false, false),
+    });
+    let small = found.with_untracked(|f| f.2);
+    let mono = found.with_untracked(|f| f.3);
+    text(move || found.get().0)
+        .selectable(true)
+        .when(small, |t| t.text_xs())
+        .when(!small, |t| t.text_sm())
+        .when(mono, |t| t.font_family(numbers).tabular_nums())
+        .text_color(move || ink(found.get().1))
+}
+
+fn tiles(part: Memo<Option<Part>>) -> View {
+    let list = computed(move || match part.get() {
+        Some(Part::Tiles { tiles }) => tiles,
+        _ => Vec::new(),
+    });
+    view().flex_row().flex_wrap().gap_2().child(each(
+        move || list.get().into_iter().enumerate().collect::<Vec<_>>(),
+        |(i, t): &(usize, Tile)| (*i, t.label.clone()),
+        |t, _| {
+            let t = computed(move || t.with(|(_, t)| t.clone()));
+            view()
+                .w(px(170.0))
+                .p_2()
+                .gap_0p5()
+                .rounded_md()
+                .border_1()
+                .border_color(move || theme().border)
+                .child(
+                    text(move || t.with(|t| t.label.clone()))
+                        .text_xs()
+                        .text_color(move || theme().muted_foreground),
+                )
+                .child(
+                    text(move || t.with(|t| t.value.clone()))
+                        .text_base()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_family(numbers)
+                        .tabular_nums()
+                        .text_color(move || ink(t.with(|t| t.tone))),
+                )
+                .into_element()
+        },
+    ))
+}
+
+fn controls(key: String, part: Memo<Option<Part>>) -> View {
+    let list = computed(move || match part.get() {
+        Some(Part::Controls { controls }) => controls,
+        _ => Vec::new(),
+    });
+    view()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap_2()
+        .child(dynamic(move || {
+            let key = key.clone();
+            view()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .children(list.get().into_iter().map(|c| control(&key, c)))
+                .into_element()
+        }))
+}
+
+/// One control, posting its own act.
+fn control(key: &str, c: Control) -> AnyElement {
+    let key = key.to_owned();
+    match c {
+        Control::Button {
+            id,
+            label,
+            look,
+            disabled,
+        } => {
+            let primary = look == Look::Primary && !disabled;
+            button()
+                .test_id(&format!("press-{id}"))
+                .disabled(disabled)
+                .rounded_md()
+                .px_2()
+                .py_0p5()
+                .when(look == Look::Outline, |b| {
+                    b.border_1().border_color(move || theme().border)
+                })
+                .when(primary, |b| b.bg(move || theme().primary))
+                .when(!primary && disabled && look == Look::Primary, |b| {
+                    b.bg(move || theme().muted)
+                })
+                .active(|s| s.bg(move || theme().accent))
+                .on_press(move || post(&key, Action::Press { id: id.clone() }))
+                .child(text(label).text_xs().text_color(move || {
+                    if primary {
+                        theme().primary_foreground
+                    } else if disabled {
+                        theme().muted_foreground
+                    } else {
+                        theme().foreground
+                    }
+                }))
+                .into_element()
+        }
+        Control::Tab { id, label, chosen } => button()
+            .test_id(&format!("press-{id}"))
+            .selected(chosen)
+            .rounded_md()
+            .px_2()
+            .py_0p5()
+            .when(chosen, |b| b.bg(move || theme().primary))
+            .when(!chosen, |b| {
+                b.border_1().border_color(move || theme().border)
+            })
+            .active(|s| s.bg(move || theme().accent))
+            .on_press(move || post(&key, Action::Press { id: id.clone() }))
+            .child(text(label).text_xs().text_color(move || {
+                if chosen {
+                    theme().primary_foreground
+                } else {
+                    theme().foreground
+                }
+            }))
+            .into_element(),
+        Control::Switch { id, label, on } => view()
+            .test_id(&format!("check-{id}"))
+            .child(labelled_switch(
+                label,
+                move || on,
+                move |on| post(&key, Action::Check { id: id.clone(), on }),
+            ))
+            .into_element(),
+        Control::Note { text: words, tone } => text(words)
+            .text_xs()
+            .text_color(move || ink(tone))
+            .into_element(),
+    }
+}
+
+/// A box to type in. It keeps what is typed: the host's text replaces it
+/// only when it first shows and when [`Field::reset`] moves, so an answer
+/// that lags behind the typing never takes characters away.
+fn field(key: String, id: String, part: Memo<Option<Part>>) -> View {
+    let f = computed(move || match part.get() {
+        Some(Part::Field { field }) => field,
+        _ => Field::default(),
+    });
+    let (masked, numeric, width) = f.with_untracked(|f| (f.masked, f.numeric, f.width));
+    let first = f.with_untracked(|f| if f.masked { None } else { f.value.clone() });
+    let draft = signal(first.unwrap_or_default());
+    let reset = computed(move || f.with(|f| f.reset));
+    let seen = signal(reset.get_untracked());
+    effect(move || {
+        let now = reset.get();
+        if now != seen.get_untracked() {
+            seen.set(now);
+            let value = f.with_untracked(|f| if f.masked { None } else { f.value.clone() });
+            draft.set(value.unwrap_or_default());
+        }
+    });
+    let label = computed(move || f.with(|f| f.label.clone()));
+    let error = computed(move || f.with(|f| f.error.clone()));
+    let (k_change, k_submit) = (key.clone(), key);
+    let name = id.clone();
+    view()
+        .gap_1()
+        .when_some(width, |v, w| v.w(px(w)))
+        .child(dynamic(move || {
+            label.get().map(|words| {
+                text(words)
+                    .text_xs()
+                    .text_color(move || theme().muted_foreground)
+                    .into_element()
+            })
+        }))
+        .child(
+            input()
+                .test_id(&format!("field-{name}"))
+                .value(move || draft.get())
+                .placeholder(move || f.with(|f| f.hint.clone()))
+                .masked(masked)
+                .auto_correct(!masked && !numeric)
+                .when(numeric, |i| i.keyboard_type(KeyboardType::Decimal))
+                .readonly(move || f.with(|f| f.readonly))
+                .submit_behavior(SubmitBehavior::Submit)
+                .w_full()
+                .h(px(28.0))
+                .px_2()
+                .rounded_md()
+                .border_1()
+                .border_color(move || {
+                    if error.with(Option::is_some) {
+                        theme().destructive
+                    } else {
+                        theme().input
+                    }
+                })
+                .text_sm()
+                .when(numeric, |i| i.font_family(numbers))
+                .text_color(move || theme().foreground)
+                .on_change(move |typed: &str| {
+                    draft.set(typed.to_owned());
+                    post(
+                        &k_change,
+                        Action::Field {
+                            id: id.clone(),
+                            text: typed.to_owned(),
+                        },
+                    );
+                })
+                .on_submit(move |_: &str| {
+                    if let Some(id) = f.with_untracked(|f| f.submit.clone()) {
+                        post(&k_submit, Action::Press { id });
+                    }
+                }),
+        )
+        .child(dynamic(move || {
+            error.get().map(|words| {
+                text(words)
+                    .text_xs()
+                    .text_color(move || ink(Tone::Bad))
+                    .into_element()
+            })
+        }))
+}
+
+fn lines(part: Memo<Option<Part>>) -> View {
+    let list = computed(move || match part.get() {
+        Some(Part::Lines { lines }) => lines,
+        _ => Vec::new(),
+    });
+    view()
+        .p_2()
+        .gap_0p5()
+        .rounded_md()
+        .bg(move || theme().muted)
+        .child(dynamic(move || {
+            view()
+                .gap_0p5()
+                .children(list.get().into_iter().map(|line| {
+                    let tone = line.tone;
+                    view()
+                        .flex_row()
+                        .items_start()
+                        .gap_2()
+                        .children(line.time.map(|t| {
+                            text(t)
+                                .flex_none()
+                                .text_xs()
+                                .font_family(numbers)
+                                .text_color(move || theme().muted_foreground)
+                        }))
+                        .children(line.level.map(|l| {
+                            text(l)
+                                .w(px(64.0))
+                                .flex_none()
+                                .text_xs()
+                                .font_family(numbers)
+                                .text_color(move || ink(tone))
+                        }))
+                        .child(
+                            text(line.text)
+                                .selectable(true)
+                                .flex_1()
+                                .min_w_0()
+                                .text_xs()
+                                .font_family(numbers)
+                                .text_color(move || ink(tone)),
+                        )
+                }))
+                .into_element()
+        }))
+}
+
+/// A table's height: as tall as its rows, so the page scrolls it.
+fn height(table: &Table) -> f32 {
+    let row = row_height(table);
+    #[allow(clippy::cast_precision_loss)]
+    let rows = table.rows.len() as f32;
+    HEADER_H + row * rows + 2.0
+}
+
+fn row_height(table: &Table) -> f32 {
+    if table.rows.iter().flatten().any(|c| c.note.is_some()) {
+        ROW_H_NOTE
+    } else {
+        ROW_H
+    }
+}
+
+/// The table: NSH's `DataTable` with each cell drawn here, as tall as its
+/// rows. A cell that presses is a button.
+fn table(key: String, table: Memo<Table>) -> AnyElement {
+    let columns = computed(move || {
+        table.with(|t| {
+            t.columns
+                .iter()
+                .enumerate()
+                .map(|(i, c)| {
+                    let mut column = DataTableColumn::default();
+                    column.key = format!("c{i}").into();
+                    column.title = Some(c.title.clone().into());
+                    column.width = Some(px(c.width));
+                    column.min_width = Some(px(c.width));
+                    column.grow = c.grow.then_some(1.0);
+                    column.align = if c.end {
+                        DataTableAlign::End
+                    } else {
+                        DataTableAlign::Start
+                    };
+                    column.selectable = Some(false);
+                    column
+                })
+                .collect::<Vec<_>>()
+        })
+    });
+    let data = computed(move || {
+        table.with(|t| {
+            (0..t.columns.len()).fold(DataTableRows::new(t.rows.len()), |rows, i| {
+                rows.texts(
+                    &format!("c{i}"),
+                    t.rows
+                        .iter()
+                        .map(|r| r.get(i).map(|c| c.text.as_str()).unwrap_or_default()),
+                )
+            })
+        })
+    });
+    let mut classes = DataTableClasses::default();
+    classes.header = Some("border-b border-border".into());
+    classes.header_cell = Some("px-2 text-xs text-muted-foreground".into());
+    classes.cell = Some("px-2".into());
+    data_table()
+        .test_id("page-table")
+        .w_full()
+        .h(move || px(table.with(height)))
+        .columns(move || columns.get())
+        .data(move || data.get())
+        .row_height(move || px(table.with(row_height)))
+        .header_height(Some(px(HEADER_H)))
+        .row_selectable(false)
+        .column_selectable(false)
+        .resizable_columns(false)
+        .movable_columns(false)
+        .classes(classes)
+        .render_cell(move |at: &DataTableCell| {
+            let (row, column) = (at.row as usize, at.column as usize);
+            let (cell, look) = table.with(|t| {
+                let cell = t.rows.get(row).and_then(|r| r.get(column)).cloned();
+                let look = t.columns.get(column).cloned().unwrap_or_default();
+                (cell.unwrap_or_default(), look)
+            });
+            let tone = cell.tone;
+            if let Some(id) = cell.press {
+                let key = key.clone();
+                return view()
+                    .size_full()
+                    .justify_center()
+                    .when(look.end, |v| v.items_end())
+                    .child(
+                        button()
+                            .test_id(&format!("press-{id}"))
+                            .rounded_md()
+                            .px_2()
+                            .py_0p5()
+                            .border_1()
+                            .border_color(move || theme().border)
+                            .active(|s| s.bg(move || theme().accent))
+                            .on_press(move || post(&key, Action::Press { id: id.clone() }))
+                            .child(
+                                text(cell.text)
+                                    .text_xs()
+                                    .text_color(move || theme().foreground),
+                            ),
+                    )
+                    .into_element();
+            }
+            let figure = text(cell.text)
+                .number_of_lines(1)
+                .when(look.small, |t| t.text_xs())
+                .when(!look.small, |t| t.text_sm())
+                .when(look.numbers, |t| t.font_family(numbers).tabular_nums())
+                .when(look.end, |t| t.text_right())
+                .text_color(move || ink(tone));
+            view()
+                .size_full()
+                .justify_center()
+                .when(look.end, |v| v.items_end())
+                .child(figure)
+                .children(cell.note.map(|note| {
+                    text(note)
+                        .number_of_lines(1)
+                        .text_xs()
+                        .text_color(move || theme().muted_foreground)
+                }))
+                .into_element()
+        })
+        .into_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_page_round_trips_through_json_by_its_parts() {
+        let page = Page {
+            blocks: vec![
+                Block::new(
+                    "h",
+                    Part::Heading {
+                        text: "Scan alerts".into(),
+                        aside: Some("2".into()),
+                    },
+                ),
+                Block::new(
+                    "k",
+                    Part::Field {
+                        field: Field {
+                            hint: "API key".into(),
+                            masked: true,
+                            reset: 3,
+                            ..Field::default()
+                        },
+                    },
+                ),
+                Block::new("r", Part::Rule),
+            ],
+            dense: true,
+        };
+        let value = serde_json::to_value(&page).unwrap();
+        assert_eq!(value["blocks"][0]["part"], "heading");
+        assert_eq!(value["blocks"][1]["id"], "k");
+        assert_eq!(value["blocks"][1]["field"]["value"], json!(null));
+        assert_eq!(serde_json::from_value::<Page>(value).unwrap(), page);
+    }
+
+    #[test]
+    fn a_table_is_as_tall_as_its_rows() {
+        let mut t = Table {
+            columns: vec![super::super::board::Column::default()],
+            rows: vec![vec![super::super::board::Cell::plain("a")]; 3],
+        };
+        let three = height(&t);
+        t.rows.push(vec![super::super::board::Cell::plain("b")]);
+        assert!((height(&t) - three - ROW_H).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn presses_name_themselves_in_words() {
+        assert_eq!(
+            serde_json::to_value(Action::Press { id: "more".into() }).unwrap(),
+            json!({ "action": "press", "id": "more" })
+        );
+        assert_eq!(
+            serde_json::to_value(Action::Check {
+                id: "system".into(),
+                on: true
+            })
+            .unwrap(),
+            json!({ "action": "check", "id": "system", "on": true })
+        );
+    }
+}
