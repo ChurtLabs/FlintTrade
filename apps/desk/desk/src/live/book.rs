@@ -23,7 +23,7 @@ use flinttrade_core::Decimal;
 use flinttrade_core::codes::OptionKind;
 use flinttrade_core::instrument::expiry::format_day_month_year;
 use flinttrade_core::instrument::symbol::{format_future_symbol, format_option_symbol};
-use flinttrade_feed::model::InstrumentId;
+use flinttrade_feed::model::{Detail, InstrumentId};
 use flinttrade_view::engine::PriceInstruments;
 use flinttrade_view::engine::route::PRICE_STREAM_MOST;
 use time::Date;
@@ -61,16 +61,25 @@ pub struct Shown {
     /// What the open charts show. These come first when the stream cannot
     /// take everything, so a chart always has its price.
     pub charts: BTreeSet<Instrument>,
-    /// Everything the desk shows, the charts' instruments among them.
+    /// What the depth widgets show: streamed at [`Detail::Depth`], five
+    /// levels a side, right after the charts.
+    pub depth: BTreeSet<Instrument>,
+    /// The calls and puts the option chains show: streamed at
+    /// [`Detail::Greeks`] (volume, open interest, IV, the Greeks and the
+    /// best bid and ask), after the depth widgets'.
+    pub greeks: BTreeSet<Instrument>,
+    /// Everything the desk shows, those above among them. What is in none
+    /// of them is streamed at [`Detail::Last`].
     pub all: BTreeSet<Instrument>,
 }
 
 impl FromIterator<Instrument> for Shown {
-    /// Instruments the desk shows, none of them on a chart.
+    /// Instruments the desk shows at the last price, none of them on a
+    /// chart.
     fn from_iter<I: IntoIterator<Item = Instrument>>(iter: I) -> Self {
         Self {
-            charts: BTreeSet::new(),
             all: iter.into_iter().collect(),
+            ..Self::default()
         }
     }
 }
@@ -197,25 +206,55 @@ impl IdBook {
         self.targets.get(id).copied()
     }
 
-    /// The ids to stream: the index, the future and those of `shown` that
-    /// have an id, at most [`PRICE_STREAM_MOST`]. The index and the future
-    /// come first, then what every chart shows, then the rest in the
-    /// desk's order, so a long option watchlist never crowds out a chart.
+    /// The strikes listed on the options' expiry, lowest first, each with
+    /// a call, a put or both.
     #[must_use]
-    pub fn wanted(&self, shown: &Shown) -> BTreeSet<InstrumentId> {
-        let mut wanted = BTreeSet::new();
-        let ids = self.index.iter().chain(&self.future).chain(
-            shown
-                .charts
+    pub fn strikes(&self) -> Vec<u32> {
+        let strikes: BTreeSet<u32> = self.options.keys().map(|&(_, strike)| strike).collect();
+        strikes.into_iter().collect()
+    }
+
+    /// The ids to stream, each at its detail: the index, the future and
+    /// those of `shown` that have an id, at most [`PRICE_STREAM_MOST`].
+    ///
+    /// The index and the future come first, then what every chart shows,
+    /// then what the depth widgets show, then the option chains' strikes,
+    /// then the rest in the desk's order, so a long option watchlist never
+    /// crowds out a chart or a widget that needs more than the last price.
+    /// What a depth widget shows is wanted at [`Detail::Depth`], a chain's
+    /// strike at [`Detail::Greeks`], everything else at [`Detail::Last`].
+    #[must_use]
+    pub fn wanted(&self, shown: &Shown) -> BTreeMap<InstrumentId, Detail> {
+        let detail = |instrument: &Instrument| {
+            if shown.depth.contains(instrument) {
+                Detail::Depth
+            } else if shown.greeks.contains(instrument) {
+                Detail::Greeks
+            } else {
+                Detail::Last
+            }
+        };
+        let mut wanted = BTreeMap::new();
+        let fixed = self.index.iter().map(|id| (id, Detail::Last)).chain(
+            self.future
                 .iter()
-                .chain(&shown.all)
-                .filter_map(|&instrument| self.id(instrument)),
+                .map(|id| (id, detail(&Instrument::Future))),
         );
-        for id in ids {
+        let shown_ids = shown
+            .charts
+            .iter()
+            .chain(&shown.depth)
+            .chain(&shown.greeks)
+            .chain(&shown.all)
+            .filter_map(|instrument| Some((self.id(*instrument)?, detail(instrument))));
+        for (id, at) in fixed.chain(shown_ids) {
+            if wanted.contains_key(id) {
+                continue;
+            }
             if wanted.len() >= PRICE_STREAM_MOST {
                 break;
             }
-            wanted.insert(id.clone());
+            wanted.insert(id.clone(), at);
         }
         wanted
     }
@@ -365,13 +404,72 @@ pub(crate) mod tests {
         ]
         .into_iter()
         .collect();
-        let wanted: Vec<String> = book
+        let wanted: Vec<(String, Detail)> = book
             .wanted(&watch)
             .iter()
-            .map(ToString::to_string)
+            .map(|(id, detail)| (id.to_string(), *detail))
             .collect();
-        assert_eq!(wanted, ["NFO:49229", "NFO:50112", "NSE_INDEX:Nifty 50"]);
+        assert_eq!(
+            wanted,
+            [
+                ("NFO:49229".to_owned(), Detail::Last),
+                ("NFO:50112".to_owned(), Detail::Last),
+                ("NSE_INDEX:Nifty 50".to_owned(), Detail::Last),
+            ]
+        );
         assert!(IdBook::default().wanted(&watch).is_empty());
+    }
+
+    #[test]
+    fn the_chain_gets_greeks_and_a_depth_widget_five_levels() {
+        let book = IdBook::from_engine(&engine_answer());
+        let (call, put) = (
+            Instrument::Call { strike: 26_000 },
+            Instrument::Put { strike: 26_000 },
+        );
+        let lower = Instrument::Put { strike: 25_950 };
+        let shown = Shown {
+            charts: BTreeSet::from([Instrument::Future]),
+            // The depth widget shows the call the chain shows too: the most
+            // detail wins.
+            depth: BTreeSet::from([call]),
+            greeks: BTreeSet::from([call, put]),
+            all: BTreeSet::from([Instrument::Future, call, put, lower]),
+        };
+        let wanted = book.wanted(&shown);
+        let at = |instrument| wanted.get(book.id(instrument).expect("id")).copied();
+        assert_eq!(at(call), Some(Detail::Depth));
+        assert_eq!(at(put), Some(Detail::Greeks));
+        assert_eq!(at(lower), Some(Detail::Last));
+        assert_eq!(at(Instrument::Future), Some(Detail::Last));
+        assert_eq!(wanted.get(&id("NSE_INDEX:Nifty 50")), Some(&Detail::Last));
+        assert_eq!(wanted.len(), 5);
+        // A depth widget on the future streams it in full.
+        let on_future = Shown {
+            depth: BTreeSet::from([Instrument::Future]),
+            all: BTreeSet::from([Instrument::Future]),
+            ..Shown::default()
+        };
+        assert_eq!(
+            book.wanted(&on_future)
+                .get(book.id(Instrument::Future).expect("id")),
+            Some(&Detail::Depth)
+        );
+        // The strikes the book lists, each once, lowest first.
+        assert_eq!(book.strikes(), [25_950, 26_000]);
+        assert!(IdBook::default().strikes().is_empty());
+    }
+
+    #[test]
+    fn one_stream_stays_within_upstoxs_limits_in_every_mode() {
+        use flinttrade_feed::subscribe::Mode;
+        // One stream never holds more than the fewest keys a connection
+        // holds in any mode beside others, so the desk alone never breaks
+        // a per-mode limit; the engine refuses a stream that would, with
+        // other streams on the account (and the desk tries again later).
+        for detail in Detail::ALL {
+            assert!(PRICE_STREAM_MOST <= Mode::for_detail(detail).limit(false));
+        }
     }
 
     #[test]
@@ -401,16 +499,27 @@ pub(crate) mod tests {
         };
         assert_eq!(shown.all.last(), Some(&charted));
         shown.charts.insert(charted);
+        // A depth widget and a chain near the top as well.
+        let deep = Instrument::Call {
+            strike: strikes[strikes.len() - 1],
+        };
+        let chained = Instrument::Call {
+            strike: strikes[strikes.len() - 2],
+        };
+        shown.depth.insert(deep);
+        shown.greeks.insert(chained);
         let wanted = book.wanted(&shown);
         assert_eq!(wanted.len(), PRICE_STREAM_MOST);
         let id_of = |instrument| book.id(instrument).expect("id");
-        assert!(wanted.contains(id_of(charted)), "the chart's pick");
-        assert!(wanted.contains(id_of(Instrument::Future)));
-        assert!(wanted.contains(&id("NSE_INDEX:Nifty 50")));
+        assert!(wanted.contains_key(id_of(charted)), "the chart's pick");
+        assert!(wanted.contains_key(id_of(Instrument::Future)));
+        assert!(wanted.contains_key(&id("NSE_INDEX:Nifty 50")));
+        assert_eq!(wanted.get(id_of(deep)), Some(&Detail::Depth));
+        assert_eq!(wanted.get(id_of(chained)), Some(&Detail::Greeks));
         // The rest fill up in the desk's order: the lowest call is in, the
         // put just below the chart's is not.
-        assert!(wanted.contains(id_of(Instrument::Call { strike: 20_000 })));
-        assert!(!wanted.contains(id_of(Instrument::Put {
+        assert!(wanted.contains_key(id_of(Instrument::Call { strike: 20_000 })));
+        assert!(!wanted.contains_key(id_of(Instrument::Put {
             strike: strikes[strikes.len() - 2],
         })));
     }

@@ -5,9 +5,14 @@
 //!
 //! Like the chart, a depth widget on a link colour shows what that colour
 //! follows, and one that is not linked keeps its own pick. Nothing here
-//! places an order. The widget does not read the live prices yet, so it
-//! shows its empty state; only the test market builds a book
-//! ([`crate::depth`]).
+//! places an order.
+//!
+//! In Practice with Upstox connected it reads the live prices: the five
+//! levels Upstox sends in full mode ([`depth_view::build_live`]). It tells
+//! the live prices what it shows ([`LinkBus::depth_shows`]), so the stream
+//! carries that instrument's five levels and no other's. With no prices it
+//! shows its empty state; once the market closes it keeps the last book.
+//! In the tests the book is the test market's ([`crate::depth`]).
 
 use flinttrade_core::codes::OptionKind;
 use flinttrade_ui::widgets::numbers_family;
@@ -67,28 +72,31 @@ impl DepthPanel {
     ) -> Self {
         let link = super::saved_link(saved, default_link);
         let own = super::chart::saved_instrument(saved);
-        let shown = links.read(cx).links.follow(link, own);
-        let mut cache = OptionCandles::default();
-        let view = market
-            .read(cx)
-            .feed
-            .as_ref()
-            .map(|feed| depth_view::build(feed, shown, &feed.series_for(shown, &mut cache)));
         let on_tick = cx.observe(&market, |this, _, cx| this.refresh(cx));
         let on_links = cx.observe(&links, |this, _, cx| this.refresh(cx));
         let on_look = cx.observe(&appearance, |_, _, cx| cx.notify());
-        Self {
+        // The live prices stop streaming this widget's five levels once it
+        // closes.
+        let id = cx.entity_id().as_u64();
+        let bus = links.downgrade();
+        cx.on_release(move |_, cx| {
+            let _ = bus.update(cx, |l, cx| l.depth_shows(id, None, cx));
+        })
+        .detach();
+        let mut this = Self {
             market,
             links,
             appearance,
             save,
             link,
             own,
-            cache,
-            view,
+            cache: OptionCandles::default(),
+            view: None,
             focus: cx.focus_handle(),
             _subs: vec![on_tick, on_links, on_look],
-        }
+        };
+        this.refresh(cx);
+        this
     }
 
     /// What the widget shows now.
@@ -98,12 +106,21 @@ impl DepthPanel {
 
     fn refresh(&mut self, cx: &mut Context<'_, Self>) {
         let shown = self.shown(cx);
-        let Some(feed) = self.market.read(cx).feed.as_ref() else {
-            return;
+        let id = cx.entity_id().as_u64();
+        self.links
+            .update(cx, |l, cx| l.depth_shows(id, Some(shown), cx));
+        let market = self.market.read(cx);
+        let view = match market.feed.as_ref() {
+            Some(feed) => {
+                let series = feed.series_for(shown, &mut self.cache);
+                Some(depth_view::build(feed, shown, &series))
+            }
+            None => depth_view::build_live(&market.live, shown, crate::top_bar::now()),
         };
-        let series = feed.series_for(shown, &mut self.cache);
-        self.view = Some(depth_view::build(feed, shown, &series));
-        cx.notify();
+        if view != self.view {
+            self.view = view;
+            cx.notify();
+        }
     }
 
     /// Shows `instrument`, on this widget's colour.
@@ -179,23 +196,24 @@ impl Render for DepthPanel {
         let colours = look.chart_colours();
         let (bid_ink, ask_ink) = (colours.up, colours.down);
         let shown = self.shown(cx);
-        let (Some(feed), Some(v)) = (self.market.read(cx).feed.as_ref(), self.view.as_ref()) else {
+        let Some(v) = self.view.as_ref() else {
             return super::empty_state(desk::NO_MARKET_DATA, desk::NO_MARKET_DATA_DETAIL, cx)
                 .into_any_element();
         };
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let atm = feed.atm_strike.round() as u32;
-        let choices = [
-            (Instrument::Future, desk::FUTURE.to_owned()),
-            (
-                Instrument::option(OptionKind::Call, atm),
-                format!("{} {}", desk::ATM, words::option_kind(OptionKind::Call)),
-            ),
-            (
-                Instrument::option(OptionKind::Put, atm),
-                format!("{} {}", desk::ATM, words::option_kind(OptionKind::Put)),
-            ),
-        ];
+        let atm = self.market.read(cx).atm_strike();
+        let mut choices = vec![(Instrument::Future, desk::FUTURE.to_owned())];
+        if let Some(atm) = atm {
+            choices.extend([
+                (
+                    Instrument::option(OptionKind::Call, atm),
+                    format!("{} {}", desk::ATM, words::option_kind(OptionKind::Call)),
+                ),
+                (
+                    Instrument::option(OptionKind::Put, atm),
+                    format!("{} {}", desk::ATM, words::option_kind(OptionKind::Put)),
+                ),
+            ]);
+        }
         let picker = h_flex()
             .gap_1()
             .children(

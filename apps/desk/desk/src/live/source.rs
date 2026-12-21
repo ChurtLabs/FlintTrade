@@ -20,10 +20,14 @@
 //! 2. It reads NIFTY's instruments once a day
 //!    ([`EngineSide::instruments`]): the index, the nearest future and the
 //!    nearest expiry's options, by FlintTrade's ids.
-//! 3. It opens the stream for the index, the future and what the
-//!    watchlists, the link colours and the charts show, and passes on each
+//! 3. It opens one stream for the index, the future and what the
+//!    watchlists, the link colours, the charts, the option chains and the
+//!    depth widgets show, each at its detail ([`IdBook::wanted`]): the
+//!    chains' strikes with their Greeks, the depth widgets' instruments
+//!    with five levels, the rest at the last price. It passes on each
 //!    quote, the market status and the feed's status. When the desk shows
-//!    other instruments, the stream is opened again for them.
+//!    other instruments, or wants one at another detail, the stream is
+//!    opened again for them.
 //! 4. The engine's status events decide what follows. `sign_in_needed`
 //!    closes the stream and says to sign in to Upstox again; the thread
 //!    then only reads the accounts every [`ACCOUNTS_STEP`] and opens the
@@ -43,11 +47,11 @@
 //! 6. [`Control::Stop`] (Practice ended, the desk signed out or locked)
 //!    closes the stream and ends the thread.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use flinttrade_core::ist::IstDateTime;
-use flinttrade_feed::model::InstrumentId;
+use flinttrade_feed::model::{Detail, InstrumentId};
 use flinttrade_view::engine::{
     FeedState, FeedStatus, MarketState, PriceEvent, PriceInstruments, PriceQuote, StopReason,
 };
@@ -74,9 +78,6 @@ pub const REFUSED_RETRY: Duration = Duration::from_secs(10 * 60);
 /// How long one read of the stream waits before the thread looks at the
 /// desk's orders.
 pub const READ_STEP: Duration = Duration::from_secs(1);
-/// What each instrument is streamed at: the last price, quantity and trade
-/// time, and the previous close.
-pub const DETAIL: &str = "last";
 
 /// Which Upstox account to read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -181,7 +182,8 @@ pub trait EngineSide: Send {
     /// [`EngineFailure`].
     fn instruments(&mut self, account: &Account) -> Result<PriceInstruments, EngineFailure>;
 
-    /// Opens the price stream for `instruments` through `account`.
+    /// Opens the price stream for `instruments` through `account`, each at
+    /// its detail.
     ///
     /// # Errors
     ///
@@ -189,7 +191,7 @@ pub trait EngineSide: Send {
     fn open(
         &mut self,
         account: &Account,
-        instruments: &BTreeSet<InstrumentId>,
+        instruments: &BTreeMap<InstrumentId, Detail>,
     ) -> Result<Self::Stream, EngineFailure>;
 }
 
@@ -487,8 +489,8 @@ impl<E: EngineSide> Feed<E> {
         }
     }
 
-    /// The ids wanted now.
-    fn wanted(&self) -> BTreeSet<InstrumentId> {
+    /// The ids wanted now, each at its detail.
+    fn wanted(&self) -> BTreeMap<InstrumentId, Detail> {
         self.book
             .as_ref()
             .map(|(book, _)| book.wanted(&self.watch))

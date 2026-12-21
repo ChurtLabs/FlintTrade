@@ -48,6 +48,21 @@ fn reads_the_recorded_stream() {
         ),
         "/api/v1/prices/stream?account=upstox%2Fmain&instruments=NFO%3A35000,NSE_INDEX%3ANifty%2050&detail=depth"
     );
+    // Each instrument at its own detail: all at last, some raised.
+    assert_eq!(
+        route::price_stream_detailed(
+            "upstox",
+            "main",
+            &["NFO:35000", "NFO:35001", "NSE_INDEX:Nifty 50"],
+            &["NFO:35000"],
+            &["NFO:35001"],
+        ),
+        "/api/v1/prices/stream?account=upstox%2Fmain&instruments=NFO%3A35000,NFO%3A35001,NSE_INDEX%3ANifty%2050&detail=last&greeks=NFO%3A35000&depth=NFO%3A35001"
+    );
+    assert_eq!(
+        route::price_stream_detailed("upstox", "main", &["NFO:1"], &[], &[]),
+        route::price_stream("upstox", "main", &["NFO:1"], "last")
+    );
     let text = vector("price_stream.sse");
     let read = events(&text);
     let kinds: Vec<&str> = read.iter().map(|(_, event)| event.name()).collect();

@@ -6,11 +6,14 @@
 //! never sees the token or any broker type: it reads FlintTrade's common
 //! price model as server-sent events.
 //!
-//! - `GET /api/v1/prices/stream?account=<adapter>/<account>&instruments=<ids>&detail=<last|greeks|depth>`:
+//! - `GET /api/v1/prices/stream?account=<adapter>/<account>&instruments=<ids>&detail=<last|greeks|depth>[&greeks=<ids>][&depth=<ids>]`:
 //!   the stream. `instruments` is a comma-separated list of FlintTrade ids
 //!   (`NFO:35000,NSE_INDEX:Nifty%2050`), at most
-//!   [`flinttrade_view::engine::route::PRICE_STREAM_MOST`]. Every desk
-//!   stream on one account shares one broker connection ([`hub`]).
+//!   [`flinttrade_view::engine::route::PRICE_STREAM_MOST`], each wanted at
+//!   `detail`; the optional `greeks` and `depth` lists raise some of them
+//!   to that detail ([`StreamAsk::parse`]). Every desk stream on one
+//!   account shares one broker connection ([`hub`]), which holds each
+//!   instrument at the most detail any stream wants it in.
 //! - `GET /api/v1/prices/instruments?account=<adapter>/<account>&underlying=NIFTY`:
 //!   the index, its nearest future and nearest option expiry's contracts,
 //!   by FlintTrade's ids, from Flask's `feed-instruments`.
@@ -167,6 +170,15 @@ pub struct StreamAsk {
 impl StreamAsk {
     /// Reads the stream's query; `None` when the account, an instrument or
     /// the detail cannot be read, or there are none or too many instruments.
+    ///
+    /// Every instrument of `instruments` is wanted at `detail` (`last` when
+    /// it is left out). The optional `greeks` and `depth` lists raise the
+    /// instruments they name to that detail, so one stream can carry the
+    /// option chain's strikes with their Greeks and a depth widget's
+    /// instrument with its five levels beside everything else at `last`.
+    /// Each instrument they name must be one of `instruments`, so the
+    /// stream's count stays that of `instruments`; a list naming any other,
+    /// or one that is empty or does not read, refuses the whole ask.
     #[must_use]
     pub fn parse(text: Option<&str>) -> Option<Self> {
         let values = query(text)?;
@@ -176,12 +188,31 @@ impl StreamAsk {
             None => Detail::Last,
         };
         let mut wants = BTreeMap::new();
-        for raw in values.get("instruments")?.split(',') {
-            let instrument: InstrumentId = decode(raw, true)?.parse().ok()?;
+        for instrument in ids(values.get("instruments")?)? {
             wants.insert(instrument, detail);
         }
-        (!wants.is_empty() && wants.len() <= PRICE_STREAM_MOST).then_some(Self { account, wants })
+        if wants.is_empty() || wants.len() > PRICE_STREAM_MOST {
+            return None;
+        }
+        for raised in [Detail::Greeks, Detail::Depth] {
+            let Some(list) = values.get(raised.code()) else {
+                continue;
+            };
+            for instrument in ids(list)? {
+                let held = wants.get_mut(&instrument)?;
+                *held = (*held).max(raised);
+            }
+        }
+        Some(Self { account, wants })
     }
+}
+
+/// The instruments a comma-separated query value names; `None` when one
+/// does not read.
+fn ids(list: &str) -> Option<Vec<InstrumentId>> {
+    list.split(',')
+        .map(|raw| decode(raw, true)?.parse().ok())
+        .collect()
 }
 
 /// Ends a stream's place in its hub when the stream's task ends.
@@ -459,5 +490,53 @@ mod tests {
             .collect();
         let text = format!("account=upstox/main&instruments={}", many.join(","));
         assert!(StreamAsk::parse(Some(&text)).is_none());
+    }
+
+    #[test]
+    fn reads_each_instruments_own_detail() {
+        let ask = StreamAsk::parse(Some(
+            "account=upstox%2Fmain&instruments=NFO:1,NFO:2,NFO:3,NSE_INDEX:Nifty%2050\
+             &detail=last&greeks=NFO:1,NFO:2&depth=NFO:2,NFO:3",
+        ))
+        .expect("ask");
+        assert_eq!(
+            ask.wants
+                .iter()
+                .map(|(id, detail)| (id.to_string(), *detail))
+                .collect::<Vec<_>>(),
+            [
+                ("NFO:1".to_owned(), Detail::Greeks),
+                // Named in both: the most detail.
+                ("NFO:2".to_owned(), Detail::Depth),
+                ("NFO:3".to_owned(), Detail::Depth),
+                ("NSE_INDEX:Nifty 50".to_owned(), Detail::Last),
+            ]
+        );
+        // A list never lowers the stream's own detail.
+        let deep = StreamAsk::parse(Some(
+            "account=upstox/main&instruments=NFO:1&detail=depth&greeks=NFO:1",
+        ))
+        .expect("ask");
+        assert_eq!(deep.wants.values().next(), Some(&Detail::Depth));
+        for bad in [
+            // Not among the instruments.
+            "account=upstox/main&instruments=NFO:1&greeks=NFO:2",
+            "account=upstox/main&instruments=NFO:1&depth=NFO:1,NFO:2",
+            // Empty, or not an id.
+            "account=upstox/main&instruments=NFO:1&greeks=",
+            "account=upstox/main&instruments=NFO:1&depth=XX:1",
+            // Named twice.
+            "account=upstox/main&instruments=NFO:1&greeks=NFO:1&greeks=NFO:1",
+        ] {
+            assert!(StreamAsk::parse(Some(bad)).is_none(), "{bad:?}");
+        }
+        // The count is the instruments', however many are raised.
+        let many: Vec<String> = (0..PRICE_STREAM_MOST).map(|i| format!("NFO:{i}")).collect();
+        let text = format!(
+            "account=upstox/main&instruments={all}&greeks={all}&depth={all}",
+            all = many.join(",")
+        );
+        let full = StreamAsk::parse(Some(&text)).expect("at the most");
+        assert!(full.wants.values().all(|detail| *detail == Detail::Depth));
     }
 }

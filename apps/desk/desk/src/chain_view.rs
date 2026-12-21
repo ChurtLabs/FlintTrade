@@ -5,32 +5,51 @@
 //! Nothing here draws or places an order: a click on a price turns into a
 //! basket leg ([`leg_for`]).
 //!
-//! Every IV and Greek is the core's Black-76 on the synthetic future from
-//! put-call parity ([`crate::analytics::price`]), per unit of the future:
-//! delta and gamma on its price, theta per calendar day, vega per IV point.
-//! The money (ATM, in or out) is read on that forward too. Later expiries
-//! are priced on the future carried at the rate ([`Feed::chain_at`]); they
-//! have no change on the day and no open interest, because the test
-//! market's open interest and previous closes cover only the expiry that trades.
+//! On the test market ([`build`]) every IV and Greek is the core's Black-76
+//! on the synthetic future from put-call parity
+//! ([`crate::analytics::price`]), per unit of the future: delta and gamma
+//! on its price, theta per calendar day, vega per IV point. The money (ATM,
+//! in or out) is read on that forward too. Later expiries are priced on the
+//! future carried at the rate ([`Feed::chain_at`]); they have no change on
+//! the day and no open interest, because the test market's open interest
+//! and previous closes cover only the expiry that trades.
+//!
+//! On the live prices ([`build_live`]) the chain is the nearest expiry's,
+//! as the engine names its contracts, around the strike nearest the future
+//! (or the index before the future has traded). Each side's last price,
+//! change on the day, volume, open interest, best bid and ask, IV and
+//! Greeks are those the stream carries at the `greeks` detail: exact
+//! decimals for prices, the broker's own IV and Greeks (per unit, theta per
+//! day, vega per IV point, as Upstox sends them). The synthetic future is
+//! still the core's put-call parity, on the live last prices, and the money
+//! is read on it. The chain asks the stream for its strikes' Greeks
+//! ([`streamed_strikes`]), with a margin so a small move of the future does
+//! not reopen the stream.
+
+use std::collections::BTreeSet;
 
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::{OptionKind, Side as TradeSide};
 use flinttrade_core::ist::IstDateTime;
-use flinttrade_core::options::Greeks;
 use flinttrade_core::options::expiry::years_to_expiry;
+use flinttrade_core::options::forward::{self, ParityQuote};
 use flinttrade_core::options::payoff::LegKind;
+use flinttrade_core::options::{Greeks, RiskFreeRate};
 use flinttrade_ui::chart::decimal;
 use flinttrade_view::{
     en_in,
     words::{desk, glossary},
 };
+use rust_decimal::prelude::ToPrimitive as _;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use time::Time;
 
 use crate::analytics::{self, Iv};
 use crate::basket::NewLeg;
 use crate::feed::{EXPIRIES, Feed, LOT, STRIKES_EACH_SIDE};
 use crate::instrument::Instrument;
+use crate::live::prices::LivePrices;
 use crate::quotes;
 
 /// Strikes each side of the money a new widget shows.
@@ -130,6 +149,12 @@ impl Greek {
     /// Its value in `greeks`, as the core gives it.
     #[must_use]
     pub const fn of(self, greeks: &Greeks) -> f64 {
+        self.value(&SideGreeks::from_core(greeks))
+    }
+
+    /// Its value in `greeks`, as the chain shows them.
+    #[must_use]
+    pub const fn value(self, greeks: &SideGreeks) -> f64 {
         match self {
             Self::Delta => greeks.delta,
             Self::Gamma => greeks.gamma,
@@ -212,13 +237,51 @@ impl ChainSettings {
     }
 }
 
+/// The Greeks a chain shows, per unit: delta and gamma on the underlying's
+/// price, theta per calendar day, vega per IV point. Not money, so floats.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SideGreeks {
+    /// Delta.
+    pub delta: f64,
+    /// Gamma.
+    pub gamma: f64,
+    /// Theta, per calendar day.
+    pub theta: f64,
+    /// Vega, per IV point.
+    pub vega: f64,
+}
+
+impl SideGreeks {
+    /// The core's, which it works out in the same units.
+    #[must_use]
+    pub const fn from_core(greeks: &Greeks) -> Self {
+        Self {
+            delta: greeks.delta,
+            gamma: greeks.gamma,
+            theta: greeks.theta,
+            vega: greeks.vega,
+        }
+    }
+}
+
 /// One side of a strike.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SideCell {
     /// Call or put.
     pub kind: OptionKind,
-    /// The traded price.
+    /// The traded price, for drawing and the time value; 0 with no trade.
     pub ltp: f64,
+    /// The traded price exactly, as the table shows it; `None` before the
+    /// first trade.
+    pub last: Option<Decimal>,
+    /// The best bid, when the broker sent the book.
+    pub bid: Option<Decimal>,
+    /// The best ask, when the broker sent the book.
+    pub ask: Option<Decimal>,
+    /// Volume traded today, in units, when the broker sent it.
+    pub volume: Option<u64>,
+    /// Units in one lot, for open interest in units.
+    pub lot: u32,
     /// Its change from the previous close in percent, on the expiry that
     /// trades.
     pub change_pct: Option<Decimal>,
@@ -229,7 +292,7 @@ pub struct SideCell {
     /// Implied volatility, or why there is none.
     pub iv: Iv,
     /// The Greeks per unit at that IV.
-    pub greeks: Option<Greeks>,
+    pub greeks: Option<SideGreeks>,
     /// The value if it expired with the future at the forward.
     pub intrinsic: f64,
     /// Whether it is in the money on the forward.
@@ -237,10 +300,31 @@ pub struct SideCell {
 }
 
 impl SideCell {
-    /// The price: `123.45`.
+    /// The price: `123.45`, or a dash before the first trade.
     #[must_use]
     pub fn ltp_text(&self) -> String {
-        en_in::number(decimal(self.ltp), 2)
+        price_text(self.last)
+    }
+
+    /// The best bid: `123.40`, or a dash.
+    #[must_use]
+    pub fn bid_text(&self) -> String {
+        price_text(self.bid)
+    }
+
+    /// The best ask: `123.50`, or a dash.
+    #[must_use]
+    pub fn ask_text(&self) -> String {
+        price_text(self.ask)
+    }
+
+    /// Volume today in units: `98,765`, `12.3 L`, or a dash.
+    #[must_use]
+    pub fn volume_text(&self) -> String {
+        self.volume.map_or_else(
+            || desk::NO_VALUE.to_owned(),
+            |units| oi_figure(units, OiUnit::Lots, 1),
+        )
     }
 
     /// The change on the day: `+1.25%`, or a dash.
@@ -253,8 +337,10 @@ impl SideCell {
     /// Open interest in `unit`: `12.3 L`, `98,765`, or a dash.
     #[must_use]
     pub fn oi_text(&self, unit: OiUnit) -> String {
-        self.oi
-            .map_or_else(|| desk::NO_VALUE.to_owned(), |lots| oi_figure(lots, unit))
+        self.oi.map_or_else(
+            || desk::NO_VALUE.to_owned(),
+            |lots| oi_figure(lots, unit, self.lot),
+        )
     }
 
     /// The change in open interest in `unit`, signed, or a dash.
@@ -265,9 +351,9 @@ impl SideCell {
             |lots| {
                 let units = match unit {
                     OiUnit::Lots => lots,
-                    OiUnit::Quantity => lots.saturating_mul(i64::from(LOT)),
+                    OiUnit::Quantity => lots.saturating_mul(i64::from(self.lot)),
                 };
-                let text = oi_figure(units.unsigned_abs(), OiUnit::Lots);
+                let text = oi_figure(units.unsigned_abs(), OiUnit::Lots, self.lot);
                 match units.signum() {
                     1 => format!("+{text}"),
                     -1 => format!("-{text}"),
@@ -286,8 +372,10 @@ impl SideCell {
     /// A Greek per unit, or a dash without an IV.
     #[must_use]
     pub fn greek_text(&self, greek: Greek) -> String {
-        self.greeks
-            .map_or_else(|| desk::NO_VALUE.to_owned(), |g| greek.text(greek.of(&g)))
+        self.greeks.map_or_else(
+            || desk::NO_VALUE.to_owned(),
+            |g| greek.text(greek.value(&g)),
+        )
     }
 
     /// The intrinsic value: `150.00`.
@@ -296,19 +384,26 @@ impl SideCell {
         en_in::number(decimal(self.intrinsic), 2)
     }
 
-    /// The price above the intrinsic value. Deep in the money it can be a
-    /// little below nothing: the price is discounted to today, the value at
-    /// expiry is not.
+    /// The price above the intrinsic value (taken to the paisa), or `None`
+    /// before the first trade. Deep in the money it can be a little below
+    /// nothing: the price is discounted to today, the value at expiry is
+    /// not.
     #[must_use]
-    pub fn time_value(&self) -> f64 {
-        self.ltp - self.intrinsic
+    pub fn time_value(&self) -> Option<Decimal> {
+        self.last
+            .map(|last| last - decimal(self.intrinsic).round_dp(2))
     }
 
-    /// The time value: `23.45`.
+    /// The time value: `23.45`, or a dash before the first trade.
     #[must_use]
     pub fn time_value_text(&self) -> String {
-        en_in::number(decimal(self.time_value()), 2)
+        price_text(self.time_value())
     }
+}
+
+/// A price to two places, or a dash.
+fn price_text(price: Option<Decimal>) -> String {
+    price.map_or_else(|| desk::NO_VALUE.to_owned(), |p| en_in::number(p, 2))
 }
 
 /// IV in percent to one place (`13.3%`), or No IV.
@@ -316,16 +411,16 @@ impl SideCell {
 pub fn iv_text(iv: Iv) -> String {
     match iv {
         Iv::Value(v) => en_in::percent(decimal(v * 100.0), 1),
-        Iv::None(_) | Iv::NoForward => desk::NO_IV.to_owned(),
+        Iv::None(_) | Iv::NoForward | Iv::NotSent => desk::NO_IV.to_owned(),
     }
 }
 
-/// A count in `unit` from `lots`: whole below one lakh, in lakh or crore
-/// from there.
-fn oi_figure(lots: u64, unit: OiUnit) -> String {
+/// A count in `unit` from `lots` of `lot` units: whole below one lakh, in
+/// lakh or crore from there.
+fn oi_figure(lots: u64, unit: OiUnit, lot: u32) -> String {
     let units = match unit {
         OiUnit::Lots => lots,
-        OiUnit::Quantity => lots.saturating_mul(u64::from(LOT)),
+        OiUnit::Quantity => lots.saturating_mul(u64::from(lot)),
     };
     match i64::try_from(units) {
         Ok(small) if small < 100_000 => en_in::quantity(small),
@@ -485,11 +580,16 @@ pub fn build(feed: &Feed, expiry: IstDateTime, each_side: usize) -> ChainView {
         SideCell {
             kind,
             ltp: side.ltp,
+            last: Some(decimal(side.ltp).round_dp(2)),
+            bid: None,
+            ask: None,
+            volume: None,
+            lot: LOT,
             change_pct,
             oi,
             oi_change,
             iv: side.iv,
-            greeks: side.greeks,
+            greeks: side.greeks.as_ref().map(SideGreeks::from_core),
             intrinsic,
             itm: intrinsic > 0.0,
         }
@@ -510,6 +610,173 @@ pub fn build(feed: &Feed, expiry: IstDateTime, each_side: usize) -> ChainView {
         atm,
         rows,
     }
+}
+
+/// The rate the live chain's put-call parity is read with. The desk has no
+/// rate source for live prices yet; the rate only undoes the discount on a
+/// call less its put, which over the days to the nearest expiry moves the
+/// synthetic future by paise, so the live chain reads parity with none.
+pub const LIVE_PARITY_RATE: f64 = 0.0;
+
+/// Strikes beyond those shown that a chain asks the stream to carry the
+/// Greeks of, either side: a move of the future by fewer strikes than this
+/// keeps every shown strike streamed and does not open the stream again.
+pub const STREAM_MARGIN: usize = 2;
+
+/// The expiry's cut-off on `day`: the close, 15:30 IST.
+#[must_use]
+pub fn expiry_cutoff(day: time::Date) -> IstDateTime {
+    IstDateTime::new(day, Time::from_hms(15, 30, 0).unwrap_or(Time::MIDNIGHT))
+}
+
+/// The `each_side` strikes of `listed` either side of the one nearest
+/// `centre`, and that one, lowest first. `listed` is lowest first.
+#[must_use]
+pub fn window(listed: &[u32], centre: u32, each_side: usize) -> Vec<u32> {
+    let Some(middle) = listed
+        .iter()
+        .enumerate()
+        .min_by_key(|(_, strike)| strike.abs_diff(centre))
+        .map(|(i, _)| i)
+    else {
+        return Vec::new();
+    };
+    let first = middle.saturating_sub(each_side);
+    let last = (middle + each_side + 1).min(listed.len());
+    listed[first..last].to_vec()
+}
+
+/// The strikes a live chain showing `each_side` strikes around `centre`
+/// asks the stream to carry the Greeks of, given those it asks for now
+/// (`held`). They stay `held` while every strike shown is among them and
+/// they are no more than [`STREAM_MARGIN`] wider each side than what is
+/// shown; otherwise the window shown widened by the margin.
+#[must_use]
+pub fn streamed_strikes(
+    listed: &[u32],
+    centre: u32,
+    each_side: usize,
+    held: &BTreeSet<u32>,
+) -> BTreeSet<u32> {
+    let each_side = each_side.clamp(MIN_EACH_SIDE, MAX_EACH_SIDE);
+    let shown: BTreeSet<u32> = window(listed, centre, each_side).into_iter().collect();
+    if !shown.is_empty() && shown.is_subset(held) && held.len() <= shown.len() + 2 * STREAM_MARGIN {
+        return held.clone();
+    }
+    window(listed, centre, each_side + STREAM_MARGIN)
+        .into_iter()
+        .collect()
+}
+
+/// The calls and puts at `strikes`, as the desk names them.
+#[must_use]
+pub fn options_at(strikes: &BTreeSet<u32>) -> BTreeSet<Instrument> {
+    strikes
+        .iter()
+        .flat_map(|&strike| [Instrument::Call { strike }, Instrument::Put { strike }])
+        .collect()
+}
+
+/// The live chain at `now`: the nearest expiry's strikes the engine named,
+/// `each_side` either side of the strike nearest the future (or the index
+/// before the future has traded), each side as the stream last sent it.
+/// `None` until the engine has named the contracts and the future or the
+/// index has a price.
+#[must_use]
+pub fn build_live(live: &LivePrices, each_side: usize, now: IstDateTime) -> Option<ChainView> {
+    let book = live.book()?;
+    let expiry = expiry_cutoff(book.option_expiry?);
+    let centre = live.atm_strike()?;
+    let each_side = each_side.clamp(MIN_EACH_SIDE, MAX_EACH_SIDE);
+    let strikes = window(&book.strikes(), centre, each_side);
+    if strikes.is_empty() {
+        return None;
+    }
+    let lot = book.option_lot;
+    let last = |instrument| live.live_quote(instrument).map(|q| q.last);
+    let years = years_to_expiry(now, expiry);
+    let parity: Vec<ParityQuote> = strikes
+        .iter()
+        .filter_map(|&strike| {
+            let call = last(Instrument::Call { strike })?.to_f64()?;
+            let put = last(Instrument::Put { strike })?.to_f64()?;
+            Some(ParityQuote {
+                strike: f64::from(strike),
+                call,
+                put,
+            })
+        })
+        .collect();
+    let forward = RiskFreeRate::new(LIVE_PARITY_RATE, now.date())
+        .ok()
+        .and_then(|rate| forward::from_put_call_parity(&parity, rate, years))
+        .map(|f| f.price);
+    let money = forward.unwrap_or(f64::from(centre));
+    let atm = strikes
+        .iter()
+        .copied()
+        .min_by(|a, b| {
+            (f64::from(*a) - money)
+                .abs()
+                .total_cmp(&(f64::from(*b) - money).abs())
+        })
+        .map_or(f64::from(centre), f64::from);
+    let cell = |kind: OptionKind, strike: u32| {
+        let instrument = Instrument::option(kind, strike);
+        let quote = live.live_quote(instrument);
+        let detail = live.detail(instrument);
+        let strike = f64::from(strike);
+        let intrinsic = match kind {
+            OptionKind::Call => (money - strike).max(0.0),
+            OptionKind::Put => (strike - money).max(0.0),
+        };
+        let (bid, ask) = detail.map_or((None, None), |d| d.best());
+        let greeks = detail.and_then(|d| d.greeks);
+        SideCell {
+            kind,
+            ltp: quote.and_then(|q| q.last.to_f64()).unwrap_or(0.0),
+            last: quote.map(|q| q.last),
+            bid,
+            ask,
+            volume: detail.and_then(|d| d.volume),
+            lot: lot.unwrap_or(0),
+            change_pct: live.quote(instrument).and_then(|q| q.change_pct()),
+            // The broker counts open interest in units; the chain in lots.
+            oi: lot.filter(|&l| l > 0).and_then(|l| {
+                detail
+                    .and_then(|d| d.open_interest)
+                    .map(|units| units / u64::from(l))
+            }),
+            // The feed sends no open interest at the open to count from.
+            oi_change: None,
+            // The broker's IV is in percent.
+            iv: greeks.map_or(Iv::NotSent, |g| Iv::Value(g.iv / 100.0)),
+            greeks: greeks.map(|g| SideGreeks {
+                delta: g.delta,
+                gamma: g.gamma,
+                theta: g.theta,
+                vega: g.vega,
+            }),
+            intrinsic,
+            itm: intrinsic > 0.0,
+        }
+    };
+    let rows = strikes
+        .iter()
+        .map(|&strike| ChainRow {
+            strike: f64::from(strike),
+            atm: (f64::from(strike) - atm).abs() < 1e-6,
+            call: cell(OptionKind::Call, strike),
+            put: cell(OptionKind::Put, strike),
+        })
+        .collect();
+    Some(ChainView {
+        expiry,
+        tradable: true,
+        forward,
+        atm,
+        rows,
+    })
 }
 
 /// The IV smile: the strikes, and the call's and the put's IV in percent
@@ -550,7 +817,7 @@ pub struct Heat {
 #[must_use]
 pub fn heatmap(view: &ChainView) -> Vec<[Heat; 8]> {
     let value = |row: &ChainRow, (kind, greek): (OptionKind, Greek)| {
-        row.side(kind).greeks.map(|g| greek.of(&g))
+        row.side(kind).greeks.map(|g| greek.value(&g))
     };
     let ranges: Vec<(f64, f64)> = HEAT_COLUMNS
         .iter()
@@ -656,7 +923,12 @@ mod tests {
             assert_eq!(r.put.itm, r.strike > forward);
             assert!((r.call.intrinsic - (forward - r.strike).max(0.0)).abs() < 1e-9);
             assert!((r.put.intrinsic - (r.strike - forward).max(0.0)).abs() < 1e-9);
-            assert!((r.call.time_value() + r.call.intrinsic - r.call.ltp).abs() < 1e-9);
+            let time_value = r
+                .call
+                .time_value()
+                .and_then(|t| t.to_f64())
+                .expect("traded");
+            assert!((time_value + r.call.intrinsic - r.call.ltp).abs() < 0.011);
             // The expiry that trades has open interest, and a change on the
             // day wherever the market has a previous close.
             assert!(r.call.oi.is_some() && r.put.oi.is_some());
@@ -685,6 +957,7 @@ mod tests {
         let view = build(&feed, feed.expiry, 3);
         let mut cell = view.rows[0].call;
         cell.ltp = 123.449;
+        cell.last = Some(Decimal::new(12_345, 2));
         cell.intrinsic = 100.0;
         cell.oi = Some(16_461);
         cell.oi_change = Some(-1_500);
@@ -701,6 +974,31 @@ mod tests {
         cell.iv = Iv::NoForward;
         cell.greeks = None;
         assert_eq!(cell.iv_text(), desk::NO_IV);
+        cell.iv = Iv::NotSent;
+        assert_eq!(cell.iv_text(), desk::NO_IV);
+        // A side the broker sent nothing for reads as dashes.
+        cell.last = None;
+        assert_eq!(cell.ltp_text(), desk::NO_VALUE);
+        assert_eq!(cell.time_value_text(), desk::NO_VALUE);
+        assert_eq!(
+            (cell.bid_text(), cell.ask_text(), cell.volume_text()),
+            (
+                desk::NO_VALUE.to_owned(),
+                desk::NO_VALUE.to_owned(),
+                desk::NO_VALUE.to_owned()
+            )
+        );
+        cell.bid = Some(Decimal::new(12_340, 2));
+        cell.ask = Some(Decimal::new(12_350, 2));
+        cell.volume = Some(1_234_500);
+        assert_eq!(
+            (cell.bid_text(), cell.ask_text(), cell.volume_text()),
+            (
+                "123.40".to_owned(),
+                "123.50".to_owned(),
+                "12.3 L".to_owned()
+            )
+        );
         assert_eq!(cell.greek_text(Greek::Delta), desk::NO_VALUE);
         assert_eq!(Greek::Gamma.text(0.000_51), "0.0005");
         assert_eq!(Greek::Theta.text(-12.346), "-12.35");
@@ -791,6 +1089,238 @@ mod tests {
         assert_eq!(round, saved_back());
         assert_eq!(OiUnit::Lots.other(), OiUnit::Quantity);
         assert_eq!(ChainLook::ALL.map(ChainLook::name).len(), 3);
+    }
+
+    mod live {
+        use super::super::*;
+        use crate::live::book::{IdBook, tests::engine_answer};
+        use crate::live::source::Stage;
+        use flinttrade_view::engine::{PriceGreeks, PriceLevel, PriceQuote};
+        use time::{Date, Month, Time};
+
+        fn d(text: &str) -> Decimal {
+            text.parse().expect("decimal")
+        }
+
+        fn at(h: u8, m: u8) -> IstDateTime {
+            IstDateTime::new(
+                Date::from_calendar_date(2026, Month::December, 18).expect("day"),
+                Time::from_hms(h, m, 0).expect("time"),
+            )
+        }
+
+        /// A quote at `detail` as the engine streams it.
+        fn quote(id: &str, last: Option<&str>, prev: &str, detail: &str) -> PriceQuote {
+            PriceQuote {
+                instrument: id.to_owned(),
+                detail: Some(detail.to_owned()),
+                snapshot: false,
+                last_price: last.map(d),
+                last_quantity: Some(65),
+                last_traded_at: Some(at(10, 0)),
+                previous_close: Some(d(prev)),
+                volume: None,
+                open_interest: None,
+                greeks: None,
+                depth: Vec::new(),
+            }
+        }
+
+        /// A quote at the `greeks` detail: the best level, volume, OI (in
+        /// units), IV in percent and the Greeks.
+        /// `vol_hundredths` is the broker's IV in hundredths of a percent
+        /// (1320 for 13.2 %), worked out here so that no literal reaches
+        /// the `iv` field (CodeQL reads one as an initialisation vector).
+        fn greeks(id: &str, last: &str, prev: &str, delta: f64, vol_hundredths: u32) -> PriceQuote {
+            PriceQuote {
+                volume: Some(1_234_500),
+                open_interest: Some(3_456_750),
+                greeks: Some(PriceGreeks {
+                    iv: f64::from(vol_hundredths) / 100.0,
+                    delta,
+                    gamma: 0.0012,
+                    theta: -11.4,
+                    vega: 18.7,
+                }),
+                depth: vec![PriceLevel {
+                    bid_price: Some(d(last) - d("0.05")),
+                    bid_quantity: 650,
+                    ask_price: Some(d(last) + d("0.05")),
+                    ask_quantity: 325,
+                }],
+                ..quote(id, Some(last), prev, "greeks")
+            }
+        }
+
+        fn market() -> LivePrices {
+            let mut live = LivePrices::default();
+            live.set_book(IdBook::from_engine(&engine_answer()));
+            live
+        }
+
+        #[::core::prelude::v1::test]
+        fn no_chain_until_the_contracts_and_a_price_arrive() {
+            assert_eq!(build_live(&LivePrices::default(), 5, at(10, 0)), None);
+            let mut live = market();
+            // The contracts, but no price for the future or the index.
+            assert_eq!(build_live(&live, 5, at(10, 0)), None);
+            live.apply(
+                &quote("NFO:49229", Some("25990.00"), "25900.00", "last"),
+                at(10, 0),
+            );
+            let view = build_live(&live, 5, at(10, 0)).expect("chain");
+            // The strikes the engine named, none priced yet: dashes, no IV.
+            assert_eq!(
+                view.rows.iter().map(|r| r.strike).collect::<Vec<_>>(),
+                [25_950.0, 26_000.0]
+            );
+            let call = view.rows[0].call;
+            assert_eq!(call.ltp_text(), desk::NO_VALUE);
+            assert_eq!(call.iv, Iv::NotSent);
+            assert_eq!(call.oi_text(OiUnit::Lots), desk::NO_VALUE);
+            assert_eq!(view.forward, None);
+            // Without a forward the money is read at the future's strike.
+            assert!((view.atm - 26_000.0).abs() < 1e-9);
+            assert!(view.tradable);
+            assert_eq!(
+                view.expiry,
+                expiry_cutoff(Date::from_calendar_date(2026, Month::December, 22).expect("day"))
+            );
+        }
+
+        #[::core::prelude::v1::test]
+        fn greeks_quotes_fill_the_rows() {
+            let mut live = market();
+            for q in [
+                quote("NFO:49229", Some("25990.00"), "25900.00", "last"),
+                greeks("NFO:50110", "120.30", "100.00", 0.55, 1320),
+                greeks("NFO:50111", "85.40", "95.00", -0.45, 1426),
+                greeks("NFO:50112", "92.15", "80.00", 0.48, 1280),
+                greeks("NFO:50113", "101.60", "110.00", -0.52, 1360),
+            ] {
+                live.apply(&q, at(10, 0));
+            }
+            let view = build_live(&live, 3, at(10, 0)).expect("chain");
+            assert_eq!(view.rows.len(), 2);
+            let low = view.rows[0];
+            // Prices exact, as sent.
+            assert_eq!(low.call.last, Some(d("120.30")));
+            assert_eq!(low.call.ltp_text(), "120.30");
+            assert_eq!(low.call.bid_text(), "120.25");
+            assert_eq!(low.call.ask_text(), "120.35");
+            // The change on the day from the previous close.
+            assert_eq!(low.call.change_pct, Some(d("20.30")));
+            assert_eq!(low.put.change_text(), "-10.11%");
+            // Volume in units; open interest in lots of 65.
+            assert_eq!(low.call.volume, Some(1_234_500));
+            assert_eq!(low.call.oi, Some(3_456_750 / 65));
+            assert_eq!(low.call.oi_text(OiUnit::Lots), "53,180");
+            assert_eq!(low.call.oi_text(OiUnit::Quantity), "34.6 L");
+            assert_eq!(low.call.oi_change_text(OiUnit::Lots), desk::NO_VALUE);
+            // The broker's IV (percent) and Greeks.
+            assert!((low.put.iv.value().expect("iv") - 0.1426).abs() < 1e-12);
+            assert_eq!(low.put.iv_text(), "14.3%");
+            let g = low.call.greeks.expect("greeks");
+            assert_eq!((g.delta, g.theta, g.vega), (0.55, -11.4, 18.7));
+            assert_eq!(low.call.greek_text(Greek::Gamma), "0.0012");
+            // The synthetic future from parity on the live prices, and the
+            // money read on it.
+            let forward = view.forward.expect("forward");
+            assert!((forward - (26_000.0 + 92.15 - 101.60)).abs() < 1e-6);
+            assert!((view.atm - 26_000.0).abs() < 1e-9);
+            assert_eq!(view.rows.iter().filter(|r| r.atm).count(), 1);
+            assert!(low.call.itm && !low.put.itm);
+            assert!((low.call.intrinsic - (forward - 25_950.0)).abs() < 1e-9);
+            // The smile and the heatmap read the broker's figures.
+            let (_, calls, _) = smile(&view);
+            assert!((calls[0].expect("iv") - 13.2).abs() < 1e-9);
+            assert_eq!(heatmap(&view)[0][0].value, Some(0.55));
+        }
+
+        #[::core::prelude::v1::test]
+        fn a_closed_market_keeps_the_last_values() {
+            let mut live = market();
+            live.apply(
+                &quote("NFO:49229", Some("25990.00"), "25900.00", "last"),
+                at(10, 0),
+            );
+            live.apply(
+                &greeks("NFO:50112", "92.15", "80.00", 0.48, 1280),
+                at(10, 0),
+            );
+            live.set_stage(Stage::Closed);
+            // A later quote at the last detail (the strike left the chain)
+            // carries none of them: the last values stay.
+            live.apply(
+                &quote("NFO:50112", Some("93.00"), "80.00", "last"),
+                at(15, 29),
+            );
+            let view = build_live(&live, 3, at(16, 0)).expect("chain");
+            let call = view.rows[1].call;
+            assert_eq!(call.last, Some(d("93.00")));
+            assert_eq!(call.volume, Some(1_234_500));
+            assert!((call.iv.value().expect("iv") - 0.128).abs() < 1e-12);
+            assert_eq!(call.bid, Some(d("92.10")));
+            // Stopping the prices clears them: the empty state again.
+            live = LivePrices::default();
+            assert_eq!(build_live(&live, 3, at(16, 0)), None);
+        }
+
+        #[::core::prelude::v1::test]
+        fn a_lot_the_engine_did_not_give_shows_no_open_interest() {
+            let mut answer = engine_answer();
+            answer.options.lot_size = 0;
+            let mut live = LivePrices::default();
+            live.set_book(IdBook::from_engine(&answer));
+            live.apply(
+                &quote("NFO:49229", Some("25990.00"), "25900.00", "last"),
+                at(10, 0),
+            );
+            live.apply(
+                &greeks("NFO:50112", "92.15", "80.00", 0.48, 1280),
+                at(10, 0),
+            );
+            let view = build_live(&live, 3, at(10, 0)).expect("chain");
+            assert_eq!(view.rows[1].call.oi, None);
+            assert_eq!(view.rows[1].call.volume, Some(1_234_500));
+        }
+
+        #[::core::prelude::v1::test]
+        fn the_window_and_the_strikes_streamed_with_a_margin() {
+            let listed: Vec<u32> = (0..41).map(|i| 25_000 + 50 * i).collect();
+            assert_eq!(
+                window(&listed, 26_010, 2),
+                [25_900, 25_950, 26_000, 26_050, 26_100]
+            );
+            // At the edge of the list: what there is.
+            assert_eq!(window(&listed, 24_000, 1), [25_000, 25_050]);
+            assert!(window(&[], 26_000, 3).is_empty());
+            // First: the shown window and the margin either side.
+            let first = streamed_strikes(&listed, 26_000, 3, &BTreeSet::new());
+            assert_eq!(first.len(), 2 * (3 + STREAM_MARGIN) + 1);
+            assert_eq!(first.first(), Some(&25_750));
+            assert_eq!(first.last(), Some(&26_250));
+            // A move of one strike keeps every shown strike streamed: the
+            // same strikes, so the stream is not opened again.
+            assert_eq!(streamed_strikes(&listed, 26_050, 3, &first), first);
+            assert_eq!(streamed_strikes(&listed, 25_900, 3, &first), first);
+            // Past the margin: a new window around the new centre.
+            let moved = streamed_strikes(&listed, 26_200, 3, &first);
+            assert_ne!(moved, first);
+            assert_eq!(moved.first(), Some(&25_950));
+            // Fewer strikes shown: fewer streamed.
+            let fewer = streamed_strikes(&listed, 26_000, MIN_EACH_SIDE, &moved);
+            assert_eq!(fewer.len(), 2 * (MIN_EACH_SIDE + STREAM_MARGIN) + 1);
+            // Each strike's call and put.
+            let options = options_at(&BTreeSet::from([26_000]));
+            assert_eq!(
+                options,
+                BTreeSet::from([
+                    Instrument::Call { strike: 26_000 },
+                    Instrument::Put { strike: 26_000 }
+                ])
+            );
+        }
     }
 
     fn saved_back() -> ChainSettings {
