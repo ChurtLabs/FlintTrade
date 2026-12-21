@@ -182,9 +182,10 @@ starts.
 
 One window, opened from the profile menu, the View menu, the tray menu or
 Ctrl+, (Cmd+, on a Mac). Escape closes it. Every change applies at once and is
-saved; there is no Save button, except for the display name. A list on the
-left holds 14 sections in four groups, and the window opens on the section
-shown last (Appearance the first time).
+saved; there is no Save button, except for the display name. Rows of tabs
+across the top hold the 14 sections in four groups, each row led by its
+group's name, and the window opens on the section shown last (Appearance
+the first time).
 
 This is the first panel moved from the React terminal; the React Settings
 page is frozen and takes fixes only. [Desk Settings](../../docs/desk-settings.md)
@@ -263,9 +264,10 @@ locked.
 
 - **Signing in.** When the engine runs, System asks for the FlintTrade
   account password, and the authenticator code when one is set up, and
-  signs in with them exactly as the terminal does. The password is typed into
-  a masked box that keeps it in a buffer wiped after the request; pasting is
-  not taken. The session is held in memory only, never saved or logged, and
+  signs in with them exactly as the terminal does. The password and the code
+  are typed into masked boxes that are never sent text back, never copied
+  out and take no paste; the desk keeps what is typed in a buffer wiped each
+  time the box changes, after the request and when another section is shown. The session is held in memory only, never saved or logged, and
   is ended in the engine and forgotten when the desk locks, quits or signs out,
   and at 08:00 IST, when the engine ends it anyway.
 - **What it shows.** The engine's health (overall, broker sessions, storage,
@@ -1184,8 +1186,8 @@ reports Metal and shows no notice.
 Cargo.toml          the desk's own workspace and lock, outside the root workspace
 rust-toolchain.toml Rust 1.100.1, as at the root
 core/               flinttrade-desk-core: the desk's logic with no UI toolkit (engine link, live prices, order gate, PIN lock, the widgets' view models, the test-only market, sounds, tray, settings files); see core/README.md
-ui/                 flinttrade-ui: reusable GPUI Kit pieces (the chart colours, the journal window's line and bar plots, chip, Buy and Sell buttons), no app state
-screens/            flinttrade-screens: NSH screens the desk shows (the option chain, the tracking, utility and options widgets, the chart, the Scalper, the Assistant, and the main window's shell with --nsh-shell), drawn by NSH 0.10.1
+ui/                 flinttrade-ui: reusable GPUI Kit pieces (the chart colours, line and bar plots no window draws any more, chip, Buy and Sell buttons), no app state
+screens/            flinttrade-screens: NSH screens the desk shows (the option chain, the tracking, utility and options widgets, the chart, the Scalper, the Assistant, the windows' pages, and the main window's shell with --nsh-shell), drawn by NSH 0.10.1
 desk/               flinttrade-desk: the app (window, top bar, dock, layouts, widgets, hotkeys, notices) and the GPUI glue over the core
 ```
 
@@ -1303,12 +1305,21 @@ window, and everything else is as before:
   link colour's dot), each group's **···** menu (link colour and Close),
   the top bar and the Layouts and Widgets menus are GPUI Kit's, placed by
   the shell.
-- **The Automation and Evaluation windows are NSH pages too**, each inside
-  its GPUI Kit window, which keeps the Practice frame and Escape to
-  close; their reads, their rules and what they never write are as
-  before. The Evaluation window's id boxes keep what is typed while the
-  page changes. The Settings, Journal and Studio windows are still GPUI
-  Kit's.
+- **Every window is an NSH page too**: Automation, Evaluation, Settings,
+  the Journal and Unsloth Studio, each inside its GPUI Kit window, which
+  keeps the Practice frame and Escape to close; their reads, their writes,
+  their rules and what they never write are as before. Every box keeps
+  what is typed while the page changes: the Evaluation window's id boxes,
+  the Journal's range and note (a box of several lines, which the desk
+  fills only when the note is read or cleared), Settings' display name and
+  Studio's address and training form. Secret boxes are the page's masked
+  boxes, which the desk never sends text: Studio's API key (held in
+  memory until Connect, wiped when replaced, then emptied) and System's
+  password and authenticator code (which also take no paste). Settings'
+  sections are rows of tabs over the section shown; the Journal's P&L
+  lists are bars, its calendar the page's calendar, its equity curve the
+  options widgets' plot; Studio's chat is the Assistant widget's screen,
+  and its loss chart is bars on the same plot.
 - **The dock** is NSH's port of GPUI Kit's: the same tabs, splits, drags,
   drop zones and resizing. Its layouts are saved in the same file and the
   same format, so either shell opens what the other saved. A widget the desk
