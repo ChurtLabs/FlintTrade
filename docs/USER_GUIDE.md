@@ -966,7 +966,11 @@ Entering both SL and Target is refused with `Not placed. Use SL or Target, not b
    the exit ticket as **LIMIT** for the full open quantity. Confirm your
    simulated P&L is recorded in the **P&L Monitor** widget. Settings →
    Practice changes virtual capital and square-off times. It does not
-   place an order.
+   place an order. As a broker would, Practice closes any open intraday
+   (MIS) position at its live price once the configured square-off time
+   passes on a trading day, and cancels resting MIS orders. NRML and CNC
+   positions stay open, and a position with no live price stays open until
+   one arrives. Each close is a fill tagged `SQUAREOFF`.
 
 If the reply to an order is lost, see [When an order's status is unknown](#order-status-unknown).
 
