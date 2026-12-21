@@ -155,6 +155,7 @@ impl Builder {
     }
 
     /// Labelled figures, one a row, as a two-column table.
+    #[expect(dead_code, reason = "the Evaluation window's page uses it")]
     pub fn line_list(&mut self, id: &str, lines: &[Line]) -> &mut Self {
         let rows = lines
             .iter()
