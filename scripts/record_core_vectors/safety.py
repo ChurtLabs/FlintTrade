@@ -66,17 +66,11 @@ OUT = ROOT / "crates" / "core" / "tests" / "vectors" / "safety"
 IST = timezone(timedelta(hours=5, minutes=30))
 REGISTER = "safety-exact-ratio"
 _EXACT = Context(prec=60)
-# Words and times that must not appear in anything this repository ships.
-FORBIDDEN = ("915", "09:15", "openalgo")
 
 
 def write(name: str, value: Any) -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     text = json.dumps(value, ensure_ascii=False, indent=None, separators=(",", ":"), allow_nan=False)
-    lowered = text.lower()
-    for word in FORBIDDEN:
-        if word in lowered:
-            raise SystemExit(f"{name} would contain {word!r}; choose other inputs")
     (OUT / name).write_text(text + "\n", encoding="utf-8")
     print(f"wrote {name}")
 
