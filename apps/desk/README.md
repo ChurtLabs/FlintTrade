@@ -54,10 +54,17 @@ One window holds, inside a dock layout:
   See [Tracking widgets](#tracking-widgets).
 
 In Practice with an Upstox account connected, the chart, the watchlists,
+<<<<<<< HEAD
 the option chain, open interest and the depth widget show live prices that
 the engine streams from Upstox's feed; see [Live prices](#live-prices).
 Every other widget that needs prices (the basket, the payoff, the strategy
 builder, the P&L dashboard, straddle and the heatmap) does
+=======
+the option chain and the depth widget show live prices that the engine
+streams from Upstox's feed; see [Live prices](#live-prices).
+Every other widget that needs prices (the basket, the payoff, the strategy
+builder, the P&L dashboard, open interest, straddle and the heatmap) does
+>>>>>>> origin/main
 not read them yet and shows a plain empty state: "No market data. Connect a
 broker." Nothing on the desk makes up a price.
 
@@ -100,9 +107,14 @@ only. See
   connected broker; see [Practice](#practice). Live is shown locked and
   nothing on the desk unlocks it. There is no example or made-up mode.
 - **No made-up market.** The only prices are Upstox's, in Practice, and
+<<<<<<< HEAD
   only the chart, the watchlists, the option chain, open interest and the
   depth widget read them; the other price widgets say they have no market
   data. The tick
+=======
+  only the chart, the watchlists, the option chain and the depth widget
+  read them; the other price widgets say they have no market data. The tick
+>>>>>>> origin/main
   simulator in `desk/src/feed.rs` (a seeded walk for a NIFTY future, its
   options, ten stocks, open interest and a five-level book) is test data: it
   is built only by `cargo test`, to check the widgets' figures, and never
@@ -585,8 +597,12 @@ live prices. Nothing reaches a broker.
   there is no Practice MTM, so the breaker does not trip on nothing. Hotkeys
   stay off by default.
 - **Prices.** With an Upstox account connected, the chart, the watchlists,
+<<<<<<< HEAD
   the Scalper, the option chain, open interest and the depth widget show
   live prices (see
+=======
+  the Scalper, the option chain and the depth widget show live prices (see
+>>>>>>> origin/main
   [Live prices](#live-prices)). The basket and the other price widgets
   still show "No market data. Connect a broker.": they do not read the live
   prices yet.
@@ -610,8 +626,12 @@ live prices. Nothing reaches a broker.
 ## Live prices
 
 In Practice, with an Upstox account connected in Brokers, the chart, the
+<<<<<<< HEAD
 watchlists, the option chain, open interest and the depth widget show live
 prices. The
+=======
+watchlists, the option chain and the depth widget show live prices. The
+>>>>>>> origin/main
 engine runs Upstox's market feed itself and streams FlintTrade's own price
 model to the desk; the desk never opens
 a connection to Upstox, never holds the Upstox access token, and reads the
@@ -622,11 +642,18 @@ says "Live prices come from Upstox for now. Connect Upstox in Brokers."
 - **What is read.** The NIFTY 50 index, the nearest NIFTY future (the
   desk's future) and, on the nearest option expiry, the calls and puts the
   watchlists, the link colours, the charts (a chart on no colour included),
+<<<<<<< HEAD
   the option chains, the open interest widgets and the depth widgets show.
   Most are read at the stream's `last` detail: the last price, its time and
   quantity, and the previous close. The strikes an option chain or an open
   interest widget shows are read at `greeks` (also volume, open interest,
   IV, the Greeks and the best bid and ask),
+=======
+  the option chains and the depth widgets show. Most are read at the
+  stream's `last` detail: the last price, its time and quantity, and the
+  previous close. The strikes an option chain shows are read at `greeks`
+  (also volume, open interest, IV, the Greeks and the best bid and ask),
+>>>>>>> origin/main
   and what a depth widget shows at `depth` (five levels a side); see
   [Option chain and depth](#option-chain-and-depth). The chart's at-the-money call and put
   follow the future's last price on the 50-point grid, half way rounding
@@ -726,6 +753,7 @@ gate read the live prices for Practice orders (see [Practice](#practice)).
   prices (read with no rate: the desk has no rate source for live prices
   yet, and over the days to a weekly expiry the rate moves it by paise),
   and the money, intrinsic and time values are read on it. OI change shows
+<<<<<<< HEAD
   a dash: the feed sends no open interest at the open to count from (the
   open interest widget counts its change from the desk's own first figure
   of the day; see [Open interest](#open-interest)). The
@@ -735,6 +763,14 @@ gate read the live prices for Practice orders (see [Practice](#practice)).
   widget, tells the live prices the calls and puts it shows, two strikes
   wider either side, and only those are streamed at `greeks`; both take the
   chains' place in the order the stream fills its 500. While every strike shown stays among them (the
+=======
+  a dash: the feed sends no open interest at the open to count from. The
+  smile and the Greeks heatmap read the same figures. A strike not priced
+  yet shows dashes and "No IV".
+- **Which strikes are streamed.** Each chain tells the live prices the
+  calls and puts it shows, two strikes wider either side, and only those
+  are streamed at `greeks`. While every strike shown stays among them (the
+>>>>>>> origin/main
   future moves less than two strikes) nothing changes; past that, or when
   the strikes-each-side setting changes, the chain names the new window and
   the stream is opened again. A chain that closes stops asking.
@@ -750,6 +786,7 @@ gate read the live prices for Practice orders (see [Practice](#practice)).
   broker." empty state. Once the market closes they keep the last values,
   as the chart does. Leaving Practice clears them.
 
+<<<<<<< HEAD
 ### Open interest
 
 - **What it reads.** The same live figures as the option chain: the
@@ -783,6 +820,8 @@ gate read the live prices for Practice orders (see [Practice](#practice)).
   figures. With no prices, or before any strike has open interest, it shows
   "No market data. Connect a broker."
 
+=======
+>>>>>>> origin/main
 ## Typefaces
 
 The desk embeds seven font files in its binary (about 1 MB) and registers
@@ -895,10 +934,16 @@ are more.
 
 ## Options widgets
 
+<<<<<<< HEAD
 These widgets need prices from a connected broker. Depth and open interest
 read the live prices in Practice (see [Open interest](#open-interest) for
 what changes there); the straddle does not yet, so it shows "No market
 data. Connect a broker." What follows is what they show
+=======
+These widgets need prices from a connected broker. Depth reads the live
+prices in Practice; open interest and the straddle do not yet, so each
+shows "No market data. Connect a broker." What follows is what they show
+>>>>>>> origin/main
 once prices arrive; the tests check every figure on the test market. Every figure is worked out by `flinttrade-core`; the
 widgets only draw. Every word is from `flinttrade-view`'s word list and
 every number through its en-IN formatter. Each keeps its view and settings
