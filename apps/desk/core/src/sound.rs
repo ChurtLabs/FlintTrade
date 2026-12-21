@@ -719,7 +719,7 @@ mod tests {
         }
         // Live stays locked on this desk, so the rule never holds a sound
         // on yet.
-        const { assert!(!crate::top_bar::LIVE_OPEN) };
+        const { assert!(!crate::LIVE_OPEN) };
     }
 
     #[::core::prelude::v1::test]

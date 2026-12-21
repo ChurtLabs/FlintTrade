@@ -1800,6 +1800,7 @@ version = "0.0.0"
 dependencies = [
  "async-channel",
  "flinttrade-core",
+ "flinttrade-desk-core",
  "flinttrade-feed",
  "flinttrade-screens",
  "flinttrade-store",
@@ -1810,6 +1811,24 @@ dependencies = [
  "gpui-kit",
  "log",
  "nsh-platform-gpui",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+ "sha2",
+ "skrifa 0.44.0",
+ "time",
+ "zeroize",
+]
+
+[[package]]
+name = "flinttrade-desk-core"
+version = "0.0.0"
+dependencies = [
+ "flinttrade-core",
+ "flinttrade-feed",
+ "flinttrade-studio",
+ "flinttrade-view",
+ "log",
  "pbkdf2",
  "rusqlite",
  "rust_decimal",
@@ -1818,7 +1837,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "skrifa 0.44.0",
  "subtle",
  "time",
  "tray-icon",
@@ -1885,6 +1903,7 @@ name = "flinttrade-ui"
 version = "0.0.0"
 dependencies = [
  "flinttrade-core",
+ "flinttrade-desk-core",
  "flinttrade-view",
  "gpui-kit",
  "rust_decimal",

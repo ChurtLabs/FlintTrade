@@ -27,9 +27,9 @@
 //!   that does not answer as Studio.
 
 pub mod chat;
-pub mod net;
-pub mod stream;
 pub mod train;
+
+pub use flinttrade_desk_core::studio::stream;
 
 use flinttrade_studio::address::{AddressRefused, StudioAddress};
 use flinttrade_studio::api::Liveness;

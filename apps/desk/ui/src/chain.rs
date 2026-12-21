@@ -17,29 +17,9 @@ use gpui_kit::*;
 
 use crate::{chart::decimal, widgets::numbers_family};
 
-/// One side of a strike.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Quote {
-    /// The last traded price.
-    pub ltp: f64,
-    /// Implied volatility, a decimal per year (0.13 is 13%).
-    pub iv: f64,
-    /// Delta against the forward.
-    pub delta: f64,
-    /// Open interest in units.
-    pub oi: u64,
-}
-
-/// One strike with its call and put.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Row {
-    /// The strike.
-    pub strike: f64,
-    /// The call.
-    pub call: Quote,
-    /// The put.
-    pub put: Quote,
-}
+// The rows are plain data the market model makes; they live in the desk's
+// core.
+pub use flinttrade_desk_core::chain_rows::{Quote, Row};
 
 /// The column that holds the strikes.
 const STRIKE_COLUMN: usize = 4;

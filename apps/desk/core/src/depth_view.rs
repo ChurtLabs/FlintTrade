@@ -14,9 +14,9 @@
 
 use flinttrade_core::Decimal;
 use flinttrade_core::ist::IstDateTime;
-use flinttrade_ui::chart::{Series, decimal};
 use flinttrade_view::{en_in, words::desk};
 
+use crate::candles::{Series, decimal};
 use crate::depth::{self, Depth, LEVELS};
 use crate::feed::Feed;
 use crate::instrument::Instrument;
@@ -386,7 +386,7 @@ mod tests {
 
     mod live {
         use super::super::*;
-        use crate::live::book::{IdBook, tests::engine_answer};
+        use crate::live::book::{IdBook, testing::engine_answer};
         use crate::live::source::Stage;
         use flinttrade_view::engine::{PriceLevel, PriceQuote};
         use time::{Date, Month, Time};
