@@ -464,7 +464,7 @@ impl Workspace {
         let link = self.link(cx);
         if self.dock_is_empty(cx) {
             self.load(layouts::single_widget_state(kind, link), window, cx);
-        } else if let Some(panel) = self.new_widget(kind, link, window, cx) {
+        } else if let Some(panel) = self.new_widget(kind, link, cx) {
             match &mut self.shell {
                 Shell::Kit(dock) => dock.update(cx, |d, cx| {
                     d.add_panel_view(panel, DockPlacement::Center, None, window, cx);
@@ -502,11 +502,9 @@ impl Workspace {
         &self,
         kind: WidgetKind,
         link: LinkColour,
-        window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Option<std::sync::Arc<dyn BasePanelView>> {
         let d = self.desk.read(cx);
-        let continuous = d.options.continuous || d.options.bench.is_some();
         let (m, a, acc, ln, st, sv) = (
             d.market.clone(),
             d.appearance.clone(),
@@ -516,12 +514,12 @@ impl Workspace {
             d.save.clone(),
         );
         Some(match kind {
-            WidgetKind::Chart => panel_handle(
-                cx.new(|cx| ChartPanel::new(m, a, ln, sv, st, continuous, None, link, cx)),
-            ),
-            WidgetKind::Scalper => panel_handle(
-                cx.new(|cx| ScalperPanel::new(m, a, sv, st, continuous, None, link, window, cx)),
-            ),
+            WidgetKind::Chart => {
+                panel_handle(cx.new(|cx| ChartPanel::new(m, a, ln, sv, st, None, link, cx)))
+            }
+            WidgetKind::Scalper => {
+                panel_handle(cx.new(|cx| ScalperPanel::new(m, a, sv, st, None, link, cx)))
+            }
             kind => {
                 let handles = WidgetHandles {
                     market: m,

@@ -46,7 +46,7 @@ pub fn tokens(appearance: &Appearance, practice: Option<PracticeLook>, cx: &App)
         extra.push((heat_token(i), css(colour::hsla(step.colour(&palette)))));
         extra.push((heat_ink_token(i), css(colour::hsla(step.ink(&palette)))));
     }
-    // The small plots' colours.
+    // The plots' and the candle chart's colours.
     let chart = flinttrade_screens::theme::CHART_TOKENS;
     for (token, colour) in [
         (chart.plot_top, colours.plot_top),
@@ -55,6 +55,9 @@ pub fn tokens(appearance: &Appearance, practice: Option<PracticeLook>, cx: &App)
         (chart.axis, colours.axis),
         (chart.ink, colours.ink),
         (chart.dim, colours.dim),
+        (chart.paper, colours.paper),
+        (chart.cross, colours.cross),
+        (chart.chip, colours.chip),
     ] {
         extra.push((token.to_owned(), css(colour)));
     }

@@ -16,8 +16,9 @@
 //!   same format), so either shell reads what the other wrote.
 //! - A widget drawn by an NSH screen ([`crate::screen_host`]: positions,
 //!   orders, the P&L dashboard, safety, news, the calculator, the
-//!   pomodoro, the watchlists, the heatmap and the options widgets but the
-//!   option chain) is not placed as a native component: the shell draws its
+//!   pomodoro, the watchlists, the heatmap, the options widgets but the
+//!   option chain, the chart and the Scalper) is not placed as a native
+//!   component: the shell draws its
 //!   screen itself, in its place in the dock. The widget's panel stays here
 //!   for its state, its saved state, its title and its menu; what its
 //!   screen shows is sent under its key each time the panel changes, and a
@@ -829,6 +830,8 @@ mod tests {
             W::OpenInterest,
             W::Basket,
             W::Straddle,
+            W::Chart,
+            W::Scalper,
         ];
         let saved = layouts::tabs_state(&kinds, LinkColour::Green);
         let mut value = serde_json::to_value(&saved).unwrap();
@@ -1052,6 +1055,116 @@ mod tests {
             LinkColour::Purple
         );
         assert_eq!(straddle::Settings::saved(Some(&panels[5])), strad);
+        let back: DockAreaState = serde_json::from_value(back).expect("GPUI Kit reads it");
+        assert_eq!(back, saved);
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_chart_and_the_scalper_keep_their_saved_state_in_both_shells() {
+        use crate::chart_screen::LiveChart;
+        use crate::instrument::Instrument;
+        use crate::panels::{chart, saved_link, scalper, with_link};
+        use crate::widgets::WidgetKind as W;
+        use flinttrade_core::codes::OptionKind;
+        use flinttrade_desk_core::chart_view::ChartState;
+        use flinttrade_screens::tracking::candles::{ChartInput, Tool};
+        // A chart zoomed in, with a horizontal line, on Blue, its own pick
+        // the put; a Scalper with its lots and its three charts' zooms.
+        let mut drawn = LiveChart::new(None, 1.0);
+        let mut market = crate::market::Market::empty();
+        market.feed = Some(crate::feed::Feed::test_market(
+            5,
+            time::Date::from_calendar_date(2026, time::Month::December, 14).expect("date"),
+        ));
+        drawn.show(&market, Instrument::Future);
+        drawn.input(ChartInput::Wheel {
+            dx: 0.0,
+            dy: -200.0,
+        });
+        drawn.input(ChartInput::Tool { tool: Tool::Level });
+        assert!(drawn.input(ChartInput::Grab { x: 100.0, y: 100.0 }).saved);
+        let chart_saved = drawn.saved_state();
+        let put = Instrument::option(OptionKind::Put, 23_950);
+        let mut chart_state = with_link(chart_saved.clone(), LinkColour::Blue);
+        chart_state["instrument"] = json!(put);
+        let scalper_state = with_link(
+            json!({
+                "lots": { "call": 7, "put": 3 },
+                "charts": { "call": chart_saved, "spot": { "bar_w": 20.0 }, "put": Value::Null },
+            }),
+            LinkColour::Unlinked,
+        );
+        let kinds = [W::Chart, W::Scalper];
+        let mut dock =
+            serde_json::to_value(layouts::tabs_state(&kinds, LinkColour::Green)).unwrap();
+        let mut next = [chart_state, scalper_state].into_iter();
+        replace_leaves(&mut dock, &mut |leaf| {
+            let mut leaf = leaf.clone();
+            leaf["info"]["panel"] = next.next().expect("a state");
+            leaf
+        });
+        let saved: DockAreaState = serde_json::from_value(dock).expect("a dock");
+
+        // The GPUI Kit shell: the layouts file and back.
+        let dir = std::env::temp_dir().join(format!(
+            "flinttrade-desk-chart-layout-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("scratch");
+        let path = dir.join("layouts.json");
+        let mut set = layouts::LayoutSet::from_template(Template::Classic, LinkColour::Green);
+        set.add("Charts", saved.clone()).expect("room for a layout");
+        layouts::write_set(&path, &set).expect("write");
+        let read = layouts::read_set(&path).expect("read");
+        let _ = std::fs::remove_dir_all(&dir);
+        let kit = read.layouts[1].dock.clone();
+        assert_eq!(kit, saved);
+
+        // The NSH shell: the dock by keys and back.
+        let mut value = serde_json::to_value(&kit).unwrap();
+        let mut book = Book::default();
+        let mut originals = HashMap::new();
+        replace_leaves(&mut value, &mut |leaf| {
+            let key = book.insert(Entry::Unknown(leaf.clone()));
+            originals.insert(key.clone(), leaf.clone());
+            keyed_leaf(&key)
+        });
+        let keyed: nsh_base::dock::DockAreaState =
+            serde_json::from_value(value).expect("NSH reads the keyed layout");
+        let mut back = serde_json::to_value(&keyed).unwrap();
+        replace_leaves(&mut back, &mut |leaf| {
+            originals[&leaf_key(leaf).expect("a keyed leaf")].clone()
+        });
+
+        // Each panel reads back what it saved.
+        let mut panels = Vec::new();
+        replace_leaves(&mut back, &mut |leaf| {
+            panels.push(leaf["info"]["panel"].clone());
+            leaf.clone()
+        });
+        let chart_back = ChartState::new(Some(&panels[0]));
+        assert_eq!(
+            chart_back.bar_w(),
+            drawn.saved_state()["bar_w"].as_f64().unwrap() as f32
+        );
+        assert_eq!(
+            chart_back.drawings(),
+            ChartState::new(Some(&drawn.saved_state())).drawings()
+        );
+        assert_eq!(chart_back.drawings().len(), 1);
+        assert_eq!(chart::saved_instrument(Some(&panels[0])), put);
+        assert_eq!(
+            saved_link(Some(&panels[0]), LinkColour::Green),
+            LinkColour::Blue
+        );
+        assert_eq!(scalper::saved_lots(Some(&panels[1]), "call"), 7);
+        assert_eq!(scalper::saved_lots(Some(&panels[1]), "put"), 3);
+        let spot = panels[1]["charts"]["spot"].clone();
+        assert_eq!(ChartState::new(Some(&spot)).bar_w(), 20.0);
+        assert_eq!(
+            saved_link(Some(&panels[1]), LinkColour::Green),
+            LinkColour::Unlinked
+        );
         let back: DockAreaState = serde_json::from_value(back).expect("GPUI Kit reads it");
         assert_eq!(back, saved);
     }

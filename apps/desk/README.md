@@ -28,9 +28,10 @@ One window holds, inside a dock layout:
 - **Layout bar:** a tab for each saved layout (up to five), **+** for a new
   one, the **Layouts** menu and the **Widgets** menu. See
   [Layouts and widgets](#layouts-and-widgets).
-- **Chart:** candles and volume painted on a canvas, a crosshair, pan (drag
-  or sideways scroll), zoom (scroll), and trend-line and horizontal-line
-  drawings. **Latest** jumps back to the newest candle. It shows the
+- **Chart:** candles and volume drawn on NSH canvases, a crosshair with
+  its price and candle time, pan (drag or sideways scroll), zoom (scroll),
+  and trend-line and horizontal-line drawings (a right click drops a trend
+  line half drawn). **Latest** jumps back to the newest candle. It shows the
   future, or the at-the-money call or put, once there are prices.
 - **Option chain:** the strikes around the money on four expiries, priced
   by `flinttrade-core`'s Black-76 on the synthetic future, with IV, the
@@ -1179,8 +1180,8 @@ reports Metal and shows no notice.
 Cargo.toml          the desk's own workspace and lock, outside the root workspace
 rust-toolchain.toml Rust 1.100.1, as at the root
 core/               flinttrade-desk-core: the desk's logic with no UI toolkit (engine link, live prices, order gate, PIN lock, the widgets' view models, the test-only market, sounds, tray, settings files); see core/README.md
-ui/                 flinttrade-ui: reusable widgets (chart, option chain, line and bar plots, chip, Buy and Sell buttons), no app state
-screens/            flinttrade-screens: NSH screens the desk shows (the option chain's table, the tracking, utility and options widgets, and the main window's shell with --nsh-shell), drawn by NSH 0.10.1
+ui/                 flinttrade-ui: reusable widgets (the chart colours, option chain, line and bar plots, chip, Buy and Sell buttons), no app state
+screens/            flinttrade-screens: NSH screens the desk shows (the option chain's table, the tracking, utility and options widgets, the chart, the Scalper, and the main window's shell with --nsh-shell), drawn by NSH 0.10.1
 desk/               flinttrade-desk: the app (window, top bar, dock, layouts, widgets, hotkeys, notices) and the GPUI glue over the core
 ```
 
@@ -1256,6 +1257,22 @@ window, and everything else is as before:
   (by their id) are kept as their figures change. Place basket still hands
   each leg to the desk's order gate, which decides. The option chain's
   smile and Greeks heatmap views are still GPUI Kit's.
+- **The chart and the Scalper are NSH screens too**, the Scalper's three
+  charts the same chart as the Chart widget's. A chart is three NSH
+  canvases stacked: the still one (the ground, the grid, the closed
+  candles and their volume, the drawings), drawn again only when the chart
+  pans, zooms or is resized, when a candle closes, or when the drawings
+  change; the live one (the newest candle, which the live price still
+  moves, and the last price's line), drawn again on every tick; and the
+  pointer's (the crosshair and a trend line being drawn). Every axis
+  label and tag is a text view over them. The widget keeps the zoom, pan,
+  tool and drawings, worked out on the same sums and limits as before
+  (`flinttrade-desk-core`'s `chart_view`); the screen tells it its size and
+  what the wheel, a drag and the pointer do, and the crosshair's price and
+  candle time come back from it. The Scalper's Buy and Sell and its
+  hotkeys only ask the widget, which hands the order to the order gate as
+  before, a hotkey's only while the hotkeys are on. Under `--bench` the
+  frame rate beside the charts' tools is the window's.
 - **The other widgets are today's GPUI Kit widgets**, each placed in NSH's
   dock as a native component, so they draw, take clicks, keys and typing,
   open their menus and keep their state as before. The tab titles (with the link

@@ -5,8 +5,8 @@
 //!
 //! - [`colour`]: turns the view crate's theme data into GPUI colours and
 //!   backgrounds. Every colour a widget paints comes through here.
-//! - [`chart`]: the candlestick chart with volume, a crosshair, pan, zoom,
-//!   and trend-line and horizontal-line drawings.
+//! - [`chart`]: the chart colours and the candles a chart draws (the
+//!   candle chart itself is an NSH screen now).
 //! - [`chain`]: the option-chain table.
 //! - [`plot`]: small line and bar plots with marker lines, for the
 //!   options widgets.
