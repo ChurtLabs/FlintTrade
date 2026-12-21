@@ -385,6 +385,7 @@ The operations blueprint mounts at `/api/v1`, so the Vite/dev-proxy form is
 | `safety/l4` (**DELETE**) | Clear one account's latched Layer 4 daily-loss pause or hard stop. Requires both `broker` and `account_id` (query string or JSON body); the backend builds the exact selector `{broker}:{account_id}`. A PIN-unlocked Live JWT is required, and that selector must be in the operator's account ACL. Missing selector → 400 `"L4 reset requires an exact account selector"`; unauthorised selector → 403. Does not activate or reset Layer 5. |
 | `safety/kill-switch` (**POST**) | Latch Layer 5. Body `{ "reason": "…" }`. Cancels open orders and requests supported flatten. |
 | `safety/kill-switch` (**DELETE**) | Reset Layer 5 after emergency actions complete. Incomplete flatten keeps the latch. |
+| `safety/shadow` (**GET**) | Read the observe-only Rust safety shadow: totals since the first shadowed order, per-mode totals (`live`, `practice`), daily counters (`checked`, `agreed`, `mismatched`, `errored`) for the last `days` days (default 14, at most 60) and the latest `latest` disagreements and errors (default 20, at most 200), each with the IST time, mode, order fingerprint (contract, side, quantity, price; the account selector only as a 12-character hash), both decisions and the inputs the Rust check read. Requires an authenticated session with `admin.observability.read`. 503 when no shadow is bound; 400 for an out-of-range query. Read-only: the shadow never changes an order's outcome. |
 
 ### Cron / Schedules (`/api/v1/cron/*`)
 
