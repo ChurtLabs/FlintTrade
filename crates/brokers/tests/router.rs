@@ -1,0 +1,731 @@
+//! The router's write sequence over the Upstox adapter and a mock transport:
+//! real gate contexts, every guard, and the requests that would go out.
+//! Nothing reaches a network.
+
+use std::cell::RefCell;
+use std::future::Future;
+use std::pin::pin;
+use std::str::FromStr;
+use std::task::{Context, Poll, Waker};
+
+use flinttrade_brokers::live::LiveBand;
+use flinttrade_brokers::router::{RouterRefusal, WriteCall, WriteRouter};
+use flinttrade_brokers::transport::{Method, Request, Response, Transport, TransportError};
+use flinttrade_brokers::upstox::{InstrumentResolver, UpstoxAdapter, UpstoxSession};
+use flinttrade_brokers::{AccessToken, Broker, PlaceAck, WriteError};
+use flinttrade_core::brokers::{Broker as BrokerId, BrokerErrorKind, OrderStatus};
+use flinttrade_core::ist::IstDateTime;
+use flinttrade_core::safety::algo_tag::AlgoTagGuard;
+use flinttrade_core::safety::gate::{
+    ActorType, Boundary, GateOptions, GateOrder, GateSecret, Minting, Mode, Payload,
+    RequestIdentity, SafetyContext, Value, gate_order,
+};
+use flinttrade_core::safety::rate::OrderRateLimiter;
+use rust_decimal::Decimal;
+use serde_json::{Value as Json, json};
+use time::macros::{date, time};
+
+// ---------------------------------------------------------------------------
+// Harness
+// ---------------------------------------------------------------------------
+
+/// Polls a future that never waits: the mocks answer at once.
+fn run<F: Future>(future: F) -> F::Output {
+    let mut future = pin!(future);
+    let mut context = Context::from_waker(Waker::noop());
+    match future.as_mut().poll(&mut context) {
+        Poll::Ready(output) => output,
+        Poll::Pending => panic!("a mock future waited"),
+    }
+}
+
+#[derive(Default)]
+struct Mock {
+    sent: RefCell<Vec<Request>>,
+    answers: RefCell<Vec<(&'static str, Response)>>,
+}
+
+impl Mock {
+    fn answer(&self, path: &'static str, status: u16, body: &Json) {
+        self.answers.borrow_mut().push((
+            path,
+            Response {
+                status,
+                reason: String::new(),
+                body: body.to_string(),
+            },
+        ));
+    }
+
+    fn sent(&self) -> Vec<Request> {
+        self.sent.borrow().clone()
+    }
+}
+
+impl Transport for &Mock {
+    async fn send(
+        &self,
+        token: &AccessToken,
+        request: &Request,
+    ) -> Result<Response, TransportError> {
+        assert_eq!(token.expose_secret(), "made-up-token");
+        self.sent.borrow_mut().push(request.clone());
+        let answers = self.answers.borrow();
+        let found = answers
+            .iter()
+            .rev()
+            .find(|(path, _)| *path == request.path)
+            .map(|(_, response)| response.clone());
+        found.ok_or(TransportError::Failed)
+    }
+}
+
+struct Keys;
+
+impl InstrumentResolver for Keys {
+    fn instrument_key(&self, _symbol: &str, exchange: &str) -> Option<String> {
+        match exchange {
+            "NSE" => Some("NSE_EQ|INE000A01011".to_owned()),
+            "NFO" => Some("NSE_FO|43919".to_owned()),
+            _ => None,
+        }
+    }
+}
+
+fn adapter(mock: &Mock, read_only: bool) -> UpstoxAdapter<&Mock, Keys> {
+    let session = UpstoxSession::new(AccessToken::new("made-up-token".to_owned()), read_only);
+    UpstoxAdapter::new(mock, Keys, session)
+}
+
+fn secret() -> GateSecret {
+    GateSecret::new(&[7; 32]).unwrap()
+}
+
+const INCARNATION: &str = "backend-1";
+
+fn now() -> IstDateTime {
+    IstDateTime::new(date!(2026 - 12 - 21), time!(10:30))
+}
+
+fn request(mode: Mode) -> RequestIdentity {
+    RequestIdentity {
+        jti: "jti-1".to_owned(),
+        actor_type: ActorType::Agent,
+        actor_id: "agent-1".to_owned(),
+        mode,
+        intent_source: None,
+        external_nonce_hash: None,
+    }
+}
+
+fn options() -> GateOptions {
+    GateOptions {
+        account_id: "A1".to_owned(),
+        ..GateOptions::default()
+    }
+}
+
+fn mint(
+    payload: &Payload,
+    identity: &RequestIdentity,
+    adapter_id: &str,
+    seed: u8,
+) -> SafetyContext {
+    let secret = secret();
+    let minting = Minting {
+        secret: &secret,
+        backend_incarnation: Some(INCARNATION),
+        gate_bytes: [seed; 18],
+        now: now(),
+    };
+    gate_order(payload, identity, adapter_id, &options(), &minting).unwrap()
+}
+
+fn router() -> WriteRouter {
+    WriteRouter::new(
+        AlgoTagGuard::new(Vec::<(
+            String,
+            flinttrade_core::safety::algo_tag::AlgoTagConfig,
+        )>::new()),
+        OrderRateLimiter::new(Vec::<(String, Option<Decimal>)>::new()),
+        LiveBand::l1_default(),
+    )
+}
+
+fn d(text: &str) -> Decimal {
+    Decimal::from_str(text).unwrap()
+}
+
+struct Call {
+    secret: GateSecret,
+    identity: RequestIdentity,
+    adapter_id: &'static str,
+    last_price: Option<Decimal>,
+    monotonic: Decimal,
+}
+
+impl Call {
+    fn live() -> Self {
+        Self {
+            secret: secret(),
+            identity: request(Mode::Live),
+            adapter_id: "upstox",
+            last_price: Some(d("2500")),
+            monotonic: d("1000"),
+        }
+    }
+
+    fn write_call(&self) -> WriteCall<'_> {
+        WriteCall {
+            request: &self.identity,
+            adapter_id: self.adapter_id,
+            account_id: "A1",
+            boundary: Boundary {
+                secret: &self.secret,
+                backend_incarnation: Some(INCARNATION),
+                now: now(),
+            },
+            monotonic: self.monotonic,
+            today: date!(2026 - 12 - 21),
+            last_price: self.last_price,
+        }
+    }
+}
+
+fn limit_order() -> GateOrder {
+    let mut order = GateOrder::new("RELIANCE", "BUY");
+    order.pricetype = "LIMIT".into();
+    order.price = "2510.5".into();
+    order.quantity = "10".into();
+    order
+}
+
+fn place(
+    router: &mut WriteRouter,
+    broker: &impl Broker,
+    order: &GateOrder,
+    call: &Call,
+    seed: u8,
+) -> Result<PlaceAck, RouterRefusal> {
+    let payload = order.payload();
+    let context = mint(&payload, &call.identity, call.adapter_id, seed);
+    run(router.place(broker, context, payload, &call.write_call()))
+}
+
+fn body(request: &Request) -> Json {
+    serde_json::from_str(request.body.as_deref().unwrap()).unwrap()
+}
+
+const ACK: fn() -> Json = || json!({"status": "success", "data": {"order_id": "250101000000001"}});
+
+// ---------------------------------------------------------------------------
+// Place
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_live_limit_inside_the_band_is_placed() {
+    let mock = Mock::default();
+    mock.answer("/v2/order/place", 200, &ACK());
+    let broker = adapter(&mock, false);
+    let mut router = router();
+    let ack = place(&mut router, &broker, &limit_order(), &Call::live(), 1).unwrap();
+    assert_eq!(ack.order_ids, vec!["250101000000001".to_owned()]);
+    let sent = mock.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].method, Method::Post);
+    assert_eq!(sent[0].path, "/v2/order/place");
+    assert_eq!(
+        body(&sent[0]),
+        json!({
+            "instrument_token": "NSE_EQ|INE000A01011", "quantity": 10, "product": "I",
+            "validity": "DAY", "price": 2510.5, "order_type": "LIMIT",
+            "transaction_type": "BUY", "disclosed_quantity": 0, "trigger_price": 0,
+            "is_amo": false, "tag": ""
+        })
+    );
+    // The exact decimal goes out, never a float's digits.
+    assert!(
+        sent[0]
+            .body
+            .as_deref()
+            .unwrap()
+            .contains("\"price\":2510.5,")
+    );
+}
+
+#[test]
+fn a_gate_id_is_spent_once() {
+    let mock = Mock::default();
+    mock.answer("/v2/order/place", 200, &ACK());
+    let broker = adapter(&mock, false);
+    let mut router = router();
+    let call = Call::live();
+    place(&mut router, &broker, &limit_order(), &call, 2).unwrap();
+    let again = place(&mut router, &broker, &limit_order(), &call, 2);
+    assert_eq!(again.map_err(|r| r.code()), Err("gate_already_consumed"));
+    assert_eq!(mock.sent().len(), 1);
+}
+
+#[test]
+fn a_context_for_another_order_does_not_verify() {
+    let mock = Mock::default();
+    let broker = adapter(&mock, false);
+    let mut router = router();
+    let call = Call::live();
+    let signed = limit_order();
+    let context = mint(&signed.payload(), &call.identity, "upstox", 3);
+    let mut other = limit_order();
+    other.quantity = "1000".into();
+    let refused = run(router.place(&broker, context, other.payload(), &call.write_call()));
+    assert_eq!(refused.map_err(|r| r.code()), Err("verification_failed"));
+    assert!(mock.sent().is_empty());
+}
+
+#[test]
+fn live_market_orders_are_refused_before_anything_is_sent() {
+    let mock = Mock::default();
+    mock.answer("/v2/order/place", 200, &ACK());
+    let broker = adapter(&mock, false);
+    let mut router = router();
+    for (seed, kind) in [(10, "MARKET"), (11, "SL-M")] {
+        let mut order = limit_order();
+        order.pricetype = kind.into();
+        let refused = place(&mut router, &broker, &order, &Call::live(), seed);
+        assert_eq!(
+            refused.map_err(|r| r.code()),
+            Err("live_market_order"),
+            "{kind}"
+        );
+    }
+    assert!(mock.sent().is_empty());
+}
+
+#[test]
+fn live_limits_need_a_last_price_and_the_band() {
+    let mock = Mock::default();
+    mock.answer("/v2/order/place", 200, &ACK());
+    let broker = adapter(&mock, false);
+    let mut router = router();
+    let mut call = Call::live();
+    call.last_price = None;
+    let refused = place(&mut router, &broker, &limit_order(), &call, 12);
+    assert_eq!(
+        refused.map_err(|r| r.code()),
+        Err("live_no_reference_price")
+    );
+    let mut far = limit_order();
+    far.price = "2700".into();
+    let refused = place(&mut router, &broker, &far, &Call::live(), 13);
+    assert_eq!(
+        refused.map_err(|r| r.code()),
+        Err("live_price_outside_band")
+    );
+    let mut edge = limit_order();
+    edge.price = "2625".into();
+    assert!(place(&mut router, &broker, &edge, &Call::live(), 14).is_ok());
+    assert_eq!(mock.sent().len(), 1);
+}
+
+#[test]
+fn practice_requests_never_reach_the_broker() {
+    let mock = Mock::default();
+    let broker = adapter(&mock, false);
+    let mut router = router();
+    let mut call = Call::live();
+    call.identity = request(Mode::Practice);
+    let refused = place(&mut router, &broker, &limit_order(), &call, 15);
+    assert_eq!(refused.map_err(|r| r.code()), Err("practice_mode"));
+    assert!(mock.sent().is_empty());
+}
+
+#[test]
+fn other_brokers_are_locked() {
+    struct Dhan;
+    impl Broker for Dhan {
+        fn id(&self) -> BrokerId {
+            BrokerId::Dhan
+        }
+        fn supports_algo_tag(&self) -> bool {
+            true
+        }
+        fn read_only(&self) -> bool {
+            false
+        }
+        async fn place(
+            &self,
+            _: flinttrade_brokers::GatedPlace,
+            _: &str,
+        ) -> Result<PlaceAck, WriteError> {
+            panic!("a locked broker wrote")
+        }
+        async fn modify(&self, _: flinttrade_brokers::GatedModify) -> Result<(), WriteError> {
+            panic!("a locked broker wrote")
+        }
+        async fn cancel(&self, _: flinttrade_brokers::GatedCancel) -> Result<(), WriteError> {
+            panic!("a locked broker wrote")
+        }
+        async fn net_position(&self, _: &str, _: &str, _: &str) -> Result<i64, WriteError> {
+            panic!("a locked broker read")
+        }
+        async fn order_status(&self, _: &str) -> Result<OrderStatus, WriteError> {
+            panic!("a locked broker read")
+        }
+    }
+    let mut router = router();
+    let mut call = Call::live();
+    call.adapter_id = "dhan";
+    let refused = place(&mut router, &Dhan, &limit_order(), &call, 16);
+    assert_eq!(refused.map_err(|r| r.code()), Err("broker_locked"));
+
+    // Upstox's adapter under another adapter's name is locked too.
+    let mock = Mock::default();
+    let refused = place(
+        &mut router,
+        &adapter(&mock, false),
+        &limit_order(),
+        &call,
+        17,
+    );
+    assert_eq!(refused.map_err(|r| r.code()), Err("broker_locked"));
+    assert!(mock.sent().is_empty());
+}
+
+#[test]
+fn a_read_only_session_is_refused_before_the_gate() {
+    let mock = Mock::default();
+    mock.answer("/v2/order/place", 200, &ACK());
+    let mut router = router();
+    let refused = place(
+        &mut router,
+        &adapter(&mock, true),
+        &limit_order(),
+        &Call::live(),
+        18,
+    );
+    assert_eq!(refused.map_err(|r| r.code()), Err("read_only_session"));
+    // The gate id was not consumed: a fresh context with the same id goes.
+    assert!(
+        place(
+            &mut router,
+            &adapter(&mock, false),
+            &limit_order(),
+            &Call::live(),
+            18
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn an_order_the_rules_cannot_read_is_refused() {
+    let mock = Mock::default();
+    let mut router = router();
+    let mut order = limit_order();
+    order.exchange = "NSE_INDEX".into();
+    order.symbol = "NIFTY 50".into();
+    let refused = place(
+        &mut router,
+        &adapter(&mock, false),
+        &order,
+        &Call::live(),
+        19,
+    );
+    assert_eq!(refused.map_err(|r| r.code()), Err("order_not_readable"));
+    assert!(mock.sent().is_empty());
+}
+
+#[test]
+fn the_eleventh_write_in_a_second_is_refused() {
+    let mock = Mock::default();
+    mock.answer("/v2/order/place", 200, &ACK());
+    let broker = adapter(&mock, false);
+    let mut router = router();
+    for seed in 20..30 {
+        place(&mut router, &broker, &limit_order(), &Call::live(), seed).unwrap();
+    }
+    let refused = place(&mut router, &broker, &limit_order(), &Call::live(), 30);
+    assert_eq!(refused.map_err(|r| r.code()), Err("order_rate_exceeded"));
+    assert_eq!(mock.sent().len(), 10);
+    let mut later = Call::live();
+    later.monotonic = d("1001");
+    assert!(place(&mut router, &broker, &limit_order(), &later, 31).is_ok());
+}
+
+fn positions(quantity: i64) -> Json {
+    json!({"status": "success", "data": [{
+        "instrument_token": "NSE_EQ|INE000A01011", "trading_symbol": "RELIANCE",
+        "exchange": "NSE", "product": "I", "quantity": quantity,
+        "overnight_quantity": 0, "day_buy_quantity": quantity.max(0),
+        "day_sell_quantity": (-quantity).max(0)
+    }]})
+}
+
+fn exit_order(quantity: &str) -> GateOrder {
+    let mut order = limit_order();
+    order.action = "SELL".into();
+    order.quantity = quantity.into();
+    order.exit_only = true;
+    order
+}
+
+#[test]
+fn an_exit_is_cut_to_the_open_position() {
+    let mock = Mock::default();
+    mock.answer("/v2/order/place", 200, &ACK());
+    mock.answer("/v2/portfolio/short-term-positions", 200, &positions(40));
+    let mut router = router();
+    place(
+        &mut router,
+        &adapter(&mock, false),
+        &exit_order("100"),
+        &Call::live(),
+        40,
+    )
+    .unwrap();
+    let sent = mock.sent();
+    assert_eq!(sent[0].path, "/v2/portfolio/short-term-positions");
+    assert_eq!(body(&sent[1])["quantity"], 40);
+    assert_eq!(body(&sent[1])["transaction_type"], "SELL");
+}
+
+#[test]
+fn an_exit_with_no_open_position_is_refused() {
+    let mock = Mock::default();
+    mock.answer("/v2/order/place", 200, &ACK());
+    let mut router = router();
+    for (seed, net) in [(41, 0), (42, -40)] {
+        mock.answer("/v2/portfolio/short-term-positions", 200, &positions(net));
+        let refused = place(
+            &mut router,
+            &adapter(&mock, false),
+            &exit_order("10"),
+            &Call::live(),
+            seed,
+        );
+        assert_eq!(
+            refused.map_err(|r| r.code()),
+            Err("exit_position_closed"),
+            "net {net}"
+        );
+    }
+    assert!(mock.sent().iter().all(|r| r.path != "/v2/order/place"));
+}
+
+#[test]
+fn an_exit_whose_position_cannot_be_read_is_not_sent() {
+    let mock = Mock::default();
+    mock.answer("/v2/order/place", 200, &ACK());
+    mock.answer(
+        "/v2/portfolio/short-term-positions",
+        200,
+        &json!({"status": "error"}),
+    );
+    let mut router = router();
+    let refused = place(
+        &mut router,
+        &adapter(&mock, false),
+        &exit_order("10"),
+        &Call::live(),
+        43,
+    );
+    assert_eq!(refused.map_err(|r| r.code()), Err("position_unreadable"));
+}
+
+#[test]
+fn a_broker_refusal_is_classified() {
+    let mock = Mock::default();
+    mock.answer(
+        "/v2/order/place",
+        400,
+        &json!({"status": "error", "errors": [{"errorCode": "UDAPI100013", "message": "Insufficient funds"}]}),
+    );
+    let mut router = router();
+    let refused = place(
+        &mut router,
+        &adapter(&mock, false),
+        &limit_order(),
+        &Call::live(),
+        44,
+    );
+    let Err(RouterRefusal::Broker(WriteError::Broker {
+        kind, broker_code, ..
+    })) = refused
+    else {
+        panic!("{refused:?}");
+    };
+    assert_eq!(kind, BrokerErrorKind::InsufficientFunds);
+    assert_eq!(broker_code, "UDAPI100013");
+}
+
+#[test]
+fn an_unreadable_acknowledgement_is_not_a_success() {
+    let mock = Mock::default();
+    mock.answer(
+        "/v2/order/place",
+        200,
+        &json!({"status": "success", "data": {}}),
+    );
+    let mut router = router();
+    let refused = place(
+        &mut router,
+        &adapter(&mock, false),
+        &limit_order(),
+        &Call::live(),
+        45,
+    );
+    assert_eq!(refused.map_err(|r| r.code()), Err("ack_invalid"));
+}
+
+// ---------------------------------------------------------------------------
+// Modify and cancel
+// ---------------------------------------------------------------------------
+
+fn op_payload(fields: &[(&str, Value)]) -> Payload {
+    Payload::new(
+        fields
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), value.clone()))
+            .collect(),
+    )
+}
+
+fn text(value: &str) -> Value {
+    Value::Text(value.to_owned())
+}
+
+#[test]
+fn a_live_modify_goes_as_a_banded_limit() {
+    let mock = Mock::default();
+    mock.answer("/v2/order/modify", 200, &ACK());
+    let broker = adapter(&mock, false);
+    let mut router = router();
+    let call = Call::live();
+    let payload = op_payload(&[
+        ("_op", text("modify")),
+        ("order_id", text("250101000000001")),
+        ("_requested_change_fields", Value::List(vec![text("price")])),
+        ("symbol", text("RELIANCE")),
+        ("exchange", text("NSE")),
+        ("pricetype", text("LIMIT")),
+        ("price", text("2490")),
+        ("quantity", text("10")),
+    ]);
+    let context = mint(&payload, &call.identity, "upstox", 50);
+    run(router.modify(&broker, context, payload, &call.write_call())).unwrap();
+    let sent = mock.sent();
+    assert_eq!(sent[0].method, Method::Put);
+    assert_eq!(
+        body(&sent[0]),
+        json!({"order_id": "250101000000001", "order_type": "LIMIT", "quantity": 10,
+               "price": 2490, "trigger_price": 0, "disclosed_quantity": 0, "validity": "DAY"})
+    );
+
+    let market = op_payload(&[
+        ("_op", text("modify")),
+        ("order_id", text("250101000000001")),
+        ("pricetype", text("MARKET")),
+    ]);
+    let context = mint(&market, &call.identity, "upstox", 51);
+    let refused = run(router.modify(&broker, context, market, &call.write_call()));
+    assert_eq!(refused.map_err(|r| r.code()), Err("live_market_order"));
+    assert_eq!(mock.sent().len(), 1);
+}
+
+#[test]
+fn a_place_payload_cannot_modify() {
+    let mock = Mock::default();
+    let mut router = router();
+    let call = Call::live();
+    let payload = limit_order().payload();
+    let context = mint(&payload, &call.identity, "upstox", 52);
+    let refused = run(router.modify(&adapter(&mock, false), context, payload, &call.write_call()));
+    assert_eq!(refused.map_err(|r| r.code()), Err("payload_invalid"));
+}
+
+#[test]
+fn cancels() {
+    let mock = Mock::default();
+    mock.answer("/v2/order/cancel", 200, &ACK());
+    let broker = adapter(&mock, false);
+    let mut router = router();
+    let call = Call::live();
+    let cancel = |order_id: &str, seed: u8, extra: Option<(&str, Value)>| {
+        let mut fields = vec![("_op", text("cancel")), ("order_id", text(order_id))];
+        fields.extend(extra);
+        let payload = op_payload(&fields);
+        (mint(&payload, &call.identity, "upstox", seed), payload)
+    };
+    let (context, payload) = cancel("250101000000001", 60, None);
+    run(router.cancel(&broker, context, payload, &call.write_call())).unwrap();
+    let sent = mock.sent();
+    assert_eq!(sent[0].method, Method::Delete);
+    assert_eq!(
+        sent[0].query,
+        vec![("order_id", "250101000000001".to_owned())]
+    );
+
+    let (context, payload) = cancel("GTT-C1", 61, None);
+    let refused = run(router.cancel(&broker, context, payload, &call.write_call()));
+    assert_eq!(refused.map_err(|r| r.code()), Err("variety_not_ported"));
+
+    let (context, payload) = cancel("250101000000001", 62, Some(("variety", text("regular"))));
+    let refused = run(router.cancel(&broker, context, payload, &call.write_call()));
+    assert_eq!(refused.map_err(|r| r.code()), Err("payload_invalid"));
+
+    let (context, payload) = cancel("25 01", 63, None);
+    let refused = run(router.cancel(&broker, context, payload, &call.write_call()));
+    assert_eq!(refused.map_err(|r| r.code()), Err("bad_order_id"));
+    assert_eq!(mock.sent().len(), 1);
+}
+
+#[test]
+fn a_cancel_needs_no_last_price() {
+    let mock = Mock::default();
+    mock.answer("/v2/order/cancel", 200, &ACK());
+    let mut router = router();
+    let mut call = Call::live();
+    call.last_price = None;
+    let payload = op_payload(&[("_op", text("cancel")), ("order_id", text("7"))]);
+    let context = mint(&payload, &call.identity, "upstox", 64);
+    assert!(
+        run(router.cancel(&adapter(&mock, false), context, payload, &call.write_call())).is_ok()
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Reads a write needs
+// ---------------------------------------------------------------------------
+
+#[test]
+fn order_status_after_a_place() {
+    let mock = Mock::default();
+    let broker = adapter(&mock, false);
+    mock.answer(
+        "/v2/order/details",
+        200,
+        &json!({"status": "success", "data": {"status": "open", "quantity": 10, "filled_quantity": 4}}),
+    );
+    assert_eq!(
+        run(broker.order_status("250101000000001")),
+        Ok(OrderStatus::PartiallyFilled)
+    );
+    mock.answer(
+        "/v2/order/details",
+        200,
+        &json!({"status": "success", "data": {"status": "complete", "quantity": 10, "filled_quantity": 10}}),
+    );
+    assert_eq!(
+        run(broker.order_status("250101000000001")),
+        Ok(OrderStatus::Complete)
+    );
+    mock.answer(
+        "/v2/order/details",
+        200,
+        &json!({"status": "success", "data": {"status": "weird"}}),
+    );
+    assert_eq!(run(broker.order_status("1")), Err(WriteError::ReadInvalid));
+    assert_eq!(
+        mock.sent()[0].query,
+        vec![("order_id", "250101000000001".to_owned())]
+    );
+}
