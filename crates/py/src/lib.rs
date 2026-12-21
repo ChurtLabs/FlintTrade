@@ -24,6 +24,7 @@ mod journal;
 mod kotakneo_reads;
 mod options;
 mod orders;
+mod safety;
 mod scan;
 mod scan_alert;
 mod schedule;
@@ -444,6 +445,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     journal::register(module)?;
     options::register(module)?;
     orders::register(module)?;
+    safety::register(module)?;
     scan::register(module)?;
     scan_alert::register(module)?;
     schedule::register(module)?;
