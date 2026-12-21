@@ -10,8 +10,7 @@
 //! dashboard) show their empty state. No simulator price reaches the
 //! running desk.
 
-use flinttrade_ui::chart::Series;
-
+use crate::candles::Series;
 use crate::feed::{Feed, OptionCandles};
 use crate::instrument::Instrument;
 use crate::live::prices::LivePrices;
@@ -78,7 +77,7 @@ impl Market {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::live::book::{IdBook, tests::engine_answer};
+    use crate::live::book::{IdBook, testing::engine_answer};
     use flinttrade_core::Decimal;
     use flinttrade_core::ist::IstDateTime;
     use flinttrade_view::engine::PriceQuote;

@@ -103,13 +103,14 @@ only. See
   only the chart, the watchlists, the option chain, open interest and the
   depth widget read them; the other price widgets say they have no market
   data. The tick
-  simulator in `desk/src/feed.rs` (a seeded walk for a NIFTY future, its
+  simulator in `core/src/feed.rs` (a seeded walk for a NIFTY future, its
   options, ten stocks, open interest and a five-level book) is test data: it
   is built only by `cargo test`, to check the widgets' figures, and never
   runs in the app.
 - **Practice orders only.** Every desk order, from a button, a hotkey or
   **Place basket**, goes through one function, `order_gate` in
-  `desk/src/order_gate.rs`. It refuses with no mode, checks the engine's word
+  `core/src/order_gate.rs` (the desk's `desk/src/order_gate.rs` hands it
+  each order and says what came of it). It refuses with no mode, checks the engine's word
   on the session in Practice, then the kill switch and MTM breaker, then the
   lots (1 to 500), then the contract and its live price, and sends what
   passes to the engine's Practice account (see [Practice](#practice)). No
@@ -159,7 +160,7 @@ The desk opens `auth.db` the way `flinttrade-store` opens a SQLite file
 busy timeout), with a short-lived connection per read or try. It changes no
 schema, runs no migration and writes only `login_attempts` rows. It does
 not take the workspace lease, which the running backend holds, so the desk
-works beside a running FlintTrade. The code is in `desk/src/pin`, separate
+works beside a running FlintTrade. The code is in `core/src/pin`, separate
 from `flinttrade-store`, which would also bring DuckDB's C++ build into the
 desk.
 
@@ -645,8 +646,8 @@ says "Live prices come from Upstox for now. Connect Upstox in Brokers."
   the depth widgets' instruments to `depth`; an empty list is left out),
   server-sent events of quotes, the market status and the feed's status.
   The stream goes over the same loopback link as every other engine read
-  (`desk/src/engine/stream.rs`), with the same session, on a thread of its
-  own (`desk/src/live/`). Its body is read as it arrives (chunked or to the
+  (`core/src/engine/stream.rs`), with the same session, on a thread of its
+  own (`core/src/live/`, run by the desk's `desk/src/live/mod.rs`). Its body is read as it arrives (chunked or to the
   close) and split into events by `flinttrade-view`'s `SseReader`; the
   engine sends a keep-alive comment every 15 seconds, and a stream quiet
   for 45 seconds counts as dropped. When the desk shows other options, or
@@ -1172,10 +1173,16 @@ reports Metal and shows no notice.
 ```text
 Cargo.toml          the desk's own workspace and lock, outside the root workspace
 rust-toolchain.toml Rust 1.100.1, as at the root
+core/               flinttrade-desk-core: the desk's logic with no UI toolkit (engine link, live prices, order gate, PIN lock, the widgets' view models, the test-only market, sounds, tray, settings files); see core/README.md
 ui/                 flinttrade-ui: reusable widgets (chart, option chain, line and bar plots, chip, Buy and Sell buttons), no app state
 screens/            flinttrade-screens: NSH screens the desk shows inside its panels (the option chain's table), drawn by NSH 0.10.1
-desk/               flinttrade-desk: the app (window, top bar, dock, layouts, widgets, the test-only market, order function, hotkeys, sounds, notices)
+desk/               flinttrade-desk: the app (window, top bar, dock, layouts, widgets, hotkeys, notices) and the GPUI glue over the core
 ```
+
+`flinttrade-desk-core` depends on no GPUI, GPUI Kit or NSH crate; its test
+`core/tests/no_ui.rs` walks this lock and fails if one reaches it. The desk
+re-exports the core's modules under their old paths (`crate::live`,
+`crate::order_gate` and so on), so a panel names them as before.
 
 The desk keeps its own `Cargo.lock` so GPUI's large dependency tree stays out
 of the root workspace. `.github/workflows/desk.yml` runs rustfmt, clippy,

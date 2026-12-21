@@ -2,7 +2,7 @@
 # workspace, so GPUI never enters the root workspace's CI lanes. See README.md.
 [workspace]
 resolver = "3"
-members = ["ui", "desk", "screens"]
+members = ["core", "ui", "desk", "screens"]
 
 [workspace.package]
 version = "0.0.0"
@@ -24,6 +24,9 @@ flinttrade-feed = { path = "../../crates/feed", default-features = false }
 flinttrade-studio = { path = "../../crates/studio" }
 # The notice history (notices.db) only: no DuckDB and no command line.
 flinttrade-store = { path = "../../crates/store", default-features = false }
+# The desk's logic with no UI toolkit (see core/README.md): no GPUI, GPUI
+# Kit or NSH, which a test in the crate checks against the lock.
+flinttrade-desk-core = { path = "core" }
 flinttrade-ui = { path = "ui" }
 flinttrade-screens = { path = "screens" }
 # NSH (Longbridge's cross-platform UI, Apache-2.0): the screens are written
@@ -48,7 +51,7 @@ rust_decimal = { version = "=1.43.0", default-features = false, features = ["ser
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = { version = "=1.0.157", features = ["float_roundtrip"] }
 time = { version = "=0.3.55", default-features = false, features = ["std", "serde", "macros", "parsing", "formatting"] }
-# The PIN lock (desk/src/pin): RustCrypto's PBKDF2-HMAC-SHA256 at the
+# The PIN lock (core/src/pin): RustCrypto's PBKDF2-HMAC-SHA256 at the
 # versions flinttrade-store uses, constant-time comparison, wiping the
 # entered PIN, and the same bundled SQLite as flinttrade-store.
 pbkdf2 = { version = "=0.13.0", default-features = false, features = ["hmac"] }

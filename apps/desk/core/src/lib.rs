@@ -1,0 +1,64 @@
+//! FlintTrade's native desk without a UI toolkit.
+//!
+//! Everything here is plain Rust: no GPUI, GPUI Kit or NSH, so the same
+//! logic can sit under the desk's GPUI Kit window today and under its NSH
+//! screens on every platform later. `tests/no_ui.rs` fails the build if a
+//! UI crate reaches this crate through any dependency.
+//!
+//! - [`engine`]: the loopback HTTP/1.1 link to the engine, its typed
+//!   requests and the price stream.
+//! - [`live`]: the engine's live prices: the instrument book, the prices
+//!   and candles, the stream's thread and the day's first open interest.
+//! - [`order_gate`]: the one decision every desk order goes through, and
+//!   the account's journal, kill switch and MTM breaker.
+//! - [`practice_order`]: a Practice order as the engine's place route
+//!   reads it.
+//! - [`pin`]: FlintTrade's PIN lock, read from the workspace.
+//! - The widgets' view models (`*_view`), the market model they read
+//!   ([`market`], [`feed`], [`quotes`], [`analytics`], [`oi_book`],
+//!   [`depth`]), the basket, the watchlists and the settings files.
+//! - [`studio`]: the connection to Unsloth Studio and its streams.
+//! - [`sound`], [`tray`] and [`logbook`]: the alert sounds, the tray
+//!   icon and the desk's log file.
+//!
+//! The desk (`flinttrade-desk`) re-exports these modules under their old
+//! paths and keeps the GPUI glue: its models, tasks and windows. See
+//! README.md for what is still to move.
+
+pub mod analytics;
+pub mod basket;
+pub mod candles;
+pub mod chain_rows;
+pub mod chain_view;
+pub mod clock;
+pub mod contrast;
+pub mod depth;
+pub mod depth_view;
+pub mod engine;
+pub mod feed;
+pub mod heatmap_view;
+pub mod instrument;
+pub mod live;
+pub mod logbook;
+pub mod market;
+pub mod news_view;
+pub mod oi_book;
+pub mod oi_view;
+pub mod order_gate;
+pub mod orders_view;
+pub mod payoff_view;
+pub mod pin;
+pub mod pnl_words;
+pub mod practice_order;
+pub mod quotes;
+pub mod scan_view;
+pub mod settings;
+pub mod sound;
+pub mod straddle_view;
+pub mod strategy_view;
+pub mod studio;
+pub mod tray;
+pub mod watchlist;
+
+/// The Live lock stays shut: this desk cannot place a Live order.
+pub const LIVE_OPEN: bool = false;
