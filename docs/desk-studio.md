@@ -110,7 +110,10 @@ The Assistant is a chat with a model running in the Unsloth Studio the desk is
 connected to. It
 lives in two places that share **one conversation**: the Unsloth Studio window's
 Assistant tab and the Assistant widget in the Utilities group. A message sent
-in one shows in the other, and Stop or New chat in one acts on both.
+in one shows in the other, and Stop or New chat in one acts on both. The
+widget is an NSH screen: it reads each answer as Markdown (no HTML, images
+or links), and as an answer streams in only its words change, while the
+widget's message box keeps what is being typed.
 
 - **Models.** The tab lists Unsloth Studio's models (`GET /v1/models`), each shown as
   loaded or not loaded, with **Refresh list**. **Use for chat** picks the

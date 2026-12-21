@@ -1,9 +1,10 @@
 //! The Assistant's chat, drawn: the status line, the messages and the
 //! message box with Send, Stop and New chat.
 //!
-//! The Studio window's Assistant tab and the Assistant widget both draw the
-//! one [`Conversation`] with these, each with its own message box and its
-//! own scroll position. Every word comes from
+//! The Studio window's Assistant tab draws the one [`Conversation`] with
+//! these, with its own message box and scroll position; the Assistant
+//! widget draws the same conversation on its NSH screen
+//! (`crate::panels::assistant`). Every word comes from
 //! [`flinttrade_view::words::assistant`] and the rows from
 //! [`flinttrade_view::assistant`]. Nothing here places an order: the only
 //! things a button can do are send text, stop an answer and clear the chat.
@@ -70,9 +71,8 @@ impl ChatBox {
         )
     }
 
-    /// The status line, the messages and the message box. `compact` is the
-    /// widget's smaller drawing.
-    pub fn render(&self, id: &'static str, compact: bool, cx: &App) -> AnyElement {
+    /// The status line, the messages and the message box.
+    pub fn render(&self, id: &'static str, cx: &App) -> AnyElement {
         let conversation = self.conversation.read(cx);
         let status = conversation.status();
         let rows = model::message_rows(conversation.turns());
@@ -82,27 +82,20 @@ impl ChatBox {
         v_flex()
             .size_full()
             .min_h_0()
-            .child(status_bar(&line, compact, cx))
-            .child(messages(id, &rows, &self.scroll, compact, cx))
-            .child(self.compose(id, buttons, compact, cx))
+            .child(status_bar(&line, cx))
+            .child(messages(id, &rows, &self.scroll, cx))
+            .child(self.compose(id, buttons, cx))
             .into_any_element()
     }
 
-    fn compose(
-        &self,
-        id: &'static str,
-        buttons: ChatButtons,
-        compact: bool,
-        cx: &App,
-    ) -> impl IntoElement {
+    fn compose(&self, id: &'static str, buttons: ChatButtons, cx: &App) -> impl IntoElement {
         let theme = cx.theme();
         let send_button = {
             let (conversation, input) = (self.conversation.clone(), self.input.clone());
             Button::new((id, 0_usize))
                 .small()
                 .primary()
-                .when(compact, |b| b.icon(IconName::ArrowRight))
-                .when(!compact, |b| b.label(w::SEND))
+                .label(w::SEND)
                 .disabled(!buttons.send)
                 .on_click(move |_, window, cx| send(&conversation, &input, window, cx))
         };
@@ -166,7 +159,7 @@ fn tone_colour(tone: Tone, cx: &App) -> Hsla {
     }
 }
 
-fn status_bar(line: &StatusLine, compact: bool, cx: &App) -> impl IntoElement {
+fn status_bar(line: &StatusLine, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     v_flex()
         .flex_none()
@@ -181,16 +174,13 @@ fn status_bar(line: &StatusLine, compact: bool, cx: &App) -> impl IntoElement {
                 .text_color(tone_colour(line.tone, cx))
                 .child(line.text.clone()),
         )
-        .when(!compact, |this| {
-            this.child(div().text_color(theme.muted_foreground).child(w::NO_ORDERS))
-        })
+        .child(div().text_color(theme.muted_foreground).child(w::NO_ORDERS))
 }
 
 fn messages(
     id: &'static str,
     rows: &[MessageRow],
     scroll: &ScrollHandle,
-    compact: bool,
     cx: &App,
 ) -> impl IntoElement {
     let theme = cx.theme();
@@ -224,17 +214,7 @@ fn messages(
                     .text_xs()
                     .text_color(theme.muted_foreground)
                     .child(w::ABOUT),
-            )
-            .when(compact, |this| {
-                this.child(
-                    div()
-                        .max_w(px(360.))
-                        .text_center()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child(w::NO_ORDERS),
-                )
-            });
+            );
     }
     list.children(rows.iter().map(|row| {
         let bubble = if row.mine {
@@ -254,7 +234,7 @@ fn messages(
             )
             .child(
                 div()
-                    .max_w(relative(if compact { 0.95 } else { 0.85 }))
+                    .max_w(relative(0.85))
                     .px_2()
                     .py_1()
                     .rounded_md()

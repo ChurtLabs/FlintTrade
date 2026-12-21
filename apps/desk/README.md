@@ -1043,7 +1043,11 @@ its link colour and its own settings in the saved layout.
 - **Assistant.** A compact chat with the model running in the Unsloth Studio the
   desk is connected to,
   sharing one conversation with the Unsloth Studio window's Assistant tab: the
-  status line, the messages, a message box, Send, Stop and New chat. It has
+  status line, the messages, a message box, Send, Stop and New chat. It is
+  an NSH screen: each answer is read as Markdown by NSH's text view (no
+  HTML, images or links), and as an answer streams in only the last
+  message's words change, while the message box keeps what is being typed
+  and the focus. It has
   no tools and places no orders; see [Desk Unsloth Studio](../../docs/desk-studio.md#assistant).
 
 ## Control widgets
@@ -1181,7 +1185,7 @@ Cargo.toml          the desk's own workspace and lock, outside the root workspac
 rust-toolchain.toml Rust 1.100.1, as at the root
 core/               flinttrade-desk-core: the desk's logic with no UI toolkit (engine link, live prices, order gate, PIN lock, the widgets' view models, the test-only market, sounds, tray, settings files); see core/README.md
 ui/                 flinttrade-ui: reusable GPUI Kit pieces (the chart colours, the journal window's line and bar plots, chip, Buy and Sell buttons), no app state
-screens/            flinttrade-screens: NSH screens the desk shows (the option chain, the tracking, utility and options widgets, the chart, the Scalper, and the main window's shell with --nsh-shell), drawn by NSH 0.10.1
+screens/            flinttrade-screens: NSH screens the desk shows (the option chain, the tracking, utility and options widgets, the chart, the Scalper, the Assistant, and the main window's shell with --nsh-shell), drawn by NSH 0.10.1
 desk/               flinttrade-desk: the app (window, top bar, dock, layouts, widgets, hotkeys, notices) and the GPUI glue over the core
 ```
 
@@ -1264,6 +1268,14 @@ window, and everything else is as before:
   way, each cell's shade following its figure. The chain still tells the
   live prices which strikes it shows, so their priority, the 500 cap and
   the strikes window are as before.
+- **The Assistant is an NSH screen too**: its status line, its messages
+  (each answer read as Markdown by NSH's text view, with no HTML, images or
+  links) and its message box. The messages are kept by their place, so a
+  streamed token changes only the last message's words, and its text view
+  reads again only the blocks that can still change; the message box is
+  never drawn again, so it keeps its text and the focus, and the list
+  follows the newest message. Send only asks the desk, which sends it as
+  before, with the Assistant's key held in memory by the Studio window.
 - **The chart and the Scalper are NSH screens too**, the Scalper's three
   charts the same chart as the Chart widget's. A chart is three NSH
   canvases stacked: the still one (the ground, the grid, the closed
@@ -1280,7 +1292,9 @@ window, and everything else is as before:
   hotkeys only ask the widget, which hands the order to the order gate as
   before, a hotkey's only while the hotkeys are on. Under `--bench` the
   frame rate beside the charts' tools is the window's.
-- **The other widgets are today's GPUI Kit widgets**, each placed in NSH's
+- **The other widgets are today's GPUI Kit widgets** (the automation and
+  video widgets, and the placeholder for a widget this desk does not know),
+  each placed in NSH's
   dock as a native component, so they draw, take clicks, keys and typing,
   open their menus and keep their state as before. The tab titles (with the link
   colour's dot), each group's **···** menu (link colour and Close), the top
@@ -1379,8 +1393,9 @@ basket's legs kept by id on a tick and each edit, the multiplier and Place
 basket posted; the straddle's choices, steppers and a view with no
 figures; an options widget's notice with its Practice banner), every saved ready-made
 layout, a layout of every widget an NSH screen draws, and a watchlist and
-a heatmap with their saved list, source and link colours, and the six
+a heatmap with their saved list, source and link colours, the six
 options widgets with their saved settings, instrument and link colours,
+and the option chain and the Assistant with theirs,
 through the layouts file and the NSH shell's keys, turned into the
 shell's keys and back
 widget for widget, every NSH
@@ -1404,7 +1419,12 @@ periods, pausing, skipping, settings and sessions on a clock the tests set;
 the calculator's precedence, percent, division by zero, long entries and
 en-IN grouping, in `Decimal`; the video links taken and refused, the start
 times, the link the desk opens and the saved list; the Assistant's
-words and view models), the control widgets (the kill switch refusing orders, the breaker
+words and view models, and its screen: the status, an empty chat, a writing
+answer with only Stop live, a stopped or failed one; and its NSH screen
+run headless: what is typed sent and the box emptied only once the desk
+took it, Stop and New chat posted, and a streamed token changing the last
+message's words in place while every message's node and the box with what
+is being typed stay), the control widgets (the kill switch refusing orders, the breaker
 tripping at the limit on the Practice MTM and not with no mode, the share of
 the limit used, and the scan alerts), the notices (each event's category, sound and whether it
 stays, the mode and the widget link it records, the history in

@@ -285,7 +285,7 @@ impl StudioView {
                     .border_1()
                     .border_color(theme.border)
                     .rounded_md()
-                    .child(self.chat.render("studio-assistant-chat", false, cx)),
+                    .child(self.chat.render("studio-assistant-chat", cx)),
             )
             .into_any_element()
     }

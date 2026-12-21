@@ -17,7 +17,8 @@
 //! - A widget drawn by an NSH screen ([`crate::screen_host`]: positions,
 //!   orders, the P&L dashboard, safety, news, the calculator, the
 //!   pomodoro, the watchlists, the heatmap, the options widgets, the
-//!   option chain, the chart and the Scalper) is not placed as a native
+//!   option chain, the chart, the Scalper and the Assistant) is not placed
+//!   as a native
 //!   component: the shell draws its
 //!   screen itself, in its place in the dock. The widget's panel stays here
 //!   for its state, its saved state, its title and its menu; what its
@@ -833,6 +834,7 @@ mod tests {
             W::Chart,
             W::Scalper,
             W::OptionChain,
+            W::Assistant,
         ];
         let saved = layouts::tabs_state(&kinds, LinkColour::Green);
         let mut value = serde_json::to_value(&saved).unwrap();
@@ -1165,6 +1167,89 @@ mod tests {
         assert_eq!(
             saved_link(Some(&panels[1]), LinkColour::Green),
             LinkColour::Unlinked
+        );
+        let back: DockAreaState = serde_json::from_value(back).expect("GPUI Kit reads it");
+        assert_eq!(back, saved);
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_chain_and_the_assistant_keep_their_saved_state_in_both_shells() {
+        use crate::chain_view::{ChainLook, ChainSettings, OiUnit};
+        use crate::panels::{saved_link, with_link};
+        use crate::widgets::WidgetKind as W;
+        // A chain on its smile with the Greeks, open interest in units,
+        // seven strikes each side of the third expiry and a press selling,
+        // on Purple; an Assistant on Blue, which saves only its colour.
+        let chain = ChainSettings {
+            mode: ChainLook::Smile,
+            greeks: true,
+            oi_unit: OiUnit::Quantity,
+            each_side: 7,
+            expiry: 2,
+            click_sells: true,
+        };
+        let states = [
+            with_link(json!(chain), LinkColour::Purple),
+            with_link(Value::Null, LinkColour::Blue),
+        ];
+        let mut dock = serde_json::to_value(layouts::tabs_state(
+            &[W::OptionChain, W::Assistant],
+            LinkColour::Green,
+        ))
+        .unwrap();
+        let mut next = states.iter();
+        replace_leaves(&mut dock, &mut |leaf| {
+            let mut leaf = leaf.clone();
+            leaf["info"]["panel"] = next.next().expect("a state").clone();
+            leaf
+        });
+        let saved: DockAreaState = serde_json::from_value(dock).expect("a dock");
+
+        // The GPUI Kit shell: the layouts file and back.
+        let dir = std::env::temp_dir().join(format!(
+            "flinttrade-desk-chain-assistant-layout-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("scratch");
+        let path = dir.join("layouts.json");
+        let mut set = layouts::LayoutSet::from_template(Template::Classic, LinkColour::Green);
+        set.add("Chain", saved.clone()).expect("room for a layout");
+        layouts::write_set(&path, &set).expect("write");
+        let read = layouts::read_set(&path).expect("read");
+        let _ = std::fs::remove_dir_all(&dir);
+        let kit = read.layouts[1].dock.clone();
+        assert_eq!(kit, saved);
+
+        // The NSH shell: the dock by keys and back.
+        let mut value = serde_json::to_value(&kit).unwrap();
+        let mut book = Book::default();
+        let mut originals = HashMap::new();
+        replace_leaves(&mut value, &mut |leaf| {
+            let key = book.insert(Entry::Unknown(leaf.clone()));
+            originals.insert(key.clone(), leaf.clone());
+            keyed_leaf(&key)
+        });
+        let keyed: nsh_base::dock::DockAreaState =
+            serde_json::from_value(value).expect("NSH reads the keyed layout");
+        let mut back = serde_json::to_value(&keyed).unwrap();
+        replace_leaves(&mut back, &mut |leaf| {
+            originals[&leaf_key(leaf).expect("a keyed leaf")].clone()
+        });
+
+        // Each panel reads back what it saved.
+        let mut panels = Vec::new();
+        replace_leaves(&mut back, &mut |leaf| {
+            panels.push(leaf["info"]["panel"].clone());
+            leaf.clone()
+        });
+        assert_eq!(ChainSettings::saved(Some(&panels[0])), chain);
+        assert_eq!(
+            saved_link(Some(&panels[0]), LinkColour::Green),
+            LinkColour::Purple
+        );
+        assert_eq!(
+            saved_link(Some(&panels[1]), LinkColour::Green),
+            LinkColour::Blue
         );
         let back: DockAreaState = serde_json::from_value(back).expect("GPUI Kit reads it");
         assert_eq!(back, saved);
