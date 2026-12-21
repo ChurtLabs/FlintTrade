@@ -20,7 +20,6 @@
 //! the desk running in the tray, and quitting asks first. See README.md.
 
 mod app;
-mod assistant_view;
 mod automation_view;
 mod automation_window;
 mod basket;
