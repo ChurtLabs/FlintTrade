@@ -59,11 +59,20 @@
 //!
 //! They are pinned by the golden vectors of
 //! `scripts/record_core_vectors/safety_guards.py`. Nothing calls them yet.
+//!
+//! # The gate
+//!
+//! [`gate`] holds the one-shot `SafetyContext` an order must carry to a
+//! broker: minted only by [`gate::gate_order`] after the layers pass, an
+//! HMAC over the order's hash and the caller's identity, checked and spent
+//! at the broker boundary by [`gate::verify_at_broker`], byte for byte as
+//! the engine does (`scripts/record_core_vectors/safety_gate.py`).
 
 pub mod algo_tag;
 pub mod budget;
 mod config;
 pub mod daily;
+pub mod gate;
 pub mod greeks;
 pub mod intraday;
 pub mod kill;
