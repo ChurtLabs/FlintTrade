@@ -22,23 +22,23 @@
 //! Without a session (signed out, engine not running) the section
 //! says so and shows no account at all; it never makes one up.
 
+use flinttrade_screens::tracking::{
+    Tone as PageTone,
+    board::{Cell, Table},
+    page::Look,
+};
 use flinttrade_view::brokers::{AccountRow, BrokerRow, Brokers, LimitRow};
 use flinttrade_view::en_in;
-use flinttrade_view::system::{Line, Tone};
 use flinttrade_view::words::{self, brokers as w};
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
-};
-use gpui_kit::{prelude::FluentBuilder as _, *};
+use gpui_kit::*;
 
-use super::{SettingsView, field, note};
+use super::{SettingsView, later, press};
 use crate::engine::{
     LinkState, POLL, Reader,
     client::{BrokerSnapshot, LinkError, Part},
     now_ist,
 };
+use crate::page::{Builder, button, column, note, noted, state_tone};
 use crate::settings_panel::Section;
 
 /// What the section last read, and its reading loop.
@@ -155,407 +155,287 @@ impl SettingsView {
         }
     }
 
-    pub(super) fn brokers_section(&mut self, cx: &mut Context<'_, Self>) -> AnyElement {
+    /// The section: the notes, Refresh and when it was read, then what
+    /// was read, or why there is nothing to show.
+    pub(super) fn brokers_page(&self, b: &mut Builder, cx: &App) {
         let link = self.engine_link(cx);
         let state = link.read(cx).state();
-        let reader = link.read(cx).reader();
-        let Some(reader) = reader else {
-            return self.brokers_empty(state, cx);
+        let Some(reader) = link.read(cx).reader() else {
+            signed_out(b, "brokers", state);
+            return;
         };
         let snapshot = self
             .brokers
             .read
             .as_ref()
             .filter(|(g, _)| *g == reader.generation)
-            .map(|(_, s)| s.clone());
-        let reading = self.brokers.reading.is_some();
-        let theme = cx.theme().clone();
-        let mut actions = h_flex().gap_2().items_center().child(
-            Button::new("brokers-refresh")
-                .small()
-                .outline()
-                .label(w::REFRESH)
-                .disabled(reading)
-                .on_click(cx.listener(|this, _, _, cx| this.read_brokers(cx))),
-        );
-        if let Some(snapshot) = &snapshot {
-            actions = actions.child(
-                div()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(w::read_at(&en_in::clock(snapshot.read_at))),
-            );
+            .map(|(_, s)| s);
+        let mut actions = vec![button(
+            press::BROKERS_REFRESH,
+            w::REFRESH,
+            Look::Outline,
+            self.brokers.reading.is_some(),
+        )];
+        if let Some(snapshot) = snapshot {
+            actions.push(note(
+                w::read_at(&en_in::clock(snapshot.read_at)),
+                PageTone::Muted,
+            ));
         }
-        let mut body = v_flex()
-            .id("brokers")
-            .gap_4()
-            .child(
-                v_flex()
-                    .gap_1()
-                    .child(note(w::LIVE_NOTE, cx))
-                    .child(note(w::READ_ONLY_NOTE, cx)),
-            )
-            .child(actions);
+        b.quiet("brokers-live", w::LIVE_NOTE)
+            .quiet("brokers-read-only", w::READ_ONLY_NOTE)
+            .controls("brokers-actions", actions);
         if self.brokers.unreadable {
-            body = body.child(warning(w::UNREADABLE, cx));
+            b.warning("brokers-unreadable", w::UNREADABLE);
         }
-        match &snapshot {
-            Some(snapshot) => body = body.children(snapshot_parts(snapshot, cx)),
-            None => body = body.child(note(w::READING, cx)),
+        match snapshot {
+            Some(snapshot) => snapshot_parts(b, snapshot),
+            None => {
+                b.quiet("brokers-reading", w::READING);
+            }
         }
-        body.child(later(cx)).into_any_element()
+        later(
+            b,
+            "brokers-later",
+            w::LATER_HEADING,
+            w::LATER_DETAIL,
+            &[
+                w::LATER_CONNECT,
+                w::LATER_RECONNECT,
+                w::LATER_PRIMARY,
+                w::LATER_DISCONNECT,
+                w::LATER_LIMITS,
+            ],
+        );
     }
 
-    /// What shows when there is no session: why, and the way to System.
-    fn brokers_empty(&self, state: LinkState, cx: &mut Context<'_, Self>) -> AnyElement {
-        let (headline, detail) = match state {
-            LinkState::NotRunning => (w::NOT_RUNNING, w::NOT_RUNNING_DETAIL),
-            LinkState::SessionEnded => (w::SESSION_ENDED, w::SESSION_ENDED_DETAIL),
-            _ => (w::NEEDS_ENGINE, w::NEEDS_ENGINE_DETAIL),
-        };
-        v_flex()
-            .id("brokers-empty")
-            .max_w(px(560.))
-            .gap_2()
-            .child(
-                div()
-                    .text_base()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(headline),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(detail),
-            )
-            .child(
-                h_flex().pt_2().child(
-                    Button::new("brokers-open-system")
-                        .small()
-                        .primary()
-                        .label(w::OPEN_SYSTEM)
-                        .on_click(cx.listener(|this, _, _, cx| this.show(Section::System, cx))),
-                ),
-            )
-            .into_any_element()
+    /// Reads again now, unless a read is on its way.
+    pub(super) fn refresh_brokers(&mut self, cx: &mut Context<'_, Self>) {
+        if self.brokers.reading.is_none() {
+            self.read_brokers(cx);
+        }
     }
 }
 
+/// What shows when there is no session: why, and the way to System.
+fn signed_out(b: &mut Builder, id: &str, state: LinkState) {
+    let (headline, detail) = match state {
+        LinkState::NotRunning => (w::NOT_RUNNING, w::NOT_RUNNING_DETAIL),
+        LinkState::SessionEnded => (w::SESSION_ENDED, w::SESSION_ENDED_DETAIL),
+        _ => (w::NEEDS_ENGINE, w::NEEDS_ENGINE_DETAIL),
+    };
+    b.heading(&format!("{id}-headline"), headline, None)
+        .text(&format!("{id}-why"), detail, PageTone::Muted)
+        .controls(
+            &format!("{id}-open-system"),
+            vec![button(
+                press::OPEN_SYSTEM,
+                w::OPEN_SYSTEM,
+                Look::Primary,
+                false,
+            )],
+        );
+}
+
 /// The figures, the accounts, the brokers and the limits, as read.
-fn snapshot_parts(snapshot: &BrokerSnapshot, cx: &App) -> Vec<AnyElement> {
+fn snapshot_parts(b: &mut Builder, snapshot: &BrokerSnapshot) {
     let model = Brokers {
         catalogue: snapshot.catalogue.read(),
         accounts: snapshot.accounts.read(),
         status: snapshot.status.read(),
         limits: snapshot.limits.read(),
     };
-    let mut parts = Vec::new();
     let tiles = model.tiles();
     if !tiles.is_empty() {
-        parts.push(tile_grid(&tiles, cx).into_any_element());
+        b.tiles("brokers-tiles", &tiles);
     }
 
     let account_rows = model.account_rows();
-    let mut accounts = v_flex().gap_1p5().child(note(w::ACCOUNTS_DETAIL, cx));
+    b.heading("accounts", w::ACCOUNTS_HEADING, None)
+        .quiet("accounts-detail", w::ACCOUNTS_DETAIL);
     if snapshot.accounts == Part::NotOpen {
-        accounts = accounts.child(warning(w::VAULT_CLOSED, cx));
+        b.warning("vault-closed", w::VAULT_CLOSED);
     }
     let refused = snapshot.accounts == Part::NotAllowed && snapshot.status == Part::NotAllowed;
-    accounts = if refused {
-        accounts.child(note(w::NOT_ALLOWED, cx))
+    if refused {
+        b.quiet("accounts-refused", w::NOT_ALLOWED);
     } else if account_rows.is_empty() {
-        accounts.child(note(w::NO_ACCOUNTS, cx))
+        b.quiet("accounts-none", w::NO_ACCOUNTS);
     } else {
-        accounts.child(account_list(&account_rows, cx))
-    };
-    parts.push(field(w::ACCOUNTS_HEADING, accounts, cx).into_any_element());
-
-    let brokers =
-        v_flex()
-            .gap_1p5()
-            .child(note(w::BROKERS_DETAIL, cx))
-            .child(match &snapshot.catalogue {
-                Part::Read(_) => {
-                    let rows = model.broker_rows();
-                    if rows.is_empty() {
-                        note(w::NO_BROKERS, cx).into_any_element()
-                    } else {
-                        broker_list(&rows, cx).into_any_element()
-                    }
-                }
-                Part::NotAllowed => note(w::NOT_ALLOWED, cx).into_any_element(),
-                Part::NotOpen => note(w::NOT_OPEN, cx).into_any_element(),
-            });
-    parts.push(field(w::BROKERS_HEADING, brokers, cx).into_any_element());
-
-    let limits = v_flex()
-        .gap_1p5()
-        .child(note(w::LIMITS_DETAIL, cx))
-        .child(match &snapshot.limits {
-            Part::Read(_) => {
-                let rows = model.limit_rows();
-                if rows.is_empty() {
-                    note(w::NO_LIMITS, cx).into_any_element()
-                } else {
-                    limit_table(&rows, cx).into_any_element()
-                }
-            }
-            Part::NotAllowed => note(w::NOT_ALLOWED, cx).into_any_element(),
-            Part::NotOpen => note(w::NOT_OPEN, cx).into_any_element(),
-        })
-        .child(note(w::ORDER_CAP_NOTE, cx))
-        .child(note(w::DATA_OFF_NOTE, cx));
-    parts.push(field(w::LIMITS_HEADING, limits, cx).into_any_element());
-    parts
-}
-
-/// What stays in the terminal for now, listed so nobody looks for it here.
-fn later(cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
-    let items = [
-        w::LATER_CONNECT,
-        w::LATER_RECONNECT,
-        w::LATER_PRIMARY,
-        w::LATER_DISCONNECT,
-        w::LATER_LIMITS,
-    ];
-    field(
-        w::LATER_HEADING,
-        v_flex().gap_1p5().child(note(w::LATER_DETAIL, cx)).child(
-            v_flex()
-                .id("brokers-later")
-                .children(items.into_iter().map(|item| {
-                    div()
-                        .py_1()
-                        .border_b_1()
-                        .border_color(theme.border)
-                        .text_sm()
-                        .child(item)
-                })),
-        ),
-        cx,
-    )
-}
-
-fn tone_colour(tone: Tone, cx: &App) -> Hsla {
-    let theme = cx.theme();
-    match tone {
-        Tone::Plain => theme.foreground,
-        Tone::Good => theme.success,
-        Tone::Warn => theme.warning,
-        Tone::Bad => theme.danger,
+        account_list(b, &account_rows);
     }
+
+    b.heading("catalogue", w::BROKERS_HEADING, None)
+        .quiet("catalogue-detail", w::BROKERS_DETAIL);
+    match &snapshot.catalogue {
+        Part::Read(_) => {
+            let rows = model.broker_rows();
+            if rows.is_empty() {
+                b.quiet("catalogue-none", w::NO_BROKERS);
+            } else {
+                broker_list(b, &rows);
+            }
+        }
+        Part::NotAllowed => {
+            b.quiet("catalogue-refused", w::NOT_ALLOWED);
+        }
+        Part::NotOpen => {
+            b.quiet("catalogue-closed", w::NOT_OPEN);
+        }
+    }
+
+    b.heading("limits", w::LIMITS_HEADING, None)
+        .quiet("limits-detail", w::LIMITS_DETAIL);
+    match &snapshot.limits {
+        Part::Read(_) => {
+            let rows = model.limit_rows();
+            if rows.is_empty() {
+                b.quiet("limits-none", w::NO_LIMITS);
+            } else {
+                limit_table(b, &rows);
+            }
+        }
+        Part::NotAllowed => {
+            b.quiet("limits-refused", w::NOT_ALLOWED);
+        }
+        Part::NotOpen => {
+            b.quiet("limits-closed", w::NOT_OPEN);
+        }
+    }
+    b.quiet("order-cap", w::ORDER_CAP_NOTE)
+        .quiet("data-off", w::DATA_OFF_NOTE);
 }
 
-fn warning(text: &'static str, cx: &App) -> impl IntoElement {
-    div().text_xs().text_color(cx.theme().warning).child(text)
+/// Words joined with a middle dot, the empty ones left out.
+fn joined<'a>(parts: impl IntoIterator<Item = &'a str>) -> Option<String> {
+    let kept: Vec<&str> = parts.into_iter().filter(|p| !p.is_empty()).collect();
+    (!kept.is_empty()).then(|| kept.join(" · "))
 }
 
-fn quiet(text: impl Into<SharedString>, cx: &App) -> Div {
-    div()
-        .text_xs()
-        .text_color(cx.theme().muted_foreground)
-        .child(text.into())
-}
-
-fn badge(text: &'static str, cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
-    div()
-        .flex_none()
-        .px_1p5()
-        .rounded(theme.radius)
-        .bg(theme.muted)
-        .text_xs()
-        .text_color(theme.muted_foreground)
-        .child(text)
-}
-
-/// The figures over the lists.
-fn tile_grid(tiles: &[Line], cx: &App) -> impl IntoElement {
-    let theme = cx.theme().clone();
-    h_flex()
-        .id("brokers-tiles")
-        .flex_wrap()
-        .gap_2()
-        .children(tiles.iter().map(|tile| {
-            v_flex()
-                .w(px(170.))
-                .p_2()
-                .gap_0p5()
-                .rounded(theme.radius)
-                .border_1()
-                .border_color(theme.border)
-                .child(quiet(tile.label, cx))
-                .child(
-                    div()
-                        .text_base()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .font_family(theme.mono_font_family.clone())
-                        .text_color(tone_colour(tile.tone, cx))
-                        .child(tile.value.clone()),
-                )
-                .when_some(tile.detail.clone(), |this, detail| {
-                    this.child(quiet(detail, cx))
-                })
-        }))
-}
-
-/// One line per account: its name, broker and masked id, then its state.
-fn account_list(rows: &[AccountRow], cx: &App) -> impl IntoElement {
-    let theme = cx.theme().clone();
-    v_flex()
-        .id("brokers-accounts")
-        .children(rows.iter().map(|row| {
-            h_flex()
-                .py_1p5()
-                .gap_3()
-                .items_start()
-                .border_b_1()
-                .border_color(theme.border)
-                .child(
-                    v_flex()
-                        .w(px(260.))
-                        .flex_none()
-                        .gap_0p5()
-                        .child(
-                            h_flex()
-                                .gap_1p5()
-                                .items_center()
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .truncate()
-                                        .child(row.title.clone()),
-                                )
-                                .children(row.tags.iter().map(|&tag| badge(tag, cx))),
-                        )
-                        .child(
-                            h_flex()
-                                .gap_2()
-                                .text_xs()
-                                .text_color(theme.muted_foreground)
-                                .child(row.broker.clone())
-                                .child(
-                                    div()
-                                        .font_family(theme.mono_font_family.clone())
-                                        .child(row.id.clone()),
-                                ),
+/// One row per account: its name and tags over its broker and masked id,
+/// then its state over why and what to do next.
+fn account_list(b: &mut Builder, rows: &[AccountRow]) {
+    b.table(
+        "accounts-rows",
+        Table {
+            columns: vec![column("", 280.0, false), column("", 260.0, true)],
+            rows: rows
+                .iter()
+                .map(|row| {
+                    let title = std::iter::once(row.title.as_str())
+                        .chain(row.tags.iter().copied())
+                        .collect::<Vec<_>>()
+                        .join(" · ");
+                    vec![
+                        noted(
+                            title,
+                            joined([row.broker.as_str(), row.id.as_str()]),
+                            PageTone::Plain,
                         ),
-                )
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_0p5()
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(tone_colour(row.tone, cx))
-                                .child(row.state),
-                        )
-                        .when_some(row.detail.clone(), |this, detail| {
-                            this.child(quiet(detail, cx))
-                        })
-                        .when_some(row.next, |this, next| this.child(quiet(next, cx))),
-                )
-        }))
+                        noted(
+                            row.state,
+                            joined([
+                                row.detail.as_deref().unwrap_or_default(),
+                                row.next.unwrap_or_default(),
+                            ]),
+                            state_tone(row.tone),
+                        ),
+                    ]
+                })
+                .collect(),
+        },
+    );
 }
 
-/// One block per broker: open or not, how to sign in, and its SDK.
-fn broker_list(rows: &[BrokerRow], cx: &App) -> impl IntoElement {
-    let theme = cx.theme().clone();
-    let fact = |label: &'static str, value: String, tone: Tone| {
-        h_flex()
-            .gap_3()
-            .text_xs()
-            .child(
-                div()
-                    .w(px(90.))
-                    .flex_none()
-                    .text_color(theme.muted_foreground)
-                    .child(label),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_color(tone_colour(tone, cx))
-                    .child(value),
-            )
-    };
-    v_flex()
-        .id("brokers-catalogue")
-        .children(rows.iter().map(|row| {
-            v_flex()
-                .py_1p5()
-                .gap_0p5()
-                .border_b_1()
-                .border_color(theme.border)
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .items_center()
-                        .child(
-                            div()
-                                .w(px(140.))
-                                .flex_none()
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(row.name.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(tone_colour(row.tone, cx))
-                                .child(row.state),
-                        )
-                        .children(row.tags.iter().map(|&tag| badge(tag, cx)))
-                        .child(quiet(row.accounts.clone(), cx)),
-                )
-                .when(!row.waiting_on.is_empty(), |this| {
-                    this.child(fact(w::WAITING_ON, row.waiting_on.join("; "), Tone::Warn))
+/// One row per broker: its name and tags, open or not (and what it waits
+/// on), how to sign in and on which exchanges, and its SDK.
+fn broker_list(b: &mut Builder, rows: &[BrokerRow]) {
+    b.table(
+        "catalogue-rows",
+        Table {
+            columns: vec![
+                column(words::system::BROKER, 160.0, false),
+                column("", 200.0, false),
+                column(w::SIGN_IN_WITH, 200.0, true),
+                column(w::SDK, 160.0, false),
+            ],
+            rows: rows
+                .iter()
+                .map(|row| {
+                    let name = std::iter::once(row.name.as_str())
+                        .chain(row.tags.iter().copied())
+                        .collect::<Vec<_>>()
+                        .join(" · ");
+                    let waiting = (!row.waiting_on.is_empty())
+                        .then(|| format!("{} {}", w::WAITING_ON, row.waiting_on.join("; ")));
+                    vec![
+                        noted(name, Some(row.accounts.clone()), PageTone::Plain),
+                        noted(row.state, waiting, state_tone(row.tone)),
+                        noted(
+                            row.methods.join(", "),
+                            (!row.exchanges.is_empty())
+                                .then(|| format!("{} {}", w::EXCHANGES, row.exchanges)),
+                            PageTone::Plain,
+                        ),
+                        Cell::toned(row.sdk.clone(), state_tone(row.sdk_tone)),
+                    ]
                 })
-                .when(!row.methods.is_empty(), |this| {
-                    this.child(fact(w::SIGN_IN_WITH, row.methods.join(", "), Tone::Plain))
-                })
-                .when(!row.exchanges.is_empty(), |this| {
-                    this.child(fact(w::EXCHANGES, row.exchanges.clone(), Tone::Plain))
-                })
-                .child(fact(w::SDK, row.sdk.clone(), row.sdk_tone))
-        }))
+                .collect(),
+        },
+    );
 }
 
 /// Orders, data and quotes a second, by broker.
-fn limit_table(rows: &[LimitRow], cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
+fn limit_table(b: &mut Builder, rows: &[LimitRow]) {
     let quotes = rows.iter().any(|r| r.quotes.is_some());
-    let cell = |text: String, width: f32| div().w(px(width)).flex_none().child(text);
-    let head = h_flex()
-        .py_1()
-        .border_b_1()
-        .border_color(theme.border)
-        .text_xs()
-        .text_color(theme.muted_foreground)
-        .child(cell(words::system::BROKER.into(), 160.))
-        .child(cell(w::ORDERS.into(), 170.))
-        .child(cell(w::DATA.into(), 170.))
-        .when(quotes, |this| this.child(cell(w::QUOTES.into(), 170.)));
-    v_flex()
-        .id("brokers-limits")
-        .child(head)
-        .children(rows.iter().map(|row| {
-            h_flex()
-                .py_1()
-                .border_b_1()
-                .border_color(theme.border)
-                .text_sm()
-                .child(cell(row.broker.clone(), 160.))
-                .child(cell(row.orders.clone(), 170.))
-                .child(cell(row.data.clone(), 170.))
-                .when(quotes, |this| {
-                    this.child(cell(row.quotes.clone().unwrap_or_default(), 170.))
+    let mut columns = vec![
+        column(words::system::BROKER, 160.0, false),
+        column(w::ORDERS, 170.0, false),
+        column(w::DATA, 170.0, false),
+    ];
+    if quotes {
+        columns.push(column(w::QUOTES, 170.0, false));
+    }
+    b.table(
+        "limits-rows",
+        Table {
+            columns,
+            rows: rows
+                .iter()
+                .map(|row| {
+                    let mut cells = vec![
+                        Cell::plain(row.broker.clone()),
+                        Cell::plain(row.orders.clone()),
+                        Cell::plain(row.data.clone()),
+                    ];
+                    if quotes {
+                        cells.push(Cell::plain(row.quotes.clone().unwrap_or_default()));
+                    }
+                    cells
                 })
-        }))
+                .collect(),
+        },
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[::core::prelude::v1::test]
+    fn joined_words_leave_out_the_empty_ones() {
+        assert_eq!(
+            joined(["Zerodha", "", "…4821"]).as_deref(),
+            Some("Zerodha · …4821")
+        );
+        assert_eq!(joined(["", ""]), None);
+    }
+
+    #[::core::prelude::v1::test]
+    fn signed_out_offers_the_system_section() {
+        let mut b = Builder::window();
+        signed_out(&mut b, "brokers", LinkState::NotRunning);
+        let page = b.finish();
+        assert!(page.blocks.iter().any(|b| b.id == "brokers-open-system"));
+    }
 }

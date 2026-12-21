@@ -1,0 +1,547 @@
+use super::*;
+use crate::live::book::{IdBook, testing::engine_answer};
+use crate::live::source::Stage;
+use crate::order_gate::{Account, Decision, Outcome, order_gate, set_kill_switch, ticket_for};
+use flinttrade_core::codes::OptionKind;
+use flinttrade_view::engine::PriceQuote;
+use flinttrade_view::practice as practice_view;
+
+fn d(text: &str) -> Decimal {
+    Decimal::from_str(text).expect("decimal")
+}
+
+const CALL: Instrument = Instrument::Call { strike: 26_000 };
+const PUT: Instrument = Instrument::Put { strike: 25_950 };
+
+fn now() -> IstDateTime {
+    let date = time::Date::from_calendar_date(2026, time::Month::December, 15).expect("date");
+    let at = time::Time::from_hms(10, 20, 30).expect("time");
+    IstDateTime::new(date, at)
+}
+
+fn later(seconds: i64) -> IstDateTime {
+    IstDateTime::from_unix_millis(now().unix_millis() + seconds * 1000).expect("time")
+}
+
+/// The live market as the engine streams it: the recorded ids and lots, a
+/// price for the future, the 26,000 call and the 25,950 put a second
+/// before [`now`].
+fn live() -> LivePrices {
+    let mut live = LivePrices::default();
+    live.set_book(IdBook::from_engine(&engine_answer()));
+    live.set_stage(Stage::Streaming);
+    let at = later(-1);
+    for (id, last) in [
+        ("NFO:49229", "26102.35"),
+        ("NFO:50112", "181.10"),
+        ("NFO:50111", "95.05"),
+    ] {
+        live.apply(
+            &PriceQuote {
+                instrument: id.to_owned(),
+                detail: Some("last".to_owned()),
+                snapshot: true,
+                last_price: Some(d(last)),
+                last_quantity: None,
+                last_traded_at: Some(at),
+                previous_close: None,
+                volume: None,
+                open_interest: None,
+                greeks: None,
+                depth: Vec::new(),
+            },
+            at,
+        );
+    }
+    live
+}
+
+/// The engine confirms Practice with a broker connected, read two seconds
+/// ago, or says why not.
+fn engine_says(claim: Mode, brokers: u32) -> Result<(), Blocked> {
+    let reading = practice_view::ModeReading {
+        claim: Some(claim),
+        live_unlocked: Some(false),
+        engine_kill_switch: Some(false),
+        brokers_connected: Some(brokers),
+        read_at: later(-2),
+    };
+    practice_view::check(true, Some(&reading), now())
+}
+
+fn confirmed() -> Result<(), Blocked> {
+    engine_says(Mode::Practice, 1)
+}
+
+fn context<'a>(mode: Option<Mode>, live: &'a LivePrices, last: Option<&'a Entry>) -> Context<'a> {
+    Context {
+        mode,
+        check: confirmed(),
+        halt: None,
+        live,
+        now: now(),
+        last,
+    }
+}
+
+fn form(instrument: Instrument, side: Side, lots: &str) -> Form {
+    Form {
+        instrument,
+        side,
+        lots: lots.to_owned(),
+        limit: String::new(),
+    }
+}
+
+fn view(form: &Form, mode: Option<Mode>) -> TicketView {
+    let live = live();
+    build(form, &context(mode, &live, None))
+}
+
+#[test]
+fn practice_defaults_follow_the_instrument_type() {
+    // A new ticket: the future, a buy of one lot.
+    let fresh = Form::default();
+    assert_eq!(fresh, form(Instrument::Future, Side::Buy, "1"));
+    assert_eq!(fresh.limit, "");
+
+    // The future: intraday, MARKET at the live price.
+    let future = view(&fresh, Some(Mode::Practice));
+    assert_eq!(future.layout, Layout::Practice);
+    assert_eq!(future.mode, "Practice");
+    assert_eq!(future.product, "MIS · Intraday");
+    assert_eq!(future.order_types, vec![OrderType::Market]);
+    assert_eq!(future.order_type, OrderType::Market);
+    assert_eq!(future.price, "26102.35");
+    assert!(!future.price_editable);
+    assert_eq!(future.price_note, w::MARKET_AT_LIVE);
+    assert_eq!(future.contract, "NIFTY29DEC26FUT · lot of 65");
+    assert_eq!(future.units, "1 lot · 65 units");
+    assert_eq!(future.value, "₹16,96,652.75");
+    assert_eq!(future.live_price, "₹26,102.35 at 10:20:29 IST");
+    assert_eq!(future.band, None);
+    assert!(future.problems.is_empty());
+    assert!(future.gate_ready);
+    assert_eq!(future.gate, w::READY);
+    assert_eq!(future.send, "BUY in Practice");
+    assert!(future.send_enabled);
+    assert_eq!(future.outcome, None);
+
+    // An option: intraday, a LIMIT at the live price, prefilled.
+    let call = view(&form(CALL, Side::Buy, "2"), Some(Mode::Practice));
+    assert_eq!(call.order_types, vec![OrderType::Limit]);
+    assert_eq!(call.order_type, OrderType::Limit);
+    assert_eq!(call.price, "181.10");
+    assert!(!call.price_editable);
+    assert_eq!(call.price_note, w::LIMIT_AT_LIVE);
+    assert_eq!(call.product, "MIS · Intraday");
+    assert_eq!(call.contract, "NIFTY22DEC2626000CE · lot of 65");
+    assert_eq!(call.units, "2 lots · 130 units");
+    assert_eq!(call.value, "₹23,543.00");
+    assert!(call.gate_ready);
+    let put = view(&form(PUT, Side::Sell, "3"), Some(Mode::Practice));
+    assert_eq!(put.order_type, OrderType::Limit);
+    assert_eq!(put.price, "95.05");
+    assert_eq!(put.send, "SELL in Practice");
+
+    // What the ticket shows is what the gate builds and sends.
+    for (instrument, shown) in [(Instrument::Future, &future), (CALL, &call)] {
+        let lots = if instrument == CALL { 2 } else { 1 };
+        let ticket = ticket_for(
+            &live(),
+            Intent::Trade {
+                instrument,
+                side: Side::Buy,
+                lots,
+            },
+            now(),
+        )
+        .expect("ticket");
+        assert_eq!(order_type_of(ticket.pricing), shown.order_type);
+        assert_eq!(ticket.price.to_string(), shown.price);
+        assert_eq!(practice_order_type(instrument), shown.order_type);
+    }
+    assert_eq!(crate::practice_order::PRODUCT, words::product(PRODUCT));
+    // The tick is the exchange's 0.05, the test market's step.
+    assert_eq!(TICK.to_string(), "0.05");
+    assert!((crate::feed::TICK - 0.05).abs() < 1e-12);
+
+    // With no mode it lays out as Practice, and the gate would refuse.
+    let none = view(&fresh, None);
+    assert_eq!(none.layout, Layout::NoMode);
+    assert_eq!(none.mode, top_bar::NO_MODE);
+    assert_eq!(none.order_types, vec![OrderType::Market]);
+    assert_eq!(none.send, "BUY");
+    assert!(none.send_enabled);
+    assert!(!none.gate_ready);
+    assert_eq!(none.gate, w::NOT_READY_NO_MODE);
+}
+
+#[test]
+fn live_is_shown_locked_and_sends_nothing() {
+    const { assert!(!crate::LIVE_OPEN) };
+    let live_prices = live();
+    for instrument in [Instrument::Future, CALL, PUT] {
+        for side in [Side::Buy, Side::Sell] {
+            for lots in ["1", "2", "500", "900", "x"] {
+                let f = form(instrument, side, lots);
+                assert_eq!(intent(&f, Some(Mode::Live)), Err(Block::LiveLocked));
+                assert_eq!(order(&f, Some(Mode::Live)), Err(Block::LiveLocked));
+                // Even with the engine's word, a price in the band and no
+                // halt, the Live ticket has no button to press.
+                let mut cx = context(Some(Mode::Live), &live_prices, None);
+                cx.check = Ok(());
+                let v = build(&f, &cx);
+                assert_eq!(v.layout, Layout::Live);
+                assert_eq!(v.mode, "Live");
+                assert!(!v.send_enabled, "{instrument:?} {side:?} {lots}");
+                assert_eq!(v.send, w::LIVE_LOCKED);
+                assert!(!v.gate_ready);
+                assert_eq!(v.gate, w::LIVE_LOCKED_REASON);
+                assert!(
+                    v.gate
+                        .starts_with("Live unlocks after the Rust order path passes its checks.")
+                );
+            }
+        }
+    }
+    // Practice and no mode do make an order, for the gate to decide.
+    let f = form(CALL, Side::Buy, "2");
+    assert!(intent(&f, Some(Mode::Practice)).is_ok());
+    assert!(intent(&f, None).is_ok());
+    // And the gate refuses a Live mode on its own as well.
+    let o = order(&f, Some(Mode::Practice)).expect("order");
+    let mut account = Account::default();
+    let decided = order_gate(
+        &o,
+        Some(Mode::Live),
+        confirmed(),
+        ticket_for(&live_prices, o.intent, now()),
+        now(),
+        &mut account,
+    );
+    assert_eq!(decided, Decision::Refused(Refusal::NoMode));
+}
+
+#[test]
+fn the_live_layout_is_a_limit_within_the_band_and_never_market() {
+    for instrument in [Instrument::Future, CALL, PUT] {
+        let v = view(&form(instrument, Side::Buy, "1"), Some(Mode::Live));
+        assert_eq!(v.order_types, vec![OrderType::Limit], "{instrument:?}");
+        assert_eq!(v.order_type, OrderType::Limit);
+        assert!(v.price_editable);
+        assert!(v.price_note.starts_with(w::LIVE_LIMIT));
+        let all = format!("{v:?}");
+        assert!(!all.contains("MARKET") && !all.contains("Market"), "{all}");
+        assert_eq!(
+            order_types(Layout::Live, instrument),
+            vec![OrderType::Limit]
+        );
+    }
+    // An option: prefilled at the live price, inside NSE's band (40% or
+    // ₹20, whichever is wider, around the live price).
+    let call = view(&form(CALL, Side::Buy, "2"), Some(Mode::Live));
+    assert_eq!(call.price, "181.10");
+    assert_eq!(call.band.as_deref(), Some("₹108.66 to ₹253.54"));
+    assert!(call.problems.is_empty(), "{:?}", call.problems);
+    assert_eq!(call.value, "₹23,543.00");
+    assert_eq!(
+        band(CALL, d("181.10"), now()),
+        Some((d("108.66"), d("253.54")))
+    );
+    // A limit outside it is said, and still nothing can be sent.
+    let mut outside = form(CALL, Side::Buy, "2");
+    outside.set_limit("300");
+    let v = view(&outside, Some(Mode::Live));
+    assert_eq!(v.price, "300");
+    assert!(v.problems.contains(&w::OUTSIDE_BAND.to_owned()));
+    assert!(!v.send_enabled);
+    // The future has no band row, so a Live limit could not be priced.
+    let future = view(&Form::default(), Some(Mode::Live));
+    assert_eq!(future.band, None);
+    assert!(future.problems.contains(&w::BAND_UNKNOWN.to_owned()));
+    assert_eq!(band(Instrument::Future, d("26102.35"), now()), None);
+    // Practice never offers a typed price; only Live does.
+    for layout in [Layout::NoMode, Layout::Practice] {
+        assert_eq!(order_types(layout, CALL), vec![OrderType::Limit]);
+        assert_eq!(
+            order_types(layout, Instrument::Future),
+            vec![OrderType::Market]
+        );
+    }
+}
+
+#[test]
+fn prices_snap_to_the_tick_and_lots_to_the_gates_limits() {
+    for (typed, snapped) in [
+        ("181.12", "181.10"),
+        ("181.13", "181.15"),
+        ("181.125", "181.15"),
+        ("181.1", "181.10"),
+        (" 95 ", "95.00"),
+        ("₹1,234.567", "1234.55"),
+        ("0.03", "0.05"),
+    ] {
+        assert_eq!(
+            read_price(typed).map(|p| p.to_string()),
+            Ok(snapped.to_owned()),
+            "{typed}"
+        );
+    }
+    for (typed, why) in [
+        ("0", PriceProblem::NotPositive),
+        ("-5", PriceProblem::NotPositive),
+        ("0.02", PriceProblem::NotPositive),
+        ("", PriceProblem::NotRead),
+        ("abc", PriceProblem::NotRead),
+        ("1e5", PriceProblem::NotRead),
+        ("1.2.3", PriceProblem::NotRead),
+    ] {
+        assert_eq!(read_price(typed), Err(why), "{typed}");
+    }
+
+    // Lots past the most are held to 500 and said so; none read as one.
+    let mut f = form(CALL, Side::Buy, "900");
+    let v = view(&f, Some(Mode::Practice));
+    assert_eq!(v.units, "500 lots · 32,500 units");
+    assert_eq!(v.lots_note.as_deref(), Some(w::LOTS_HELD_HIGH));
+    assert_eq!(v.lots, "900");
+    assert!(matches!(
+        intent(&f, Some(Mode::Practice)),
+        Ok(Intent::Trade { lots: 500, .. })
+    ));
+    assert!(f.settle());
+    assert_eq!(f.lots, "500");
+    assert!(!f.step_lots(1));
+    assert_eq!(f.lots, "500");
+    f.set_lots("0");
+    let v = view(&f, Some(Mode::Practice));
+    assert_eq!(v.units, "1 lot · 65 units");
+    assert_eq!(v.lots_note.as_deref(), Some(w::LOTS_HELD_LOW));
+    f.settle();
+    assert_eq!(f.lots, "1");
+    assert!(!f.step_lots(-1));
+    assert!(f.step_lots(1));
+    assert_eq!(f.lots, "2");
+    // Lots that do not read stop the button and stay as typed.
+    f.set_lots("2.5");
+    let v = view(&f, Some(Mode::Practice));
+    assert_eq!(v.problems, vec![w::LOTS_NOT_READ.to_owned()]);
+    assert!(!v.send_enabled);
+    assert_eq!(intent(&f, Some(Mode::Practice)), Err(Block::Lots));
+    assert!(!f.settle());
+    assert_eq!(f.lots, "2.5");
+    assert!(f.step_lots(1));
+    assert_eq!(f.lots, "2");
+    // A long paste is cut short.
+    f.set_lots(&"9".repeat(200));
+    assert_eq!(f.lots.len(), 24);
+
+    // A Live limit off the tick shows what it goes as, and is valued at it.
+    let mut f = form(CALL, Side::Buy, "2");
+    f.set_limit("181.12");
+    let v = view(&f, Some(Mode::Live));
+    assert_eq!(v.price, "181.12");
+    assert!(
+        v.price_note.ends_with(&w::snapped("₹181.10")),
+        "{}",
+        v.price_note
+    );
+    assert_eq!(v.value, "₹23,543.00");
+    assert!(f.settle());
+    assert_eq!(f.limit, "181.10");
+    let v = view(&f, Some(Mode::Live));
+    assert_eq!(v.price_note, w::LIVE_LIMIT);
+    // A limit that does not read is said.
+    f.set_limit("abc");
+    let v = view(&f, Some(Mode::Live));
+    assert!(v.problems.contains(&w::PRICE_NOT_READ.to_owned()));
+    assert_eq!(v.value, desk::NO_VALUE);
+    // Picking another instrument drops the typed limit.
+    assert!(f.pick(PUT));
+    assert_eq!(f.limit, "");
+    assert!(!f.pick(PUT));
+}
+
+#[test]
+fn a_refusal_is_shown_with_the_journals_heading() {
+    let live_prices = live();
+    // No mode: the gate refuses, and the ticket says so before and after.
+    let f = Form::default();
+    let before = view(&f, None);
+    assert_eq!(before.gate, w::NOT_READY_NO_MODE);
+    let mut account = Account::default();
+    let o = order(&f, None).expect("order");
+    let decided = order_gate(
+        &o,
+        None,
+        confirmed(),
+        ticket_for(&live_prices, o.intent, now()),
+        now(),
+        &mut account,
+    );
+    assert_eq!(decided, Decision::Refused(Refusal::NoMode));
+    let last = account.journal().last();
+    let after = build(&f, &context(None, &live_prices, last));
+    let line = after.outcome.expect("outcome");
+    assert_eq!(line.heading, desk::REFUSED);
+    assert_eq!(line.heading, "Refused");
+    assert_eq!(line.detail, desk::REFUSED_NO_MODE);
+    assert_eq!(line.tone, Tone::Refused);
+    assert_eq!(line.what, "BUY 1 lot NIFTY FUT at 10:20:30 IST");
+
+    // Practice with no broker: the engine's reason, before and after.
+    let mut cx = context(Some(Mode::Practice), &live_prices, None);
+    cx.check = engine_says(Mode::Practice, 0);
+    let v = build(&f, &cx);
+    assert_eq!(v.gate, practice_view::Blocked::NoBroker.words());
+    assert!(v.send_enabled, "the gate decides, and journals its refusal");
+    let o = order(&f, Some(Mode::Practice)).expect("order");
+    order_gate(
+        &o,
+        Some(Mode::Practice),
+        cx.check,
+        ticket_for(&live_prices, o.intent, now()),
+        now(),
+        &mut account,
+    );
+    let line = outcome_line(account.journal().last().expect("line"));
+    assert_eq!(line.heading, "Refused");
+    assert_eq!(line.detail, practice_view::Blocked::NoBroker.words());
+
+    // The kill switch, and a stale price, are said before sending.
+    let mut cx = context(Some(Mode::Practice), &live_prices, None);
+    cx.halt = Some(Halt::KillSwitch);
+    assert_eq!(build(&f, &cx).gate, desk::REFUSED_KILL_SWITCH);
+    let mut cx = context(Some(Mode::Practice), &live_prices, None);
+    cx.now = later(31);
+    let stale = build(&f, &cx);
+    assert_eq!(stale.gate, w::PRICE_STALE);
+    assert_eq!(stale.live_price, w::PRICE_STALE);
+
+    // Sent, then the engine's answer: the journal's headings.
+    let o = order(&form(CALL, Side::Sell, "2"), Some(Mode::Practice)).expect("order");
+    let Decision::Send { id, .. } = order_gate(
+        &o,
+        Some(Mode::Practice),
+        confirmed(),
+        ticket_for(&live_prices, o.intent, now()),
+        now(),
+        &mut account,
+    ) else {
+        panic!("sent");
+    };
+    let sent = outcome_line(account.journal().last().expect("line"));
+    assert_eq!(
+        (sent.heading, sent.tone),
+        (practice_words::OUTCOME_SENT, Tone::Open)
+    );
+    assert_eq!(sent.what, "SELL 2 lots NIFTY 26,000 CE at 10:20:30 IST");
+    account.answer(
+        id,
+        Outcome::Filled {
+            order_id: "SB-1".to_owned(),
+        },
+    );
+    let filled = outcome_line(account.journal().last().expect("line"));
+    assert_eq!(
+        (filled.heading, filled.tone),
+        (practice_words::OUTCOME_FILLED, Tone::Filled)
+    );
+    for (outcome, heading) in [
+        (
+            Outcome::Resting {
+                order_id: "SB-2".to_owned(),
+            },
+            "Resting",
+        ),
+        (Outcome::Unknown, "Not known"),
+        (Outcome::EngineRefused("No.".to_owned()), "Refused"),
+    ] {
+        assert_eq!(orders_view::outcome_word(&outcome), heading);
+    }
+}
+
+#[test]
+fn the_ticket_shows_the_gates_own_decision() {
+    let live_prices = live();
+    for mode in [None, Some(Mode::Practice), Some(Mode::Live)] {
+        for check in [confirmed(), engine_says(Mode::Live, 1)] {
+            for halt in [None, Some(Halt::KillSwitch)] {
+                for instrument in [
+                    Instrument::Future,
+                    CALL,
+                    Instrument::Call { strike: 30_000 },
+                ] {
+                    let f = form(instrument, Side::Buy, "3");
+                    let Ok(o) = order(&f, mode) else {
+                        assert_eq!(mode, Some(Mode::Live));
+                        continue;
+                    };
+                    let mut account = Account::default();
+                    if halt.is_some() {
+                        set_kill_switch(&mut account, true);
+                    }
+                    let decided = order_gate(
+                        &o,
+                        mode,
+                        check,
+                        ticket_for(&live_prices, o.intent, now()),
+                        now(),
+                        &mut account,
+                    );
+                    let mut cx = context(mode, &live_prices, None);
+                    cx.check = check;
+                    cx.halt = halt;
+                    let v = build(&f, &cx);
+                    match decided {
+                        Decision::Send { .. } => assert!(v.gate_ready),
+                        Decision::Refused(why) => {
+                            assert!(!v.gate_ready);
+                            assert_eq!(v.gate, ready_words(why));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_ticket_offers_the_future_and_the_money_and_saves_its_form() {
+    let v = view(&Form::default(), Some(Mode::Practice));
+    let labels: Vec<&str> = v.choices.iter().map(|c| c.label.as_str()).collect();
+    assert_eq!(labels, ["FUT", "ATM CE", "ATM PE"]);
+    assert_eq!(
+        v.choices[1].instrument,
+        Instrument::option(OptionKind::Call, 26_100)
+    );
+    assert!(v.choices[0].chosen && !v.choices[1].chosen);
+    // An instrument it follows from a link comes first.
+    let v = view(&form(CALL, Side::Buy, "1"), Some(Mode::Practice));
+    assert_eq!(v.choices[0].label, "26,000 CE");
+    assert!(v.choices[0].chosen);
+    assert_eq!(v.instrument, "NIFTY 26,000 CE");
+    // A contract the engine has not named.
+    let v = view(
+        &form(Instrument::Call { strike: 30_000 }, Side::Buy, "1"),
+        Some(Mode::Practice),
+    );
+    assert_eq!(v.contract, w::CONTRACT_NOT_NAMED);
+    assert_eq!(v.live_price, w::PRICE_NO_CONTRACT);
+    assert_eq!(v.units, "1 lot · \u{2014} units");
+    assert_eq!(v.value, desk::NO_VALUE);
+    assert_eq!(v.price, "");
+
+    let mut f = form(PUT, Side::Sell, "7");
+    f.set_limit("99");
+    let saved = f.to_saved();
+    let back = Form::saved(Some(&saved));
+    assert_eq!(back, form(PUT, Side::Sell, "7"));
+    assert_eq!(Form::saved(None), Form::default());
+    let junk = serde_json::json!({ "instrument": 3, "side": "up", "lots": 9_999 });
+    assert_eq!(
+        Form::saved(Some(&junk)),
+        form(Instrument::Future, Side::Buy, "500")
+    );
+}

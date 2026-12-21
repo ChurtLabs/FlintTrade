@@ -6,81 +6,61 @@
 //! best bid and ask, volume, open interest, and the IV and Greeks Upstox
 //! sends ([`chain_view::build_live`]). It tells the live prices which
 //! strikes it shows ([`crate::instrument::LinkBus::chain_shows`]), so the
-//! stream carries their Greeks and no others'. With no prices (no broker,
-//! not in Practice) it shows its empty state; once the market closes it
-//! keeps the last values. In the tests the figures come from the test
-//! market: the core's Black-76 on the synthetic future from put-call
-//! parity. A click on a call's or a put's
-//! price adds a leg to the basket the options tools share, bought or sold
-//! as the widget's toggle says; nothing here places an order. There is one
-//! underlying, so the chain reads the same on every link colour; its colour
-//! is kept for when there are more.
+//! stream carries their Greeks and no others', in the chain's place in the
+//! order of priority. With no prices (no broker, not in Practice) it shows
+//! its empty state; once the market closes it keeps the last values. In
+//! the tests the figures come from the test market: the core's Black-76 on
+//! the synthetic future from put-call parity. A press on a call's or a
+//! put's price adds a leg to the basket the options tools share, bought or
+//! sold as the widget's switch says; nothing here places an order. There
+//! is one underlying, so the chain reads the same on every link colour;
+//! its colour is kept for when there are more.
+//!
+//! Its screen is NSH's ([`crate::screen_host`]): the controls, the figures
+//! and the view chosen, every cell worded here from the core's view
+//! ([`chain_view`]). A tick changes the table's cells and the heatmap's in
+//! place, and moves only the smile's live mark (the synthetic future).
 
 use std::collections::BTreeSet;
-use std::rc::Rc;
 
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::OptionKind;
 use flinttrade_core::ist::IstDateTime;
-use flinttrade_ui::{
-    chart::decimal,
-    plot::{Body, Line, Mark, Plot},
-    widgets::numbers_family,
+use flinttrade_desk_core::candles::decimal;
+use flinttrade_screens::tracking::{
+    Action, Chart, Choice, Choices, Dial, Figure, Group, Key, Screen, Stepper, Swatch, Tone,
+    chain::{
+        Cell, Chain, ChainBody, ChainTable, Flag, FlagButton, HeatCell, HeatGrid, HeatRow,
+        OptionSide, Row, Side,
+    },
+    plot::{Ink, Mark, Series},
 };
 use flinttrade_view::{
     en_in,
     theme::LinkColour,
-    words::{desk, glossary, option_kind},
+    words::{desk, glossary, option_kind, practice},
 };
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, WindowExt as _,
-    button::{Button, ButtonVariants as _},
+    WindowExt as _,
     dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState},
-    h_flex,
     menu::PopupMenu,
     notification::Notification,
-    v_flex,
 };
-use gpui_kit::{prelude::FluentBuilder as _, *};
+use gpui_kit::*;
 use serde_json::{Value, json};
-
-use flinttrade_screens::chain::{
-    self as chain_screen, CHAIN_EVENT, Cell, ChainTable, OptionSide, PICK_POST, Pick, Row, Side,
-    Tone,
-};
-use flinttrade_screens::theme::{Tokens, theme_json};
-use nsh_platform_gpui::{App as NshApp, AppOptions, AppView};
 
 use super::WidgetHandles;
 use crate::analytics::Iv;
 use crate::chain_view::{
-    self, ChainLook, ChainRow, ChainSettings, ChainView, Greek, HEAT_COLUMNS, MAX_EACH_SIDE,
-    MIN_EACH_SIDE, OiUnit, SideCell,
+    self, ChainLook, ChainRow, ChainSettings, ChainView, Column, HEAT_COLUMNS, MAX_EACH_SIDE,
+    MIN_EACH_SIDE,
 };
 use crate::payoff_view::slot_of;
+use crate::plot_screen::PlotSpec;
+use crate::screen_host::{self, Mount, ScreenPanel};
 
 /// The name the layout knows this panel by.
 pub const NAME: &str = "Chain";
-
-/// A number column's width in the heatmap.
-const COL_W: f32 = 66.;
-/// The strike column's width in the heatmap.
-const STRIKE_W: f32 = 76.;
-
-/// The id the NSH option-chain screen runs under.
-const SCREEN_APP_ID: &str = "com.churtlabs.flinttrade.desk";
-
-/// The NSH screen that draws the table look, and what it was sent.
-struct Screen {
-    view: Entity<AppView>,
-    /// The chain it was sent last.
-    sent: Option<ChainTable>,
-    /// The strike of each row it was sent last, for its picks.
-    strikes: Vec<f64>,
-    /// The theme file it was sent last.
-    theme: String,
-    _picks: Task<()>,
-}
 
 /// The panel's title: `Option chain · Expiry 15 Dec 2026, 15:30 IST`.
 #[must_use]
@@ -93,92 +73,23 @@ pub fn title(expiry: IstDateTime) -> String {
     )
 }
 
-/// The table's number columns on one side, from the strike outwards, with
-/// the Greeks when they are shown.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Column {
-    Ltp,
-    Change,
-    Bid,
-    Ask,
-    Iv,
-    Greek(Greek),
-    TimeValue,
-    Intrinsic,
-    Volume,
-    Oi,
-    OiChange,
-}
-
-fn columns(greeks: bool) -> Vec<Column> {
-    let mut out = vec![
-        Column::Ltp,
-        Column::Change,
-        Column::Bid,
-        Column::Ask,
-        Column::Iv,
-    ];
-    if greeks {
-        out.extend(Greek::ALL.map(Column::Greek));
-    }
-    out.extend([
-        Column::TimeValue,
-        Column::Intrinsic,
-        Column::Volume,
-        Column::Oi,
-        Column::OiChange,
-    ]);
-    out
-}
-
-const fn heading(column: Column) -> &'static str {
-    match column {
-        Column::Ltp => glossary::LTP,
-        Column::Change => desk::CHANGE_PCT,
-        Column::Bid => desk::BID,
-        Column::Ask => desk::ASK,
-        Column::Volume => desk::VOLUME,
-        Column::Iv => glossary::IV,
-        Column::Greek(g) => g.name(),
-        Column::TimeValue => desk::TIME_VALUE,
-        Column::Intrinsic => desk::INTRINSIC,
-        Column::Oi => glossary::OI,
-        Column::OiChange => desk::OI_CHANGE,
-    }
-}
-
-/// One figure of `side` as the table shows it.
-fn cell_text(side: &SideCell, column: Column, unit: OiUnit) -> String {
-    match column {
-        Column::Ltp => side.ltp_text(),
-        Column::Change => side.change_text(),
-        Column::Bid => side.bid_text(),
-        Column::Ask => side.ask_text(),
-        Column::Volume => side.volume_text(),
-        Column::Iv => side.iv_text(),
-        Column::Greek(g) => side.greek_text(g),
-        Column::TimeValue => side.time_value_text(),
-        Column::Intrinsic => side.intrinsic_text(),
-        Column::Oi => side.oi_text(unit),
-        Column::OiChange => side.oi_change_text(unit),
-    }
-}
-
 /// The figures of `kind` in `row`, in the order of `cols`.
-fn screen_side(row: &ChainRow, kind: OptionKind, cols: &[Column], unit: OiUnit) -> Side {
-    let side = *row.side(kind);
+fn screen_side(
+    row: &ChainRow,
+    kind: OptionKind,
+    cols: &[Column],
+    settings: &ChainSettings,
+) -> Side {
+    let side = row.side(kind);
     let cells = cols
         .iter()
-        .map(|&column| {
-            let tone = match (column, side.change_pct) {
-                (Column::Change, Some(c)) if c.is_sign_negative() => Tone::Down,
-                (Column::Change, Some(_)) => Tone::Up,
-                _ => Tone::Plain,
-            };
-            Cell {
-                text: cell_text(&side, column, unit),
-                tone,
-            }
+        .map(|&column| Cell {
+            text: side.cell_text(column, settings.oi_unit),
+            tone: match side.rose(column) {
+                Some(true) => Tone::Up,
+                Some(false) => Tone::Down,
+                None => Tone::Plain,
+            },
         })
         .collect();
     Side {
@@ -187,31 +98,258 @@ fn screen_side(row: &ChainRow, kind: OptionKind, cols: &[Column], unit: OiUnit) 
     }
 }
 
-/// `view` as the NSH screen draws it with `settings`, and each row's
-/// strike, for the screen's picks.
-fn screen_table(view: &ChainView, settings: &ChainSettings) -> (ChainTable, Vec<f64>) {
-    let cols = columns(settings.greeks);
-    let unit = settings.oi_unit;
+/// The table of `view` with `settings`.
+#[must_use]
+pub fn screen_table(view: &ChainView, settings: &ChainSettings) -> ChainTable {
+    let cols = chain_view::columns(settings.greeks);
     let price_column = cols.iter().position(|&c| c == Column::Ltp).unwrap_or(0);
-    let rows = view
-        .rows
-        .iter()
-        .map(|row| Row {
-            strike: row.strike_text(),
-            atm: row.atm,
-            call: screen_side(row, OptionKind::Call, &cols, unit),
-            put: screen_side(row, OptionKind::Put, &cols, unit),
-        })
-        .collect();
-    let table = ChainTable {
+    ChainTable {
         calls: format!("{} ({})", desk::CALLS, option_kind(OptionKind::Call)),
         puts: format!("{} ({})", desk::PUTS, option_kind(OptionKind::Put)),
         strike: glossary::STRIKE.to_owned(),
-        columns: cols.iter().map(|&c| heading(c).to_owned()).collect(),
+        columns: cols.iter().map(|c| c.heading().to_owned()).collect(),
         price_column,
-        rows,
+        rows: view
+            .rows
+            .iter()
+            .map(|row| Row {
+                strike: row.strike_text(),
+                atm: row.atm,
+                call: screen_side(row, OptionKind::Call, &cols, settings),
+                put: screen_side(row, OptionKind::Put, &cols, settings),
+            })
+            .collect(),
+    }
+}
+
+/// An IV in percent, as the smile's axis words it: `13.3%`.
+fn percent(v: f64) -> String {
+    en_in::percent(decimal(v), 1)
+}
+
+/// The IV smile of `view`: the call's and the put's IV by strike as dots,
+/// the synthetic future's mark apart, so a tick moves only it.
+#[must_use]
+pub fn smile(view: &ChainView) -> ChainBody {
+    let (strikes, calls, puts) = chain_view::smile(view);
+    let slots = strikes.len().max(2);
+    let mark = view
+        .forward
+        .and_then(|f| slot_of(&strikes, f))
+        .map(|at| Mark {
+            at,
+            ink: Ink::Ink,
+            label: format!("{} {}", desk::SYNTHETIC_FUTURE, view.forward_text()),
+            right: false,
+        });
+    let line = |values: Vec<Option<f64>>, ink: Ink| Series {
+        values,
+        ink,
+        dots: true,
+        ..Series::default()
     };
-    (table, view.rows.iter().map(|r| r.strike).collect())
+    let key = |label: &str, ink: Ink| Key {
+        label: label.to_owned(),
+        ink,
+        swatch: Swatch::None,
+    };
+    ChainBody::Smile {
+        key: vec![key(desk::CALL_IV, Ink::Down), key(desk::PUT_IV, Ink::Up)],
+        chart: Chart::Plot(Box::new(
+            PlotSpec::lines(
+                slots,
+                vec![line(calls, Ink::Down), line(puts, Ink::Up)],
+                &percent,
+            )
+            .min_span(1.0)
+            .x_labels(chain_view::smile_labels(&strikes))
+            .live(mark.into_iter().collect())
+            .finish(),
+        )),
+    }
+}
+
+/// The Greeks heatmap of `view`: each column shaded from its own lowest to
+/// its highest; a strike with no IV shows dashes, unshaded.
+#[must_use]
+pub fn heatmap(view: &ChainView) -> HeatGrid {
+    let heat = chain_view::heatmap(view);
+    HeatGrid {
+        strike: glossary::STRIKE.to_owned(),
+        columns: HEAT_COLUMNS
+            .iter()
+            .map(|&c| chain_view::heat_heading(c))
+            .collect(),
+        rows: view
+            .rows
+            .iter()
+            .zip(&heat)
+            .map(|(row, cells)| HeatRow {
+                strike: row.strike_text(),
+                atm: row.atm,
+                cells: cells
+                    .iter()
+                    .zip(HEAT_COLUMNS)
+                    .map(|(h, (_, greek))| HeatCell {
+                        text: h
+                            .value
+                            .map_or_else(|| desk::NO_VALUE.to_owned(), |v| greek.text(v)),
+                        #[allow(clippy::cast_possible_truncation)]
+                        shade: h.value.map(|_| h.shade as f32),
+                    })
+                    .collect(),
+            })
+            .collect(),
+    }
+}
+
+/// What the chain's screen shows: `view` with `settings`, its expiries
+/// `expiries`, under the Practice banner `banner` when there is one; `live`
+/// when the figures are the live prices'.
+#[must_use]
+pub fn screen(
+    view: &ChainView,
+    settings: &ChainSettings,
+    expiries: &[IstDateTime],
+    banner: Option<&str>,
+    live: bool,
+) -> Chain {
+    let s = settings;
+    let shown_expiry = s.expiry.min(expiries.len().saturating_sub(1));
+    let atm_iv = view.atm_iv().map_or_else(
+        || desk::NO_IV.to_owned(),
+        |v| chain_view::iv_text(Iv::Value(v)),
+    );
+    let mut notes = Vec::new();
+    if s.mode == ChainLook::Heatmap {
+        notes.push(desk::HEATMAP_SHADING.to_owned());
+    }
+    if !view.tradable {
+        notes.push(desk::LATER_EXPIRY_NOTE.to_owned());
+    }
+    notes.push(
+        if live {
+            desk::CHAIN_LIVE_DETAIL
+        } else {
+            desk::CHAIN_DETAIL
+        }
+        .to_owned(),
+    );
+    Chain {
+        banner: banner.map(str::to_owned),
+        views: Choices {
+            group: Group::Tab,
+            choices: ChainLook::ALL
+                .iter()
+                .map(|&mode| Choice {
+                    label: mode.name().to_owned(),
+                    chosen: mode == s.mode,
+                })
+                .collect(),
+        },
+        expiries: Choices {
+            group: Group::Expiry,
+            choices: expiries
+                .iter()
+                .enumerate()
+                .map(|(i, e)| Choice {
+                    label: chain_view::expiry_text(*e),
+                    chosen: i == shown_expiry,
+                })
+                .collect(),
+        },
+        flags: vec![
+            FlagButton {
+                flag: Flag::Greeks,
+                label: desk::GREEKS.to_owned(),
+                on: s.greeks,
+            },
+            FlagButton {
+                flag: Flag::OiUnit,
+                label: s.oi_unit.name().to_owned(),
+                on: false,
+            },
+            FlagButton {
+                flag: Flag::ClickSells,
+                label: if s.click_sells {
+                    desk::CLICK_ADDS_SELL
+                } else {
+                    desk::CLICK_ADDS_BUY
+                }
+                .to_owned(),
+                on: false,
+            },
+        ],
+        strikes: Stepper {
+            dial: Dial::Strikes,
+            label: String::new(),
+            value: format!(
+                "{} {}",
+                en_in::number(Decimal::from(s.each_side), 0),
+                desk::STRIKES_EACH_SIDE
+            ),
+            down: s.each_side > MIN_EACH_SIDE,
+            up: s.each_side < MAX_EACH_SIDE,
+            names: Some((
+                desk::FEWER_STRIKES.to_owned(),
+                desk::MORE_STRIKES.to_owned(),
+            )),
+        },
+        figures: vec![
+            Figure::new(desk::SYNTHETIC_FUTURE, view.forward_text()),
+            Figure::new(desk::ATM_IV, atm_iv),
+        ],
+        body: match s.mode {
+            ChainLook::Table => ChainBody::Table(screen_table(view, s)),
+            ChainLook::Smile => smile(view),
+            ChainLook::Heatmap => ChainBody::Heatmap(heatmap(view)),
+        },
+        notes,
+    }
+}
+
+/// The settings after `action`, or `None` when it changes none.
+#[must_use]
+pub fn acted(s: ChainSettings, action: &Action) -> Option<ChainSettings> {
+    Some(match *action {
+        Action::Choose {
+            group: Group::Tab,
+            index,
+        } => ChainSettings {
+            mode: *ChainLook::ALL.get(index)?,
+            ..s
+        },
+        Action::Choose {
+            group: Group::Expiry,
+            index,
+        } => ChainSettings { expiry: index, ..s },
+        Action::Flip { flag: Flag::Greeks } => ChainSettings {
+            greeks: !s.greeks,
+            ..s
+        },
+        Action::Flip { flag: Flag::OiUnit } => ChainSettings {
+            oi_unit: s.oi_unit.other(),
+            ..s
+        },
+        Action::Flip {
+            flag: Flag::ClickSells,
+        } => ChainSettings {
+            click_sells: !s.click_sells,
+            ..s
+        },
+        Action::Nudge {
+            dial: Dial::Strikes,
+            by,
+        } => ChainSettings {
+            each_side: if by < 0 {
+                s.each_side.saturating_sub(1).max(MIN_EACH_SIDE)
+            } else {
+                (s.each_side + 1).min(MAX_EACH_SIDE)
+            },
+            ..s
+        },
+        _ => return None,
+    })
 }
 
 /// The option-chain panel.
@@ -226,7 +364,7 @@ pub struct ChainPanel {
     shown: bool,
     /// The strikes whose Greeks the live prices are asked for.
     streamed: BTreeSet<u32>,
-    screen: Option<Screen>,
+    mount: Option<Mount>,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
 }
@@ -259,7 +397,7 @@ impl ChainPanel {
             view: ChainView::empty(crate::top_bar::now()),
             shown: false,
             streamed: BTreeSet::new(),
-            screen: None,
+            mount: None,
             focus: cx.focus_handle(),
             _subs: vec![
                 on_tick,
@@ -333,6 +471,7 @@ impl ChainPanel {
         self.settings = settings;
         self.rebuild(cx);
         self.h.save.update(cx, |_, cx| cx.notify());
+        cx.notify();
     }
 
     /// Adds the `kind` option at `strike` to the basket.
@@ -370,366 +509,14 @@ impl ChainPanel {
             cx.notify();
         }
     }
-
-    fn controls(&self, cx: &mut Context<'_, Self>) -> Div {
-        let s = self.settings;
-        let modes = h_flex()
-            .gap_1()
-            .children(ChainLook::ALL.iter().map(|&mode| {
-                let chosen = mode == s.mode;
-                Button::new(("chain-mode", mode as usize))
-                    .xsmall()
-                    .when(chosen, |b| b.primary())
-                    .when(!chosen, |b| b.ghost())
-                    .selected(chosen)
-                    .label(mode.name())
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.change(ChainSettings { mode, ..s }, cx);
-                    }))
-            }));
-        let shown_expiry = s.expiry.min(self.expiries.len().saturating_sub(1));
-        let expiries = h_flex()
-            .gap_1()
-            .children(self.expiries.iter().enumerate().map(|(i, e)| {
-                let chosen = i == shown_expiry;
-                Button::new(("chain-expiry", i))
-                    .xsmall()
-                    .when(chosen, |b| b.primary())
-                    .when(!chosen, |b| b.ghost())
-                    .selected(chosen)
-                    .label(chain_view::expiry_text(*e))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.change(ChainSettings { expiry: i, ..s }, cx);
-                    }))
-            }));
-        let fewer = s.each_side.saturating_sub(1).max(MIN_EACH_SIDE);
-        let more = (s.each_side + 1).min(MAX_EACH_SIDE);
-        h_flex()
-            .flex_none()
-            .flex_wrap()
-            .gap_x_3()
-            .gap_y_1()
-            .px_2()
-            .py_1()
-            .items_center()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(modes)
-            .child(expiries)
-            .child(
-                Button::new("chain-greeks")
-                    .xsmall()
-                    .outline()
-                    .selected(s.greeks)
-                    .label(desk::GREEKS)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        let greeks = !s.greeks;
-                        this.change(ChainSettings { greeks, ..s }, cx);
-                    })),
-            )
-            .child(
-                Button::new("chain-oi-unit")
-                    .xsmall()
-                    .outline()
-                    .label(s.oi_unit.name())
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        let oi_unit = s.oi_unit.other();
-                        this.change(ChainSettings { oi_unit, ..s }, cx);
-                    })),
-            )
-            .child(
-                Button::new("chain-click")
-                    .xsmall()
-                    .outline()
-                    .label(if s.click_sells {
-                        desk::CLICK_ADDS_SELL
-                    } else {
-                        desk::CLICK_ADDS_BUY
-                    })
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        let click_sells = !s.click_sells;
-                        this.change(ChainSettings { click_sells, ..s }, cx);
-                    })),
-            )
-            .child(
-                h_flex()
-                    .gap_1()
-                    .items_center()
-                    .child(
-                        Button::new("chain-fewer")
-                            .xsmall()
-                            .ghost()
-                            .label("−")
-                            .tooltip(desk::FEWER_STRIKES)
-                            .disabled(s.each_side <= MIN_EACH_SIDE)
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.change(
-                                    ChainSettings {
-                                        each_side: fewer,
-                                        ..s
-                                    },
-                                    cx,
-                                );
-                            })),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_family(numbers_family(cx))
-                            .child(format!(
-                                "{} {}",
-                                en_in::number(Decimal::from(s.each_side), 0),
-                                desk::STRIKES_EACH_SIDE
-                            )),
-                    )
-                    .child(
-                        Button::new("chain-more")
-                            .xsmall()
-                            .ghost()
-                            .label("+")
-                            .tooltip(desk::MORE_STRIKES)
-                            .disabled(s.each_side >= MAX_EACH_SIDE)
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.change(
-                                    ChainSettings {
-                                        each_side: more,
-                                        ..s
-                                    },
-                                    cx,
-                                );
-                            })),
-                    ),
-            )
-    }
-
-    /// The desk's colours for the NSH screen.
-    fn screen_tokens(&self, cx: &mut Context<'_, Self>) -> Tokens {
-        crate::nsh_look::tokens(self.h.appearance.read(cx), None, cx)
-    }
-
-    /// The NSH option-chain screen, started the first time it is shown.
-    fn screen(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> Entity<AppView> {
-        if let Some(screen) = &self.screen {
-            return screen.view.clone();
-        }
-        let options = AppOptions {
-            inline_root: true,
-            app_id: SCREEN_APP_ID.to_owned(),
-            title: glossary::OPTION_CHAIN.to_owned(),
-            ..AppOptions::default()
-        };
-        let view = cx.new(|cx| AppView::new(options, window, cx));
-        let (tx, rx) = async_channel::unbounded::<Pick>();
-        // On the engine thread: hand the press to the panel.
-        view.read(cx).host().handle(PICK_POST, move |call| {
-            match serde_json::from_value::<Pick>(call.data().clone()) {
-                Ok(pick) => {
-                    let _ = tx.try_send(pick);
-                }
-                Err(e) => log::warn!("{PICK_POST}: {e}"),
-            }
-        });
-        view.read(cx).load(NshApp::Rust(chain_screen::root()));
-        let picks = cx.spawn_in(window, async move |this, cx| {
-            while let Ok(pick) = rx.recv().await {
-                if this
-                    .update_in(cx, |this, window, cx| this.pick(pick, window, cx))
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        });
-        self.screen = Some(Screen {
-            view: view.clone(),
-            sent: None,
-            strikes: Vec::new(),
-            theme: String::new(),
-            _picks: picks,
-        });
-        view
-    }
-
-    /// A press on a price in the NSH screen: that option goes to the
-    /// basket, as a click did in the table it replaced.
-    fn pick(&mut self, pick: Pick, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let Some(strike) = self
-            .screen
-            .as_ref()
-            .and_then(|s| s.strikes.get(pick.row).copied())
-        else {
-            return;
-        };
-        let kind = match pick.side {
-            OptionSide::Call => OptionKind::Call,
-            OptionSide::Put => OptionKind::Put,
-        };
-        self.add_leg(kind, strike, window, cx);
-    }
-
-    /// The table look: the NSH screen, sent the chain and the desk's
-    /// colours whenever either changes.
-    fn table(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> AnyElement {
-        let view = self.screen(window, cx);
-        let (table, strikes) = screen_table(&self.view, &self.settings);
-        let theme = theme_json(&self.screen_tokens(cx));
-        if let Some(screen) = self.screen.as_mut() {
-            if screen.theme != theme {
-                if let Err(e) = view.update(cx, |v, cx| v.set_theme_json(&theme, cx)) {
-                    log::warn!("chain screen theme: {e}");
-                }
-                screen.theme = theme;
-            }
-            if screen.sent.as_ref() != Some(&table) {
-                match serde_json::to_value(&table) {
-                    Ok(data) => {
-                        if let Err(e) = view.read(cx).host().send(CHAIN_EVENT, data) {
-                            log::warn!("{CHAIN_EVENT}: {e}");
-                        }
-                    }
-                    Err(e) => log::warn!("{CHAIN_EVENT}: {e}"),
-                }
-                screen.sent = Some(table);
-                screen.strikes = strikes;
-            }
-        }
-        div()
-            .id("chain-table")
-            .flex_1()
-            .min_h_0()
-            .child(view)
-            .into_any_element()
-    }
-
-    fn smile(&self, cx: &App) -> AnyElement {
-        let look = *self.h.appearance.read(cx);
-        let colours = look.chart_colours();
-        let (strikes, calls, puts) = chain_view::smile(&self.view);
-        let slots = strikes.len().max(2);
-        let mut marks = Vec::new();
-        if let Some(at) = self.view.forward.and_then(|f| slot_of(&strikes, f)) {
-            marks.push(Mark {
-                at,
-                colour: colours.ink,
-                label: format!("{} {}", desk::SYNTHETIC_FUTURE, self.view.forward_text()),
-                right: false,
-            });
-        }
-        let every = (strikes.len() / 6).max(1);
-        #[allow(clippy::cast_precision_loss)]
-        let labels = strikes
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| i % every == 0)
-            .map(|(i, s)| (i as f64, en_in::number(decimal(*s), 0)))
-            .collect();
-        v_flex()
-            .flex_1()
-            .min_h_0()
-            .p_2()
-            .gap_1()
-            .child(
-                h_flex()
-                    .gap_3()
-                    .text_xs()
-                    .child(div().text_color(colours.down).child(desk::CALL_IV))
-                    .child(div().text_color(colours.up).child(desk::PUT_IV)),
-            )
-            .child(
-                div().flex_1().min_h_0().child(
-                    Plot::new(
-                        "chain-smile",
-                        Body::Lines(vec![
-                            Line::new(calls, colours.down).dots(),
-                            Line::new(puts, colours.up).dots(),
-                        ]),
-                        slots,
-                        Rc::new(|v| en_in::percent(decimal(v), 1)),
-                        colours,
-                    )
-                    .x_labels(labels)
-                    .upright(marks)
-                    .min_span(1.0)
-                    .text_scale(look.text_scale()),
-                ),
-            )
-            .into_any_element()
-    }
-
-    fn heatmap(&self, cx: &App) -> AnyElement {
-        let theme = cx.theme().clone();
-        let numbers = numbers_family(cx);
-        let heat = chain_view::heatmap(&self.view);
-        let header = h_flex()
-            .py_1()
-            .text_xs()
-            .text_color(theme.muted_foreground)
-            .border_b_1()
-            .border_color(theme.border)
-            .child(div().w(px(STRIKE_W)).flex_none().child(glossary::STRIKE))
-            .children(HEAT_COLUMNS.iter().map(|(kind, greek)| {
-                div()
-                    .w(px(COL_W))
-                    .flex_none()
-                    .px_1()
-                    .text_right()
-                    .child(format!("{} {}", option_kind(*kind), greek.name()))
-            }));
-        let mut grid = v_flex().child(header);
-        for (row, cells) in self.view.rows.iter().zip(&heat) {
-            grid = grid.child(
-                h_flex()
-                    .text_sm()
-                    .font_family(numbers.clone())
-                    .child(
-                        div()
-                            .w(px(STRIKE_W))
-                            .flex_none()
-                            .when(row.atm, |d| {
-                                d.text_color(theme.primary).font_weight(FontWeight::BOLD)
-                            })
-                            .child(row.strike_text()),
-                    )
-                    .children(cells.iter().zip(HEAT_COLUMNS).map(|(h, (_, greek))| {
-                        div()
-                            .w(px(COL_W))
-                            .flex_none()
-                            .px_1()
-                            .py_0p5()
-                            .text_right()
-                            .when(h.value.is_some(), |d| {
-                                #[allow(clippy::cast_possible_truncation)]
-                                let alpha = (0.08 + 0.62 * h.shade) as f32;
-                                d.bg(theme.primary.opacity(alpha))
-                            })
-                            .child(
-                                h.value
-                                    .map_or_else(|| desk::NO_VALUE.to_owned(), |v| greek.text(v)),
-                            )
-                    })),
-            );
-        }
-        v_flex()
-            .flex_1()
-            .min_h_0()
-            .child(
-                div()
-                    .id("chain-heatmap")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_scroll()
-                    .p_2()
-                    .child(grid),
-            )
-            .child(super::foot_note(desk::HEATMAP_SHADING, cx))
-            .into_any_element()
-    }
 }
 
 impl EventEmitter<PanelEvent> for ChainPanel {}
 impl Focusable for ChainPanel {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.mount
+            .as_ref()
+            .map_or_else(|| self.focus.clone(), |m| m.focus_handle(cx))
     }
 }
 impl BasePanel for ChainPanel {
@@ -766,84 +553,75 @@ impl Panel for ChainPanel {
         })
     }
 }
-impl ChainPanel {
-    fn render_market(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) -> impl IntoElement {
-        let atm_iv = self.view.atm_iv().map_or_else(
-            || desk::NO_IV.to_owned(),
-            |v| chain_view::iv_text(Iv::Value(v)),
-        );
-        let figures = h_flex()
-            .flex_none()
-            .flex_wrap()
-            .gap_x_4()
-            .gap_y_1()
-            .px_2()
-            .py_1()
-            .child(super::figure(
-                desk::SYNTHETIC_FUTURE,
-                self.view.forward_text(),
-                None,
-                cx,
-            ))
-            .child(super::figure(desk::ATM_IV, atm_iv, None, cx));
-        let body = match self.settings.mode {
-            ChainLook::Table => self.table(window, cx),
-            ChainLook::Smile => self.smile(cx),
-            ChainLook::Heatmap => self.heatmap(cx),
-        };
-        v_flex()
-            .size_full()
-            .child(self.controls(cx))
-            .child(figures)
-            .child(body)
-            .when(!self.view.tradable, |d| {
-                d.child(super::foot_note(desk::LATER_EXPIRY_NOTE, cx))
-            })
-            .child(super::foot_note(
-                if self.h.market.read(cx).feed.is_some() {
-                    desk::CHAIN_DETAIL
-                } else {
-                    desk::CHAIN_LIVE_DETAIL
-                },
-                cx,
-            ))
+impl ScreenPanel for ChainPanel {
+    fn screen(&self, cx: &App) -> Screen {
+        if !self.shown {
+            return super::payoff::no_market_data();
+        }
+        let banner = self
+            .h
+            .practice
+            .read(cx)
+            .in_practice()
+            .then_some(practice::BANNER);
+        let live = self.h.market.read(cx).feed.is_none();
+        Screen::Chain(Box::new(screen(
+            &self.view,
+            &self.settings,
+            &self.expiries,
+            banner,
+            live,
+        )))
+    }
+
+    fn act(&mut self, action: Action, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if let Action::Pick { row, side } = action {
+            // The row as the view holds it now: the screen is sent each
+            // view as it changes.
+            if let Some(strike) = self.view.rows.get(row).map(|r| r.strike) {
+                let kind = match side {
+                    OptionSide::Call => OptionKind::Call,
+                    OptionSide::Put => OptionKind::Put,
+                };
+                self.add_leg(kind, strike, window, cx);
+            }
+            return;
+        }
+        if let Some(next) = acted(self.settings, &action) {
+            self.change(next, cx);
+        }
     }
 }
 
 impl Render for ChainPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        if !self.shown {
-            return super::empty_state(desk::NO_MARKET_DATA, desk::NO_MARKET_DATA_DETAIL, cx)
-                .into_any_element();
-        }
-        let practice = self.h.practice.read(cx).in_practice();
-        if practice {
-            return v_flex()
-                .size_full()
-                .child(crate::practice_view::banner(
-                    flinttrade_view::words::practice::BANNER,
-                    cx,
-                ))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .child(self.render_market(window, cx)),
-                )
-                .into_any_element();
-        }
-        self.render_market(window, cx).into_any_element()
+        let mut mount = self.mount.take();
+        let appearance = self.h.appearance.clone();
+        let shown = screen_host::mounted(
+            self,
+            &mut mount,
+            &appearance,
+            glossary::OPTION_CHAIN,
+            window,
+            cx,
+        );
+        self.mount = mount;
+        shown
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use flinttrade_screens::tracking::plot::Plot;
     use time::{Date, Month, Time};
+
+    fn feed() -> crate::feed::Feed {
+        crate::feed::Feed::test_market(
+            5,
+            Date::from_calendar_date(2026, Month::December, 14).expect("date"),
+        )
+    }
 
     #[::core::prelude::v1::test]
     fn the_title_names_the_expiry() {
@@ -858,36 +636,18 @@ mod tests {
     }
 
     #[::core::prelude::v1::test]
-    fn the_table_mirrors_its_columns_and_shows_greeks_on_request() {
-        let plain = columns(false);
-        assert_eq!(plain.first(), Some(&Column::Ltp));
-        assert!(!plain.iter().any(|c| matches!(c, Column::Greek(_))));
-        let greeks = columns(true);
-        assert_eq!(greeks.len(), plain.len() + 4);
-        let headings: Vec<&str> = greeks.iter().map(|c| heading(*c)).collect();
-        assert!(headings.contains(&"Gamma") && headings.contains(&"Intrinsic"));
-    }
-
-    #[::core::prelude::v1::test]
-    fn the_screen_gets_every_strike_and_figure_the_table_showed() {
-        let feed = crate::feed::Feed::test_market(
-            5,
-            Date::from_calendar_date(2026, Month::December, 14).expect("date"),
-        );
+    fn the_table_gets_every_strike_and_figure() {
+        let feed = feed();
         let view = chain_view::build(&feed, feed.expiry, 3);
         let settings = ChainSettings {
             greeks: true,
             ..ChainSettings::default()
         };
-        let (table, strikes) = screen_table(&view, &settings);
-        let cols = columns(true);
+        let table = screen_table(&view, &settings);
+        let cols = chain_view::columns(true);
         assert_eq!(table.columns.len(), cols.len());
-        assert_eq!(table.columns[table.price_column], heading(Column::Ltp));
+        assert_eq!(table.columns[table.price_column], Column::Ltp.heading());
         assert_eq!(table.rows.len(), view.rows.len());
-        assert_eq!(
-            strikes,
-            view.rows.iter().map(|r| r.strike).collect::<Vec<_>>()
-        );
         assert_eq!(table.rows.iter().filter(|r| r.atm).count(), 1);
         for (row, shown) in view.rows.iter().zip(&table.rows) {
             assert_eq!(shown.strike, row.strike_text());
@@ -901,11 +661,154 @@ mod tests {
                     side.cells[table.price_column].text,
                     row.side(kind).ltp_text()
                 );
+                // Only the change on the day is coloured, by its sign.
+                let change = cols.iter().position(|c| *c == Column::Change).unwrap();
+                let want = match row.side(kind).change_pct {
+                    Some(c) if c.is_sign_negative() => Tone::Down,
+                    Some(_) => Tone::Up,
+                    None => Tone::Plain,
+                };
+                assert_eq!(side.cells[change].tone, want);
+                assert_eq!(side.cells[table.price_column].tone, Tone::Plain);
             }
         }
-        // The event carries it as JSON.
-        let json = serde_json::to_value(&table).expect("to json");
-        let back: ChainTable = serde_json::from_value(json).expect("from json");
-        assert_eq!(back, table);
+    }
+
+    #[::core::prelude::v1::test]
+    fn each_view_has_its_body_and_the_forward_moves_apart_on_the_smile() {
+        let feed = feed();
+        let view = chain_view::build(&feed, feed.expiry, 5);
+        let expiries = feed.expiries();
+        for mode in ChainLook::ALL {
+            let settings = ChainSettings {
+                mode,
+                ..ChainSettings::default()
+            };
+            let chain = screen(&view, &settings, &expiries, None, false);
+            assert_eq!(
+                chain.views.choices.iter().position(|c| c.chosen),
+                ChainLook::ALL.iter().position(|m| *m == mode)
+            );
+            assert_eq!(chain.expiries.choices.len(), expiries.len());
+            assert_eq!(chain.expiries.group, Group::Expiry);
+            assert_eq!(chain.banner, None);
+            assert_eq!(
+                chain.notes.last().map(String::as_str),
+                Some(desk::CHAIN_DETAIL)
+            );
+            match (mode, &chain.body) {
+                (ChainLook::Table, ChainBody::Table(t)) => {
+                    assert_eq!(t.rows.len(), view.rows.len());
+                }
+                (ChainLook::Smile, ChainBody::Smile { key, chart }) => {
+                    assert_eq!(key.len(), 2);
+                    let Chart::Plot(p) = chart else {
+                        panic!("a plot")
+                    };
+                    let p: &Plot = p;
+                    assert_eq!(p.slots, view.rows.len());
+                    assert_eq!(p.lines.len(), 2);
+                    assert!(p.lines.iter().all(|l| l.dots));
+                    // The forward is the live mark, nothing else is.
+                    assert!(p.upright.is_empty());
+                    assert_eq!(p.live.len(), 1);
+                    assert!(p.live[0].label.starts_with(desk::SYNTHETIC_FUTURE));
+                    assert!(p.left.as_ref().is_some_and(|a| a.hi - a.lo >= 1.0));
+                }
+                (ChainLook::Heatmap, ChainBody::Heatmap(h)) => {
+                    assert_eq!(h.columns.len(), HEAT_COLUMNS.len());
+                    assert_eq!(h.rows.len(), view.rows.len());
+                    assert!(h.rows.iter().all(|r| r.cells.len() == HEAT_COLUMNS.len()));
+                    assert!(
+                        h.rows
+                            .iter()
+                            .flat_map(|r| &r.cells)
+                            .all(|c| c.shade.is_none_or(|s| (0.0..=1.0).contains(&s)))
+                    );
+                    assert_eq!(chain.notes[0], desk::HEATMAP_SHADING);
+                }
+                (mode, body) => panic!("{mode:?}: {body:?}"),
+            }
+        }
+        // A later expiry says it cannot be traded; Practice shows its
+        // banner; the live prices say where they come from.
+        let later = chain_view::build(&feed, expiries[1], 5);
+        let chain = screen(
+            &later,
+            &ChainSettings {
+                expiry: 1,
+                ..ChainSettings::default()
+            },
+            &expiries,
+            Some(practice::BANNER),
+            true,
+        );
+        assert!(chain.notes.contains(&desk::LATER_EXPIRY_NOTE.to_owned()));
+        assert_eq!(
+            chain.notes.last().map(String::as_str),
+            Some(desk::CHAIN_LIVE_DETAIL)
+        );
+        assert_eq!(chain.banner.as_deref(), Some(practice::BANNER));
+        assert_eq!(
+            chain.expiries.choices.iter().position(|c| c.chosen),
+            Some(1)
+        );
+    }
+
+    #[::core::prelude::v1::test]
+    fn presses_change_the_settings_and_stay_in_range() {
+        let s = ChainSettings::default();
+        let choose = |group, index| Action::Choose { group, index };
+        assert_eq!(
+            acted(s, &choose(Group::Tab, 2)).map(|s| s.mode),
+            Some(ChainLook::Heatmap)
+        );
+        assert_eq!(acted(s, &choose(Group::Tab, 9)), None);
+        assert_eq!(
+            acted(s, &choose(Group::Expiry, 1)).map(|s| s.expiry),
+            Some(1)
+        );
+        assert_eq!(
+            acted(s, &Action::Flip { flag: Flag::Greeks }).map(|s| s.greeks),
+            Some(true)
+        );
+        assert_eq!(
+            acted(s, &Action::Flip { flag: Flag::OiUnit }).map(|s| s.oi_unit),
+            Some(s.oi_unit.other())
+        );
+        assert_eq!(
+            acted(
+                s,
+                &Action::Flip {
+                    flag: Flag::ClickSells
+                }
+            )
+            .map(|s| s.click_side()),
+            Some(flinttrade_core::codes::Side::Sell)
+        );
+        let nudge = |each_side, by| {
+            acted(
+                ChainSettings { each_side, ..s },
+                &Action::Nudge {
+                    dial: Dial::Strikes,
+                    by,
+                },
+            )
+            .map(|s| s.each_side)
+        };
+        assert_eq!(nudge(MIN_EACH_SIDE, -1), Some(MIN_EACH_SIDE));
+        assert_eq!(nudge(MAX_EACH_SIDE, 1), Some(MAX_EACH_SIDE));
+        assert_eq!(nudge(5, 1), Some(6));
+        // A pick is the panel's, never a setting.
+        assert_eq!(
+            acted(
+                s,
+                &Action::Pick {
+                    row: 0,
+                    side: OptionSide::Call
+                }
+            ),
+            None
+        );
     }
 }

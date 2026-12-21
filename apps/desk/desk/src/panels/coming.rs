@@ -3,18 +3,21 @@
 //! widget appears there once it is built: a layout saved with a
 //! placeholder for a widget built since opens the widget itself. Every
 //! widget is built now, so the placeholder only stands in for a widget
-//! name this desk does not know.
+//! name this desk does not know. Its screen is NSH's
+//! ([`crate::screen_host`]), a page ([`page`]) with nothing to press.
 
+use flinttrade_screens::tracking::{Action, Screen, Tone, page::Page};
 use flinttrade_view::{theme::LinkColour, words::desk};
-use gpui_kit::component::{
-    ActiveTheme as _,
-    dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState},
-    v_flex,
-};
+use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
 use gpui_kit::*;
 use serde_json::Value;
 
-use crate::{look::Appearance, widgets::WidgetKind};
+use crate::{
+    look::Appearance,
+    page::Builder,
+    screen_host::{self, Mount, ScreenPanel},
+    widgets::WidgetKind,
+};
 
 /// The widget a placeholder stands for, from its saved state, built or
 /// not.
@@ -36,6 +39,7 @@ pub struct ComingPanel {
     saved: Value,
     link: LinkColour,
     appearance: Entity<Appearance>,
+    mount: Option<Mount>,
     focus: FocusHandle,
 }
 
@@ -52,6 +56,7 @@ impl ComingPanel {
             saved: saved.cloned().unwrap_or(Value::Null),
             link: super::saved_link(saved, default_link),
             appearance,
+            mount: None,
             focus: cx.focus_handle(),
         }
     }
@@ -63,8 +68,10 @@ impl ComingPanel {
 
 impl EventEmitter<PanelEvent> for ComingPanel {}
 impl Focusable for ComingPanel {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.mount
+            .as_ref()
+            .map_or_else(|| self.focus.clone(), |m| m.focus_handle(cx))
     }
 }
 impl BasePanel for ComingPanel {
@@ -86,33 +93,33 @@ impl Panel for ComingPanel {
         Some(self.name().into())
     }
 }
+/// The placeholder's page: the widget's name, that it is not built, and
+/// that the layout keeps it.
+#[must_use]
+pub fn page(name: &str) -> Page {
+    let mut b = Builder::widget();
+    b.empty("name", name, desk::COMING_DETAIL)
+        .small("coming", desk::COMING_IN_PHASE_7, Tone::Warn);
+    b.finish()
+}
+
+impl ScreenPanel for ComingPanel {
+    fn screen(&self, _: &App) -> Screen {
+        Screen::Page(Box::new(page(self.name())))
+    }
+
+    /// Nothing on it presses.
+    fn act(&mut self, _: Action, _: &mut Window, _: &mut Context<'_, Self>) {}
+}
+
 impl Render for ComingPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        v_flex()
-            .size_full()
-            .items_center()
-            .justify_center()
-            .gap_1()
-            .p_4()
-            .child(
-                div()
-                    .text_base()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(self.name()),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(theme.warning)
-                    .child(desk::COMING_IN_PHASE_7),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(desk::COMING_DETAIL),
-            )
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let mut mount = self.mount.take();
+        let appearance = self.appearance.clone();
+        let name = self.name();
+        let shown = screen_host::mounted(self, &mut mount, &appearance, name, window, cx);
+        self.mount = mount;
+        shown
     }
 }
 
@@ -156,5 +163,22 @@ mod tests {
         assert_eq!(saved_widget(Some(&json!({ "widget": "radar" }))), None);
         assert_eq!(saved_widget(Some(&Value::Null)), None);
         assert_eq!(saved_widget(None), None);
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_placeholder_names_its_widget_and_says_it_is_not_built() {
+        use flinttrade_screens::tracking::page::Part;
+        let shown = page(desk::COMING_IN_PHASE_7);
+        assert!(matches!(
+            &shown.blocks[0].part,
+            Part::Empty { detail, .. } if detail == desk::COMING_DETAIL
+        ));
+        assert!(matches!(
+            &shown.blocks[1].part,
+            Part::Text {
+                tone: Tone::Warn,
+                ..
+            }
+        ));
     }
 }

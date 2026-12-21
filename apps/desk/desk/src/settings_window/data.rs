@@ -22,23 +22,24 @@
 //! (signed out, engine not running) the section says so and shows no
 //! figure at all; it never makes one up.
 
+use flinttrade_screens::tracking::{
+    Tone as PageTone,
+    board::{Cell, Table},
+    page::Look,
+};
 use flinttrade_view::data::{Data, DatasetRow, StoreRow, TickCapture};
 use flinttrade_view::en_in;
 use flinttrade_view::system::{Line, Tone};
 use flinttrade_view::words::data as w;
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
-};
-use gpui_kit::{prelude::FluentBuilder as _, *};
+use gpui_kit::*;
 
-use super::{SettingsView, engine_part, field, note};
+use super::{SettingsView, engine_part, later, press};
 use crate::engine::{
     LinkState, POLL, Reader,
     client::{DataSnapshot, LinkError, Part},
     now_ist,
 };
+use crate::page::{Builder, button, column, note, noted, state_tone};
 use crate::settings_panel::Section;
 
 /// What the section last read, and its reading loop.
@@ -157,389 +158,246 @@ impl SettingsView {
 
     /// The engine's half of the Data section: what it keeps, read only, or
     /// why there is nothing to show.
-    pub(super) fn data_section(&mut self, cx: &mut Context<'_, Self>) -> AnyElement {
+    pub(super) fn data_page(&self, b: &mut Builder, cx: &App) {
         let link = self.engine_link(cx);
         let state = link.read(cx).state();
-        let reader = link.read(cx).reader();
-        let Some(reader) = reader else {
-            return self.data_empty(state, cx);
+        let Some(reader) = link.read(cx).reader() else {
+            signed_out(b, state);
+            engine_part(b, Section::Data);
+            return;
         };
         let snapshot = self
             .data
             .read
             .as_ref()
             .filter(|(g, _)| *g == reader.generation)
-            .map(|(_, s)| s.clone());
-        let reading = self.data.reading.is_some();
-        let theme = cx.theme().clone();
-        let mut actions = h_flex().gap_2().items_center().child(
-            Button::new("data-refresh")
-                .small()
-                .outline()
-                .label(w::REFRESH)
-                .disabled(reading)
-                .on_click(cx.listener(|this, _, _, cx| this.read_data(cx))),
-        );
-        if let Some(snapshot) = &snapshot {
-            actions = actions.child(
-                div()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(w::read_at(&en_in::clock(snapshot.read_at))),
-            );
+            .map(|(_, s)| s);
+        let mut actions = vec![button(
+            press::DATA_REFRESH,
+            w::REFRESH,
+            Look::Outline,
+            self.data.reading.is_some(),
+        )];
+        if let Some(snapshot) = snapshot {
+            actions.push(note(
+                w::read_at(&en_in::clock(snapshot.read_at)),
+                PageTone::Muted,
+            ));
         }
-        let mut body = v_flex()
-            .id("engine-data")
-            .gap_4()
-            .child(note(w::READ_ONLY_NOTE, cx))
-            .child(actions);
+        b.quiet("data-read-only", w::READ_ONLY_NOTE)
+            .controls("data-actions", actions);
         if self.data.unreadable {
-            body = body.child(warning(w::UNREADABLE, cx));
+            b.warning("data-unreadable", w::UNREADABLE);
         }
-        match &snapshot {
-            Some(snapshot) => body = body.children(snapshot_parts(snapshot, cx)),
-            None => body = body.child(note(w::READING, cx)),
+        match snapshot {
+            Some(snapshot) => snapshot_parts(b, snapshot),
+            None => {
+                b.quiet("data-reading", w::READING);
+            }
         }
-        body.child(later(cx)).into_any_element()
+        later(
+            b,
+            "data-later",
+            w::LATER_HEADING,
+            w::LATER_DETAIL,
+            &[
+                w::LATER_FOLDERS,
+                w::LATER_LEASES,
+                w::LATER_DOWNLOAD_LIST,
+                w::LATER_DOWNLOADS,
+                w::LATER_EXPIRED_CHAINS,
+                w::LATER_BACKUPS,
+            ],
+        );
     }
 
-    /// What shows when there is no session: why, the way to System, and
-    /// the settings the engine holds.
-    fn data_empty(&self, state: LinkState, cx: &mut Context<'_, Self>) -> AnyElement {
-        let (headline, detail) = match state {
-            LinkState::NotRunning => (w::NOT_RUNNING, w::NOT_RUNNING_DETAIL),
-            LinkState::SessionEnded => (w::SESSION_ENDED, w::SESSION_ENDED_DETAIL),
-            _ => (w::NEEDS_ENGINE, w::NEEDS_ENGINE_DETAIL),
-        };
-        v_flex()
-            .gap_4()
-            .child(
-                v_flex()
-                    .id("data-empty")
-                    .max_w(px(560.))
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_base()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(headline),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(detail),
-                    )
-                    .child(
-                        h_flex().pt_2().child(
-                            Button::new("data-open-system")
-                                .small()
-                                .primary()
-                                .label(w::OPEN_SYSTEM)
-                                .on_click(
-                                    cx.listener(|this, _, _, cx| this.show(Section::System, cx)),
-                                ),
-                        ),
-                    ),
-            )
-            .child(engine_part(Section::Data, cx))
-            .into_any_element()
+    /// Reads again now, unless a read is on its way.
+    pub(super) fn refresh_data(&mut self, cx: &mut Context<'_, Self>) {
+        if self.data.reading.is_none() {
+            self.read_data(cx);
+        }
     }
+}
+
+/// What shows when there is no session: why, and the way to System.
+fn signed_out(b: &mut Builder, state: LinkState) {
+    let (headline, detail) = match state {
+        LinkState::NotRunning => (w::NOT_RUNNING, w::NOT_RUNNING_DETAIL),
+        LinkState::SessionEnded => (w::SESSION_ENDED, w::SESSION_ENDED_DETAIL),
+        _ => (w::NEEDS_ENGINE, w::NEEDS_ENGINE_DETAIL),
+    };
+    b.heading("data-headline", headline, None)
+        .text("data-why", detail, PageTone::Muted)
+        .controls(
+            "data-open-system",
+            vec![button(
+                press::OPEN_SYSTEM,
+                w::OPEN_SYSTEM,
+                Look::Primary,
+                false,
+            )],
+        );
 }
 
 /// The figures, the storage, tick capture, the price store and the
 /// datasets, as read.
-fn snapshot_parts(snapshot: &DataSnapshot, cx: &App) -> Vec<AnyElement> {
+fn snapshot_parts(b: &mut Builder, snapshot: &DataSnapshot) {
     let model = Data {
         health: Some(&snapshot.health),
         ticks: snapshot.ticks.read(),
         store: snapshot.store.read(),
         datasets: snapshot.datasets.read(),
     };
-    let mut parts = Vec::new();
     let tiles = model.tiles();
     if !tiles.is_empty() {
-        parts.push(tile_grid(&tiles, cx).into_any_element());
+        b.tiles("data-tiles", &tiles);
+    }
+    b.heading("storage", w::STORAGE_HEADING, None)
+        .quiet("storage-detail", w::STORAGE_DETAIL)
+        .line_list("storage-lines", &model.storage());
+
+    b.heading("ticks", w::TICKS_HEADING, None)
+        .quiet("ticks-detail", w::TICKS_DETAIL);
+    match (&snapshot.ticks, model.tick_capture()) {
+        (Part::Read(_), Some(capture)) => tick_part(b, &capture),
+        (Part::NotAllowed, _) => {
+            b.quiet("ticks-refused", w::NOT_ALLOWED);
+        }
+        _ => {
+            b.quiet("ticks-closed", w::NOT_OPEN);
+        }
     }
 
-    let storage = v_flex()
-        .gap_1p5()
-        .child(note(w::STORAGE_DETAIL, cx))
-        .child(line_list("data-storage", &model.storage(), cx));
-    parts.push(field(w::STORAGE_HEADING, storage, cx).into_any_element());
-
-    let ticks = v_flex().gap_1p5().child(note(w::TICKS_DETAIL, cx)).child(
-        match (&snapshot.ticks, model.tick_capture()) {
-            (Part::Read(_), Some(capture)) => tick_part(&capture, cx).into_any_element(),
-            (Part::NotAllowed, _) => note(w::NOT_ALLOWED, cx).into_any_element(),
-            _ => note(w::NOT_OPEN, cx).into_any_element(),
-        },
-    );
-    parts.push(field(w::TICKS_HEADING, ticks, cx).into_any_element());
-
-    let store = v_flex()
-        .gap_1p5()
-        .child(note(w::STORE_DETAIL, cx))
-        .child(match &snapshot.store {
-            Part::Read(_) => {
-                let rows = model.store_rows();
-                if rows.is_empty() {
-                    note(w::STORE_EMPTY, cx).into_any_element()
-                } else {
-                    store_table(&rows, cx).into_any_element()
-                }
+    b.heading("store", w::STORE_HEADING, None)
+        .quiet("store-detail", w::STORE_DETAIL);
+    match &snapshot.store {
+        Part::Read(_) => {
+            let rows = model.store_rows();
+            if rows.is_empty() {
+                b.quiet("store-empty", w::STORE_EMPTY);
+            } else {
+                store_table(b, &rows);
             }
-            Part::NotAllowed => note(w::NOT_ALLOWED, cx).into_any_element(),
-            Part::NotOpen => note(w::NOT_OPEN, cx).into_any_element(),
-        });
-    parts.push(field(w::STORE_HEADING, store, cx).into_any_element());
+        }
+        Part::NotAllowed => {
+            b.quiet("store-refused", w::NOT_ALLOWED);
+        }
+        Part::NotOpen => {
+            b.quiet("store-closed", w::NOT_OPEN);
+        }
+    }
 
-    let datasets = v_flex()
-        .gap_1p5()
-        .child(note(w::DATASETS_DETAIL, cx))
-        .child(match &snapshot.datasets {
-            Part::Read(_) => {
-                let rows = model.dataset_rows();
-                v_flex()
-                    .gap_1p5()
-                    .when(model.no_histories(), |this| {
-                        this.child(note(w::NO_HISTORIES, cx))
-                    })
-                    .when(!rows.is_empty(), |this| this.child(dataset_list(&rows, cx)))
-                    .into_any_element()
+    b.heading("datasets", w::DATASETS_HEADING, None)
+        .quiet("datasets-detail", w::DATASETS_DETAIL);
+    match &snapshot.datasets {
+        Part::Read(_) => {
+            let rows = model.dataset_rows();
+            if model.no_histories() {
+                b.quiet("datasets-none", w::NO_HISTORIES);
             }
-            Part::NotAllowed => note(w::NOT_ALLOWED, cx).into_any_element(),
-            Part::NotOpen => note(w::NOT_OPEN, cx).into_any_element(),
-        });
-    parts.push(field(w::DATASETS_HEADING, datasets, cx).into_any_element());
-    parts
+            if !rows.is_empty() {
+                dataset_list(b, &rows);
+            }
+        }
+        Part::NotAllowed => {
+            b.quiet("datasets-refused", w::NOT_ALLOWED);
+        }
+        Part::NotOpen => {
+            b.quiet("datasets-closed", w::NOT_OPEN);
+        }
+    }
 }
 
 /// Tick capture: its state, why, its counts, the symbols and any fault.
-fn tick_part(capture: &TickCapture, cx: &App) -> impl IntoElement {
-    let theme = cx.theme().clone();
-    let symbols = if capture.symbols.is_empty() {
-        w::NO_SYMBOLS.to_owned()
-    } else {
-        capture.symbols.join(", ")
-    };
-    v_flex()
-        .gap_1p5()
-        .child(
-            div()
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(tone_colour(capture.tone, cx))
-                .child(capture.state),
-        )
-        .when_some(capture.detail, |this, detail| this.child(note(detail, cx)))
-        .when(!capture.counts.is_empty(), |this| {
-            this.child(line_list("data-ticks", &capture.counts, cx))
-                .child(
-                    h_flex()
-                        .py_1()
-                        .gap_3()
-                        .text_sm()
-                        .child(
-                            div()
-                                .w(px(240.))
-                                .flex_none()
-                                .text_color(theme.muted_foreground)
-                                .child(w::CAPTURED),
-                        )
-                        .child(div().flex_1().min_w_0().child(symbols)),
-                )
-        })
-        .when(!capture.faults.is_empty(), |this| {
-            this.children(capture.faults.iter().map(|&fault| warning(fault, cx)))
-                .child(note(w::FAULT_LOG, cx))
-        })
-}
-
-/// What stays in the terminal for now, listed so nobody looks for it here.
-fn later(cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
-    let items = [
-        w::LATER_FOLDERS,
-        w::LATER_LEASES,
-        w::LATER_DOWNLOAD_LIST,
-        w::LATER_DOWNLOADS,
-        w::LATER_EXPIRED_CHAINS,
-        w::LATER_BACKUPS,
-    ];
-    field(
-        w::LATER_HEADING,
-        v_flex().gap_1p5().child(note(w::LATER_DETAIL, cx)).child(
-            v_flex()
-                .id("data-later")
-                .children(items.into_iter().map(|item| {
-                    div()
-                        .py_1()
-                        .border_b_1()
-                        .border_color(theme.border)
-                        .text_sm()
-                        .child(item)
-                })),
-        ),
-        cx,
-    )
-}
-
-fn tone_colour(tone: Tone, cx: &App) -> Hsla {
-    let theme = cx.theme();
-    match tone {
-        Tone::Plain => theme.foreground,
-        Tone::Good => theme.success,
-        Tone::Warn => theme.warning,
-        Tone::Bad => theme.danger,
+fn tick_part(b: &mut Builder, capture: &TickCapture) {
+    b.text("ticks-state", capture.state, state_tone(capture.tone));
+    if let Some(detail) = capture.detail {
+        b.quiet("ticks-why", detail);
+    }
+    if !capture.counts.is_empty() {
+        let symbols = if capture.symbols.is_empty() {
+            w::NO_SYMBOLS.to_owned()
+        } else {
+            capture.symbols.join(", ")
+        };
+        let mut lines = capture.counts.clone();
+        lines.push(Line {
+            label: w::CAPTURED,
+            value: symbols,
+            detail: None,
+            tone: Tone::Plain,
+        });
+        b.line_list("ticks-counts", &lines);
+    }
+    if !capture.faults.is_empty() {
+        for (i, fault) in capture.faults.iter().enumerate() {
+            b.warning(&format!("ticks-fault-{i}"), *fault);
+        }
+        b.quiet("ticks-fault-log", w::FAULT_LOG);
     }
 }
 
-fn warning(text: &'static str, cx: &App) -> impl IntoElement {
-    div().text_xs().text_color(cx.theme().warning).child(text)
-}
-
-fn quiet(text: impl Into<SharedString>, cx: &App) -> Div {
-    div()
-        .text_xs()
-        .text_color(cx.theme().muted_foreground)
-        .child(text.into())
-}
-
-/// The figures over the lists.
-fn tile_grid(tiles: &[Line], cx: &App) -> impl IntoElement {
-    let theme = cx.theme().clone();
-    h_flex()
-        .id("data-tiles")
-        .flex_wrap()
-        .gap_2()
-        .children(tiles.iter().map(|tile| {
-            v_flex()
-                .w(px(170.))
-                .p_2()
-                .gap_0p5()
-                .rounded(theme.radius)
-                .border_1()
-                .border_color(theme.border)
-                .child(quiet(tile.label, cx))
-                .child(
-                    div()
-                        .text_base()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .font_family(theme.mono_font_family.clone())
-                        .text_color(tone_colour(tile.tone, cx))
-                        .child(tile.value.clone()),
-                )
-                .when_some(tile.detail.clone(), |this, detail| {
-                    this.child(quiet(detail, cx))
-                })
-        }))
-}
-
-/// Labelled figures, one a line, with a second line where there is one.
-fn line_list(id: &'static str, lines: &[Line], cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
-    v_flex().id(id).children(lines.iter().map(|line| {
-        h_flex()
-            .py_1()
-            .gap_3()
-            .items_start()
-            .border_b_1()
-            .border_color(theme.border)
-            .text_sm()
-            .child(
-                div()
-                    .w(px(240.))
-                    .flex_none()
-                    .text_color(theme.muted_foreground)
-                    .child(line.label),
-            )
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .text_color(tone_colour(line.tone, cx))
-                            .child(line.value.clone()),
-                    )
-                    .when_some(line.detail.clone(), |this, detail| {
-                        this.child(quiet(detail, cx))
-                    }),
-            )
-    }))
-}
-
 /// Bars kept, symbols and dates, by bar length.
-fn store_table(rows: &[StoreRow], cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
-    let cell = |text: String, width: f32| div().w(px(width)).flex_none().child(text);
-    let head = h_flex()
-        .py_1()
-        .border_b_1()
-        .border_color(theme.border)
-        .text_xs()
-        .text_color(theme.muted_foreground)
-        .child(cell(w::BAR_LENGTH.into(), 120.))
-        .child(cell(w::ROWS.into(), 120.))
-        .child(cell(w::SYMBOLS.into(), 90.))
-        .child(cell(w::SPAN.into(), 240.));
-    v_flex()
-        .id("data-store")
-        .child(head)
-        .children(rows.iter().map(|row| {
-            h_flex()
-                .py_1()
-                .border_b_1()
-                .border_color(theme.border)
-                .text_sm()
-                .child(cell(row.bars.clone(), 120.))
-                .child(cell(row.rows.clone(), 120.))
-                .child(cell(row.symbols.clone(), 90.))
-                .child(cell(row.span.clone(), 240.))
-        }))
+fn store_table(b: &mut Builder, rows: &[StoreRow]) {
+    b.table(
+        "store-rows",
+        Table {
+            columns: vec![
+                column(w::BAR_LENGTH, 120.0, false),
+                column(w::ROWS, 120.0, false),
+                column(w::SYMBOLS, 90.0, false),
+                column(w::SPAN, 240.0, true),
+            ],
+            rows: rows
+                .iter()
+                .map(|row| {
+                    vec![
+                        Cell::plain(row.bars.clone()),
+                        Cell::plain(row.rows.clone()),
+                        Cell::plain(row.symbols.clone()),
+                        Cell::plain(row.span.clone()),
+                    ]
+                })
+                .collect(),
+        },
+    );
 }
 
-/// One line per dataset: what it is, then its state and coverage.
-fn dataset_list(rows: &[DatasetRow], cx: &App) -> impl IntoElement {
-    let theme = cx.theme().clone();
-    v_flex()
-        .id("data-datasets")
-        .children(rows.iter().map(|row| {
-            h_flex()
-                .py_1p5()
-                .gap_3()
-                .items_start()
-                .border_b_1()
-                .border_color(theme.border)
-                .child(
-                    v_flex()
-                        .w(px(260.))
-                        .flex_none()
-                        .gap_0p5()
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .truncate()
-                                .child(row.title.clone()),
-                        )
-                        .child(quiet(row.detail.clone(), cx)),
-                )
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_0p5()
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(tone_colour(row.tone, cx))
-                                .child(row.state),
-                        )
-                        .when_some(row.coverage.clone(), |this, coverage| {
-                            this.child(quiet(coverage, cx))
-                        }),
-                )
-        }))
+/// One row per dataset: what it is, then its state and coverage.
+fn dataset_list(b: &mut Builder, rows: &[DatasetRow]) {
+    b.table(
+        "datasets-rows",
+        Table {
+            columns: vec![column("", 280.0, false), column("", 260.0, true)],
+            rows: rows
+                .iter()
+                .map(|row| {
+                    vec![
+                        noted(row.title.clone(), Some(row.detail.clone()), PageTone::Plain),
+                        noted(row.state, row.coverage.clone(), state_tone(row.tone)),
+                    ]
+                })
+                .collect(),
+        },
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flinttrade_screens::tracking::page::Part as Block;
+
+    #[::core::prelude::v1::test]
+    fn signed_out_offers_the_system_section_and_the_engine_settings() {
+        let mut b = Builder::window();
+        signed_out(&mut b, LinkState::SessionEnded);
+        engine_part(&mut b, Section::Data);
+        let page = b.finish();
+        assert!(matches!(
+            &page.blocks[0].part,
+            Block::Heading { text, .. } if text == w::SESSION_ENDED
+        ));
+        assert!(page.blocks.iter().any(|b| b.id == "data-open-system"));
+        assert!(page.blocks.iter().any(|b| b.id.starts_with("engine-")));
+    }
 }
