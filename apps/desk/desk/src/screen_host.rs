@@ -110,7 +110,9 @@ fn start<P: ScreenPanel>(title: &str, window: &mut Window, cx: &mut Context<'_, 
             Ok(act) => {
                 let _ = tx.try_send(act.action);
             }
-            Err(e) => log::warn!("{ACT_POST}: {e}"),
+            // Not the parse error itself: it can quote what was posted,
+            // which may be a masked box's text.
+            Err(_) => log::warn!("{ACT_POST}: a press the desk cannot read"),
         }
     });
     view.read(cx).load(NshApp::Rust(tracking::root()));
