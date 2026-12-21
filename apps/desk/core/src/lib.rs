@@ -27,6 +27,7 @@
 
 pub mod analytics;
 pub mod basket;
+pub mod calc_pad;
 pub mod candles;
 pub mod chain_rows;
 pub mod chain_view;
@@ -49,8 +50,11 @@ pub mod orders_view;
 pub mod payoff_view;
 pub mod pin;
 pub mod pnl_words;
+pub mod pomodoro;
 pub mod practice_order;
+pub mod practice_sheet;
 pub mod quotes;
+pub mod safety_view;
 pub mod scan_view;
 pub mod settings;
 pub mod sound;

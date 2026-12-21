@@ -123,6 +123,18 @@ pub fn key_for(key: &str, typed: Option<&str>, held: bool) -> Option<Key> {
     })
 }
 
+/// The key an NSH key event stands for: `key` is the key as the web names
+/// it (`Enter`, `Backspace`, or the character typed) and `held` whether
+/// Ctrl, Alt or the platform key was down. The same keys as [`key_for`].
+#[must_use]
+pub fn key_for_web(key: &str, held: bool) -> Option<Key> {
+    if key.chars().count() == 1 {
+        key_for(key, Some(key), held)
+    } else {
+        key_for(&key.to_ascii_lowercase(), None, held)
+    }
+}
+
 /// The calculator.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pad {
@@ -496,6 +508,17 @@ mod tests {
         assert_eq!(key_for("a", None, false), None);
         assert_eq!(key_for("tab", None, false), None);
         assert_eq!(key_for("space", Some(" "), false), None);
+        // NSH names keys as the web does.
+        assert_eq!(key_for_web("7", false), Some(Key::Digit(7)));
+        assert_eq!(key_for_web("*", false), Some(Key::Op(Op::Multiply)));
+        assert_eq!(key_for_web("Enter", false), Some(Key::Equals));
+        assert_eq!(key_for_web("Backspace", false), Some(Key::Back));
+        assert_eq!(key_for_web("Escape", false), Some(Key::Clear));
+        assert_eq!(key_for_web("Delete", false), Some(Key::Clear));
+        assert_eq!(key_for_web("c", true), None);
+        assert_eq!(key_for_web("Tab", false), None);
+        assert_eq!(key_for_web("Unidentified", false), None);
+        assert_eq!(key_for_web(" ", false), None);
         // Every pad key has a label, and the pad is 19 keys.
         let labels: Vec<String> = Key::PAD.iter().map(|k| k.label()).collect();
         assert_eq!(labels.len(), 19);

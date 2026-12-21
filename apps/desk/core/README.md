@@ -21,7 +21,9 @@ one reaches it through any dependency, on any platform or feature.
 - `pin/`: FlintTrade's PIN lock, read from the workspace.
 - The widgets' view models (`chain_view`, `oi_view`, `straddle_view`,
   `depth_view`, `payoff_view`, `strategy_view`, `heatmap_view`,
-  `scan_view`, `news_view`, `orders_view`) and the market model they read
+  `scan_view`, `news_view`, `orders_view`, `safety_view`,
+  `practice_sheet`), the calculator's keys (`calc_pad`), the pomodoro
+  timer's rules (`pomodoro`) and the market model they read
   (`market`, `quotes`, `analytics`, `oi_book`, `depth`, `pnl_words`).
 - `feed.rs`: the tick simulator. Test data only: nothing in the shipped
   desk builds a `Feed`.
@@ -63,9 +65,8 @@ for now:
 - `engine/mod.rs` (`EngineLink`) and `live/mod.rs` (`LiveFeed`,
   `desk_shows`, the notices): the models that run the link and the prices
   thread.
-- `notices.rs`, `layouts.rs`, `look.rs`, `options.rs`, `pomodoro.rs`,
-  `calc_pad.rs`, `stats.rs`, `automation_view.rs`, `safety_view.rs` and
-  the windows' view models.
+- `notices.rs`, `layouts.rs`, `look.rs`, `options.rs`, `stats.rs`,
+  `automation_view.rs` and the windows' view models.
 
 ## Notes for what comes next
 
