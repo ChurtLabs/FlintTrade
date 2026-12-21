@@ -22,9 +22,10 @@ pub const WARN_TOKEN: &str = "warn";
 /// The token of a state that is not working, or refused.
 pub const BAD_TOKEN: &str = "bad";
 
-/// The small plots' tokens, which the host adds to [`Tokens::extra`]: the
-/// plot's ground at its top and bottom, the grid, the axis labels, lines
-/// and text drawn in ink, and dimmed ones.
+/// The plots' and the candle chart's tokens, which the host adds to
+/// [`Tokens::extra`]: the plot's ground at its top and bottom, the grid,
+/// the axis labels, lines and text drawn in ink, dimmed ones, the axes'
+/// ground, the crosshair and the last price's tag.
 pub const CHART_TOKENS: ChartTokens = ChartTokens {
     plot_top: "chart-plot-top",
     plot_bottom: "chart-plot-bottom",
@@ -32,6 +33,9 @@ pub const CHART_TOKENS: ChartTokens = ChartTokens {
     axis: "chart-axis",
     ink: "chart-ink",
     dim: "chart-dim",
+    paper: "chart-paper",
+    cross: "chart-cross",
+    chip: "chart-chip",
 };
 
 /// The names of the small plots' tokens.
@@ -49,6 +53,12 @@ pub struct ChartTokens {
     pub ink: &'static str,
     /// Dimmed lines and words.
     pub dim: &'static str,
+    /// The axes' ground.
+    pub paper: &'static str,
+    /// The crosshair.
+    pub cross: &'static str,
+    /// The ground of the last price's tag.
+    pub chip: &'static str,
 }
 
 /// The token of a link colour, by the name the layout file gives it

@@ -5,20 +5,22 @@
 //! widgets: payoff and the strategy builder ([`payoff`]), depth
 //! ([`depth`]), open interest ([`open_interest`]), the basket
 //! ([`basket`]) and the straddle ([`straddle`]), with their small plots
-//! ([`plot`]) and the parts they share ([`options`]).
+//! ([`plot`]) and the parts they share ([`options`]); the candle chart
+//! ([`candles`]) and the Scalper ([`scalper`]).
 //!
 //! The host keeps each widget's state and works out what it shows, worded
 //! and formatted, as a [`Screen`]; it sends it in event [`SCREEN_EVENT`]
 //! ([`Shown`], keyed by the widget) each time it changes. A press the host
 //! acts on (the kill switch, a news topic, a calculator key, the timer's
 //! buttons, a watchlist's menus and rows, a heatmap's tiles, an options
-//! widget's views, steppers and basket legs) posts an [`Act`] as
+//! widget's views, steppers and basket legs, what the pointer does on a
+//! chart, the Scalper's orders, strikes and lots) posts an [`Act`] as
 //! [`ACT_POST`], with the widget's key. The screens keep nothing of their
 //! own but what the host sent last, so a widget keeps its state wherever
 //! it is drawn. Nothing here places an order: the safety screen's kill
 //! switch only asks the host to turn the desk's switch, and the basket's
-//! Place basket only asks the host to hand its legs to the order gate,
-//! which decides.
+//! Place basket and the Scalper's Buy and Sell (and its hotkeys) only ask
+//! the host to hand their orders to the order gate, which decides.
 //!
 //! A screen is shown two ways:
 //!
@@ -30,6 +32,7 @@
 pub mod basket;
 pub mod board;
 pub mod calculator;
+pub mod candles;
 pub mod depth;
 pub mod heatmap;
 pub mod news;
@@ -39,6 +42,7 @@ pub mod payoff;
 pub mod plot;
 pub mod pomodoro;
 pub mod safety;
+pub mod scalper;
 pub mod straddle;
 pub mod watchlists;
 
@@ -51,6 +55,7 @@ use serde::{Deserialize, Serialize};
 pub use basket::Basket;
 pub use board::Board;
 pub use calculator::Calculator;
+pub use candles::{CandleChart, CandleWidget, ChartInput};
 pub use depth::Depth;
 pub use heatmap::Heatmap;
 pub use news::News;
@@ -61,6 +66,7 @@ pub use options::{
 pub use payoff::{Payoff, Strategy};
 pub use pomodoro::Pomodoro;
 pub use safety::Safety;
+pub use scalper::Scalper;
 pub use straddle::Straddle;
 pub use watchlists::Watchlists;
 
@@ -123,6 +129,10 @@ pub enum Screen {
     Basket(Box<Basket>),
     /// The straddle widget.
     Straddle(Box<Straddle>),
+    /// The chart widget.
+    Candles(Box<CandleWidget>),
+    /// The Scalper.
+    Scalper(Box<Scalper>),
 }
 
 /// Which screen, without its figures.
@@ -142,6 +152,8 @@ enum Kind {
     OpenInterest,
     Basket,
     Straddle,
+    Candles,
+    Scalper,
 }
 
 impl Screen {
@@ -161,6 +173,8 @@ impl Screen {
             Self::OpenInterest(_) => Kind::OpenInterest,
             Self::Basket(_) => Kind::Basket,
             Self::Straddle(_) => Kind::Straddle,
+            Self::Candles(_) => Kind::Candles,
+            Self::Scalper(_) => Kind::Scalper,
         }
     }
 }
@@ -175,7 +189,7 @@ pub struct Act {
 }
 
 /// What was pressed.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Action {
     /// Safety: the kill switch, asked to turn on or off.
@@ -317,6 +331,46 @@ pub enum Action {
     ClearBasket,
     /// Basket: hand every leg to the host's order gate.
     PlaceBasket,
+    /// A chart: what the pointer did on it, by its place in the widget
+    /// ([`CandleChart::chart`]).
+    Chart {
+        /// Which chart.
+        chart: usize,
+        /// What the pointer did.
+        input: ChartInput,
+    },
+    /// Scalper: buy or sell a side, from a button or a hotkey. Only a
+    /// request: the host's order gate decides.
+    Trade {
+        /// The call or the put.
+        leg: scalper::Leg,
+        /// Buy or sell.
+        side: scalper::Side,
+        /// From a hotkey.
+        hotkey: bool,
+    },
+    /// Scalper: move a side's strike `steps` strikes, or to the money for
+    /// none.
+    Strike {
+        /// The call or the put.
+        leg: scalper::Leg,
+        /// How many strikes, up or down; zero for the money.
+        steps: i32,
+    },
+    /// Scalper: a side's lots, as typed.
+    Lots {
+        /// The call or the put.
+        leg: scalper::Leg,
+        /// What was typed.
+        text: String,
+    },
+    /// Scalper: a side's lots one fewer or one more.
+    LotsBy {
+        /// The call or the put.
+        leg: scalper::Leg,
+        /// `-1` or `1`.
+        by: i32,
+    },
 }
 
 /// The colour of a word or a figure.
@@ -502,6 +556,32 @@ pub fn draw(key: String, screen: Memo<Option<Screen>>) -> AnyElement {
                     key,
                     computed(move || match screen.with(Clone::clone) {
                         Some(Screen::Straddle(s)) => *s,
+                        _ => (*first).clone(),
+                    }),
+                )
+            }
+            Some(Kind::Candles) => {
+                let first = screen.with_untracked(Clone::clone);
+                let Some(Screen::Candles(first)) = first else {
+                    return view().into_element();
+                };
+                candles::draw_widget(
+                    key,
+                    computed(move || match screen.with(Clone::clone) {
+                        Some(Screen::Candles(c)) => *c,
+                        _ => (*first).clone(),
+                    }),
+                )
+            }
+            Some(Kind::Scalper) => {
+                let first = screen.with_untracked(Clone::clone);
+                let Some(Screen::Scalper(first)) = first else {
+                    return view().into_element();
+                };
+                scalper::draw(
+                    key,
+                    computed(move || match screen.with(Clone::clone) {
+                        Some(Screen::Scalper(s)) => *s,
                         _ => (*first).clone(),
                     }),
                 )
