@@ -6,7 +6,8 @@
 //! FlintTrade's own: `up` (rises, profit, buying) and `down` (falls, loss,
 //! selling), `good`, `warn` and `bad` (a state: working, to be checked,
 //! refused), a token per link colour ([`link_token`]) and a token per
-//! heatmap step and its text ([`heat_token`], [`heat_ink_token`]).
+//! heatmap step and its text ([`heat_token`], [`heat_ink_token`]), and the
+//! small plots' colours ([`CHART_TOKENS`]).
 
 use serde_json::{Map, Value, json};
 
@@ -20,6 +21,35 @@ pub const GOOD_TOKEN: &str = "good";
 pub const WARN_TOKEN: &str = "warn";
 /// The token of a state that is not working, or refused.
 pub const BAD_TOKEN: &str = "bad";
+
+/// The small plots' tokens, which the host adds to [`Tokens::extra`]: the
+/// plot's ground at its top and bottom, the grid, the axis labels, lines
+/// and text drawn in ink, and dimmed ones.
+pub const CHART_TOKENS: ChartTokens = ChartTokens {
+    plot_top: "chart-plot-top",
+    plot_bottom: "chart-plot-bottom",
+    grid: "chart-grid",
+    axis: "chart-axis",
+    ink: "chart-ink",
+    dim: "chart-dim",
+};
+
+/// The names of the small plots' tokens.
+#[derive(Clone, Copy, Debug)]
+pub struct ChartTokens {
+    /// The plot's ground at its top.
+    pub plot_top: &'static str,
+    /// The plot's ground at its bottom.
+    pub plot_bottom: &'static str,
+    /// The grid.
+    pub grid: &'static str,
+    /// The axis labels.
+    pub axis: &'static str,
+    /// Lines and words drawn in ink.
+    pub ink: &'static str,
+    /// Dimmed lines and words.
+    pub dim: &'static str,
+}
 
 /// The token of a link colour, by the name the layout file gives it
 /// (`blue`, `purple`): `link-blue`. The host adds one per colour to

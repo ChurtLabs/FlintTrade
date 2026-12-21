@@ -1,17 +1,24 @@
 //! The tracking and utility widgets on NSH: positions, orders and the P&L
 //! dashboard ([`board`]), safety ([`safety`]), news ([`news`]), the
 //! calculator ([`calculator`]), the pomodoro timer ([`pomodoro`]), the
-//! watchlists ([`watchlists`]) and the heatmap ([`heatmap`]).
+//! watchlists ([`watchlists`]), the heatmap ([`heatmap`]), and the options
+//! widgets: payoff and the strategy builder ([`payoff`]), depth
+//! ([`depth`]), open interest ([`open_interest`]), the basket
+//! ([`basket`]) and the straddle ([`straddle`]), with their small plots
+//! ([`plot`]) and the parts they share ([`options`]).
 //!
 //! The host keeps each widget's state and works out what it shows, worded
 //! and formatted, as a [`Screen`]; it sends it in event [`SCREEN_EVENT`]
 //! ([`Shown`], keyed by the widget) each time it changes. A press the host
 //! acts on (the kill switch, a news topic, a calculator key, the timer's
-//! buttons, a watchlist's menus and rows, a heatmap's tiles) posts an [`Act`] as [`ACT_POST`], with the widget's key. The
-//! screens keep nothing of their own but what the host sent last, so a
-//! widget keeps its state wherever it is drawn. Nothing here places an
-//! order: the safety screen's kill switch only asks the host to turn the
-//! desk's switch, which the host does through its order gate.
+//! buttons, a watchlist's menus and rows, a heatmap's tiles, an options
+//! widget's views, steppers and basket legs) posts an [`Act`] as
+//! [`ACT_POST`], with the widget's key. The screens keep nothing of their
+//! own but what the host sent last, so a widget keeps its state wherever
+//! it is drawn. Nothing here places an order: the safety screen's kill
+//! switch only asks the host to turn the desk's switch, and the basket's
+//! Place basket only asks the host to hand its legs to the order gate,
+//! which decides.
 //!
 //! A screen is shown two ways:
 //!
@@ -20,12 +27,19 @@
 //! - on a surface of its own ([`root`]), one widget per surface, as the
 //!   GPUI Kit desk mounts it in a widget there (the key is then empty).
 
+pub mod basket;
 pub mod board;
 pub mod calculator;
+pub mod depth;
 pub mod heatmap;
 pub mod news;
+pub mod open_interest;
+pub mod options;
+pub mod payoff;
+pub mod plot;
 pub mod pomodoro;
 pub mod safety;
+pub mod straddle;
 pub mod watchlists;
 
 use nsh_base::{button, switch, theme};
@@ -34,12 +48,20 @@ use nsh_core::element::Root;
 use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
+pub use basket::Basket;
 pub use board::Board;
 pub use calculator::Calculator;
+pub use depth::Depth;
 pub use heatmap::Heatmap;
 pub use news::News;
+pub use open_interest::OpenInterest;
+pub use options::{
+    Chart, Choice, Choices, Dial, Figure, Group, Key, LegEdit, Notice, Stepper, Swatch,
+};
+pub use payoff::{Payoff, Strategy};
 pub use pomodoro::Pomodoro;
 pub use safety::Safety;
+pub use straddle::Straddle;
 pub use watchlists::Watchlists;
 
 /// The event that carries a [`Shown`] from the host.
@@ -86,6 +108,21 @@ pub enum Screen {
     Watchlists(Watchlists),
     /// The heatmap.
     Heatmap(Heatmap),
+    /// An options widget's heading and how to fill it, in place of its
+    /// figures.
+    Notice(Notice),
+    /// The payoff widget.
+    Payoff(Box<Payoff>),
+    /// The strategy builder.
+    Strategy(Box<Strategy>),
+    /// The depth widget.
+    Depth(Box<Depth>),
+    /// The open interest widget.
+    OpenInterest(Box<OpenInterest>),
+    /// The basket.
+    Basket(Box<Basket>),
+    /// The straddle widget.
+    Straddle(Box<Straddle>),
 }
 
 /// Which screen, without its figures.
@@ -98,6 +135,13 @@ enum Kind {
     Pomodoro,
     Watchlists,
     Heatmap,
+    Notice,
+    Payoff,
+    Strategy,
+    Depth,
+    OpenInterest,
+    Basket,
+    Straddle,
 }
 
 impl Screen {
@@ -110,6 +154,13 @@ impl Screen {
             Self::Pomodoro(_) => Kind::Pomodoro,
             Self::Watchlists(_) => Kind::Watchlists,
             Self::Heatmap(_) => Kind::Heatmap,
+            Self::Notice(_) => Kind::Notice,
+            Self::Payoff(_) => Kind::Payoff,
+            Self::Strategy(_) => Kind::Strategy,
+            Self::Depth(_) => Kind::Depth,
+            Self::OpenInterest(_) => Kind::OpenInterest,
+            Self::Basket(_) => Kind::Basket,
+            Self::Straddle(_) => Kind::Straddle,
         }
     }
 }
@@ -239,6 +290,33 @@ pub enum Action {
         /// The index.
         index: usize,
     },
+    /// An options widget: a choice of a row, by its place in the row.
+    Choose {
+        /// The row.
+        group: Group,
+        /// The choice's place.
+        index: usize,
+    },
+    /// An options widget: a stepper's minus or plus.
+    Nudge {
+        /// What it moves.
+        dial: Dial,
+        /// `-1` or `1`.
+        by: i32,
+    },
+    /// Strategy builder: put its legs in the basket.
+    AddToBasket,
+    /// Basket: an edit of the leg `id`.
+    EditLeg {
+        /// The leg's id.
+        id: u64,
+        /// What changes.
+        edit: LegEdit,
+    },
+    /// Basket: take every leg out.
+    ClearBasket,
+    /// Basket: hand every leg to the host's order gate.
+    PlaceBasket,
 }
 
 /// The colour of a word or a figure.
@@ -362,6 +440,72 @@ pub fn draw(key: String, screen: Memo<Option<Screen>>) -> AnyElement {
                     _ => Heatmap::default(),
                 }),
             ),
+            Some(Kind::Notice) => {
+                options::notice(computed(move || match screen.with(Clone::clone) {
+                    Some(Screen::Notice(n)) => n,
+                    _ => Notice::default(),
+                }))
+            }
+            Some(Kind::Payoff) => payoff::draw(
+                key,
+                computed(move || match screen.with(Clone::clone) {
+                    Some(Screen::Payoff(p)) => *p,
+                    _ => Payoff::default(),
+                }),
+            ),
+            Some(Kind::Strategy) => {
+                let first = screen.with_untracked(Clone::clone);
+                let Some(Screen::Strategy(first)) = first else {
+                    return view().into_element();
+                };
+                payoff::draw_strategy(
+                    key,
+                    computed(move || match screen.with(Clone::clone) {
+                        Some(Screen::Strategy(s)) => *s,
+                        _ => (*first).clone(),
+                    }),
+                )
+            }
+            Some(Kind::Depth) => depth::draw(
+                key,
+                computed(move || match screen.with(Clone::clone) {
+                    Some(Screen::Depth(d)) => *d,
+                    _ => Depth::default(),
+                }),
+            ),
+            Some(Kind::OpenInterest) => {
+                let first = screen.with_untracked(Clone::clone);
+                let Some(Screen::OpenInterest(first)) = first else {
+                    return view().into_element();
+                };
+                open_interest::draw(
+                    key,
+                    computed(move || match screen.with(Clone::clone) {
+                        Some(Screen::OpenInterest(o)) => *o,
+                        _ => (*first).clone(),
+                    }),
+                )
+            }
+            Some(Kind::Basket) => basket::draw(
+                key,
+                computed(move || match screen.with(Clone::clone) {
+                    Some(Screen::Basket(b)) => *b,
+                    _ => Basket::default(),
+                }),
+            ),
+            Some(Kind::Straddle) => {
+                let first = screen.with_untracked(Clone::clone);
+                let Some(Screen::Straddle(first)) = first else {
+                    return view().into_element();
+                };
+                straddle::draw(
+                    key,
+                    computed(move || match screen.with(Clone::clone) {
+                        Some(Screen::Straddle(s)) => *s,
+                        _ => (*first).clone(),
+                    }),
+                )
+            }
         }
     })
 }
