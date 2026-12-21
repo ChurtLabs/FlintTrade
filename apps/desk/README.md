@@ -1292,14 +1292,17 @@ window, and everything else is as before:
   hotkeys only ask the widget, which hands the order to the order gate as
   before, a hotkey's only while the hotkeys are on. Under `--bench` the
   frame rate beside the charts' tools is the window's.
-- **The other widgets are today's GPUI Kit widgets** (the automation and
-  video widgets, and the placeholder for a widget this desk does not know),
-  each placed in NSH's
-  dock as a native component, so they draw, take clicks, keys and typing,
-  open their menus and keep their state as before. The tab titles (with the link
-  colour's dot), each group's **···** menu (link colour and Close), the top
-  bar and the Layouts and Widgets menus are GPUI Kit's too, placed by the
-  shell.
+- **The automation and video widgets, and the placeholder for a widget
+  this desk does not know, are NSH pages** ([`page`](screens/src/tracking/page.rs)):
+  blocks of headings, lines, tables, buttons and boxes to type in, each
+  kept by its id so it follows its own figures in place. The video
+  widget's paste box keeps what is typed while the list changes, and
+  empties once a paste was added; Open and Remove are buttons on each
+  row. The automation widget's **Open Automation** opens the window as
+  before. Every widget is now an NSH screen. The tab titles (with the
+  link colour's dot), each group's **···** menu (link colour and Close),
+  the top bar and the Layouts and Widgets menus are GPUI Kit's, placed by
+  the shell.
 - **The dock** is NSH's port of GPUI Kit's: the same tabs, splits, drags,
   drop zones and resizing. Its layouts are saved in the same file and the
   same format, so either shell opens what the other saved. A widget the desk

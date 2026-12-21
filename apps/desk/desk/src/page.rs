@@ -1,0 +1,257 @@
+//! Building the pages NSH draws for the desk's windows and its simplest
+//! widgets ([`flinttrade_screens::tracking::page`]): short names for the
+//! blocks and controls, so a window's page reads top to bottom as the
+//! window does. Every word comes from the caller, from
+//! `flinttrade_view`.
+
+use flinttrade_screens::tracking::{
+    Tone,
+    board::{Cell, Column, Table},
+    page::{Block, Control, Field, LogLine, Look, Page, Part, Tile},
+};
+use flinttrade_view::system::{Line, Tone as StateTone};
+
+use crate::screen_host::tone;
+
+/// A page being put together, block by block.
+#[derive(Default)]
+pub struct Builder {
+    page: Page,
+}
+
+impl Builder {
+    /// A window's page.
+    #[must_use]
+    pub fn window() -> Self {
+        Self::default()
+    }
+
+    /// A widget's page: closer together.
+    #[must_use]
+    pub fn widget() -> Self {
+        Self {
+            page: Page {
+                blocks: Vec::new(),
+                dense: true,
+            },
+        }
+    }
+
+    /// The page.
+    #[must_use]
+    pub fn finish(self) -> Page {
+        self.page
+    }
+
+    /// Adds `part` as block `id`.
+    pub fn add(&mut self, id: impl Into<String>, part: Part) -> &mut Self {
+        self.page.blocks.push(Block::new(id, part));
+        self
+    }
+
+    /// The window's title.
+    pub fn title(&mut self, id: &str, words: &str) -> &mut Self {
+        self.add(
+            id,
+            Part::Title {
+                text: words.to_owned(),
+            },
+        )
+    }
+
+    /// A section's heading, with `aside` beside it.
+    pub fn heading(&mut self, id: &str, words: &str, aside: Option<String>) -> &mut Self {
+        self.add(
+            id,
+            Part::Heading {
+                text: words.to_owned(),
+                aside,
+            },
+        )
+    }
+
+    /// A line in the body size.
+    pub fn text(&mut self, id: &str, words: impl Into<String>, tone: Tone) -> &mut Self {
+        self.add(
+            id,
+            Part::Text {
+                text: words.into(),
+                tone,
+                small: false,
+                mono: false,
+            },
+        )
+    }
+
+    /// A small, quiet line.
+    pub fn quiet(&mut self, id: &str, words: impl Into<String>) -> &mut Self {
+        self.small(id, words, Tone::Muted)
+    }
+
+    /// A small line in `tone`.
+    pub fn small(&mut self, id: &str, words: impl Into<String>, tone: Tone) -> &mut Self {
+        self.add(
+            id,
+            Part::Text {
+                text: words.into(),
+                tone,
+                small: true,
+                mono: false,
+            },
+        )
+    }
+
+    /// A small line in the warning colour.
+    pub fn warning(&mut self, id: &str, words: impl Into<String>) -> &mut Self {
+        self.small(id, words, Tone::Warn)
+    }
+
+    /// A heading and how to fill the page, centred.
+    pub fn empty(&mut self, id: &str, heading: &str, detail: &str) -> &mut Self {
+        self.add(
+            id,
+            Part::Empty {
+                heading: heading.to_owned(),
+                detail: detail.to_owned(),
+            },
+        )
+    }
+
+    /// Figures in tiles.
+    pub fn tiles(&mut self, id: &str, lines: &[Line]) -> &mut Self {
+        self.add(
+            id,
+            Part::Tiles {
+                tiles: lines
+                    .iter()
+                    .map(|l| Tile {
+                        label: l.label.to_owned(),
+                        value: l.value.clone(),
+                        tone: state_tone(l.tone),
+                    })
+                    .collect(),
+            },
+        )
+    }
+
+    /// A row of controls.
+    pub fn controls(&mut self, id: &str, controls: Vec<Control>) -> &mut Self {
+        self.add(id, Part::Controls { controls })
+    }
+
+    /// A table.
+    pub fn table(&mut self, id: &str, table: Table) -> &mut Self {
+        self.add(id, Part::Table { table })
+    }
+
+    /// A box to type in.
+    pub fn field(&mut self, id: &str, field: Field) -> &mut Self {
+        self.add(id, Part::Field { field })
+    }
+
+    /// Log lines.
+    pub fn lines(&mut self, id: &str, lines: Vec<LogLine>) -> &mut Self {
+        self.add(id, Part::Lines { lines })
+    }
+
+    /// Labelled figures, one a row, as a two-column table.
+    pub fn line_list(&mut self, id: &str, lines: &[Line]) -> &mut Self {
+        let rows = lines
+            .iter()
+            .map(|l| {
+                vec![
+                    Cell::toned(l.label, Tone::Muted),
+                    noted(l.value.clone(), l.detail.clone(), state_tone(l.tone)),
+                ]
+            })
+            .collect();
+        self.table(
+            id,
+            Table {
+                columns: vec![column("", 220.0, false), column("", 200.0, true)],
+                rows,
+            },
+        )
+    }
+
+    /// A line across.
+    pub fn rule(&mut self, id: &str) -> &mut Self {
+        self.add(id, Part::Rule)
+    }
+}
+
+/// A button.
+#[must_use]
+pub fn button(id: &str, label: &str, look: Look, disabled: bool) -> Control {
+    Control::Button {
+        id: id.to_owned(),
+        label: label.to_owned(),
+        look,
+        disabled,
+    }
+}
+
+/// A tab.
+#[must_use]
+pub fn tab(id: &str, label: &str, chosen: bool) -> Control {
+    Control::Tab {
+        id: id.to_owned(),
+        label: label.to_owned(),
+        chosen,
+    }
+}
+
+/// Words between controls.
+#[must_use]
+pub fn note(words: impl Into<String>, tone: Tone) -> Control {
+    Control::Note {
+        text: words.into(),
+        tone,
+    }
+}
+
+/// A column `title` at least `width` wide, taking the room left when it
+/// grows.
+#[must_use]
+pub fn column(title: &str, width: f32, grow: bool) -> Column {
+    Column {
+        title: title.to_owned(),
+        width,
+        grow,
+        ..Column::default()
+    }
+}
+
+/// A cell with a quiet second line.
+#[must_use]
+pub fn noted(text: impl Into<String>, note: Option<String>, tone: Tone) -> Cell {
+    Cell {
+        text: text.into(),
+        tone,
+        note,
+        press: None,
+    }
+}
+
+/// The colour of a state's tone on a page.
+#[must_use]
+pub const fn state_tone(t: StateTone) -> Tone {
+    tone(t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[::core::prelude::v1::test]
+    fn a_built_page_keeps_its_blocks_in_order_with_their_ids() {
+        let mut b = Builder::widget();
+        b.heading("h", "Scan alerts", Some("0".into()))
+            .quiet("q", "None now")
+            .rule("r");
+        let page = b.finish();
+        assert!(page.dense);
+        let ids: Vec<&str> = page.blocks.iter().map(|b| b.id.as_str()).collect();
+        assert_eq!(ids, ["h", "q", "r"]);
+    }
+}

@@ -42,6 +42,8 @@ mod nsh_look;
 mod nsh_shell;
 mod options;
 mod order_gate;
+#[allow(dead_code)] // The windows' pages use the rest.
+mod page;
 mod panels;
 mod plot_screen;
 mod practice;

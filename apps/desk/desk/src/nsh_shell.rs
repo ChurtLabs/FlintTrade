@@ -1,8 +1,8 @@
 //! The main window's shell on NSH, the trial `--nsh-shell` turns on: the
 //! Practice frame, the layout bar and the dock are NSH's
 //! ([`flinttrade_screens::shell`]), drawn by one `AppView` inside the
-//! window, and today's GPUI Kit widgets, the top bar and the menus keep
-//! working inside it as NSH native components.
+//! window; every widget's screen is NSH's too, and the top bar and the
+//! menus keep working inside it as NSH native components.
 //!
 //! - A widget is kept here, in the [`Book`], under a key of its own (`w1`,
 //!   `w2`, ...); the shell knows it by that key alone, so a widget keeps its
@@ -17,9 +17,10 @@
 //! - A widget drawn by an NSH screen ([`crate::screen_host`]: positions,
 //!   orders, the P&L dashboard, safety, news, the calculator, the
 //!   pomodoro, the watchlists, the heatmap, the options widgets, the
-//!   option chain, the chart, the Scalper and the Assistant) is not placed
-//!   as a native
-//!   component: the shell draws its
+//!   option chain, the chart, the Scalper, the Assistant, the automation
+//!   and video widgets and the placeholder for a widget this desk does not
+//!   know: every widget) is not placed as a native component: the shell
+//!   draws its
 //!   screen itself, in its place in the dock. The widget's panel stays here
 //!   for its state, its saved state, its title and its menu; what its
 //!   screen shows is sent under its key each time the panel changes, and a
@@ -835,6 +836,8 @@ mod tests {
             W::Scalper,
             W::OptionChain,
             W::Assistant,
+            W::Video,
+            W::Automation,
         ];
         let saved = layouts::tabs_state(&kinds, LinkColour::Green);
         let mut value = serde_json::to_value(&saved).unwrap();
