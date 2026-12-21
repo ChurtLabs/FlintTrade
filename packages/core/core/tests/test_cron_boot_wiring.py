@@ -109,3 +109,49 @@ def test_flinttrade_app_start_injects_the_overnight_optimiser() -> None:
         "<optimiser>.run — otherwise the nightly optimisation job stays "
         "unregistered and 'optimise overnight' silently never runs."
     )
+
+
+@pytest.mark.unit
+def test_flinttrade_app_start_injects_the_practice_square_off_before_jobs_register() -> None:
+    """Practice must close intraday positions at the square-off time, as a broker would.
+
+    The cron manager registers ``practice_square_off_job`` only when
+    ``self.cron.practice_square_off`` is set before the built-in jobs are
+    registered, so the assignment must come before the calendar owner arms
+    the schedulers.
+    """
+    tree = ast.parse(APP_PY.read_text(encoding="utf-8"))
+    start = _find_method(tree, "FlintTradeApp", "_start_owned")
+    assert start is not None, "FlintTradeApp._start_owned not found in app.py"
+
+    injections = [
+        node
+        for node in ast.walk(start)
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(t, ast.Attribute)
+            and t.attr == "practice_square_off"
+            and isinstance(t.value, ast.Attribute)
+            and t.value.attr == "cron"
+            and isinstance(t.value.value, ast.Name)
+            and t.value.value.id == "self"
+            for t in node.targets
+        )
+    ]
+    assert injections, "FlintTradeApp._start_owned() must assign self.cron.practice_square_off"
+    assert any(
+        isinstance(node.value, ast.Call)
+        and isinstance(node.value.func, ast.Name)
+        and node.value.func.id == "make_practice_square_off_check"
+        for node in injections
+    )
+
+    arms = [
+        node
+        for node in ast.walk(start)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "_start_calendar_schedulers"
+    ]
+    assert arms
+    assert min(node.lineno for node in injections) < min(node.lineno for node in arms)
