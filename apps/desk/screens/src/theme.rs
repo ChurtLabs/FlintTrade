@@ -2,11 +2,31 @@
 //!
 //! NSH's components draw with shadcn/ui's tokens. The desk hands its own
 //! palette over as a theme file of shadcn/ui's ([`theme_json`]), so a
-//! screen inside the desk wears the desk's colours, and it adds two tokens
-//! of FlintTrade's own: `up` (rises, profit, buying) and `down` (falls,
-//! loss, selling).
+//! screen inside the desk wears the desk's colours, and it adds tokens of
+//! FlintTrade's own: `up` (rises, profit, buying) and `down` (falls, loss,
+//! selling), `good`, `warn` and `bad` (a state: working, to be checked,
+//! refused) and a token per link colour ([`link_token`]).
 
 use serde_json::{Map, Value, json};
+
+/// The token of rises, profit and buying.
+pub const UP_TOKEN: &str = "up";
+/// The token of falls, loss and selling.
+pub const DOWN_TOKEN: &str = "down";
+/// The token of a state that is working, or done.
+pub const GOOD_TOKEN: &str = "good";
+/// The token of a state to be checked.
+pub const WARN_TOKEN: &str = "warn";
+/// The token of a state that is not working, or refused.
+pub const BAD_TOKEN: &str = "bad";
+
+/// The token of a link colour, by the name the layout file gives it
+/// (`blue`, `purple`): `link-blue`. The host adds one per colour to
+/// [`Tokens::extra`].
+#[must_use]
+pub fn link_token(colour: &str) -> String {
+    format!("link-{colour}")
+}
 
 /// The host's colours, each a CSS colour such as `#1f6feb`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -39,6 +59,12 @@ pub struct Tokens {
     pub up: String,
     /// Falls, loss and selling.
     pub down: String,
+    /// A state that is working, or done.
+    pub good: String,
+    /// A state to be checked.
+    pub warn: String,
+    /// A state that is not working, or refused.
+    pub bad: String,
     /// The interface typeface, if the host has one.
     pub font_sans: Option<String>,
     /// The numbers typeface, if the host has one.
@@ -73,8 +99,11 @@ pub fn theme_json(tokens: &Tokens) -> String {
         ("accent", &tokens.accent),
         ("accent-foreground", &tokens.foreground),
         ("destructive", &tokens.down),
-        ("up", &tokens.up),
-        ("down", &tokens.down),
+        (UP_TOKEN, &tokens.up),
+        (DOWN_TOKEN, &tokens.down),
+        (GOOD_TOKEN, &tokens.good),
+        (WARN_TOKEN, &tokens.warn),
+        (BAD_TOKEN, &tokens.bad),
     ] {
         colours.insert(key.to_owned(), Value::String(value.clone()));
     }
@@ -111,6 +140,9 @@ mod tests {
             popover: "#151b21".into(),
             up: "#16a34a".into(),
             down: "#dc2626".into(),
+            good: "#22c55e".into(),
+            warn: "#f59e0b".into(),
+            bad: "#ef4444".into(),
             font_sans: Some("Inter".into()),
             font_mono: None,
             extra: vec![("practice-band".into(), "#7c3aed".into())],
@@ -132,6 +164,9 @@ mod tests {
         assert_eq!(hex(up.light), 0x16_a3_4a);
         let down = theme.color("down").expect("down token");
         assert_eq!(hex(down.dark), 0xdc_26_26);
+        let warn = theme.color(WARN_TOKEN).expect("warn token");
+        assert_eq!(hex(warn.light), 0xf5_9e_0b);
+        assert_eq!(link_token("purple"), "link-purple");
         assert_eq!(theme.font_sans.as_deref(), Some("Inter"));
         assert_eq!(theme.font_mono, None);
         let band = theme.color("practice-band").expect("an extra token");

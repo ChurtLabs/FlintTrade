@@ -3,10 +3,10 @@
 //! frame's colours, as an NSH theme file ([`flinttrade_screens::theme`]).
 
 use flinttrade_screens::shell::{PRACTICE_BAND_TOKEN, PRACTICE_FRAME_TOKEN, PRACTICE_INK_TOKEN};
-use flinttrade_screens::theme::Tokens;
+use flinttrade_screens::theme::{Tokens, link_token};
 use flinttrade_ui::colour;
 use flinttrade_ui::widgets::numbers_family;
-use flinttrade_view::theme::PracticeLook;
+use flinttrade_view::theme::{LinkColour, PracticeLook};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
 
@@ -25,27 +25,34 @@ pub fn css(c: Hsla) -> String {
     }
 }
 
-/// The desk's colours now, with the Practice frame's when `practice` is
-/// given.
+/// The desk's colours now, with a token per link colour, and the Practice
+/// frame's when `practice` is given.
 #[must_use]
 pub fn tokens(appearance: &Appearance, practice: Option<PracticeLook>, cx: &App) -> Tokens {
     let theme = cx.theme();
     let colours = appearance.chart_colours();
-    let extra = practice
-        .map(|look| {
-            vec![
-                (
-                    PRACTICE_FRAME_TOKEN.to_owned(),
-                    css(colour::hsla(look.frame)),
-                ),
-                (PRACTICE_BAND_TOKEN.to_owned(), css(colour::hsla(look.band))),
-                (
-                    PRACTICE_INK_TOKEN.to_owned(),
-                    css(colour::hsla(look.band_ink)),
-                ),
-            ]
-        })
-        .unwrap_or_default();
+    let palette = appearance.palette();
+    let links = LinkColour::ALL
+        .iter()
+        .filter(|&&c| c != LinkColour::Unlinked)
+        .filter_map(|&c| {
+            let name = serde_json::to_value(c).ok()?.as_str()?.to_owned();
+            Some((link_token(&name), css(colour::hsla(palette.link(c)))))
+        });
+    let mut extra: Vec<(String, String)> = links.collect();
+    extra.extend(practice.into_iter().flat_map(|look| {
+        vec![
+            (
+                PRACTICE_FRAME_TOKEN.to_owned(),
+                css(colour::hsla(look.frame)),
+            ),
+            (PRACTICE_BAND_TOKEN.to_owned(), css(colour::hsla(look.band))),
+            (
+                PRACTICE_INK_TOKEN.to_owned(),
+                css(colour::hsla(look.band_ink)),
+            ),
+        ]
+    }));
     Tokens {
         background: css(theme.background),
         foreground: css(theme.foreground),
@@ -61,6 +68,9 @@ pub fn tokens(appearance: &Appearance, practice: Option<PracticeLook>, cx: &App)
         popover: css(theme.popover),
         up: css(colours.up),
         down: css(colours.down),
+        good: css(theme.success),
+        warn: css(theme.warning),
+        bad: css(theme.danger),
         font_sans: Some(theme.font_family.to_string()),
         font_mono: Some(numbers_family(cx).to_string()),
         extra,

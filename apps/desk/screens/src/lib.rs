@@ -19,6 +19,7 @@
 pub mod chain;
 pub mod shell;
 pub mod theme;
+pub mod tracking;
 
 pub use chain::OptionChain;
 pub use shell::DeskShell;

@@ -1,0 +1,422 @@
+//! The tracking and utility widgets on NSH: positions, orders and the P&L
+//! dashboard ([`board`]), safety ([`safety`]), news ([`news`]), the
+//! calculator ([`calculator`]) and the pomodoro timer ([`pomodoro`]).
+//!
+//! The host keeps each widget's state and works out what it shows, worded
+//! and formatted, as a [`Screen`]; it sends it in event [`SCREEN_EVENT`]
+//! ([`Shown`], keyed by the widget) each time it changes. A press the host
+//! acts on (the kill switch, a news topic, a calculator key, the timer's
+//! buttons) posts an [`Act`] as [`ACT_POST`], with the widget's key. The
+//! screens keep nothing of their own but what the host sent last, so a
+//! widget keeps its state wherever it is drawn. Nothing here places an
+//! order: the safety screen's kill switch only asks the host to turn the
+//! desk's switch, which the host does through its order gate.
+//!
+//! A screen is shown two ways:
+//!
+//! - inside the NSH shell's dock, by the widget's key, beside widgets the
+//!   host still draws itself ([`crate::shell`]);
+//! - on a surface of its own ([`root`]), one widget per surface, as the
+//!   GPUI Kit desk mounts it in a widget there (the key is then empty).
+
+pub mod board;
+pub mod calculator;
+pub mod news;
+pub mod pomodoro;
+pub mod safety;
+
+use nsh_base::{button, switch, theme};
+use nsh_core::JsonValue;
+use nsh_core::element::Root;
+use nsh_core::prelude::*;
+use serde::{Deserialize, Serialize};
+
+pub use board::Board;
+pub use calculator::Calculator;
+pub use news::News;
+pub use pomodoro::Pomodoro;
+pub use safety::Safety;
+
+/// The event that carries a [`Shown`] from the host.
+pub const SCREEN_EVENT: &str = "flinttrade.tracking";
+
+/// The post that carries an [`Act`] to the host.
+pub const ACT_POST: &str = "flinttrade.tracking.act";
+
+/// A tracking widget on a surface of its own, for a host to load. It
+/// declares the one host post it makes, [`ACT_POST`]: NSH refuses a post
+/// its root has not declared, and this root may make no other.
+#[must_use]
+pub fn root() -> Root {
+    let mut capabilities = nsh_core::access::Capabilities::default();
+    capabilities.host = vec![ACT_POST.to_owned()];
+    Root::of::<TrackingScreen>().capabilities(capabilities)
+}
+
+/// What one widget shows, as the host sends it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Shown {
+    /// The widget's key: its key in the shell's dock, or empty on a surface
+    /// of its own.
+    pub key: String,
+    /// What it shows; `None` once the widget is gone.
+    pub screen: Option<Screen>,
+}
+
+/// What a tracking widget shows.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Screen {
+    /// Positions, orders or the P&L dashboard.
+    Board(Board),
+    /// The kill switch, the MTM breaker and the limits.
+    Safety(Safety),
+    /// The news.
+    News(News),
+    /// The calculator.
+    Calculator(Calculator),
+    /// The pomodoro timer (boxed: the largest).
+    Pomodoro(Box<Pomodoro>),
+}
+
+/// Which screen, without its figures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Board,
+    Safety,
+    News,
+    Calculator,
+    Pomodoro,
+}
+
+impl Screen {
+    const fn kind(&self) -> Kind {
+        match self {
+            Self::Board(_) => Kind::Board,
+            Self::Safety(_) => Kind::Safety,
+            Self::News(_) => Kind::News,
+            Self::Calculator(_) => Kind::Calculator,
+            Self::Pomodoro(_) => Kind::Pomodoro,
+        }
+    }
+}
+
+/// A press the host acts on, from the widget `key`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Act {
+    /// The widget's key, as [`Shown::key`].
+    pub key: String,
+    /// What was pressed.
+    pub action: Action,
+}
+
+/// What was pressed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum Action {
+    /// Safety: the kill switch, asked to turn on or off.
+    KillSwitch {
+        /// On.
+        on: bool,
+    },
+    /// News: a topic tab, by its index in [`News::topics`].
+    Topic {
+        /// The index.
+        index: usize,
+    },
+    /// News: the linked-instrument-only box.
+    LinkedOnly {
+        /// Ticked.
+        on: bool,
+    },
+    /// Calculator: a key of the pad, by its index in [`Calculator::keys`].
+    Key {
+        /// The index.
+        index: usize,
+    },
+    /// Calculator: a key typed while it has the focus, as the web names it
+    /// (`Enter`, `Backspace`, or the character), with whether Ctrl, Alt or
+    /// the platform key was held.
+    Typed {
+        /// The key.
+        key: String,
+        /// A shortcut's modifier was held.
+        held: bool,
+    },
+    /// Pomodoro: a period's tab, by its index in [`Pomodoro::phases`].
+    Phase {
+        /// The index.
+        index: usize,
+    },
+    /// Pomodoro: the settings button.
+    Settings,
+    /// Pomodoro: a setting's minus or plus, by its index in
+    /// [`pomodoro::SettingsSection::fields`].
+    Step {
+        /// The field's index.
+        field: usize,
+        /// `-1` or `1`.
+        by: i32,
+    },
+    /// Pomodoro: the auto-start breaks switch.
+    AutoBreaks {
+        /// On.
+        on: bool,
+    },
+    /// Pomodoro: the auto-start focus switch.
+    AutoFocus {
+        /// On.
+        on: bool,
+    },
+    /// Pomodoro: back to the usual times.
+    UsualTimes,
+    /// Pomodoro: reset the period.
+    Reset,
+    /// Pomodoro: start, or pause while it runs.
+    StartPause,
+    /// Pomodoro: on to the next period.
+    Skip,
+}
+
+/// The colour of a word or a figure.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tone {
+    /// Main text.
+    #[default]
+    Plain,
+    /// Secondary text.
+    Muted,
+    /// A rise, a profit, a fill.
+    Up,
+    /// A fall, a loss, a refusal.
+    Down,
+    /// Working, or done.
+    Good,
+    /// To be checked.
+    Warn,
+    /// Not working, or refused.
+    Bad,
+}
+
+/// The colour of `tone` in the host's theme.
+#[must_use]
+pub fn ink(tone: Tone) -> AdaptiveColor {
+    let t = theme();
+    let token = |name: &str, fallback: AdaptiveColor| t.color(name).unwrap_or(fallback);
+    match tone {
+        Tone::Plain => t.foreground,
+        Tone::Muted => t.muted_foreground,
+        Tone::Up => token(crate::theme::UP_TOKEN, t.primary),
+        Tone::Down => token(crate::theme::DOWN_TOKEN, t.destructive),
+        Tone::Good => token(crate::theme::GOOD_TOKEN, t.primary),
+        Tone::Warn => token(crate::theme::WARN_TOKEN, t.muted_foreground),
+        Tone::Bad => token(crate::theme::BAD_TOKEN, t.destructive),
+    }
+}
+
+/// The host's numbers typeface (empty: NSH's own).
+fn numbers() -> SharedString {
+    theme().font_mono.clone().unwrap_or_default()
+}
+
+/// What the host sent last; one per surface.
+#[derive(Clone, Default, PartialEq)]
+struct Last(Option<Screen>);
+
+/// A tracking widget on a surface of its own: the root [`root`] loads.
+#[component]
+pub fn TrackingScreen() -> impl IntoElement {
+    let last = global::<Last>();
+    on_host_event(
+        SCREEN_EVENT,
+        move |data: &JsonValue| match serde_json::from_value::<Shown>(data.clone()) {
+            Ok(shown) => last.set(Last(shown.screen)),
+            Err(e) => log::warn!("{SCREEN_EVENT}: {e}"),
+        },
+    );
+    let screen = computed(move || last.with(|Last(s)| s.clone()));
+    view()
+        .flex_1()
+        .bg(move || theme().background)
+        .text_color(move || theme().foreground)
+        .child(draw(String::new(), screen))
+}
+
+/// The screen `screen` holds, for the widget `key`: drawn again only when
+/// the kind of screen changes; within one kind, each part follows its own
+/// figures.
+#[must_use]
+pub fn draw(key: String, screen: Memo<Option<Screen>>) -> AnyElement {
+    let kind = computed(move || screen.with(|s| s.as_ref().map(Screen::kind)));
+    dynamic(move || {
+        let key = key.clone();
+        match kind.get() {
+            None => view().into_element(),
+            Some(Kind::Board) => board::draw(computed(move || match screen.with(Clone::clone) {
+                Some(Screen::Board(b)) => b,
+                _ => Board::default(),
+            })),
+            Some(Kind::Safety) => safety::draw(
+                key,
+                computed(move || match screen.with(Clone::clone) {
+                    Some(Screen::Safety(s)) => s,
+                    _ => Safety::default(),
+                }),
+            ),
+            Some(Kind::News) => news::draw(
+                key,
+                computed(move || match screen.with(Clone::clone) {
+                    Some(Screen::News(n)) => n,
+                    _ => News::default(),
+                }),
+            ),
+            Some(Kind::Calculator) => calculator::draw(
+                key,
+                computed(move || match screen.with(Clone::clone) {
+                    Some(Screen::Calculator(c)) => c,
+                    _ => Calculator::default(),
+                }),
+            ),
+            Some(Kind::Pomodoro) => pomodoro::draw(
+                key,
+                computed(move || match screen.with(Clone::clone) {
+                    Some(Screen::Pomodoro(p)) => *p,
+                    _ => Pomodoro::default(),
+                }),
+            ),
+        }
+    })
+}
+
+/// Posts `action` from the widget `key`.
+fn post(key: &str, action: Action) {
+    let act = Act {
+        key: key.to_owned(),
+        action,
+    };
+    match serde_json::to_value(&act) {
+        Ok(data) => host_post(ACT_POST, data),
+        Err(e) => log::warn!("{ACT_POST}: {e}"),
+    }
+}
+
+/// An empty widget's heading and how to fill it, centred.
+fn empty_state(
+    heading: impl Fn() -> String + 'static,
+    detail: impl Fn() -> String + 'static,
+) -> View {
+    view()
+        .flex_1()
+        .items_center()
+        .justify_center()
+        .gap_1()
+        .p_4()
+        .child(
+            text(heading)
+                .text_base()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(move || theme().foreground),
+        )
+        .child(
+            text(detail)
+                .max_w(px(360.0))
+                .text_center()
+                .text_xs()
+                .text_color(move || theme().muted_foreground),
+        )
+}
+
+/// A widget's note at its foot.
+fn foot_note(words: impl Fn() -> String + 'static) -> Text {
+    text(words)
+        .flex_none()
+        .px_2()
+        .py_1()
+        .text_xs()
+        .text_color(move || theme().muted_foreground)
+}
+
+/// A small button: `chosen` drawn in the main colour, the rest quiet.
+fn tab_button(label: String, chosen: bool, on_press: impl Fn() + 'static) -> AnyElement {
+    button()
+        .selected(chosen)
+        .rounded_md()
+        .px_2()
+        .py_0p5()
+        .when(chosen, |b| b.bg(move || theme().primary))
+        .active(|s| s.bg(move || theme().accent))
+        .on_press(on_press)
+        .child(text(label).text_xs().text_color(move || {
+            if chosen {
+                theme().primary_foreground
+            } else {
+                theme().foreground
+            }
+        }))
+        .into_element()
+}
+
+/// A switch with its label after it.
+fn labelled_switch(
+    label: String,
+    on: impl Fn() -> bool + Copy + 'static,
+    on_change: impl Fn(bool) + 'static,
+) -> AnyElement {
+    switch()
+        .checked(on)
+        .accessibility_label(label.clone())
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .track_class(
+            "w-8 h-4 rounded-full bg-input checked:bg-primary flex-row items-center px-0.5",
+        )
+        .thumb_class("size-3 rounded-full bg-background checked:translate-x-4")
+        .on_change(move |next: &bool| on_change(*next))
+        .child(text(label).text_sm().text_color(move || theme().foreground))
+        .into_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn acts_name_themselves_in_words() {
+        let act = Act {
+            key: "w4".into(),
+            action: Action::Step { field: 2, by: -1 },
+        };
+        assert_eq!(
+            serde_json::to_value(&act).unwrap(),
+            json!({ "key": "w4", "action": { "action": "step", "field": 2, "by": -1 } })
+        );
+        let typed = Act {
+            key: String::new(),
+            action: Action::Typed {
+                key: "Enter".into(),
+                held: false,
+            },
+        };
+        let back: Act = serde_json::from_value(serde_json::to_value(&typed).unwrap()).unwrap();
+        assert_eq!(back, typed);
+    }
+
+    #[test]
+    fn a_screen_crosses_the_channel_by_its_kind() {
+        let shown = Shown {
+            key: "w2".into(),
+            screen: Some(Screen::Calculator(Calculator::default())),
+        };
+        let json = serde_json::to_value(&shown).unwrap();
+        assert_eq!(json["screen"]["kind"], "calculator");
+        assert_eq!(serde_json::from_value::<Shown>(json).unwrap(), shown);
+        let gone = Shown {
+            key: "w2".into(),
+            screen: None,
+        };
+        assert_eq!(serde_json::to_value(&gone).unwrap()["screen"], json!(null));
+    }
+}
