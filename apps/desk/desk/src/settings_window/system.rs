@@ -8,7 +8,8 @@
 //! the page's masked boxes: the page never sends them text, what is typed
 //! is held in a wiped buffer ([`SecretEntry`]) until Sign in hands it to
 //! the engine link, and both boxes are emptied then and whenever another
-//! section is shown. Nothing here logs or saves them.
+//! section is shown. Neither takes a paste, and neither is ever copied
+//! out. Nothing here logs or saves them.
 
 use flinttrade_screens::tracking::{
     Tone as PageTone,
@@ -231,13 +232,15 @@ impl SettingsView {
     }
 }
 
-/// A masked box of the sign-in form: it is never sent text, and Return
-/// signs in.
+/// A masked box of the sign-in form: it is never sent text, takes no
+/// paste, and Return signs in.
 fn secret_box(label: &str, reset: u64) -> Field {
     Field {
         label: Some(label.to_owned()),
         value: None,
         masked: true,
+        // A clipboard copy of the password would outlive the desk.
+        no_paste: true,
         submit: Some(press::ENGINE_SIGN_IN.to_owned()),
         reset,
         width: Some(260.0),
@@ -486,7 +489,7 @@ mod tests {
         let boxes = fields(b);
         assert_eq!(boxes.len(), 2);
         for f in &boxes {
-            assert!(f.masked);
+            assert!(f.masked && f.no_paste);
             assert_eq!(f.value, None);
             assert_eq!(f.submit.as_deref(), Some(press::ENGINE_SIGN_IN));
         }
