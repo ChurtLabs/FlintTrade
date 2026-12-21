@@ -12,13 +12,14 @@
 //! A press only asks the host ([`Action::Press`], [`Action::Check`],
 //! [`Action::Field`]); nothing here reads the engine, places an order or
 //! holds a secret. A field marked [`Field::masked`] is drawn with its
-//! characters hidden, and the host never sends its text back: it posts what
-//! is typed, and the host empties it by moving [`Field::reset`].
+//! characters hidden, never copied out, and the host never sends its text
+//! back: it posts what is typed, and the host empties it by moving
+//! [`Field::reset`]. One marked [`Field::no_paste`] takes no paste.
 
 use nsh_base::{DataTableAlign, DataTableCell, DataTableClasses, DataTableColumn, DataTableRows};
 use nsh_base::{button, data_table, input, theme};
 use nsh_core::prelude::*;
-use nsh_core::{KeyboardType, SubmitBehavior};
+use nsh_core::{KeyboardType, PasteBehavior, SubmitBehavior};
 use serde::{Deserialize, Serialize};
 
 use super::assistant::{self, Assistant};
@@ -335,6 +336,10 @@ pub struct Field {
     /// nothing); one line otherwise.
     #[serde(default)]
     pub lines: Option<u16>,
+    /// A paste puts nothing in it (a password, so that no clipboard copy
+    /// of it is needed); what is typed is taken as usual.
+    #[serde(default)]
+    pub no_paste: bool,
 }
 
 /// One line of a log.
@@ -695,8 +700,8 @@ fn field(key: String, id: String, part: Memo<Option<Part>>) -> View {
         Some(Part::Field { field }) => field,
         _ => Field::default(),
     });
-    let (masked, numeric, width, rows) =
-        f.with_untracked(|f| (f.masked, f.numeric, f.width, f.lines));
+    let (masked, numeric, width, rows, no_paste) =
+        f.with_untracked(|f| (f.masked, f.numeric, f.width, f.lines, f.no_paste));
     let multiline = rows.is_some() && !masked;
     let first = f.with_untracked(|f| if f.masked { None } else { f.value.clone() });
     let draft = signal(first.unwrap_or_default());
@@ -735,6 +740,7 @@ fn field(key: String, id: String, part: Memo<Option<Part>>) -> View {
                 .when(numeric, |i| i.keyboard_type(KeyboardType::Decimal))
                 .readonly(move || f.with(|f| f.readonly))
                 .multiline(multiline)
+                .when(no_paste, |i| i.paste_behavior(PasteBehavior::Report))
                 .submit_behavior(if multiline {
                     SubmitBehavior::Newline
                 } else {

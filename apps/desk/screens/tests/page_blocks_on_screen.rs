@@ -1,7 +1,8 @@
 //! The page's blocks for the Journal and the Studio window, drawn by NSH's
 //! own engine without a window: named figures with their bars, months of
-//! days shaded by what each made or lost with the shades' key, and a box
-//! of several lines where Return adds a line and presses nothing.
+//! days shaded by what each made or lost with the shades' key, a box of
+//! several lines where Return adds a line and presses nothing, and a
+//! masked box that takes no paste.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -202,4 +203,51 @@ fn a_box_of_several_lines_takes_return_as_a_line_and_keeps_its_text() {
         .map(str::to_owned)
         .unwrap_or_default();
     assert!(typed.starts_with("First line and more"), "{typed}");
+}
+
+#[test]
+fn a_box_that_takes_no_paste_keeps_only_what_is_typed() {
+    let mut p = page(0);
+    p.blocks.push(Block::new(
+        "password",
+        Part::Field {
+            field: Field {
+                hint: "Password".into(),
+                masked: true,
+                no_paste: true,
+                ..Field::default()
+            },
+        },
+    ));
+    p.blocks.push(Block::new(
+        "key",
+        Part::Field {
+            field: Field {
+                hint: "API key".into(),
+                masked: true,
+                ..Field::default()
+            },
+        },
+    ));
+    let (mut app, _host, _acts) = start(p);
+    app.wait_for("id:field-password").expect("the password box");
+    app.paste(
+        "id:field-password",
+        &nsh_core::PasteEvent::new("from-the-clipboard"),
+    )
+    .expect("paste");
+    app.type_text("id:field-password", "typed").expect("type");
+    // Another masked box takes a paste as usual.
+    app.paste("id:field-key", &nsh_core::PasteEvent::new("sk-pasted"))
+        .expect("paste");
+    settle(&mut app);
+    let screen = app.screen();
+    assert_eq!(
+        screen.input_text("id:field-password").unwrap(),
+        Some("typed")
+    );
+    assert_eq!(
+        screen.input_text("id:field-key").unwrap(),
+        Some("sk-pasted")
+    );
 }
