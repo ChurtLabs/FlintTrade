@@ -67,6 +67,12 @@
 //! HMAC over the order's hash and the caller's identity, checked and spent
 //! at the broker boundary by [`gate::verify_at_broker`], byte for byte as
 //! the engine does (`scripts/record_core_vectors/safety_gate.py`).
+//!
+//! # The shadow
+//!
+//! [`shadow`] runs [`check_order`] on one JSON request from the engine's
+//! observe-only shadow, which compares it with the Python's own decision on
+//! every order and records where they differ. It changes no state.
 
 pub mod algo_tag;
 pub mod budget;
@@ -82,6 +88,7 @@ pub mod overtrading;
 pub mod position;
 pub mod rate;
 mod ratio;
+pub mod shadow;
 
 use std::collections::BTreeMap;
 

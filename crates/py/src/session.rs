@@ -485,11 +485,16 @@ type PyDay = (
 /// An exchange calendar: holidays and calendar sessions, with the built-in
 /// special sessions. Unknown exchange codes in it are ignored.
 #[pyclass(frozen)]
-struct SessionCalendar {
+pub(crate) struct SessionCalendar {
     calendar: Calendar,
 }
 
 impl SessionCalendar {
+    /// The calendar itself, for the other bindings that read one.
+    pub(crate) const fn calendar(&self) -> &Calendar {
+        &self.calendar
+    }
+
     fn ask<T>(
         &self,
         exchange: &str,
