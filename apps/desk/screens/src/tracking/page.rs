@@ -1,5 +1,5 @@
 //! A page of blocks: what the desk's windows (Automation, Evaluation,
-//! Studio's Connection and Train tabs) and its simplest widgets
+//! Journal, Settings and Studio) and its simplest widgets
 //! (automation, video, and the placeholder for a widget this desk does not
 //! know) show, built by the host from its view models.
 //!
@@ -143,8 +143,84 @@ pub enum Part {
         /// Its height in points.
         height: f32,
     },
+    /// Named figures, each with a bar as long as its share of the largest
+    /// (the Journal's P&L by strategy, month and symbol; a run's progress).
+    Bars {
+        /// Top to bottom.
+        rows: Vec<BarRow>,
+    },
+    /// Months of days side by side, each day shaded by how much it made
+    /// or lost (the Journal's calendar).
+    Calendar {
+        /// Left to right.
+        months: Vec<Month>,
+        /// The words at the two ends of the shades' key, if it shows.
+        #[serde(default)]
+        legend: Option<(String, String)>,
+    },
     /// A line across.
     Rule,
+}
+
+/// One named figure with its bar.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct BarRow {
+    /// What it is; without one, the bar takes the row.
+    #[serde(default)]
+    pub label: String,
+    /// How long its bar is, from 0 to 1.
+    pub share: f32,
+    /// The figure, in words.
+    #[serde(default)]
+    pub value: String,
+    /// The colour of the bar and the figure.
+    #[serde(default)]
+    pub tone: Tone,
+    /// A quiet word after it (a count).
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+/// One month of days, a week a row.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Month {
+    /// Its name.
+    pub title: String,
+    /// Its total, in words.
+    #[serde(default)]
+    pub total: String,
+    /// The total's colour.
+    #[serde(default)]
+    pub tone: Tone,
+    /// The weekdays' names over the columns.
+    pub heads: Vec<String>,
+    /// The weeks; `None` is a day of another month.
+    pub weeks: Vec<Vec<Option<Day>>>,
+}
+
+/// One day in a month.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Day {
+    /// Its number.
+    pub day: String,
+    /// What it made or lost, in words.
+    #[serde(default)]
+    pub value: Option<String>,
+    /// [`Tone::Up`] for a gain, [`Tone::Down`] for a loss; else no colour.
+    #[serde(default)]
+    pub tone: Tone,
+    /// How strong its shade is: 0 (none) to 3.
+    #[serde(default)]
+    pub strength: u8,
+    /// It is today: ringed.
+    #[serde(default)]
+    pub today: bool,
+    /// It is still to come: faint.
+    #[serde(default)]
+    pub faint: bool,
+    /// What the pointer resting on it shows.
+    #[serde(default)]
+    pub detail: String,
 }
 
 /// A figure in a tile.
@@ -252,6 +328,10 @@ pub struct Field {
     /// Its width in points; it takes the row otherwise.
     #[serde(default)]
     pub width: Option<f32>,
+    /// Several lines, this many tall (Return adds a line and presses
+    /// nothing); one line otherwise.
+    #[serde(default)]
+    pub lines: Option<u16>,
 }
 
 /// One line of a log.
@@ -285,6 +365,8 @@ enum Kind {
     Lines,
     Plot,
     Chat,
+    Bars,
+    Calendar,
     Rule,
 }
 
@@ -302,6 +384,8 @@ impl Part {
             Self::Lines { .. } => Kind::Lines,
             Self::Plot { .. } => Kind::Plot,
             Self::Chat { .. } => Kind::Chat,
+            Self::Bars { .. } => Kind::Bars,
+            Self::Calendar { .. } => Kind::Calendar,
             Self::Rule => Kind::Rule,
         }
     }
@@ -409,6 +493,8 @@ fn block(key: String, page: Memo<Page>, id: String, dense: bool) -> AnyElement {
                     .child(assistant::draw(key, chat))
                     .into_element()
             }
+            Kind::Bars => pad(bars(part)).into_element(),
+            Kind::Calendar => pad(calendar(part)).into_element(),
             Kind::Rule => view()
                 .w_full()
                 .h(px(1.0))
@@ -598,7 +684,9 @@ fn field(key: String, id: String, part: Memo<Option<Part>>) -> View {
         Some(Part::Field { field }) => field,
         _ => Field::default(),
     });
-    let (masked, numeric, width) = f.with_untracked(|f| (f.masked, f.numeric, f.width));
+    let (masked, numeric, width, rows) =
+        f.with_untracked(|f| (f.masked, f.numeric, f.width, f.lines));
+    let multiline = rows.is_some() && !masked;
     let first = f.with_untracked(|f| if f.masked { None } else { f.value.clone() });
     let draft = signal(first.unwrap_or_default());
     let reset = computed(move || f.with(|f| f.reset));
@@ -635,10 +723,19 @@ fn field(key: String, id: String, part: Memo<Option<Part>>) -> View {
                 .auto_correct(!masked && !numeric)
                 .when(numeric, |i| i.keyboard_type(KeyboardType::Decimal))
                 .readonly(move || f.with(|f| f.readonly))
-                .submit_behavior(SubmitBehavior::Submit)
+                .multiline(multiline)
+                .submit_behavior(if multiline {
+                    SubmitBehavior::Newline
+                } else {
+                    SubmitBehavior::Submit
+                })
                 .w_full()
-                .h(px(28.0))
+                .h(px(match rows {
+                    Some(n) if multiline => 20.0 * f32::from(n) + 8.0,
+                    _ => 28.0,
+                }))
                 .px_2()
+                .when(multiline, |i| i.py_1())
                 .rounded_md()
                 .border_1()
                 .border_color(move || {
@@ -675,6 +772,202 @@ fn field(key: String, id: String, part: Memo<Option<Part>>) -> View {
                     .into_element()
             })
         }))
+}
+
+/// The colour of a shade of `tone`, `strength` 0 (none) to 3.
+fn shade(tone: Tone, strength: u8) -> AdaptiveColor {
+    let base = match tone {
+        Tone::Up | Tone::Good => ink(Tone::Up),
+        Tone::Down | Tone::Bad => ink(Tone::Down),
+        _ => theme().muted,
+    };
+    match strength {
+        0 => theme().muted.opacity(0.4),
+        1 => base.opacity(0.25),
+        2 => base.opacity(0.5),
+        _ => base.opacity(0.8),
+    }
+}
+
+fn bars(part: Memo<Option<Part>>) -> View {
+    let list = computed(move || match part.get() {
+        Some(Part::Bars { rows }) => rows,
+        _ => Vec::new(),
+    });
+    view().child(dynamic(move || {
+        view()
+            .w_full()
+            .children(list.get().into_iter().map(|row| {
+                let tone = row.tone;
+                let whole = row.label.is_empty();
+                let fill = view()
+                    .h_full()
+                    .w(relative(row.share.clamp(0.0, 1.0)))
+                    .rounded_md()
+                    .bg(move || ink(tone).opacity(0.6));
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap_3()
+                    .py_0p5()
+                    .border_b_1()
+                    .border_color(move || theme().border)
+                    .when(!whole, |v| {
+                        v.child(
+                            text(row.label)
+                                .w(px(200.0))
+                                .flex_none()
+                                .number_of_lines(1)
+                                .text_sm()
+                                .text_color(move || theme().foreground),
+                        )
+                    })
+                    .child(
+                        view()
+                            .h(px(6.0))
+                            .when(whole, |v| v.flex_1())
+                            .when(!whole, |v| v.w(px(120.0)).flex_none())
+                            .child(fill),
+                    )
+                    .child(
+                        text(row.value)
+                            .when(!whole, |t| t.w(px(130.0)).flex_none())
+                            .text_sm()
+                            .font_family(numbers)
+                            .tabular_nums()
+                            .text_color(move || ink(tone)),
+                    )
+                    .children(row.note.map(|note| {
+                        text(note)
+                            .text_xs()
+                            .text_color(move || theme().muted_foreground)
+                    }))
+            }))
+            .into_element()
+    }))
+}
+
+/// A day's box in the calendar.
+const DAY_W: f32 = 64.0;
+/// A day's height in the calendar.
+const DAY_H: f32 = 44.0;
+
+fn calendar(part: Memo<Option<Part>>) -> View {
+    let found = computed(move || match part.get() {
+        Some(Part::Calendar { months, legend }) => (months, legend),
+        _ => (Vec::new(), None),
+    });
+    view().gap_3().child(dynamic(move || {
+        let (months, legend) = found.get();
+        view()
+            .gap_3()
+            .child(
+                view()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_start()
+                    .gap_4()
+                    .children(months.into_iter().map(month)),
+            )
+            .children(legend.map(|(low, high)| key(low, high)))
+            .into_element()
+    }))
+}
+
+fn month(m: Month) -> View {
+    let tone = m.tone;
+    view()
+        .gap_1()
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .w(px(DAY_W * 7.0))
+                .child(
+                    text(m.title)
+                        .flex_1()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(move || theme().foreground),
+                )
+                .child(
+                    text(m.total)
+                        .text_sm()
+                        .font_family(numbers)
+                        .tabular_nums()
+                        .text_color(move || ink(tone)),
+                ),
+        )
+        .child(view().flex_row().children(m.heads.into_iter().map(|h| {
+            text(h)
+                .w(px(DAY_W))
+                .text_xs()
+                .text_color(move || theme().muted_foreground)
+        })))
+        .children(m.weeks.into_iter().map(|week| {
+            view()
+                .flex_row()
+                .children(week.into_iter().map(|cell| match cell {
+                    None => view().w(px(DAY_W)).h(px(DAY_H)).into_element(),
+                    Some(d) => day(d),
+                }))
+        }))
+}
+
+fn day(d: Day) -> AnyElement {
+    let (tone, strength, faint) = (d.tone, d.strength, d.faint);
+    let fill = move || {
+        let c = shade(tone, strength);
+        if faint { c.opacity(0.4) } else { c }
+    };
+    view()
+        .w(px(DAY_W))
+        .h(px(DAY_H))
+        .p(px(2.0))
+        .tooltip(text(d.detail))
+        .child(
+            view()
+                .size_full()
+                .px_1()
+                .rounded_md()
+                .bg(fill)
+                .when(d.today, |v| v.border_2().border_color(move || theme().ring))
+                .child(text(d.day).text_xs().text_color(move || theme().foreground))
+                .children(d.value.map(|value| {
+                    text(value)
+                        .number_of_lines(1)
+                        .text_size(px(9.5))
+                        .font_family(numbers)
+                        .tabular_nums()
+                        .text_color(move || theme().foreground)
+                })),
+        )
+        .into_element()
+}
+
+/// The shades' key: a loss at one end, a gain at the other.
+fn key(low: String, high: String) -> View {
+    let swatch = |tone: Tone, strength: u8| {
+        view()
+            .w(px(12.0))
+            .h(px(12.0))
+            .rounded_md()
+            .bg(move || shade(tone, strength))
+    };
+    let quiet = |words: String| {
+        text(words)
+            .text_xs()
+            .text_color(move || theme().muted_foreground)
+    };
+    view()
+        .flex_row()
+        .items_center()
+        .gap_1()
+        .child(quiet(low))
+        .children([3, 2, 1].map(|s| swatch(Tone::Down, s)))
+        .child(swatch(Tone::Plain, 0))
+        .children([1, 2, 3].map(|s| swatch(Tone::Up, s)))
+        .child(quiet(high))
 }
 
 fn lines(part: Memo<Option<Part>>) -> View {
