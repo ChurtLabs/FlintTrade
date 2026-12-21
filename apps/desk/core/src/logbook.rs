@@ -22,7 +22,7 @@ use std::{
 
 use flinttrade_view::en_in;
 
-use crate::top_bar;
+use crate::clock;
 
 /// The log file's name.
 pub const LOG_FILE: &str = "desk.log";
@@ -184,7 +184,7 @@ pub fn path() -> Option<PathBuf> {
 /// A log line with its IST time: `15 Dec 2026 09:15:07 IST  layout: ...`.
 #[must_use]
 pub fn stamped(line: &str) -> String {
-    let now = top_bar::now();
+    let now = clock::now();
     format!("{} {}  {line}", en_in::date(now.date()), en_in::clock(now))
 }
 

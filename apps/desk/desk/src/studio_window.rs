@@ -749,8 +749,9 @@ mod tests {
         for source in [
             include_str!("studio_window.rs"),
             include_str!("studio/mod.rs"),
-            include_str!("studio/net.rs"),
-            include_str!("studio/stream.rs"),
+            include_str!("../../core/src/studio/mod.rs"),
+            include_str!("../../core/src/studio/net.rs"),
+            include_str!("../../core/src/studio/stream.rs"),
             include_str!("studio/chat.rs"),
             include_str!("studio/train.rs"),
             include_str!("train_view.rs"),

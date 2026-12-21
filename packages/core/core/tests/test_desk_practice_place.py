@@ -3,7 +3,7 @@
 The desk sends a Practice order to ``POST /api/v1/orders/place``, the route
 Live orders use too; the route decides by the session's signed mode claim.
 These tests send the exact body and headers the desk sends
-(``apps/desk/desk/src/practice_order.rs``): the session as a bearer token,
+(``apps/desk/core/src/practice_order.rs``): the session as a bearer token,
 ``X-FlintTrade-Mode: practice``, no API key, prices as exact decimal text.
 
 - A Practice session places it in the sandbox, as Practice.

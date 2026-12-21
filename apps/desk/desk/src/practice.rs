@@ -275,7 +275,8 @@ impl PracticeDesk {
 
 #[cfg(test)]
 mod tests {
-    /// Every Rust source of the desk, by its path under `src`.
+    /// Every Rust source of the desk and of its core, by its path under
+    /// `src`.
     fn sources() -> Vec<(String, String)> {
         fn walk(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
             for entry in std::fs::read_dir(dir).expect("dir") {
@@ -289,10 +290,9 @@ mod tests {
             }
         }
         let mut out = Vec::new();
-        walk(
-            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
-            &mut out,
-        );
+        let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        walk(&manifest.join("src"), &mut out);
+        walk(&manifest.join("../core/src"), &mut out);
         out
     }
 

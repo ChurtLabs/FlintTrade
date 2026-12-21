@@ -1,0 +1,41 @@
+[package]
+name = "flinttrade-desk-core"
+description = "The desk's logic without a UI toolkit: the engine link, live prices, the order gate, the PIN lock and the widgets' view models. No GPUI, GPUI Kit or NSH."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Never add gpui, gpui-kit, gpui-fast or an nsh crate here: tests/no_ui.rs
+# fails the build if one reaches this crate through any dependency.
+[dependencies]
+flinttrade-core = { workspace = true }
+flinttrade-feed = { workspace = true }
+flinttrade-studio = { workspace = true }
+flinttrade-view = { workspace = true }
+log = { workspace = true }
+pbkdf2 = { workspace = true }
+rusqlite = { workspace = true }
+rust_decimal = { workspace = true }
+rustls = { workspace = true }
+rustls-native-certs = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+subtle = { workspace = true }
+time = { workspace = true }
+tray-icon = { workspace = true }
+zeroize = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { workspace = true }
+
+[features]
+# Test helpers (the test market, the recorded engine answer, clients and
+# sessions made for tests) for the desk's own tests. The desk turns it on
+# for its tests only, never in a build it ships.
+testing = []
+
+[lints]
+workspace = true
