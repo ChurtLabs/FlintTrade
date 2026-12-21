@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 61a53fb058cd68815cdcdff403f31e974920ff56aa9adf64c6eaabc8ad6749ed # shrinks to steps = [Place { contract: 1, side: Buy, quantity: 2, price: 99.70, order_type: Market, trigger: 95.00, product: Mis, exit_only: false }, Place { contract: 1, side: Buy, quantity: 11, price: 99.10, order_type: Market, trigger: 95.00, product: Mis, exit_only: false }, Place { contract: 0, side: Buy, quantity: 0, price: 95.00, order_type: Market, trigger: 95.00, product: Mis, exit_only: false }, Place { contract: 1, side: Sell, quantity: 2, price: 95.00, order_type: Market, trigger: 95.00, product: Mis, exit_only: false }, Place { contract: 1, side: Sell, quantity: 5, price: 95.00, order_type: Market, trigger: 95.00, product: Mis, exit_only: false }]
