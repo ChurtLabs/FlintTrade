@@ -239,3 +239,18 @@ def practice_overtrading_off(monkeypatch):
     from flinttrade_core import practice_overtrading
 
     monkeypatch.setattr(practice_overtrading, "admit_practice_entry", lambda _sandbox, _symbol: (True, "", ""))
+
+
+@pytest.fixture(autouse=True)
+def practice_overtrading_fresh():
+    """Start every test with no Practice overtrading state.
+
+    The guard is kept per Practice book, and a module-scoped app reuses one
+    book across its tests, so an entry in one test would otherwise put the
+    next test's entry on the same symbol inside the 60 s cooldown.
+    """
+    from flinttrade_core import practice_overtrading
+
+    practice_overtrading._reset_for_tests()
+    yield
+    practice_overtrading._reset_for_tests()
