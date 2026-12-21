@@ -117,6 +117,7 @@ class GatedStrategyDispatcher:
                 net_delta=admission.net_delta,
                 net_vega=admission.net_vega,
                 expiry_calendar=symbol_expiry_context(order.symbol),
+                overtrading_entry=True,
             )
             blocked = next((result for result in results if not result.passed), None)
             if blocked is not None:

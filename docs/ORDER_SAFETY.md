@@ -7,11 +7,14 @@ repository is financial, investment, tax, legal, or regulatory advice.
 
 ## Contents
 
+- [Modes](#modes)
 - [Order-Gating Model](#order-gating-model)
 - [Decision model admission](#decision-model-admission)
 - [Unknown Broker Outcomes](#unknown-broker-outcomes)
 - [Safety Layers](#safety-layers)
 - [Kill Switch](#kill-switch)
+- [AI Orders](#ai-orders)
+- [Rust Order Path](#rust-order-path)
 - [Audit Logging](#audit-logging)
 - [Rate Limits](#rate-limits)
 - [Sessions And Credentials](#sessions-and-credentials)
@@ -21,6 +24,35 @@ repository is financial, investment, tax, legal, or regulatory advice.
 This page describes the technical safety controls FlintTrade applies when an
 operator enables an order-capable integration. Broker, exchange, tax, and
 regulatory responsibilities remain with the operator and their broker.
+
+## Modes
+
+FlintTrade has two modes, **Practice** and **Live**, and both need a broker
+connection. There is no Example or Demo mode, and the desk makes up no
+market data: with no broker connected it has no mode and its market widgets
+show "No market data. Connect a broker." The desk opens Practice only when the
+engine's answer, read in the last 30 seconds, is Practice with Live locked
+and at least one broker connected.
+
+- **Practice** fills simulated orders against live prices from the
+  connected broker. No real money moves. At the configured square-off time
+  on a trading day, Practice closes open intraday (MIS) positions at their
+  live price and cancels resting MIS orders, as a broker would (#626). MCX
+  uses the commodity square-off time and every other exchange the equity
+  time. The price must be a tick no older than 120 seconds; a position with
+  no fresh price stays open, is logged and is tried again on the next
+  check. NRML and CNC positions and orders are not touched.
+- **Live** places real orders. It stays locked until the Rust order path
+  meets the unlock criteria in [Rust Order Path](#rust-order-path). The desk
+  shows Live locked and has no control to choose it.
+
+The mode changes only from a screen. `POST /v1/auth/mode` and
+`POST /v1/auth/live` refuse the REST API key (`X-API-Key`) and in-process
+automation with HTTP 403 `mode_switch_screen_only` before they read the
+body, the PIN or the session, so a refused call changes nothing. A mode that
+cannot be read sends nothing: the engine refuses a missing claim with
+HTTP 401 and an unknown or non-text claim with HTTP 400, and the desk sends no
+order without a fresh Practice reading.
 
 ## Order-Gating Model
 
@@ -49,25 +81,36 @@ Settings → Practice does not place.
    Practice order, so a Live session is refused there. The claim changes
    only from a screen: `POST /v1/auth/mode` and `POST /v1/auth/live` refuse
    the REST API key and in-process automation with HTTP 403
-   `mode_switch_screen_only`. Example data stays HTTP 403 `mode_blocked`
+   `mode_switch_screen_only`. There is no Example mode. A session that still
+   carries the retired `explore` claim is HTTP 403 `mode_blocked`
    (`Orders are not available for Example. Switch to Practice or Live to trade.`)
-   and does not enter `Laya.admit`. The Terminal Order Pad records a sample
-   fill on the client for example data (`Example order placed`, id starting
-   `SAMPLE-`). This guard is the server path.
+   and does not enter `Laya.admit`. This guard is the server path. The desk
+   makes up no fill and no order id.
 2. `Laya.admit` then admits or refuses the proposal. A refusal
    (`decision_model_denied`) or a quantity clamp (`decision_model_clamp`) stops before
    SafetySystem on Live and before the native sandbox on Practice.
    Neither quantity is placed.
 3. An allowed Live place runs `SafetySystem.check_order` in runtime order
    L5 → L4 → L1 → L2 → L3 (kill switch, daily P&L, field validation,
-   position limits, portfolio risk).
+   position limits, portfolio risk), then, for a new entry that is not a
+   strict reduction, the [overtrading guard](#overtrading-guard).
 4. `gate_order` then mints the `SafetyContext` bound to that order and the
    selector-bound principal. It does not re-run the layer checks.
    `gate_order` remains the only mint after an allowed Live place.
-5. `BrokerRouter.place_order` re-HMACs, matches fields, applies the account
-   ACL, and consumes the one-shot gate.
+5. `BrokerRouter.place_order` runs, in this order: the session provider
+   applies the account ACL and a read-only broker session is refused;
+   `_verify_safety` re-HMACs the `SafetyContext`, matches it field by field
+   against this order, mode, caller, actor and resolved broker account, and
+   consumes the one-shot gate; the order rules and the broker's order budget
+   (`OrderRuleRefused`, `OrderBudgetExceeded`); the exit cap, which reads
+   the broker's net position for the contract just before dispatch, cuts an
+   exit to it and refuses an exit when the position is flat or on the same
+   side (a position that cannot be read refuses the order); the algo tag;
+   and the order rate cap in [Rate Limits](#rate-limits). Only then is the
+   attempt written to the lifecycle ledger and the adapter called.
 
-An allowed Practice place is admitted, then goes to the native sandbox. It
+An allowed Practice place is admitted, then, for a new entry, passes the
+[overtrading guard](#overtrading-guard), then goes to the native sandbox. It
 does not enter SafetySystem, `gate_order`, or `BrokerRouter`. Before the decision model,
 a quantity that is not a positive multiple of the lot is refused with
 HTTP 400 `quantity_admission`. The Order Pad shows the lot sentence
@@ -134,16 +177,18 @@ do not send an extended verb through `gate_order` alone.
 An operator or automate proposal is admitted or refused as a typed verdict
 with `allow`, `reason`, and `limits`. The decision model does not place an order and does
 not mint the one-shot write ticket. `gate_order` remains the only mint.
-Chat may suggest and explain only: bring your own API key, use managed
-Ollama, or point **Custom (OpenAI-compatible)** at another local runtime.
-Chat is not an admission source, and Chat downtime does not close Live.
+Chat may suggest and explain only. Cloud AI runs only through the
+operator's ChatGPT sign-in with Codex, and local AI runs in Unsloth Studio,
+connected by its address and an API key. FlintTrade runs no MCP server for
+outside agents. Chat is not an admission source, and Chat downtime does not
+close Live. AI that places orders follows [AI Orders](#ai-orders).
 
 Operator and automate place run the mode guard, then `Laya.admit`.
 **Live** place then runs SafetySystem L1–L5, `gate_order`, and
 `BrokerRouter`. The decision model does not replace those layers, and `gate_order`
 remains the only mint after an allowed Live place. **Practice** place is
 admitted before the sandbox and does not enter SafetySystem, `gate_order`,
-or `BrokerRouter`. Example data stays `mode_blocked` before admit. A refusal
+or `BrokerRouter`. A retired `explore` claim stays `mode_blocked` before admit. A refusal
 (`decision_model_denied`) or a quantity clamp (`decision_model_clamp`) stops before
 SafetySystem on Live and before the sandbox on Practice. A clamp names
 the reduced quantity. Neither size is placed. Order Pad and Quick Trade
@@ -356,7 +401,7 @@ Operator steps are in [Start the decision model](USER_GUIDE.md#start-the-decisio
 | Allow or deny | `allowed` and `reason` | L1–L5 pass or fail | refusal string | verdict `allow` and `reason` |
 | Size | `position_qty` | L1 quantity, L2 limits | lot multiple | `limits.max_quantity` |
 | Price | stop and target | L1 price band | limit and trigger present | price and trigger present |
-| Mode | not modelled | mode guard | Example data refused | Example data stays `mode_blocked` before admit; Down refuses the proposal |
+| Mode | not modelled | mode guard | no mode, no order | a retired `explore` claim stays `mode_blocked` before admit; Down refuses the proposal |
 | Book, margin, Greeks, daily loss, kill | daily loss is agent config | L2–L5 | not present | not owned |
 
 The automate risk note is not this admission. Lot size, the price band,
@@ -430,33 +475,191 @@ archive.
 
 ## Safety Layers
 
+`SafetySystem.check_order` runs the layers in this order and stops at the
+first refusal: L5, L4, L1, L2, L3. The defaults below are `SafetyConfig`'s.
+
 | Layer | Purpose | Examples |
 |---|---|---|
-| L5 Kill switch | Stop order-capable workflows, cancel open orders, and request position flattening where supported. | Explicit UI button, API endpoint, or Telegram command. Checked first. |
-| L4 Daily P&L | Pause or hard-stop subsequent new orders when daily loss thresholds are hit. | Default pause at 3 % and hard stop at 15 %; no broker-side cancel or flatten. |
-| L1 Order validation | Reject malformed or disallowed orders before routing. | Symbol, exchange, side, quantity, order type, price, and market-session checks. |
-| L2 Position limits | Prevent local workflows from exceeding configured exposure. | Default max five open positions and 60 % margin-use guard. |
-| L3 Portfolio risk | Cap book-level Greek exposure. | Net delta and net vega guards. |
+| L5 Kill switch | Stop order-capable workflows, cancel open orders, and request position flattening where supported. | Explicit screen control or API endpoint. Checked first. |
+| L4 Daily P&L | Pause or hard-stop subsequent new orders when daily loss thresholds are hit. | Default pause at 3 % and hard stop at 15 % of the frozen opening capital; no broker-side cancel or flatten. |
+| L1 Order validation | Reject malformed or disallowed orders before routing. | Tradeable exchange, market hours, market and stop-market orders refused while entry is limit only, symbol, positive quantity within the exchange cap (NSE and BSE 50,000; NFO and BFO 5,000; CDS and BCD 10,000; NCDEX and NCO 5,000; MCX 1,000), the same cap on a second leg, validity (`DAY`, `IOC`, `GTC`, `GTD`, `EOS`), and a LIMIT or SL price within 5 % of the last price. |
+| L2 Position limits | Prevent local workflows from exceeding configured exposure. | Default max five open positions and 60 % margin-use guard; a strict reduction passes. |
+| L3 Portfolio risk | Cap book-level Greek exposure. | Net delta within ±500 and net vega within ±10,000. |
+
+Beside the layers, the account-level MTM circuit breaker
+(`MTMCircuitBreaker`, default daily loss limit ₹50,000) latches for the
+trading day and flattens through the gated emergency path. `safety.py` also
+defines an intraday (MIS) block list, empty by default; no order route calls
+it. Its Rust port is in #618.
+
+### Overtrading guard
+
+The overtrading guard (`OvertradingGuard`) is on for new entries in Live
+and in Practice. Its defaults are `OvertradingConfig`'s; they are not read
+from settings, and nothing on a screen changes them:
+
+| Rule | Default | Refusal code |
+|---|---|---|
+| Pause every symbol after losing trades in a row | 3 losses pause new entries for 300 seconds | `overtrading_paused` |
+| Cooldown between entries on the same symbol | 60 seconds | `overtrading_cooldown` |
+| Entries per symbol per IST date | 10 (0 is no limit) | `overtrading_daily_limit` |
+| Hold warning | logged after 6 hours, never refuses | none |
+
+The pause is checked first, then the cooldown, then the daily count. A
+trade that does not lose ends the streak but not a pause already running.
+The count starts again on each IST date.
+
+- **Live.** `SafetySystem.check_order` runs the guard after L5, L4, L1, L2
+  and L3 have passed, as `OVERTRADE`, with one guard per account selector
+  (`adapter:account`). It runs on the entries of the core place route
+  (`/api/v1/orders/place`, the routed place, native autonomy and approved
+  agent orders), a webhook place, strategy dispatch, each live agent order
+  and a bracket's entry leg. The smart-route start places nothing and does
+  not run it. An order another layer refuses is not counted. An
+  entry the guard allows starts its cooldown and counts at once, so two
+  entries racing for one symbol cannot both pass. When the router refuses
+  the entry before the broker is called, or the gate cannot be minted, the
+  entry is given back. A refusal is HTTP 403 with `code` and the message
+  `Order blocked by safety system [OVERTRADE]: <reason>`.
+- **Practice.** The place route runs the same guard after the decision
+  model and before the sandbox, one guard per Practice book, with the same
+  403, code and message. An entry the sandbox rejects, or one cancelled
+  because its tick subscription failed, is given back.
+- **Exits are never checked or counted.** Blocking an exit adds risk. On
+  Live an order that is a strict reduction of the broker's position for
+  that contract (the classification L1 and L2 already use) skips the guard;
+  a flip through flat is an entry. On Practice an order the reduce-only
+  check proves is an exit skips it. A bracket's protective exit leg, the
+  exit-all and kill-switch reductions, emergency writes, the Practice MIS
+  square-off, Practice exits and expiry settlement never reach the guard.
+- **Loss streak.** Practice feeds the streak from every fill that closes
+  quantity in its book (orders, resting fills, exits, square-off and
+  settlement), with that fill's gross realised P&L. Live does not feed it
+  yet: no broker fill or trade-result stream reaches the engine, so on Live
+  the pause never starts and only the cooldown and daily count apply.
+- If the guard itself fails, the entry is refused with
+  `overtrading_unavailable` and nothing is sent. The guard keeps its state in
+  memory: a restart clears every cooldown, count and pause.
+- The desk shows the engine's message as sent; there is no separate desk
+  word for these codes.
 
 ## Kill Switch
 
-Kill switch triggers:
+Kill switch triggers for the engine's Layer 5:
 
-- Telegram bot: `/kill` command when the operator enables the integration.
-- Terminal UI: the Kill Switch control on Terminal (Live mode
-  only), and Activate / Reset on `/automate` → Settings.
 - API: `POST /api/v1/safety/kill-switch` to latch Layer 5 (JSON body
   `{ "reason": "…" }`). `DELETE /api/v1/safety/kill-switch` resets it after
-  emergency actions complete. From the Vite dev proxy the same routes are
-  `/ft-api/api/v1/safety/kill-switch`. There is no `/activate` suffix.
+  emergency actions complete. There is no `/activate` suffix.
+- Screen: the Kill Switch control on the frozen web terminal (Live mode
+  only), and Activate / Reset on `/automate` → Settings, until the desk
+  takes them over.
+
+There is no Telegram trigger. The owner dropped Telegram, and the phone app
+replaces it. The Python engine still carries the old Telegram bot and its
+`/kill` command until the Python engine is retired; it is not carried into
+the Rust app.
+
+The desk's Safety widget has its own kill switch and MTM breaker (₹25,000 day
+loss on the Practice account's MTM, checked each time the account is read and
+before every order). Either makes the desk's order gate refuse every order. The
+desk shows the engine's kill switch as it reads it, and the desk's own switch
+does not latch the engine's Layer 5.
 
 The percentage-based Layer 4 daily-loss thresholds do not activate this kill
 switch. They latch new-order admission until manually reset. Automatic
 account-level flattening, when enabled, is owned separately by the authoritative
 rupee MTM circuit breaker.
 
-The kill switch is a local software control. It should be paired with broker-side
-limits, broker-side position checks, and manual review of live-mode settings.
+The kill switch applies to every order, AI orders included. It is a local
+software control. It should be paired with broker-side limits, broker-side
+position checks, and manual review of live-mode settings.
+
+## AI Orders
+
+AI is off by default. Once the operator turns it on, AI may place orders,
+Live included, without waiting for the operator's approval on each one
+("Full Autonomy"). These limits always apply:
+
+- Every AI order runs the AI policy, then the five safety layers and the
+  order gate, then the broker write router. No step can be skipped.
+- The kill switch, the risk limits and the account's daily loss cap apply as
+  to any other order.
+- AI's own daily loss limit is half the account's cap. The account cap is the
+  tighter of the MTM circuit breaker's limit and the L4 pause. The AI limit
+  can be set lower, never higher. At or beyond it, new AI orders are refused,
+  and a P&L that cannot be read refuses too.
+- One lot per AI order by default, in whole lots, and never above the
+  account's own per-order limit.
+- At most 5 new orders per symbol per day, on listed instruments only (none
+  by default) and the MIS product.
+- Every Live AI order is a LIMIT within the price band. MARKET is refused.
+- The order must carry the intent source `ai:codex` (cloud AI through the
+  operator's ChatGPT sign-in with Codex) or `ai:studio` (local AI in Unsloth
+  Studio). The intent source is signed into the gate.
+
+These rules are `flinttrade_core::ai_orders::AiOrderPolicy` and the AI order
+tools in `flinttrade_brokers::ai_tools`, **in review** in #627. Nothing is
+wired into the engine or an AI backend yet, and Live stays locked. Until they
+land, the Python agent (`autonomous_agent.py`) places nothing without a gated
+order executor (L1–L5, `gate_order`, `BrokerRouter`), queues new entries for
+the operator's approval when an approval queue is set, stops new entries at a
+fixed −₹10,000 daily P&L, sizes one unit and allows 5 trades per symbol. The
+Rust rules replace those.
+
+## Rust Order Path
+
+Phase 9 moves the order path to Rust. Each part is ported from the Python
+and pinned by golden vectors recorded from it, and nothing changes a decision
+until it is wired in. [RUST.md](RUST.md) has the details.
+
+Merged on main, with nothing calling them yet:
+
+- **Five safety layers** (`flinttrade_core::safety`): L5, L4, L1, L2 and L3
+  with `check_order`, matched to `flinttrade_engine.safety` by 399 vectors.
+  7 carry the exact-decimal Rust answer (register: `safety-exact-ratio`).
+- **Practice fills** (`flinttrade_core::practice`): the Practice book,
+  matched to the sandbox over 25 sequences of 178 steps (19,033 values).
+- **Order rules** (`flinttrade_core::orders`): rules, freeze limits, lots,
+  ticks, expiry and charges.
+
+The desk's own `order_gate` sends Practice orders only.
+
+In review:
+
+- **#618 pre-trade guards**: the per-second order cap, a broker's order
+  budget and modification cap, the algo tag, the overtrading guard, the MTM
+  circuit breaker's latch and the intraday block list. 776 vectors.
+- **#620 gate**: `gate_order`, `gate_broker_write`, the HMAC-SHA256 signed
+  `SafetyContext` (10-second expiry), the one-shot gate and the router's
+  verification, 511 vectors. Only the gate can make a `SafetyContext`, and a
+  context is spent even when its check is refused.
+- **#621 shadow**: an observe-only Rust check beside
+  `SafetySystem.check_order` on every Live check and every Practice place. It
+  records whether the Rust check would decide the same and changes no
+  decision. The counts are at `GET /api/v1/safety/shadow`.
+- **#622 Upstox writes**: place, modify and cancel behind the gate, with
+  every other broker locked. On Live, MARKET and SL-M are refused for every
+  instrument and actor, AI included. A LIMIT or SL needs a positive price
+  within the band (L1's 5 % by default) of a positive last price, and no last
+  price is a refusal. A market order is refused, not converted. The write
+  router runs: broker lock, read-only session, gate verification, Practice
+  refused, the Live LIMIT-with-band rule, order rules and budget, exit cap,
+  algo tag, rate cap, then the write. 194 vectors.
+- **#624 reconciliation**: the reconciliation report, its schedule, the
+  reduce-only decision with its exit holds, and broker-session expiry. It
+  only reports. 625 vectors.
+- **#627 AI order policy**: see [AI Orders](#ai-orders).
+
+**Live unlock.** Live stays locked until both of these hold:
+
+1. The Rust order path passes: the parts above are merged, wired in and
+   passing their checks.
+2. One full expiry week of Rust checks shadowing Practice orders shows no
+   unexplained mismatch.
+
+Upstox Live comes first. Every other broker stays locked until its own
+write path passes. Every Live order, AI's included, is a LIMIT with a price
+band, and MARKET is refused on Live.
 
 ## Audit Logging
 
@@ -473,14 +676,17 @@ then `archive/audit/` inside the workspace directory
 | Windows | `%APPDATA%\flinttrade\archive\audit\` |
 | Override | `AUDIT_LOG_DIR`, then `<storage.archive>/audit`, then the workspace `archive/audit/` path above |
 
-| Event | Typical fields |
+| Event | Fields |
 |---|---|
-| `ORDER_PLACED` | Strategy or source, symbol, exchange, side, quantity, order type, timestamp. |
-| `ORDER_MODIFIED` | Original fields, modified fields, reason, timestamp. |
-| `ORDER_CANCELLED` | Source, symbol, reason, timestamp. |
-| `SAFETY_CHECK` | Layer, verdict, reason, and order summary. |
-| `LOGIN` / `LOGOUT` | Session start or end, broker label, timestamp. |
-| `KILL_SWITCH_ACTIVATED` | Trigger, local P&L snapshot, affected positions or orders where available. |
+| `ORDER_PLACED` | Strategy, symbol, exchange, action, quantity, price, price type, product, order id. |
+| `ORDER_MODIFIED` | Strategy, symbol, exchange, order id, action, quantity, price. |
+| `ORDER_CANCELLED` | Strategy, order id, symbol, exchange. |
+| `SAFETY_CHECK` | Layer, verdict, reason, symbol, exchange, strategy. |
+| `LOGIN` / `LOGOUT` | User, IP address and method; user and reason. |
+| `KILL_SWITCH_ACTIVATED` / `KILL_SWITCH_RESET` | Reason. |
+
+Every event also carries its time, event id, sequence number and the hash
+chain (`prev_hash`, `hash`).
 
 Audit retention is a local configuration choice. These logs are useful for
 debugging and personal records; they are not a legal or regulatory attestation.
@@ -493,7 +699,7 @@ debugging and personal records; they are not a legal or regulatory attestation.
 | Data | Per broker | A data limit of 0 turns off FlintTrade's own limiter for that category. "Data requests: 0 turns off this limit. Broker limits still apply." |
 | Smart orders | 2 per second per signed-in user | HTTP 429 from `@rate_limit` on smart-route start. The process limit is 20 per second. Each child order uses the Orders budget. |
 
-NFO and CDS count as NSE. BFO and BCD count as BSE. The order budget is per broker and per exchange. Operators should also configure any limits available in their broker dashboard.
+NFO and CDS count as NSE. BFO and BCD count as BSE. MCX has its own budget. The order budget is per broker and per exchange. A modify or cancel whose exchange is unknown spends from both the NSE and the BSE budget of that broker. The cap can be lowered but never raised or switched off. Operators should also configure any limits available in their broker dashboard.
 
 ## Sessions And Credentials
 
@@ -512,10 +718,11 @@ NFO and CDS count as NSE. BFO and BCD count as BSE. The order budget is per brok
 - Secrets should be file-backed under your platform workspace directory
   (`~/.flinttrade/` on Linux, `~/Library/Application Support/flinttrade/` on
   macOS, `%APPDATA%\flinttrade\` on Windows; overridden by
-  `FLINTTRADE_WORKSPACE_DIR`, then `FLINTTRADE_HOME`). Telegram and LLM
-  credentials live as hardened files under `<workspace>/secrets/` with a
-  `secret://` reference in `workspace.json`. Do not commit credentials or
-  personal network details.
+  `FLINTTRADE_WORKSPACE_DIR`, then `FLINTTRADE_HOME`). The Python engine's
+  AI credentials live as hardened files under `<workspace>/secrets/` with a
+  `secret://` reference in `workspace.json`. The desk holds the Unsloth
+  Studio API key in memory only and never writes it to disk or a log. Do not
+  commit credentials or personal network details.
 
 ## Market Metadata
 
@@ -526,14 +733,17 @@ permitted, or profitable.
 
 ## Operator Checklist
 
-Before enabling live-mode order routing:
+Live stays locked until the criteria in [Rust Order Path](#rust-order-path)
+are met. Before enabling live-mode order routing:
 
 1. Review the source code for the order path you plan to use.
-2. Run in sandbox mode first and inspect the audit log output.
+2. Run in Practice first, with a broker connected, and inspect the audit log
+   output.
 3. Configure broker-side safeguards such as order limits, account limits, and
    manual approval controls where available.
 4. Keep broker credentials, API keys, and personal network details out of Git.
-5. Confirm that every enabled automation still routes through `gate_order`
-   or `gate_broker_write`.
+5. Confirm that every enabled automation, AI included, still routes through
+   `gate_order` or `gate_broker_write`, and that AI stays off until you turn
+   it on.
 6. Treat FlintTrade as local software for your own account, not as an investment
    service for others.

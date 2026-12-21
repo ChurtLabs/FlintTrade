@@ -40,14 +40,55 @@
 //! the band's edge is inside it. The few inputs where float rounding put the
 //! Python on the other side of a limit are listed as `safety-exact-ratio` in
 //! the known-failures register in `docs/RUST.md`. Greeks stay floats.
+//!
+//! # Guards outside the layers
+//!
+//! Other rules decide whether an order may go out before or beside the five
+//! layers, each with its state passed in and returned and the clock as an
+//! argument:
+//!
+//! - [`rate`]: the per-second order cap per broker and exchange.
+//! - [`budget`]: a broker's published order budget (per second, minute,
+//!   hour and day) and modification cap, from the order rules table.
+//! - [`algo_tag`]: the algo id to stamp on an order, and the broker's
+//!   per-exchange per-second algo-order ceiling.
+//! - [`overtrading`]: the per-symbol cooldown, the loss-streak pause, the
+//!   daily count per symbol and the hold warning.
+//! - [`mtm`]: the MTM circuit breaker's per-account latch.
+//! - [`intraday`]: the symbols blocked for intraday (MIS) orders.
+//!
+//! They are pinned by the golden vectors of
+//! `scripts/record_core_vectors/safety_guards.py`. Nothing calls them yet.
+//!
+//! # The gate
+//!
+//! [`gate`] holds the one-shot `SafetyContext` an order must carry to a
+//! broker: minted only by [`gate::gate_order`] after the layers pass, an
+//! HMAC over the order's hash and the caller's identity, checked and spent
+//! at the broker boundary by [`gate::verify_at_broker`], byte for byte as
+//! the engine does (`scripts/record_core_vectors/safety_gate.py`).
+//!
+//! # The shadow
+//!
+//! [`shadow`] runs [`check_order`] on one JSON request from the engine's
+//! observe-only shadow, which compares it with the Python's own decision on
+//! every order and records where they differ. It changes no state.
 
+pub mod algo_tag;
+pub mod budget;
 mod config;
 pub mod daily;
+pub mod gate;
 pub mod greeks;
+pub mod intraday;
 pub mod kill;
+pub mod mtm;
 pub mod order;
+pub mod overtrading;
 pub mod position;
+pub mod rate;
 mod ratio;
+pub mod shadow;
 
 use std::collections::BTreeMap;
 
@@ -484,19 +525,31 @@ impl OrderCheck {
     }
 }
 
+/// A whole check that stopped because L1 met a quantity or price the
+/// Python's `int()` or `float()` raises on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CheckError {
+    /// What L1 could not read.
+    pub input: InputError,
+    /// What L4 asks the caller to store. L4 ran before L1, and the engine
+    /// has already stored its change (a frozen opening capital, a latch)
+    /// when L1 raises, so the caller stores it too.
+    pub daily_effect: daily::Effect,
+}
+
 /// Runs the five layers in the engine's order, L5, L4, L1, L2, L3, and
 /// stops at the first refusal.
 ///
 /// # Errors
 ///
-/// [`InputError`] when L1 meets a quantity or price the Python's `int()` or
-/// `float()` raises on.
+/// [`CheckError`] when L1 meets a quantity or price the Python's `int()` or
+/// `float()` raises on; it carries L4's change, which still has to be stored.
 pub fn check_order(
     config: &SafetyConfig,
     kill_switch: &kill::KillSwitch,
     order: &OrderFields<'_>,
     inputs: &OrderCheckInputs<'_>,
-) -> Result<OrderCheck, InputError> {
+) -> Result<OrderCheck, CheckError> {
     let mut results = Vec::with_capacity(5);
     let mut daily_effect = daily::Effect::default();
 
@@ -537,7 +590,12 @@ pub fn check_order(
         risk_increasing: !reducing,
         ..inputs.market
     };
-    let r1 = order::check(&config.order_limits(), order, inputs.ltp, &market)?;
+    let r1 = order::check(&config.order_limits(), order, inputs.ltp, &market).map_err(|input| {
+        CheckError {
+            input,
+            daily_effect,
+        }
+    })?;
     let stop = !r1.passed();
     results.push(r1);
     if stop {

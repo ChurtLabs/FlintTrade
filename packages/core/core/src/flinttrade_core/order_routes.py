@@ -1647,6 +1647,7 @@ def _admit_and_route_live_order(
                 net_vega=admission.net_vega,
                 expiry_calendar=_expiry_context(typed_order),
                 market_calendar=_market_calendar(),
+                overtrading_entry=ft_action == "place",
             )
         except (ValueError, ValidationError) as exc:
             logger.warning(
@@ -1679,27 +1680,31 @@ def _admit_and_route_live_order(
                 f"Order blocked by safety [{blocked.layer}]",
                 f"{ft_action} {body.get('symbol', '?')}: {blocked.reason}",
             )
-            return False, (
-                jsonify(
-                    {
-                        "status": "error",
-                        "message": f"Order blocked by safety system [{blocked.layer}]: {blocked.reason}",
-                    }
-                ),
-                403,
-            )
+            refusal = {
+                "status": "error",
+                "message": f"Order blocked by safety system [{blocked.layer}]: {blocked.reason}",
+            }
+            code = getattr(blocked, "code", "")
+            if isinstance(code, str) and code:
+                refusal["code"] = code
+            return False, (jsonify(refusal), 403)
 
-        safety_ctx = gate_order(
-            typed_order,
-            request_ctx,
-            backend_lease_proof=router.backend_lease_proof,
-            adapter_id=adapter_id,
-            account_id=account_id,
-        )
-        if native_authority is not None:
-            native_authority.on_admitted()
-        reservation = active_lease.reserve(typed_order, admission.positions)
         progress = progress if progress is not None else _LiveWriteProgress()
+        try:
+            safety_ctx = gate_order(
+                typed_order,
+                request_ctx,
+                backend_lease_proof=router.backend_lease_proof,
+                adapter_id=adapter_id,
+                account_id=account_id,
+            )
+            if native_authority is not None:
+                native_authority.on_admitted()
+            reservation = active_lease.reserve(typed_order, admission.positions)
+        except BaseException:
+            # Nothing was queued: the admitted entry never reached the broker.
+            safety.release_overtrading_entry(selector, typed_order)
+            raise
         # Set before queueing: a client-loop wait failure cannot prove that the
         # task will not subsequently invoke the adapter.
         progress.started = True
@@ -1715,6 +1720,7 @@ def _admit_and_route_live_order(
         except BaseException:
             if progress.failed_before_invoke:
                 active_lease.reconcile([reservation.reservation_id])
+                safety.release_overtrading_entry(selector, typed_order)
             raise
         from flinttrade_gateway.router import placement_acknowledgement_fields  # noqa: PLC0415
 
@@ -3070,6 +3076,47 @@ def _dispatch_practice_place(body: dict[str, Any]) -> tuple[Any, int]:
         return _dispatch_practice_place_locked(body)
 
 
+def _shadow_practice_order(body: Mapping[str, Any], positions: list[dict[str, Any]], sandbox: Any) -> None:
+    """Hand one Laya-admitted Practice order to the observe-only safety shadow.
+
+    Practice runs no ``SafetySystem`` check. The shadow works out what the Live
+    check would decide from the Practice book, with the Python layers and the
+    Rust check, and records whether they agree. It never changes this order's
+    outcome and never raises here.
+    """
+    try:
+        shadow = current_app.config.get("SAFETY_SHADOW")
+        if shadow is None or sandbox is None:
+            return
+        from .protection_scope import request_execution_binding  # noqa: PLC0415
+
+        try:
+            typed_order = _body_to_order(dict(body))
+        except Exception:  # noqa: BLE001 - the Live path refuses such a body before its safety check
+            return
+        binding = request_execution_binding()
+        account = binding.scope.account if binding is not None else "sandbox"
+        try:
+            funds = sandbox.get_funds()
+        except Exception:  # noqa: BLE001 - the shadow reads an empty book
+            funds = {}
+        try:
+            pnl = sandbox.get_pnl()
+        except Exception:  # noqa: BLE001 - the shadow reads an unavailable P&L
+            pnl = {}
+        shadow.observe_practice(
+            order=typed_order,
+            selector=f"sandbox:{account}",
+            positions=positions,
+            funds=funds,
+            pnl=pnl,
+            safety=current_app.config.get("SAFETY"),
+            market_calendar=_market_calendar(),
+        )
+    except Exception:  # noqa: BLE001 - observe-only
+        logger.debug("Practice safety shadow skipped", exc_info=True)
+
+
 def _dispatch_practice_place_locked(body: dict[str, Any]) -> tuple[Any, int]:
     """Place one Practice order while the contract lock is held."""
     from .practice_agent_adapter import PracticeAgentError  # noqa: PLC0415
@@ -3089,6 +3136,7 @@ def _dispatch_practice_place_locked(body: dict[str, Any]) -> tuple[Any, int]:
     )
     if laya_block is not None:
         return laya_block
+    _shadow_practice_order(body, positions, sandbox)
     exits = reduces or body.get("exit_only") is True
 
     # A background Practice agent may lose authority or receive a stop while
@@ -3168,6 +3216,31 @@ def _dispatch_practice_place_locked(body: dict[str, Any]) -> tuple[Any, int]:
     place_price = price if fill is None else fill.price
     provenance: dict[str, Any] = {"price_source": fill.price_source} if fill is not None else {}
 
+    # Overtrading guard: one per Practice book, after the decision model and
+    # before the sandbox, for new entries only. An exit is never checked.
+    overtrading_symbol = str(body.get("symbol", "")).strip().upper()
+    overtrading_admitted = False
+    if not exits:
+        from .practice_overtrading import admit_practice_entry  # noqa: PLC0415
+
+        allowed, overtrading_code, overtrading_message = admit_practice_entry(sandbox, overtrading_symbol)
+        if not allowed:
+            logger.warning(
+                "Practice order blocked by overtrading guard | symbol=%s code=%s",
+                overtrading_symbol or "?",
+                overtrading_code,
+            )
+            return jsonify(
+                {"status": "error", "code": overtrading_code, "message": overtrading_message}
+            ), 403
+        overtrading_admitted = True
+
+    def release_overtrading() -> None:
+        if overtrading_admitted:
+            from .practice_overtrading import release_practice_entry  # noqa: PLC0415
+
+            release_practice_entry(sandbox, overtrading_symbol)
+
     sandbox_write_started = False
     try:
         from .protection_grants import request_principal  # noqa: PLC0415
@@ -3196,6 +3269,7 @@ def _dispatch_practice_place_locked(body: dict[str, Any]) -> tuple[Any, int]:
             order_id = str(result.get("order_id") or "")
             if order_id:
                 sandbox.cancel_order(order_id)
+                release_overtrading()
             return jsonify(
                 {
                     "status": "error",
@@ -3203,6 +3277,8 @@ def _dispatch_practice_place_locked(body: dict[str, Any]) -> tuple[Any, int]:
                 }
             ), 503
     except Exception as exc:
+        if not sandbox_write_started:
+            release_overtrading()
         if isinstance(exc, PracticeAgentError) and not sandbox_write_started:
             return jsonify({"status": "error", "code": exc.code, "message": exc.code}), 409
         logger.exception(
@@ -3232,6 +3308,7 @@ def _dispatch_practice_place_locked(body: dict[str, Any]) -> tuple[Any, int]:
         result.get("status", "?"),
     )
     if str(result.get("status", "")).upper() == "REJECTED":
+        release_overtrading()
         rule_detail = (
             {"code": result.get("code"), "rule_results": result["rule_results"]} if result.get("rule_results") else {}
         )

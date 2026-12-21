@@ -4089,6 +4089,20 @@ def create_flask_app(
     # Store injected instances on app.config so endpoint closures can access them
     app.config["SAFETY"] = safety
     app.config["SAFETY_CONFIG_READY"] = safety_config_ready is True
+    # Observe-only Rust shadow of the order safety check: records where the
+    # Rust layers would decide differently from SafetySystem. It never changes
+    # a decision; the store file opens on the first shadowed order.
+    try:
+        from flinttrade_engine.safety_shadow import SafetyShadow, ShadowStore  # noqa: PLC0415
+
+        safety_shadow = SafetyShadow(ShadowStore(_workspace_dir() / "safety_shadow.sqlite"))
+        bind_shadow = getattr(safety, "bind_safety_shadow", None)
+        if callable(bind_shadow):
+            bind_shadow(safety_shadow)
+        app.config["SAFETY_SHADOW"] = safety_shadow
+    except Exception as exc:  # noqa: BLE001 - the shadow is optional and never blocks startup
+        app.config["SAFETY_SHADOW"] = None
+        logger.warning("Safety shadow unavailable (%s)", type(exc).__name__)
     app.config["SCHEDULER"] = scheduler
     app.config["CRON"] = cron
     app.config["AUDIT"] = audit
@@ -7001,6 +7015,15 @@ class FlintTradeApp:
         self.cron.scan_alert_store = flask_app.config.get("SCAN_ALERTS")
         self.cron.scan_alert_fetcher = lambda: live_data_fetcher(self.registry)
         self.cron.scan_alert_calendar = self.time_scheduler.session_calendar
+        # Practice intraday square-off: once the configured square-off time
+        # passes on a trading day, the Practice book closes open MIS positions
+        # at their live price, as a broker would. Practice ledger only.
+        from flinttrade_data.practice_square_off import make_practice_square_off_check  # noqa: PLC0415
+
+        self.cron.practice_square_off = make_practice_square_off_check(
+            lambda: flask_app.config.get("DATA_SANDBOX_ENGINE"),
+            lambda: self.time_scheduler.is_trading_day,
+        )
 
         # Wire the "optimise overnight" feature to a real engine. The cron slot
         # (make_overnight_optimise_job) existed but nothing injected an optimiser,

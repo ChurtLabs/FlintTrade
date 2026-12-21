@@ -6,6 +6,7 @@ use std::path::Path;
 
 /// Crates flinttrade-core may depend on, and why.
 const ALLOWED: &[&str] = &[
+    "hmac",         // the order gate's HMAC-SHA256 over the signed tuple, pure computation
     "rust_decimal", // exact prices and quantities
     "serde",        // codes and values cross the Python and JSON boundaries
     "serde_json",   // embedded exchange tables and chart and link-bus contracts, in memory only

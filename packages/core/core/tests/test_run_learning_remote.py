@@ -215,6 +215,8 @@ def test_revoked_after_response_retains_output_as_unusable_quarantine(composed):
     assert run.trader._memory_context("RELIANCE") == ""
 
 
+# A second RELIANCE entry follows the first within the cooldown on purpose.
+@pytest.mark.usefixtures("practice_overtrading_off")
 def test_matching_new_closed_trade_joins_original_grant_without_resetting_limits(composed):
     import asyncio
     owner, supervisor, app, client, store, calls, headers, desk = composed

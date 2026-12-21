@@ -161,6 +161,7 @@ class WebhookOrderDispatcher:
                     net_delta=admission.net_delta,
                     net_vega=admission.net_vega,
                     expiry_calendar=symbol_expiry_context(typed_order.symbol),
+                    overtrading_entry=True,
                 )
                 blocked = next((check for check in safety_results if not check.passed), None)
                 if blocked is not None:
@@ -172,11 +173,15 @@ class WebhookOrderDispatcher:
                         payload.symbol or "?",
                         blocked.reason,
                     )
-                    return _error(
+                    refused = _error(
                         "place_order",
                         payload,
                         f"Order blocked by safety system [{blocked.layer}]: {blocked.reason}",
                     )
+                    code = getattr(blocked, "code", "")
+                    if isinstance(code, str) and code:
+                        refused["code"] = code
+                    return refused
 
                 nonce, nonce_hash = _nonce_and_hash(payload)
                 request_ctx = RequestContext(
