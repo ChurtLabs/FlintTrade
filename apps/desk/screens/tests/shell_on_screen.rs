@@ -258,3 +258,72 @@ fn a_widget_sent_as_a_screen_is_drawn_by_the_shell_in_its_place() {
     app.wait_for("id:panel-w1")
         .expect("a widget the host draws");
 }
+
+fn watchlist(last: &str) -> Screen {
+    use flinttrade_screens::tracking::watchlists::{
+        Lists, WatchBody, WatchRow, WatchTable, Watchlists,
+    };
+    Screen::Watchlists(Watchlists::Lists(Box::new(Lists {
+        tabs: vec!["Main".into()],
+        open: Some(0),
+        body: WatchBody::Table(WatchTable {
+            columns: vec![
+                "Name".into(),
+                "LTP".into(),
+                "Change".into(),
+                "Change %".into(),
+            ],
+            rows: vec![WatchRow {
+                key: "fut".into(),
+                symbol: "FUT".into(),
+                name: "NIFTY FUT".into(),
+                last: last.into(),
+                change: "+12.35".into(),
+                change_pct: "+0.05%".into(),
+                priced: true,
+                ..WatchRow::default()
+            }],
+            editable: false,
+            chosen: None,
+            buttons: Default::default(),
+        }),
+        ..Lists::default()
+    })))
+}
+
+#[test]
+fn a_watchlist_in_the_dock_follows_its_ticks_and_posts_its_presses() {
+    let host = HostChannel::new();
+    host.send(STATE_EVENT, serde_json::to_value(state(None)).unwrap())
+        .unwrap();
+    host.send(LAYOUT_EVENT, serde_json::to_value(layout()).unwrap())
+        .unwrap();
+    let send = |screen: Screen| {
+        host.send(
+            SCREEN_EVENT,
+            serde_json::to_value(Shown {
+                key: "w3".into(),
+                screen: Some(screen),
+            })
+            .unwrap(),
+        )
+        .unwrap();
+    };
+    send(watchlist("24,012.35"));
+    let (mut app, posts) = start(&host);
+    app.wait_for("text:24,012.35")
+        .expect("the watchlist, drawn by NSH");
+    let table = app.screen().id("id:watch-table").expect("the table");
+    send(watchlist("24,020.00"));
+    app.wait_for("text:24,020.00").expect("the tick");
+    assert_eq!(app.screen().id("id:watch-table").unwrap(), table);
+    app.press("text:FUT").expect("a row");
+    let act: Act = serde_json::from_value(wait_for_post(&mut app, &posts, ACT_POST)).unwrap();
+    assert_eq!(
+        act,
+        Act {
+            key: "w3".into(),
+            action: Pressed::Follow { key: "fut".into() },
+        }
+    );
+}

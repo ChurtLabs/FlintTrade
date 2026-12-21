@@ -5,7 +5,8 @@
 //! screen inside the desk wears the desk's colours, and it adds tokens of
 //! FlintTrade's own: `up` (rises, profit, buying) and `down` (falls, loss,
 //! selling), `good`, `warn` and `bad` (a state: working, to be checked,
-//! refused) and a token per link colour ([`link_token`]).
+//! refused), a token per link colour ([`link_token`]) and a token per
+//! heatmap step and its text ([`heat_token`], [`heat_ink_token`]).
 
 use serde_json::{Map, Value, json};
 
@@ -26,6 +27,19 @@ pub const BAD_TOKEN: &str = "bad";
 #[must_use]
 pub fn link_token(colour: &str) -> String {
     format!("link-{colour}")
+}
+
+/// The token of the heatmap's step `step` (0, a big fall, to 6, a big
+/// rise): `heat-3`. The host adds one per step to [`Tokens::extra`].
+#[must_use]
+pub fn heat_token(step: usize) -> String {
+    format!("heat-{step}")
+}
+
+/// The token of the text on the heatmap's step `step`: `heat-ink-3`.
+#[must_use]
+pub fn heat_ink_token(step: usize) -> String {
+    format!("heat-ink-{step}")
 }
 
 /// The host's colours, each a CSS colour such as `#1f6feb`.
@@ -167,6 +181,8 @@ mod tests {
         let warn = theme.color(WARN_TOKEN).expect("warn token");
         assert_eq!(hex(warn.light), 0xf5_9e_0b);
         assert_eq!(link_token("purple"), "link-purple");
+        assert_eq!(heat_token(0), "heat-0");
+        assert_eq!(heat_ink_token(6), "heat-ink-6");
         assert_eq!(theme.font_sans.as_deref(), Some("Inter"));
         assert_eq!(theme.font_mono, None);
         let band = theme.color("practice-band").expect("an extra token");

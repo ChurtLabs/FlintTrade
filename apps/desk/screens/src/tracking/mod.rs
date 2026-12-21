@@ -1,12 +1,13 @@
 //! The tracking and utility widgets on NSH: positions, orders and the P&L
 //! dashboard ([`board`]), safety ([`safety`]), news ([`news`]), the
-//! calculator ([`calculator`]) and the pomodoro timer ([`pomodoro`]).
+//! calculator ([`calculator`]), the pomodoro timer ([`pomodoro`]), the
+//! watchlists ([`watchlists`]) and the heatmap ([`heatmap`]).
 //!
 //! The host keeps each widget's state and works out what it shows, worded
 //! and formatted, as a [`Screen`]; it sends it in event [`SCREEN_EVENT`]
 //! ([`Shown`], keyed by the widget) each time it changes. A press the host
 //! acts on (the kill switch, a news topic, a calculator key, the timer's
-//! buttons) posts an [`Act`] as [`ACT_POST`], with the widget's key. The
+//! buttons, a watchlist's menus and rows, a heatmap's tiles) posts an [`Act`] as [`ACT_POST`], with the widget's key. The
 //! screens keep nothing of their own but what the host sent last, so a
 //! widget keeps its state wherever it is drawn. Nothing here places an
 //! order: the safety screen's kill switch only asks the host to turn the
@@ -21,9 +22,11 @@
 
 pub mod board;
 pub mod calculator;
+pub mod heatmap;
 pub mod news;
 pub mod pomodoro;
 pub mod safety;
+pub mod watchlists;
 
 use nsh_base::{button, switch, theme};
 use nsh_core::JsonValue;
@@ -33,9 +36,11 @@ use serde::{Deserialize, Serialize};
 
 pub use board::Board;
 pub use calculator::Calculator;
+pub use heatmap::Heatmap;
 pub use news::News;
 pub use pomodoro::Pomodoro;
 pub use safety::Safety;
+pub use watchlists::Watchlists;
 
 /// The event that carries a [`Shown`] from the host.
 pub const SCREEN_EVENT: &str = "flinttrade.tracking";
@@ -77,6 +82,10 @@ pub enum Screen {
     Calculator(Calculator),
     /// The pomodoro timer (boxed: the largest).
     Pomodoro(Box<Pomodoro>),
+    /// The watchlists.
+    Watchlists(Watchlists),
+    /// The heatmap.
+    Heatmap(Heatmap),
 }
 
 /// Which screen, without its figures.
@@ -87,6 +96,8 @@ enum Kind {
     News,
     Calculator,
     Pomodoro,
+    Watchlists,
+    Heatmap,
 }
 
 impl Screen {
@@ -97,6 +108,8 @@ impl Screen {
             Self::News(_) => Kind::News,
             Self::Calculator(_) => Kind::Calculator,
             Self::Pomodoro(_) => Kind::Pomodoro,
+            Self::Watchlists(_) => Kind::Watchlists,
+            Self::Heatmap(_) => Kind::Heatmap,
         }
     }
 }
@@ -176,6 +189,56 @@ pub enum Action {
     StartPause,
     /// Pomodoro: on to the next period.
     Skip,
+    /// Watchlists: open a list's tab, by its index in
+    /// [`watchlists::Lists::tabs`].
+    OpenList {
+        /// The index.
+        index: usize,
+    },
+    /// Watchlists: add a watchlist.
+    AddList,
+    /// Watchlists: add a scan view of the saved scan `key`.
+    AddScanView {
+        /// The scan's key, as the menu named it.
+        key: String,
+    },
+    /// Watchlists: rename the open list (its tab becomes a field).
+    StartRename,
+    /// Watchlists: the open list's new name, typed in its tab.
+    Rename {
+        /// The name.
+        name: String,
+    },
+    /// Watchlists: remove the open list.
+    RemoveList,
+    /// Watchlists: add the symbol `key` to the open list.
+    AddSymbol {
+        /// The symbol's key, as the menu named it.
+        key: String,
+    },
+    /// Watchlists and heatmap: show the symbol `key` on the widget's link
+    /// colour.
+    Follow {
+        /// The symbol's key, as its row or tile named it.
+        key: String,
+    },
+    /// Watchlists: move the symbol `key` up or down the open list.
+    MoveSymbol {
+        /// The symbol's key.
+        key: String,
+        /// Up (else down).
+        up: bool,
+    },
+    /// Watchlists: remove the symbol `key` from the open list.
+    RemoveSymbol {
+        /// The symbol's key.
+        key: String,
+    },
+    /// Heatmap: show a source, by its index in [`heatmap::Map::sources`].
+    Source {
+        /// The index.
+        index: usize,
+    },
 }
 
 /// The colour of a word or a figure.
@@ -283,6 +346,20 @@ pub fn draw(key: String, screen: Memo<Option<Screen>>) -> AnyElement {
                 computed(move || match screen.with(Clone::clone) {
                     Some(Screen::Pomodoro(p)) => *p,
                     _ => Pomodoro::default(),
+                }),
+            ),
+            Some(Kind::Watchlists) => watchlists::draw(
+                key,
+                computed(move || match screen.with(Clone::clone) {
+                    Some(Screen::Watchlists(w)) => w,
+                    _ => Watchlists::default(),
+                }),
+            ),
+            Some(Kind::Heatmap) => heatmap::draw(
+                key,
+                computed(move || match screen.with(Clone::clone) {
+                    Some(Screen::Heatmap(h)) => h,
+                    _ => Heatmap::default(),
                 }),
             ),
         }
