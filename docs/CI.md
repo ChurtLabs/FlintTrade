@@ -60,13 +60,13 @@ The existing required terminal, widget, Rust, Electron and secrets check names r
 
 The Playwright infrastructure checks and selected browser journeys run at the end of `node-widget-tests-3`, reusing its dependency install instead of queueing for a separate runner. Terminal suites retain one worker per lane and cover every test file exactly once. Analysis, routes and components are spread across the existing widget runners instead of concentrating in one job. TradeIdea runs as an isolated 4 GiB step: the October audit measured its 14 tests at 316 MiB peak memory, so the former OOM exclusion is removed.
 
-Main/dev pushes, weekly Test runs and manual Test dispatches run the exhaustive selected surfaces. Cross-platform Python, target-version canaries and native desktop packages remain in the weekly/manual cross-platform workflow.
+Merge queue groups run the surfaces the group's changes select, with the same classifier as pull requests. A change only to Rust code that the Python app doesn't load (the desk, the brokers, the host, the feed, Studio and the models) skips the Python suites; a change to a crate compiled into the Python app (`scripts/check_changes.py`'s `python_loaded_crates`) still runs them. Pushes to main run no Test workflow: the merge queue has already checked the exact code that lands. Dev pushes, weekly Test runs and manual Test dispatches run the exhaustive selected surfaces. Cross-platform Python, target-version canaries and native desktop packages remain in the weekly/manual cross-platform workflow.
 
 ## Workflow inventory
 
 | Workflow | Purpose and scheduling |
 |---|---|
-| `test.yml` | Required quality checks; affected non-draft PRs, exhaustive main/dev pushes, weekly Sunday 04:00 UTC and manual runs |
+| `test.yml` | Required quality checks; affected non-draft PRs and merge queue groups, exhaustive dev pushes, weekly Sunday 04:00 UTC and manual runs |
 | `supply-chain.yml` | Python, Rust and Node audits on every non-draft PR; scoped dependency PR assurance; exhaustive main/dev pushes, weekly Monday and manual runs; native install/ACL smoke remains weekly/manual |
 | `visual-a11y.yml` | Advisory terminal screenshots and axe checks for relevant non-draft changes; manual baseline regeneration |
 | `nightly-cross-platform.yml` | Weekly/manual macOS, Windows and Linux tests, toolchain-target canaries and native desktop package smoke |

@@ -37,6 +37,50 @@ _RUST_EMBEDDED_TABLES = {
 _TERMINAL_CONTRACT_INPUTS = {"docs/INVENTORY.md"}
 
 
+# The Python app loads Rust through these binding crates.
+_PYTHON_BINDING_CRATES = ("py", "backtest-py")
+
+
+def python_loaded_crates(root: Path = REPO_ROOT) -> frozenset[str]:
+    """The crates/ directories compiled into the Python app.
+
+    The binding crates and every workspace crate they depend on, followed
+    through each crate's Cargo.toml (development dependencies included, to
+    stay conservative). A crate outside this set, such as the desk's or a
+    broker's, never runs inside the Python app, so a change to it needs only
+    the Rust checks.
+    """
+    crates = root / "crates"
+    by_name: dict[str, str] = {}
+    depends: dict[str, set[str]] = {}
+    for manifest in sorted(crates.glob("*/Cargo.toml")):
+        text = manifest.read_text(encoding="utf-8")
+        name = None
+        for line in text.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("name") and "=" in stripped and name is None:
+                name = stripped.split("=", 1)[1].strip().strip('"')
+        if name:
+            by_name[name] = manifest.parent.name
+        depends[manifest.parent.name] = {
+            line.split("=", 1)[0].strip()
+            for line in text.splitlines()
+            if line.strip().startswith("flinttrade-") and "=" in line
+        }
+    loaded: set[str] = set()
+    pending = [crate for crate in _PYTHON_BINDING_CRATES if (crates / crate).is_dir()]
+    while pending:
+        crate = pending.pop()
+        if crate in loaded:
+            continue
+        loaded.add(crate)
+        for dependency in depends.get(crate, ()):
+            directory = by_name.get(dependency)
+            if directory and directory not in loaded:
+                pending.append(directory)
+    return frozenset(loaded)
+
+
 def classify_paths(paths: Sequence[str], *, full: bool = False) -> dict[str, bool]:
     """Select the union of checks, expanding unknown or shared changes to all.
 
@@ -98,8 +142,9 @@ def classify_paths(paths: Sequence[str], *, full: bool = False) -> dict[str, boo
             select("code", "rust")
             # The Python backend calls crates/ through flinttrade-py and
             # flinttrade-backtest-py (tick_engine) during the migration, so its
-            # tests run on any crate change.
-            if parts[0] == "crates":
+            # tests run on a change to any crate compiled into it. Other crates
+            # (the desk's, the brokers', the host's) never run inside it.
+            if parts[0] == "crates" and parts[1] in python_loaded_crates():
                 select("python")
             continue
         if path in _RUST_WORKSPACE_FILES:

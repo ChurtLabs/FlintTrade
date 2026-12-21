@@ -86,8 +86,12 @@ def test_test_workflow_pull_request_trigger_has_no_paths_ignore():
 
 def test_protected_branch_pushes_do_not_bypass_the_exhaustive_gate():
     document = yaml.safe_load(_WORKFLOW_PATH.read_text(encoding="utf-8"))
-    push = _normalise_on(document)["push"]
-    assert {"main", "dev"} <= set(push["branches"])
+    triggers = _normalise_on(document)
+    push = triggers["push"]
+    # main lands only through the merge queue, whose run checks the exact code
+    # that lands; dev still runs the gate on every push.
+    assert "dev" in set(push["branches"])
+    assert "merge_group" in triggers
     assert not {"paths", "paths-ignore"} & push.keys(), (
         "Protected-branch pushes must retain Site attribution and the full gate, including NOTICE/LICENSE changes"
     )

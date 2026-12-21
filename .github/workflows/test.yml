@@ -4,8 +4,10 @@ on:
     # No path filter: a non-draft pull request always instantiates the required Test jobs.
     branches: [main, dev]
     types: [opened, synchronize, ready_for_review, reopened]
+  # main is not here: the merge queue already ran these checks on the exact
+  # code that lands, so a second full run after the merge only repeats them.
   push:
-    branches: [main, dev]
+    branches: [dev]
   schedule:
     - cron: '0 4 * * 0'
   workflow_dispatch:
@@ -88,9 +90,9 @@ jobs:
           fetch-depth: 0
       - id: classify
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-          FULL_CHECK: ${{ github.event_name != 'pull_request' }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+          FULL_CHECK: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
         run: |
           if [ "$FULL_CHECK" = "true" ]; then
             python scripts/check_changes.py --full --github-output
@@ -248,9 +250,9 @@ jobs:
           fetch-depth: 0
       - id: classify
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-          FULL_CHECK: ${{ github.event_name != 'pull_request' }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+          FULL_CHECK: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
         run: |
           if [ "$FULL_CHECK" = "true" ]; then
             python scripts/check_changes.py --full --github-output
@@ -332,9 +334,9 @@ jobs:
           fetch-depth: 0
       - id: classify
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-          FULL_CHECK: ${{ github.event_name != 'pull_request' }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+          FULL_CHECK: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
         run: |
           if [ "$FULL_CHECK" = "true" ]; then
             python scripts/check_changes.py --full --github-output

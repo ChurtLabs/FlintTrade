@@ -246,3 +246,21 @@ def test_cli_unknown_base_writes_all_github_outputs(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     assert all(json.loads(result.stdout).values())
     assert set(output.read_text(encoding="utf-8").splitlines()) == {f"{key}=true" for key in SURFACES}
+
+
+def test_python_loaded_crates_follow_the_bindings_dependencies() -> None:
+    from scripts.check_changes import python_loaded_crates
+
+    loaded = python_loaded_crates()
+    assert {"py", "backtest-py", "core", "store", "automation", "backtest"} <= loaded
+    assert not loaded & {"feed", "host", "studio", "models", "golden", "datasets"}
+
+
+@pytest.mark.parametrize("path", [
+    "crates/feed/src/lib.rs", "crates/host/src/main.rs", "crates/studio/src/lib.rs",
+    "apps/desk/desk/src/main.rs",
+])
+def test_rust_outside_the_python_app_skips_the_python_lanes(path: str) -> None:
+    result = classify_paths([path])
+    assert result["rust"] and result["code"]
+    assert not result["python"]
