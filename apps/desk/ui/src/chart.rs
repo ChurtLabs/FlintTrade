@@ -3,9 +3,9 @@
 //!
 //! The candle chart itself is drawn by an NSH screen now
 //! (`flinttrade_screens::tracking::candles`, its zoom, pan and drawings in
-//! `flinttrade_desk_core::chart_view`); the plots and the journal still
-//! paint with these colours, and the chain table rounds its prices with
-//! [`decimal`].
+//! `flinttrade_desk_core::chart_view`), as are the options widgets'
+//! plots; the journal window's plots still paint with these colours and
+//! round their prices with [`decimal`].
 
 use flinttrade_view::theme::ChartPalette;
 use gpui_kit::Hsla;

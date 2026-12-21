@@ -16,7 +16,7 @@
 //!   same format), so either shell reads what the other wrote.
 //! - A widget drawn by an NSH screen ([`crate::screen_host`]: positions,
 //!   orders, the P&L dashboard, safety, news, the calculator, the
-//!   pomodoro, the watchlists, the heatmap, the options widgets but the
+//!   pomodoro, the watchlists, the heatmap, the options widgets, the
 //!   option chain, the chart and the Scalper) is not placed as a native
 //!   component: the shell draws its
 //!   screen itself, in its place in the dock. The widget's panel stays here
@@ -832,6 +832,7 @@ mod tests {
             W::Straddle,
             W::Chart,
             W::Scalper,
+            W::OptionChain,
         ];
         let saved = layouts::tabs_state(&kinds, LinkColour::Green);
         let mut value = serde_json::to_value(&saved).unwrap();

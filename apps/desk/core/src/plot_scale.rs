@@ -1,8 +1,8 @@
 //! The scaling of the options widgets' small plots, with no UI: round
 //! ticks for an axis, a padded span of the values, a span widened to a
 //! least size, and where a slot sits across the plot. The GPUI Kit plots
-//! (`flinttrade_ui::plot`) and the NSH screens' plots are both drawn on it,
-//! so an axis reads the same in either.
+//! (`flinttrade_ui::plot`, the journal window's) and the NSH screens' plots
+//! are both drawn on it, so an axis reads the same in either.
 
 /// Round steps for an axis from `lo` to `hi`, at most about `count` of
 /// them, all inside the range.

@@ -1,5 +1,5 @@
 //! The orders widget. In Practice it lists today's Practice orders the
-//! engine reports ([`crate::practice_view::orders`]). Outside Practice it
+//! engine reports ([`crate::practice_sheet::orders`]). Outside Practice it
 //! lists today's orders at the desk order gate, newest first, as its
 //! journal keeps them: the time in IST, the mode, the instrument, the side,
 //! the lots and what became of it: the gate's reason for refusing it, or

@@ -1,6 +1,6 @@
 [package]
 name = "flinttrade-ui"
-description = "The desk's reusable widgets: the candlestick chart, the option-chain table, chips and buttons. No app state and no feed."
+description = "The desk's reusable GPUI Kit pieces: colours, the chart palette, chips and buttons. No app state and no feed."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

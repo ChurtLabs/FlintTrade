@@ -1,6 +1,7 @@
-//! Small plots for the options widgets: lines over a shared x axis, and
-//! bars in slots, each with marker lines. They hold no state and take
-//! their labels already in words, so a widget formats every figure with
+//! Small plots for the journal window (the options widgets' plots are NSH
+//! screens now): lines over a shared x axis, and bars in slots, each with
+//! marker lines. They hold no state and take their labels already in
+//! words, so a widget formats every figure with
 //! `flinttrade_view::en_in` before it hands it over. The scaling (round
 //! ticks, spans, slot positions) is the core's
 //! ([`flinttrade_desk_core::plot_scale`]), so NSH screens scale the same.

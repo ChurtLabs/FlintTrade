@@ -2,7 +2,7 @@
 //! the positions, orders, P&L dashboard, safety, news, calculator,
 //! pomodoro, watchlists and heatmap widgets, the options widgets
 //! (payoff, strategy builder, depth, open interest, basket, straddle), the
-//! chart widget and the Scalper.
+//! chart widget, the Scalper and the option chain.
 //!
 //! Each stays a GPUI Kit dock panel, which keeps the widget's state, its
 //! saved state, its title and its tab menu, and works out what the screen
@@ -11,7 +11,7 @@
 //! places:
 //!
 //! - in the GPUI Kit shell, on an NSH surface of the widget's own, mounted
-//!   in the panel ([`Mount`]), as the option chain's table is;
+//!   in the panel ([`Mount`]);
 //! - in the NSH shell (`--nsh-shell`), by the shell itself, in the widget's
 //!   place in its dock, fed through a [`Feed`] ([`crate::nsh_shell`]).
 //!
@@ -173,7 +173,7 @@ impl<P: ScreenPanel> Feed for Entity<P> {
 /// The feed of `panel`, when an NSH screen draws it.
 pub fn feed(panel: &Arc<dyn BasePanelView>) -> Option<Rc<dyn Feed>> {
     use crate::panels::{
-        basket, calculator, chart, depth, heatmap, news, open_interest, orders, payoff, pnl,
+        basket, calculator, chain, chart, depth, heatmap, news, open_interest, orders, payoff, pnl,
         pomodoro, positions, safety, scalper, straddle, strategy, watchlists,
     };
     let view = panel.view();
@@ -241,7 +241,11 @@ pub fn feed(panel: &Arc<dyn BasePanelView>) -> Option<Rc<dyn Feed>> {
         Ok(e) => return Some(Rc::new(e)),
         Err(view) => view,
     };
-    match view.downcast::<scalper::ScalperPanel>() {
+    let view = match view.downcast::<scalper::ScalperPanel>() {
+        Ok(e) => return Some(Rc::new(e)),
+        Err(view) => view,
+    };
+    match view.downcast::<chain::ChainPanel>() {
         Ok(e) => Some(Rc::new(e)),
         Err(_) => None,
     }

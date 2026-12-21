@@ -46,7 +46,6 @@ mod panels;
 mod plot_screen;
 mod practice;
 mod practice_frame;
-mod practice_view;
 mod screen_host;
 mod settings;
 mod settings_panel;

@@ -953,12 +953,12 @@ the strategy builder per position (lots × lot size), each labelled.
   with IVs from the core's solver; on the live prices, the nearest expiry
   with Upstox's own IV and Greeks. A strike with no IV says **No IV**,
   never a made-up figure. Clicking a price adds a
-  leg to the basket. The **Table** view is an NSH screen
-  (`flinttrade-screens`) running inside the panel through
-  `nsh-platform-gpui`: the desk sends it the worded table and its own
-  colours whenever either changes, and a click on a price comes back to the
-  desk, which adds the leg. The screen declares that one post and may make
-  no other. The view, the Greeks toggle, the OI unit, the strikes and the
+  leg to the basket. The whole widget (its controls, its figures and its
+  three views) is an NSH screen (`flinttrade-screens`' `tracking::chain`),
+  drawn as the other widgets' are (see [The NSH shell](#the-nsh-shell)):
+  the desk sends it the worded chain on every tick, and a press on a price
+  or a control comes back to the desk, which adds the leg or changes the
+  setting. The view, the Greeks toggle, the OI unit, the strikes and the
   expiry are saved with the layout.
 - **Basket.** Each leg's side, CE, PE or FUT, strike, expiry and lots can be
   changed in place, with a multiplier for every leg and the net premium.
@@ -1180,8 +1180,8 @@ reports Metal and shows no notice.
 Cargo.toml          the desk's own workspace and lock, outside the root workspace
 rust-toolchain.toml Rust 1.100.1, as at the root
 core/               flinttrade-desk-core: the desk's logic with no UI toolkit (engine link, live prices, order gate, PIN lock, the widgets' view models, the test-only market, sounds, tray, settings files); see core/README.md
-ui/                 flinttrade-ui: reusable widgets (the chart colours, option chain, line and bar plots, chip, Buy and Sell buttons), no app state
-screens/            flinttrade-screens: NSH screens the desk shows (the option chain's table, the tracking, utility and options widgets, the chart, the Scalper, and the main window's shell with --nsh-shell), drawn by NSH 0.10.1
+ui/                 flinttrade-ui: reusable GPUI Kit pieces (the chart colours, the journal window's line and bar plots, chip, Buy and Sell buttons), no app state
+screens/            flinttrade-screens: NSH screens the desk shows (the option chain, the tracking, utility and options widgets, the chart, the Scalper, and the main window's shell with --nsh-shell), drawn by NSH 0.10.1
 desk/               flinttrade-desk: the app (window, top bar, dock, layouts, widgets, hotkeys, notices) and the GPUI glue over the core
 ```
 
@@ -1242,7 +1242,7 @@ window, and everything else is as before:
   and its menu, sends the screen what to show each time it changes, and
   takes the screen's presses back (`desk/src/screen_host.rs`). Without
   `--nsh-shell` the same screens draw inside the GPUI Kit widgets, each on
-  an NSH surface of its own, as the option chain's table does, so both
+  an NSH surface of its own, so both
   shells show the same screens and there is one copy of each. A price
   tick changes only figures: the watchlist's rows stay in the same NSH
   `DataTable`, which keeps its scroll and draws again only the rows whose
@@ -1255,8 +1255,15 @@ window, and everything else is as before:
   text view over them; a tick that moves only the forward records only the
   live canvas again. The depth widget's five levels and the basket's legs
   (by their id) are kept as their figures change. Place basket still hands
-  each leg to the desk's order gate, which decides. The option chain's
-  smile and Greeks heatmap views are still GPUI Kit's.
+  each leg to the desk's order gate, which decides.
+- **The option chain is an NSH screen too**, its controls, figures and
+  three views on one screen: the table's rows are kept by their place and
+  each cell follows its own figure, so a tick changes words in place; the
+  IV smile is the options widgets' plot, the synthetic future's mark on
+  the live canvas; the Greeks heatmap's rows and cells are kept the same
+  way, each cell's shade following its figure. The chain still tells the
+  live prices which strikes it shows, so their priority, the 500 cap and
+  the strikes window are as before.
 - **The chart and the Scalper are NSH screens too**, the Scalper's three
   charts the same chart as the Chart widget's. A chart is three NSH
   canvases stacked: the still one (the ground, the grid, the closed
@@ -1348,8 +1355,10 @@ stream client against a fake engine on loopback, fed the recorded
 `price_stream.sse` chunked, to the close, quiet past its limit and broken,
 and refused by status; and one run of the real engine reads against a fake
 engine that streams the recorded events), the option chain's NSH
-screen run headless (it shows the strikes, figures and headings it is sent,
-and a click on a price posts that row and option to the desk), the main
+screen run headless (its controls, figures and Practice banner; a press on
+a price posting that row and option to the desk, and each control what it
+changes; a tick keeping the table and its rows, the smile's two canvases
+with only the forward's mark moving, and the heatmap's rows), the main
 window's NSH shell run headless (the layouts, a tab per widget it is sent,
 the Practice band only in Practice, a layout tab and a closed tab reported
 to the desk, a widget the desk adds, the picker in place of an empty
