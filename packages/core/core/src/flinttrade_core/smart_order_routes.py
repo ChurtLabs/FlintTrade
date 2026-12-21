@@ -150,6 +150,10 @@ class GatedChildExecutor:
         adapter_id: Broker adapter id (e.g. ``"dhan"``).
         account_id: Broker account id within the adapter.
         audit: Optional audit logger (``log_event``); best-effort.
+        overtrading_entries: ``True`` when each order is a new entry of its
+            own (the live agent), so the overtrading guard checks and counts
+            it. ``False`` (the default) leaves the guard off, as for the
+            slices of one smart-routed parent.
         pre_dispatch_check: Optional ``() -> str | None`` evaluated BEFORE
             every child — a non-None return (e.g. "session token revoked",
             "cancelled by operator") raises
@@ -178,7 +182,9 @@ class GatedChildExecutor:
         audit: Any = None,
         pre_dispatch_check: Any = None,
         portfolio_state_provider: Any = None,
+        overtrading_entries: bool = False,
     ) -> None:
+        self._overtrading_entries = bool(overtrading_entries)
         self._safety = safety
         self._router = router
         self._router_provider = router_provider
@@ -251,6 +257,7 @@ class GatedChildExecutor:
                     net_delta=admission.net_delta,
                     net_vega=admission.net_vega,
                     expiry_calendar=symbol_expiry_context(order.symbol),
+                    overtrading_entry=self._overtrading_entries,
                 )
             except Exception as exc:
                 logger.warning("Smart-route child validation failed: %s", exc)

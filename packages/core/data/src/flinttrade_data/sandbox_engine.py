@@ -373,6 +373,7 @@ class SandboxEngine:
 
         self._conn = open_sqlite(self._db_path, durability="normal", strict_existing=strict_existing)
         self._lock = threading.RLock()
+        self._trade_result_listeners: list[Callable[[str, float], Any]] = []
         self._requested_config = _normalise_config(config or SandboxConfig(starting_capital=initial_capital))
         self._initial_capital = self._requested_config.starting_capital
         self.config = self._requested_config
@@ -2902,6 +2903,7 @@ class SandboxEngine:
             sell_qty = existing["sell_qty"]
             sell_value = existing["sell_value"]
             realised_pnl = existing["realised_pnl"]
+            closed = False
 
             if action == "BUY":
                 new_buy_qty = buy_qty + quantity
@@ -2913,6 +2915,7 @@ class SandboxEngine:
                 # A buy that flips through flat starts the new long at the cover price.
                 if net_qty < 0:
                     close_qty = min(quantity, -net_qty)
+                    closed = close_qty > 0
                     new_realised = realised_pnl + close_qty * (avg_price - price)
                     new_avg_price = price if new_net_qty > 0 else avg_price
                 else:
@@ -2929,6 +2932,7 @@ class SandboxEngine:
                 # Realise P&L when closing a long
                 if net_qty > 0:
                     close_qty = min(quantity, net_qty)
+                    closed = close_qty > 0
                     new_realised = realised_pnl + close_qty * (price - avg_price)
                 else:
                     new_realised = realised_pnl
@@ -2963,6 +2967,28 @@ class SandboxEngine:
                        WHERE id = 'default'""",
                     (realised_delta, now),
                 )
+            if closed:
+                self._emit_trade_result(symbol, float(realised_delta))
+
+    def add_trade_result_listener(self, listener: Callable[[str, float], Any]) -> None:
+        """Call ``listener(symbol, realised_pnl)`` after every fill that closes quantity.
+
+        The P&L is the gross realised P&L of that closing fill (charges not
+        taken off). It feeds the overtrading guard's loss streak. Fills from
+        every source count: orders, resting fills, exits, square-off and
+        expiry settlement. A listener's error is logged and never reaches
+        the fill.
+        """
+        with self._lock:
+            if listener not in self._trade_result_listeners:
+                self._trade_result_listeners.append(listener)
+
+    def _emit_trade_result(self, symbol: str, pnl: float) -> None:
+        for listener in tuple(self._trade_result_listeners):
+            try:
+                listener(symbol, pnl)
+            except Exception:  # noqa: BLE001 - a listener must never break a fill
+                logger.exception("Practice trade-result listener failed")
 
     def _update_used_margin(self, now: float) -> None:
         """Recalculate leverage-aware margin for every open position."""

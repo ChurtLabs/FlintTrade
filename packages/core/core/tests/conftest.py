@@ -226,3 +226,16 @@ def _per_module_workspace(request):
     yield
     app_mod._MASTER_PASSWORD = prev_cached_pw
     os.environ["FLINTTRADE_WORKSPACE_DIR"] = str(base)
+
+
+@pytest.fixture
+def practice_overtrading_off(monkeypatch):
+    """Let every Practice entry past the overtrading guard.
+
+    For tests that send many entries on one symbol on purpose (the order-rate
+    limiter's bursts). The guard itself is covered in
+    ``test_overtrading_routes.py``.
+    """
+    from flinttrade_core import practice_overtrading
+
+    monkeypatch.setattr(practice_overtrading, "admit_practice_entry", lambda _sandbox, _symbol: (True, "", ""))

@@ -462,6 +462,46 @@ def safety_config_get() -> tuple[Any, int]:
         return jsonify({"status": "error", "message": "Internal server error"}), 500
 
 
+@operations_bp.route("/safety/shadow", methods=["GET"])
+@require_scope("admin.observability.read")
+def safety_shadow_get() -> tuple[Any, int]:
+    """Return the observe-only Rust safety shadow's counts and latest records.
+
+    Query: ``days`` (default 14, at most 60) and ``latest`` (default 20, at
+    most 200). The data holds totals since the first shadowed order, per-mode
+    totals, daily counters (checked, agreed, mismatched, errored) and the
+    latest disagreements and errors. Records carry no account selector, only
+    a short hash of it.
+    """
+    _, auth_error = _authenticated_operator_identity()
+    if auth_error is not None:
+        return auth_error
+    shadow = current_app.config.get("SAFETY_SHADOW")
+    if shadow is None:
+        return jsonify({"status": "error", "message": "Safety shadow is not available"}), 503
+
+    def bounded(name: str, default: int, ceiling: int) -> int | None:
+        raw = request.args.get(name)
+        if raw is None or raw == "":
+            return default
+        try:
+            value = int(raw)
+        except ValueError:
+            return None
+        return value if 0 <= value <= ceiling else None
+
+    days = bounded("days", 14, 60)
+    latest = bounded("latest", 20, 200)
+    if days is None or latest is None:
+        return jsonify({"status": "error", "message": "days must be 0-60 and latest 0-200"}), 400
+    try:
+        data = shadow.summary(days=days, latest=latest)
+    except Exception:
+        logger.exception("safety_shadow_get error")
+        return jsonify({"status": "error", "message": "Safety shadow records are unavailable"}), 503
+    return jsonify({"status": "success", "data": data}), 200
+
+
 @operations_bp.route("/safety/config", methods=["POST"])
 def safety_config_update() -> tuple[Any, int]:
     """Update safety system parameters.

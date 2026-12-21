@@ -839,6 +839,7 @@ def start_agent() -> tuple[Any, int]:
             audit=current_app.config.get("AUDIT"),
             pre_dispatch_check=_pre_dispatch_check,
             portfolio_state_provider=_agent_safety_state_provider,
+            overtrading_entries=True,
         )
 
         # One generation per symbol, allocated before I/O so a lost response

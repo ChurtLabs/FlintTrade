@@ -191,6 +191,7 @@ def test_routed_live_path_rejects_practice_jwt_before_router(practice_app: Flask
 
 
 @pytest.mark.unit
+@pytest.mark.usefixtures("practice_overtrading_off")
 def test_frozen_clock_21_call_http_burst_uses_real_sandbox(tmp_path: Path) -> None:
     """Twenty-one Practice posts under a frozen clock: ten fills, eleven 429s.
 
@@ -261,6 +262,7 @@ def _frozen_place_burst(
 
 
 @pytest.mark.unit
+@pytest.mark.usefixtures("practice_overtrading_off")
 def test_practice_jwt_forged_x_user_id_cannot_rotate_order_buckets(tmp_path: Path) -> None:
     """One Practice JWT cannot mint a new 10/s bucket by forging ``X-User-ID``.
 

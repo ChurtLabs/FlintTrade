@@ -27,7 +27,9 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -40,6 +42,20 @@ from flinttrade_core.order_outcome import ORDER_STATUS_UNKNOWN, DispatchProgress
 from flinttrade_core.order_rules import stop_loss_limit_price
 
 logger = logging.getLogger("flinttrade.engine.bracket_order")
+
+# Set only around the bracket's entry leg. The gated ``place_leg`` runs the
+# overtrading guard for that leg alone: the protective exit leg is placed
+# seconds later on the same symbol and must never meet the cooldown.
+_ENTRY_LEG: ContextVar[bool] = ContextVar("flinttrade_bracket_entry_leg", default=False)
+
+
+@contextmanager
+def _entry_leg() -> Iterator[None]:
+    token = _ENTRY_LEG.set(True)
+    try:
+        yield
+    finally:
+        _ENTRY_LEG.reset(token)
 
 
 # ---------------------------------------------------------------------------
@@ -446,7 +462,8 @@ class BracketOrderService:
                 )
 
         try:
-            entry_order_id = self._place_leg(entry_order, principal)
+            with _entry_leg():
+                entry_order_id = self._place_leg(entry_order, principal)
         except BracketLegOutcomeUnknown as exc:
             # The entry may be at the broker. The exit leg is not sent.
             logger.error("Bracket entry leg outcome unknown for %s", symbol)
@@ -984,6 +1001,7 @@ def build_gated_leg_dispatchers(app: Flask) -> tuple[PlaceLegFn, CancelLegFn]:
                 net_delta=admission.net_delta,
                 net_vega=admission.net_vega,
                 expiry_calendar=symbol_expiry_context(order.symbol),
+                overtrading_entry=_ENTRY_LEG.get(),
             )
             blocked = next((result for result in results if not result.passed), None)
             if blocked is not None:
@@ -1024,6 +1042,8 @@ def build_gated_leg_dispatchers(app: Flask) -> tuple[PlaceLegFn, CancelLegFn]:
                             principal.adapter_id, order.symbol,
                         )
                         raise BracketLegOutcomeUnknown(ORDER_STATUS_UNKNOWN) from exc
+                    if _ENTRY_LEG.get():
+                        safety.release_overtrading_entry(selector, order)
                     raise
                 lease.acknowledge(reservation, result)
             except BracketLegOutcomeUnknown:
