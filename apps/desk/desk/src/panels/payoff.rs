@@ -4,35 +4,32 @@
 //!
 //! The figures come from [`crate::payoff_view`], on the core's maths. The
 //! widget follows the basket the options tools share and places nothing.
-//! The strategy builder draws its preview with the same parts.
+//! Its screen is NSH's ([`crate::screen_host`]); the strategy builder draws
+//! its preview with the same parts ([`body`]). The forward's mark moves
+//! with every tick and is drawn apart from the curves ([`Plot::live`]).
 
-use std::rc::Rc;
-
-use flinttrade_ui::{
-    chart::decimal,
-    plot::{Body, Line, Mark, Plot},
-    widgets::numbers_family,
+use flinttrade_screens::tracking::{
+    Action, Dial, Figure, Key, Notice, Screen, Stepper, Swatch, Tone,
+    payoff::{Payoff, PayoffBody},
+    plot::{Ink, Mark, Plot, Series},
 };
 use flinttrade_view::{
     en_in,
     theme::LinkColour,
     words::{desk, glossary},
 };
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState},
-    h_flex, v_flex,
-};
-use gpui_kit::{prelude::FluentBuilder as _, *};
+use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
+use gpui_kit::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::WidgetHandles;
 use crate::chain_view::Greek;
-use crate::look::Appearance;
 use crate::payoff_view::{self, MAX_IV_CHANGE, PayoffView};
+use crate::plot_screen::{PlotSpec, finite};
 use crate::pnl_words;
+use crate::screen_host::{self, Mount, ScreenPanel};
+use flinttrade_desk_core::candles::decimal;
 
 /// The name the layout knows this panel by.
 pub const NAME: &str = "Payoff";
@@ -61,38 +58,29 @@ impl Settings {
 }
 
 /// The payoff plot: the curve at expiry, the curve on the target day
-/// dashed, zero, the forward and the breakevens.
-pub fn plot(
-    id: &'static str,
-    view: &PayoffView,
-    appearance: &Entity<Appearance>,
-    cx: &App,
-) -> AnyElement {
-    let look = *appearance.read(cx);
-    let colours = look.chart_colours();
-    let accent = cx.theme().primary;
-    let some = |values: &[f64]| values.iter().map(|v| v.is_finite().then_some(*v)).collect();
-    let mut upright = Vec::new();
-    if let Some(at) = view.forward_slot() {
-        upright.push(Mark {
+/// dashed, zero, the breakevens, and the forward's mark, which moves with
+/// every tick.
+#[must_use]
+pub fn plot(view: &PayoffView) -> Plot {
+    let live = view.forward_slot().map(|at| Mark {
+        at,
+        ink: Ink::Ink,
+        label: format!(
+            "{} {}",
+            glossary::LTP,
+            en_in::number(decimal(view.forward), 2)
+        ),
+        right: false,
+    });
+    let breakevens = view
+        .breakeven_slots()
+        .into_iter()
+        .map(|at| Mark {
             at,
-            colour: colours.ink,
-            label: format!(
-                "{} {}",
-                glossary::LTP,
-                en_in::number(decimal(view.forward), 2)
-            ),
-            right: false,
-        });
-    }
-    for at in view.breakeven_slots() {
-        upright.push(Mark {
-            at,
-            colour: colours.dim,
-            label: String::new(),
-            right: false,
-        });
-    }
+            ink: Ink::Dim,
+            ..Mark::default()
+        })
+        .collect();
     let every = (view.prices.len() / 6).max(1);
     #[allow(clippy::cast_precision_loss)]
     let labels = view
@@ -102,113 +90,87 @@ pub fn plot(
         .filter(|(i, _)| i % every == 0)
         .map(|(i, p)| (i as f64, en_in::number(decimal(*p), 0)))
         .collect();
-    Plot::new(
-        id,
-        Body::Lines(vec![
-            Line::new(some(&view.at_expiry), colours.ink),
-            Line::new(some(&view.on_target), accent).dashed(),
-        ]),
+    let axis = |v: f64| pnl_words::pnl_axis(decimal(v));
+    PlotSpec::lines(
         view.prices.len().max(2),
-        Rc::new(|v| pnl_words::pnl_axis(decimal(v))),
-        colours,
+        vec![
+            Series {
+                values: finite(&view.at_expiry),
+                ink: Ink::Ink,
+                ..Series::default()
+            },
+            Series {
+                values: finite(&view.on_target),
+                ink: Ink::Accent,
+                dashed: true,
+                ..Series::default()
+            },
+        ],
+        &axis,
     )
     .x_labels(labels)
-    .upright(upright)
+    .upright(breakevens)
+    .live(live.into_iter().collect())
     .levels(vec![Mark {
         at: 0.0,
-        colour: colours.dim,
-        label: String::new(),
-        right: false,
+        ink: Ink::Dim,
+        ..Mark::default()
     }])
-    .text_scale(look.text_scale())
-    .into_any_element()
+    .finish()
 }
 
-/// The payoff's figures: max profit and loss, breakevens, the chance of
-/// profit, the net premium and the net Greeks per position.
-pub fn figures(view: &PayoffView, appearance: &Entity<Appearance>, cx: &App) -> Div {
-    let colours = appearance.read(cx).chart_colours();
+/// The payoff's figures (max profit and loss, breakevens, the chance of
+/// profit, the net premium), the net Greeks per position, the two curves'
+/// key (the second on `target`) and the plot.
+#[must_use]
+pub fn body(view: &PayoffView, target: &str) -> PayoffBody {
     let greek = |g: Greek| {
         let unit = match g {
             Greek::Theta => format!(" ({})", desk::PER_DAY),
             Greek::Vega => format!(" ({})", desk::PER_IV_POINT),
             Greek::Delta | Greek::Gamma => String::new(),
         };
-        super::figure(&format!("{}{unit}", g.name()), view.greek_text(g), None, cx)
+        Figure::new(format!("{}{unit}", g.name()), view.greek_text(g))
     };
-    v_flex()
-        .flex_none()
-        .px_2()
-        .py_1()
-        .gap_1()
-        .child(
-            h_flex()
-                .flex_wrap()
-                .gap_x_4()
-                .gap_y_1()
-                .child(super::figure(
-                    desk::MAX_PROFIT,
-                    view.max_profit_text(),
-                    Some(colours.up),
-                    cx,
-                ))
-                .child(super::figure(
-                    desk::MAX_LOSS,
-                    view.max_loss_text(),
-                    Some(colours.down),
-                    cx,
-                ))
-                .child(super::figure(
-                    desk::BREAKEVENS,
-                    view.breakevens_text(),
-                    None,
-                    cx,
-                ))
-                .child(super::figure(desk::POP, view.pop_text(), None, cx))
-                .child(super::figure(
-                    desk::NET_PREMIUM,
-                    view.net_premium_text(),
-                    None,
-                    cx,
-                )),
-        )
-        .child(
-            h_flex()
-                .flex_wrap()
-                .gap_x_4()
-                .gap_y_1()
-                .items_end()
-                .child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(format!("{}, {}", desk::NET_GREEKS, desk::PER_POSITION)),
-                )
-                .children(Greek::ALL.map(greek)),
-        )
+    let key = |label: String, ink: Ink| Key {
+        label,
+        ink,
+        swatch: Swatch::None,
+    };
+    PayoffBody {
+        figures: vec![
+            Figure::new(desk::MAX_PROFIT, view.max_profit_text()).toned(Tone::Up),
+            Figure::new(desk::MAX_LOSS, view.max_loss_text()).toned(Tone::Down),
+            Figure::new(desk::BREAKEVENS, view.breakevens_text()),
+            Figure::new(desk::POP, view.pop_text()),
+            Figure::new(desk::NET_PREMIUM, view.net_premium_text()),
+        ],
+        greeks_heading: format!("{}, {}", desk::NET_GREEKS, desk::PER_POSITION),
+        greeks: Greek::ALL.map(greek).to_vec(),
+        key: vec![
+            key(
+                format!(
+                    "{} ({})",
+                    desk::AT_EXPIRY,
+                    en_in::date(view.reference.date())
+                ),
+                Ink::Ink,
+            ),
+            key(format!("{} ({target})", desk::TARGET_DAY), Ink::Accent),
+            key(desk::FUTURE_AT_EXPIRY.to_owned(), Ink::Dim),
+        ],
+        plot: plot(view),
+    }
 }
 
-/// The two curves' key: at expiry, and on the target day.
-pub fn key(view: &PayoffView, target: &str, appearance: &Entity<Appearance>, cx: &App) -> Div {
-    let colours = appearance.read(cx).chart_colours();
-    h_flex()
-        .gap_3()
-        .text_xs()
-        .child(div().text_color(colours.ink).child(format!(
-            "{} ({})",
-            desk::AT_EXPIRY,
-            en_in::date(view.reference.date())
-        )))
-        .child(
-            div()
-                .text_color(cx.theme().primary)
-                .child(format!("{} ({target})", desk::TARGET_DAY)),
-        )
-        .child(
-            div()
-                .text_color(cx.theme().muted_foreground)
-                .child(desk::FUTURE_AT_EXPIRY),
-        )
+/// The widget's notice when the market has no prices.
+#[must_use]
+pub fn no_market_data() -> Screen {
+    Screen::Notice(Notice {
+        heading: desk::NO_MARKET_DATA.to_owned(),
+        detail: desk::NO_MARKET_DATA_DETAIL.to_owned(),
+        ..Notice::default()
+    })
 }
 
 /// The payoff panel.
@@ -218,6 +180,7 @@ pub struct PayoffPanel {
     view: Option<PayoffView>,
     /// The target days on offer, now first.
     days: Vec<flinttrade_core::ist::IstDateTime>,
+    mount: Option<Mount>,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
 }
@@ -233,6 +196,7 @@ impl PayoffPanel {
             settings: Settings::saved(saved),
             view: None,
             days: Vec::new(),
+            mount: None,
             focus: cx.focus_handle(),
             _subs: vec![on_tick, on_basket, on_look],
         };
@@ -268,10 +232,90 @@ impl PayoffPanel {
     }
 }
 
+impl ScreenPanel for PayoffPanel {
+    fn screen(&self, cx: &App) -> Screen {
+        let Some(feed) = self.h.market.read(cx).feed.as_ref() else {
+            return no_market_data();
+        };
+        let Some(view) = self.view.as_ref() else {
+            return Screen::Notice(Notice {
+                heading: desk::EMPTY_PAYOFF.to_owned(),
+                detail: desk::EMPTY_PAYOFF_DETAIL.to_owned(),
+                foot: Some(desk::PAYOFF_DETAIL.to_owned()),
+                banner: None,
+            });
+        };
+        let s = self.settings;
+        let last = self.days.len().saturating_sub(1);
+        let target = s.target.min(last);
+        let target_text = self.days.get(target).map_or_else(
+            || desk::NOW.to_owned(),
+            |d| payoff_view::target_text(feed, *d),
+        );
+        let notes = view
+            .nearest_iv
+            .then(|| desk::NEAREST_IV_NOTE.to_owned())
+            .into_iter()
+            .chain([desk::PAYOFF_DETAIL.to_owned()])
+            .collect();
+        Screen::Payoff(Box::new(Payoff {
+            steppers: vec![
+                Stepper {
+                    dial: Dial::TargetDay,
+                    label: desk::TARGET_DAY.to_owned(),
+                    value: target_text.clone(),
+                    down: target > 0,
+                    up: target < last,
+                    names: None,
+                },
+                Stepper {
+                    dial: Dial::IvChange,
+                    label: desk::IV_CHANGE.to_owned(),
+                    value: payoff_view::iv_change_text(s.iv_change),
+                    down: s.iv_change > -MAX_IV_CHANGE,
+                    up: s.iv_change < MAX_IV_CHANGE,
+                    names: None,
+                },
+            ],
+            body: body(view, &target_text),
+            notes,
+        }))
+    }
+
+    fn act(&mut self, action: Action, _: &mut Window, cx: &mut Context<'_, Self>) {
+        let s = self.settings;
+        let last = self.days.len().saturating_sub(1);
+        match action {
+            Action::Nudge {
+                dial: Dial::TargetDay,
+                by,
+            } => {
+                let now = s.target.min(last);
+                let target = if by < 0 {
+                    now.saturating_sub(1)
+                } else {
+                    (now + 1).min(last)
+                };
+                self.change(Settings { target, ..s }, cx);
+            }
+            Action::Nudge {
+                dial: Dial::IvChange,
+                by,
+            } => {
+                let iv_change = (s.iv_change + by).clamp(-MAX_IV_CHANGE, MAX_IV_CHANGE);
+                self.change(Settings { iv_change, ..s }, cx);
+            }
+            _ => {}
+        }
+    }
+}
+
 impl EventEmitter<PanelEvent> for PayoffPanel {}
 impl Focusable for PayoffPanel {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.mount
+            .as_ref()
+            .map_or_else(|| self.focus.clone(), |m| m.focus_handle(cx))
     }
 }
 impl BasePanel for PayoffPanel {
@@ -298,127 +342,82 @@ impl Panel for PayoffPanel {
     }
 }
 impl Render for PayoffPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        if self.h.market.read(cx).feed.is_none() {
-            return super::empty_state(desk::NO_MARKET_DATA, desk::NO_MARKET_DATA_DETAIL, cx)
-                .into_any_element();
-        }
-        let Some(view) = self.view.clone() else {
-            return v_flex()
-                .size_full()
-                .child(super::empty_state(
-                    desk::EMPTY_PAYOFF,
-                    desk::EMPTY_PAYOFF_DETAIL,
-                    cx,
-                ))
-                .child(super::foot_note(desk::PAYOFF_DETAIL, cx))
-                .into_any_element();
-        };
-        let s = self.settings;
-        let last = self.days.len().saturating_sub(1);
-        let target = s.target.min(last);
-        let target_text = {
-            let feed = self.h.market.read(cx).feed.as_ref();
-            match (self.days.get(target), feed) {
-                (Some(d), Some(feed)) => payoff_view::target_text(feed, *d),
-                _ => desk::NOW.to_owned(),
-            }
-        };
-        let stepper = |id: &'static str, label: &'static str, off: bool| {
-            Button::new(id).xsmall().ghost().label(label).disabled(off)
-        };
-        let numbers = numbers_family(cx);
-        let controls =
-            h_flex()
-                .flex_none()
-                .flex_wrap()
-                .px_2()
-                .py_1()
-                .gap_x_4()
-                .gap_y_1()
-                .items_center()
-                .border_b_1()
-                .border_color(cx.theme().border)
-                .child(
-                    h_flex()
-                        .gap_1()
-                        .items_center()
-                        .text_xs()
-                        .child(desk::TARGET_DAY)
-                        .child(
-                            stepper("payoff-day-back", "−", target == 0).on_click(cx.listener(
-                                move |this, _: &ClickEvent, _, cx| {
-                                    let target = target.saturating_sub(1);
-                                    this.change(Settings { target, ..s }, cx);
-                                },
-                            )),
-                        )
-                        .child(
-                            div()
-                                .font_family(numbers.clone())
-                                .child(target_text.clone()),
-                        )
-                        .child(stepper("payoff-day-on", "+", target >= last).on_click(
-                            cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                let target = (target + 1).min(last);
-                                this.change(Settings { target, ..s }, cx);
-                            }),
-                        )),
-                )
-                .child(
-                    h_flex()
-                        .gap_1()
-                        .items_center()
-                        .text_xs()
-                        .child(desk::IV_CHANGE)
-                        .child(
-                            stepper("payoff-iv-down", "−", s.iv_change <= -MAX_IV_CHANGE).on_click(
-                                cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    let iv_change = s.iv_change - 1;
-                                    this.change(Settings { iv_change, ..s }, cx);
-                                }),
-                            ),
-                        )
-                        .child(
-                            div()
-                                .font_family(numbers)
-                                .child(payoff_view::iv_change_text(s.iv_change)),
-                        )
-                        .child(
-                            stepper("payoff-iv-up", "+", s.iv_change >= MAX_IV_CHANGE).on_click(
-                                cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    let iv_change = s.iv_change + 1;
-                                    this.change(Settings { iv_change, ..s }, cx);
-                                }),
-                            ),
-                        ),
-                );
-        v_flex()
-            .size_full()
-            .child(controls)
-            .child(figures(&view, &self.h.appearance, cx))
-            .child(
-                div()
-                    .px_2()
-                    .child(key(&view, &target_text, &self.h.appearance, cx)),
-            )
-            .child(div().flex_1().min_h(px(120.)).px_2().child(plot(
-                "payoff-plot",
-                &view,
-                &self.h.appearance,
-                cx,
-            )))
-            .when(view.nearest_iv, |d| {
-                d.child(super::foot_note(desk::NEAREST_IV_NOTE, cx))
-            })
-            .child(super::foot_note(desk::PAYOFF_DETAIL, cx))
-            .into_any_element()
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let mut mount = self.mount.take();
+        let shown = screen_host::mounted(
+            self,
+            &mut mount,
+            &self.h.appearance,
+            desk::WIDGET_PAYOFF,
+            window,
+            cx,
+        );
+        self.mount = mount;
+        shown
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::basket::{Basket, NewLeg};
+    use crate::feed::Feed;
+    use flinttrade_core::codes::Side;
+    use flinttrade_core::options::payoff::LegKind;
+
+    fn market() -> Feed {
+        Feed::test_market(
+            5,
+            time::Date::from_calendar_date(2026, time::Month::December, 14).expect("date"),
+        )
+    }
+
+    /// A short straddle at the money on the nearest expiry.
+    fn straddle(feed: &Feed) -> Basket {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let atm = feed.atm_strike.round() as u32;
+        let mut b = Basket::default();
+        for kind in [LegKind::Call, LegKind::Put] {
+            b.add(NewLeg {
+                side: Side::Sell,
+                kind,
+                strike: atm,
+                expiry: feed.expiry,
+                lots: 1,
+            });
+        }
+        b
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_forward_is_drawn_apart_from_the_curves_and_breakevens() {
+        let feed = market();
+        let view = payoff_view::build(&feed, &straddle(&feed), 0, feed.now()).expect("a payoff");
+        let shown = body(&view, desk::NOW);
+        let p = &shown.plot;
+        assert_eq!(p.lines.len(), 2);
+        assert!(p.lines[1].dashed);
+        assert_eq!(p.live.len(), 1, "the forward's mark");
+        assert!(p.live[0].label.starts_with(glossary::LTP));
+        assert_eq!(p.upright.len(), view.breakeven_slots().len());
+        assert!(p.upright.iter().all(|m| m.label.is_empty()));
+        let axis = p.left.as_ref().expect("an axis");
+        assert!(
+            axis.ticks
+                .iter()
+                .any(|t| t.text == pnl_words::pnl_axis(0.into()))
+        );
+        assert_eq!(shown.figures[0].label, desk::MAX_PROFIT);
+        assert_eq!(shown.figures[0].value, view.max_profit_text());
+        assert_eq!(shown.greeks.len(), Greek::ALL.len());
+        // The forward moving alone moves only the live mark: the still
+        // canvas keeps its drawing.
+        let mut moved = view.clone();
+        moved.forward += 5.0;
+        let moved = body(&moved, desk::NOW).plot;
+        assert_eq!(moved.still(), p.still());
+        assert_ne!(moved.live, p.live);
+    }
 
     #[::core::prelude::v1::test]
     fn settings_come_back_as_saved_and_in_range() {

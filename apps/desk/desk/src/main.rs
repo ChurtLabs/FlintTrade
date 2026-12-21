@@ -42,6 +42,7 @@ mod nsh_shell;
 mod options;
 mod order_gate;
 mod panels;
+mod plot_screen;
 mod practice;
 mod practice_frame;
 mod practice_view;

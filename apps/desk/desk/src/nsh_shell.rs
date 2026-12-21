@@ -16,7 +16,8 @@
 //!   same format), so either shell reads what the other wrote.
 //! - A widget drawn by an NSH screen ([`crate::screen_host`]: positions,
 //!   orders, the P&L dashboard, safety, news, the calculator, the
-//!   pomodoro, the watchlists and the heatmap) is not placed as a native component: the shell draws its
+//!   pomodoro, the watchlists, the heatmap and the options widgets but the
+//!   option chain) is not placed as a native component: the shell draws its
 //!   screen itself, in its place in the dock. The widget's panel stays here
 //!   for its state, its saved state, its title and its menu; what its
 //!   screen shows is sent under its key each time the panel changes, and a
@@ -822,6 +823,12 @@ mod tests {
             W::Pomodoro,
             W::Watchlists,
             W::Heatmap,
+            W::Payoff,
+            W::StrategyBuilder,
+            W::Depth,
+            W::OpenInterest,
+            W::Basket,
+            W::Straddle,
         ];
         let saved = layouts::tabs_state(&kinds, LinkColour::Green);
         let mut value = serde_json::to_value(&saved).unwrap();
@@ -931,6 +938,120 @@ mod tests {
             saved_link(Some(&panels[1]), LinkColour::Green),
             LinkColour::Purple
         );
+        let back: DockAreaState = serde_json::from_value(back).expect("GPUI Kit reads it");
+        assert_eq!(back, saved);
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_options_widgets_keep_their_saved_state_in_both_shells() {
+        use crate::instrument::Instrument;
+        use crate::panels::{chart, open_interest, payoff, saved_link, straddle, with_link};
+        use crate::strategy_view::StrategySettings;
+        use crate::widgets::WidgetKind as W;
+        use flinttrade_core::codes::OptionKind;
+        // Each widget's settings as its panel saves them, beside its link
+        // colour.
+        let kinds = [
+            W::Payoff,
+            W::StrategyBuilder,
+            W::Depth,
+            W::OpenInterest,
+            W::Basket,
+            W::Straddle,
+        ];
+        let pay = payoff::Settings {
+            iv_change: 3,
+            target: 2,
+        };
+        let mut build = StrategySettings::saved(None);
+        build.expiry = 1;
+        build.lots = 4;
+        let depth = Instrument::option(OptionKind::Put, 24_000);
+        let oi = open_interest::Settings {
+            tab: open_interest::Tab::Gex,
+            each_side: 12,
+        };
+        let strad = straddle::Settings {
+            tab: straddle::Tab::Smile,
+            strategy: crate::straddle_view::Strategy::Custom,
+            legs: Some(crate::straddle_view::Legs {
+                call: 24_200,
+                put: 23_800,
+            }),
+            side: flinttrade_core::codes::Side::Buy,
+            lots: 3,
+        };
+        let mut depth_state = with_link(Value::Null, LinkColour::Blue);
+        depth_state["instrument"] = json!(depth);
+        let states = [
+            with_link(json!(pay), LinkColour::Unlinked),
+            with_link(json!(build), LinkColour::Unlinked),
+            depth_state,
+            with_link(json!(oi), LinkColour::Purple),
+            with_link(Value::Null, LinkColour::Unlinked),
+            with_link(json!(strad), LinkColour::Green),
+        ];
+        let mut dock =
+            serde_json::to_value(layouts::tabs_state(&kinds, LinkColour::Green)).unwrap();
+        let mut next = states.iter();
+        replace_leaves(&mut dock, &mut |leaf| {
+            let mut leaf = leaf.clone();
+            leaf["info"]["panel"] = next.next().expect("a state").clone();
+            leaf
+        });
+        let saved: DockAreaState = serde_json::from_value(dock).expect("a dock");
+
+        // The GPUI Kit shell: the layouts file and back.
+        let dir = std::env::temp_dir().join(format!(
+            "flinttrade-desk-options-layout-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("scratch");
+        let path = dir.join("layouts.json");
+        let mut set = layouts::LayoutSet::from_template(Template::Classic, LinkColour::Green);
+        set.add("Options", saved.clone())
+            .expect("room for a layout");
+        layouts::write_set(&path, &set).expect("write");
+        let read = layouts::read_set(&path).expect("read");
+        let _ = std::fs::remove_dir_all(&dir);
+        let kit = read.layouts[1].dock.clone();
+        assert_eq!(kit, saved);
+
+        // The NSH shell: the dock by keys and back.
+        let mut value = serde_json::to_value(&kit).unwrap();
+        let mut book = Book::default();
+        let mut originals = HashMap::new();
+        replace_leaves(&mut value, &mut |leaf| {
+            let key = book.insert(Entry::Unknown(leaf.clone()));
+            originals.insert(key.clone(), leaf.clone());
+            keyed_leaf(&key)
+        });
+        let keyed: nsh_base::dock::DockAreaState =
+            serde_json::from_value(value).expect("NSH reads the keyed layout");
+        let mut back = serde_json::to_value(&keyed).unwrap();
+        replace_leaves(&mut back, &mut |leaf| {
+            originals[&leaf_key(leaf).expect("a keyed leaf")].clone()
+        });
+
+        // Each panel reads back what it saved.
+        let mut panels = Vec::new();
+        replace_leaves(&mut back, &mut |leaf| {
+            panels.push(leaf["info"]["panel"].clone());
+            leaf.clone()
+        });
+        assert_eq!(payoff::Settings::saved(Some(&panels[0])), pay);
+        assert_eq!(StrategySettings::saved(Some(&panels[1])), build);
+        assert_eq!(chart::saved_instrument(Some(&panels[2])), depth);
+        assert_eq!(
+            saved_link(Some(&panels[2]), LinkColour::Green),
+            LinkColour::Blue
+        );
+        assert_eq!(open_interest::Settings::saved(Some(&panels[3])), oi);
+        assert_eq!(
+            saved_link(Some(&panels[3]), LinkColour::Green),
+            LinkColour::Purple
+        );
+        assert_eq!(straddle::Settings::saved(Some(&panels[5])), strad);
         let back: DockAreaState = serde_json::from_value(back).expect("GPUI Kit reads it");
         assert_eq!(back, saved);
     }

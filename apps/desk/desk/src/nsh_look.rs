@@ -1,6 +1,6 @@
 //! The desk's colours and typefaces for NSH screens: the GPUI Kit theme in
 //! effect, the chart's rise and fall colours, the link colours, the
-//! heatmap's steps and, in Practice, the Practice frame's colours, as an
+//! heatmap's steps, the small plots' colours and, in Practice, the Practice frame's colours, as an
 //! NSH theme file ([`flinttrade_screens::theme`]).
 
 use flinttrade_screens::shell::{PRACTICE_BAND_TOKEN, PRACTICE_FRAME_TOKEN, PRACTICE_INK_TOKEN};
@@ -45,6 +45,18 @@ pub fn tokens(appearance: &Appearance, practice: Option<PracticeLook>, cx: &App)
     for (i, step) in Bucket::ALL.iter().enumerate() {
         extra.push((heat_token(i), css(colour::hsla(step.colour(&palette)))));
         extra.push((heat_ink_token(i), css(colour::hsla(step.ink(&palette)))));
+    }
+    // The small plots' colours.
+    let chart = flinttrade_screens::theme::CHART_TOKENS;
+    for (token, colour) in [
+        (chart.plot_top, colours.plot_top),
+        (chart.plot_bottom, colours.plot_bottom),
+        (chart.grid, colours.grid),
+        (chart.axis, colours.axis),
+        (chart.ink, colours.ink),
+        (chart.dim, colours.dim),
+    ] {
+        extra.push((token.to_owned(), css(colour)));
     }
     extra.extend(practice.into_iter().flat_map(|look| {
         vec![

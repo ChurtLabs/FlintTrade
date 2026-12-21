@@ -11,18 +11,16 @@
 //! There is one underlying, so the widget reads the same on every link
 //! colour; its colour is kept for when there are more. The widget does not
 //! read the live prices yet, so it shows its empty state outside the
-//! tests.
-
-use std::rc::Rc;
+//! tests. Its screen is NSH's ([`crate::screen_host`]).
 
 use flinttrade_core::{
     Decimal,
     codes::{OptionKind, Side},
 };
-use flinttrade_ui::{
-    colour::hsla,
-    plot::{Body, Line, Mark, Plot},
-    widgets::numbers_family,
+use flinttrade_screens::tracking::{
+    Action, Chart, Choice, Choices, Dial, Figure, Group, Key, Screen, Stepper, Swatch, Tone,
+    plot::{Ink, Mark, Series},
+    straddle::Straddle,
 };
 use flinttrade_view::{
     en_in,
@@ -30,14 +28,10 @@ use flinttrade_view::{
     words::{self, desk, glossary},
 };
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
     dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState},
-    h_flex,
     menu::PopupMenu,
-    v_flex,
 };
-use gpui_kit::{prelude::FluentBuilder as _, *};
+use gpui_kit::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -46,6 +40,8 @@ use crate::{
     feed::{CANDLE_SECONDS, Feed, SESSION_SECONDS, STRIKE_STEP},
     look::Appearance,
     market::Market,
+    plot_screen::{PlotSpec, per_slot},
+    screen_host::{self, Mount, ScreenPanel},
     straddle_view::{self, Legs, Session, StraddleView, Strategy},
 };
 
@@ -175,6 +171,7 @@ pub struct StraddlePanel {
     view: Option<StraddleView>,
     /// The market second the view was worked out on.
     at: u64,
+    mount: Option<Mount>,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
 }
@@ -217,6 +214,7 @@ impl StraddlePanel {
             session,
             view,
             at,
+            mount: None,
             focus: cx.focus_handle(),
             _subs: vec![on_tick, on_look],
         }
@@ -260,8 +258,10 @@ impl StraddlePanel {
 
 impl EventEmitter<PanelEvent> for StraddlePanel {}
 impl Focusable for StraddlePanel {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.mount
+            .as_ref()
+            .map_or_else(|| self.focus.clone(), |m| m.focus_handle(cx))
     }
 }
 impl BasePanel for StraddlePanel {
@@ -318,522 +318,381 @@ const BASIS_SPAN: f64 = 2.0;
 #[allow(clippy::cast_possible_truncation)]
 const SESSION_MINUTES: usize = (SESSION_SECONDS / CANDLE_SECONDS) as usize;
 
-/// `(slot, value)` pairs as one value per slot.
-fn per_slot(points: &[(f64, f64)], slots: usize) -> Vec<Option<f64>> {
-    let mut out = vec![None; slots];
-    for &(at, v) in points {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let i = at.round() as usize;
-        if let Some(slot) = out.get_mut(i) {
-            *slot = Some(v);
-        }
-    }
-    out
-}
-
 fn number(value: f64) -> String {
-    en_in::number(flinttrade_ui::chart::decimal(value), 2)
+    en_in::number(flinttrade_desk_core::candles::decimal(value), 2)
 }
 
 fn percent(value: f64) -> String {
-    en_in::percent(flinttrade_ui::chart::decimal(value), 1)
+    en_in::percent(flinttrade_desk_core::candles::decimal(value), 1)
 }
 
-fn figure(label: &str, value: String, ink: Option<Hsla>, cx: &App) -> Div {
-    let theme = cx.theme();
-    v_flex()
-        .gap_0p5()
-        .child(
-            div()
-                .text_xs()
-                .text_color(theme.muted_foreground)
-                .child(label.to_owned()),
+/// The plot of `v` on `tab`, with the future at `forward`, or why there
+/// is none.
+#[must_use]
+pub fn chart(v: &StraddleView, tab: Tab, forward: f64) -> Chart {
+    let line = |values: &[(f64, f64)], ink: Ink| Series {
+        values: per_slot(values, SESSION_MINUTES),
+        ink,
+        ..Series::default()
+    };
+    let unavailable = |why: String| Chart::Unavailable {
+        heading: desk::NOT_AVAILABLE.to_owned(),
+        detail: Some(why),
+    };
+    let plot = match tab {
+        Tab::Premium => PlotSpec::lines(
+            SESSION_MINUTES,
+            vec![
+                Series {
+                    dashed: true,
+                    right: true,
+                    ..line(&v.future, Ink::Dim)
+                },
+                Series {
+                    right: true,
+                    ..line(&v.synthetic, Ink::Warn)
+                },
+                line(&v.premium, Ink::Accent),
+            ],
+            &number,
         )
-        .child(
-            div()
-                .text_sm()
-                .font_family(numbers_family(cx))
-                .when_some(ink, |d, ink| d.text_color(ink))
-                .child(value),
-        )
-}
-
-impl StraddlePanel {
-    fn plot(&self, v: &StraddleView, forward: f64, cx: &App) -> AnyElement {
-        let look = *self.appearance.read(cx);
-        let colours = look.chart_colours();
-        let palette = look.palette();
-        let accent = hsla(palette.accent);
-        let scale = look.text_scale();
-        match self.settings.tab {
-            Tab::Premium => Plot::new(
-                "straddle-premium",
-                Body::Lines(vec![
-                    Line::new(per_slot(&v.future, SESSION_MINUTES), colours.dim)
-                        .dashed()
-                        .right(),
-                    Line::new(
-                        per_slot(&v.synthetic, SESSION_MINUTES),
-                        hsla(palette.ink_warn),
-                    )
-                    .right(),
-                    Line::new(per_slot(&v.premium, SESSION_MINUTES), accent),
-                ]),
-                SESSION_MINUTES,
-                Rc::new(number),
-                colours,
-            )
-            .right_axis(Rc::new(number))
-            .x_labels(v.hours.clone())
-            .text_scale(scale)
-            .into_any_element(),
-            Tab::Iv => {
-                if v.iv.is_empty() {
-                    return self.unavailable(v.atm_iv_now.clone(), cx);
-                }
-                Plot::new(
-                    "straddle-iv",
-                    Body::Lines(vec![Line::new(per_slot(&v.iv, SESSION_MINUTES), accent)]),
-                    SESSION_MINUTES,
-                    Rc::new(percent),
-                    colours,
-                )
+        .right(&number)
+        .x_labels(v.hours.clone())
+        .finish(),
+        Tab::Iv => {
+            if v.iv.is_empty() {
+                return unavailable(v.atm_iv_now.clone());
+            }
+            PlotSpec::lines(SESSION_MINUTES, vec![line(&v.iv, Ink::Accent)], &percent)
                 .min_span(IV_SPAN)
                 .x_labels(v.hours.clone())
-                .text_scale(scale)
-                .into_any_element()
+                .finish()
+        }
+        Tab::Basis => {
+            if v.basis.is_empty() {
+                return unavailable(v.basis_now.clone());
             }
-            Tab::Basis => {
-                if v.basis.is_empty() {
-                    return self.unavailable(v.basis_now.clone(), cx);
-                }
-                Plot::new(
-                    "straddle-basis",
-                    Body::Lines(vec![
-                        Line::new(
-                            per_slot(&v.synthetic_basis, SESSION_MINUTES),
-                            hsla(palette.ink_warn),
-                        ),
-                        Line::new(per_slot(&v.basis, SESSION_MINUTES), accent),
-                    ]),
-                    SESSION_MINUTES,
-                    Rc::new(number),
-                    colours,
-                )
-                .min_span(BASIS_SPAN)
-                .x_labels(v.hours.clone())
-                .text_scale(scale)
-                .into_any_element()
+            PlotSpec::lines(
+                SESSION_MINUTES,
+                vec![
+                    line(&v.synthetic_basis, Ink::Warn),
+                    line(&v.basis, Ink::Accent),
+                ],
+                &number,
+            )
+            .min_span(BASIS_SPAN)
+            .x_labels(v.hours.clone())
+            .finish()
+        }
+        Tab::Smile => {
+            let points = &v.smile.points;
+            if points.is_empty() {
+                return unavailable(
+                    v.smile
+                        .missing
+                        .clone()
+                        .unwrap_or_else(|| desk::NOT_AVAILABLE.to_owned()),
+                );
             }
-            Tab::Smile => {
-                let points = &v.smile.points;
-                if points.is_empty() {
-                    return self.unavailable(
-                        v.smile
-                            .missing
-                            .clone()
-                            .unwrap_or_else(|| desk::NOT_AVAILABLE.to_owned()),
-                        cx,
-                    );
-                }
-                let side = |pick: fn(&(f64, f64, f64, f64)) -> f64| {
-                    points
-                        .iter()
-                        .map(|p| Some(pick(p)).filter(|v| *v > 0.0))
-                        .collect::<Vec<_>>()
-                };
-                let strikes: Vec<f64> = points.iter().map(|p| p.0).collect();
-                let mut marks = Vec::new();
-                if let Some(i) = strikes
+            let side = |pick: fn(&(f64, f64, f64, f64)) -> f64, ink: Ink, dots: bool| Series {
+                values: points
                     .iter()
-                    .position(|&k| k >= forward)
-                    .filter(|&i| i > 0)
-                {
+                    .map(|p| Some(pick(p)).filter(|v| *v > 0.0))
+                    .collect(),
+                ink,
+                dots,
+                ..Series::default()
+            };
+            let strikes: Vec<f64> = points.iter().map(|p| p.0).collect();
+            let atm = strikes
+                .iter()
+                .position(|&k| k >= forward)
+                .filter(|&i| i > 0)
+                .map(|i| {
                     let (a, b) = (strikes[i - 1], strikes[i]);
                     #[allow(clippy::cast_precision_loss)]
                     let at = (i - 1) as f64 + (forward - a) / (b - a);
-                    marks.push(Mark {
+                    Mark {
                         at,
-                        colour: colours.ink,
+                        ink: Ink::Ink,
                         label: desk::ATM.to_owned(),
                         right: false,
-                    });
-                }
-                #[allow(clippy::cast_precision_loss)]
-                let labels = strikes
-                    .iter()
-                    .enumerate()
-                    .map(|(i, k)| {
-                        let k = Decimal::try_from(*k).unwrap_or_default().round_dp(0);
-                        (i as f64, en_in::number(k, 0))
-                    })
-                    .collect();
-                Plot::new(
-                    "straddle-smile",
-                    Body::Lines(vec![
-                        Line::new(side(|p| p.1), colours.down).dots(),
-                        Line::new(side(|p| p.2), colours.up).dots(),
-                        Line::new(side(|p| p.3), accent),
-                    ]),
-                    points.len(),
-                    Rc::new(percent),
-                    colours,
-                )
-                .x_labels(labels)
-                .upright(marks)
-                .text_scale(scale)
-                .into_any_element()
-            }
-        }
-    }
-
-    fn unavailable(&self, why: String, cx: &App) -> AnyElement {
-        let theme = cx.theme();
-        v_flex()
-            .size_full()
-            .items_center()
-            .justify_center()
-            .gap_1()
-            .p_4()
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(desk::NOT_AVAILABLE),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(why),
-            )
-            .into_any_element()
-    }
-
-    fn legend(&self, v: &StraddleView, cx: &App) -> Div {
-        let look = *self.appearance.read(cx);
-        let colours = look.chart_colours();
-        let palette = look.palette();
-        let key = |colour: Hsla, label: String| {
-            h_flex()
-                .gap_1()
-                .items_center()
-                .child(div().w(px(12.)).h(px(2.)).bg(colour))
-                .child(label)
-        };
-        let row = h_flex().gap_3();
-        match self.settings.tab {
-            Tab::Premium => row
-                .child(key(hsla(palette.accent), v.name.clone()))
-                .child(key(colours.dim, desk::FUTURE.to_owned()))
-                .child(key(
-                    hsla(palette.ink_warn),
-                    desk::SYNTHETIC_FUTURE.to_owned(),
-                )),
-            Tab::Iv => row.child(key(hsla(palette.accent), desk::ATM_IV.to_owned())),
-            Tab::Basis => row
-                .child(key(hsla(palette.accent), desk::BASIS.to_owned()))
-                .child(key(
-                    hsla(palette.ink_warn),
-                    desk::SYNTHETIC_BASIS.to_owned(),
-                )),
-            Tab::Smile => row
-                .child(key(colours.down, desk::CALL_IV.to_owned()))
-                .child(key(colours.up, desk::PUT_IV.to_owned()))
-                .child(key(hsla(palette.accent), desk::MID_IV.to_owned())),
-        }
-    }
-
-    #[allow(clippy::too_many_lines)]
-    fn controls(&self, (lowest, highest, atm): (u32, u32, u32), cx: &mut Context<'_, Self>) -> Div {
-        let settings = self.settings;
-        let legs = settings.legs_or(atm);
-        let toggle = |id: (&'static str, usize), label: String, chosen: bool| {
-            Button::new(id)
-                .xsmall()
-                .when(chosen, |b| b.primary())
-                .when(!chosen, |b| b.ghost())
-                .selected(chosen)
-                .label(label)
-        };
-        let tabs = h_flex().gap_1().children(Tab::ALL.iter().map(|&tab| {
-            toggle(
-                ("straddle-tab", tab as usize),
-                tab.name().to_owned(),
-                tab == settings.tab,
-            )
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.change(Settings { tab, ..settings }, cx);
-            }))
-        }));
-        let strategies = h_flex().gap_1().children(
-            [
-                (Strategy::Atm, desk::ATM_STRADDLE),
-                (Strategy::Custom, desk::CUSTOM_STRADDLE),
-            ]
-            .into_iter()
-            .enumerate()
-            .map(|(i, (strategy, label))| {
-                toggle(
-                    ("straddle-strategy", i),
-                    label.to_owned(),
-                    strategy == settings.strategy,
-                )
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    // Custom starts on the straddle at the money.
-                    let legs = Some(settings.legs_or(atm));
-                    this.change(
-                        Settings {
-                            strategy,
-                            legs,
-                            ..settings
-                        },
-                        cx,
-                    );
-                }))
-            }),
-        );
-        let stepper = |id: &'static str,
-                       label: String,
-                       value: String,
-                       down: Option<Settings>,
-                       up: Option<Settings>,
-                       cx: &mut Context<'_, Self>| {
-            h_flex()
-                .gap_1()
-                .items_center()
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(label),
-                )
-                .child(
-                    Button::new((id, 0usize))
-                        .xsmall()
-                        .ghost()
-                        .label("−")
-                        .disabled(down.is_none())
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            if let Some(s) = down {
-                                this.change(s, cx);
-                            }
-                        })),
-                )
-                .child(div().text_xs().font_family(numbers_family(cx)).child(value))
-                .child(
-                    Button::new((id, 1usize))
-                        .xsmall()
-                        .ghost()
-                        .label("+")
-                        .disabled(up.is_none())
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            if let Some(s) = up {
-                                this.change(s, cx);
-                            }
-                        })),
-                )
-        };
-        let move_leg = |call: bool, steps: i32| {
-            let strike = if call { legs.call } else { legs.put };
-            let moved = step_strike(strike, steps, lowest, highest);
-            (moved != strike).then_some(Settings {
-                legs: Some(if call {
-                    Legs {
-                        call: moved,
-                        ..legs
                     }
-                } else {
-                    Legs { put: moved, ..legs }
-                }),
-                ..settings
-            })
-        };
-        let strike_word = |k: u32| en_in::number(Decimal::from(k), 0);
-        let lots = |lots: u32| {
-            (1..=MAX_LOTS)
-                .contains(&lots)
-                .then_some(Settings { lots, ..settings })
-        };
-        let sides = h_flex().gap_1().children(
-            [(Side::Sell, desk::SHORT), (Side::Buy, desk::LONG)]
-                .into_iter()
+                });
+            #[allow(clippy::cast_precision_loss)]
+            let labels = strikes
+                .iter()
                 .enumerate()
-                .map(|(i, (side, label))| {
-                    toggle(
-                        ("straddle-side", i),
-                        label.to_owned(),
-                        side == settings.side,
-                    )
-                    .on_click(cx.listener(
-                        move |this, _: &ClickEvent, _, cx| {
-                            this.change(Settings { side, ..settings }, cx);
-                        },
-                    ))
-                }),
-        );
-        let theme = cx.theme().clone();
-        v_flex()
-            .flex_none()
-            .px_2()
-            .py_1()
-            .gap_1()
-            .border_b_1()
-            .border_color(theme.border)
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .items_center()
-                    .child(strategies)
-                    .child(div().flex_1())
-                    .child(tabs),
+                .map(|(i, k)| {
+                    let k = Decimal::try_from(*k).unwrap_or_default().round_dp(0);
+                    (i as f64, en_in::number(k, 0))
+                })
+                .collect();
+            PlotSpec::lines(
+                points.len(),
+                vec![
+                    side(|p| p.1, Ink::Down, true),
+                    side(|p| p.2, Ink::Up, true),
+                    side(|p| p.3, Ink::Accent, false),
+                ],
+                &percent,
             )
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .gap_3()
-                    .items_center()
-                    .when(settings.strategy == Strategy::Custom, |d| {
-                        d.child(stepper(
-                            "straddle-call",
-                            format!(
-                                "{} ({})",
-                                desk::CALL_STRIKE,
-                                words::option_kind(OptionKind::Call)
-                            ),
-                            strike_word(legs.call),
-                            move_leg(true, -1),
-                            move_leg(true, 1),
-                            cx,
-                        ))
-                        .child(stepper(
-                            "straddle-put",
-                            format!(
-                                "{} ({})",
-                                desk::PUT_STRIKE,
-                                words::option_kind(OptionKind::Put)
-                            ),
-                            strike_word(legs.put),
-                            move_leg(false, -1),
-                            move_leg(false, 1),
-                            cx,
-                        ))
-                    })
-                    .child(div().flex_1())
-                    .child(sides)
-                    .child(stepper(
-                        "straddle-lots",
-                        glossary::LOTS.to_owned(),
-                        en_in::number(Decimal::from(settings.lots), 0),
-                        lots(settings.lots.saturating_sub(1)),
-                        lots(settings.lots + 1),
-                        cx,
-                    )),
-            )
+            .x_labels(labels)
+            .live(atm.into_iter().collect())
+            .finish()
+        }
+    };
+    Chart::Plot(Box::new(plot))
+}
+
+/// The straddle widget's screen: `v` with `settings`, on a chain of
+/// `(lowest, highest, atm)` strikes with the future at `forward`.
+#[must_use]
+#[allow(clippy::too_many_lines)]
+pub fn screen(
+    v: &StraddleView,
+    settings: Settings,
+    (lowest, highest, atm): (u32, u32, u32),
+    forward: f64,
+) -> Straddle {
+    let tone = |up: Option<bool>| match up {
+        Some(true) => Tone::Up,
+        Some(false) => Tone::Down,
+        None => Tone::Plain,
+    };
+    let row = |group: Group, choices: Vec<(&str, bool)>| Choices {
+        group,
+        choices: choices
+            .into_iter()
+            .map(|(label, chosen)| Choice {
+                label: label.to_owned(),
+                chosen,
+            })
+            .collect(),
+    };
+    let legs = settings.legs_or(atm);
+    let leg = |dial: Dial, label: &str, kind: OptionKind, strike: u32| Stepper {
+        dial,
+        label: format!("{label} ({})", words::option_kind(kind)),
+        value: en_in::number(Decimal::from(strike), 0),
+        down: step_strike(strike, -1, lowest, highest) != strike,
+        up: step_strike(strike, 1, lowest, highest) != strike,
+        names: None,
+    };
+    let figures = if settings.tab == Tab::Basis {
+        vec![
+            Figure::new(desk::FUTURE, v.future_now.clone()),
+            Figure::new(desk::SYNTHETIC_FUTURE, v.synthetic_now.clone()),
+            Figure::new(desk::SPOT, v.spot_now.clone()),
+            Figure::new(desk::BASIS, v.basis_now.clone()),
+            Figure::new(desk::BASIS_PERCENT, v.basis_percent_now.clone()),
+            Figure::new(desk::PARITY_GAP, v.parity_gap_now.clone()),
+        ]
+    } else {
+        vec![
+            Figure {
+                under: Some((format!("{} {}", v.change, desk::SINCE_OPEN), tone(v.up))),
+                ..Figure::new(desk::PREMIUM, v.premium_now.clone())
+            },
+            Figure::new(glossary::STRIKE, v.strike_now.clone()),
+            Figure::new(desk::FUTURE, v.future_now.clone()),
+            Figure::new(desk::SYNTHETIC_FUTURE, v.synthetic_now.clone()),
+            Figure::new(desk::ATM_IV, v.atm_iv_now.clone()),
+            Figure::new(desk::SKEW, v.smile.skew.clone()),
+            Figure::new(desk::DAY_PNL, v.pnl.clone()).toned(tone(v.pnl_up)),
+        ]
+    };
+    let key = |label: &str, ink: Ink| Key {
+        label: label.to_owned(),
+        ink,
+        swatch: Swatch::Line,
+    };
+    let keys = match settings.tab {
+        Tab::Premium => vec![
+            key(&v.name, Ink::Accent),
+            key(desk::FUTURE, Ink::Dim),
+            key(desk::SYNTHETIC_FUTURE, Ink::Warn),
+        ],
+        Tab::Iv => vec![key(desk::ATM_IV, Ink::Accent)],
+        Tab::Basis => vec![
+            key(desk::BASIS, Ink::Accent),
+            key(desk::SYNTHETIC_BASIS, Ink::Warn),
+        ],
+        Tab::Smile => vec![
+            key(desk::CALL_IV, Ink::Down),
+            key(desk::PUT_IV, Ink::Up),
+            key(desk::MID_IV, Ink::Accent),
+        ],
+    };
+    let note = match settings.tab {
+        Tab::Smile => v
+            .smile
+            .missing
+            .clone()
+            .map_or(desk::FORWARD_NOTE.to_owned(), |m| {
+                format!("{} {m}.", desk::FORWARD_NOTE)
+            }),
+        Tab::Basis => desk::BASIS_DETAIL.to_owned(),
+        _ => format!("{} · {}", v.legs_now, desk::DAY_PNL_DETAIL),
+    };
+    Straddle {
+        strategies: row(
+            Group::Strategy,
+            vec![
+                (desk::ATM_STRADDLE, settings.strategy == Strategy::Atm),
+                (desk::CUSTOM_STRADDLE, settings.strategy == Strategy::Custom),
+            ],
+        ),
+        tabs: row(
+            Group::Tab,
+            Tab::ALL
+                .iter()
+                .map(|&t| (t.name(), t == settings.tab))
+                .collect(),
+        ),
+        legs: if settings.strategy == Strategy::Custom {
+            vec![
+                leg(
+                    Dial::CallStrike,
+                    desk::CALL_STRIKE,
+                    OptionKind::Call,
+                    legs.call,
+                ),
+                leg(Dial::PutStrike, desk::PUT_STRIKE, OptionKind::Put, legs.put),
+            ]
+        } else {
+            Vec::new()
+        },
+        sides: row(
+            Group::Side,
+            vec![
+                (desk::SHORT, settings.side == Side::Sell),
+                (desk::LONG, settings.side == Side::Buy),
+            ],
+        ),
+        lots: Stepper {
+            dial: Dial::Lots,
+            label: glossary::LOTS.to_owned(),
+            value: en_in::number(Decimal::from(settings.lots), 0),
+            down: settings.lots > 1,
+            up: settings.lots < MAX_LOTS,
+            names: None,
+        },
+        figures,
+        key: keys,
+        chart: chart(v, settings.tab, forward),
+        note,
     }
 }
 
-impl Render for StraddlePanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let look = *self.appearance.read(cx);
-        let colours = look.chart_colours();
-        let ink = |up: Option<bool>| up.map(|u| if u { colours.up } else { colours.down });
+/// `settings` after `action`, on a chain of `(lowest, highest, atm)`
+/// strikes; `None` when the press changes nothing.
+#[must_use]
+pub fn acted(
+    settings: Settings,
+    action: &Action,
+    (lowest, highest, atm): (u32, u32, u32),
+) -> Option<Settings> {
+    let legs = settings.legs_or(atm);
+    let next = match *action {
+        Action::Choose {
+            group: Group::Tab,
+            index,
+        } => Settings {
+            tab: *Tab::ALL.get(index)?,
+            ..settings
+        },
+        Action::Choose {
+            group: Group::Strategy,
+            index,
+        } => Settings {
+            strategy: *[Strategy::Atm, Strategy::Custom].get(index)?,
+            // Custom starts on the straddle at the money.
+            legs: Some(legs),
+            ..settings
+        },
+        Action::Choose {
+            group: Group::Side,
+            index,
+        } => Settings {
+            side: *[Side::Sell, Side::Buy].get(index)?,
+            ..settings
+        },
+        Action::Nudge {
+            dial: Dial::CallStrike,
+            by,
+        } => Settings {
+            legs: Some(Legs {
+                call: step_strike(legs.call, by.signum(), lowest, highest),
+                ..legs
+            }),
+            ..settings
+        },
+        Action::Nudge {
+            dial: Dial::PutStrike,
+            by,
+        } => Settings {
+            legs: Some(Legs {
+                put: step_strike(legs.put, by.signum(), lowest, highest),
+                ..legs
+            }),
+            ..settings
+        },
+        Action::Nudge {
+            dial: Dial::Lots,
+            by,
+        } => Settings {
+            lots: settings
+                .lots
+                .saturating_add_signed(by.signum())
+                .clamp(1, MAX_LOTS),
+            ..settings
+        },
+        _ => return None,
+    };
+    (next != settings).then_some(next)
+}
+
+impl ScreenPanel for StraddlePanel {
+    fn screen(&self, cx: &App) -> Screen {
         let market = self
             .market
             .read(cx)
             .feed
             .as_ref()
             .map(|f| (strikes(f), f.ltp));
-        let (Some(v), Some((strikes, forward))) = (self.view.as_ref(), market) else {
-            return super::empty_state(desk::NO_MARKET_DATA, desk::NO_MARKET_DATA_DETAIL, cx)
-                .into_any_element();
+        match (self.view.as_ref(), market) {
+            (Some(v), Some((strikes, forward))) => {
+                Screen::Straddle(Box::new(screen(v, self.settings, strikes, forward)))
+            }
+            _ => super::payoff::no_market_data(),
+        }
+    }
+
+    fn act(&mut self, action: Action, _: &mut Window, cx: &mut Context<'_, Self>) {
+        let Some(chain) = self.market.read(cx).feed.as_ref().map(strikes) else {
+            return;
         };
-        let controls = self.controls(strikes, cx);
-        let figures = h_flex().flex_wrap().gap_x_4().gap_y_1().px_2().py_1();
-        let figures = if self.settings.tab == Tab::Basis {
-            figures
-                .child(figure(desk::FUTURE, v.future_now.clone(), None, cx))
-                .child(figure(
-                    desk::SYNTHETIC_FUTURE,
-                    v.synthetic_now.clone(),
-                    None,
-                    cx,
-                ))
-                .child(figure(desk::SPOT, v.spot_now.clone(), None, cx))
-                .child(figure(desk::BASIS, v.basis_now.clone(), None, cx))
-                .child(figure(
-                    desk::BASIS_PERCENT,
-                    v.basis_percent_now.clone(),
-                    None,
-                    cx,
-                ))
-                .child(figure(desk::PARITY_GAP, v.parity_gap_now.clone(), None, cx))
-        } else {
-            figures
-                .child(
-                    figure(desk::PREMIUM, v.premium_now.clone(), None, cx).child(
-                        div()
-                            .text_xs()
-                            .font_family(numbers_family(cx))
-                            .when_some(ink(v.up), |d, ink| d.text_color(ink))
-                            .child(format!("{} {}", v.change, desk::SINCE_OPEN)),
-                    ),
-                )
-                .child(figure(glossary::STRIKE, v.strike_now.clone(), None, cx))
-                .child(figure(desk::FUTURE, v.future_now.clone(), None, cx))
-                .child(figure(
-                    desk::SYNTHETIC_FUTURE,
-                    v.synthetic_now.clone(),
-                    None,
-                    cx,
-                ))
-                .child(figure(desk::ATM_IV, v.atm_iv_now.clone(), None, cx))
-                .child(figure(desk::SKEW, v.smile.skew.clone(), None, cx))
-                .child(figure(desk::DAY_PNL, v.pnl.clone(), ink(v.pnl_up), cx))
-        };
-        let theme = cx.theme();
-        let note = match self.settings.tab {
-            Tab::Smile => v
-                .smile
-                .missing
-                .clone()
-                .map_or(desk::FORWARD_NOTE.to_owned(), |m| {
-                    format!("{} {m}.", desk::FORWARD_NOTE)
-                }),
-            Tab::Basis => desk::BASIS_DETAIL.to_owned(),
-            _ => format!("{} · {}", v.legs_now, desk::DAY_PNL_DETAIL),
-        };
-        v_flex()
-            .size_full()
-            .child(controls)
-            .child(
-                div()
-                    .flex_none()
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .child(figures),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .px_2()
-                    .pt_1()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(self.legend(v, cx)),
-            )
-            .child(div().flex_1().min_h_0().child(self.plot(v, forward, cx)))
-            .child(
-                div()
-                    .flex_none()
-                    .px_2()
-                    .py_1()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(note),
-            )
-            .into_any_element()
+        if let Some(next) = acted(self.settings, &action, chain) {
+            self.change(next, cx);
+        }
+    }
+}
+
+impl Render for StraddlePanel {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let mut mount = self.mount.take();
+        let appearance = self.appearance.clone();
+        let shown = screen_host::mounted(
+            self,
+            &mut mount,
+            &appearance,
+            desk::WIDGET_STRADDLE,
+            window,
+            cx,
+        );
+        self.mount = mount;
+        shown
     }
 }
 
@@ -880,6 +739,78 @@ mod tests {
                 call: 24_200,
                 put: 23_800
             }
+        );
+    }
+
+    #[::core::prelude::v1::test]
+    fn presses_change_the_settings_within_the_chain() {
+        let chain = (23_000, 25_000, 24_000);
+        let s = Settings::default();
+        let choose = |group, index| Action::Choose { group, index };
+        let nudge = |dial, by| Action::Nudge { dial, by };
+        assert_eq!(
+            acted(s, &choose(Group::Tab, 3), chain).map(|s| s.tab),
+            Some(Tab::Smile)
+        );
+        // Custom starts on the straddle at the money.
+        let custom = acted(s, &choose(Group::Strategy, 1), chain).expect("custom");
+        assert_eq!(custom.strategy, Strategy::Custom);
+        assert_eq!(custom.legs, Some(Legs::straddle(24_000)));
+        let up = acted(custom, &nudge(Dial::CallStrike, 1), chain).expect("a strike up");
+        assert_eq!(up.legs.map(|l| (l.call, l.put)), Some((24_050, 24_000)));
+        assert_eq!(
+            acted(s, &choose(Group::Side, 1), chain).map(|s| s.side),
+            Some(Side::Buy)
+        );
+        // Out of range or unchanged: nothing.
+        assert_eq!(acted(s, &nudge(Dial::Lots, -1), chain), None);
+        assert_eq!(acted(s, &choose(Group::Tab, 9), chain), None);
+        let top = Settings {
+            legs: Some(Legs {
+                call: 25_000,
+                put: 24_000,
+            }),
+            ..custom
+        };
+        assert_eq!(acted(top, &nudge(Dial::CallStrike, 1), chain), None);
+        assert_eq!(
+            acted(s, &nudge(Dial::Lots, 1), chain).map(|s| s.lots),
+            Some(2)
+        );
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_screen_shows_each_view_with_the_smile_money_mark_apart() {
+        let feed = crate::feed::Feed::test_market(
+            5,
+            time::Date::from_calendar_date(2026, time::Month::December, 14).expect("date"),
+        );
+        let s = Settings::default();
+        let (_, view) = StraddlePanel::work_out(&feed, s, Session::default());
+        for tab in Tab::ALL {
+            let shown = screen(&view, Settings { tab, ..s }, strikes(&feed), feed.ltp);
+            assert!(shown.legs.is_empty(), "no strikes to move at the money");
+            match (tab, &shown.chart) {
+                (Tab::Premium, Chart::Plot(p)) => {
+                    assert_eq!(p.slots, SESSION_MINUTES);
+                    assert!(p.right.is_some(), "the future on the right");
+                    assert_eq!(shown.key.len(), 3);
+                }
+                (Tab::Smile, Chart::Plot(p)) => {
+                    assert!(p.lines[0].dots);
+                    assert!(p.live.iter().all(|m| m.label == desk::ATM));
+                }
+                (_, Chart::Plot(_) | Chart::Unavailable { .. }) => {}
+            }
+            assert_eq!(shown.figures.len(), if tab == Tab::Basis { 6 } else { 7 });
+        }
+        let custom = Settings {
+            strategy: Strategy::Custom,
+            ..s
+        };
+        assert_eq!(
+            screen(&view, custom, strikes(&feed), feed.ltp).legs.len(),
+            2
         );
     }
 

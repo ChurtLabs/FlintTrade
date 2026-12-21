@@ -1180,7 +1180,7 @@ Cargo.toml          the desk's own workspace and lock, outside the root workspac
 rust-toolchain.toml Rust 1.100.1, as at the root
 core/               flinttrade-desk-core: the desk's logic with no UI toolkit (engine link, live prices, order gate, PIN lock, the widgets' view models, the test-only market, sounds, tray, settings files); see core/README.md
 ui/                 flinttrade-ui: reusable widgets (chart, option chain, line and bar plots, chip, Buy and Sell buttons), no app state
-screens/            flinttrade-screens: NSH screens the desk shows (the option chain's table, the tracking and utility widgets, and the main window's shell with --nsh-shell), drawn by NSH 0.10.1
+screens/            flinttrade-screens: NSH screens the desk shows (the option chain's table, the tracking, utility and options widgets, and the main window's shell with --nsh-shell), drawn by NSH 0.10.1
 desk/               flinttrade-desk: the app (window, top bar, dock, layouts, widgets, hotkeys, notices) and the GPUI glue over the core
 ```
 
@@ -1246,6 +1246,16 @@ window, and everything else is as before:
   tick changes only figures: the watchlist's rows stay in the same NSH
   `DataTable`, which keeps its scroll and draws again only the rows whose
   figures changed, and the heatmap's tiles are kept by their symbol.
+- **The options widgets are NSH screens too**: payoff, the strategy
+  builder, depth, open interest, the basket and the straddle, in the same
+  way. Their small plots are drawn on two NSH canvases, one for the curves
+  or bars and one for the marks that move with every price (the forward,
+  spot, the money on the smile), with every axis label and mark label a
+  text view over them; a tick that moves only the forward records only the
+  live canvas again. The depth widget's five levels and the basket's legs
+  (by their id) are kept as their figures change. Place basket still hands
+  each leg to the desk's order gate, which decides. The option chain's
+  smile and Greeks heatmap views are still GPUI Kit's.
 - **The other widgets are today's GPUI Kit widgets**, each placed in NSH's
   dock as a native component, so they draw, take clicks, keys and typing,
   open their menus and keep their state as before. The tab titles (with the link
@@ -1334,10 +1344,18 @@ back; the news topics and filter; the calculator's keys and the desk's
 sum; the pomodoro's buttons, settings and clock; the watchlists' rows,
 tabs, menus, renaming and row buttons, a price tick that keeps the table
 and its scroll, and the heatmap's tiles, legend and source menu, a tick
-keeping each tile), every saved ready-made
+keeping each tile), the options widgets' NSH screens run headless (the
+payoff's figures, steppers and plot, a tick keeping both plot canvases and
+moving only the live mark; the strategy builder's choices and Add to
+basket; the depth's five levels kept on a tick and its instrument picker;
+open interest's bars, tracker, strike stepper and an unavailable view; the
+basket's legs kept by id on a tick and each edit, the multiplier and Place
+basket posted; the straddle's choices, steppers and a view with no
+figures; an options widget's notice with its Practice banner), every saved ready-made
 layout, a layout of every widget an NSH screen draws, and a watchlist and
-a heatmap with their saved list, source and link colours through the
-layouts file and the NSH shell's keys, turned into the
+a heatmap with their saved list, source and link colours, and the six
+options widgets with their saved settings, instrument and link colours,
+through the layouts file and the NSH shell's keys, turned into the
 shell's keys and back
 widget for widget, every NSH
 crate pinned at 0.10.1 in the lock, the table the desk sends holding every
