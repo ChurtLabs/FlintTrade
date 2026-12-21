@@ -4089,6 +4089,20 @@ def create_flask_app(
     # Store injected instances on app.config so endpoint closures can access them
     app.config["SAFETY"] = safety
     app.config["SAFETY_CONFIG_READY"] = safety_config_ready is True
+    # Observe-only Rust shadow of the order safety check: records where the
+    # Rust layers would decide differently from SafetySystem. It never changes
+    # a decision; the store file opens on the first shadowed order.
+    try:
+        from flinttrade_engine.safety_shadow import SafetyShadow, ShadowStore  # noqa: PLC0415
+
+        safety_shadow = SafetyShadow(ShadowStore(_workspace_dir() / "safety_shadow.sqlite"))
+        bind_shadow = getattr(safety, "bind_safety_shadow", None)
+        if callable(bind_shadow):
+            bind_shadow(safety_shadow)
+        app.config["SAFETY_SHADOW"] = safety_shadow
+    except Exception as exc:  # noqa: BLE001 - the shadow is optional and never blocks startup
+        app.config["SAFETY_SHADOW"] = None
+        logger.warning("Safety shadow unavailable (%s)", type(exc).__name__)
     app.config["SCHEDULER"] = scheduler
     app.config["CRON"] = cron
     app.config["AUDIT"] = audit

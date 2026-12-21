@@ -841,3 +841,62 @@ fn check_order_vectors() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// The shadow's request, over the same composite checks
+// ---------------------------------------------------------------------------
+
+/// Every composite vector, sent as the engine's shadow sends it, gives the
+/// layers and verdicts the Python recorded, so a shadow that reads its
+/// request this way compares like with like.
+#[test]
+fn shadow_requests_answer_as_the_composite_vectors() {
+    let file = load(include_str!("vectors/safety/check_order.json"));
+    for case in list(&file, "cases") {
+        let name = s(&case["name"]);
+        let request = json!({
+            "config": case["config"],
+            "kill": {"active": !case["kill"].is_null(), "reason": case["kill"].as_str().unwrap_or("")},
+            "order": {
+                "exchange": case["order"]["exchange"],
+                "symbol": case["order"]["symbol"],
+                "action": case["order"].get("action").cloned().unwrap_or(json!("BUY")),
+                "product": case["order"].get("product").cloned().unwrap_or(json!("MIS")),
+                "pricetype": case["order"]["pricetype"],
+                "quantity": case["order"]["quantity"],
+                "price": case["order"]["price"],
+                "quantity1": case["order"]["quantity1"],
+                "validity": case["order"]["validity"],
+            },
+            "selector": "dhan:main",
+            "ltp": case["ltp"],
+            "positions": case["positions"],
+            "used_margin": case["used_margin"],
+            "total_balance": case["total_balance"],
+            "net_delta": case["net_delta"],
+            "net_vega": case["net_vega"],
+            "daily_pnl": case["daily_pnl"],
+            "starting_capital": case["starting_capital"],
+            "daily_state": {"kind": "missing"},
+            "at": case["at"],
+            "expiry_calendar": case["expiry_calendar"],
+        });
+        let parsed = safety::shadow::parse(&request.to_string())
+            .unwrap_or_else(|error| panic!("{name}: {}", error.code()));
+        let answer = safety::shadow::run(&parsed, &Calendar::default())
+            .unwrap_or_else(|error| panic!("{name}: {}", error.code()));
+        match case["results"].as_array() {
+            Some(recorded) => {
+                let got: Vec<(&str, bool)> =
+                    answer.results.iter().map(|r| (r.layer, r.passed)).collect();
+                let want: Vec<(&str, bool)> = recorded
+                    .iter()
+                    .map(|r| (s(&r["layer"]), r["passed"] == true))
+                    .collect();
+                assert_eq!(got, want, "{name}");
+                assert_eq!(answer.input_error, None, "{name}");
+            }
+            None => assert!(answer.input_error.is_some(), "{name}: raised"),
+        }
+    }
+}

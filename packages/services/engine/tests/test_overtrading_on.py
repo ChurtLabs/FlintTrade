@@ -287,3 +287,25 @@ def test_only_the_bracket_entry_leg_runs_the_guard() -> None:
     # The entry is checked; the protective exit placed right after it is not.
     assert [entry for _action, entry in seen] == [True, False]
     assert _ENTRY_LEG.get() is False
+
+
+def test_the_shadow_compares_the_five_layers_without_the_overtrade_result() -> None:
+    class _Shadow:
+        def __init__(self) -> None:
+            self.seen: list[list[str]] = []
+
+        def before(self, safety, **kwargs):
+            return object()
+
+        def after(self, snapshot, order, **kwargs):
+            self.seen.append([result.layer for result in kwargs["results"]])
+
+    safety = _safety()
+    shadow = _Shadow()
+    safety.bind_safety_shadow(shadow)
+    _check(safety, _entry(), at=T0)
+    refused = _check(safety, _entry(), at=T0 + timedelta(seconds=5))
+
+    assert _refusal(refused).layer == "OVERTRADE"
+    assert len(shadow.seen) == 2
+    assert all("OVERTRADE" not in layers for layers in shadow.seen)
