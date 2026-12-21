@@ -109,7 +109,10 @@ def _queued_workers(adapter: object) -> None:
     Args:
         adapter: The exact adapter serving both bound reads.
     """
-    deadline = time.monotonic() + 0.25
+    # Only how long to look: the loop returns as soon as both workers are
+    # seen. A loaded CI runner can take longer than a quarter second to
+    # schedule the second worker thread.
+    deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
         workers = 0
         for frame in sys._current_frames().values():
@@ -227,7 +230,7 @@ def test_expired_queued_read_refuses_without_owner_retirement(
         futures.append(pool.submit(asyncio.run, _capture(ledgers[1], h)))
         if executor_queue:
             assert executor is not None
-            deadline = time.monotonic() + 0.25
+            deadline = time.monotonic() + 5
             while executor._work_queue.qsize() != 1 and time.monotonic() < deadline:
                 time.sleep(0.001)
             assert executor._work_queue.qsize() == 1
