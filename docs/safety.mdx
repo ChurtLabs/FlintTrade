@@ -1,6 +1,6 @@
 ---
 title: Safety
-description: Capital protection, user-controlled authority, no independent LLM or docs-MCP trading authority, and canonical public order-safety sources.
+description: Capital protection, user-controlled authority, AI orders only inside the safety controls, no MCP server for outside agents, and canonical public order-safety sources.
 ---
 
 # Safety
@@ -8,10 +8,12 @@ description: Capital protection, user-controlled authority, no independent LLM o
 FlintTrade prioritises capital protection and user authority.
 
 - All trading authority remains local and user-controlled.
-- No LLM or documentation/MCP assistant receives independent Live-trading authority.
-- Automated trading remains subject to explicit user authorisation and server-side safety controls.
+- FlintTrade has two modes, Practice and Live, and both need a broker connection. There is no Example or Demo mode.
+- Live stays locked until the Rust order path passes and one full expiry week of Rust checks shadowing Practice orders shows no unexplained mismatch.
+- AI trading is off by default. Once the operator turns it on, AI orders go through the same safety layers, order gate and kill switch as every other order, with a daily loss limit of half the account's cap.
+- Every Live order, AI orders included, is a LIMIT within a price band. MARKET is refused on Live.
 - The kill switch, risk controls, and reconciliation remain enforced by the application and under user control.
-- No documentation surface or MCP endpoint can alter or bypass them.
+- FlintTrade runs no MCP server for outside agents, and no documentation surface can alter or bypass these controls.
 
 ## Canonical Public Sources
 
