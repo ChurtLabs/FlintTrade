@@ -6,7 +6,8 @@
 //! ([`depth`]), open interest ([`open_interest`]), the basket
 //! ([`basket`]) and the straddle ([`straddle`]), with their small plots
 //! ([`plot`]) and the parts they share ([`options`]); the candle chart
-//! ([`candles`]) and the Scalper ([`scalper`]).
+//! ([`candles`]), the Scalper ([`scalper`]) and the option chain
+//! ([`chain`]).
 //!
 //! The host keeps each widget's state and works out what it shows, worded
 //! and formatted, as a [`Screen`]; it sends it in event [`SCREEN_EVENT`]
@@ -14,7 +15,8 @@
 //! acts on (the kill switch, a news topic, a calculator key, the timer's
 //! buttons, a watchlist's menus and rows, a heatmap's tiles, an options
 //! widget's views, steppers and basket legs, what the pointer does on a
-//! chart, the Scalper's orders, strikes and lots) posts an [`Act`] as
+//! chart, the Scalper's orders, strikes and lots, the chain's controls and
+//! a press on one of its prices) posts an [`Act`] as
 //! [`ACT_POST`], with the widget's key. The screens keep nothing of their
 //! own but what the host sent last, so a widget keeps its state wherever
 //! it is drawn. Nothing here places an order: the safety screen's kill
@@ -33,6 +35,7 @@ pub mod basket;
 pub mod board;
 pub mod calculator;
 pub mod candles;
+pub mod chain;
 pub mod depth;
 pub mod heatmap;
 pub mod news;
@@ -56,6 +59,7 @@ pub use basket::Basket;
 pub use board::Board;
 pub use calculator::Calculator;
 pub use candles::{CandleChart, CandleWidget, ChartInput};
+pub use chain::Chain;
 pub use depth::Depth;
 pub use heatmap::Heatmap;
 pub use news::News;
@@ -133,6 +137,8 @@ pub enum Screen {
     Candles(Box<CandleWidget>),
     /// The Scalper.
     Scalper(Box<Scalper>),
+    /// The option chain.
+    Chain(Box<Chain>),
 }
 
 /// Which screen, without its figures.
@@ -154,6 +160,7 @@ enum Kind {
     Straddle,
     Candles,
     Scalper,
+    Chain,
 }
 
 impl Screen {
@@ -175,6 +182,7 @@ impl Screen {
             Self::Straddle(_) => Kind::Straddle,
             Self::Candles(_) => Kind::Candles,
             Self::Scalper(_) => Kind::Scalper,
+            Self::Chain(_) => Kind::Chain,
         }
     }
 }
@@ -370,6 +378,19 @@ pub enum Action {
         leg: scalper::Leg,
         /// `-1` or `1`.
         by: i32,
+    },
+    /// Option chain: a press on a price, by its row's place in the table
+    /// and the option. The host adds that option to the basket.
+    Pick {
+        /// The row's place.
+        row: usize,
+        /// The call or the put.
+        side: chain::OptionSide,
+    },
+    /// Option chain: one of its switches.
+    Flip {
+        /// Which.
+        flag: chain::Flag,
     },
 }
 
@@ -582,6 +603,19 @@ pub fn draw(key: String, screen: Memo<Option<Screen>>) -> AnyElement {
                     key,
                     computed(move || match screen.with(Clone::clone) {
                         Some(Screen::Scalper(s)) => *s,
+                        _ => (*first).clone(),
+                    }),
+                )
+            }
+            Some(Kind::Chain) => {
+                let first = screen.with_untracked(Clone::clone);
+                let Some(Screen::Chain(first)) = first else {
+                    return view().into_element();
+                };
+                chain::draw(
+                    key,
+                    computed(move || match screen.with(Clone::clone) {
+                        Some(Screen::Chain(c)) => *c,
                         _ => (*first).clone(),
                     }),
                 )

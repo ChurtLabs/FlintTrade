@@ -149,6 +149,15 @@ pub struct Choices {
     pub choices: Vec<Choice>,
 }
 
+impl Default for Choices {
+    fn default() -> Self {
+        Self {
+            group: Group::Tab,
+            choices: Vec::new(),
+        }
+    }
+}
+
 /// A figure with a minus and a plus.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stepper {
