@@ -3070,6 +3070,47 @@ def _dispatch_practice_place(body: dict[str, Any]) -> tuple[Any, int]:
         return _dispatch_practice_place_locked(body)
 
 
+def _shadow_practice_order(body: Mapping[str, Any], positions: list[dict[str, Any]], sandbox: Any) -> None:
+    """Hand one Laya-admitted Practice order to the observe-only safety shadow.
+
+    Practice runs no ``SafetySystem`` check. The shadow works out what the Live
+    check would decide from the Practice book, with the Python layers and the
+    Rust check, and records whether they agree. It never changes this order's
+    outcome and never raises here.
+    """
+    try:
+        shadow = current_app.config.get("SAFETY_SHADOW")
+        if shadow is None or sandbox is None:
+            return
+        from .protection_scope import request_execution_binding  # noqa: PLC0415
+
+        try:
+            typed_order = _body_to_order(dict(body))
+        except Exception:  # noqa: BLE001 - the Live path refuses such a body before its safety check
+            return
+        binding = request_execution_binding()
+        account = binding.scope.account if binding is not None else "sandbox"
+        try:
+            funds = sandbox.get_funds()
+        except Exception:  # noqa: BLE001 - the shadow reads an empty book
+            funds = {}
+        try:
+            pnl = sandbox.get_pnl()
+        except Exception:  # noqa: BLE001 - the shadow reads an unavailable P&L
+            pnl = {}
+        shadow.observe_practice(
+            order=typed_order,
+            selector=f"sandbox:{account}",
+            positions=positions,
+            funds=funds,
+            pnl=pnl,
+            safety=current_app.config.get("SAFETY"),
+            market_calendar=_market_calendar(),
+        )
+    except Exception:  # noqa: BLE001 - observe-only
+        logger.debug("Practice safety shadow skipped", exc_info=True)
+
+
 def _dispatch_practice_place_locked(body: dict[str, Any]) -> tuple[Any, int]:
     """Place one Practice order while the contract lock is held."""
     from .practice_agent_adapter import PracticeAgentError  # noqa: PLC0415
@@ -3089,6 +3130,7 @@ def _dispatch_practice_place_locked(body: dict[str, Any]) -> tuple[Any, int]:
     )
     if laya_block is not None:
         return laya_block
+    _shadow_practice_order(body, positions, sandbox)
     exits = reduces or body.get("exit_only") is True
 
     # A background Practice agent may lose authority or receive a stop while

@@ -3622,6 +3622,27 @@ class OrderAdmissionLease:
         self._open = False
 
 
+def _shadow_before(shadow: Any, safety: Any, **kwargs: Any) -> Any:
+    """The observe-only shadow's snapshot; None when unbound or on any error."""
+    if shadow is None:
+        return None
+    try:
+        return shadow.before(safety, **kwargs)
+    except Exception:  # noqa: BLE001 - the shadow never touches the decision
+        logger.debug("Safety shadow snapshot failed", exc_info=True)
+        return None
+
+
+def _shadow_after(shadow: Any, snapshot: Any, order: Any, inputs: dict[str, Any], **outcome: Any) -> None:
+    """Hand the decision to the observe-only shadow; swallows every error."""
+    if shadow is None or snapshot is None:
+        return
+    try:
+        shadow.after(snapshot, order, **inputs, **outcome)
+    except Exception:  # noqa: BLE001 - the shadow never touches the decision
+        logger.debug("Safety shadow comparison could not be queued", exc_info=True)
+
+
 class SafetySystem:
     """Composite of all 5 safety layers, run in order.
 
@@ -3656,6 +3677,7 @@ class SafetySystem:
         self.l4_pnl = DailyPnLLimits(cfg.pnl_pause_pct, cfg.pnl_kill_pct)
         self.l5_kill = KillSwitch(emergency_dispatcher=emergency_dispatcher)
         self.mtm_circuit_breaker = MTMCircuitBreaker(emergency_dispatcher=emergency_dispatcher)
+        self._safety_shadow: Any = None
         self._runtime_loop: asyncio.AbstractEventLoop | None = None
         self._runtime_loop_lock = threading.RLock()
         self._configuration_lock = threading.RLock()
@@ -4016,21 +4038,50 @@ class SafetySystem:
         Stops at the first failing layer (fail-fast).
         """
         with self._configuration_lock:
-            return self._check_order_locked(
-                order,
-                selector=selector,
-                ltp=ltp,
-                positions=positions,
-                used_margin=used_margin,
-                total_balance=total_balance,
-                net_delta=net_delta,
-                net_vega=net_vega,
-                daily_pnl=daily_pnl,
-                starting_capital=starting_capital,
-                at=at,
-                expiry_calendar=expiry_calendar,
-                market_calendar=market_calendar,
-            )
+            shadow = getattr(self, "_safety_shadow", None)
+            snapshot = _shadow_before(shadow, self, selector=selector, at=at, market_calendar=market_calendar)
+            inputs = {
+                "selector": selector,
+                "ltp": ltp,
+                "positions": positions,
+                "used_margin": used_margin,
+                "total_balance": total_balance,
+                "net_delta": net_delta,
+                "net_vega": net_vega,
+                "daily_pnl": daily_pnl,
+                "starting_capital": starting_capital,
+                "expiry_calendar": expiry_calendar,
+            }
+            try:
+                results = self._check_order_locked(
+                    order,
+                    selector=selector,
+                    ltp=ltp,
+                    positions=positions,
+                    used_margin=used_margin,
+                    total_balance=total_balance,
+                    net_delta=net_delta,
+                    net_vega=net_vega,
+                    daily_pnl=daily_pnl,
+                    starting_capital=starting_capital,
+                    at=at,
+                    expiry_calendar=expiry_calendar,
+                    market_calendar=market_calendar,
+                )
+            except Exception as exc:
+                _shadow_after(shadow, snapshot, order, inputs, raised=exc)
+                raise
+            _shadow_after(shadow, snapshot, order, inputs, results=results)
+            return results
+
+    def bind_safety_shadow(self, shadow: Any) -> None:
+        """Bind the observe-only Rust shadow (``flinttrade_engine.safety_shadow``).
+
+        The shadow reads this system's state before each check and compares
+        the Rust check's decision with this one's after it. It never changes
+        a decision and never raises into the check.
+        """
+        self._safety_shadow = shadow
 
     def _check_order_locked(
         self,
