@@ -128,6 +128,7 @@ impl Builder {
                         label: l.label.to_owned(),
                         value: l.value.clone(),
                         tone: state_tone(l.tone),
+                        detail: l.detail.clone(),
                     })
                     .collect(),
             },

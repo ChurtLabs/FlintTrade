@@ -233,6 +233,9 @@ pub struct Tile {
     /// Its colour.
     #[serde(default)]
     pub tone: Tone,
+    /// A quiet line under the figure.
+    #[serde(default)]
+    pub detail: Option<String>,
 }
 
 /// How a button looks.
@@ -577,6 +580,14 @@ fn tiles(part: Memo<Option<Part>>) -> View {
                         .tabular_nums()
                         .text_color(move || ink(t.with(|t| t.tone))),
                 )
+                .child(dynamic(move || {
+                    t.with(|t| t.detail.clone()).map(|words| {
+                        text(words)
+                            .text_xs()
+                            .text_color(move || theme().muted_foreground)
+                            .into_element()
+                    })
+                }))
                 .into_element()
         },
     ))
