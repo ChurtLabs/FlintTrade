@@ -1,5 +1,5 @@
 //! Live prices from the engine, for the chart, the watchlists, the option
-//! chain and the depth widget.
+//! chain, the open interest widget and the depth widget.
 //!
 //! The engine host runs the broker's market data feed itself (Upstox's
 //! official SDK, with the account's access token, which never leaves the
@@ -15,9 +15,10 @@
 //! and opens the stream over the desk's engine link
 //! ([`crate::engine::stream`]) for the NIFTY index, the nearest NIFTY
 //! future and the instruments the watchlists, the link colours, the
-//! charts, the option chains and the depth widgets show ([`desk_shows`]),
-//! each at its detail: the chains' strikes with their Greeks, the depth
-//! widgets' instruments with five levels, the rest at the last price.
+//! charts, the option chains, the open interest widgets and the depth
+//! widgets show ([`desk_shows`]), each at its detail: the chains' and the
+//! open interest widgets' strikes with their Greeks and open interest, the
+//! depth widgets' instruments with five levels, the rest at the last price.
 //! The quotes land on the UI thread in [`crate::market::Market::live`]
 //! ([`prices::LivePrices`]).
 //!
@@ -27,6 +28,7 @@
 //! credential: the only secret on the stream is the desk's own engine
 //! session, sent as on every other read.
 
+pub mod baseline;
 pub mod book;
 pub mod prices;
 pub mod source;
@@ -223,8 +225,13 @@ impl LiveFeed {
             let _ = running.control.send(Control::Stop);
             logbook::note("prices: stopped");
         }
+        // The day's first open interest figures are kept in memory, so a
+        // lock or a pause does not restart the count of the change in open
+        // interest; everything else is cleared.
         self.market.update(cx, |m, cx| {
+            let baselines = m.live.take_oi_baselines();
             m.live = LivePrices::default();
+            m.live.restore_oi_baselines(baselines);
             cx.notify();
         });
         cx.notify();
@@ -268,7 +275,8 @@ impl LiveFeed {
 /// The instruments the desk shows: the future, the `watched` watchlist
 /// symbols, what each link colour follows, what each chart shows (so a
 /// chart that is not linked gets its own pick's prices too), the calls and
-/// puts the option chains show and what each depth widget shows. The
+/// puts the option chains and the open interest widgets show and what each
+/// depth widget shows. The
 /// charts', the depth widgets' and the chains' instruments are noted apart
 /// as well: they are streamed first, the depth widgets' with five levels
 /// and the chains' with their Greeks.

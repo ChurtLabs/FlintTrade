@@ -1,9 +1,12 @@
-//! The live market the chart, the watchlists, the option chain and the
-//! depth widget read: each instrument's last price and previous close as
-//! exact decimals, its one-minute candles from
-//! [`flinttrade_feed::candle::CandleBuilder`], and, for what the chain and
-//! the depth widget show, the volume, open interest, IV, Greeks and depth
-//! the stream carries at those details ([`LiveDetail`]). All of it comes
+//! The live market the chart, the watchlists, the option chain, the open
+//! interest widget and the depth widget read: each instrument's last price
+//! and previous close as exact decimals, its one-minute candles from
+//! [`flinttrade_feed::candle::CandleBuilder`]; for what the chain, the open
+//! interest widget and the depth widget show, the volume, open interest,
+//! IV, Greeks and depth the stream carries at those details
+//! ([`LiveDetail`]); and each contract's first open interest of the day,
+//! which the open interest widget counts its change from
+//! ([`super::baseline`], in memory only). All of it comes
 //! from the engine's price stream (FlintTrade's common price model, already
 //! exact and in IST). Prices become `f64` only where they are drawn
 //! ([`LivePrices::series`]).
@@ -23,6 +26,7 @@ use rust_decimal::RoundingStrategy;
 use rust_decimal::prelude::ToPrimitive as _;
 use time::Time;
 
+use super::baseline::{OiBaseline, OiBaselines};
 use super::book::{IdBook, Target};
 use super::source::Stage;
 use crate::feed::{MAX_CANDLES, STRIKE_STEP};
@@ -132,6 +136,9 @@ pub struct LivePrices {
     stage: Option<Stage>,
     /// Whether the broker's last market status for NFO said it has closed.
     nfo_closed: bool,
+    /// Each contract's first open interest of the day, for the change in
+    /// open interest; in memory only.
+    oi_baselines: OiBaselines,
 }
 
 impl LivePrices {
@@ -162,6 +169,7 @@ impl LivePrices {
         self.details.retain(|target, _| keep(target));
         self.candles.retain(|target, _| keep(target));
         self.dropped.retain(|target, _| keep(target));
+        self.oi_baselines.keep_named(&book);
         self.book = Some(book);
     }
 
@@ -208,6 +216,10 @@ impl LivePrices {
             || !quote.depth.is_empty();
         if carries_more {
             self.details.entry(target).or_default().take(quote, at);
+        }
+        if let Some(open_interest) = quote.open_interest {
+            self.oi_baselines
+                .note(&quote_model.instrument, open_interest, at);
         }
         let entry = self.quotes.get(&target).copied();
         let Some(last) = quote.last_price.or(entry.map(|e| e.last)) else {
@@ -341,6 +353,29 @@ impl LivePrices {
     #[must_use]
     pub fn detail(&self, instrument: Instrument) -> Option<&LiveDetail> {
         self.details.get(&Target::Instrument(instrument))
+    }
+
+    /// `instrument`'s first open interest of the day, when the desk has
+    /// seen one ([`OiBaselines`]).
+    #[must_use]
+    pub fn oi_baseline(&self, instrument: Instrument) -> Option<OiBaseline> {
+        let id = self.book.as_ref()?.id(instrument)?;
+        self.oi_baselines.of(id)
+    }
+
+    /// Takes the day's first open interest figures out, leaving none: the
+    /// desk keeps them while the prices stop and start again.
+    pub fn take_oi_baselines(&mut self) -> OiBaselines {
+        std::mem::take(&mut self.oi_baselines)
+    }
+
+    /// Puts back figures [`Self::take_oi_baselines`] took, before the
+    /// book is known; a book taken later keeps only the contracts it names.
+    pub fn restore_oi_baselines(&mut self, baselines: OiBaselines) {
+        self.oi_baselines = baselines;
+        if let Some(book) = &self.book {
+            self.oi_baselines.keep_named(book);
+        }
     }
 
     /// The day's ids and contracts, once the engine has named them.

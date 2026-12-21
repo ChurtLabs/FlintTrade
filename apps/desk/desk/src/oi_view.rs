@@ -8,12 +8,24 @@
 //! `oi::gamma_flip`; gamma density and the one-day move from
 //! `chain::gamma::gamma_density`. Gammas and IVs are the core's, on the
 //! synthetic future (see [`crate::analytics`]). Nothing here draws.
+//!
+//! On the test market ([`Inputs::from_feed`]) the figures cover the whole
+//! chain and the change counts from the open's snapshot. On the live prices
+//! ([`Inputs::from_live`]) they cover the nearest expiry's strikes the
+//! widget shows, from the same stream the option chain reads at the
+//! `greeks` detail: open interest and volume in lots, last prices exact
+//! until they are read through the core. The feed sends no open interest
+//! at the open, so the change counts from the first figure the desk saw
+//! today for each contract ([`crate::live::baseline`]); until there is one
+//! it reads as a dash, and when it was seen after the open the view says
+//! from when it counts ([`OiView::counted_from`]).
 
 use flinttrade_core::Decimal;
+use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::options::RiskFreeRate;
 use flinttrade_core::options::chain::ChainRow;
 use flinttrade_core::options::chain::gamma::gamma_density;
-use flinttrade_core::options::chain::positioning::{OiProfile, oi_profile, pcr};
+use flinttrade_core::options::chain::positioning::{OiProfile, ProfileRow, oi_profile, pcr};
 use flinttrade_core::options::oi::{
     FlipRange, FlipStrike, GexStrike, OiUnit, OpenInterest, PainStrike, gamma_exposure, gamma_flip,
     max_pain,
@@ -22,9 +34,14 @@ use flinttrade_view::{
     en_in,
     words::{desk, pcr_sentiment},
 };
+use rust_decimal::prelude::ToPrimitive as _;
 
 use crate::analytics::{self, Priced, Quote};
+use crate::chain_view::{LIVE_PARITY_RATE, expiry_cutoff};
 use crate::feed::{Feed, LOT};
+use crate::instrument::Instrument;
+use crate::live::baseline::OiBaseline;
+use crate::live::prices::LivePrices;
 use crate::oi_book::{Snapshot, StrikeOi};
 
 /// Strikes each side of the money shown by default.
@@ -60,6 +77,20 @@ pub struct Inputs {
     pub unit: OiUnit,
     /// Units in a lot.
     pub lot: u64,
+    /// Whether the figures are the live prices'.
+    pub live: bool,
+    /// When the change counts from, when that is after the open.
+    pub counted_from: Option<CountedFrom>,
+}
+
+/// When the change in open interest counts from, when the desk first saw
+/// the figures it counts from after the open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CountedFrom {
+    /// The latest moment any of those figures was first seen.
+    pub latest: IstDateTime,
+    /// Whether they were all first seen in that same minute.
+    pub one_time: bool,
 }
 
 impl Inputs {
@@ -79,7 +110,102 @@ impl Inputs {
             rate: feed.rate(),
             unit: crate::oi_book::OI_UNIT,
             lot: u64::from(LOT),
+            live: false,
+            counted_from: None,
         }
+    }
+
+    /// The live prices' figures at `now`: the nearest expiry's strikes,
+    /// `each_side` either side of the one nearest the future (or the index
+    /// before the future has traded), as the option chain shows them. A
+    /// strike is in when both its call and its put have open interest.
+    /// Open interest and volume are in lots, as the chain shows them; the
+    /// change counts from each contract's first figure of the day, for the
+    /// strikes where both sides have one.
+    ///
+    /// `None` until the engine has named the contracts and their lot, the
+    /// future or the index has a price, and some strike has open interest.
+    #[must_use]
+    pub fn from_live(live: &LivePrices, each_side: usize, now: IstDateTime) -> Option<Self> {
+        let book = live.book()?;
+        let expiry = expiry_cutoff(book.option_expiry?);
+        let centre = live.atm_strike()?;
+        let lot = book.option_lot.filter(|&lot| lot > 0)?;
+        let rate = RiskFreeRate::new(LIVE_PARITY_RATE, now.date()).ok()?;
+        let each_side = each_side.clamp(MIN_EACH_SIDE, MAX_EACH_SIDE);
+        let strikes = crate::chain_view::window(&book.strikes(), centre, each_side);
+        // The broker counts in units; the chain, and so this, in lots.
+        let lots = |units: u64| units / u64::from(lot);
+        let oi_of = |instrument| live.detail(instrument).and_then(|d| d.open_interest);
+        let volume_of = |instrument| {
+            live.detail(instrument)
+                .and_then(|d| d.volume)
+                .map_or(0, lots)
+        };
+        let price_of = |instrument| {
+            live.live_quote(instrument)
+                .and_then(|q| q.last.to_f64())
+                .unwrap_or(0.0)
+        };
+        let mut figures = Vec::new();
+        let mut opening = Vec::new();
+        let mut quotes = Vec::new();
+        let mut taken = Vec::new();
+        for strike in strikes {
+            let (call, put) = (Instrument::Call { strike }, Instrument::Put { strike });
+            let (Some(call_oi), Some(put_oi)) = (oi_of(call), oi_of(put)) else {
+                continue;
+            };
+            figures.push(StrikeOi {
+                strike,
+                call: lots(call_oi),
+                put: lots(put_oi),
+                call_volume: volume_of(call),
+                put_volume: volume_of(put),
+            });
+            quotes.push((f64::from(strike), price_of(call), price_of(put)));
+            if let (Some(c), Some(p)) = (live.oi_baseline(call), live.oi_baseline(put)) {
+                opening.push(StrikeOi {
+                    strike,
+                    call: lots(c.open_interest),
+                    put: lots(p.open_interest),
+                    call_volume: 0,
+                    put_volume: 0,
+                });
+                taken.extend([c, p]);
+            }
+        }
+        if figures.is_empty() {
+            return None;
+        }
+        let latest = taken.iter().max_by_key(|b| b.taken_at).copied();
+        let minute = |at: IstDateTime| (at.time().hour(), at.time().minute());
+        let counted_from = latest.filter(OiBaseline::after_open).map(|l| CountedFrom {
+            latest: l.taken_at,
+            one_time: taken
+                .iter()
+                .all(|b| minute(b.taken_at) == minute(l.taken_at)),
+        });
+        let latest = latest.map(|b| b.taken_at);
+        let snapshots = latest
+            .map(|at| {
+                vec![Snapshot {
+                    at,
+                    strikes: opening,
+                }]
+            })
+            .unwrap_or_default();
+        Some(Self {
+            now: figures,
+            snapshots,
+            quotes,
+            years: flinttrade_core::options::expiry::years_to_expiry(now, expiry),
+            rate,
+            unit: crate::oi_book::OI_UNIT,
+            lot: u64::from(lot),
+            live: true,
+            counted_from,
+        })
     }
 
     fn with_unit(&self, strikes: &[StrikeOi]) -> Vec<(u32, OpenInterest, OpenInterest)> {
@@ -95,12 +221,24 @@ impl Inputs {
             .collect()
     }
 
+    /// The core's rows for the strikes in `strikes`, and only those: a
+    /// strike with a price but no figure here (one the live day's first
+    /// figures do not cover yet) is left out rather than read as none.
     fn rows(&self, priced: &Priced, strikes: &[StrikeOi]) -> Vec<ChainRow> {
+        let of = |strike: f64| {
+            strikes
+                .iter()
+                .find(|s| (f64::from(s.strike) - strike).abs() < 1e-6)
+        };
+        let mut rows = analytics::chain_rows(priced, strikes, self.lot);
+        rows.retain(|row| of(row.strike).is_some());
         // The test book is in contracts; any other unit (a test's) is
         // put on each figure here.
-        let mut rows = analytics::chain_rows(priced, strikes, self.lot);
         if self.unit != crate::oi_book::OI_UNIT {
-            for (row, s) in rows.iter_mut().zip(strikes) {
+            for row in &mut rows {
+                let Some(s) = of(row.strike) else {
+                    continue;
+                };
                 let shown = |value| {
                     analytics::shown_oi(
                         OpenInterest {
@@ -129,10 +267,11 @@ pub struct Bars {
     pub call: f64,
     /// Put open interest.
     pub put: f64,
-    /// Change in call open interest since the open.
-    pub call_change: f64,
+    /// Change in call open interest since the open; `None` with nothing to
+    /// count from.
+    pub call_change: Option<f64>,
     /// Change in put open interest since the open.
-    pub put_change: f64,
+    pub put_change: Option<f64>,
 }
 
 /// Gamma exposure, when the unit is known.
@@ -164,10 +303,11 @@ pub struct Density {
 pub struct TrackerRow {
     /// When, in words: `10:30` or Now.
     pub time: String,
-    /// Change in call open interest since the open, per strike.
-    pub calls: Vec<i64>,
+    /// Change in call open interest since the open, per strike; `None`
+    /// with nothing to count from.
+    pub calls: Vec<Option<i64>>,
     /// Change in put open interest since the open, per strike.
-    pub puts: Vec<i64>,
+    pub puts: Vec<Option<i64>>,
 }
 
 /// Change by strike through the day.
@@ -195,10 +335,15 @@ pub struct OiView {
     pub call_oi: String,
     /// Total put open interest.
     pub put_oi: String,
-    /// Change in call open interest since the open.
+    /// Change in call open interest since the open, or a dash with
+    /// nothing to count from.
     pub call_change: String,
-    /// Change in put open interest since the open.
+    /// Change in put open interest since the open, or a dash.
     pub put_change: String,
+    /// When the change counts from, in words, when that is after the open.
+    pub counted_from: Option<String>,
+    /// Whether the figures are the live prices'.
+    pub live: bool,
     /// Put-call ratio of open interest, with what it suggests.
     pub pcr: String,
     /// Put-call ratio of volume.
@@ -277,14 +422,29 @@ fn window<T: Copy>(items: &[T], strike: impl Fn(&T) -> f64, atm: f64, each_side:
     items[from..to].to_vec()
 }
 
-fn profile_change(profile: &OiProfile, strike: f64) -> (i64, i64) {
+fn profile_change(profile: Option<&OiProfile>, strike: f64) -> (Option<i64>, Option<i64>) {
     profile
-        .rows
-        .iter()
-        .find(|r| (r.strike - strike).abs() < 1e-6)
-        .map_or((0, 0), |r| {
-            (r.ce_oi_change.unwrap_or(0), r.pe_oi_change.unwrap_or(0))
-        })
+        .and_then(|p| p.rows.iter().find(|r| (r.strike - strike).abs() < 1e-6))
+        .map_or((None, None), |r| (r.ce_oi_change, r.pe_oi_change))
+}
+
+/// The change over every strike that has a figure to count from, or `None`
+/// when none has.
+fn total_change(profile: Option<&OiProfile>, side: fn(&ProfileRow) -> Option<i64>) -> Option<i64> {
+    let changes: Vec<i64> = profile?.rows.iter().filter_map(side).collect();
+    (!changes.is_empty()).then(|| changes.iter().sum())
+}
+
+/// A change in words, or a dash with nothing to count from.
+#[must_use]
+pub fn change_or_dash(change: Option<i64>) -> String {
+    change.map_or_else(|| desk::NO_VALUE.to_owned(), change_text)
+}
+
+/// When the change counts from, in words.
+#[must_use]
+pub fn counted_from_text(from: CountedFrom) -> String {
+    desk::oi_counted_from(&en_in::time_hm(from.latest.time()), from.one_time)
 }
 
 /// Works out the widget's figures, with `each_side` strikes either side of
@@ -314,26 +474,22 @@ pub fn build(inputs: &Inputs, each_side: usize) -> OiView {
     let bars = shown
         .iter()
         .map(|r| {
-            let (c, p) = profile
-                .as_ref()
-                .map_or((0, 0), |pr| profile_change(pr, r.strike));
+            let (c, p) = profile_change(profile.as_ref(), r.strike);
             #[allow(clippy::cast_precision_loss)]
             Bars {
                 strike: r.strike,
                 call: r.ce_oi as f64,
                 put: r.pe_oi as f64,
-                call_change: c as f64,
-                put_change: p as f64,
+                call_change: c.map(|c| c as f64),
+                put_change: p.map(|p| p as f64),
             }
         })
         .collect();
 
     let ratios = pcr(&rows).ok();
     let (total_call, total_put) = ratios.map_or((0, 0), |p| (p.total_ce_oi, p.total_pe_oi));
-    let (open_call, open_put) = opening
-        .as_ref()
-        .and_then(|o| pcr(o).ok())
-        .map_or((total_call, total_put), |p| (p.total_ce_oi, p.total_pe_oi));
+    let call_change = total_change(profile.as_ref(), |r| r.ce_oi_change);
+    let put_change = total_change(profile.as_ref(), |r| r.pe_oi_change);
     let pcr_text = ratios.map_or_else(
         || desk::NOT_AVAILABLE.to_owned(),
         |p| match p.pcr_oi {
@@ -453,8 +609,10 @@ pub fn build(inputs: &Inputs, each_side: usize) -> OiView {
         bars,
         call_oi: oi_text(total_call),
         put_oi: oi_text(total_put),
-        call_change: change_text(total_call - open_call),
-        put_change: change_text(total_put - open_put),
+        call_change: change_or_dash(call_change),
+        put_change: change_or_dash(put_change),
+        counted_from: inputs.counted_from.map(counted_from_text),
+        live: inputs.live,
         pcr: pcr_text,
         pcr_volume: ratio_text(ratios.and_then(|p| p.pcr_volume)),
         most_call: strike_or_none(profile.as_ref().and_then(|p| p.max_ce_strike)),
@@ -482,9 +640,9 @@ fn tracker(
         .collect();
     let row = |time: String, rows: &[ChainRow]| {
         let profile = oi_profile(rows, opening).ok();
-        let changes: Vec<(i64, i64)> = strikes
+        let changes: Vec<(Option<i64>, Option<i64>)> = strikes
             .iter()
-            .map(|&k| profile.as_ref().map_or((0, 0), |p| profile_change(p, k)))
+            .map(|&k| profile_change(profile.as_ref(), k))
             .collect();
         TrackerRow {
             time,
@@ -557,7 +715,7 @@ mod tests {
             .expect("strike");
         assert_eq!(
             bar.put_change,
-            (source.put as f64 - open.put as f64) * f64::from(LOT)
+            Some((source.put as f64 - open.put as f64) * f64::from(LOT))
         );
 
         // Max pain and GEX are there with a known unit.
@@ -632,7 +790,7 @@ mod tests {
             .find(|s| s.strike == k)
             .expect("strike");
         let expected = (then.call as i64 - open.call as i64) * i64::from(LOT);
-        assert_eq!(t.rows[5].calls[0], expected);
+        assert_eq!(t.rows[5].calls[0], Some(expected));
     }
 
     #[::core::prelude::v1::test]
@@ -655,5 +813,466 @@ mod tests {
         let inputs = Inputs::from_feed(&feed);
         assert_eq!(build(&inputs, 0).bars.len(), 2 * MIN_EACH_SIDE + 1);
         assert_eq!(build(&inputs, 99).bars.len(), 41);
+    }
+
+    mod live {
+        use super::super::*;
+        use crate::live::book::IdBook;
+        use flinttrade_view::engine::{
+            MarketState, PriceContract, PriceFuture, PriceInstrument, PriceInstruments,
+            PriceOptions, PriceQuote,
+        };
+        use time::{Date, Month, Time};
+
+        const LOT_UNITS: u64 = 65;
+        const STRIKES: [u32; 5] = [25_900, 25_950, 26_000, 26_050, 26_100];
+
+        fn day(d: u8) -> Date {
+            Date::from_calendar_date(2026, Month::December, d).expect("day")
+        }
+
+        fn at(d: u8, h: u8, m: u8) -> IstDateTime {
+            IstDateTime::new(day(d), Time::from_hms(h, m, 0).expect("time"))
+        }
+
+        /// The engine's instruments for one day: five strikes on the
+        /// nearest expiry, each side's id starting with `prefix`.
+        fn book(prefix: u32, expiry: Date) -> IdBook {
+            let mut contracts = Vec::new();
+            for (i, strike) in STRIKES.iter().enumerate() {
+                for (kind, side) in [("CE", 0), ("PE", 1)] {
+                    contracts.push(PriceContract {
+                        strike: strike.to_string(),
+                        kind: kind.to_owned(),
+                        instrument: format!("NFO:{}", prefix + 10 * i as u32 + side),
+                    });
+                }
+            }
+            IdBook::from_engine(&PriceInstruments {
+                underlying: "NIFTY".to_owned(),
+                index: PriceInstrument {
+                    instrument: "NSE_INDEX:Nifty 50".to_owned(),
+                },
+                future: PriceFuture {
+                    instrument: "NFO:49229".to_owned(),
+                    expiry: day(29),
+                    lot_size: 65,
+                },
+                options: PriceOptions {
+                    expiry,
+                    lot_size: 65,
+                    contracts,
+                },
+            })
+        }
+
+        fn id(prefix: u32, strike: u32, put: bool) -> String {
+            let i = STRIKES.iter().position(|&s| s == strike).expect("strike") as u32;
+            format!("NFO:{}", prefix + 10 * i + u32::from(put))
+        }
+
+        fn quote(instrument: String, last: Option<&str>, oi: Option<u64>) -> PriceQuote {
+            PriceQuote {
+                instrument,
+                detail: Some("greeks".to_owned()),
+                snapshot: false,
+                last_price: last.map(|t| t.parse().expect("decimal")),
+                last_quantity: None,
+                last_traded_at: None,
+                previous_close: None,
+                volume: oi.map(|_| 13 * LOT_UNITS),
+                open_interest: oi,
+                greeks: None,
+                depth: Vec::new(),
+            }
+        }
+
+        /// Open interest in units: `lots` lots of 65.
+        const fn units(lots: u64) -> u64 {
+            lots * LOT_UNITS
+        }
+
+        /// Call and put open interest by strike, in lots: calls built up
+        /// above the money, puts below.
+        const OPEN_LOTS: [(u64, u64); 5] = [
+            (1_000, 9_000),
+            (2_000, 7_000),
+            (5_000, 5_000),
+            (8_000, 1_500),
+            (9_500, 800),
+        ];
+        /// Option prices by strike, call and put.
+        const PRICES: [(&str, &str); 5] = [
+            ("160.00", "40.50"),
+            ("125.20", "55.10"),
+            ("95.00", "74.60"),
+            ("70.40", "100.30"),
+            ("50.10", "130.90"),
+        ];
+
+        /// The live market with `prefix`'s book, the future at 26,010 and
+        /// every strike quoted at `at` with `lots` (call, put).
+        fn market_at(prefix: u32, lots: [(u64, u64); 5], at: IstDateTime) -> LivePrices {
+            let mut live = LivePrices::default();
+            live.set_book(book(prefix, day(22)));
+            quote_all(&mut live, prefix, lots, at);
+            live
+        }
+
+        fn quote_all(live: &mut LivePrices, prefix: u32, lots: [(u64, u64); 5], at: IstDateTime) {
+            live.apply(&quote("NFO:49229".to_owned(), Some("26010.00"), None), at);
+            for (i, &strike) in STRIKES.iter().enumerate() {
+                let (call, put) = lots[i];
+                let (cp, pp) = PRICES[i];
+                live.apply(
+                    &quote(id(prefix, strike, false), Some(cp), Some(units(call))),
+                    at,
+                );
+                live.apply(
+                    &quote(id(prefix, strike, true), Some(pp), Some(units(put))),
+                    at,
+                );
+            }
+        }
+
+        #[::core::prelude::v1::test]
+        fn pcr_and_max_pain_are_the_cores_on_the_live_rows() {
+            let now = at(18, 10, 0);
+            let live = market_at(50_000, OPEN_LOTS, now);
+            let inputs = Inputs::from_live(&live, 2, now).expect("inputs");
+            assert!(inputs.live);
+            assert_eq!(inputs.lot, LOT_UNITS);
+            // Open interest and volume in lots, as the chain shows them.
+            assert_eq!(
+                inputs
+                    .now
+                    .iter()
+                    .map(|s| (s.call, s.put))
+                    .collect::<Vec<_>>(),
+                OPEN_LOTS.to_vec()
+            );
+            assert!(inputs.now.iter().all(|s| s.call_volume == 13));
+            let view = build(&inputs, 2);
+            assert!(view.live && view.unit_known);
+            assert_eq!(view.bars.len(), 5);
+
+            // PCR: the core's on the same rows, and put over call by hand.
+            let priced = analytics::price(&inputs.quotes, inputs.years, inputs.rate);
+            let rows = analytics::chain_rows(&priced, &inputs.now, inputs.lot);
+            let core = pcr(&rows).expect("pcr");
+            let (calls, puts): (u64, u64) = OPEN_LOTS
+                .iter()
+                .fold((0, 0), |(c, p), &(lc, lp)| (c + lc, p + lp));
+            assert_eq!(core.total_ce_oi, i64::try_from(units(calls)).expect("fits"));
+            assert_eq!(core.total_pe_oi, i64::try_from(units(puts)).expect("fits"));
+            let ratio = core.pcr_oi.expect("ratio");
+            assert!((ratio - 23_300.0 / 25_500.0).abs() < 1e-9);
+            assert!(view.pcr.starts_with(&en_in::number(
+                Decimal::try_from(ratio).expect("decimal"),
+                2
+            )));
+            assert_eq!(view.call_oi, oi_text(core.total_ce_oi));
+            assert_eq!(view.put_oi, oi_text(core.total_pe_oi));
+
+            // Max pain: the core's on the figures as the broker sent them
+            // (units), which the widget read in lots.
+            let pains: Vec<PainStrike> = STRIKES
+                .iter()
+                .zip(OPEN_LOTS)
+                .map(|(&strike, (c, p))| PainStrike {
+                    strike: f64::from(strike),
+                    call_oi: OpenInterest {
+                        value: units(c),
+                        unit: OiUnit::Units,
+                    },
+                    put_oi: OpenInterest {
+                        value: units(p),
+                        unit: OiUnit::Units,
+                    },
+                })
+                .collect();
+            let pain = max_pain(&pains, LOT_UNITS).expect("max pain");
+            assert_eq!(view.max_pain, Some(pain.strike));
+            assert_eq!(view.max_pain_text, strike_text(pain.strike));
+            // GEX and the flip are worked out on the live prices too.
+            assert!(view.gex.is_some());
+            // First seen at 10:00, after the open: the note says so, and
+            // nothing has changed since.
+            assert_eq!(
+                view.counted_from.as_deref(),
+                Some(desk::oi_counted_from("10:00", true).as_str())
+            );
+            assert_eq!(
+                (view.call_change.as_str(), view.put_change.as_str()),
+                ("0", "0")
+            );
+        }
+
+        #[::core::prelude::v1::test]
+        fn the_change_counts_from_the_first_quote() {
+            // The snapshot when the stream opens, before the market does.
+            let mut live = market_at(50_000, OPEN_LOTS, at(18, 9, 0));
+            let mut later = OPEN_LOTS;
+            later[2] = (5_400, 4_700);
+            later[3] = (8_650, 1_500);
+            quote_all(&mut live, 50_000, later, at(18, 11, 30));
+            // The first figure is kept, not the later one.
+            let baseline = live
+                .oi_baseline(Instrument::Call { strike: 26_000 })
+                .expect("baseline");
+            assert_eq!(baseline.open_interest, units(5_000));
+            assert_eq!(baseline.taken_at, at(18, 9, 0));
+            let view = build(
+                &Inputs::from_live(&live, 2, at(18, 11, 30)).expect("inputs"),
+                2,
+            );
+            let bar = view
+                .bars
+                .iter()
+                .find(|b| (b.strike - 26_000.0).abs() < 1e-9)
+                .expect("strike");
+            #[allow(clippy::cast_precision_loss)]
+            let expected = (units(400) as f64, -(units(300) as f64));
+            assert_eq!(
+                (bar.call_change, bar.put_change),
+                (Some(expected.0), Some(expected.1))
+            );
+            let quiet = view.bars[0];
+            assert_eq!(
+                (quiet.call_change, quiet.put_change),
+                (Some(0.0), Some(0.0))
+            );
+            let call_change = i64::try_from(units(400 + 650)).expect("fits");
+            assert_eq!(view.call_change, change_text(call_change));
+            assert_eq!(
+                view.put_change,
+                change_text(-i64::try_from(units(300)).expect("fits"))
+            );
+            // Counted from before the open: from the open, so no note.
+            assert_eq!(view.counted_from, None);
+            // The tracker reads the same change, now only.
+            assert_eq!(view.tracker.rows.len(), 1);
+            let k = view
+                .tracker
+                .strikes
+                .iter()
+                .position(|s| (s - 26_000.0).abs() < 1e-9)
+                .expect("strike");
+            assert_eq!(
+                view.tracker.rows[0].calls[k],
+                Some(i64::try_from(units(400)).expect("fits"))
+            );
+        }
+
+        #[::core::prelude::v1::test]
+        fn a_baseline_after_the_open_says_from_when_it_counts() {
+            let mut live = market_at(50_000, OPEN_LOTS, at(18, 11, 0));
+            let view = build(
+                &Inputs::from_live(&live, 2, at(18, 11, 0)).expect("inputs"),
+                2,
+            );
+            assert_eq!(
+                view.counted_from.as_deref(),
+                Some(
+                    "OI change counts from 11:00, when the desk first saw these figures, \
+                     not from the open."
+                )
+            );
+            // A later quote does not move a contract's first figure.
+            live.apply(
+                &quote(id(50_000, 26_100, true), Some("131.00"), Some(units(900))),
+                at(18, 11, 20),
+            );
+            let view = build(
+                &Inputs::from_live(&live, 2, at(18, 11, 20)).expect("inputs"),
+                2,
+            );
+            assert_eq!(
+                view.counted_from.as_deref(),
+                Some(desk::oi_counted_from("11:00", true).as_str())
+            );
+
+            // A strike first seen later: its time, as the latest.
+            let mut live = LivePrices::default();
+            live.set_book(book(50_000, day(22)));
+            live.apply(
+                &quote("NFO:49229".to_owned(), Some("26010.00"), None),
+                at(18, 11, 0),
+            );
+            for (i, &strike) in STRIKES.iter().enumerate() {
+                let seen = if strike == 26_100 {
+                    at(18, 11, 20)
+                } else {
+                    at(18, 11, 0)
+                };
+                let (c, p) = OPEN_LOTS[i];
+                let (cp, pp) = PRICES[i];
+                live.apply(
+                    &quote(id(50_000, strike, false), Some(cp), Some(units(c))),
+                    seen,
+                );
+                live.apply(
+                    &quote(id(50_000, strike, true), Some(pp), Some(units(p))),
+                    seen,
+                );
+            }
+            let view = build(
+                &Inputs::from_live(&live, 2, at(18, 11, 30)).expect("inputs"),
+                2,
+            );
+            assert_eq!(
+                view.counted_from.as_deref(),
+                Some(desk::oi_counted_from("11:20", false).as_str())
+            );
+            assert!(
+                view.counted_from
+                    .as_deref()
+                    .is_some_and(|t| t.contains("as late as 11:20"))
+            );
+        }
+
+        #[::core::prelude::v1::test]
+        fn a_new_day_starts_the_count_again() {
+            let mut live = market_at(50_000, OPEN_LOTS, at(18, 10, 0));
+            let mut close = OPEN_LOTS;
+            close[0] = (1_300, 9_000);
+            close[1] = (2_000, 7_700);
+            quote_all(&mut live, 50_000, close, at(18, 15, 0));
+            let view = build(
+                &Inputs::from_live(&live, 2, at(18, 15, 0)).expect("inputs"),
+                2,
+            );
+            assert_eq!(view.bars[0].call_change, Some(units(300) as f64));
+            // The next day's first quote, for one contract only.
+            live.apply(
+                &quote(
+                    id(50_000, 25_900, false),
+                    Some("150.00"),
+                    Some(units(1_350)),
+                ),
+                at(19, 9, 5),
+            );
+            let baseline = live
+                .oi_baseline(Instrument::Call { strike: 25_900 })
+                .expect("baseline");
+            assert_eq!(
+                (baseline.open_interest, baseline.taken_at),
+                (units(1_350), at(19, 9, 5))
+            );
+            // Every other contract's count waits for its own first figure
+            // of the new day.
+            for strike in STRIKES {
+                assert_eq!(live.oi_baseline(Instrument::Put { strike }), None);
+            }
+            let view = build(
+                &Inputs::from_live(&live, 2, at(19, 9, 5)).expect("inputs"),
+                2,
+            );
+            for bar in &view.bars {
+                assert_eq!((bar.call_change, bar.put_change), (None, None), "{bar:?}");
+            }
+            assert_eq!(view.call_change, desk::NO_VALUE);
+            assert_eq!(view.put_change, desk::NO_VALUE);
+            // Once both sides have a figure of the day, it counts from them.
+            live.apply(
+                &quote(id(50_000, 25_900, true), Some("38.00"), Some(units(9_100))),
+                at(19, 9, 6),
+            );
+            let view = build(
+                &Inputs::from_live(&live, 2, at(19, 9, 6)).expect("inputs"),
+                2,
+            );
+            assert_eq!(view.bars[0].call_change, Some(0.0));
+            assert_eq!(view.call_change, "0");
+            assert_eq!(view.counted_from, None);
+        }
+
+        #[::core::prelude::v1::test]
+        fn a_rolled_expiry_drops_the_old_contracts_figures() {
+            let mut live = market_at(50_000, OPEN_LOTS, at(22, 9, 0));
+            assert!(
+                live.oi_baseline(Instrument::Call { strike: 26_000 })
+                    .is_some()
+            );
+            // After the expiry: the same strikes are new contracts.
+            live.set_book(book(60_000, day(29)));
+            for strike in STRIKES {
+                assert_eq!(live.oi_baseline(Instrument::Call { strike }), None);
+                assert_eq!(live.oi_baseline(Instrument::Put { strike }), None);
+            }
+            // No figures for the new contracts yet: the empty state.
+            assert!(Inputs::from_live(&live, 2, at(23, 9, 0)).is_none());
+            // Their first figures start their count, after the open here.
+            quote_all(&mut live, 60_000, OPEN_LOTS, at(23, 10, 30));
+            let baseline = live
+                .oi_baseline(Instrument::Put { strike: 25_950 })
+                .expect("baseline");
+            assert_eq!(baseline.taken_at, at(23, 10, 30));
+            let view = build(
+                &Inputs::from_live(&live, 2, at(23, 10, 30)).expect("inputs"),
+                2,
+            );
+            assert_eq!(view.call_change, "0");
+            assert_eq!(
+                view.counted_from.as_deref(),
+                Some(desk::oi_counted_from("10:30", true).as_str())
+            );
+        }
+
+        #[::core::prelude::v1::test]
+        fn empty_until_there_is_open_interest_and_kept_once_closed() {
+            let now = at(18, 10, 0);
+            assert!(Inputs::from_live(&LivePrices::default(), 2, now).is_none());
+            let mut live = LivePrices::default();
+            live.set_book(book(50_000, day(22)));
+            // The contracts, but no price for the future or the index.
+            assert!(Inputs::from_live(&live, 2, now).is_none());
+            live.apply(&quote("NFO:49229".to_owned(), Some("26010.00"), None), now);
+            // A price, but no open interest yet.
+            assert!(Inputs::from_live(&live, 2, now).is_none());
+            live.apply(
+                &quote(id(50_000, 26_000, false), Some("95.00"), Some(units(5_000))),
+                now,
+            );
+            // One side of a strike is not enough.
+            assert!(Inputs::from_live(&live, 2, now).is_none());
+
+            // Once the market closes, the last figures stay.
+            let mut live = market_at(50_000, OPEN_LOTS, now);
+            let open = build(&Inputs::from_live(&live, 2, now).expect("inputs"), 2);
+            live.set_market(&MarketState {
+                exchange: "NFO".to_owned(),
+                phase: "closed".to_owned(),
+            });
+            live.close_through(at(18, 16, 0));
+            let closed = build(
+                &Inputs::from_live(&live, 2, at(18, 16, 0)).expect("inputs"),
+                2,
+            );
+            assert_eq!(closed.bars, open.bars);
+            assert_eq!(closed.pcr, open.pcr);
+            assert_eq!(closed.max_pain, open.max_pain);
+            assert_eq!(closed.call_change, open.call_change);
+        }
+
+        #[::core::prelude::v1::test]
+        fn the_figures_outlast_a_pause_of_the_prices() {
+            let mut live = market_at(50_000, OPEN_LOTS, at(18, 9, 0));
+            // As the desk does when the prices stop: everything goes but
+            // the day's first figures.
+            let kept = live.take_oi_baselines();
+            live = LivePrices::default();
+            live.restore_oi_baselines(kept);
+            live.set_book(book(50_000, day(22)));
+            let mut later = OPEN_LOTS;
+            later[4] = (9_900, 800);
+            quote_all(&mut live, 50_000, later, at(18, 13, 0));
+            let view = build(
+                &Inputs::from_live(&live, 2, at(18, 13, 0)).expect("inputs"),
+                2,
+            );
+            assert_eq!(view.bars[4].call_change, Some(units(400) as f64));
+            assert_eq!(view.counted_from, None);
+        }
     }
 }
