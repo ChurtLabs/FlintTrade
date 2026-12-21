@@ -19,11 +19,16 @@
 //!   network. [`upstox::SdkTransport`] carries live requests on the official
 //!   SDK's client.
 //!
+//! - [`ai_tools`] are the order tools an AI agent calls: the AI policy
+//!   (`flinttrade_core::ai_orders`), then the five layers and the gate, then
+//!   the router, each step taking only the previous step's output.
+//!
 //! Money stays exact: request bodies are written from decimals, never through
 //! a float. The access token is an [`AccessToken`], which never prints.
 //!
 //! Nothing here is wired into the engine yet.
 
+pub mod ai_tools;
 pub mod broker;
 pub mod error;
 pub mod gated;
