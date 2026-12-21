@@ -484,6 +484,8 @@ def test_exact_execution_session_uses_its_book_not_active_ui_scope(protection_de
         registry.close()
 
 
+# A second RELIANCE entry follows the first within the cooldown on purpose.
+@pytest.mark.usefixtures("practice_overtrading_off")
 def test_unresolved_entry_dispatch_is_not_erased_by_protection_restart(protection_desk, monkeypatch):
     from flinttrade_core.practice_agent_adapter import PracticeAgentAdapter, PracticeAgentError
     from flinttrade_core.protection_grants import ProtectionServices

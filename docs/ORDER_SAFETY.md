@@ -92,7 +92,8 @@ Settings → Practice does not place.
    Neither quantity is placed.
 3. An allowed Live place runs `SafetySystem.check_order` in runtime order
    L5 → L4 → L1 → L2 → L3 (kill switch, daily P&L, field validation,
-   position limits, portfolio risk).
+   position limits, portfolio risk), then, for a new entry that is not a
+   strict reduction, the [overtrading guard](#overtrading-guard).
 4. `gate_order` then mints the `SafetyContext` bound to that order and the
    selector-bound principal. It does not re-run the layer checks.
    `gate_order` remains the only mint after an allowed Live place.
@@ -108,7 +109,8 @@ Settings → Practice does not place.
    and the order rate cap in [Rate Limits](#rate-limits). Only then is the
    attempt written to the lifecycle ledger and the adapter called.
 
-An allowed Practice place is admitted, then goes to the native sandbox. It
+An allowed Practice place is admitted, then, for a new entry, passes the
+[overtrading guard](#overtrading-guard), then goes to the native sandbox. It
 does not enter SafetySystem, `gate_order`, or `BrokerRouter`. Before the decision model,
 a quantity that is not a positive multiple of the lot is refused with
 HTTP 400 `quantity_admission`. The Order Pad shows the lot sentence
@@ -487,10 +489,59 @@ first refusal: L5, L4, L1, L2, L3. The defaults below are `SafetyConfig`'s.
 Beside the layers, the account-level MTM circuit breaker
 (`MTMCircuitBreaker`, default daily loss limit ₹50,000) latches for the
 trading day and flattens through the gated emergency path. `safety.py` also
-defines an overtrading guard (60-second per-symbol cooldown, a 300-second
-pause after three losses in a row) and an intraday (MIS) block list, empty by
-default; no order route calls either on main. Their Rust ports are in review
-in #618.
+defines an intraday (MIS) block list, empty by default; no order route calls
+it. Its Rust port is in #618.
+
+### Overtrading guard
+
+The overtrading guard (`OvertradingGuard`) is on for new entries in Live
+and in Practice. Its defaults are `OvertradingConfig`'s; they are not read
+from settings, and nothing on a screen changes them:
+
+| Rule | Default | Refusal code |
+|---|---|---|
+| Pause every symbol after losing trades in a row | 3 losses pause new entries for 300 seconds | `overtrading_paused` |
+| Cooldown between entries on the same symbol | 60 seconds | `overtrading_cooldown` |
+| Entries per symbol per IST date | 10 (0 is no limit) | `overtrading_daily_limit` |
+| Hold warning | logged after 6 hours, never refuses | none |
+
+The pause is checked first, then the cooldown, then the daily count. A
+trade that does not lose ends the streak but not a pause already running.
+The count starts again on each IST date.
+
+- **Live.** `SafetySystem.check_order` runs the guard after L5, L4, L1, L2
+  and L3 have passed, as `OVERTRADE`, with one guard per account selector
+  (`adapter:account`). It runs on the entries of the core place route
+  (`/api/v1/orders/place`, the routed place, native autonomy and approved
+  agent orders), a webhook place, strategy dispatch, each live agent order
+  and a bracket's entry leg. The smart-route start places nothing and does
+  not run it. An order another layer refuses is not counted. An
+  entry the guard allows starts its cooldown and counts at once, so two
+  entries racing for one symbol cannot both pass. When the router refuses
+  the entry before the broker is called, or the gate cannot be minted, the
+  entry is given back. A refusal is HTTP 403 with `code` and the message
+  `Order blocked by safety system [OVERTRADE]: <reason>`.
+- **Practice.** The place route runs the same guard after the decision
+  model and before the sandbox, one guard per Practice book, with the same
+  403, code and message. An entry the sandbox rejects, or one cancelled
+  because its tick subscription failed, is given back.
+- **Exits are never checked or counted.** Blocking an exit adds risk. On
+  Live an order that is a strict reduction of the broker's position for
+  that contract (the classification L1 and L2 already use) skips the guard;
+  a flip through flat is an entry. On Practice an order the reduce-only
+  check proves is an exit skips it. A bracket's protective exit leg, the
+  exit-all and kill-switch reductions, emergency writes, the Practice MIS
+  square-off, Practice exits and expiry settlement never reach the guard.
+- **Loss streak.** Practice feeds the streak from every fill that closes
+  quantity in its book (orders, resting fills, exits, square-off and
+  settlement), with that fill's gross realised P&L. Live does not feed it
+  yet: no broker fill or trade-result stream reaches the engine, so on Live
+  the pause never starts and only the cooldown and daily count apply.
+- If the guard itself fails, the entry is refused with
+  `overtrading_unavailable` and nothing is sent. The guard keeps its state in
+  memory: a restart clears every cooldown, count and pause.
+- The desk shows the engine's message as sent; there is no separate desk
+  word for these codes.
 
 ## Kill Switch
 
