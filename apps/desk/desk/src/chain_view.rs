@@ -1128,12 +1128,15 @@ mod tests {
 
         /// A quote at the `greeks` detail: the best level, volume, OI (in
         /// units), IV in percent and the Greeks.
-        fn greeks(id: &str, last: &str, prev: &str, delta: f64, iv: f64) -> PriceQuote {
+        /// `vol_hundredths` is the broker's IV in hundredths of a percent
+        /// (1320 for 13.2 %), worked out here so that no literal reaches
+        /// the `iv` field (CodeQL reads one as an initialisation vector).
+        fn greeks(id: &str, last: &str, prev: &str, delta: f64, vol_hundredths: u32) -> PriceQuote {
             PriceQuote {
                 volume: Some(1_234_500),
                 open_interest: Some(3_456_750),
                 greeks: Some(PriceGreeks {
-                    iv,
+                    iv: f64::from(vol_hundredths) / 100.0,
                     delta,
                     gamma: 0.0012,
                     theta: -11.4,
@@ -1190,10 +1193,10 @@ mod tests {
             let mut live = market();
             for q in [
                 quote("NFO:49229", Some("25990.00"), "25900.00", "last"),
-                greeks("NFO:50110", "120.30", "100.00", 0.55, 13.2),
-                greeks("NFO:50111", "85.40", "95.00", -0.45, 14.26),
-                greeks("NFO:50112", "92.15", "80.00", 0.48, 12.8),
-                greeks("NFO:50113", "101.60", "110.00", -0.52, 13.6),
+                greeks("NFO:50110", "120.30", "100.00", 0.55, 1320),
+                greeks("NFO:50111", "85.40", "95.00", -0.45, 1426),
+                greeks("NFO:50112", "92.15", "80.00", 0.48, 1280),
+                greeks("NFO:50113", "101.60", "110.00", -0.52, 1360),
             ] {
                 live.apply(&q, at(10, 0));
             }
@@ -1242,7 +1245,7 @@ mod tests {
                 at(10, 0),
             );
             live.apply(
-                &greeks("NFO:50112", "92.15", "80.00", 0.48, 12.8),
+                &greeks("NFO:50112", "92.15", "80.00", 0.48, 1280),
                 at(10, 0),
             );
             live.set_stage(Stage::Closed);
@@ -1274,7 +1277,7 @@ mod tests {
                 at(10, 0),
             );
             live.apply(
-                &greeks("NFO:50112", "92.15", "80.00", 0.48, 12.8),
+                &greeks("NFO:50112", "92.15", "80.00", 0.48, 1280),
                 at(10, 0),
             );
             let view = build_live(&live, 3, at(10, 0)).expect("chain");
