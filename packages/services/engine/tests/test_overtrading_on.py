@@ -4,7 +4,7 @@ The guard's own rules (pause, cooldown, daily count, hold warning) and how
 ``SafetySystem.check_order`` runs it: last, only for a new entry
 (``overtrading_entry=True``) that is not a strict reduction, with one guard
 per account selector. Practice runs the same guard per Practice book; see
-``packages/core/core/tests/test_practice_overtrading.py``.
+``packages/core/core/tests/test_overtrading_routes.py``.
 """
 
 from __future__ import annotations
