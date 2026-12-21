@@ -7,6 +7,9 @@
 use flinttrade_view::theme::{Paint, Rgba};
 use gpui_kit::{Background, Hsla, linear_color_stop, linear_gradient, solid_background};
 
+// Picking text by contrast holds no GPUI; it lives in the desk's core.
+pub use flinttrade_desk_core::contrast::readable_on;
+
 /// The GPUI colour for a theme colour.
 #[must_use]
 pub fn hsla(colour: Rgba) -> Hsla {
@@ -76,16 +79,6 @@ pub fn background(paint: Paint) -> Background {
     }
 }
 
-/// Whichever of `light` and `dark` reads better on `ground`, by WCAG contrast.
-#[must_use]
-pub fn readable_on(ground: Rgba, light: Rgba, dark: Rgba) -> Rgba {
-    if light.contrast(ground) >= dark.contrast(ground) {
-        light
-    } else {
-        dark
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -119,12 +112,5 @@ mod tests {
                 (paint, other) => panic!("{theme:?}: {paint:?} became {other:?}"),
             }
         }
-    }
-
-    #[::core::prelude::v1::test]
-    fn readable_text_is_picked_by_contrast() {
-        let (light, dark) = (rgb(0xf2f5f7), rgb(0x121212));
-        assert_eq!(readable_on(rgb(0x04b488), light, dark), dark);
-        assert_eq!(readable_on(rgb(0x060809), light, dark), light);
     }
 }

@@ -434,7 +434,7 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn a_symbol_with_no_price_draws_an_empty_chart_not_the_last_ones() {
-        use crate::live::book::{IdBook, tests::engine_answer};
+        use crate::live::book::{IdBook, testing::engine_answer};
         use flinttrade_core::ist::IstDateTime;
         use flinttrade_view::engine::PriceQuote;
         use time::{Date, Month, Time};

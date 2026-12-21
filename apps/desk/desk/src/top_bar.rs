@@ -10,7 +10,7 @@
 //! says the chart may be slow. The Notices button (the bell) shows how
 //! many notices are unread and opens the notice history.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use flinttrade_core::codes::Mode;
 use flinttrade_core::ist::IstDateTime;
@@ -70,18 +70,8 @@ pub fn toggle_list(open: Option<ProfileList>, clicked: ProfileList) -> Option<Pr
     }
 }
 
-/// The Live lock stays shut: this desk cannot place a Live order.
-pub const LIVE_OPEN: bool = false;
-
-/// The wall-clock moment now, in IST.
-#[must_use]
-pub fn now() -> IstDateTime {
-    let millis = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
-    IstDateTime::from_unix_millis(millis)
-        .unwrap_or_else(|| IstDateTime::from_offset(time::OffsetDateTime::UNIX_EPOCH))
-}
+// The Live lock and the clock hold no GPUI; they live in the desk's core.
+pub use flinttrade_desk_core::{LIVE_OPEN, clock::now};
 
 /// The top bar's words at `at` with the desk in `mode` (Practice, or `None`
 /// while no mode is in effect): Live locked, no prices, and whether NSE

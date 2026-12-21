@@ -35,7 +35,6 @@ use flinttrade_core::options::expiry::years_to_expiry;
 use flinttrade_core::options::forward::{self, ParityQuote};
 use flinttrade_core::options::payoff::LegKind;
 use flinttrade_core::options::{Greeks, RiskFreeRate};
-use flinttrade_ui::chart::decimal;
 use flinttrade_view::{
     en_in,
     words::{desk, glossary},
@@ -47,6 +46,7 @@ use time::Time;
 
 use crate::analytics::{self, Iv};
 use crate::basket::NewLeg;
+use crate::candles::decimal;
 use crate::feed::{EXPIRIES, Feed, LOT, STRIKES_EACH_SIDE};
 use crate::instrument::Instrument;
 use crate::live::prices::LivePrices;
@@ -1093,7 +1093,7 @@ mod tests {
 
     mod live {
         use super::super::*;
-        use crate::live::book::{IdBook, tests::engine_answer};
+        use crate::live::book::{IdBook, testing::engine_answer};
         use crate::live::source::Stage;
         use flinttrade_view::engine::{PriceGreeks, PriceLevel, PriceQuote};
         use time::{Date, Month, Time};
