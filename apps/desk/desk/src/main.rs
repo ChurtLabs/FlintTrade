@@ -19,69 +19,53 @@
 //! a lock screen that checks FlintTrade's own PIN. Closing the window keeps
 //! the desk running in the tray, and quitting asks first. See README.md.
 
-mod analytics;
 mod app;
 mod assistant_view;
 mod automation_view;
 mod automation_window;
 mod basket;
 mod calc_pad;
-mod chain_view;
-mod depth;
-mod depth_view;
 mod engine;
 mod evaluation_window;
-mod feed;
 mod fonts;
 mod gpu;
-mod heatmap_view;
 mod hotkeys;
 mod instrument;
 mod journal_window;
 mod layouts;
 mod live;
 mod lock;
-mod logbook;
 mod look;
-mod market;
-mod news_view;
 mod notice_panel;
 mod notices;
-mod oi_book;
-mod oi_view;
 mod options;
 mod order_gate;
-mod orders_view;
 mod panels;
-mod payoff_view;
-mod pin;
-mod pnl_words;
 mod pomodoro;
 mod practice;
 mod practice_frame;
-mod practice_order;
 mod practice_view;
-mod quotes;
 mod safety_view;
-mod scan_view;
 mod settings;
 mod settings_panel;
 mod settings_window;
 mod shortcuts;
-mod sound;
 mod stats;
-mod straddle_view;
-mod strategy_view;
 mod studio;
 mod studio_window;
 mod top_bar;
 mod train_view;
-mod tray;
 mod video;
 mod watchlist;
 mod widgets;
 mod workspace;
 
+// The UI-free modules live in the desk's core; they keep their paths here.
+use flinttrade_desk_core::{
+    analytics, chain_view, depth_view, feed, heatmap_view, logbook, market, news_view, oi_book,
+    oi_view, orders_view, payoff_view, pin, pnl_words, practice_order, quotes, scan_view, sound,
+    straddle_view, strategy_view, tray,
+};
 use gpui_kit::*;
 
 use crate::{app::Desk, lock::Guard, options::OptionsError};

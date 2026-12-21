@@ -117,7 +117,7 @@ impl Bucket {
     /// on every step's colour).
     #[must_use]
     pub fn ink(self, palette: &Palette) -> Rgba {
-        flinttrade_ui::colour::readable_on(self.colour(palette), rgb(0xffffff), rgb(0x000000))
+        crate::contrast::readable_on(self.colour(palette), rgb(0xffffff), rgb(0x000000))
     }
 
     /// The legend's label for the step, as a range of changes.

@@ -260,11 +260,14 @@ impl IdBook {
     }
 }
 
-#[cfg(test)]
-pub(crate) mod tests {
-    use super::*;
-    use flinttrade_view::engine::{PriceContract, PriceFuture, PriceInstrument, PriceOptions};
-    use time::Month;
+/// Test data for this crate's tests and, with the `testing` feature, the
+/// desk's.
+#[cfg(any(test, feature = "testing"))]
+pub mod testing {
+    use flinttrade_view::engine::{
+        PriceContract, PriceFuture, PriceInstrument, PriceInstruments, PriceOptions,
+    };
+    use time::{Date, Month};
 
     /// The engine's answer in
     /// `crates/view/tests/vectors/engine/price_instruments.json`, with a
@@ -301,6 +304,13 @@ pub(crate) mod tests {
             },
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testing::engine_answer;
+    use super::*;
+    use flinttrade_view::engine::PriceContract;
 
     fn id(text: &str) -> InstrumentId {
         text.parse().expect("id")
