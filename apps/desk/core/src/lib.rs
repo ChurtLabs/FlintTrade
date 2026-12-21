@@ -62,6 +62,7 @@ pub mod straddle_view;
 pub mod strategy_view;
 pub mod studio;
 pub mod tray;
+pub mod watch_view;
 pub mod watchlist;
 
 /// The Live lock stays shut: this desk cannot place a Live order.
