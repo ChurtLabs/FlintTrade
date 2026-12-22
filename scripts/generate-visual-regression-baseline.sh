@@ -31,7 +31,7 @@ TERM_PID=$!
 
 (
   cd "$SITE_DIR"
-  sh scripts/vercel-pnpm.sh run dev --hostname 127.0.0.1 --port "$SITE_PORT"
+  sh scripts/site-pnpm.sh run dev --hostname 127.0.0.1 --port "$SITE_PORT"
 ) >/tmp/flinttrade-site-visual-baseline.log 2>&1 &
 SITE_PID=$!
 
