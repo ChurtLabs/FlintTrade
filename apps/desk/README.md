@@ -513,9 +513,9 @@ that uses AI are cut.
 ## Unsloth Studio
 
 A window of its own, opened from the View menu, the profile menu or
-Ctrl+Shift+U (Cmd+Shift+U on a Mac); Escape closes it. It has six tabs:
-**Connection**, **Assistant**, **Models**, **Train**, **Decision model** and
-**Documents**.
+Ctrl+Shift+U (Cmd+Shift+U on a Mac); Escape closes it. It has seven tabs:
+**Connection**, **Assistant**, **Models**, **Train**, **Decision model**,
+**Documents** and **Media**.
 
 Install and run Unsloth Studio with Unsloth Studio's own installer, and make an API
 key in Unsloth Studio's own settings. Then, in the **Connection** tab:
@@ -579,6 +579,15 @@ and **Search** shows the best passages for your words with their file, page
 and score. It also shows Unsloth Studio's latest data recipe run. Adding
 documents and building recipes stay in Unsloth Studio's own screens.
 [Desk Unsloth Studio](../../docs/desk-studio.md#documents) has the details.
+
+The **Media** tab turns a recorded journal note into text. It lists the
+speech models Unsloth Studio has downloaded; **Load on processor** loads one
+on the processor, so the graphics card stays with the decision model. Type a
+recording's path in **Recording** and press **Transcribe** to see its text,
+which you copy into the journal; Studio saves nothing. The tab also says
+which image, video and speech models Studio holds. Making pictures, video and
+other audio stays in Unsloth Studio's own screens.
+[Desk Unsloth Studio](../../docs/desk-studio.md#media) has the details.
 
 ## Practice
 

@@ -17,8 +17,8 @@ make keys. Those parts and their tests were removed.
 
 A window of its own, like the Journal and Automation, opened from the View
 menu, the profile menu or Ctrl+Shift+U (Cmd+Shift+U on a Mac); Escape closes
-it. It has five tabs, **Connection**, **Assistant**, **Models**, **Train**
-and **Decision model**. The
+it. It has seven tabs, **Connection**, **Assistant**, **Models**, **Train**,
+**Decision model**, **Documents** and **Media**. The
 Datasets tab comes in a later step of Phase 8. Evaluation is a window of its
 own, not an Unsloth Studio tab, because it reads the engine and the Unsloth Studio window
 reaches no engine route; see [Evaluation](#evaluation). Settings is
@@ -81,7 +81,7 @@ While connected, it also shows what it read:
 
 `crates/studio/routes.json` lists every route of Unsloth Studio's backend at
 the pinned commit (944), from its source. Each route is built by the client
-(393 so far), or has a reason: it needs Unsloth's own window (113 routes
+(541 so far), or has a reason: it needs Unsloth's own window (113 routes
 refuse keys), Unsloth's desktop app only, AMD NPU only, the user's password,
 it signs the user out of Studio everywhere, its proof can be checked only
 with Studio's own files, it is Unsloth's MCP server, Studio always refuses it
@@ -90,9 +90,9 @@ needs a folder grant signed by Unsloth's desktop app, it deletes every saved
 chat whatever ids are sent (`DELETE /api/chat`), or it is an alias: the same
 handler under a trailing slash, under the other of Studio's two inference
 mounts (`/api/inference` and `/v1` share every handler, so the client builds
-one of each pair), or the old GET form of a stream that is now a POST. 194
-routes have a reason or are aliases. The rest (357) are planned for the
-coverage PRs that follow (6 and 7). A test fails when a route has neither,
+one of each pair), or the old GET form of a stream that is now a POST. 218
+routes have a reason or are aliases. The rest (185) are planned for the last
+coverage PR (7). A test fails when a route has neither,
 or when the client builds a route the list does not hold.
 
 The models and chat routes (the third coverage PR) are in four modules of
@@ -178,6 +178,31 @@ dataset takes the user's own Hugging Face token in the body, which never
 prints. A document's file and a media item open through links Studio signs
 (ten minutes and six hours); they take no key, only a path under their own
 route, and a request's `Debug` hides their token.
+
+The media routes (the sixth coverage PR) are in three more:
+
+| Module | What it builds |
+| --- | --- |
+| `audio` | speech to text: each engine's state, a model's capabilities, downloads with their cancel, load and unload, checking a Hub repo is Whisper; transcription of base64 audio, a recording's own bytes (whole or as JSON lines, read with `LineReader`), stored audio by id, OpenAI's transcription and translation forms; saved transcripts; text to speech (OpenAI's form, and speaking a chat's last message), audio runs (speak, clone, edit, convert, music, separate) with their cancel, analysis, the audio.cpp catalogue and download plan; uploads, saved voices and kept clips with pins, order, projects and signed links; whisper.cpp's update state; a YouTube video's captions |
+| `images` | image models (download plan, load with its progress, status, unload, memory per family), making pictures directly or through the queue, their progress and cancel, OpenAI's form, the gallery with pins, order, projects, thumbnails and signed links, masks and the mask model, the prompt enhancer, web picture search, the image LoRAs, ControlNets and embeddings Studio holds, the chat background and image swap, the accelerator fallback, image presets; image and video LoRA training with its datasets, captions, runs and samples, and exporting a LoRA |
+| `video` | video models (download plan, load with its progress, status, unload, the guidance race), making a clip and its queue, progress and cancel, OpenAI's video jobs, the gallery with frames, WebM and GIF exports, sound tracks as audio uploads, pins, order, projects and signed links, restyling a clip (status, preview, start, progress, cancel, unload, its files), video presets |
+
+Every media route goes with the engine's role; the inference-only order key
+reaches none of them, and only the signed link to one clip, picture or video
+takes no key. Studio's 24 `/v1/audio`, `/v1/images` and `/v1/videos` paths
+are the same handlers as their `/api/inference` forms and are aliases; the
+six media routes that need Unsloth's own window (restyle's 30 GB setup and
+its cancel, the Cosmos safety filter, a saved connection's speech models and
+voices) are not built. FlintTrade never generates on a saved outside
+connection: a request carrying `provider_id` or a credential in its body is
+refused before sending, and the speech requests have no such fields. A
+Hugging Face token goes in the header each route reads, or in the body for
+the image and video loads and the LoRA start, which read it only there; it
+never prints. `images::takes_the_graphics_card` names the calls that load or
+swap a model on the graphics card (image and video loads and generation,
+LoRA training, audio runs and speech, restyle, the races, masks and the
+prompt enhancer). The speech engines run beside the chat model, and
+`TranscribeOptions::dictation` holds the speech model on the processor.
 
 Unsloth Studio answers errors in three bodies, by path: FastAPI's `detail`
 outside `/v1` and on `/v1/systemone`, OpenAI's `error` envelope on the other
@@ -460,6 +485,32 @@ Everything goes with the engine key. Studio embeds on the processor, so a
 search leaves the graphics card to the loaded model. Adding documents,
 linking folders and building recipes stay in Unsloth Studio's own screens;
 the tab deletes nothing and places no order.
+
+## Media
+
+The **Media** tab turns a recorded journal note into text
+(`crate::studio::media`):
+
+- **Refresh** reads Studio's speech engines
+  (`GET /api/inference/audio/stt/status`) and its image and video models
+  (`GET /api/inference/images/status`, `GET /api/inference/video/status`).
+  The **What Studio holds** lines say which speech model is loaded and
+  where, and which image and video models hold the graphics card and how
+  much of it.
+- The speech models Studio has downloaded are listed with their engine
+  (Transformers, whisper.cpp, llama.cpp or audio.cpp). **Load on processor**
+  loads one with `device: cpu` (`POST /api/inference/audio/stt/load`), so
+  the graphics card stays with the decision model.
+- Type the path of a recording on this computer in **Recording** and press
+  **Transcribe**. The desk reads the file (up to Studio's 25 MB), sends its
+  own bytes to `POST /api/inference/audio/transcribe/raw` with the loaded
+  model on the processor, and shows the text with how long the speech was.
+  Studio saves nothing; copy the text into the journal.
+
+Everything goes with the engine key. Downloading speech models, making
+pictures, video and other audio, and unloading Studio's image and video
+models stay in Unsloth Studio's own screens; the tab deletes nothing and
+places no order.
 
 ## Decision model
 
