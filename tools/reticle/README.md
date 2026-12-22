@@ -22,7 +22,10 @@ Qualified package-map SHA-256:
 
 ## CI connection
 
-The existing current-runtime browser job prepares a clean exact-head source tree,
+No workflow in `.github/workflows/` runs this carrier today. This section is the
+contract for the job that will.
+
+The current-runtime browser job prepares a clean exact-head source tree,
 installs the frozen application dependencies at their final paths and obtains the
 lockfile-selected Chromium. Its separate acquisition command is:
 
@@ -115,6 +118,8 @@ The controller sets up the existing shared-core fixture's normal-factory core, r
 Keep `/run/test/artifacts` private. The runner checks six JUnit cases (including both failure and error nodes), seven accepted packets and owned-port teardown. Final parent acceptance must still reconcile exact bodies/relay/core ledgers, geometry, scope/native transcripts and current source/runtime fingerprints. No setup receipt, source patch, toolkit green, or test collection replaces that readback. R99-S4 optional paging refactoring remains deferred.
 
 ### CI publication boundary
+
+This applies once a CI lane runs the carrier; none does today.
 
 Actions artifacts are readable by repository readers, not private custody. The
 maintained CI lane uploads exactly `public-evidence/maintained-summary.json`,

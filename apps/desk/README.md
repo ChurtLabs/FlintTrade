@@ -1,18 +1,16 @@
 # Desk
 
-FlintTrade's native desk, built with GPUI Kit 1.0 on GPUI Fast (Longbridge's GPUI, which NSH screens need). It has two
-modes, Practice and Live, and both need a connected broker: Practice sends
-its orders to the engine's Practice account, where they are simulated at
-live prices (see [Practice](#practice)), and Live stays locked. Phase 6
-built the window, the top bar, the dock and the first panels; Phase 7 adds
-layout templates, saved layouts, the widgets panel, link colours, the Scalper
-widget with its hotkeys, sounds, the open interest, straddle and depth
-widgets, the tracking widgets (positions, orders, watchlists with scan
-views, the heatmap and news), and the options tools: the full option chain,
-the basket, the payoff, the strategy builder and the P&L dashboard, the
-notice history behind a bell in the top bar and the futures basis on the
-straddle widget. It grew out of the Phase 0 toolkit spike, which has since
-been removed.
+FlintTrade's native desk, written in Rust. Every widget and every window's
+page is a screen drawn by NSH (pinned at 0.10.1). The windows themselves, the
+top bar, the menus and the lock screen, and by default the dock, are GPUI Kit
+1.0 on GPUI Fast (Longbridge's GPUI, which NSH screens need); see
+[The NSH shell](#the-nsh-shell). The desk is in development and unreleased:
+it runs from source only (see [Run it](#run-it)), beside today's React
+terminal and Electron app, which it will replace later.
+
+It has two modes, Practice and Live, and both need a connected broker:
+Practice sends its orders to the engine's Practice account, where they are
+simulated at live prices (see [Practice](#practice)), and Live stays locked.
 
 One window holds, inside a dock layout:
 
@@ -23,7 +21,8 @@ One window holds, inside a dock layout:
   [Live prices](#live-prices)) and an IST clock.
   **Notices** (the bell) shows how many notices are unread and opens the
   notice history; see [Notices](#notices). The **View** menu has a quick
-  theme list, Settings, Lock and Quit. The round initial at the right end is
+  theme list, Settings, Journal, Automation, Evaluation, Unsloth Studio, Lock
+  and Quit. The round initial at the right end is
   the **profile menu**; see [Profile menu](#profile-menu).
 - **Layout bar:** a tab for each saved layout (up to five), **+** for a new
   one, the **Layouts** menu and the **Widgets** menu. See
@@ -61,14 +60,13 @@ One window holds, inside a dock layout:
   previous close, and an empty news frame (there is no news source yet).
   See [Tracking widgets](#tracking-widgets).
 
-In Practice with an Upstox account connected, the chart, the watchlists,
-the heatmap, the option chain, open interest and the depth widget show live
-prices that the engine streams from Upstox's feed; see
-[Live prices](#live-prices). Every other widget that needs prices (the
-basket, the payoff, the strategy builder, the P&L dashboard and straddle)
-does
-not read them yet and shows a plain empty state: "No market data. Connect a
-broker." Nothing on the desk makes up a price.
+In Practice with an Upstox account connected, the chart, the Scalper, the
+order ticket, the watchlists, the heatmap, the option chain, open interest and
+the depth widget show live prices that the engine streams from Upstox's feed;
+see [Live prices](#live-prices). Every other widget that needs prices (the
+basket, the payoff, the strategy builder, the P&L dashboard and the straddle)
+does not read them yet and shows a plain empty state: "No market data. Connect
+a broker." Nothing on the desk makes up a price.
 
 When the workspace has a PIN, the desk opens behind a **lock screen** and
 shows no panel until FlintTrade's own PIN is entered. See [PIN lock](#pin-lock).
@@ -147,9 +145,9 @@ always the shared `signal_model`'s.
   connected broker; see [Practice](#practice). Live is shown locked and
   nothing on the desk unlocks it. There is no example or made-up mode.
 - **No made-up market.** The only prices are Upstox's, in Practice, and
-  only the chart, the watchlists, the heatmap, the option chain, open
-  interest and the depth widget read them; the other price widgets say they have no market
-  data. The tick
+  only the chart, the Scalper, the order ticket, the watchlists, the
+  heatmap, the option chain, open interest and the depth widget read them;
+  the other price widgets say they have no market data. The tick
   simulator in `core/src/feed.rs` (a seeded walk for a NIFTY future, its
   options, ten stocks, open interest and a five-level book) is test data: it
   is built only by `cargo test`, to check the widgets' figures, and never
@@ -397,8 +395,8 @@ in the look of the reference desk: the display name with the mode
 ("No mode" or "Practice") and "Live locked", a **Theme** tile and a **Size** tile that open the theme list (each
 with its swatch) and the text-size list in place, a **Sound effects** switch,
 then **Profile** (Settings at the Profile section), **Settings**,
-**Journal**, **Automation**, **Evaluation**, **Lock** (with a PIN) and **Quit**, which asks
-first as everywhere else.
+**Journal**, **Automation**, **Evaluation**, **Unsloth Studio**, **Lock** (with
+a PIN) and **Quit**, which asks first as everywhere else.
 
 ### The log file
 
@@ -598,16 +596,16 @@ live prices. Nothing reaches a broker.
   capital, used margin, realised P&L, open P&L, the Practice MTM and the
   engine's own kill switch as the engine reports it.
 - **Sending a Practice order.** The engine has one place route,
-  `POST /api/v1/orders/place`, for Practice and Live alike; it decides by
-  the session's signed mode claim. The desk sends Practice orders there and
-  nowhere else. Every order, from a Scalper button, a hotkey or **Place
-  basket**, goes through `order_gate`, which checks, in order: the desk is
-  in Practice (no mode, and Live, send nothing); the engine's word on the
-  session, read at the moment of the order (signed out, not read, stale, an
-  unreadable or unknown mode, no broker or not Practice is a safety notice
+  `POST /api/v1/orders/place`, for Practice and Live alike; it decides by the
+  session's signed mode claim. The desk sends Practice orders there and
+  nowhere else. Every order, from a Scalper button, a hotkey, the order ticket
+  or **Place basket**, goes through `order_gate`, which checks, in order: the
+  desk is in Practice (no mode, and Live, send nothing); the engine's word on
+  the session, read at the moment of the order (signed out, not read, stale,
+  an unreadable or unknown mode, no broker or not Practice is a safety notice
   that stays, and nothing is sent); the desk's kill switch and MTM breaker;
-  lots from 1 to 500; and that the engine named the contract and its lot
-  and streamed its price in the last 30 seconds. What passes is sent:
+  lots from 1 to 500; and that the engine named the contract and its lot and
+  streamed its price in the last 30 seconds. What passes is sent:
   - the contract by FlintTrade's own symbol (`NIFTY29DEC26FUT`,
     `NIFTY22DEC2626000CE`) on NFO, the lot the broker lists for it (from
     the engine's price instruments), and the lots times the lot as the
@@ -624,19 +622,27 @@ live prices. Nothing reaches a broker.
 
   A toast says it was sent, and the engine's answer follows: filled,
   resting at its limit, refused in the engine's own words (no capital, no
-  position to sell, the order rules, the rate limit) or, when the desk
-  cannot tell, "No clear answer from the engine. Check Practice orders
+  position to sell, the order rules, the rate limit, the overtrading guard)
+  or, when the desk cannot tell, "No clear answer from the engine. Check Practice orders
   before trying again." Nothing is ever sent twice. The Orders widget's
   journal keeps every order with what became of it.
+- **What the engine does by itself.** Its overtrading guard refuses a new
+  Practice entry within 60 seconds of the last one in the same symbol, after
+  10 entries in a symbol in one IST day, or for five minutes after three
+  losing trades in a row; an exit is never stopped by it. Once the Practice
+  square-off time passes on a trading day (15:15 IST unless changed; 23:25
+  for MCX), it closes open MIS positions at their live price, so the desk's
+  MIS orders are not carried overnight. A position with no fresh price stays
+  open and is tried again.
 - **Kill switch and breaker.** The Safety widget's kill switch works in
   Practice. The MTM breaker watches the Practice account's realised and open
   P&L (the Practice MTM) each time the account is read and before every
   order, and trips at a ₹25,000 day loss. Before the account has been read
   there is no Practice MTM, so the breaker does not trip on nothing. Hotkeys
   stay off by default.
-- **Prices.** With an Upstox account connected, the chart, the watchlists,
-  the Scalper, the option chain, open interest and the depth widget show
-  live prices (see
+- **Prices.** With an Upstox account connected, the chart, the Scalper, the
+  order ticket, the watchlists, the heatmap, the option chain, open interest
+  and the depth widget show live prices (see
   [Live prices](#live-prices)). The basket and the other price widgets
   still show "No market data. Connect a broker.": they do not read the live
   prices yet.
@@ -651,17 +657,17 @@ live prices. Nothing reaches a broker.
 3. Wait a few seconds for the mode and the brokers to be read, then choose
    **Practice** from the Mode chip. If it is greyed out, the line under it
    says why. The window takes the Practice frame.
-4. Trade from the Scalper: Buy and Sell on the call and the put, or the
-   hotkeys once they are on. Positions, Orders and Safety show the Practice
-   account within 5 seconds, and at once after each answer.
+4. Trade from the Scalper (Buy and Sell on the call and the put, or the
+   hotkeys once they are on) or the Order ticket. Positions, Orders and Safety
+   show the Practice account within 5 seconds, and at once after each answer.
 5. Sign out to leave Practice; the desk also leaves it by itself when the
    session ends at 08:00 IST or the broker disconnects.
 
 ## Live prices
 
 In Practice, with an Upstox account connected in Brokers, the chart, the
-watchlists, the heatmap, the option chain, open interest and the depth
-widget show live prices. The
+Scalper, the order ticket, the watchlists, the heatmap, the option chain,
+open interest and the depth widget show live prices. The
 engine runs Upstox's market feed itself and streams FlintTrade's own price
 model to the desk; the desk never opens
 a connection to Upstox, never holds the Upstox access token, and reads the
@@ -1115,7 +1121,7 @@ FlintTrade's own.
   Live locked), and in Practice the Practice account's card. Nothing here
   touches a live order path or a broker.
 - **Automation.** The saved scans' alerts (each usable saved scan with what
-  matches it now on the market's candles; with no price feed, none) and,
+  matches it now; none yet, since scans do not read the live prices) and,
   once the desk is signed in to the engine, a part **In the engine** with the
   engine's uploaded strategies running and its scan alerts on
   (`GET /api/v1/strategies` and `/v1/scan-alerts`, every 30 seconds) and
@@ -1148,7 +1154,8 @@ on a Mac).
   on this desk, so the switch silences it here.
 - Scan alerts are kept without a toast or sound: a symbol that starts to
   match a saved scan is named at most once a session, and opening the desk
-  alerts nothing. With no price feed there are none yet.
+  alerts nothing. There are none yet, since scans do not read the live
+  prices.
 - The history is `flinttrade-store`'s notice database
   (`flinttrade_store::notices`): `notices.db` in the FlintTrade workspace
   when there is one (so it is in the workspace's snapshots and the Journal
@@ -1157,20 +1164,22 @@ on a Mac).
   notices are kept for the run and the history says so. `--bench` keeps
   them in memory.
 
-The desk reads no broker feed, reconciliation, decision model state or
-Unsloth Studio job into notices yet, so the System and AI categories are
-empty for now; the desk makes up nothing.
+**System** holds the notices of entering Practice and of live prices
+starting and stopping. The desk reads no reconciliation, decision model state
+or Unsloth Studio job into notices yet, so the AI category is empty for now;
+the desk makes up nothing.
 
 ## Scalper
 
-The Scalper replaces Phase 6's simple order panel; a layout saved with the
-old panel opens the Scalper in its place. It needs prices from a connected
-broker, so it shows "No market data. Connect a broker." until a broker
-price feed exists.
+The Scalper replaced the desk's first, simpler order panel; a layout saved
+with the old panel opens the Scalper in its place. It reads the live prices
+in Practice (see [Live prices](#live-prices)); with none it shows "No market
+data. Connect a broker."
 
 - **Three charts:** the at-the-money call on the left, the future in the
-  middle and the at-the-money put on the right, each priced with
-  `flinttrade-core`'s Black-76. Each chart has the same crosshair, pan, zoom
+  middle and the at-the-money put on the right, each drawn from its own live
+  one-minute candles (on the test market the options are priced with
+  `flinttrade-core`'s Black-76). Each chart has the same crosshair, pan, zoom
   and drawing tools as the Chart widget. **−**, **ATM** and **+** move a
   side's strike by one step.
 - **Order panel:** each side has its lots (1 to 500; anything else is
@@ -1290,10 +1299,10 @@ re-exports the core's modules under their old paths (`crate::live`,
 `crate::order_gate` and so on), so a panel names them as before.
 
 The desk keeps its own `Cargo.lock` so GPUI's large dependency tree stays out
-of the root workspace. `.github/workflows/desk.yml` runs rustfmt, clippy,
-the tests, cargo-deny on this lock, a release build and a short start-up
-run on Linux. Run it by hand (Actions > Desk > Run workflow) to also build
-the desk and run its tests on macOS and Windows.
+of the root workspace. `.github/workflows/desk.yml` runs rustfmt, clippy, the
+tests, cargo-deny on this lock, a release build and a short start-up run with
+each shell on Linux. Run it by hand (Actions > Desk > Run workflow) to also
+build the desk and run its tests on macOS and Windows.
 
 ## Run it
 
@@ -1320,6 +1329,7 @@ window-system libraries listed in `.github/workflows/desk.yml`.
 --gpu-info          print the graphics adapter the desk would use, then exit
 --nsh-shell         draw the main window's frame, layout bar and dock with NSH
                     (a trial; see "The NSH shell")
+--help              show the options
 ```
 
 Under `--bench` the whole main window is also drawn every frame, and the
@@ -1329,23 +1339,29 @@ to compare the two shells.
 
 ### The NSH shell
 
-The desk is moving from GPUI Kit to NSH one part at a time. `--nsh-shell`
-tries the first part: the main window's frame, its layout bar and its dock
-are NSH's, drawn by one NSH view (`flinttrade-screens`' `shell`) inside the
-window, and everything else is as before:
+The desk is moving from GPUI Kit to NSH. Every widget and every window's page
+is NSH already, with or without this option. GPUI Kit still draws the windows
+themselves, the top bar and its menus, the Layouts and Widgets menus, the tab
+titles and their **···** menus, the layout picker, toasts, the notice history,
+the quit question and the lock screen, and, by default, the main window's
+frame, layout bar and dock.
 
-- **The tracking and utility widgets are NSH screens**: positions,
-  orders, the P&L dashboard, safety, news, the calculator, the pomodoro,
-  the watchlists and the heatmap (`flinttrade-screens`' `tracking`). The shell draws each in its place in
-  the dock; the widget's panel keeps its state, its saved state, its title
-  and its menu, sends the screen what to show each time it changes, and
-  takes the screen's presses back (`desk/src/screen_host.rs`). Without
-  `--nsh-shell` the same screens draw inside the GPUI Kit widgets, each on
-  an NSH surface of its own, so both
-  shells show the same screens and there is one copy of each. A price
-  tick changes only figures: the watchlist's rows stay in the same NSH
-  `DataTable`, which keeps its scroll and draws again only the rows whose
-  figures changed, and the heatmap's tiles are kept by their symbol.
+`--nsh-shell` is a trial of the next part: the main window's frame, its layout
+bar and its dock are NSH's too, drawn by one NSH view (`flinttrade-screens`'
+`shell`) inside the window. What is NSH, and what the option changes:
+
+- **The tracking and utility widgets are NSH screens**: positions, orders, the
+  P&L dashboard, safety, news, the calculator, the pomodoro, the watchlists
+  and the heatmap (`flinttrade-screens`' `tracking`). The NSH shell draws each
+  in its place in the dock; the widget's panel keeps its state, its saved
+  state, its title and its menu, sends the screen what to show each time it
+  changes, and takes the screen's presses back (`desk/src/screen_host.rs`).
+  Without `--nsh-shell` the same screens draw inside the GPUI Kit widgets,
+  each on an NSH surface of its own, so both shells show the same screens and
+  there is one copy of each. A price tick changes only figures: the
+  watchlist's rows stay in the same NSH `DataTable`, which keeps its scroll
+  and draws again only the rows whose figures changed, and the heatmap's tiles
+  are kept by their symbol.
 - **The options widgets are NSH screens too**: payoff, the strategy
   builder, depth, open interest, the basket and the straddle, in the same
   way. Their small plots are drawn on two NSH canvases, one for the curves
@@ -1431,8 +1447,8 @@ window, and everything else is as before:
   to close a tab, and a title bar over a group with one widget (every group
   shows its tabs).
 
-Without the option the desk is as it was. Later steps move the widgets
-themselves to NSH, a group at a time.
+Without the option GPUI Kit draws the frame, the layout bar and the dock, and
+the widgets and the windows' pages are the same NSH screens.
 
 ### Where the settings live
 
@@ -1444,24 +1460,25 @@ The layouts (up to five, and which one is shown) are saved to
 - Linux: `$XDG_CONFIG_HOME/FlintTrade/desk-layout.json`, or
   `~/.config/FlintTrade/desk-layout.json`
 
-The theme, text size, typefaces and link colour are saved to
-`desk-look.json`, and the idle-lock time, the Scalper hotkeys switch, the
-sounds switch, the display name, the close-to-tray choice and the engine's
-address to `desk-settings.json` (with a `version` field; a file saved before it, or by a
-later desk with fields this one does not know, still loads), the watchlists and saved scans to
-`desk-watchlists.json`, and the video list to `desk-videos.json`, beside the
-layout file (beside the `--layout` file
-when that option is given), with the generated sounds in `desk-sounds` and,
-when there is no FlintTrade workspace, the notice history in
-`desk-notices.db`. `--reset-layout` starts from Scalper Zone alone and resets the
-layouts only, not the theme. A layout file saved before Phase 7 (one layout,
-no list) opens as one layout named "My layout". A missing or unreadable file
-starts from the defaults, a damaged layout in the list is dropped, and an
-idle-lock time outside 1 to 120 minutes is brought back inside. A missing
-watchlists file starts from the seeded watchlists; in a damaged one, a
-damaged watchlist, symbol or scan is dropped and the rest kept, and a file
-saved before scan views (no scans) gets the ready-made scans. In a damaged
-videos file, an entry that is not a video is dropped and the rest kept.
+The theme, text size, typefaces and link colour are saved to `desk-look.json`,
+and the idle-lock time, the Scalper hotkeys switch, the sounds switch, the
+display name, the close-to-tray choice, the engine's address and Unsloth
+Studio's address to `desk-settings.json` (with a `version` field; a file saved
+before it, or by a later desk with fields this one does not know, still
+loads), the watchlists and saved scans to `desk-watchlists.json`, and the
+video list to `desk-videos.json`, beside the layout file (beside the
+`--layout` file when that option is given), with the generated sounds in
+`desk-sounds` and, when there is no FlintTrade workspace, the notice history
+in `desk-notices.db`. `--reset-layout` starts from Scalper Zone alone and
+resets the layouts only, not the theme. A layout file saved before Phase 7
+(one layout, no list) opens as one layout named "My layout". A missing or
+unreadable file starts from the defaults, a damaged layout in the list is
+dropped, and an idle-lock time outside 1 to 120 minutes is brought back
+inside. A missing watchlists file starts from the seeded watchlists; in a
+damaged one, a damaged watchlist, symbol or scan is dropped and the rest kept,
+and a file saved before scan views (no scans) gets the ready-made scans. In a
+damaged videos file, an entry that is not a video is dropped and the rest
+kept.
 
 ## Tests
 
