@@ -23,7 +23,7 @@ Scalping targets 2–10 ticks per trade on liquid F&O instruments, holding posit
 | 14:00–15:15 | Afternoon momentum, trend continuation, pre-close positioning |
 | 11:00–13:30 | Avoid — lunch lull, choppy, low volume, whipsaws costly |
 
-Never scalp in the last 5 minutes (15:25–15:30): extreme illiquidity, wide spreads.
+Never scalp in the last 5 minutes before the contract's close: extreme illiquidity, wide spreads. Since 7 December 2026 that is 15:40–15:45 for F&O, and 15:25–15:30 for an index contract on its own expiry day.
 
 ## Order Flow Reading
 
@@ -33,7 +33,7 @@ Order flow tells you who is in control before price confirms it:
 - **Tape reading:** Consecutive trades printing at the ask = buyers in control. Consecutive trades at the bid = sellers in control.
 - **Imbalance:** When ask-side orders vanish suddenly (pulled) price often jumps — this is a trigger to enter fast.
 
-Use FlintTrade's depth widget (50-level DOM from broker) to monitor stacking.
+Use FlintTrade's Order Ladder widget to monitor stacking. The number of levels depends on the connected broker: 20 on Dhan, 5 on Upstox, Kotak Neo, Groww and INDmoney.
 
 ## 1-Minute Chart Patterns for Scalpers
 

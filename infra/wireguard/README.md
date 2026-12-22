@@ -7,15 +7,15 @@ self-hosted deployment example.
 
 FlintTrade runs fine on a single machine with no VPN at all. If you choose to
 self-host the backend on a separate machine and reach it from your own devices over
-an encrypted tunnel, WireGuard is one way to do that. This directory holds the
-config templates and key-management notes for that optional setup.
+an encrypted tunnel, WireGuard is one way to do that. This directory holds only
+this note for now; no config templates ship here.
 
 This is **one option among several** — Docker on `localhost`, a cloud host, or a
 self-hosted server are all equally valid. Nothing here is a canonical or
 required deployment target; bring your own server, your own addresses, and your
 own hostnames.
 
-## What goes here
+## What belongs here
 
 - **wg0.conf** templates for server and client peers
 - **Key generation** instructions (never commit actual private keys)
