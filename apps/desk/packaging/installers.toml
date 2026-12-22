@@ -1,0 +1,71 @@
+# cargo-packager settings for the desk's installers. Read by
+# scripts/build-desk-installers.py, which adds the release version (from
+# VERSION), the binaries' folder and the output folder, then runs
+# cargo-packager 0.11.8 once per format. See docs/INSTALL-DESK.md.
+#
+# Nothing here signs anything: there is no signing identity, certificate or
+# key, so every installer is unsigned.
+
+name = "flinttrade-desk"
+product-name = "FlintTrade Desk"
+identifier = "com.flinttrade.desk"
+description = "FlintTrade's native desk for Indian F&O trading."
+long-description = "FlintTrade's native desk. Practice and Live both need a connected broker; Live stays locked."
+homepage = "https://github.com/ChurtLabs/FlintTrade"
+authors = ["FlintTrade"]
+publisher = "FlintTrade"
+copyright = "Copyright FlintTrade contributors. Licensed under AGPL-3.0-only."
+category = "Finance"
+binaries = [{ path = "flinttrade-desk", main = true }]
+# Paths below are relative to the repository root; the build script makes
+# them absolute. The AGPL is shipped as a file below, not shown as a
+# click-through page in the installer.
+icons = [
+  "apps/desk/packaging/icons/32x32.png",
+  "apps/desk/packaging/icons/128x128.png",
+  "apps/desk/packaging/icons/128x128@2x.png",
+  "apps/desk/packaging/icons/icon.png",
+  "apps/desk/packaging/icons/icon.ico",
+  "apps/desk/packaging/icons/icon.icns",
+]
+# The licence texts travel with the app: the AGPL, FlintTrade's notice, the
+# generated third-party notice and the typefaces' licence (the fonts are
+# built into the binary).
+resources = [
+  { src = "LICENSE", target = "licenses/LICENSE" },
+  { src = "notice", target = "licenses/NOTICE" },
+  { src = "notice.generated", target = "licenses/notice.generated" },
+  { src = "apps/desk/desk/assets/fonts/OFL.txt", target = "licenses/fonts-OFL.txt" },
+]
+
+[deb]
+section = "misc"
+priority = "optional"
+# What the binary links (glibc, libgcc, xkbcommon, xcb) and what its
+# renderer opens at run time, which dpkg cannot see from the binary: Vulkan,
+# with EGL as the fallback.
+depends = [
+  "libc6",
+  "libgcc-s1",
+  "libxkbcommon0",
+  "libxkbcommon-x11-0",
+  "libxcb1",
+  "libvulkan1",
+  "libegl1",
+]
+
+[macos]
+# Same floor as the Electron app's DMG.
+minimum-system-version = "13.0"
+
+[windows]
+# Installing an older version over a newer one must work: that is how a
+# roll back is done (docs/INSTALL-DESK.md).
+allow-downgrades = true
+
+[nsis]
+# Per-user install under %LOCALAPPDATA%, no administrator prompt. The
+# uninstaller is given no data paths, so it never offers to delete the
+# workspace.
+installer-mode = "currentUser"
+installer-icon = "apps/desk/packaging/icons/icon.ico"

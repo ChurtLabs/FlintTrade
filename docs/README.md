@@ -22,6 +22,7 @@ in the repository notice and source headers.
 | [DISCLAIMER.md](../DISCLAIMER.md) | Everyone | Beta-stage, no-advice, trading-risk, and user-responsibility notice. |
 | [INVENTORY.md](INVENTORY.md) | Everyone / Contributor | Build-status inventory — what is (a) built & working, (b) built but untested, (c) referenced but not built. |
 | [DESKTOP.md](DESKTOP.md) | User / Operator | End-user desktop app install, uninstall, configuration, and local build guide. |
+| [INSTALL-DESK.md](INSTALL-DESK.md) | User / Operator | The native desk's unsigned installers: check, install, update in place and roll back. |
 | [USER_GUIDE.md](USER_GUIDE.md) | User / Operator | Install, configure local integrations, and walk through every workspace. |
 | [DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md) | Contributor | Repo layout, dev environment, tests, build, how to add a widget / strategy / broker. |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Contributor | Component diagrams, data flow, mode system, package dependency graph. |

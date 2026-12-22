@@ -1264,6 +1264,16 @@ cargo run --release
 Rustup fetches Rust 1.100.1 the first time. On Linux the build also needs the
 window-system libraries listed in `.github/workflows/desk.yml`.
 
+### Installers
+
+Unsigned installers for Windows x64 (NSIS), Linux x64 (`.deb` and
+AppImage) and macOS (one `.dmg` each for Apple Silicon and Intel), with a
+`SHA256SUMS.txt` over them, come from the Desk Installers workflow
+(`.github/workflows/desk-installers.yml`), which runs on a published release
+or by hand. The cargo-packager settings are in `packaging/installers.toml`.
+How to check, install, update in place and roll back:
+[docs/INSTALL-DESK.md](../../docs/INSTALL-DESK.md).
+
 ### Options
 
 ```text

@@ -1,0 +1,213 @@
+name: Desk Installers
+
+# Builds the native desk's (apps/desk) unsigned installers: Windows x64
+# (NSIS setup .exe), Linux x64 (AppImage and .deb) and macOS (one .dmg each
+# for Apple Silicon and Intel), with one SHA256SUMS.txt over all of them.
+# Nothing is signed or notarised and no secret is read.
+#
+# Runs only when a release is published or by hand (workflow_dispatch), never
+# on pull requests, merge queues or pushes: macOS and Windows runners are
+# scarce (tests/test_workflow_policy.py). The installers are uploaded as this
+# run's artifacts; attaching them to the GitHub release is a separate step.
+#
+# The version comes from VERSION, the repository's version source. When a
+# tag is given it must be v<VERSION> and the run must be on that tag.
+# Packaging: cargo-packager, pinned exactly, driven by
+# scripts/build-desk-installers.py with apps/desk/packaging/installers.toml.
+# See docs/INSTALL-DESK.md.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build (e.g. v0.1.0). Run the workflow on that tag. Leave blank to build the selected branch.'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desk-installers-${{ github.event.release.tag_name || inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  # cargo-packager, pinned exactly; scripts/build-desk-installers.py checks it.
+  CARGO_PACKAGER_VERSION: '0.11.8'
+
+jobs:
+  validate:
+    name: Validate version and tag
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read VERSION and check the tag
+        id: version
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          set -euo pipefail
+          SEMVER_RE='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*)|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(\.((0|[1-9][0-9]*)|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*)?$'
+          VERSION_TAG="$(tr -d '\r\n' < VERSION)"
+          VERSION="${VERSION_TAG#v}"
+          if [[ "$VERSION_TAG" != v* || ! "$VERSION" =~ $SEMVER_RE ]]; then
+            echo "VERSION holds '$VERSION_TAG', not vX.Y.Z." >&2
+            exit 1
+          fi
+          if [[ -n "$RELEASE_TAG" ]]; then
+            if [[ "$RELEASE_TAG" != "v$VERSION" ]]; then
+              echo "Tag $RELEASE_TAG does not match VERSION v$VERSION." >&2
+              exit 1
+            fi
+            if [[ "$GITHUB_REF" != "refs/tags/$RELEASE_TAG" ]]; then
+              echo "Run this workflow on refs/tags/$RELEASE_TAG, not $GITHUB_REF." >&2
+              exit 1
+            fi
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: ${{ matrix.label }}
+    needs: validate
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: linux-x64
+            runner: ubuntu-26.04
+            target: x86_64-unknown-linux-gnu
+            formats: deb,appimage
+          - label: windows-x64
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            formats: nsis
+          - label: mac-arm64
+            runner: macos-latest
+            target: aarch64-apple-darwin
+            formats: dmg
+          # Built on the same Apple Silicon runner, for Intel Macs.
+          - label: mac-x64
+            runner: macos-latest
+            target: x86_64-apple-darwin
+            formats: dmg
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+
+      - name: Window-system and GPU libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev \
+            libx11-xcb-dev libxcb-xkb-dev libssl-dev libzstd-dev \
+            libfontconfig-dev libfreetype-dev pkg-config file
+
+      - name: Install the desk's toolchain and target
+        working-directory: apps/desk
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add "$TARGET"
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps/desk
+          key: installers-${{ matrix.target }}
+
+      - name: Install cargo-packager ${{ env.CARGO_PACKAGER_VERSION }}
+        run: cargo install cargo-packager --version "$CARGO_PACKAGER_VERSION" --locked
+
+      - name: Build the installers
+        env:
+          TARGET: ${{ matrix.target }}
+          FORMATS: ${{ matrix.formats }}
+          # linuxdeploy runs without FUSE on the runner.
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: python scripts/build-desk-installers.py --target "$TARGET" --formats "$FORMATS" --out dist-desk
+
+      - name: Upload the installers
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flinttrade-desk-installer-${{ matrix.label }}
+          # The per-leg SHA256SUMS.txt is left out; the job below writes one
+          # over every leg's installers.
+          path: |
+            dist-desk/*
+            !dist-desk/SHA256SUMS.txt
+          if-no-files-found: error
+
+  checksums:
+    name: SHA256SUMS.txt
+    needs: [validate, build]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download every leg's installers
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: flinttrade-desk-installer-*
+          path: release-artifacts
+
+      - name: Gather the five installers and write SHA256SUMS.txt
+        shell: bash
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          EXPECTED=(
+            "FlintTrade-Desk-${VERSION}-win-x64-setup.exe"
+            "FlintTrade-Desk-${VERSION}-linux-x64.AppImage"
+            "FlintTrade-Desk-${VERSION}-linux-x64.deb"
+            "FlintTrade-Desk-${VERSION}-mac-arm64.dmg"
+            "FlintTrade-Desk-${VERSION}-mac-x64.dmg"
+          )
+          mkdir -p dist-desk
+          for name in "${EXPECTED[@]}"; do
+            mapfile -t matches < <(find release-artifacts -type f -name "$name" -print)
+            if [[ "${#matches[@]}" -ne 1 ]]; then
+              echo "Expected exactly one $name, found ${#matches[@]}." >&2
+              exit 1
+            fi
+            cp "${matches[0]}" "dist-desk/$name"
+          done
+          python3 scripts/check-sha256sums.py dist-desk --write
+          (cd dist-desk && sha256sum --check --strict SHA256SUMS.txt)
+          {
+            echo "### Desk installers ${VERSION} (unsigned)"
+            echo '```'
+            cat dist-desk/SHA256SUMS.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the installers with SHA256SUMS.txt
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flinttrade-desk-installers-${{ needs.validate.outputs.version }}
+          path: dist-desk/*
+          if-no-files-found: error
