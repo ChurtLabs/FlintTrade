@@ -1118,3 +1118,68 @@ async fn a_stream_too_slow_for_a_status_is_dropped_and_its_instruments_with_it()
     assert!(hub.status().is_none());
     drop((slow, other));
 }
+
+#[tokio::test]
+async fn the_engine_holds_a_resting_orders_contract_beside_the_desks_and_taps_its_quotes() {
+    let rig = rig();
+    let mut desk = Stream::new(open(&rig, Some(DESK), &["NFO:35000"], "last").await);
+    desk.status(FeedState::Connecting, None).await;
+    rig.connector.connect();
+    desk.status(FeedState::Connected, None).await;
+    let account = AccountRef::parse("upstox/main").expect("account");
+    let hub = rig.service.hub(&account).expect("hub");
+    assert!(hub.has_credential());
+
+    let (tap, mut tapped) = tokio::sync::mpsc::unbounded_channel();
+    hub.hold("NFO:50110".parse().expect("id"), tap.clone())
+        .expect("held");
+    settle().await;
+    assert_eq!(
+        rig.connector.held(),
+        BTreeMap::from([
+            ("NSE_FO|35000".to_owned(), Mode::Ltpc),
+            ("NSE_FO|50110".to_owned(), Mode::Ltpc),
+        ])
+    );
+    assert_eq!(rig.service.hubs().len(), 1);
+
+    // Only the held instrument's quotes reach the tap.
+    rig.connector.send(frame(
+        Type::LiveFeed,
+        vec![("NSE_FO|50110", ltpc(101.5)), ("NSE_FO|35000", ltpc(99.0))],
+    ));
+    let quote = tokio::time::timeout(Duration::from_secs(2), tapped.recv())
+        .await
+        .expect("in time")
+        .expect("a quote");
+    assert_eq!(quote.instrument.to_string(), "NFO:50110");
+    assert_eq!(
+        quote.last_price.map(|p| p.to_string()),
+        Some("101.50".to_owned()),
+        "tick-rounded"
+    );
+    settle().await;
+    assert!(
+        tapped.try_recv().is_err(),
+        "the desk's own instrument is not tapped"
+    );
+
+    // The desk goes; the hold keeps the connection and its contract.
+    drop(desk);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while hub.streams() != 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the stream leaves");
+    assert!(!rig.connector.last().2.lock().expect("wire").closed);
+    assert_eq!(
+        rig.connector.held(),
+        BTreeMap::from([("NSE_FO|50110".to_owned(), Mode::Ltpc)])
+    );
+    assert_eq!(hub.held().len(), 1);
+
+    // An instrument the broker does not serve is refused.
+    assert!(hub.hold("NCDEX:1".parse().expect("id"), tap).is_err());
+}

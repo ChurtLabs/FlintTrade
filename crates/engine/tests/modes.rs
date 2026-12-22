@@ -359,3 +359,55 @@ fn every_kill_switch_change_is_audited_and_a_reset_waits_for_its_record() {
     assert!(!audits[1].override_incomplete);
     assert_eq!(audits[1].at, open_market());
 }
+
+#[test]
+fn a_host_hands_the_engine_exactly_the_routes_it_answers() {
+    use flinttrade_engine::Engine;
+
+    let (engine, _world) = engine();
+    let served = [
+        (Method::POST, PLACE),
+        (Method::POST, MODIFY),
+        (Method::POST, CANCEL),
+        (Method::POST, CANCEL_ALL),
+        (Method::POST, ROUTED_PLACE),
+        (Method::POST, "/api/v1/orders/upstox/modify"),
+        (Method::POST, "/api/v1/orders/upstox/cancel"),
+        (Method::POST, BRACKET),
+        (Method::POST, SMART),
+        (Method::POST, "/api/v1/orders/options-strategy"),
+        (Method::POST, EXIT_ALL),
+        (Method::POST, KILL),
+        (Method::DELETE, KILL),
+        (Method::POST, "/v1/auth/mode"),
+        (Method::POST, "/v1/auth/live"),
+    ];
+    for (method, path) in &served {
+        assert!(Engine::routes(method, path), "{method} {path}");
+        let answer = engine.handle(&request(method.clone(), path, None, &[], &json!({})));
+        assert_ne!(answer.status, StatusCode::NOT_FOUND, "{method} {path}");
+        assert_ne!(
+            answer.status,
+            StatusCode::METHOD_NOT_ALLOWED,
+            "{method} {path}"
+        );
+    }
+    let left = [
+        (Method::GET, KILL),
+        (Method::GET, "/api/v1/orders/brackets"),
+        (Method::GET, "/api/v1/orders/smart-route"),
+        (Method::POST, "/api/v1/orders/gtt-place"),
+        (Method::POST, "/api/v1/orders/basket"),
+        (Method::POST, "/api/v1/orders/multi"),
+        (Method::POST, "/api/v1/orders/smart-route/j1/cancel"),
+        (Method::DELETE, "/api/v1/orders/bracket/b1"),
+        (Method::POST, "/api/v1/orders/Upstox/place"),
+        (Method::POST, "/api/v1/orders/upstox/exit"),
+        (Method::GET, "/v1/auth/mode"),
+        (Method::POST, "/v1/auth/login"),
+        (Method::POST, "/api/v1/positions"),
+    ];
+    for (method, path) in &left {
+        assert!(!Engine::routes(method, path), "{method} {path}");
+    }
+}

@@ -16,9 +16,11 @@ base64 = "0.23.1"
 bytes = "1.12.2"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 flinttrade-core = { workspace = true }
+flinttrade-engine = { workspace = true }
 flinttrade-feed = { workspace = true }
 # The remote-access gateway, off unless --remote-listen is given.
 flinttrade-remote = { path = "../remote" }
+flinttrade-store = { workspace = true }
 flinttrade-view = { workspace = true }
 getrandom = { version = "0.4.4", features = ["std"] }
 http = "1.6.0"
@@ -27,6 +29,8 @@ httpdate = "1.0.3"
 hyper = { version = "1.13.1", features = ["server", "client", "http1"] }
 hyper-util = { version = "0.1.22", features = ["tokio", "client-legacy", "http1"] }
 regex = "1.13.2"
+# Read-only reads of the account files a session is checked against.
+rusqlite = { version = "=0.44.0", features = ["bundled"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 time = { workspace = true }
@@ -37,4 +41,6 @@ upstox-rust = { workspace = true }
 rustix = { version = "1.1.6", default-features = false, features = ["std", "process"] }
 
 [dev-dependencies]
+hmac = "=0.13.0"
+sha2 = "=0.11.3"
 tempfile = "3.27.0"

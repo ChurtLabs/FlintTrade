@@ -15,8 +15,13 @@
 //! over a private link ([`link`]) and never passed on, streamed to the desk
 //! as FlintTrade's common price model. The public proxy refuses the private
 //! link's route and drops its header from every request it passes on.
+//!
+//! Behind a switch that is off by default it also serves the engine's Rust
+//! order routes ([`engine`]); with it off every order request still goes
+//! to Flask.
 
 pub mod child;
+pub mod engine;
 pub mod link;
 pub mod prices;
 pub mod proxy;
@@ -35,6 +40,7 @@ use hyper_util::rt::TokioIo;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
+use crate::engine::EngineRoutes;
 use crate::link::{LINK_HEADER, is_private_path};
 use crate::prices::PriceService;
 use crate::proxy::{Body, Upstream};
@@ -46,6 +52,7 @@ pub struct Host {
     terminal: Option<Arc<Terminal>>,
     upstream: Upstream,
     prices: Option<Arc<PriceService>>,
+    engine: Option<Arc<EngineRoutes>>,
 }
 
 impl Host {
@@ -55,7 +62,21 @@ impl Host {
             terminal: terminal.map(Arc::new),
             upstream: Upstream::new(upstream),
             prices: None,
+            engine: None,
         }
+    }
+
+    /// Serves the engine's Rust order routes from `engine` too.
+    #[must_use]
+    pub fn with_engine(mut self, engine: EngineRoutes) -> Self {
+        self.engine = Some(Arc::new(engine));
+        self
+    }
+
+    /// The upstream Flask client, to hand on what the engine does not answer.
+    #[must_use]
+    pub fn upstream(&self) -> Upstream {
+        self.upstream.clone()
     }
 
     /// Serves the live price routes from `prices` too.
@@ -65,13 +86,28 @@ impl Host {
         self
     }
 
-    /// Answers one request.
-    pub async fn handle(&self, mut request: Request<Incoming>) -> Response<Body> {
+    /// Answers one request from a loopback client.
+    pub async fn handle(&self, request: Request<Incoming>) -> Response<Body> {
+        self.handle_from(request, SocketAddr::from(([127, 0, 0, 1], 0)))
+            .await
+    }
+
+    /// Answers one request from the client at `peer`.
+    pub async fn handle_from(
+        &self,
+        mut request: Request<Incoming>,
+        peer: SocketAddr,
+    ) -> Response<Body> {
         // Flask's private link is the host's own: never from a client.
         if is_private_path(request.uri().path()) {
             return proxy::json_error(http::StatusCode::NOT_FOUND, "Not found");
         }
         request.headers_mut().remove(LINK_HEADER);
+        if let Some(engine) = &self.engine
+            && EngineRoutes::serves(request.method(), request.uri().path())
+        {
+            return engine.handle(request, peer).await;
+        }
         if let Some(prices) = &self.prices
             && PriceService::serves(request.uri().path())
         {
@@ -100,7 +136,7 @@ impl Host {
                 accepted = listener.accept() => accepted,
                 _ = shutdown.changed() => return,
             };
-            let Ok((stream, _)) = accepted else {
+            let Ok((stream, peer)) = accepted else {
                 continue;
             };
             let _ = stream.set_nodelay(true);
@@ -108,7 +144,7 @@ impl Host {
             tokio::spawn(async move {
                 let service = service_fn(move |request| {
                     let host = host.clone();
-                    async move { Ok::<_, Infallible>(host.handle(request).await) }
+                    async move { Ok::<_, Infallible>(host.handle_from(request, peer).await) }
                 });
                 let _ = hyper::server::conn::http1::Builder::new()
                     .serve_connection(TokioIo::new(stream), service)

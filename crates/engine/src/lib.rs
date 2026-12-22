@@ -1,11 +1,12 @@
 //! `flinttrade-engine`: the engine's order, mode, kill-switch and Practice
 //! routes in Rust.
 //!
-//! The Python engine still serves every one of these routes; nothing here
-//! takes traffic yet, and the host does not route to it. Each route answers
-//! one [`Request`] with one [`Response`] and no socket, so the rules can be
-//! tested route by route and the host can serve them later the way it
-//! serves its price service.
+//! The Python engine still serves every one of these routes by default. The
+//! Rust host serves them from here only behind a switch that is off by
+//! default (`FLINTTRADE_RUST_ORDER_ROUTES`), with the services in [`jwt`]
+//! and [`market`] and its own tick feed, emergency hand-off and audit bound.
+//! Each route answers one [`Request`] with one [`Response`] and no socket,
+//! so the rules can be tested route by route.
 //!
 //! What each route does, in order, is the Python route's order, and where a
 //! step differs it is stricter (see `docs/ORDER_SAFETY_RUST.md`):
@@ -121,6 +122,22 @@ pub trait TickFeed: Send + Sync {
     /// (`NFO:50110`); `false` when that cannot be done, and the resting
     /// order is then cancelled.
     fn subscribe(&self, exchange: &str, symbol: &str, instrument: Option<&str>) -> bool;
+}
+
+impl<T: Market + ?Sized> Market for std::sync::Arc<T> {
+    fn session_open(&self, exchange: &str, symbol: &str, at: IstDateTime) -> bool {
+        (**self).session_open(exchange, symbol, at)
+    }
+
+    fn trading_day(&self, exchange: &str, on: Date) -> Option<bool> {
+        (**self).trading_day(exchange, on)
+    }
+}
+
+impl<T: TickFeed + ?Sized> TickFeed for std::sync::Arc<T> {
+    fn subscribe(&self, exchange: &str, symbol: &str, instrument: Option<&str>) -> bool {
+        (**self).subscribe(exchange, symbol, instrument)
+    }
 }
 
 /// No feed bound: no resting order can fill, so none is left resting.
@@ -240,6 +257,40 @@ impl Engine {
             mode_switch::MODE_PATH | mode_switch::LIVE_PATH | kill::KILL_SWITCH_PATH
         ) || path == orders::EXIT_ALL_PATH
             || path.starts_with(orders::ORDERS_PREFIX)
+    }
+
+    /// Whether this engine answers `method` on `path` itself, rather than
+    /// with 404 or 405: the routes a host hands it. Every other order path
+    /// (GTT, the forever and super orders, triggers, baskets, the reads)
+    /// is not ported and stays with the Python engine.
+    #[must_use]
+    pub fn routes(method: &Method, path: &str) -> bool {
+        if path == kill::KILL_SWITCH_PATH {
+            return *method == Method::POST || *method == Method::DELETE;
+        }
+        if *method != Method::POST {
+            return false;
+        }
+        if matches!(
+            path,
+            mode_switch::MODE_PATH | mode_switch::LIVE_PATH | orders::EXIT_ALL_PATH
+        ) {
+            return true;
+        }
+        let Some(rest) = path.strip_prefix(orders::ORDERS_PREFIX) else {
+            return false;
+        };
+        match rest {
+            "place" | "modify" | "cancel" | "cancel-all" | "bracket" | "smart-route"
+            | "options-strategy" => true,
+            _ => rest.split_once('/').is_some_and(|(broker, action)| {
+                !broker.is_empty()
+                    && broker
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+                    && matches!(action, "place" | "modify" | "cancel")
+            }),
+        }
     }
 
     /// Answers one request.

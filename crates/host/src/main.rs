@@ -14,6 +14,7 @@ use clap::Parser;
 use std::sync::Arc;
 
 use flinttrade_host::child::{Backend, ChildSpec, exit_code};
+use flinttrade_host::engine::{self, Wiring};
 use flinttrade_host::link::{FlaskLink, LinkSecret};
 use flinttrade_host::prices::hub::SystemClock;
 use flinttrade_host::prices::source::UpstoxConnector;
@@ -36,6 +37,11 @@ struct Args {
     /// Seconds to wait for the backend's first answer.
     #[arg(long, default_value_t = 300)]
     ready_timeout: u64,
+    /// Serve the engine's Rust order routes here instead of Flask's. Off by
+    /// default: Flask keeps every order route until the cutover. Live stays
+    /// locked either way.
+    #[arg(long, env = "FLINTTRADE_RUST_ORDER_ROUTES", default_value_t = false)]
+    rust_order_routes: bool,
     /// Seconds the backend gets to stop before it is ended.
     #[arg(long, default_value_t = 30)]
     stop_grace: u64,
@@ -114,7 +120,18 @@ async fn run(args: Args) -> Result<u8> {
         Arc::new(SystemClock),
         ServiceConfig::default(),
     );
-    let host = Host::new(terminal, backend.addr()).with_prices(prices);
+    let mut host = Host::new(terminal, backend.addr()).with_prices(Arc::clone(&prices));
+    if args.rust_order_routes {
+        let workspace = flinttrade_store::Workspace::resolve()?;
+        let wiring = Wiring {
+            workspace: workspace.root().to_path_buf(),
+            flask: backend.addr(),
+            prices,
+        };
+        let routes = engine::start(&wiring, host.upstream())?;
+        host = host.with_engine(routes);
+        println!("FLINTTRADE_HOST_RUST_ORDER_ROUTES on");
+    }
     let server = tokio::spawn(host.serve(listener, receiver.clone()));
     let mut gateways = Vec::new();
     if let Some(dir) = remote_dir {
