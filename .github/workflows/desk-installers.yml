@@ -174,10 +174,8 @@ jobs:
           rustup show active-toolchain || rustup toolchain install
           rustup target add "$TARGET"
 
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: apps/desk
-          key: installers-${{ matrix.target }}
+      # No build cache here: release installers build from a clean tree, and a
+      # run on a tag must never write a cache that main's builds would read.
 
       - name: Install cargo-packager ${{ env.CARGO_PACKAGER_VERSION }}
         run: cargo install cargo-packager --version "$CARGO_PACKAGER_VERSION" --locked

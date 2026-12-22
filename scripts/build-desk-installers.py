@@ -53,11 +53,26 @@ ARTEFACT_PREFIX = "FlintTrade-Desk"
 # cargo-packager, pinned exactly. The workflow installs this version.
 PACKAGER_VERSION = "0.11.8"
 
-_SEMVER = re.compile(
-    r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
-    r"(-((0|[1-9]\d*)|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)"
-    r"(\.((0|[1-9]\d*)|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*)?$"
-)
+# SemVer 2.0 without build metadata, checked piece by piece so no pattern can
+# backtrack: X.Y.Z, then optional dot-separated pre-release identifiers.
+_SEMVER_CORE = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+_SEMVER_NUMERIC_ID = re.compile(r"0|[1-9][0-9]*")
+_SEMVER_ALNUM_ID = re.compile(r"[0-9A-Za-z-]+")
+
+
+def _is_semver(text: str) -> bool:
+    core, dash, prerelease = text.partition("-")
+    if _SEMVER_CORE.fullmatch(core) is None:
+        return False
+    if not dash:
+        return True
+    for identifier in prerelease.split("."):
+        if identifier.isdigit():
+            if _SEMVER_NUMERIC_ID.fullmatch(identifier) is None:
+                return False
+        elif _SEMVER_ALNUM_ID.fullmatch(identifier) is None:
+            return False
+    return True
 
 # cargo-packager format -> (file suffix it makes, canonical suffix).
 FORMATS: dict[str, tuple[str, str]] = {
@@ -73,7 +88,7 @@ DEFAULT_FORMATS = {"linux": ["deb", "appimage"], "windows": ["nsis"], "macos": [
 def release_version(version_file: Path = VERSION_FILE) -> str:
     """The release version without its ``v``, read from VERSION."""
     tag = version_file.read_text(encoding="utf-8").strip()
-    if not tag.startswith("v") or not _SEMVER.match(tag[1:]):
+    if not tag.startswith("v") or not _is_semver(tag[1:]):
         raise ValueError(f"VERSION holds {tag!r}, not vX.Y.Z")
     return tag[1:]
 
