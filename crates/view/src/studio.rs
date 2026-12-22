@@ -207,6 +207,26 @@ pub struct StudioReading {
     pub disk_gb: Option<(f64, f64)>,
     /// The cards Studio can use.
     pub gpus: Vec<GpuLine>,
+    /// The settings that bear on the decision model and back-tests; `None`
+    /// when Studio would not say (a managed account, an older Studio).
+    pub settings: Option<SettingsReading>,
+}
+
+/// Studio's own settings that bear on the decision model and on back-tests,
+/// as read with the full key. The desk changes none of them: they are
+/// changed in Unsloth Studio's own Settings.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SettingsReading {
+    /// How many models may stay loaded: `off`, `fit` or `always`.
+    pub multi_model: Option<String>,
+    /// The share of graphics memory models may use, 0 to 1.
+    pub vram_share: Option<f64>,
+    /// Seconds after which an idle chat model is unloaded; 0 is never.
+    pub idle_unload_seconds: Option<u64>,
+    /// Whether Studio loads the model a request names.
+    pub loads_by_request: Option<bool>,
+    /// Whether Studio puts today's date into chat prompts.
+    pub date_in_chats: Option<bool>,
 }
 
 /// Everything the Connection tab shows.
@@ -368,6 +388,56 @@ pub fn reading_lines(reading: &StudioReading) -> Vec<Line> {
             &w::gpu(gpu.used_gb, gpu.total_gb, gpu.busy_pct, gpu.temperature_c),
         ));
     }
+    if let Some(settings) = &reading.settings {
+        lines.extend(settings_lines(settings));
+    }
+    lines
+}
+
+/// The lines for Studio's own settings that bear on the decision model:
+/// how models are kept, idle unloading, and the date in chat prompts. Idle
+/// unloading and loading by request can drop the decision model, so they
+/// are a warning; the date in prompts is one for back-tests through chat.
+#[must_use]
+pub fn settings_lines(settings: &SettingsReading) -> Vec<Line> {
+    let mut lines = Vec::new();
+    if settings.multi_model.is_some() || settings.vram_share.is_some() {
+        lines.push(with_detail(
+            line(
+                w::MODELS_KEPT,
+                w::models_kept(settings.multi_model.as_deref(), settings.vram_share),
+                Tone::Plain,
+            ),
+            w::SETTINGS_IN_STUDIO,
+        ));
+    }
+    if settings.idle_unload_seconds.is_some() || settings.loads_by_request.is_some() {
+        let idle = settings.idle_unload_seconds.unwrap_or(0);
+        let by_request = settings.loads_by_request.unwrap_or(false);
+        let tone = if idle > 0 || by_request {
+            Tone::Warn
+        } else {
+            Tone::Good
+        };
+        lines.push(with_detail(
+            line(w::UNLOADING, w::unloading(idle, by_request), tone),
+            if tone == Tone::Warn {
+                w::UNLOADING_WARN
+            } else {
+                w::SETTINGS_IN_STUDIO
+            },
+        ));
+    }
+    if let Some(on) = settings.date_in_chats {
+        lines.push(if on {
+            with_detail(
+                line(w::DATE_IN_CHATS, w::ON, Tone::Warn),
+                w::DATE_IN_CHATS_ON,
+            )
+        } else {
+            line(w::DATE_IN_CHATS, w::OFF, Tone::Plain)
+        });
+    }
     lines
 }
 
@@ -433,7 +503,51 @@ mod tests {
                 busy_pct: Some(12.0),
                 temperature_c: Some(48.0),
             }],
+            settings: None,
         }
+    }
+
+    #[test]
+    fn studios_settings_show_after_the_cards_and_warn_where_they_can_drop_a_model() {
+        let settings = SettingsReading {
+            multi_model: Some("off".to_owned()),
+            vram_share: Some(0.97),
+            idle_unload_seconds: Some(0),
+            loads_by_request: Some(false),
+            date_in_chats: Some(true),
+        };
+        let r = StudioReading {
+            settings: Some(settings.clone()),
+            ..reading()
+        };
+        let lines = reading_lines(&r);
+        let labels: Vec<_> = lines.iter().map(|l| l.label).collect();
+        assert_eq!(
+            labels[labels.len() - 3..],
+            [w::MODELS_KEPT, w::UNLOADING, w::DATE_IN_CHATS]
+        );
+        let n = lines.len();
+        assert_eq!(lines[n - 3].value, "One at a time · 97% of graphics memory");
+        assert_eq!(lines[n - 2].tone, Tone::Good);
+        assert_eq!(lines[n - 2].value, "Never");
+        assert_eq!(lines[n - 1].tone, Tone::Warn);
+        let idle = settings_lines(&SettingsReading {
+            idle_unload_seconds: Some(600),
+            loads_by_request: Some(true),
+            ..settings.clone()
+        });
+        assert_eq!(idle[1].tone, Tone::Warn);
+        assert_eq!(
+            idle[1].value,
+            "After 10 min idle · loads the model a request names"
+        );
+        assert_eq!(idle[1].detail.as_deref(), Some(w::UNLOADING_WARN));
+        assert!(settings_lines(&SettingsReading::default()).is_empty());
+        let off = settings_lines(&SettingsReading {
+            date_in_chats: Some(false),
+            ..SettingsReading::default()
+        });
+        assert_eq!(off[0].value, w::OFF);
     }
 
     #[test]

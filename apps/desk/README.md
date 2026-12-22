@@ -533,8 +533,13 @@ The status line says **Not connected**, **Connecting**, **Connected**,
 or the example's placeholder included) or **Unsloth Studio not reachable**.
 While connected the tab shows Unsloth Studio's release against the one the
 desk was written for (v0.1.940-beta, 2026.12.14), its health, the computer
-(cores, memory, disk) and each graphics card (memory in use, how busy, how
-warm); **Read again** reads them anew. **Disconnect** drops the key from
+(cores, memory, disk), each graphics card (memory in use, how busy, how
+warm), and three of Unsloth Studio's own settings that bear on the decision
+model: how many models it keeps and its share of graphics memory, whether it
+unloads idle models or loads the model a request names (a warning: either
+can drop the decision model), and whether it puts today's date into chat
+prompts. The desk only reads these; change them in Unsloth Studio's own
+Settings. **Read again** reads them anew. **Disconnect** drops the key from
 memory. **Open Unsloth Studio in browser** opens Unsloth Studio's own interface
 while connected.
 

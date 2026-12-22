@@ -18,8 +18,9 @@ make keys. Those parts and their tests were removed.
 A window of its own, like the Journal and Automation, opened from the View
 menu, the profile menu or Ctrl+Shift+U (Cmd+Shift+U on a Mac); Escape closes
 it. It has seven tabs, **Connection**, **Assistant**, **Models**, **Train**,
-**Decision model**, **Documents** and **Media**. The
-Datasets tab comes in a later step of Phase 8. Evaluation is a window of its
+**Decision model**, **Documents** and **Media**. Datasets
+have no tab of their own: they live in the **Train** tab (see
+[Train](#train)). Evaluation is a window of its
 own, not an Unsloth Studio tab, because it reads the engine and the Unsloth Studio window
 reaches no engine route; see [Evaluation](#evaluation). Settings is
 unchanged. The React terminal's AI chat (the AI Advisor widget) is frozen by
@@ -44,8 +45,8 @@ The Connection tab has two boxes, four buttons and a few lines.
   same answer is the reading of the computer, and `GET /api/health` with the
   key then gives Unsloth Studio's release and whether it is ready. Each
   request is sent once.
-- **Read again** reads `/api/system` and `/api/health` anew, while
-  connected. A key Unsloth Studio now refuses is dropped.
+- **Read again** reads `/api/system`, `/api/health` and the four settings
+  below anew, while connected. A key Unsloth Studio now refuses is dropped.
 - **Disconnect** drops the key from memory. The Assistant and Train tabs
   then say the desk is not connected.
 - **Open Unsloth Studio in browser** opens Unsloth Studio's own interface at the address,
@@ -76,24 +77,41 @@ While connected, it also shows what it read:
 - **Graphics card**, one line for each card Studio can use: its memory in
   use of the total, how busy and how warm. A figure Studio could not read
   says unknown, never zero.
+- Three lines from Unsloth Studio's own settings that bear on the decision
+  model and on back-tests, read with the key after the health
+  (`GET /api/settings/multi-model`, `/vram-budget`, `/openai-auto-switch`
+  and `/current-date-prompt`). **Models kept**: one at a time or several,
+  and the share of graphics memory models may use. **Unloading**: never, or
+  after how long idle, and whether Studio loads the model a request names;
+  either can drop the decision model by itself, so the line is a warning
+  that says to turn it off in Studio's Settings outside market hours.
+  **Date in chats**: when on, Studio puts today's date into chat prompts,
+  which a back-test through chat must not see. A setting Studio refuses to
+  the key (a managed account, which has no owner's settings) is left out.
+  The desk changes none of them; Unsloth Studio's own Settings does.
 
 ### What the client covers
 
 `crates/studio/routes.json` lists every route of Unsloth Studio's backend at
 the pinned commit (944), from its source. Each route is built by the client
-(541 so far), or has a reason: it needs Unsloth's own window (113 routes
-refuse keys), Unsloth's desktop app only, AMD NPU only, the user's password,
-it signs the user out of Studio everywhere, its proof can be checked only
-with Studio's own files, it is Unsloth's MCP server, Studio always refuses it
+(712), or has a reason: it needs Unsloth's own window (113 routes refuse
+keys), Unsloth's desktop app only, AMD NPU only, the user's password, it
+signs the user out of Studio everywhere, its proof can be checked only with
+Studio's own files, it is Unsloth's MCP server, Studio always refuses it
 (the four ModelScope writes, and pausing or resuming a fine-tuning job), it
 needs a folder grant signed by Unsloth's desktop app, it deletes every saved
-chat whatever ids are sent (`DELETE /api/chat`), or it is an alias: the same
-handler under a trailing slash, under the other of Studio's two inference
-mounts (`/api/inference` and `/v1` share every handler, so the client builds
-one of each pair), or the old GET form of a stream that is now a POST. 218
-routes have a reason or are aliases. The rest (185) are planned for the last
-coverage PR (7). A test fails when a route has neither,
-or when the client builds a route the list does not hold.
+chat whatever ids are sent (`DELETE /api/chat`), it is a file or page for
+the browser that only Studio's own pages or a sign-in provider open, it is
+for a 3D editor's plugin paired from Unsloth's window, or it stops Studio for
+every app and account (`POST /api/shutdown`, the decision model included);
+or it is an alias: the same handler under a trailing slash, under the other
+of Studio's two inference mounts (`/api/inference` and `/v1` share every
+handler, so the client builds one of each pair), or the old GET form of a
+stream that is now a POST. 158 routes have a reason and 74 are aliases;
+nothing is planned. A test fails when a route has neither, when any entry is
+still planned, or when the client builds a route the list does not hold.
+`routes.json` names the OpenAPI description's path by the variable the
+source uses (`{app.openapi_url}`), with `served_at` giving `/openapi.json`.
 
 The models and chat routes (the third coverage PR) are in four modules of
 `flinttrade_studio`:
@@ -203,6 +221,46 @@ swap a model on the graphics card (image and video loads and generation,
 LoRA training, audio runs and speech, restyle, the races, masks and the
 prompt enhancer). The speech engines run beside the chat model, and
 `TranscribeOptions::dictation` holds the speech model on the processor.
+
+The rest of the routes (the seventh coverage PR) are in four more:
+
+| Module | What it builds |
+| --- | --- |
+| `settings` | Studio's own settings: models kept and the graphics memory share, keeping models in RAM, idle unloading and loading by request, each model's load settings, sampling defaults, API model aliases, the model cache folder, download transport and speed, upload, first-token and tool-result limits, the warm-up and the helper model, developer switches, the document search embedder and the speech device, preview sharing, the date in chat prompts, interface preferences, the translation history, the tool sandbox's state, and the image LoRA training presets |
+| `tools` | the MCP servers Studio's chats call (list, add, change, delete, check, refresh, cached tools, sign-in progress and finishing one by its pasted address, MCP app widgets), and importing chats, instructions and MCP servers from other AI apps or another Unsloth |
+| `providers` | Studio's saved connections to outside AI providers, the provider types it knows, the models.dev catalogue and prices, and model lists and checks for providers that take no key |
+| `misc` | scheduled tasks (read only), usage statistics and their CSV, the sandbox check, the preview links of fine-tuned runs, characters, assistants and personas, computer use, the built-in browser panel, and Studio's web app (the address **Open Unsloth Studio in browser** opens), API pages and API description |
+
+Every one of them goes with the engine's role, except Studio's web app, its
+two API pages and `/openapi.json`, which take no key. Settings that only
+Studio's window may change (keyless, LAN and remote access, CORS, the
+Hugging Face token, the notes every chat reads, the global system prompt,
+the hub address) are refused to keys and are not built; the client never
+sends the global system prompt or extra llama.cpp arguments.
+`settings::needs_the_market_lock` names the changes that can unload, move or
+swap a model Studio holds: models kept, the graphics memory share, keeping
+models in RAM, idle unloading, a model's load settings, the embedder and its
+device, the speech device and moving the model cache. The desk sends them
+only when the decision model's market-hours lock allows, as it does a
+decision model switch.
+
+A saved MCP server's headers carry bearer tokens: every header value, every
+server address's query, a sign-in callback and a preview link's key are
+types that never print and are overwritten when dropped, and nothing in the
+crate stores one. FlintTrade never adds an MCP server that runs a local
+command (Studio refuses a key one anyway), never imports an `mcpServers`
+entry with `command`, `args`, `env` or a `${...}` value, and never approves
+an MCP app widget's tool call ahead of the user. It sends no provider key:
+its provider requests have no field for one, a saved connection's id or
+extra headers. Computer use is only narrowed (turn off, block an app, take
+an app off the always-allowed list, stop running actions); turning it on,
+allowing or unblocking an app, resuming and the system's grants are left to
+Studio's window. The browser panel fetches through Studio's network, so the
+client sends it only public `http(s)` addresses: never this computer, the
+private network or Tailscale (where Studio and FlintTrade's engine run),
+and never a broker, an exchange, a depository or the market regulator
+(`misc::may_fetch`). `GET /api/inference/media/catalog`, built with the
+models routes, is read as `images::MediaCatalog`.
 
 Unsloth Studio answers errors in three bodies, by path: FastAPI's `detail`
 outside `/v1` and on `/v1/systemone`, OpenAI's `error` envelope on the other
