@@ -12,6 +12,8 @@ your own hostnames.
 
 ## What goes here
 
+No configuration files ship here yet. This is what the directory is for:
+
 - **fail2ban** — example jail configs for SSH and the exposed HTTP / WebSocket
   ports
 - **firewall** — example rules (UFW, nftables, or your platform's equivalent)

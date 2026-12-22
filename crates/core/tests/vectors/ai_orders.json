@@ -1,0 +1,290 @@
+{
+ "source": "flinttrade_ai.autonomous_agent, flinttrade_ai.mcp_bridge, flinttrade_core.agent_routes",
+ "agent": {
+  "actor_type": "agent",
+  "actor_id": "autonomous-trader",
+  "intent_source": null,
+  "mode": "live",
+  "flag": "ai.autonomous_agent.enabled",
+  "flag_default": false,
+  "order": {
+   "strategy": "AutonomousAgent",
+   "pricetype": "MARKET",
+   "product": "MIS",
+   "exchange": "NSE",
+   "quantity": "1"
+  },
+  "config_defaults": {
+   "symbols": [],
+   "exchange": "NSE",
+   "product": "MIS",
+   "max_position_size": 1,
+   "daily_stop_loss": "-10000.0",
+   "max_trades_per_symbol": 5
+  }
+ },
+ "tools": {
+  "read": [
+   "get_positions",
+   "get_quotes",
+   "get_option_chain",
+   "get_greeks",
+   "run_backtest",
+   "get_screener_data"
+  ],
+  "order_tool_asked": {
+   "tool": "place_order",
+   "success": false,
+   "reason": "tool_unavailable",
+   "order_outcome": "rejected"
+  },
+  "registration_refused": {
+   "place_order": "Order-capable or unknown tools are unavailable",
+   "modify_order": "Order-capable or unknown tools are unavailable",
+   "cancel_order": "Order-capable or unknown tools are unavailable",
+   "get_orders": "Order-capable or unknown tools are unavailable"
+  }
+ },
+ "assess": [
+  {
+   "daily_stop_loss": "-10000.0",
+   "max_trades_per_symbol": 5,
+   "max_position_size": 1,
+   "daily_pnl": "0.0",
+   "trade_count": 0,
+   "allowed": true,
+   "reason": "",
+   "position_qty": 1
+  },
+  {
+   "daily_stop_loss": "-10000.0",
+   "max_trades_per_symbol": 5,
+   "max_position_size": 1,
+   "daily_pnl": "500.0",
+   "trade_count": 0,
+   "allowed": true,
+   "reason": "",
+   "position_qty": 1
+  },
+  {
+   "daily_stop_loss": "-10000.0",
+   "max_trades_per_symbol": 5,
+   "max_position_size": 1,
+   "daily_pnl": "-9999.99",
+   "trade_count": 0,
+   "allowed": true,
+   "reason": "",
+   "position_qty": 1
+  },
+  {
+   "daily_stop_loss": "-10000.0",
+   "max_trades_per_symbol": 5,
+   "max_position_size": 1,
+   "daily_pnl": "-10000.0",
+   "trade_count": 0,
+   "allowed": false,
+   "reason": "Daily P&L -10000 breached limit",
+   "position_qty": 1
+  },
+  {
+   "daily_stop_loss": "-10000.0",
+   "max_trades_per_symbol": 5,
+   "max_position_size": 1,
+   "daily_pnl": "-10000.01",
+   "trade_count": 0,
+   "allowed": false,
+   "reason": "Daily P&L -10000 breached limit",
+   "position_qty": 1
+  },
+  {
+   "daily_stop_loss": "-10000.0",
+   "max_trades_per_symbol": 5,
+   "max_position_size": 1,
+   "daily_pnl": "-50000.0",
+   "trade_count": 0,
+   "allowed": false,
+   "reason": "Daily P&L -50000 breached limit",
+   "position_qty": 1
+  },
+  {
+   "daily_stop_loss": "-2500.0",
+   "max_trades_per_symbol": 5,
+   "max_position_size": 1,
+   "daily_pnl": "0.0",
+   "trade_count": 0,
+   "allowed": true,
+   "reason": "",
+   "position_qty": 1
+  },
+  {
+   "daily_stop_loss": "-2500.0",
+   "max_trades_per_symbol": 5,
+   "max_position_size": 1,
+   "daily_pnl": "500.0",
+   "trade_count": 0,
+   "allowed": true,
+   "reason": "",
+   "position_qty": 1
+  },
+  {
+   "daily_stop_loss": "-2500.0",
+   "max_trades_per_symbol": 5,
+   "max_position_size": 1,
+   "daily_pnl": "-2499.99",
+   "trade_count": 0,
+   "allowed": true,
+   "reason": "",
+   "position_qty": 1
+  },
+  {
+   "daily_stop_loss": "-2500.0",
+   "max_trades_per_symbol": 5,
+   "max_position_size": 1,
+   "daily_pnl": "-2500.0",
+   "trade_count": 0,
+   "allowed": false,
+   "reason": "Daily P&L -2500 breached limit",
+   "position_qty": 1
+  },
+  {
+   "daily_stop_loss": "-2500.0",
+   "max_trades_per_symbol": 5,
+   "max_position_size": 1,
+   "daily_pnl": "-2500.01",
+   "trade_count": 0,
+   "allowed": false,
+   "reason": "Daily P&L -2500 breached limit",
+   "position_qty": 1
+  },
+  {
+   "daily_stop_loss": "-2500.0",
+   "max_trades_per_symbol": 5,
+   "max_position_size": 1,
+   "daily_pnl": "-50000.0",
+   "trade_count": 0,
+   "allowed": false,
+   "reason": "Daily P&L -50000 breached limit",
+   "position_qty": 1
+  },
+  {
+   "daily_stop_loss": "-10000.0",
+   "max_trades_per_symbol": 1,
+   "max_position_size": 1,
+   "daily_pnl": "0.0",
+   "trade_count": 0,
+   "allowed": true,
+   "reason": "",
+   "position_qty": 1
+  },
+  {
+   "daily_stop_loss": "-10000.0",
+   "max_trades_per_symbol": 1,
+   "max_position_size": 1,
+   "daily_pnl": "0.0",
+   "trade_count": 1,
+   "allowed": false,
+   "reason": "Max trades (1) reached for RELIANCE",
+   "position_qty": 1
+  },
+  {
+   "daily_stop_loss": "-10000.0",
+   "max_trades_per_symbol": 1,
+   "max_position_size": 1,
+   "daily_pnl": "0.0",
+   "trade_count": 2,
+   "allowed": false,
+   "reason": "Max trades (1) reached for RELIANCE",
+   "position_qty": 1
+  },
+  {
+   "daily_stop_loss": "-10000.0",
+   "max_trades_per_symbol": 5,
+   "max_position_size": 1,
+   "daily_pnl": "0.0",
+   "trade_count": 0,
+   "allowed": true,
+   "reason": "",
+   "position_qty": 1
+  },
+  {
+   "daily_stop_loss": "-10000.0",
+   "max_trades_per_symbol": 5,
+   "max_position_size": 1,
+   "daily_pnl": "0.0",
+   "trade_count": 1,
+   "allowed": true,
+   "reason": "",
+   "position_qty": 1
+  },
+  {
+   "daily_stop_loss": "-10000.0",
+   "max_trades_per_symbol": 5,
+   "max_position_size": 1,
+   "daily_pnl": "0.0",
+   "trade_count": 2,
+   "allowed": true,
+   "reason": "",
+   "position_qty": 1
+  },
+  {
+   "daily_stop_loss": "-10000.0",
+   "max_trades_per_symbol": 5,
+   "max_position_size": 1,
+   "daily_pnl": "0.0",
+   "trade_count": 3,
+   "allowed": true,
+   "reason": "",
+   "position_qty": 1
+  },
+  {
+   "daily_stop_loss": "-10000.0",
+   "max_trades_per_symbol": 5,
+   "max_position_size": 1,
+   "daily_pnl": "0.0",
+   "trade_count": 4,
+   "allowed": true,
+   "reason": "",
+   "position_qty": 1
+  },
+  {
+   "daily_stop_loss": "-10000.0",
+   "max_trades_per_symbol": 5,
+   "max_position_size": 1,
+   "daily_pnl": "0.0",
+   "trade_count": 5,
+   "allowed": false,
+   "reason": "Max trades (5) reached for RELIANCE",
+   "position_qty": 1
+  },
+  {
+   "daily_stop_loss": "-10000.0",
+   "max_trades_per_symbol": 5,
+   "max_position_size": 1,
+   "daily_pnl": "0.0",
+   "trade_count": 6,
+   "allowed": false,
+   "reason": "Max trades (5) reached for RELIANCE",
+   "position_qty": 1
+  },
+  {
+   "daily_stop_loss": "-10000.0",
+   "max_trades_per_symbol": 5,
+   "max_position_size": 1,
+   "daily_pnl": "0.0",
+   "trade_count": 0,
+   "allowed": true,
+   "reason": "",
+   "position_qty": 1
+  },
+  {
+   "daily_stop_loss": "-10000.0",
+   "max_trades_per_symbol": 5,
+   "max_position_size": 3,
+   "daily_pnl": "0.0",
+   "trade_count": 0,
+   "allowed": true,
+   "reason": "",
+   "position_qty": 3
+  }
+ ]
+}

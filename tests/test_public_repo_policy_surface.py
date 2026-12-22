@@ -95,7 +95,7 @@ def test_api_reference_documents_broker_mcp_as_metadata_only() -> None:
 
 
 def test_api_reference_documents_native_broker_surface_boundaries() -> None:
-    """Native broker routes must document the 503/409 freeze, not a live session."""
+    """Native broker routes must say which writes and reads work, and which stay 503/409."""
     api_doc = _read(ROOT / "docs/API.md")
 
     assert "Native broker connect and reads (`/api/v1/native/*`)" in api_doc
@@ -111,7 +111,8 @@ def test_api_reference_documents_native_broker_surface_boundaries() -> None:
     assert "return `409` with zero provider calls" in api_doc
     assert "broker_account_cutover_unavailable" in api_doc
     assert "connected, non-read-only native session" in api_doc
-    assert "They are not a working operator path" in api_doc
+    assert "remove work for Dhan and Kotak Neo" in api_doc
+    assert "They are not a working operator path" not in api_doc
     assert "require a live native session" not in api_doc
 
 
@@ -143,7 +144,7 @@ def test_chat_live_read_behaviour_is_stated_in_product_language() -> None:
 
 
 def test_operator_docs_state_native_broker_http_freeze() -> None:
-    """Operator docs must state the 503/409 responses, not a working native path."""
+    """Operator docs must state the 503/409 responses that remain, not a full native path."""
     guide = _read(ROOT / "docs/USER_GUIDE.md")
     changelog = _read(ROOT / "CHANGELOG.md")
     roadmap = _read(ROOT / "ROADMAP.md")

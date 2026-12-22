@@ -1,6 +1,6 @@
 # About version inventory
 
-Settings → About displays a small, provenance-labelled inventory of the primary
+Settings → About in the React terminal displays a small, provenance-labelled inventory of the primary
 stack. It is an observation aid, not a dependency audit, broker attestation or
 model qualification.
 
@@ -16,8 +16,9 @@ model qualification.
   older shells show unavailable metadata. No process or environment object is
   exposed to the renderer.
 - **Backend:** Python and SQLite are running versions. Primary Python packages,
-  including the compiled Rust/Python tick extension, report distribution
-  metadata without importing package code. Configured versions come from the
+  including the compiled Rust/Python tick extension (`flinttrade-ticks`), report
+  distribution metadata without importing package code. The other Rust
+  extension, `flinttrade-native`, is not listed yet. Configured versions come from the
   backend checkout's lockfile and may differ from the frontend build.
 - **Broker SDKs:** Dhan, Upstox, Kotak Neo and Groww show installed distribution
   versions separately from the backend's broker pins. Kotak's configured Git

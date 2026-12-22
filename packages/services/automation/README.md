@@ -1,6 +1,6 @@
 # Automation
 
-> Cron scheduler, Telegram bot with kill switch, post-market analysis pipelines.
+> Cron scheduler, scan alerts, Telegram bot with kill switch, and the post-market report. The schedule, report and scan rules are in the Rust core (flinttrade-native).
 
 **Part of [FlintTrade](https://github.com/ChurtLabs/FlintTrade):** Open-source self-hosted trading software for manual, automated, algorithmic, and AI-assisted workflows.
 
@@ -8,7 +8,9 @@
 
 ## Public surface
 
-- `src/flinttrade_automation/cron_manager.py`: workspace.json-backed scheduled jobs
+- `src/flinttrade_automation/cron_manager.py`: built-in scheduled jobs on APScheduler, Practice square-off and scan alerts included
+- `src/flinttrade_automation/post_market.py`: daily trade report after the close
+- `src/flinttrade_automation/scan_alerts.py`: scan alerts that notify and never place an order
 - `src/flinttrade_automation/telegram_bot.py`: passive notifications + emergency kill switch
 
 (See the source for the full surface.)

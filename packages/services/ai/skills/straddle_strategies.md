@@ -57,4 +57,4 @@ Alert thresholds:
 
 Orders must be emitted through FlintTrade's strategy runtime and admitted by the safety gate before BrokerRouter dispatch. Select an explicit native broker account; unsupported order varieties must be refused.
 
-Always use `MIS` product for intraday straddles — auto-squared off by the native broker adapter.
+Use the `MIS` product for intraday straddles. The broker squares it off at its own cutoff; Practice closes open MIS positions at 15:15 IST by default.

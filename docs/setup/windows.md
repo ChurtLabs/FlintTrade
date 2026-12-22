@@ -19,11 +19,17 @@ Bash, no make. Two Windows notes that apply to every command on this page:
 - Windows PowerShell 5.1 has **no `&&` operator**. Put each command on its own
   line, or separate them with `;`.
 - `make` is not installed on Windows. Use the cross-platform runner instead:
-  `python scripts/ft.py <start|stop|restart|status|dev|setup|test|lint|clean|version|help|desktop-test|desktop-build|desktop-package|desktop-dev>`.
-  After an install, the shim makes the same subcommands available as
-  `flinttrade <subcommand>`. `make <target>` is the POSIX alias only.
+  `python scripts/ft.py <start|stop|restart|status|dev|setup|test|test-fast|check|lint|clean|version|help|desktop-test|desktop-build|desktop-package|desktop-dev>`.
+  After a one-line install, the launcher makes the same subcommands available as
+  `flinttrade-web <subcommand>`. `make <target>` is the POSIX alias only.
 
 ## One-line install (recommended, no prerequisites)
+
+> [!WARNING]
+> The one-line installer does not work at the moment. It stops with
+> `The verified Node install carries no Corepack JavaScript`, because the Node
+> release it pins no longer includes Corepack. Until that is fixed,
+> [run from source](install-options.md#run-from-source).
 
 The web-app installer needs nothing pre-installed: no Python, no Node, no git
 and no make. Open a normal (non-Administrator) Windows PowerShell window and

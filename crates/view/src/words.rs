@@ -4896,6 +4896,30 @@ pub mod evaluation {
         ["Walk-forward results. The engine computes them when asked and stores none."];
 }
 
+/// The adopted signal model's calls on the chart and the option chain.
+pub mod signals {
+    /// The chart's switch that shows the model's call on each bar.
+    pub const TOGGLE: &str = "Model signals";
+    /// The switch's note when the engine's models folder holds no signal
+    /// model the desk can score with.
+    pub const NO_MODEL: &str = "No adopted model";
+    /// The switch's note when the model's files are there but refused.
+    pub const REFUSED: &str = "Model refused";
+    /// The switch's note on an option's chart: the model scores the
+    /// future's bars only.
+    pub const FUTURE_ONLY: &str = "Future only";
+    /// The option chain's figure for the underlying's latest call.
+    pub const CHAIN_FIGURE: &str = "Model signal";
+    /// The chain figure while there are too few closed bars to score.
+    pub const WARMING_UP: &str = "Warming up";
+    /// A long call.
+    pub const LONG: &str = "Long";
+    /// A short call.
+    pub const SHORT: &str = "Short";
+    /// A flat call.
+    pub const FLAT: &str = "Flat";
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4991,6 +5015,40 @@ mod tests {
         }
         for &value in OptionKind::ALL {
             assert_eq!(option_kind(value), value.code());
+        }
+    }
+
+    #[test]
+    fn signal_words_are_set_and_tell_the_three_calls_apart() {
+        let all = [
+            signals::TOGGLE,
+            signals::NO_MODEL,
+            signals::REFUSED,
+            signals::FUTURE_ONLY,
+            signals::CHAIN_FIGURE,
+            signals::WARMING_UP,
+            signals::LONG,
+            signals::SHORT,
+            signals::FLAT,
+        ];
+        for word in all {
+            assert!(!word.is_empty());
+            assert_eq!(word, word.trim());
+            for american in ["color", "center", "behavior", "canceled", "gray"] {
+                assert!(!word.to_lowercase().contains(american), "{word}");
+            }
+        }
+        let calls = [signals::LONG, signals::SHORT, signals::FLAT];
+        assert!(
+            calls
+                .iter()
+                .enumerate()
+                .all(|(i, a)| !calls[i + 1..].contains(a))
+        );
+        // A call is never worded as an order side.
+        for call in calls {
+            assert_ne!(call, side(Side::Buy));
+            assert_ne!(call, side(Side::Sell));
         }
     }
 

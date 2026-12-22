@@ -1,6 +1,6 @@
 # Native
 
-> flinttrade-core, FlintTrade's Rust core, as a Python extension module so the Python backend can call it during the migration.
+> FlintTrade's Rust core, with the SQLite stores and automation rules, as a Python extension module so the Python backend can call it during the migration to Rust.
 
 **Part of [FlintTrade](https://github.com/ChurtLabs/FlintTrade):** Open-source self-hosted trading software for manual, automated, algorithmic, and AI-assisted workflows.
 
@@ -9,7 +9,7 @@
 ## Public surface
 
 - `python/flinttrade_native/__init__.py`: the Python module (flinttrade_native)
-- `../../../crates/py/src/lib.rs`: PyO3 bindings over flinttrade-core
+- `../../../crates/py/src/lib.rs`: PyO3 bindings over flinttrade-core, flinttrade-store and flinttrade-automation
 - `../../../crates/core/src/lib.rs`: flinttrade-core itself
 
 (See the source for the full surface.)
