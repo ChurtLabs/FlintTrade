@@ -214,6 +214,27 @@ made up in Studio's `target.expiry.mac` shape.
 | `video_job.json`, `video_jobs.json`, `video_job_deleted.json` | `VideoJob`, `VideoJobListResponse`, `VideoJobDeleteResponse` |
 | `restyle_status.json`, `restyle_preview.json`, `restyle_progress.json` | `availability` as a key sees it, `preview`, the runner's `progress` |
 
+## Everything else: settings
+
+The seventh coverage PR's settings fixtures (`tests/settings.rs`) were
+written from `routes/settings.py` and the helpers its answers come from
+(`core/chat_memory.py` for learned memory, `utils/coding_agents.py`). Paths
+are made up as a Windows owner's would be.
+
+| Fixture | Source at the pinned commit |
+| --- | --- |
+| `settings_training_presets.json`, `settings_saved.json`, `settings_deleted.json` | `TrainingPresetSettings`, `{"saved": true}`, `delete_custom_generation_preset`'s `{"deleted": true}` |
+| `settings_hf_cache.json`, `settings_projects_home.json`, `settings_caches.json`, `settings_llama_cpp_path.json` | `HuggingFaceCacheResponse`, `ProjectsHomeResponse`, `CacheInventoryResponse`, `LlamaCppPathResponse` |
+| `settings_multi_model.json`, `settings_upload_limit.json`, `settings_first_token_timeout.json`, `settings_tool_result_limit.json` | `MultiModelResponse`, `UploadLimitResponse`, `FirstTokenTimeoutResponse`, `ToolResultLimitResponse` |
+| `settings_ml_warmup.json`, `settings_helper_precache.json`, `settings_developer_mode.json` | `MlWarmupResponse`, `HelperPrecacheResponse`, `DeveloperModeResponse` |
+| `settings_download_transport.json`, `settings_download_speed_limit.json`, `settings_hub.json`, `settings_xet_notice.json`, `settings_igpu_notice.json` | `DownloadTransportResponse`, `DownloadSpeedLimitResponse`, `HubSettingsResponse`, `XetNoticeResponse`, `IgpuCarveoutNoticeStateResponse` |
+| `settings_chat_preferences.json`, `settings_model_memory.json`, `settings_last_local_model.json`, `settings_pinned_models.json`, `settings_vram_budget.json`, `settings_coding_agents.json` | `ChatPreferencesResponse`, `ModelMemoryResponse`, `LastLocalModelResponse`, `PinnedModelsResponse`, `VramBudgetResponse`, `CodingAgentsResponse` with `CODING_AGENTS` |
+| `settings_auto_switch.json`, `settings_model_aliases.json`, `settings_load_overrides.json`, `settings_sampling_defaults.json` | `OpenAIAutoSwitchResponse`, `ModelAliasesResponse`, `ModelOverridesResponse`, `ModelSamplingDefaultsResponse` |
+| `settings_embedding_model.json`, `settings_embedding_plan.json`, `settings_stt_device.json` | `EmbeddingModelResponse`, `EmbeddingModelResolveResponse`, `SttDeviceResponse` |
+| `settings_rotated.json`, `settings_preview_sharing.json`, `settings_managed_provider_urls.json`, `settings_current_date_prompt.json`, `settings_chat_memory.json` | `PreviewLinkRotateResponse`, `PreviewSharingResponse`, `ManagedProviderUrlsResponse`, `CurrentDatePromptResponse`, `ChatMemoryResponse` |
+| `settings_personalization.json`, `settings_client_preferences.json`, `settings_onboarding.json`, `settings_chat_background.json`, `settings_translate_history.json` | `PersonalizationResponse`, `ClientPreferencesResponse`, `OnboardingResponse`, `ChatBackgroundResponse`, `TranslateHistoryResponse` |
+| `settings_sandbox.json`, `settings_sandbox_job.json`, `settings_learned_memory.json` | `SandboxStatusResponse` on Windows without the sandbox, `SandboxSetupJob` while idle, `get_learned_memory` (`chat_memory.read` with the switches) |
+
 When the pin moves, check each fixture against the new source in the same
 change. A recording from a live Studio, started with its own installer on a
 test machine, can replace these later.

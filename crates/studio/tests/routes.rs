@@ -159,7 +159,7 @@ fn the_counts_are_what_the_report_says() {
     });
     assert_eq!(routes.len(), 944);
     assert_eq!(client, Route::ALL.len());
-    assert_eq!(client, 541);
+    assert_eq!(client, 626);
     assert_eq!(routes.len() - client - planned, 218);
-    assert_eq!(planned, 185);
+    assert_eq!(planned, 100);
 }

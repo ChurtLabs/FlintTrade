@@ -1,0 +1,16 @@
+{
+  "interfaceScale": 100,
+  "browser": null,
+  "chat": {
+    "sendShortcut": "enter",
+    "showResponseModel": true
+  },
+  "plusMenu": null,
+  "material": null,
+  "timeFormat": "24h",
+  "spellcheck": true,
+  "translate": null,
+  "globalSystemPrompt": null,
+  "saved": true,
+  "updatedAt": 1766388000000
+}

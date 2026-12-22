@@ -1,0 +1,12 @@
+{
+  "enabled": false,
+  "auto_unload_idle_seconds": 0,
+  "default_enabled": false,
+  "idle_unload_active": false,
+  "auto_unload_keep_kv": true,
+  "auto_download_model": false,
+  "auto_unload_api_only": false,
+  "media_auto_unload_idle_seconds": 0,
+  "media_idle_unload_active": false,
+  "media_auto_switch_model": false
+}

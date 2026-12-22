@@ -91,6 +91,7 @@ pub mod prompts;
 pub mod rag;
 pub mod recipes;
 pub mod research;
+pub mod settings;
 pub mod sse;
 pub mod system;
 pub mod training;

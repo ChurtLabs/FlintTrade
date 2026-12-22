@@ -1,0 +1,10 @@
+{
+  "keep_resident": false,
+  "no_ram_reserve": false,
+  "default_keep_resident": false,
+  "default_no_ram_reserve": false,
+  "mlock_active": false,
+  "mlock_applicable": false,
+  "reload_required": false,
+  "memlock_limit_bytes": null
+}

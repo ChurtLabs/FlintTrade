@@ -1,0 +1,11 @@
+{
+  "features": [
+    "hardware",
+    "text"
+  ],
+  "effective_features": [
+    "hardware",
+    "text"
+  ],
+  "disabled_by_env": false
+}

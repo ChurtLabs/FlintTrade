@@ -1,0 +1,9 @@
+{
+  "max_upload_size_mb": 500,
+  "max_upload_size_bytes": 524288000,
+  "max_upload_size_label": "500 MB",
+  "default_upload_size_mb": 500,
+  "min_upload_size_mb": 1,
+  "max_allowed_upload_size_mb": 8192,
+  "audio_input_max_bytes": null
+}

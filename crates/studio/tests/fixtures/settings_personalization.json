@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "profile": {
+    "displayName": "",
+    "nickname": "",
+    "avatarDataUrl": null,
+    "avatarShape": "circle",
+    "showGreetingSloth": true,
+    "greetingStyle": "text",
+    "greetingIcon": "sloth",
+    "greetingIconDataUrl": null,
+    "greetingText": "",
+    "greetingImageDataUrl": null
+  },
+  "appearance": {
+    "theme": "dark",
+    "palette": "standard",
+    "restorePalette": null,
+    "language": null,
+    "customization": {
+      "chatWidth": "standard",
+      "contrast": 50
+    }
+  },
+  "saved": true,
+  "customizationSaved": true,
+  "chatWidthSaved": true,
+  "sentAttachmentsSaved": false,
+  "paletteSaved": true,
+  "greetingSlothSaved": false,
+  "greetingCustomSaved": false
+}

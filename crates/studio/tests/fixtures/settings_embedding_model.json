@@ -1,0 +1,11 @@
+{
+  "embedding_model": "unsloth/embeddinggemma-300m",
+  "embedding_gguf_repo": "unsloth/embeddinggemma-300m-GGUF",
+  "default_embedding_model": "unsloth/embeddinggemma-300m",
+  "default_embedding_gguf_repo": "unsloth/embeddinggemma-300m-GGUF",
+  "is_custom": false,
+  "loaded": false,
+  "backend_loaded": false,
+  "embedding_device": "cpu",
+  "embedding_device_locked": false
+}
