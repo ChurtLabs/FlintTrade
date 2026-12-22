@@ -188,6 +188,21 @@ impl OvertradingGuard {
         Ok(())
     }
 
+    /// Checks and, when allowed, records one new entry for `symbol` at `at`
+    /// in one step, as the engine's `OvertradingGuard.admit` does: an
+    /// allowed entry starts the symbol's cooldown and counts toward its
+    /// daily limit at once, so two entries racing for one symbol cannot both
+    /// pass. A refused entry records nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`OvertradingRefusal`], as [`can_trade`](Self::can_trade) answers it.
+    pub fn admit(&mut self, symbol: &str, at: IstDateTime) -> Result<(), OvertradingRefusal> {
+        self.can_trade(symbol, at)?;
+        self.record_order(symbol, at);
+        Ok(())
+    }
+
     /// Records an order sent for `symbol` at `at`: the cooldown starts and
     /// the day's count goes up.
     pub fn record_order(&mut self, symbol: &str, at: IstDateTime) {

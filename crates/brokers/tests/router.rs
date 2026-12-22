@@ -9,7 +9,7 @@ use std::str::FromStr;
 use std::task::{Context, Poll, Waker};
 
 use flinttrade_brokers::live::LiveBand;
-use flinttrade_brokers::router::{RouterRefusal, WriteCall, WriteRouter};
+use flinttrade_brokers::router::{RouterRefusal, WriteCall, WriteLatches, WriteRouter};
 use flinttrade_brokers::transport::{Method, Request, Response, Transport, TransportError};
 use flinttrade_brokers::upstox::{InstrumentResolver, UpstoxAdapter, UpstoxSession};
 use flinttrade_brokers::{AccessToken, Broker, PlaceAck, WriteError};
@@ -20,6 +20,8 @@ use flinttrade_core::safety::gate::{
     ActorType, Boundary, GateOptions, GateOrder, GateSecret, Minting, Mode, Payload,
     RequestIdentity, SafetyContext, Value, gate_order,
 };
+use flinttrade_core::safety::kill::KillSwitch;
+use flinttrade_core::safety::mtm::MtmLatches;
 use flinttrade_core::safety::rate::OrderRateLimiter;
 use rust_decimal::Decimal;
 use serde_json::{Value as Json, json};
@@ -162,6 +164,8 @@ struct Call {
     adapter_id: &'static str,
     last_price: Option<Decimal>,
     monotonic: Decimal,
+    kill_switch: KillSwitch,
+    mtm: MtmLatches,
 }
 
 impl Call {
@@ -172,11 +176,17 @@ impl Call {
             adapter_id: "upstox",
             last_price: Some(d("2500")),
             monotonic: d("1000"),
+            kill_switch: KillSwitch::new(),
+            mtm: MtmLatches::new(),
         }
     }
 
     fn write_call(&self) -> WriteCall<'_> {
         WriteCall {
+            latches: WriteLatches {
+                kill_switch: &self.kill_switch,
+                mtm: &self.mtm,
+            },
             request: &self.identity,
             adapter_id: self.adapter_id,
             account_id: "A1",
@@ -728,4 +738,82 @@ fn order_status_after_a_place() {
         mock.sent()[0].query,
         vec![("order_id", "250101000000001".to_owned())]
     );
+}
+
+// ---------------------------------------------------------------------------
+// Write latches (ORDER_SAFETY.md: Layer 5 blocks ordinary modify and cancel)
+// ---------------------------------------------------------------------------
+
+/// A place, a modify and a cancel, each with its own context, all refused
+/// with `code` before the gate and before anything is sent.
+fn every_write_is_refused(call: &Call, code: &str) {
+    let mock = Mock::default();
+    mock.answer("/v2/order/place", 200, &ACK());
+    mock.answer("/v2/order/modify", 200, &ACK());
+    mock.answer("/v2/order/cancel", 200, &ACK());
+    let broker = adapter(&mock, false);
+    let mut router = router();
+
+    let refused = place(&mut router, &broker, &limit_order(), call, 70);
+    assert_eq!(refused.map_err(|r| r.code()), Err(code), "place");
+
+    let modify = op_payload(&[
+        ("_op", text("modify")),
+        ("order_id", text("250101000000001")),
+        ("_requested_change_fields", Value::List(vec![text("price")])),
+        ("symbol", text("RELIANCE")),
+        ("exchange", text("NSE")),
+        ("pricetype", text("LIMIT")),
+        ("price", text("2490")),
+        ("quantity", text("10")),
+    ]);
+    let context = mint(&modify, &call.identity, "upstox", 71);
+    let refused = run(router.modify(&broker, context, modify, &call.write_call()));
+    assert_eq!(refused.map_err(|r| r.code()), Err(code), "modify");
+
+    let cancel = op_payload(&[
+        ("_op", text("cancel")),
+        ("order_id", text("250101000000001")),
+    ]);
+    let context = mint(&cancel, &call.identity, "upstox", 72);
+    let refused = run(router.cancel(&broker, context, cancel, &call.write_call()));
+    assert_eq!(refused.map_err(|r| r.code()), Err(code), "cancel");
+
+    assert!(mock.sent().is_empty());
+}
+
+#[test]
+fn a_latched_kill_switch_refuses_every_write_before_the_gate() {
+    let mut call = Call::live();
+    call.kill_switch.activate("operator");
+    every_write_is_refused(&call, "kill_switch_active");
+
+    // Reset: the same writes go through again.
+    call.kill_switch.clear();
+    let mock = Mock::default();
+    mock.answer("/v2/order/cancel", 200, &ACK());
+    let broker = adapter(&mock, false);
+    let mut router = router();
+    let cancel = op_payload(&[
+        ("_op", text("cancel")),
+        ("order_id", text("250101000000001")),
+    ]);
+    let context = mint(&cancel, &call.identity, "upstox", 73);
+    run(router.cancel(&broker, context, cancel, &call.write_call())).unwrap();
+}
+
+#[test]
+fn an_mtm_latch_refuses_every_write_for_its_account_only() {
+    let mut call = Call::live();
+    call.mtm.latch("upstox:A1", Some(date!(2026 - 12 - 21)));
+    every_write_is_refused(&call, "mtm_breaker_active");
+
+    // Another account's latch does not hold this one.
+    let mut other = Call::live();
+    other.mtm.latch("upstox:A2", Some(date!(2026 - 12 - 21)));
+    let mock = Mock::default();
+    mock.answer("/v2/order/place", 200, &ACK());
+    let broker = adapter(&mock, false);
+    let mut router = router();
+    place(&mut router, &broker, &limit_order(), &other, 74).unwrap();
 }

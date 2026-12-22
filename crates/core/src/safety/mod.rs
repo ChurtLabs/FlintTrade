@@ -53,7 +53,9 @@
 //! - [`algo_tag`]: the algo id to stamp on an order, and the broker's
 //!   per-exchange per-second algo-order ceiling.
 //! - [`overtrading`]: the per-symbol cooldown, the loss-streak pause, the
-//!   daily count per symbol and the hold warning.
+//!   daily count per symbol and the hold warning. [`check_entry`] runs it
+//!   after the five layers for a new entry, as the engine's
+//!   `SafetySystem.check_order` does with `overtrading_entry`.
 //! - [`mtm`]: the MTM circuit breaker's per-account latch.
 //! - [`intraday`]: the symbols blocked for intraday (MIS) orders.
 //!
@@ -629,6 +631,59 @@ pub fn check_order(
     Ok(OrderCheck {
         results,
         daily_effect,
+    })
+}
+
+/// What [`check_entry`] decided: the five layers, then the overtrading
+/// guard when it ran and refused.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EntryCheck {
+    /// The five layers, as [`check_order`] answered.
+    pub layers: OrderCheck,
+    /// The overtrading guard's refusal. `None` when it allowed the entry
+    /// (and recorded it) or did not run: a layer refused, or the order is a
+    /// strict reduction of an open position.
+    pub overtrading: Option<overtrading::OvertradingRefusal>,
+}
+
+impl EntryCheck {
+    /// Whether every layer passed and the guard did not refuse.
+    #[must_use]
+    pub fn passed(&self) -> bool {
+        self.layers.passed() && self.overtrading.is_none()
+    }
+}
+
+/// Checks a new order as the engine's `SafetySystem.check_order` does with
+/// `overtrading_entry=True`: the five layers ([`check_order`]), then, only
+/// when every layer passed and the order is not a strict reduction of an
+/// open position, the account's overtrading guard at the check's instant.
+/// An entry the guard allows starts its cooldown and counts at once
+/// ([`OvertradingGuard::admit`](overtrading::OvertradingGuard::admit)); an
+/// order a layer refuses, an exit and an entry the guard refuses are not
+/// counted. Giving back an entry that never reached the broker stays the
+/// caller's.
+///
+/// # Errors
+///
+/// [`CheckError`], as [`check_order`] answers it; the guard is not asked.
+pub fn check_entry(
+    config: &SafetyConfig,
+    kill_switch: &kill::KillSwitch,
+    order: &OrderFields<'_>,
+    inputs: &OrderCheckInputs<'_>,
+    guard: &mut overtrading::OvertradingGuard,
+) -> Result<EntryCheck, CheckError> {
+    let layers = check_order(config, kill_switch, order, inputs)?;
+    let overtrading =
+        if layers.passed() && !position::is_strict_reduction(Some(order), inputs.positions) {
+            guard.admit(order.symbol, inputs.market.at).err()
+        } else {
+            None
+        };
+    Ok(EntryCheck {
+        layers,
+        overtrading,
     })
 }
 
