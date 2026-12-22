@@ -1,0 +1,306 @@
+//! `flinttrade-engine`: the engine's order, mode, kill-switch and Practice
+//! routes in Rust.
+//!
+//! The Python engine still serves every one of these routes; nothing here
+//! takes traffic yet, and the host does not route to it. Each route answers
+//! one [`Request`] with one [`Response`] and no socket, so the rules can be
+//! tested route by route and the host can serve them later the way it
+//! serves its price service.
+//!
+//! What each route does, in order, is the Python route's order, and where a
+//! step differs it is stricter (see `docs/ORDER_SAFETY_RUST.md`):
+//!
+//! - [`mode_switch`]: `POST /v1/auth/mode` and `/v1/auth/live` refuse the
+//!   API key and in-process automation before reading anything (row 6).
+//! - [`session`]: the mode guard every order route runs first: a header
+//!   that disagrees with the signed claim, a missing claim, an unreadable or
+//!   unknown claim and the retired Example claim (rows 7 and 9).
+//! - [`gtt`]: a GTT body is refused on every submit route (row 26).
+//! - [`orders`]: place, routed place, modify, cancel, cancel-all, exit-all,
+//!   the smart-route start and the named option strategies. Every submit
+//!   route goes through admission (row 8); a risk-increasing Live modify
+//!   runs the five layers (row 30); the per-exchange order cap answers
+//!   HTTP 429 `order_rule_blocked` with the engine's words (row 99), and
+//!   Practice spends its own budget (row 100).
+//! - [`bracket`]: one stop-loss or one target, each leg admitted; Practice,
+//!   GTT, broker-held varieties, both legs and a trailing stop are refused
+//!   (row 28).
+//! - [`kill`]: latch and reset Layer 5 (row 74).
+//! - [`limits`]: the per-user and per-process request budgets, smart orders
+//!   at 2 and 20 a second (row 101).
+//! - [`practice`]: the Practice book behind the routes. LIMIT and stop
+//!   orders rest and fill from live ticks ([`Engine::on_tick`]); the MIS
+//!   square-off prices every open MIS position from its latest tick, no
+//!   older than 120 seconds ([`Engine::practice_square_off`]).
+//!
+//! # Live stays locked
+//!
+//! A Live request runs its whole admission here: the mode guard, the PIN
+//! unlock, the order rules, the quantity admission, the decision model, the
+//! five safety layers and the overtrading guard. Then it stops with HTTP
+//! 403 `live_path_locked` and nothing is sent: this crate has no broker
+//! write at all. Opening the Live path is a later change, behind the unlock
+//! criteria in `docs/ORDER_SAFETY.md`.
+//!
+//! # Money
+//!
+//! Prices, P&L and margins are exact [`Decimal`](flinttrade_core::Decimal)s,
+//! read from the JSON number's own text; a float never carries money.
+
+pub mod bracket;
+pub mod gtt;
+pub mod http;
+pub mod kill;
+pub mod limits;
+pub mod live;
+pub mod mode_switch;
+pub mod orders;
+pub mod practice;
+pub mod session;
+pub mod words;
+
+use std::collections::BTreeMap;
+use std::sync::{Mutex, PoisonError};
+
+use ::http::{Method, StatusCode};
+use flinttrade_core::Decimal;
+use flinttrade_core::ist::IstDateTime;
+use flinttrade_core::practice::{IntradaySquareOff, PracticeBook, PracticeConfig, Refusal};
+use flinttrade_core::safety::SafetyConfig;
+use flinttrade_core::safety::overtrading::{OvertradingConfig, OvertradingGuards};
+use flinttrade_core::safety::rate::OrderRateLimiter;
+use time::Date;
+
+pub use crate::http::{InProcess, Request, Response};
+use crate::kill::{EmergencyRunner, KillState, NoEmergency};
+use crate::limits::{BRACKETS, ORDER_ROUTES, RouteLimiter, SMART_ORDERS};
+use crate::live::{DecisionModel, DecisionModelDown, LiveAccounts, NoLiveAccounts};
+use crate::mode_switch::{NoModeSwitch, ScreenModeSwitch};
+use crate::practice::{PracticeDesk, Ticks};
+use crate::session::{NoSessions, TokenVerifier};
+
+/// The engine's clock: IST wall time and monotonic seconds.
+pub trait Clock: Send + Sync {
+    /// Now, in IST.
+    fn now(&self) -> IstDateTime;
+    /// Seconds from a fixed origin that never go back, for rate budgets.
+    fn monotonic(&self) -> Decimal;
+}
+
+/// The market calendar the Practice routes read.
+pub trait Market: Send + Sync {
+    /// Whether the session (with its exit window) is open for `symbol` on
+    /// `exchange` at `at`.
+    fn session_open(&self, exchange: &str, symbol: &str, at: IstDateTime) -> bool;
+    /// Whether `exchange` trades on `on`; `None` when the calendar cannot
+    /// be read.
+    fn trading_day(&self, exchange: &str, on: Date) -> Option<bool>;
+}
+
+/// No calendar bound: every session is closed and no day reads as a
+/// trading day, so options are refused and the square-off waits.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoMarket;
+
+impl Market for NoMarket {
+    fn session_open(&self, _exchange: &str, _symbol: &str, _at: IstDateTime) -> bool {
+        false
+    }
+
+    fn trading_day(&self, _exchange: &str, _on: Date) -> Option<bool> {
+        None
+    }
+}
+
+/// The broker's live price stream, for resting Practice orders.
+pub trait TickFeed: Send + Sync {
+    /// Asks for live prices of one contract; `false` when that cannot be
+    /// done, and the resting order is then cancelled.
+    fn subscribe(&self, exchange: &str, symbol: &str) -> bool;
+}
+
+/// No feed bound: no resting order can fill, so none is left resting.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoTickFeed;
+
+impl TickFeed for NoTickFeed {
+    fn subscribe(&self, _exchange: &str, _symbol: &str) -> bool {
+        false
+    }
+}
+
+/// What the routes ask of the rest of the engine. Each has a default that
+/// refuses or reads as unavailable.
+pub struct Services {
+    /// Verifies session tokens.
+    pub verifier: Box<dyn TokenVerifier>,
+    /// The clock.
+    pub clock: Box<dyn Clock>,
+    /// The mode change behind the screen-only guard.
+    pub mode_switch: Box<dyn ScreenModeSwitch>,
+    /// The kill switch's emergency writes.
+    pub emergency: Box<dyn EmergencyRunner>,
+    /// The decision model.
+    pub decision: Box<dyn DecisionModel>,
+    /// Live account reads.
+    pub live: Box<dyn LiveAccounts>,
+    /// The market calendar.
+    pub market: Box<dyn Market>,
+    /// The live price stream.
+    pub feed: Box<dyn TickFeed>,
+}
+
+impl Services {
+    /// Every service at its refusing default, on `clock`.
+    #[must_use]
+    pub fn new(clock: Box<dyn Clock>) -> Self {
+        Self {
+            verifier: Box::new(NoSessions),
+            clock,
+            mode_switch: Box::new(NoModeSwitch),
+            emergency: Box::new(NoEmergency),
+            decision: Box::new(DecisionModelDown),
+            live: Box::new(NoLiveAccounts),
+            market: Box::new(NoMarket),
+            feed: Box::new(NoTickFeed),
+        }
+    }
+}
+
+/// Everything the routes change.
+#[derive(Debug)]
+pub struct State {
+    /// Layer 5 and its last emergency report.
+    pub kill: KillState,
+    /// The safety layers' limits.
+    pub safety: SafetyConfig,
+    /// One overtrading guard per Live account.
+    pub live_guards: OvertradingGuards,
+    /// The Practice book, its order budget and its ticks.
+    pub practice: PracticeDesk,
+    /// Request budgets per route family.
+    pub order_limiter: RouteLimiter,
+    /// The smart-order budget.
+    pub smart_limiter: RouteLimiter,
+    /// The bracket budget.
+    pub bracket_limiter: RouteLimiter,
+}
+
+/// The engine's routes and their state.
+pub struct Engine {
+    services: Services,
+    state: Mutex<State>,
+}
+
+impl Engine {
+    /// An engine with `services` and a new Practice book on `config`.
+    ///
+    /// # Errors
+    ///
+    /// The book's [`Refusal`] when `config` is refused.
+    pub fn new(services: Services, config: PracticeConfig) -> Result<Self, Refusal> {
+        let book = PracticeBook::new(config)?;
+        Ok(Self {
+            services,
+            state: Mutex::new(State {
+                kill: KillState::default(),
+                safety: SafetyConfig::default(),
+                live_guards: OvertradingGuards::new(OvertradingConfig::default()),
+                practice: PracticeDesk {
+                    book,
+                    rate: OrderRateLimiter::new(Vec::<(String, Option<Decimal>)>::new()),
+                    ticks: Ticks::new(),
+                },
+                order_limiter: RouteLimiter::new(ORDER_ROUTES),
+                smart_limiter: RouteLimiter::new(SMART_ORDERS),
+                bracket_limiter: RouteLimiter::new(BRACKETS),
+            }),
+        })
+    }
+
+    /// Runs `f` on the state. A poisoned lock is taken as it stands: every
+    /// change is made whole before the lock is released.
+    pub fn with_state<T>(&self, f: impl FnOnce(&mut State) -> T) -> T {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        f(&mut state)
+    }
+
+    /// Whether this engine has a route for `path`.
+    #[must_use]
+    pub fn serves(path: &str) -> bool {
+        matches!(
+            path,
+            mode_switch::MODE_PATH | mode_switch::LIVE_PATH | kill::KILL_SWITCH_PATH
+        ) || path == orders::EXIT_ALL_PATH
+            || path.starts_with(orders::ORDERS_PREFIX)
+    }
+
+    /// Answers one request.
+    #[must_use]
+    pub fn handle(&self, request: &Request) -> Response {
+        let services = &self.services;
+        let path = request.path.as_str();
+        let method = &request.method;
+        if *method == Method::POST
+            && matches!(path, mode_switch::MODE_PATH | mode_switch::LIVE_PATH)
+        {
+            return mode_switch::handle(services.mode_switch.as_ref(), request);
+        }
+        if path == kill::KILL_SWITCH_PATH {
+            return self.with_state(|state| match *method {
+                Method::POST => kill::activate(
+                    &mut state.kill,
+                    services.verifier.as_ref(),
+                    services.emergency.as_ref(),
+                    request,
+                ),
+                Method::DELETE => kill::reset(
+                    &mut state.kill,
+                    services.verifier.as_ref(),
+                    services.emergency.as_ref(),
+                    request,
+                ),
+                _ => not_allowed(),
+            });
+        }
+        if *method != Method::POST {
+            return if Self::serves(path) {
+                not_allowed()
+            } else {
+                not_found()
+            };
+        }
+        self.with_state(|state| orders::route(state, services, request))
+    }
+
+    /// Applies one live tick: keeps it as the contract's latest price and
+    /// fills the resting Practice orders it meets. Answers the numbers of the
+    /// orders filled.
+    pub fn on_tick(&self, exchange: &str, symbol: &str, ltp: Decimal, at: IstDateTime) -> Vec<u64> {
+        self.with_state(|state| state.practice.on_tick(exchange, symbol, ltp, at))
+    }
+
+    /// The daily MIS square-off check: every open MIS position on a due
+    /// exchange closes at its latest tick when that tick is no older than
+    /// 120 seconds; the rest stay open and are tried on the next check.
+    #[must_use]
+    pub fn practice_square_off(&self) -> IntradaySquareOff {
+        let now = self.services.clock.now();
+        let market = self.services.market.as_ref();
+        self.with_state(|state| state.practice.square_off(market, now))
+    }
+}
+
+fn not_found() -> Response {
+    Response::error(StatusCode::NOT_FOUND, "Not found")
+}
+
+fn not_allowed() -> Response {
+    Response::error(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed")
+}
+
+/// Rows a route reads by key; a small helper for the order routes.
+pub(crate) type Body = serde_json::Map<String, serde_json::Value>;
+
+/// A map from `EXCHANGE:SYMBOL` to the latest tick and when it came.
+pub type Marks = BTreeMap<String, (Decimal, IstDateTime)>;

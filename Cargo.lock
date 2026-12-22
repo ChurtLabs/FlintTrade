@@ -1006,6 +1006,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "flinttrade-engine"
+version = "0.0.0"
+dependencies = [
+ "flinttrade-core",
+ "http",
+ "rust_decimal",
+ "serde_json",
+ "time",
+]
+
+[[package]]
 name = "flinttrade-feed"
 version = "0.0.0"
 dependencies = [

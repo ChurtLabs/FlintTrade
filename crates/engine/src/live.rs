@@ -1,0 +1,698 @@
+//! Admission: the checks every submit route runs before anything is placed,
+//! and the account reads the Live checks need.
+//!
+//! - [`OrderBody`]: one order read from a request body, refusing what it
+//!   cannot read (a quantity that is not a whole number, a price that is
+//!   not a number, `order_type` and `pricetype` that disagree).
+//! - [`rule_refusal`]: the shared order rules for the broker (HTTP 400
+//!   `order_rule_blocked`).
+//! - [`quantity_refusal`]: the lot multiple and the freeze cap (HTTP 400
+//!   `quantity_admission`).
+//! - [`decision_refusal`]: the decision model's verdict; a denial (HTTP 403
+//!   `decision_model_denied`) or a clamp (HTTP 409 `decision_model_clamp`)
+//!   stops before the safety layers and the Practice book. With no model
+//!   bound it reads as down, which refuses every place it is asked about.
+//! - [`safety_refusal`]: the five layers and, for a new entry, the
+//!   account's overtrading guard (HTTP 403).
+
+use std::str::FromStr;
+
+use flinttrade_core::Decimal;
+use flinttrade_core::codes::{OrderType, Product, Side};
+use flinttrade_core::ist::IstDateTime;
+use flinttrade_core::orders::freeze::{QuantityRefusal, admit_quantity};
+use flinttrade_core::orders::rules::{OrderFacts, blocking, evaluate, rules_broker};
+use flinttrade_core::safety::daily::{Effect, StoredState};
+use flinttrade_core::safety::kill::KillSwitch;
+use flinttrade_core::safety::overtrading::{OvertradingGuards, OvertradingRefusal};
+use flinttrade_core::safety::{
+    self, MarketContext, OrderCheckInputs, OrderFields, PositionFields, SafetyConfig,
+};
+use flinttrade_core::session::Calendar;
+use http::StatusCode;
+use serde_json::{Value, json};
+use time::Date;
+
+use crate::Body;
+use crate::http::Response;
+use crate::session::Mode;
+use crate::words;
+
+/// The reason a down decision model gives.
+pub const DECISION_MODEL_DOWN: &str = "Not placed. Decision model is down. Start it from Status.";
+
+/// What the decision model is asked about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Proposal {
+    /// Contract symbol.
+    pub symbol: String,
+    /// Exchange.
+    pub exchange: String,
+    /// Buy or sell.
+    pub side: Side,
+    /// Units asked for.
+    pub quantity: i64,
+    /// Product.
+    pub product: Product,
+    /// Order type.
+    pub order_type: OrderType,
+    /// The mode it would be placed in.
+    pub mode: Mode,
+    /// Who proposes it; fixed by the route, never by the body.
+    pub source: &'static str,
+}
+
+/// The decision model's typed verdict.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Verdict {
+    /// Whether anything may continue.
+    pub allow: bool,
+    /// Why, in the desk's words.
+    pub reason: String,
+    /// The most it allows, when it says.
+    pub max_quantity: Option<i64>,
+    /// The quantity it allows now.
+    pub applied_quantity: i64,
+}
+
+/// The decision model: admits or refuses one proposal. It places nothing.
+pub trait DecisionModel: Send + Sync {
+    /// The verdict on `proposal`.
+    fn admit(&self, proposal: &Proposal) -> Verdict;
+}
+
+/// No model bound: down, so every place it is asked about is refused.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DecisionModelDown;
+
+impl DecisionModel for DecisionModelDown {
+    fn admit(&self, _proposal: &Proposal) -> Verdict {
+        Verdict {
+            allow: false,
+            reason: DECISION_MODEL_DOWN.to_owned(),
+            max_quantity: None,
+            applied_quantity: 0,
+        }
+    }
+}
+
+/// The decision model's refusal for `proposal`, or `None` to continue.
+#[must_use]
+pub fn decision_refusal(model: &dyn DecisionModel, proposal: &Proposal) -> Option<Response> {
+    let verdict = model.admit(proposal);
+    if verdict.allow && proposal.quantity <= verdict.applied_quantity {
+        return None;
+    }
+    let limits = json!({"max_quantity": verdict.max_quantity});
+    if verdict.allow {
+        return Some(Response::new(
+            StatusCode::CONFLICT,
+            json!({
+                "status": "error",
+                "code": "decision_model_clamp",
+                "message": format!("Not placed. Decision model allows up to {}.", verdict.applied_quantity),
+                "reason": verdict.reason,
+                "limits": limits,
+                "applied_quantity": verdict.applied_quantity,
+            }),
+        ));
+    }
+    let mut body = json!({
+        "status": "error",
+        "code": "decision_model_denied",
+        "message": verdict.reason,
+        "reason": verdict.reason,
+    });
+    if verdict.reason != DECISION_MODEL_DOWN {
+        body["limits"] = limits;
+    }
+    Some(Response::new(StatusCode::FORBIDDEN, body))
+}
+
+/// One order as a request body gives it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OrderBody {
+    /// Symbol, trimmed and upper-cased.
+    pub symbol: String,
+    /// Exchange, trimmed and upper-cased.
+    pub exchange: String,
+    /// Buy or sell.
+    pub side: Side,
+    /// Units.
+    pub quantity: i64,
+    /// Product (MIS when not given).
+    pub product: Product,
+    /// Order type (MARKET when not given).
+    pub order_type: OrderType,
+    /// Limit price (0 when none).
+    pub price: Decimal,
+    /// Stop trigger (0 when none).
+    pub trigger_price: Decimal,
+    /// Validity, when given.
+    pub validity: Option<String>,
+    /// The desk's last price, when sent.
+    pub last_price: Option<Decimal>,
+    /// The contract's lot size, when sent.
+    pub lot_size: Option<u64>,
+    /// The broker's freeze quantity, when sent.
+    pub freeze_qty: Option<u64>,
+    /// A label for the order.
+    pub strategy: String,
+    /// An exit ticket.
+    pub exit_only: bool,
+}
+
+fn bad(message: &str) -> Response {
+    Response::error(StatusCode::BAD_REQUEST, message)
+}
+
+/// A JSON value as text: a string trimmed, a number as written.
+fn text_of(value: Option<&Value>) -> Option<String> {
+    match value {
+        Some(Value::String(text)) => Some(text.trim().to_owned()),
+        Some(Value::Number(number)) => Some(number.to_string()),
+        _ => None,
+    }
+}
+
+/// A price from a JSON number or text, exactly; empty or missing is zero.
+///
+/// # Errors
+///
+/// A 400 when it is not a finite number.
+pub fn price_of(value: Option<&Value>, name: &str) -> Result<Decimal, Response> {
+    match value {
+        None | Some(Value::Null) => Ok(Decimal::ZERO),
+        Some(Value::String(text)) if text.trim().is_empty() => Ok(Decimal::ZERO),
+        other => text_of(other)
+            .and_then(|text| {
+                Decimal::from_str(&text)
+                    .or_else(|_| Decimal::from_scientific(&text))
+                    .ok()
+            })
+            .ok_or_else(|| bad(&format!("{name} must be a number"))),
+    }
+}
+
+/// A whole quantity from a JSON integer or digits.
+///
+/// # Errors
+///
+/// A 400 when it is anything else.
+pub fn quantity_of(value: Option<&Value>) -> Result<i64, Response> {
+    let refused = || bad("quantity must be a whole number");
+    match value {
+        Some(Value::Number(number)) => number.as_i64().ok_or_else(refused),
+        Some(Value::String(text)) => {
+            let text = text.trim();
+            if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(refused());
+            }
+            text.parse().map_err(|_| refused())
+        }
+        _ => Err(refused()),
+    }
+}
+
+fn positive_int(value: Option<&Value>) -> Option<u64> {
+    value.and_then(Value::as_u64).filter(|value| *value > 0)
+}
+
+fn upper(body: &Body, key: &str) -> String {
+    body.get(key)
+        .and_then(Value::as_str)
+        .map(|text| text.trim().to_uppercase())
+        .unwrap_or_default()
+}
+
+/// The order type from `order_type` or `pricetype`, which must agree when
+/// both are given; MARKET when neither is.
+///
+/// # Errors
+///
+/// A 400 when they disagree or name no order type.
+pub fn order_type_of(body: &Body) -> Result<OrderType, Response> {
+    let order_type = upper(body, "order_type");
+    let price_type = upper(body, "pricetype");
+    if !order_type.is_empty() && !price_type.is_empty() && order_type != price_type {
+        return Err(bad("order_type and pricetype must agree"));
+    }
+    let code = if order_type.is_empty() {
+        price_type
+    } else {
+        order_type
+    };
+    if code.is_empty() {
+        return Ok(OrderType::Market);
+    }
+    OrderType::from_code(&code).map_err(|_| bad("order_type must be MARKET, LIMIT, SL or SL-M"))
+}
+
+impl OrderBody {
+    /// Reads one order from `body`.
+    ///
+    /// # Errors
+    ///
+    /// A 400 naming what could not be read.
+    pub fn read(body: &Body) -> Result<Self, Response> {
+        let side = Side::from_code(&upper(body, "action"))
+            .map_err(|_| bad("action must be BUY or SELL"))?;
+        let product = match upper(body, "product") {
+            text if text.is_empty() => Product::Mis,
+            text => Product::from_code(&text)
+                .map_err(|_| bad("product must be MIS, NRML, CNC or MTF"))?,
+        };
+        let validity = upper(body, "validity");
+        Ok(Self {
+            symbol: upper(body, "symbol"),
+            exchange: upper(body, "exchange"),
+            side,
+            quantity: quantity_of(body.get("quantity"))?,
+            product,
+            order_type: order_type_of(body)?,
+            price: price_of(body.get("price"), "price")?,
+            trigger_price: price_of(body.get("trigger_price"), "trigger_price")?,
+            validity: (!validity.is_empty()).then_some(validity),
+            last_price: match body.get("last_price") {
+                None | Some(Value::Null) => None,
+                value => Some(price_of(value, "last_price")?).filter(|p| *p > Decimal::ZERO),
+            },
+            lot_size: positive_int(body.get("lot_size")),
+            freeze_qty: positive_int(body.get("freeze_qty")),
+            strategy: body
+                .get("strategy")
+                .and_then(Value::as_str)
+                .map(|text| text.trim().to_owned())
+                .unwrap_or_default(),
+            exit_only: body.get("exit_only") == Some(&Value::Bool(true)),
+        })
+    }
+
+    /// The decision model's proposal for this order.
+    #[must_use]
+    pub fn proposal(&self, mode: Mode, source: &'static str) -> Proposal {
+        Proposal {
+            symbol: self.symbol.clone(),
+            exchange: self.exchange.clone(),
+            side: self.side,
+            quantity: self.quantity,
+            product: self.product,
+            order_type: self.order_type,
+            mode,
+            source,
+        }
+    }
+}
+
+/// The shared order rules for `broker` on `on` at `minutes` past IST
+/// midnight; a 400 `order_rule_blocked` for a block, with every result.
+#[must_use]
+pub fn rule_refusal(order: &OrderBody, broker: &str, on: Date, minutes: u32) -> Option<Response> {
+    let mut facts = OrderFacts::new(&order.symbol, &order.exchange, order.order_type, order.side);
+    facts.price = Some(order.price).filter(|price| !price.is_zero());
+    facts.trigger_price = Some(order.trigger_price).filter(|trigger| !trigger.is_zero());
+    facts.last_price = order.last_price;
+    facts.broker = rules_broker(broker);
+    facts.product = order.product.code().to_owned();
+    facts.quantity = Some(order.quantity);
+    facts.at_minutes = Some(minutes);
+    let results = match evaluate(&facts, on) {
+        Ok(results) => results,
+        Err(error) => {
+            return Some(Response::new(
+                StatusCode::BAD_REQUEST,
+                json!({
+                    "status": "error",
+                    "code": "order_not_readable",
+                    "message": "Not placed. The order's contract could not be read.",
+                    "reason": error.code(),
+                    "dispatch_outcome": "refused_before_dispatch",
+                    "retry_safe": false,
+                }),
+            ));
+        }
+    };
+    let blocks = blocking(&results);
+    if blocks.is_empty() {
+        return None;
+    }
+    let block_json: Vec<Value> = blocks.iter().map(|r| words::rule_json(r, "")).collect();
+    let all: Vec<Value> = results.iter().map(|r| words::rule_json(r, "")).collect();
+    Some(Response::new(
+        StatusCode::BAD_REQUEST,
+        json!({
+            "status": "error",
+            "message": words::headline(&block_json),
+            "code": "order_rule_blocked",
+            "dispatch_outcome": "refused_before_dispatch",
+            "retry_safe": false,
+            "rule_results": all,
+        }),
+    ))
+}
+
+/// Segments with no exchange freeze limit to look up.
+const NO_FREEZE_SEGMENTS: [&str; 8] = [
+    "", "NSE", "BSE", "NSE_EQ", "BSE_EQ", "NSE_CM", "BSE_CM", "CRYPTO",
+];
+
+/// The quantity admission: over the cap first, then not a lot multiple,
+/// then no known limit on a segment that has one. A refusal is HTTP 400
+/// `quantity_admission`; nothing is split.
+#[must_use]
+pub fn quantity_refusal(order: &OrderBody) -> Option<Response> {
+    let Ok(quantity) = u64::try_from(order.quantity) else {
+        return Some(bad("quantity must be positive"));
+    };
+    let refused =
+        admit_quantity(&order.symbol, quantity, order.lot_size, order.freeze_qty).err()?;
+    let message = match refused {
+        QuantityRefusal::NotPositive => "quantity must be positive".to_owned(),
+        QuantityRefusal::OverMax { cap } => format!(
+            "Max {} per order for {}. Place smaller orders.",
+            words::indian_quantity(cap),
+            words::order_symbol_label(&order.symbol)
+        ),
+        QuantityRefusal::NotLotMultiple { lot } => format!(
+            "Quantity must be a multiple of the lot size ({}).",
+            words::indian_quantity(lot)
+        ),
+        QuantityRefusal::FreezeUnknown if NO_FREEZE_SEGMENTS.contains(&order.exchange.as_str()) => {
+            return None;
+        }
+        QuantityRefusal::FreezeUnknown => format!(
+            "Not placed. The per-order limit for {} isn't verified.",
+            words::order_symbol_label(&order.symbol)
+        ),
+        // No lot size known: the quantity continues, as in the engine.
+        QuantityRefusal::LotUnknown => return None,
+        // Stricter than the engine, which let these through: no whole lot
+        // fits under the freeze, so no order can be sent.
+        QuantityRefusal::FreezeBelowOneLot { .. } | QuantityRefusal::TooManyOrders { .. } => {
+            format!(
+                "Not placed. No whole lot of {} fits under its per-order limit.",
+                words::order_symbol_label(&order.symbol)
+            )
+        }
+    };
+    Some(Response::coded(
+        StatusCode::BAD_REQUEST,
+        "quantity_admission",
+        &message,
+    ))
+}
+
+/// One open position as the broker reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LivePosition {
+    /// Contract symbol.
+    pub symbol: String,
+    /// Exchange.
+    pub exchange: String,
+    /// Product.
+    pub product: String,
+    /// Signed net quantity, as text.
+    pub quantity: String,
+}
+
+/// Everything the five layers read about one Live account.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LiveInputs {
+    /// The contract's last price.
+    pub ltp: Option<Decimal>,
+    /// Open positions.
+    pub positions: Vec<LivePosition>,
+    /// Margin in use.
+    pub used_margin: Decimal,
+    /// Account balance.
+    pub total_balance: Decimal,
+    /// Net delta.
+    pub net_delta: f64,
+    /// Net vega.
+    pub net_vega: f64,
+    /// The day's P&L.
+    pub daily_pnl: Option<Decimal>,
+    /// The opening capital seen now.
+    pub starting_capital: Option<Decimal>,
+    /// L4's stored state for the day.
+    pub daily_state: StoredState,
+    /// An L4 latch could not be stored this session.
+    pub daily_latch_faulted: bool,
+    /// Holidays and special sessions.
+    pub calendar: Calendar,
+    /// Listed expiry dates, when known.
+    pub expiry_calendar: Option<Vec<Date>>,
+}
+
+/// One resting Live order as the broker reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenOrder {
+    /// Contract symbol.
+    pub symbol: String,
+    /// Exchange.
+    pub exchange: String,
+    /// Buy or sell.
+    pub side: Side,
+    /// Product.
+    pub product: Product,
+    /// Order type.
+    pub order_type: OrderType,
+    /// Units.
+    pub quantity: i64,
+    /// Limit price.
+    pub price: Decimal,
+    /// Stop trigger.
+    pub trigger_price: Decimal,
+}
+
+/// The Live account reads the routes need. Every read may be unavailable;
+/// a route that needs one then sends nothing.
+pub trait LiveAccounts: Send + Sync {
+    /// The five layers' inputs for `order` on `selector`.
+    fn safety_inputs(&self, selector: &str, order: &OrderBody) -> Option<LiveInputs>;
+    /// The resting order `order_id` on `selector`.
+    fn open_order(&self, selector: &str, order_id: &str) -> Option<OpenOrder>;
+    /// The margin `order` would block on `selector`.
+    fn required_margin(&self, selector: &str, order: &OrderBody) -> Option<Decimal>;
+    /// The open positions on `selector`.
+    fn positions(&self, selector: &str) -> Option<Vec<LivePosition>>;
+    /// Stores what L4 asked to store.
+    fn store_daily_effect(&self, selector: &str, effect: Effect);
+}
+
+/// No Live account reads: every read is unavailable.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoLiveAccounts;
+
+impl LiveAccounts for NoLiveAccounts {
+    fn safety_inputs(&self, _selector: &str, _order: &OrderBody) -> Option<LiveInputs> {
+        None
+    }
+
+    fn open_order(&self, _selector: &str, _order_id: &str) -> Option<OpenOrder> {
+        None
+    }
+
+    fn required_margin(&self, _selector: &str, _order: &OrderBody) -> Option<Decimal> {
+        None
+    }
+
+    fn positions(&self, _selector: &str) -> Option<Vec<LivePosition>> {
+        None
+    }
+
+    fn store_daily_effect(&self, _selector: &str, _effect: Effect) {}
+}
+
+/// HTTP 503 when an account read the checks need is unavailable.
+#[must_use]
+pub fn state_unavailable() -> Response {
+    Response::error(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "Order safety state unavailable; no order was sent.",
+    )
+}
+
+/// The overtrading refusal's reason, in the engine's words.
+#[must_use]
+pub fn overtrading_reason(refusal: OvertradingRefusal, symbol: &str) -> String {
+    match refusal {
+        OvertradingRefusal::Paused {
+            losses,
+            remaining_seconds,
+        } => format!(
+            "Trading paused after {losses} consecutive losses \u{2014} resumes in {remaining_seconds}s"
+        ),
+        OvertradingRefusal::Cooldown { remaining_seconds } => {
+            format!("{symbol}: cooldown active \u{2014} next order allowed in {remaining_seconds}s")
+        }
+        OvertradingRefusal::DailyLimit { limit } => {
+            format!("{symbol}: daily trade limit of {limit} reached")
+        }
+        OvertradingRefusal::Unavailable => {
+            "Overtrading guard unavailable; no order was sent".to_owned()
+        }
+    }
+}
+
+/// HTTP 403 with the overtrading code and its sentence.
+#[must_use]
+pub fn overtrading_response(refusal: OvertradingRefusal, symbol: &str) -> Response {
+    Response::coded(
+        StatusCode::FORBIDDEN,
+        refusal.code(),
+        &format!(
+            "Order blocked by safety system [OVERTRADE]: {}",
+            overtrading_reason(refusal, symbol)
+        ),
+    )
+}
+
+/// What [`safety_refusal`] checks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Check {
+    /// A new entry: the five layers, then the account's overtrading guard
+    /// unless the order strictly reduces an open position.
+    Entry,
+    /// The five layers only (a modify, a protective leg).
+    Layers,
+}
+
+/// Runs the five layers (and the guard, for an entry) on `order` against
+/// `inputs`. Answers the HTTP 403 for the first refusal, or `None`; stores
+/// L4's effect through `store` whatever the answer.
+#[allow(clippy::too_many_arguments)]
+pub fn safety_refusal(
+    config: &SafetyConfig,
+    kill: &KillSwitch,
+    guards: &mut OvertradingGuards,
+    selector: &str,
+    order: &OrderBody,
+    inputs: &LiveInputs,
+    at: IstDateTime,
+    check: Check,
+    store: &dyn Fn(Effect),
+) -> Option<Response> {
+    let quantity = order.quantity.to_string();
+    let price = order.price.to_string();
+    let fields = OrderFields {
+        exchange: &order.exchange,
+        symbol: &order.symbol,
+        action: order.side.code(),
+        product: order.product.code(),
+        price_type: order.order_type.code(),
+        quantity: &quantity,
+        price: &price,
+        quantity1: None,
+        validity: order.validity.as_deref(),
+    };
+    let positions: Vec<PositionFields<'_>> = inputs
+        .positions
+        .iter()
+        .map(|p| PositionFields {
+            symbol: &p.symbol,
+            exchange: &p.exchange,
+            product: &p.product,
+            quantity: &p.quantity,
+        })
+        .collect();
+    let check_inputs = OrderCheckInputs {
+        selector,
+        ltp: inputs.ltp.or(order.last_price),
+        positions: &positions,
+        used_margin: inputs.used_margin,
+        total_balance: inputs.total_balance,
+        net_delta: inputs.net_delta,
+        net_vega: inputs.net_vega,
+        daily_pnl: inputs.daily_pnl,
+        starting_capital: inputs.starting_capital,
+        daily_state: inputs.daily_state.clone(),
+        daily_latch_faulted: inputs.daily_latch_faulted,
+        market: MarketContext {
+            calendar: &inputs.calendar,
+            at,
+            expiry_calendar: inputs.expiry_calendar.as_deref(),
+            risk_increasing: true,
+        },
+    };
+    let answer = match check {
+        Check::Entry => {
+            safety::check_account_entry(config, kill, &fields, &check_inputs, guards, selector)
+                .map(|entry| (entry.layers, entry.overtrading))
+        }
+        Check::Layers => {
+            safety::check_order(config, kill, &fields, &check_inputs).map(|layers| (layers, None))
+        }
+    };
+    let (layers, overtrading) = match answer {
+        Ok(answer) => answer,
+        Err(error) => {
+            store(error.daily_effect);
+            return Some(Response::coded(
+                StatusCode::BAD_REQUEST,
+                error.input.code(),
+                "Not placed. The order's quantity or price could not be read.",
+            ));
+        }
+    };
+    store(layers.daily_effect);
+    if let Some(refusal) = layers
+        .results
+        .iter()
+        .find_map(|result| result.refusal.as_ref())
+    {
+        let layer = refusal.layer().code();
+        return Some(Response::new(
+            StatusCode::FORBIDDEN,
+            json!({
+                "status": "error",
+                "code": refusal.code(),
+                "layer": layer,
+                "message": format!("Order blocked by safety system [{layer}]: {}", refusal.code()),
+            }),
+        ));
+    }
+    overtrading.map(|refusal| overtrading_response(refusal, &order.symbol))
+}
+
+/// The answer every Live write gets once its admission has passed: nothing
+/// is sent from this engine yet.
+#[must_use]
+pub fn live_path_locked() -> Response {
+    Response::coded(
+        StatusCode::FORBIDDEN,
+        "live_path_locked",
+        "Not sent. Live orders don't go through the Rust engine yet; nothing was placed.",
+    )
+}
+
+/// The account a Live write targets: `broker` (lower-cased) and
+/// `account_id` (default `default`) from the body, or the route's broker.
+///
+/// # Errors
+///
+/// HTTP 503 when no broker is named.
+pub fn live_target(body: &Body, route_broker: Option<&str>) -> Result<String, Response> {
+    let broker = route_broker.map_or_else(
+        || {
+            body.get("broker")
+                .and_then(Value::as_str)
+                .map(|text| text.trim().to_lowercase())
+                .unwrap_or_default()
+        },
+        |broker| broker.trim().to_lowercase(),
+    );
+    if broker.is_empty() {
+        return Err(Response::error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Order routing unavailable. Choose a native execution account",
+        ));
+    }
+    let account = body
+        .get("account_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .unwrap_or("default");
+    Ok(format!("{broker}:{account}"))
+}
