@@ -1,0 +1,342 @@
+//! Fakes for the engine's services: sessions by token, a clock set by hand,
+//! a decision model, Live account reads, a market calendar and a tick feed,
+//! each recording what it was asked.
+
+#![allow(dead_code)]
+
+use std::str::FromStr;
+use std::sync::{Arc, Mutex};
+
+use flinttrade_core::Decimal;
+use flinttrade_core::codes::{OrderType, Product, Side};
+use flinttrade_core::ist::IstDateTime;
+use flinttrade_core::practice::PracticeConfig;
+use flinttrade_core::safety::daily::{Effect, StoredState};
+use flinttrade_core::safety::kill::Authorisation;
+use flinttrade_core::session::Calendar;
+use flinttrade_engine::http::{InProcess, Request, Response};
+use flinttrade_engine::kill::{EmergencyReport, EmergencyRunner, Principal};
+use flinttrade_engine::live::{
+    DecisionModel, LiveAccounts, LiveInputs, LivePosition, OpenOrder, OrderBody, Proposal, Verdict,
+};
+use flinttrade_engine::mode_switch::ScreenModeSwitch;
+use flinttrade_engine::session::TokenVerifier;
+use flinttrade_engine::{Clock, Engine, Market, Services, TickFeed};
+use http::{HeaderMap, HeaderValue, Method, StatusCode};
+use serde_json::{Map, Value, json};
+use time::Date;
+use time::macros::{date, time};
+
+pub fn d(text: &str) -> Decimal {
+    Decimal::from_str(text).expect("decimal")
+}
+
+/// Monday 21 December 2026, 10:30 IST.
+pub fn open_market() -> IstDateTime {
+    IstDateTime::new(date!(2026 - 12 - 21), time!(10:30))
+}
+
+/// Shared, changeable state behind the fakes.
+#[derive(Default)]
+pub struct World {
+    pub now: Option<IstDateTime>,
+    pub monotonic: Decimal,
+    pub decision: Option<Verdict>,
+    pub proposals: Vec<Proposal>,
+    pub positions: Vec<LivePosition>,
+    pub live_reads: usize,
+    pub open_order: Option<OpenOrder>,
+    pub margin_per_unit: Decimal,
+    pub inputs_unavailable: bool,
+    pub feed_up: bool,
+    pub subscribed: Vec<String>,
+    pub session_open: bool,
+    pub switch_calls: Vec<String>,
+    pub emergency_complete: Option<bool>,
+    pub emergency_runs: usize,
+    pub authorise: Option<Authorisation>,
+}
+
+#[derive(Clone)]
+pub struct Shared(pub Arc<Mutex<World>>);
+
+impl Shared {
+    pub fn with<T>(&self, f: impl FnOnce(&mut World) -> T) -> T {
+        f(&mut self.0.lock().expect("world"))
+    }
+}
+
+/// Tokens are JSON claims written in the token itself, prefixed `t:`.
+struct Tokens;
+
+impl TokenVerifier for Tokens {
+    fn verify(&self, token: &str) -> Option<Map<String, Value>> {
+        let claims = token.strip_prefix("t:")?;
+        serde_json::from_str::<Value>(claims)
+            .ok()?
+            .as_object()
+            .cloned()
+    }
+}
+
+impl Clock for Shared {
+    fn now(&self) -> IstDateTime {
+        self.with(|w| w.now.unwrap_or_else(open_market))
+    }
+
+    fn monotonic(&self) -> Decimal {
+        self.with(|w| w.monotonic)
+    }
+}
+
+impl DecisionModel for Shared {
+    fn admit(&self, proposal: &Proposal) -> Verdict {
+        self.with(|w| {
+            w.proposals.push(proposal.clone());
+            w.decision.clone().unwrap_or(Verdict {
+                allow: true,
+                reason: "ok".to_owned(),
+                max_quantity: None,
+                applied_quantity: proposal.quantity,
+            })
+        })
+    }
+}
+
+impl LiveAccounts for Shared {
+    fn safety_inputs(&self, _selector: &str, _order: &OrderBody) -> Option<LiveInputs> {
+        self.with(|w| {
+            w.live_reads += 1;
+            (!w.inputs_unavailable).then(|| LiveInputs {
+                ltp: Some(d("2500")),
+                positions: w.positions.clone(),
+                used_margin: Decimal::ZERO,
+                total_balance: d("1000000"),
+                net_delta: 0.0,
+                net_vega: 0.0,
+                daily_pnl: Some(Decimal::ZERO),
+                starting_capital: Some(d("1000000")),
+                daily_state: StoredState::Missing,
+                daily_latch_faulted: false,
+                calendar: Calendar::default(),
+                expiry_calendar: None,
+            })
+        })
+    }
+
+    fn open_order(&self, _selector: &str, _order_id: &str) -> Option<OpenOrder> {
+        self.with(|w| w.open_order.clone())
+    }
+
+    fn required_margin(&self, _selector: &str, order: &OrderBody) -> Option<Decimal> {
+        self.with(|w| Some(w.margin_per_unit * Decimal::from(order.quantity) * order.price))
+    }
+
+    fn positions(&self, _selector: &str) -> Option<Vec<LivePosition>> {
+        self.with(|w| (!w.inputs_unavailable).then(|| w.positions.clone()))
+    }
+
+    fn store_daily_effect(&self, _selector: &str, _effect: Effect) {}
+}
+
+impl Market for Shared {
+    fn session_open(&self, _exchange: &str, _symbol: &str, _at: IstDateTime) -> bool {
+        self.with(|w| w.session_open)
+    }
+
+    fn trading_day(&self, _exchange: &str, _on: Date) -> Option<bool> {
+        Some(true)
+    }
+}
+
+impl TickFeed for Shared {
+    fn subscribe(&self, exchange: &str, symbol: &str) -> bool {
+        self.with(|w| {
+            w.subscribed.push(format!("{exchange}:{symbol}"));
+            w.feed_up
+        })
+    }
+}
+
+impl ScreenModeSwitch for Shared {
+    fn to_practice(&self, _request: &Request) -> Response {
+        self.with(|w| w.switch_calls.push("practice".to_owned()));
+        Response::new(StatusCode::OK, json!({"status": "success"}))
+    }
+
+    fn to_live(&self, _request: &Request) -> Response {
+        self.with(|w| w.switch_calls.push("live".to_owned()));
+        Response::new(StatusCode::OK, json!({"status": "success"}))
+    }
+}
+
+impl EmergencyRunner for Shared {
+    fn bound(&self) -> bool {
+        self.with(|w| w.emergency_complete.is_some())
+    }
+
+    fn run(&self, _principal: &Principal) -> EmergencyReport {
+        self.with(|w| {
+            w.emergency_runs += 1;
+            let complete = w.emergency_complete.unwrap_or(false);
+            EmergencyReport {
+                complete,
+                actions: json!({"complete": complete}),
+            }
+        })
+    }
+
+    fn authorise_reset(&self, _principal: &Principal) -> Authorisation {
+        self.with(|w| w.authorise.unwrap_or(Authorisation::Unverifiable))
+    }
+}
+
+/// An engine on the fakes, with a feed that is up and a ₹10,00,000 book.
+pub fn engine() -> (Engine, Shared) {
+    let shared = Shared(Arc::new(Mutex::new(World {
+        feed_up: true,
+        session_open: true,
+        margin_per_unit: Decimal::ONE,
+        ..World::default()
+    })));
+    let mut services = Services::new(Box::new(shared.clone()));
+    services.verifier = Box::new(Tokens);
+    services.decision = Box::new(shared.clone());
+    services.live = Box::new(shared.clone());
+    services.market = Box::new(shared.clone());
+    services.feed = Box::new(shared.clone());
+    services.mode_switch = Box::new(shared.clone());
+    services.emergency = Box::new(shared.clone());
+    let engine = Engine::new(services, PracticeConfig::default()).expect("engine");
+    (engine, shared)
+}
+
+/// A token whose claims are `claims`.
+pub fn token(claims: &Value) -> String {
+    format!("t:{claims}")
+}
+
+pub fn practice_token() -> String {
+    token(&json!({"mode": "practice", "sub": "owner", "jti": "j1", "type": "session"}))
+}
+
+pub fn live_token() -> String {
+    token(&json!({
+        "mode": "live", "live_mode_unlocked": true, "sub": "owner", "jti": "j2", "type": "session"
+    }))
+}
+
+pub fn locked_live_token() -> String {
+    token(&json!({"mode": "live", "sub": "owner", "jti": "j3", "type": "session"}))
+}
+
+/// A request with a bearer token (when given), extra headers and a JSON
+/// body.
+pub fn request(
+    method: Method,
+    path: &str,
+    bearer: Option<&str>,
+    headers: &[(&'static str, &str)],
+    body: &Value,
+) -> Request {
+    let mut map = HeaderMap::new();
+    if let Some(bearer) = bearer {
+        map.insert(
+            "Authorization",
+            HeaderValue::from_str(&format!("Bearer {bearer}")).expect("header"),
+        );
+    }
+    for (name, value) in headers {
+        map.insert(*name, HeaderValue::from_str(value).expect("header"));
+    }
+    Request::new(
+        method,
+        path,
+        map,
+        body.to_string().into_bytes(),
+        "127.0.0.1",
+    )
+}
+
+pub fn post(path: &str, bearer: Option<&str>, body: &Value) -> Request {
+    request(Method::POST, path, bearer, &[], body)
+}
+
+pub fn in_process(mut request: Request) -> Request {
+    request.in_process = Some(InProcess::PracticeAgent);
+    request
+}
+
+/// A plain NSE cash limit buy at ₹2,500.
+pub fn limit_buy(quantity: i64) -> Value {
+    json!({
+        "symbol": "RELIANCE", "exchange": "NSE", "action": "BUY", "quantity": quantity,
+        "product": "MIS", "order_type": "LIMIT", "price": "2500", "broker": "upstox",
+        "account_id": "A1"
+    })
+}
+
+/// A plain NSE cash market order.
+pub fn market(action: &str, quantity: i64) -> Value {
+    json!({
+        "symbol": "RELIANCE", "exchange": "NSE", "action": action, "quantity": quantity,
+        "product": "MIS", "order_type": "MARKET", "price": "1", "price_basis": "ltp"
+    })
+}
+
+pub fn position(symbol: &str, quantity: &str) -> LivePosition {
+    LivePosition {
+        symbol: symbol.to_owned(),
+        exchange: "NSE".to_owned(),
+        product: "MIS".to_owned(),
+        quantity: quantity.to_owned(),
+    }
+}
+
+pub fn resting(quantity: i64, price: &str) -> OpenOrder {
+    OpenOrder {
+        symbol: "RELIANCE".to_owned(),
+        exchange: "NSE".to_owned(),
+        side: Side::Buy,
+        product: Product::Mis,
+        order_type: OrderType::Limit,
+        quantity,
+        price: d(price),
+        trigger_price: Decimal::ZERO,
+    }
+}
+
+/// How many orders the Practice book holds.
+pub fn book_orders(engine: &Engine) -> usize {
+    engine.with_state(|state| state.practice.book.orders.len())
+}
+
+pub const PLACE: &str = "/api/v1/orders/place";
+pub const MODIFY: &str = "/api/v1/orders/modify";
+pub const CANCEL: &str = "/api/v1/orders/cancel";
+pub const CANCEL_ALL: &str = "/api/v1/orders/cancel-all";
+pub const ROUTED_PLACE: &str = "/api/v1/orders/upstox/place";
+pub const BRACKET: &str = "/api/v1/orders/bracket";
+pub const EXIT_ALL: &str = "/api/v1/positions/exit-all";
+pub const KILL: &str = "/api/v1/safety/kill-switch";
+pub const SMART: &str = "/api/v1/orders/smart-route";
+
+pub fn bracket_body(extra: &serde_json::Value) -> serde_json::Value {
+    let mut body = json!({
+        "entry": {
+            "symbol": "RELIANCE", "exchange": "NSE", "action": "BUY", "quantity": 1,
+            "price": "2500", "product": "MIS"
+        },
+        "broker": "upstox", "account_id": "A1"
+    });
+    for (key, value) in extra.as_object().expect("object") {
+        body[key] = value.clone();
+    }
+    body
+}
+
+pub fn latch(engine: &flinttrade_engine::Engine) {
+    engine.with_state(|state| {
+        state.kill.switch.activate("test");
+    });
+}
