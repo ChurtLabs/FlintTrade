@@ -6,8 +6,8 @@
 # checksum-pinned bootstrap. Contributors can instead package the Electron
 # shell from a trusted source checkout with --build-from-source.
 #
-#   curl -fsSL https://flinttrade.vercel.app/install.sh | bash
-#   curl -fsSL https://flinttrade.vercel.app/install.sh | bash -s -- --build-from-source
+#   curl -fsSL https://flinttrade.churtlabs.workers.dev/install.sh | bash
+#   curl -fsSL https://flinttrade.churtlabs.workers.dev/install.sh | bash -s -- --build-from-source
 #
 # The origin above is the last-resort public site. The hosted /install.sh
 # redirect stays valid on a custom domain; this desktop installer does not

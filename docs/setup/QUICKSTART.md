@@ -17,13 +17,13 @@ pre-installed — no Python, no Node, no git, no bash and no make:
 
 ```bash
 # macOS / Linux
-curl -fsSL https://flinttrade.vercel.app/web-install.sh | bash
+curl -fsSL https://flinttrade.churtlabs.workers.dev/web-install.sh | bash
 ```
 
 ```powershell
 # Windows 10/11
 # Run in a normal (non-Administrator) PowerShell window
-irm https://flinttrade.vercel.app/web-install.ps1 | iex
+irm https://flinttrade.churtlabs.workers.dev/web-install.ps1 | iex
 ```
 
 It provisions a pinned, checksum-verified toolchain (`uv`, Python 3.14, Node
@@ -36,18 +36,18 @@ Uninstalling keeps your workspace and data. Run **one** of these:
 
 ```bash
 # macOS / Linux — keep data
-curl -fsSL https://flinttrade.vercel.app/uninstall.sh | bash
+curl -fsSL https://flinttrade.churtlabs.workers.dev/uninstall.sh | bash
 
 # macOS / Linux — also delete recognised FlintTrade data (irreversible)
-curl -fsSL https://flinttrade.vercel.app/uninstall.sh | bash -s -- --purge
+curl -fsSL https://flinttrade.churtlabs.workers.dev/uninstall.sh | bash -s -- --purge
 ```
 
 ```powershell
 # Windows 10/11 — keep data
-irm https://flinttrade.vercel.app/uninstall.ps1 | iex
+irm https://flinttrade.churtlabs.workers.dev/uninstall.ps1 | iex
 
 # Windows 10/11 — also delete recognised FlintTrade data (irreversible)
-& ([scriptblock]::Create((irm https://flinttrade.vercel.app/uninstall.ps1))) -Purge
+& ([scriptblock]::Create((irm https://flinttrade.churtlabs.workers.dev/uninstall.ps1))) -Purge
 ```
 
 ### If the site is unreachable (repo-direct fallback)

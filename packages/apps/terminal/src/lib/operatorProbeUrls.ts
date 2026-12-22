@@ -6,8 +6,8 @@
  * the product host from this file.
  */
 
-export const PUBLIC_SITE_PROBE_URL = "https://flinttrade.vercel.app/";
-export const INSTALL_PROBE_URL = "https://flinttrade.vercel.app/install.sh";
+export const PUBLIC_SITE_PROBE_URL = "https://flinttrade.churtlabs.workers.dev/";
+export const INSTALL_PROBE_URL = "https://flinttrade.churtlabs.workers.dev/install.sh";
 /** Install/update and the public site. Either network failure is edge/CDN. */
 export const EDGE_PROBE_URLS = [PUBLIC_SITE_PROBE_URL, INSTALL_PROBE_URL] as const;
 /**
