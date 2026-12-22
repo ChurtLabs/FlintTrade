@@ -5,10 +5,33 @@ use serde_json::{Value, json};
 
 use super::*;
 
-const SECRET: &str = "kQ2-vector-secret_for_tests_only";
+/// The secret the PyJWT vector below was minted with. It is test data, not
+/// a key: the vector proves Rust reads PyJWT's tokens byte for byte.
+const PYJWT_SECRET: &str = "kQ2-vector-secret_for_tests_only";
+
+/// The secret every other test signs with, fresh each run.
+fn secret() -> &'static str {
+    static SECRET: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SECRET.get_or_init(random_secret)
+}
+
+/// A fresh secret for this test run, so no key is written into the tests.
+fn random_secret() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    (0..4)
+        .map(|_| {
+            format!(
+                "{:016x}",
+                std::collections::hash_map::RandomState::new()
+                    .build_hasher()
+                    .finish()
+            )
+        })
+        .collect()
+}
 const NOW: f64 = 1_800_000_000.5;
 
-/// Minted by PyJWT 2.15.1 with `jwt.encode(claims, SECRET, algorithm="HS256")`.
+/// Minted by PyJWT 2.15.1 with `jwt.encode(claims, PYJWT_SECRET, algorithm="HS256")`.
 const PYJWT_TOKEN: &str = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJvcGVyYXRvciIsImlhdCI6MTcwMDAwMDAwMCwiZXhwIjo0MTAyNDQ0ODAwLCJ0eXBlIjoic2Vzc2lvbiIsImp0aSI6ImFiYzEyMyIsImxpdmVfbW9kZV91bmxvY2tlZCI6ZmFsc2UsIm1vZGUiOiJwcmFjdGljZSIsInNjb3BlcyI6WyJvcmRlcnMud3JpdGUiXSwib2lkIjoib3AtMSIsImVwb2NoIjozfQ.24HMiLxIDWmMpz95-W5mwCjJwkYnQdDDb4vEhZ-ubVk";
 
 struct Fixed(Option<&'static str>);
@@ -55,7 +78,7 @@ fn bound() -> Ledger {
 
 fn verifier(ledger: Ledger) -> JwtVerifier {
     JwtVerifier::with_clock(
-        Box::new(Fixed(Some(SECRET))),
+        Box::new(Fixed(Some(secret()))),
         Box::new(ledger),
         Box::new(|| NOW),
     )
@@ -85,7 +108,7 @@ fn mint_with(header: &Value, claims: &Value, secret: &str) -> String {
 }
 
 fn mint(claims: &Value) -> String {
-    mint_with(&json!({"alg": "HS256", "typ": "JWT"}), claims, SECRET)
+    mint_with(&json!({"alg": "HS256", "typ": "JWT"}), claims, secret())
 }
 
 fn with(change: impl FnOnce(&mut serde_json::Map<String, Value>)) -> String {
@@ -96,7 +119,12 @@ fn with(change: impl FnOnce(&mut serde_json::Map<String, Value>)) -> String {
 
 #[test]
 fn a_token_pyjwt_minted_reads_with_its_claims() {
-    let claims = verifier(bound()).check(PYJWT_TOKEN).expect("valid");
+    let pyjwt = JwtVerifier::with_clock(
+        Box::new(Fixed(Some(PYJWT_SECRET))),
+        Box::new(bound()),
+        Box::new(|| NOW),
+    );
+    let claims = pyjwt.check(PYJWT_TOKEN).expect("valid");
     assert_eq!(claims["mode"], "practice");
     assert_eq!(claims["sub"], "operator");
     assert_eq!(claims["scopes"], json!(["orders.write"]));
@@ -106,7 +134,7 @@ fn a_token_pyjwt_minted_reads_with_its_claims() {
 fn only_hs256_with_the_workspace_secret_is_read() {
     let verifier = verifier(bound());
     for alg in ["none", "HS384", "HS512", "RS256", "hs256", ""] {
-        let token = mint_with(&json!({"alg": alg}), &claims(), SECRET);
+        let token = mint_with(&json!({"alg": alg}), &claims(), secret());
         assert_eq!(verifier.check(&token), Err(JwtRefusal::Algorithm), "{alg}");
     }
     let unsigned = format!(
@@ -115,9 +143,9 @@ fn only_hs256_with_the_workspace_secret_is_read() {
         URL_SAFE_NO_PAD.encode(claims().to_string())
     );
     assert_eq!(verifier.check(&unsigned), Err(JwtRefusal::Malformed));
-    let other_key = mint_with(&json!({"alg": "HS256"}), &claims(), "another-secret");
+    let other_key = mint_with(&json!({"alg": "HS256"}), &claims(), &random_secret());
     assert_eq!(verifier.check(&other_key), Err(JwtRefusal::Signature));
-    let no_alg = mint_with(&json!({"typ": "JWT"}), &claims(), SECRET);
+    let no_alg = mint_with(&json!({"typ": "JWT"}), &claims(), secret());
     assert_eq!(verifier.check(&no_alg), Err(JwtRefusal::Algorithm));
 }
 
@@ -158,14 +186,14 @@ fn anything_unreadable_is_refused() {
     for case in &cases {
         assert!(verifier.check(case).is_err(), "{case:?}");
     }
-    let not_object = mint_with(&json!({"alg": "HS256"}), &json!(["mode", "live"]), SECRET);
+    let not_object = mint_with(&json!({"alg": "HS256"}), &json!(["mode", "live"]), secret());
     assert_eq!(verifier.check(&not_object), Err(JwtRefusal::Claims));
     for header in [
         json!({"alg": "HS256", "crit": ["b64"]}),
         json!({"alg": "HS256", "b64": false}),
         json!({"alg": "HS256", "kid": 7}),
     ] {
-        let token = mint_with(&header, &claims(), SECRET);
+        let token = mint_with(&header, &claims(), secret());
         assert_eq!(verifier.check(&token), Err(JwtRefusal::Header), "{header}");
     }
 }
@@ -301,7 +329,7 @@ fn a_token_must_name_the_current_operator_and_epoch() {
     assert_eq!(verifier.check(&unbound), Err(JwtRefusal::Unbound));
     // Before the first account exists there is nothing to bind to.
     let before_account = super::JwtVerifier::with_clock(
-        Box::new(Fixed(Some(SECRET))),
+        Box::new(Fixed(Some(secret()))),
         Box::new(Ledger::default()),
         Box::new(|| NOW),
     );
@@ -329,7 +357,7 @@ fn no_secret_or_an_unreadable_ledger_refuses_every_token() {
         Err(JwtRefusal::LedgerUnavailable)
     );
     let nothing = JwtVerifier::with_clock(
-        Box::new(Fixed(Some(SECRET))),
+        Box::new(Fixed(Some(secret()))),
         Box::new(NoLedger),
         Box::new(|| NOW),
     );
@@ -356,11 +384,11 @@ impl SessionLedger for Shared {
 fn the_ledger_is_asked_only_after_the_signature_holds() {
     let ledger = std::sync::Arc::new(bound());
     let verifier = JwtVerifier::with_clock(
-        Box::new(Fixed(Some(SECRET))),
+        Box::new(Fixed(Some(secret()))),
         Box::new(Shared(std::sync::Arc::clone(&ledger))),
         Box::new(|| NOW),
     );
-    let forged = mint_with(&json!({"alg": "HS256"}), &claims(), "another-secret");
+    let forged = mint_with(&json!({"alg": "HS256"}), &claims(), &random_secret());
     assert!(verifier.check(&forged).is_err());
     let expired = with(|c| {
         c.insert("exp".into(), json!(1));
@@ -379,9 +407,9 @@ fn the_workspace_secret_is_read_trimmed_from_its_file_and_kept() {
     let dir = tempfile::tempdir().expect("dir");
     let source = WorkspaceSecret::new(dir.path());
     assert!(source.secret().is_none(), "no file yet");
-    std::fs::write(dir.path().join(SECRET_FILE), format!("  {SECRET}\n")).expect("write");
-    assert_eq!(source.secret(), Secret::new(SECRET));
+    std::fs::write(dir.path().join(SECRET_FILE), format!("  {}\n", secret())).expect("write");
+    assert_eq!(source.secret(), Secret::new(secret()));
     std::fs::remove_file(dir.path().join(SECRET_FILE)).expect("remove");
-    assert_eq!(source.secret(), Secret::new(SECRET), "kept once read");
-    assert_eq!(format!("{:?}", Secret::new(SECRET)), "Some(Secret(..))");
+    assert_eq!(source.secret(), Secret::new(secret()), "kept once read");
+    assert_eq!(format!("{:?}", Secret::new(secret())), "Some(Secret(..))");
 }

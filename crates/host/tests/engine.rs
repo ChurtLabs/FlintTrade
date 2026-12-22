@@ -30,7 +30,27 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 
-const SECRET: &str = "engine-wiring-test-secret";
+/// The engine's session secret for this test run, fresh each run so no key
+/// is written into the tests.
+fn secret() -> &'static str {
+    static SECRET: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SECRET.get_or_init(random_secret)
+}
+
+/// A fresh random secret.
+fn random_secret() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    (0..4)
+        .map(|_| {
+            format!(
+                "{:016x}",
+                std::collections::hash_map::RandomState::new()
+                    .build_hasher()
+                    .finish()
+            )
+        })
+        .collect()
+}
 
 /// What the stand-in Flask was sent: method, path and authorization.
 type Seen = Arc<Mutex<Vec<(String, String, String)>>>;
@@ -95,7 +115,7 @@ fn answer(request: Request<Incoming>, seen: &Seen) -> Response<Body> {
 
 fn workspace() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("dir");
-    std::fs::write(dir.path().join("jwt_secret"), SECRET).expect("secret");
+    std::fs::write(dir.path().join("jwt_secret"), secret()).expect("secret");
     rusqlite::Connection::open(dir.path().join("auth_state.sqlite"))
         .expect("state")
         .execute_batch(
@@ -132,7 +152,7 @@ fn session(mode: &str, unlocked: bool, jti: &str) -> String {
             "jti": jti, "mode": mode, "live_mode_unlocked": unlocked,
             "oid": "op-1", "epoch": 1,
         }),
-        SECRET,
+        secret(),
     )
 }
 
@@ -286,7 +306,7 @@ async fn with_the_switch_on_the_rust_routes_answer_and_flask_never_sees_an_order
         mint(
             &json!({"sub": "owner", "iat": now, "exp": now + 60, "jti": "x", "mode": "practice",
                     "oid": "op-1", "epoch": 1}),
-            "not-the-secret",
+            &random_secret(),
         )
     };
     for bearer in [
