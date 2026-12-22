@@ -34,7 +34,7 @@
 //! (`None` when it is not held). Secrets are never read from the
 //! environment or files.
 
-mod canonical;
+pub(crate) mod canonical;
 mod ledger;
 
 use hmac::{Hmac, KeyInit, Mac};
@@ -670,7 +670,7 @@ fn gate_id(bytes: &[u8; GATE_ID_BYTES]) -> String {
     out
 }
 
-fn sha256_hex(text: &str) -> String {
+pub(crate) fn sha256_hex(text: &str) -> String {
     canonical::hex(&Sha256::digest(text.as_bytes()))
 }
 
