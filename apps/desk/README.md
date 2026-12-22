@@ -523,12 +523,19 @@ key in Unsloth Studio's own settings. Then, in the **Connection** tab:
    default on this computer, or the address saved last time.
 2. Paste the API key. The box is masked and emptied when you press Connect.
 3. Press **Connect**. The desk checks the address, asks the server whether
-   it is Unsloth Studio, and then whether Unsloth Studio takes the key.
+   it is Unsloth Studio, and then checks the key on `GET /api/system`, which
+   needs a key with full access (never on `/api/health`, which takes a wrong
+   key).
 
 The status line says **Not connected**, **Connecting**, **Connected**,
-**Address refused** with why, **Key refused** or **Unsloth Studio not reachable**.
-**Disconnect** drops the key from memory. **Open Unsloth Studio in browser** opens
-Unsloth Studio's own interface while connected.
+**Address refused** with why, **Key refused** with why (an inference-only key
+or the example's placeholder included) or **Unsloth Studio not reachable**.
+While connected the tab shows Unsloth Studio's release against the one the
+desk was written for (v0.1.940-beta, 2026.12.14), its health, the computer
+(cores, memory, disk) and each graphics card (memory in use, how busy, how
+warm); **Read again** reads them anew. **Disconnect** drops the key from
+memory. **Open Unsloth Studio in browser** opens Unsloth Studio's own interface
+while connected.
 
 Plain `http` is taken only for this computer and private networks
 (`127.0.0.0/8`, `::1`, `localhost`, `10/8`, `172.16/12`, `192.168/16`,

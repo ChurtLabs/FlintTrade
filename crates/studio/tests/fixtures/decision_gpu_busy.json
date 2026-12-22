@@ -1,1 +1,1 @@
-{"detail":{"error":{"message":"The GPU is busy with another model.","type":"server_error","code":"gpu_busy"}}}
+{"detail":{"error_type":"gpu_busy","message":"The GPU is busy with a training run; laya-english loads once it is free."}}

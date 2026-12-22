@@ -28,8 +28,8 @@ use serde::de::DeserializeOwned;
 
 use crate::address::StudioAddress;
 use crate::api::{
-    ApiKeyCreate, ChatRequest, ErrorBody, KeyAccess, LoadRequest, StopRequest,
-    TrainingStartRequest, UnloadRequest,
+    ApiKeyCreate, ChatRequest, KeyAccess, LoadRequest, StopRequest, TrainingStartRequest,
+    UnloadRequest,
 };
 use crate::decision::{DecisionRequest, DecisionSettingsUpdate, RequestRefused};
 use crate::key::{Access, ApiKey, DecisionKey};
@@ -43,6 +43,10 @@ pub enum Method {
     Post,
     /// PUT.
     Put,
+    /// PATCH.
+    Patch,
+    /// DELETE.
+    Delete,
 }
 
 impl Method {
@@ -53,6 +57,8 @@ impl Method {
             Self::Get => "GET",
             Self::Post => "POST",
             Self::Put => "PUT",
+            Self::Patch => "PATCH",
+            Self::Delete => "DELETE",
         }
     }
 }
@@ -120,11 +126,47 @@ pub enum Route {
     DecisionUnload,
     /// `POST /v1/systemone`: the Decision API itself.
     Decide,
+    /// `GET /api/auth/status`: whether Studio is set up and how it signs
+    /// in. Needs no key.
+    AuthStatus,
+    /// `GET /api/auth/api-keys`: the account's keys, never their text.
+    KeyList,
+    /// `PATCH /api/auth/api-keys/{id}`: rename a key or narrow it.
+    KeyUpdate,
+    /// `DELETE /api/auth/api-keys/{id}`: revoke a key at once.
+    KeyRevoke,
+    /// `POST /api/auth/model-access`: which models this account may use.
+    ModelAccess,
+    /// `GET /version`: Studio's release. The order key reaches it, so it is
+    /// that key's check.
+    Version,
+    /// `GET /v1/unsloth/capabilities`: the handshake's version, Studio's
+    /// release and whether its server tools are on.
+    Capabilities,
+    /// `GET /api/system`: the computer, and the full key's check.
+    System,
+    /// `GET /api/system/disk`: free space where downloads land.
+    SystemDisk,
+    /// `GET /api/system/gpu-visibility`: the cards Studio can use.
+    GpuVisibility,
+    /// `GET /api/system/hardware`: the main card and software versions.
+    SystemHardware,
+    /// `GET /api/system/live`: processor rates since the last reading.
+    SystemLive,
+    /// `GET /api/studio/update-status`: whether a newer Studio exists.
+    UpdateStatus,
+    /// `GET /api/studio/install-source`: how Studio was installed.
+    InstallSource,
+    /// `GET /api/studio/release-notes`: the newest release's notes.
+    ReleaseNotes,
+    /// `GET /api/studio/download-transport-capabilities`: which download
+    /// methods work.
+    TransportCapabilities,
 }
 
 impl Route {
     /// Every route, in the order the docs list them.
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 42] = [
         Self::Liveness,
         Self::Health,
         Self::Models,
@@ -151,26 +193,23 @@ impl Route {
         Self::DecisionConnections,
         Self::DecisionUnload,
         Self::Decide,
+        Self::AuthStatus,
+        Self::KeyList,
+        Self::KeyUpdate,
+        Self::KeyRevoke,
+        Self::ModelAccess,
+        Self::Version,
+        Self::Capabilities,
+        Self::System,
+        Self::SystemDisk,
+        Self::GpuVisibility,
+        Self::SystemHardware,
+        Self::SystemLive,
+        Self::UpdateStatus,
+        Self::InstallSource,
+        Self::ReleaseNotes,
+        Self::TransportCapabilities,
     ];
-
-    /// Whether the route was written from Unsloth's newer source
-    /// ([`crate::decision::SOURCE_COMMIT`]) rather than the pinned commit:
-    /// the pin predates the Decision API and Studio's two kinds of key.
-    #[must_use]
-    pub const fn newer_than_pin(self) -> bool {
-        matches!(
-            self,
-            Self::Account
-                | Self::KeyCreate
-                | Self::DecisionSettings
-                | Self::DecisionSettingsUpdate
-                | Self::DecisionValidate
-                | Self::DecisionResolve
-                | Self::DecisionConnections
-                | Self::DecisionUnload
-                | Self::Decide
-        )
-    }
 
     /// The route's method.
     #[must_use]
@@ -188,7 +227,20 @@ impl Route {
             | Self::Account
             | Self::DecisionSettings
             | Self::DecisionResolve
-            | Self::DecisionConnections => Method::Get,
+            | Self::DecisionConnections
+            | Self::AuthStatus
+            | Self::KeyList
+            | Self::Version
+            | Self::Capabilities
+            | Self::System
+            | Self::SystemDisk
+            | Self::GpuVisibility
+            | Self::SystemHardware
+            | Self::SystemLive
+            | Self::UpdateStatus
+            | Self::InstallSource
+            | Self::ReleaseNotes
+            | Self::TransportCapabilities => Method::Get,
             Self::ChatCompletions
             | Self::Load
             | Self::Unload
@@ -200,8 +252,11 @@ impl Route {
             | Self::KeyCreate
             | Self::DecisionValidate
             | Self::DecisionUnload
-            | Self::Decide => Method::Post,
+            | Self::Decide
+            | Self::ModelAccess => Method::Post,
             Self::DecisionSettingsUpdate => Method::Put,
+            Self::KeyUpdate => Method::Patch,
+            Self::KeyRevoke => Method::Delete,
         }
     }
 
@@ -235,21 +290,38 @@ impl Route {
             Self::DecisionConnections => "/api/settings/systemone/connections",
             Self::DecisionUnload => "/api/settings/systemone/unload",
             Self::Decide => "/v1/systemone",
+            Self::AuthStatus => "/api/auth/status",
+            Self::KeyList => "/api/auth/api-keys",
+            // `{id}` is the key's id, put in by the client.
+            Self::KeyUpdate | Self::KeyRevoke => "/api/auth/api-keys/{id}",
+            Self::ModelAccess => "/api/auth/model-access",
+            Self::Version => "/version",
+            Self::Capabilities => "/v1/unsloth/capabilities",
+            Self::System => "/api/system",
+            Self::SystemDisk => "/api/system/disk",
+            Self::GpuVisibility => "/api/system/gpu-visibility",
+            Self::SystemHardware => "/api/system/hardware",
+            Self::SystemLive => "/api/system/live",
+            Self::UpdateStatus => "/api/studio/update-status",
+            Self::InstallSource => "/api/studio/install-source",
+            Self::ReleaseNotes => "/api/studio/release-notes",
+            Self::TransportCapabilities => "/api/studio/download-transport-capabilities",
         }
     }
 
     /// The key role FlintTrade uses for the route; `None` when it takes no
-    /// key (liveness only).
+    /// key (liveness and the sign-in status).
     #[must_use]
     pub const fn needs(self) -> Option<Access> {
         match self {
-            Self::Liveness => None,
+            Self::Liveness | Self::AuthStatus => None,
             Self::Health
             | Self::Models
             | Self::ChatCompletions
             | Self::InferenceStatus
             | Self::Account
-            | Self::Decide => Some(Access::Inference),
+            | Self::Decide
+            | Self::Version => Some(Access::Inference),
             Self::Load
             | Self::Unload
             | Self::TrainStart
@@ -268,7 +340,21 @@ impl Route {
             | Self::DecisionValidate
             | Self::DecisionResolve
             | Self::DecisionConnections
-            | Self::DecisionUnload => Some(Access::Full),
+            | Self::DecisionUnload
+            | Self::KeyList
+            | Self::KeyUpdate
+            | Self::KeyRevoke
+            | Self::ModelAccess
+            | Self::Capabilities
+            | Self::System
+            | Self::SystemDisk
+            | Self::GpuVisibility
+            | Self::SystemHardware
+            | Self::SystemLive
+            | Self::UpdateStatus
+            | Self::InstallSource
+            | Self::ReleaseNotes
+            | Self::TransportCapabilities => Some(Access::Full),
         }
     }
 }
@@ -336,6 +422,12 @@ pub enum BuildRefused {
     /// The key to make would not be inference-only, or its name or expiry
     /// is one Studio refuses: FlintTrade makes only inference-only keys.
     BadKey,
+    /// A key id that is not a whole number, or a change to a key that is
+    /// empty, renames it to a name Studio refuses or widens it to full
+    /// access: FlintTrade only ever narrows a key.
+    BadKeyChange,
+    /// A version Studio would refuse in a release-notes query.
+    BadVersion,
 }
 
 /// Builds requests to the Studio at one address.
@@ -805,6 +897,223 @@ impl Client {
         self.build(Route::DecisionUnload, Some(key), Some(b"{}".to_vec()))
     }
 
+    /// `GET /api/auth/status`, which needs no key.
+    #[must_use]
+    pub fn auth_status(&self) -> Request {
+        match self.build(Route::AuthStatus, None, None) {
+            Ok(request) => request,
+            Err(_) => unreachable!("the sign-in status needs no key"),
+        }
+    }
+
+    /// `GET /api/auth/api-keys`.
+    ///
+    /// # Errors
+    ///
+    /// [`BuildRefused::KeyTooNarrow`] with an inference key.
+    pub fn keys(&self, key: &ApiKey) -> Result<Request, BuildRefused> {
+        self.build(Route::KeyList, Some(key), None)
+    }
+
+    /// `PATCH /api/auth/api-keys/{id}`: rename a key or narrow it to
+    /// inference only. Never widens one.
+    ///
+    /// # Errors
+    ///
+    /// [`BuildRefused::KeyTooNarrow`] with an inference key, and
+    /// [`BuildRefused::BadKeyChange`] for an id that is not a key id or a
+    /// change FlintTrade does not send.
+    pub fn update_key(
+        &self,
+        key: &ApiKey,
+        id: &str,
+        change: &crate::keys::ApiKeyUpdate,
+    ) -> Result<Request, BuildRefused> {
+        if !crate::keys::is_key_id(id) || !change.is_sendable() {
+            return Err(BuildRefused::BadKeyChange);
+        }
+        let mut change = change.clone();
+        change.name = change.name.map(|name| name.trim().to_owned());
+        let json = serde_json::to_vec(&change).unwrap_or_default();
+        let path = Route::KeyUpdate.path().replace("{id}", id);
+        self.build_at(
+            Route::KeyUpdate,
+            Some(key),
+            path,
+            Some((json, "application/json".to_owned())),
+        )
+    }
+
+    /// `DELETE /api/auth/api-keys/{id}`: revokes the key at once. Studio
+    /// answers 404 for a key it does not know.
+    ///
+    /// # Errors
+    ///
+    /// [`BuildRefused::KeyTooNarrow`] with an inference key, and
+    /// [`BuildRefused::BadKeyChange`] for an id that is not a key id.
+    pub fn revoke_key(&self, key: &ApiKey, id: &str) -> Result<Request, BuildRefused> {
+        if !crate::keys::is_key_id(id) {
+            return Err(BuildRefused::BadKeyChange);
+        }
+        let path = Route::KeyRevoke.path().replace("{id}", id);
+        self.build_at(Route::KeyRevoke, Some(key), path, None)
+    }
+
+    /// `POST /api/auth/model-access` with the model names as a bare JSON
+    /// list.
+    ///
+    /// # Errors
+    ///
+    /// [`BuildRefused::KeyTooNarrow`] with an inference key.
+    pub fn model_access(&self, key: &ApiKey, models: &[String]) -> Result<Request, BuildRefused> {
+        self.post(Route::ModelAccess, key, &models)
+    }
+
+    /// `GET /version`, which the order key reaches: read the answer with
+    /// [`crate::keys::check_order_key`] to check that key.
+    ///
+    /// # Errors
+    ///
+    /// As [`Client::health`].
+    pub fn version(&self, key: &ApiKey) -> Result<Request, BuildRefused> {
+        self.build(Route::Version, Some(key), None)
+    }
+
+    /// `GET /version` with the order path's key, to check it still works.
+    ///
+    /// # Errors
+    ///
+    /// Never in practice: the order key reaches the route.
+    pub fn order_key_check(&self, key: &DecisionKey) -> Result<Request, BuildRefused> {
+        self.build(Route::Version, Some(key.api_key()), None)
+    }
+
+    /// `GET /v1/unsloth/capabilities`.
+    ///
+    /// # Errors
+    ///
+    /// [`BuildRefused::KeyTooNarrow`] with an inference key.
+    pub fn capabilities(&self, key: &ApiKey) -> Result<Request, BuildRefused> {
+        self.build(Route::Capabilities, Some(key), None)
+    }
+
+    /// `GET /api/system`: the computer, and the user's key's check, read
+    /// with [`crate::keys::check_full_key`]. `refresh_memory` asks Studio
+    /// to read the cards' memory now rather than from its few seconds'
+    /// cache.
+    ///
+    /// # Errors
+    ///
+    /// [`BuildRefused::KeyTooNarrow`] with an inference key.
+    pub fn system(&self, key: &ApiKey, refresh_memory: bool) -> Result<Request, BuildRefused> {
+        let path = if refresh_memory {
+            format!("{}?refresh_memory=true", Route::System.path())
+        } else {
+            Route::System.path().to_owned()
+        };
+        self.build_at(Route::System, Some(key), path, None)
+    }
+
+    /// `GET /api/system/disk`.
+    ///
+    /// # Errors
+    ///
+    /// [`BuildRefused::KeyTooNarrow`] with an inference key.
+    pub fn system_disk(&self, key: &ApiKey) -> Result<Request, BuildRefused> {
+        self.build(Route::SystemDisk, Some(key), None)
+    }
+
+    /// `GET /api/system/gpu-visibility`.
+    ///
+    /// # Errors
+    ///
+    /// [`BuildRefused::KeyTooNarrow`] with an inference key.
+    pub fn gpu_visibility(&self, key: &ApiKey) -> Result<Request, BuildRefused> {
+        self.build(Route::GpuVisibility, Some(key), None)
+    }
+
+    /// `GET /api/system/hardware`; `details` adds every card, the
+    /// llama.cpp build and the card's health, and makes Studio run its
+    /// card tools, so it is for a screen the user opened.
+    ///
+    /// # Errors
+    ///
+    /// [`BuildRefused::KeyTooNarrow`] with an inference key.
+    pub fn system_hardware(&self, key: &ApiKey, details: bool) -> Result<Request, BuildRefused> {
+        let path = if details {
+            format!("{}?include_details=true", Route::SystemHardware.path())
+        } else {
+            Route::SystemHardware.path().to_owned()
+        };
+        self.build_at(Route::SystemHardware, Some(key), path, None)
+    }
+
+    /// `GET /api/system/live`.
+    ///
+    /// # Errors
+    ///
+    /// [`BuildRefused::KeyTooNarrow`] with an inference key.
+    pub fn system_live(&self, key: &ApiKey) -> Result<Request, BuildRefused> {
+        self.build(Route::SystemLive, Some(key), None)
+    }
+
+    /// `GET /api/studio/update-status`: Studio asks PyPI, at most every 12
+    /// hours. Nothing installs an update.
+    ///
+    /// # Errors
+    ///
+    /// [`BuildRefused::KeyTooNarrow`] with an inference key.
+    pub fn update_status(&self, key: &ApiKey) -> Result<Request, BuildRefused> {
+        self.build(Route::UpdateStatus, Some(key), None)
+    }
+
+    /// `GET /api/studio/install-source`, without any online check.
+    ///
+    /// # Errors
+    ///
+    /// [`BuildRefused::KeyTooNarrow`] with an inference key.
+    pub fn install_source(&self, key: &ApiKey) -> Result<Request, BuildRefused> {
+        self.build(Route::InstallSource, Some(key), None)
+    }
+
+    /// `GET /api/studio/release-notes?version=`: the newest release's
+    /// notes; `version` is echoed back, not used to pick a release.
+    ///
+    /// # Errors
+    ///
+    /// [`BuildRefused::KeyTooNarrow`] with an inference key, and
+    /// [`BuildRefused::BadVersion`] for a version Studio would refuse.
+    pub fn release_notes(&self, key: &ApiKey, version: &str) -> Result<Request, BuildRefused> {
+        if !crate::system::is_version_query(version) {
+            return Err(BuildRefused::BadVersion);
+        }
+        let path = format!(
+            "{}?version={}",
+            Route::ReleaseNotes.path(),
+            crate::decision::query_escape(version)
+        );
+        self.build_at(Route::ReleaseNotes, Some(key), path, None)
+    }
+
+    /// `GET /api/studio/download-transport-capabilities`; `probe` makes
+    /// Studio try the network now.
+    ///
+    /// # Errors
+    ///
+    /// [`BuildRefused::KeyTooNarrow`] with an inference key.
+    pub fn transport_capabilities(
+        &self,
+        key: &ApiKey,
+        probe: bool,
+    ) -> Result<Request, BuildRefused> {
+        let path = if probe {
+            format!("{}?probe=true", Route::TransportCapabilities.path())
+        } else {
+            Route::TransportCapabilities.path().to_owned()
+        };
+        self.build_at(Route::TransportCapabilities, Some(key), path, None)
+    }
+
     /// `POST /v1/systemone` with the order path's inference-only key. The
     /// request names the exact model, never `default`; read the answer with
     /// [`crate::decision::read_decision`], which checks the answer's model
@@ -914,13 +1223,7 @@ pub enum AnswerError {
 }
 
 pub(crate) fn detail(body: &[u8]) -> String {
-    match serde_json::from_slice::<ErrorBody>(body) {
-        Ok(ErrorBody {
-            detail: serde_json::Value::String(text),
-        }) => text,
-        Ok(ErrorBody { detail }) => detail.to_string(),
-        Err(_) => String::from_utf8_lossy(body).chars().take(200).collect(),
-    }
+    crate::error::message(0, body)
 }
 
 /// Reads an answer's status and body as `T`.

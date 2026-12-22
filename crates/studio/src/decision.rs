@@ -31,11 +31,10 @@
 //! FlintTrade has not hashed itself) are in `flinttrade_core`'s decision
 //! model rules.
 //!
-//! These routes are newer than [`crate::pin::UNSLOTH_COMMIT`]: the shapes
-//! were read from Unsloth's source at [`SOURCE_COMMIT`] (release
-//! [`SOURCE_VERSION`]), and the fixtures in `tests/fixtures/decision_*` were
-//! written by hand from it. They have not been checked against a running
-//! Studio.
+//! The shapes were read from Unsloth's source at [`SOURCE_COMMIT`], which
+//! is the pin ([`crate::pin::UNSLOTH_COMMIT`], release [`SOURCE_VERSION`]),
+//! and the fixtures in `tests/fixtures/decision_*` were written by hand from
+//! it. They have not been checked against a running Studio.
 
 use std::collections::BTreeMap;
 
@@ -43,12 +42,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::api::ErrorBody;
 
-/// The Unsloth commit the Decision API's shapes were read from (short id,
-/// 21 Dec 2026).
-pub const SOURCE_COMMIT: &str = "bb96b826";
+/// The Unsloth commit the Decision API's shapes were read from: the pin.
+/// They were first read at `bb96b826`, 25 commits later, which changes no
+/// file these shapes come from.
+pub const SOURCE_COMMIT: &str = crate::pin::UNSLOTH_COMMIT;
 
 /// The Unsloth release at [`SOURCE_COMMIT`].
-pub const SOURCE_VERSION: &str = "2026.12.14";
+pub const SOURCE_VERSION: &str = crate::pin::UNSLOTH_VERSION;
 
 /// The most questions one request may ask.
 pub const MAX_QUESTIONS: usize = 64;

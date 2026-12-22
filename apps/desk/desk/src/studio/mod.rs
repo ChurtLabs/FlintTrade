@@ -7,6 +7,15 @@
 //! once whether it takes the key, and holds the key for the Assistant and
 //! training. Nothing is sent until the user presses Connect.
 //!
+//! The key is checked on `GET /api/system`, which needs a key with full
+//! access: Studio refuses a wrong key there with 401 and an inference-only
+//! key with 403. `GET /api/health` is never the check, because it takes a
+//! wrong key without a word and only answers less. The same answer is the
+//! reading of the computer Studio runs on (processor, memory, disk and
+//! graphics cards), and `/api/health` with the key then gives Studio's
+//! release and whether it is ready. The Connection tab shows both, and
+//! Read again reads them anew.
+//!
 //! The address follows the Studio crate's rules
 //! ([`flinttrade_studio::address`]): plain `http` only to this computer or a
 //! private network (Tailscale's included), `https` to any host. Studio on
@@ -33,12 +42,17 @@ pub mod train;
 pub use flinttrade_desk_core::studio::stream;
 
 use flinttrade_studio::address::{AddressRefused, StudioAddress};
-use flinttrade_studio::api::Liveness;
+use flinttrade_studio::api::{Health, Liveness};
 use flinttrade_studio::client::{self, Client};
 use flinttrade_studio::key::{Access, ApiKey};
+use flinttrade_studio::keys::{KeyCheck, check_full_key};
 use flinttrade_studio::pin::{UNSLOTH_COMMIT, UNSLOTH_VERSION};
+use flinttrade_studio::system::{PinMatch, SystemInfo};
 use flinttrade_view::assistant::Reach;
-use flinttrade_view::studio::{AddressFault, Connection, KeyFault, StudioStatus, Unreachable};
+use flinttrade_view::studio::{
+    AddressFault, Connection, GpuLine, HealthReading, KeyFault, Release, StudioReading,
+    StudioStatus, Unreachable,
+};
 use gpui_kit::*;
 
 use crate::engine::http::{self, Failure, Limits};
@@ -66,6 +80,11 @@ pub struct StudioRunner {
     address: Option<StudioAddress>,
     connection: Connection,
     keys: Option<Keys>,
+    /// Studio's release, health and computer, as last read while
+    /// connected.
+    reading: Option<StudioReading>,
+    /// Whether a Read again is under way.
+    reading_again: bool,
     /// Bumped on every Connect and Disconnect, so a check that finishes
     /// after the user moved on is thrown away.
     round: u64,
@@ -84,6 +103,8 @@ impl StudioRunner {
             address: saved,
             connection: Connection::NotConnected,
             keys: None,
+            reading: None,
+            reading_again: false,
             round: 0,
             _on_quit: on_quit,
         }
@@ -135,7 +156,49 @@ impl StudioRunner {
             encrypted: self.address.as_ref().is_some_and(StudioAddress::is_https),
             version: UNSLOTH_VERSION.to_owned(),
             commit: UNSLOTH_COMMIT.to_owned(),
+            reading: self.reading.clone(),
         }
+    }
+
+    /// Whether Read again may be pressed now.
+    pub const fn can_read_again(&self) -> bool {
+        matches!(self.connection, Connection::Connected) && !self.reading_again
+    }
+
+    /// Reads Studio's health and the computer again, with the engine's
+    /// key, in the background. A key Studio now refuses is dropped.
+    pub fn read_again(&mut self, cx: &mut Context<'_, Self>) {
+        if !self.can_read_again() {
+            return;
+        }
+        let Some(key) = self.key(Access::Full).map(|k| k.for_access(Access::Full)) else {
+            return;
+        };
+        self.reading_again = true;
+        let round = self.round;
+        let target = self.address();
+        let job = cx
+            .background_executor()
+            .spawn(async move { read(&target, &key, Limits::DESK) });
+        cx.spawn(async move |this, cx| {
+            let read = job.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.round != round {
+                    return;
+                }
+                this.reading_again = false;
+                match read {
+                    Checked::Connected(reading) => this.reading = Some(*reading),
+                    Checked::KeyRefused(_) => this.key_refused(cx),
+                    Checked::Unreachable(why) => {
+                        logbook::note(&format!("studio: read again failed ({why:?})"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     /// Where Studio's own screens open in the browser, while connected.
@@ -158,6 +221,8 @@ impl StudioRunner {
     ) -> Option<StudioAddress> {
         self.round += 1;
         self.keys = None;
+        self.reading = None;
+        self.reading_again = false;
         let address = match StudioAddress::parse(address_text) {
             Ok(address) => address,
             Err(refused) => {
@@ -195,14 +260,15 @@ impl StudioRunner {
                     return;
                 }
                 this.connection = match checked {
-                    Checked::Connected => {
+                    Checked::Connected(reading) => {
                         logbook::note("studio: connected");
                         this.keys = Some(Keys::new(key));
+                        this.reading = Some(*reading);
                         Connection::Connected
                     }
-                    Checked::KeyRefused => {
-                        logbook::note("studio: the key was refused");
-                        Connection::KeyRefused(KeyFault::Refused)
+                    Checked::KeyRefused(fault) => {
+                        logbook::note(&format!("studio: the key was refused ({fault:?})"));
+                        Connection::KeyRefused(fault)
                     }
                     Checked::Unreachable(why) => {
                         logbook::note(&format!("studio: not reachable ({why:?})"));
@@ -221,6 +287,8 @@ impl StudioRunner {
     pub fn disconnect(&mut self, cx: &mut Context<'_, Self>) {
         self.round += 1;
         self.keys = None;
+        self.reading = None;
+        self.reading_again = false;
         self.connection = Connection::NotConnected;
         cx.notify();
     }
@@ -234,6 +302,8 @@ impl StudioRunner {
         logbook::note("studio: the key was refused; dropped");
         self.round += 1;
         self.keys = None;
+        self.reading = None;
+        self.reading_again = false;
         self.connection = Connection::KeyRefused(KeyFault::Refused);
         cx.notify();
     }
@@ -264,17 +334,16 @@ const fn address_fault(refused: AddressRefused) -> AddressFault {
 }
 
 /// What the Connect check found.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 enum Checked {
-    Connected,
-    KeyRefused,
+    Connected(Box<StudioReading>),
+    KeyRefused(KeyFault),
     Unreachable(Unreachable),
 }
 
 /// Asks Studio at `address` whether it is Studio (`GET /api/liveness`, no
-/// key), then whether it takes `key` (`GET /api/inference/status`, a cheap
-/// read). Each request is sent once, and the key only after the first
-/// answer was Studio's.
+/// key), then reads it with `key` ([`read`]). The key is sent only after
+/// the first answer was Studio's.
 fn check(address: &StudioAddress, key: &ApiKey, limits: Limits) -> Checked {
     let client = Client::new(address.clone());
     let live = match http::send_studio(address, client.liveness(), limits) {
@@ -288,17 +357,95 @@ fn check(address: &StudioAddress, key: &ApiKey, limits: Limits) -> Checked {
         Ok(liveness) if liveness.is_live_studio() => {}
         _ => return Checked::Unreachable(Unreachable::NotStudio),
     }
-    let Ok(request) = client.inference_status(key) else {
-        return Checked::KeyRefused;
+    read(address, key, limits)
+}
+
+/// Checks `key` on `GET /api/system`, which is also the reading of the
+/// computer, then reads `GET /api/health` with it for Studio's release and
+/// readiness. Each request is sent once. A health answer that does not
+/// come shows Studio as not ready; it never fails the key.
+fn read(address: &StudioAddress, key: &ApiKey, limits: Limits) -> Checked {
+    let client = Client::new(address.clone());
+    let Ok(request) = client.system(key, false) else {
+        return Checked::KeyRefused(KeyFault::Refused);
     };
-    match http::send_studio(address, request, limits) {
-        Ok(answer) if (200..300).contains(&answer.status) => Checked::Connected,
-        Ok(answer) if answer.status == 401 || answer.status == 403 => Checked::KeyRefused,
-        Ok(_) | Err(Failure::TimedOut | Failure::Broken(_) | Failure::TooLarge) => {
-            Checked::Unreachable(Unreachable::Failed)
+    let answer = match http::send_studio(address, request, limits) {
+        Ok(answer) => answer,
+        Err(Failure::NotRunning) => return Checked::Unreachable(Unreachable::NoAnswer),
+        Err(Failure::Secure) => return Checked::Unreachable(Unreachable::Secure),
+        Err(Failure::TimedOut | Failure::Broken(_) | Failure::TooLarge) => {
+            return Checked::Unreachable(Unreachable::Failed);
         }
-        Err(Failure::NotRunning) => Checked::Unreachable(Unreachable::NoAnswer),
-        Err(Failure::Secure) => Checked::Unreachable(Unreachable::Secure),
+    };
+    match check_full_key(answer.status, &answer.body) {
+        KeyCheck::Works => {}
+        KeyCheck::Refused => return Checked::KeyRefused(KeyFault::Refused),
+        KeyCheck::InferenceOnly => return Checked::KeyRefused(KeyFault::InferenceOnly),
+        KeyCheck::Placeholder => return Checked::KeyRefused(KeyFault::Placeholder),
+        KeyCheck::Unsure => return Checked::Unreachable(Unreachable::Failed),
+    }
+    let Ok(system) = client::read::<SystemInfo>(answer.status, &answer.body) else {
+        return Checked::Unreachable(Unreachable::Failed);
+    };
+    let health = client
+        .health(key)
+        .ok()
+        .and_then(|request| http::send_studio(address, request, limits).ok())
+        .and_then(|answer| client::read::<Health>(answer.status, &answer.body).ok());
+    Checked::Connected(Box::new(reading_of(&system, health.as_ref())))
+}
+
+/// The Connection tab's reading, from Studio's answers.
+fn reading_of(system: &SystemInfo, health: Option<&Health>) -> StudioReading {
+    let compared = match health.map_or(PinMatch::Unknown, PinMatch::of_health) {
+        PinMatch::Same => Release::Same,
+        PinMatch::Other { release } => Release::Other(release),
+        PinMatch::Source { release } => Release::Source(release),
+        PinMatch::Unknown => Release::Unknown,
+    };
+    let release = health.and_then(|h| match (&h.studio_version, &h.version) {
+        (Some(studio), Some(package)) => Some(format!("{studio} ({package})")),
+        (Some(one), None) | (None, Some(one)) => Some(one.clone()),
+        (None, None) => None,
+    });
+    let health = health.map_or_else(HealthReading::default, |h| HealthReading {
+        healthy: h.status == "healthy",
+        detecting: h.hardware_detecting,
+        chat_only: (h.chat_only && !h.hardware_detecting).then(|| {
+            h.chat_only_reason
+                .clone()
+                .unwrap_or_else(|| "unknown".to_owned())
+        }),
+        tools_paused: h.tool_calls_paused == Some(true),
+    });
+    let disk = system.disk.is_known().then(|| {
+        (
+            system.disk.free_gb.unwrap_or(0.0),
+            system.disk.total_gb.unwrap_or(0.0),
+        )
+    });
+    StudioReading {
+        release,
+        compared,
+        health,
+        platform: Some(system.platform.clone()),
+        backend: system.device_backend.clone(),
+        cores: system.cpu.logical_count,
+        cpu_pct: system.cpu.usage_percent,
+        memory_gb: Some((system.memory.available_gb, system.memory.total_gb)),
+        disk_gb: disk,
+        gpus: system
+            .gpu
+            .devices
+            .iter()
+            .map(|card| GpuLine {
+                name: card.name.clone().unwrap_or_else(|| "unknown".to_owned()),
+                total_gb: card.memory_total_gb,
+                used_gb: card.vram_used_gb,
+                busy_pct: card.gpu_utilization_pct,
+                temperature_c: card.temperature_c,
+            })
+            .collect(),
     }
 }
 
@@ -349,6 +496,14 @@ mod tests {
         (address, seen)
     }
 
+    fn fixture(name: &str) -> String {
+        let path = format!(
+            "{}/../../../crates/studio/tests/fixtures/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+    }
+
     fn key() -> ApiKey {
         ApiKey::new("sk-unsloth-made_in_studio".to_owned(), Access::Full).expect("a key")
     }
@@ -362,34 +517,74 @@ mod tests {
     }
 
     #[::core::prelude::v1::test]
-    fn studio_that_takes_the_key_is_connected() {
+    fn studio_that_takes_the_key_is_connected_and_read() {
         let (address, seen) = serve(vec![
             answer(200, LIVE),
-            answer(200, r#"{"active_model":null}"#),
+            answer(200, &fixture("system.json")),
+            answer(200, &fixture("health_keyed.json")),
         ]);
-        assert_eq!(check(&address, &key(), quick()), Checked::Connected);
+        let Checked::Connected(reading) = check(&address, &key(), quick()) else {
+            panic!("not connected");
+        };
         let first = seen.recv().expect("liveness");
         assert!(
             first.starts_with("GET /api/liveness HTTP/1.1\r\n"),
             "{first}"
         );
         assert!(!first.contains("Authorization"), "the key went to liveness");
-        let second = seen.recv().expect("status");
+        let second = seen.recv().expect("system");
         assert!(
-            second.starts_with("GET /api/inference/status HTTP/1.1\r\n"),
+            second.starts_with("GET /api/system HTTP/1.1\r\n"),
             "{second}"
         );
         assert!(second.contains("Authorization: Bearer sk-unsloth-made_in_studio\r\n"));
+        let third = seen.recv().expect("health");
+        assert!(third.starts_with("GET /api/health HTTP/1.1\r\n"), "{third}");
+        assert_eq!(reading.compared, Release::Same);
+        assert_eq!(
+            reading.release.as_deref(),
+            Some("v0.1.940-beta (2026.12.14)")
+        );
+        assert!(reading.health.healthy && reading.health.chat_only.is_none());
+        assert_eq!(reading.cores, Some(16));
+        assert_eq!(reading.gpus.len(), 1);
+        assert_eq!(reading.gpus[0].name, "NVIDIA GeForce RTX 3070");
+        assert_eq!(reading.gpus[0].total_gb, Some(8.0));
     }
 
     #[::core::prelude::v1::test]
-    fn a_refused_key_is_key_refused() {
-        for status in [401, 403] {
-            let (address, _) = serve(vec![
-                answer(200, LIVE),
-                answer(status, r#"{"detail":"Invalid API key"}"#),
-            ]);
-            assert_eq!(check(&address, &key(), quick()), Checked::KeyRefused);
+    fn a_missing_health_answer_does_not_fail_the_key() {
+        let (address, _) = serve(vec![
+            answer(200, LIVE),
+            answer(200, &fixture("system_cpu.json")),
+            answer(500, "{}"),
+        ]);
+        let Checked::Connected(reading) = check(&address, &key(), quick()) else {
+            panic!("not connected");
+        };
+        assert!(!reading.health.healthy);
+        assert_eq!(reading.compared, Release::Unknown);
+        assert_eq!(reading.disk_gb, None, "zeros are unknown");
+        assert!(reading.gpus.is_empty());
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_refused_key_says_why() {
+        for (status, body, fault) in [
+            (401, fixture("error_bad_key.json"), KeyFault::Refused),
+            (
+                401,
+                fixture("error_placeholder_key.json"),
+                KeyFault::Placeholder,
+            ),
+            (
+                403,
+                fixture("error_inference_only.json"),
+                KeyFault::InferenceOnly,
+            ),
+        ] {
+            let (address, _) = serve(vec![answer(200, LIVE), answer(status, &body)]);
+            assert_eq!(check(&address, &key(), quick()), Checked::KeyRefused(fault));
         }
     }
 

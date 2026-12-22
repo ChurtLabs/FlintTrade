@@ -40,7 +40,9 @@ impl Liveness {
     }
 }
 
-/// `GET /api/health`.
+/// `GET /api/health`. Studio answers it with or without a key, and a bad
+/// key is not refused here: it only gets the shorter answer, without the
+/// versions. So a key is checked elsewhere ([`crate::keys::check_full_key`]).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Health {
     /// `healthy` while the backend is ready.
@@ -48,8 +50,42 @@ pub struct Health {
     /// [`SERVICE_NAME`] for Studio.
     pub service: String,
     /// Whether this install has no PyTorch, so it can chat but not train.
+    /// Reads true until the hardware is detected
+    /// ([`Health::hardware_detecting`]).
     #[serde(default = "yes")]
     pub chat_only: bool,
+    /// Set while Studio is still detecting the hardware: `chat_only` is
+    /// then a default, not a measurement.
+    #[serde(default)]
+    pub hardware_detecting: bool,
+    /// The Unsloth package version (`2026.12.14`); with a key only.
+    #[serde(default)]
+    pub version: Option<String>,
+    /// Studio's release (`v0.1.940-beta`, `dev`, or `GitHub <branch>` for
+    /// a source checkout); with a key only.
+    #[serde(default)]
+    pub studio_version: Option<String>,
+    /// Why it is chat only (`no_gpu`, `no_torch`, ...); with a key only.
+    #[serde(default)]
+    pub chat_only_reason: Option<String>,
+    /// `windows`, `mac` or `linux`; with a key only.
+    #[serde(default)]
+    pub device_type: Option<String>,
+    /// Whether Studio's server tools are paused; with a key only.
+    #[serde(default)]
+    pub tool_calls_paused: Option<bool>,
+    /// Whether Studio itself serves https; with a key only.
+    #[serde(default)]
+    pub secure: Option<bool>,
+}
+
+impl Health {
+    /// Whether the answer carried the parts only a key gets: a key that
+    /// Studio took, or none.
+    #[must_use]
+    pub const fn with_key(&self) -> bool {
+        self.version.is_some() || self.studio_version.is_some()
+    }
 }
 
 const fn yes() -> bool {
@@ -810,7 +846,7 @@ impl ApiKeyCreate {
     #[must_use]
     pub fn for_orders() -> Self {
         Self {
-            name: "FlintTrade orders".to_owned(),
+            name: crate::keys::ORDER_KEY_NAME.to_owned(),
             expires_in_days: None,
             access: KeyAccess::Inference,
         }
@@ -820,13 +856,25 @@ impl ApiKeyCreate {
 /// One key, as Studio lists it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct ApiKeyInfo {
-    /// Studio's id for it.
+    /// Studio's id for it, a whole number Studio sends as a JSON number;
+    /// held as its digits, which is how it goes in a path.
+    #[serde(deserialize_with = "key_id")]
     pub id: String,
     /// Its name.
     pub name: String,
     /// The first 8 hex characters after `sk-unsloth-`.
     #[serde(default)]
     pub key_prefix: Option<String>,
+    /// When it was made (ISO 8601, UTC).
+    #[serde(default)]
+    pub created_at: Option<String>,
+    /// When it was last used, if ever.
+    #[serde(default)]
+    pub last_used_at: Option<String>,
+    /// `unsloth_start` for the key a desktop session makes for itself;
+    /// `None` for every other key.
+    #[serde(default)]
+    pub purpose: Option<String>,
     /// When it stops working (ISO 8601, UTC).
     #[serde(default)]
     pub expires_at: Option<String>,
@@ -834,6 +882,18 @@ pub struct ApiKeyInfo {
     pub is_active: bool,
     /// Its kind.
     pub access: KeyAccess,
+}
+
+/// Reads a key id: Studio sends a number (`"id": 41`); a text of digits is
+/// taken too. Anything else is refused, so an id never carries a `/` or a
+/// query into a path.
+fn key_id<'de, D: serde::Deserializer<'de>>(de: D) -> Result<String, D::Error> {
+    use serde::de::Error as _;
+    match serde_json::Value::deserialize(de)? {
+        serde_json::Value::Number(n) if n.is_u64() => Ok(n.to_string()),
+        serde_json::Value::String(s) if crate::keys::is_key_id(&s) => Ok(s),
+        other => Err(D::Error::custom(format!("not a key id: {other}"))),
+    }
 }
 
 /// The answer to [`ApiKeyCreate`]: the key's text, shown this once, and its

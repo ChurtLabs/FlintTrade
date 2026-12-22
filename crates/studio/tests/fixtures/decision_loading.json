@@ -1,1 +1,1 @@
-{"detail":{"error":{"message":"The decision model is loading. Try again shortly.","type":"server_error","code":"model_loading"}}}
+{"detail":{"error_type":"model_loading","message":"laya-ft:flinttrade-laya-55cf4c4e is loading"}}

@@ -117,7 +117,7 @@ fn the_order_key_is_made_inference_only_with_the_full_key() {
     }
 
     let key = decision_key();
-    assert_eq!(key.id(), "key-41");
+    assert_eq!(key.id(), "41");
     assert_eq!(key.expires_at(), None);
     assert!(!format!("{key:?}").contains("0123456789abcdef"));
     // A key Studio made full is never taken for the order path.
@@ -253,11 +253,17 @@ fn refusals_follow_studios_error_table() {
     assert!(too_long.is_order_only());
     // Another 422 refuses this order only too, with Studio's words.
     let Err(DecisionFailure::Order(OrderOnly::Refused(detail))) =
-        read(422, None, "decision_unknown_field.json")
+        read(422, None, "decision_question_too_long.json")
     else {
         panic!("not an order-only refusal");
     };
-    assert!(detail.contains("Extra inputs"), "{detail}");
+    assert!(detail.contains("Question is longer"), "{detail}");
+    // A field Studio does not take is a 400 at the pin, and FlintTrade never
+    // sends one: the model is down until the request is fixed.
+    assert!(matches!(
+        read(400, None, "decision_unknown_field.json"),
+        Err(DecisionFailure::Down(_))
+    ));
     // Too many waiting: this order only.
     assert_eq!(
         read(529, Some(1), "decision_overloaded.json"),

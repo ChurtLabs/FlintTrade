@@ -1,1 +1,1 @@
-{"detail":{"error":{"message":"laya-english could not be loaded: PyTorch is not installed.","type":"server_error","code":"model_unavailable"}}}
+{"detail":{"error_type":"model_unavailable","message":"laya-english could not be loaded: PyTorch is not installed."}}
