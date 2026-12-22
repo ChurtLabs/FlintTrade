@@ -549,6 +549,12 @@ fn studio_exchange(
         StudioMethod::Post => Method::Post,
         // Studio's Decision API settings only.
         StudioMethod::Put => Method::Put,
+        // Renaming and revoking Studio keys: the client builds them, but
+        // the desk sends none yet, and this transport, shared with the
+        // engine, sends only the three methods above.
+        StudioMethod::Patch | StudioMethod::Delete => {
+            return Err(Failure::Broken("method the desk does not send"));
+        }
     };
     let mut wire = net::connect(address, limits.connect).map_err(|refused| match refused {
         Refused::NoAnswer => Failure::NotRunning,

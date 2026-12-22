@@ -3799,6 +3799,109 @@ pub mod studio {
     pub const KEY_DETAIL: &str = "Never written to disk or to a log. It moves to FlintTrade's \
         vault once the desk opens the vault.";
 
+    /// An inference-only key.
+    pub const KEY_INFERENCE_ONLY: &str = "That key is inference only: it can chat, but it cannot \
+        read the computer, load models or train. Make a key with full access in Unsloth \
+        Studio's Settings > API and connect with that one.";
+    /// The example's placeholder.
+    pub const KEY_PLACEHOLDER: &str = "That is the example's placeholder key. Make a real key in \
+        Unsloth Studio's Settings > API and paste it here.";
+
+    // What was read from Studio.
+    /// Refreshes the reading.
+    pub const REFRESH: &str = "Read again";
+    /// Studio's own release.
+    pub const STUDIO_RELEASE: &str = "Unsloth Studio";
+    /// Under [`STUDIO_RELEASE`] when it is the pinned one.
+    pub const RELEASE_SAME: &str = "The release the desk was written for.";
+    /// Under [`STUDIO_RELEASE`] for another release.
+    pub const RELEASE_OTHER: &str = "Not the release the desk was written for. Most screens \
+        should still work; update Unsloth Studio with its own installer if something does not.";
+    /// Under [`STUDIO_RELEASE`] for a build from source.
+    pub const RELEASE_SOURCE: &str = "Built from Unsloth's source, not a release: it may answer \
+        differently from the release the desk was written for.";
+    /// Its health.
+    pub const HEALTH: &str = "Health";
+    /// Ready.
+    pub const HEALTH_READY: &str = "Ready";
+    /// Not ready.
+    pub const HEALTH_NOT_READY: &str = "Not ready";
+    /// Chat only.
+    pub const HEALTH_CHAT_ONLY: &str = "Ready for chat; cannot train here";
+    /// Still detecting.
+    pub const HEALTH_DETECTING: &str = "Still detecting the graphics card: whether it can train \
+        is not known yet.";
+    /// Tools paused.
+    pub const TOOLS_PAUSED: &str =
+        "Unsloth Studio's own tools are paused. The desk never uses them.";
+    /// The computer.
+    pub const COMPUTER: &str = "Computer";
+    /// A graphics card.
+    pub const GPU: &str = "Graphics card";
+    /// No card.
+    pub const NO_GPU: &str = "None Unsloth Studio can use";
+    /// An unknown figure.
+    pub const UNKNOWN: &str = "unknown";
+
+    /// `Unsloth Studio says it can chat but not train on this computer (no_gpu).`
+    #[must_use]
+    pub fn chat_only(reason: &str) -> String {
+        format!("Unsloth Studio says it can chat but not train on this computer ({reason}).")
+    }
+
+    /// `Windows-11, 16 cores, 8% busy`.
+    #[must_use]
+    pub fn computer(platform: Option<&str>, cores: Option<u32>, busy: Option<f64>) -> String {
+        let mut parts = vec![platform.unwrap_or(UNKNOWN).to_owned()];
+        if let Some(cores) = cores {
+            parts.push(format!("{cores} cores"));
+        }
+        if let Some(busy) = busy {
+            parts.push(format!("{busy:.0}% busy"));
+        }
+        parts.join(", ")
+    }
+
+    /// `Memory 19.4 GB free of 31.9 GB · Disk 412.8 GB free of 1000.2 GB`.
+    #[must_use]
+    pub fn memory_and_disk(memory: Option<(f64, f64)>, disk: Option<(f64, f64)>) -> String {
+        let part = |what: &str, figures: Option<(f64, f64)>| {
+            figures.map_or_else(
+                || format!("{what} {UNKNOWN}"),
+                |(free, total)| format!("{what} {free:.1} GB free of {total:.1} GB"),
+            )
+        };
+        format!("{} · {}", part("Memory", memory), part("Disk", disk))
+    }
+
+    /// `Unsloth Studio computes on cpu.`
+    #[must_use]
+    pub fn computes_on(backend: &str) -> String {
+        format!("Unsloth Studio computes on {backend}.")
+    }
+
+    /// `Memory 2.4 GB of 8.0 GB in use · 12% busy · 48 °C`.
+    #[must_use]
+    pub fn gpu(
+        used: Option<f64>,
+        total: Option<f64>,
+        busy: Option<f64>,
+        temperature: Option<f64>,
+    ) -> String {
+        let total = total.map_or_else(|| UNKNOWN.to_owned(), |t| format!("{t:.1} GB"));
+        let mut parts = vec![used.map_or_else(
+            || format!("Memory in use {UNKNOWN} of {total}"),
+            |u| format!("Memory {u:.1} GB of {total} in use"),
+        )];
+        if let Some(busy) = busy {
+            parts.push(format!("{busy:.0}% busy"));
+        }
+        if let Some(t) = temperature {
+            parts.push(format!("{t:.0} °C"));
+        }
+        parts.join(" · ")
+    }
+
     /// `Address refused: leave out any path after the port`.
     #[must_use]
     pub fn address_refused(reason: &str) -> String {
@@ -6976,7 +7079,10 @@ mod tests {
         }
         assert!(s::SAFETY_NOTE.contains("Nothing here places an order"));
         assert!(s::KEY_DETAIL.contains("vault"));
-        assert_eq!(s::version("2026.12.14", "01bb3ee850"), "2026.12.14 (01bb3ee)");
+        assert_eq!(
+            s::version("2026.12.14", "01bb3ee850"),
+            "2026.12.14 (01bb3ee)"
+        );
         assert_eq!(
             s::address_refused(s::ADDRESS_PATH),
             "Address refused: leave out any path after the port"

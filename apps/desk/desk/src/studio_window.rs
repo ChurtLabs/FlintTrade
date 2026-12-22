@@ -6,9 +6,12 @@
 //! tabs:
 //!
 //! - Connection: Studio's address and an API key made in Studio, with
-//!   Connect, Disconnect and Open Studio in browser, and a status line (Not
-//!   connected, Connected, Address refused with why, Key refused, Studio
-//!   not reachable). The user installs and runs Studio with Studio's own
+//!   Connect, Disconnect, Read again and Open Studio in browser, and a
+//!   status line (Not connected, Connected, Address refused with why, Key
+//!   refused with why, an inference-only key included, Studio not
+//!   reachable). While connected it shows Studio's release against the one
+//!   the desk was written for, its health, the computer it runs on and each
+//!   graphics card. The user installs and runs Studio with Studio's own
 //!   installer; the desk only connects to it.
 //! - Assistant: the models in Studio, loaded or not, with Load and Unload
 //!   (sent with the engine key), and the chat with the model in use (sent
@@ -112,6 +115,7 @@ mod press {
     pub const CONNECT: &str = "studio-connect";
     pub const DISCONNECT: &str = "studio-disconnect";
     pub const OPEN: &str = "studio-open";
+    pub const READ_AGAIN: &str = "studio-read-again";
     pub const MODELS_REFRESH: &str = "assistant-refresh";
     pub const CHOOSE: &str = "assistant-choose:";
     pub const LOAD: &str = "assistant-load:";
@@ -250,13 +254,17 @@ impl StudioView {
             )
             .rule("tabs-rule");
         match self.tab {
-            Tab::Connection => connection(
-                &mut b,
-                &self.studio(cx).read(cx).status(),
-                &self.address,
-                self.address_reset,
-                self.key_reset,
-            ),
+            Tab::Connection => {
+                let runner = self.studio(cx).read(cx);
+                connection(
+                    &mut b,
+                    &runner.status(),
+                    runner.can_read_again(),
+                    &self.address,
+                    self.address_reset,
+                    self.key_reset,
+                );
+            }
             Tab::Assistant => {
                 let conversation = self.desk.read(cx).assistant.read(cx);
                 let status = conversation.status();
@@ -303,6 +311,7 @@ impl StudioView {
 fn connection(
     b: &mut Builder,
     status: &StudioStatus,
+    read_again: bool,
     address: &str,
     address_reset: u64,
     key_reset: u64,
@@ -351,6 +360,12 @@ fn connection(
                     w::DISCONNECT,
                     Look::Outline,
                     !buttons.disconnect,
+                ),
+                button(
+                    press::READ_AGAIN,
+                    w::REFRESH,
+                    Look::Outline,
+                    !(buttons.refresh && read_again),
                 ),
                 button(press::OPEN, w::OPEN, main(buttons.open), !buttons.open),
             ],
@@ -557,6 +572,7 @@ impl StudioView {
                 press::CONNECT => self.connect(cx),
                 press::DISCONNECT => self.studio(cx).update(cx, |s, cx| s.disconnect(cx)),
                 press::OPEN => self.open_in_browser(cx),
+                press::READ_AGAIN => self.studio(cx).update(cx, |s, cx| s.read_again(cx)),
                 press::MODELS_REFRESH => conversation.update(cx, |c, cx| c.refresh(cx)),
                 press::DECISION_REFRESH => {
                     let models = self.desk.read(cx).decision_models.clone();
@@ -620,7 +636,7 @@ mod tests {
 
     fn connection_page(status: &StudioStatus) -> Page {
         let mut b = Builder::window();
-        connection(&mut b, status, "http://127.0.0.1:8888", 0, 3);
+        connection(&mut b, status, true, "http://127.0.0.1:8888", 0, 3);
         b.finish()
     }
 
@@ -662,7 +678,37 @@ mod tests {
         );
         assert_eq!(
             controls[2],
+            button(press::READ_AGAIN, w::REFRESH, Look::Outline, true)
+        );
+        assert_eq!(
+            controls[3],
             button(press::OPEN, w::OPEN, Look::Outline, true)
+        );
+    }
+
+    #[::core::prelude::v1::test]
+    fn read_again_is_live_while_connected_and_not_already_reading() {
+        let connected = StudioStatus {
+            connection: Connection::Connected,
+            ..StudioStatus::default()
+        };
+        let page = connection_page(&connected);
+        let Some(Block::Controls { controls }) = find(&page, "actions") else {
+            panic!("the buttons");
+        };
+        assert_eq!(
+            controls[2],
+            button(press::READ_AGAIN, w::REFRESH, Look::Outline, false)
+        );
+        let mut b = Builder::window();
+        connection(&mut b, &connected, false, "http://127.0.0.1:8888", 0, 3);
+        let page = b.finish();
+        let Some(Block::Controls { controls }) = find(&page, "actions") else {
+            panic!("the buttons");
+        };
+        assert_eq!(
+            controls[2],
+            button(press::READ_AGAIN, w::REFRESH, Look::Outline, true)
         );
     }
 
