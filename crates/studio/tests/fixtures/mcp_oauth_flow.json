@@ -1,0 +1,10 @@
+{
+  "dropbox_code_required": false,
+  "flow_id": "flow_51",
+  "server_id": "mcp_9b2d",
+  "status": "waiting",
+  "authorization_url": "https://auth.example.org/authorize?client_id=studio&state=abc",
+  "error": null,
+  "needs_client": false,
+  "tool_count": null
+}

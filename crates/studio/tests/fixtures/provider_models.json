@@ -1,0 +1,13 @@
+[
+  {
+    "id": "qwen3:4b",
+    "display_name": "qwen3:4b",
+    "context_length": 40960,
+    "owned_by": "library",
+    "capabilities": [
+      "completion",
+      "tools",
+      "thinking"
+    ]
+  }
+]

@@ -1,0 +1,21 @@
+{
+  "instructions": {
+    "path": "~/.codex/AGENTS.md",
+    "chars": 1840,
+    "imported": false
+  },
+  "mcpServers": [
+    {
+      "name": "notes",
+      "address": "https://mcp.example.net/sse?token=setupquerysecret",
+      "local": false,
+      "added": false
+    },
+    {
+      "name": "files",
+      "address": "npx files-server",
+      "local": true,
+      "added": false
+    }
+  ]
+}

@@ -62,6 +62,15 @@
 //!   with its datasets.
 //! - [`video`]: video models, generating and its queue, OpenAI's video
 //!   jobs, the gallery, restyling a clip, presets.
+//! - [`settings`]: Studio's own settings, and which changes wait for the
+//!   decision model's market-hours lock.
+//! - [`providers`]: Studio's connections to outside AI providers, read and
+//!   checked without a provider key.
+//! - [`tools`]: the MCP servers Studio's chats call, whose headers are
+//!   secrets, and importing from other AI apps.
+//! - [`misc`]: scheduled tasks (read only), usage, the sandbox check,
+//!   preview links, characters, computer use (narrowed only), the browser
+//!   panel (public addresses only) and Studio's own pages.
 //! - [`wire`]: what those share: forms, event streams, signed links.
 //!
 //! The desk brings the HTTP transport. Nothing here places, changes or
@@ -84,16 +93,19 @@ pub mod inference;
 pub mod key;
 pub mod keys;
 pub mod library;
+pub mod misc;
 pub mod models;
 pub mod pin;
 pub mod progress;
 pub mod prompts;
+pub mod providers;
 pub mod rag;
 pub mod recipes;
 pub mod research;
 pub mod settings;
 pub mod sse;
 pub mod system;
+pub mod tools;
 pub mod training;
 pub mod video;
 pub mod wire;

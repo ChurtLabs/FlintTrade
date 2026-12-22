@@ -1,0 +1,10 @@
+{
+  "uri": "ui://notes/view",
+  "mime_type": "text/html;profile=mcp-app",
+  "text": "<!doctype html><p>Notes</p>",
+  "blob": null,
+  "ui": {
+    "prefersBorder": true
+  },
+  "contents": []
+}

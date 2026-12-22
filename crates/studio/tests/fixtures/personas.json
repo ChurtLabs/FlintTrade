@@ -1,0 +1,15 @@
+{
+  "personas": [
+    {
+      "id": "p00d",
+      "name": "Desk",
+      "description": "An options trader.",
+      "hasAvatar": false,
+      "avatarType": null,
+      "avatarRev": 0,
+      "isDefault": true,
+      "createdAt": 1766200000000,
+      "updatedAt": 1766200000000
+    }
+  ]
+}

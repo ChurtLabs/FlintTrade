@@ -1,0 +1,14 @@
+{
+  "chats": [
+    {
+      "threadId": "t-char-1",
+      "title": "Plan check",
+      "createdAt": 1766300000000,
+      "updatedAt": 1766380000000,
+      "archived": false,
+      "castSize": 1,
+      "messageCount": 6
+    }
+  ],
+  "hasMore": false
+}

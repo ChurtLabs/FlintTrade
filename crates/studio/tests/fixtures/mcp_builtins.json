@@ -1,0 +1,16 @@
+[
+  {
+    "builtin_id": "blender",
+    "display_name": "Blender",
+    "server_id": null,
+    "is_enabled": false,
+    "available": false,
+    "unavailable_reason": "Editor integrations work only from the Unsloth app, not through an API key.",
+    "port": 9876,
+    "blender_path": "",
+    "min_blender_version": "4.2",
+    "project_path": "",
+    "installed": null,
+    "hosted": false
+  }
+]

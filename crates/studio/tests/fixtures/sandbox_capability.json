@@ -1,0 +1,12 @@
+{
+  "platform": "win32",
+  "python_os_isolated": false,
+  "terminal_os_isolated": false,
+  "backend": "none",
+  "reason": "The Windows sandbox is not set up.",
+  "setup_action": "windows-setup",
+  "manual_command": "",
+  "can_run_setup": false,
+  "setup_blocked": null,
+  "needs_consent": true
+}

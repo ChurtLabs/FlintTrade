@@ -1,0 +1,15 @@
+{
+  "templates": [
+    {
+      "id": "editor",
+      "name": "Editor",
+      "category": "Writing",
+      "summary": "Tightens a draft.",
+      "instructions": "Edit for clarity.",
+      "emoji": "✍️",
+      "starters": [
+        "Tighten this"
+      ]
+    }
+  ]
+}

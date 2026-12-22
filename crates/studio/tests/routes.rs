@@ -7,9 +7,6 @@ use flinttrade_studio::client::Route;
 use flinttrade_studio::pin::{STUDIO_RELEASE, UNSLOTH_COMMIT};
 use serde_json::Value;
 
-/// The coverage PRs that may still hold planned routes: 1 to 6 are done.
-const LATER_PRS: std::ops::RangeInclusive<u64> = 7..=7;
-
 fn list() -> Value {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/routes.json");
     serde_json::from_str(&std::fs::read_to_string(path).expect("routes.json")).expect("JSON")
@@ -40,6 +37,15 @@ fn text<'a>(route: &'a Value, field: &str) -> &'a str {
         .unwrap_or_else(|| panic!("{field} in {route}"))
 }
 
+/// Where Studio serves the route: its path, or `served_at` for a path the
+/// source names by a variable (`{app.openapi_url}`).
+fn served(route: &Value) -> &str {
+    route
+        .get("served_at")
+        .and_then(Value::as_str)
+        .unwrap_or_else(|| text(route, "path"))
+}
+
 #[test]
 fn the_list_is_for_the_pinned_commit() {
     let list = list();
@@ -62,7 +68,7 @@ fn every_route_has_a_client_method_or_a_reason() {
     for route in routes {
         let key = (text(route, "method"), text(route, "path"));
         assert!(seen.insert(key), "listed twice: {key:?}");
-        shapes.insert((key.0, shape(key.1)), route);
+        shapes.insert((key.0, shape(served(route))), route);
     }
     let client: BTreeSet<(String, String)> = Route::ALL
         .iter()
@@ -70,16 +76,16 @@ fn every_route_has_a_client_method_or_a_reason() {
         .collect();
     for route in routes {
         let (method, path) = (text(route, "method"), text(route, "path"));
-        let built = client.contains(&(method.to_owned(), shape(path)));
+        let built = client.contains(&(method.to_owned(), shape(served(route))));
         match (&route["client"], route.get("why_not")) {
             (Value::Bool(true), None) => assert!(built, "no client method for {method} {path}"),
             (Value::Null, Some(Value::String(why))) => {
                 assert!(!built, "{method} {path} is built: mark it client");
-                if let Some(pr) = why.strip_prefix("planned: PR ") {
-                    let pr: u64 = pr.parse().expect("a PR number");
-                    assert!(LATER_PRS.contains(&pr), "{method} {path}: {why}");
-                    assert_eq!(route["pr"].as_u64(), Some(pr), "{method} {path}");
-                } else if let Some(target) = why.strip_prefix("alias: ") {
+                assert!(
+                    !why.starts_with("planned"),
+                    "{method} {path}: every coverage PR is done, so nothing is planned"
+                );
+                if let Some(target) = why.strip_prefix("alias: ") {
                     let (m, p) = target.split_once(' ').expect("alias: METHOD path");
                     let other = shapes
                         .get(&(m, shape(p)))
@@ -106,12 +112,21 @@ fn every_route_has_a_client_method_or_a_reason() {
 }
 
 #[test]
-fn the_first_six_prs_leave_nothing_planned() {
+fn no_pr_leaves_anything_planned() {
     for route in list()["routes"].as_array().expect("routes") {
         let pr = route["pr"].as_u64().expect("pr");
-        if pr <= 6 {
-            let why = route.get("why_not").and_then(Value::as_str).unwrap_or("");
-            assert!(!why.starts_with("planned"), "{route}");
+        assert!((1..=7).contains(&pr), "{route}");
+        let why = route.get("why_not").and_then(Value::as_str).unwrap_or("");
+        assert!(!why.starts_with("planned"), "{route}");
+    }
+}
+
+#[test]
+fn only_a_path_named_by_a_variable_has_another_address() {
+    for route in list()["routes"].as_array().expect("routes") {
+        if let Some(at) = route.get("served_at") {
+            assert!(text(route, "path").starts_with("{app."), "{route}");
+            assert!(at.as_str().is_some_and(|at| at.starts_with('/')), "{route}");
         }
     }
 }
@@ -130,6 +145,26 @@ fn a_reason_is_only_given_where_it_holds() {
                 assert_eq!(
                     (text(route, "method"), text(route, "path")),
                     ("DELETE", "/api/chat"),
+                    "{route}"
+                );
+            }
+            Some(
+                "a file or page for the browser, opened only by Studio's own pages or a sign-in provider",
+            ) => {
+                assert_eq!(text(route, "method"), "GET", "{route}");
+                assert!(matches!(auth, "none" | "signed link/ticket"), "{route}");
+            }
+            Some("for a 3D editor's plugin, paired from Unsloth's window") => {
+                assert!(
+                    text(route, "path").starts_with("/api/editor-preview/"),
+                    "{route}"
+                );
+                assert_eq!(auth, "signed link/ticket", "{route}");
+            }
+            Some("stops Studio for every app and account, the decision model included") => {
+                assert_eq!(
+                    (text(route, "method"), text(route, "path")),
+                    ("POST", "/api/shutdown"),
                     "{route}"
                 );
             }
@@ -159,7 +194,14 @@ fn the_counts_are_what_the_report_says() {
     });
     assert_eq!(routes.len(), 944);
     assert_eq!(client, Route::ALL.len());
-    assert_eq!(client, 626);
-    assert_eq!(routes.len() - client - planned, 218);
-    assert_eq!(planned, 100);
+    assert_eq!(client, 712);
+    assert_eq!(routes.len() - client - planned, 232);
+    assert_eq!(planned, 0);
+    let alias = count(&|r| {
+        r.get("why_not")
+            .and_then(Value::as_str)
+            .is_some_and(|w| w.starts_with("alias: "))
+    });
+    assert_eq!(alias, 74);
+    assert_eq!(routes.len() - client - alias, 158, "routes with a reason");
 }

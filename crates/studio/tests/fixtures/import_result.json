@@ -1,0 +1,12 @@
+{
+  "projects": 2,
+  "chats": 14,
+  "new_chats": 3,
+  "messages": 212,
+  "skipped": 1,
+  "warnings": [
+    "One chat had no messages."
+  ],
+  "instructions_added": false,
+  "mcp_servers_added": 0
+}

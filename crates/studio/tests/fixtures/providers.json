@@ -1,0 +1,34 @@
+[
+  {
+    "api_type": "chat_completions",
+    "reasoning_config": null,
+    "id": "prov_ollama",
+    "provider_type": "ollama",
+    "display_name": "Ollama on PC2",
+    "base_url": "http://127.0.0.1:11434/v1",
+    "is_enabled": true,
+    "has_api_key": false,
+    "auth_kind": "api_key",
+    "auth_status": "disconnected",
+    "models": [
+      "qwen3:4b"
+    ],
+    "available_models": [
+      "qwen3:4b",
+      "gemma3:1b"
+    ],
+    "manual_models": [],
+    "max_output_tokens": null,
+    "auto_compact_tokens": null,
+    "first_token_timeout_minutes": null,
+    "auto_compact_percent": null,
+    "auto_compact_percent_by_model": {},
+    "compaction_mode": null,
+    "extra_headers": {},
+    "shared": false,
+    "request_usage": false,
+    "shared_by_owner": false,
+    "created_at": "2026-12-19T10:00:00+00:00",
+    "updated_at": "2026-12-19T10:00:00+00:00"
+  }
+]

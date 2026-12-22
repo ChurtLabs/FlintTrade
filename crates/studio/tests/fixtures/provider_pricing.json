@@ -1,0 +1,9 @@
+{
+  "anthropic": {
+    "models": {},
+    "cache_read_mult": 0.1
+  },
+  "openai": {
+    "models": {}
+  }
+}

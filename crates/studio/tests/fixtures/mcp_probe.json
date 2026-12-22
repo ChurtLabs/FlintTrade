@@ -1,0 +1,15 @@
+{
+  "telegram_webhook": false,
+  "access_refused": false,
+  "discord_app": null,
+  "sign_in_required": true,
+  "ok": false,
+  "tool_count": 0,
+  "error": "Sign in to finish connecting.",
+  "blender_ready": null,
+  "blender_error": null,
+  "blender_path": null,
+  "editor_ready": null,
+  "editor_error": null,
+  "probe_id": "probe_3f2e"
+}
