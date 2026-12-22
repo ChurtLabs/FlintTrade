@@ -3,6 +3,12 @@
 //!
 //! A place runs, in this order, stopping at the first refusal:
 //!
+//! 0. **Write latches**: while the kill switch (Layer 5) is latched, or the
+//!    account's MTM circuit breaker latch holds, no ordinary write starts
+//!    (`kill_switch_active`, `mtm_breaker_active`), as the gateway's write
+//!    lease (`broker_write_admission`) refuses it before anything else. A
+//!    modify and a cancel are refused too: a cancel can remove a protective
+//!    exit. The emergency reducing writes are not routed here.
 //! 1. **Locked brokers**: only Upstox may write; every other broker is
 //!    refused (`broker_locked`) until its own write path passes. New.
 //! 2. **Read-only session**: an analytics token is refused.
@@ -47,6 +53,8 @@ use flinttrade_core::safety::gate::{
     Boundary, BoundaryRefusal, GateLedger, Mode, Payload, RequestIdentity, SafetyContext, Value,
     verify_at_broker,
 };
+use flinttrade_core::safety::kill::KillSwitch;
+use flinttrade_core::safety::mtm::{MtmLatches, MtmWriteRefusal};
 use flinttrade_core::safety::rate::{OrderRateExceeded, OrderRateLimiter};
 use rust_decimal::Decimal;
 use rust_decimal::prelude::ToPrimitive;
@@ -75,6 +83,11 @@ const EVERY_EXCHANGE_ONLY: &str = "CRYPTO";
 /// Why the router did not write.
 #[derive(Debug, Clone, PartialEq)]
 pub enum RouterRefusal {
+    /// The kill switch (Layer 5) is latched: no ordinary write starts.
+    KillSwitchActive,
+    /// The account's MTM circuit breaker latch holds, or its selector is
+    /// not one canonical account.
+    Mtm(MtmWriteRefusal),
     /// The broker's write path is locked.
     Locked {
         /// The adapter asked for.
@@ -113,6 +126,8 @@ impl RouterRefusal {
     #[must_use]
     pub const fn code(&self) -> &'static str {
         match self {
+            Self::KillSwitchActive => "kill_switch_active",
+            Self::Mtm(refusal) => refusal.code(),
             Self::Locked { .. } => "broker_locked",
             Self::ReadOnlySession => "read_only_session",
             Self::Gate(refusal) => refusal.code(),
@@ -130,10 +145,24 @@ impl RouterRefusal {
     }
 }
 
-/// What one write is checked against: the request, where it goes, and the
-/// caller's clocks and last price.
+/// The latches an ordinary write is admitted against, as the caller holds
+/// them when the write starts. The caller applies the emergency journal
+/// first (a durable Layer 5 or MTM episode latches its switch), as the
+/// engine's write lease does.
+#[derive(Debug, Clone, Copy)]
+pub struct WriteLatches<'a> {
+    /// The kill switch (Layer 5).
+    pub kill_switch: &'a KillSwitch,
+    /// The MTM circuit breaker's per-account latches.
+    pub mtm: &'a MtmLatches,
+}
+
+/// What one write is checked against: the request, where it goes, the
+/// latches, and the caller's clocks and last price.
 #[derive(Debug, Clone, Copy)]
 pub struct WriteCall<'a> {
+    /// The kill switch and MTM latches, read before anything else.
+    pub latches: WriteLatches<'a>,
     /// The request's verified identity.
     pub request: &'a RequestIdentity,
     /// The adapter the write goes to.
@@ -176,6 +205,14 @@ impl WriteRouter {
     }
 
     fn admit<B: Broker>(&self, broker: &B, call: &WriteCall<'_>) -> Result<(), RouterRefusal> {
+        if call.latches.kill_switch.is_active() {
+            return Err(RouterRefusal::KillSwitchActive);
+        }
+        let selector = format!("{}:{}", call.adapter_id, call.account_id);
+        call.latches
+            .mtm
+            .admit_write(&selector, false)
+            .map_err(RouterRefusal::Mtm)?;
         let id = broker.id();
         if !UNLOCKED_BROKERS.contains(&id) || call.adapter_id != id.code() {
             return Err(RouterRefusal::Locked {
