@@ -5,13 +5,18 @@ name: Desk Installers
 # for Apple Silicon and Intel), with one SHA256SUMS.txt over all of them.
 # Nothing is signed or notarised and no secret is read.
 #
-# Runs only when a release is published or by hand (workflow_dispatch), never
-# on pull requests, merge queues or pushes: macOS and Windows runners are
-# scarce (tests/test_workflow_policy.py). The installers are uploaded as this
-# run's artifacts; attaching them to the GitHub release is a separate step.
+# Runs only for a release tag or by hand, never on pull requests, merge
+# queues or pushes: macOS and Windows runners are scarce
+# (tests/test_workflow_policy.py). A release made by Release Please uses
+# GITHUB_TOKEN, which starts no `release` workflow, so release-please.yml
+# dispatches this workflow on the new tag with its commit, as it does for
+# desktop-release.yml. A release published by hand starts it through the
+# `release` event. The installers are uploaded as this run's artifacts;
+# attaching them to the GitHub release is a separate step.
 #
 # The version comes from VERSION, the repository's version source. When a
-# tag is given it must be v<VERSION> and the run must be on that tag.
+# tag is given it must be v<VERSION>, the run must be on that tag and the tag
+# must point at the run's commit.
 # Packaging: cargo-packager, pinned exactly, driven by
 # scripts/build-desk-installers.py with apps/desk/packaging/installers.toml.
 # See docs/INSTALL-DESK.md.
@@ -23,6 +28,10 @@ on:
     inputs:
       tag:
         description: 'Release tag to build (e.g. v0.1.0). Run the workflow on that tag. Leave blank to build the selected branch.'
+        required: false
+        default: ''
+      expected_sha:
+        description: 'Full 40-character commit SHA the release tag must point at. Required with a tag.'
         required: false
         default: ''
 
@@ -45,6 +54,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       version: ${{ steps.version.outputs.version }}
+      source_sha: ${{ steps.version.outputs.source_sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -53,7 +63,9 @@ jobs:
         id: version
         shell: bash
         env:
+          EVENT_NAME: ${{ github.event_name }}
           RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          INPUT_EXPECTED_SHA: ${{ inputs.expected_sha }}
         run: |
           set -euo pipefail
           SEMVER_RE='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*)|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(\.((0|[1-9][0-9]*)|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*)?$'
@@ -62,6 +74,12 @@ jobs:
           if [[ "$VERSION_TAG" != v* || ! "$VERSION" =~ $SEMVER_RE ]]; then
             echo "VERSION holds '$VERSION_TAG', not vX.Y.Z." >&2
             exit 1
+          fi
+          # A published release names its own tag and commit; a dispatch with
+          # a tag must say which commit that tag is expected to point at.
+          EXPECTED_SHA="${INPUT_EXPECTED_SHA:-}"
+          if [[ "$EVENT_NAME" == "release" ]]; then
+            EXPECTED_SHA="$GITHUB_SHA"
           fi
           if [[ -n "$RELEASE_TAG" ]]; then
             if [[ "$RELEASE_TAG" != "v$VERSION" ]]; then
@@ -72,8 +90,32 @@ jobs:
               echo "Run this workflow on refs/tags/$RELEASE_TAG, not $GITHUB_REF." >&2
               exit 1
             fi
+            if [[ ! "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "A tagged build needs expected_sha, the tag's full lower-case commit SHA." >&2
+              exit 1
+            fi
+            if [[ "$EXPECTED_SHA" != "$GITHUB_SHA" ]]; then
+              echo "Tag $RELEASE_TAG was run at $GITHUB_SHA, not the expected $EXPECTED_SHA." >&2
+              exit 1
+            fi
+            GUARD_REF="refs/desk-installers-validation/tag"
+            if ! git fetch --force --no-tags origin "refs/tags/$RELEASE_TAG:$GUARD_REF"; then
+              echo "Tag $RELEASE_TAG does not exist in the repository." >&2
+              exit 1
+            fi
+            TAG_COMMIT="$(git rev-parse --verify "$GUARD_REF^{commit}")"
+            if [[ "$TAG_COMMIT" != "$EXPECTED_SHA" ]]; then
+              echo "Tag $RELEASE_TAG points at $TAG_COMMIT, not $EXPECTED_SHA." >&2
+              exit 1
+            fi
+          elif [[ -n "$EXPECTED_SHA" ]]; then
+            echo "expected_sha is only used together with a tag." >&2
+            exit 1
+          else
+            echo "No tag given; building this branch's installers as workflow artifacts only."
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "source_sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
 
   build:
     name: ${{ matrix.label }}
@@ -107,6 +149,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.validate.outputs.source_sha }}
           persist-credentials: false
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -166,6 +209,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.validate.outputs.source_sha }}
           persist-credentials: false
 
       - name: Download every leg's installers

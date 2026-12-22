@@ -211,6 +211,37 @@ def test_workflow_runs_only_on_releases_and_by_hand() -> None:
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     assert set(_triggers(workflow)) == {"release", "workflow_dispatch"}
     assert _triggers(workflow)["release"] == {"types": ["published"]}
+    assert set(_triggers(workflow)["workflow_dispatch"]["inputs"]) == {"tag", "expected_sha"}
+
+
+def test_tagged_build_is_checked_against_the_tag_commit() -> None:
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    run = "\n".join(step.get("run", "") for step in workflow["jobs"]["validate"]["steps"])
+    assert 'tr -d \'\\r\\n\' < VERSION' in run
+    assert '"$RELEASE_TAG" != "v$VERSION"' in run
+    assert '"$GITHUB_REF" != "refs/tags/$RELEASE_TAG"' in run
+    assert '"$TAG_COMMIT" != "$EXPECTED_SHA"' in run
+    source = "${{ needs.validate.outputs.source_sha }}"
+    for job in ("build", "checksums"):
+        checkout = workflow["jobs"][job]["steps"][0]
+        assert checkout["uses"].startswith("actions/checkout@")
+        assert checkout["with"]["ref"] == source
+
+
+def test_release_please_dispatches_the_desk_installers_on_the_new_tag() -> None:
+    # A release made with GITHUB_TOKEN starts no `release` workflow, so the
+    # tagged build only happens if Release Please dispatches it.
+    release_please = yaml.safe_load(
+        (ROOT / ".github" / "workflows" / "release-please.yml").read_text(encoding="utf-8")
+    )
+    job = release_please["jobs"]["dispatch-desk-installers"]
+    assert job["needs"] == "release-please"
+    assert job["if"] == "needs.release-please.outputs.releases_created == 'true'"
+    step = job["steps"][0]
+    assert step["env"]["EXPECTED_SHA"] == "${{ needs.release-please.outputs.sha }}"
+    assert "gh workflow run desk-installers.yml" in step["run"]
+    assert '--ref "$RELEASE_TAG"' in step["run"]
+    assert '-f expected_sha="$EXPECTED_SHA"' in step["run"]
 
 
 def test_workflow_pins_every_action_by_full_commit() -> None:

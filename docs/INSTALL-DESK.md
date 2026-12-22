@@ -23,10 +23,13 @@ until the two become one program.
 ## Where the files come from
 
 The **Desk Installers** workflow (`.github/workflows/desk-installers.yml`)
-builds them when a release is published, or when it is run by hand from the
-Actions tab (optionally on a release tag). It never runs on pull requests.
-Each run uploads one artifact, `flinttrade-desk-installers-<version>`, that
-holds the five installers and `SHA256SUMS.txt`.
+builds them for a release tag, or when it is run by hand from the Actions
+tab. When Release Please makes a release, it starts the workflow on the new
+`v<version>` tag; a release published by hand starts it too. A run on a tag
+checks that the tag equals `v` + `VERSION` and points at the commit being
+built. It never runs on pull requests, merge queues or pushes. Each run
+uploads one artifact, `flinttrade-desk-installers-<version>`, that holds the
+five installers and `SHA256SUMS.txt`.
 
 ## Unsigned: what to expect
 
