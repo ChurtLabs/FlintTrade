@@ -9,7 +9,9 @@ use flinttrade_studio::api::{
     TrainingMetrics, TrainingPhase, TrainingRunList, TrainingStartRequest,
     TrainingStartRequestStatus, TrainingStatus, TrainingType, UploadedDataset,
 };
-use flinttrade_studio::client::{AnswerError, BuildRefused, Client, Method, Route, read};
+use flinttrade_studio::client::{
+    AnswerError, BuildRefused, Client, Method, Route, check_model, read, read_settled,
+};
 use flinttrade_studio::key::{Access, ApiKey};
 use flinttrade_studio::progress::{ProgressEvent, ProgressReader};
 use flinttrade_studio::sse::{StreamEvent, StreamReader, answer_text};
@@ -118,7 +120,8 @@ fn a_whole_chat_answer() {
                 {"role": "user", "content": "Which strike has the most call open interest?"}
             ],
             "stream": false,
-            "max_tokens": 512
+            "max_tokens": 512,
+            "enable_tools": false
         })
     );
     let answer: ChatCompletion = read(200, &fixture("chat_completion.json")).unwrap();
@@ -142,6 +145,9 @@ fn a_streamed_chat_answer() {
         Some("text/event-stream")
     );
     assert_eq!(body(&request.body)["stream"], json!(true));
+    // Studio turns its tools on when the field is missing; FlintTrade
+    // always sends it off.
+    assert_eq!(body(&request.body)["enable_tools"], json!(false));
 
     let mut reader = StreamReader::new();
     let events = reader.feed(&fixture("chat_stream.txt")).unwrap();
@@ -187,6 +193,28 @@ fn loading_needs_the_full_key() {
     let loaded: LoadResponse = read(200, &fixture("load.json")).unwrap();
     assert!(loaded.is_gguf);
     assert_eq!(loaded.memory_warning, None);
+
+    // A load that failed after Studio had already sent 200.
+    let settled: LoadResponse = read_settled(200, &fixture("load.json")).unwrap();
+    assert_eq!(settled, loaded);
+    let late = read_settled::<LoadResponse>(200, &fixture("load_deferred_error.json"));
+    let Err(AnswerError::Refused {
+        status: 409,
+        detail,
+    }) = late
+    else {
+        panic!("a deferred error read as {late:?}");
+    };
+    assert!(detail.contains("training run"), "{detail}");
+    // Read as an ordinary answer, the same body would be unreadable.
+    assert!(matches!(
+        read::<LoadResponse>(200, &fixture("load_deferred_error.json")),
+        Err(AnswerError::Unreadable(_))
+    ));
+    assert!(matches!(
+        read_settled::<serde_json::Value>(200, br#"{"_deferred_error":{"detail":"x"}}"#),
+        Err(AnswerError::Failed { status: 500, .. })
+    ));
 
     let status: InferenceStatus = read(200, &fixture("inference_status.json")).unwrap();
     assert_eq!(status.loaded, ["unsloth/Qwen3-4B-Instruct-2507-GGUF"]);
@@ -267,9 +295,21 @@ fn training_starts_with_studios_own_names() {
 
     let started: TrainingJobResponse = read(200, &fixture("train_start.json")).unwrap();
     assert_eq!(started.status, StartStatus::Queued);
+    assert_eq!(started.refusal(), None);
     let refused: TrainingJobResponse = read(200, &fixture("train_start_refused.json")).unwrap();
     assert_eq!(refused.status, StartStatus::Error);
     assert_eq!(refused.error.as_deref(), Some("subprocess_start_failed"));
+    assert_eq!(refused.refusal(), Some("subprocess_start_failed"));
+    // A busy GPU refuses the start with HTTP 200: the status says so.
+    let busy: TrainingJobResponse = read(200, &fixture("train_start_gpu_busy.json")).unwrap();
+    assert!(busy.refusal().unwrap().contains("GPU"), "{busy:?}");
+    // A status a newer Studio adds still reads, and is not a refusal.
+    let newer: TrainingJobResponse = serde_json::from_value(json!({
+        "job_id": "job-1", "status": "deferred", "message": "Waiting"
+    }))
+    .unwrap();
+    assert_eq!(newer.status, StartStatus::Unknown);
+    assert_eq!(newer.refusal(), None);
 
     let Err(AnswerError::Refused {
         status: 409,
@@ -502,7 +542,41 @@ fn training_status_and_stop() {
         let phase: TrainingPhase = serde_json::from_value(json!(over)).unwrap();
         assert!(phase.is_over(), "{over}");
     }
-    assert!(serde_json::from_value::<TrainingPhase>(json!("success")).is_err());
+    // A phase a newer Studio adds reads as Unknown, and is taken as a run
+    // still going.
+    let newer: TrainingPhase = serde_json::from_value(json!("success")).unwrap();
+    assert_eq!(newer, TrainingPhase::Unknown);
+    assert!(!newer.is_over());
+    let drafter: TrainingStatus = read(200, &fixture("train_status_drafter.json")).unwrap();
+    assert_eq!(drafter.phase, TrainingPhase::TrainingDrafter);
+    assert!(!drafter.phase.is_over());
+    let unknown: TrainingStatus = read(200, &fixture("train_status_unknown_phase.json")).unwrap();
+    assert_eq!(unknown.phase, TrainingPhase::Unknown);
+    assert_eq!(
+        unknown.start_request_state,
+        Some(StartRequestState::Unknown)
+    );
+    for (text, status) in [
+        ("running", RunStatus::Running),
+        ("queued", RunStatus::Unknown),
+    ] {
+        assert_eq!(
+            serde_json::from_value::<RunStatus>(json!(text)).unwrap(),
+            status
+        );
+    }
+    assert_eq!(
+        serde_json::from_value::<FinishReason>(json!("pause_turn")).unwrap(),
+        FinishReason::Unknown
+    );
+    assert_eq!(
+        serde_json::from_value::<Role>(json!("critic")).unwrap(),
+        Role::Unknown
+    );
+    assert!(
+        serde_json::to_value(Role::Unknown).is_err(),
+        "Unknown is never sent"
+    );
     assert!(status.is_training_running);
     assert_eq!(
         status.start_request_id.as_deref(),
@@ -570,15 +644,37 @@ fn every_route_is_covered_and_scoped() {
         Route::TrainHardware,
         Route::TrainRuns,
         Route::DatasetUpload,
+        Route::Account,
+        Route::KeyCreate,
+        Route::DecisionSettings,
+        Route::DecisionSettingsUpdate,
+        Route::DecisionValidate,
+        Route::DecisionResolve,
+        Route::DecisionConnections,
+        Route::DecisionUnload,
+        Route::Decide,
     ];
     assert_eq!(covered, Route::ALL);
+    // The Decision API and the key routes are newer than the pin; nothing
+    // else is.
+    for route in Route::ALL {
+        assert_eq!(
+            route.newer_than_pin(),
+            route.path().starts_with("/api/settings/systemone")
+                || route.path() == "/v1/systemone"
+                || route.path().starts_with("/api/auth"),
+            "{route:?}"
+        );
+    }
     for route in Route::ALL {
         match route.needs() {
             None => assert_eq!(route, Route::Liveness),
             Some(Access::Inference) => assert!(
                 !route.path().starts_with("/api/train")
                     && !route.path().starts_with("/api/hub")
-                    && route != Route::Load,
+                    && !route.path().starts_with("/api/settings")
+                    && route != Route::Load
+                    && route != Route::KeyCreate,
                 "{route:?}"
             ),
             Some(Access::Full) => {}
@@ -615,4 +711,28 @@ fn a_request_never_prints_its_key() {
     let shown = format!("{request:?}");
     assert!(!shown.contains("fullkey01"), "Debug shows the key");
     assert!(shown.contains("/v1/models"));
+}
+
+#[test]
+fn a_chat_answered_by_another_model_is_caught() {
+    let asked = "unsloth/Qwen3-4B-Instruct-2507-GGUF";
+    let answer: ChatCompletion = read(200, &fixture("chat_completion.json")).unwrap();
+    assert_eq!(check_model(asked, &answer.model), Ok(()));
+    assert_eq!(check_model(asked, &format!("{asked}:Q4_K_M")), Ok(()));
+    assert_eq!(check_model(&format!("{asked}:Q4_K_M"), asked), Ok(()));
+    for other in [
+        "unsloth/gemma-3-1b-it",
+        "unsloth/Qwen3-4B-Instruct-2507-GGUF:",
+        "unsloth/Qwen3-4B-Instruct-2507-GGUF:a/b",
+        "",
+    ] {
+        assert_eq!(
+            check_model(asked, other),
+            Err(AnswerError::WrongModel {
+                asked: asked.to_owned(),
+                answered: other.to_owned(),
+            }),
+            "{other}"
+        );
+    }
 }

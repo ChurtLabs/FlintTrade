@@ -19,13 +19,17 @@
 //!   anything itself.
 //! - [`sse`]: the reader for Studio's streamed chat answers.
 //! - [`progress`]: the reader for a training run's progress stream.
+//! - [`decision`]: Unsloth's Decision API, `/v1/systemone`, and its
+//!   settings: the decision model's requests, answers, readiness and every
+//!   refusal sorted by what it means for the order path.
 //!
 //! The desk brings the HTTP transport. Nothing here places, changes or
-//! cancels an order.
+//! cancels an order: the decision model only answers questions about one.
 
 pub mod address;
 pub mod api;
 pub mod client;
+pub mod decision;
 pub mod key;
 pub mod pin;
 pub mod progress;

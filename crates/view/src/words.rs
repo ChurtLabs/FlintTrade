@@ -3917,6 +3917,16 @@ pub mod assistant {
         }
     }
 
+    /// Another model answered.
+    #[must_use]
+    pub fn wrong_model(answered: &str) -> String {
+        let answered: String = answered.chars().take(120).collect();
+        format!(
+            "Another model ({answered}) answered, so the answer is not shown. Refresh the list \
+             and choose a loaded model."
+        )
+    }
+
     /// `Ready: unsloth/gemma-3-1b-it`.
     #[must_use]
     pub fn ready(model: &str) -> String {
@@ -4050,6 +4060,10 @@ pub mod training {
     pub const CONFIGURING: &str = "Getting the run ready";
     /// Training.
     pub const TRAINING: &str = "Training";
+    /// Training the drafter for faster answers, after the fine-tune.
+    pub const TRAINING_DRAFTER: &str = "Training the drafter";
+    /// A step this desk does not know yet, from a newer Unsloth Studio.
+    pub const WORKING: &str = "Working";
     /// Saving.
     pub const FINALIZING: &str = "Saving the model";
     /// Done.
@@ -4060,6 +4074,8 @@ pub mod training {
     pub const FAILED: &str = "Failed";
     /// Running, in the past runs list.
     pub const RUNNING: &str = "Running";
+    /// A past run's state this desk does not know yet.
+    pub const OTHER_STATE: &str = "Other";
 
     // What went wrong.
     /// Studio refused the key.

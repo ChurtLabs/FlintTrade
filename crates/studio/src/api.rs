@@ -3,7 +3,10 @@
 //! Each type carries only the fields FlintTrade reads or sends. Studio adds
 //! fields over time, so answers are read without refusing unknown fields;
 //! a field FlintTrade relies on is required, so an answer that lost it fails
-//! to read instead of being taken as empty. The shapes come from
+//! to read instead of being taken as empty. Every enum read from Studio has
+//! an `Unknown` catch-all: a newer Studio that sends a value FlintTrade does
+//! not know yet (a training phase, a status) must not make the whole answer
+//! unreadable. The shapes come from
 //! `studio/backend/models/inference.py`, `models/training.py`,
 //! `models/responses.py`, `hub/schemas/datasets.py`,
 //! `utils/hardware/hardware.py` and `main.py` at
@@ -90,6 +93,10 @@ pub enum Role {
     Tool,
     /// Developer instructions.
     Developer,
+    /// A role a newer Studio sends that FlintTrade does not know. Never
+    /// sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 /// One message sent to the model: text only.
@@ -135,6 +142,9 @@ pub enum FinishReason {
     ContentFilter,
     /// It asked for a function (older form).
     FunctionCall,
+    /// A reason a newer Studio sends that FlintTrade does not know.
+    #[serde(other)]
+    Unknown,
 }
 
 /// Token counts, approximate.
@@ -408,6 +418,11 @@ pub enum StartStatus {
     Queued,
     /// Refused.
     Error,
+    /// A status a newer Studio sends that FlintTrade does not know. The
+    /// start may have been taken, so it is followed by its job, never sent
+    /// again.
+    #[serde(other)]
+    Unknown,
 }
 
 /// The answer to [`TrainingStartRequest`].
@@ -427,6 +442,21 @@ pub struct TrainingJobResponse {
     pub error_code: Option<String>,
 }
 
+impl TrainingJobResponse {
+    /// Why Studio refused the start, when it did. Studio refuses a start
+    /// (a busy GPU, for one) with HTTP 200 and `status: "error"`, so the
+    /// status is read, never the HTTP code. An answer with no job id is a
+    /// refusal too.
+    #[must_use]
+    pub fn refusal(&self) -> Option<&str> {
+        if self.status == StartStatus::Error || self.job_id.is_empty() {
+            Some(self.error.as_deref().unwrap_or(&self.message))
+        } else {
+            None
+        }
+    }
+}
+
 /// Where a training run is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -441,6 +471,9 @@ pub enum TrainingPhase {
     Configuring,
     /// Training.
     Training,
+    /// Training the drafter for speculative decoding, after the fine-tune
+    /// (newer Studio).
+    TrainingDrafter,
     /// Saving.
     Finalizing,
     /// Done.
@@ -449,6 +482,10 @@ pub enum TrainingPhase {
     Error,
     /// Stopped by the user.
     Stopped,
+    /// A phase a newer Studio sends that FlintTrade does not know. Taken as
+    /// a run still going, so nothing starts over it.
+    #[serde(other)]
+    Unknown,
 }
 
 impl TrainingPhase {
@@ -519,6 +556,10 @@ pub enum StartRequestState {
     Accepted,
     /// Studio refused it.
     Rejected,
+    /// A state a newer Studio sends that FlintTrade does not know. Taken as
+    /// still pending, so the start is asked about again, never sent again.
+    #[serde(other)]
+    Unknown,
 }
 
 /// `GET /api/train/start-requests/{id}`: what became of a start request,
@@ -671,6 +712,9 @@ pub enum RunStatus {
     Stopped,
     /// Failed.
     Error,
+    /// A status a newer Studio sends that FlintTrade does not know.
+    #[serde(other)]
+    Unknown,
 }
 
 /// One past run.
@@ -726,6 +770,140 @@ pub struct UploadedDataset {
     /// Its path in Studio's dataset folder, for
     /// [`TrainingStartRequest::local_datasets`].
     pub stored_path: String,
+}
+
+/// The key name Studio keeps for its desktop sessions' keys; a request to
+/// make a key under it is refused with 403.
+pub const RESERVED_KEY_NAME: &str = "Coding agents (unsloth start)";
+
+/// The two kinds of key newer Studio makes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum KeyAccess {
+    /// Everything the account can do.
+    Full,
+    /// The `/v1` inference routes only: the Decision API, chat and the
+    /// model lists. It never loads a model and has tools forced off.
+    Inference,
+    /// A kind a newer Studio sends that FlintTrade does not know. Studio
+    /// itself treats an unknown kind as inference-only; FlintTrade does not
+    /// take such a key for the order path.
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
+/// `POST /api/auth/api-keys`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ApiKeyCreate {
+    /// The name shown in Studio's key list.
+    pub name: String,
+    /// Days until it stops working, 1 to 36,500; `None` never expires.
+    /// Studio caps it at the expiry of the key that makes it.
+    pub expires_in_days: Option<u32>,
+    /// Its kind; FlintTrade makes only [`KeyAccess::Inference`] keys.
+    pub access: KeyAccess,
+}
+
+impl ApiKeyCreate {
+    /// The order path's key, named so the user can find and revoke it in
+    /// Studio.
+    #[must_use]
+    pub fn for_orders() -> Self {
+        Self {
+            name: "FlintTrade orders".to_owned(),
+            expires_in_days: None,
+            access: KeyAccess::Inference,
+        }
+    }
+}
+
+/// One key, as Studio lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ApiKeyInfo {
+    /// Studio's id for it.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// The first 8 hex characters after `sk-unsloth-`.
+    #[serde(default)]
+    pub key_prefix: Option<String>,
+    /// When it stops working (ISO 8601, UTC).
+    #[serde(default)]
+    pub expires_at: Option<String>,
+    /// Whether it still works.
+    pub is_active: bool,
+    /// Its kind.
+    pub access: KeyAccess,
+}
+
+/// The answer to [`ApiKeyCreate`]: the key's text, shown this once, and its
+/// record. `Debug` never shows the text.
+#[derive(Deserialize)]
+pub struct CreatedKey {
+    key: String,
+    api_key: ApiKeyInfo,
+}
+
+impl CreatedKey {
+    /// The record Studio keeps.
+    #[must_use]
+    pub const fn info(&self) -> &ApiKeyInfo {
+        &self.api_key
+    }
+
+    /// The order path's key, when Studio says it made an active
+    /// inference-only key; `None` otherwise. The text is wiped either way.
+    #[must_use]
+    pub fn into_decision_key(mut self) -> Option<crate::key::DecisionKey> {
+        let text = std::mem::take(&mut self.key);
+        let wanted = self.api_key.is_active && self.api_key.access == KeyAccess::Inference;
+        // Held as a key from here, so it is wiped on drop whatever happens.
+        let key = crate::key::DecisionKey::from_studio(
+            text,
+            self.api_key.id.clone(),
+            self.api_key.expires_at.clone(),
+        )?;
+        wanted.then_some(key)
+    }
+}
+
+impl std::fmt::Debug for CreatedKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CreatedKey")
+            .field("api_key", &self.api_key)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for CreatedKey {
+    fn drop(&mut self) {
+        let mut bytes = std::mem::take(&mut self.key).into_bytes();
+        bytes.fill(0);
+        std::hint::black_box(&bytes);
+    }
+}
+
+/// `GET /api/auth/account`: whose key this is.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Account {
+    /// The account's id.
+    pub account_id: String,
+    /// Its user name.
+    pub username: String,
+    /// `owner` for the installation's owner. A managed account's key cannot
+    /// change the Decision API's settings.
+    pub role: String,
+    /// Whether the request came with an API key.
+    #[serde(default)]
+    pub via_api_key: bool,
+}
+
+impl Account {
+    /// Whether the key belongs to the installation's owner.
+    #[must_use]
+    pub fn is_owner(&self) -> bool {
+        self.role == "owner"
+    }
 }
 
 /// The `detail` of an error answer, as FastAPI sends it.

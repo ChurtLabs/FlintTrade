@@ -1,0 +1,1 @@
+{"detail":{"error":{"message":"The GPU is busy with another model.","type":"server_error","code":"gpu_busy"}}}
