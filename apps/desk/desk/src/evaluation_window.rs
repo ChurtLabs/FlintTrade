@@ -35,24 +35,26 @@
 //! (signed out, engine not running) the window says so and shows nothing
 //! read; it never makes one up.
 //!
-//! Every word and figure comes from [`flinttrade_view::evaluation`].
+//! Every word and figure comes from [`flinttrade_view::evaluation`]. The
+//! window's contents are an NSH page ([`crate::screen_host`]) inside the
+//! GPUI Kit window, which keeps its Practice frame and its Close shortcut;
+//! the view keeps every read and the two id boxes' text, works out the
+//! page, and a press on the page comes back here.
 
 use flinttrade_core::ist::IstDateTime;
+use flinttrade_screens::tracking::{
+    Action, Screen, Tone,
+    board::{Cell, Column, Table},
+    page::{Field, Look, Page},
+};
 use flinttrade_view::en_in;
 use flinttrade_view::engine::{
     Adoption, AdoptionPage, ExperimentPage, LiveQualification, ModelFile, Ping,
 };
 use flinttrade_view::evaluation::{self, Comparison, Row};
-use flinttrade_view::system::{Line, Tone};
+use flinttrade_view::system::{Line, Tone as StateTone};
 use flinttrade_view::words::evaluation as w;
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    h_flex,
-    input::{Input, InputEvent, InputState},
-    v_flex,
-};
-use gpui_kit::{prelude::FluentBuilder as _, *};
+use gpui_kit::*;
 
 use crate::{
     app::Desk,
@@ -61,6 +63,8 @@ use crate::{
         client::{EvaluationLists, LinkError, Listed, Lookup, RunReading},
         now_ist,
     },
+    page::{Builder, button, column, note, noted, state_tone},
+    screen_host::{self, Mount, ScreenPanel},
     settings_panel::Section,
     shortcuts::{CloseEvaluation, EVALUATION_CONTEXT},
 };
@@ -273,14 +277,20 @@ pub struct EvaluationView {
     unreadable: bool,
     reading: Option<Task<()>>,
     _poll: Task<()>,
-    run_box: Entity<InputState>,
-    adoption_box: Entity<InputState>,
+    /// What is in the run id's box, and how many times the box was set.
+    run_typed: String,
+    run_reset: u64,
+    /// What is in the adoption id's box, and how many times it was set.
+    adoption_typed: String,
+    adoption_reset: u64,
     run: ById<RunReading>,
     adoption: ById<Adoption>,
     /// The lists and checks, once read.
     lists: Option<Lists>,
     /// Their read on its way.
     listing: Option<Task<()>>,
+    /// Its NSH surface, made on the first draw.
+    mount: Option<Mount>,
     _subs: Vec<Subscription>,
 }
 
@@ -291,20 +301,10 @@ impl EvaluationView {
     pub fn new(desk: Entity<Desk>, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         let engine = desk.read(cx).engine.clone();
         let appearance = desk.read(cx).appearance.clone();
-        let run_box = cx.new(|cx| InputState::new(window, cx).placeholder(w::RUN_ID_HINT));
-        let adoption_box =
-            cx.new(|cx| InputState::new(window, cx).placeholder(w::ADOPTION_ID_HINT));
-        let mut subs = vec![
+        let subs = vec![
             cx.observe(&engine, |this, _, cx| this.follow_link(cx)),
             cx.observe(&appearance, |_, _, cx| cx.notify()),
         ];
-        for (input, kind) in [(&run_box, Kind::Run), (&adoption_box, Kind::Adoption)] {
-            subs.push(cx.subscribe(input, move |this, _, ev: &InputEvent, cx| {
-                if let InputEvent::PressEnter { .. } = ev {
-                    this.show_typed(kind, cx);
-                }
-            }));
-        }
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let poll = cx.spawn(async move |this, cx| {
@@ -322,12 +322,15 @@ impl EvaluationView {
             unreadable: false,
             reading: None,
             _poll: poll,
-            run_box,
-            adoption_box,
+            run_typed: String::new(),
+            run_reset: 0,
+            adoption_typed: String::new(),
+            adoption_reset: 0,
             run: ById::new(),
             adoption: ById::new(),
             lists: None,
             listing: None,
+            mount: None,
             _subs: subs
                 .into_iter()
                 .chain(crate::practice_frame::follow(cx))
@@ -529,25 +532,30 @@ impl EvaluationView {
         cx.notify();
     }
 
-    /// Shows a row picked in a list in full, as if its id were typed.
-    fn pick(&mut self, kind: Kind, id: &str, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let input = match kind {
-            Kind::Run => self.run_box.clone(),
-            Kind::Adoption => self.adoption_box.clone(),
-        };
-        input.update(cx, |state, cx| state.set_value(id.to_owned(), window, cx));
+    /// Shows a row picked in a list in full, as if its id were typed: the
+    /// box takes the id.
+    fn pick(&mut self, kind: Kind, id: &str, cx: &mut Context<'_, Self>) {
+        match kind {
+            Kind::Run => {
+                id.clone_into(&mut self.run_typed);
+                self.run_reset += 1;
+            }
+            Kind::Adoption => {
+                id.clone_into(&mut self.adoption_typed);
+                self.adoption_reset += 1;
+            }
+        }
         self.show_typed(kind, cx);
     }
 
     /// Reads the id typed in one of the boxes, when the engine could hold
     /// it.
     fn show_typed(&mut self, kind: Kind, cx: &mut Context<'_, Self>) {
-        let input = match kind {
-            Kind::Run => &self.run_box,
-            Kind::Adoption => &self.adoption_box,
+        let typed = match kind {
+            Kind::Run => &self.run_typed,
+            Kind::Adoption => &self.adoption_typed,
         };
-        let typed = input.read(cx).value().to_string();
-        let id = evaluation::valid_id(&typed).map(str::to_owned);
+        let id = evaluation::valid_id(typed).map(str::to_owned);
         match kind {
             Kind::Run => {
                 self.run.id.clone_from(&id);
@@ -655,665 +663,494 @@ impl EvaluationView {
     }
 }
 
-fn tone_colour(tone: Tone, cx: &App) -> Hsla {
-    let theme = cx.theme();
-    match tone {
-        Tone::Plain => theme.foreground,
-        Tone::Good => theme.success,
-        Tone::Warn => theme.warning,
-        Tone::Bad => theme.danger,
-    }
+/// What the window's buttons and cells press.
+mod press {
+    pub const OPEN_SYSTEM: &str = "open-system";
+    pub const REFRESH: &str = "refresh";
+    pub const SHOW_RUN: &str = "show-run";
+    pub const SHOW_ADOPTION: &str = "show-adoption";
+    pub const MORE_RUNS: &str = "more-runs";
+    pub const MORE_ADOPTIONS: &str = "more-adoptions";
+    pub const PICK_RUN: &str = "pick-run:";
+    pub const PICK_ADOPTION: &str = "pick-adoption:";
 }
 
-fn heading(text: &'static str, cx: &App) -> Div {
-    div()
-        .text_sm()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(cx.theme().foreground)
-        .child(text)
-}
+/// The id boxes' blocks.
+const RUN_BOX: &str = "run-box";
+const ADOPTION_BOX: &str = "adoption-box";
 
-fn quiet(text: impl Into<SharedString>, cx: &App) -> Div {
-    div()
-        .text_xs()
-        .text_color(cx.theme().muted_foreground)
-        .child(text.into())
-}
-
-fn warning(text: impl Into<SharedString>, cx: &App) -> Div {
-    div()
-        .text_xs()
-        .text_color(cx.theme().warning)
-        .child(text.into())
-}
-
-fn section(title: &'static str, body: impl IntoElement, cx: &App) -> Div {
-    v_flex().gap_1p5().child(heading(title, cx)).child(body)
-}
-
-/// Lines as a label column and a value column, with any detail under.
-fn line_list(id: &'static str, lines: &[Line], cx: &App) -> impl IntoElement {
-    let theme = cx.theme().clone();
-    v_flex().id(id).children(lines.iter().map(|line| {
-        h_flex()
-            .py_1()
-            .gap_3()
-            .items_start()
-            .border_b_1()
-            .border_color(theme.border)
-            .child(
-                div()
-                    .w(px(200.))
-                    .flex_none()
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .child(line.label),
-            )
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_0p5()
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(tone_colour(line.tone, cx))
-                            .child(line.value.clone()),
-                    )
-                    .when_some(line.detail.clone(), |this, detail| {
-                        this.child(quiet(detail, cx))
-                    }),
-            )
-    }))
-}
-
-/// The trials side by side: one column per trial, one row per figure.
-fn comparison_table(table: &Comparison, cx: &App) -> impl IntoElement {
-    let theme = cx.theme().clone();
-    let label_width = px(180.);
-    let cell_width = px(200.);
-    let head = h_flex()
-        .gap_3()
-        .py_1()
-        .border_b_1()
-        .border_color(theme.border)
-        .child(div().w(label_width).flex_none())
-        .children(table.columns.iter().map(|column| {
-            v_flex()
-                .w(cell_width)
-                .flex_none()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(column.kind.heading()),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .font_family(theme.mono_font_family.clone())
-                        .text_color(theme.muted_foreground)
-                        .truncate()
-                        .child(column.id.clone()),
-                )
-        }));
-    v_flex()
-        .id("evaluation-trials")
-        .overflow_x_scroll()
-        .child(head)
-        .children(table.rows.iter().map(|row| {
-            h_flex()
-                .gap_3()
-                .py_1()
-                .border_b_1()
-                .border_color(theme.border)
-                .child(
-                    div()
-                        .w(label_width)
-                        .flex_none()
-                        .text_sm()
-                        .text_color(theme.muted_foreground)
-                        .child(row.label.clone()),
-                )
-                .children(row.cells.iter().map(|cell| {
-                    div()
-                        .w(cell_width)
-                        .flex_none()
-                        .text_sm()
-                        .font_family(theme.mono_font_family.clone())
-                        .text_color(tone_colour(cell.tone, cx))
-                        .child(cell.text.clone())
-                }))
-        }))
-}
-
-/// Why a list or a check shows no rows, in words; `None` once found.
-fn listing_note<T>(listing: &Listing<T>, not_open: &'static str, cx: &App) -> Option<AnyElement> {
+/// Why a list or a check shows no rows, in words; nothing once found.
+fn listing_note<T>(b: &mut Builder, id: &str, listing: &Listing<T>, not_open: &'static str) {
     match listing {
-        Listing::Found(_) => None,
-        Listing::NotAllowed => Some(quiet(w::LIST_NOT_ALLOWED, cx).into_any_element()),
-        Listing::NotOpen => Some(quiet(not_open, cx).into_any_element()),
-        Listing::Unreadable => Some(warning(w::UNREADABLE, cx).into_any_element()),
+        Listing::Found(_) => {}
+        Listing::NotAllowed => {
+            b.quiet(id, w::LIST_NOT_ALLOWED);
+        }
+        Listing::NotOpen => {
+            b.quiet(id, not_open);
+        }
+        Listing::Unreadable => {
+            b.warning(id, w::UNREADABLE);
+        }
     }
-}
-
-/// What the engine does not answer, listed so nobody looks for it here.
-fn later(cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
-    section(
-        w::LATER,
-        v_flex()
-            .id("evaluation-later")
-            .children(w::LATER_ITEMS.into_iter().map(|item| {
-                div()
-                    .py_1()
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .text_sm()
-                    .child(item)
-            })),
-        cx,
-    )
 }
 
 /// A read that did not find its record, in words.
 fn not_found<T>(
+    b: &mut Builder,
+    id: &str,
     shown: &Shown<T>,
     unknown: &'static str,
     refused: &'static str,
-    cx: &App,
-) -> AnyElement {
+) {
     match shown {
-        Shown::Idle | Shown::Found(_) => div().into_any_element(),
-        Shown::BadId => warning(w::BAD_ID, cx).into_any_element(),
-        Shown::Reading => quiet(w::READING, cx).into_any_element(),
-        Shown::Unknown => quiet(unknown, cx).into_any_element(),
-        Shown::NotAllowed => quiet(refused, cx).into_any_element(),
-        Shown::NotOpen => quiet(w::NOT_OPEN, cx).into_any_element(),
-        Shown::Unreadable => warning(w::UNREADABLE, cx).into_any_element(),
+        Shown::Idle | Shown::Found(_) => {}
+        Shown::BadId => {
+            b.warning(id, w::BAD_ID);
+        }
+        Shown::Reading => {
+            b.quiet(id, w::READING);
+        }
+        Shown::Unknown => {
+            b.quiet(id, unknown);
+        }
+        Shown::NotAllowed => {
+            b.quiet(id, refused);
+        }
+        Shown::NotOpen => {
+            b.quiet(id, w::NOT_OPEN);
+        }
+        Shown::Unreadable => {
+            b.warning(id, w::UNREADABLE);
+        }
     }
 }
 
-impl EvaluationView {
-    /// What shows when there is no session.
-    fn empty_state(&self, state: LinkState, cx: &mut Context<'_, Self>) -> AnyElement {
-        let (headline, detail) = match state {
-            LinkState::NotRunning => (w::NOT_RUNNING, w::NOT_RUNNING_DETAIL),
-            LinkState::SessionEnded => (w::SESSION_ENDED, w::SESSION_ENDED_DETAIL),
-            _ => (w::NEEDS_ENGINE, w::NEEDS_ENGINE_DETAIL),
-        };
-        v_flex()
-            .id("evaluation-empty")
-            .max_w(px(560.))
-            .gap_2()
-            .p_5()
-            .child(
-                div()
-                    .text_lg()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(headline),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(detail),
-            )
-            .child(
-                h_flex().pt_2().child(
-                    Button::new("evaluation-open-system")
-                        .small()
-                        .primary()
-                        .label(w::OPEN_SYSTEM)
-                        .on_click(cx.listener(|this, _, _, cx| this.open_system(cx))),
-                ),
-            )
-            .into_any_element()
+/// A list's rows: what each is, its details and where it stands, with a
+/// Show button when the row can be read in full (`pick`, the press's
+/// prefix).
+fn rows(b: &mut Builder, id: &str, rows: &[Row], pick: Option<&str>) {
+    let cells = rows
+        .iter()
+        .map(|row| {
+            let details = (!row.details.is_empty()).then(|| row.details.join(" · "));
+            let mut cells = vec![
+                noted(row.title.clone(), details, Tone::Plain),
+                Cell::toned(row.status.clone(), state_tone(row.tone)),
+            ];
+            if let Some(prefix) = pick {
+                cells.push(Cell::press(w::SHOW_ROW, format!("{prefix}{}", row.id)));
+            }
+            cells
+        })
+        .collect();
+    let mut columns = vec![column("", 300.0, true), column("", 200.0, false)];
+    if pick.is_some() {
+        columns.push(column("", 80.0, false));
     }
+    b.table(
+        id,
+        Table {
+            columns,
+            rows: cells,
+        },
+    );
+}
 
+/// The trials side by side: one column per trial, one row per figure.
+fn comparison(table: &Comparison) -> Table {
+    let mut columns = vec![column("", 180.0, false)];
+    columns.extend(table.columns.iter().map(|c| Column {
+        numbers: true,
+        ..column(&format!("{} · {}", c.kind.heading(), c.id), 200.0, false)
+    }));
+    let rows = table
+        .rows
+        .iter()
+        .map(|row| {
+            std::iter::once(Cell::toned(row.label.clone(), Tone::Muted))
+                .chain(
+                    row.cells
+                        .iter()
+                        .map(|c| Cell::toned(c.text.clone(), state_tone(c.tone))),
+                )
+                .collect()
+        })
+        .collect();
+    Table { columns, rows }
+}
+
+/// What the engine does not answer, listed so nobody looks for it here.
+fn later(b: &mut Builder) {
+    b.rule("later-rule").heading("later", w::LATER, None).table(
+        "later-rows",
+        Table {
+            columns: vec![column("", 300.0, true)],
+            rows: w::LATER_ITEMS
+                .into_iter()
+                .map(|i| vec![Cell::plain(i)])
+                .collect(),
+        },
+    );
+}
+
+/// The page while there is no session: what is wrong and the way to the
+/// System section.
+fn signed_out(state: LinkState) -> Page {
+    let (headline, detail) = match state {
+        LinkState::NotRunning => (w::NOT_RUNNING, w::NOT_RUNNING_DETAIL),
+        LinkState::SessionEnded => (w::SESSION_ENDED, w::SESSION_ENDED_DETAIL),
+        _ => (w::NEEDS_ENGINE, w::NEEDS_ENGINE_DETAIL),
+    };
+    let mut b = Builder::window();
+    b.title("title", w::TITLE)
+        .heading("headline", headline, None)
+        .text("detail", detail, Tone::Muted)
+        .controls(
+            "open-system",
+            vec![button(
+                press::OPEN_SYSTEM,
+                w::OPEN_SYSTEM,
+                Look::Primary,
+                false,
+            )],
+        );
+    b.finish()
+}
+
+impl EvaluationView {
     /// The title, Refresh, when it was read and the two notes.
-    fn header(&self, read_at: Option<IstDateTime>, cx: &mut Context<'_, Self>) -> AnyElement {
-        let theme = cx.theme().clone();
+    fn header(&self, b: &mut Builder, read_at: Option<IstDateTime>) {
         let busy = self.reading.is_some()
             || self.listing.is_some()
             || self.run.task.is_some()
             || self.adoption.task.is_some();
-        let mut actions = h_flex().gap_2().items_center().child(
-            Button::new("evaluation-refresh")
-                .small()
-                .outline()
-                .label(w::REFRESH)
-                .disabled(busy)
-                .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
-        );
+        let mut actions = vec![button(press::REFRESH, w::REFRESH, Look::Outline, busy)];
         if let Some(at) = read_at {
-            actions = actions.child(quiet(w::read_at(&en_in::clock(at)), cx));
+            actions.push(note(w::read_at(&en_in::clock(at)), Tone::Muted));
         }
-        v_flex()
-            .gap_2()
-            .p_4()
-            .border_b_1()
-            .border_color(theme.border)
-            .child(
-                h_flex()
-                    .gap_3()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_lg()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(w::TITLE),
-                    )
-                    .child(actions),
-            )
-            .child(quiet(w::READ_ONLY_NOTE, cx))
-            .child(quiet(w::ADOPT_ELSEWHERE, cx))
-            .when(self.unreadable, |this| {
-                this.child(warning(w::UNREADABLE, cx))
-            })
-            .into_any_element()
+        b.title("title", w::TITLE)
+            .controls("actions", actions)
+            .quiet("read-only", w::READ_ONLY_NOTE)
+            .quiet("adopt-elsewhere", w::ADOPT_ELSEWHERE);
+        if self.unreadable {
+            b.warning("unreadable", w::UNREADABLE);
+        }
     }
 
     /// The box an id is typed in, with its Show button.
-    fn id_box(&self, kind: Kind, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let (input, id, busy) = match kind {
+    fn id_box(&self, b: &mut Builder, kind: Kind) {
+        let (id, typed, reset, hint, show, busy) = match kind {
             Kind::Run => (
-                &self.run_box,
-                "evaluation-show-run",
+                RUN_BOX,
+                &self.run_typed,
+                self.run_reset,
+                w::RUN_ID_HINT,
+                press::SHOW_RUN,
                 self.run.task.is_some(),
             ),
             Kind::Adoption => (
-                &self.adoption_box,
-                "evaluation-show-adoption",
+                ADOPTION_BOX,
+                &self.adoption_typed,
+                self.adoption_reset,
+                w::ADOPTION_ID_HINT,
+                press::SHOW_ADOPTION,
                 self.adoption.task.is_some(),
             ),
         };
-        h_flex()
-            .gap_2()
-            .items_center()
-            .child(div().w(px(360.)).child(Input::new(input).small()))
-            .child(
-                Button::new(id)
-                    .small()
-                    .outline()
-                    .label(w::SHOW)
-                    .disabled(busy)
-                    .on_click(cx.listener(move |this, _, _, cx| this.show_typed(kind, cx))),
-            )
-    }
-
-    fn decision_model(&self, ping: Option<&Ping>, cx: &App) -> AnyElement {
-        let body = match ping {
-            Some(ping) => {
-                let lines = evaluation::decision_model(ping);
-                line_list("evaluation-decision-model", &lines, cx).into_any_element()
-            }
-            None => quiet(w::READING, cx).into_any_element(),
-        };
-        let live = match self.lists.as_ref().map(|l| &l.live) {
-            None => quiet(w::READING, cx).into_any_element(),
-            Some(Listing::Found(record)) => line_list(
-                "evaluation-live-qualification",
-                &evaluation::live_qualification(record),
-                cx,
-            )
-            .into_any_element(),
-            Some(other) => listing_note(other, w::LIVE_RECORD_NOT_OPEN, cx)
-                .unwrap_or_else(|| div().into_any_element()),
-        };
-        section(
-            w::DECISION_MODEL,
-            v_flex()
-                .gap_3()
-                .child(body)
-                .child(heading(w::LIVE_RECORD, cx))
-                .child(live),
-            cx,
+        b.field(
+            id,
+            Field {
+                hint: hint.to_owned(),
+                value: Some(typed.clone()),
+                submit: Some(show.to_owned()),
+                reset,
+                width: Some(360.0),
+                ..Field::default()
+            },
         )
-        .into_any_element()
+        .controls(
+            &format!("{id}-show"),
+            vec![button(show, w::SHOW, Look::Outline, busy)],
+        );
     }
 
-    /// A list's rows: what each is, its details and where it stands, with
-    /// a Show button when the row can be read in full.
-    fn rows(
-        &self,
-        id: &'static str,
-        rows: &[Row],
-        pick: Option<Kind>,
-        cx: &mut Context<'_, Self>,
-    ) -> AnyElement {
-        let theme = cx.theme().clone();
-        let mut shown = Vec::with_capacity(rows.len());
-        for (ix, row) in rows.iter().enumerate() {
-            let mut line = h_flex()
-                .py_1p5()
-                .gap_3()
-                .items_start()
-                .border_b_1()
-                .border_color(theme.border)
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_0p5()
-                        .child(div().text_sm().child(row.title.clone()))
-                        .children(row.details.iter().map(|d| quiet(d.clone(), cx))),
-                )
-                .child(
-                    div()
-                        .w(px(200.))
-                        .flex_none()
-                        .text_sm()
-                        .text_color(tone_colour(row.tone, cx))
-                        .child(row.status.clone()),
-                );
-            if let Some(kind) = pick {
-                let picked = row.id.clone();
-                line = line.child(
-                    Button::new((id, ix))
-                        .small()
-                        .outline()
-                        .label(w::SHOW_ROW)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.pick(kind, &picked, window, cx);
-                        })),
-                );
+    fn decision_model(&self, b: &mut Builder, ping: Option<&Ping>) {
+        b.heading("decision-model", w::DECISION_MODEL, None);
+        match ping {
+            Some(ping) => {
+                b.line_list("decision-model-lines", &evaluation::decision_model(ping));
             }
-            shown.push(line);
+            None => {
+                b.quiet("decision-model-reading", w::READING);
+            }
         }
-        v_flex().id(id).children(shown).into_any_element()
+        b.heading("live-record", w::LIVE_RECORD, None);
+        match self.lists.as_ref().map(|l| &l.live) {
+            None => {
+                b.quiet("live-record-reading", w::READING);
+            }
+            Some(Listing::Found(record)) => {
+                b.line_list("live-record-lines", &evaluation::live_qualification(record));
+            }
+            Some(other) => listing_note(b, "live-record-note", other, w::LIVE_RECORD_NOT_OPEN),
+        }
     }
 
     /// The runs or the adoptions, newest first, with More while the engine
     /// holds more.
-    fn list(&self, kind: Kind, cx: &mut Context<'_, Self>) -> AnyElement {
+    fn list(&self, b: &mut Builder, kind: Kind) {
         let lists = self.lists.as_ref();
-        let (title, rows_id, more_id, empty, not_open, listing) = match kind {
+        let (id, title, more, pick, empty, not_open, listing) = match kind {
             Kind::Run => (
+                "runs",
                 w::RUNS,
-                "evaluation-run-row",
-                "evaluation-more-runs",
+                press::MORE_RUNS,
+                press::PICK_RUN,
                 w::NO_RUNS,
                 w::NOT_OPEN,
                 lists.map(|l| &l.runs),
             ),
             Kind::Adoption => (
+                "adoptions",
                 w::ADOPTIONS,
-                "evaluation-adoption-row",
-                "evaluation-more-adoptions",
+                press::MORE_ADOPTIONS,
+                press::PICK_ADOPTION,
                 w::NO_ADOPTIONS,
                 w::ADOPTIONS_NOT_OPEN,
                 lists.map(|l| &l.adoptions),
             ),
         };
-        let body = match listing {
-            None => quiet(w::READING, cx).into_any_element(),
+        b.heading(id, title, None);
+        match listing {
+            None => {
+                b.quiet(&format!("{id}-reading"), w::READING);
+            }
             Some(Listing::Found(paged)) if paged.rows.is_empty() => {
-                quiet(empty, cx).into_any_element()
+                b.quiet(&format!("{id}-none"), empty);
             }
             Some(Listing::Found(paged)) => {
-                let mut footer = h_flex()
-                    .gap_3()
-                    .items_center()
-                    .child(quiet(w::shown_of(paged.rows.len(), paged.total), cx));
+                b.quiet(&format!("{id}-pick"), w::PICK_TO_SHOW);
+                rows(b, &format!("{id}-rows"), &paged.rows, Some(pick));
+                let mut footer = vec![note(
+                    w::shown_of(paged.rows.len(), paged.total),
+                    Tone::Muted,
+                )];
                 if paged.next.is_some() {
-                    footer = footer.child(
-                        Button::new(more_id)
-                            .small()
-                            .outline()
-                            .label(w::MORE)
-                            .disabled(paged.more.is_some())
-                            .on_click(cx.listener(move |this, _, _, cx| this.read_more(kind, cx))),
-                    );
+                    footer.push(button(more, w::MORE, Look::Outline, paged.more.is_some()));
                 }
-                v_flex()
-                    .gap_2()
-                    .child(quiet(w::PICK_TO_SHOW, cx))
-                    .child(self.rows(rows_id, &paged.rows, Some(kind), cx))
-                    .child(footer)
-                    .when_some(paged.more_failed, |this, why| this.child(warning(why, cx)))
-                    .into_any_element()
+                b.controls(&format!("{id}-footer"), footer);
+                if let Some(why) = paged.more_failed {
+                    b.warning(&format!("{id}-more-failed"), why);
+                }
             }
-            Some(other) => {
-                listing_note(other, not_open, cx).unwrap_or_else(|| div().into_any_element())
-            }
-        };
-        section(title, body, cx).into_any_element()
+            Some(other) => listing_note(b, &format!("{id}-note"), other, not_open),
+        }
     }
 
     /// Each saved model and whether its ONNX copy and manifest are ready.
-    fn model_files(&self, cx: &mut Context<'_, Self>) -> AnyElement {
-        let body = match self.lists.as_ref().map(|l| &l.model_files) {
-            None => quiet(w::READING, cx).into_any_element(),
+    fn model_files(&self, b: &mut Builder) {
+        b.heading("model-files", w::MODEL_FILES, None)
+            .quiet("model-files-note", w::MODEL_FILES_NOTE);
+        match self.lists.as_ref().map(|l| &l.model_files) {
+            None => {
+                b.quiet("model-files-reading", w::READING);
+            }
             Some(Listing::Found((files, _))) if files.is_empty() => {
-                quiet(w::NO_MODEL_FILES, cx).into_any_element()
+                b.quiet("model-files-none", w::NO_MODEL_FILES);
             }
             Some(Listing::Found((files, total))) => {
-                let rows: Vec<Row> = files.iter().map(evaluation::model_file_row).collect();
-                let shown = files.len();
-                v_flex()
-                    .gap_2()
-                    .child(line_list(
-                        "evaluation-model-files-summary",
-                        &[evaluation::model_files_summary(files, *total)],
-                        cx,
-                    ))
-                    .child(self.rows("evaluation-model-file", &rows, None, cx))
-                    .when(u64::try_from(shown).is_ok_and(|n| n < *total), |this| {
-                        this.child(quiet(w::shown_of(shown, *total), cx))
-                    })
-                    .into_any_element()
+                b.line_list(
+                    "model-files-summary",
+                    &[evaluation::model_files_summary(files, *total)],
+                );
+                let list: Vec<Row> = files.iter().map(evaluation::model_file_row).collect();
+                rows(b, "model-files-rows", &list, None);
+                if u64::try_from(files.len()).is_ok_and(|n| n < *total) {
+                    b.quiet("model-files-shown", w::shown_of(files.len(), *total));
+                }
             }
-            Some(other) => {
-                listing_note(other, w::NOT_OPEN, cx).unwrap_or_else(|| div().into_any_element())
-            }
-        };
-        section(
-            w::MODEL_FILES,
-            v_flex()
-                .gap_2()
-                .child(quiet(w::MODEL_FILES_NOTE, cx))
-                .child(body),
-            cx,
-        )
-        .into_any_element()
+            Some(other) => listing_note(b, "model-files-refused", other, w::NOT_OPEN),
+        }
     }
 
     /// The signal retraining attempts the engine holds.
-    fn retraining(&self, cx: &mut Context<'_, Self>) -> AnyElement {
-        let body = match self.lists.as_ref().map(|l| &l.retraining) {
-            None => quiet(w::READING, cx).into_any_element(),
-            Some(Listing::Found((rows, _))) if rows.is_empty() => {
-                quiet(w::NO_RETRAINING, cx).into_any_element()
+    fn retraining(&self, b: &mut Builder) {
+        b.heading("retraining", w::RETRAINING, None)
+            .quiet("retraining-note", w::RETRAINING_NOTE);
+        match self.lists.as_ref().map(|l| &l.retraining) {
+            None => {
+                b.quiet("retraining-reading", w::READING);
             }
-            Some(Listing::Found((rows, total))) => {
-                let shown = rows.len();
-                v_flex()
-                    .gap_2()
-                    .child(self.rows("evaluation-retraining", rows, None, cx))
-                    .when(u64::try_from(shown).is_ok_and(|n| n < *total), |this| {
-                        this.child(quiet(w::shown_of(shown, *total), cx))
-                    })
-                    .into_any_element()
+            Some(Listing::Found((list, _))) if list.is_empty() => {
+                b.quiet("retraining-none", w::NO_RETRAINING);
             }
-            Some(other) => listing_note(other, w::RETRAINING_NOT_OPEN, cx)
-                .unwrap_or_else(|| div().into_any_element()),
-        };
-        section(
-            w::RETRAINING,
-            v_flex()
-                .gap_2()
-                .child(quiet(w::RETRAINING_NOTE, cx))
-                .child(body),
-            cx,
-        )
-        .into_any_element()
+            Some(Listing::Found((list, total))) => {
+                rows(b, "retraining-rows", list, None);
+                if u64::try_from(list.len()).is_ok_and(|n| n < *total) {
+                    b.quiet("retraining-shown", w::shown_of(list.len(), *total));
+                }
+            }
+            Some(other) => listing_note(b, "retraining-refused", other, w::RETRAINING_NOT_OPEN),
+        }
     }
 
-    fn model_run(&self, cx: &mut Context<'_, Self>) -> AnyElement {
-        let result = match &self.run.shown {
+    fn model_run(&self, b: &mut Builder) {
+        b.heading("model-run", w::MODEL_RUN, None)
+            .quiet("model-run-by-id", w::BY_ID);
+        self.id_box(b, Kind::Run);
+        match &self.run.shown {
             Shown::Found(reading) => {
-                let lines = evaluation::run_lines(&reading.run);
-                let table = evaluation::side_by_side(&reading.trials);
+                b.line_list("run-lines", &evaluation::run_lines(&reading.run))
+                    .heading("side-by-side", w::SIDE_BY_SIDE, None);
+                if reading.trials.is_empty() {
+                    b.quiet("trials-none", w::NO_TRIALS);
+                } else {
+                    b.table(
+                        "trials",
+                        comparison(&evaluation::side_by_side(&reading.trials)),
+                    );
+                }
                 let total = reading.run.trials.len();
                 let asked = evaluation::trials_to_read(&reading.run).len();
-                v_flex()
-                    .gap_3()
-                    .child(line_list("evaluation-run", &lines, cx))
-                    .child(heading(w::SIDE_BY_SIDE, cx))
-                    .child(if reading.trials.is_empty() {
-                        quiet(w::NO_TRIALS, cx).into_any_element()
-                    } else {
-                        comparison_table(&table, cx).into_any_element()
-                    })
-                    .when(asked < total, |this| {
-                        this.child(quiet(w::trials_shown(asked, total), cx))
-                    })
-                    .when(reading.unread > 0, |this| {
-                        this.child(warning(w::trials_unread(reading.unread), cx))
-                    })
-                    .child(quiet(w::WALK_FORWARD_NOTE, cx))
-                    .into_any_element()
+                if asked < total {
+                    b.quiet("trials-shown", w::trials_shown(asked, total));
+                }
+                if reading.unread > 0 {
+                    b.warning("trials-unread", w::trials_unread(reading.unread));
+                }
+                b.quiet("walk-forward", w::WALK_FORWARD_NOTE);
             }
-            shown => not_found(shown, w::NO_RUN, w::RUN_NOT_ALLOWED, cx),
-        };
-        section(
-            w::MODEL_RUN,
-            v_flex()
-                .gap_2()
-                .child(quiet(w::BY_ID, cx))
-                .child(self.id_box(Kind::Run, cx))
-                .child(result),
-            cx,
-        )
-        .into_any_element()
+            shown => not_found(b, "run-result", shown, w::NO_RUN, w::RUN_NOT_ALLOWED),
+        }
     }
 
-    fn adoption(&self, cx: &mut Context<'_, Self>) -> AnyElement {
-        let result = match &self.adoption.shown {
+    fn adoption(&self, b: &mut Builder) {
+        b.heading("adoption", w::ADOPTION, None);
+        self.id_box(b, Kind::Adoption);
+        match &self.adoption.shown {
             Shown::Found(adoption) => {
-                let practice = evaluation::adopted_for_practice(adoption);
+                if let Some(model) = evaluation::adopted_for_practice(adoption) {
+                    b.line_list(
+                        "adopted",
+                        &[Line {
+                            label: w::ADOPTED_FOR_PRACTICE,
+                            value: model.to_owned(),
+                            detail: None,
+                            tone: StateTone::Good,
+                        }],
+                    );
+                }
+                b.line_list("adoption-lines", &evaluation::adoption_lines(adoption))
+                    .heading("qualification", w::QUALIFICATION, None);
                 let qualification = evaluation::qualification_lines(adoption);
-                v_flex()
-                    .gap_3()
-                    .when_some(practice, |this, model| {
-                        this.child(line_list(
-                            "evaluation-adopted",
-                            &[Line {
-                                label: w::ADOPTED_FOR_PRACTICE,
-                                value: model.to_owned(),
-                                detail: None,
-                                tone: Tone::Good,
-                            }],
-                            cx,
-                        ))
-                    })
-                    .child(line_list(
-                        "evaluation-adoption",
-                        &evaluation::adoption_lines(adoption),
-                        cx,
-                    ))
-                    .child(heading(w::QUALIFICATION, cx))
-                    .child(if qualification.is_empty() {
-                        quiet(w::NO_QUALIFICATION, cx).into_any_element()
-                    } else {
-                        line_list("evaluation-qualification", &qualification, cx).into_any_element()
-                    })
-                    .into_any_element()
+                if qualification.is_empty() {
+                    b.quiet("qualification-none", w::NO_QUALIFICATION);
+                } else {
+                    b.line_list("qualification-lines", &qualification);
+                }
             }
-            Shown::NotOpen => quiet(w::ADOPTIONS_NOT_OPEN, cx).into_any_element(),
-            shown => not_found(shown, w::NO_ADOPTION, w::ADOPTION_NOT_ALLOWED, cx),
-        };
-        section(
-            w::ADOPTION,
-            v_flex()
-                .gap_2()
-                .child(self.id_box(Kind::Adoption, cx))
-                .child(result),
-            cx,
-        )
-        .into_any_element()
+            Shown::NotOpen => {
+                b.quiet("adoption-result", w::ADOPTIONS_NOT_OPEN);
+            }
+            shown => not_found(
+                b,
+                "adoption-result",
+                shown,
+                w::NO_ADOPTION,
+                w::ADOPTION_NOT_ALLOWED,
+            ),
+        }
     }
-}
 
-impl Focusable for EvaluationView {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
-    }
-}
-
-impl EvaluationView {
-    /// The window's contents, which [`Render::render`] frames in Practice.
-    fn content(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let appearance = *self.desk.read(cx).appearance.read(cx);
-        let page = flinttrade_ui::colour::background(appearance.palette().page);
-        let theme = cx.theme().clone();
+    /// The window's page: signed out, what is wrong; else every section.
+    fn page(&self, cx: &App) -> Page {
         let link = self.link(cx);
-        let state = link.read(cx).state();
-        let reader = link.read(cx).reader();
-        let root = v_flex()
-            .id("evaluation")
-            .key_context(EVALUATION_CONTEXT)
-            .track_focus(&self.focus)
-            .on_action(|_: &CloseEvaluation, window, _| window.remove_window())
-            .size_full()
-            .bg(page)
-            .text_color(theme.foreground);
-        let Some(reader) = reader else {
-            return root
-                .child(
-                    div()
-                        .p_4()
-                        .text_lg()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(w::TITLE),
-                )
-                .child(self.empty_state(state, cx));
+        let Some(reader) = link.read(cx).reader() else {
+            return signed_out(link.read(cx).state());
         };
         let ping = self
             .ping
             .as_ref()
-            .filter(|(g, _, _)| *g == reader.generation)
-            .map(|(_, ping, at)| (ping.clone(), *at));
-        let header = self.header(ping.as_ref().map(|(_, at)| *at), cx);
-        let decision_model = self.decision_model(ping.as_ref().map(|(p, _)| p), cx);
-        let runs = self.list(Kind::Run, cx);
-        let run = self.model_run(cx);
-        let adoptions = self.list(Kind::Adoption, cx);
-        let adoption = self.adoption(cx);
-        let model_files = self.model_files(cx);
-        let retraining = self.retraining(cx);
-        root.child(header).child(
-            v_flex()
-                .id("evaluation-body")
-                .flex_1()
-                .min_h_0()
-                .min_w_0()
-                .overflow_y_scroll()
-                .p_4()
-                .gap_6()
-                .child(decision_model)
-                .child(div().border_t_1().border_color(theme.border))
-                .child(runs)
-                .child(run)
-                .child(div().border_t_1().border_color(theme.border))
-                .child(adoptions)
-                .child(adoption)
-                .child(div().border_t_1().border_color(theme.border))
-                .child(model_files)
-                .child(div().border_t_1().border_color(theme.border))
-                .child(retraining)
-                .child(later(cx)),
-        )
+            .filter(|(g, _, _)| *g == reader.generation);
+        let mut b = Builder::window();
+        self.header(&mut b, ping.map(|(_, _, at)| *at));
+        b.rule("header-rule");
+        self.decision_model(&mut b, ping.map(|(_, p, _)| p));
+        b.rule("runs-rule");
+        self.list(&mut b, Kind::Run);
+        self.model_run(&mut b);
+        b.rule("adoptions-rule");
+        self.list(&mut b, Kind::Adoption);
+        self.adoption(&mut b);
+        b.rule("model-files-rule");
+        self.model_files(&mut b);
+        b.rule("retraining-rule");
+        self.retraining(&mut b);
+        later(&mut b);
+        b.finish()
+    }
+}
+
+impl ScreenPanel for EvaluationView {
+    fn screen(&self, cx: &App) -> Screen {
+        Screen::Page(Box::new(self.page(cx)))
+    }
+
+    fn act(&mut self, action: Action, _: &mut Window, cx: &mut Context<'_, Self>) {
+        match action {
+            Action::Field { id, text } if id == RUN_BOX => self.run_typed = text,
+            Action::Field { id, text } if id == ADOPTION_BOX => self.adoption_typed = text,
+            Action::Press { id } => {
+                if let Some(run) = id.strip_prefix(press::PICK_RUN) {
+                    self.pick(Kind::Run, run, cx);
+                } else if let Some(adoption) = id.strip_prefix(press::PICK_ADOPTION) {
+                    self.pick(Kind::Adoption, adoption, cx);
+                } else {
+                    match id.as_str() {
+                        press::OPEN_SYSTEM => self.open_system(cx),
+                        press::REFRESH => self.refresh(cx),
+                        press::SHOW_RUN if self.run.task.is_none() => {
+                            self.show_typed(Kind::Run, cx);
+                        }
+                        press::SHOW_ADOPTION if self.adoption.task.is_none() => {
+                            self.show_typed(Kind::Adoption, cx);
+                        }
+                        press::MORE_RUNS => self.read_more(Kind::Run, cx),
+                        press::MORE_ADOPTIONS => self.read_more(Kind::Adoption, cx),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Focusable for EvaluationView {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.mount
+            .as_ref()
+            .map_or_else(|| self.focus.clone(), |m| m.focus_handle(cx))
     }
 }
 
 impl Render for EvaluationView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let theme = self.desk.read(cx).appearance.read(cx).look.theme;
+        let appearance = self.desk.read(cx).appearance.clone();
+        let theme = appearance.read(cx).look.theme;
         let look = crate::practice_frame::current(theme, cx);
-        let content = self.content(window, cx).into_any_element();
+        let mut mount = self.mount.take();
+        let shown = screen_host::mounted(self, &mut mount, &appearance, w::TITLE, window, cx);
+        self.mount = mount;
+        let content = div()
+            .id("evaluation")
+            .key_context(EVALUATION_CONTEXT)
+            .track_focus(&self.focus)
+            .on_action(|_: &CloseEvaluation, window, _| window.remove_window())
+            .size_full()
+            .child(shown)
+            .into_any_element();
         crate::practice_frame::frame(content, look)
     }
 }
@@ -1358,7 +1195,7 @@ mod tests {
             title: String::new(),
             details: Vec::new(),
             status: String::new(),
-            tone: Tone::Plain,
+            tone: StateTone::Plain,
         }
     }
 
@@ -1406,5 +1243,104 @@ mod tests {
         let mut lists = Lists::unreadable(7);
         assert!(lists.paged(Kind::Run).is_none());
         assert!(lists.paged(Kind::Adoption).is_none());
+    }
+
+    use flinttrade_screens::tracking::page::Part;
+    use flinttrade_view::evaluation::{Column as TrialColumn, ComparisonRow, TrialKind};
+
+    fn find<'a>(page: &'a Page, id: &str) -> Option<&'a Part> {
+        page.blocks.iter().find(|b| b.id == id).map(|b| &b.part)
+    }
+
+    #[::core::prelude::v1::test]
+    fn signed_out_says_why_and_offers_the_system_section() {
+        let page = signed_out(LinkState::SessionEnded);
+        assert!(matches!(
+            find(&page, "headline"),
+            Some(Part::Heading { text, .. }) if text == w::SESSION_ENDED
+        ));
+        assert!(find(&page, "open-system").is_some());
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_listed_row_shows_by_its_id_and_other_lists_have_no_show() {
+        let mut b = Builder::window();
+        let mut first = row("run-7");
+        first.details = vec!["2 trials".to_owned(), "Backtest".to_owned()];
+        rows(&mut b, "runs-rows", &[first], Some(press::PICK_RUN));
+        rows(&mut b, "files-rows", &[row("m1")], None);
+        let page = b.finish();
+        let Some(Part::Table { table }) = find(&page, "runs-rows") else {
+            panic!("the runs");
+        };
+        assert_eq!(
+            table.rows[0][0].note.as_deref(),
+            Some("2 trials · Backtest")
+        );
+        assert_eq!(table.rows[0][2].text, w::SHOW_ROW);
+        assert_eq!(table.rows[0][2].press.as_deref(), Some("pick-run:run-7"));
+        let Some(Part::Table { table }) = find(&page, "files-rows") else {
+            panic!("the files");
+        };
+        assert!(table.rows[0].iter().all(|c| c.press.is_none()));
+        assert_eq!(table.columns.len(), 2);
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_trials_stand_side_by_side_with_a_column_each() {
+        let table = Comparison {
+            columns: vec![
+                TrialColumn {
+                    kind: TrialKind::Backtest,
+                    id: "t1".to_owned(),
+                },
+                TrialColumn {
+                    kind: TrialKind::ForwardTest,
+                    id: "t2".to_owned(),
+                },
+            ],
+            rows: vec![ComparisonRow {
+                label: "Sharpe".to_owned(),
+                cells: vec![
+                    evaluation::Cell {
+                        text: "1.20".to_owned(),
+                        tone: StateTone::Good,
+                    },
+                    evaluation::Cell {
+                        text: "0.40".to_owned(),
+                        tone: StateTone::Warn,
+                    },
+                ],
+            }],
+        };
+        let shown = comparison(&table);
+        assert_eq!(shown.columns.len(), 3);
+        assert!(shown.columns[1].title.ends_with("t1"));
+        assert_eq!(shown.rows[0][0].text, "Sharpe");
+        assert_eq!(shown.rows[0][2].tone, Tone::Warn);
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_bad_id_and_a_refusal_say_so() {
+        let mut b = Builder::window();
+        not_found::<()>(&mut b, "a", &Shown::BadId, w::NO_RUN, w::RUN_NOT_ALLOWED);
+        not_found::<()>(
+            &mut b,
+            "b",
+            &Shown::NotAllowed,
+            w::NO_RUN,
+            w::RUN_NOT_ALLOWED,
+        );
+        not_found::<()>(&mut b, "c", &Shown::Idle, w::NO_RUN, w::RUN_NOT_ALLOWED);
+        let page = b.finish();
+        assert!(matches!(
+            find(&page, "a"),
+            Some(Part::Text { text, tone: Tone::Warn, .. }) if text == w::BAD_ID
+        ));
+        assert!(matches!(
+            find(&page, "b"),
+            Some(Part::Text { text, .. }) if text == w::RUN_NOT_ALLOWED
+        ));
+        assert!(find(&page, "c").is_none());
     }
 }

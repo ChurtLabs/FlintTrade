@@ -20,6 +20,7 @@ flinttrade-backtest = { path = "crates/backtest" }
 flinttrade-view = { path = "crates/view" }
 flinttrade-feed = { path = "crates/feed" }
 flinttrade-automation = { path = "crates/automation" }
+flinttrade-brokers = { path = "crates/brokers" }
 # The Python extension needs only the SQLite stores: no DuckDB by default.
 flinttrade-store = { path = "crates/store", default-features = false }
 # flinttrade-core builds for wasm32-unknown-unknown, so these stay free of the

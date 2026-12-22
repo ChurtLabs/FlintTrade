@@ -229,6 +229,37 @@ pub fn tiles(feed: &Feed, instruments: &[Instrument]) -> Vec<Tile> {
         .collect()
 }
 
+/// The tiles for `quotes`, in the order given: from the test market or the
+/// live prices, a symbol without a quote showing a dash for its price and
+/// change, on the flat step. No price is made up.
+#[must_use]
+pub fn tiles_of(quotes: &[(Instrument, Option<Quote>)]) -> Vec<Tile> {
+    quotes
+        .iter()
+        .map(|&(instrument, quote)| {
+            let text = |f: fn(&Quote) -> String| {
+                quote.as_ref().map_or_else(|| desk::NO_VALUE.to_owned(), f)
+            };
+            Tile {
+                instrument,
+                code: instrument.short(),
+                ltp: text(Quote::last_text),
+                change_pct: text(Quote::change_pct_text),
+                bucket: Bucket::of(quote.as_ref().and_then(Quote::change_pct)),
+            }
+        })
+        .collect()
+}
+
+/// The source a widget saved, or every symbol in the market.
+#[must_use]
+pub fn saved_source(saved: Option<&serde_json::Value>) -> Source {
+    saved
+        .and_then(|v| v.get("source"))
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default()
+}
+
 /// Every symbol in the market, as the heatmap lists them.
 #[must_use]
 pub fn market() -> Vec<Instrument> {
@@ -245,6 +276,42 @@ mod tests {
 
     fn pct(text: &str) -> Option<Decimal> {
         Some(text.parse().expect("decimal"))
+    }
+
+    #[test]
+    fn the_source_saves_and_old_state_loads() {
+        use serde_json::json;
+        assert_eq!(saved_source(None), Source::Market);
+        assert_eq!(
+            saved_source(Some(&json!({ "link": "blue" }))),
+            Source::Market
+        );
+        assert_eq!(
+            saved_source(Some(&json!({ "source": { "kind": "watchlist", "id": 2 } }))),
+            Source::Watchlist { id: 2 }
+        );
+        assert_eq!(
+            saved_source(Some(&json!({ "source": { "kind": "sector" } }))),
+            Source::Market
+        );
+    }
+
+    #[test]
+    fn a_tile_without_a_quote_shows_dashes_on_the_flat_step() {
+        let up = Quote {
+            last: Decimal::new(10_250, 2),
+            prev_close: Some(Decimal::new(10_000, 2)),
+        };
+        let tiles = tiles_of(&[
+            (Instrument::Future, Some(up)),
+            (Instrument::Stock { index: 0 }, None),
+        ]);
+        assert_eq!(tiles[0].ltp, "102.50");
+        assert_eq!(tiles[0].change_pct, "+2.50%");
+        assert_eq!(tiles[0].bucket, Bucket::Up3);
+        assert_eq!(tiles[1].ltp, desk::NO_VALUE);
+        assert_eq!(tiles[1].change_pct, desk::NO_VALUE);
+        assert_eq!(tiles[1].bucket, Bucket::Flat);
     }
 
     #[test]

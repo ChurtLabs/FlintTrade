@@ -9,7 +9,11 @@
 //! - [`TOP_BAR`]: the top bar, across the window;
 //! - [`LAYOUT_MENUS`]: the Layouts and Widgets menus at the end of the
 //!   layout bar;
-//! - [`PANEL`]: a widget, by its key (prop `key`);
+//! - [`PANEL`]: a widget, by its key (prop `key`), unless the host sends
+//!   the widget as an NSH screen ([`crate::tracking`]: event
+//!   [`crate::tracking::SCREEN_EVENT`] with the key), which the shell then
+//!   draws itself in the widget's place, its presses posted as
+//!   [`crate::tracking::ACT_POST`];
 //! - [`TAB_TITLE`]: a widget's title in its tab (prop `key`);
 //! - [`PANEL_MENU`]: the menu of a tab group's shown widget (prop `key`);
 //! - [`PICKER`]: the layout picker an empty layout shows.
@@ -43,6 +47,9 @@ use nsh_core::element::Root;
 use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::collections::HashMap;
+
+use crate::tracking::{self, ACT_POST, SCREEN_EVENT, Screen, Shown as ScreenShown};
 
 /// The event that carries a [`ShellState`] from the host.
 pub const STATE_EVENT: &str = "flinttrade.shell";
@@ -87,9 +94,15 @@ pub const PRACTICE_INK_TOKEN: &str = "practice-ink";
 #[must_use]
 pub fn root() -> Root {
     let mut capabilities = nsh_core::access::Capabilities::default();
-    capabilities.host = [LAYOUT_POST, SWITCH_POST, ADD_LAYOUT_POST, REMOVED_POST]
-        .map(str::to_owned)
-        .to_vec();
+    capabilities.host = [
+        LAYOUT_POST,
+        SWITCH_POST,
+        ADD_LAYOUT_POST,
+        REMOVED_POST,
+        ACT_POST,
+    ]
+    .map(str::to_owned)
+    .to_vec();
     Root::of::<DeskShell>().capabilities(capabilities)
 }
 
@@ -181,6 +194,10 @@ pub struct Removed {
 #[derive(Clone, Default, PartialEq)]
 struct Shown(ShellState);
 
+/// The widgets the host sends as NSH screens, by key; one per surface.
+#[derive(Clone, Default, PartialEq)]
+struct Screens(HashMap<String, Screen>);
+
 /// The layout the dock shows and the serial it came with; one per surface.
 #[derive(Clone, Default)]
 struct Docked {
@@ -203,7 +220,22 @@ fn token(name: &'static str, fallback: fn() -> AdaptiveColor) -> AdaptiveColor {
 pub fn DeskShell() -> impl IntoElement {
     let shown = global::<Shown>();
     let docked = global::<Docked>();
+    let screens = global::<Screens>();
     let area = component_ref::<DockArea>();
+    on_host_event(
+        SCREEN_EVENT,
+        move |data: &JsonValue| match serde_json::from_value::<ScreenShown>(data.clone()) {
+            Ok(ScreenShown { key, screen }) => screens.update(|Screens(map)| match screen {
+                Some(screen) => {
+                    map.insert(key, screen);
+                }
+                None => {
+                    map.remove(&key);
+                }
+            }),
+            Err(e) => log::warn!("{SCREEN_EVENT}: {e}"),
+        },
+    );
     on_host_event(
         STATE_EVENT,
         move |data: &JsonValue| match serde_json::from_value::<ShellState>(data.clone()) {
@@ -278,7 +310,7 @@ pub fn DeskShell() -> impl IntoElement {
             if empty.get() {
                 native(PICKER).test_id("picker").size_full().into_element()
             } else {
-                dock(docked, area, shown).into_element()
+                dock(docked, area, shown, screens).into_element()
             }
         })))
 }
@@ -369,6 +401,7 @@ fn dock(
     docked: Signal<Docked>,
     area: ComponentRef<DockArea>,
     shown: Signal<Shown>,
+    screens: Signal<Screens>,
 ) -> impl IntoElement {
     let close_label = move || SharedString::from(shown.with(|Shown(s)| s.close_label.clone()));
     dock_area()
@@ -425,11 +458,34 @@ fn dock(
                 .test_id(&format!("menu-{}", tab.panel))
                 .prop("key", json!(tab.panel.to_string()))
         })
-        .render_panel(|panel: &DockPanel| {
-            native(PANEL)
-                .test_id(&format!("panel-{}", panel.id))
-                .prop("key", json!(panel.id.to_string()))
+        .render_panel(move |panel: &DockPanel| {
+            let key = panel.id.to_string();
+            // A widget the host sends as a screen is drawn here; any other
+            // is the host's own, placed by its key.
+            let mine = {
+                let key = key.clone();
+                computed(move || screens.with(|Screens(map)| map.get(&key).cloned()))
+            };
+            let is_screen = computed(move || mine.with(Option::is_some));
+            view()
+                .test_id(&format!("panel-{key}"))
                 .size_full()
+                .child(dynamic(move || {
+                    if is_screen.get() {
+                        // Padded at the top as a tab group pads the host's
+                        // widgets.
+                        view()
+                            .size_full()
+                            .pt_2()
+                            .child(tracking::draw(key.clone(), mine))
+                            .into_element()
+                    } else {
+                        native(PANEL)
+                            .prop("key", json!(key.clone()))
+                            .size_full()
+                            .into_element()
+                    }
+                }))
         })
         .render_drop_indicator(|_: &DockDropIndicator| {
             view()

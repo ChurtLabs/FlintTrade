@@ -19,28 +19,25 @@
 //! open. The figures are worked out again at most once a second
 //! ([`LIVE_EVERY`]). With no prices it shows its empty state; once the
 //! market closes it keeps the last values. In the tests the figures come
-//! from the test market.
+//! from the test market. Its screen is NSH's ([`crate::screen_host`]): a
+//! new working-out changes the figures in place, and the spot's mark is
+//! drawn apart from the bars.
 
 use std::collections::BTreeSet;
-use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use flinttrade_core::Decimal;
-use flinttrade_ui::{
-    colour::hsla,
-    plot::{Bars as PlotBars, Body, Line, Mark, Plot},
-    widgets::numbers_family,
+use flinttrade_screens::tracking::{
+    Action, Chart, Choice, Choices, Dial, Figure, Group, Key, Screen, Stepper, Swatch, Tone,
+    open_interest::{OiBody, OpenInterest, Tracker as TrackerScreen, TrackerRow, TrackerSection},
+    plot::{BarSet, Ink, Mark, Series},
 };
 use flinttrade_view::{en_in, theme::LinkColour, words::desk};
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
     dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState},
-    h_flex,
     menu::PopupMenu,
-    v_flex,
 };
-use gpui_kit::{prelude::FluentBuilder as _, *};
+use gpui_kit::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -52,6 +49,8 @@ use crate::{
     market::Market,
     oi_book::STEP_SECONDS,
     oi_view::{self, DEFAULT_EACH_SIDE, Inputs, MAX_EACH_SIDE, MIN_EACH_SIDE, OiView},
+    plot_screen::PlotSpec,
+    screen_host::{self, Mount, ScreenPanel},
 };
 
 /// The shortest time between two workings-out on the live prices: quotes
@@ -165,6 +164,7 @@ pub struct OpenInterestPanel {
     held: Option<Task<()>>,
     /// The strikes whose open interest the live prices are asked for.
     streamed: BTreeSet<u32>,
+    mount: Option<Mount>,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
 }
@@ -233,6 +233,7 @@ impl OpenInterestPanel {
             live_at: None,
             held: None,
             streamed: BTreeSet::new(),
+            mount: None,
             focus: cx.focus_handle(),
             _subs: vec![on_tick, on_look],
         };
@@ -295,8 +296,10 @@ impl OpenInterestPanel {
 
 impl EventEmitter<PanelEvent> for OpenInterestPanel {}
 impl Focusable for OpenInterestPanel {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.mount
+            .as_ref()
+            .map_or_else(|| self.focus.clone(), |m| m.focus_handle(cx))
     }
 }
 impl BasePanel for OpenInterestPanel {
@@ -386,217 +389,214 @@ fn rupees_axis(value: f64) -> String {
     }
 }
 
-fn figure(label: &str, value: String, ink: Option<Hsla>, cx: &App) -> Div {
-    let theme = cx.theme();
-    v_flex()
-        .gap_0p5()
-        .child(
-            div()
-                .text_xs()
-                .text_color(theme.muted_foreground)
-                .child(label.to_owned()),
-        )
-        .child(
-            div()
-                .text_sm()
-                .font_family(numbers_family(cx))
-                .when_some(ink, |d, ink| d.text_color(ink))
-                .child(value),
-        )
-}
-
-impl OpenInterestPanel {
-    fn plot(&self, v: &OiView, cx: &App) -> AnyElement {
-        let look = *self.appearance.read(cx);
-        let colours = look.chart_colours();
-        let palette = look.palette();
-        let (calls, puts) = (colours.down, colours.up);
-        let strikes: Vec<f64> = v.bars.iter().map(|b| b.strike).collect();
-        let n = strikes.len();
-        let mut marks = vec![];
-        if let Some(at) = slot_of(&strikes, v.forward) {
-            marks.push(Mark {
+/// The plot of `v` on `tab` (not the tracker), or why there is none.
+#[must_use]
+pub fn chart(v: &OiView, tab: Tab) -> Chart {
+    let strikes: Vec<f64> = v.bars.iter().map(|b| b.strike).collect();
+    let n = strikes.len();
+    let spot = slot_of(&strikes, v.forward).map(|at| Mark {
+        at,
+        ink: Ink::Ink,
+        label: format!("{} {}", desk::SPOT, en_in::number(decimal(v.forward), 2)),
+        right: false,
+    });
+    let pain = v
+        .max_pain
+        .and_then(|p| slot_of(&strikes, p))
+        .map(|at| Mark {
+            at,
+            ink: Ink::Accent,
+            label: format!("{} {}", desk::MAX_PAIN, v.max_pain_text),
+            right: false,
+        });
+    let unavailable = |detail: Option<&str>| Chart::Unavailable {
+        heading: desk::NOT_AVAILABLE.to_owned(),
+        detail: detail.map(str::to_owned),
+    };
+    let left = |v: f64| axis_amount(v);
+    let spec = match tab {
+        Tab::Oi | Tab::Change => {
+            let change = tab == Tab::Change;
+            let pick = |b: &oi_view::Bars, call: bool| match (change, call) {
+                (false, true) => Some(b.call),
+                (false, false) => Some(b.put),
+                (true, true) => b.call_change,
+                (true, false) => b.put_change,
+            };
+            let set = |call: bool, ink: Ink| BarSet {
+                values: v.bars.iter().map(|b| pick(b, call)).collect(),
+                ink,
+                below: ink,
+                faint_below: true,
+            };
+            PlotSpec::bars(n, vec![set(false, Ink::Up), set(true, Ink::Down)], &left)
+                .upright(pain.into_iter().collect())
+        }
+        Tab::Gex => {
+            let Some(gex) = &v.gex else {
+                return unavailable(Some(desk::OI_UNIT_UNKNOWN));
+            };
+            let flip = gex.flip.and_then(|f| slot_of(&strikes, f)).map(|at| Mark {
                 at,
-                colour: colours.ink,
-                label: format!("{} {}", desk::SPOT, en_in::number(decimal(v.forward), 2)),
+                ink: Ink::Warn,
+                label: format!("{} {}", desk::GAMMA_FLIP, gex.flip_text),
                 right: false,
             });
+            let set = BarSet {
+                values: gex.net.iter().map(|(_, net)| Some(*net)).collect(),
+                ink: Ink::Up,
+                below: Ink::Down,
+                faint_below: false,
+            };
+            return Chart::Plot(Box::new(
+                PlotSpec::bars(n, vec![set], &rupees_axis)
+                    .upright(flip.into_iter().collect())
+                    .live(spot.into_iter().collect())
+                    .x_labels(strike_labels(&strikes))
+                    .finish(),
+            ));
         }
-        let with_pain = |mut marks: Vec<Mark>| {
-            if let Some(at) = v.max_pain.and_then(|p| slot_of(&strikes, p)) {
-                marks.push(Mark {
-                    at,
-                    colour: hsla(palette.accent),
-                    label: format!("{} {}", desk::MAX_PAIN, v.max_pain_text),
-                    right: false,
-                });
-            }
-            marks
-        };
-        let left: Rc<dyn Fn(f64) -> String> = Rc::new(axis_amount);
-        let scale = look.text_scale();
-        let plot = match self.settings.tab {
-            Tab::Oi | Tab::Change => {
-                let change = self.settings.tab == Tab::Change;
-                let pick = |b: &oi_view::Bars, call: bool| match (change, call) {
-                    (false, true) => Some(b.call),
-                    (false, false) => Some(b.put),
-                    (true, true) => b.call_change,
-                    (true, false) => b.put_change,
-                };
-                let body = Body::Bars(vec![
-                    PlotBars {
-                        values: v.bars.iter().map(|b| pick(b, false)).collect(),
-                        colour: puts,
-                        below: puts.opacity(0.55),
-                    },
-                    PlotBars {
-                        values: v.bars.iter().map(|b| pick(b, true)).collect(),
-                        colour: calls,
-                        below: calls.opacity(0.55),
-                    },
-                ]);
-                Plot::new("oi-plot", body, n, left, colours).upright(with_pain(marks))
-            }
-            Tab::Gex => {
-                let Some(gex) = &v.gex else {
-                    return self.unavailable(desk::OI_UNIT_UNKNOWN, cx);
-                };
-                if let Some(at) = gex.flip.and_then(|f| slot_of(&strikes, f)) {
-                    marks.push(Mark {
-                        at,
-                        colour: hsla(palette.ink_warn),
-                        label: format!("{} {}", desk::GAMMA_FLIP, gex.flip_text),
-                        right: false,
-                    });
-                }
-                let body = Body::Bars(vec![PlotBars {
-                    values: gex.net.iter().map(|(_, net)| Some(*net)).collect(),
-                    colour: colours.up,
-                    below: colours.down,
-                }]);
-                Plot::new("oi-gex", body, n, Rc::new(rupees_axis), colours).upright(marks)
-            }
-            Tab::Density => {
-                let Some(density) = &v.density else {
-                    return self.unavailable(desk::NOT_AVAILABLE, cx);
-                };
-                let line = Line::new(
-                    density.values.iter().map(|(_, g)| Some(*g)).collect(),
-                    hsla(palette.accent),
-                );
-                Plot::new("oi-density", Body::Lines(vec![line]), n, left, colours).upright(marks)
-            }
-            Tab::Tracker => return self.tracker(v, cx),
-        };
-        plot.x_labels(strike_labels(&strikes))
-            .text_scale(scale)
-            .into_any_element()
-    }
+        Tab::Density => {
+            let Some(density) = &v.density else {
+                return unavailable(None);
+            };
+            let line = Series {
+                values: density.values.iter().map(|(_, g)| Some(*g)).collect(),
+                ink: Ink::Accent,
+                ..Series::default()
+            };
+            PlotSpec::lines(n, vec![line], &left)
+        }
+        Tab::Tracker => return unavailable(None),
+    };
+    Chart::Plot(Box::new(
+        spec.live(spot.into_iter().collect())
+            .x_labels(strike_labels(&strikes))
+            .finish(),
+    ))
+}
 
-    fn unavailable(&self, why: &'static str, cx: &App) -> AnyElement {
-        let theme = cx.theme();
-        v_flex()
-            .size_full()
-            .items_center()
-            .justify_center()
-            .gap_1()
-            .p_4()
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(desk::NOT_AVAILABLE),
-            )
-            .when(why != desk::NOT_AVAILABLE, |d| {
-                d.child(
-                    div()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child(why),
-                )
-            })
-            .into_any_element()
-    }
-
-    fn tracker(&self, v: &OiView, cx: &App) -> AnyElement {
-        let theme = cx.theme();
-        let look = *self.appearance.read(cx);
-        let colours = look.chart_colours();
-        let t = &v.tracker;
-        let numbers = numbers_family(cx);
-        let cell = |text: String, ink: Option<Hsla>| {
-            div()
-                .flex_1()
-                .min_w(px(56.))
-                .text_right()
-                .when_some(ink, |d, ink| d.text_color(ink))
-                .child(text)
-        };
-        let ink = |v: Option<i64>| match v.map(i64::signum) {
-            Some(1) => Some(colours.up),
-            Some(-1) => Some(colours.down),
-            _ => None,
-        };
-        let header = h_flex()
-            .gap_2()
-            .px_2()
-            .py_1()
-            .border_b_1()
-            .border_color(theme.border)
-            .text_xs()
-            .text_color(theme.muted_foreground)
-            .child(div().w(px(48.)).child(desk::NOW.to_owned()).invisible())
-            .children(
-                t.strikes
+/// The tracker of `v`: strikes across, times down, calls then puts.
+#[must_use]
+pub fn tracker(v: &OiView) -> TrackerScreen {
+    let t = &v.tracker;
+    let tone = |c: Option<i64>| match c.map(i64::signum) {
+        Some(1) => Tone::Up,
+        Some(-1) => Tone::Down,
+        _ => Tone::Plain,
+    };
+    let section = |heading: &str, calls: bool| TrackerSection {
+        heading: heading.to_owned(),
+        rows: t
+            .rows
+            .iter()
+            .map(|r| TrackerRow {
+                time: r.time.clone(),
+                cells: if calls { &r.calls } else { &r.puts }
                     .iter()
-                    .map(|s| cell(oi_view::strike_text(*s), None)),
-            );
-        let side = |label: &'static str, calls: bool| {
-            v_flex()
-                .child(
-                    div()
-                        .px_2()
-                        .pt_1()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(label),
-                )
-                .children(t.rows.iter().map(|r| {
-                    let values = if calls { &r.calls } else { &r.puts };
-                    h_flex()
-                        .gap_2()
-                        .px_2()
-                        .text_xs()
-                        .font_family(numbers.clone())
-                        .child(div().w(px(48.)).child(r.time.clone()))
-                        .children(
-                            values
-                                .iter()
-                                .map(|v| cell(oi_view::change_or_dash(*v), ink(*v))),
-                        )
-                }))
-        };
-        v_flex()
-            .id("oi-tracker")
-            .size_full()
-            .overflow_y_scroll()
-            .child(header)
-            .child(side(desk::CALLS, true))
-            .child(side(desk::PUTS, false))
-            .child(
-                div()
-                    .px_2()
-                    .py_1()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(if v.live {
-                        desk::OI_TRACKER_LIVE_DETAIL
-                    } else {
-                        desk::TRACKER_DETAIL
-                    }),
-            )
-            .into_any_element()
+                    .map(|c| (oi_view::change_or_dash(*c), tone(*c)))
+                    .collect(),
+            })
+            .collect(),
+    };
+    TrackerScreen {
+        strikes: t.strikes.iter().map(|s| oi_view::strike_text(*s)).collect(),
+        sections: vec![section(desk::CALLS, true), section(desk::PUTS, false)],
+        note: if v.live {
+            desk::OI_TRACKER_LIVE_DETAIL
+        } else {
+            desk::TRACKER_DETAIL
+        }
+        .to_owned(),
+    }
+}
+
+/// The open interest widget's screen: `v` with `settings`.
+#[must_use]
+pub fn screen(v: &OiView, settings: Settings) -> OpenInterest {
+    let not_known = |text: &str| {
+        if v.unit_known {
+            text.to_owned()
+        } else {
+            desk::NOT_AVAILABLE.to_owned()
+        }
+    };
+    let gex = v.gex.as_ref();
+    let mut figures = vec![
+        Figure::new(desk::PCR, v.pcr.clone()),
+        Figure::new(desk::PCR_VOLUME, v.pcr_volume.clone()),
+        Figure::new(desk::MAX_PAIN, not_known(&v.max_pain_text)),
+        Figure::new(desk::CALL_OI, v.call_oi.clone()).toned(Tone::Down),
+        Figure::new(desk::PUT_OI, v.put_oi.clone()).toned(Tone::Up),
+        Figure::new(desk::CALL_OI_CHANGE, v.call_change.clone()),
+        Figure::new(desk::PUT_OI_CHANGE, v.put_change.clone()),
+        Figure::new(
+            desk::NET_GEX,
+            gex.map_or_else(|| desk::NOT_AVAILABLE.to_owned(), |g| g.total.clone()),
+        ),
+        Figure::new(
+            desk::GAMMA_FLIP,
+            gex.map_or_else(|| desk::NOT_AVAILABLE.to_owned(), |g| g.flip_text.clone()),
+        )
+        .toned(if gex.and_then(|g| g.flip).is_some() {
+            Tone::Warn
+        } else {
+            Tone::Plain
+        }),
+    ];
+    if let Some(density) = &v.density {
+        figures.push(Figure::new(desk::PEAK_GAMMA, density.peak.clone()));
+        figures.push(Figure::new(desk::EXPECTED_MOVE, density.band.clone()));
+    }
+    let key = match settings.tab {
+        Tab::Oi | Tab::Change => vec![
+            Key {
+                label: desk::PUT_OI.to_owned(),
+                ink: Ink::Up,
+                swatch: Swatch::Square,
+            },
+            Key {
+                label: desk::CALL_OI.to_owned(),
+                ink: Ink::Down,
+                swatch: Swatch::Square,
+            },
+        ],
+        _ => Vec::new(),
+    };
+    OpenInterest {
+        tabs: Choices {
+            group: Group::Tab,
+            choices: Tab::ALL
+                .iter()
+                .map(|&t| Choice {
+                    label: t.name().to_owned(),
+                    chosen: t == settings.tab,
+                })
+                .collect(),
+        },
+        strikes: Stepper {
+            dial: Dial::Strikes,
+            label: String::new(),
+            value: format!(
+                "{} {}",
+                en_in::number(Decimal::from(settings.each_side), 0),
+                desk::STRIKES_EACH_SIDE
+            ),
+            down: settings.each_side > MIN_EACH_SIDE,
+            up: settings.each_side < MAX_EACH_SIDE,
+            names: Some((
+                desk::FEWER_STRIKES.to_owned(),
+                desk::MORE_STRIKES.to_owned(),
+            )),
+        },
+        figures,
+        key,
+        body: if settings.tab == Tab::Tracker {
+            OiBody::Tracker(tracker(v))
+        } else {
+            OiBody::Chart(chart(v, settings.tab))
+        },
+        notes: notes(v, settings.tab),
     }
 }
 
@@ -618,195 +618,58 @@ pub fn notes(view: &OiView, tab: Tab) -> Vec<String> {
 }
 
 fn decimal(value: f64) -> Decimal {
-    flinttrade_ui::chart::decimal(value)
+    flinttrade_desk_core::candles::decimal(value)
+}
+
+impl ScreenPanel for OpenInterestPanel {
+    fn screen(&self, _: &App) -> Screen {
+        match self.view.as_ref() {
+            Some(v) => Screen::OpenInterest(Box::new(screen(v, self.settings))),
+            None => super::payoff::no_market_data(),
+        }
+    }
+
+    fn act(&mut self, action: Action, _: &mut Window, cx: &mut Context<'_, Self>) {
+        let s = self.settings;
+        match action {
+            Action::Choose {
+                group: Group::Tab,
+                index,
+            } => {
+                if let Some(&tab) = Tab::ALL.get(index) {
+                    self.change(Settings { tab, ..s }, cx);
+                }
+            }
+            Action::Nudge {
+                dial: Dial::Strikes,
+                by,
+            } => {
+                let each_side = if by < 0 {
+                    s.each_side.saturating_sub(1).max(MIN_EACH_SIDE)
+                } else {
+                    (s.each_side + 1).min(MAX_EACH_SIDE)
+                };
+                self.change(Settings { each_side, ..s }, cx);
+            }
+            _ => {}
+        }
+    }
 }
 
 impl Render for OpenInterestPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        if self.view.is_none() {
-            return super::empty_state(desk::NO_MARKET_DATA, desk::NO_MARKET_DATA_DETAIL, cx)
-                .into_any_element();
-        }
-        let look = *self.appearance.read(cx);
-        let colours = look.chart_colours();
-        let palette = look.palette();
-        let settings = self.settings;
-        let tabs = h_flex().gap_1().children(Tab::ALL.iter().map(|&tab| {
-            let chosen = tab == settings.tab;
-            Button::new(("oi-tab", tab as usize))
-                .xsmall()
-                .when(chosen, |b| b.primary())
-                .when(!chosen, |b| b.ghost())
-                .selected(chosen)
-                .label(tab.name())
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.change(Settings { tab, ..settings }, cx);
-                }))
-        }));
-        let strikes = h_flex()
-            .gap_1()
-            .items_center()
-            .child(
-                Button::new("oi-fewer")
-                    .xsmall()
-                    .ghost()
-                    .label("−")
-                    .tooltip(desk::FEWER_STRIKES)
-                    .disabled(settings.each_side <= MIN_EACH_SIDE)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        let each_side = settings.each_side.saturating_sub(1).max(MIN_EACH_SIDE);
-                        this.change(
-                            Settings {
-                                each_side,
-                                ..settings
-                            },
-                            cx,
-                        );
-                    })),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .font_family(numbers_family(cx))
-                    .child(format!(
-                        "{} {}",
-                        en_in::number(Decimal::from(settings.each_side), 0),
-                        desk::STRIKES_EACH_SIDE
-                    )),
-            )
-            .child(
-                Button::new("oi-more")
-                    .xsmall()
-                    .ghost()
-                    .label("+")
-                    .tooltip(desk::MORE_STRIKES)
-                    .disabled(settings.each_side >= MAX_EACH_SIDE)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        let each_side = (settings.each_side + 1).min(MAX_EACH_SIDE);
-                        this.change(
-                            Settings {
-                                each_side,
-                                ..settings
-                            },
-                            cx,
-                        );
-                    })),
-            );
-        let Some(v) = self.view.as_ref() else {
-            return div().into_any_element();
-        };
-        let not_known = |text: &str| {
-            if v.unit_known {
-                text.to_owned()
-            } else {
-                desk::NOT_AVAILABLE.to_owned()
-            }
-        };
-        let gex = v.gex.as_ref();
-        let figures = h_flex()
-            .flex_wrap()
-            .gap_x_4()
-            .gap_y_1()
-            .px_2()
-            .py_1()
-            .child(figure(desk::PCR, v.pcr.clone(), None, cx))
-            .child(figure(desk::PCR_VOLUME, v.pcr_volume.clone(), None, cx))
-            .child(figure(
-                desk::MAX_PAIN,
-                not_known(&v.max_pain_text),
-                None,
-                cx,
-            ))
-            .child(figure(
-                desk::CALL_OI,
-                v.call_oi.clone(),
-                Some(colours.down),
-                cx,
-            ))
-            .child(figure(desk::PUT_OI, v.put_oi.clone(), Some(colours.up), cx))
-            .child(figure(
-                desk::CALL_OI_CHANGE,
-                v.call_change.clone(),
-                None,
-                cx,
-            ))
-            .child(figure(desk::PUT_OI_CHANGE, v.put_change.clone(), None, cx))
-            .child(figure(
-                desk::NET_GEX,
-                gex.map_or_else(|| desk::NOT_AVAILABLE.to_owned(), |g| g.total.clone()),
-                None,
-                cx,
-            ))
-            .child(figure(
-                desk::GAMMA_FLIP,
-                gex.map_or_else(|| desk::NOT_AVAILABLE.to_owned(), |g| g.flip_text.clone()),
-                gex.and_then(|g| g.flip).map(|_| hsla(palette.ink_warn)),
-                cx,
-            ))
-            .when_some(v.density.as_ref(), |d, density| {
-                d.child(figure(desk::PEAK_GAMMA, density.peak.clone(), None, cx))
-                    .child(figure(desk::EXPECTED_MOVE, density.band.clone(), None, cx))
-            });
-        let legend = match settings.tab {
-            Tab::Oi | Tab::Change => Some((colours.up, colours.down)),
-            _ => None,
-        };
-        let theme = cx.theme();
-        let notes = notes(v, settings.tab);
-        v_flex()
-            .size_full()
-            .child(
-                h_flex()
-                    .flex_none()
-                    .flex_wrap()
-                    .px_2()
-                    .py_1()
-                    .gap_2()
-                    .items_center()
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .child(tabs)
-                    .child(div().flex_1())
-                    .child(strikes),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .child(figures),
-            )
-            .when_some(legend, |d, (puts, calls)| {
-                let key = |colour: Hsla, label: &'static str| {
-                    h_flex()
-                        .gap_1()
-                        .items_center()
-                        .child(div().size(px(8.)).bg(colour))
-                        .child(label)
-                };
-                d.child(
-                    h_flex()
-                        .flex_none()
-                        .px_2()
-                        .pt_1()
-                        .gap_3()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child(key(puts, desk::PUT_OI))
-                        .child(key(calls, desk::CALL_OI)),
-                )
-            })
-            .child(div().flex_1().min_h_0().child(self.plot(v, cx)))
-            .children(notes.into_iter().map(|note| {
-                div()
-                    .flex_none()
-                    .px_2()
-                    .py_1()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(note)
-            }))
-            .into_any_element()
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let mut mount = self.mount.take();
+        let appearance = self.appearance.clone();
+        let shown = screen_host::mounted(
+            self,
+            &mut mount,
+            &appearance,
+            desk::WIDGET_OPEN_INTEREST,
+            window,
+            cx,
+        );
+        self.mount = mount;
+        shown
     }
 }
 
@@ -902,6 +765,56 @@ mod tests {
             notes(&view(false, None, false), Tab::Oi),
             vec![desk::OI_UNIT_UNKNOWN.to_owned()]
         );
+    }
+
+    #[::core::prelude::v1::test]
+    fn each_view_has_its_screen_and_the_spot_moves_apart() {
+        let feed = crate::feed::Feed::test_market(
+            5,
+            time::Date::from_calendar_date(2026, time::Month::December, 14).expect("date"),
+        );
+        let v = oi_view::build(&Inputs::from_feed(&feed), DEFAULT_EACH_SIDE);
+        for tab in Tab::ALL {
+            let shown = screen(
+                &v,
+                Settings {
+                    tab,
+                    ..Settings::default()
+                },
+            );
+            assert_eq!(
+                shown.tabs.choices.iter().position(|c| c.chosen),
+                Tab::ALL.iter().position(|t| *t == tab)
+            );
+            match (tab, &shown.body) {
+                (Tab::Tracker, OiBody::Tracker(t)) => {
+                    assert_eq!(t.sections.len(), 2);
+                    assert_eq!(t.strikes.len(), v.tracker.strikes.len());
+                }
+                (Tab::Oi | Tab::Change, OiBody::Chart(Chart::Plot(p))) => {
+                    assert_eq!(p.bars.len(), 2);
+                    assert_eq!(p.slots, v.bars.len());
+                    assert_eq!(shown.key.len(), 2);
+                    assert!(p.live.iter().all(|m| m.label.starts_with(desk::SPOT)));
+                }
+                (Tab::Gex | Tab::Density, OiBody::Chart(_)) => assert!(shown.key.is_empty()),
+                (tab, body) => panic!("{tab:?}: {body:?}"),
+            }
+        }
+        // An unknown unit says so on GEX instead of guessing.
+        let unknown = OiView {
+            gex: None,
+            ..v.clone()
+        };
+        assert_eq!(
+            chart(&unknown, Tab::Gex),
+            Chart::Unavailable {
+                heading: desk::NOT_AVAILABLE.to_owned(),
+                detail: Some(desk::OI_UNIT_UNKNOWN.to_owned()),
+            }
+        );
+        let s = screen(&v, Settings::default()).strikes;
+        assert_eq!((s.down, s.up), (true, true));
     }
 
     #[::core::prelude::v1::test]

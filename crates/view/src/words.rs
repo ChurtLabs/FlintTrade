@@ -561,6 +561,8 @@ pub mod desk {
     pub const WIDGET_STRADDLE: &str = "Straddle";
     /// The market depth widget.
     pub const WIDGET_DEPTH: &str = "Depth";
+    /// The order ticket widget.
+    pub const WIDGET_ORDER_TICKET: &str = "Order ticket";
     /// The positions widget.
     pub const WIDGET_POSITIONS: &str = "Positions";
     /// The orders widget.
@@ -3538,6 +3540,129 @@ pub mod practice {
     pub const SAFETY_DETAIL: &str = "Practice: the desk's kill switch and MTM breaker \
         refuse new orders before anything is looked at; the breaker watches the Practice \
         account's realised and open P&L. The engine's own kill switch is shown as it reports it.";
+}
+
+/// The order ticket: one order at a time, in the mode the desk is in. The
+/// ticket shows the mode and never changes it; Live stays locked.
+pub mod ticket {
+    /// The mode line's label.
+    pub const MODE: &str = "Mode";
+    /// Under the mode: where it changes.
+    pub const MODE_NOTE: &str =
+        "The ticket follows the desk's mode. Change it from the Mode chip in the top bar.";
+    /// The Live lock's label.
+    pub const LIVE_LOCKED: &str = "Live locked";
+    /// Why Live is locked, beside the lock.
+    pub const LIVE_LOCKED_REASON: &str = "Live unlocks after the Rust order path passes its \
+        checks. Nothing on the desk unlocks it.";
+    /// The instrument's label.
+    pub const INSTRUMENT: &str = "Instrument";
+    /// The contract has not been named by the engine.
+    pub const CONTRACT_NOT_NAMED: &str = "The engine has not named this contract yet.";
+    /// The contract and its lot: `NIFTY22DEC2626000CE · lot of 65`.
+    #[must_use]
+    pub fn contract(symbol: &str, lot: &str) -> String {
+        format!("{symbol} · lot of {lot}")
+    }
+    /// The side's label.
+    pub const SIDE: &str = "Side";
+    /// The product's label.
+    pub const PRODUCT: &str = "Product";
+    /// The order type's label.
+    pub const ORDER_TYPE: &str = "Order type";
+    /// The live price's label.
+    pub const LIVE_PRICE: &str = "Live price";
+    /// The live price and when it arrived: `₹181.10 at 10:20:29 IST`.
+    #[must_use]
+    pub fn live_price(price: &str, clock: &str) -> String {
+        format!("{price} at {clock}")
+    }
+    /// No contract for it yet.
+    pub const PRICE_NO_CONTRACT: &str =
+        "No live price: the engine has not named this contract yet.";
+    /// Nothing streaming for it.
+    pub const PRICE_NONE: &str = "No live price is streaming for it.";
+    /// Its live price is too old.
+    pub const PRICE_STALE: &str = "Its live price is more than 30 seconds old.";
+    /// A Practice future: at market.
+    pub const MARKET_AT_LIVE: &str = "MARKET, filled at the live price.";
+    /// A Practice option: a limit at the live price.
+    pub const LIMIT_AT_LIVE: &str =
+        "LIMIT at the live price, prefilled. It follows the live price until sent.";
+    /// The Live layout: a limit within the band.
+    pub const LIVE_LIMIT: &str =
+        "Every Live order is a LIMIT within the price band. Prices move to the 0.05 tick.";
+    /// The estimated value's label.
+    pub const ESTIMATED_VALUE: &str = "Estimated value";
+    /// The price band's label.
+    pub const PRICE_BAND: &str = "Price band";
+    /// The band: `₹108.66 to ₹253.54`.
+    #[must_use]
+    pub fn band(low: &str, high: &str) -> String {
+        format!("{low} to {high}")
+    }
+    /// No band is known.
+    pub const BAND_UNKNOWN: &str =
+        "No price band is known for this contract, so a Live order could not be priced.";
+    /// The limit is outside the band.
+    pub const OUTSIDE_BAND: &str = "The limit is outside the price band.";
+    /// The limit does not read as rupees.
+    pub const PRICE_NOT_READ: &str = "Enter the limit in rupees, such as 181.05.";
+    /// The limit is zero or less.
+    pub const PRICE_NOT_POSITIVE: &str = "The limit must be above zero.";
+    /// The lots do not read as a whole number.
+    pub const LOTS_NOT_READ: &str = "Lots must be a whole number from 1 to 500.";
+    /// A count of lots: `1 lot`, `2 lots`.
+    #[must_use]
+    pub fn lots(count: &str, one: bool) -> String {
+        if one {
+            format!("{count} lot")
+        } else {
+            format!("{count} lots")
+        }
+    }
+    /// Lots and units: `2 lots · 130 units`.
+    #[must_use]
+    pub fn units(lots: &str, units: &str) -> String {
+        format!("{lots} · {units} units")
+    }
+    /// A typed limit off the tick: `Goes as ₹181.10, on the 0.05 tick.`
+    #[must_use]
+    pub fn snapped(price: &str) -> String {
+        format!("Goes as {price}, on the 0.05 tick.")
+    }
+    /// Lots held to the most one order may carry.
+    pub const LOTS_HELD_HIGH: &str = "Held to 500 lots, the most one order may carry.";
+    /// Lots held to the fewest one order may carry.
+    pub const LOTS_HELD_LOW: &str = "Held to 1 lot, the fewest one order may carry.";
+    /// The gate's line's label.
+    pub const ORDER_GATE: &str = "Order gate";
+    /// The gate would send it now.
+    pub const READY: &str = "Ready: the order gate would send this to the engine's Practice \
+        account now.";
+    /// The gate would refuse it: no mode.
+    pub const NOT_READY_NO_MODE: &str =
+        "No mode is in effect. Choose Practice from the Mode chip in the top bar.";
+    /// The button in Practice: `Buy in Practice`.
+    #[must_use]
+    pub fn send(side: &str, practice: bool) -> String {
+        if practice {
+            format!("{side} in Practice")
+        } else {
+            side.to_owned()
+        }
+    }
+    /// One less lot.
+    pub const FEWER_LOTS: &str = "One lot fewer";
+    /// One more lot.
+    pub const MORE_LOTS: &str = "One lot more";
+    /// The last order's label.
+    pub const LAST_ORDER: &str = "Last order";
+    /// What the last order was: `BUY 2 lots NIFTY 26,000 CE at 10:20:30 IST`.
+    #[must_use]
+    pub fn last_order(side: &str, lots: &str, symbol: &str, clock: &str) -> String {
+        format!("{side} {lots} {symbol} at {clock}")
+    }
 }
 
 /// The Studio window: the desk's connection to Unsloth Studio, which the
@@ -6765,5 +6890,91 @@ mod tests {
             "Live prices come from Upstox for now. Connect Upstox in Brokers."
         );
         assert!(p::SIGN_IN_AGAIN.contains("Sign in to Upstox again in Brokers"));
+    }
+
+    #[test]
+    fn ticket_words_are_plain_and_keep_live_locked() {
+        use super::ticket as t;
+        let sentences = [
+            t::MODE_NOTE,
+            t::LIVE_LOCKED_REASON,
+            t::CONTRACT_NOT_NAMED,
+            t::PRICE_NO_CONTRACT,
+            t::PRICE_NONE,
+            t::PRICE_STALE,
+            t::MARKET_AT_LIVE,
+            t::LIMIT_AT_LIVE,
+            t::LIVE_LIMIT,
+            t::BAND_UNKNOWN,
+            t::OUTSIDE_BAND,
+            t::PRICE_NOT_READ,
+            t::PRICE_NOT_POSITIVE,
+            t::LOTS_NOT_READ,
+            t::LOTS_HELD_HIGH,
+            t::LOTS_HELD_LOW,
+            t::READY,
+            t::NOT_READY_NO_MODE,
+        ];
+        for sentence in sentences {
+            assert!(sentence.ends_with('.'), "{sentence}");
+            assert!(!sentence.contains('!'), "{sentence}");
+            assert!(
+                !sentence.contains('\u{2014}') && !sentence.contains('\u{2013}'),
+                "{sentence}"
+            );
+            assert!(!sentence.contains("  "), "{sentence}");
+        }
+        let labels = [
+            t::MODE,
+            t::LIVE_LOCKED,
+            t::INSTRUMENT,
+            t::SIDE,
+            t::PRODUCT,
+            t::ORDER_TYPE,
+            t::LIVE_PRICE,
+            t::ESTIMATED_VALUE,
+            t::PRICE_BAND,
+            t::ORDER_GATE,
+            t::FEWER_LOTS,
+            t::MORE_LOTS,
+            t::LAST_ORDER,
+            desk::WIDGET_ORDER_TICKET,
+        ];
+        for label in labels {
+            assert!(!label.ends_with('.'), "{label}");
+            assert!(
+                label.chars().next().is_some_and(char::is_uppercase),
+                "{label}"
+            );
+        }
+        assert!(
+            labels
+                .iter()
+                .enumerate()
+                .all(|(i, a)| !labels[i + 1..].contains(a))
+        );
+        // The owner's reason, word for word, and no way to unlock.
+        assert!(
+            t::LIVE_LOCKED_REASON
+                .starts_with("Live unlocks after the Rust order path passes its checks.")
+        );
+        assert!(t::LIVE_LOCKED_REASON.contains("Nothing on the desk unlocks it"));
+        // The Live layout offers a limit only.
+        assert!(t::LIVE_LIMIT.contains("LIMIT"));
+        assert!(!t::LIVE_LIMIT.contains("MARKET"));
+        assert_eq!(
+            t::contract("NIFTY29DEC26FUT", "65"),
+            "NIFTY29DEC26FUT · lot of 65"
+        );
+        assert_eq!(t::units(&t::lots("1", true), "65"), "1 lot · 65 units");
+        assert_eq!(t::units(&t::lots("2", false), "130"), "2 lots · 130 units");
+        assert_eq!(t::snapped("₹181.10"), "Goes as ₹181.10, on the 0.05 tick.");
+        assert_eq!(t::send("BUY", true), "BUY in Practice");
+        assert_eq!(t::send("SELL", false), "SELL");
+        assert_eq!(t::band("₹1.00", "₹2.00"), "₹1.00 to ₹2.00");
+        assert_eq!(
+            t::last_order("BUY", "2 lots", "NIFTY FUT", "10:20:30 IST"),
+            "BUY 2 lots NIFTY FUT at 10:20:30 IST"
+        );
     }
 }

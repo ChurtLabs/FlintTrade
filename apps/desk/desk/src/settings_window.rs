@@ -1,7 +1,7 @@
-//! The Settings window: FlintTrade's one settings panel, with a section list
-//! down the left, grouped as Account, Preferences, Trading and Data and
-//! system. The sections and what each shows are data in
-//! [`crate::settings_panel`]; this module draws them.
+//! The Settings window: FlintTrade's one settings panel, with the sections
+//! grouped as Account, Preferences, Trading and Data and system. The
+//! sections and what each shows are data in [`crate::settings_panel`];
+//! this module puts them on the window's page.
 //!
 //! The desk's own sections change its settings files at once:
 //!
@@ -32,23 +32,24 @@
 //! for and their rate limits, read only, with account ids masked. Data
 //! reads it too ([`data`]): the engine's stores and disk, tick capture, the
 //! local price store and the recorded datasets, read only.
+//!
+//! The window's contents are an NSH page ([`crate::screen_host`]) inside
+//! the GPUI Kit window, which keeps its Practice frame and its Close
+//! shortcut: the groups' sections as rows of tabs over the section shown.
+//! The view keeps every setting, read and box, and works out the page, and
+//! a press on the page comes back here.
 
-use flinttrade_ui::{
-    colour::{self, hsla},
-    widgets::Chip,
+use flinttrade_screens::tracking::{
+    Action, Screen, Tone,
+    board::{Cell, Column, Table},
+    page::{Control, Field, Look as ButtonLook, Page},
 };
 use flinttrade_view::{
     theme::{InterfaceFace, LinkColour, NumbersFace, TextSize, ThemeId},
     words::{self, desk, settings as w},
 };
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    h_flex,
-    input::{Input, InputEvent, InputState},
-    v_flex,
-};
-use gpui_kit::{prelude::FluentBuilder as _, *};
+use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::*;
 
 mod brokers;
 mod data;
@@ -60,9 +61,12 @@ use system::SystemForm;
 
 use crate::{
     app::Desk,
+    engine::entry::Kind,
     logbook,
+    page::{Builder, button, column, note, tab},
+    screen_host::{self, Mount, ScreenPanel},
     settings::{Look, Prefs, clamp_idle_minutes},
-    settings_panel::{self, Group, NameEdit, Owner, Row, Section},
+    settings_panel::{self, NameEdit, Owner, Row, Section},
     shortcuts::{self, CloseSettings, SETTINGS_CONTEXT},
     sound::Cue,
 };
@@ -70,13 +74,159 @@ use crate::{
 /// The idle-lock lengths offered as one-click choices, in minutes.
 pub const IDLE_PRESETS: [u16; 5] = [5, 15, 30, 60, 120];
 
+/// What the window's boxes, buttons and tabs post.
+mod press {
+    pub const SECTION: &str = "section:";
+    pub const NAME: &str = "name";
+    pub const SAVE_NAME: &str = "save-name";
+    pub const LOCK: &str = "lock";
+    pub const IDLE_LESS: &str = "idle-less";
+    pub const IDLE_MORE: &str = "idle-more";
+    pub const IDLE: &str = "idle:";
+    pub const LOOK: &str = "look:";
+    pub const PREF: &str = "pref:";
+    pub const SOUND: &str = "sound:";
+    pub const COPY_PATH: &str = "copy-path";
+    pub const OPEN_FOLDER: &str = "open-folder";
+    pub const OPEN_SYSTEM: &str = "open-system";
+    pub const BROKERS_REFRESH: &str = "brokers-refresh";
+    pub const DATA_REFRESH: &str = "data-refresh";
+    pub const ENGINE_PASSWORD: &str = "engine-password";
+    pub const ENGINE_CODE: &str = "engine-code";
+    pub const ENGINE_SIGN_IN: &str = "engine-sign-in";
+    pub const ENGINE_SIGN_OUT: &str = "engine-sign-out";
+    pub const ENGINE_REFRESH: &str = "engine-refresh";
+}
+
+/// The desk's own on-or-off settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pref {
+    ScalperHotkeys,
+    Sounds,
+    CloseToTray,
+}
+
+impl Pref {
+    const ALL: [Self; 3] = [Self::ScalperHotkeys, Self::Sounds, Self::CloseToTray];
+
+    const fn get(self, prefs: &Prefs) -> bool {
+        match self {
+            Self::ScalperHotkeys => prefs.scalper_hotkeys,
+            Self::Sounds => prefs.sounds,
+            Self::CloseToTray => prefs.close_to_tray,
+        }
+    }
+
+    fn set(self, prefs: Prefs, on: bool) -> Prefs {
+        match self {
+            Self::ScalperHotkeys => Prefs {
+                scalper_hotkeys: on,
+                ..prefs
+            },
+            Self::Sounds => Prefs {
+                sounds: on,
+                ..prefs
+            },
+            Self::CloseToTray => Prefs {
+                close_to_tray: on,
+                ..prefs
+            },
+        }
+    }
+
+    fn index(self) -> usize {
+        Self::ALL.iter().position(|&p| p == self).unwrap_or(0)
+    }
+}
+
+/// The look's parts a row of choices sets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LookPart {
+    Theme,
+    TextSize,
+    Interface,
+    Numbers,
+    Link,
+}
+
+impl LookPart {
+    const ALL: [Self; 5] = [
+        Self::Theme,
+        Self::TextSize,
+        Self::Interface,
+        Self::Numbers,
+        Self::Link,
+    ];
+
+    /// How many choices it has.
+    const fn len(self) -> usize {
+        match self {
+            Self::Theme => ThemeId::ALL.len(),
+            Self::TextSize => TextSize::ALL.len(),
+            Self::Interface => InterfaceFace::ALL.len(),
+            Self::Numbers => NumbersFace::ALL.len(),
+            Self::Link => LinkColour::ALL.len(),
+        }
+    }
+
+    /// `look` with choice `i` of this part, and that choice's name.
+    fn choice(self, look: Look, i: usize) -> Option<(Look, &'static str)> {
+        Some(match self {
+            Self::Theme => {
+                let theme = *ThemeId::ALL.get(i)?;
+                (Look { theme, ..look }, words::theme(theme))
+            }
+            Self::TextSize => {
+                let text_size = *TextSize::ALL.get(i)?;
+                (Look { text_size, ..look }, words::text_size(text_size))
+            }
+            Self::Interface => {
+                let interface_face = *InterfaceFace::ALL.get(i)?;
+                (
+                    Look {
+                        interface_face,
+                        ..look
+                    },
+                    words::interface_face(interface_face),
+                )
+            }
+            Self::Numbers => {
+                let numbers_face = *NumbersFace::ALL.get(i)?;
+                (
+                    Look {
+                        numbers_face,
+                        ..look
+                    },
+                    words::numbers_face(numbers_face),
+                )
+            }
+            Self::Link => {
+                let link_colour = *LinkColour::ALL.get(i)?;
+                (
+                    Look {
+                        link_colour,
+                        ..look
+                    },
+                    words::link_colour(link_colour),
+                )
+            }
+        })
+    }
+
+    fn index(self) -> usize {
+        Self::ALL.iter().position(|&p| p == self).unwrap_or(0)
+    }
+}
+
 /// The Settings window's root view. The section it shows is kept on the
 /// desk ([`Desk::settings_section`]), so the profile menu can open it on one.
 pub struct SettingsView {
     desk: Entity<Desk>,
     copied: bool,
-    /// The display name's box, made on first use.
-    name_input: Option<(Entity<InputState>, Subscription)>,
+    /// The display name as typed.
+    name: String,
+    /// Moves when the name box should take [`Self::name`] again.
+    name_reset: u64,
     /// What saving the name last said.
     name_note: Option<&'static str>,
     focus: FocusHandle,
@@ -86,6 +236,8 @@ pub struct SettingsView {
     brokers: BrokersRead,
     /// What the Data section read, and its reading loop.
     data: DataRead,
+    /// Its NSH surface, made on the first draw.
+    mount: Option<Mount>,
     _subs: Vec<Subscription>,
 }
 
@@ -111,17 +263,20 @@ impl SettingsView {
             cx.observe(&appearance, |_, _, cx| cx.notify()),
             cx.observe(&desk_lock, |_, _, cx| cx.notify()),
         ];
+        let name = desk.read(cx).prefs.display_name.clone();
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let mut this = Self {
             desk,
             copied: false,
-            name_input: None,
+            name,
+            name_reset: 0,
             name_note: None,
             focus,
-            system: SystemForm::new(cx),
+            system: SystemForm::new(),
             brokers: BrokersRead::default(),
             data: DataRead::default(),
+            mount: None,
             _subs: subs
                 .into_iter()
                 .chain(crate::practice_frame::follow(cx))
@@ -150,44 +305,15 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// The display name's box, made on first use with the saved name in it.
-    fn name_input(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) -> Entity<InputState> {
-        if let Some((input, _)) = &self.name_input {
-            return input.clone();
-        }
-        let saved = self.desk.read(cx).prefs.display_name.clone();
-        let input = cx.new(|cx| {
-            let mut state = InputState::new(window, cx).placeholder(w::DEFAULT_NAME);
-            state.set_value(saved, window, cx);
-            state
-        });
-        let sub = cx.subscribe_in(
-            &input,
-            window,
-            |this: &mut Self, _, ev: &InputEvent, window, cx| match ev {
-                InputEvent::PressEnter { .. } => this.save_name(window, cx),
-                InputEvent::Change if this.name_note.take().is_some() => cx.notify(),
-                _ => {}
-            },
-        );
-        self.name_input = Some((input.clone(), sub));
-        input
-    }
-
     /// Saves the typed display name, tidied, or says why not.
-    fn save_name(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let input = self.name_input(window, cx);
-        let typed = input.read(cx).value().to_string();
+    fn save_name(&mut self, cx: &mut Context<'_, Self>) {
         let prefs = self.desk.read(cx).prefs.clone();
-        self.name_note = match settings_panel::edit_name(&prefs, &typed) {
+        self.name_note = match settings_panel::edit_name(&prefs, &self.name) {
             NameEdit::Save(next) => {
                 let tidied = next.display_name.clone();
                 self.desk.update(cx, |d, cx| d.set_prefs(next, cx));
-                input.update(cx, |i, cx| i.set_value(tidied, window, cx));
+                self.name = tidied;
+                self.name_reset += 1;
                 Some(w::NAME_SAVED)
             }
             NameEdit::Unchanged => None,
@@ -196,604 +322,588 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// A row of choices: each is the look it would set, its name and an
-    /// optional colour swatch. The one matching `look` is shown chosen.
-    fn choices(
-        &self,
-        id: &'static str,
-        look: Look,
-        items: Vec<(Look, &'static str, Option<Hsla>)>,
-    ) -> impl IntoElement {
-        h_flex()
-            .flex_wrap()
-            .gap_1p5()
-            .children(
-                items
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, (next, name, swatch))| {
-                        let desk = self.desk.clone();
-                        Button::new((id, i))
-                            .small()
-                            .when(next == look, |b| b.primary())
-                            .when(next != look, |b| b.outline())
-                            .selected(next == look)
-                            .when_some(swatch, |b, colour| {
-                                b.child(div().size(px(10.)).rounded_full().bg(colour))
-                            })
-                            .label(name)
-                            .on_click(move |_, _, cx| {
-                                desk.update(cx, |d, cx| d.set_look(next, cx));
-                            })
-                    }),
-            )
+    fn set_prefs(&self, next: impl FnOnce(Prefs) -> Prefs, cx: &mut Context<'_, Self>) {
+        self.desk.update(cx, |d, cx| {
+            let prefs = next(d.prefs.clone());
+            d.set_prefs(prefs, cx);
+        });
     }
 
-    fn appearance(&self, cx: &App) -> impl IntoElement {
-        let a = *self.desk.read(cx).appearance.read(cx);
-        let look = a.look;
-        let palette = a.palette();
-        let themes = ThemeId::ALL
-            .iter()
-            .map(|&theme| (Look { theme, ..look }, words::theme(theme), None))
-            .collect();
-        let sizes = TextSize::ALL
-            .iter()
-            .map(|&text_size| {
-                (
-                    Look { text_size, ..look },
-                    words::text_size(text_size),
-                    None,
-                )
-            })
-            .collect();
-        let interface_faces = InterfaceFace::ALL
-            .iter()
-            .map(|&interface_face| {
-                (
-                    Look {
-                        interface_face,
-                        ..look
-                    },
-                    words::interface_face(interface_face),
-                    None,
-                )
-            })
-            .collect();
-        let numbers_faces = NumbersFace::ALL
-            .iter()
-            .map(|&numbers_face| {
-                (
-                    Look {
-                        numbers_face,
-                        ..look
-                    },
-                    words::numbers_face(numbers_face),
-                    None,
-                )
-            })
-            .collect();
-        let links = LinkColour::ALL
-            .iter()
-            .map(|&link_colour| {
-                let swatch =
-                    (link_colour != LinkColour::Unlinked).then(|| hsla(palette.link(link_colour)));
-                (
-                    Look {
-                        link_colour,
-                        ..look
-                    },
-                    words::link_colour(link_colour),
-                    swatch,
-                )
-            })
-            .collect();
-        v_flex()
-            .gap_4()
-            .child(field(desk::THEME, self.choices("theme", look, themes), cx))
-            .child(field(
-                desk::TEXT_SIZE,
-                self.choices("text-size", look, sizes),
-                cx,
-            ))
-            .child(field(
-                desk::INTERFACE_TEXT,
-                self.choices("interface-face", look, interface_faces),
-                cx,
-            ))
-            .child(field(
-                desk::NUMBERS_TEXT,
-                v_flex()
-                    .gap_1p5()
-                    .child(self.choices("numbers-face", look, numbers_faces))
-                    .child(note(desk::TYPEFACE_DETAIL, cx)),
-                cx,
-            ))
-            .child(field(
-                desk::LINK_COLOUR,
-                v_flex()
-                    .gap_1p5()
-                    .child(self.choices("link-colour", look, links))
-                    .child(note(desk::LINK_COLOUR_DETAIL, cx)),
-                cx,
-            ))
-            .child(note(desk::APPEARANCE_DETAIL, cx))
-    }
-
-    fn shortcuts(&self, cx: &App) -> impl IntoElement {
-        let theme = cx.theme();
-        let mac = cfg!(target_os = "macos");
-        let head = h_flex()
-            .py_1()
-            .border_b_1()
-            .border_color(theme.border)
-            .text_xs()
-            .text_color(theme.muted_foreground)
-            .child(div().w(px(180.)).child(desk::KEYS))
-            .child(div().flex_1().child(desk::ACTION));
-        let hotkeys = self.desk.read(cx).prefs.scalper_hotkeys;
-        v_flex()
-            .gap_4()
-            .child(field(
-                desk::SCALPER_HOTKEYS,
-                v_flex()
-                    .gap_1p5()
-                    .child(self.switch("scalper-hotkeys", hotkeys, |prefs, on| Prefs {
-                        scalper_hotkeys: on,
-                        ..prefs
-                    }))
-                    .child(note(desk::SCALPER_HOTKEYS_DETAIL, cx)),
-                cx,
-            ))
-            .child(v_flex().id("shortcut-list").child(head).children(
-                shortcuts::SHORTCUTS.iter().map(|s| {
-                    h_flex()
-                        .py_1p5()
-                        .border_b_1()
-                        .border_color(theme.border)
-                        .text_sm()
-                        .child(
-                            h_flex().w(px(180.)).child(
-                                div()
-                                    .flex_none()
-                                    .px_1p5()
-                                    .rounded(theme.radius)
-                                    .bg(theme.muted)
-                                    .font_family(theme.mono_font_family.clone())
-                                    .child(shortcuts::display(s.keys, mac)),
-                            ),
-                        )
-                        .child(div().flex_1().child(s.what))
-                }),
-            ))
-            .child(note(desk::SHORTCUTS_DETAIL, cx))
-    }
-
-    /// An On and Off pair for one of the desk's settings: `set` gives the
-    /// settings with it on or off.
-    fn switch(
-        &self,
-        id: &'static str,
-        on: bool,
-        set: fn(Prefs, bool) -> Prefs,
-    ) -> impl IntoElement {
-        self.choice(id, on, (desk::ON, desk::OFF), set)
-    }
-
-    /// A pair of choices for one of the desk's settings, the first meaning
-    /// true: `set` gives the settings with it chosen.
-    fn choice(
-        &self,
-        id: &'static str,
-        on: bool,
-        labels: (&'static str, &'static str),
-        set: fn(Prefs, bool) -> Prefs,
-    ) -> impl IntoElement {
-        h_flex()
-            .gap_1p5()
-            .children(
-                [(true, labels.0), (false, labels.1)]
-                    .into_iter()
-                    .map(|(value, label)| {
-                        let desk = self.desk.clone();
-                        Button::new((id, usize::from(value)))
-                            .small()
-                            .when(value == on, |b| b.primary())
-                            .when(value != on, |b| b.outline())
-                            .selected(value == on)
-                            .label(label)
-                            .on_click(move |_, _, cx| {
-                                desk.update(cx, |d, cx| {
-                                    let next = set(d.prefs.clone(), value);
-                                    d.set_prefs(next, cx);
-                                });
-                            })
-                    }),
-            )
-    }
-
-    fn sounds(&self, cx: &App) -> impl IntoElement {
-        let d = self.desk.read(cx);
-        let on = d.prefs.sounds;
-        let available = d.sounds_available();
-        let previews = h_flex()
-            .flex_wrap()
-            .gap_1p5()
-            .children(Cue::ALL.iter().enumerate().map(|(i, &cue)| {
-                let desk = self.desk.clone();
-                Button::new(("sound-preview", i))
-                    .small()
-                    .outline()
-                    .label(cue.name())
-                    .tooltip(desk::SOUND_PREVIEW)
-                    .disabled(!available)
-                    .on_click(move |_, _, cx| desk.read(cx).preview(cue))
-            }));
-        v_flex()
-            .gap_4()
-            .child(field(
-                desk::SOUND_EFFECTS,
-                v_flex()
-                    .gap_1p5()
-                    .child(self.switch("sounds", on, |prefs, on| Prefs {
-                        sounds: on,
-                        ..prefs
-                    }))
-                    .child(note(desk::SOUNDS_DETAIL, cx))
-                    .child(note(desk::SAFETY_SOUND_DETAIL, cx))
-                    .when(!available, |this| {
-                        this.child(note(desk::SOUNDS_UNAVAILABLE, cx))
-                    }),
-                cx,
-            ))
-            .child(field(desk::SOUND_PREVIEW, previews, cx))
-    }
-
-    fn logs(&self, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let theme = cx.theme().clone();
-        let d = self.desk.read(cx);
-        let path = d.log_path();
-        let has_pin = d.desk_lock.read(cx).has_pin();
-        let idle = d.prefs.idle_lock_minutes;
-        let mut body = v_flex().gap_2();
-        match path {
-            Some(path) => {
-                let shown = path.display().to_string();
-                let folder = path.parent().map(std::path::Path::to_path_buf);
-                let copy = shown.clone();
-                body = body
-                    .child(
-                        div()
-                            .id("log-path")
-                            .px_2()
-                            .py_1p5()
-                            .rounded(theme.radius)
-                            .bg(theme.muted)
-                            .text_sm()
-                            .font_family(theme.mono_font_family.clone())
-                            .child(shown),
-                    )
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            .child(
-                                Button::new("copy-path")
-                                    .small()
-                                    .label(desk::COPY_PATH)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        cx.write_to_clipboard(ClipboardItem::new_string(
-                                            copy.clone(),
-                                        ));
-                                        this.copied = true;
-                                        cx.notify();
-                                    })),
-                            )
-                            .when_some(folder, |row, folder| {
-                                row.child(
-                                    Button::new("open-folder")
-                                        .small()
-                                        .label(desk::OPEN_FOLDER)
-                                        .on_click(move |_, _, cx| {
-                                            logbook::note(&format!(
-                                                "settings: opening {}",
-                                                folder.display()
-                                            ));
-                                            cx.open_with_system(&folder);
-                                        }),
-                                )
-                            })
-                            .when(self.copied, |row| {
-                                row.child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(theme.muted_foreground)
-                                        .child(desk::PATH_COPIED),
-                                )
-                            }),
-                    )
-                    .child(note(desk::LOG_DETAIL, cx));
-            }
-            None => body = body.child(note(desk::LOG_UNAVAILABLE, cx)),
-        }
-        v_flex()
-            .gap_4()
-            .child(field(desk::LOG_FILE, body, cx))
-            .child(field(
-                desk::IDLE_LOCK,
-                v_flex()
-                    .gap_1()
-                    .child(div().text_sm().child(words::minutes(idle)))
-                    .when(!has_pin, |this| {
-                        this.child(note(desk::IDLE_LOCK_NO_PIN, cx))
-                    }),
-                cx,
-            ))
-    }
-
-    fn pin_lock(&self, cx: &App) -> impl IntoElement {
-        let d = self.desk.read(cx);
-        let prefs = d.prefs.clone();
-        let minutes = prefs.idle_lock_minutes;
-        let has_pin = d.desk_lock.read(cx).has_pin();
-        let step = |id: &'static str, label: &'static str, by: i32| {
-            let desk = self.desk.clone();
-            let next = clamp_idle_minutes(i32::from(minutes) + by);
-            let prefs = prefs.clone();
-            Button::new(id)
-                .small()
-                .label(label)
-                .disabled(next == minutes)
-                .on_click(move |_, _, cx| {
-                    desk.update(cx, |d, cx| {
-                        d.set_prefs(
-                            Prefs {
-                                idle_lock_minutes: next,
-                                ..prefs.clone()
-                            },
-                            cx,
-                        );
-                    });
-                })
-        };
-        let presets = h_flex().gap_1p5().children(IDLE_PRESETS.iter().map(|&m| {
-            let desk = self.desk.clone();
-            let prefs = prefs.clone();
-            Button::new(("idle-preset", usize::from(m)))
-                .small()
-                .when(m == minutes, |b| b.primary())
-                .when(m != minutes, |b| b.outline())
-                .selected(m == minutes)
-                .label(words::minutes(m))
-                .on_click(move |_, _, cx| {
-                    desk.update(cx, |d, cx| {
-                        d.set_prefs(
-                            Prefs {
-                                idle_lock_minutes: m,
-                                ..prefs.clone()
-                            },
-                            cx,
-                        );
-                    });
-                })
-        }));
-        v_flex().gap_4().child(field(
-            desk::IDLE_LOCK,
-            v_flex()
-                .gap_2()
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .items_center()
-                        .child(step("idle-less", desk::LESS, -1))
-                        .child(
-                            div()
-                                .id("idle-minutes")
-                                .min_w(px(110.))
-                                .text_center()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(words::minutes(minutes)),
-                        )
-                        .child(step("idle-more", desk::MORE, 1)),
-                )
-                .child(presets)
-                .child(note(desk::IDLE_LOCK_DETAIL, cx))
-                .when(!has_pin, |this| {
-                    this.child(note(desk::IDLE_LOCK_NO_PIN, cx))
-                }),
+    fn set_idle(&self, minutes: u16, cx: &mut Context<'_, Self>) {
+        self.set_prefs(
+            |prefs| Prefs {
+                idle_lock_minutes: minutes,
+                ..prefs
+            },
             cx,
-        ))
+        );
     }
 
-    fn profile(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let input = self.name_input(window, cx);
-        let theme = cx.theme().clone();
+    fn copy_log_path(&mut self, cx: &mut Context<'_, Self>) {
+        if let Some(path) = self.desk.read(cx).log_path() {
+            cx.write_to_clipboard(ClipboardItem::new_string(path.display().to_string()));
+            self.copied = true;
+            cx.notify();
+        }
+    }
+
+    fn open_log_folder(&self, cx: &mut Context<'_, Self>) {
+        let folder = self
+            .desk
+            .read(cx)
+            .log_path()
+            .and_then(|p| p.parent().map(std::path::Path::to_path_buf));
+        if let Some(folder) = folder {
+            logbook::note(&format!("settings: opening {}", folder.display()));
+            cx.open_with_system(&folder);
+        }
+    }
+}
+
+/// A heading and the quiet line under it, if there is one.
+fn section_heading(b: &mut Builder, id: &str, label: &str) {
+    b.heading(id, label, None);
+}
+
+/// A row of choices, the one chosen shown so.
+fn choices(items: impl IntoIterator<Item = (String, &'static str, bool)>) -> Vec<Control> {
+    items
+        .into_iter()
+        .map(|(id, label, chosen)| {
+            button(
+                &id,
+                label,
+                if chosen {
+                    ButtonLook::Primary
+                } else {
+                    ButtonLook::Outline
+                },
+                false,
+            )
+        })
+        .collect()
+}
+
+/// A pair of choices for one of the desk's settings, the first meaning on.
+fn pair(pref: Pref, on: bool, labels: (&'static str, &'static str)) -> Vec<Control> {
+    choices([(true, labels.0), (false, labels.1)].map(|(value, label)| {
+        (
+            format!("{}{}:{}", press::PREF, pref.index(), u8::from(value)),
+            label,
+            value == on,
+        )
+    }))
+}
+
+/// Read-only lines: a label and its value.
+fn rows(b: &mut Builder, id: &str, rows: &[Row]) {
+    b.table(
+        id,
+        Table {
+            columns: vec![column("", 240.0, false), column("", 200.0, true)],
+            rows: rows
+                .iter()
+                .map(|r| {
+                    vec![
+                        Cell::toned(r.label, Tone::Muted),
+                        Cell::plain(r.value.clone()),
+                    ]
+                })
+                .collect(),
+        },
+    );
+}
+
+/// An engine section's settings, each marked as set in the engine for now,
+/// under the note that says nothing here changes them yet.
+fn engine_part(b: &mut Builder, section: Section) {
+    let id = format!("engine-{}", section.name());
+    if let Some(heading) = section.engine_heading() {
+        b.heading(&format!("{id}-heading"), heading, None);
+    }
+    b.quiet(&format!("{id}-note"), w::ENGINE_NOTE).table(
+        &id,
+        Table {
+            columns: vec![column("", 300.0, true), column("", 200.0, false)],
+            rows: section
+                .engine_settings()
+                .iter()
+                .map(|&label| {
+                    vec![
+                        Cell::plain(label),
+                        Cell::toned(w::IN_THE_ENGINE, Tone::Muted),
+                    ]
+                })
+                .collect(),
+        },
+    );
+}
+
+/// What stays in the terminal for now, listed so nobody looks for it here.
+fn later(b: &mut Builder, id: &str, heading: &str, detail: &str, items: &[&str]) {
+    b.heading(&format!("{id}-heading"), heading, None)
+        .quiet(&format!("{id}-detail"), detail)
+        .table(
+            id,
+            Table {
+                columns: vec![column("", 300.0, true)],
+                rows: items.iter().map(|&i| vec![Cell::plain(i)]).collect(),
+            },
+        );
+}
+
+impl SettingsView {
+    fn profile(&self, b: &mut Builder, cx: &App) {
         let d = self.desk.read(cx);
         let profile = settings_panel::profile(&d.prefs, d.practice.read(cx).mode());
         let has_pin = d.desk_lock.read(cx).has_pin();
-        let desk = self.desk.clone();
-        let identity = h_flex()
-            .gap_3()
-            .items_center()
-            .p_3()
-            .rounded(theme.radius)
-            .border_1()
-            .border_color(theme.border)
-            .child(avatar(&profile.initial, px(40.), cx))
-            .child(
-                v_flex()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(profile.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(profile.status_line()),
-                    ),
-            );
-        let name = v_flex()
-            .gap_1p5()
-            .child(
-                h_flex()
-                    .gap_2()
-                    .items_center()
-                    .child(div().w(px(260.)).child(Input::new(&input).small()))
-                    .child(
-                        Button::new("save-name")
-                            .small()
-                            .label(w::SAVE_NAME)
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.save_name(window, cx)),
-                            ),
-                    ),
-            )
-            .when_some(self.name_note, |this, text| this.child(note(text, cx)))
-            .child(note(w::DISPLAY_NAME_DETAIL, cx));
-        let mode = v_flex()
-            .gap_1p5()
-            .child(
-                h_flex().child(
-                    Chip::new(
-                        "settings-mode-chip",
-                        profile.mode,
-                        theme.warning,
-                        theme.warning_foreground,
-                    )
-                    .tooltip(profile.mode_detail),
-                ),
-            )
-            .child(note(profile.mode_detail, cx))
-            .child(note(w::MODE_DETAIL, cx));
+        b.heading("identity", &profile.name, None)
+            .quiet("identity-status", profile.status_line());
+        section_heading(b, "display-name", w::DISPLAY_NAME);
+        b.field(
+            press::NAME,
+            Field {
+                hint: w::DEFAULT_NAME.to_owned(),
+                value: Some(self.name.clone()),
+                submit: Some(press::SAVE_NAME.to_owned()),
+                reset: self.name_reset,
+                width: Some(260.0),
+                ..Field::default()
+            },
+        )
+        .controls(
+            "save-name",
+            vec![button(
+                press::SAVE_NAME,
+                w::SAVE_NAME,
+                ButtonLook::Outline,
+                false,
+            )],
+        );
+        if let Some(text) = self.name_note {
+            b.quiet("name-note", text);
+        }
+        b.quiet("display-name-detail", w::DISPLAY_NAME_DETAIL);
+        section_heading(b, "mode", w::MODE);
+        b.text("mode-chip", profile.mode, Tone::Warn)
+            .quiet("mode-meaning", profile.mode_detail)
+            .quiet("mode-detail", w::MODE_DETAIL);
         // Shown, never offered: there is no control that opens Live here.
-        let live = v_flex()
-            .gap_1p5()
-            .child(
-                div()
-                    .id("live-lock")
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(profile.live_lock),
-            )
-            .child(note(w::LIVE_LOCKED_DETAIL, cx));
-        let session = v_flex()
-            .gap_1p5()
-            .child(
-                h_flex().child(
-                    Button::new("settings-lock")
-                        .small()
-                        .label(desk::LOCK)
-                        .tooltip(desk::LOCK_DETAIL)
-                        .disabled(!has_pin)
-                        .on_click(move |_, _, cx| desk.update(cx, |d, cx| d.lock(cx))),
-                ),
-            )
-            .when(!has_pin, |this| this.child(note(w::SESSION_NO_PIN, cx)));
-        v_flex()
-            .gap_4()
-            .child(identity)
-            .child(field(w::DISPLAY_NAME, name, cx))
-            .child(field(w::MODE, mode, cx))
-            .child(field(w::LIVE_ORDERS, live, cx))
-            .child(field(w::SESSION, session, cx))
+        section_heading(b, "live", w::LIVE_ORDERS);
+        b.text("live-lock", profile.live_lock, Tone::Plain)
+            .quiet("live-detail", w::LIVE_LOCKED_DETAIL);
+        section_heading(b, "session", w::SESSION);
+        b.controls(
+            "lock",
+            vec![button(
+                press::LOCK,
+                desk::LOCK,
+                ButtonLook::Outline,
+                !has_pin,
+            )],
+        )
+        .quiet("lock-detail", desk::LOCK_DETAIL);
+        if !has_pin {
+            b.quiet("session-no-pin", w::SESSION_NO_PIN);
+        }
     }
 
-    fn window_section(&self, cx: &App) -> impl IntoElement {
+    fn pin_lock(&self, b: &mut Builder, cx: &App) {
+        let d = self.desk.read(cx);
+        let minutes = d.prefs.idle_lock_minutes;
+        let has_pin = d.desk_lock.read(cx).has_pin();
+        let less = clamp_idle_minutes(i32::from(minutes) - 1);
+        let more = clamp_idle_minutes(i32::from(minutes) + 1);
+        section_heading(b, "idle", desk::IDLE_LOCK);
+        b.controls(
+            "idle-step",
+            vec![
+                button(
+                    press::IDLE_LESS,
+                    desk::LESS,
+                    ButtonLook::Outline,
+                    less == minutes,
+                ),
+                note(words::minutes(minutes), Tone::Plain),
+                button(
+                    press::IDLE_MORE,
+                    desk::MORE,
+                    ButtonLook::Outline,
+                    more == minutes,
+                ),
+            ],
+        )
+        .controls(
+            "idle-presets",
+            IDLE_PRESETS
+                .iter()
+                .map(|&m| {
+                    button(
+                        &format!("{}{m}", press::IDLE),
+                        &words::minutes(m),
+                        if m == minutes {
+                            ButtonLook::Primary
+                        } else {
+                            ButtonLook::Outline
+                        },
+                        false,
+                    )
+                })
+                .collect(),
+        )
+        .quiet("idle-detail", desk::IDLE_LOCK_DETAIL);
+        if !has_pin {
+            b.quiet("idle-no-pin", desk::IDLE_LOCK_NO_PIN);
+        }
+    }
+
+    fn appearance(&self, b: &mut Builder, cx: &App) {
+        let look = self.desk.read(cx).appearance.read(cx).look;
+        let row = |part: LookPart| {
+            choices((0..part.len()).filter_map(|i| {
+                part.choice(look, i).map(|(next, name)| {
+                    (
+                        format!("{}{}:{i}", press::LOOK, part.index()),
+                        name,
+                        next == look,
+                    )
+                })
+            }))
+        };
+        for (part, id, label, detail) in [
+            (LookPart::Theme, "theme", desk::THEME, None),
+            (LookPart::TextSize, "text-size", desk::TEXT_SIZE, None),
+            (
+                LookPart::Interface,
+                "interface-face",
+                desk::INTERFACE_TEXT,
+                None,
+            ),
+            (
+                LookPart::Numbers,
+                "numbers-face",
+                desk::NUMBERS_TEXT,
+                Some(desk::TYPEFACE_DETAIL),
+            ),
+            (
+                LookPart::Link,
+                "link-colour",
+                desk::LINK_COLOUR,
+                Some(desk::LINK_COLOUR_DETAIL),
+            ),
+        ] {
+            section_heading(b, &format!("{id}-heading"), label);
+            b.controls(id, row(part));
+            if let Some(detail) = detail {
+                b.quiet(&format!("{id}-detail"), detail);
+            }
+        }
+        b.quiet("appearance-detail", desk::APPEARANCE_DETAIL);
+    }
+
+    fn shortcuts(&self, b: &mut Builder, cx: &App) {
+        let mac = cfg!(target_os = "macos");
+        let hotkeys = self.desk.read(cx).prefs.scalper_hotkeys;
+        section_heading(b, "scalper-hotkeys", desk::SCALPER_HOTKEYS);
+        b.controls(
+            "scalper-hotkeys-switch",
+            pair(Pref::ScalperHotkeys, hotkeys, (desk::ON, desk::OFF)),
+        )
+        .quiet("scalper-hotkeys-detail", desk::SCALPER_HOTKEYS_DETAIL)
+        .table(
+            "shortcut-list",
+            Table {
+                columns: vec![
+                    Column {
+                        numbers: true,
+                        ..column(desk::KEYS, 180.0, false)
+                    },
+                    column(desk::ACTION, 300.0, true),
+                ],
+                rows: shortcuts::SHORTCUTS
+                    .iter()
+                    .map(|s| {
+                        vec![
+                            Cell::plain(shortcuts::display(s.keys, mac)),
+                            Cell::plain(s.what),
+                        ]
+                    })
+                    .collect(),
+            },
+        )
+        .quiet("shortcuts-detail", desk::SHORTCUTS_DETAIL);
+    }
+
+    fn sounds(&self, b: &mut Builder, cx: &App) {
+        let d = self.desk.read(cx);
+        let on = d.prefs.sounds;
+        let available = d.sounds_available();
+        section_heading(b, "sound-effects", desk::SOUND_EFFECTS);
+        b.controls("sounds", pair(Pref::Sounds, on, (desk::ON, desk::OFF)))
+            .quiet("sounds-detail", desk::SOUNDS_DETAIL)
+            .quiet("safety-sound-detail", desk::SAFETY_SOUND_DETAIL);
+        if !available {
+            b.quiet("sounds-unavailable", desk::SOUNDS_UNAVAILABLE);
+        }
+        section_heading(b, "sound-preview", desk::SOUND_PREVIEW);
+        b.controls(
+            "sound-previews",
+            Cue::ALL
+                .iter()
+                .enumerate()
+                .map(|(i, cue)| {
+                    button(
+                        &format!("{}{i}", press::SOUND),
+                        cue.name(),
+                        ButtonLook::Outline,
+                        !available,
+                    )
+                })
+                .collect(),
+        );
+    }
+
+    fn logs(&self, b: &mut Builder, cx: &App) {
+        let d = self.desk.read(cx);
+        let has_pin = d.desk_lock.read(cx).has_pin();
+        let idle = d.prefs.idle_lock_minutes;
+        section_heading(b, "log-file", desk::LOG_FILE);
+        match d.log_path() {
+            Some(path) => {
+                let mut actions = vec![
+                    button(
+                        press::COPY_PATH,
+                        desk::COPY_PATH,
+                        ButtonLook::Outline,
+                        false,
+                    ),
+                    button(
+                        press::OPEN_FOLDER,
+                        desk::OPEN_FOLDER,
+                        ButtonLook::Outline,
+                        path.parent().is_none(),
+                    ),
+                ];
+                if self.copied {
+                    actions.push(note(desk::PATH_COPIED, Tone::Muted));
+                }
+                b.add(
+                    "log-path",
+                    flinttrade_screens::tracking::page::Part::Text {
+                        text: path.display().to_string(),
+                        tone: Tone::Plain,
+                        small: false,
+                        mono: true,
+                    },
+                )
+                .controls("log-actions", actions)
+                .quiet("log-detail", desk::LOG_DETAIL);
+            }
+            None => {
+                b.quiet("log-unavailable", desk::LOG_UNAVAILABLE);
+            }
+        }
+        section_heading(b, "idle", desk::IDLE_LOCK);
+        b.text("idle-minutes", words::minutes(idle), Tone::Plain);
+        if !has_pin {
+            b.quiet("idle-no-pin", desk::IDLE_LOCK_NO_PIN);
+        }
+    }
+
+    fn window_section(&self, b: &mut Builder, cx: &App) {
         let d = self.desk.read(cx);
         let to_tray = d.prefs.close_to_tray;
         let tray = d.tray_shown();
-        v_flex().gap_4().child(field(
-            w::ON_CLOSE,
-            v_flex()
-                .gap_1p5()
-                .child(self.choice(
-                    "close-to-tray",
-                    to_tray,
-                    (w::HIDE_TO_TRAY, w::ASK_TO_QUIT),
-                    |prefs, on| Prefs {
-                        close_to_tray: on,
-                        ..prefs
-                    },
-                ))
-                .child(note(w::ON_CLOSE_DETAIL, cx))
-                .when(!tray, |this| this.child(note(w::NO_TRAY, cx))),
-            cx,
-        ))
-    }
-
-    fn risk(&self, cx: &App) -> impl IntoElement {
-        v_flex()
-            .gap_4()
-            .child(field(
-                w::DESK_LIMITS,
-                v_flex()
-                    .gap_1p5()
-                    .child(rows(&settings_panel::desk_limits(), cx))
-                    .child(note(w::DESK_LIMITS_DETAIL, cx)),
-                cx,
-            ))
-            .child(engine_part(Section::Risk, cx))
-    }
-
-    fn data_desk_files(&self, cx: &App) -> AnyElement {
-        let theme = cx.theme();
-        let layout = self.desk.read(cx).options.layout.clone();
-        let files = settings_panel::desk_files(&layout);
-        let list = v_flex()
-            .id("desk-files")
-            .children(files.into_iter().map(|(label, path)| {
-                h_flex()
-                    .py_1()
-                    .gap_3()
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .text_sm()
-                    .child(div().w(px(170.)).flex_none().child(label))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_xs()
-                            .font_family(theme.mono_font_family.clone())
-                            .text_color(theme.muted_foreground)
-                            .child(path.display().to_string()),
-                    )
-            }));
-        field(
-            w::DESK_FILES,
-            v_flex()
-                .gap_1p5()
-                .child(list)
-                .child(note(w::DESK_FILES_DETAIL, cx)),
-            cx,
+        section_heading(b, "on-close", w::ON_CLOSE);
+        b.controls(
+            "close-to-tray",
+            pair(
+                Pref::CloseToTray,
+                to_tray,
+                (w::HIDE_TO_TRAY, w::ASK_TO_QUIT),
+            ),
         )
-        .into_any_element()
+        .quiet("on-close-detail", w::ON_CLOSE_DETAIL);
+        if !tray {
+            b.quiet("no-tray", w::NO_TRAY);
+        }
+    }
+
+    fn risk(b: &mut Builder) {
+        section_heading(b, "desk-limits", w::DESK_LIMITS);
+        rows(b, "desk-limits-rows", &settings_panel::desk_limits());
+        b.quiet("desk-limits-detail", w::DESK_LIMITS_DETAIL);
+        engine_part(b, Section::Risk);
     }
 
     /// The desk's own files, then what the engine keeps, read only.
-    fn data(&mut self, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let files = self.data_desk_files(cx);
-        let engine = self.data_section(cx);
-        v_flex().gap_4().child(files).child(engine)
+    fn data(&self, b: &mut Builder, cx: &App) {
+        let layout = self.desk.read(cx).options.layout.clone();
+        section_heading(b, "desk-files", w::DESK_FILES);
+        b.table(
+            "desk-files-rows",
+            Table {
+                columns: vec![
+                    column("", 170.0, false),
+                    Column {
+                        numbers: true,
+                        small: true,
+                        ..column("", 300.0, true)
+                    },
+                ],
+                rows: settings_panel::desk_files(&layout)
+                    .into_iter()
+                    .map(|(label, path)| {
+                        vec![
+                            Cell::plain(label),
+                            Cell::toned(path.display().to_string(), Tone::Muted),
+                        ]
+                    })
+                    .collect(),
+            },
+        )
+        .quiet("desk-files-detail", w::DESK_FILES_DETAIL);
+        self.data_page(b, cx);
     }
 
-    fn about(&self, cx: &App) -> impl IntoElement {
-        v_flex()
-            .gap_4()
-            .child(
-                h_flex().gap_3().items_center().child(
-                    div()
-                        .text_base()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(desk::APP_NAME),
-                ),
-            )
-            .child(rows(&settings_panel::about(), cx))
-            .child(note(w::ABOUT_DETAIL, cx))
+    fn about(b: &mut Builder) {
+        b.heading("app-name", desk::APP_NAME, None);
+        rows(b, "about-rows", &settings_panel::about());
+        b.quiet("about-detail", w::ABOUT_DETAIL);
+    }
+
+    /// The window's page: the groups' sections as rows of tabs, then the
+    /// section shown.
+    fn page(&self, cx: &App) -> Page {
+        let current = self.section(cx);
+        let mut b = Builder::window();
+        for (group, sections) in settings_panel::grouped() {
+            let mut row = vec![note(group.name(), Tone::Muted)];
+            row.extend(sections.into_iter().map(|section| {
+                let index = Section::ALL.iter().position(|&s| s == section).unwrap_or(0);
+                tab(
+                    &format!("{}{index}", press::SECTION),
+                    section.name(),
+                    section == current,
+                )
+            }));
+            b.controls(&format!("group-{}", group.name()), row);
+        }
+        b.rule("sections-rule").title("title", current.name());
+        if current.owner() == Owner::Engine {
+            b.quiet("in-the-engine", w::IN_THE_ENGINE);
+        }
+        match current {
+            Section::Profile => self.profile(&mut b, cx),
+            Section::PinLock => self.pin_lock(&mut b, cx),
+            Section::Security | Section::Practice => engine_part(&mut b, current),
+            Section::Brokers => self.brokers_page(&mut b, cx),
+            Section::Appearance => self.appearance(&mut b, cx),
+            Section::Shortcuts => self.shortcuts(&mut b, cx),
+            Section::Sounds => self.sounds(&mut b, cx),
+            Section::Window => self.window_section(&mut b, cx),
+            Section::Risk => Self::risk(&mut b),
+            Section::Data => self.data(&mut b, cx),
+            Section::System => self.system_page(&mut b, cx),
+            Section::Logs => self.logs(&mut b, cx),
+            Section::About => Self::about(&mut b),
+        }
+        b.finish()
+    }
+
+    fn press(&mut self, id: &str, cx: &mut Context<'_, Self>) {
+        let parse = |rest: &str| rest.parse::<usize>().ok();
+        if let Some(i) = id.strip_prefix(press::SECTION) {
+            if let Some(&s) = parse(i).and_then(|i| Section::ALL.get(i)) {
+                self.show(s, cx);
+            }
+        } else if let Some(rest) = id.strip_prefix(press::LOOK) {
+            let mut parts = rest.split(':');
+            let part = parts
+                .next()
+                .and_then(parse)
+                .and_then(|i| LookPart::ALL.get(i));
+            let choice = parts.next().and_then(parse);
+            if let (Some(&part), Some(i)) = (part, choice) {
+                let look = self.desk.read(cx).appearance.read(cx).look;
+                if let Some((next, _)) = part.choice(look, i) {
+                    self.desk.update(cx, |d, cx| d.set_look(next, cx));
+                }
+            }
+        } else if let Some(rest) = id.strip_prefix(press::PREF) {
+            let mut parts = rest.split(':');
+            let pref = parts.next().and_then(parse).and_then(|i| Pref::ALL.get(i));
+            let on = parts.next().map(|v| v == "1");
+            if let (Some(&pref), Some(on)) = (pref, on)
+                && pref.get(&self.desk.read(cx).prefs) != on
+            {
+                self.set_prefs(|prefs| pref.set(prefs, on), cx);
+            }
+        } else if let Some(m) = id.strip_prefix(press::IDLE) {
+            if let Some(&m) = m
+                .parse::<u16>()
+                .ok()
+                .and_then(|m| IDLE_PRESETS.iter().find(|&&p| p == m))
+            {
+                self.set_idle(m, cx);
+            }
+        } else if let Some(i) = id.strip_prefix(press::SOUND) {
+            if let Some(&cue) = parse(i).and_then(|i| Cue::ALL.get(i))
+                && self.desk.read(cx).sounds_available()
+            {
+                self.desk.read(cx).preview(cue);
+            }
+        } else {
+            let minutes = self.desk.read(cx).prefs.idle_lock_minutes;
+            match id {
+                press::SAVE_NAME => self.save_name(cx),
+                press::LOCK => {
+                    if self.desk.read(cx).desk_lock.read(cx).has_pin() {
+                        self.desk.update(cx, |d, cx| d.lock(cx));
+                    }
+                }
+                press::IDLE_LESS => self.set_idle(clamp_idle_minutes(i32::from(minutes) - 1), cx),
+                press::IDLE_MORE => self.set_idle(clamp_idle_minutes(i32::from(minutes) + 1), cx),
+                press::COPY_PATH => self.copy_log_path(cx),
+                press::OPEN_FOLDER => self.open_log_folder(cx),
+                press::OPEN_SYSTEM => self.show(Section::System, cx),
+                press::BROKERS_REFRESH => self.refresh_brokers(cx),
+                press::DATA_REFRESH => self.refresh_data(cx),
+                press::ENGINE_SIGN_IN => self.submit_sign_in(cx),
+                press::ENGINE_SIGN_OUT => self.sign_out_engine(cx),
+                press::ENGINE_REFRESH => {
+                    let link = self.engine_link(cx);
+                    if !link.read(cx).busy() {
+                        link.update(cx, |l, cx| l.refresh(cx));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+impl ScreenPanel for SettingsView {
+    fn screen(&self, cx: &App) -> Screen {
+        Screen::Page(Box::new(self.page(cx)))
+    }
+
+    fn act(&mut self, action: Action, _: &mut Window, cx: &mut Context<'_, Self>) {
+        match action {
+            Action::Field { id, text } => match id.as_str() {
+                press::NAME => {
+                    self.name = text;
+                    if self.name_note.take().is_some() {
+                        cx.notify();
+                    }
+                }
+                press::ENGINE_PASSWORD => self.secret_typed(Kind::Password, text, cx),
+                press::ENGINE_CODE => self.secret_typed(Kind::Code, text, cx),
+                _ => {}
+            },
+            Action::Press { id } => self.press(&id, cx),
+            _ => {}
+        }
     }
 }
 
@@ -815,205 +925,30 @@ pub fn avatar(initial: &str, size: Pixels, cx: &App) -> Div {
         .child(initial.to_owned())
 }
 
-/// Read-only lines: a label and its value.
-fn rows(rows: &[Row], cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
-    v_flex().children(rows.iter().map(|row| {
-        h_flex()
-            .py_1()
-            .gap_3()
-            .border_b_1()
-            .border_color(theme.border)
-            .text_sm()
-            .child(
-                div()
-                    .w(px(240.))
-                    .flex_none()
-                    .text_color(theme.muted_foreground)
-                    .child(row.label),
-            )
-            .child(div().flex_1().min_w_0().child(row.value.clone()))
-    }))
-}
-
-/// An engine section's settings, each marked as set in the engine for now,
-/// under the note that says nothing here changes them yet.
-fn engine_part(section: Section, cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
-    let list = v_flex()
-        .id(SharedString::from(format!("engine-{}", section.name())))
-        .children(section.engine_settings().iter().map(|&label| {
-            h_flex()
-                .py_1()
-                .gap_3()
-                .border_b_1()
-                .border_color(theme.border)
-                .text_sm()
-                .child(div().flex_1().min_w_0().child(label))
-                .child(
-                    div()
-                        .flex_none()
-                        .px_1p5()
-                        .rounded(theme.radius)
-                        .bg(theme.muted)
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child(w::IN_THE_ENGINE),
-                )
-        }));
-    let body = v_flex()
-        .gap_1p5()
-        .child(note(w::ENGINE_NOTE, cx))
-        .child(list);
-    match section.engine_heading() {
-        Some(heading) => field(heading, body, cx).into_any_element(),
-        None => body.into_any_element(),
-    }
-}
-
-/// A labelled setting.
-fn field(label: &'static str, body: impl IntoElement, cx: &App) -> impl IntoElement {
-    v_flex()
-        .gap_1p5()
-        .child(
-            div()
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(cx.theme().foreground)
-                .child(label),
-        )
-        .child(body)
-}
-
-/// A quiet line under a setting.
-fn note(text: &'static str, cx: &App) -> impl IntoElement {
-    div()
-        .text_xs()
-        .text_color(cx.theme().muted_foreground)
-        .child(text)
-}
-
 impl Focusable for SettingsView {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
-    }
-}
-
-impl SettingsView {
-    /// The window's contents, which [`Render::render`] frames in Practice.
-    fn content(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let appearance = *self.desk.read(cx).appearance.read(cx);
-        let page = colour::background(appearance.palette().page);
-        let theme = cx.theme().clone();
-        let current = self.section(cx);
-        let mut nav = v_flex()
-            .id("settings-sections")
-            .w(px(190.))
-            .flex_none()
-            .p_3()
-            .overflow_y_scroll()
-            .border_r_1()
-            .border_color(theme.border);
-        for (group, sections) in settings_panel::grouped() {
-            nav = nav.child(
-                div()
-                    .when(group != Group::Account, |this| this.pt_3())
-                    .pb_1()
-                    .px_2()
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.muted_foreground)
-                    .child(group.name()),
-            );
-            for section in sections {
-                let index = Section::ALL.iter().position(|&s| s == section).unwrap_or(0);
-                let chosen = section == current;
-                nav = nav.child(
-                    div()
-                        .id(("section", index))
-                        .w_full()
-                        .px_2()
-                        .py(px(3.))
-                        .rounded(theme.radius)
-                        .cursor_pointer()
-                        .text_sm()
-                        .hover(|this| this.bg(theme.muted))
-                        .when(chosen, |this| {
-                            this.bg(theme.muted).font_weight(FontWeight::SEMIBOLD)
-                        })
-                        .child(section.name())
-                        .on_click(cx.listener(move |this, _, _, cx| this.show(section, cx))),
-                );
-            }
-        }
-        let body: AnyElement = match current {
-            Section::Profile => self.profile(window, cx).into_any_element(),
-            Section::PinLock => self.pin_lock(cx).into_any_element(),
-            Section::Security | Section::Practice => engine_part(current, cx).into_any_element(),
-            Section::Brokers => self.brokers_section(cx),
-            Section::Appearance => self.appearance(cx).into_any_element(),
-            Section::Shortcuts => self.shortcuts(cx).into_any_element(),
-            Section::Sounds => self.sounds(cx).into_any_element(),
-            Section::Window => self.window_section(cx).into_any_element(),
-            Section::Risk => self.risk(cx).into_any_element(),
-            Section::Data => self.data(cx).into_any_element(),
-            Section::System => self.system_section(window, cx),
-            Section::Logs => self.logs(cx).into_any_element(),
-            Section::About => self.about(cx).into_any_element(),
-        };
-        let owner = current.owner();
-        h_flex()
-            .id("settings")
-            .key_context(SETTINGS_CONTEXT)
-            .track_focus(&self.focus)
-            .on_action(|_: &CloseSettings, window, _| window.remove_window())
-            .size_full()
-            .items_start()
-            .bg(page)
-            .text_color(theme.foreground)
-            .child(nav.h_full())
-            .child(
-                v_flex()
-                    .id("settings-body")
-                    .flex_1()
-                    // Lets long lines wrap instead of widening the column.
-                    .min_w_0()
-                    .h_full()
-                    .overflow_y_scroll()
-                    .p_5()
-                    .gap_4()
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            .child(
-                                div()
-                                    .text_lg()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(current.name()),
-                            )
-                            .when(owner == Owner::Engine, |this| {
-                                this.child(
-                                    div()
-                                        .px_1p5()
-                                        .rounded(theme.radius)
-                                        .bg(theme.muted)
-                                        .text_xs()
-                                        .text_color(theme.muted_foreground)
-                                        .child(w::IN_THE_ENGINE),
-                                )
-                            }),
-                    )
-                    .child(body),
-            )
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.mount
+            .as_ref()
+            .map_or_else(|| self.focus.clone(), |m| m.focus_handle(cx))
     }
 }
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let theme = self.desk.read(cx).appearance.read(cx).look.theme;
+        let appearance = self.desk.read(cx).appearance.clone();
+        let theme = appearance.read(cx).look.theme;
         let look = crate::practice_frame::current(theme, cx);
-        let content = self.content(window, cx).into_any_element();
+        let mut mount = self.mount.take();
+        let shown = screen_host::mounted(self, &mut mount, &appearance, desk::SETTINGS, window, cx);
+        self.mount = mount;
+        let content = div()
+            .id("settings")
+            .key_context(SETTINGS_CONTEXT)
+            .track_focus(&self.focus)
+            .on_action(|_: &CloseSettings, window, _| window.remove_window())
+            .size_full()
+            .child(shown)
+            .into_any_element();
         crate::practice_frame::frame(content, look)
     }
 }
@@ -1021,6 +956,7 @@ impl Render for SettingsView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use flinttrade_screens::tracking::page::Part as Block;
 
     #[::core::prelude::v1::test]
     fn the_window_opens_on_appearance_and_lists_every_section() {
@@ -1036,5 +972,82 @@ mod tests {
         }
         assert!(IDLE_PRESETS.contains(&crate::settings::IDLE_LOCK_DEFAULT));
         assert!(IDLE_PRESETS.windows(2).all(|w| w[0] < w[1]));
+    }
+
+    #[::core::prelude::v1::test]
+    fn every_look_choice_sets_only_its_own_part() {
+        let look = Look::default();
+        for part in LookPart::ALL {
+            for i in 0..part.len() {
+                let (next, name) = part.choice(look, i).expect("a choice");
+                assert!(!name.is_empty());
+                let same = |a: Look, b: Look| match part {
+                    LookPart::Theme => {
+                        Look {
+                            theme: b.theme,
+                            ..a
+                        } == b
+                    }
+                    LookPart::TextSize => {
+                        Look {
+                            text_size: b.text_size,
+                            ..a
+                        } == b
+                    }
+                    LookPart::Interface => {
+                        Look {
+                            interface_face: b.interface_face,
+                            ..a
+                        } == b
+                    }
+                    LookPart::Numbers => {
+                        Look {
+                            numbers_face: b.numbers_face,
+                            ..a
+                        } == b
+                    }
+                    LookPart::Link => {
+                        Look {
+                            link_colour: b.link_colour,
+                            ..a
+                        } == b
+                    }
+                };
+                assert!(same(look, next));
+            }
+            assert!(part.choice(look, part.len()).is_none());
+        }
+    }
+
+    #[::core::prelude::v1::test]
+    fn each_switch_sets_only_its_own_setting() {
+        let prefs = Prefs::default();
+        for pref in Pref::ALL {
+            for on in [true, false] {
+                let next = pref.set(prefs.clone(), on);
+                assert_eq!(pref.get(&next), on);
+                for other in Pref::ALL.into_iter().filter(|&p| p != pref) {
+                    assert_eq!(other.get(&next), other.get(&prefs));
+                }
+            }
+        }
+    }
+
+    #[::core::prelude::v1::test]
+    fn an_engine_section_marks_each_setting_and_changes_nothing() {
+        let mut b = Builder::window();
+        engine_part(&mut b, Section::Security);
+        let page = b.finish();
+        let table = page
+            .blocks
+            .iter()
+            .find_map(|b| match &b.part {
+                Block::Table { table } => Some(table),
+                _ => None,
+            })
+            .expect("the settings");
+        assert_eq!(table.rows.len(), Section::Security.engine_settings().len());
+        assert!(table.rows.iter().all(|r| r[1].text == w::IN_THE_ENGINE));
+        assert!(table.rows.iter().flatten().all(|c| c.press.is_none()));
     }
 }

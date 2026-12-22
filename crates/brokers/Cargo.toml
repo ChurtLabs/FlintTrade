@@ -1,0 +1,28 @@
+[package]
+name = "flinttrade-brokers"
+description = "Broker writes: place, modify and cancel behind the order gate and the router's guards, Upstox first, every other broker locked"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+flinttrade-core = { workspace = true }
+rust_decimal = { workspace = true }
+serde_json = { workspace = true }
+time = { workspace = true }
+# Upstox's official SDK: its client configuration (HFT order host, sandbox
+# routing, SDK headers) carries the live requests. Its request models hold
+# prices as f64, so the bodies are FlintTrade's own, in exact decimals.
+upstox-rust = { workspace = true }
+# The SDK's HTTP client type, to build a request on it.
+reqwest = { version = "=0.13.5", default-features = false }
+
+[dev-dependencies]
+# Runs the SDK transport against a stub server on loopback; nothing else
+# here needs a runtime.
+tokio = { version = "=1.54.2", features = ["rt"] }
+
+[lints]
+workspace = true

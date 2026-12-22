@@ -1,28 +1,29 @@
 //! The orders widget. In Practice it lists today's Practice orders the
-//! engine reports ([`crate::practice_view::orders`]). Outside Practice it
+//! engine reports ([`crate::practice_sheet::orders`]). Outside Practice it
 //! lists today's orders at the desk order gate, newest first, as its
 //! journal keeps them: the time in IST, the mode, the instrument, the side,
 //! the lots and what became of it: the gate's reason for refusing it, or
 //! the engine's answer for one sent to the Practice account. It only reads:
 //! nothing here places, changes or cancels an order.
 
-use flinttrade_ui::widgets::numbers_family;
+use flinttrade_screens::tracking::{
+    Action, Screen, Tone as Ink,
+    board::{Board, Body, Cell, Column, Table},
+};
 use flinttrade_view::{
     theme::LinkColour,
-    words::{desk, glossary, settings},
+    words::{desk, glossary, practice as w, settings},
 };
 use gpui_kit::component::{
-    ActiveTheme as _,
     dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState},
-    h_flex,
     menu::PopupMenu,
-    v_flex,
 };
 use gpui_kit::*;
 use serde_json::Value;
 
 use super::WidgetHandles;
 use crate::orders_view::{self, OrdersView, Tone};
+use crate::screen_host::{self, Mount, ScreenPanel};
 
 /// The name the layout knows this panel by.
 pub const NAME: &str = "Orders";
@@ -32,6 +33,7 @@ pub struct OrdersPanel {
     h: WidgetHandles,
     link: LinkColour,
     view: OrdersView,
+    mount: Option<Mount>,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
 }
@@ -51,6 +53,7 @@ impl OrdersPanel {
             h: h.clone(),
             link: super::saved_link(saved, default_link),
             view: OrdersView::default(),
+            mount: None,
             focus: cx.focus_handle(),
             _subs: vec![
                 on_account,
@@ -79,8 +82,10 @@ impl OrdersPanel {
 
 impl EventEmitter<PanelEvent> for OrdersPanel {}
 impl Focusable for OrdersPanel {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.mount
+            .as_ref()
+            .map_or_else(|| self.focus.clone(), |m| m.focus_handle(cx))
     }
 }
 impl BasePanel for OrdersPanel {
@@ -113,103 +118,131 @@ impl Panel for OrdersPanel {
     }
 }
 
-/// A text cell `width` pixels wide.
-fn cell(text: impl Into<SharedString>, width: f32) -> Div {
-    div().w(px(width)).flex_none().child(text.into())
+/// Today's Practice orders as a board.
+#[must_use]
+pub fn practice_board(practice: &crate::practice::PracticeDesk) -> Board {
+    screen_host::practice_board(
+        crate::practice_sheet::orders(practice.book()),
+        w::SYMBOL,
+        &[
+            (w::SIDE, 44.),
+            (w::QTY, 56.),
+            (w::TYPE, 56.),
+            (w::PRICE, 84.),
+            (w::FILLED_AT, 84.),
+            (w::STATUS, 96.),
+        ],
+        |row| {
+            vec![
+                Cell::plain(format!("{} · {}", row.time, row.symbol)),
+                Cell::plain(row.side),
+                Cell::plain(row.quantity),
+                Cell::plain(row.order_type),
+                Cell::plain(row.price),
+                Cell::plain(row.filled_at.unwrap_or_default()),
+                Cell::toned(row.status, screen_host::tone(row.tone)),
+            ]
+        },
+    )
 }
 
-impl OrdersPanel {
-    fn render_journal(&mut self, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let theme = cx.theme().clone();
-        let colours = self.h.appearance.read(cx).chart_colours();
-        let numbers = numbers_family(cx);
-        let v = &self.view;
-        let body = if v.rows.is_empty() {
-            super::empty_state(desk::NO_ORDERS, desk::NO_ORDERS_DETAIL, cx).into_any_element()
-        } else {
-            let header = h_flex()
-                .px_2()
-                .py_1()
-                .gap_2()
-                .text_xs()
-                .text_color(theme.muted_foreground)
-                .border_b_1()
-                .border_color(theme.border)
-                .child(cell(desk::TIME, 76.))
-                .child(cell(settings::MODE, 72.))
-                .child(div().flex_1().min_w(px(120.)).child(desk::INSTRUMENT))
-                .child(cell(desk::SIDE, 44.))
-                .child(cell(glossary::LOTS, 40.).text_right())
-                .child(cell(desk::STATUS, 180.))
-                .child(cell(desk::PLACED_WITH, 56.));
-            let rows = v.rows.iter().map(|r| {
-                h_flex()
-                    .px_2()
-                    .py_0p5()
-                    .gap_2()
-                    .text_sm()
-                    .child(cell(r.time.clone(), 76.).font_family(numbers.clone()))
-                    .child(cell(r.mode, 72.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(120.))
-                            .overflow_hidden()
-                            .child(r.symbol.clone()),
-                    )
-                    .child(cell(r.side.clone(), 44.))
-                    .child(
-                        cell(r.lots.clone(), 40.)
-                            .text_right()
-                            .font_family(numbers.clone()),
-                    )
-                    .child(
-                        v_flex()
-                            .w(px(180.))
-                            .flex_none()
-                            .child(
-                                div()
-                                    .text_color(match r.tone {
-                                        Tone::Refused => colours.down,
-                                        Tone::Filled => colours.up,
-                                        Tone::Open => theme.foreground,
-                                    })
-                                    .child(r.outcome),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(theme.muted_foreground)
-                                    .child(r.reason.clone()),
-                            ),
-                    )
-                    .child(
-                        cell(r.source, 56.)
-                            .text_xs()
-                            .text_color(theme.muted_foreground),
-                    )
-            });
-            div()
-                .id("orders-table")
-                .flex_1()
-                .min_h_0()
-                .overflow_scroll()
-                .child(v_flex().min_w(px(620.)).child(header).children(rows))
-                .into_any_element()
-        };
-        v_flex()
-            .size_full()
-            .child(body)
-            .child(super::foot_note(desk::ORDERS_DETAIL, cx))
+/// The order gate's journal of today's orders as a board, with its note at
+/// the foot.
+#[must_use]
+pub fn journal_board(view: &OrdersView) -> Board {
+    let column = |title: &str, width: f32| Column {
+        title: title.to_owned(),
+        width,
+        ..Column::default()
+    };
+    let body = if view.rows.is_empty() {
+        Body::Empty {
+            heading: desk::NO_ORDERS.to_owned(),
+            detail: desk::NO_ORDERS_DETAIL.to_owned(),
+        }
+    } else {
+        Body::Table(Table {
+            columns: vec![
+                Column {
+                    numbers: true,
+                    ..column(desk::TIME, 76.)
+                },
+                column(settings::MODE, 72.),
+                Column {
+                    grow: true,
+                    ..column(desk::INSTRUMENT, 120.)
+                },
+                column(desk::SIDE, 44.),
+                Column {
+                    end: true,
+                    numbers: true,
+                    ..column(glossary::LOTS, 40.)
+                },
+                column(desk::STATUS, 180.),
+                Column {
+                    small: true,
+                    ..column(desk::PLACED_WITH, 56.)
+                },
+            ],
+            rows: view
+                .rows
+                .iter()
+                .map(|r| {
+                    let ink = match r.tone {
+                        Tone::Refused => Ink::Down,
+                        Tone::Filled => Ink::Up,
+                        Tone::Open => Ink::Plain,
+                    };
+                    vec![
+                        Cell::plain(r.time.clone()),
+                        Cell::plain(r.mode),
+                        Cell::plain(r.symbol.clone()),
+                        Cell::plain(r.side.clone()),
+                        Cell::plain(r.lots.clone()),
+                        Cell {
+                            text: r.outcome.to_owned(),
+                            tone: ink,
+                            note: Some(r.reason.clone()),
+                            press: None,
+                        },
+                        Cell::toned(r.source, Ink::Muted),
+                    ]
+                })
+                .collect(),
+        })
+    };
+    Board {
+        heading: None,
+        body,
+        foot: Some(desk::ORDERS_DETAIL.to_owned()),
     }
 }
 
+impl ScreenPanel for OrdersPanel {
+    fn screen(&self, cx: &App) -> Screen {
+        let practice = self.h.practice.read(cx);
+        Screen::Board(if practice.in_practice() {
+            practice_board(practice)
+        } else {
+            journal_board(&self.view)
+        })
+    }
+
+    fn act(&mut self, _: Action, _: &mut Window, _: &mut Context<'_, Self>) {}
+}
+
 impl Render for OrdersPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let practice = self.h.practice.clone();
-        if practice.read(cx).in_practice() {
-            return crate::practice_view::orders(practice.read(cx), cx);
-        }
-        self.render_journal(cx).into_any_element()
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let mut mount = self.mount.take();
+        let shown = screen_host::mounted(
+            self,
+            &mut mount,
+            &self.h.appearance,
+            desk::WIDGET_ORDERS,
+            window,
+            cx,
+        );
+        self.mount = mount;
+        shown
     }
 }
