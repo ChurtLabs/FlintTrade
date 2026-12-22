@@ -28,7 +28,7 @@ the [Assistant](#assistant) and [Train](#train) sections list.
 
 ## Connection
 
-The Connection tab has two boxes, three buttons and a few lines.
+The Connection tab has two boxes, four buttons and a few lines.
 
 - **Unsloth Studio's address.** Filled with the address saved last time, or
   `http://127.0.0.1:8888` (Unsloth Studio's own default port) the first time.
@@ -36,9 +36,16 @@ The Connection tab has two boxes, three buttons and a few lines.
   it here. The box is emptied as soon as **Connect** is pressed.
 - **Connect** checks the address first, on this computer, and sends nothing
   if it is refused. Then it asks `GET /api/liveness`, with no key, whether
-  the server is Unsloth Studio, and only then `GET /api/inference/status` with the
-  key, a cheap read, to see whether Unsloth Studio takes it. Each request is sent
-  once.
+  the server is Unsloth Studio, and only then `GET /api/system` with the key.
+  That route needs a key with full access: Unsloth Studio refuses a wrong,
+  revoked or expired key there with 401 and an inference-only key with 403,
+  so the tab can say which. `GET /api/health` is never the key's check,
+  because it takes a wrong key without a word and only answers less. The
+  same answer is the reading of the computer, and `GET /api/health` with the
+  key then gives Unsloth Studio's release and whether it is ready. Each
+  request is sent once.
+- **Read again** reads `/api/system` and `/api/health` anew, while
+  connected. A key Unsloth Studio now refuses is dropped.
 - **Disconnect** drops the key from memory. The Assistant and Train tabs
   then say the desk is not connected.
 - **Open Unsloth Studio in browser** opens Unsloth Studio's own interface at the address,
@@ -46,12 +53,47 @@ The Connection tab has two boxes, three buttons and a few lines.
 
 The status line says one of: **Not connected**, **Connecting**,
 **Connected**, **Address refused** with the reason, **Key refused** (the key
-was missing, not an Unsloth Studio key, or Unsloth Studio did not accept it) or **Unsloth Studio not
+was missing, not an Unsloth Studio key, the example's placeholder key, inference
+only, or Unsloth Studio did not accept it) or **Unsloth Studio not
 reachable** (nothing answered, something answered that is not Unsloth Studio, the
 encrypted connection failed, or Unsloth Studio answered with an error). Under it the
 tab shows the address and whether it is encrypted, whether the desk holds a
-key, and the Unsloth Studio release the desk was written for (2026.10.2 with its
-short commit).
+key, and the Unsloth Studio release the desk was written for (2026.12.14 with its
+short commit, the commit of Studio release v0.1.940-beta).
+
+While connected, it also shows what it read:
+
+- **Unsloth Studio**: the release Studio reports (`v0.1.940-beta (2026.12.14)`),
+  marked as the one the desk was written for, another release, or a build
+  from Unsloth's source. Another release still connects; the line says that
+  it may answer differently. Studio can say whether a newer release exists,
+  but nothing in Studio installs one: update it with its own installer.
+- **Health**: ready, not ready, ready for chat but unable to train here
+  with Studio's reason (`no_gpu`, ...), or still detecting the graphics card,
+  when whether it can train is not known yet.
+- **Computer**: the system, its cores and how busy, with memory and disk
+  free.
+- **Graphics card**, one line for each card Studio can use: its memory in
+  use of the total, how busy and how warm. A figure Studio could not read
+  says unknown, never zero.
+
+### What the client covers
+
+`crates/studio/routes.json` lists every route of Unsloth Studio's backend at
+the pinned commit (944), from its source. Each route is built by the client
+(42 so far), or has a reason: it needs Unsloth's own window (113 routes
+refuse keys), Unsloth's desktop app only, AMD NPU only, the user's password,
+it signs the user out of Studio everywhere, its proof can be checked only
+with Studio's own files, it is Unsloth's MCP server, or it is the same route
+with a trailing slash. The rest (760) are planned for the coverage PRs that
+follow. A test fails when a route has neither, or when the client builds a
+route the list does not hold.
+
+Unsloth Studio answers errors in three bodies, by path: FastAPI's `detail`
+outside `/v1` and on `/v1/systemone`, OpenAI's `error` envelope on the other
+`/v1` paths, and Anthropic's on `/v1/messages`. The client reads all three
+as one (`flinttrade_studio::error`), with the `X-Unsloth-Problem` and
+`Retry-After` headers.
 
 ### Which addresses are taken
 
@@ -89,11 +131,19 @@ by this step. The address is saved with the desk's other settings
 (`studio_url` in `desk-settings.json`); an address that would be refused is not
 kept.
 
-FlintTrade gives the one key two roles of its own, since Unsloth Studio's keys carry
-no scope at the pinned commit: the Assistant's role reaches health, models,
-chat and inference status only, and the engine's role also loading,
-unloading and training. The Assistant's code path cannot build a loading or
-training request.
+The key typed here must have full access. Unsloth Studio has two kinds of key,
+full and inference only; an inference-only key is refused at Connect with
+its own reason. FlintTrade also gives the one key two roles of its own: the
+Assistant's role reaches health, models, chat and inference status only, and
+the engine's role also loading, unloading, training and the readings of the
+computer. The Assistant's code path cannot build a loading or training
+request. The order path uses neither: it holds a separate inference-only
+key, `FlintTrade orders`, that FlintTrade makes with the full key (see
+[Decision model](#decision-model)), checked on `GET /version`, which such a
+key reaches. The client can list, rename, narrow and revoke keys and revokes
+only FlintTrade's own stale `FlintTrade orders` keys, never one the user made;
+it never widens a key to full access. The desk does not send those changes
+yet.
 
 ## What it never does
 
@@ -165,8 +215,8 @@ stays in the React terminal until a later step or phase.
 The Train tab fine-tunes a model, or a decision model, in the Unsloth Studio the desk
 is connected to. It drives Unsloth Studio only: the Laya sidecar the desk already uses is not
 touched, and a trained model is not put to use by this step. Every request goes
-with the engine's role of the key, FlintTrade's own guard, since Unsloth Studio has
-no scopes at the pinned commit.
+with the engine's role of the key, FlintTrade's own guard, on top of the full
+access the key needs in Unsloth Studio.
 
 - **The form.** A base model (a Hugging Face id or a folder Unsloth Studio can read),
   a dataset file (the full path of a `.parquet`, `.jsonl`, `.json` or `.csv`
@@ -288,9 +338,10 @@ none for Laya on PyTorch. In Practice, Unsloth Studio itself refuses a note
 longer than the window (422), which refuses that order only.
 
 The client (`crates/studio/src/decision.rs`) was written from Unsloth's
-source at `bb96b826` (2026.12.14), which is newer than the client's pin, and
-its fixtures by hand from that source; it has not been run against a live
-Unsloth Studio. The order path will use its own key: one Unsloth Studio
+source at `bb96b826` and checked against the pin (v0.1.940-beta, 2026.12.14),
+where its files are the same; its fixtures are written by hand from that
+source, and every refusal is `{"detail": {"error_type", "message"}}`. It has
+not been run against a live Unsloth Studio. The order path will use its own key: one Unsloth Studio
 itself made inference-only (`POST /api/auth/api-keys` with `access:
 "inference"`), minted with the user's full key and the only key the Decision
 API route takes, so it can never load a model, train or change a setting.
