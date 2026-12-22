@@ -38,6 +38,10 @@
 //! - [`training`]: the Studio window's Train tab: the training form and its
 //!   checks against Studio's limits, the run's progress and loss, the GPU
 //!   and the past runs. Training only makes a model.
+//! - [`decision_model`]: the Studio window's Decision model tab: the
+//!   models Unsloth Studio's Decision API serves, with size, fit on an 8 GB
+//!   card, device, licence and GPU state, and what the one in use means for
+//!   new orders and Live.
 //!
 //! Like the core, this crate does no input or output and builds for
 //! WebAssembly, because the web client runs it in the browser.
@@ -46,6 +50,7 @@ pub mod assistant;
 pub mod automation;
 pub mod brokers;
 pub mod data;
+pub mod decision_model;
 pub mod en_in;
 pub mod engine;
 pub mod evaluation;

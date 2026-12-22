@@ -17,6 +17,13 @@
 //!   file from this computer, with Start, Stop, the run's progress and
 //!   loss, the GPU and the last runs (sent with the engine key). It drives
 //!   Studio only; the Laya sidecar is untouched.
+//! - Decision model: the models Studio's Decision API can serve, the
+//!   user's own fine-tunes included, each with its size, its fit on an 8 GB
+//!   graphics card, where it runs (and whether training or chat holds the
+//!   GPU now) and its licence, with Use this model, which changes the model
+//!   in Studio outside market hours only ([`crate::studio::decision`]).
+//!   Non-commercial models show their licence and are never chosen for the
+//!   user. It changes Studio's settings only; it places no order.
 //!
 //! The window only shows [`crate::studio::StudioRunner`], the Assistant's
 //! [`crate::studio::chat::Conversation`] and [`crate::studio::train::Training`]
@@ -42,9 +49,11 @@ use flinttrade_screens::tracking::{
 };
 use flinttrade_studio::address::SUGGESTED;
 use flinttrade_view::assistant::{self as chat_model, ModelRow};
+use flinttrade_view::decision_model::{self as picker, PickerRow};
 use flinttrade_view::studio::{self as model, StudioStatus};
 use flinttrade_view::training::Method;
 use flinttrade_view::words::assistant as aw;
+use flinttrade_view::words::decision_model as dw;
 use flinttrade_view::words::studio as w;
 use flinttrade_view::words::training as tw;
 use gpui_kit::*;
@@ -57,7 +66,7 @@ use crate::{
     screen_host::{self, Mount, ScreenPanel},
     settings::Prefs,
     shortcuts::{CloseStudio, STUDIO_CONTEXT},
-    studio::StudioRunner,
+    studio::{StudioRunner, decision::Activity},
     train_view::{self, TrainForm},
 };
 
@@ -73,16 +82,24 @@ pub enum Tab {
     Assistant,
     /// Fine-tuning a model.
     Train,
+    /// Which model admits new orders.
+    DecisionModel,
 }
 
 impl Tab {
-    const ALL: [Self; 3] = [Self::Connection, Self::Assistant, Self::Train];
+    const ALL: [Self; 4] = [
+        Self::Connection,
+        Self::Assistant,
+        Self::Train,
+        Self::DecisionModel,
+    ];
 
     const fn name(self) -> &'static str {
         match self {
             Self::Connection => w::CONNECTION_TAB,
             Self::Assistant => aw::TAB,
             Self::Train => tw::TAB,
+            Self::DecisionModel => dw::TAB,
         }
     }
 }
@@ -99,6 +116,8 @@ mod press {
     pub const CHOOSE: &str = "assistant-choose:";
     pub const LOAD: &str = "assistant-load:";
     pub const UNLOAD: &str = "assistant-unload:";
+    pub const DECISION_REFRESH: &str = "decision-refresh";
+    pub const DECISION_USE: &str = "decision-use:";
 }
 
 /// The Studio window's root view.
@@ -131,7 +150,9 @@ impl StudioView {
         let appearance = desk.read(cx).appearance.clone();
         let assistant = desk.read(cx).assistant.clone();
         let training = desk.read(cx).training.clone();
+        let decision_models = desk.read(cx).decision_models.clone();
         let subs = vec![
+            cx.observe(&decision_models, |_, _, cx| cx.notify()),
             cx.observe(&studio, |_, _, cx| cx.notify()),
             cx.observe(&appearance, |_, _, cx| cx.notify()),
             cx.observe(&assistant, |_, _, cx| cx.notify()),
@@ -166,6 +187,10 @@ impl StudioView {
         self.tab = tab;
         if tab == Tab::Train {
             self.train.training.update(cx, |t, cx| t.refresh(cx));
+        }
+        if tab == Tab::DecisionModel {
+            let models = self.desk.read(cx).decision_models.clone();
+            models.update(cx, |m, cx| m.refresh(cx));
         }
         cx.notify();
     }
@@ -253,6 +278,21 @@ impl StudioView {
                 );
             }
             Tab::Train => self.train.draw(&mut b, cx),
+            Tab::DecisionModel => {
+                let models = self.desk.read(cx).decision_models.read(cx);
+                let list = models.models();
+                let state = models.state(cx);
+                decision_models(
+                    &mut b,
+                    &picker::picker_rows(&list, &state),
+                    &picker::picker_lines(&list, &state),
+                    &DecisionNotes {
+                        refresh: models.reachable(),
+                        busy: models.activity(),
+                        problem: models.problem(),
+                    },
+                );
+            }
         }
         b.finish()
     }
@@ -372,6 +412,86 @@ fn models(b: &mut Builder, rows: &[ModelRow], refresh: bool) {
     b.quiet("models-detail", aw::MODELS_DETAIL);
 }
 
+/// What the Decision model tab says beside the list.
+struct DecisionNotes {
+    refresh: bool,
+    busy: Activity,
+    problem: Option<String>,
+}
+
+/// The Decision model tab: what the model in use means, the list with Use
+/// this model on each model that may be chosen now, and why a change was
+/// refused.
+fn decision_models(
+    b: &mut Builder,
+    rows: &[PickerRow],
+    lines: &[flinttrade_view::system::Line],
+    notes: &DecisionNotes,
+) {
+    b.quiet("decision-about", dw::ABOUT)
+        .quiet("decision-closing", dw::CLOSING_NOTE)
+        .line_list("decision-lines", lines);
+    if let Some(problem) = &notes.problem {
+        b.warning("decision-problem", problem.clone());
+    }
+    b.heading("decision-models", dw::MODELS, None).controls(
+        "decision-refresh",
+        vec![button(
+            press::DECISION_REFRESH,
+            dw::REFRESH,
+            Look::Outline,
+            !notes.refresh || notes.busy != Activity::Idle,
+        )],
+    );
+    match notes.busy {
+        Activity::Reading => {
+            b.quiet("decision-busy", dw::READING);
+        }
+        Activity::Switching => {
+            b.quiet("decision-busy", dw::SWITCHING);
+        }
+        Activity::Idle => {}
+    }
+    if rows.is_empty() {
+        b.quiet("decision-none", dw::NO_MODELS);
+        return;
+    }
+    let toned =
+        |(text, tone): (&str, flinttrade_view::system::Tone)| Cell::toned(text, state_tone(tone));
+    b.table(
+        "decision-rows",
+        Table {
+            columns: vec![
+                column("", 230.0, true),
+                column("", 80.0, false),
+                column("", 150.0, false),
+                column("", 170.0, false),
+                column("", 150.0, false),
+                column("", 110.0, false),
+                column("", 120.0, false),
+            ],
+            rows: rows
+                .iter()
+                .map(|row| {
+                    vec![
+                        noted(row.title.clone(), row.detail.clone(), Tone::Plain),
+                        Cell::toned(row.size.clone(), Tone::Muted),
+                        toned(row.fit),
+                        toned(row.device),
+                        Cell::toned(row.licence.0.clone(), state_tone(row.licence.1)),
+                        toned(row.state),
+                        if row.can_use {
+                            Cell::press(dw::USE, format!("{}{}", press::DECISION_USE, row.name))
+                        } else {
+                            Cell::toned(if row.chosen { dw::IN_USE } else { dw::USE }, Tone::Muted)
+                        },
+                    ]
+                })
+                .collect(),
+        },
+    );
+}
+
 impl ScreenPanel for StudioView {
     fn screen(&self, cx: &App) -> Screen {
         Screen::Page(Box::new(self.page(cx)))
@@ -419,6 +539,9 @@ impl StudioView {
             conversation.update(cx, |c, cx| c.load(model, cx));
         } else if let Some(model) = id.strip_prefix(press::UNLOAD) {
             conversation.update(cx, |c, cx| c.unload(model, cx));
+        } else if let Some(model) = id.strip_prefix(press::DECISION_USE) {
+            let models = self.desk.read(cx).decision_models.clone();
+            models.update(cx, |m, cx| m.use_model(model, cx));
         } else if let Some(i) = id.strip_prefix(train_view::press::METHOD) {
             let edit = flinttrade_view::training::buttons(&training.read(cx).status()).edit;
             if let Some(&m) = i.parse::<usize>().ok().and_then(|i| Method::ALL.get(i))
@@ -435,6 +558,10 @@ impl StudioView {
                 press::DISCONNECT => self.studio(cx).update(cx, |s, cx| s.disconnect(cx)),
                 press::OPEN => self.open_in_browser(cx),
                 press::MODELS_REFRESH => conversation.update(cx, |c, cx| c.refresh(cx)),
+                press::DECISION_REFRESH => {
+                    let models = self.desk.read(cx).decision_models.clone();
+                    models.update(cx, |m, cx| m.refresh(cx));
+                }
                 train_view::press::DECISION if live.edit => {
                     self.train.set_decision(!self.train.decision);
                     cx.notify();
@@ -500,7 +627,7 @@ mod tests {
     #[::core::prelude::v1::test]
     fn the_window_has_the_connection_assistant_and_train_tabs() {
         let names: Vec<&str> = Tab::ALL.iter().map(|t| t.name()).collect();
-        assert_eq!(names, [w::CONNECTION_TAB, aw::TAB, tw::TAB]);
+        assert_eq!(names, [w::CONNECTION_TAB, aw::TAB, tw::TAB, dw::TAB]);
     }
 
     #[::core::prelude::v1::test]
@@ -569,6 +696,56 @@ mod tests {
     }
 
     #[::core::prelude::v1::test]
+    fn the_decision_tab_shows_licences_and_offers_use_only_when_live() {
+        use flinttrade_view::decision_model::{PickerModel, PickerState};
+        let models = vec![
+            PickerModel {
+                name: "laya-english".to_owned(),
+                download_bytes: Some(846_000_000),
+                available: true,
+                ..PickerModel::default()
+            },
+            PickerModel {
+                name: "openjev".to_owned(),
+                download_bytes: Some(28_000_000_000),
+                available: true,
+                ..PickerModel::default()
+            },
+        ];
+        let state = PickerState {
+            connected: true,
+            enabled: true,
+            configured: Some("laya-english".to_owned()),
+            loaded: Some("laya-english".to_owned()),
+            gpu_available: true,
+            ..PickerState::default()
+        };
+        let mut b = Builder::window();
+        decision_models(
+            &mut b,
+            &picker::picker_rows(&models, &state),
+            &picker::picker_lines(&models, &state),
+            &DecisionNotes {
+                refresh: true,
+                busy: Activity::Idle,
+                problem: Some(dw::SWITCH_MARKET_HOURS.to_owned()),
+            },
+        );
+        let page = b.finish();
+        let Some(Block::Table { table }) = find(&page, "decision-rows") else {
+            panic!("the models");
+        };
+        // The model in use has no Use button; the other one has.
+        assert_eq!(table.rows[0][6].press, None);
+        assert_eq!(
+            table.rows[1][6].press.as_deref(),
+            Some("decision-use:openjev")
+        );
+        assert!(table.rows[1][4].text.contains("CC BY-NC 4.0"));
+        assert!(find(&page, "decision-problem").is_some());
+    }
+
+    #[::core::prelude::v1::test]
     fn the_studio_code_reaches_no_engine_route() {
         // The Studio window and runner talk to Studio only: never the
         // engine's client, so they cannot place an order.
@@ -580,6 +757,7 @@ mod tests {
             include_str!("../../core/src/studio/stream.rs"),
             include_str!("studio/chat.rs"),
             include_str!("studio/train.rs"),
+            include_str!("studio/decision.rs"),
             include_str!("train_view.rs"),
             include_str!("panels/assistant.rs"),
         ] {

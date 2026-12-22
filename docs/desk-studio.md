@@ -17,7 +17,8 @@ make keys. Those parts and their tests were removed.
 
 A window of its own, like the Journal and Automation, opened from the View
 menu, the profile menu or Ctrl+Shift+U (Cmd+Shift+U on a Mac); Escape closes
-it. It has three tabs, **Connection**, **Assistant** and **Train**. The
+it. It has four tabs, **Connection**, **Assistant**, **Train** and
+**Decision model**. The
 Datasets tab comes in a later step of Phase 8. Evaluation is a window of its
 own, not an Unsloth Studio tab, because it reads the engine and the Unsloth Studio window
 reaches no engine route; see [Evaluation](#evaluation). Settings is
@@ -234,6 +235,65 @@ panel is frozen by a comment in its source: fixes only.
 | Training job evidence reads | Later | Stays in React | Moves with evaluation |
 | Delete training data (never enabled) | Cut | Not rebuilt | Unsloth Studio has no deletion route at the pin |
 | Continued pretraining | Later | Not offered yet | Unsloth Studio takes it, but not for decision models; a later step |
+
+## Decision model
+
+The decision model reads each new order's note and answers typed questions
+about it through Unsloth Studio's Decision API (`POST /v1/systemone`). By the
+22 December 2026 decision ("Yes, use the API") FlintTrade builds it around
+"the decision model", not Laya: any model the API serves can be chosen,
+including the user's own fine-tuned ones, which Unsloth Studio lists beside
+its catalogue (`GET /api/settings/systemone`, `models[]`). Laya is only the
+starting choice: the Laya folder FlintTrade hashed itself when Unsloth Studio
+lists it, then Laya English, then Laya Multilingual. The note limit, the
+device and the pin belong to the chosen model.
+
+The **Decision model** tab lists every model with its size, whether it fits
+an 8 GB graphics card, where it would run (Laya on the processor, any other
+model on the graphics card when there is one) and whether a training run or
+a chat model holds the graphics card now, its licence and its state. The two
+models Unsloth's catalogue marks non-commercial, `bespoke-nimble-9b-v3` and
+`openjev` (CC BY-NC 4.0), show their licence and are never chosen for the
+user. **Use this model** changes the model in Unsloth Studio with the engine
+key (`PUT /api/settings/systemone`, only the values that differ, guarded by
+`expected_enabled` and `expected_model` so a change made meanwhile in Unsloth
+Studio is refused, not overwritten). It is offered only outside market hours
+(NSE, BSE, NFO and BFO sessions, square-off included, and the half hour
+before one opens), because any change unloads the model and needs the Live
+qualification again. The desk never changes the model by itself.
+
+The rules are `flinttrade_core::safety::decision_model`, as pure functions;
+they only make the order path stricter, and nothing calls them from the
+order path yet (the Python engine and its Laya sidecar are unchanged):
+
+- Exits, reduce-only orders, the square-off and the kill switch never ask
+  the decision model.
+- A new order, in Practice as in Live, is refused with a code per cause
+  when Unsloth Studio is down, the Decision API is off, the key is refused,
+  the model is not ready, loading, another model, on a busy graphics card or
+  failed, when its files do not match the pinned digest, and when its note
+  is longer than the chosen model's window (this order only; the model
+  stays up).
+- Live is closed on a model whose files FlintTrade could not hash itself,
+  on a model whose window is not known, and without a Live qualification
+  for exactly that model, digest, device, runtime, Unsloth Studio release
+  and policy version.
+- Each answer must name the pinned model exactly.
+
+What the API does not give, so Live stays closed: no route or answer carries
+the model file's revision or digest, so only a folder FlintTrade hashed and
+handed to Unsloth Studio on the same computer can ever be checked; and the
+settings carry a context window only for a model on llama.cpp (`native_ctx`),
+none for Laya on PyTorch. In Practice, Unsloth Studio itself refuses a note
+longer than the window (422), which refuses that order only.
+
+The client (`crates/studio/src/decision.rs`) was written from Unsloth's
+source at `bb96b826` (2026.12.14), which is newer than the client's pin, and
+its fixtures by hand from that source; it has not been run against a live
+Unsloth Studio. The order path will use its own key: one Unsloth Studio
+itself made inference-only (`POST /api/auth/api-keys` with `access:
+"inference"`), minted with the user's full key and the only key the Decision
+API route takes, so it can never load a model, train or change a setting.
 
 ## Evaluation
 

@@ -3946,6 +3946,143 @@ pub mod assistant {
     }
 }
 
+/// The Studio window's Decision model tab: which model admits new orders
+/// through Unsloth Studio's Decision API.
+pub mod decision_model {
+    /// The Studio window's tab.
+    pub const TAB: &str = "Decision model";
+    /// Under the tab's title.
+    pub const ABOUT: &str = "The decision model reads each new order's note and answers \
+        a few questions about it before the order goes on. Any model Unsloth Studio's \
+        Decision API serves can be the decision model, your own fine-tuned ones included. \
+        Laya is the starting choice.";
+    /// What it never touches.
+    pub const CLOSING_NOTE: &str = "Closing a position, reduce-only orders, the square-off \
+        and the kill switch never wait for the decision model.";
+
+    // The list.
+    /// The list's heading.
+    pub const MODELS: &str = "Models";
+    /// Asks Studio for its list again.
+    pub const REFRESH: &str = "Refresh list";
+    /// Makes a model the decision model.
+    pub const USE: &str = "Use this model";
+    /// The model in use.
+    pub const IN_USE: &str = "In use";
+    /// Loaded and in use.
+    pub const LOADED: &str = "Loaded";
+    /// Configured but not in memory.
+    pub const NOT_LOADED: &str = "Loads on the first decision";
+    /// Being loaded.
+    pub const LOADING: &str = "Loading";
+    /// Studio cannot run it here.
+    pub const UNAVAILABLE: &str = "Cannot run here";
+    /// Can be chosen.
+    pub const AVAILABLE: &str = "Available";
+    /// No models listed.
+    pub const NO_MODELS: &str = "Unsloth Studio listed no decision models. Press Refresh list, \
+        or check its Decision API settings.";
+    /// Asking Studio.
+    pub const READING: &str = "Asking Unsloth Studio for its decision models";
+    /// Changing the model.
+    pub const SWITCHING: &str = "Changing the decision model in Unsloth Studio";
+    /// One of the user's own fine-tunes.
+    pub const OWN_MODEL: &str = "Your fine-tuned model";
+
+    // Size and fit.
+    /// The size is not known.
+    pub const SIZE_UNKNOWN: &str = "Size not given";
+    /// Fits an 8 GB graphics card.
+    pub const FITS: &str = "Fits an 8 GB graphics card";
+    /// Fits with a smaller context.
+    pub const TIGHT: &str = "Tight on an 8 GB graphics card: lower its context first";
+    /// Does not fit.
+    pub const TOO_BIG: &str = "Too big for an 8 GB graphics card";
+    /// Needs a Mac.
+    pub const APPLE_ONLY: &str = "Needs Apple Silicon";
+    /// No size known.
+    pub const FIT_UNKNOWN: &str = "Fit on an 8 GB graphics card not known";
+
+    // Where it runs.
+    /// On the processor.
+    pub const ON_CPU: &str = "Runs on the processor: training and chat never push it out";
+    /// On the GPU, free.
+    pub const ON_GPU: &str = "Runs on the graphics card";
+    /// On the GPU, blocked by training.
+    pub const GPU_TRAINING: &str = "Blocked now: a training run is using the graphics card, so \
+        decisions wait and new orders are refused until it ends";
+    /// On the GPU, beside chat.
+    pub const GPU_CHAT: &str = "Shares the graphics card with chat, which can push it out";
+
+    // Licence.
+    /// A licence the catalog does not mark.
+    pub const LICENCE_NOT_MARKED: &str = "Licence: see the model's own card";
+    /// Never a default.
+    pub const NOT_DEFAULT: &str = "Never chosen for you";
+
+    // The lines about the model in use.
+    /// The model in use.
+    pub const CHOSEN: &str = "Decision model";
+    /// No model chosen.
+    pub const NONE_CHOSEN: &str = "None chosen";
+    /// The starting choice, when none is chosen.
+    pub const STARTING: &str = "Starting choice";
+    /// The Decision API is off.
+    pub const API_OFF: &str = "The Decision API is off in Unsloth Studio. New orders are \
+        refused until a model is chosen here.";
+    /// The note limit.
+    pub const NOTE_LIMIT: &str = "Note limit";
+    /// The note limit is not given.
+    pub const NOTE_LIMIT_UNKNOWN: &str = "Not given by Unsloth Studio for this model. Unsloth \
+        Studio refuses a note that is too long, and Live stays closed on this model.";
+    /// Live.
+    pub const LIVE: &str = "Live";
+    /// Live is closed on a model whose files cannot be checked.
+    pub const LIVE_UNVERIFIED: &str = "Closed on this model: Unsloth Studio does not say which \
+        files it loaded, so the desk cannot check them against the pinned digest. Practice \
+        works.";
+    /// After a change.
+    pub const REQUALIFY: &str = "A changed model must pass the Live qualification again before \
+        Live takes it.";
+
+    // Why a change was refused.
+    /// Market hours.
+    pub const SWITCH_MARKET_HOURS: &str = "The decision model cannot be changed during market \
+        hours, or in the half hour before they start. Change it after the close.";
+    /// Studio cannot run it.
+    pub const SWITCH_UNAVAILABLE: &str = "Unsloth Studio cannot run that model on this computer.";
+    /// Changed meanwhile in Studio.
+    pub const SWITCH_CHANGED: &str = "The Decision API's settings were changed in Unsloth Studio \
+        meanwhile. The list has been read again; choose again.";
+    /// The key cannot change settings.
+    pub const SWITCH_NOT_OWNER: &str = "Unsloth Studio refused the change: the key must belong \
+        to the installation's owner.";
+
+    /// `0.85 GB`.
+    #[must_use]
+    pub fn size_gb(gb: &str) -> String {
+        format!("{gb} GB")
+    }
+
+    /// `Non-commercial licence (CC BY-NC 4.0)`.
+    #[must_use]
+    pub fn non_commercial(licence: &str) -> String {
+        format!("Non-commercial licence ({licence}). Never chosen for you.")
+    }
+
+    /// `About 1,056 characters (a 512-token window)`.
+    #[must_use]
+    pub fn note_limit(chars: &str, window: &str) -> String {
+        format!("About {chars} characters (a {window}-token window)")
+    }
+
+    /// `Laya English loaded on the processor`.
+    #[must_use]
+    pub fn chosen(model: &str, state: &str) -> String {
+        format!("{model}: {state}")
+    }
+}
+
 /// The Studio window's Train tab: fine-tuning a model, or a decision model,
 /// in the Unsloth Studio the desk is connected to.
 pub mod training {

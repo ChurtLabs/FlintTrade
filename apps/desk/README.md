@@ -468,8 +468,8 @@ that uses AI are cut.
 ## Unsloth Studio
 
 A window of its own, opened from the View menu, the profile menu or
-Ctrl+Shift+U (Cmd+Shift+U on a Mac); Escape closes it. It has three tabs:
-**Connection**, **Assistant** and **Train**.
+Ctrl+Shift+U (Cmd+Shift+U on a Mac); Escape closes it. It has four tabs:
+**Connection**, **Assistant**, **Train** and **Decision model**.
 
 Install and run Unsloth Studio with Unsloth Studio's own installer, and make an API
 key in Unsloth Studio's own settings. Then, in the **Connection** tab:
@@ -495,6 +495,14 @@ opens the vault; until then, paste it again after each start. The address is
 saved with the desk's settings. The desk does not install, start, stop or
 watch Unsloth Studio, places no order and never talks to the engine from this
 window. [Desk Unsloth Studio](../../docs/desk-studio.md) has the details.
+
+The **Decision model** tab lists the models Unsloth Studio's Decision API can
+serve, your own fine-tunes included, with size, fit on an 8 GB graphics card,
+where each runs and whether training or chat holds the graphics card now,
+and its licence; non-commercial models are never chosen for you. **Use this
+model** changes the model in Unsloth Studio, outside market hours only; a
+changed model needs the Live qualification again.
+[Desk Unsloth Studio](../../docs/desk-studio.md#decision-model) has the rules.
 
 ## Practice
 
