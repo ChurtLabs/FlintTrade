@@ -394,3 +394,25 @@ fn the_mis_square_off_prices_every_open_mis_position_from_its_latest_tick() {
     assert_eq!(next.closed.len(), 1);
     assert!(next.needs_price.is_empty());
 }
+
+#[test]
+fn the_decision_model_cannot_raise_a_quantity() {
+    let (engine, world) = engine();
+    engine.on_tick("NSE", "RELIANCE", d("2500"), open_market());
+    world.with(|w| {
+        w.decision = Some(Verdict {
+            allow: true,
+            reason: "room for more".to_owned(),
+            max_quantity: Some(50),
+            applied_quantity: 50,
+        });
+    });
+    let answer = engine.handle(&post(PLACE, Some(&practice_token()), &market("BUY", 2)));
+    assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+    let id = order_id(&answer);
+    assert_eq!(
+        engine.with_state(|state| state.practice.book.order(id).expect("order").quantity),
+        2,
+        "the requested quantity, never the model's"
+    );
+}
