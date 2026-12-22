@@ -10,7 +10,9 @@ use flinttrade_core::safety::daily::{self, State, StoredState};
 use flinttrade_core::safety::intraday::IntradayBlockList;
 use flinttrade_core::safety::kill::KillSwitch;
 use flinttrade_core::safety::mtm::{self, MtmLatches};
-use flinttrade_core::safety::overtrading::{OvertradingGuard, OvertradingRefusal};
+use flinttrade_core::safety::overtrading::{
+    OvertradingGuard, OvertradingGuards, OvertradingRefusal,
+};
 use flinttrade_core::safety::rate::{OrderRateLimiter, cap_order_rate, order_venue};
 use flinttrade_core::safety::{
     self, Layer, MarketContext, OrderCheckInputs, OrderFields, PositionFields, SafetyConfig,
@@ -574,6 +576,223 @@ fn overtrading_runs_after_the_five_layers_on_new_entries_only() {
     );
 }
 
+#[test]
+fn overtrading_keeps_one_guard_per_account_selector() {
+    let config = SafetyConfig::default();
+    let kill = KillSwitch::new();
+    let account = Account::default();
+    let mut guards = OvertradingGuards::default();
+
+    let first = safety::check_account_entry(
+        &config,
+        &kill,
+        &buy("10", "2500"),
+        &account.inputs(),
+        &mut guards,
+        "upstox:A1",
+    )
+    .unwrap();
+    assert!(first.passed());
+    // The same account is in its cooldown ...
+    let again = safety::check_account_entry(
+        &config,
+        &kill,
+        &buy("10", "2500"),
+        &account.inputs(),
+        &mut guards,
+        "upstox:A1",
+    )
+    .unwrap();
+    assert_eq!(
+        again.overtrading.map(OvertradingRefusal::code),
+        Some("overtrading_cooldown")
+    );
+    // ... another account is not.
+    let other = safety::check_account_entry(
+        &config,
+        &kill,
+        &buy("10", "2500"),
+        &account.inputs(),
+        &mut guards,
+        "upstox:A2",
+    )
+    .unwrap();
+    assert!(other.passed());
+
+    // A loss streak on one account pauses that account only.
+    for _ in 0..3 {
+        guards.record_trade_result("upstox:A2", d("-1"), open_market());
+    }
+    assert!(guards.get("upstox:A2").unwrap().is_paused(open_market()));
+    assert!(!guards.get("upstox:A1").unwrap().is_paused(open_market()));
+
+    // A selector that is not one canonical account has no guard: the entry
+    // is refused and nothing is sent.
+    for selector in ["", "upstox", " upstox:A1", "upstox: A1", ":A1"] {
+        let refused = safety::check_account_entry(
+            &config,
+            &kill,
+            &buy("10", "2500"),
+            &account.inputs(),
+            &mut guards,
+            selector,
+        )
+        .unwrap();
+        assert_eq!(
+            refused.overtrading.map(OvertradingRefusal::code),
+            Some("overtrading_unavailable"),
+            "{selector:?}"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Overtrading in Practice
+// ---------------------------------------------------------------------------
+
+#[test]
+fn practice_runs_the_same_guard_one_per_book_on_entries_only() {
+    use flinttrade_core::codes::{Product, Side};
+    use flinttrade_core::practice::{EntryRefusal, PlaceRequest, PracticeBook, PracticeConfig};
+
+    let now = open_market();
+    let mut book = PracticeBook::new(PracticeConfig::default()).unwrap();
+    let mut other = PracticeBook::new(PracticeConfig::default()).unwrap();
+    let entry = PlaceRequest::market("RELIANCE", "NSE", Side::Buy, 10, d("2500"));
+
+    book.place_entry(&entry, now).unwrap();
+    // The same book refuses the next entry in its cooldown, with the code.
+    let refused = book.place_entry(&entry, now).unwrap_err();
+    assert_eq!(refused.code(), "overtrading_cooldown");
+    assert!(matches!(refused, EntryRefusal::Overtrading(_)));
+    assert_eq!(book.orders.len(), 1, "a refused entry is not placed");
+    // Another book has its own guard.
+    other.place_entry(&entry, now).unwrap();
+
+    // An exit is never checked, even in the cooldown and a pause.
+    for _ in 0..3 {
+        book.overtrading.record_trade_result(d("-1"), now);
+    }
+    let sell = PlaceRequest::market("RELIANCE", "NSE", Side::Sell, 4, d("2500"));
+    assert!(book.is_exit(&sell));
+    book.place_entry(&sell, now).unwrap();
+    let mut ticket = PlaceRequest::market("RELIANCE", "NSE", Side::Sell, 6, d("2500"));
+    ticket.exit_only = true;
+    assert!(book.is_exit(&ticket));
+
+    // An entry the book refuses stays counted: nothing is given back.
+    let mut fresh = PracticeBook::new(PracticeConfig::default()).unwrap();
+    let mut no_price = PlaceRequest::market("TCS", "NSE", Side::Buy, 1, Decimal::ZERO);
+    no_price.product = Product::Mis;
+    assert!(matches!(
+        fresh.place_entry(&no_price, now),
+        Err(EntryRefusal::Book(_))
+    ));
+    let priced = PlaceRequest::market("TCS", "NSE", Side::Buy, 1, d("3500"));
+    assert_eq!(
+        fresh.place_entry(&priced, now).unwrap_err().code(),
+        "overtrading_cooldown"
+    );
+}
+
+#[test]
+fn practice_exits_are_proved_by_the_book_and_a_flip_is_an_entry() {
+    use flinttrade_core::codes::{OrderType, Side};
+    use flinttrade_core::practice::{PlaceRequest, PracticeBook, PracticeConfig};
+
+    let now = open_market();
+    let mut book = PracticeBook::new(PracticeConfig::default()).unwrap();
+    book.place(
+        &PlaceRequest::market("RELIANCE", "NSE", Side::Buy, 10, d("2500")),
+        now,
+    )
+    .unwrap();
+    // Within the position: an exit.
+    let sell = |quantity| PlaceRequest::market("RELIANCE", "NSE", Side::Sell, quantity, d("2500"));
+    assert!(book.is_exit(&sell(10)));
+    // Past it: a flip through flat is an entry.
+    assert!(!book.is_exit(&sell(11)));
+    // A buy adds to the position: an entry.
+    assert!(!book.is_exit(&PlaceRequest::market(
+        "RELIANCE",
+        "NSE",
+        Side::Buy,
+        1,
+        d("2500")
+    )));
+    // Units already resting to close it are taken off first.
+    let mut resting = sell(6);
+    resting.order_type = OrderType::Limit;
+    resting.price = d("2600");
+    book.place(&resting, now).unwrap();
+    assert!(book.is_exit(&sell(4)));
+    assert!(!book.is_exit(&sell(5)));
+    // Another contract or product is not an exit.
+    assert!(!book.is_exit(&PlaceRequest::market(
+        "TCS",
+        "NSE",
+        Side::Sell,
+        1,
+        d("3500")
+    )));
+}
+
+#[test]
+fn practice_fills_that_close_quantity_feed_the_loss_streak() {
+    use flinttrade_core::codes::Side;
+    use flinttrade_core::practice::{PlaceRequest, PracticeBook, PracticeConfig};
+
+    let now = open_market();
+    let mut book = PracticeBook::new(PracticeConfig::default()).unwrap();
+    // Three losing round trips pause every symbol.
+    for (losses, symbol) in (0..).zip(["RELIANCE", "TCS", "INFY"]) {
+        book.place(
+            &PlaceRequest::market(symbol, "NSE", Side::Buy, 10, d("100")),
+            now,
+        )
+        .unwrap();
+        assert_eq!(
+            book.overtrading.consecutive_losses(),
+            losses,
+            "an opening fill feeds nothing"
+        );
+        book.place(
+            &PlaceRequest::market(symbol, "NSE", Side::Sell, 10, d("99")),
+            now,
+        )
+        .unwrap();
+    }
+    assert_eq!(book.overtrading.consecutive_losses(), 3);
+    assert!(book.overtrading.is_paused(now));
+    let refused = book
+        .admit_entry(
+            &PlaceRequest::market("SBIN", "NSE", Side::Buy, 1, d("800")),
+            now,
+        )
+        .unwrap_err();
+    assert_eq!(refused.code(), "overtrading_paused");
+
+    // A closing fill that does not lose ends the streak (the pause runs on).
+    book.place(
+        &PlaceRequest::market("SBIN", "NSE", Side::Buy, 10, d("100")),
+        now,
+    )
+    .unwrap();
+    book.place(
+        &PlaceRequest::market("SBIN", "NSE", Side::Sell, 5, d("100")),
+        now,
+    )
+    .unwrap();
+    assert_eq!(book.overtrading.consecutive_losses(), 0);
+    assert!(book.overtrading.is_paused(now));
+
+    // The square-off's closing fills feed it too.
+    let mut marks = std::collections::BTreeMap::new();
+    marks.insert("NSE:SBIN".to_owned(), d("90"));
+    book.square_off_all(&marks, now).unwrap();
+    assert_eq!(book.overtrading.consecutive_losses(), 1);
+}
+
 // ---------------------------------------------------------------------------
 // MTM circuit breaker and the intraday block list
 // ---------------------------------------------------------------------------
@@ -739,4 +958,94 @@ fn practice_squares_off_only_open_mis_positions_once_their_time_has_come() {
         "MCX",
         IstDateTime::new(date!(2026 - 12 - 21), config.square_off)
     ));
+}
+
+#[test]
+fn practice_square_off_needs_a_tick_no_older_than_120_seconds() {
+    use flinttrade_core::codes::{OrderType, Product, Side};
+    use flinttrade_core::practice::{
+        PlaceRequest, PracticeBook, PracticeConfig, PracticeStatus, SQUARE_OFF_MARK_MAX_AGE_SECONDS,
+    };
+    use std::collections::BTreeMap;
+
+    assert_eq!(SQUARE_OFF_MARK_MAX_AGE_SECONDS, 120);
+    let config = PracticeConfig::default();
+    let mut book = PracticeBook::new(config.clone()).unwrap();
+    let morning = open_market();
+    for symbol in ["RELIANCE", "TCS", "INFY"] {
+        book.place(
+            &PlaceRequest::market(symbol, "NSE", Side::Buy, 10, d("100")),
+            morning,
+        )
+        .unwrap();
+    }
+    let mut carried = PlaceRequest::market("SBIN", "NSE", Side::Buy, 5, d("800"));
+    carried.product = Product::Nrml;
+    book.place(&carried, morning).unwrap();
+    let mut resting = PlaceRequest::market("RELIANCE", "NSE", Side::Buy, 1, d("90"));
+    resting.order_type = OrderType::Limit;
+    let resting_id = book.place(&resting, morning).unwrap().order_id;
+
+    let due = IstDateTime::new(date!(2026 - 12 - 21), config.square_off);
+    let ago =
+        |seconds: i64| IstDateTime::from_offset(due.as_offset() - time::Duration::seconds(seconds));
+    let mut marks = BTreeMap::new();
+    // Fresh at exactly 120 seconds.
+    marks.insert("NSE:RELIANCE".to_owned(), (d("101"), ago(120)));
+    // Stale at 121 seconds.
+    marks.insert("NSE:TCS".to_owned(), (d("101"), ago(121)));
+    // INFY has no tick at all; SBIN is NRML and never touched.
+    marks.insert("NSE:SBIN".to_owned(), (d("801"), ago(1)));
+
+    // Before the time, nothing happens.
+    let early = book.square_off_intraday(&marks, |_, _| Some(true), morning);
+    assert!(early.closed.is_empty() && early.needs_price.is_empty());
+
+    let first = book.square_off_intraday(&marks, |_, _| Some(true), due);
+    assert_eq!(first.closed.len(), 1, "the fresh position closes");
+    assert_eq!(first.needs_price, ["NSE:INFY", "NSE:TCS"]);
+    assert_eq!(first.cancelled, [resting_id]);
+    let net = |book: &PracticeBook, symbol: &str, product| {
+        book.position(symbol, "NSE", product).unwrap().net_qty
+    };
+    assert_eq!(net(&book, "RELIANCE", Product::Mis), 0);
+    assert_eq!(
+        net(&book, "TCS", Product::Mis),
+        10,
+        "a stale tick leaves it open"
+    );
+    assert_eq!(net(&book, "INFY", Product::Mis), 10);
+    assert_eq!(net(&book, "SBIN", Product::Nrml), 5);
+    assert_eq!(
+        book.order(resting_id).unwrap().status,
+        PracticeStatus::Cancelled
+    );
+
+    // A tick from the future is not fresh either.
+    marks.insert(
+        "NSE:TCS".to_owned(),
+        (
+            d("101"),
+            IstDateTime::from_offset(due.as_offset() + time::Duration::seconds(5)),
+        ),
+    );
+    let ahead = book.square_off_intraday(&marks, |_, _| Some(true), due);
+    assert!(ahead.closed.is_empty());
+
+    // The next check tries again and closes what now has a fresh tick.
+    marks.insert("NSE:TCS".to_owned(), (d("101"), due));
+    let second = book.square_off_intraday(&marks, |_, _| Some(true), due);
+    assert_eq!(second.closed.len(), 1);
+    assert_eq!(second.needs_price, ["NSE:INFY"]);
+    assert_eq!(net(&book, "TCS", Product::Mis), 0);
+
+    // An exchange that is not trading today, or whose calendar cannot be
+    // read, is skipped and nothing closes.
+    marks.insert("NSE:INFY".to_owned(), (d("101"), due));
+    for answer in [Some(false), None] {
+        let skipped = book.square_off_intraday(&marks, |_, _| answer, due);
+        assert_eq!(skipped.skipped, ["NSE"]);
+        assert!(skipped.closed.is_empty());
+    }
+    assert_eq!(net(&book, "INFY", Product::Mis), 10);
 }

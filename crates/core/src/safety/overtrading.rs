@@ -21,6 +21,7 @@ use rust_decimal::Decimal;
 use time::{Date, Duration, Time};
 
 use crate::ist::IstDateTime;
+use crate::safety::mtm::canonical_selector;
 
 /// The guard's thresholds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,6 +71,10 @@ pub enum OvertradingRefusal {
         /// The daily limit.
         limit: i64,
     },
+    /// The guard could not be asked (its account selector is not one
+    /// canonical `adapter:account`), so the entry is refused and nothing is
+    /// sent.
+    Unavailable,
 }
 
 impl OvertradingRefusal {
@@ -80,6 +85,7 @@ impl OvertradingRefusal {
             Self::Paused { .. } => "overtrading_paused",
             Self::Cooldown { .. } => "overtrading_cooldown",
             Self::DailyLimit { .. } => "overtrading_daily_limit",
+            Self::Unavailable => "overtrading_unavailable",
         }
     }
 }
@@ -265,6 +271,85 @@ impl OvertradingGuard {
             held_hours: nanos / NANOS_PER_HOUR,
             limit_hours: limit,
         })
+    }
+}
+
+/// One overtrading guard per account selector (`adapter:account`), as the
+/// engine's `SafetySystem.overtrading_guard(selector)` keeps them: every
+/// account has its own cooldowns, counts and loss streak, all with one
+/// configuration. A guard is made the first time its account is asked.
+///
+/// The engine keyed any text; here only a canonical selector
+/// ([`canonical_selector`]) has a guard, and an entry for any other is
+/// refused with [`OvertradingRefusal::Unavailable`], so two spellings of one
+/// account can never split its counts.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OvertradingGuards {
+    config: OvertradingConfig,
+    guards: BTreeMap<String, OvertradingGuard>,
+}
+
+impl OvertradingGuards {
+    /// No guards yet; each new one takes `config`.
+    #[must_use]
+    pub fn new(config: OvertradingConfig) -> Self {
+        Self {
+            config,
+            guards: BTreeMap::new(),
+        }
+    }
+
+    /// The configuration every guard takes.
+    #[must_use]
+    pub const fn config(&self) -> &OvertradingConfig {
+        &self.config
+    }
+
+    /// The guard for `selector`, made on first use.
+    ///
+    /// # Errors
+    ///
+    /// [`OvertradingRefusal::Unavailable`] for a selector that is not one
+    /// canonical account.
+    pub fn guard(&mut self, selector: &str) -> Result<&mut OvertradingGuard, OvertradingRefusal> {
+        canonical_selector(selector).map_err(|_| OvertradingRefusal::Unavailable)?;
+        let config = self.config;
+        Ok(self
+            .guards
+            .entry(selector.to_owned())
+            .or_insert_with(|| OvertradingGuard::new(config)))
+    }
+
+    /// The guard for `selector` if it has been made.
+    #[must_use]
+    pub fn get(&self, selector: &str) -> Option<&OvertradingGuard> {
+        self.guards.get(selector)
+    }
+
+    /// Checks and counts one new entry for `symbol` on `selector`'s guard
+    /// ([`OvertradingGuard::admit`]).
+    ///
+    /// # Errors
+    ///
+    /// The guard's [`OvertradingRefusal`], or
+    /// [`OvertradingRefusal::Unavailable`] for a selector that is not one
+    /// canonical account.
+    pub fn admit(
+        &mut self,
+        selector: &str,
+        symbol: &str,
+        at: IstDateTime,
+    ) -> Result<(), OvertradingRefusal> {
+        self.guard(selector)?.admit(symbol, at)
+    }
+
+    /// Feeds one closed trade's realised P&L to `selector`'s loss streak.
+    /// A selector that is not canonical has no guard and is not fed; its
+    /// entries are refused anyway.
+    pub fn record_trade_result(&mut self, selector: &str, pnl: Decimal, at: IstDateTime) {
+        if let Ok(guard) = self.guard(selector) {
+            guard.record_trade_result(pnl, at);
+        }
     }
 }
 

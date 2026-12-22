@@ -687,6 +687,36 @@ pub fn check_entry(
     })
 }
 
+/// [`check_entry`] on the account's own guard: the guard for `selector`
+/// (`adapter:account`) out of `guards`, one per account as the engine keeps
+/// them. A selector that is not one canonical account has no guard, and an
+/// entry that reaches the guard is refused with
+/// [`OvertradingRefusal::Unavailable`](overtrading::OvertradingRefusal::Unavailable).
+///
+/// # Errors
+///
+/// [`CheckError`], as [`check_order`] answers it; no guard is asked.
+pub fn check_account_entry(
+    config: &SafetyConfig,
+    kill_switch: &kill::KillSwitch,
+    order: &OrderFields<'_>,
+    inputs: &OrderCheckInputs<'_>,
+    guards: &mut overtrading::OvertradingGuards,
+    selector: &str,
+) -> Result<EntryCheck, CheckError> {
+    let layers = check_order(config, kill_switch, order, inputs)?;
+    let overtrading =
+        if layers.passed() && !position::is_strict_reduction(Some(order), inputs.positions) {
+            guards.admit(selector, order.symbol, inputs.market.at).err()
+        } else {
+            None
+        };
+    Ok(EntryCheck {
+        layers,
+        overtrading,
+    })
+}
+
 /// The engine's per-exchange single-order quantity limits.
 pub const DEFAULT_QTY_LIMITS: [(&str, i64); 9] = [
     ("NSE", 50_000),
