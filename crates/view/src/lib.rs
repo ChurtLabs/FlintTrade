@@ -46,6 +46,10 @@
 //!   quantisations, their fit on the graphics card, a download with its
 //!   progress, loading one for the Assistant, and llama.cpp's updates,
 //!   which never run in market hours.
+//! - [`media`]: the Studio window's Media tab: the speech models on
+//!   Studio's computer, loading one on the processor, a recorded journal
+//!   note turned into text, and which image, video and speech models
+//!   Studio holds.
 //!
 //! Like the core, this crate does no input or output and builds for
 //! WebAssembly, because the web client runs it in the browser.
@@ -60,6 +64,7 @@ pub mod en_in;
 pub mod engine;
 pub mod evaluation;
 pub mod journal;
+pub mod media;
 pub mod model;
 pub mod models;
 pub mod practice;

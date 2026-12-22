@@ -4404,6 +4404,108 @@ pub mod documents {
     }
 }
 
+/// The Studio window's Media tab: speech to text for journal notes, and
+/// which image, video and speech models Unsloth Studio holds.
+pub mod media {
+    /// The Studio window's tab.
+    pub const TAB: &str = "Media";
+    /// Under the tab's title.
+    pub const ABOUT: &str = "Turn a recorded journal note into text with a speech model in \
+        Unsloth Studio, and see which image, video and speech models Studio holds. The speech \
+        model runs on the processor, so the graphics card stays with the decision model. Make \
+        pictures, video and other audio in Studio's own screens.";
+    /// Reads Studio again.
+    pub const REFRESH: &str = "Refresh";
+    /// Reading.
+    pub const READING: &str = "Asking Unsloth Studio what it holds";
+    /// The holders' heading.
+    pub const HELD: &str = "What Studio holds";
+    /// The speech line's label.
+    pub const SPEECH: &str = "Speech to text";
+    /// The image line's label.
+    pub const IMAGE: &str = "Image model";
+    /// The video line's label.
+    pub const VIDEO: &str = "Video model";
+    /// Nothing loaded.
+    pub const NONE_LOADED: &str = "None loaded";
+    /// Not read.
+    pub const NOT_READ: &str = "Not read";
+    /// The speech models' heading.
+    pub const MODELS: &str = "Speech models on Studio's computer";
+    /// None downloaded.
+    pub const NO_MODELS: &str = "Unsloth Studio has no speech model downloaded. Download one in \
+        Studio's own voice settings; it shows here.";
+    /// Loads one on the processor.
+    pub const LOAD: &str = "Load on processor";
+    /// The one loaded.
+    pub const LOADED: &str = "Loaded";
+    /// Downloaded, not loaded.
+    pub const ON_DISK: &str = "Downloaded";
+    /// Loading.
+    pub const LOADING: &str = "Loading the speech model";
+    /// The recording box.
+    pub const FILE_BOX: &str = "Recording";
+    /// Its hint.
+    pub const FILE_HINT: &str = "a .wav, .mp3 or .m4a file on this computer";
+    /// Transcribes.
+    pub const TRANSCRIBE: &str = "Transcribe";
+    /// Transcribing.
+    pub const TRANSCRIBING: &str = "Transcribing";
+    /// Load a model first.
+    pub const NEED_MODEL: &str = "Load a speech model to transcribe a recording.";
+    /// How a recording goes.
+    pub const TRANSCRIBE_DETAIL: &str = "The recording goes to Studio as it is, up to 25 MB, \
+        and only the text comes back; Studio keeps nothing. Copy the text into your journal.";
+    /// The text's heading.
+    pub const TEXT: &str = "Text";
+    /// Nothing heard.
+    pub const NO_TEXT: &str = "Studio heard no speech in the recording.";
+    /// The recording is over Studio's limit.
+    pub const TOO_LARGE: &str = "The recording is over Unsloth Studio's 25 MB limit.";
+    /// The recording cannot be read.
+    pub const UNREADABLE: &str = "The desk could not read that recording. Check the path.";
+
+    /// `whisper.cpp` and the like, for an engine's name as Studio sends it.
+    #[must_use]
+    pub fn engine(name: &str) -> &str {
+        match name {
+            "transformers" => "Transformers",
+            "gguf" => "whisper.cpp",
+            "mtmd" => "llama.cpp",
+            "audiocpp" => "audio.cpp",
+            other => other,
+        }
+    }
+
+    /// `small.en on whisper.cpp, processor`.
+    #[must_use]
+    pub fn speech_loaded(model: &str, engine: &str, device: Option<&str>) -> String {
+        match device {
+            Some("cpu") => format!("{model} on {engine}, processor"),
+            Some(_) => format!("{model} on {engine}, graphics card"),
+            None => format!("{model} on {engine}"),
+        }
+    }
+
+    /// `model, 5.0 GB of the graphics card`.
+    #[must_use]
+    pub fn holds(model: &str, gb: Option<&str>) -> String {
+        gb.map_or_else(
+            || model.to_owned(),
+            |gb| format!("{model}, {gb} GB of the graphics card"),
+        )
+    }
+
+    /// `9.4 s of speech, small.en`.
+    #[must_use]
+    pub fn heard(seconds: Option<&str>, model: &str) -> String {
+        seconds.map_or_else(
+            || format!("Written by {model}"),
+            |s| format!("{s} s of speech, written by {model}"),
+        )
+    }
+}
+
 /// The Studio window's Train tab: fine-tuning a model, or a decision model,
 /// in the Unsloth Studio the desk is connected to.
 pub mod training {

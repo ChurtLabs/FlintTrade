@@ -66,7 +66,7 @@ use crate::{
     stats::FrameStats,
     studio::{
         StudioRunner, chat::Conversation, decision::DecisionModels, documents::Documents,
-        models::ModelShelf, train::Training,
+        media::Media, models::ModelShelf, train::Training,
     },
     studio_window::StudioView,
     top_bar,
@@ -168,6 +168,10 @@ pub struct Desk {
     /// one, and the latest data recipe run. It reads and searches only, and
     /// never places an order.
     pub documents: Entity<Documents>,
+    /// The Media tab's state: Studio's speech models, loading one on the
+    /// processor, a recorded journal note turned into text, and which
+    /// image and video models Studio holds. It never places an order.
+    pub media: Entity<Media>,
     /// Where the sounds are played.
     sound: Box<dyn SoundOut>,
     /// Whether the desk was locked when last looked at, to play the start
@@ -323,6 +327,7 @@ impl Desk {
         let models =
             cx.new(|cx| ModelShelf::new(studio.clone(), assistant.clone(), training.clone(), cx));
         let documents = cx.new(|cx| Documents::new(studio.clone(), cx));
+        let media = cx.new(|cx| Media::new(studio.clone(), cx));
         let notices = cx.new(|_| NoticeLog {
             history,
             board: notices::Board::default(),
@@ -446,6 +451,7 @@ impl Desk {
             signals,
             models,
             documents,
+            media,
             tray: None,
             tray_shown: false,
             applied: initial,
