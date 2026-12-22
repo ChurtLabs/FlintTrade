@@ -81,17 +81,19 @@ While connected, it also shows what it read:
 
 `crates/studio/routes.json` lists every route of Unsloth Studio's backend at
 the pinned commit (944), from its source. Each route is built by the client
-(247 so far), or has a reason: it needs Unsloth's own window (113 routes
+(393 so far), or has a reason: it needs Unsloth's own window (113 routes
 refuse keys), Unsloth's desktop app only, AMD NPU only, the user's password,
 it signs the user out of Studio everywhere, its proof can be checked only
 with Studio's own files, it is Unsloth's MCP server, Studio always refuses it
-(the four ModelScope writes, and pausing or resuming a fine-tuning job), or it
-is an alias: the same handler under a trailing slash, under the other of
-Studio's two inference mounts (`/api/inference` and `/v1` share every
-handler, so the client builds one of each pair), or the old GET form of a
-stream that is now a POST. 186 routes have a reason or are aliases. The rest
-(511) are planned for the coverage PRs that follow (5 to 7). A test fails when a route has
-neither, or when the client builds a route the list does not hold.
+(the four ModelScope writes, and pausing or resuming a fine-tuning job), it
+needs a folder grant signed by Unsloth's desktop app, it deletes every saved
+chat whatever ids are sent (`DELETE /api/chat`), or it is an alias: the same
+handler under a trailing slash, under the other of Studio's two inference
+mounts (`/api/inference` and `/v1` share every handler, so the client builds
+one of each pair), or the old GET form of a stream that is now a POST. 194
+routes have a reason or are aliases. The rest (357) are planned for the
+coverage PRs that follow (6 and 7). A test fails when a route has neither,
+or when the client builds a route the list does not hold.
 
 The models and chat routes (the third coverage PR) are in four modules of
 `flinttrade_studio`:
@@ -146,6 +148,36 @@ calls that change the models Studio holds in memory: a start or a
 fine-tuning job (Studio unloads the chat and decision models when they do
 not fit beside the run), every export, a preview chat and the column
 helper, which loads a small model.
+
+The data and research routes (the fifth coverage PR) are in six more, with
+what they share in `wire` (multipart forms, a reader for Studio's event
+streams in any pieces, signed file links):
+
+| Module | What it builds |
+| --- | --- |
+| `recipes` | data recipe jobs (start a preview or full run, its status, events, profile, a page of rows, download as JSONL or zipped Parquet, publish to a Hugging Face dataset repo, cancel), validation, saved recipes with their run records, seeds from Hugging Face, a file or uploaded documents, and the tools of a recipe's MCP servers |
+| `rag` | knowledge bases, uploads into a knowledge base, a chat project or one chat with their indexing jobs and progress, every indexed document, a document's file through its signed link, text taken out of a file without indexing, linked folders (list, rename, sync, rebuild, unlink), re-indexing with a new embedder, and search by words, meaning or both |
+| `research` | deep research runs on a saved chat message: start, the plan, editing and approving it (by the revision and hash the user saw), cancel, retry, the run with its steps, sources and report, and its event stream |
+| `chats` | saved chats and their messages, forks, rewinding a chat's tool file changes, counts, the backup export, chat projects with their folder listing and git changes, chat settings, pins, the chat list's rows and sections, attachments, the import ledger, a chat's memory facts, and a chat as a PDF |
+| `library` | every file Studio holds with folders, favourites and storage places, uploads and notes, downloads, thumbnails, and audio or video through a signed link |
+| `prompts` | saved prompts and prompt lists, and agent skills (list, read, create, edit, turn on or off, import and export as a zip) |
+
+Every data route goes with the engine's role; the inference-only order key
+reaches none of them. Eight routes of this group are not built. `DELETE
+/api/chat` deletes every saved chat whatever ids are sent, so chats are
+deleted by id (`DELETE /api/chat/threads`). Linking a real folder to a
+project or a knowledge base (three routes) needs a grant that Unsloth's
+desktop app signs with its own secret, and a key may not name a folder by
+path, so the client unlinks, renames and syncs folders but never links one.
+Four GET event streams are the same handlers as their POST forms. The client
+refuses before sending a recipe that names a local (`stdio`) MCP server,
+which Studio would run as a command, or reads a credential from Studio's
+environment (`api_key_env` and the like), and any chat setting that turns
+Studio's own web, code, terminal or MCP tools on. Publishing a recipe's
+dataset takes the user's own Hugging Face token in the body, which never
+prints. A document's file and a media item open through links Studio signs
+(ten minutes and six hours); they take no key, only a path under their own
+route, and a request's `Debug` hides their token.
 
 Unsloth Studio answers errors in three bodies, by path: FastAPI's `detail`
 outside `/v1` and on `/v1/systemone`, OpenAI's `error` envelope on the other
@@ -404,6 +436,30 @@ for the Assistant (`crate::studio::models`):
 Everything goes with the engine key. Deleting models, the optional engines
 and gated repos stay in Unsloth Studio's own screens. The tab places no
 order.
+
+## Documents
+
+The **Documents** tab searches what Unsloth Studio has indexed
+(`crate::studio::documents`):
+
+- **Refresh** reads Studio's knowledge bases (`GET /api/rag/knowledge-bases`)
+  with their documents, how many are indexed and how many are still being
+  indexed, and Studio's latest data recipe run
+  (`GET /api/data-recipe/jobs/current`; a 404 means none since Studio
+  started). Where Studio cannot run document search, the tab says Studio's
+  reason and the list is empty.
+- **Search this** chooses a knowledge base. Type in **Search** and press
+  **Search**: Studio searches by words and meaning together
+  (`POST /api/rag/search`, ten passages) and the tab lists each passage with
+  its file, page and score, best first.
+- The recipe line says whether the latest run is going (rows done of rows in
+  all), done, failed with Studio's words, cancelled, or another Studio
+  account's.
+
+Everything goes with the engine key. Studio embeds on the processor, so a
+search leaves the graphics card to the loaded model. Adding documents,
+linking folders and building recipes stay in Unsloth Studio's own screens;
+the tab deletes nothing and places no order.
 
 ## Decision model
 

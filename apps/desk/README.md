@@ -513,8 +513,9 @@ that uses AI are cut.
 ## Unsloth Studio
 
 A window of its own, opened from the View menu, the profile menu or
-Ctrl+Shift+U (Cmd+Shift+U on a Mac); Escape closes it. It has four tabs:
-**Connection**, **Assistant**, **Train** and **Decision model**.
+Ctrl+Shift+U (Cmd+Shift+U on a Mac); Escape closes it. It has six tabs:
+**Connection**, **Assistant**, **Models**, **Train**, **Decision model** and
+**Documents**.
 
 Install and run Unsloth Studio with Unsloth Studio's own installer, and make an API
 key in Unsloth Studio's own settings. Then, in the **Connection** tab:
@@ -571,6 +572,13 @@ and its licence; non-commercial models are never chosen for you. **Use this
 model** changes the model in Unsloth Studio, outside market hours only; a
 changed model needs the Live qualification again.
 [Desk Unsloth Studio](../../docs/desk-studio.md#decision-model) has the rules.
+
+The **Documents** tab lists Unsloth Studio's knowledge bases with how many
+documents each holds and how many are indexed. **Search this** chooses one,
+and **Search** shows the best passages for your words with their file, page
+and score. It also shows Unsloth Studio's latest data recipe run. Adding
+documents and building recipes stay in Unsloth Studio's own screens.
+[Desk Unsloth Studio](../../docs/desk-studio.md#documents) has the details.
 
 ## Practice
 
