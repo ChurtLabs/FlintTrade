@@ -56,8 +56,7 @@ pub use specs::{
 };
 
 use crate::broker::Broker;
-use crate::error::WriteError;
-use crate::router::{RouterRefusal, WriteCall, WriteLatches, WriteRouter};
+use crate::router::{AccountAcls, RouterRefusal, WriteCall, WriteLatches, WriteRouter};
 
 /// A read the book could not answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,6 +97,9 @@ pub struct AiDesk<'a> {
     pub safety: &'a SafetyConfig,
     /// The kill switch.
     pub kill_switch: &'a KillSwitch,
+    /// Which actors may write to which account; the router checks it
+    /// before any write.
+    pub acls: &'a AccountAcls,
     /// The MTM circuit breaker's per-account latches, read by the router
     /// before any write.
     pub mtm: &'a MtmLatches,
@@ -311,11 +313,11 @@ fn admission_refused(
 }
 
 /// Whether a refusal from the router may have followed a write the broker
-/// took: no answer, or an answer that could not be read.
+/// took: any broker error that does not prove nothing was sent.
 const fn outcome_unknown(refusal: &RouterRefusal) -> bool {
     matches!(
         refusal,
-        RouterRefusal::Broker(WriteError::Transport(_) | WriteError::AckInvalid)
+        RouterRefusal::Broker(error) if !error.sent_nothing()
     )
 }
 
@@ -358,6 +360,7 @@ impl AiDesk<'_> {
                 kill_switch: self.kill_switch,
                 mtm: self.mtm,
             },
+            acls: self.acls,
             request: self.request,
             adapter_id: self.adapter_id,
             account_id: self.account_id,

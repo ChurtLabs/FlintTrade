@@ -3,6 +3,16 @@
 //!
 //! A place runs, in this order, stopping at the first refusal:
 //!
+//! The router keeps the **lifecycle ledger** ([`LifecycleLedger`]): every
+//! write's intent is written to it before the adapter is called, as the
+//! gateway's `_prepare_lifecycle` does. While an attempt's outcome is
+//! unknown, or a decision on one is not yet committed, or a fault this
+//! router saw is not cleared, no ordinary write starts
+//! (`lifecycle_faulted`, `lifecycle_outcome_unresolved`). An adapter error
+//! that proves nothing was sent fails the attempt before invoke; any other
+//! error, or an acknowledgement the ledger cannot record, makes it
+//! `OUTCOME_UNKNOWN`.
+//!
 //! 0. **Write latches**: while the kill switch (Layer 5) is latched, or the
 //!    account's MTM circuit breaker latch holds, no ordinary write starts
 //!    (`kill_switch_active`, `mtm_breaker_active`), as the gateway's write
@@ -11,7 +21,11 @@
 //!    exit. The emergency reducing writes are not routed here.
 //! 1. **Locked brokers**: only Upstox may write; every other broker is
 //!    refused (`broker_locked`) until its own write path passes. New.
-//! 2. **Read-only session**: an analytics token is refused.
+//! 2. **Account ACL and read-only session**: the request's actor must be
+//!    listed for the adapter and account in the account ACLs, as the
+//!    gateway's session provider checks before every write; an account with
+//!    no list, or an empty one, refuses everyone (`account_not_authorised`).
+//!    Then an analytics token is refused.
 //! 3. **Gate**: [`verify_at_broker`] checks the context against this
 //!    payload, request, adapter, account and clock and consumes its gate id.
 //!    The context is spent either way.
@@ -28,7 +42,15 @@
 //!    every other order goes untagged.
 //! 9. **Rate** (`safety::rate`): ten writes a second per broker and
 //!    exchange.
-//! 10. **Write**.
+//! 10. **Lifecycle ledger**: the attempt is written, then marked invoked.
+//! 11. **Write**, and its outcome recorded.
+//!
+//! An extended verb ([`WriteRouter::execute_gated`]) runs the latches, the
+//! lock, the ACL, the read-only check and the gate, then the algo tag (not
+//! for an emergency write), the rate cap and the ledger, as the gateway's
+//! `execute_gated` does. An emergency write carries the intent source
+//! `emergency_reduction`, may only be a reducing verb, and is admitted past
+//! the kill switch and MTM latches.
 //!
 //! A modify runs the same steps without the exit cap; a cancel only counts
 //! against the budget (it is never refused by it) and skips the Live rule,
@@ -38,7 +60,8 @@
 //! boundary's IST clock, monotonic seconds for the guards, the IST date for
 //! the rules table) and the last traded price for the Live band.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use flinttrade_core::brokers::Broker as BrokerId;
 use flinttrade_core::codes::Side;
@@ -49,20 +72,25 @@ use flinttrade_core::orders::rules::{
 };
 use flinttrade_core::safety::algo_tag::{AlgoTagGuard, AlgoTagRefusal};
 use flinttrade_core::safety::budget::{BudgetRefusal, OrderBudget};
+use flinttrade_core::safety::emergency::{EMERGENCY_INTENT_SOURCE, is_emergency_reducing_verb};
 use flinttrade_core::safety::gate::{
-    Boundary, BoundaryRefusal, GateLedger, Mode, Payload, RequestIdentity, SafetyContext, Value,
-    verify_at_broker,
+    Boundary, BoundaryRefusal, GATED_WRITE_VERBS, GateLedger, Mode, Payload, RequestIdentity,
+    SafetyContext, Value, verify_at_broker,
 };
 use flinttrade_core::safety::kill::KillSwitch;
+use flinttrade_core::safety::lifecycle::{
+    Decision, DispatchIntent, FieldValue, LifecycleError, LifecycleLedger, ObservedOrder,
+    OrderIntent, Resolution, RouterClearReceipt,
+};
 use flinttrade_core::safety::mtm::{MtmLatches, MtmWriteRefusal};
 use flinttrade_core::safety::rate::{OrderRateExceeded, OrderRateLimiter};
 use rust_decimal::Decimal;
 use rust_decimal::prelude::ToPrimitive;
 use time::Date;
 
-use crate::broker::{Broker, PlaceAck};
+use crate::broker::{Broker, PlaceAck, WriteSummary};
 use crate::error::WriteError;
-use crate::gated::{GatedCancel, GatedModify, GatedPlace, PlaceFields};
+use crate::gated::{GatedCancel, GatedModify, GatedPlace, GatedWrite, PlaceFields};
 use crate::live::{self, LiveBand, LiveRefusal};
 use crate::number::parse_decimal;
 
@@ -80,6 +108,51 @@ pub const UNREADABLE_RULE_ID: &str = "order-not-readable";
 /// for every exchange speak.
 const EVERY_EXCHANGE_ONLY: &str = "CRYPTO";
 
+/// Each router is one generation: a receipt for clearing a lifecycle fault
+/// is good only with the router that made it.
+static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
+
+/// Which actors may write to which account, by adapter then account: the
+/// workspace's `brokers.account_acls`. An account with no entry, or an
+/// empty list, lets no one write.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AccountAcls {
+    acls: BTreeMap<String, BTreeMap<String, BTreeSet<String>>>,
+}
+
+impl AccountAcls {
+    /// No one may write anywhere.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets the actors listed for `adapter_id:account_id` (an empty list
+    /// lets no one write).
+    pub fn set<I, S>(&mut self, adapter_id: &str, account_id: &str, actors: I)
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.acls.entry(adapter_id.to_owned()).or_default().insert(
+            account_id.to_owned(),
+            actors.into_iter().map(Into::into).collect(),
+        );
+    }
+
+    /// Whether `actor_id` is listed for `adapter_id:account_id`. Names are
+    /// compared exactly; an empty actor is never listed.
+    #[must_use]
+    pub fn allows(&self, adapter_id: &str, account_id: &str, actor_id: &str) -> bool {
+        !actor_id.is_empty()
+            && self
+                .acls
+                .get(adapter_id)
+                .and_then(|accounts| accounts.get(account_id))
+                .is_some_and(|actors| actors.contains(actor_id))
+    }
+}
+
 /// Why the router did not write.
 #[derive(Debug, Clone, PartialEq)]
 pub enum RouterRefusal {
@@ -93,8 +166,27 @@ pub enum RouterRefusal {
         /// The adapter asked for.
         adapter_id: String,
     },
+    /// The actor is not listed for the account.
+    NotAuthorised {
+        /// `adapter:account`.
+        selector: String,
+    },
     /// The session may only read.
     ReadOnlySession,
+    /// A fault this router saw (an attempt whose outcome became unknown) is
+    /// not yet cleared by a committed decision.
+    LifecycleFaulted,
+    /// The lifecycle ledger refused: an unresolved outcome, a critical mark,
+    /// or the intent could not be written.
+    Lifecycle(LifecycleError),
+    /// Not one of the extended write verbs.
+    UnknownVerb,
+    /// The payload's `_op` is not the verb.
+    VerbMismatch,
+    /// An emergency write that is not a reducing verb.
+    EmergencyVerbNotReducing,
+    /// The emergency path was asked for a write not minted as an emergency.
+    NotEmergency,
     /// The broker boundary refused the context.
     Gate(BoundaryRefusal),
     /// A Practice request reached a broker write.
@@ -129,7 +221,14 @@ impl RouterRefusal {
             Self::KillSwitchActive => "kill_switch_active",
             Self::Mtm(refusal) => refusal.code(),
             Self::Locked { .. } => "broker_locked",
+            Self::NotAuthorised { .. } => "account_not_authorised",
             Self::ReadOnlySession => "read_only_session",
+            Self::LifecycleFaulted => "lifecycle_faulted",
+            Self::Lifecycle(error) => error.code(),
+            Self::UnknownVerb => "unknown_write_verb",
+            Self::VerbMismatch => "write_verb_mismatch",
+            Self::EmergencyVerbNotReducing => "emergency_verb_not_reducing",
+            Self::NotEmergency => "emergency_intent_required",
             Self::Gate(refusal) => refusal.code(),
             Self::PracticeMode => "practice_mode",
             Self::Payload(error) | Self::Broker(error) => error.code(),
@@ -163,6 +262,8 @@ pub struct WriteLatches<'a> {
 pub struct WriteCall<'a> {
     /// The kill switch and MTM latches, read before anything else.
     pub latches: WriteLatches<'a>,
+    /// Which actors may write to which account.
+    pub acls: &'a AccountAcls,
     /// The request's verified identity.
     pub request: &'a RequestIdentity,
     /// The adapter the write goes to.
@@ -188,6 +289,10 @@ pub struct WriteRouter {
     rate: OrderRateLimiter,
     live_band: LiveBand,
     placed: VecDeque<((String, String, String), String)>,
+    lifecycle: LifecycleLedger,
+    faults: BTreeMap<String, String>,
+    generation: String,
+    clear_receipts: BTreeMap<String, RouterClearReceipt>,
 }
 
 impl WriteRouter {
@@ -201,28 +306,122 @@ impl WriteRouter {
             rate,
             live_band,
             placed: VecDeque::new(),
+            lifecycle: LifecycleLedger::new(),
+            faults: BTreeMap::new(),
+            generation: format!("router-{}", NEXT_GENERATION.fetch_add(1, Ordering::Relaxed)),
+            clear_receipts: BTreeMap::new(),
         }
     }
 
-    fn admit<B: Broker>(&self, broker: &B, call: &WriteCall<'_>) -> Result<(), RouterRefusal> {
-        if call.latches.kill_switch.is_active() {
-            return Err(RouterRefusal::KillSwitchActive);
-        }
+    fn admit<B: Broker>(
+        &self,
+        broker: &B,
+        call: &WriteCall<'_>,
+        emergency: bool,
+    ) -> Result<(), RouterRefusal> {
         let selector = format!("{}:{}", call.adapter_id, call.account_id);
-        call.latches
-            .mtm
-            .admit_write(&selector, false)
-            .map_err(RouterRefusal::Mtm)?;
+        if !emergency {
+            if call.latches.kill_switch.is_active() {
+                return Err(RouterRefusal::KillSwitchActive);
+            }
+            call.latches
+                .mtm
+                .admit_write(&selector, false)
+                .map_err(RouterRefusal::Mtm)?;
+        }
         let id = broker.id();
         if !UNLOCKED_BROKERS.contains(&id) || call.adapter_id != id.code() {
             return Err(RouterRefusal::Locked {
                 adapter_id: call.adapter_id.to_owned(),
             });
         }
+        if !call
+            .acls
+            .allows(call.adapter_id, call.account_id, &call.request.actor_id)
+        {
+            return Err(RouterRefusal::NotAuthorised { selector });
+        }
         if broker.read_only() {
             return Err(RouterRefusal::ReadOnlySession);
         }
         Ok(())
+    }
+
+    /// Writes the attempt to the ledger and marks it invoked, just before
+    /// the adapter is called. An ordinary write is refused while a fault is
+    /// held or the ledger is not ready; an emergency write goes on even when
+    /// its intent cannot be written, as the gateway's does.
+    fn begin(
+        &mut self,
+        intent: DispatchIntent,
+        emergency: bool,
+        now: flinttrade_core::ist::IstDateTime,
+    ) -> Result<Option<String>, RouterRefusal> {
+        if !emergency {
+            if !self.faults.is_empty() {
+                return Err(RouterRefusal::LifecycleFaulted);
+            }
+            self.lifecycle
+                .assert_write_ready()
+                .map_err(RouterRefusal::Lifecycle)?;
+        }
+        let attempt = match self.lifecycle.prepare_dispatch(intent, emergency, now) {
+            Ok(attempt) => attempt,
+            Err(_) if emergency => return Ok(None),
+            Err(error) => return Err(RouterRefusal::Lifecycle(error)),
+        };
+        if let Err(error) = self.lifecycle.mark_invoked(&attempt, now)
+            && !emergency
+        {
+            let _ = self
+                .lifecycle
+                .mark_failed_before_invoke(&attempt, error.code(), now);
+            return Err(RouterRefusal::Lifecycle(error));
+        }
+        Ok(Some(attempt))
+    }
+
+    /// Records how the adapter call ended.
+    fn finish(
+        &mut self,
+        attempt: Option<&str>,
+        outcome: Result<&[String], &WriteError>,
+        emergency: bool,
+        now: flinttrade_core::ist::IstDateTime,
+    ) {
+        let Some(attempt) = attempt else {
+            return;
+        };
+        let unknown_kind = match outcome {
+            Ok(order_ids) => {
+                if self.lifecycle.acknowledge(attempt, order_ids, now).is_ok() {
+                    return;
+                }
+                "acknowledgement_not_recorded"
+            }
+            Err(error) if error.sent_nothing() => {
+                if self
+                    .lifecycle
+                    .mark_not_sent(attempt, error.code(), now)
+                    .is_err()
+                {
+                    self.lifecycle.mark_health_critical("not_sent_not_recorded");
+                }
+                return;
+            }
+            Err(error) => error.code(),
+        };
+        if self
+            .lifecycle
+            .mark_outcome_unknown(attempt, unknown_kind, now)
+            .is_err()
+        {
+            self.lifecycle.mark_health_critical(unknown_kind);
+        }
+        if !emergency {
+            self.faults
+                .insert(attempt.to_owned(), unknown_kind.to_owned());
+        }
     }
 
     fn verify(
@@ -328,7 +527,7 @@ impl WriteRouter {
         payload: Payload,
         call: &WriteCall<'_>,
     ) -> Result<PlaceAck, RouterRefusal> {
-        self.admit(broker, call)?;
+        self.admit(broker, call, false)?;
         let gated = self.verify(context, payload, call)?;
         let mut order = GatedPlace::new(gated).map_err(RouterRefusal::Payload)?;
         let fields = order.fields().clone();
@@ -347,10 +546,16 @@ impl WriteRouter {
         }
         let tag = self.tag(broker, call, &fields.exchange)?;
         self.throttle(call, &fields.exchange)?;
-        let ack = broker
-            .place(order, &tag)
-            .await
-            .map_err(RouterRefusal::Broker)?;
+        let intent = place_intent(call, "place_order", order.fields());
+        let attempt = self.begin(intent, false, call.boundary.now)?;
+        let result = broker.place(order, &tag).await;
+        self.finish(
+            attempt.as_deref(),
+            result.as_ref().map(|ack| ack.order_ids.as_slice()),
+            false,
+            call.boundary.now,
+        );
+        let ack = result.map_err(RouterRefusal::Broker)?;
         self.remember(call, &fields.exchange, &ack);
         Ok(ack)
     }
@@ -368,7 +573,7 @@ impl WriteRouter {
         payload: Payload,
         call: &WriteCall<'_>,
     ) -> Result<(), RouterRefusal> {
-        self.admit(broker, call)?;
+        self.admit(broker, call, false)?;
         let gated = self.verify(context, payload, call)?;
         let order = GatedModify::new(gated).map_err(RouterRefusal::Payload)?;
         let changes = order.changes();
@@ -392,7 +597,16 @@ impl WriteRouter {
         // carries none.
         let _tag = self.tag(broker, call, &exchange)?;
         self.throttle(call, &exchange)?;
-        broker.modify(order).await.map_err(RouterRefusal::Broker)
+        let intent = modify_intent(call, &order_id, order.changes());
+        let attempt = self.begin(intent, false, call.boundary.now)?;
+        let result = broker.modify(order).await;
+        self.finish(
+            attempt.as_deref(),
+            result.as_ref().map(|()| &[][..]),
+            false,
+            call.boundary.now,
+        );
+        result.map_err(RouterRefusal::Broker)
     }
 
     /// Cancels one order. A cancel only reduces risk: the budget counts it
@@ -409,9 +623,19 @@ impl WriteRouter {
         payload: Payload,
         call: &WriteCall<'_>,
     ) -> Result<(), RouterRefusal> {
-        self.admit(broker, call)?;
+        self.admit(broker, call, false)?;
         let gated = self.verify(context, payload, call)?;
         let order = GatedCancel::new(gated).map_err(RouterRefusal::Payload)?;
+        self.cancel_verified(broker, order, call, false).await
+    }
+
+    async fn cancel_verified<B: Broker>(
+        &mut self,
+        broker: &B,
+        order: GatedCancel,
+        call: &WriteCall<'_>,
+        emergency: bool,
+    ) -> Result<(), RouterRefusal> {
         self.budget
             .record(&rules_broker(call.adapter_id), call.monotonic, call.today)
             .map_err(|error| RouterRefusal::RulesUnreadable(error.code()))?;
@@ -419,9 +643,356 @@ impl WriteRouter {
             Some(Value::Text(exchange)) if !exchange.is_empty() => exchange.clone(),
             _ => self.placed_exchange(call, order.order_id()),
         };
-        let _tag = self.tag(broker, call, &exchange)?;
+        if !emergency {
+            let _tag = self.tag(broker, call, &exchange)?;
+        }
         self.throttle(call, &exchange)?;
-        broker.cancel(order).await.map_err(RouterRefusal::Broker)
+        let intent = DispatchIntent {
+            adapter_id: call.adapter_id.to_owned(),
+            account_id: call.account_id.to_owned(),
+            operation: "cancel_order".to_owned(),
+            target_order_id: Some(order.order_id().to_owned()),
+            ..DispatchIntent::default()
+        };
+        let attempt = self.begin(intent, emergency, call.boundary.now)?;
+        let result = broker.cancel(order).await;
+        self.finish(
+            attempt.as_deref(),
+            result.as_ref().map(|()| &[][..]),
+            emergency,
+            call.boundary.now,
+        );
+        result.map_err(RouterRefusal::Broker)
+    }
+
+    /// The emergency cancellation of one order (`cancel_order`), minted by
+    /// the emergency dispatcher with the intent source
+    /// `emergency_reduction`: admitted past the kill switch and MTM latches,
+    /// then the lock, the ACL, the read-only check and the gate; never
+    /// tagged.
+    ///
+    /// # Errors
+    ///
+    /// [`RouterRefusal::NotEmergency`] for a request that is not an
+    /// emergency, then the first refusal.
+    pub async fn emergency_cancel<B: Broker>(
+        &mut self,
+        broker: &B,
+        context: SafetyContext,
+        payload: Payload,
+        call: &WriteCall<'_>,
+    ) -> Result<(), RouterRefusal> {
+        if call.request.intent_source.as_deref() != Some(EMERGENCY_INTENT_SOURCE) {
+            return Err(RouterRefusal::NotEmergency);
+        }
+        self.admit(broker, call, true)?;
+        let gated = self.verify(context, payload, call)?;
+        let order = GatedCancel::emergency(gated).map_err(RouterRefusal::Payload)?;
+        self.cancel_verified(broker, order, call, true).await
+    }
+
+    /// Dispatches one extended write verb (`execute_gated`): the verb must
+    /// be one of the gate's extended verbs and the payload's `_op` must be
+    /// it. An emergency write (intent source `emergency_reduction`) may
+    /// only be a reducing verb and is admitted past the latches.
+    ///
+    /// # Errors
+    ///
+    /// The first [`RouterRefusal`].
+    pub async fn execute_gated<B: Broker>(
+        &mut self,
+        broker: &B,
+        verb: &str,
+        context: SafetyContext,
+        payload: Payload,
+        call: &WriteCall<'_>,
+    ) -> Result<WriteSummary, RouterRefusal> {
+        if !GATED_WRITE_VERBS.contains(&verb) {
+            return Err(RouterRefusal::UnknownVerb);
+        }
+        if !matches!(payload.get("_op"), Some(Value::Text(op)) if op == verb) {
+            return Err(RouterRefusal::VerbMismatch);
+        }
+        let emergency = call.request.intent_source.as_deref() == Some(EMERGENCY_INTENT_SOURCE);
+        if emergency && !is_emergency_reducing_verb(verb) {
+            return Err(RouterRefusal::EmergencyVerbNotReducing);
+        }
+        self.admit(broker, call, emergency)?;
+        let gated = self.verify(context, payload, call)?;
+        let write = GatedWrite::new(gated, verb).map_err(RouterRefusal::Payload)?;
+        let exchange = payload_exchange(write.fields());
+        if !emergency {
+            let _tag = self.tag(broker, call, &exchange)?;
+        }
+        self.throttle(call, &exchange)?;
+        let intent = DispatchIntent {
+            adapter_id: call.adapter_id.to_owned(),
+            account_id: call.account_id.to_owned(),
+            operation: verb.to_owned(),
+            target_order_id: text_of(write.fields(), "order_id"),
+            ..DispatchIntent::default()
+        };
+        let attempt = self.begin(intent, emergency, call.boundary.now)?;
+        let result = broker.execute(write).await;
+        self.finish(
+            attempt.as_deref(),
+            result.as_ref().map(|summary| summary.order_ids.as_slice()),
+            emergency,
+            call.boundary.now,
+        );
+        result.map_err(RouterRefusal::Broker)
+    }
+
+    // ------------------------------------------------------------------
+    // The lifecycle ledger and its reconciliation
+    // ------------------------------------------------------------------
+
+    /// The ledger, to read.
+    #[must_use]
+    pub const fn lifecycle(&self) -> &LifecycleLedger {
+        &self.lifecycle
+    }
+
+    /// The attempts whose faults this router holds.
+    #[must_use]
+    pub fn lifecycle_faults(&self) -> Vec<&str> {
+        self.faults.keys().map(String::as_str).collect()
+    }
+
+    /// This router's generation.
+    #[must_use]
+    pub fn generation(&self) -> &str {
+        &self.generation
+    }
+
+    /// Takes a ledger kept from an earlier process: attempts left prepared
+    /// failed before invoke, attempts left invoked are `OUTCOME_UNKNOWN`,
+    /// and every unresolved attempt is held as this router's fault.
+    pub fn restore_lifecycle(
+        &mut self,
+        mut ledger: LifecycleLedger,
+        now: flinttrade_core::ist::IstDateTime,
+    ) {
+        ledger.recover_after_restart(now);
+        for attempt in ledger.unresolved_outcomes() {
+            let kind = if attempt.error_kind.is_empty() {
+                "durable unresolved broker outcome"
+            } else {
+                &attempt.error_kind
+            };
+            self.faults
+                .insert(attempt.attempt_id.clone(), kind.to_owned());
+        }
+        self.lifecycle = ledger;
+    }
+
+    /// Records a broker snapshot of one account's orders in the ledger.
+    ///
+    /// # Errors
+    ///
+    /// The ledger's [`LifecycleError`].
+    pub fn record_snapshot(
+        &mut self,
+        adapter_id: &str,
+        account_id: &str,
+        orders: &[ObservedOrder],
+        observed_at: flinttrade_core::ist::IstDateTime,
+    ) -> Result<u64, LifecycleError> {
+        self.lifecycle
+            .record_snapshot(adapter_id, account_id, orders, observed_at)
+    }
+
+    /// Keeps the operator's decision ([`LifecycleLedger::prepare_resolution`]).
+    ///
+    /// # Errors
+    ///
+    /// The ledger's [`LifecycleError`].
+    pub fn prepare_resolution(
+        &mut self,
+        decision: &Decision,
+    ) -> Result<Resolution, LifecycleError> {
+        self.lifecycle.prepare_resolution(decision)
+    }
+
+    /// Finalises an audited decision
+    /// ([`LifecycleLedger::finalize_resolution`]).
+    ///
+    /// # Errors
+    ///
+    /// The ledger's [`LifecycleError`].
+    pub fn finalize_resolution(
+        &mut self,
+        resolution_id: &str,
+        audit_reference: &str,
+        verify_audit: &dyn Fn(&str, &str, &str) -> bool,
+        now: flinttrade_core::ist::IstDateTime,
+    ) -> Result<Resolution, LifecycleError> {
+        self.lifecycle
+            .finalize_resolution(resolution_id, audit_reference, verify_audit, now)
+    }
+
+    /// Clears one attempt's fault once its decision is durably past audit
+    /// (`PENDING_ROUTER_CLEAR` for exactly this decision and selector), and
+    /// answers a receipt bound to this router. Asking again for the same
+    /// decision answers the same receipt; an attempt this router holds no
+    /// fault for answers `None`.
+    ///
+    /// # Errors
+    ///
+    /// [`LifecycleError::ResolutionState`] when the attempt is not durably
+    /// waiting for this clear.
+    pub fn clear_lifecycle_fault(
+        &mut self,
+        attempt_id: &str,
+        resolution_id: &str,
+        selector: &str,
+    ) -> Result<Option<RouterClearReceipt>, LifecycleError> {
+        let binding = self.lifecycle.pending_router_clear(attempt_id);
+        if binding
+            .as_ref()
+            .map(|(id, sel)| (id.as_str(), sel.as_str()))
+            != Some((resolution_id, selector))
+        {
+            return Err(LifecycleError::ResolutionState);
+        }
+        if let Some(receipt) = self.clear_receipts.get(resolution_id) {
+            return Ok(Some(receipt.clone()));
+        }
+        if self.faults.remove(attempt_id).is_none() {
+            return Ok(None);
+        }
+        let receipt = RouterClearReceipt {
+            receipt_id: format!(
+                "{}-clear-{}",
+                self.generation,
+                self.clear_receipts.len() + 1
+            ),
+            resolution_id: resolution_id.to_owned(),
+            attempt_id: attempt_id.to_owned(),
+            selector: selector.to_owned(),
+            router_generation: self.generation.clone(),
+        };
+        self.clear_receipts
+            .insert(resolution_id.to_owned(), receipt.clone());
+        Ok(Some(receipt))
+    }
+
+    /// Whether `receipt` is one this router made and still stands by.
+    #[must_use]
+    pub fn verify_lifecycle_fault_clear(&self, receipt: &RouterClearReceipt) -> bool {
+        self.clear_receipts.get(&receipt.resolution_id) == Some(receipt)
+            && receipt.router_generation == self.generation
+            && !self.faults.contains_key(&receipt.attempt_id)
+    }
+
+    /// Commits a decision with this router's clear receipt
+    /// ([`LifecycleLedger::complete_resolution`]).
+    ///
+    /// # Errors
+    ///
+    /// The ledger's [`LifecycleError`].
+    pub fn complete_resolution(
+        &mut self,
+        resolution_id: &str,
+        receipt: &RouterClearReceipt,
+        verify_audit: &dyn Fn(&str, &str, &str) -> bool,
+    ) -> Result<Resolution, LifecycleError> {
+        let verified = self.verify_lifecycle_fault_clear(receipt);
+        self.lifecycle
+            .complete_resolution(resolution_id, receipt, verify_audit, &|_| verified)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// What the ledger records of a write
+// ---------------------------------------------------------------------------
+
+fn place_intent(call: &WriteCall<'_>, operation: &str, fields: &PlaceFields) -> DispatchIntent {
+    let number = |text: &str| {
+        if text.trim().is_empty() {
+            Some(Decimal::ZERO)
+        } else {
+            parse_decimal(text)
+        }
+    };
+    let item = match (
+        number(&fields.quantity),
+        number(&fields.price),
+        number(&fields.trigger_price),
+    ) {
+        (Some(quantity), Some(price), Some(trigger_price)) => vec![OrderIntent {
+            symbol: fields.symbol.clone(),
+            exchange: fields.exchange.clone(),
+            product: fields.product.clone(),
+            action: fields.action.clone(),
+            price_type: fields.pricetype.clone(),
+            variety: fields.variety.clone(),
+            validity: fields.validity.clone().unwrap_or_default(),
+            strategy: String::new(),
+            quantity,
+            price,
+            trigger_price,
+        }],
+        // A number the ledger cannot read leaves no intent to match, so the
+        // attempt can never be proven applied or absent: it stays blocked.
+        _ => Vec::new(),
+    };
+    DispatchIntent {
+        adapter_id: call.adapter_id.to_owned(),
+        account_id: call.account_id.to_owned(),
+        operation: operation.to_owned(),
+        items: item,
+        ..DispatchIntent::default()
+    }
+}
+
+/// The recovery field each modify key speaks for.
+const MODIFY_KEYS: [(&str, &str); 13] = [
+    ("symbol", "symbol"),
+    ("exchange", "exchange"),
+    ("product", "product"),
+    ("action", "action"),
+    ("quantity", "quantity"),
+    ("qty", "quantity"),
+    ("price", "price"),
+    ("trigger_price", "trigger_price"),
+    ("pricetype", "price_type"),
+    ("order_type", "price_type"),
+    ("price_type", "price_type"),
+    ("variety", "variety"),
+    ("validity", "validity"),
+];
+
+fn modify_intent(
+    call: &WriteCall<'_>,
+    order_id: &str,
+    changes: &BTreeMap<String, Value>,
+) -> DispatchIntent {
+    let mut requested = BTreeMap::new();
+    for (key, field) in MODIFY_KEYS {
+        let Some(text) = text_of(changes, key) else {
+            continue;
+        };
+        let value = if matches!(field, "quantity" | "price" | "trigger_price") {
+            match parse_decimal(&text) {
+                Some(number) => FieldValue::Number(number),
+                None => continue,
+            }
+        } else {
+            FieldValue::Text(text)
+        };
+        requested.insert(field.to_owned(), value);
+    }
+    DispatchIntent {
+        adapter_id: call.adapter_id.to_owned(),
+        account_id: call.account_id.to_owned(),
+        operation: "modify_order".to_owned(),
+        target_order_id: Some(order_id.to_owned()),
+        modify_requested: requested,
+        // The router does not read the order before a modify, so no
+        // baseline is kept: the modify can be proven applied, never not
+        // applied.
+        ..DispatchIntent::default()
     }
 }
 

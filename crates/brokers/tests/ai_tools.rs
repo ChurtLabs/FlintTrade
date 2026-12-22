@@ -13,7 +13,7 @@ use flinttrade_brokers::ai_tools::{
     AiBook, AiDesk, ReadFailed, TOOL_NAMES, ToolOutcome, call_tool, tool_specs,
 };
 use flinttrade_brokers::live::LiveBand;
-use flinttrade_brokers::router::WriteRouter;
+use flinttrade_brokers::router::{AccountAcls, WriteRouter};
 use flinttrade_brokers::{Broker, GatedCancel, GatedModify, GatedPlace, PlaceAck, WriteError};
 use flinttrade_core::ai_orders::{AI_ACTOR_ID, AiOrderPolicy, AiSettings, AiSource, Instrument};
 use flinttrade_core::brokers::{Broker as BrokerId, OrderStatus};
@@ -186,6 +186,7 @@ struct World {
     policy: AiOrderPolicy,
     safety: SafetyConfig,
     kill_switch: KillSwitch,
+    acls: AccountAcls,
     mtm: MtmLatches,
     calendar: Calendar,
     request: RequestIdentity,
@@ -204,6 +205,11 @@ impl World {
             policy: policy(enabled),
             safety: SafetyConfig::default(),
             kill_switch: KillSwitch::new(),
+            acls: {
+                let mut acls = AccountAcls::new();
+                acls.set("upstox", "A1", [AI_ACTOR_ID]);
+                acls
+            },
             mtm: MtmLatches::default(),
             calendar: Calendar::default(),
             request: RequestIdentity {
@@ -232,6 +238,7 @@ impl World {
             source: AiSource::Codex,
             safety: &self.safety,
             kill_switch: &self.kill_switch,
+            acls: &self.acls,
             mtm: &self.mtm,
             mtm_loss_limit: DEFAULT_DAILY_LOSS_LIMIT,
             inputs: OrderCheckInputs {

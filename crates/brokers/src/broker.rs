@@ -5,7 +5,7 @@ use std::future::Future;
 use flinttrade_core::brokers::{Broker as BrokerId, OrderStatus};
 
 use crate::error::WriteError;
-use crate::gated::{GatedCancel, GatedModify, GatedPlace};
+use crate::gated::{GatedCancel, GatedModify, GatedPlace, GatedWrite};
 
 /// What a broker acknowledged for a place: every order id it gave (a sliced
 /// order gives one per slice), first id first.
@@ -16,6 +16,21 @@ use crate::gated::{GatedCancel, GatedModify, GatedPlace};
 pub struct PlaceAck {
     /// The order ids, at least one, none repeated.
     pub order_ids: Vec<String>,
+}
+
+/// What a broker answered for an extended write: the order ids it gave,
+/// and for a bulk verb how many it tried, how many took and each error's
+/// code.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WriteSummary {
+    /// Order ids, none repeated.
+    pub order_ids: Vec<String>,
+    /// Writes the verb tried.
+    pub total: u64,
+    /// Writes the broker took.
+    pub success: u64,
+    /// The codes of the writes it refused.
+    pub errors: Vec<String>,
 }
 
 /// A broker's write surface. Each write takes its gated order by value, so
@@ -46,6 +61,13 @@ pub trait Broker {
 
     /// Cancels an order.
     fn cancel(&self, order: GatedCancel) -> impl Future<Output = Result<(), WriteError>>;
+
+    /// An extended write ([`GatedWrite`]). A broker that does not take the
+    /// verb answers [`WriteError::UnsupportedVerb`], as the default does.
+    fn execute(&self, order: GatedWrite) -> impl Future<Output = Result<WriteSummary, WriteError>> {
+        let _ = order;
+        async { Err(WriteError::UnsupportedVerb) }
+    }
 
     /// A read the exit cap needs: the net open units of one contract and
     /// product (long positive, short negative, 0 when there is none).

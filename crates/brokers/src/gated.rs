@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 
-use flinttrade_core::safety::gate::{GatedOrder, Value};
+use flinttrade_core::safety::gate::{GATED_WRITE_VERBS, GatedOrder, Value};
 
 use crate::error::WriteError;
 
@@ -228,6 +228,21 @@ pub struct GatedCancel {
 }
 
 impl GatedCancel {
+    /// Reads a verified emergency cancel: `_op` is `cancel_order`, as the
+    /// engine's emergency dispatcher signs one, and `order_id` a canonical
+    /// id. Only the router's emergency path makes one.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::new`].
+    pub(crate) fn emergency(gated: GatedOrder) -> Result<Self, WriteError> {
+        let payload = gated.payload().fields();
+        if !matches!(payload.get("_op"), Some(Value::Text(op)) if op == "cancel_order") {
+            return Err(WriteError::PayloadInvalid("_op"));
+        }
+        Self::read(gated)
+    }
+
     /// Reads a verified cancel payload: `_op` is `cancel` and `order_id` is
     /// a canonical id. Of the other keys only [`CANCEL_EXTRA_KEYS`] reach the
     /// adapter, as in the gateway.
@@ -242,6 +257,11 @@ impl GatedCancel {
         if !matches!(payload.get("_op"), Some(Value::Text(op)) if op == "cancel") {
             return Err(WriteError::PayloadInvalid("_op"));
         }
+        Self::read(gated)
+    }
+
+    fn read(gated: GatedOrder) -> Result<Self, WriteError> {
+        let payload = gated.payload().fields();
         let order_id = order_id(payload)?;
         let extras = CANCEL_EXTRA_KEYS
             .iter()
@@ -268,6 +288,55 @@ impl GatedCancel {
     #[must_use]
     pub const fn extras(&self) -> &BTreeMap<String, Value> {
         &self.extras
+    }
+
+    /// The gate id it consumed.
+    #[must_use]
+    pub fn gate_id(&self) -> &str {
+        self.gated.gate_id()
+    }
+}
+
+/// A verified extended write: one of the gate's [`GATED_WRITE_VERBS`], its
+/// payload carrying the verb as `_op`. The payload is both what the gate
+/// signed and what the adapter reads.
+#[derive(Debug)]
+#[must_use = "a gated write authorises exactly one broker write"]
+pub struct GatedWrite {
+    gated: GatedOrder,
+    verb: String,
+}
+
+impl GatedWrite {
+    /// Reads a verified extended write for `verb`.
+    ///
+    /// # Errors
+    ///
+    /// [`WriteError::UnsupportedVerb`] for a verb that is not an extended
+    /// write verb, [`WriteError::PayloadInvalid`] when `_op` is not `verb`.
+    pub fn new(gated: GatedOrder, verb: &str) -> Result<Self, WriteError> {
+        if !GATED_WRITE_VERBS.contains(&verb) {
+            return Err(WriteError::UnsupportedVerb);
+        }
+        if !matches!(gated.payload().get("_op"), Some(Value::Text(op)) if op == verb) {
+            return Err(WriteError::PayloadInvalid("_op"));
+        }
+        Ok(Self {
+            gated,
+            verb: verb.to_owned(),
+        })
+    }
+
+    /// The verb.
+    #[must_use]
+    pub fn verb(&self) -> &str {
+        &self.verb
+    }
+
+    /// The signed payload, by field.
+    #[must_use]
+    pub fn fields(&self) -> &BTreeMap<String, Value> {
+        self.gated.payload().fields()
     }
 
     /// The gate id it consumed.

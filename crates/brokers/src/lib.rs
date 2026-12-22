@@ -40,8 +40,8 @@ pub mod upstox;
 
 mod number;
 
-pub use broker::{Broker, PlaceAck};
+pub use broker::{Broker, PlaceAck, WriteSummary};
 pub use error::WriteError;
-pub use gated::{GatedCancel, GatedModify, GatedPlace, PlaceFields};
+pub use gated::{GatedCancel, GatedModify, GatedPlace, GatedWrite, PlaceFields};
 pub use secret::AccessToken;
 pub use transport::{Method, Request, Response, Transport, TransportError};
