@@ -60,12 +60,12 @@ use serde_json::{Value, json};
 
 use super::WidgetHandles;
 use crate::analytics::Iv;
-use crate::feed::OptionCandles;
-use crate::instrument::Instrument;
 use crate::chain_view::{
     self, ChainLook, ChainRow, ChainSettings, ChainView, Column, HEAT_COLUMNS, MAX_EACH_SIDE,
     MIN_EACH_SIDE,
 };
+use crate::feed::OptionCandles;
+use crate::instrument::Instrument;
 use crate::payoff_view::slot_of;
 use crate::plot_screen::PlotSpec;
 use crate::screen_host::{self, Mount, ScreenPanel};
@@ -731,7 +731,12 @@ mod tests {
         let mut calls = BarSignals::default();
         calls.update(Some(&model), closed, series.first_index);
         let figure = model_figure(ModelState::Ready, &calls);
-        let latest = model.score(closed).expect("scored").last().copied().flatten();
+        let latest = model
+            .score(closed)
+            .expect("scored")
+            .last()
+            .copied()
+            .flatten();
         let (value, tone) = match latest.expect("enough candles to score") {
             Signal::Long => (signal_words::LONG, Tone::Up),
             Signal::Short => (signal_words::SHORT, Tone::Down),

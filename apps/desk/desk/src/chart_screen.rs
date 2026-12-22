@@ -471,7 +471,14 @@ mod tests {
         // A chart with no switch (the Scalper's) never offers one.
         let mut plain = chart();
         assert!(!plain.follow_model(&testing::adopted(), true));
-        assert!(plain.screen(0, None).expect("a chart").tools.signals.is_none());
+        assert!(
+            plain
+                .screen(0, None)
+                .expect("a chart")
+                .tools
+                .signals
+                .is_none()
+        );
 
         // The chart widget's, off as saved, with no adopted model: the
         // switch is there, cannot be turned on, and says why.
@@ -482,10 +489,7 @@ mod tests {
         let shown = chart.screen(0, None).expect("a chart");
         let switch = shown.tools.signals.expect("the switch");
         assert!(!switch.available && !switch.on);
-        assert_eq!(
-            switch.note.as_deref(),
-            Some(signal_words::NO_MODEL)
-        );
+        assert_eq!(switch.note.as_deref(), Some(signal_words::NO_MODEL));
         assert_eq!(chart.input(ChartInput::Signals), Changed::default());
         assert!(!chart.signals_on());
 
@@ -500,7 +504,13 @@ mod tests {
         assert!(chart.follow_model(&adopted, true), "scored once on");
         assert!(!chart.follow_model(&adopted, true), "not again on a tick");
         let shown = chart.screen(0, None).expect("a chart");
-        assert!(shown.tools.signals.as_ref().is_some_and(|s| s.on && s.available));
+        assert!(
+            shown
+                .tools
+                .signals
+                .as_ref()
+                .is_some_and(|s| s.on && s.available)
+        );
         assert!(!shown.signals.is_empty());
         // Each mark is the model's call on a closed candle in view, drawn
         // under a long's or a flat's low and over a short's high; the

@@ -118,7 +118,7 @@ fn the_adopted_model_is_read_from_the_workspaces_models_folder() {
         dir.join("models").join("signal_model.manifest.json")
     );
     assert!(matches!(read_adopted(&files), Adopted::Missing));
-    assert_eq!(pinned_digest(&files), None);
+    assert_eq!(manifest_digest(&files), None);
 
     // A manifest with no ONNX copy beside it is refused, not missing.
     std::fs::write(&files.manifest, MANIFEST).expect("manifest");
@@ -126,7 +126,9 @@ fn the_adopted_model_is_read_from_the_workspaces_models_folder() {
     std::fs::write(&files.onnx, ONNX).expect("onnx");
     let adopted = read_adopted(&files);
     let m = adopted.model().expect("ready");
-    assert_eq!(m.sha256(), pinned_digest(&files).expect("digest"));
+    assert_eq!(m.identity(), manifest_digest(&files).expect("digest"));
+    assert_eq!(m.identity(), model().identity());
+    assert_ne!(m.identity(), m.sha256());
 
     // A manifest larger than the desk reads.
     let big = " ".repeat(usize::try_from(MAX_MANIFEST_BYTES).expect("size") + 1);
@@ -162,3 +164,5 @@ fn a_charts_calls_are_kept_until_a_candle_closes_or_the_model_changes() {
     assert!(kept.update(None, &all[..41], 100));
     assert!(kept.latest().is_none() && !kept.warming_up());
 }
+
+mod journey;

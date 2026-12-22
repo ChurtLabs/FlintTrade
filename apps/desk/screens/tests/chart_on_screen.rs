@@ -246,7 +246,9 @@ fn the_model_signals_switch_asks_the_host_and_its_calls_redraw_the_still_canvas(
     app.wait_for("text:No adopted model").expect("the note");
     app.press("id:chart-signals").expect("the switch");
     app.press("text:Latest").expect("latest");
-    let seen = acts_until(&mut app, &acts, |a| inputs(a, 0).contains(&ChartInput::Latest));
+    let seen = acts_until(&mut app, &acts, |a| {
+        inputs(a, 0).contains(&ChartInput::Latest)
+    });
     assert!(!inputs(&seen, 0).contains(&ChartInput::Signals), "{seen:?}");
 
     // A model: a press asks the host to turn the calls on.
@@ -256,7 +258,9 @@ fn the_model_signals_switch_asks_the_host_and_its_calls_redraw_the_still_canvas(
     app.wait_for_gone("text:No adopted model", Duration::from_secs(5))
         .expect("the note goes");
     app.press("id:chart-signals").expect("the switch");
-    let seen = acts_until(&mut app, &acts, |a| inputs(a, 0).contains(&ChartInput::Signals));
+    let seen = acts_until(&mut app, &acts, |a| {
+        inputs(a, 0).contains(&ChartInput::Signals)
+    });
     assert!(inputs(&seen, 0).contains(&ChartInput::Signals), "{seen:?}");
 
     // On: the calls are drawn on the still canvas, in the same node.

@@ -34,6 +34,7 @@ use flinttrade_models::features::{
     self, Bar, FEATURE_NAMES, FeatureError, MIN_BARS, MarketData, WARM_UP,
 };
 use flinttrade_models::{Manifest, ModelError, TabularModel};
+use sha2::{Digest as _, Sha256};
 
 use crate::candles::Candle;
 
@@ -101,8 +102,12 @@ pub enum Refusal {
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Unreadable { file, error } => write!(f, "{} could not be read: {error}", file.display()),
-            Self::TooLarge { file } => write!(f, "{} is larger than the desk reads", file.display()),
+            Self::Unreadable { file, error } => {
+                write!(f, "{} could not be read: {error}", file.display())
+            }
+            Self::TooLarge { file } => {
+                write!(f, "{} is larger than the desk reads", file.display())
+            }
             Self::Model(error) => write!(f, "{error}"),
             Self::NotSignalModel(why) => write!(f, "not a signal model: {why}"),
             Self::Features(error) => write!(f, "{error}"),
@@ -130,6 +135,8 @@ pub struct SignalModel {
     columns: Vec<usize>,
     /// The call for each of the model's labels, in label order.
     calls: Vec<Signal>,
+    /// The SHA-256 of the manifest's text, which pins the ONNX bytes too.
+    identity: String,
 }
 
 impl SignalModel {
@@ -175,6 +182,7 @@ impl SignalModel {
             model,
             columns,
             calls,
+            identity: hex(&Sha256::digest(manifest_json.as_bytes())),
         })
     }
 
@@ -189,6 +197,15 @@ impl SignalModel {
     #[must_use]
     pub fn sha256(&self) -> &str {
         &self.model.manifest().onnx_sha256
+    }
+
+    /// What tells this model from any other: the SHA-256 of its
+    /// manifest's text, as [`manifest_digest`] reads it from the files.
+    /// The manifest pins the ONNX bytes, so a new model or a new manifest
+    /// for the same bytes is a new identity.
+    #[must_use]
+    pub fn identity(&self) -> &str {
+        &self.identity
     }
 
     /// The call on each of `candles`, oldest first: `None` for the bars
@@ -296,14 +313,25 @@ fn read_limited(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, Refusal> {
     Ok(Some(bytes))
 }
 
-/// The ONNX digest the manifest in `files` pins, read cheaply to see
-/// whether the adopted model changed; `None` when there is no manifest or
-/// it cannot be read as one.
+/// The SHA-256 of the manifest in `files`, read cheaply to see whether
+/// the adopted model changed: a loaded model's [`SignalModel::identity`]
+/// when the manifest is the one it was loaded from. `None` when there is
+/// no manifest or it cannot be read.
 #[must_use]
-pub fn pinned_digest(files: &ModelFiles) -> Option<String> {
+pub fn manifest_digest(files: &ModelFiles) -> Option<String> {
     let bytes = read_limited(&files.manifest, MAX_MANIFEST_BYTES).ok()??;
-    let text = String::from_utf8(bytes).ok()?;
-    Manifest::from_json(&text).ok().map(|m| m.onnx_sha256)
+    Some(hex(&Sha256::digest(&bytes)))
+}
+
+/// `bytes` as lower-case hex digits.
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    bytes
+        .iter()
+        .fold(String::with_capacity(bytes.len() * 2), |mut out, b| {
+            let _ = write!(out, "{b:02x}");
+            out
+        })
 }
 
 /// Reads and checks the adopted signal model in `files`.
@@ -333,7 +361,7 @@ fn read_files(files: &ModelFiles) -> Result<Option<SignalModel>, Refusal> {
 /// tick never scores again.
 #[derive(Clone, Debug, Default)]
 pub struct BarSignals {
-    /// What the calls were worked out for: the model's digest, the first
+    /// What the calls were worked out for: the model's identity, the first
     /// closed candle's open, the last's, and how many there were.
     key: Option<(String, i64, i64, usize)>,
     /// The index of the first candle, as the series counts it.
@@ -355,7 +383,7 @@ impl BarSignals {
     ) -> bool {
         let key = model.map(|m| {
             (
-                m.sha256().to_owned(),
+                m.identity().to_owned(),
                 closed.first().map_or(0, Candle::seconds),
                 closed.last().map_or(0, Candle::seconds),
                 closed.len(),
