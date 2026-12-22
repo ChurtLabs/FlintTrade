@@ -1,0 +1,15 @@
+{
+ "supported": true,
+ "update_available": false,
+ "stale": false,
+ "installed_tag": "v1.8.2",
+ "latest_tag": "v1.8.2",
+ "published_repo": "unslothai/whisper.cpp",
+ "installed_at_utc": "2026-12-01T00:00:00Z",
+ "age_days": 21,
+ "source_build": false,
+ "update_size_bytes": null,
+ "job": {
+  "state": "idle"
+ }
+}

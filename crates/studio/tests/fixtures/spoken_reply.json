@@ -1,0 +1,23 @@
+{
+ "id": "chatcmpl-1a2b3c4d5e6f",
+ "object": "chat.completion.audio",
+ "model": "unsloth/orpheus-3b-0.1-ft",
+ "clip_id": null,
+ "seed": 7,
+ "ignored_options": [],
+ "audio": {
+  "data": "UklGRiQAAABXQVZFZm10IBAAAAABAAEAgD4AAAB9AAACABAAZGF0YQAAAAA=",
+  "format": "wav",
+  "sample_rate": 16000
+ },
+ "choices": [
+  {
+   "index": 0,
+   "message": {
+    "role": "assistant",
+    "content": "Market closes in ten minutes."
+   },
+   "finish_reason": "stop"
+  }
+ ]
+}

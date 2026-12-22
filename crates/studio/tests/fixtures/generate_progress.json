@@ -1,0 +1,12 @@
+{
+ "active": true,
+ "step": 4,
+ "total_steps": 9,
+ "fraction": 0.44,
+ "eta_seconds": 3.2,
+ "phase": "denoising",
+ "preview": null,
+ "preview_seq": 0,
+ "message": null,
+ "target": null
+}

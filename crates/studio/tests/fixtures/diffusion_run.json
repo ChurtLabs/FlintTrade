@@ -1,0 +1,29 @@
+{
+ "job_id": "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
+ "status": "completed",
+ "message": "Done",
+ "adapter": "desk-style",
+ "family": "z-image",
+ "base_model": "Tongyi-MAI/Z-Image-Turbo",
+ "step": 500,
+ "total_steps": 500,
+ "avg_loss": 0.07,
+ "saved": true,
+ "can_resume": false,
+ "lora_path": "outputs/desk-style/pytorch_lora_weights.safetensors",
+ "config": {
+  "resolution": 1024,
+  "train_steps": 500
+ },
+ "metric_history": {
+  "step": [
+   1,
+   2
+  ],
+  "loss": [
+   0.3,
+   0.2
+  ]
+ },
+ "samples": []
+}

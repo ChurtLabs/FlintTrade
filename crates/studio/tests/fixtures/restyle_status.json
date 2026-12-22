@@ -1,0 +1,15 @@
+{
+ "available": false,
+ "reason": "The restyle engine and its weights are not set up.",
+ "missing": [
+  "weights",
+  "engine"
+ ],
+ "setup": {
+  "active": false
+ },
+ "weights": [],
+ "vram_gib": 16,
+ "can_setup": false,
+ "refusal": "Set up Restyle from the Unsloth UI as the installation owner."
+}

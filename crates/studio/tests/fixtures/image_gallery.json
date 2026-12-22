@@ -1,0 +1,23 @@
+{
+ "images": [
+  {
+   "id": "img_5e1f",
+   "url": "/api/inference/images/gallery/img_5e1f/file",
+   "prompt": "a calm trading desk at dawn",
+   "width": 1024,
+   "height": 1024,
+   "steps": 9,
+   "guidance": 0.0,
+   "seed": 1234,
+   "batch_index": 0,
+   "batch_size": 1,
+   "model": "unsloth/Z-Image-Turbo-GGUF",
+   "baked_loras": [],
+   "loras": [],
+   "created_at": 1766383300.5,
+   "pinned": false,
+   "archived": false
+  }
+ ],
+ "has_more": false
+}

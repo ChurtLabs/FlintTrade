@@ -1,0 +1,27 @@
+{
+ "activePreset": "Default",
+ "currentParams": {
+  "negativePrompt": "",
+  "width": 1024,
+  "height": 1024,
+  "steps": 9,
+  "guidance": 0,
+  "batchSize": 1,
+  "runs": 1
+ },
+ "customPresets": [
+  {
+   "name": "Wide",
+   "params": {
+    "negativePrompt": "",
+    "width": 1344,
+    "height": 768,
+    "steps": 9,
+    "guidance": 0,
+    "batchSize": 1,
+    "runs": 1
+   }
+  }
+ ],
+ "saved": true
+}

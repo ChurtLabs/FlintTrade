@@ -1,0 +1,31 @@
+{
+ "source": "hub",
+ "fetched_at": 1766383200.0,
+ "runtime_specs": false,
+ "models": [
+  {
+   "id": "audio-cpp/kokoro",
+   "repo_id": "unsloth/audio-cpp",
+   "folder": "kokoro",
+   "source": "umbrella",
+   "display_name": "Kokoro 82M",
+   "family": "kokoro",
+   "task": "tts",
+   "separation_goal": null,
+   "workflows": [
+    "speak"
+   ],
+   "description": "Small text to speech.",
+   "languages": [
+    "en"
+   ],
+   "status": "supported",
+   "size_bytes": 330000000,
+   "estimated_resident_gb": 0.6,
+   "smallest_size_bytes": 330000000,
+   "smallest_estimated_resident_gb": 0.6,
+   "downloaded": false,
+   "unsupported_reason": null
+  }
+ ]
+}

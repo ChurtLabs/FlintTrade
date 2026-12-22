@@ -1,0 +1,15 @@
+{
+ "families": [
+  {
+   "family": "z-image",
+   "transformer_bf16_gb": 12.3,
+   "text_encoders_bf16_gb": 8.0,
+   "vae_bf16_gb": 0.2,
+   "estimated_resident_gb": {
+    "fast": 20.5,
+    "balanced": 12.5,
+    "low_vram": 6.1
+   }
+  }
+ ]
+}

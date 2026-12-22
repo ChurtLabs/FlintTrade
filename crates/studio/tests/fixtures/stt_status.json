@@ -1,0 +1,81 @@
+{
+ "available": true,
+ "loaded_model": null,
+ "loading": false,
+ "device": null,
+ "keep_alive_seconds": 300,
+ "default_model": "openai/whisper-small",
+ "models": [
+  "openai/whisper-small",
+  "openai/whisper-large-v3-turbo"
+ ],
+ "transformers": {
+  "available": true,
+  "loaded_model": null,
+  "loading": false,
+  "device": null,
+  "keep_alive_seconds": 300,
+  "default_model": "openai/whisper-small",
+  "models": [
+   "openai/whisper-small",
+   "openai/whisper-large-v3-turbo"
+  ],
+  "downloaded_models": [
+   "openai/whisper-small"
+  ],
+  "download": {
+   "active": false
+  }
+ },
+ "mtmd": {
+  "available": false,
+  "loaded_model": null,
+  "loading": false,
+  "device": null,
+  "keep_alive_seconds": 300,
+  "default_model": null,
+  "models": [
+   "Qwen/Qwen3-ASR-1.7B-GGUF"
+  ],
+  "downloaded_models": [],
+  "download": {
+   "active": false
+  }
+ },
+ "gguf": {
+  "available": true,
+  "loaded_model": "small.en",
+  "loading": false,
+  "device": "cpu",
+  "keep_alive_seconds": 300,
+  "default_model": "small",
+  "models": [
+   "small",
+   "small.en",
+   "large-v3-turbo"
+  ],
+  "downloaded_models": [
+   "small.en"
+  ],
+  "download": {
+   "active": false
+  }
+ },
+ "audiocpp": {
+  "available": false,
+  "loaded_model": null,
+  "loaded_variant": null,
+  "loading": false,
+  "device": null,
+  "keep_alive_seconds": 300,
+  "default_model": null,
+  "models": [],
+  "downloaded_models": [],
+  "download": {
+   "active": false
+  }
+ },
+ "audio_cpp_runtime": {
+  "installed": false
+ }
+}

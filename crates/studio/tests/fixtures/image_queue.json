@@ -1,0 +1,23 @@
+{
+ "jobs": [
+  {
+   "id": "q1",
+   "status": "queued",
+   "position": 1,
+   "prompt": "a calm trading desk at dawn",
+   "width": 1024,
+   "height": 1024,
+   "steps": 9,
+   "seed": null,
+   "batch_size": 1,
+   "workflow": null,
+   "loras": [],
+   "created_at": 1766383300.0,
+   "started_at": null,
+   "finished_at": null,
+   "error": null,
+   "image_ids": [],
+   "seed_used": null
+  }
+ ]
+}

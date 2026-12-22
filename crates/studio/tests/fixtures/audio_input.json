@@ -1,0 +1,9 @@
+{
+ "id": "in_4c1d2e3f",
+ "name": "note.wav",
+ "duration_s": 9.4,
+ "sample_rate": 48000,
+ "channels": 1,
+ "url": "/api/inference/audio/inputs/in_4c1d2e3f/file",
+ "expires_at": "2026-12-23T06:00:00+00:00"
+}

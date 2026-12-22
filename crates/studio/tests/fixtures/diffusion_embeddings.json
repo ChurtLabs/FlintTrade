@@ -1,0 +1,12 @@
+{
+ "embeddings": [
+  {
+   "id": "deskmood",
+   "trigger": "deskmood",
+   "kind": "sdxl",
+   "vectors": 2,
+   "size_bytes": 8192
+  }
+ ],
+ "embeddings_dir": ""
+}

@@ -1,0 +1,23 @@
+{
+ "entries": [
+  {
+   "repo_id": "unsloth/Z-Image-Turbo-GGUF",
+   "files": [
+    "z-image-turbo-Q4_K_M.gguf"
+   ],
+   "bytes": 3900000000,
+   "gguf_filename": "z-image-turbo-Q4_K_M.gguf",
+   "checkpoint": false,
+   "hosted_denoiser": false
+  }
+ ],
+ "plan_failed": false,
+ "total_bytes": 3900000000,
+ "required_bytes": 3900000000,
+ "checkpoint_bytes": 0,
+ "planned_te_bf16_auto": false,
+ "reused_text_encoder": null,
+ "incompatible_reason": null,
+ "incompatible_code": null,
+ "precision_options": null
+}

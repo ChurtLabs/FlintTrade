@@ -1,0 +1,14 @@
+{
+ "jobs": [
+  {
+   "video_id": "vid_78",
+   "status": "queued",
+   "queue_position": 2,
+   "eta_seconds": 180.0,
+   "prompt": "candles forming a range",
+   "created_at": 1766384000,
+   "source": "api",
+   "error": null
+  }
+ ]
+}

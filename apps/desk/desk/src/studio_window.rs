@@ -2,7 +2,7 @@
 //! Assistant and training.
 //!
 //! A window of its own, as the Journal and Automation are, opened from the
-//! top bar's menu and the profile menu, or with its shortcut. It has six
+//! top bar's menu and the profile menu, or with its shortcut. It has seven
 //! tabs:
 //!
 //! - Connection: Studio's address and an API key made in Studio, with
@@ -39,6 +39,10 @@
 //!   their file, page and score, and Studio's latest data recipe run
 //!   ([`crate::studio::documents`]). Adding documents and building recipes
 //!   stay in Studio's own screens.
+//! - Media: the speech models on Studio's computer, loading one on the
+//!   processor, a recorded journal note turned into text, and which image,
+//!   video and speech models Studio holds ([`crate::studio::media`]).
+//!   Making pictures, video and other audio stays in Studio's own screens.
 //!
 //! The window only shows [`crate::studio::StudioRunner`], the Assistant's
 //! [`crate::studio::chat::Conversation`] and [`crate::studio::train::Training`]
@@ -66,12 +70,14 @@ use flinttrade_studio::address::SUGGESTED;
 use flinttrade_view::assistant::{self as chat_model, ModelRow};
 use flinttrade_view::decision_model::{self as picker, PickerRow};
 use flinttrade_view::documents::{self as docs, BaseRow, DocsButtons, HitRow};
+use flinttrade_view::media::{self as media_model, MediaButtons, SpeechRow};
 use flinttrade_view::models::{self as shelf, QuantRow, ShelfButtons};
 use flinttrade_view::studio::{self as model, StudioStatus};
 use flinttrade_view::training::Method;
 use flinttrade_view::words::assistant as aw;
 use flinttrade_view::words::decision_model as dw;
 use flinttrade_view::words::documents as docw;
+use flinttrade_view::words::media as medw;
 use flinttrade_view::words::models as mw;
 use flinttrade_view::words::studio as w;
 use flinttrade_view::words::training as tw;
@@ -107,16 +113,19 @@ pub enum Tab {
     Models,
     /// Knowledge bases, a search, the latest recipe run.
     Documents,
+    /// Speech to text for journal notes, and what Studio holds.
+    Media,
 }
 
 impl Tab {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Connection,
         Self::Assistant,
         Self::Models,
         Self::Train,
         Self::DecisionModel,
         Self::Documents,
+        Self::Media,
     ];
 
     const fn name(self) -> &'static str {
@@ -127,6 +136,7 @@ impl Tab {
             Self::DecisionModel => dw::TAB,
             Self::Models => mw::TAB,
             Self::Documents => docw::TAB,
+            Self::Media => medw::TAB,
         }
     }
 }
@@ -157,6 +167,10 @@ mod press {
     pub const DOCS_CHOOSE: &str = "docs-choose:";
     pub const DOCS_QUERY: &str = "docs-query";
     pub const DOCS_SEARCH: &str = "docs-search";
+    pub const MEDIA_REFRESH: &str = "media-refresh";
+    pub const MEDIA_LOAD: &str = "media-load:";
+    pub const MEDIA_FILE: &str = "media-file";
+    pub const MEDIA_TRANSCRIBE: &str = "media-transcribe";
 }
 
 /// The Studio window's root view.
@@ -181,6 +195,8 @@ pub struct StudioView {
     repo: String,
     /// The Documents tab's search box, as typed.
     query: String,
+    /// The Media tab's recording box, as typed.
+    recording: String,
     /// Its NSH surface, made on the first draw.
     mount: Option<Mount>,
     _subs: Vec<Subscription>,
@@ -196,7 +212,9 @@ impl StudioView {
         let decision_models = desk.read(cx).decision_models.clone();
         let models = desk.read(cx).models.clone();
         let documents = desk.read(cx).documents.clone();
+        let media = desk.read(cx).media.clone();
         let subs = vec![
+            cx.observe(&media, |_, _, cx| cx.notify()),
             cx.observe(&models, |_, _, cx| cx.notify()),
             cx.observe(&documents, |_, _, cx| cx.notify()),
             cx.observe(&decision_models, |_, _, cx| cx.notify()),
@@ -220,6 +238,7 @@ impl StudioView {
             train: TrainForm::new(training),
             repo: String::new(),
             query: String::new(),
+            recording: String::new(),
             mount: None,
             _subs: subs
                 .into_iter()
@@ -251,6 +270,10 @@ impl StudioView {
         if tab == Tab::Documents {
             let documents = self.desk.read(cx).documents.clone();
             documents.update(cx, |d, cx| d.refresh(cx));
+        }
+        if tab == Tab::Media {
+            let media = self.desk.read(cx).media.clone();
+            media.update(cx, |m, cx| m.refresh(cx));
         }
         cx.notify();
     }
@@ -389,6 +412,26 @@ impl StudioView {
                         chosen: state.chosen.is_some(),
                         unavailable: state.unavailable.as_deref(),
                         problem: documents.problem(),
+                    },
+                );
+            }
+            Tab::Media => {
+                let media = self.desk.read(cx).media.read(cx);
+                let state = media.state();
+                media_tab(
+                    &mut b,
+                    &MediaView {
+                        recording: &self.recording,
+                        rows: &media_model::speech_rows(media.models(), &state),
+                        held: &media_model::held_lines(media.held()),
+                        heard: media
+                            .heard()
+                            .map(|h| (h.text.clone(), media_model::heard(h.seconds, &h.model))),
+                        buttons: media_model::media_buttons(&state, media.models()),
+                        reading: state.reading,
+                        loading: state.loading,
+                        transcribing: state.transcribing,
+                        problem: media.problem(),
                     },
                 );
             }
@@ -770,6 +813,116 @@ fn documents_tab(b: &mut Builder, view: &DocsView<'_>) {
     );
 }
 
+/// What the Media tab shows.
+struct MediaView<'a> {
+    recording: &'a str,
+    rows: &'a [SpeechRow],
+    held: &'a [flinttrade_view::system::Line],
+    heard: Option<(String, String)>,
+    buttons: MediaButtons,
+    reading: bool,
+    loading: bool,
+    transcribing: bool,
+    problem: Option<&'a str>,
+}
+
+/// The Media tab: Refresh and what Studio holds, the speech models with
+/// Load on processor, the recording box with Transcribe, and the text.
+fn media_tab(b: &mut Builder, view: &MediaView<'_>) {
+    b.quiet("media-about", medw::ABOUT).controls(
+        "media-actions",
+        vec![button(
+            press::MEDIA_REFRESH,
+            medw::REFRESH,
+            Look::Outline,
+            !view.buttons.refresh,
+        )],
+    );
+    if let Some(problem) = view.problem {
+        b.warning("media-problem", problem.to_owned());
+    }
+    if view.reading {
+        b.quiet("media-reading", medw::READING);
+    }
+    b.heading("media-held", medw::HELD, None)
+        .line_list("media-held-lines", view.held);
+    b.heading("media-models", medw::MODELS, None);
+    if view.rows.is_empty() {
+        if !view.reading {
+            b.quiet("media-no-models", medw::NO_MODELS);
+        }
+    } else {
+        let toned = |(text, tone): (&str, flinttrade_view::system::Tone)| {
+            Cell::toned(text, state_tone(tone))
+        };
+        b.table(
+            "media-model-rows",
+            Table {
+                columns: vec![
+                    column("", 280.0, true),
+                    column("", 130.0, false),
+                    column("", 110.0, false),
+                    column("", 160.0, false),
+                ],
+                rows: view
+                    .rows
+                    .iter()
+                    .map(|row| {
+                        vec![
+                            Cell::toned(row.model.clone(), Tone::Plain),
+                            Cell::toned(row.engine.clone(), Tone::Muted),
+                            toned(row.state),
+                            if row.can_load {
+                                Cell::press(medw::LOAD, format!("{}{}", press::MEDIA_LOAD, row.key))
+                            } else {
+                                Cell::toned("", Tone::Muted)
+                            },
+                        ]
+                    })
+                    .collect(),
+            },
+        );
+    }
+    if view.loading {
+        b.quiet("media-loading", medw::LOADING);
+    }
+    b.field(
+        press::MEDIA_FILE,
+        Field {
+            label: Some(medw::FILE_BOX.to_owned()),
+            hint: medw::FILE_HINT.to_owned(),
+            value: Some(view.recording.to_owned()),
+            submit: Some(press::MEDIA_TRANSCRIBE.to_owned()),
+            width: Some(420.0),
+            ..Field::default()
+        },
+    )
+    .controls(
+        "media-transcribe-actions",
+        vec![button(
+            press::MEDIA_TRANSCRIBE,
+            medw::TRANSCRIBE,
+            Look::Primary,
+            !view.buttons.transcribe || view.recording.trim().is_empty(),
+        )],
+    )
+    .quiet("media-transcribe-detail", medw::TRANSCRIBE_DETAIL);
+    if !view.buttons.transcribe && !view.rows.iter().any(|r| r.state.0 == medw::LOADED) {
+        b.quiet("media-need-model", medw::NEED_MODEL);
+    }
+    if view.transcribing {
+        b.quiet("media-transcribing", medw::TRANSCRIBING);
+    }
+    if let Some((text, heard)) = &view.heard {
+        b.heading("media-text", medw::TEXT, Some(heard.clone()));
+        if text.is_empty() {
+            b.quiet("media-no-text", medw::NO_TEXT);
+        } else {
+            b.text("media-text-body", text.clone(), Tone::Plain);
+        }
+    }
+}
+
 /// What the Decision model tab says beside the list.
 struct DecisionNotes {
     refresh: bool,
@@ -861,6 +1014,7 @@ impl ScreenPanel for StudioView {
             Action::Field { id, text } if id == press::ADDRESS => self.address = text,
             Action::Field { id, text } if id == press::MODELS_REPO => self.repo = text,
             Action::Field { id, text } if id == press::DOCS_QUERY => self.query = text,
+            Action::Field { id, text } if id == press::MEDIA_FILE => self.recording = text,
             Action::Field { id, text } if id == press::KEY => {
                 // The old text is wiped as its holder is dropped.
                 self.key = Zeroizing::new(text);
@@ -908,6 +1062,9 @@ impl StudioView {
         } else if let Some(kb) = id.strip_prefix(press::DOCS_CHOOSE) {
             let documents = self.desk.read(cx).documents.clone();
             documents.update(cx, |d, cx| d.choose(kb, cx));
+        } else if let Some(key) = id.strip_prefix(press::MEDIA_LOAD) {
+            let media = self.desk.read(cx).media.clone();
+            media.update(cx, |m, cx| m.load(key, cx));
         } else if let Some(model) = id.strip_prefix(press::DECISION_USE) {
             let models = self.desk.read(cx).decision_models.clone();
             models.update(cx, |m, cx| m.use_model(model, cx));
@@ -972,6 +1129,15 @@ impl StudioView {
                     let documents = self.desk.read(cx).documents.clone();
                     let query = self.query.clone();
                     documents.update(cx, |d, cx| d.search(&query, cx));
+                }
+                press::MEDIA_REFRESH => {
+                    let media = self.desk.read(cx).media.clone();
+                    media.update(cx, |m, cx| m.refresh(cx));
+                }
+                press::MEDIA_TRANSCRIBE => {
+                    let media = self.desk.read(cx).media.clone();
+                    let recording = self.recording.clone();
+                    media.update(cx, |m, cx| m.transcribe(&recording, cx));
                 }
                 press::DECISION_REFRESH => {
                     let models = self.desk.read(cx).decision_models.clone();
@@ -1057,7 +1223,8 @@ mod tests {
                 mw::TAB,
                 tw::TAB,
                 dw::TAB,
-                docw::TAB
+                docw::TAB,
+                medw::TAB
             ]
         );
     }
