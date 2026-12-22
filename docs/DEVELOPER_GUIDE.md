@@ -70,7 +70,7 @@ Pick the guide for your platform and follow it end-to-end:
 - [Quick start (cross-platform)](setup/QUICKSTART.md)
 
 For the FULL Python stack — every workspace member plus the ML/AI extras
-(vectorbt+numba backtesting, lightgbm/optuna ensemble tuning, local sqlite RAG,
+(vectorbt+numba backtesting, optuna budget tuning, local sqlite RAG,
 reportlab PDF export) — sync all packages and extras
 (the never-consumed `talib` extra was removed; the indicators are pure NumPy):
 
@@ -78,7 +78,8 @@ reportlab PDF export) — sync all packages and extras
 uv sync --all-packages --all-extras
 ```
 
-On macOS, `lightgbm` additionally needs OpenMP: `brew install libomp`. A plain
+The signal models train with Perpetual inside `flinttrade_native`, so no
+OpenMP or other native ML library is needed for them. A plain
 `uv sync` installs a lean base environment; the corresponding ML/export tests
 skip with a reason instead of failing.
 

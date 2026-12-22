@@ -282,12 +282,14 @@ says so and shows nothing read.
 - **Model files**, from `GET /api/v1/backtest/evaluation/model-files`: each
   saved model and retrained signal bundle in the engine's model folders, by
   file name, with when it was written (IST) and how many are ready. Each is
-  **Ready** (the ONNX copy and a manifest that matches it, with the model's
-  kind, feature count and labels), **Missing ONNX copy**, **Missing
+  **Ready** (the model copy, Perpetual for the signal model or ONNX for the
+  advisor and the forest, and a manifest that matches it, with the model's
+  kind, feature count and labels), **Missing model copy**, **Missing
   manifest** or **Manifest does not match**, with the engine's reason in
-  words: a different model's name, a model kind it does not export, an input
-  or output that differs from the export, an ONNX copy changed after the
-  manifest was written, a manifest that is not JSON, too large or unreadable.
+  words: a different model's name, a model kind it does not write, an input
+  or output that differs from the export, a training record it does not
+  write, a copy changed after the manifest was written, a manifest that is
+  not JSON, too large or unreadable.
   The engine gives no path.
 - **Retraining**, from `GET /api/v1/backtest/evaluation/retraining`: the
   signal model retraining attempts the engine holds since it started, newest
