@@ -735,6 +735,35 @@ pub struct Presets<P> {
     pub saved: bool,
 }
 
+/// One image or video model Studio can offer.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct MediaCatalogModel {
+    /// Its repo, Unsloth's mirror where there is one.
+    pub id: String,
+    /// `image` or `video`.
+    pub kind: String,
+    /// Its family.
+    pub family: String,
+    /// Its name.
+    pub display_name: String,
+    /// The 16-bit weights held at once, in bytes; none when unknown.
+    #[serde(default)]
+    pub size_bytes: Option<u64>,
+    /// A smaller GGUF build rather than the full one.
+    #[serde(default)]
+    pub low_vram: bool,
+}
+
+/// `GET /api/inference/media/catalog` ([`Client::media_catalog`]): the
+/// image and video models Studio can offer this account, the families the
+/// device cannot run left out; 503 when Studio cannot list them.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct MediaCatalog {
+    /// The models.
+    #[serde(default)]
+    pub models: Vec<MediaCatalogModel>,
+}
+
 /// `{"saved": true}`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub struct Saved {

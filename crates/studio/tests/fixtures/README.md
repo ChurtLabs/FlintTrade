@@ -259,6 +259,7 @@ the tests can show that none of them ever prints.
 | `scheduled_tasks.json`, `scheduled_task.json`, `scheduled_runs.json`, `profile_stats.json`, `sandbox_capability.json`, `previews.json` | `ScheduledTaskList`, `ScheduledTask`, `ScheduledTaskActivity` with `FinishedScheduledTaskRun`, a cut-down `compute_profile_stats`, `SandboxCapabilityResponse`, `list_previews` with sharing on |
 | `characters.json`, `character.json`, `assistant_templates.json`, `character_chat_index.json`, `character_scene.json`, `character_chat.json` | `_without_card` over `_character_from_row` (list and single), `list_templates`, `chat_index`, `_scene_from_rows`, `create_character_chat` with its scene |
 | `card_imported.json`, `character_chats.json`, `personas.json`, `persona.json` | `import_character`'s answer, `chats_for_character`, `_persona_from_row` |
+| `media_catalog.json` | `core/inference/media_catalog.py`, `MediaCatalogResponse` (the route came with the third coverage PR; its answer is read here) |
 | `computer_use.json`, `computer_use_revoked.json`, `browser_page.json`, `browser_answer.json` | `ComputerUseStatus` as a key sees it, `revoke_computer_use`, `_fetch_and_build`'s HTML answer, `_page_request`'s answer |
 
 When the pin moves, check each fixture against the new source in the same

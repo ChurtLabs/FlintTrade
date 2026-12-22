@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use flinttrade_studio::client::{BuildRefused, Client, Request, Route, read};
+use flinttrade_studio::images::MediaCatalog;
 use flinttrade_studio::key::{Access, ApiKey};
 use flinttrade_studio::misc::{
     AssistantTemplates, CardFormat, CardImported, Character, CharacterChange, CharacterChat,
@@ -662,6 +663,22 @@ fn characters_studio_would_refuse_are_caught_first() {
     assert_eq!(body(&r), json!({ "name": "Coach", "favorite": false }));
     let r = c.scheduled_runs(&k, None).unwrap();
     assert_eq!(query_of(&r), "");
+}
+
+#[test]
+fn the_media_catalog_reads_with_the_route_pr_3_built() {
+    // Built in the third coverage PR, read here: the sixth PR's media list
+    // did not name it.
+    let c = client();
+    let r = c.media_catalog(&full_key()).unwrap();
+    assert_eq!(path_of(&r), "/api/inference/media/catalog");
+    let catalog: MediaCatalog = read(200, &fixture("media_catalog.json")).unwrap();
+    assert_eq!(catalog.models.len(), 3);
+    assert!(catalog.models[1].low_vram);
+    assert_eq!(catalog.models[1].size_bytes, None);
+    assert_eq!(catalog.models[2].kind, "video");
+    let empty: MediaCatalog = read(200, b"{}").unwrap();
+    assert!(empty.models.is_empty());
 }
 
 #[test]
