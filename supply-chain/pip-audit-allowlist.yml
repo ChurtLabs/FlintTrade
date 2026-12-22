@@ -40,3 +40,14 @@ allowlist:
       fixed lightgbm release ships.
     accepted_by: "maintainers"
     expires: "2027-03-21"
+  - vuln_id: "CVE-2026-137940"
+    package: "pillow"
+    affected_version: "13.0.0"
+    reason: >-
+      ImageMath integer divide and modulo crash on INT32_MIN / -1, reachable
+      by running ImageMath on a crafted mode I image. Fixed in Pillow 13.1.0,
+      which is not on PyPI yet. FlintTrade imports Pillow only in
+      packaging/make-icons.py, which draws its own icons and never uses
+      ImageMath. Drop this waiver when Pillow 13.1.0 is published.
+    accepted_by: "maintainers"
+    expires: "2027-03-22"
