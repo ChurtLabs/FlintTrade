@@ -13,6 +13,11 @@
 //!   (`ohlcv_1m` to `ohlcv_1d`) through a DuckDB connection, such as
 //!   `flinttrade_store::DuckDatabase::connection`.
 //! - [`build`] turns the bars into rows, splits them and writes the files.
+//! - [`train`] trains the signal model on a dataset's training rows with
+//!   Perpetual, in Rust, and scores it on the validation and test rows;
+//!   [`write_model`] writes the model file and its manifest, which pins the
+//!   file by its SHA-256. The model still goes through evaluation and
+//!   adoption before anything uses it.
 //!
 //! **Splits.** A bar belongs to the split its IST date falls in: training
 //! before `validation_from`, validation from then until `test_from`, test
@@ -42,6 +47,8 @@ use flinttrade_models::features::{
     Bar, FEATURE_NAMES, FeatureError, Label, LabelRule, MarketData, WARM_UP, engineer_features,
     generate_labels,
 };
+use flinttrade_models::perpetual::{self, MANIFEST_SUFFIX, MODEL_SUFFIX};
+use flinttrade_models::{ModelError, TrainConfig, TrainedModel};
 use flinttrade_store::duck::OHLCV_TABLES;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -94,6 +101,12 @@ pub enum DatasetError {
     /// The manifest could not be written.
     #[error(transparent)]
     Json(#[from] serde_json::Error),
+    /// The model could not be trained or scored.
+    #[error(transparent)]
+    Model(#[from] ModelError),
+    /// A model file name that is empty or names another folder.
+    #[error("{0:?} is not a plain file name")]
+    ModelName(String),
 }
 
 type Result<T, E = DatasetError> = std::result::Result<T, E>;
@@ -535,6 +548,108 @@ pub fn verify(folder: &Path) -> Result<Manifest> {
         }
     }
     Ok(manifest)
+}
+
+/// A signal model trained on a dataset, with how often it picks the right
+/// class in each split.
+#[derive(Debug, Clone)]
+pub struct Trained {
+    /// The model text and its manifest.
+    pub model: TrainedModel,
+    /// The share of training rows it labels right.
+    pub train_accuracy: f64,
+    /// The share of validation rows it labels right.
+    pub validation_accuracy: f64,
+    /// The share of test rows it labels right.
+    pub test_accuracy: f64,
+}
+
+/// Train the signal model called `name` on the training rows with
+/// Perpetual, and score it on all three splits. The validation and test
+/// rows are never trained on.
+///
+/// # Errors
+///
+/// When Perpetual cannot train on the rows, as [`ModelError`].
+pub fn train(rows: &Rows, name: &str, config: &TrainConfig) -> Result<Trained> {
+    let features: Vec<String> = FEATURE_NAMES.iter().map(|n| (*n).to_owned()).collect();
+    let labels: Vec<String> = CLASSES.iter().map(|n| (*n).to_owned()).collect();
+    let values: Vec<[f64; 18]> = rows.train.iter().map(|row| row.features).collect();
+    let classes: Vec<usize> = rows
+        .train
+        .iter()
+        .map(|row| usize::from(row.label.class()))
+        .collect();
+    let model = perpetual::train(name, &features, &labels, &values, &classes, config)?;
+    let accuracy = |split: &[Row]| -> Result<f64> {
+        let values: Vec<[f64; 18]> = split.iter().map(|row| row.features).collect();
+        let scored = model.model().score(&values)?;
+        let right = scored
+            .iter()
+            .zip(split)
+            .filter(|(scored, row)| scored.best == usize::from(row.label.class()))
+            .count();
+        #[allow(clippy::cast_precision_loss)]
+        Ok(if split.is_empty() {
+            0.0
+        } else {
+            right as f64 / split.len() as f64
+        })
+    };
+    Ok(Trained {
+        train_accuracy: accuracy(&rows.train)?,
+        validation_accuracy: accuracy(&rows.validation)?,
+        test_accuracy: accuracy(&rows.test)?,
+        model,
+    })
+}
+
+/// Write `model` into `folder` as `<stem>.perpetual.json` and
+/// `<stem>.manifest.json`, and return both paths. The old manifest goes
+/// first and the new one lands last, each through a temporary file and a
+/// rename, so no reader pairs a manifest with a model it does not pin.
+///
+/// # Errors
+///
+/// When `stem` is not a plain file name, or a file cannot be written.
+pub fn write_model(model: &TrainedModel, folder: &Path, stem: &str) -> Result<(PathBuf, PathBuf)> {
+    let plain = !stem.is_empty()
+        && stem != "."
+        && stem != ".."
+        && !stem.contains(['/', '\\', '\0'])
+        && !stem.starts_with('.');
+    if !plain {
+        return Err(DatasetError::ModelName(stem.to_owned()));
+    }
+    fs::create_dir_all(folder)?;
+    let model_path = folder.join(format!("{stem}{MODEL_SUFFIX}"));
+    let manifest_path = folder.join(format!("{stem}{MANIFEST_SUFFIX}"));
+    match fs::remove_file(&manifest_path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    write_atomic(&model_path, model.model_json.as_bytes())?;
+    write_atomic(&manifest_path, model.manifest.to_json()?.as_bytes())?;
+    Ok((model_path, manifest_path))
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| DatasetError::Path(path.to_path_buf()))?;
+    let temporary = path.with_file_name(format!(".{name}.tmp"));
+    let written = (|| {
+        let mut file = fs::File::create(&temporary)?;
+        std::io::Write::write_all(&mut file, bytes)?;
+        file.sync_all()?;
+        fs::rename(&temporary, path)
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    Ok(written?)
 }
 
 /// `at`, a naive IST time, as ISO 8601 text with its +05:30 offset.

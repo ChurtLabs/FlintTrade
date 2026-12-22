@@ -94,15 +94,16 @@ Every `uv sync` compiles the two Rust extensions, so a source checkout needs
 the Rust release pinned in `rust-toolchain.toml`, installed through rustup.
 
 For the FULL Python stack — every workspace member plus the ML/AI extras
-(vectorbt portfolio runs, scikit-learn/optuna tuning and ONNX export, PDF
-ingestion for the local sqlite RAG, reportlab PDF export) — sync all packages
-and extras:
+(vectorbt portfolio runs, scikit-learn/optuna budget tuning and ONNX export,
+PDF ingestion for the local sqlite RAG, reportlab PDF export) — sync all
+packages and extras:
 
 ```bash
 uv sync --all-packages --all-extras
 ```
 
-On macOS, `lightgbm` additionally needs OpenMP: `brew install libomp`. A plain
+The signal models train with Perpetual inside `flinttrade_native`, so no
+OpenMP or other native ML library is needed for them. A plain
 `uv sync` installs a lean base environment; the corresponding ML/export tests
 skip with a reason instead of failing.
 

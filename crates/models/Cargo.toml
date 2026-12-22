@@ -1,22 +1,38 @@
 [package]
 name = "flinttrade-models"
-description = "FlintTrade's tabular model scorer: ONNX models checked against their manifest and run with tract"
+description = "FlintTrade's tabular models: Perpetual signal models trained and scored in Rust, and exported ONNX models run with tract, each checked against its manifest"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+default = ["onnx"]
+# The ONNX scorer (TabularModel) and its tract dependency. The Python
+# extension leaves it out: it trains and scores only Perpetual models.
+onnx = ["dep:tract-onnx"]
+
 [dependencies]
+perpetual = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = "=0.11.3"
 thiserror = { workspace = true }
-tract-onnx = { workspace = true }
+tract-onnx = { workspace = true, optional = true }
 
 [dev-dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
+
+# The ONNX scorer's tests need the `onnx` feature.
+[[test]]
+name = "golden"
+required-features = ["onnx"]
+
+[[test]]
+name = "manifest"
+required-features = ["onnx"]
 
 [lints]
 workspace = true

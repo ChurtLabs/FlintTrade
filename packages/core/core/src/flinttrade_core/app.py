@@ -3227,7 +3227,7 @@ def _wire_ml_signal_runtime(
             pipeline,
             lambda exchange, symbol: bool(time_scheduler.session_active(exchange, symbol=symbol)),
         ),
-        description="Publish scheduled LightGBM signals into the canonical feed",
+        description="Publish scheduled Perpetual signals into the canonical feed",
         trigger_type="interval",
         trigger_args={"minutes": 5},
     )
@@ -7104,7 +7104,7 @@ class FlintTradeApp:
                     type(exc).__name__,
                 )
 
-        # Scheduled LightGBM/EMA signal source. The app factory has already
+        # Scheduled Perpetual/EMA signal source. The app factory has already
         # connected its output to the canonical rule+ML signal hub. Registering
         # here places the cycle under the same observable CronManager as every
         # other background job and keeps it fail-closed outside NSE hours.

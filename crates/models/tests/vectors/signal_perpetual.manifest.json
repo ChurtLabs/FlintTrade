@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "name": "signal_perpetual",
+  "kind": "perpetual",
+  "perpetual_version": "2.7.1",
+  "model_sha256": "b28768bae85cc7d2d8ba930ef853ccd43709e6994ede68cce3f09cde873d9a89",
+  "features": [
+    "return_1",
+    "return_5",
+    "return_10",
+    "high_low_range",
+    "close_vs_high",
+    "close_vs_low",
+    "volume_ratio_5",
+    "volume_ratio_20",
+    "rsi_14",
+    "macd",
+    "macd_signal",
+    "macd_hist",
+    "bb_pct",
+    "body_pct",
+    "ema_cross",
+    "pcr",
+    "max_pain_dist",
+    "iv_percentile"
+  ],
+  "labels": [
+    "SELL",
+    "HOLD",
+    "BUY"
+  ],
+  "training": {
+    "budget": 0.5,
+    "seed": 7
+  }
+}

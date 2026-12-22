@@ -10,11 +10,11 @@
 //! 2. Evaluate: the engine's evaluation read routes, as the Evaluation
 //!    window reads them (`crates/view/tests/vectors/engine`): the signal
 //!    model's run with its trials, the adoption that completed and bound it
-//!    for Practice, and the model files with a checked ONNX copy.
-//! 3. Adopt: the engine's export writes the adopted model's ONNX copy and
-//!    manifest into the workspace's models folder. The test writes them as
-//!    the export does: the scorer's own test signal model, since the
-//!    repository keeps no other signal model's ONNX file.
+//!    for Practice, and the model files with a checked Perpetual copy.
+//! 3. Adopt: the engine's export writes the adopted model's Perpetual copy
+//!    and manifest into the workspace's models folder. The test writes them
+//!    as the export does: the scorer's own test signal model
+//!    (`crates/models/tests/vectors/signal_perpetual.*`).
 //! 4. Score: the desk reads that model, and the calls on the candles are
 //!    that model's and no other's. A second adoption replaces it and the
 //!    calls follow; a half-written adoption scores nothing.
@@ -37,7 +37,7 @@ use flinttrade_studio::progress::{ProgressEvent, ProgressReader};
 use flinttrade_view::evaluation;
 use serde_json::Value;
 
-use super::super::testing::{MANIFEST, ONNX};
+use super::super::testing::{MANIFEST, MODEL};
 use super::super::*;
 use super::{candles, workspace};
 use crate::engine::client::{Client as EngineClient, Listed, Lookup, Session};
@@ -255,7 +255,9 @@ fn evaluate() -> String {
         .iter()
         .find(|f| f.name == format!("{}.joblib", adopted.replace('-', "_")))
         .expect("the adopted model's file");
-    assert!(file.onnx && file.manifest && file.manifest_check == "ok");
+    assert_eq!(file.copy.as_deref(), Some("perpetual"));
+    assert!(!file.onnx && file.manifest && file.manifest_check == "ok");
+    assert_eq!(file.model_kind.as_deref(), Some("perpetual"));
     assert_eq!(
         file.labels.as_deref(),
         Some(&["SELL".to_owned(), "HOLD".to_owned(), "BUY".to_owned()][..])
@@ -270,13 +272,13 @@ fn evaluate() -> String {
     adopted
 }
 
-/// The same graph with its classes read the other way: a second signal
+/// The same boosters with their classes read the other way: a second signal
 /// model whose calls are the first's mirrored, standing in for a model
 /// adopted later.
 fn mirrored() -> String {
     let mut manifest: Value = serde_json::from_str(MANIFEST).expect("manifest");
-    manifest["name"] = "signal_lightgbm_mirrored".into();
-    manifest["output"]["labels"] = serde_json::json!(["BUY", "HOLD", "SELL"]);
+    manifest["name"] = "signal_perpetual_mirrored".into();
+    manifest["labels"] = serde_json::json!(["BUY", "HOLD", "SELL"]);
     serde_json::to_string_pretty(&manifest).expect("json")
 }
 
@@ -312,8 +314,9 @@ fn a_trained_evaluated_and_adopted_model_is_the_one_that_scores_the_signals() {
     );
     assert_eq!(kept.iter().count(), 0);
 
-    // Step 3: the adoption's export writes the ONNX copy and its manifest.
-    std::fs::write(&files.onnx, ONNX).expect("onnx");
+    // Step 3: the adoption's export writes the Perpetual copy and its
+    // manifest.
+    std::fs::write(&files.model, MODEL).expect("model");
     std::fs::write(&files.manifest, MANIFEST).expect("manifest");
     let first = read_adopted(&files);
     let model = first.model().expect("the adopted model loads");
@@ -340,7 +343,7 @@ fn a_trained_evaluated_and_adopted_model_is_the_one_that_scores_the_signals() {
     assert_ne!(manifest_digest(&files), before, "the change is seen");
     let second = read_adopted(&files);
     let replaced = second.model().expect("the new model loads");
-    assert_eq!(replaced.name(), "signal_lightgbm_mirrored");
+    assert_eq!(replaced.name(), "signal_perpetual_mirrored");
     assert_ne!(replaced.identity(), model.identity());
     assert!(
         kept.update(Some(replaced), closed, first_index),
@@ -355,12 +358,11 @@ fn a_trained_evaluated_and_adopted_model_is_the_one_that_scores_the_signals() {
         assert_eq!(call, mirror(earlier));
     }
 
-    // A half-written adoption (a manifest that pins other ONNX bytes) is
+    // A half-written adoption (a manifest that pins other model text) is
     // refused, and nothing is scored with it.
-    let half = MANIFEST.replace(
-        "572c815fdc1fd47554da13118d663628ff8e24eb51ce2a9bba86b0e55893699f",
-        &"0".repeat(64),
-    );
+    let pinned = model.sha256().to_owned();
+    let half = MANIFEST.replace(&pinned, &"0".repeat(64));
+    assert_ne!(half, MANIFEST);
     std::fs::write(&files.manifest, half).expect("manifest");
     let refused = read_adopted(&files);
     assert!(matches!(refused, Adopted::Refused(_)));

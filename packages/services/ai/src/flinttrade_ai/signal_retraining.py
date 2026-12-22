@@ -507,9 +507,9 @@ def _write_model_bundle(
     temp_model = _temporary_path(path, "joblib")
     temp_sidecar = SignalGenerator._checksum_path(temp_model)
     try:
-        # The bundle is not a joblib file; its ONNX copy is written once the
+        # The bundle is not a joblib file; its Perpetual copy is written once the
         # bundle is published (see ``SignalRetrainer``).
-        candidate.save(str(temp_model), export_onnx=False)
+        candidate.save(str(temp_model), export_copy=False)
         if not temp_model.exists() or not temp_sidecar.exists():
             raise OSError("candidate persistence did not produce model and checksum files")
         model_bytes = temp_model.read_bytes()
@@ -1099,10 +1099,10 @@ class SignalRetrainer:
             finally:
                 temp_bundle.unlink(missing_ok=True)
             # Inside the promotion lock, so two promotions of one instrument
-            # cannot interleave their ONNX copies. Best effort: a failed export
-            # leaves no ONNX copy beside the bundle and says why.
+            # cannot interleave their Perpetual copies. Best effort: a failed export
+            # leaves no Perpetual copy beside the bundle and says why.
             if target.exists():
-                candidate.export_onnx(target)
+                candidate.export_model_copy(target)
 
     def _result(
         self,

@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from flinttrade_ai.model_export import OnnxExport, export_catboost, onnx_paths, remove_onnx_copy
+from flinttrade_ai.model_export import OnnxExport, export_catboost, onnx_paths, remove_model_copy
 
 logger = logging.getLogger("flinttrade.ai.advisor")
 
@@ -357,7 +357,7 @@ class StockAdvisor:
         try:
             classes = [int(c) for c in getattr(self._model, "classes_", [])] if self._is_trained else []
             if not classes or any(c not in _ADVISOR_LABELS for c in classes):
-                remove_onnx_copy(path)
+                remove_model_copy(path)
                 reason = "only a trained advisor with SELL/HOLD/BUY classes has an ONNX copy"
                 logger.info("No ONNX copy of %s: %s", Path(path).name, reason)
                 result = OnnxExport(False, onnx_path, manifest_path, reason=reason)
@@ -370,7 +370,7 @@ class StockAdvisor:
                     check_rows=getattr(self, "_evaluation_rows", None) or None,
                 )
         except Exception as error:  # noqa: BLE001 - the joblib save already stands
-            remove_onnx_copy(path)
+            remove_model_copy(path)
             reason = f"{type(error).__name__}: {error}"
             logger.warning("No ONNX copy of %s: %s", Path(path).name, reason)
             result = OnnxExport(False, onnx_path, manifest_path, reason=reason)

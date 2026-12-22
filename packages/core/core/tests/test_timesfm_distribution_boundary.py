@@ -41,13 +41,14 @@ def _contains_restricted_identifier(line: str) -> bool:
 
 
 _STATIC_LITERAL_PATTERN = r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|`(?:\\.|[^`\\])*`'
-_GUARD_STRUCTURE_DIGEST = "7dc89cca9472fe2d3b572978d6121af5ea929396116d0a50af48f70c4cc84137"
-# The only model files allowed in the repository: three small ONNX models
+_GUARD_STRUCTURE_DIGEST = "88177765511962785bcc65408ca48c807dac44076f7c558eb4c71200a84d835e"
+# The only model files allowed in the repository: two small ONNX models
 # trained on made-up data, used by the Rust scoring tests in crates/models to
 # show that the app scores like the Python models. Never loaded by the app or
-# shipped. Allowed by the repository owner on 18 Dec 2026. Each is pinned by
-# its SHA-256 and must stay under the size limit, so a changed or larger file
-# fails this guard and needs a new review.
+# shipped. Allowed by the repository owner on 18 Dec 2026 (a third, the
+# LightGBM signal model, went when Perpetual replaced LightGBM). Each is
+# pinned by its SHA-256 and must stay under the size limit, so a changed or
+# larger file fails this guard and needs a new review.
 _REVIEWED_TEST_MODEL_LIMIT_BYTES = 64 * 1024
 _REVIEWED_TEST_MODELS = {
     "crates/models/tests/vectors/advisor_catboost.onnx": (
@@ -55,9 +56,6 @@ _REVIEWED_TEST_MODELS = {
     ),
     "crates/models/tests/vectors/regime_forest.onnx": (
         "8b819a4f2b3a550b1be76a2832f23bea4c2054469f0a09688f26844acff102f4"
-    ),
-    "crates/models/tests/vectors/signal_lightgbm.onnx": (
-        "572c815fdc1fd47554da13118d663628ff8e24eb51ce2a9bba86b0e55893699f"
     ),
 }
 _RESTRICTED_IDENTIFIER_PATTERN = re.compile(

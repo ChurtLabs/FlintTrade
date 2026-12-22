@@ -1,7 +1,7 @@
 //! The adopted signal model the chart and the option chain score with.
 //!
 //! The engine keeps the signal model it trades with in the workspace's
-//! models folder, with an ONNX copy and a manifest beside it
+//! models folder, with a Perpetual copy and a manifest beside it
 //! ([`flinttrade_desk_core::signals`]). This entity reads that copy when
 //! the desk starts, and looks at the manifest again every
 //! [`POLL`]: when the manifest's digest changed (a new model was adopted, or
