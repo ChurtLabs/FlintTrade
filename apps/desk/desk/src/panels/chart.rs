@@ -6,34 +6,34 @@
 //! not linked keeps its own pick. In Practice with Upstox connected the
 //! candles are the live one-minute candles ([`crate::live`]); in the tests
 //! they come from the test market, where option candles are repriced from
-//! the future's with the core's Black-76.
+//! the future's with the core's Black-76. Its screen is NSH's
+//! ([`crate::screen_host`], [`crate::chart_screen`]): the screen draws the
+//! candles and tells the widget what the pointer does; the widget keeps
+//! the zoom, pan, tool and drawings.
 
-use std::rc::Rc;
-
-use flinttrade_core::{Decimal, codes::OptionKind};
-use flinttrade_ui::chart::{Chart, ChartEvent, Series, decimal};
+use flinttrade_core::Decimal;
+use flinttrade_desk_core::candles::{Series, decimal};
+use flinttrade_screens::tracking::{Action, CandleWidget, Choice, Choices, Group, Screen};
 use flinttrade_view::{
     en_in,
     theme::LinkColour,
-    words::{self, desk as words_desk, prices as prices_words},
+    words::{desk as words_desk, prices as prices_words},
 };
 use gpui_kit::component::{
-    ActiveTheme as _, Selectable as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
     dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState},
-    h_flex,
     menu::PopupMenu,
-    v_flex,
 };
-use gpui_kit::{prelude::FluentBuilder as _, *};
+use gpui_kit::*;
 use serde_json::Value;
 
 use super::SaveRequest;
 use crate::{
+    chart_screen::LiveChart,
     feed::OptionCandles,
     instrument::{Instrument, LinkBus},
     look::Appearance,
     market::Market,
+    screen_host::{self, Mount, ScreenPanel},
     stats::FrameStats,
 };
 
@@ -85,75 +85,6 @@ pub fn series_for(
     }
 }
 
-/// A chart fed from the desk's market: the widget's chart and the
-/// scalper's three are each one of these.
-pub struct LiveChart {
-    /// The chart itself.
-    pub chart: Entity<Chart>,
-    cache: OptionCandles,
-    /// Whether the market had prices for what it shows.
-    priced: bool,
-}
-
-impl LiveChart {
-    /// A chart restored from `saved`, timed into `stats` when given.
-    pub fn new(
-        appearance: &Entity<Appearance>,
-        saved: Option<&Value>,
-        continuous: bool,
-        stats: Option<Entity<FrameStats>>,
-        cx: &mut App,
-    ) -> Self {
-        let look = *appearance.read(cx);
-        let chart = cx.new(|cx| {
-            let mut chart = Chart::new(look.chart_colours(), saved);
-            chart.set_continuous(continuous);
-            chart.set_text_scale(look.text_scale(), cx);
-            if let Some(stats) = stats {
-                let id = cx.entity_id().as_u64();
-                chart.on_paint(Rc::new(move |started, finished, cx| {
-                    stats.update(cx, |s, _| s.record_from(id, started, finished));
-                }));
-            }
-            chart
-        });
-        Self {
-            chart,
-            cache: OptionCandles::default(),
-            priced: false,
-        }
-    }
-
-    /// Shows `instrument`'s candles from the market (the live prices, or
-    /// the test market in the tests), or an empty chart while it has no
-    /// prices for it ([`series_for`]).
-    pub fn show(&mut self, market: &Entity<Market>, instrument: Instrument, cx: &mut App) {
-        let (series, priced) = series_for(market.read(cx), instrument, &mut self.cache);
-        self.priced = priced;
-        self.chart.update(cx, |c, cx| c.set_series(series, cx));
-    }
-
-    /// Whether the market had prices for what it shows.
-    #[must_use]
-    pub const fn priced(&self) -> bool {
-        self.priced
-    }
-
-    /// Follows a change of theme or text size.
-    pub fn restyle(&self, look: Appearance, cx: &mut App) {
-        self.chart.update(cx, |c, cx| {
-            c.set_colours(look.chart_colours(), cx);
-            c.set_text_scale(look.text_scale(), cx);
-        });
-    }
-
-    /// The zoom and the drawings, to save.
-    #[must_use]
-    pub fn saved_state(&self, cx: &App) -> Value {
-        self.chart.read(cx).saved_state()
-    }
-}
-
 /// The chart widget.
 pub struct ChartPanel {
     market: Entity<Market>,
@@ -165,6 +96,7 @@ pub struct ChartPanel {
     link: LinkColour,
     /// The chart's own pick, kept for when it is not linked.
     own: Instrument,
+    mount: Option<Mount>,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
 }
@@ -178,22 +110,17 @@ impl ChartPanel {
         links: Entity<LinkBus>,
         save: Entity<SaveRequest>,
         stats: Entity<FrameStats>,
-        continuous: bool,
         saved: Option<&Value>,
         default_link: LinkColour,
         cx: &mut Context<'_, Self>,
     ) -> Self {
-        let live = LiveChart::new(&appearance, saved, continuous, Some(stats.clone()), cx);
+        let live = LiveChart::new(saved, appearance.read(cx).text_scale());
         let on_tick = cx.observe(&market, |this, _, cx| this.refresh(cx));
         let on_links = cx.observe(&links, |this, _, cx| this.refresh(cx));
         let on_look = cx.observe(&appearance, |this, appearance, cx| {
-            let look = *appearance.read(cx);
-            this.live.restyle(look, cx);
-        });
-        let on_change = cx.subscribe(&live.chart, |this, _, ev: &ChartEvent, cx| {
-            if *ev == ChartEvent::Changed {
-                this.save.update(cx, |_, cx| cx.notify());
-            }
+            let scale = appearance.read(cx).text_scale();
+            this.live.set_scale(scale);
+            cx.notify();
         });
         // The live prices stream what this chart shows, linked or not, and
         // stop once it closes.
@@ -212,8 +139,9 @@ impl ChartPanel {
             live,
             link: super::saved_link(saved, default_link),
             own: saved_instrument(saved),
+            mount: None,
             focus: cx.focus_handle(),
-            _subs: vec![on_tick, on_links, on_look, on_change],
+            _subs: vec![on_tick, on_links, on_look],
         };
         // A chart joining a colour that follows nothing yet brings its own.
         if this
@@ -241,11 +169,7 @@ impl ChartPanel {
         let id = cx.entity_id().as_u64();
         self.links
             .update(cx, |l, cx| l.chart_shows(id, Some(shown), cx));
-        let fps = self.stats.read(cx).fps;
-        self.live.show(&self.market, shown, cx);
-        self.live
-            .chart
-            .update(cx, |c, cx| c.set_overlay(Some(fps_label(fps).into()), cx));
+        self.live.show(self.market.read(cx), shown);
         cx.notify();
     }
 
@@ -269,25 +193,93 @@ impl ChartPanel {
         self.save.update(cx, |_, cx| cx.notify());
         cx.notify();
     }
+}
 
-    fn atm(&self, cx: &App) -> Option<u32> {
-        self.market.read(cx).atm_strike()
+/// The frame rate beside a chart's tools, while there is one to show
+/// (the window is timed under `--bench`).
+#[must_use]
+pub fn overlay(stats: &FrameStats) -> Option<String> {
+    (stats.fps > 0.0).then(|| fps_label(stats.fps))
+}
+
+impl ScreenPanel for ChartPanel {
+    fn screen(&self, cx: &App) -> Screen {
+        let shown = self.shown(cx);
+        let market = self.market.read(cx);
+        let (Some(atm), true) = (market.atm_strike(), market.has_prices()) else {
+            return super::payoff::no_market_data();
+        };
+        let price = match &market.feed {
+            Some(feed) => Some(decimal(feed.price(shown))),
+            None => market.live.live_quote(shown).map(|q| q.last),
+        };
+        let offered = super::depth::choices(Some(atm));
+        Screen::Candles(Box::new(CandleWidget {
+            picker_label: words_desk::INSTRUMENT.to_owned(),
+            picker: Some(Choices {
+                group: Group::Instrument,
+                choices: offered
+                    .iter()
+                    .map(|(i, label)| Choice {
+                        label: label.clone(),
+                        chosen: *i == shown,
+                    })
+                    .collect(),
+            }),
+            price: format!(
+                "{} {}",
+                shown.short(),
+                price.map_or_else(
+                    || prices_words::NO_LIVE_PRICE.to_owned(),
+                    |p| en_in::rupees(p, 2)
+                )
+            ),
+            chart: self.live.screen(0, overlay(self.stats.read(cx))),
+            no_price: prices_words::NO_LIVE_PRICE.to_owned(),
+        }))
+    }
+
+    fn act(&mut self, action: Action, _: &mut Window, cx: &mut Context<'_, Self>) {
+        match action {
+            Action::Choose {
+                group: Group::Instrument,
+                index,
+            } => {
+                let atm = self.market.read(cx).atm_strike();
+                let offered = super::depth::choices(atm);
+                if let Some((instrument, _)) = offered.get(index) {
+                    self.pick(*instrument, cx);
+                }
+            }
+            Action::Chart { chart: 0, input } => {
+                let changed = self.live.input(input);
+                if changed.saved {
+                    self.save.update(cx, |_, cx| cx.notify());
+                }
+                if changed.shown {
+                    cx.notify();
+                }
+            }
+            _ => {}
+        }
     }
 }
 
 impl EventEmitter<PanelEvent> for ChartPanel {}
 impl Focusable for ChartPanel {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.mount
+            .as_ref()
+            .map_or_else(|| self.focus.clone(), |m| m.focus_handle(cx))
     }
 }
 impl BasePanel for ChartPanel {
     fn panel_name(&self) -> &'static str {
         NAME
     }
-    fn dump(&self, cx: &App) -> PanelState {
+    fn dump(&self, _: &App) -> PanelState {
         let mut state = PanelState::new(self.panel_name());
-        let mut saved = super::with_link(self.live.saved_state(cx), self.link);
+        let mut saved = super::with_link(self.live.saved_state(), self.link);
         if let Value::Object(map) = &mut saved {
             map.insert("instrument".to_owned(), serde_json::json!(self.own));
         }
@@ -315,108 +307,13 @@ impl Panel for ChartPanel {
     }
 }
 impl Render for ChartPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let shown = self.shown(cx);
-        let market = self.market.read(cx);
-        let (Some(atm), true) = (self.atm(cx), market.has_prices()) else {
-            return super::empty_state(
-                words_desk::NO_MARKET_DATA,
-                words_desk::NO_MARKET_DATA_DETAIL,
-                cx,
-            )
-            .into_any_element();
-        };
-        let price = match &market.feed {
-            Some(feed) => Some(decimal(feed.price(shown))),
-            None => market.live.live_quote(shown).map(|q| q.last),
-        };
-        let choices = [
-            (Instrument::Future, words_desk::FUTURE.to_owned()),
-            (
-                Instrument::option(OptionKind::Call, atm),
-                format!(
-                    "{} {}",
-                    words_desk::ATM,
-                    words::option_kind(OptionKind::Call)
-                ),
-            ),
-            (
-                Instrument::option(OptionKind::Put, atm),
-                format!(
-                    "{} {}",
-                    words_desk::ATM,
-                    words::option_kind(OptionKind::Put)
-                ),
-            ),
-        ];
-        let picker = h_flex()
-            .gap_1()
-            .children(
-                choices
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, (instrument, label))| {
-                        let chosen = instrument == shown;
-                        Button::new(("chart-pick", i))
-                            .xsmall()
-                            .when(chosen, |b| b.primary())
-                            .when(!chosen, |b| b.ghost())
-                            .selected(chosen)
-                            .label(label)
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.pick(instrument, cx);
-                            }))
-                    }),
-            );
-        let theme = cx.theme();
-        v_flex()
-            .size_full()
-            .child(
-                h_flex()
-                    .flex_none()
-                    .px_2()
-                    .py_1()
-                    .gap_2()
-                    .items_center()
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(words_desk::INSTRUMENT),
-                    )
-                    .child(picker)
-                    .child(div().flex_1())
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_family(theme.mono_font_family.clone())
-                            .child(format!(
-                                "{} {}",
-                                shown.short(),
-                                price.map_or_else(
-                                    || prices_words::NO_LIVE_PRICE.to_owned(),
-                                    |p| en_in::rupees(p, 2)
-                                )
-                            )),
-                    ),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .when(self.live.priced(), |d| d.child(self.live.chart.clone()))
-                    .when(!self.live.priced(), |d| {
-                        d.flex()
-                            .items_center()
-                            .justify_center()
-                            .text_sm()
-                            .text_color(theme.muted_foreground)
-                            .child(prices_words::NO_LIVE_PRICE)
-                    }),
-            )
-            .into_any_element()
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let mut mount = self.mount.take();
+        let appearance = self.appearance.clone();
+        let shown =
+            screen_host::mounted(self, &mut mount, &appearance, words_desk::CHART, window, cx);
+        self.mount = mount;
+        shown
     }
 }
 

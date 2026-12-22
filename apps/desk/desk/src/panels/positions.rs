@@ -1,9 +1,17 @@
 //! The positions widget. In Practice it lists the open Practice positions
-//! the engine reports ([`crate::practice_view::positions`]); with no mode
+//! the engine reports ([`crate::practice_sheet::positions`]); with no mode
 //! in effect it says where positions come from. It places no order; the
-//! desk's orders go through the order gate.
+//! desk's orders go through the order gate. Its screen is NSH's
+//! ([`crate::screen_host`]).
 
-use flinttrade_view::{theme::LinkColour, words::desk};
+use flinttrade_screens::tracking::{
+    Action, Screen,
+    board::{Board, Cell},
+};
+use flinttrade_view::{
+    theme::LinkColour,
+    words::{desk, practice as w},
+};
 use gpui_kit::component::{
     dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState},
     menu::PopupMenu,
@@ -12,6 +20,7 @@ use gpui_kit::*;
 use serde_json::Value;
 
 use super::WidgetHandles;
+use crate::screen_host::{self, Mount, ScreenPanel};
 
 /// The name the layout knows this panel by.
 pub const NAME: &str = "Positions";
@@ -20,6 +29,7 @@ pub const NAME: &str = "Positions";
 pub struct PositionsPanel {
     h: WidgetHandles,
     link: LinkColour,
+    mount: Option<Mount>,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
 }
@@ -36,6 +46,7 @@ impl PositionsPanel {
         Self {
             h: h.clone(),
             link: super::saved_link(saved, default_link),
+            mount: None,
             focus: cx.focus_handle(),
             _subs: vec![
                 cx.observe(&h.appearance, |_, _, cx| cx.notify()),
@@ -55,8 +66,10 @@ impl PositionsPanel {
 
 impl EventEmitter<PanelEvent> for PositionsPanel {}
 impl Focusable for PositionsPanel {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.mount
+            .as_ref()
+            .map_or_else(|| self.focus.clone(), |m| m.focus_handle(cx))
     }
 }
 impl BasePanel for PositionsPanel {
@@ -89,12 +102,61 @@ impl Panel for PositionsPanel {
     }
 }
 
+/// The open Practice positions as a board.
+#[must_use]
+pub fn practice_board(practice: &crate::practice::PracticeDesk) -> Board {
+    screen_host::practice_board(
+        crate::practice_sheet::positions(practice.book()),
+        w::SYMBOL,
+        &[
+            (w::PRODUCT, 56.),
+            (w::NET, 64.),
+            (w::AVERAGE, 84.),
+            (w::REALISED, 92.),
+            (w::OPEN_PNL, 92.),
+        ],
+        |row| {
+            let symbol = match row.note {
+                Some(note) => format!("{} · {} · {note}", row.symbol, row.exchange),
+                None => format!("{} · {}", row.symbol, row.exchange),
+            };
+            vec![
+                Cell::plain(symbol),
+                Cell::plain(row.product),
+                Cell::plain(row.net),
+                Cell::plain(row.average),
+                Cell::plain(row.realised),
+                Cell::toned(row.open, screen_host::tone(row.tone)),
+            ]
+        },
+    )
+}
+
+impl ScreenPanel for PositionsPanel {
+    fn screen(&self, cx: &App) -> Screen {
+        let practice = self.h.practice.read(cx);
+        Screen::Board(if practice.in_practice() {
+            practice_board(practice)
+        } else {
+            screen_host::empty_board(desk::NO_MODE, desk::NO_POSITIONS_DETAIL)
+        })
+    }
+
+    fn act(&mut self, _: Action, _: &mut Window, _: &mut Context<'_, Self>) {}
+}
+
 impl Render for PositionsPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let practice = self.h.practice.clone();
-        if practice.read(cx).in_practice() {
-            return crate::practice_view::positions(practice.read(cx), cx);
-        }
-        super::empty_state(desk::NO_MODE, desk::NO_POSITIONS_DETAIL, cx).into_any_element()
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let mut mount = self.mount.take();
+        let shown = screen_host::mounted(
+            self,
+            &mut mount,
+            &self.h.appearance,
+            desk::WIDGET_POSITIONS,
+            window,
+            cx,
+        );
+        self.mount = mount;
+        shown
     }
 }

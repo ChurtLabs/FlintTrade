@@ -14,7 +14,8 @@
 //! - [`practice_order`]: a Practice order as the engine's place route
 //!   reads it.
 //! - [`pin`]: FlintTrade's PIN lock, read from the workspace.
-//! - The widgets' view models (`*_view`), the market model they read
+//! - The widgets' view models (`*_view`, the order ticket's
+//!   [`ticket_view`] among them), the market model they read
 //!   ([`market`], [`feed`], [`quotes`], [`analytics`], [`oi_book`],
 //!   [`depth`]), the basket, the watchlists and the settings files.
 //! - [`studio`]: the connection to Unsloth Studio and its streams.
@@ -27,9 +28,11 @@
 
 pub mod analytics;
 pub mod basket;
+pub mod calc_pad;
 pub mod candles;
 pub mod chain_rows;
 pub mod chain_view;
+pub mod chart_view;
 pub mod clock;
 pub mod contrast;
 pub mod depth;
@@ -48,16 +51,22 @@ pub mod order_gate;
 pub mod orders_view;
 pub mod payoff_view;
 pub mod pin;
+pub mod plot_scale;
 pub mod pnl_words;
+pub mod pomodoro;
 pub mod practice_order;
+pub mod practice_sheet;
 pub mod quotes;
+pub mod safety_view;
 pub mod scan_view;
 pub mod settings;
 pub mod sound;
 pub mod straddle_view;
 pub mod strategy_view;
 pub mod studio;
+pub mod ticket_view;
 pub mod tray;
+pub mod watch_view;
 pub mod watchlist;
 
 /// The Live lock stays shut: this desk cannot place a Live order.

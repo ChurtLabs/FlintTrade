@@ -62,7 +62,10 @@ pub enum Tone {
     Open,
 }
 
-fn outcome_word(outcome: &Outcome) -> &'static str {
+/// What became of an order, in a word or two, as the journal's heading:
+/// refused, sent, filled, resting or not known.
+#[must_use]
+pub fn outcome_word(outcome: &Outcome) -> &'static str {
     match outcome {
         Outcome::Refused(_) | Outcome::EngineRefused(_) => desk::REFUSED,
         Outcome::Sent => practice_words::OUTCOME_SENT,
@@ -72,7 +75,9 @@ fn outcome_word(outcome: &Outcome) -> &'static str {
     }
 }
 
-fn tone(outcome: &Outcome) -> Tone {
+/// How `outcome` is coloured in the journal.
+#[must_use]
+pub fn tone(outcome: &Outcome) -> Tone {
     match outcome {
         Outcome::Refused(_) | Outcome::EngineRefused(_) => Tone::Refused,
         Outcome::Filled { .. } => Tone::Filled,

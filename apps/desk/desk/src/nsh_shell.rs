@@ -1,8 +1,8 @@
 //! The main window's shell on NSH, the trial `--nsh-shell` turns on: the
 //! Practice frame, the layout bar and the dock are NSH's
 //! ([`flinttrade_screens::shell`]), drawn by one `AppView` inside the
-//! window, and today's GPUI Kit widgets, the top bar and the menus keep
-//! working inside it as NSH native components.
+//! window; every widget's screen is NSH's too, and the top bar and the
+//! menus keep working inside it as NSH native components.
 //!
 //! - A widget is kept here, in the [`Book`], under a key of its own (`w1`,
 //!   `w2`, ...); the shell knows it by that key alone, so a widget keeps its
@@ -14,6 +14,17 @@
 //!   key replaced by what the widget saves ([`NshShell::dump`]). The two
 //!   docks' files are the same (NSH's dock is a port of GPUI Kit's, with the
 //!   same format), so either shell reads what the other wrote.
+//! - A widget drawn by an NSH screen ([`crate::screen_host`]: positions,
+//!   orders, the P&L dashboard, safety, news, the calculator, the
+//!   pomodoro, the watchlists, the heatmap, the options widgets, the
+//!   option chain, the chart, the Scalper, the Assistant, the automation
+//!   and video widgets and the placeholder for a widget this desk does not
+//!   know: every widget) is not placed as a native component: the shell
+//!   draws its
+//!   screen itself, in its place in the dock. The widget's panel stays here
+//!   for its state, its saved state, its title and its menu; what its
+//!   screen shows is sent under its key each time the panel changes, and a
+//!   press on it comes back as [`Post::Act`].
 //! - The lock screen, the notice history and the quit question stay GPUI
 //!   Kit's, over the shell; while the desk is locked the shell is not drawn
 //!   at all.
@@ -24,6 +35,7 @@ use flinttrade_screens::shell::{
     self as screen, ADD_LAYOUT_POST, Action, LAYOUT_EVENT, LAYOUT_POST, LayoutChanged, PANEL_EVENT,
     PanelAction, REMOVED_POST, Removed, STATE_EVENT, SWITCH_POST, ShellState, ShownLayout, Switch,
 };
+use flinttrade_screens::tracking::{ACT_POST, Act, Screen};
 use flinttrade_view::words::desk;
 use gpui_kit::component::{
     ActiveTheme as _, IconName, Sizable as _,
@@ -40,7 +52,12 @@ use nsh_platform_gpui::{
 };
 use serde_json::{Value, json};
 
-use crate::{logbook, top_bar::TopBarView, workspace::Workspace};
+use crate::{
+    logbook,
+    screen_host::{self, Feed},
+    top_bar::TopBarView,
+    workspace::Workspace,
+};
 
 /// The id the shell runs under.
 const APP_ID: &str = "com.churtlabs.flinttrade.desk.shell";
@@ -55,15 +72,24 @@ pub enum Post {
     AddLayout,
     /// A widget left the dock.
     Removed(String),
+    /// A press on a widget's NSH screen.
+    Act(Act),
 }
 
 /// One widget the shell shows.
 enum Entry {
-    /// A widget of this build.
-    Panel(Arc<dyn BasePanelView>),
+    /// A widget of this build, and its screen when NSH draws it.
+    Panel(Arc<dyn BasePanelView>, Option<Watched>),
     /// A saved widget this build does not know: kept as it was saved, so
     /// the next save does not lose it.
     Unknown(Value),
+}
+
+/// A widget drawn by an NSH screen: what feeds the screen, and the watch
+/// that sends it what the widget shows whenever the widget changes.
+struct Watched {
+    feed: Rc<dyn Feed>,
+    _watch: Subscription,
 }
 
 /// The widgets the shell shows, by key.
@@ -83,9 +109,35 @@ impl Book {
 
     fn panel(&self, key: &str) -> Option<Arc<dyn BasePanelView>> {
         match self.entries.get(key) {
-            Some(Entry::Panel(panel)) => Some(panel.clone()),
+            Some(Entry::Panel(panel, _)) => Some(panel.clone()),
             _ => None,
         }
+    }
+
+    /// The widget the shell places as a native component: not one drawn by
+    /// an NSH screen, which the shell draws itself.
+    fn placed(&self, key: &str) -> Option<Arc<dyn BasePanelView>> {
+        match self.entries.get(key) {
+            Some(Entry::Panel(panel, None)) => Some(panel.clone()),
+            _ => None,
+        }
+    }
+
+    /// The feed of the widget `key`'s NSH screen.
+    fn feed(&self, key: &str) -> Option<Rc<dyn Feed>> {
+        match self.entries.get(key) {
+            Some(Entry::Panel(_, Some(watched))) => Some(watched.feed.clone()),
+            _ => None,
+        }
+    }
+
+    /// The keys of the widgets drawn by NSH screens.
+    fn screen_keys(&self) -> Vec<String> {
+        self.entries
+            .iter()
+            .filter(|(_, e)| matches!(e, Entry::Panel(_, Some(_))))
+            .map(|(k, _)| k.clone())
+            .collect()
     }
 
     /// The widgets shown, for tests and the log.
@@ -161,6 +213,12 @@ impl NshShell {
             }),
         );
         host.handle(ADD_LAYOUT_POST, read(&tx, |_| Some(Post::AddLayout)));
+        host.handle(
+            ACT_POST,
+            read(&tx, |v| {
+                serde_json::from_value::<Act>(v.clone()).ok().map(Post::Act)
+            }),
+        );
         host.handle(
             REMOVED_POST,
             read(&tx, |v| {
@@ -240,12 +298,24 @@ impl NshShell {
             next: self.book.borrow().next,
             entries: HashMap::new(),
         };
+        let host = self.view.read(cx).host();
         replace_leaves(&mut value, &mut |leaf| {
-            let entry = build(leaf, window, cx);
+            let key = format!("w{}", book.next + 1);
+            let entry = match build(leaf, window, cx) {
+                Entry::Panel(panel, _) => {
+                    let watched = watch(&host, &key, &panel, cx);
+                    Entry::Panel(panel, watched)
+                }
+                unknown @ Entry::Unknown(_) => unknown,
+            };
             keyed_leaf(&book.insert(entry))
         });
         let keyed: nsh_base::dock::DockAreaState =
             serde_json::from_value(value).map_err(|e| e.to_string())?;
+        // The screens of the widgets shown before are forgotten.
+        for key in self.book.borrow().screen_keys() {
+            screen_host::send(&host, &key, None);
+        }
         *self.book.borrow_mut() = book;
         self.version = version;
         self.serial += 1;
@@ -267,7 +337,7 @@ impl NshShell {
             replace_leaves(&mut value, &mut |leaf| {
                 let key = leaf_key(leaf);
                 match key.as_deref().and_then(|k| book.entries.get(k)) {
-                    Some(Entry::Panel(panel)) => {
+                    Some(Entry::Panel(panel, _)) => {
                         serde_json::to_value(panel.dump(cx)).unwrap_or(Value::Null)
                     }
                     Some(Entry::Unknown(saved)) => saved.clone(),
@@ -301,8 +371,11 @@ impl NshShell {
     }
 
     /// Adds `panel` to the dock's centre.
-    pub fn add_panel(&mut self, panel: Arc<dyn BasePanelView>, cx: &App) {
-        let key = self.book.borrow_mut().insert(Entry::Panel(panel));
+    pub fn add_panel(&mut self, panel: Arc<dyn BasePanelView>, cx: &mut App) {
+        let host = self.view.read(cx).host();
+        let key = format!("w{}", self.book.borrow().next + 1);
+        let watched = watch(&host, &key, &panel, cx);
+        let key = self.book.borrow_mut().insert(Entry::Panel(panel, watched));
         let action = PanelAction {
             action: Action::Add,
             panel: key,
@@ -324,9 +397,50 @@ impl NshShell {
     }
 
     /// A widget left the dock for good.
-    pub fn removed(&mut self, key: &str) {
-        self.book.borrow_mut().entries.remove(key);
+    pub fn removed(&mut self, key: &str, cx: &App) {
+        let gone = self.book.borrow_mut().entries.remove(key);
+        if let Some(Entry::Panel(_, Some(_))) = gone {
+            screen_host::send(&self.view.read(cx).host(), key, None);
+        }
     }
+
+    /// A press on the NSH screen of the widget `act.key`: handed to the
+    /// widget.
+    pub fn act(&mut self, act: Act, window: &mut Window, cx: &mut App) {
+        let feed = self.book.borrow().feed(&act.key);
+        if let Some(feed) = feed {
+            feed.act(act.action, window, cx);
+        }
+    }
+}
+
+/// When an NSH screen draws `panel`, under `key`: sends it what the widget
+/// shows now, and again each time the widget changes.
+fn watch(
+    host: &nsh_engine::HostChannel,
+    key: &str,
+    panel: &Arc<dyn BasePanelView>,
+    cx: &mut App,
+) -> Option<Watched> {
+    let feed = screen_host::feed(panel)?;
+    let first = feed.screen(cx);
+    screen_host::send(host, key, Some(&first));
+    let sent = Rc::new(RefCell::new(first));
+    let changed: Box<dyn Fn(&mut App)> = {
+        let (host, key, feed) = (host.clone(), key.to_owned(), feed.clone());
+        Box::new(move |cx| {
+            let screen: Screen = feed.screen(cx);
+            if *sent.borrow() != screen {
+                screen_host::send(&host, &key, Some(&screen));
+                *sent.borrow_mut() = screen;
+            }
+        })
+    };
+    let watch = feed.watch(changed, cx);
+    Some(Watched {
+        feed,
+        _watch: watch,
+    })
 }
 
 /// A leaf of a saved layout: a widget, as `{"info": {"panel": ...}}`.
@@ -385,7 +499,7 @@ fn build(leaf: &Value, window: &mut Window, cx: &mut App) -> Entry {
     let context =
         PanelBuildContext::new(WeakEntity::<DockArea>::new_invalid(), &state, &state.info);
     match PanelRegistry::build_panel(&state.panel_name, context, window, cx) {
-        Some(panel) => Entry::Panel(panel),
+        Some(panel) => Entry::Panel(panel, None),
         None => {
             logbook::note(&format!(
                 "layout: no widget called \"{}\"; kept as saved",
@@ -552,7 +666,9 @@ struct PanelSlot {
 
 impl NativeComponent for PanelSlot {
     fn render(&mut self, _: &mut Window, cx: &mut App) -> Option<AnyElement> {
-        let panel = self.book.borrow().panel(self.key.as_deref()?)?;
+        // A widget drawn by an NSH screen is the shell's to draw, never
+        // GPUI Kit's here.
+        let panel = self.book.borrow().placed(self.key.as_deref()?)?;
         // GPUI Kit's tab groups pad a widget's top the same way.
         Some(
             kit_text(panel.view(), cx)
@@ -572,7 +688,7 @@ impl NativeComponent for PanelSlot {
             self.focus = self
                 .key
                 .as_deref()
-                .and_then(|key| self.book.borrow().panel(key))
+                .and_then(|key| self.book.borrow().placed(key))
                 .map(|panel| panel.focus_handle(cx));
         }
     }
@@ -695,6 +811,451 @@ mod tests {
                 "{template:?}"
             );
         }
+    }
+
+    #[::core::prelude::v1::test]
+    fn widgets_drawn_by_nsh_screens_keep_their_saved_state_through_keys() {
+        use crate::widgets::WidgetKind as W;
+        let kinds = [
+            W::Positions,
+            W::Orders,
+            W::PnlDashboard,
+            W::Safety,
+            W::News,
+            W::Calculator,
+            W::Pomodoro,
+            W::Watchlists,
+            W::Heatmap,
+            W::Payoff,
+            W::StrategyBuilder,
+            W::Depth,
+            W::OpenInterest,
+            W::Basket,
+            W::Straddle,
+            W::Chart,
+            W::Scalper,
+            W::OptionChain,
+            W::Assistant,
+            W::Video,
+            W::Automation,
+        ];
+        let saved = layouts::tabs_state(&kinds, LinkColour::Green);
+        let mut value = serde_json::to_value(&saved).unwrap();
+        let mut book = Book::default();
+        let mut originals = HashMap::new();
+        replace_leaves(&mut value, &mut |leaf| {
+            let key = book.insert(Entry::Unknown(leaf.clone()));
+            originals.insert(key.clone(), leaf.clone());
+            keyed_leaf(&key)
+        });
+        let keyed: nsh_base::dock::DockAreaState =
+            serde_json::from_value(value).expect("NSH reads the keyed layout");
+        let mut back = serde_json::to_value(&keyed).unwrap();
+        replace_leaves(&mut back, &mut |leaf| {
+            originals[&leaf_key(leaf).expect("a keyed leaf")].clone()
+        });
+        let back: DockAreaState = serde_json::from_value(back).expect("GPUI Kit reads it");
+        assert_eq!(
+            layouts::panel_names(&back),
+            kinds.map(|k| k.panel_name().to_owned())
+        );
+        // Each widget's own saved state (its link colour, its settings)
+        // comes back as it was saved.
+        assert_eq!(
+            serde_json::to_value(&back).unwrap(),
+            serde_json::to_value(&saved).unwrap()
+        );
+        // None of them is drawn as a native component: a book of widgets
+        // NSH screens draw places none.
+        assert!(book.screen_keys().is_empty());
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_watchlist_and_a_heatmap_keep_their_saved_state_in_both_shells() {
+        use crate::panels::{saved_link, with_link};
+        use crate::widgets::WidgetKind as W;
+        use crate::{heatmap_view, watch_view};
+        // A watchlist open on list 3 on Blue, and a heatmap of watchlist 2
+        // on Purple, as their panels save them.
+        let mut dock = serde_json::to_value(layouts::tabs_state(
+            &[W::Watchlists, W::Heatmap],
+            LinkColour::Green,
+        ))
+        .unwrap();
+        let states = [
+            with_link(json!({ "list": 3 }), LinkColour::Blue),
+            with_link(
+                json!({ "source": heatmap_view::Source::Watchlist { id: 2 } }),
+                LinkColour::Purple,
+            ),
+        ];
+        let mut next = states.iter();
+        replace_leaves(&mut dock, &mut |leaf| {
+            let mut leaf = leaf.clone();
+            leaf["info"]["panel"] = next.next().expect("a state").clone();
+            leaf
+        });
+        let saved: DockAreaState = serde_json::from_value(dock).expect("a dock");
+
+        // The GPUI Kit shell: the layouts file and back.
+        let dir = std::env::temp_dir().join(format!(
+            "flinttrade-desk-watch-layout-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("scratch");
+        let path = dir.join("layouts.json");
+        let mut set = layouts::LayoutSet::from_template(Template::Classic, LinkColour::Green);
+        set.add("Watch", saved.clone()).expect("room for a layout");
+        layouts::write_set(&path, &set).expect("write");
+        let read = layouts::read_set(&path).expect("read");
+        let _ = std::fs::remove_dir_all(&dir);
+        let kit = read.layouts[1].dock.clone();
+        assert_eq!(kit, saved);
+
+        // The NSH shell: the dock by keys and back.
+        let mut value = serde_json::to_value(&kit).unwrap();
+        let mut book = Book::default();
+        let mut originals = HashMap::new();
+        replace_leaves(&mut value, &mut |leaf| {
+            let key = book.insert(Entry::Unknown(leaf.clone()));
+            originals.insert(key.clone(), leaf.clone());
+            keyed_leaf(&key)
+        });
+        let keyed: nsh_base::dock::DockAreaState =
+            serde_json::from_value(value).expect("NSH reads the keyed layout");
+        let mut back = serde_json::to_value(&keyed).unwrap();
+        replace_leaves(&mut back, &mut |leaf| {
+            originals[&leaf_key(leaf).expect("a keyed leaf")].clone()
+        });
+
+        // Each panel reads back what it saved.
+        let mut panels = Vec::new();
+        replace_leaves(&mut back, &mut |leaf| {
+            panels.push(leaf["info"]["panel"].clone());
+            leaf.clone()
+        });
+        assert_eq!(watch_view::saved_list(Some(&panels[0])), Some(3));
+        assert_eq!(
+            saved_link(Some(&panels[0]), LinkColour::Green),
+            LinkColour::Blue
+        );
+        assert_eq!(
+            heatmap_view::saved_source(Some(&panels[1])),
+            heatmap_view::Source::Watchlist { id: 2 }
+        );
+        assert_eq!(
+            saved_link(Some(&panels[1]), LinkColour::Green),
+            LinkColour::Purple
+        );
+        let back: DockAreaState = serde_json::from_value(back).expect("GPUI Kit reads it");
+        assert_eq!(back, saved);
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_options_widgets_keep_their_saved_state_in_both_shells() {
+        use crate::instrument::Instrument;
+        use crate::panels::{chart, open_interest, payoff, saved_link, straddle, with_link};
+        use crate::strategy_view::StrategySettings;
+        use crate::widgets::WidgetKind as W;
+        use flinttrade_core::codes::OptionKind;
+        // Each widget's settings as its panel saves them, beside its link
+        // colour.
+        let kinds = [
+            W::Payoff,
+            W::StrategyBuilder,
+            W::Depth,
+            W::OpenInterest,
+            W::Basket,
+            W::Straddle,
+        ];
+        let pay = payoff::Settings {
+            iv_change: 3,
+            target: 2,
+        };
+        let mut build = StrategySettings::saved(None);
+        build.expiry = 1;
+        build.lots = 4;
+        let depth = Instrument::option(OptionKind::Put, 24_000);
+        let oi = open_interest::Settings {
+            tab: open_interest::Tab::Gex,
+            each_side: 12,
+        };
+        let strad = straddle::Settings {
+            tab: straddle::Tab::Smile,
+            strategy: crate::straddle_view::Strategy::Custom,
+            legs: Some(crate::straddle_view::Legs {
+                call: 24_200,
+                put: 23_800,
+            }),
+            side: flinttrade_core::codes::Side::Buy,
+            lots: 3,
+        };
+        let mut depth_state = with_link(Value::Null, LinkColour::Blue);
+        depth_state["instrument"] = json!(depth);
+        let states = [
+            with_link(json!(pay), LinkColour::Unlinked),
+            with_link(json!(build), LinkColour::Unlinked),
+            depth_state,
+            with_link(json!(oi), LinkColour::Purple),
+            with_link(Value::Null, LinkColour::Unlinked),
+            with_link(json!(strad), LinkColour::Green),
+        ];
+        let mut dock =
+            serde_json::to_value(layouts::tabs_state(&kinds, LinkColour::Green)).unwrap();
+        let mut next = states.iter();
+        replace_leaves(&mut dock, &mut |leaf| {
+            let mut leaf = leaf.clone();
+            leaf["info"]["panel"] = next.next().expect("a state").clone();
+            leaf
+        });
+        let saved: DockAreaState = serde_json::from_value(dock).expect("a dock");
+
+        // The GPUI Kit shell: the layouts file and back.
+        let dir = std::env::temp_dir().join(format!(
+            "flinttrade-desk-options-layout-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("scratch");
+        let path = dir.join("layouts.json");
+        let mut set = layouts::LayoutSet::from_template(Template::Classic, LinkColour::Green);
+        set.add("Options", saved.clone())
+            .expect("room for a layout");
+        layouts::write_set(&path, &set).expect("write");
+        let read = layouts::read_set(&path).expect("read");
+        let _ = std::fs::remove_dir_all(&dir);
+        let kit = read.layouts[1].dock.clone();
+        assert_eq!(kit, saved);
+
+        // The NSH shell: the dock by keys and back.
+        let mut value = serde_json::to_value(&kit).unwrap();
+        let mut book = Book::default();
+        let mut originals = HashMap::new();
+        replace_leaves(&mut value, &mut |leaf| {
+            let key = book.insert(Entry::Unknown(leaf.clone()));
+            originals.insert(key.clone(), leaf.clone());
+            keyed_leaf(&key)
+        });
+        let keyed: nsh_base::dock::DockAreaState =
+            serde_json::from_value(value).expect("NSH reads the keyed layout");
+        let mut back = serde_json::to_value(&keyed).unwrap();
+        replace_leaves(&mut back, &mut |leaf| {
+            originals[&leaf_key(leaf).expect("a keyed leaf")].clone()
+        });
+
+        // Each panel reads back what it saved.
+        let mut panels = Vec::new();
+        replace_leaves(&mut back, &mut |leaf| {
+            panels.push(leaf["info"]["panel"].clone());
+            leaf.clone()
+        });
+        assert_eq!(payoff::Settings::saved(Some(&panels[0])), pay);
+        assert_eq!(StrategySettings::saved(Some(&panels[1])), build);
+        assert_eq!(chart::saved_instrument(Some(&panels[2])), depth);
+        assert_eq!(
+            saved_link(Some(&panels[2]), LinkColour::Green),
+            LinkColour::Blue
+        );
+        assert_eq!(open_interest::Settings::saved(Some(&panels[3])), oi);
+        assert_eq!(
+            saved_link(Some(&panels[3]), LinkColour::Green),
+            LinkColour::Purple
+        );
+        assert_eq!(straddle::Settings::saved(Some(&panels[5])), strad);
+        let back: DockAreaState = serde_json::from_value(back).expect("GPUI Kit reads it");
+        assert_eq!(back, saved);
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_chart_and_the_scalper_keep_their_saved_state_in_both_shells() {
+        use crate::chart_screen::LiveChart;
+        use crate::instrument::Instrument;
+        use crate::panels::{chart, saved_link, scalper, with_link};
+        use crate::widgets::WidgetKind as W;
+        use flinttrade_core::codes::OptionKind;
+        use flinttrade_desk_core::chart_view::ChartState;
+        use flinttrade_screens::tracking::candles::{ChartInput, Tool};
+        // A chart zoomed in, with a horizontal line, on Blue, its own pick
+        // the put; a Scalper with its lots and its three charts' zooms.
+        let mut drawn = LiveChart::new(None, 1.0);
+        let mut market = crate::market::Market::empty();
+        market.feed = Some(crate::feed::Feed::test_market(
+            5,
+            time::Date::from_calendar_date(2026, time::Month::December, 14).expect("date"),
+        ));
+        drawn.show(&market, Instrument::Future);
+        drawn.input(ChartInput::Wheel {
+            dx: 0.0,
+            dy: -200.0,
+        });
+        drawn.input(ChartInput::Tool { tool: Tool::Level });
+        assert!(drawn.input(ChartInput::Grab { x: 100.0, y: 100.0 }).saved);
+        let chart_saved = drawn.saved_state();
+        let put = Instrument::option(OptionKind::Put, 23_950);
+        let mut chart_state = with_link(chart_saved.clone(), LinkColour::Blue);
+        chart_state["instrument"] = json!(put);
+        let scalper_state = with_link(
+            json!({
+                "lots": { "call": 7, "put": 3 },
+                "charts": { "call": chart_saved, "spot": { "bar_w": 20.0 }, "put": Value::Null },
+            }),
+            LinkColour::Unlinked,
+        );
+        let kinds = [W::Chart, W::Scalper];
+        let mut dock =
+            serde_json::to_value(layouts::tabs_state(&kinds, LinkColour::Green)).unwrap();
+        let mut next = [chart_state, scalper_state].into_iter();
+        replace_leaves(&mut dock, &mut |leaf| {
+            let mut leaf = leaf.clone();
+            leaf["info"]["panel"] = next.next().expect("a state");
+            leaf
+        });
+        let saved: DockAreaState = serde_json::from_value(dock).expect("a dock");
+
+        // The GPUI Kit shell: the layouts file and back.
+        let dir = std::env::temp_dir().join(format!(
+            "flinttrade-desk-chart-layout-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("scratch");
+        let path = dir.join("layouts.json");
+        let mut set = layouts::LayoutSet::from_template(Template::Classic, LinkColour::Green);
+        set.add("Charts", saved.clone()).expect("room for a layout");
+        layouts::write_set(&path, &set).expect("write");
+        let read = layouts::read_set(&path).expect("read");
+        let _ = std::fs::remove_dir_all(&dir);
+        let kit = read.layouts[1].dock.clone();
+        assert_eq!(kit, saved);
+
+        // The NSH shell: the dock by keys and back.
+        let mut value = serde_json::to_value(&kit).unwrap();
+        let mut book = Book::default();
+        let mut originals = HashMap::new();
+        replace_leaves(&mut value, &mut |leaf| {
+            let key = book.insert(Entry::Unknown(leaf.clone()));
+            originals.insert(key.clone(), leaf.clone());
+            keyed_leaf(&key)
+        });
+        let keyed: nsh_base::dock::DockAreaState =
+            serde_json::from_value(value).expect("NSH reads the keyed layout");
+        let mut back = serde_json::to_value(&keyed).unwrap();
+        replace_leaves(&mut back, &mut |leaf| {
+            originals[&leaf_key(leaf).expect("a keyed leaf")].clone()
+        });
+
+        // Each panel reads back what it saved.
+        let mut panels = Vec::new();
+        replace_leaves(&mut back, &mut |leaf| {
+            panels.push(leaf["info"]["panel"].clone());
+            leaf.clone()
+        });
+        let chart_back = ChartState::new(Some(&panels[0]));
+        assert_eq!(
+            chart_back.bar_w(),
+            drawn.saved_state()["bar_w"].as_f64().unwrap() as f32
+        );
+        assert_eq!(
+            chart_back.drawings(),
+            ChartState::new(Some(&drawn.saved_state())).drawings()
+        );
+        assert_eq!(chart_back.drawings().len(), 1);
+        assert_eq!(chart::saved_instrument(Some(&panels[0])), put);
+        assert_eq!(
+            saved_link(Some(&panels[0]), LinkColour::Green),
+            LinkColour::Blue
+        );
+        assert_eq!(scalper::saved_lots(Some(&panels[1]), "call"), 7);
+        assert_eq!(scalper::saved_lots(Some(&panels[1]), "put"), 3);
+        let spot = panels[1]["charts"]["spot"].clone();
+        assert_eq!(ChartState::new(Some(&spot)).bar_w(), 20.0);
+        assert_eq!(
+            saved_link(Some(&panels[1]), LinkColour::Green),
+            LinkColour::Unlinked
+        );
+        let back: DockAreaState = serde_json::from_value(back).expect("GPUI Kit reads it");
+        assert_eq!(back, saved);
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_chain_and_the_assistant_keep_their_saved_state_in_both_shells() {
+        use crate::chain_view::{ChainLook, ChainSettings, OiUnit};
+        use crate::panels::{saved_link, with_link};
+        use crate::widgets::WidgetKind as W;
+        // A chain on its smile with the Greeks, open interest in units,
+        // seven strikes each side of the third expiry and a press selling,
+        // on Purple; an Assistant on Blue, which saves only its colour.
+        let chain = ChainSettings {
+            mode: ChainLook::Smile,
+            greeks: true,
+            oi_unit: OiUnit::Quantity,
+            each_side: 7,
+            expiry: 2,
+            click_sells: true,
+        };
+        let states = [
+            with_link(json!(chain), LinkColour::Purple),
+            with_link(Value::Null, LinkColour::Blue),
+        ];
+        let mut dock = serde_json::to_value(layouts::tabs_state(
+            &[W::OptionChain, W::Assistant],
+            LinkColour::Green,
+        ))
+        .unwrap();
+        let mut next = states.iter();
+        replace_leaves(&mut dock, &mut |leaf| {
+            let mut leaf = leaf.clone();
+            leaf["info"]["panel"] = next.next().expect("a state").clone();
+            leaf
+        });
+        let saved: DockAreaState = serde_json::from_value(dock).expect("a dock");
+
+        // The GPUI Kit shell: the layouts file and back.
+        let dir = std::env::temp_dir().join(format!(
+            "flinttrade-desk-chain-assistant-layout-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("scratch");
+        let path = dir.join("layouts.json");
+        let mut set = layouts::LayoutSet::from_template(Template::Classic, LinkColour::Green);
+        set.add("Chain", saved.clone()).expect("room for a layout");
+        layouts::write_set(&path, &set).expect("write");
+        let read = layouts::read_set(&path).expect("read");
+        let _ = std::fs::remove_dir_all(&dir);
+        let kit = read.layouts[1].dock.clone();
+        assert_eq!(kit, saved);
+
+        // The NSH shell: the dock by keys and back.
+        let mut value = serde_json::to_value(&kit).unwrap();
+        let mut book = Book::default();
+        let mut originals = HashMap::new();
+        replace_leaves(&mut value, &mut |leaf| {
+            let key = book.insert(Entry::Unknown(leaf.clone()));
+            originals.insert(key.clone(), leaf.clone());
+            keyed_leaf(&key)
+        });
+        let keyed: nsh_base::dock::DockAreaState =
+            serde_json::from_value(value).expect("NSH reads the keyed layout");
+        let mut back = serde_json::to_value(&keyed).unwrap();
+        replace_leaves(&mut back, &mut |leaf| {
+            originals[&leaf_key(leaf).expect("a keyed leaf")].clone()
+        });
+
+        // Each panel reads back what it saved.
+        let mut panels = Vec::new();
+        replace_leaves(&mut back, &mut |leaf| {
+            panels.push(leaf["info"]["panel"].clone());
+            leaf.clone()
+        });
+        assert_eq!(ChainSettings::saved(Some(&panels[0])), chain);
+        assert_eq!(
+            saved_link(Some(&panels[0]), LinkColour::Green),
+            LinkColour::Purple
+        );
+        assert_eq!(
+            saved_link(Some(&panels[1]), LinkColour::Green),
+            LinkColour::Blue
+        );
+        let back: DockAreaState = serde_json::from_value(back).expect("GPUI Kit reads it");
+        assert_eq!(back, saved);
     }
 
     #[::core::prelude::v1::test]
