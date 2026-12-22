@@ -256,6 +256,9 @@ fn encode(host: &str, path: &str, request: &Request) -> Result<Zeroizing<Vec<u8>
     let method = match request.method {
         Method::Get => "GET",
         Method::Post => "POST",
+        Method::Put => "PUT",
+        // Streams are POSTs; nothing streams from these.
+        Method::Patch | Method::Delete => return Err(StreamFailure::Broken("request")),
     };
     let clean = |text: &str| !text.contains(['\r', '\n']);
     if !clean(path) {

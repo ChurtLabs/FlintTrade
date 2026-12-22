@@ -11,13 +11,13 @@ use on Linux, macOS, or Windows, prefer the one-line web install:
 
 ```bash
 # macOS / Linux
-curl -fsSL https://flinttrade.vercel.app/web-install.sh | bash
+curl -fsSL https://flinttrade.churtlabs.workers.dev/web-install.sh | bash
 ```
 
 ```powershell
 # Windows 10/11
 # Run in a normal (non-Administrator) PowerShell window
-irm https://flinttrade.vercel.app/web-install.ps1 | iex
+irm https://flinttrade.churtlabs.workers.dev/web-install.ps1 | iex
 ```
 
 If the site is unreachable those URLs answer `503` rather than the script, so

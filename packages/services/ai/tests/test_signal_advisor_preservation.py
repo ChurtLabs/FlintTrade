@@ -5,10 +5,8 @@ from __future__ import annotations
 import hashlib
 import math
 import pickle
-import sys
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -101,18 +99,26 @@ def _write_verified_payload(path: Path, payload: dict[str, Any]) -> None:
     )
 
 
-def _install_fake_lightgbm(monkeypatch: pytest.MonkeyPatch) -> None:
-    class _Dataset:
-        def __init__(self, data: Any, **kwargs: Any) -> None:
-            self.data = data
+def _install_fake_trainer(monkeypatch: pytest.MonkeyPatch, calls: list[dict[str, Any]] | None = None) -> None:
+    """Stand in for the Perpetual trainer; record what each training run is given."""
+    from flinttrade_ai.perpetual_model import PerpetualClassifier
 
     booster = _CanonicalBooster([0.1, 0.8, 0.1])
-    module = SimpleNamespace(
-        Dataset=_Dataset,
-        train=lambda *_args, **_kwargs: booster,
-        log_evaluation=lambda **_kwargs: object(),
-    )
-    monkeypatch.setitem(sys.modules, "lightgbm", module)
+
+    def _train(
+        name: str,
+        features: list[str],
+        labels: Any,
+        rows: list[list[float]],
+        classes: list[int],
+        **settings: Any,
+    ) -> _CanonicalBooster:
+        if calls is not None:
+            calls.append({"features": list(features), "labels": list(labels), "rows": rows, "classes": classes,
+                          "settings": settings})
+        return booster
+
+    monkeypatch.setattr(PerpetualClassifier, "train", staticmethod(_train))
 
 
 def _assert_error_hold(signal: Any, message: str) -> None:
@@ -185,7 +191,7 @@ def test_train_forwards_asymmetric_thresholds_and_returns_booster_importance(
 ) -> None:
     import flinttrade_ai.signals as signals
 
-    _install_fake_lightgbm(monkeypatch)
+    _install_fake_trainer(monkeypatch)
     real_generate_labels = signals.generate_labels
     captured: dict[str, Any] = {}
 
@@ -229,24 +235,8 @@ def test_walk_forward_split_purges_label_lookahead_before_validation(
 ) -> None:
     import flinttrade_ai.signals as signals
 
-    datasets: list[Any] = []
-
-    class _Dataset:
-        def __init__(self, data: Any, **kwargs: Any) -> None:
-            self.data = data
-            self.label = kwargs.get("label")
-            datasets.append(self)
-
-    booster = _CanonicalBooster([0.1, 0.8, 0.1])
-    monkeypatch.setitem(
-        sys.modules,
-        "lightgbm",
-        SimpleNamespace(
-            Dataset=_Dataset,
-            train=lambda *_args, **_kwargs: booster,
-            log_evaluation=lambda **_kwargs: object(),
-        ),
-    )
+    calls: list[dict[str, Any]] = []
+    _install_fake_trainer(monkeypatch, calls)
     bars = _bars(100)
     lookahead = 7
     test_ratio = 0.2
@@ -255,16 +245,23 @@ def test_walk_forward_split_purges_label_lookahead_before_validation(
     sample_count = min(len(features.values), len(labels))
     validation_start = int(sample_count * (1 - test_ratio))
 
-    signals.SignalGenerator().train(
+    generator = signals.SignalGenerator()
+    generator.train(
         bars,
         lookahead=lookahead,
         test_ratio=test_ratio,
     )
 
-    # The trainer hands LightGBM 2-D arrays; compare them as plain rows.
-    assert datasets[0].data.tolist() == features.values[: validation_start - lookahead]
-    assert datasets[1].data.tolist() == features.values[validation_start:sample_count]
-    assert len(datasets[0].data) + lookahead == validation_start
+    # Perpetual is trained on the purged training rows only...
+    (call,) = calls
+    training_rows = features.values[: validation_start - lookahead]
+    assert call["rows"] == training_rows
+    assert call["classes"] == list(labels[: validation_start - lookahead])
+    assert call["labels"] == ["SELL", "HOLD", "BUY"]
+    assert len(call["rows"]) + lookahead == validation_start
+    # ...and the validation rows are only scored, after the training rows.
+    validation_rows = features.values[validation_start:sample_count]
+    assert generator._model.rows == training_rows + validation_rows
 
 
 def test_train_enforces_minimum_rows_before_feature_engineering(

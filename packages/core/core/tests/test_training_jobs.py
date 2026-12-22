@@ -2,7 +2,7 @@
 import pytest
 
 pytestmark = pytest.mark.unit
-PIN = "3e7898659344873423a9a09438c80d51bc056655"
+PIN = "01bb3ee8504b776179b984d7db728372f96187ae"
 
 
 def setup(tmp_path, replies, **kwargs):

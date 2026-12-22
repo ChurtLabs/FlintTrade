@@ -11,7 +11,7 @@ Failure modes:
 
 Bootstrap / founder handling:
   - The CI job runs this ONLY on external-fork pull_request events (see
-    supply-chain.yml `if:`). Push, schedule, dispatch, owner branches, and
+    cla.yml `if:`, on pull_request_target). Push, schedule, dispatch, owner branches, and
     same-repo bot merges never reach the job.
   - If a listed contributor's record has no fingerprint and its notes record
     auto-attestation, the script exits 0. The repository owner is not used. External contributors must provide a
@@ -162,7 +162,7 @@ def _resolve_pr_author() -> str:
     if author:
         return author.lower()
     event = (os.environ.get("GITHUB_EVENT_NAME") or "").strip().lower()
-    if event and event != "pull_request":
+    if event and event not in ("pull_request", "pull_request_target"):
         return ""
     return (os.environ.get("GITHUB_ACTOR") or "").strip().lower()
 

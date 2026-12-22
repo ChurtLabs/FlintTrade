@@ -1,10 +1,11 @@
 # flinttrade-desk-core
 
-The native desk's logic with no UI toolkit: plain Rust that the desk's
-GPUI Kit window uses today and its NSH screens will use on every platform
-later. It depends on no GPUI (Zed's or GPUI Fast), GPUI Kit or NSH crate;
-`tests/no_ui.rs` walks `apps/desk/Cargo.lock` from this crate and fails if
-one reaches it through any dependency, on any platform or feature.
+The native desk's logic with no UI toolkit: plain Rust that the desk's NSH
+screens and its GPUI Kit windows use today, and that the same screens can use
+on other platforms later. It depends on no GPUI (Zed's or GPUI Fast), GPUI Kit
+or NSH crate; `tests/no_ui.rs` walks `apps/desk/Cargo.lock` from this crate
+and fails if one reaches it through any dependency, on any platform or
+feature.
 
 ## What is here
 
@@ -35,7 +36,8 @@ one reaches it through any dependency, on any platform or feature.
   candles show, the price grid, the time labels and the crosshair's
   readout, which the NSH chart screens are drawn from.
 - `plot_scale.rs`: the small plots' scaling (round ticks, spans, slots),
-  which the GPUI Kit plots and the NSH screens' plots share.
+  which the NSH screens' plots use (and `flinttrade-ui`'s own plots, which no
+  window draws any more).
 - `chain_view.rs` also holds the option chain's table columns and their
   words, the smile's strike labels and the heatmap's headings, which the
   NSH chain screen is worded from.

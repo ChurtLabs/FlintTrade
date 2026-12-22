@@ -46,13 +46,13 @@ no Python, no Node, no git and no make.
 
 ```bash
 # macOS / Linux
-curl -fsSL https://flinttrade.vercel.app/web-install.sh | bash
+curl -fsSL https://flinttrade.churtlabs.workers.dev/web-install.sh | bash
 ```
 
 ```powershell
 # Windows 10/11
 # Run in a normal (non-Administrator) PowerShell window
-irm https://flinttrade.vercel.app/web-install.ps1 | iex
+irm https://flinttrade.churtlabs.workers.dev/web-install.ps1 | iex
 ```
 
 It provisions a pinned, checksum-verified toolchain (`uv`, Python 3.14, Node
@@ -142,7 +142,7 @@ downloading a frozen backend payload. Its release contract is one universal
 macOS DMG, one Windows x64 NSIS installer, Linux x64 and ARM64 AppImages, and
 `SHA256SUMS.txt`.
 
-The public [download surface](https://flinttrade.vercel.app/download)
+The public [download surface](https://flinttrade.churtlabs.workers.dev/download)
 distinguishes the source-built web-app install above from Electron-shell
 installers. It withholds Electron commands and downloads unless one release
 contains all four canonical installers plus `SHA256SUMS.txt`. For a release
@@ -150,12 +150,12 @@ that passes that gate, the supported commands are:
 
 ```bash
 # macOS / Linux
-curl -fsSL https://flinttrade.vercel.app/install.sh | bash
+curl -fsSL https://flinttrade.churtlabs.workers.dev/install.sh | bash
 ```
 
 ```powershell
 # Windows 10/11
-irm https://flinttrade.vercel.app/install.ps1 | iex
+irm https://flinttrade.churtlabs.workers.dev/install.ps1 | iex
 ```
 
 If the site is unreachable, the same desktop installer runs repo-direct. Swap
@@ -2530,12 +2530,12 @@ source, toolchain and data are retained so a reinstall can recover them.
 
 ```bash
 # macOS / Linux
-curl -fsSL https://flinttrade.vercel.app/uninstall.sh | bash
+curl -fsSL https://flinttrade.churtlabs.workers.dev/uninstall.sh | bash
 ```
 
 ```powershell
 # Windows 10/11
-irm https://flinttrade.vercel.app/uninstall.ps1 | iex
+irm https://flinttrade.churtlabs.workers.dev/uninstall.ps1 | iex
 ```
 
 ### Removing your data as well
@@ -2546,12 +2546,12 @@ Purge is irreversible and asks for typed or explicit scripted confirmation.
 
 ```bash
 # macOS / Linux
-curl -fsSL https://flinttrade.vercel.app/uninstall.sh | bash -s -- --purge
+curl -fsSL https://flinttrade.churtlabs.workers.dev/uninstall.sh | bash -s -- --purge
 ```
 
 ```powershell
 # Windows 10/11
-& ([scriptblock]::Create((irm https://flinttrade.vercel.app/uninstall.ps1))) -Purge
+& ([scriptblock]::Create((irm https://flinttrade.churtlabs.workers.dev/uninstall.ps1))) -Purge
 ```
 
 Ordinary backup archives bhavcopy CSVs only. It does not capture workspace

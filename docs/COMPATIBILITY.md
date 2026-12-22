@@ -13,7 +13,7 @@ disagrees. Per-push CI runs the **floor**; nightly
 
 | Component | Floor (must work) | What actually runs | Notes |
 |---|---|---|---|
-| Python | `>=3.14` | 3.14 on every lane | The one-line installer provisions its own Python 3.14. Optional sklearn / LightGBM extras can still skip when a platform wheel is missing; that does not lower the floor. |
+| Python | `>=3.14` | 3.14 on every lane | The one-line installer provisions its own Python 3.14. Optional sklearn / CatBoost extras can still skip when a platform wheel is missing; that does not lower the floor. |
 | Node | `>=22.23.4` | 22.x on per-push lanes; 24 on the nightly target leg | Floor is the supported Node 22 release. Electron 45.7.0 bundles Node 24.23.0. Required for the terminal, site, desktop, and Playwright. |
 | Rust | `1.100.1`, pinned in `rust-toolchain.toml` | The same version on every lane that builds Rust. | Needed only to run from source: `uv sync` compiles two Rust extensions. The Docker image and the Electron installers carry them prebuilt. |
 | Operating system | Ubuntu 26.04 LTS | Per-push and release Linux legs: `ubuntu-26.04` (and `ubuntu-26.04-arm` for the arm64 installer). Nightly: macOS and Windows as well. Target 26.04. | The OS floor is the release that ships Python 3.14. The one-line installer provisions its own interpreter under `~/.flinttrade/tools`. |

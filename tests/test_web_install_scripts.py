@@ -8,7 +8,7 @@ so the web installer could not be bolted onto them.
 What is pinned here:
 
   * both files exist where the canonical URLs promise
-    (``https://flinttrade.vercel.app/web-install.sh`` / ``.ps1``);
+    (``https://flinttrade.churtlabs.workers.dev/web-install.sh`` / ``.ps1``);
   * the POSIX script parses under ``bash -n`` and the PowerShell script parses
     under the real PowerShell parser;
   * the PowerShell script carries no ``&&`` and no bash-isms — it must run on
@@ -83,8 +83,8 @@ _ALLOWED_HOSTS = frozenset(
 # Non-fetch hosts that legitimately appear as text. Each needs a reason.
 _DOCUMENTED_NON_FETCH_HOSTS: dict[str, str] = {
     # The installer's own canonical distribution URL, echoed in the usage/--help banner
-    # (`curl -fsSL https://flinttrade.vercel.app/web-install.sh | bash`).
-    "flinttrade.vercel.app": "the installer's own one-line install URL, printed in help/usage text",
+    # (`curl -fsSL https://flinttrade.churtlabs.workers.dev/web-install.sh | bash`).
+    "flinttrade.churtlabs.workers.dev": "the installer's own one-line install URL, printed in help/usage text",
     # The canonical backend URL the installer tells the operator to open once FlintTrade
     # is running. Loopback, so it is deliberately http.
     "127.0.0.1": "the canonical loopback backend URL http://127.0.0.1:5100",
@@ -244,14 +244,14 @@ def test_posix_web_installer_help_uses_the_configured_site_origin() -> None:
 def test_web_installers_derive_the_public_site_origin(script: Path) -> None:
     """Help/uninstall examples follow the public site, not a hardcoded host.
 
-    The one-liners still name flinttrade.vercel.app as the last-resort fallback
+    The one-liners still name flinttrade.churtlabs.workers.dev as the last-resort fallback
     (``flint.toml`` / the site-URL rewrite require that literal). A Hostinger
     or custom-domain deploy sets ``FLINTTRADE_SITE_URL``, and a piped
     ``curl`` / ``irm`` can recover the origin it was fetched from.
     """
     source = _read(script)
     assert "FLINTTRADE_SITE_URL" in source
-    assert "flinttrade.vercel.app" in source
+    assert "flinttrade.churtlabs.workers.dev" in source
     if script.suffix == ".sh":
         assert "flinttrade_site_origin" in source
     else:

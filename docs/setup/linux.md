@@ -21,7 +21,7 @@ The web-app installer needs nothing pre-installed: no Python, no Node, no git
 and no make.
 
 ```bash
-curl -fsSL https://flinttrade.vercel.app/web-install.sh | bash
+curl -fsSL https://flinttrade.churtlabs.workers.dev/web-install.sh | bash
 ```
 
 It downloads a pinned, checksum-verified toolchain (`uv`, Python 3.14, Node and
@@ -58,14 +58,14 @@ The plain uninstall removes the application and its launcher integration and
 keeps your workspace and data:
 
 ```bash
-curl -fsSL https://flinttrade.vercel.app/uninstall.sh | bash
+curl -fsSL https://flinttrade.churtlabs.workers.dev/uninstall.sh | bash
 ```
 
 Add `--purge` to also delete recognised FlintTrade data (workspace, managed
 source and tools). Purge is irreversible and asks for typed confirmation:
 
 ```bash
-curl -fsSL https://flinttrade.vercel.app/uninstall.sh | bash -s -- --purge
+curl -fsSL https://flinttrade.churtlabs.workers.dev/uninstall.sh | bash -s -- --purge
 ```
 
 If the site is unreachable, fetch the same uninstaller straight from GitHub —
@@ -85,7 +85,7 @@ bash scripts/install/flinttrade-uninstall.sh
 
 ## Electron installer status
 
-The public [download surface](https://flinttrade.vercel.app/download)
+The public [download surface](https://flinttrade.churtlabs.workers.dev/download)
 distinguishes the source-built web-app install above from Electron-shell
 installers. It withholds Electron commands and downloads unless one release
 contains the x64 and ARM64 AppImages, the universal macOS DMG, the Windows x64
@@ -94,7 +94,7 @@ NSIS installer, and `SHA256SUMS.txt`.
 For a release that passes that gate, the one-command install is:
 
 ```bash
-curl -fsSL https://flinttrade.vercel.app/install.sh | bash
+curl -fsSL https://flinttrade.churtlabs.workers.dev/install.sh | bash
 ```
 
 The script downloads and verifies the canonical `.AppImage` for your

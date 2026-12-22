@@ -1,0 +1,1 @@
+{"detail":"This API key is inference only: it can chat with and list the loaded models, but cannot load, unload or download models or change settings. Use a full access key from Settings > API for this."}

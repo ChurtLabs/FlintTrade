@@ -24,7 +24,7 @@ Example runs on sample data without a broker. Practice fills market orders on st
 </p>
 
 <p align="center">
-  <a href="#quickstart">Quickstart</a> · <a href="docs/USER_GUIDE.md">User Guide</a> · <a href="https://flinttrade.vercel.app/download">Download</a> · <a href="ROADMAP.md">Roadmap</a> · <a href="docs/API.md">API</a>
+  <a href="#quickstart">Quickstart</a> · <a href="docs/USER_GUIDE.md">User Guide</a> · <a href="https://flinttrade.churtlabs.workers.dev/download">Download</a> · <a href="ROADMAP.md">Roadmap</a> · <a href="docs/API.md">API</a>
 </p>
 
 <p align="center">
@@ -48,12 +48,12 @@ Example runs on sample data without a broker. Practice fills market orders on st
 
    ```bash
    # macOS / Linux
-   curl -fsSL https://flinttrade.vercel.app/web-install.sh | bash
+   curl -fsSL https://flinttrade.churtlabs.workers.dev/web-install.sh | bash
    ```
 
    ```powershell
    # Windows 10/11, normal (non-Administrator) PowerShell
-   irm https://flinttrade.vercel.app/web-install.ps1 | iex
+   irm https://flinttrade.churtlabs.workers.dev/web-install.ps1 | iex
    ```
 
 2. Open <http://127.0.0.1:5100> and finish Setup. No `.env` file is required.

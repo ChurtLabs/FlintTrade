@@ -25,13 +25,13 @@ FlintTrade runs as a self-hosted web app. One backend process serves the termina
 
 ```bash
 # macOS / Linux
-curl -fsSL https://flinttrade.vercel.app/web-install.sh | bash
+curl -fsSL https://flinttrade.churtlabs.workers.dev/web-install.sh | bash
 ```
 
 ```powershell
 # Windows 10/11
 # Run in a normal (non-Administrator) PowerShell window
-irm https://flinttrade.vercel.app/web-install.ps1 | iex
+irm https://flinttrade.churtlabs.workers.dev/web-install.ps1 | iex
 ```
 
 The installer provisions a pinned, checksum-verified toolchain (`uv`, Python 3.14, Node and pnpm) under `~/.flinttrade/tools`. It builds FlintTrade from a managed source checkout at `~/.flinttrade/web-src/FlintTrade` and installs a `flinttrade-web` launcher:
@@ -49,12 +49,12 @@ Uninstall keeps the workspace and data:
 
 ```bash
 # macOS / Linux
-curl -fsSL https://flinttrade.vercel.app/uninstall.sh | bash
+curl -fsSL https://flinttrade.churtlabs.workers.dev/uninstall.sh | bash
 ```
 
 ```powershell
 # Windows 10/11
-irm https://flinttrade.vercel.app/uninstall.ps1 | iex
+irm https://flinttrade.churtlabs.workers.dev/uninstall.ps1 | iex
 ```
 
 The purge flag (`--purge` on macOS and Linux, `-Purge` on Windows) also deletes recognised FlintTrade data. Purge is irreversible and asks for explicit confirmation.
@@ -64,17 +64,17 @@ The purge flag (`--purge` on macOS and Linux, `-Purge` on Windows) also deletes 
 
 ```bash
 # macOS / Linux
-curl -fsSL https://flinttrade.vercel.app/uninstall.sh | bash -s -- --purge
+curl -fsSL https://flinttrade.churtlabs.workers.dev/uninstall.sh | bash -s -- --purge
 ```
 
 ```powershell
 # Windows 10/11
-& ([scriptblock]::Create((irm https://flinttrade.vercel.app/uninstall.ps1))) -Purge
+& ([scriptblock]::Create((irm https://flinttrade.churtlabs.workers.dev/uninstall.ps1))) -Purge
 ```
 
 ## If the site is unreachable
 
-Use the repo-direct commands whenever a `flinttrade.vercel.app` command fails. Those URLs redirect to the scripts in this repository. During a site outage, or on a deployment without an immutable source commit, they answer `503`, and `curl … | bash` would pipe that error page into the shell. These commands fetch the same scripts from GitHub:
+Use the repo-direct commands whenever a `flinttrade.churtlabs.workers.dev` command fails. Those URLs redirect to the scripts in this repository. During a site outage, or on a deployment without an immutable source commit, they answer `503`, and `curl … | bash` would pipe that error page into the shell. These commands fetch the same scripts from GitHub:
 
 ```bash
 # macOS / Linux: install
@@ -99,7 +99,7 @@ bash scripts/install/flinttrade-web-install.sh
 
 The desktop app is an Electron wrapper around the same backend. On first launch it verifies pinned tools, builds an inspectable local source checkout under `~/.flinttrade/src/FlintTrade`, starts the source guardian, and opens the terminal once its loopback health check passes.
 
-The [download page](https://flinttrade.vercel.app/download) separates the source-built web app from the Electron-shell installers. It accepts and exposes an Electron release only when it contains all four canonical installers plus `SHA256SUMS.txt`. Retired Tauri and PyInstaller assets never satisfy that gate.
+The [download page](https://flinttrade.churtlabs.workers.dev/download) separates the source-built web app from the Electron-shell installers. It accepts and exposes an Electron release only when it contains all four canonical installers plus `SHA256SUMS.txt`. Retired Tauri and PyInstaller assets never satisfy that gate.
 
 | OS | Electron installer | Architectures |
 |---|---|---|
@@ -111,12 +111,12 @@ For a release that passes that gate, the desktop install is one command:
 
 ```bash
 # macOS / Linux
-curl -fsSL https://flinttrade.vercel.app/install.sh | bash
+curl -fsSL https://flinttrade.churtlabs.workers.dev/install.sh | bash
 ```
 
 ```powershell
 # Windows 10/11
-irm https://flinttrade.vercel.app/install.ps1 | iex
+irm https://flinttrade.churtlabs.workers.dev/install.ps1 | iex
 ```
 
 The desktop uninstall uses the same commands as [Uninstall and purge](#uninstall-and-purge), with the same `--purge` / `-Purge` flag. If the site is unreachable, run the desktop installer repo-direct as in [If the site is unreachable](#if-the-site-is-unreachable), with `flinttrade-install` as the script name.

@@ -22,8 +22,14 @@ DEFAULT_LIMIT = 20
 MAX_LIMIT = 100
 #: The largest manifest file that is read; a real one is a few hundred bytes.
 MAX_MANIFEST_BYTES = 1 << 20
-#: The model kinds ``flinttrade_ai.model_export`` writes.
-MODEL_KINDS = frozenset({"lightgbm", "catboost", "random_forest"})
+#: The model kinds ``flinttrade_ai.model_export`` writes an ONNX copy of.
+MODEL_KINDS = frozenset({"catboost", "random_forest"})
+#: The kind of a Perpetual copy's manifest (the signal model).
+PERPETUAL_KIND = "perpetual"
+#: Every key of a Perpetual copy's manifest, and nothing else.
+PERPETUAL_KEYS = frozenset({
+    "schema", "name", "kind", "perpetual_version", "model_sha256", "features", "labels", "training",
+})
 
 
 def page_args(args: Mapping[str, str]) -> tuple[int, int]:
@@ -188,10 +194,50 @@ def _names(value: Any) -> bool:
             and len(set(value)) == len(value))
 
 
-def _manifest_problem(manifest: Any, stem: str, onnx_path: Path) -> str | None:
+def _sha256_text(value: Any) -> bool:
+    return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
+
+
+def _perpetual_problem(manifest: dict[str, Any], stem: str, model_path: Path) -> str | None:
+    """The first way a Perpetual copy's manifest fails ``flinttrade-models``' checks, or ``None``.
+
+    The budget and digest checks are the Rust side's own; the model itself is
+    not parsed here.
+    """
+    from flinttrade_ai.model_export import PERPETUAL_MANIFEST_SCHEMA
+    from flinttrade_ai.perpetual_model import MAX_BUDGET
+
+    if set(manifest) != PERPETUAL_KEYS or manifest.get("schema") != PERPETUAL_MANIFEST_SCHEMA:
+        return "schema"
+    if manifest.get("name") != stem:
+        return "name"
+    if not _names(manifest.get("features")):
+        return "input"
+    labels = manifest.get("labels")
+    if not _names(labels) or len(labels) < 2:
+        return "output"
+    training, version = manifest.get("training"), manifest.get("perpetual_version")
+    budget = training.get("budget") if isinstance(training, dict) else None
+    seed = training.get("seed") if isinstance(training, dict) else None
+    if (not isinstance(version, str) or not version or not isinstance(training, dict) or set(training) != {"budget", "seed"}
+            or isinstance(budget, bool) or not isinstance(budget, (int, float)) or not math.isfinite(budget)
+            or not 0 < budget <= MAX_BUDGET or type(seed) is not int or seed < 0):
+        return "training"
+    if not _sha256_text(manifest.get("model_sha256")):
+        return "model_sha256"
+    if not _regular(model_path):
+        return "model_missing"
+    if _sha256(model_path) != manifest["model_sha256"]:
+        return "model_sha256_mismatch"
+    return None
+
+
+def _manifest_problem(manifest: Any, stem: str, onnx_path: Path, model_path: Path) -> str | None:
     """The first way the manifest fails ``flinttrade_ai.model_export``'s contract, or ``None``."""
     from flinttrade_ai.model_export import INPUT_NAME, MANIFEST_SCHEMA
 
+    if isinstance(manifest, dict) and manifest.get("kind") == PERPETUAL_KIND:
+        return _perpetual_problem(manifest, stem, model_path)
     if not isinstance(manifest, dict) or manifest.get("schema") != MANIFEST_SCHEMA:
         return "schema"
     if manifest.get("name") != stem:
@@ -206,7 +252,7 @@ def _manifest_problem(manifest: Any, stem: str, onnx_path: Path) -> str | None:
             or not output["probabilities"] or not _names(output.get("labels"))):
         return "output"
     expected = manifest.get("onnx_sha256")
-    if not isinstance(expected, str) or len(expected) != 64 or any(c not in "0123456789abcdef" for c in expected):
+    if not _sha256_text(expected):
         return "onnx_sha256"
     if not _regular(onnx_path):
         return "onnx_missing"
@@ -216,24 +262,29 @@ def _manifest_problem(manifest: Any, stem: str, onnx_path: Path) -> str | None:
 
 
 def model_file_check(path: Path) -> dict[str, Any] | None:
-    """Whether a saved model's ONNX copy and manifest exist and the manifest checks out.
+    """Whether a saved model's copy (ONNX or Perpetual) and manifest exist and the manifest checks out.
 
+    ``copy`` names the copy beside the model: ``perpetual`` (the signal
+    model's own text), ``onnx`` (an exported advisor or forest), or ``None``.
     ``None`` when the model file went away while it was being read.
     """
-    from flinttrade_ai.model_export import onnx_paths
+    from flinttrade_ai.model_export import onnx_paths, perpetual_path
 
     try:
         modified = path.stat().st_mtime
     except OSError:
         return None
     onnx_path, manifest_path = onnx_paths(path)
+    model_path = perpetual_path(path)
     stem = manifest_path.name[: -len(".manifest.json")]
     has_onnx, has_manifest = _regular(onnx_path), _regular(manifest_path)
+    copy = "perpetual" if _regular(model_path) else "onnx" if has_onnx else None
     result: dict[str, Any] = {
         "name": path.name,
         "kind": "bundle" if path.name.endswith(".bundle") else "joblib",
         "modified_at": ist(datetime.fromtimestamp(modified, tz=UTC)),
         "onnx": has_onnx,
+        "copy": copy,
         "manifest": has_manifest,
         "manifest_check": "missing",
         "reason": None,
@@ -248,7 +299,7 @@ def model_file_check(path: Path) -> dict[str, Any] | None:
             problem, manifest = "too_large", None
         else:
             manifest = json.loads(manifest_path.read_bytes().decode("utf-8"))
-            problem = _manifest_problem(manifest, stem, onnx_path)
+            problem = _manifest_problem(manifest, stem, onnx_path, model_path)
     except OSError:
         problem, manifest = "unreadable", None
     except (UnicodeDecodeError, ValueError):
@@ -256,8 +307,11 @@ def model_file_check(path: Path) -> dict[str, Any] | None:
     if problem is not None:
         result.update(manifest_check="invalid", reason=problem)
         return result
-    result.update(manifest_check="ok", model_kind=manifest["kind"],
-                  feature_count=len(manifest["input"]["features"]), labels=list(manifest["output"]["labels"]))
+    if manifest["kind"] == PERPETUAL_KIND:
+        features, labels = manifest["features"], manifest["labels"]
+    else:
+        features, labels = manifest["input"]["features"], manifest["output"]["labels"]
+    result.update(manifest_check="ok", model_kind=manifest["kind"], feature_count=len(features), labels=list(labels))
     return result
 
 

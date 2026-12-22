@@ -73,6 +73,7 @@ Merge queue groups run the surfaces the group's changes select, with the same cl
 |---|---|
 | `test.yml` | Required quality checks; affected non-draft PRs and merge queue groups, exhaustive dev pushes, weekly Sunday 04:00 UTC and manual runs |
 | `supply-chain.yml` | Python, Rust and Node audits on every non-draft PR; scoped dependency PR assurance; exhaustive merge queue groups, main/dev pushes, weekly Monday and manual runs; native install/ACL smoke remains weekly/manual |
+| `cla.yml` | CLA GPG binding for pull requests from forks, on `pull_request_target` so the base branch's copy always runs; checks out the base branch only and never runs the fork's code |
 | `desk.yml` | The native desk: rustfmt, Clippy, tests, cargo-deny on its own lock, a release build and a start-up run on Linux, for PRs and main pushes that touch `apps/desk` or the crates it shares. A manual run also builds and tests it on macOS and Windows |
 | `visual-a11y.yml` | Advisory terminal screenshots and axe checks for relevant non-draft PRs and main/dev pushes; manual baseline regeneration |
 | `nightly-cross-platform.yml` | Weekly/manual macOS, Windows and Linux tests, toolchain-target canaries, native wheels and native desktop package smoke |

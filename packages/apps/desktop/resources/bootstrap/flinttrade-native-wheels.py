@@ -74,6 +74,8 @@ PACKAGES: dict[str, dict[str, object]] = {
             "crates/automation/src",
             "crates/core/Cargo.toml",
             "crates/core/src",
+            "crates/models/Cargo.toml",
+            "crates/models/src",
             "crates/py",
             "crates/store/Cargo.toml",
             "crates/store/schemas",

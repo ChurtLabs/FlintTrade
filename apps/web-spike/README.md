@@ -1,5 +1,12 @@
 # Web spike
 
+**Status: finished.** This is a record of a comparison made in December 2026,
+and nothing in FlintTrade uses it. It no longer builds: both apps show the Demo
+mode, which `flinttrade-core` dropped in #611, and CI does not build it. Its
+recommendation is not today's plan either: the desk's screens are now written
+on NSH (`apps/desk/screens`), to be shared with a web client later. The rest of
+this page describes the spike as it was.
+
 Phase 6 web-client spike. It answers one question: should the remote web
 client be built with **Dioxus 0.7** or **Leptos 0.8**?
 

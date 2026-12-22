@@ -1740,11 +1740,11 @@ fn evaluation_lists_read_as_the_desk_shows_them() {
                     "Saved model, written 15 Dec 2026, 10:10:00 IST",
                     e::NO_MANIFEST_EITHER,
                 ],
-                e::MISSING_ONNX,
+                e::MISSING_COPY,
                 Tone::Warn,
             ),
             row(
-                "banknifty_signal.joblib",
+                "banknifty_advisor.joblib",
                 &[
                     "Saved model, written 15 Dec 2026, 10:11:00 IST",
                     "The ONNX copy changed after the manifest was written.",
@@ -1756,7 +1756,7 @@ fn evaluation_lists_read_as_the_desk_shows_them() {
                 "nifty_signal_v3.joblib",
                 &[
                     "Saved model, written 15 Dec 2026, 10:14:00 IST",
-                    "LightGBM, 4 features, labels SELL, HOLD, BUY",
+                    "Perpetual, 4 features, labels SELL, HOLD, BUY",
                 ],
                 e::FILES_READY,
                 Tone::Good,
@@ -1764,7 +1764,7 @@ fn evaluation_lists_read_as_the_desk_shows_them() {
             row(
                 "sensex_signal.joblib",
                 &["Saved model, written 15 Dec 2026, 10:17:00 IST"],
-                e::MISSING_ONNX,
+                e::MISSING_COPY,
                 Tone::Warn,
             ),
             row(
@@ -1773,7 +1773,7 @@ fn evaluation_lists_read_as_the_desk_shows_them() {
                     "Retrained signal bundle, written 15 Dec 2026, 10:19:00 IST",
                     "The manifest is not JSON.",
                 ],
-                e::MISSING_ONNX,
+                e::MISSING_COPY,
                 Tone::Warn,
             ),
         ]

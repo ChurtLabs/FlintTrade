@@ -25,7 +25,7 @@ The web-app installer needs nothing pre-installed: no Python, no Node, no git
 and no make.
 
 ```bash
-curl -fsSL https://flinttrade.vercel.app/web-install.sh | bash
+curl -fsSL https://flinttrade.churtlabs.workers.dev/web-install.sh | bash
 ```
 
 It downloads a pinned, checksum-verified toolchain (`uv`, Python 3.14, Node and
@@ -62,14 +62,14 @@ The plain uninstall removes the application and its launcher integration and
 keeps your workspace and data:
 
 ```bash
-curl -fsSL https://flinttrade.vercel.app/uninstall.sh | bash
+curl -fsSL https://flinttrade.churtlabs.workers.dev/uninstall.sh | bash
 ```
 
 Add `--purge` to also delete recognised FlintTrade data (workspace, managed
 source and tools). Purge is irreversible and asks for typed confirmation:
 
 ```bash
-curl -fsSL https://flinttrade.vercel.app/uninstall.sh | bash -s -- --purge
+curl -fsSL https://flinttrade.churtlabs.workers.dev/uninstall.sh | bash -s -- --purge
 ```
 
 If the site is unreachable, fetch the same uninstaller straight from GitHub —
@@ -92,7 +92,7 @@ bash scripts/install/flinttrade-uninstall.sh
 The Electron 45 desktop shell requires macOS 13 (Ventura) or later on Apple
 Silicon and Intel. See [desktop compatibility](../COMPATIBILITY.md#runtime-stack).
 
-The public [download surface](https://flinttrade.vercel.app/download)
+The public [download surface](https://flinttrade.churtlabs.workers.dev/download)
 distinguishes the source-built web-app install above from Electron-shell
 installers. It withholds Electron commands and downloads unless one release
 contains the universal macOS DMG, the Windows x64 NSIS installer, both Linux
@@ -101,7 +101,7 @@ AppImages, and `SHA256SUMS.txt`.
 For a release that passes that gate, the macOS one-command path is:
 
 ```bash
-curl -fsSL https://flinttrade.vercel.app/install.sh | bash
+curl -fsSL https://flinttrade.churtlabs.workers.dev/install.sh | bash
 ```
 
 The script requires the canonical universal DMG and checksum asset from the
@@ -139,7 +139,7 @@ is gone, this explicit purge flow can remove recognised retained data after
 typed confirmation:
 
 ```bash
-curl -fsSL https://flinttrade.vercel.app/uninstall.sh | bash -s -- --purge
+curl -fsSL https://flinttrade.churtlabs.workers.dev/uninstall.sh | bash -s -- --purge
 ```
 
 The receipt-based ordinary uninstall script intentionally refuses to delete an

@@ -19,6 +19,8 @@
 //!   ([`market`], [`feed`], [`quotes`], [`analytics`], [`oi_book`],
 //!   [`depth`]), the basket, the watchlists and the settings files.
 //! - [`studio`]: the connection to Unsloth Studio and its streams.
+//! - [`signals`]: the adopted signal model's long, short and flat calls
+//!   on the chart's candles, scored on this computer.
 //! - [`sound`], [`tray`] and [`logbook`]: the alert sounds, the tray
 //!   icon and the desk's log file.
 //!
@@ -60,6 +62,7 @@ pub mod quotes;
 pub mod safety_view;
 pub mod scan_view;
 pub mod settings;
+pub mod signals;
 pub mod sound;
 pub mod straddle_view;
 pub mod strategy_view;

@@ -51,6 +51,7 @@ mod settings;
 mod settings_panel;
 mod settings_window;
 mod shortcuts;
+mod signals;
 mod stats;
 mod studio;
 mod studio_window;

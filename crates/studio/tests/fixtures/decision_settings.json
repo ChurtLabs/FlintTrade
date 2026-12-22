@@ -1,0 +1,17 @@
+{"enabled":true,"enabled_locked":false,"model":"laya-ft:flinttrade-laya-55cf4c4e","model_locked":false,"device":"cpu","device_locked":false,"gpu_available":true,
+ "models":[
+  {"name":"laya-multilingual","description":"Laya, many languages","download_bytes":678000000,"kind":"catalog","label":"Laya Multilingual","available":true,"unavailable_reason":null,"llama_cpp_only":false},
+  {"name":"laya-english","description":"Laya, English","download_bytes":846000000,"kind":"catalog","label":"Laya English","available":true,"unavailable_reason":null,"llama_cpp_only":false},
+  {"name":"laya-typed-decisions","description":"Laya for typed decisions","download_bytes":846000000,"kind":"catalog","label":"Laya Typed Decisions","available":true,"unavailable_reason":null,"llama_cpp_only":false},
+  {"name":"d1-2b","description":"Decision model on a 2B language model","download_bytes":2000000000,"kind":"catalog","label":"D1 2B","available":true,"unavailable_reason":null,"llama_cpp_only":true},
+  {"name":"kev-4b","description":"Kev 4B","download_bytes":4500000000,"kind":"catalog","label":"Kev 4B","available":true,"unavailable_reason":null,"llama_cpp_only":true},
+  {"name":"bespoke-nimble-9b-v3","description":"Bespoke Nimble 9B","download_bytes":9500000000,"kind":"catalog","label":"Bespoke Nimble 9B v3","available":true,"unavailable_reason":null,"llama_cpp_only":true},
+  {"name":"openjev","description":"OpenJev","download_bytes":28000000000,"kind":"catalog","label":"OpenJev","available":true,"unavailable_reason":null,"llama_cpp_only":false},
+  {"name":"clef-omni","description":"Clef Omni","download_bytes":3000000000,"kind":"catalog","label":"Clef Omni","available":false,"unavailable_reason":"Needs Apple Silicon","llama_cpp_only":false},
+  {"name":"laya-ft:flinttrade-laya-55cf4c4e","description":null,"download_bytes":846000000,"kind":"fine_tune","label":"flinttrade-laya-55cf4c4e","available":true,"unavailable_reason":null,"llama_cpp_only":false},
+  {"name":"laya-ft:journal-notes-dec","description":null,"download_bytes":846000000,"kind":"fine_tune","label":"journal-notes-dec","available":true,"unavailable_reason":null,"llama_cpp_only":false},
+  {"name":"remote:future","description":null,"download_bytes":null,"kind":"connection","label":null,"available":true,"unavailable_reason":null,"llama_cpp_only":false}
+ ],
+ "loaded_model":"laya-ft:flinttrade-laya-55cf4c4e","loaded_device":"cpu","loading_model":null,"installing":false,"error":null,
+ "backend":"pytorch","effective_backend":"pytorch","loaded_backend":"pytorch","fallback_reason":null,"mlx_available":false,
+ "native_ctx":16384,"input_modalities":["text"],"layout":null,"has_gguf_form":false,"mcp_url":"http://127.0.0.1:8888/mcp/decisions/"}

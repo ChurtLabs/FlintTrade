@@ -14,7 +14,7 @@ repository_identity = "packages/core/design-system/src/repository.json"
 # `python scripts/apply-site-url.py <new-url>` to rewrite every tracked mention.
 # `python scripts/check-site-url-consistency.py` (and
 # tests/test_site_url_single_source.py in CI) fail on any surface that disagrees.
-site_url = "https://flinttrade.vercel.app"
+site_url = "https://flinttrade.churtlabs.workers.dev"
 
 # ============================================================
 # Supported versions — the single source of truth

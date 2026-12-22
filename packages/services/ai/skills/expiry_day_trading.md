@@ -12,7 +12,7 @@ description: Weekly and monthly expiry dynamics, 0DTE option strategies, gamma r
 - **Monthly NSE contracts:** Last Tuesday of the month
 - **Monthly BSE contracts:** Last Thursday of the month
 - **Holiday:** If the expiry day is a trading holiday, expiry moves to the previous trading day
-- Expiry time: 3:30 PM IST (options stop trading at 3:30 PM; settlement at 3:30 PM)
+- Expiry time: 3:30 PM IST for an expiring index contract. Since 7 December 2026, stock derivatives and index contracts not expiring that day trade to 3:45 PM
 
 ## Gamma Dynamics on Expiry Day
 
@@ -76,7 +76,7 @@ Rolling = closing the expiring contract and opening the next week/month.
 - **Roll cost:** Bid-ask spread of closing leg + bid-ask spread of opening leg
 - **Best time to roll:** 1–2 trading days before expiry, before the expiry-day liquidity rush in the near contract
 - For monthly → monthly rolls: roll 3–5 trading days before the monthly expiry
-- Use `optionsmultiorder` in broker to execute both legs simultaneously and reduce slippage
+- FlintTrade has no multi-leg options order yet, so place each leg as its own order. Buy the hedge or cover the short leg first
 
 ## Risk Limits on Expiry Day
 

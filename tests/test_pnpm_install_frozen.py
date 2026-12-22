@@ -33,7 +33,7 @@ _SCAN_GLOBS = (
     "infra/**/*.sh",
     "scripts/**/*.sh",
     # PowerShell installers are a first-class install path (the Windows one-liner is
-    # `irm https://flinttrade.vercel.app/web-install.ps1 | iex`), so they are held to the
+    # `irm https://flinttrade.churtlabs.workers.dev/web-install.ps1 | iex`), so they are held to the
     # same lockfile discipline as their POSIX siblings. `#` comments in both languages.
     "scripts/**/*.ps1",
     # The desktop bootstrap resources are where the node install ACTUALLY runs: the web

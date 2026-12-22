@@ -26,6 +26,9 @@ flinttrade-core = { workspace = true }
 # The maintenance scheduler's rules, the post-market report and the
 # notification texts.
 flinttrade-automation = { workspace = true }
+# The Perpetual trainer and scorer for the signal model and the strategy
+# selector; no ONNX scorer, so no tract.
+flinttrade-models = { path = "../models", default-features = false }
 # The journal database. No DuckDB: the extension needs only the SQLite stores.
 flinttrade-store = { workspace = true }
 pyo3 = { workspace = true }

@@ -3799,13 +3799,116 @@ pub mod studio {
     pub const KEY_DETAIL: &str = "Never written to disk or to a log. It moves to FlintTrade's \
         vault once the desk opens the vault.";
 
+    /// An inference-only key.
+    pub const KEY_INFERENCE_ONLY: &str = "That key is inference only: it can chat, but it cannot \
+        read the computer, load models or train. Make a key with full access in Unsloth \
+        Studio's Settings > API and connect with that one.";
+    /// The example's placeholder.
+    pub const KEY_PLACEHOLDER: &str = "That is the example's placeholder key. Make a real key in \
+        Unsloth Studio's Settings > API and paste it here.";
+
+    // What was read from Studio.
+    /// Refreshes the reading.
+    pub const REFRESH: &str = "Read again";
+    /// Studio's own release.
+    pub const STUDIO_RELEASE: &str = "Unsloth Studio";
+    /// Under [`STUDIO_RELEASE`] when it is the pinned one.
+    pub const RELEASE_SAME: &str = "The release the desk was written for.";
+    /// Under [`STUDIO_RELEASE`] for another release.
+    pub const RELEASE_OTHER: &str = "Not the release the desk was written for. Most screens \
+        should still work; update Unsloth Studio with its own installer if something does not.";
+    /// Under [`STUDIO_RELEASE`] for a build from source.
+    pub const RELEASE_SOURCE: &str = "Built from Unsloth's source, not a release: it may answer \
+        differently from the release the desk was written for.";
+    /// Its health.
+    pub const HEALTH: &str = "Health";
+    /// Ready.
+    pub const HEALTH_READY: &str = "Ready";
+    /// Not ready.
+    pub const HEALTH_NOT_READY: &str = "Not ready";
+    /// Chat only.
+    pub const HEALTH_CHAT_ONLY: &str = "Ready for chat; cannot train here";
+    /// Still detecting.
+    pub const HEALTH_DETECTING: &str = "Still detecting the graphics card: whether it can train \
+        is not known yet.";
+    /// Tools paused.
+    pub const TOOLS_PAUSED: &str =
+        "Unsloth Studio's own tools are paused. The desk never uses them.";
+    /// The computer.
+    pub const COMPUTER: &str = "Computer";
+    /// A graphics card.
+    pub const GPU: &str = "Graphics card";
+    /// No card.
+    pub const NO_GPU: &str = "None Unsloth Studio can use";
+    /// An unknown figure.
+    pub const UNKNOWN: &str = "unknown";
+
+    /// `Unsloth Studio says it can chat but not train on this computer (no_gpu).`
+    #[must_use]
+    pub fn chat_only(reason: &str) -> String {
+        format!("Unsloth Studio says it can chat but not train on this computer ({reason}).")
+    }
+
+    /// `Windows-11, 16 cores, 8% busy`.
+    #[must_use]
+    pub fn computer(platform: Option<&str>, cores: Option<u32>, busy: Option<f64>) -> String {
+        let mut parts = vec![platform.unwrap_or(UNKNOWN).to_owned()];
+        if let Some(cores) = cores {
+            parts.push(format!("{cores} cores"));
+        }
+        if let Some(busy) = busy {
+            parts.push(format!("{busy:.0}% busy"));
+        }
+        parts.join(", ")
+    }
+
+    /// `Memory 19.4 GB free of 31.9 GB · Disk 412.8 GB free of 1000.2 GB`.
+    #[must_use]
+    pub fn memory_and_disk(memory: Option<(f64, f64)>, disk: Option<(f64, f64)>) -> String {
+        let part = |what: &str, figures: Option<(f64, f64)>| {
+            figures.map_or_else(
+                || format!("{what} {UNKNOWN}"),
+                |(free, total)| format!("{what} {free:.1} GB free of {total:.1} GB"),
+            )
+        };
+        format!("{} · {}", part("Memory", memory), part("Disk", disk))
+    }
+
+    /// `Unsloth Studio computes on cpu.`
+    #[must_use]
+    pub fn computes_on(backend: &str) -> String {
+        format!("Unsloth Studio computes on {backend}.")
+    }
+
+    /// `Memory 2.4 GB of 8.0 GB in use · 12% busy · 48 °C`.
+    #[must_use]
+    pub fn gpu(
+        used: Option<f64>,
+        total: Option<f64>,
+        busy: Option<f64>,
+        temperature: Option<f64>,
+    ) -> String {
+        let total = total.map_or_else(|| UNKNOWN.to_owned(), |t| format!("{t:.1} GB"));
+        let mut parts = vec![used.map_or_else(
+            || format!("Memory in use {UNKNOWN} of {total}"),
+            |u| format!("Memory {u:.1} GB of {total} in use"),
+        )];
+        if let Some(busy) = busy {
+            parts.push(format!("{busy:.0}% busy"));
+        }
+        if let Some(t) = temperature {
+            parts.push(format!("{t:.0} °C"));
+        }
+        parts.join(" · ")
+    }
+
     /// `Address refused: leave out any path after the port`.
     #[must_use]
     pub fn address_refused(reason: &str) -> String {
         format!("Address refused: {reason}")
     }
 
-    /// `2026.10.2 (3e78986)`.
+    /// `2026.12.14 (01bb3ee)`.
     #[must_use]
     pub fn version(release: &str, commit: &str) -> String {
         let short: String = commit.chars().take(7).collect();
@@ -3917,6 +4020,16 @@ pub mod assistant {
         }
     }
 
+    /// Another model answered.
+    #[must_use]
+    pub fn wrong_model(answered: &str) -> String {
+        let answered: String = answered.chars().take(120).collect();
+        format!(
+            "Another model ({answered}) answered, so the answer is not shown. Refresh the list \
+             and choose a loaded model."
+        )
+    }
+
     /// `Ready: unsloth/gemma-3-1b-it`.
     #[must_use]
     pub fn ready(model: &str) -> String {
@@ -3933,6 +4046,143 @@ pub mod assistant {
     #[must_use]
     pub fn unloading(model: &str) -> String {
         format!("Unloading {model}")
+    }
+}
+
+/// The Studio window's Decision model tab: which model admits new orders
+/// through Unsloth Studio's Decision API.
+pub mod decision_model {
+    /// The Studio window's tab.
+    pub const TAB: &str = "Decision model";
+    /// Under the tab's title.
+    pub const ABOUT: &str = "The decision model reads each new order's note and answers \
+        a few questions about it before the order goes on. Any model Unsloth Studio's \
+        Decision API serves can be the decision model, your own fine-tuned ones included. \
+        Laya is the starting choice.";
+    /// What it never touches.
+    pub const CLOSING_NOTE: &str = "Closing a position, reduce-only orders, the square-off \
+        and the kill switch never wait for the decision model.";
+
+    // The list.
+    /// The list's heading.
+    pub const MODELS: &str = "Models";
+    /// Asks Studio for its list again.
+    pub const REFRESH: &str = "Refresh list";
+    /// Makes a model the decision model.
+    pub const USE: &str = "Use this model";
+    /// The model in use.
+    pub const IN_USE: &str = "In use";
+    /// Loaded and in use.
+    pub const LOADED: &str = "Loaded";
+    /// Configured but not in memory.
+    pub const NOT_LOADED: &str = "Loads on the first decision";
+    /// Being loaded.
+    pub const LOADING: &str = "Loading";
+    /// Studio cannot run it here.
+    pub const UNAVAILABLE: &str = "Cannot run here";
+    /// Can be chosen.
+    pub const AVAILABLE: &str = "Available";
+    /// No models listed.
+    pub const NO_MODELS: &str = "Unsloth Studio listed no decision models. Press Refresh list, \
+        or check its Decision API settings.";
+    /// Asking Studio.
+    pub const READING: &str = "Asking Unsloth Studio for its decision models";
+    /// Changing the model.
+    pub const SWITCHING: &str = "Changing the decision model in Unsloth Studio";
+    /// One of the user's own fine-tunes.
+    pub const OWN_MODEL: &str = "Your fine-tuned model";
+
+    // Size and fit.
+    /// The size is not known.
+    pub const SIZE_UNKNOWN: &str = "Size not given";
+    /// Fits an 8 GB graphics card.
+    pub const FITS: &str = "Fits an 8 GB graphics card";
+    /// Fits with a smaller context.
+    pub const TIGHT: &str = "Tight on an 8 GB graphics card: lower its context first";
+    /// Does not fit.
+    pub const TOO_BIG: &str = "Too big for an 8 GB graphics card";
+    /// Needs a Mac.
+    pub const APPLE_ONLY: &str = "Needs Apple Silicon";
+    /// No size known.
+    pub const FIT_UNKNOWN: &str = "Fit on an 8 GB graphics card not known";
+
+    // Where it runs.
+    /// On the processor.
+    pub const ON_CPU: &str = "Runs on the processor: training and chat never push it out";
+    /// On the GPU, free.
+    pub const ON_GPU: &str = "Runs on the graphics card";
+    /// On the GPU, blocked by training.
+    pub const GPU_TRAINING: &str = "Blocked now: a training run is using the graphics card, so \
+        decisions wait and new orders are refused until it ends";
+    /// On the GPU, beside chat.
+    pub const GPU_CHAT: &str = "Shares the graphics card with chat, which can push it out";
+
+    // Licence.
+    /// A licence the catalog does not mark.
+    pub const LICENCE_NOT_MARKED: &str = "Licence: see the model's own card";
+    /// Never a default.
+    pub const NOT_DEFAULT: &str = "Never chosen for you";
+
+    // The lines about the model in use.
+    /// The model in use.
+    pub const CHOSEN: &str = "Decision model";
+    /// No model chosen.
+    pub const NONE_CHOSEN: &str = "None chosen";
+    /// The starting choice, when none is chosen.
+    pub const STARTING: &str = "Starting choice";
+    /// The Decision API is off.
+    pub const API_OFF: &str = "The Decision API is off in Unsloth Studio. New orders are \
+        refused until a model is chosen here.";
+    /// The note limit.
+    pub const NOTE_LIMIT: &str = "Note limit";
+    /// The note limit is not given.
+    pub const NOTE_LIMIT_UNKNOWN: &str = "Not given by Unsloth Studio for this model. Unsloth \
+        Studio refuses a note that is too long, and Live stays closed on this model.";
+    /// Live.
+    pub const LIVE: &str = "Live";
+    /// Live is closed on a model whose files cannot be checked.
+    pub const LIVE_UNVERIFIED: &str = "Closed on this model: Unsloth Studio does not say which \
+        files it loaded, so the desk cannot check them against the pinned digest. Practice \
+        works.";
+    /// After a change.
+    pub const REQUALIFY: &str = "A changed model must pass the Live qualification again before \
+        Live takes it.";
+
+    // Why a change was refused.
+    /// Market hours.
+    pub const SWITCH_MARKET_HOURS: &str = "The decision model cannot be changed during market \
+        hours, or in the half hour before they start. Change it after the close.";
+    /// Studio cannot run it.
+    pub const SWITCH_UNAVAILABLE: &str = "Unsloth Studio cannot run that model on this computer.";
+    /// Changed meanwhile in Studio.
+    pub const SWITCH_CHANGED: &str = "The Decision API's settings were changed in Unsloth Studio \
+        meanwhile. The list has been read again; choose again.";
+    /// The key cannot change settings.
+    pub const SWITCH_NOT_OWNER: &str = "Unsloth Studio refused the change: the key must belong \
+        to the installation's owner.";
+
+    /// `0.85 GB`.
+    #[must_use]
+    pub fn size_gb(gb: &str) -> String {
+        format!("{gb} GB")
+    }
+
+    /// `Non-commercial licence (CC BY-NC 4.0)`.
+    #[must_use]
+    pub fn non_commercial(licence: &str) -> String {
+        format!("Non-commercial licence ({licence}). Never chosen for you.")
+    }
+
+    /// `About 1,056 characters (a 512-token window)`.
+    #[must_use]
+    pub fn note_limit(chars: &str, window: &str) -> String {
+        format!("About {chars} characters (a {window}-token window)")
+    }
+
+    /// `Laya English loaded on the processor`.
+    #[must_use]
+    pub fn chosen(model: &str, state: &str) -> String {
+        format!("{model}: {state}")
     }
 }
 
@@ -4050,6 +4300,10 @@ pub mod training {
     pub const CONFIGURING: &str = "Getting the run ready";
     /// Training.
     pub const TRAINING: &str = "Training";
+    /// Training the drafter for faster answers, after the fine-tune.
+    pub const TRAINING_DRAFTER: &str = "Training the drafter";
+    /// A step this desk does not know yet, from a newer Unsloth Studio.
+    pub const WORKING: &str = "Working";
     /// Saving.
     pub const FINALIZING: &str = "Saving the model";
     /// Done.
@@ -4060,6 +4314,8 @@ pub mod training {
     pub const FAILED: &str = "Failed";
     /// Running, in the past runs list.
     pub const RUNNING: &str = "Running";
+    /// A past run's state this desk does not know yet.
+    pub const OTHER_STATE: &str = "Other";
 
     // What went wrong.
     /// Studio refused the key.
@@ -4688,16 +4944,16 @@ pub mod evaluation {
     pub const NO_MODEL_FILES: &str = "The engine found no saved model.";
     /// The ONNX copy and a matching manifest are beside the model.
     pub const FILES_READY: &str = "Ready";
-    /// No ONNX copy is beside the model.
-    pub const MISSING_ONNX: &str = "Missing ONNX copy";
-    /// An ONNX copy but no manifest.
+    /// No model copy (Perpetual or ONNX) is beside the model.
+    pub const MISSING_COPY: &str = "Missing model copy";
+    /// A model copy but no manifest.
     pub const MISSING_MANIFEST: &str = "Missing manifest";
-    /// The manifest does not match the export or the ONNX copy.
+    /// The manifest does not match the export or the model copy.
     pub const MANIFEST_MISMATCH: &str = "Manifest does not match";
-    /// Under [`MISSING_ONNX`] when no manifest is there either.
+    /// Under [`MISSING_COPY`] when no manifest is there either.
     pub const NO_MANIFEST_EITHER: &str = "No manifest is beside it either.";
     /// Under [`MISSING_MANIFEST`].
-    pub const ONNX_WITHOUT_MANIFEST: &str = "The ONNX copy has no manifest beside it.";
+    pub const COPY_WITHOUT_MANIFEST: &str = "The model copy has no manifest beside it.";
     /// A retrained signal bundle.
     pub const BUNDLE: &str = "Retrained signal bundle";
     /// A saved model.
@@ -4711,7 +4967,7 @@ pub mod evaluation {
         match code {
             "schema" => "The manifest is not in the format the engine writes.".to_owned(),
             "name" => "The manifest names a different model.".to_owned(),
-            "kind" => "The manifest gives a model kind the engine does not export.".to_owned(),
+            "kind" => "The manifest gives a model kind the engine does not write.".to_owned(),
             "input" => "The manifest's input does not match the export: its name, type or \
                 features."
                 .to_owned(),
@@ -4725,6 +4981,16 @@ pub mod evaluation {
             "onnx_sha256_mismatch" => {
                 "The ONNX copy changed after the manifest was written.".to_owned()
             }
+            "training" => "The manifest's training record is not one the engine writes: its \
+                Perpetual version, budget or seed."
+                .to_owned(),
+            "model_sha256" => {
+                "The manifest's checksum for the Perpetual copy is not a SHA-256.".to_owned()
+            }
+            "model_missing" => "The Perpetual copy the manifest names is not there.".to_owned(),
+            "model_sha256_mismatch" => {
+                "The Perpetual copy changed after the manifest was written.".to_owned()
+            }
             "not_json" => "The manifest is not JSON.".to_owned(),
             "too_large" => "The manifest is too large to be one the engine wrote, so it was \
                 not read."
@@ -4734,7 +5000,7 @@ pub mod evaluation {
         }
     }
 
-    /// `LightGBM, 4 features, labels SELL, HOLD, BUY`.
+    /// `Perpetual, 18 features, labels SELL, HOLD, BUY`.
     #[must_use]
     pub fn model_shape(
         kind: Option<&str>,
@@ -4744,7 +5010,7 @@ pub mod evaluation {
         let mut parts = Vec::new();
         if let Some(kind) = kind {
             parts.push(match kind {
-                "lightgbm" => "LightGBM".to_owned(),
+                "perpetual" => "Perpetual".to_owned(),
                 "catboost" => "CatBoost".to_owned(),
                 "random_forest" => "Random forest".to_owned(),
                 other => plain(other),
@@ -4896,6 +5162,30 @@ pub mod evaluation {
         ["Walk-forward results. The engine computes them when asked and stores none."];
 }
 
+/// The adopted signal model's calls on the chart and the option chain.
+pub mod signals {
+    /// The chart's switch that shows the model's call on each bar.
+    pub const TOGGLE: &str = "Model signals";
+    /// The switch's note when the engine's models folder holds no signal
+    /// model the desk can score with.
+    pub const NO_MODEL: &str = "No adopted model";
+    /// The switch's note when the model's files are there but refused.
+    pub const REFUSED: &str = "Model refused";
+    /// The switch's note on an option's chart: the model scores the
+    /// future's bars only.
+    pub const FUTURE_ONLY: &str = "Future only";
+    /// The option chain's figure for the underlying's latest call.
+    pub const CHAIN_FIGURE: &str = "Model signal";
+    /// The chain figure while there are too few closed bars to score.
+    pub const WARMING_UP: &str = "Warming up";
+    /// A long call.
+    pub const LONG: &str = "Long";
+    /// A short call.
+    pub const SHORT: &str = "Short";
+    /// A flat call.
+    pub const FLAT: &str = "Flat";
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4991,6 +5281,40 @@ mod tests {
         }
         for &value in OptionKind::ALL {
             assert_eq!(option_kind(value), value.code());
+        }
+    }
+
+    #[test]
+    fn signal_words_are_set_and_tell_the_three_calls_apart() {
+        let all = [
+            signals::TOGGLE,
+            signals::NO_MODEL,
+            signals::REFUSED,
+            signals::FUTURE_ONLY,
+            signals::CHAIN_FIGURE,
+            signals::WARMING_UP,
+            signals::LONG,
+            signals::SHORT,
+            signals::FLAT,
+        ];
+        for word in all {
+            assert!(!word.is_empty());
+            assert_eq!(word, word.trim());
+            for american in ["color", "center", "behavior", "canceled", "gray"] {
+                assert!(!word.to_lowercase().contains(american), "{word}");
+            }
+        }
+        let calls = [signals::LONG, signals::SHORT, signals::FLAT];
+        assert!(
+            calls
+                .iter()
+                .enumerate()
+                .all(|(i, a)| !calls[i + 1..].contains(a))
+        );
+        // A call is never worded as an order side.
+        for call in calls {
+            assert_ne!(call, side(Side::Buy));
+            assert_ne!(call, side(Side::Sell));
         }
     }
 
@@ -6765,7 +7089,10 @@ mod tests {
         }
         assert!(s::SAFETY_NOTE.contains("Nothing here places an order"));
         assert!(s::KEY_DETAIL.contains("vault"));
-        assert_eq!(s::version("2026.10.2", "3e78986593"), "2026.10.2 (3e78986)");
+        assert_eq!(
+            s::version("2026.12.14", "01bb3ee850"),
+            "2026.12.14 (01bb3ee)"
+        );
         assert_eq!(
             s::address_refused(s::ADDRESS_PATH),
             "Address refused: leave out any path after the port"

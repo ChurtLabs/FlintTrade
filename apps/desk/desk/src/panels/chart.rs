@@ -10,10 +10,19 @@
 //! ([`crate::screen_host`], [`crate::chart_screen`]): the screen draws the
 //! candles and tells the widget what the pointer does; the widget keeps
 //! the zoom, pan, tool and drawings.
+//!
+//! Beside the tools, the Model signals switch shows the adopted signal
+//! model's call on each closed candle of the future
+//! ([`crate::signals`], [`LiveChart::follow_model`]). It is off until
+//! turned on, kept with the layout, and cannot be turned on while there is
+//! no adopted model. A call is a reading on the chart: nothing here places
+//! an order.
 
 use flinttrade_core::Decimal;
 use flinttrade_desk_core::candles::{Series, decimal};
-use flinttrade_screens::tracking::{Action, CandleWidget, Choice, Choices, Group, Screen};
+use flinttrade_screens::tracking::{
+    Action, CandleWidget, ChartInput, Choice, Choices, Group, Screen,
+};
 use flinttrade_view::{
     en_in,
     theme::LinkColour,
@@ -34,6 +43,7 @@ use crate::{
     look::Appearance,
     market::Market,
     screen_host::{self, Mount, ScreenPanel},
+    signals::SignalDesk,
     stats::FrameStats,
 };
 
@@ -85,6 +95,15 @@ pub fn series_for(
     }
 }
 
+/// Whether a chart saved its model signals' switch on.
+#[must_use]
+pub fn saved_signals(saved: Option<&Value>) -> bool {
+    saved
+        .and_then(|v| v.get("signals"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
 /// The chart widget.
 pub struct ChartPanel {
     market: Entity<Market>,
@@ -92,6 +111,7 @@ pub struct ChartPanel {
     appearance: Entity<Appearance>,
     save: Entity<SaveRequest>,
     stats: Entity<FrameStats>,
+    signals: Entity<SignalDesk>,
     live: LiveChart,
     link: LinkColour,
     /// The chart's own pick, kept for when it is not linked.
@@ -110,12 +130,15 @@ impl ChartPanel {
         links: Entity<LinkBus>,
         save: Entity<SaveRequest>,
         stats: Entity<FrameStats>,
+        signals: Entity<SignalDesk>,
         saved: Option<&Value>,
         default_link: LinkColour,
         cx: &mut Context<'_, Self>,
     ) -> Self {
-        let live = LiveChart::new(saved, appearance.read(cx).text_scale());
+        let mut live = LiveChart::new(saved, appearance.read(cx).text_scale());
+        live.offer_signals(saved_signals(saved));
         let on_tick = cx.observe(&market, |this, _, cx| this.refresh(cx));
+        let on_model = cx.observe(&signals, |this, _, cx| this.refresh(cx));
         let on_links = cx.observe(&links, |this, _, cx| this.refresh(cx));
         let on_look = cx.observe(&appearance, |this, appearance, cx| {
             let scale = appearance.read(cx).text_scale();
@@ -136,12 +159,13 @@ impl ChartPanel {
             appearance,
             save,
             stats,
+            signals,
             live,
             link: super::saved_link(saved, default_link),
             own: saved_instrument(saved),
             mount: None,
             focus: cx.focus_handle(),
-            _subs: vec![on_tick, on_links, on_look],
+            _subs: vec![on_tick, on_links, on_look, on_model],
         };
         // A chart joining a colour that follows nothing yet brings its own.
         if this
@@ -170,6 +194,9 @@ impl ChartPanel {
         self.links
             .update(cx, |l, cx| l.chart_shows(id, Some(shown), cx));
         self.live.show(self.market.read(cx), shown);
+        let adopted = self.signals.read(cx).adopted().clone();
+        self.live
+            .follow_model(&adopted, shown == Instrument::Future);
         cx.notify();
     }
 
@@ -252,7 +279,11 @@ impl ScreenPanel for ChartPanel {
                 }
             }
             Action::Chart { chart: 0, input } => {
+                let switched = input == ChartInput::Signals;
                 let changed = self.live.input(input);
+                if switched && changed.shown {
+                    self.refresh(cx);
+                }
                 if changed.saved {
                     self.save.update(cx, |_, cx| cx.notify());
                 }
@@ -282,6 +313,10 @@ impl BasePanel for ChartPanel {
         let mut saved = super::with_link(self.live.saved_state(), self.link);
         if let Value::Object(map) = &mut saved {
             map.insert("instrument".to_owned(), serde_json::json!(self.own));
+            map.insert(
+                "signals".to_owned(),
+                serde_json::json!(self.live.signals_on()),
+            );
         }
         state.info = PanelInfo::panel(saved);
         state

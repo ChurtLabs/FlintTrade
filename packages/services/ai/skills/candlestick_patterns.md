@@ -100,4 +100,4 @@ Reliability rating below is based on backtested data on Nifty/BankNifty 15-min c
 - **09:15–09:25 candles:** Often unreliable (gap open, order imbalance); wait for the 09:30 candle to close before acting on first-candle patterns
 - **11:00–13:30 candles (lunch lull):** Low volume — all patterns have lower reliability; treat as tentative
 - **14:00–14:30 candles:** Opening of afternoon session; patterns here have similar reliability to morning
-- **15:00–15:30 candles:** Last 30 minutes — patterns can be misleading due to MIS square-off flows; avoid new entries based on late-session patterns alone
+- **15:00–15:30 candles:** Last 30 minutes of cash continuous trading (F&O runs to 15:45 since 7 December 2026) — patterns can be misleading due to MIS square-off flows; avoid new entries based on late-session patterns alone

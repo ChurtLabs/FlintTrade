@@ -96,10 +96,14 @@ def test_inputs_cover_every_crate_each_wheel_builds_from(package: str, directory
         assert relative in inputs or {f"{relative}/Cargo.toml", f"{relative}/src"} <= inputs, relative
         manifest = tomllib.loads((crate / "Cargo.toml").read_text(encoding="utf-8"))
         for name, spec in manifest.get("dependencies", {}).items():
+            # A workspace dependency's path is relative to the workspace root,
+            # a crate's own path dependency to that crate.
+            base = crate
             if isinstance(spec, dict) and spec.get("workspace"):
                 spec = workspace[name]
+                base = ROOT
             if isinstance(spec, dict) and "path" in spec:
-                pending.append((ROOT / spec["path"]).resolve())
+                pending.append((base / spec["path"]).resolve())
         assert not (crate / "build.rs").exists() or relative in inputs
     for details in helper.PACKAGES.values():
         for entry in details["inputs"]:
