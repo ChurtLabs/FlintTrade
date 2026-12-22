@@ -548,6 +548,13 @@ saved with the desk's settings. The desk does not install, start, stop or
 watch Unsloth Studio, places no order and never talks to the engine from this
 window. [Desk Unsloth Studio](../../docs/desk-studio.md) has the details.
 
+The **Models** tab shows a Hugging Face GGUF model's quantisations in
+Unsloth Studio, each with its size and whether it fits your graphics card's
+free memory, with **Download** (and its progress), **Cancel** and **Load**
+for the Assistant. **Update llama.cpp** unloads the chat model, so it works
+only outside market hours and with no training run.
+[Desk Unsloth Studio](../../docs/desk-studio.md#models) has the details.
+
 The **Decision model** tab lists the models Unsloth Studio's Decision API can
 serve, your own fine-tunes included, with size, fit on an 8 GB graphics card,
 where each runs and whether training or chat holds the graphics card now,
