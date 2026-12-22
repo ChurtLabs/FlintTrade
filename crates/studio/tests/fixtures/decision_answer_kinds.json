@@ -1,0 +1,1 @@
+{"model":"laya-typed-decisions","answers":{"plan":{"type":"noul","noul":0.8123},"risk":{"type":"score","score":1.0,"confidence":0.7,"legend":{"0":"low","1":"medium","2":"high"},"probabilities":{"0":0.1,"1":0.8,"2":0.1}},"future":{"type":"ranking","order":["A","B"]}},"usage":{"input_tokens":240,"output_tokens":0}}

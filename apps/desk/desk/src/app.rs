@@ -64,7 +64,7 @@ use crate::{
     signals::SignalDesk,
     sound::{self, Cue, SoundOut},
     stats::FrameStats,
-    studio::{StudioRunner, chat::Conversation, train::Training},
+    studio::{StudioRunner, chat::Conversation, decision::DecisionModels, train::Training},
     studio_window::StudioView,
     top_bar,
     tray::{self, Tray, TrayCommand},
@@ -147,6 +147,10 @@ pub struct Desk {
     /// window's Assistant tab and every Assistant widget share. Kept in
     /// memory only; it has no tools and never places an order.
     pub assistant: Entity<Conversation>,
+    /// The decision model's picker, which the Studio window's Decision
+    /// model tab drives. It changes Studio's Decision API settings only on
+    /// the user's press, outside market hours, and never places an order.
+    pub decision_models: Entity<DecisionModels>,
     /// Training in Studio, which the Studio window's Train tab drives. It
     /// only makes a model and never places an order.
     pub training: Entity<Training>,
@@ -309,6 +313,8 @@ impl Desk {
             history,
             board: notices::Board::default(),
         });
+        let decision_models = cx
+            .new(|cx| DecisionModels::new(studio.clone(), training.clone(), assistant.clone(), cx));
 
         let on_look = cx.observe(&appearance, |this, appearance, cx| {
             let now = *appearance.read(cx);
@@ -419,6 +425,7 @@ impl Desk {
             engine,
             practice,
             _live: live,
+            decision_models,
             studio,
             assistant,
             training,

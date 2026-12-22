@@ -547,6 +547,8 @@ fn studio_exchange(
     let method = match request.method {
         StudioMethod::Get => Method::Get,
         StudioMethod::Post => Method::Post,
+        // Studio's Decision API settings only.
+        StudioMethod::Put => Method::Put,
     };
     let mut wire = net::connect(address, limits.connect).map_err(|refused| match refused {
         Refused::NoAnswer => Failure::NotRunning,

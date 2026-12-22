@@ -27,6 +27,7 @@
 //!   that does not answer as Studio.
 
 pub mod chat;
+pub mod decision;
 pub mod train;
 
 pub use flinttrade_desk_core::studio::stream;

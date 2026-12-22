@@ -256,6 +256,7 @@ fn encode(host: &str, path: &str, request: &Request) -> Result<Zeroizing<Vec<u8>
     let method = match request.method {
         Method::Get => "GET",
         Method::Post => "POST",
+        Method::Put => "PUT",
     };
     let clean = |text: &str| !text.contains(['\r', '\n']);
     if !clean(path) {
