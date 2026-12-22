@@ -252,8 +252,10 @@ def test_python_loaded_crates_follow_the_bindings_dependencies() -> None:
     from scripts.check_changes import python_loaded_crates
 
     loaded = python_loaded_crates()
-    assert {"py", "backtest-py", "core", "store", "automation", "backtest"} <= loaded
-    assert not loaded & {"feed", "host", "studio", "models", "golden", "datasets"}
+    # The native extension trains and scores the signal model with Perpetual,
+    # so crates/models runs inside the Python app.
+    assert {"py", "backtest-py", "core", "store", "automation", "backtest", "models"} <= loaded
+    assert not loaded & {"feed", "host", "studio", "golden", "datasets"}
 
 
 @pytest.mark.parametrize("path", [
