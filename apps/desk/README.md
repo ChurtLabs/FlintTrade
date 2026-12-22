@@ -28,9 +28,10 @@ One window holds, inside a dock layout:
 - **Layout bar:** a tab for each saved layout (up to five), **+** for a new
   one, the **Layouts** menu and the **Widgets** menu. See
   [Layouts and widgets](#layouts-and-widgets).
-- **Chart:** candles and volume painted on a canvas, a crosshair, pan (drag
-  or sideways scroll), zoom (scroll), and trend-line and horizontal-line
-  drawings. **Latest** jumps back to the newest candle. It shows the
+- **Chart:** candles and volume drawn on NSH canvases, a crosshair with
+  its price and candle time, pan (drag or sideways scroll), zoom (scroll),
+  and trend-line and horizontal-line drawings (a right click drops a trend
+  line half drawn). **Latest** jumps back to the newest candle. It shows the
   future, or the at-the-money call or put, once there are prices.
 - **Option chain:** the strikes around the money on four expiries, priced
   by `flinttrade-core`'s Black-76 on the synthetic future, with IV, the
@@ -42,6 +43,8 @@ One window holds, inside a dock layout:
   session. See [Option chain and tools](#option-chain-and-tools).
 - **Scalper:** the call, the future and the put side by side, each with its
   own chart, and a two-sided order panel. See [Scalper](#scalper).
+- **Order ticket:** one order at a time, in the desk's mode, with Live
+  shown locked. See [Order ticket](#order-ticket).
 - **Open interest, Straddle and Depth:** open interest by strike with PCR,
   max pain, GEX and the gamma flip; the straddle's premium, IV and the
   futures basis through the session with the IV smile; and a five-level
@@ -54,10 +57,11 @@ One window holds, inside a dock layout:
   See [Tracking widgets](#tracking-widgets).
 
 In Practice with an Upstox account connected, the chart, the watchlists,
-the option chain, open interest and the depth widget show live prices that
-the engine streams from Upstox's feed; see [Live prices](#live-prices).
-Every other widget that needs prices (the basket, the payoff, the strategy
-builder, the P&L dashboard, straddle and the heatmap) does
+the heatmap, the option chain, open interest and the depth widget show live
+prices that the engine streams from Upstox's feed; see
+[Live prices](#live-prices). Every other widget that needs prices (the
+basket, the payoff, the strategy builder, the P&L dashboard and straddle)
+does
 not read them yet and shows a plain empty state: "No market data. Connect a
 broker." Nothing on the desk makes up a price.
 
@@ -100,8 +104,8 @@ only. See
   connected broker; see [Practice](#practice). Live is shown locked and
   nothing on the desk unlocks it. There is no example or made-up mode.
 - **No made-up market.** The only prices are Upstox's, in Practice, and
-  only the chart, the watchlists, the option chain, open interest and the
-  depth widget read them; the other price widgets say they have no market
+  only the chart, the watchlists, the heatmap, the option chain, open
+  interest and the depth widget read them; the other price widgets say they have no market
   data. The tick
   simulator in `core/src/feed.rs` (a seeded walk for a NIFTY future, its
   options, ten stocks, open interest and a five-level book) is test data: it
@@ -180,9 +184,10 @@ starts.
 
 One window, opened from the profile menu, the View menu, the tray menu or
 Ctrl+, (Cmd+, on a Mac). Escape closes it. Every change applies at once and is
-saved; there is no Save button, except for the display name. A list on the
-left holds 14 sections in four groups, and the window opens on the section
-shown last (Appearance the first time).
+saved; there is no Save button, except for the display name. Rows of tabs
+across the top hold the 14 sections in four groups, each row led by its
+group's name, and the window opens on the section shown last (Appearance
+the first time).
 
 This is the first panel moved from the React terminal; the React Settings
 page is frozen and takes fixes only. [Desk Settings](../../docs/desk-settings.md)
@@ -261,9 +266,10 @@ locked.
 
 - **Signing in.** When the engine runs, System asks for the FlintTrade
   account password, and the authenticator code when one is set up, and
-  signs in with them exactly as the terminal does. The password is typed into
-  a masked box that keeps it in a buffer wiped after the request; pasting is
-  not taken. The session is held in memory only, never saved or logged, and
+  signs in with them exactly as the terminal does. The password and the code
+  are typed into masked boxes that are never sent text back, never copied
+  out and take no paste; the desk keeps what is typed in a buffer wiped each
+  time the box changes, after the request and when another section is shown. The session is held in memory only, never saved or logged, and
   is ended in the engine and forgotten when the desk locks, quits or signs out,
   and at 08:00 IST, when the engine ends it anyway.
 - **What it shows.** The engine's health (overall, broker sessions, storage,
@@ -611,8 +617,8 @@ live prices. Nothing reaches a broker.
 ## Live prices
 
 In Practice, with an Upstox account connected in Brokers, the chart, the
-watchlists, the option chain, open interest and the depth widget show live
-prices. The
+watchlists, the heatmap, the option chain, open interest and the depth
+widget show live prices. The
 engine runs Upstox's market feed itself and streams FlintTrade's own price
 model to the desk; the desk never opens
 a connection to Upstox, never holds the Upstox access token, and reads the
@@ -868,7 +874,8 @@ only one leaves an empty layout and the picker). Switching layouts plays the tab
 
 The **Widgets** menu adds a widget to the layout shown, in five groups:
 
-- **Trading:** Chart, Option chain, Scalper, Open interest, Straddle, Depth
+- **Trading:** Chart, Option chain, Scalper, Open interest, Straddle, Depth,
+  Order ticket
 - **Tracking:** Positions, Orders, Watchlists, News, Heatmap
 - **Utilities:** Assistant, Pomodoro, Calculator, Video
 - **Control:** Safety, Automation
@@ -951,12 +958,12 @@ the strategy builder per position (lots × lot size), each labelled.
   with IVs from the core's solver; on the live prices, the nearest expiry
   with Upstox's own IV and Greeks. A strike with no IV says **No IV**,
   never a made-up figure. Clicking a price adds a
-  leg to the basket. The **Table** view is an NSH screen
-  (`flinttrade-screens`) running inside the panel through
-  `nsh-platform-gpui`: the desk sends it the worded table and its own
-  colours whenever either changes, and a click on a price comes back to the
-  desk, which adds the leg. The screen declares that one post and may make
-  no other. The view, the Greeks toggle, the OI unit, the strikes and the
+  leg to the basket. The whole widget (its controls, its figures and its
+  three views) is an NSH screen (`flinttrade-screens`' `tracking::chain`),
+  drawn as the other widgets' are (see [The NSH shell](#the-nsh-shell)):
+  the desk sends it the worded chain on every tick, and a press on a price
+  or a control comes back to the desk, which adds the leg or changes the
+  setting. The view, the Greeks toggle, the OI unit, the strikes and the
   expiry are saved with the layout.
 - **Basket.** Each leg's side, CE, PE or FUT, strike, expiry and lots can be
   changed in place, with a multiplier for every leg and the net premium.
@@ -999,8 +1006,12 @@ its link colour and its own settings in the saved layout.
   candles, so with live prices they list no matches yet. With no prices at
   all the widget shows the empty state; the saved lists are kept.
 - **Heatmap.** One tile per symbol, coloured by the change from the previous
-  close in seven steps of the theme's colours. It needs prices too and
-  shows the empty state.
+  close in seven steps of the theme's colours, of every symbol in the market
+  or of a watchlist (a scan view's matches included). In Practice with
+  Upstox connected the tiles show the live prices the watchlists and link
+  colours already read (it asks for no instrument of its own); a symbol
+  with no live price shows dashes on the flat step. With no prices at all
+  it shows the empty state.
 - **News.** There is no news source yet and the desk makes up no headlines,
   so the widget shows its topic tabs (All, Markets, Stocks, Commodities,
   Other) and its linked-instrument filter over an empty state. There is no
@@ -1016,7 +1027,7 @@ its link colour and its own settings in the saved layout.
   whether breaks and focus start by themselves, with a button back to the
   usual times. When a period ends it plays the timer sound, unless
   Settings > Sounds is off. The timer runs on a steady clock, not the wall
-  clock; its rules are a pure state machine in `desk/src/pomodoro.rs`
+  clock; its rules are a pure state machine in `core/src/pomodoro.rs`
   tested on a clock the tests set. The settings are saved with the layout.
 - **Calculator.** A display over a pad (digits, the point, + − × ÷, %,
   back, C and =) that also takes the keyboard while it has focus (digits,
@@ -1037,7 +1048,11 @@ its link colour and its own settings in the saved layout.
 - **Assistant.** A compact chat with the model running in the Unsloth Studio the
   desk is connected to,
   sharing one conversation with the Unsloth Studio window's Assistant tab: the
-  status line, the messages, a message box, Send, Stop and New chat. It has
+  status line, the messages, a message box, Send, Stop and New chat. It is
+  an NSH screen: each answer is read as Markdown by NSH's text view (no
+  HTML, images or links), and as an answer streams in only the last
+  message's words change, while the message box keeps what is being typed
+  and the focus. It has
   no tools and places no orders; see [Desk Unsloth Studio](../../docs/desk-studio.md#assistant).
 
 ## Control widgets
@@ -1144,6 +1159,53 @@ Each uses that side's lots. A held key places one order, not one for each
 repeat, and the keys do nothing while a lots field is being typed in. The
 Buy and Sell buttons show their key when hotkeys are on.
 
+## Order ticket
+
+The Order ticket (Widgets > Trading) places one order at a time. It is an
+NSH screen (`flinttrade-screens`' `tracking::ticket`), drawn as the other
+widgets' are (see [The NSH shell](#the-nsh-shell)): the desk sends it the
+whole ticket, worded and checked by `flinttrade-desk-core`'s
+`ticket_view`, and the screen posts back what the user does. The same
+screen runs headless in the tests, and later on the other platforms.
+
+- **The mode is shown, never chosen.** The ticket shows the desk's mode
+  (Practice, or No mode) and where to change it: the Mode chip in the top
+  bar. Beside it, always, **Live locked** with its reason: "Live unlocks
+  after the Rust order path passes its checks. Nothing on the desk unlocks
+  it."
+- **Instrument:** the widget's link colour's instrument, or its own pick:
+  the future, or the call or put at the money. The ticket asks the live
+  prices to stream it, as a chart does, and shows the contract the engine
+  named and its lot.
+- **Practice defaults:** product MIS (intraday); the future at MARKET at
+  the live price; an option as a LIMIT at the live price, prefilled. These
+  are what the order gate's `ticket_for` builds, and the ticket shows that
+  order, so what it shows is what is sent. The price follows the live
+  price and cannot be typed in Practice: the gate sends at the live price,
+  and a limit of the user's own waits for the Rust order path.
+- **Lots** from 1 to 500, typed or with **−** and **+**: more than 500 is
+  held to 500 and 0 to 1, and said so; anything that is not a whole number
+  stops the button. Units, the live price with the time it came (IST), and
+  the estimated value (units times the price, exact to the paisa) are
+  shown beside them.
+- **The order gate's verdict** shows before anything is pressed: the gate's
+  own checks (`order_gate::preview`, the same code the gate runs), so the
+  ticket says "Ready" or why the gate would refuse (no mode, the engine's
+  word, the kill switch or the breaker, no contract or no fresh price).
+- **Send** ("BUY in Practice", "SELL in Practice") hands the order to the
+  desk's one order function, `order_gate::submit`, as the scalper's buttons
+  do; nothing new talks to the engine. The **Last order** line then shows
+  the journal's heading for it (Refused, Sent, Filled, Resting or Not
+  known), what it was, when, and the gate's or the engine's words.
+- **Live is laid out and locked.** If the desk were ever in Live, the
+  ticket would lay out as every Live order will be: a LIMIT only, never
+  MARKET, typed and moved to the nearest ₹0.05 tick, within NSE's option
+  price band (40% of the live price or ₹20, whichever is wider, from the
+  order-rules table; the future has no band row, so a Live limit on it
+  could not be priced). Its button reads **Live locked** and is disabled,
+  the screen posts no Send in Live whatever it is sent, the view model
+  builds no order in Live, and the gate refuses any mode but Practice.
+
 ## Sounds
 
 Six short sounds: tab change (switching layouts), start (the desk opens or
@@ -1174,8 +1236,8 @@ reports Metal and shows no notice.
 Cargo.toml          the desk's own workspace and lock, outside the root workspace
 rust-toolchain.toml Rust 1.100.1, as at the root
 core/               flinttrade-desk-core: the desk's logic with no UI toolkit (engine link, live prices, order gate, PIN lock, the widgets' view models, the test-only market, sounds, tray, settings files); see core/README.md
-ui/                 flinttrade-ui: reusable widgets (chart, option chain, line and bar plots, chip, Buy and Sell buttons), no app state
-screens/            flinttrade-screens: NSH screens the desk shows (the option chain's table, and the main window's shell with --nsh-shell), drawn by NSH 0.10.1
+ui/                 flinttrade-ui: reusable GPUI Kit pieces (the chart colours, line and bar plots no window draws any more, chip, Buy and Sell buttons), no app state
+screens/            flinttrade-screens: NSH screens the desk shows (the option chain, the tracking, utility and options widgets, the chart, the Scalper, the Assistant, the order ticket, the windows' pages, and the main window's shell with --nsh-shell), drawn by NSH 0.10.1
 desk/               flinttrade-desk: the app (window, top bar, dock, layouts, widgets, hotkeys, notices) and the GPUI glue over the core
 ```
 
@@ -1229,12 +1291,91 @@ tries the first part: the main window's frame, its layout bar and its dock
 are NSH's, drawn by one NSH view (`flinttrade-screens`' `shell`) inside the
 window, and everything else is as before:
 
-- **The widgets are today's GPUI Kit widgets**, each placed in NSH's dock as
-  a native component, so they draw, take clicks, keys and typing, open their
-  menus and keep their state as before. The tab titles (with the link
-  colour's dot), each group's **···** menu (link colour and Close), the top
-  bar and the Layouts and Widgets menus are GPUI Kit's too, placed by the
-  shell.
+- **The tracking and utility widgets are NSH screens**: positions,
+  orders, the P&L dashboard, safety, news, the calculator, the pomodoro,
+  the watchlists and the heatmap (`flinttrade-screens`' `tracking`). The shell draws each in its place in
+  the dock; the widget's panel keeps its state, its saved state, its title
+  and its menu, sends the screen what to show each time it changes, and
+  takes the screen's presses back (`desk/src/screen_host.rs`). Without
+  `--nsh-shell` the same screens draw inside the GPUI Kit widgets, each on
+  an NSH surface of its own, so both
+  shells show the same screens and there is one copy of each. A price
+  tick changes only figures: the watchlist's rows stay in the same NSH
+  `DataTable`, which keeps its scroll and draws again only the rows whose
+  figures changed, and the heatmap's tiles are kept by their symbol.
+- **The options widgets are NSH screens too**: payoff, the strategy
+  builder, depth, open interest, the basket and the straddle, in the same
+  way. Their small plots are drawn on two NSH canvases, one for the curves
+  or bars and one for the marks that move with every price (the forward,
+  spot, the money on the smile), with every axis label and mark label a
+  text view over them; a tick that moves only the forward records only the
+  live canvas again. The depth widget's five levels and the basket's legs
+  (by their id) are kept as their figures change. Place basket still hands
+  each leg to the desk's order gate, which decides.
+- **The option chain is an NSH screen too**, its controls, figures and
+  three views on one screen: the table's rows are kept by their place and
+  each cell follows its own figure, so a tick changes words in place; the
+  IV smile is the options widgets' plot, the synthetic future's mark on
+  the live canvas; the Greeks heatmap's rows and cells are kept the same
+  way, each cell's shade following its figure. The chain still tells the
+  live prices which strikes it shows, so their priority, the 500 cap and
+  the strikes window are as before.
+- **The Assistant is an NSH screen too**: its status line, its messages
+  (each answer read as Markdown by NSH's text view, with no HTML, images or
+  links) and its message box. The messages are kept by their place, so a
+  streamed token changes only the last message's words, and its text view
+  reads again only the blocks that can still change; the message box is
+  never drawn again, so it keeps its text and the focus, and the list
+  follows the newest message. Send only asks the desk, which sends it as
+  before, with the Assistant's key held in memory by the Studio window.
+- **The order ticket is an NSH screen too**: its fields are built once
+  while it stays a ticket and follow what the desk sends, so a typed lot or
+  Live limit keeps the focus and the caret while the desk answers each key.
+  Send only asks the widget, which hands the order to the order gate as
+  the Scalper's buttons do. In Live the screen shows Live locked, offers a
+  LIMIT only and posts no Send, whatever the desk sent.
+- **The chart and the Scalper are NSH screens too**, the Scalper's three
+  charts the same chart as the Chart widget's. A chart is three NSH
+  canvases stacked: the still one (the ground, the grid, the closed
+  candles and their volume, the drawings), drawn again only when the chart
+  pans, zooms or is resized, when a candle closes, or when the drawings
+  change; the live one (the newest candle, which the live price still
+  moves, and the last price's line), drawn again on every tick; and the
+  pointer's (the crosshair and a trend line being drawn). Every axis
+  label and tag is a text view over them. The widget keeps the zoom, pan,
+  tool and drawings, worked out on the same sums and limits as before
+  (`flinttrade-desk-core`'s `chart_view`); the screen tells it its size and
+  what the wheel, a drag and the pointer do, and the crosshair's price and
+  candle time come back from it. The Scalper's Buy and Sell and its
+  hotkeys only ask the widget, which hands the order to the order gate as
+  before, a hotkey's only while the hotkeys are on. Under `--bench` the
+  frame rate beside the charts' tools is the window's.
+- **The automation and video widgets, and the placeholder for a widget
+  this desk does not know, are NSH pages** ([`page`](screens/src/tracking/page.rs)):
+  blocks of headings, lines, tables, buttons and boxes to type in, each
+  kept by its id so it follows its own figures in place. The video
+  widget's paste box keeps what is typed while the list changes, and
+  empties once a paste was added; Open and Remove are buttons on each
+  row. The automation widget's **Open Automation** opens the window as
+  before. Every widget is now an NSH screen. The tab titles (with the
+  link colour's dot), each group's **···** menu (link colour and Close),
+  the top bar and the Layouts and Widgets menus are GPUI Kit's, placed by
+  the shell.
+- **Every window is an NSH page too**: Automation, Evaluation, Settings,
+  the Journal and Unsloth Studio, each inside its GPUI Kit window, which
+  keeps the Practice frame and Escape to close; their reads, their writes,
+  their rules and what they never write are as before. Every box keeps
+  what is typed while the page changes: the Evaluation window's id boxes,
+  the Journal's range and note (a box of several lines, which the desk
+  fills only when the note is read or cleared), Settings' display name and
+  Studio's address and training form. Secret boxes are the page's masked
+  boxes, which the desk never sends text: Studio's API key (held in
+  memory until Connect, wiped when replaced, then emptied) and System's
+  password and authenticator code (which also take no paste). Settings'
+  sections are rows of tabs over the section shown; the Journal's P&L
+  lists are bars, its calendar the page's calendar, its equity curve the
+  options widgets' plot; Studio's chat is the Assistant widget's screen,
+  and its loss chart is bars on the same plot.
 - **The dock** is NSH's port of GPUI Kit's: the same tabs, splits, drags,
   drop zones and resizing. Its layouts are saved in the same file and the
   same format, so either shell opens what the other saved. A widget the desk
@@ -1304,13 +1445,44 @@ stream client against a fake engine on loopback, fed the recorded
 `price_stream.sse` chunked, to the close, quiet past its limit and broken,
 and refused by status; and one run of the real engine reads against a fake
 engine that streams the recorded events), the option chain's NSH
-screen run headless (it shows the strikes, figures and headings it is sent,
-and a click on a price posts that row and option to the desk), the main
+screen run headless (its controls, figures and Practice banner; a press on
+a price posting that row and option to the desk, and each control what it
+changes; a tick keeping the table and its rows, the smile's two canvases
+with only the forward's mark moving, and the heatmap's rows), the main
 window's NSH shell run headless (the layouts, a tab per widget it is sent,
 the Practice band only in Practice, a layout tab and a closed tab reported
-to the desk, a widget the desk adds, and the picker in place of an empty
-dock), every saved ready-made layout turned into the shell's keys and back
-widget for widget, every NSH
+to the desk, a widget the desk adds, the picker in place of an empty
+dock, and a widget sent as a screen drawn in its place, its press posted
+with its key), the tracking and utility widgets' NSH screens run headless
+(a board's heading, columns, rows and empty states; the safety cards and
+the kill switch asking the desk, which shows only what the desk says
+back; the news topics and filter; the calculator's keys and the desk's
+sum; the pomodoro's buttons, settings and clock; the watchlists' rows,
+tabs, menus, renaming and row buttons, a price tick that keeps the table
+and its scroll, and the heatmap's tiles, legend and source menu, a tick
+keeping each tile), the options widgets' NSH screens run headless (the
+payoff's figures, steppers and plot, a tick keeping both plot canvases and
+moving only the live mark; the strategy builder's choices and Add to
+basket; the depth's five levels kept on a tick and its instrument picker;
+open interest's bars, tracker, strike stepper and an unavailable view; the
+basket's legs kept by id on a tick and each edit, the multiplier and Place
+basket posted; the straddle's choices, steppers and a view with no
+figures; an options widget's notice with its Practice banner), every saved ready-made
+layout, a layout of every widget an NSH screen draws, and a watchlist and
+a heatmap with their saved list, source and link colours, the six
+options widgets with their saved settings, instrument and link colours,
+and the option chain and the Assistant with theirs,
+through the layouts file and the NSH shell's keys, turned into the
+shell's keys and back
+widget for widget, the order
+ticket's NSH screen run headless (Practice's defaults for an option and the
+future, Live shown locked with its reason, no MARKET and no Send posted in
+Live even when the host enables it, typed and stepped lots, a typed Live
+limit, and a refusal and a fill shown), its view model (the defaults per
+instrument type matching the gate's own ticket, Live building no order
+whatever is entered, the Live layout a LIMIT within the band, prices
+snapped to the 0.05 tick and lots to 1 to 500, the gate's verdict equal to
+the gate's decision, and the journal's headings), every NSH
 crate pinned at 0.10.1 in the lock, the table the desk sends holding every
 strike and figure of its chain, the test market's determinism for a
 seed (it is built only by the tests), the option chain's pricing, the test open interest (the same for a
@@ -1331,7 +1503,12 @@ periods, pausing, skipping, settings and sessions on a clock the tests set;
 the calculator's precedence, percent, division by zero, long entries and
 en-IN grouping, in `Decimal`; the video links taken and refused, the start
 times, the link the desk opens and the saved list; the Assistant's
-words and view models), the control widgets (the kill switch refusing orders, the breaker
+words and view models, and its screen: the status, an empty chat, a writing
+answer with only Stop live, a stopped or failed one; and its NSH screen
+run headless: what is typed sent and the box emptied only once the desk
+took it, Stop and New chat posted, and a streamed token changing the last
+message's words in place while every message's node and the box with what
+is being typed stay), the control widgets (the kill switch refusing orders, the breaker
 tripping at the limit on the Practice MTM and not with no mode, the share of
 the limit used, and the scan alerts), the notices (each event's category, sound and whether it
 stays, the mode and the widget link it records, the history in

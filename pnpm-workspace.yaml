@@ -153,10 +153,16 @@ overrides:
   # is ^3.25.0 || ^4.0.0, so the 3.25.76 copy moves onto the 4.6.7 line the
   # terminal already depends on.
   'zod@<4.6.6': 4.6.7
-  # Eight HIGH name-injection / ReDoS advisories on the 0.8 line that
-  # electron-builder's plist@3.1.0 still requests. 0.8.15 is the patched
-  # release for that line (0.9.12 is the 0.9 equivalent).
-  '@xmldom/xmldom': 0.8.15
+  # GHSA-rwwr-mcmf-whxp: circular-reference recursion DoS in plist, patched in
+  # 5.0.1 with no 3.x backport. app-builder-lib, @electron/osx-sign and
+  # @electron/universal still request ^3. 5.x is an ES module with named
+  # parse/build exports, which their require() calls load on Node >=22.12
+  # (the repo requires >=22.23.4). Stay on the latest 5.x, not 6.0.0.
+  plist: 5.2.2
+  # plist is the only @xmldom/xmldom consumer. plist 5 requests ^0.9.10; 0.9.12
+  # is the 0.9-line release that carries the eight HIGH name-injection / ReDoS
+  # fixes (0.8.15 was the 0.8 equivalent, used while plist@3.1.0 was pinned).
+  '@xmldom/xmldom': 0.9.12
   # GHSA-4mjr-xmp4-gh2g / CVE-2026-82417 (attacker-controlled isBuffer DoS)
   # and GHSA-px8p / CVE-2026-82562 (arrayLimit bypass on []= comma groups):
   # both patched in 6.16.0. union@0.5.0 (via http-server) still requests 6.15.2.
@@ -170,8 +176,10 @@ overrides:
   # being outside an advisory's version range is not evidence of a fix.
   http-cache-semantics: 4.3.0
   # GHSA-gjj5-9665-rwrc / CVE-2026-104861: quadratic SVG parse DoS, patched
-  # in 7.4.0. plotly.js still requests 7.3.0.
-  probe-image-size: 7.4.0
+  # in 7.4.0. GHSA-gvwc-5hr5-44p8 / CVE-2026-134164: self-referencing EXIF
+  # sub-IFD loop blocks the event loop, patched in 7.5.0. plotly.js still
+  # requests 7.3.0.
+  probe-image-size: 7.5.0
   # GHSA-p6vx-979v-rg4c (CVE-2026-104846) and GHSA-jp82-f5mq-hwhp
   # (CVE-2026-104845): promise thenable invocation and unbounded TypedArray
   # allocation. solid-js 1.9.15 still requests seroval 1.5.6. Stay on the

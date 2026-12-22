@@ -1,0 +1,53 @@
+//! FlintTrade's broker writes: place, modify and cancel.
+//!
+//! Every write takes a gated order by value: a [`GatedPlace`],
+//! [`GatedModify`] or [`GatedCancel`], each made only from the
+//! [`GatedOrder`](flinttrade_core::safety::gate::GatedOrder) that
+//! [`verify_at_broker`](flinttrade_core::safety::gate::verify_at_broker)
+//! hands back once a `SafetyContext` has verified and its gate id has been
+//! consumed. So no write can be built without a verified context, and none
+//! can be sent twice.
+//!
+//! - [`router`] runs the gateway's sequence after the gate, with the core's
+//!   guards: verify the context, then the Live LIMIT-with-band rule
+//!   ([`live`]), the order rules and the broker's order budget, the exit
+//!   cap, the algo tag and the per-second rate limit, then the write. Every
+//!   broker but Upstox is refused there as locked.
+//! - [`upstox`] is the Upstox adapter: the place, modify and cancel requests
+//!   and the answers, ported from the gateway's `upstox.py` and
+//!   `upstox_mapping.py`, over a [`Transport`] so tests never reach a
+//!   network. [`upstox::SdkTransport`] carries live requests on the official
+//!   SDK's client.
+//!
+//! - [`emergency`] is the emergency path: the kill switch's cancel and
+//!   flatten and the MTM breaker's flatten of one account, each write minted
+//!   with the intent source `emergency_reduction` and sent through the
+//!   router, with an intent journal so a lost answer is never replayed.
+//!
+//! - [`ai_tools`] are the order tools an AI agent calls: the AI policy
+//!   (`flinttrade_core::ai_orders`), then the five layers and the gate, then
+//!   the router, each step taking only the previous step's output.
+//!
+//! Money stays exact: request bodies are written from decimals, never through
+//! a float. The access token is an [`AccessToken`], which never prints.
+//!
+//! Nothing here is wired into the engine yet.
+
+pub mod ai_tools;
+pub mod broker;
+pub mod emergency;
+pub mod error;
+pub mod gated;
+pub mod live;
+pub mod router;
+pub mod secret;
+pub mod transport;
+pub mod upstox;
+
+mod number;
+
+pub use broker::{Broker, PlaceAck, WriteSummary};
+pub use error::WriteError;
+pub use gated::{GatedCancel, GatedModify, GatedPlace, GatedWrite, PlaceFields};
+pub use secret::AccessToken;
+pub use transport::{Method, Request, Response, Transport, TransportError};

@@ -11,7 +11,7 @@ use super::margin::estimate_margin;
 use super::{
     Capital, DailyPnl, EXPIRY_STRATEGY, FillCharges, MAX_PRICE, MAX_QUANTITY, PracticeBook,
     PracticeOrder, PracticePosition, PracticeStatus, PracticeTrade, PriceSource,
-    RESTORED_FROM_BACKUP, Refusal, SQUARE_OFF_STRATEGY,
+    RESTORED_FROM_BACKUP, Refusal, SQUARE_OFF_MARK_MAX_AGE_SECONDS, SQUARE_OFF_STRATEGY,
 };
 use crate::codes::{OrderType, Product, Side};
 use crate::ist::IstDateTime;
@@ -21,6 +21,7 @@ use crate::orders::rules::{
     OrderFacts, RuleResult, blocking, evaluate, exit_open_quantity, rules_broker,
 };
 use crate::orders::symbol::parse_option_symbol;
+use crate::safety::overtrading::OvertradingRefusal;
 
 /// The exit rows an exit ticket answers with.
 const EXIT_RULES: &[&str] = &["exit-position-closed", "exit-quantity-capped"];
@@ -131,6 +132,44 @@ pub struct Settlement {
     pub needs_price: Vec<String>,
 }
 
+/// What the intraday square-off did on one check.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IntradaySquareOff {
+    /// The square-off orders made, one per position closed, in exchange and
+    /// symbol order.
+    pub closed: Vec<u64>,
+    /// The resting MIS orders cancelled.
+    pub cancelled: Vec<u64>,
+    /// `EXCHANGE:SYMBOL` of each due position left open for want of a tick
+    /// no older than [`SQUARE_OFF_MARK_MAX_AGE_SECONDS`]; the next check
+    /// tries it again.
+    pub needs_price: Vec<String>,
+    /// Exchanges with open MIS business whose time has come but which are
+    /// not trading today (or whose calendar could not be read).
+    pub skipped: Vec<String>,
+}
+
+/// Why a new Practice entry was not placed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EntryRefusal {
+    /// The book's overtrading guard refused the entry; nothing was placed.
+    Overtrading(OvertradingRefusal),
+    /// The book refused the order. The guard had already counted the entry,
+    /// and it is not given back.
+    Book(Refusal),
+}
+
+impl EntryRefusal {
+    /// The stable code.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::Overtrading(refusal) => refusal.code(),
+            Self::Book(refusal) => refusal.code(),
+        }
+    }
+}
+
 fn clean(text: &str) -> String {
     text.trim().to_uppercase()
 }
@@ -206,6 +245,79 @@ impl PracticeBook {
     // ------------------------------------------------------------------
     // Orders
     // ------------------------------------------------------------------
+
+    /// Whether `request` is an exit the overtrading guard never checks: an
+    /// exit ticket, or an order on the other side of the open position for
+    /// the same contract and product that is no larger than that position
+    /// less the units already resting to close it. Anything else, a flip
+    /// through flat included, is an entry.
+    #[must_use]
+    pub fn is_exit(&self, request: &PlaceRequest) -> bool {
+        if request.exit_only {
+            return true;
+        }
+        let symbol = clean(&request.symbol);
+        let exchange = clean(&request.exchange);
+        let net = self.net_quantity(&symbol, &exchange, request.product);
+        let closes = match request.side {
+            Side::Sell => net > 0,
+            Side::Buy => net < 0,
+        };
+        let Ok(quantity) = u64::try_from(request.quantity) else {
+            return false;
+        };
+        if !closes || quantity == 0 {
+            return false;
+        }
+        let resting: u64 = self
+            .orders
+            .iter()
+            .filter(|o| {
+                o.status == PracticeStatus::Pending
+                    && o.side == request.side
+                    && o.symbol == symbol
+                    && o.exchange == exchange
+                    && o.product == request.product
+            })
+            .map(|o| o.quantity)
+            .sum();
+        quantity <= net.unsigned_abs().saturating_sub(resting)
+    }
+
+    /// The Practice route's overtrading check, after the decision model and
+    /// before the book: a new entry is checked and counted on the book's own
+    /// guard at `now` ([`OvertradingGuard::admit`](crate::safety::overtrading::OvertradingGuard::admit));
+    /// an exit ([`Self::is_exit`]) is never checked or counted.
+    ///
+    /// # Errors
+    ///
+    /// The guard's [`OvertradingRefusal`]; nothing is counted.
+    pub fn admit_entry(
+        &mut self,
+        request: &PlaceRequest,
+        now: IstDateTime,
+    ) -> Result<(), OvertradingRefusal> {
+        if self.is_exit(request) {
+            return Ok(());
+        }
+        self.overtrading.admit(&clean(&request.symbol), now)
+    }
+
+    /// [`Self::admit_entry`], then [`Self::place`]. An entry the book then
+    /// refuses stays counted: the guard is never given an entry back.
+    ///
+    /// # Errors
+    ///
+    /// [`EntryRefusal`]: the guard's or the book's.
+    pub fn place_entry(
+        &mut self,
+        request: &PlaceRequest,
+        now: IstDateTime,
+    ) -> Result<Placed, EntryRefusal> {
+        self.admit_entry(request, now)
+            .map_err(EntryRefusal::Overtrading)?;
+        self.place(request, now).map_err(EntryRefusal::Book)
+    }
 
     /// Accepts an order and fills it at once or leaves it resting.
     ///
@@ -720,6 +832,112 @@ impl PracticeBook {
         Ok(open.len())
     }
 
+    /// The daily intraday square-off, as the sandbox's MIS square-off does
+    /// it. On every exchange with open MIS positions or resting MIS orders
+    /// whose square-off time has come at `now`
+    /// ([`PracticeConfig::square_off_due`]) and that `trading_day` says is
+    /// trading on `now`'s date (`None`, an unreadable calendar, is not
+    /// trading), it cancels the resting MIS orders and closes each open MIS
+    /// position at its tick. NRML and CNC positions and orders are never
+    /// touched.
+    ///
+    /// `marks` maps `EXCHANGE:SYMBOL` to the last tick and when it came. A
+    /// position closes only at a positive tick no older than
+    /// [`SQUARE_OFF_MARK_MAX_AGE_SECONDS`] (and not from the future); one
+    /// without such a tick stays open, is listed under `needs_price`, and is
+    /// tried again on the next check, while the others close. Nothing is
+    /// closed at a made-up price, and a check that finds everything flat
+    /// does nothing.
+    pub fn square_off_intraday(
+        &mut self,
+        marks: &BTreeMap<String, (Decimal, IstDateTime)>,
+        trading_day: impl Fn(&str, Date) -> Option<bool>,
+        now: IstDateTime,
+    ) -> IntradaySquareOff {
+        let mut result = IntradaySquareOff::default();
+        let mut open: Vec<(String, String, i64)> = self
+            .positions
+            .iter()
+            .filter(|p| p.net_qty != 0 && p.product == Product::Mis)
+            .map(|p| (p.exchange.clone(), p.symbol.clone(), p.net_qty))
+            .collect();
+        open.sort();
+        let mut exchanges: Vec<String> = open
+            .iter()
+            .map(|(exchange, _, _)| exchange.clone())
+            .chain(
+                self.orders
+                    .iter()
+                    .filter(|o| o.status == PracticeStatus::Pending && o.product == Product::Mis)
+                    .map(|o| o.exchange.clone()),
+            )
+            .collect();
+        exchanges.sort();
+        exchanges.dedup();
+        let mut due = Vec::new();
+        for exchange in exchanges {
+            if !self.config.square_off_due(&exchange, now) {
+                continue;
+            }
+            if trading_day(&exchange, now.date()) == Some(true) {
+                due.push(exchange);
+            } else {
+                result.skipped.push(exchange);
+            }
+        }
+        if due.is_empty() {
+            return result;
+        }
+        let max_age = time::Duration::seconds(SQUARE_OFF_MARK_MAX_AGE_SECONDS);
+        let mut closing = Vec::new();
+        for (exchange, symbol, net) in open {
+            if !due.contains(&exchange) {
+                continue;
+            }
+            let key = format!("{exchange}:{symbol}");
+            let fresh = marks.get(&key).and_then(|&(price, at)| {
+                let age = now.as_offset() - at.as_offset();
+                (price > Decimal::ZERO
+                    && price_in_range(price)
+                    && !age.is_negative()
+                    && age <= max_age)
+                    .then_some(price)
+            });
+            match fresh {
+                Some(price) => closing.push((exchange, symbol, net, price)),
+                None => result.needs_price.push(key),
+            }
+        }
+        for order in &mut self.orders {
+            if order.status == PracticeStatus::Pending
+                && order.product == Product::Mis
+                && due.contains(&order.exchange)
+            {
+                order.status = PracticeStatus::Cancelled;
+                order.updated_at = now;
+                result.cancelled.push(order.id);
+            }
+        }
+        for (exchange, symbol, net, price) in closing {
+            result.closed.push(self.next_order_id);
+            self.close_position(
+                &exchange,
+                &symbol,
+                Product::Mis,
+                net,
+                price,
+                SQUARE_OFF_STRATEGY,
+                true,
+                now,
+            );
+        }
+        if !result.cancelled.is_empty() || !result.closed.is_empty() {
+            self.refresh_used_margin();
+            self.record_daily_pnl(now);
+        }
+        result
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn close_position(
         &mut self,
@@ -1150,9 +1368,18 @@ impl PracticeBook {
         };
         position.price_source = None;
         position.updated_at = now;
+        let closed = match side {
+            Side::Buy => net < 0,
+            Side::Sell => net > 0,
+        };
         let delta = new_realised - realised;
         if !delta.is_zero() {
             self.capital.current += delta;
+        }
+        if closed {
+            // Every fill that closes quantity feeds the loss streak with its
+            // gross realised P&L (charges not taken off).
+            self.overtrading.record_trade_result(delta, now);
         }
     }
 

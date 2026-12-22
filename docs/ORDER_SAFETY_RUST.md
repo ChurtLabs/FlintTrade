@@ -1,0 +1,216 @@
+# Order safety: the Rust check
+
+Phase 9 moves the order path to Rust. Before it exits, every rule in
+[ORDER_SAFETY.md](ORDER_SAFETY.md) is checked here, line by line, against the
+Rust code on `main`: the function that enforces it, the test that proves it,
+and where they stand.
+
+Status is one of:
+
+- **matches**: the Rust enforces the rule and a test proves it.
+- **deliberate difference**: the Rust decides on purpose otherwise, with its
+  row in the known-failures register in [RUST.md](RUST.md#known-failures-register).
+- **missing**: nothing in Rust enforces it yet. The Python still does, and
+  Live stays locked until the Rust order path passes
+  ([Rust Order Path](ORDER_SAFETY.md#rust-order-path)).
+
+Paths are short: `core` is `crates/core`, `brokers` is `crates/brokers`,
+`desk-core` is `apps/desk/core`, `desk` is `apps/desk/desk`. A test named
+`*_vectors` replays golden vectors recorded from the Python. The tests in
+`core/tests/order_safety_rules.rs` state one rule each on a plain order.
+
+Checked on 22 Dec 2026 against `main` at `14b75ee`, with #648 and the Phase 9 safety rules on top.
+
+## Summary
+
+| Status | Rules |
+|---|---|
+| matches | 59 |
+| deliberate difference | 15 |
+| missing | 28 |
+| **Total** | **102** |
+
+Rules this check added to the Rust, each stricter than before and none
+wired into anything yet:
+
+- **Write latches in the broker router.** `WriteRouter` refuses an ordinary
+  place, modify or cancel while the kill switch is latched
+  (`kill_switch_active`) or the account's MTM latch holds
+  (`mtm_breaker_active`), before the gate, as the gateway's write lease does.
+  `WriteCall` now carries the latches, so no caller can leave them out.
+- **Phase 9 safety rules.** The account ACL, the lifecycle ledger written
+  before every adapter call, `OUTCOME_UNKNOWN` blocking later writes and the
+  operator's audited decision that clears it, extended verbs through
+  `execute_gated`, the kill switch's and the MTM breaker's flatten through
+  the emergency path, one overtrading guard per account and per Practice
+  book fed by Practice fills, and a fresh tick for the MIS square-off.
+  Each is equal to or stricter than the Python; none is wired into the
+  engine yet, and Live stays locked.
+- **The overtrading guard after the five layers.** `safety::check_entry`
+  runs `check_order`, then the guard for a new entry that is not a strict
+  reduction, and `OvertradingGuard::admit` checks and counts the entry in one
+  step, as the engine's `SafetySystem.check_order(overtrading_entry=True)`
+  does.
+
+## Modes
+
+| # | Rule | Rust | Test | Status |
+|---|---|---|---|---|
+| 1 | Two modes, Practice and Live; a retired `explore` claim never places. | `core::safety::gate::Mode` holds only Practice and Live, so an explore request cannot reach the gate. | `mint_vectors` (`safety_gate_vectors.rs`; the explore mint is checked as unrepresentable) | deliberate difference (`gate-two-modes`) |
+| 2 | The desk sends a Practice order only on an engine reading from the last 30 seconds: Practice, Live locked, a broker connected. With no mode or in Live it sends nothing. | `desk-core::order_gate::order_gate` | `practice_orders_are_refused_unless_the_engine_confirms_practice`, `with_no_mode_or_in_live_nothing_is_sent` (`desk/src/order_gate.rs`) | matches |
+| 3 | Practice closes open MIS positions at the square-off time (MCX at the commodity time); NRML and CNC are not touched. | `core::practice::PracticeConfig::square_off_due`, `PracticeBook::intraday_due`, `PracticeBook::square_off_all` | `square_off_is_due_from_its_minute` (`core/src/practice/config.rs`), `practice_squares_off_only_open_mis_positions_once_their_time_has_come` | matches |
+| 4 | A square-off price must be a tick no older than 120 seconds; a position with no fresh price stays open and is tried again. | `core::practice::PracticeBook::square_off_intraday`, `SQUARE_OFF_MARK_MAX_AGE_SECONDS` (added): on a due trading exchange it cancels the resting MIS orders and closes each MIS position at a tick no older than 120 seconds; the others are listed under `needs_price` and stay open. | `practice_square_off_needs_a_tick_no_older_than_120_seconds` | matches |
+| 5 | Live stays locked: the desk has no Live control, and only Upstox may write. | `brokers::router::UNLOCKED_BROKERS`; the desk's gate sends Practice only. Nothing calls the router yet. | `other_brokers_are_locked` (`brokers/tests/router.rs`), `the_desk_sends_only_practice_orders_to_one_route` (`desk/src/order_gate.rs`) | deliberate difference (`broker-write-locks`) |
+| 6 | The mode changes only from a screen: `POST /v1/auth/mode` and `/v1/auth/live` refuse the API key and automation with 403 `mode_switch_screen_only`. | None (engine route). | none | missing |
+| 7 | A mode that cannot be read sends nothing: a missing claim is 401, an unknown one 400. | `Mode::from_code` reads only `practice` and `live`; the HTTP answers are the engine's. | none for the route | missing |
+
+## Order-gating model
+
+| # | Rule | Rust | Test | Status |
+|---|---|---|---|---|
+| 8 | Every submit route (place, routed place, exit-all, a one-leg bracket) goes through admission when it is placed. | None (engine routes). | none | missing |
+| 9 | The mode guard runs first; an `X-FlintTrade-Mode` header that disagrees with the claim is 403. | None (engine route). | none | missing |
+| 10 | The decision model admits or refuses before SafetySystem (Live) or the sandbox (Practice). | None. | none | missing |
+| 11 | An allowed Live place runs `check_order` L5, L4, L1, L2, L3, then the overtrading guard for a new entry that is not a strict reduction. | `core::safety::check_order`, `core::safety::check_entry` (added) | `check_order_vectors` (`safety_vectors.rs`), `layers_run_l5_l4_l1_l2_l3_and_stop_at_the_first_refusal`, `overtrading_runs_after_the_five_layers_on_new_entries_only` | matches |
+| 12 | `gate_order` mints the `SafetyContext` bound to the order and the principal; it runs no layer and is the only mint. | `core::safety::gate::gate_order`, `admit_order`; `SafetyContext` has private fields and no constructor. | `mint_vectors`, `admit_vectors` (`safety_gate_vectors.rs`) | matches |
+| 13 | The router refuses a read-only broker session. | `brokers::router::WriteRouter` (`admit`) | `a_read_only_session_is_refused_before_the_gate` | matches |
+| 14 | The session provider applies the account ACL before the write. | `brokers::router::AccountAcls`, `WriteRouter` (`admit`; `WriteCall::acls`), on place, modify, cancel, extended and emergency writes (added) | `an_actor_not_listed_for_the_account_is_refused_before_the_gate`, `execute_gated_holds_the_latches_and_the_acl_for_ordinary_writes` | deliberate difference (`acl-no-first-use-claim`) |
+| 15 | `_verify_safety` re-HMACs the context, matches it field by field (order, mode, caller, actor, account) and consumes the one-shot gate. | `core::safety::gate::verify_at_broker`, `GateLedger` | `verify_vectors`, `ledger_vectors`, `a_spent_context_cannot_be_used_twice` (`safety_gate_vectors.rs`); `a_gate_id_is_spent_once`, `a_context_for_another_order_does_not_verify` | matches |
+| 16 | A context whose check is refused is spent too. | `verify_at_broker` takes the context by value. | `a_spent_context_cannot_be_used_twice` | deliberate difference (`gate-context-spent`) |
+| 17 | The order rules and the broker's order budget run after the gate (`OrderRuleRefused`, `OrderBudgetExceeded`). | `WriteRouter` (`admit_rules`, `check_budget`); `core::orders::rules`, `core::safety::budget::OrderBudget` | `order_budget` (`safety_guards_vectors.rs`), `the_rule_grid_matches` (`orders_vectors.rs`), `an_order_the_rules_cannot_read_is_refused` | matches |
+| 18 | An order whose symbol the rules cannot read is refused. | `WriteRouter` (`order_not_readable`) | `an_order_the_rules_cannot_read_is_refused` | deliberate difference (`broker-rules-bare-future`) |
+| 19 | The exit cap reads the broker's net position just before the write, cuts an exit to it, refuses a flat or same-side position, and refuses when the position cannot be read. | `brokers::router` (`cap_exit`) | `an_exit_is_cut_to_the_open_position`, `an_exit_with_no_open_position_is_refused`, `an_exit_whose_position_cannot_be_read_is_not_sent` | matches |
+| 20 | The algo tag is stamped and counted against its ceiling. | `WriteRouter` (`tag`), `core::safety::algo_tag::AlgoTagGuard` | `algo_tag` (`safety_guards_vectors.rs`) | matches |
+| 21 | Only then is the attempt written to the lifecycle ledger and the adapter called. | `core::safety::lifecycle::LifecycleLedger` (`prepare_dispatch`, `mark_invoked`, `acknowledge`, `mark_not_sent`); `WriteRouter` (`begin`, `finish`) after the rate cap, just before the adapter (added) | `the_attempt_is_written_to_the_ledger_before_the_adapter_is_called` | matches |
+| 22 | A Practice place never enters the broker router. | `WriteRouter` (`practice_mode`) | `practice_requests_never_reach_the_broker` | matches |
+| 23 | A quantity that is not a positive multiple of the lot is refused; so is an order whose lot size is not verified. | `core::orders::freeze::admit_quantity` (`NotLotMultiple`, `LotUnknown`, `NotPositive`) | `quantity_admission_matches_or_fails_closed` (`orders_vectors.rs`), `admission_fails_closed` (`core/src/orders/freeze.rs`) | matches |
+| 24 | NSE index caps (NIFTY 1,800, BANKNIFTY 600, FINNIFTY 1,200, MIDCPNIFTY 2,800, NIFTYNXT50 600, NIFTYFPI 8,500), a broker `freeze_qty` first, the cap in whole lots, the order not split. | `freeze::resolve_freeze_quantity`, `admit_quantity` (`OverMax`); `core/data/orders/freeze_quantities.json` | `freeze_limits_and_placeable_caps_match` (`orders_vectors.rs`), `nifty_places_at_most_whole_lots_under_the_freeze` | matches |
+| 25 | BSE caps (SENSEX options 1,000 and futures 500, BANKEX 900 and 600, SENSEX50 1,800) when the broker sends no `freeze_qty`. | The same, BSE tables | `freeze_limits_and_placeable_caps_match`, `nifty_places_at_most_whole_lots_under_the_freeze` | matches |
+| 26 | A GTT body is 422 `gtt_unsupported` on every submit route, before the decision model. | The Upstox adapter refuses a `gtt` variety and a GTT order id (`variety_not_ported`); the route is the engine's. | `upstox_write_vectors`, `cancels` (`brokers/tests/router.rs`) | missing (route; the adapter's refusal is `upstox-gtt-not-ported`) |
+| 27 | No submit route reaches a broker's forever or super-order endpoint. | The `Broker` trait writes only place, modify and cancel. | none needed: no such write exists | matches |
+| 28 | A bracket: one stop-loss or one target, each leg admitted; Practice is 403 `practice_unsupported`; GTT, a broker-held variety, both legs and a trailing stop are refused. | Upstox refuses the bracket and cover varieties; the route is the engine's. | `upstox_write_vectors` | missing |
+| 29 | Ordinary modify and cancel are blocked while Layer 5 is latched; a cancel is not exempt. | `WriteRouter` write latches (added) | `a_latched_kill_switch_refuses_every_write_before_the_gate` | matches |
+| 30 | A risk-increasing modify runs `check_order`; a proven no-increase modify and a cancel skip it. | None (engine route). | none | missing |
+| 31 | Modify and cancel are minted over the canonical fingerprint with `_op`, and the router re-verifies. | `core::safety::gate` canonical JSON; `brokers::gated::GatedModify`, `GatedCancel` | `canonical_vectors`, `verify_vectors`, `a_place_payload_cannot_modify` | matches |
+| 32 | An extended verb is minted by `gate_broker_write`: one of the 13 `GATED_WRITE_VERBS`, `_op` equal to the verb. | `core::safety::gate::gate_broker_write` | `the_write_verbs_are_the_engines`, `mint_vectors` | matches |
+| 33 | `execute_gated` re-verifies and dispatches an extended verb. | `WriteRouter::execute_gated`, `brokers::GatedWrite`, `Broker::execute` (added): the verb and `_op`, the latches, lock, ACL, read-only check and gate, then the tag, rate cap and ledger | `execute_gated_reverifies_and_dispatches_an_extended_verb`, `execute_gated_holds_the_latches_and_the_acl_for_ordinary_writes`, `emergency_writes_pass_the_latches_but_only_as_reducing_verbs` | matches |
+| 34 | Exit-all records a reduce-only proof for each contract before it requests exits. | None (in review in #648). | none | missing |
+
+## Decision model admission
+
+| # | Rule | Rust | Test | Status |
+|---|---|---|---|---|
+| 35 | A typed verdict (`allow`, `reason`, `limits`); a denial or a clamp stops before SafetySystem and the sandbox; the model cannot raise a quantity or overturn a rule. | None. | none | missing |
+| 36 | Down is checked first and refuses Practice and Live; an uncertain answer clamps in Practice and denies in Live. | None. | none | missing |
+| 37 | The model's weights and manifest are hashed against the pins before launch, and rechecked on Ready and each watch tick. | None. | none | missing |
+| 38 | A reduce-only close qualifies only when it reduces the same contract without changing its sign, within the open quantity minus pending exits; unreadable books establish nothing. | None (in review in #648). | none | missing |
+| 39 | A second exit while one is pending is 409 `exit_pending`; unreadable broker orders with a retained exit are 409 `exit_orders_unreadable`. | None (in review in #648). | none | missing |
+| 40 | Exit-all needs a server-side reducing proof: unavailable evidence is 503, ambiguous 409, and neither sends a square-off. | None. | none | missing |
+| 41 | Cancel-all only requests cancellation; an acknowledgement is not a closed position. | None. | none | missing |
+| 42 | The desk opens incident class `decision_model` when the model is Down, which closes a new Live place. | None. | none | missing |
+
+## Unknown broker outcomes
+
+| # | Rule | Rust | Test | Status |
+|---|---|---|---|---|
+| 43 | An adapter call whose acknowledgement is lost is `OUTCOME_UNKNOWN` and blocks later normal writes. | `LifecycleLedger::mark_outcome_unknown`, `assert_write_ready`; `WriteRouter` holds the attempt as its fault and refuses every later ordinary write (`lifecycle_faulted`, `lifecycle_outcome_unresolved`); a clean snapshot does not clear it (added) | `a_lost_acknowledgement_is_outcome_unknown_and_blocks_later_normal_writes`, `a_ledger_carried_over_a_restart_holds_its_unknown_attempts` | matches |
+| 44 | Recovery is the operator's decision in the Reconciliation widget, under the outcome lease, against a fresh selector snapshot. | `LifecycleLedger::prepare_resolution`, `record_snapshot` (added): the typed attempt, selector and date must match; the snapshot (the forced reconciliation's generation) must come after the outcome became unknown; snapshot times only move forward and a pending retry needs a newer generation. The widget, the PIN-unlocked session and the lease are the engine's and the desk's (`&mut` holds the ledger here). | `a_decision_needs_its_exact_selector_and_a_snapshot_after_the_unknown_outcome`, `snapshots_only_move_forward_and_keep_every_observation`, `an_attempt_that_is_not_unknown_takes_no_decision` (`core/tests/lifecycle_rules.rs`) | matches |
+| 45 | Applied-placement evidence, basket child indexes, and operation-specific modify and cancel evidence; anything incomplete stays blocked. | `LifecycleLedger` (`validate_evidence`, `canonical_decision`) (added) | `an_applied_placement_needs_a_matching_order_first_seen_after_the_call`, `not_applied_conflicts_with_any_matching_order_seen_since_the_call`, `basket_ids_are_bound_to_child_indexes_that_partition_every_child`, `a_cancel_is_proven_by_the_fresh_orders_status`, `a_modify_is_proven_by_its_requested_fields_and_a_mixed_state_stays_blocked`, `an_operation_without_recovery_evidence_stays_blocked` | deliberate difference (`lifecycle-evidence-exact`) |
+| 46 | `PENDING_AUDIT`, the hash-chained audit receipt, `PENDING_ROUTER_CLEAR`, and a crash after adapter entry marked `OUTCOME_UNKNOWN`. | `LifecycleLedger::finalize_resolution`, `complete_resolution`, `recover_after_restart`; `WriteRouter::clear_lifecycle_fault`, `verify_lifecycle_fault_clear`, `complete_resolution` (added). The audit chain itself is the engine's: its receipt check is passed in. | `a_decision_is_audited_then_cleared_by_the_router_then_committed`, `finalising_checks_the_evidence_again`, `a_crash_after_adapter_entry_is_marked_outcome_unknown`, `an_unknown_outcome_is_recovered_only_through_an_audited_decision_and_this_routers_clear` | matches |
+
+## Safety layers
+
+| # | Rule | Rust | Test | Status |
+|---|---|---|---|---|
+| 47 | `check_order` runs L5, L4, L1, L2, L3 and stops at the first refusal. | `core::safety::check_order` | `check_order_vectors`, `layers_run_l5_l4_l1_l2_l3_and_stop_at_the_first_refusal` | matches |
+| 48 | L5: a latched kill switch refuses every order, checked first. | `core::safety::kill::KillSwitch::validate` | `kill_switch_vectors`, `a_latched_kill_switch_refuses_every_order_first` | matches |
+| 49 | L4: pause at 3 % and hard stop at 15 % of the frozen opening capital; no broker cancel or flatten. | `core::safety::daily::check` | `daily_pnl_vectors`, `l4_pauses_at_3_percent_and_hard_stops_at_15_percent_of_the_opening_capital` | matches |
+| 50 | L4 compares the loss with the limits as an exact ratio. | `core::safety::ratio` | `daily_pnl_vectors` (7 cases carry the Rust answer), `exact_at_the_limit` | deliberate difference (`safety-exact-ratio`) |
+| 51 | L4 latches until a manual reset; a day's P&L that cannot be read refuses. | `daily::check`, `daily::reset` | `l4_latches_hold_until_a_manual_reset`, `l4_refuses_when_the_days_pnl_cannot_be_read` | matches |
+| 52 | L1: a tradeable exchange (no index segment) and the market open for it. | `core::safety::order::check`, `session::admit_session` | `order_vectors`, `l1_refuses_an_index_segment_and_a_closed_market` | matches |
+| 53 | L1: market and stop-market orders refused while entry is limit only. | `order::check` (`limit_orders_only`) | `order_vectors` | matches |
+| 54 | L1: a symbol and a positive quantity within the exchange cap (NSE and BSE 50,000; NFO and BFO 5,000; CDS and BCD 10,000; NCDEX and NCO 5,000; MCX 1,000). | `order::check`, `safety::DEFAULT_QTY_LIMITS` | `order_vectors`, `defaults_match_the_engine`, `l1_exchange_quantity_caps_are_the_documented_ones` | matches |
+| 55 | L1: the same cap on a second leg. | `order::check` | `order_vectors`, `l1_holds_a_second_leg_to_the_same_cap` | matches |
+| 56 | L1: validity is `DAY`, `IOC`, `GTC`, `GTD` or `EOS`. | `order::ALLOWED_VALIDITIES` | `order_vectors`, `l1_takes_only_day_ioc_gtc_gtd_and_eos` | matches |
+| 57 | L1: a LIMIT or SL price within 5 % of the last price. | `order::check` | `order_vectors`, `l1_holds_a_limit_price_within_5_percent_of_the_last_price` | deliberate difference (`safety-exact-ratio`: a price exactly at the edge passes) |
+| 58 | L2: at most five open positions and a 60 % margin-use guard; a strict reduction passes. | `core::safety::position::check`, `is_strict_reduction` | `position_vectors`, `l2_allows_five_open_positions_and_a_strict_reduction_past_them`, `l2_refuses_at_60_percent_margin_in_use` | matches |
+| 59 | L3: net delta within ±500 and net vega within ±10,000. | `core::safety::greeks::check` | `portfolio_vectors`, `l3_holds_net_delta_within_500_and_net_vega_within_10000` | matches |
+| 60 | The MTM circuit breaker (₹50,000 by default) latches for the trading day and admits only emergency reductions. | `core::safety::mtm` (`breached`, `MtmLatches`) | `mtm_breach_and_selectors`, `mtm_sequences` (`safety_guards_vectors.rs`), `the_mtm_breaker_latches_at_a_50000_loss_and_admits_only_emergency_writes` | matches |
+| 61 | An MTM latch also stops ordinary writes at the broker router. | `WriteRouter` write latches (added) | `an_mtm_latch_refuses_every_write_for_its_account_only` | matches |
+| 62 | The MTM breaker flattens through the gated emergency path. | `brokers::emergency::trip_mtm_breaker`, `EmergencyDispatcher`, `MTM_EMERGENCY_POLICY` (added): at the limit the account is latched, then its orders are cancelled and its positions flattened through `WriteRouter::execute_gated` with the intent source `emergency_reduction`, on that account alone; a journal, drain or dispatcher failure leaves the latch set and sends nothing. The Upstox adapter has no emergency read-back yet, so on Upstox the flatten fails closed (`authoritative_readback_unavailable`). | `the_mtm_breaker_flattens_the_breached_account_through_the_emergency_path` (`brokers/tests/emergency.rs`) | deliberate difference (`emergency-intents-in-memory`) |
+| 63 | The intraday (MIS) block list is empty by default and no order route calls it. | `core::safety::intraday::IntradayBlockList` (not wired, as in the Python) | `intraday` (`safety_guards_vectors.rs`), `the_intraday_block_list_is_empty_by_default_and_refuses_only_mis` | matches |
+
+## Overtrading guard
+
+| # | Rule | Rust | Test | Status |
+|---|---|---|---|---|
+| 64 | Defaults: 3 losses pause for 300 seconds, a 60-second cooldown, 10 entries per symbol per IST date (0 is no limit), a hold warning after 6 hours that never refuses. | `core::safety::overtrading::OvertradingConfig` | `overtrading` (`safety_guards_vectors.rs`), `overtrading_defaults_are_the_documented_ones`, `overtrading_hold_warning_never_refuses` | matches |
+| 65 | The pause is checked first, then the cooldown, then the daily count; a trade that does not lose ends the streak but not a running pause; the count starts again each IST date. | `OvertradingGuard::can_trade`, `record_trade_result` | `overtrading`, `overtrading_checks_the_pause_then_the_cooldown_then_the_daily_count`, `overtrading_counts_again_on_each_ist_date_and_zero_is_no_limit` | matches |
+| 66 | Live: the guard runs after L5, L4, L1, L2 and L3 pass; an order another layer refuses is not counted; an allowed entry starts its cooldown and counts at once. | `safety::check_entry`, `OvertradingGuard::admit` (both added) | `overtrading_runs_after_the_five_layers_on_new_entries_only` | matches |
+| 67 | One guard per account selector (`adapter:account`). | `core::safety::overtrading::OvertradingGuards`, `safety::check_account_entry` (added) | `overtrading_keeps_one_guard_per_account_selector` | deliberate difference (`overtrading-canonical-selector`: a selector that is not one canonical account has no guard and its entry is refused) |
+| 68 | An entry the router refuses before the broker, or whose gate cannot be minted, is given back. | Not added: giving back loosens the guard, so an entry once allowed stays counted. | `practice_runs_the_same_guard_one_per_book_on_entries_only` (an entry the book refuses stays counted) | deliberate difference (`overtrading-no-give-back`) |
+| 69 | Exits are never checked or counted; a flip through flat is an entry. | `check_entry` (`is_strict_reduction`) | `overtrading_runs_after_the_five_layers_on_new_entries_only` | matches |
+| 70 | A refusal is 403 with `code` (`overtrading_paused`, `overtrading_cooldown`, `overtrading_daily_limit`) and `Order blocked by safety system [OVERTRADE]: <reason>`. | `OvertradingRefusal::code`; the HTTP answer and its words are the engine's. | `overtrading` (the reasons are worded as the Python did) | matches |
+| 71 | A guard that fails refuses with `overtrading_unavailable` and sends nothing. | The Rust guard has no failure path, so an entry is never sent unchecked. | `overtrading_runs_after_the_five_layers_on_new_entries_only` | matches |
+| 72 | Practice: the same guard after the decision model, one per Practice book; an entry the sandbox rejects is given back. | `PracticeBook::overtrading`, `admit_entry`, `place_entry`, `is_exit` (added); the decision model before it is the engine's. | `practice_runs_the_same_guard_one_per_book_on_entries_only`, `practice_exits_are_proved_by_the_book_and_a_flip_is_an_entry` | deliberate difference (`overtrading-no-give-back`: a refused entry stays counted; `practice-exit-proof`) |
+| 73 | The loss streak is fed from every Practice fill that closes quantity, with its gross realised P&L. | `PracticeBook` feeds its guard from every fill that closes quantity (orders, resting fills, exits, square-off, settlement) with the fill's gross realised P&L (added). | `practice_fills_that_close_quantity_feed_the_loss_streak` | matches |
+
+## Kill switch
+
+| # | Rule | Rust | Test | Status |
+|---|---|---|---|---|
+| 74 | `POST` and `DELETE /api/v1/safety/kill-switch` latch and reset Layer 5. | None (engine route). | none | missing |
+| 75 | No Telegram trigger is carried into the Rust app. | Nothing in `crates` or `apps` speaks to Telegram. | none needed | matches |
+| 76 | The desk's own kill switch and MTM breaker (₹25,000 day loss on the Practice account's MTM, checked on each account read and before every order) make its gate refuse every order. | `desk-core::order_gate` (`set_kill_switch`, `check_breaker`, `MTM_LIMIT`, `order_gate`) | `the_kill_switch_turns_on_and_off`, `the_breaker_trips_at_the_day_loss_limit`, `a_halted_desk_refuses_every_trade` (`desk-core/src/order_gate.rs`) | matches |
+| 77 | The desk's switch does not latch the engine's Layer 5. | The desk's switch is a desk value; nothing sends it to the engine. | none needed | matches |
+| 78 | L4's thresholds do not activate the kill switch. | `check_order` only reads the switch. | `l4_pauses_at_3_percent_and_hard_stops_at_15_percent_of_the_opening_capital` | matches |
+| 79 | While latched, only emergency reductions are admitted; a durable Layer 5 episode in the journal latches the switch; an unreadable journal refuses. | `KillSwitch::admit_write` | `kill_switch_vectors`, `the_kill_switch_admits_only_emergency_reductions_while_latched` | matches |
+| 80 | The kill switch applies to every order, AI orders included. | `check_order` and the router's write latches refuse whatever the actor. | `a_latched_kill_switch_refuses_every_order_first`, `a_latched_kill_switch_refuses_every_write_before_the_gate` | matches |
+| 81 | A reset waits for running work, complete emergency writes, the journal and authorisation, in that order. | `KillSwitch::check_reset` | `kill_switch_vectors` | matches |
+| 82 | Activation cancels open orders and requests position flattening. | `brokers::emergency::activate_kill_switch`, `EmergencyDispatcher`, `L5_EMERGENCY_POLICY` (added): the switch latches first, then every account's resting orders are cancelled and positions flattened through the router's emergency path; a lost answer is never sent again. The Upstox adapter has no emergency read-back yet, so on Upstox the dispatch fails closed with the switch latched. | `kill_switch_activation_cancels_open_orders_and_requests_flattening`, `the_kill_switch_latches_even_when_its_dispatch_cannot_run`, `a_broker_without_an_authoritative_read_back_fails_closed`, `a_lost_emergency_answer_is_never_replayed`, `an_emergency_write_still_needs_the_account_acl` | deliberate difference (`emergency-intents-in-memory`) |
+
+## AI orders
+
+| # | Rule | Rust | Test | Status |
+|---|---|---|---|---|
+| 83 | AI is off by default. | None (in review in #648). | none | missing |
+| 84 | Every AI order runs the AI policy, the five layers and the gate, then the router; no step is skipped. | None (in review in #648). | none | missing |
+| 85 | AI's own daily loss limit is half the account's cap and can only be lowered; an unreadable P&L refuses. | None (in review in #648). | none | missing |
+| 86 | One lot per AI order by default, in whole lots, never above the account's per-order limit. | None (in review in #648). | none | missing |
+| 87 | At most 5 new AI orders per symbol per day, on listed instruments only (none by default), MIS only. | None (in review in #648). | none | missing |
+| 88 | Every Live AI order is a LIMIT in the band; MARKET is refused. | `brokers::live::check` refuses MARKET and SL-M on Live for every actor. | `live_market_orders_are_refused_before_anything_is_sent`, `market_orders_are_refused` (`brokers/src/live.rs`) | matches |
+| 89 | The intent source is `ai:codex` or `ai:studio`, signed into the gate. | The gate signs any intent source; the two values are not enforced (in review in #648). | none | missing |
+
+## Rust order path
+
+| # | Rule | Rust | Test | Status |
+|---|---|---|---|---|
+| 90 | On Live, MARKET and SL-M are refused for every instrument and actor; a LIMIT or SL needs a positive price within the band (L1's 5 %) of a positive last price; no last price refuses; nothing is converted. | `brokers::live::check`, `LiveBand::l1_default` | `default_is_l1s_band`, `limits_inside_the_band_pass_at_its_edges`, `no_price_or_reference_is_refused` (`brokers/src/live.rs`), `live_limits_need_a_last_price_and_the_band`, `a_live_modify_goes_as_a_banded_limit` | deliberate difference (`live-limit-band`) |
+| 91 | The write router runs: broker lock, read-only session, gate, Practice refused, the Live LIMIT-with-band rule, order rules and budget, exit cap, algo tag, rate cap, then the write. | `WriteRouter::place`, `modify`, `cancel` | the router tests in `brokers/tests/router.rs` | matches |
+| 92 | The shadow is observe-only and runs the Rust check on the same inputs as the Python's. | `core::safety::shadow::run` | `shadow_requests_answer_as_the_composite_vectors`, the four tests in `core/src/safety/shadow.rs` | matches |
+| 93 | A context expires 10 seconds after it is minted and is signed with HMAC-SHA256. | `gate::DEFAULT_TTL_SECONDS`, `SafetyContext::verify` | `boundary_vectors`, `mint_vectors`, `contexts_the_engine_minted_verify_here` | matches |
+| 94 | Payload values are signed as the engine writes them. | `gate::Value` takes no float. | `canonical_vectors` | deliberate difference (`gate-payload-values`) |
+| 95 | Reconciliation, its schedule, the reduce-only decision with its exit holds, and broker-session expiry. | None (in review in #648). | none | missing |
+
+## Rate limits
+
+| # | Rule | Rust | Test | Status |
+|---|---|---|---|---|
+| 96 | 10 orders a second per broker per exchange; place, modify and cancel share one budget; the eleventh is refused. | `core::safety::rate::OrderRateLimiter`; `WriteRouter` (`throttle`) on all three writes | `order_rate` (`safety_guards_vectors.rs`), `orders_are_capped_at_10_a_second_per_broker_per_exchange`, `the_eleventh_write_in_a_second_is_refused`, `a_full_second_then_refused` | matches |
+| 97 | A lower value applies; 0 or a value above 10 is used as 10. | `rate::cap_order_rate` | `the_cap_is_the_order_rate_row`, `the_order_cap_can_be_lowered_but_never_raised_or_switched_off` | matches |
+| 98 | NFO and CDS count as NSE, BFO and BCD as BSE, MCX on its own; a write with no exchange spends from both NSE and BSE. | `rate::order_venue`, `OrderRateLimiter::admit` | `order_rate`, `the_venues_and_the_unknown_exchange_rule` | matches |
+| 99 | The refusal is HTTP 429 `order_rule_blocked` with `Regulation · Not placed …` (or modified, cancelled). | The guard's code is `order_rate_exceeded`; the HTTP answer and its words are the engine's. | none | missing |
+| 100 | Practice place, modify and cancel use the same cap against their own budget. | None (Practice routes). | none | missing |
+| 101 | Smart orders: 2 a second per signed-in user, 20 a second per process. | None. | none | missing |
+
+## Sessions and credentials
+
+| # | Rule | Rust | Test | Status |
+|---|---|---|---|---|
+| 102 | A broker token and the gate secret are never printed. | `brokers::AccessToken` (redacted `Debug`, no `Display`), `gate::GateSecret` | `debug_never_shows_the_token` (`brokers/src/secret.rs`), `the_secret_never_prints` (`core/src/safety/gate/tests.rs`) | matches |
+
+Not rules of the Rust order path, so not counted: the Live unlock criteria
+(a process step: one expiry week of shadowed Practice orders), the audit
+log's events and directories (no Rust writes the audit chain yet; it moves
+with the engine's routes), the data request limits, and the market metadata
+note.

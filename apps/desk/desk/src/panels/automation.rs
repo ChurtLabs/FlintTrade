@@ -9,20 +9,23 @@
 //! and `GET /v1/scan-alerts`), with a button to the Automation window.
 //! Those two reads write nothing. Nothing here places, changes or cancels
 //! an order.
+//!
+//! Its screen is NSH's ([`crate::screen_host`]): a page of blocks
+//! ([`page`]) the panel works out from the alerts and what was read.
 
 use std::collections::BTreeMap;
 
+use flinttrade_screens::tracking::{
+    Action, Screen, Tone,
+    board::{Cell, Table},
+    page::{Look, Page},
+};
 use flinttrade_view::automation::Automation;
 use flinttrade_view::engine::{ScanAlertList, StrategyList};
 use flinttrade_view::words::automation as aw;
 use flinttrade_view::{theme::LinkColour, words::desk};
-use gpui_kit::component::{
-    ActiveTheme as _, IconName, Sizable as _,
-    button::Button,
-    dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState},
-    h_flex, v_flex,
-};
-use gpui_kit::{prelude::FluentBuilder as _, *};
+use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
+use gpui_kit::*;
 use serde_json::Value;
 
 use super::WidgetHandles;
@@ -30,7 +33,9 @@ use crate::{
     app::Desk,
     automation_view::{self, ScanAlert},
     engine::{EngineLink, POLL, client::LinkError},
+    page::{Builder, button, column},
     scan_view::ScanCache,
+    screen_host::{self, Mount, ScreenPanel},
 };
 
 /// What the engine runs, as last read: the link generation it was read
@@ -56,6 +61,7 @@ pub struct AutomationPanel {
     engine: Entity<EngineLink>,
     engine_read: Option<EngineRead>,
     engine_reading: Option<Task<()>>,
+    mount: Option<Mount>,
     focus: FocusHandle,
     _poll: Task<()>,
     _subs: Vec<Subscription>,
@@ -86,6 +92,7 @@ impl AutomationPanel {
             engine,
             engine_read: None,
             engine_reading: None,
+            mount: None,
             focus: cx.focus_handle(),
             _poll: poll,
             _subs: subs,
@@ -180,25 +187,12 @@ impl AutomationPanel {
     }
 }
 
-/// A section's heading with a count beside it.
-fn heading(title: &'static str, count: String, cx: &App) -> Div {
-    let theme = cx.theme();
-    h_flex()
-        .px_2()
-        .py_1()
-        .gap_2()
-        .items_center()
-        .bg(theme.secondary)
-        .text_xs()
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(div().flex_1().child(title.to_uppercase()))
-        .child(div().text_color(theme.muted_foreground).child(count))
-}
-
 impl EventEmitter<PanelEvent> for AutomationPanel {}
 impl Focusable for AutomationPanel {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.mount
+            .as_ref()
+            .map_or_else(|| self.focus.clone(), |m| m.focus_handle(cx))
     }
 }
 impl BasePanel for AutomationPanel {
@@ -225,129 +219,174 @@ impl Panel for AutomationPanel {
     }
 }
 
-impl Render for AutomationPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let theme = cx.theme().clone();
-        let alerts =
-            if self.alerts.is_empty() {
-                vec![
-                    div()
-                        .px_2()
-                        .py_1p5()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child(desk::NO_SCAN_ALERTS)
-                        .into_any_element(),
-                ]
-            } else {
-                self.alerts
-                    .iter()
-                    .map(|alert| {
-                        let mut names: Vec<String> = alert
-                            .matches
-                            .iter()
-                            .take(SHOWN_MATCHES)
-                            .map(|i| i.symbol())
-                            .collect();
-                        let more = alert.matches.len().saturating_sub(SHOWN_MATCHES);
-                        if more > 0 {
-                            names.push(format!("+{more}"));
-                        }
-                        v_flex()
-                            .px_2()
-                            .py_1()
-                            .gap_0p5()
-                            .border_b_1()
-                            .border_color(theme.border)
-                            .child(
-                                h_flex()
-                                    .gap_2()
-                                    .items_center()
-                                    .child(div().text_color(theme.warning).child(
-                                        gpui_kit::component::Icon::new(IconName::Bell).small(),
-                                    ))
-                                    .child(div().flex_1().text_sm().child(alert.name.clone()))
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(theme.muted_foreground)
-                                            .child(alert.matches.len().to_string()),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(theme.muted_foreground)
-                                    .child(names.join(", ")),
-                            )
-                            .into_any_element()
-                    })
-                    .collect()
-            };
-        let engine = self
-            .engine
-            .read(cx)
-            .reader()
-            .and_then(|reader| {
-                self.engine_read
-                    .as_ref()
-                    .filter(|r| r.generation == reader.generation)
+impl AutomationPanel {
+    /// What the engine runs, when read with the session there is now.
+    fn engine_summary(&self, cx: &App) -> Option<Vec<(&'static str, String)>> {
+        let reader = self.engine.read(cx).reader()?;
+        let read = self
+            .engine_read
+            .as_ref()
+            .filter(|r| r.generation == reader.generation)?;
+        Some(
+            Automation {
+                strategies: read.strategies.as_ref(),
+                alerts: read.alerts.as_ref(),
+                ..Automation::default()
+            }
+            .summary(),
+        )
+    }
+}
+
+/// The widget's page: the scan alerts, and what the engine runs when it
+/// was read.
+#[must_use]
+pub fn page(alerts: &[ScanAlert], engine: Option<&[(&'static str, String)]>) -> Page {
+    let mut b = Builder::widget();
+    b.heading(
+        "alerts",
+        &desk::SCAN_ALERTS.to_uppercase(),
+        Some(alerts.len().to_string()),
+    );
+    if alerts.is_empty() {
+        b.quiet("none", desk::NO_SCAN_ALERTS);
+    }
+    for alert in alerts {
+        let mut names: Vec<String> = alert
+            .matches
+            .iter()
+            .take(SHOWN_MATCHES)
+            .map(|i| i.symbol())
+            .collect();
+        let more = alert.matches.len().saturating_sub(SHOWN_MATCHES);
+        if more > 0 {
+            names.push(format!("+{more}"));
+        }
+        let id = format!("alert-{}", alert.id);
+        b.heading(&id, &alert.name, Some(alert.matches.len().to_string()))
+            .quiet(&format!("{id}-matches"), names.join(", "));
+    }
+    if let Some(summary) = engine {
+        b.rule("engine-rule")
+            .heading("engine", &aw::IN_ENGINE.to_uppercase(), None);
+        let rows = summary
+            .iter()
+            .map(|(label, value)| {
+                vec![Cell::plain(*label), Cell::toned(value.clone(), Tone::Muted)]
             })
-            .map(|read| {
-                let summary = Automation {
-                    strategies: read.strategies.as_ref(),
-                    alerts: read.alerts.as_ref(),
-                    ..Automation::default()
-                }
-                .summary();
-                let mut part = vec![heading(aw::IN_ENGINE, String::new(), cx).into_any_element()];
-                part.extend(summary.into_iter().map(|(label, value)| {
-                    h_flex()
-                        .px_2()
-                        .py_1()
-                        .gap_2()
-                        .border_b_1()
-                        .border_color(theme.border)
-                        .text_xs()
-                        .child(div().flex_1().child(label))
-                        .child(div().text_color(theme.muted_foreground).child(value))
-                        .into_any_element()
-                }));
-                part.push(
-                    h_flex()
-                        .px_2()
-                        .py_1p5()
-                        .child(
-                            Button::new("automation-open-window")
-                                .xsmall()
-                                .outline()
-                                .label(aw::OPEN)
-                                .on_click(|_, _, cx| {
-                                    Desk::global(cx).update(cx, |d, cx| d.open_automation(cx));
-                                }),
-                        )
-                        .into_any_element(),
-                );
-                part
-            });
-        v_flex()
-            .id("automation")
-            .size_full()
-            .overflow_y_scroll()
-            .child(heading(
-                desk::SCAN_ALERTS,
-                self.alerts.len().to_string(),
-                cx,
-            ))
-            .children(alerts)
-            .when_some(engine, |this, engine| this.children(engine))
-            .child(
-                div()
-                    .px_2()
-                    .py_1p5()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(desk::AUTOMATION_DETAIL),
-            )
+            .collect();
+        b.table(
+            "engine-rows",
+            Table {
+                columns: vec![column("", 140.0, true), column("", 90.0, false)],
+                rows,
+            },
+        )
+        .controls(
+            "engine-open",
+            vec![button(OPEN_WINDOW, aw::OPEN, Look::Outline, false)],
+        );
+    }
+    b.quiet("detail", desk::AUTOMATION_DETAIL);
+    b.finish()
+}
+
+/// The press that opens the Automation window.
+const OPEN_WINDOW: &str = "open-automation";
+
+impl ScreenPanel for AutomationPanel {
+    fn screen(&self, cx: &App) -> Screen {
+        let engine = self.engine_summary(cx);
+        Screen::Page(Box::new(page(&self.alerts, engine.as_deref())))
+    }
+
+    fn act(&mut self, action: Action, _: &mut Window, cx: &mut Context<'_, Self>) {
+        if let Action::Press { id } = action
+            && id == OPEN_WINDOW
+        {
+            Desk::global(cx).update(cx, |d, cx| d.open_automation(cx));
+        }
+    }
+}
+
+impl Render for AutomationPanel {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let mut mount = self.mount.take();
+        let appearance = self.h.appearance.clone();
+        let shown = screen_host::mounted(
+            self,
+            &mut mount,
+            &appearance,
+            desk::WIDGET_AUTOMATION,
+            window,
+            cx,
+        );
+        self.mount = mount;
+        shown
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flinttrade_desk_core::instrument::Instrument;
+    use flinttrade_screens::tracking::page::Part;
+
+    fn texts(page: &Page) -> Vec<String> {
+        page.blocks
+            .iter()
+            .filter_map(|b| match &b.part {
+                Part::Heading { text, .. } | Part::Text { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[::core::prelude::v1::test]
+    fn no_alerts_and_no_engine_say_so_and_offer_no_window() {
+        let shown = page(&[], None);
+        assert!(shown.dense);
+        let words = texts(&shown);
+        assert!(words.contains(&desk::NO_SCAN_ALERTS.to_owned()));
+        assert!(words.contains(&desk::AUTOMATION_DETAIL.to_owned()));
+        assert!(!shown.blocks.iter().any(|b| b.id == "engine-open"));
+    }
+
+    #[::core::prelude::v1::test]
+    fn an_alert_names_six_matches_and_counts_the_rest() {
+        let alert = ScanAlert {
+            id: 4,
+            name: "RSI strong".to_owned(),
+            matches: (0..8).map(|index| Instrument::Stock { index }).collect(),
+        };
+        let shown = page(std::slice::from_ref(&alert), None);
+        let matches = shown
+            .blocks
+            .iter()
+            .find(|b| b.id == "alert-4-matches")
+            .expect("the matches");
+        let Part::Text { text, .. } = &matches.part else {
+            panic!("a line");
+        };
+        assert_eq!(text.split(", ").count(), SHOWN_MATCHES + 1);
+        assert!(text.ends_with("+2"));
+    }
+
+    #[::core::prelude::v1::test]
+    fn what_the_engine_runs_comes_with_a_button_to_the_window() {
+        let summary = [(aw::IN_ENGINE, "2".to_owned())];
+        let shown = page(&[], Some(&summary));
+        let Some(Part::Controls { controls }) = shown
+            .blocks
+            .iter()
+            .find(|b| b.id == "engine-open")
+            .map(|b| &b.part)
+        else {
+            panic!("the button");
+        };
+        assert_eq!(
+            controls[0],
+            button(OPEN_WINDOW, aw::OPEN, Look::Outline, false)
+        );
     }
 }

@@ -2,8 +2,8 @@
 //! panel, and which of them are built yet.
 //!
 //! Every widget is a dock panel with a panel of its own: the Trading group
-//! (the chart, the option chain, the scalper, open interest, the straddle
-//! and depth), the Tracking group (positions, orders, watchlists, news and
+//! (the chart, the option chain, the scalper, open interest, the straddle,
+//! depth and the order ticket), the Tracking group (positions, orders, watchlists, news and
 //! the heatmap), the Utilities (the assistant's shell, the pomodoro timer,
 //! the calculator and the video list), the Control group (safety and
 //! automation) and the Tools (the basket, the payoff, the strategy builder
@@ -30,6 +30,8 @@ pub enum WidgetKind {
     Straddle,
     /// Market depth.
     Depth,
+    /// One order at a time, in the desk's mode; Live shows locked.
+    OrderTicket,
     /// Open positions.
     Positions,
     /// The day's orders.
@@ -89,6 +91,7 @@ impl WidgetGroup {
                 WidgetKind::OpenInterest,
                 WidgetKind::Straddle,
                 WidgetKind::Depth,
+                WidgetKind::OrderTicket,
             ],
         ),
         (
@@ -150,6 +153,7 @@ impl WidgetKind {
             Self::OpenInterest => desk::WIDGET_OPEN_INTEREST,
             Self::Straddle => desk::WIDGET_STRADDLE,
             Self::Depth => desk::WIDGET_DEPTH,
+            Self::OrderTicket => desk::WIDGET_ORDER_TICKET,
             Self::Positions => desk::WIDGET_POSITIONS,
             Self::Orders => desk::WIDGET_ORDERS,
             Self::Watchlists => desk::WIDGET_WATCHLISTS,
@@ -180,6 +184,7 @@ impl WidgetKind {
                 | Self::OpenInterest
                 | Self::Straddle
                 | Self::Depth
+                | Self::OrderTicket
                 | Self::Positions
                 | Self::Orders
                 | Self::Watchlists
@@ -227,6 +232,7 @@ impl WidgetKind {
             Self::OpenInterest => crate::panels::open_interest::NAME,
             Self::Straddle => crate::panels::straddle::NAME,
             Self::Depth => crate::panels::depth::NAME,
+            Self::OrderTicket => crate::panels::ticket::NAME,
             Self::Positions => crate::panels::positions::NAME,
             Self::Orders => crate::panels::orders::NAME,
             Self::Watchlists => crate::panels::watchlists::NAME,
@@ -260,7 +266,7 @@ mod tests {
     #[::core::prelude::v1::test]
     fn every_widget_is_in_exactly_one_group() {
         let listed = all();
-        assert_eq!(listed.len(), 21);
+        assert_eq!(listed.len(), 22);
         assert!(
             listed
                 .iter()
@@ -279,7 +285,7 @@ mod tests {
             groups,
             vec!["Trading", "Tracking", "Utilities", "Control", "Tools"]
         );
-        assert_eq!(WidgetGroup::ALL[0].1.len(), 6);
+        assert_eq!(WidgetGroup::ALL[0].1.len(), 7);
         assert_eq!(WidgetGroup::ALL[1].1.len(), 5);
         assert_eq!(WidgetGroup::ALL[2].1.len(), 4);
         assert_eq!(WidgetGroup::ALL[3].1.len(), 2);

@@ -8,35 +8,39 @@
 //! refuses. Nothing else here places an order. The basket is built on the
 //! test market's expiries, and the widget does not read the live prices
 //! yet, so it shows its empty state outside the tests and sends nothing
-//! from the shipped desk.
+//! from the shipped desk. Its screen is NSH's ([`crate::screen_host`]):
+//! a leg is kept by its id, and every press comes back here.
 
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::Side;
 use flinttrade_core::options::payoff::LegKind;
-use flinttrade_ui::{chart::decimal, widgets::numbers_family};
+use flinttrade_screens::tracking::{
+    Action, Dial, Figure, LegEdit, Notice, Screen, Stepper, Tone,
+    basket::{Basket as BasketScreen, LegNames, LegRow},
+};
 use flinttrade_view::{
     en_in,
     theme::LinkColour,
     words::{desk, glossary, option_kind},
 };
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _,
-    button::{Button, ButtonVariants as _},
+    WindowExt as _,
     dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState},
-    h_flex,
     notification::Notification,
-    v_flex,
 };
-use gpui_kit::{prelude::FluentBuilder as _, *};
+use gpui_kit::*;
 use serde_json::Value;
 
 use super::WidgetHandles;
 use crate::basket::{Basket, BasketLeg};
 use crate::chain_view;
-use crate::notices::{self, Event, Tone};
+use crate::feed::Feed;
+use crate::notices::{self, Event, Tone as NoticeTone};
 use crate::order_gate;
 use crate::payoff_view;
+use crate::screen_host::{self, Mount, ScreenPanel};
 use crate::widgets::WidgetKind;
+use flinttrade_desk_core::candles::decimal;
 use flinttrade_store::notices::Category;
 
 /// The name the layout knows this panel by.
@@ -82,6 +86,7 @@ pub fn net_premium(basket: &Basket, price: impl Fn(&BasketLeg) -> f64) -> Decima
 /// The basket panel.
 pub struct BasketPanel {
     h: WidgetHandles,
+    mount: Option<Mount>,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
 }
@@ -94,6 +99,7 @@ impl BasketPanel {
         let on_look = cx.observe(&h.appearance, |_, _, cx| cx.notify());
         Self {
             h: h.clone(),
+            mount: None,
             focus: cx.focus_handle(),
             _subs: vec![
                 on_tick,
@@ -142,7 +148,7 @@ impl BasketPanel {
                 notices::announce(
                     &Event::new(
                         Category::Orders,
-                        Tone::Error,
+                        NoticeTone::Error,
                         desk::ORDER_NOT_PLACED,
                         refusal.words(),
                     )
@@ -179,147 +185,138 @@ impl BasketPanel {
             );
         }
     }
+}
 
-    fn row(&self, i: usize, leg: BasketLeg, cx: &mut Context<'_, Self>) -> Div {
-        let theme = cx.theme().clone();
-        let colours = self.h.appearance.read(cx).chart_colours();
-        let numbers = numbers_family(cx);
-        let Some(feed) = self.h.market.read(cx).feed.as_ref() else {
-            return h_flex();
-        };
-        let price = payoff_view::entry_price(feed, &leg);
-        let tradable = leg.kind == LegKind::Future || leg.expiry == feed.expiry;
-        let lots = self.h.basket.read(cx).basket.order_lots(&leg);
-        let id = leg.id;
-        let small = |name: &'static str, label: String| {
-            Button::new((name, i)).xsmall().ghost().label(label)
-        };
-        h_flex()
-            .px_2()
-            .py_0p5()
-            .gap_1()
-            .items_center()
-            .text_sm()
-            .child(
-                Button::new(("basket-side", i))
-                    .xsmall()
-                    .w(px(44.))
-                    .when(leg.side == Side::Buy, |b| b.primary())
-                    .when(leg.side == Side::Sell, |b| b.danger())
-                    .label(side_text(leg.side))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.edit(cx, |b| b.flip_side(id));
-                    })),
-            )
-            .child(
-                Button::new(("basket-kind", i))
-                    .xsmall()
-                    .outline()
-                    .w(px(44.))
-                    .label(kind_text(leg.kind))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.edit(cx, |b| b.next_kind(id));
-                    })),
-            )
-            .child(h_flex().w(px(124.)).flex_none().items_center().when(
-                leg.kind != LegKind::Future,
-                |d| {
-                    d.child(
-                        small("basket-strike-down", "−".into()).on_click(cx.listener(
-                            move |this, _: &ClickEvent, _, cx| {
-                                this.edit(cx, |b| b.step_strike(id, -1));
-                            },
-                        )),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_center()
-                            .font_family(numbers.clone())
-                            .child(en_in::number(Decimal::from(leg.strike), 0)),
-                    )
-                    .child(small("basket-strike-up", "+".into()).on_click(cx.listener(
-                        move |this, _: &ClickEvent, _, cx| {
-                            this.edit(cx, |b| b.step_strike(id, 1));
-                        },
-                    )))
+/// The basket's screen on `feed`, under the Practice banner `banner` when
+/// there is one; its notice when it holds no legs.
+#[must_use]
+pub fn screen(basket: &Basket, feed: &Feed, banner: Option<&str>) -> Screen {
+    let banner = banner.map(str::to_owned);
+    if basket.is_empty() {
+        return Screen::Notice(Notice {
+            banner,
+            heading: desk::EMPTY_BASKET.to_owned(),
+            detail: desk::EMPTY_BASKET_DETAIL.to_owned(),
+            foot: Some(desk::BASKET_DETAIL.to_owned()),
+        });
+    }
+    let premium = net_premium(basket, |l| payoff_view::entry_price(feed, l));
+    let premium_word = if premium.is_sign_negative() {
+        desk::DEBIT
+    } else {
+        desk::CREDIT
+    };
+    let legs = basket
+        .legs()
+        .iter()
+        .map(|leg| {
+            let option = leg.kind != LegKind::Future;
+            let tradable = !option || leg.expiry == feed.expiry;
+            let buy = leg.side == Side::Buy;
+            LegRow {
+                id: leg.id,
+                side: side_text(leg.side).to_owned(),
+                buy,
+                kind: kind_text(leg.kind).to_owned(),
+                strike: option.then(|| en_in::number(Decimal::from(leg.strike), 0)),
+                expiry: option.then(|| chain_view::expiry_text(leg.expiry)),
+                later: (!tradable).then(|| desk::LATER_EXPIRY_NOTE.to_owned()),
+                lots: en_in::number(Decimal::from(basket.order_lots(leg)), 0),
+                fewer: leg.lots > order_gate::MIN_LOTS,
+                price: en_in::number(decimal(payoff_view::entry_price(feed, leg)), 2),
+                tone: match (tradable, buy) {
+                    (false, _) => Tone::Muted,
+                    (true, true) => Tone::Up,
+                    (true, false) => Tone::Down,
                 },
-            ))
-            .child(
-                div()
-                    .w(px(96.))
-                    .flex_none()
-                    .when(leg.kind != LegKind::Future, |d| {
-                        d.child(
-                            Button::new(("basket-expiry", i))
-                                .xsmall()
-                                .ghost()
-                                .label(chain_view::expiry_text(leg.expiry))
-                                .when(!tradable, |b| b.tooltip(desk::LATER_EXPIRY_NOTE))
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    this.next_expiry(id, cx);
-                                })),
-                        )
-                    }),
-            )
-            .child(
-                h_flex()
-                    .w(px(96.))
-                    .flex_none()
-                    .items_center()
-                    .child(
-                        small("basket-lots-down", "−".into())
-                            .disabled(leg.lots <= order_gate::MIN_LOTS)
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.edit(cx, |b| b.add_lots(id, -1));
-                            })),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_center()
-                            .font_family(numbers.clone())
-                            .child(en_in::number(Decimal::from(lots), 0)),
-                    )
-                    .child(small("basket-lots-up", "+".into()).on_click(cx.listener(
-                        move |this, _: &ClickEvent, _, cx| {
-                            this.edit(cx, |b| b.add_lots(id, 1));
-                        },
-                    ))),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(72.))
-                    .text_right()
-                    .font_family(numbers)
-                    .when(!tradable, |d| d.text_color(theme.muted_foreground))
-                    .when(tradable, |d| {
-                        d.text_color(if leg.side == Side::Buy {
-                            colours.up
-                        } else {
-                            colours.down
-                        })
-                    })
-                    .child(en_in::number(decimal(price), 2)),
-            )
-            .child(
-                Button::new(("basket-remove", i))
-                    .xsmall()
-                    .ghost()
-                    .label("×")
-                    .tooltip(desk::REMOVE_LEG)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.edit(cx, |b| b.remove(id));
-                    })),
-            )
+                names: LegNames {
+                    strike: (
+                        format!("{} \u{2212}", glossary::STRIKE),
+                        format!("{} +", glossary::STRIKE),
+                    ),
+                    lots: (
+                        format!("{} \u{2212}", glossary::LOTS),
+                        format!("{} +", glossary::LOTS),
+                    ),
+                    remove: desk::REMOVE_LEG.to_owned(),
+                },
+            }
+        })
+        .collect();
+    Screen::Basket(Box::new(BasketScreen {
+        banner,
+        columns: [
+            desk::SIDE,
+            desk::INSTRUMENT,
+            glossary::STRIKE,
+            glossary::EXPIRY,
+            glossary::LOTS,
+            desk::AT_MARKET,
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+        legs,
+        multiplier: Stepper {
+            dial: Dial::Multiplier,
+            label: desk::MULTIPLIER.to_owned(),
+            value: format!("×{}", basket.multiplier()),
+            down: basket.multiplier() > 1,
+            up: basket.multiplier() < crate::basket::MAX_MULTIPLIER,
+            names: None,
+        },
+        premium: Figure::new(
+            desk::NET_PREMIUM,
+            format!("{premium_word} {}", en_in::rupees(premium.abs(), 2)),
+        ),
+        clear: desk::CLEAR_BASKET.to_owned(),
+        place: format!("{} ({})", desk::PLACE_BASKET, basket.legs().len()),
+        foot: desk::BASKET_DETAIL.to_owned(),
+    }))
+}
+
+impl ScreenPanel for BasketPanel {
+    fn screen(&self, cx: &App) -> Screen {
+        let Some(feed) = self.h.market.read(cx).feed.as_ref() else {
+            return super::payoff::no_market_data();
+        };
+        let banner = self
+            .h
+            .practice
+            .read(cx)
+            .in_practice()
+            .then_some(flinttrade_view::words::practice::BANNER);
+        screen(&self.h.basket.read(cx).basket, feed, banner)
+    }
+
+    fn act(&mut self, action: Action, window: &mut Window, cx: &mut Context<'_, Self>) {
+        match action {
+            Action::EditLeg { id, edit } => match edit {
+                LegEdit::FlipSide => self.edit(cx, |b| b.flip_side(id)),
+                LegEdit::NextKind => self.edit(cx, |b| b.next_kind(id)),
+                LegEdit::Strike { by } => {
+                    self.edit(cx, |b| b.step_strike(id, i64::from(by.signum())))
+                }
+                LegEdit::NextExpiry => self.next_expiry(id, cx),
+                LegEdit::Lots { by } => self.edit(cx, |b| b.add_lots(id, i64::from(by.signum()))),
+                LegEdit::Remove => self.edit(cx, |b| b.remove(id)),
+            },
+            Action::Nudge {
+                dial: Dial::Multiplier,
+                by,
+            } => self.edit(cx, |b| b.add_multiplier(i64::from(by.signum()))),
+            Action::ClearBasket => self.edit(cx, Basket::clear),
+            Action::PlaceBasket => self.place(window, cx),
+            _ => {}
+        }
     }
 }
 
 impl EventEmitter<PanelEvent> for BasketPanel {}
 impl Focusable for BasketPanel {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.mount
+            .as_ref()
+            .map_or_else(|| self.focus.clone(), |m| m.focus_handle(cx))
     }
 }
 impl BasePanel for BasketPanel {
@@ -345,174 +342,19 @@ impl Panel for BasketPanel {
         Some(desk::WIDGET_BASKET.into())
     }
 }
-impl BasketPanel {
-    fn render_market(&mut self, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let theme = cx.theme().clone();
-        let basket = self.h.basket.read(cx).basket.clone();
-        if basket.is_empty() {
-            return v_flex()
-                .size_full()
-                .child(super::empty_state(
-                    desk::EMPTY_BASKET,
-                    desk::EMPTY_BASKET_DETAIL,
-                    cx,
-                ))
-                .child(super::foot_note(desk::BASKET_DETAIL, cx))
-                .into_any_element();
-        }
-        let Some(premium) = self
-            .h
-            .market
-            .read(cx)
-            .feed
-            .as_ref()
-            .map(|feed| net_premium(&basket, |l| payoff_view::entry_price(feed, l)))
-        else {
-            return super::empty_state(desk::NO_MARKET_DATA, desk::NO_MARKET_DATA_DETAIL, cx)
-                .into_any_element();
-        };
-        let header = h_flex()
-            .px_2()
-            .py_1()
-            .gap_1()
-            .text_xs()
-            .text_color(theme.muted_foreground)
-            .border_b_1()
-            .border_color(theme.border)
-            .child(div().w(px(44.)).flex_none().child(desk::SIDE))
-            .child(div().w(px(44.)).flex_none().child(desk::INSTRUMENT))
-            .child(
-                div()
-                    .w(px(124.))
-                    .flex_none()
-                    .text_center()
-                    .child(glossary::STRIKE),
-            )
-            .child(div().w(px(96.)).flex_none().child(glossary::EXPIRY))
-            .child(
-                div()
-                    .w(px(96.))
-                    .flex_none()
-                    .text_center()
-                    .child(glossary::LOTS),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(72.))
-                    .text_right()
-                    .child(desk::AT_MARKET),
-            )
-            .child(div().w(px(28.)).flex_none());
-        let mut rows = v_flex().min_w(px(560.)).child(header);
-        for (i, leg) in basket.legs().iter().enumerate() {
-            rows = rows.child(self.row(i, *leg, cx));
-        }
-        let premium_word = if premium.is_sign_negative() {
-            desk::DEBIT
-        } else {
-            desk::CREDIT
-        };
-        let footer = h_flex()
-            .flex_none()
-            .flex_wrap()
-            .px_2()
-            .py_1()
-            .gap_3()
-            .items_center()
-            .border_t_1()
-            .border_color(theme.border)
-            .child(
-                h_flex()
-                    .gap_1()
-                    .items_center()
-                    .text_xs()
-                    .child(desk::MULTIPLIER)
-                    .child(
-                        Button::new("basket-multiplier-down")
-                            .xsmall()
-                            .ghost()
-                            .label("−")
-                            .disabled(basket.multiplier() <= 1)
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.edit(cx, |b| b.add_multiplier(-1));
-                            })),
-                    )
-                    .child(
-                        div()
-                            .font_family(numbers_family(cx))
-                            .child(format!("×{}", basket.multiplier())),
-                    )
-                    .child(
-                        Button::new("basket-multiplier-up")
-                            .xsmall()
-                            .ghost()
-                            .label("+")
-                            .disabled(basket.multiplier() >= crate::basket::MAX_MULTIPLIER)
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.edit(cx, |b| b.add_multiplier(1));
-                            })),
-                    ),
-            )
-            .child(super::figure(
-                desk::NET_PREMIUM,
-                format!("{premium_word} {}", en_in::rupees(premium.abs(), 2)),
-                None,
-                cx,
-            ))
-            .child(div().flex_1())
-            .child(
-                Button::new("basket-clear")
-                    .small()
-                    .ghost()
-                    .label(desk::CLEAR_BASKET)
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.edit(cx, Basket::clear);
-                    })),
-            )
-            .child(
-                Button::new("basket-place")
-                    .small()
-                    .primary()
-                    .label(format!("{} ({})", desk::PLACE_BASKET, basket.legs().len()))
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.place(window, cx);
-                    })),
-            );
-        v_flex()
-            .size_full()
-            .child(
-                div()
-                    .id("basket-legs")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_scroll()
-                    .child(rows),
-            )
-            .child(footer)
-            .child(super::foot_note(desk::BASKET_DETAIL, cx))
-            .into_any_element()
-    }
-}
-
 impl Render for BasketPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        if self.h.market.read(cx).feed.is_none() {
-            return super::empty_state(desk::NO_MARKET_DATA, desk::NO_MARKET_DATA_DETAIL, cx)
-                .into_any_element();
-        }
-        let practice = self.h.practice.read(cx).in_practice();
-        if practice {
-            return v_flex()
-                .size_full()
-                .child(crate::practice_view::banner(
-                    flinttrade_view::words::practice::BANNER,
-                    cx,
-                ))
-                .child(div().flex_1().min_h_0().child(self.render_market(cx)))
-                .into_any_element();
-        }
-        self.render_market(cx).into_any_element()
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let mut mount = self.mount.take();
+        let shown = screen_host::mounted(
+            self,
+            &mut mount,
+            &self.h.appearance,
+            desk::WIDGET_BASKET,
+            window,
+            cx,
+        );
+        self.mount = mount;
+        shown
     }
 }
 
@@ -534,6 +376,66 @@ mod tests {
             ),
             lots: 1,
         }
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_screen_keys_legs_by_id_and_says_what_is_not_tradable_yet() {
+        let feed = Feed::test_market(
+            5,
+            Date::from_calendar_date(2026, Month::December, 14).expect("date"),
+        );
+        let practice = flinttrade_view::words::practice::BANNER;
+        let Screen::Notice(empty) = screen(&Basket::default(), &feed, Some(practice)) else {
+            panic!("an empty basket shows its notice");
+        };
+        assert_eq!(empty.banner.as_deref(), Some(practice));
+        assert_eq!(empty.heading, desk::EMPTY_BASKET);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let atm = feed.atm_strike.round() as u32;
+        let later = feed.expiries()[1];
+        let mut b = Basket::default();
+        let near = b
+            .add(NewLeg {
+                expiry: feed.expiry,
+                ..leg(Side::Sell, LegKind::Call, atm)
+            })
+            .expect("room");
+        let far = b
+            .add(NewLeg {
+                expiry: later,
+                ..leg(Side::Buy, LegKind::Put, atm)
+            })
+            .expect("room");
+        let Screen::Basket(shown) = screen(&b, &feed, None) else {
+            panic!("a basket with legs");
+        };
+        assert_eq!(shown.banner, None);
+        assert_eq!(
+            shown.legs.iter().map(|l| l.id).collect::<Vec<_>>(),
+            [near, far]
+        );
+        let (n, f) = (&shown.legs[0], &shown.legs[1]);
+        assert_eq!(
+            (n.side.as_str(), n.buy, n.tone),
+            (desk::SELL, false, Tone::Down)
+        );
+        assert_eq!(n.later, None);
+        assert_eq!(f.later.as_deref(), Some(desk::LATER_EXPIRY_NOTE));
+        assert_eq!(f.tone, Tone::Muted);
+        assert!(!n.fewer, "one lot is the least");
+        assert_eq!(
+            n.price,
+            en_in::number(decimal(payoff_view::entry_price(&feed, &b.legs()[0])), 2)
+        );
+        let premium = net_premium(&b, |l| payoff_view::entry_price(&feed, l));
+        assert!(
+            shown
+                .premium
+                .value
+                .ends_with(&en_in::rupees(premium.abs(), 2))
+        );
+        assert_eq!(shown.place, format!("{} (2)", desk::PLACE_BASKET));
+        assert!(!shown.multiplier.down && shown.multiplier.up);
     }
 
     #[::core::prelude::v1::test]

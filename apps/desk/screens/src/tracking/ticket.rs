@@ -1,0 +1,771 @@
+//! The order ticket: one order at a time, in the mode the desk is in.
+//!
+//! The host sends the whole ticket, already worded and checked, as a
+//! [`TicketForm`] in [`super::Screen::Ticket`], each time the form, the
+//! mode or a price changes. The screen posts what the user does as a
+//! [`TicketAction`] in [`super::Action::Ticket`]: a pick, the side, the
+//! lots, the Live limit, leaving a field, and Send. The host decides what
+//! each does; the screen places nothing. Send goes to the host's one order
+//! function, which decides by the order gate.
+//!
+//! The mode is shown, never chosen here. In the Live layout the screen
+//! shows Live locked with its reason, offers a LIMIT only, and its Send
+//! button is disabled: the screen posts no Send in Live, whatever the host
+//! sent, and the host sends nothing in Live either.
+//!
+//! The fields are built once, while the screen stays a ticket, and bound
+//! to what the host sent last, so a field keeps the focus and the caret
+//! while the host answers each key.
+
+use nsh_base::{button, theme};
+use nsh_core::element::input;
+use nsh_core::prelude::*;
+use serde::{Deserialize, Serialize};
+
+use super::{Action, Tone, ink, post};
+
+/// How the ticket is laid out: the desk's mode.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Layout {
+    /// No mode is in effect: laid out as Practice.
+    #[default]
+    NoMode,
+    /// Practice.
+    Practice,
+    /// Live: locked. A limit within the band, and no Send.
+    Live,
+}
+
+/// Buy or sell.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SideChoice {
+    /// Buy.
+    #[default]
+    Buy,
+    /// Sell.
+    Sell,
+}
+
+/// The colour of the last order's heading.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OutcomeTone {
+    /// Refused: nothing was placed.
+    Refused,
+    /// Filled.
+    Filled,
+    /// Sent, resting or not known.
+    #[default]
+    Open,
+}
+
+/// An instrument the ticket offers to switch to.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Choice {
+    /// Its label: `FUT`, `ATM CE`.
+    pub label: String,
+    /// Whether the ticket shows it.
+    pub chosen: bool,
+}
+
+/// The ticket's last order.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Outcome {
+    /// The journal's heading: Refused, Sent, Filled, Resting, Not known.
+    pub heading: String,
+    /// What the order was and when.
+    pub what: String,
+    /// The gate's refusal or the engine's answer.
+    pub detail: String,
+    /// The heading's colour.
+    pub tone: OutcomeTone,
+}
+
+/// What the screen draws, worded by the host.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TicketForm {
+    /// The layout.
+    pub layout: Layout,
+    /// The mode line's label.
+    pub mode_label: String,
+    /// The desk's mode: `Practice`, `No mode`.
+    pub mode: String,
+    /// Where the mode changes.
+    pub mode_note: String,
+    /// The Live lock's label: `Live locked`.
+    pub live_lock: String,
+    /// Why Live is locked.
+    pub live_lock_reason: String,
+    /// The instrument: `NIFTY 26,000 CE`.
+    pub instrument: String,
+    /// The contract and its lot.
+    pub contract: String,
+    /// The instruments to switch to.
+    pub choices: Vec<Choice>,
+    /// The side's label.
+    pub side_label: String,
+    /// The Buy choice's word.
+    pub buy: String,
+    /// The Sell choice's word.
+    pub sell: String,
+    /// The side chosen.
+    pub side: SideChoice,
+    /// The product's label.
+    pub product_label: String,
+    /// The product: `MIS · Intraday`.
+    pub product: String,
+    /// The order type's label.
+    pub order_type_label: String,
+    /// The order types this layout offers: `LIMIT`.
+    pub order_types: Vec<String>,
+    /// The order type it uses.
+    pub order_type: String,
+    /// The lots' label.
+    pub lots_label: String,
+    /// The lots field's text.
+    pub lots: String,
+    /// The lots and units.
+    pub units: String,
+    /// Why the lots were held, when they were.
+    pub lots_note: Option<String>,
+    /// What the lot buttons say to screen readers.
+    pub fewer_lots: String,
+    /// What the lot buttons say to screen readers.
+    pub more_lots: String,
+    /// The price's label.
+    pub price_label: String,
+    /// The price field's text.
+    pub price: String,
+    /// Whether the price can be typed.
+    pub price_editable: bool,
+    /// How the price is set.
+    pub price_note: String,
+    /// The live price's label.
+    pub live_price_label: String,
+    /// The live price, or why there is none.
+    pub live_price: String,
+    /// The band's label.
+    pub band_label: String,
+    /// The Live layout's band, when known.
+    pub band: Option<String>,
+    /// The value's label.
+    pub value_label: String,
+    /// The estimated value.
+    pub value: String,
+    /// What stops the order as entered.
+    pub problems: Vec<String>,
+    /// The gate line's label.
+    pub gate_label: String,
+    /// The gate's verdict now, or the Live lock's reason.
+    pub gate: String,
+    /// Whether the gate would send it now.
+    pub gate_ready: bool,
+    /// The button's label.
+    pub send: String,
+    /// Whether the button can be pressed.
+    pub send_enabled: bool,
+    /// The last order's label.
+    pub last_label: String,
+    /// The last order, once there is one.
+    pub outcome: Option<Outcome>,
+}
+
+impl TicketForm {
+    /// Whether Send may be posted: never in the Live layout, and only when
+    /// the host enabled it.
+    #[must_use]
+    pub fn may_send(&self) -> bool {
+        self.layout != Layout::Live && self.send_enabled
+    }
+}
+
+/// What the user did on the ticket, for the host.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum TicketAction {
+    /// Picked the instrument at `index` of [`TicketForm::choices`].
+    Pick {
+        /// Its place in the list.
+        index: usize,
+    },
+    /// Chose the side.
+    Side {
+        /// Buy or sell.
+        side: SideChoice,
+    },
+    /// Typed in the lots field.
+    Lots {
+        /// The field's text.
+        text: String,
+    },
+    /// Pressed a lot button: one more (1) or fewer (-1).
+    StepLots {
+        /// How many lots.
+        by: i32,
+    },
+    /// Typed in the Live limit field.
+    Price {
+        /// The field's text.
+        text: String,
+    },
+    /// Left a field, or pressed return in it.
+    Settle,
+    /// Pressed Send.
+    Send,
+}
+
+/// Posts `action` from the ticket `key`.
+fn act(key: &str, action: TicketAction) {
+    post(key, Action::Ticket { ticket: action });
+}
+
+fn up() -> AdaptiveColor {
+    ink(Tone::Up)
+}
+
+fn down() -> AdaptiveColor {
+    ink(Tone::Down)
+}
+
+/// A muted label over a value.
+fn label(text_of: impl Fn() -> String + 'static) -> Text {
+    text(text_of)
+        .text_xs()
+        .text_color(move || theme().muted_foreground)
+}
+
+/// One labelled line: the label on the left, the value on the right.
+fn line(label_of: impl Fn() -> String + 'static, value_of: impl Fn() -> String + 'static) -> View {
+    view()
+        .flex_row()
+        .items_baseline()
+        .gap_2()
+        .child(label(label_of).w(px(96.0)).flex_none())
+        .child(
+            text(value_of)
+                .flex_1()
+                .text_sm()
+                .tabular_nums()
+                .text_color(move || theme().foreground),
+        )
+}
+
+/// A chip that is chosen or not; pressing it posts `action`.
+fn chip(
+    key: String,
+    id: &str,
+    label_of: impl Fn() -> String + 'static,
+    chosen: impl Fn() -> bool + Clone + 'static,
+    ink: fn() -> AdaptiveColor,
+    action: TicketAction,
+) -> impl IntoElement {
+    let ground = chosen.clone();
+    let colour = chosen.clone();
+    button()
+        .test_id(id)
+        .selected(chosen)
+        .rounded_sm()
+        .px_2()
+        .py_1()
+        .border_1()
+        .border_color(move || if ground() { ink() } else { theme().border })
+        .bg(move || {
+            if colour() {
+                ink().opacity(0.15)
+            } else {
+                theme().background
+            }
+        })
+        .on_press(move || act(&key, action.clone()))
+        .child(
+            text(label_of)
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(move || theme().foreground),
+        )
+}
+
+/// The ticket `form` holds, for the widget `key`.
+#[allow(clippy::too_many_lines)]
+pub(super) fn draw(key: String, form: Memo<TicketForm>) -> AnyElement {
+    let shown = form;
+    let get = move |f: fn(&TicketForm) -> String| move || shown.with(f);
+    let live = move || shown.with(|t| t.layout == Layout::Live);
+
+    // The mode, as the desk has it, and the Live lock with its reason.
+    let mode = view()
+        .gap_1()
+        .child(line(get(|t| t.mode_label.clone()), get(|t| t.mode.clone())).test_id("ticket-mode"))
+        .child(
+            text(get(|t| t.mode_note.clone()))
+                .text_xs()
+                .text_color(move || theme().muted_foreground),
+        )
+        .child(
+            view()
+                .test_id("ticket-live-lock")
+                .flex_row()
+                .gap_2()
+                .items_baseline()
+                .rounded_sm()
+                .px_2()
+                .py_1()
+                .border_1()
+                .border_color(move || {
+                    if live() {
+                        theme().destructive
+                    } else {
+                        theme().border
+                    }
+                })
+                .child(
+                    text(get(|t| t.live_lock.clone()))
+                        .flex_none()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(move || theme().destructive),
+                )
+                .child(
+                    text(get(|t| t.live_lock_reason.clone()))
+                        .flex_1()
+                        .text_xs()
+                        .text_color(move || theme().muted_foreground),
+                ),
+        );
+
+    // The instrument and the ones to switch to.
+    let picks = {
+        let key = key.clone();
+        dynamic(move || {
+            let choices = shown.with(|t| t.choices.clone());
+            view()
+                .flex_row()
+                .flex_wrap()
+                .gap_1()
+                .children(choices.into_iter().enumerate().map(|(index, c)| {
+                    let chosen = c.chosen;
+                    chip(
+                        key.clone(),
+                        &format!("ticket-pick-{index}"),
+                        move || c.label.clone(),
+                        move || chosen,
+                        || theme().primary,
+                        TicketAction::Pick { index },
+                    )
+                    .into_element()
+                }))
+        })
+    };
+    let instrument = view()
+        .gap_1()
+        .child(
+            text(get(|t| t.instrument.clone()))
+                .text_base()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(move || theme().foreground),
+        )
+        .child(
+            text(get(|t| t.contract.clone()))
+                .text_xs()
+                .tabular_nums()
+                .text_color(move || theme().muted_foreground),
+        )
+        .child(picks);
+
+    // Buy or sell.
+    let side = view()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .child(label(get(|t| t.side_label.clone())).w(px(96.0)).flex_none())
+        .child(chip(
+            key.clone(),
+            "ticket-buy",
+            get(|t| t.buy.clone()),
+            move || shown.with(|t| t.side == SideChoice::Buy),
+            up,
+            TicketAction::Side {
+                side: SideChoice::Buy,
+            },
+        ))
+        .child(chip(
+            key.clone(),
+            "ticket-sell",
+            get(|t| t.sell.clone()),
+            move || shown.with(|t| t.side == SideChoice::Sell),
+            down,
+            TicketAction::Side {
+                side: SideChoice::Sell,
+            },
+        ));
+
+    // The product and the order types this layout offers.
+    let product = line(get(|t| t.product_label.clone()), get(|t| t.product.clone()))
+        .test_id("ticket-product");
+    let order_type = view()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .child(
+            label(get(|t| t.order_type_label.clone()))
+                .w(px(96.0))
+                .flex_none(),
+        )
+        .child(dynamic(move || {
+            let (types, chosen) = shown.with(|t| (t.order_types.clone(), t.order_type.clone()));
+            view()
+                .flex_row()
+                .gap_1()
+                .test_id("ticket-order-types")
+                .children(types.into_iter().map(|kind| {
+                    let on = kind == chosen;
+                    view()
+                        .rounded_sm()
+                        .px_2()
+                        .py_1()
+                        .border_1()
+                        .border_color(move || if on { theme().primary } else { theme().border })
+                        .child(
+                            text(kind)
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(move || theme().foreground),
+                        )
+                        .into_element()
+                }))
+        }));
+
+    // The lots: a field between one fewer and one more.
+    let step = |id: &'static str, glyph: &'static str, by: i32, name: fn(&TicketForm) -> String| {
+        let key = key.clone();
+        button()
+            .test_id(id)
+            .accessibility_label(move || Some(SharedString::from(shown.with(name))))
+            .rounded_sm()
+            .w(px(28.0))
+            .h(px(28.0))
+            .items_center()
+            .justify_center()
+            .border_1()
+            .border_color(move || theme().border)
+            .on_press(move || act(&key, TicketAction::StepLots { by }))
+            .child(text(glyph).text_color(move || theme().foreground))
+    };
+    let lots = view()
+        .gap_1()
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(label(get(|t| t.lots_label.clone())).w(px(96.0)).flex_none())
+                .child(step("ticket-fewer", "\u{2212}", -1, |t| {
+                    t.fewer_lots.clone()
+                }))
+                .child(
+                    input()
+                        .test_id("ticket-lots")
+                        .value(get(|t| t.lots.clone()))
+                        .keyboard_type(KeyboardType::Number)
+                        .on_change({
+                            let key = key.clone();
+                            move |text: &str| {
+                                act(
+                                    &key,
+                                    TicketAction::Lots {
+                                        text: text.to_owned(),
+                                    },
+                                );
+                            }
+                        })
+                        .on_submit({
+                            let key = key.clone();
+                            move |_: &str| act(&key, TicketAction::Settle)
+                        })
+                        .on_blur({
+                            let key = key.clone();
+                            move || act(&key, TicketAction::Settle)
+                        })
+                        .w(px(72.0))
+                        .h(px(28.0))
+                        .px_2()
+                        .rounded_sm()
+                        .border_1()
+                        .border_color(move || theme().input)
+                        .text_sm()
+                        .text_right()
+                        .tabular_nums()
+                        .text_color(move || theme().foreground),
+                )
+                .child(step("ticket-more", "+", 1, |t| t.more_lots.clone()))
+                .child(
+                    text(get(|t| t.units.clone()))
+                        .flex_1()
+                        .text_sm()
+                        .tabular_nums()
+                        .text_color(move || theme().muted_foreground),
+                ),
+        )
+        .child(dynamic(move || {
+            shown.with(|t| t.lots_note.clone()).map(|note| {
+                text(note)
+                    .text_xs()
+                    .text_color(move || theme().muted_foreground)
+            })
+        }));
+
+    // The price: the live price in Practice, a typed limit in Live.
+    let price = view()
+        .gap_1()
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(
+                    label(get(|t| t.price_label.clone()))
+                        .w(px(96.0))
+                        .flex_none(),
+                )
+                .child(
+                    input()
+                        .test_id("ticket-price")
+                        .value(get(|t| t.price.clone()))
+                        .readonly(move || shown.with(|t| !t.price_editable))
+                        .keyboard_type(KeyboardType::Decimal)
+                        .on_change({
+                            let key = key.clone();
+                            move |text: &str| {
+                                if shown.with(|t| t.price_editable) {
+                                    act(
+                                        &key,
+                                        TicketAction::Price {
+                                            text: text.to_owned(),
+                                        },
+                                    );
+                                }
+                            }
+                        })
+                        .on_submit({
+                            let key = key.clone();
+                            move |_: &str| act(&key, TicketAction::Settle)
+                        })
+                        .on_blur({
+                            let key = key.clone();
+                            move || act(&key, TicketAction::Settle)
+                        })
+                        .w(px(120.0))
+                        .h(px(28.0))
+                        .px_2()
+                        .rounded_sm()
+                        .border_1()
+                        .border_color(move || theme().input)
+                        .text_sm()
+                        .text_right()
+                        .tabular_nums()
+                        .text_color(move || theme().foreground),
+                ),
+        )
+        .child(
+            text(get(|t| t.price_note.clone()))
+                .text_xs()
+                .text_color(move || theme().muted_foreground),
+        )
+        .child(line(
+            get(|t| t.live_price_label.clone()),
+            get(|t| t.live_price.clone()),
+        ))
+        .child(dynamic(move || {
+            shown
+                .with(|t| t.band.clone().map(|b| (t.band_label.clone(), b)))
+                .map(|(l, b)| line(move || l.clone(), move || b.clone()).test_id("ticket-band"))
+        }))
+        .child(
+            line(get(|t| t.value_label.clone()), get(|t| t.value.clone())).test_id("ticket-value"),
+        );
+
+    // What stops the order as entered, the gate's verdict, and Send.
+    let problems = dynamic(move || {
+        let problems = shown.with(|t| t.problems.clone());
+        view().gap_1().children(problems.into_iter().map(|p| {
+            text(p)
+                .text_xs()
+                .text_color(move || theme().destructive)
+                .into_element()
+        }))
+    });
+    let gate = view()
+        .gap_1()
+        .child(label(get(|t| t.gate_label.clone())))
+        .child(
+            text(get(|t| t.gate.clone()))
+                .test_id("ticket-gate")
+                .text_sm()
+                .text_color(move || {
+                    if shown.with(|t| t.gate_ready) {
+                        theme().foreground
+                    } else {
+                        theme().muted_foreground
+                    }
+                }),
+        );
+    let send = button()
+        .test_id("ticket-send")
+        .disabled(move || shown.with(|t| !t.may_send()))
+        .rounded_sm()
+        .h(px(36.0))
+        .items_center()
+        .justify_center()
+        .bg(move || {
+            shown.with(|t| {
+                if !t.may_send() {
+                    theme().muted
+                } else if t.side == SideChoice::Sell {
+                    down()
+                } else {
+                    up()
+                }
+            })
+        })
+        .on_press(move || {
+            // The screen's own lock: no Send in Live, nor while disabled.
+            if shown.with(|t| t.may_send()) {
+                act(&key, TicketAction::Send);
+            }
+        })
+        .child(
+            text(get(|t| t.send.clone()))
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(move || {
+                    if shown.with(|t| t.may_send()) {
+                        theme().primary_foreground
+                    } else {
+                        theme().muted_foreground
+                    }
+                }),
+        );
+
+    // The last order and what became of it.
+    let outcome = dynamic(move || {
+        shown
+            .with(|t| t.outcome.clone().map(|o| (t.last_label.clone(), o)))
+            .map(|(last, o)| {
+                let tone = o.tone;
+                view()
+                    .test_id("ticket-outcome")
+                    .gap_1()
+                    .pt_2()
+                    .border_t_1()
+                    .border_color(move || theme().border)
+                    .child(label(move || last.clone()))
+                    .child(
+                        text(o.heading)
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(move || match tone {
+                                OutcomeTone::Refused => down(),
+                                OutcomeTone::Filled => up(),
+                                OutcomeTone::Open => theme().foreground,
+                            }),
+                    )
+                    .child(
+                        text(o.what)
+                            .text_xs()
+                            .tabular_nums()
+                            .text_color(move || theme().foreground),
+                    )
+                    .child(
+                        text(o.detail)
+                            .text_xs()
+                            .text_color(move || theme().muted_foreground),
+                    )
+            })
+    });
+
+    scroll()
+        .flex_1()
+        .bg(move || theme().background)
+        .child(
+            view()
+                .p_3()
+                .gap_3()
+                .child(mode)
+                .child(instrument)
+                .child(side)
+                .child(product)
+                .child(order_type)
+                .child(lots)
+                .child(price)
+                .child(problems)
+                .child(gate)
+                .child(send)
+                .child(outcome),
+        )
+        .into_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn actions_name_themselves_in_words() {
+        for (action, json) in [
+            (TicketAction::Send, serde_json::json!({ "action": "send" })),
+            (
+                TicketAction::Settle,
+                serde_json::json!({ "action": "settle" }),
+            ),
+            (
+                TicketAction::Pick { index: 2 },
+                serde_json::json!({ "action": "pick", "index": 2 }),
+            ),
+            (
+                TicketAction::Side {
+                    side: SideChoice::Sell,
+                },
+                serde_json::json!({ "action": "side", "side": "sell" }),
+            ),
+            (
+                TicketAction::Lots { text: "3".into() },
+                serde_json::json!({ "action": "lots", "text": "3" }),
+            ),
+            (
+                TicketAction::StepLots { by: -1 },
+                serde_json::json!({ "action": "step_lots", "by": -1 }),
+            ),
+            (
+                TicketAction::Price {
+                    text: "181.10".into(),
+                },
+                serde_json::json!({ "action": "price", "text": "181.10" }),
+            ),
+        ] {
+            assert_eq!(serde_json::to_value(&action).unwrap(), json);
+            assert_eq!(
+                serde_json::from_value::<TicketAction>(json).unwrap(),
+                action
+            );
+        }
+    }
+
+    #[test]
+    fn live_never_may_send() {
+        let mut form = TicketForm {
+            layout: Layout::Live,
+            send_enabled: true,
+            ..TicketForm::default()
+        };
+        assert!(!form.may_send());
+        form.layout = Layout::Practice;
+        assert!(form.may_send());
+        form.send_enabled = false;
+        assert!(!form.may_send());
+        let json = serde_json::to_value(&form).unwrap();
+        assert_eq!(json["layout"], "practice");
+        assert_eq!(serde_json::from_value::<TicketForm>(json).unwrap(), form);
+    }
+}

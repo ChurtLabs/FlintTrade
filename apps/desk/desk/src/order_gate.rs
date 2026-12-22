@@ -748,6 +748,15 @@ mod tests {
                 .count(),
             0
         );
+        // The order ticket hands its order to the gate's submit, once, and
+        // never to the engine itself.
+        let ticket = include_str!("panels/ticket.rs");
+        let ticket_core = include_str!("../../core/src/ticket_view.rs");
+        for text in [ticket, ticket_core] {
+            assert_eq!(text.matches(concat!("place_practice", "_order")).count(), 0);
+            assert!(!text.contains("engine::client"));
+        }
+        assert_eq!(ticket.matches("order_gate::submit(").count(), 1);
     }
 
     #[::core::prelude::v1::test]

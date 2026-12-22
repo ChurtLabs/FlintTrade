@@ -32,6 +32,7 @@ in the repository notice and source headers.
 | [FAQ.md](FAQ.md) | Everyone | Install, Practice, brokers, static IP, and licence answers. |
 | [COMPATIBILITY.md](COMPATIBILITY.md) | Operator / Contributor | Supported brokers, exchanges, operating systems, and Python / Node versions. |
 | [ORDER_SAFETY.md](ORDER_SAFETY.md) | Operator / Contributor | Audit logging, rate limits, retention, and kill-switch design notes. |
+| [ORDER_SAFETY_RUST.md](ORDER_SAFETY_RUST.md) | Contributor | Every order-safety rule checked against the Rust code: the function, the test, and what is missing. |
 | [BROKER_AND_EXCHANGE_RULES.md](BROKER_AND_EXCHANGE_RULES.md) | Operator / Contributor | Dated exchange, broker, and product order rules checked before an order is sent. |
 | [CI.md](CI.md) | Contributor | How the GitHub Actions pipeline runs, what each job covers, and how to read CI failures. |
 | [REFERENCES.md](REFERENCES.md) | Everyone | Public attribution and project influence notes. |

@@ -24,21 +24,23 @@
 //! not running) the window says so and shows nothing read; it never
 //! makes one up. The saved scans' alerts stay in the Automation widget.
 //!
-//! Every word and figure comes from [`flinttrade_view::automation`].
+//! Every word and figure comes from [`flinttrade_view::automation`]. The
+//! window's contents are an NSH page ([`crate::screen_host`]) inside the
+//! GPUI Kit window, which keeps its Practice frame and its Close shortcut;
+//! the view keeps every read and works out the page, and a press on the
+//! page comes back here.
 
-use flinttrade_view::automation::{
-    self as model, AlertRow, Automation, JobRow, LogLine, RunnerRow, StrategyRow,
+use flinttrade_screens::tracking::{
+    Action, Screen, Tone,
+    board::{Cell, Column, Table},
+    page::{LogLine, Look, Page},
 };
+use flinttrade_view::automation::{self as model, Automation, LogLine as ModelLine};
 use flinttrade_view::en_in;
 use flinttrade_view::engine::{AuditDay, AuditEvent, StrategyLog};
-use flinttrade_view::system::{AuditRow, Line, Tone};
+use flinttrade_view::system::AuditRow;
 use flinttrade_view::words::automation as w;
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
-};
-use gpui_kit::{prelude::FluentBuilder as _, *};
+use gpui_kit::*;
 use time::Date;
 
 use crate::{
@@ -48,6 +50,8 @@ use crate::{
         client::{AutomationSnapshot, LinkError, Part},
         now_ist,
     },
+    page::{Builder, button, column, note, noted, state_tone, tab},
+    screen_host::{self, Mount, ScreenPanel},
     settings_panel::Section,
     shortcuts::{AUTOMATION_CONTEXT, CloseAutomation},
 };
@@ -134,6 +138,8 @@ pub struct AutomationView {
     /// The generation the audit was read with.
     audit_with: Option<u64>,
     audit_task: Option<Task<()>>,
+    /// Its NSH surface, made on the first draw.
+    mount: Option<Mount>,
     _subs: Vec<Subscription>,
 }
 
@@ -172,6 +178,7 @@ impl AutomationView {
             audit: Audit::Idle,
             audit_with: None,
             audit_task: None,
+            mount: None,
             _subs: subs
                 .into_iter()
                 .chain(crate::practice_frame::follow(cx))
@@ -414,305 +421,347 @@ impl AutomationView {
     }
 }
 
-fn tone_colour(tone: Tone, cx: &App) -> Hsla {
-    let theme = cx.theme();
-    match tone {
-        Tone::Plain => theme.foreground,
-        Tone::Good => theme.success,
-        Tone::Warn => theme.warning,
-        Tone::Bad => theme.danger,
-    }
+/// What the window's buttons, tabs and cells press.
+mod press {
+    pub const OPEN_SYSTEM: &str = "open-system";
+    pub const REFRESH: &str = "refresh";
+    pub const TAB: &str = "tab:";
+    pub const LOG: &str = "log:";
+    pub const SYSTEM_JOBS: &str = "system-jobs";
+    pub const DAY_BEFORE: &str = "day-before";
+    pub const DAY_AFTER: &str = "day-after";
+    pub const TODAY: &str = "today";
+    pub const AUDIT_MORE: &str = "audit-more";
 }
 
-fn heading(text: &'static str, cx: &App) -> Div {
-    div()
-        .text_sm()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(cx.theme().foreground)
-        .child(text)
-}
-
-fn quiet(text: impl Into<SharedString>, cx: &App) -> Div {
-    div()
-        .text_xs()
-        .text_color(cx.theme().muted_foreground)
-        .child(text.into())
-}
-
-fn warning(text: impl Into<SharedString>, cx: &App) -> Div {
-    div()
-        .text_xs()
-        .text_color(cx.theme().warning)
-        .child(text.into())
-}
-
-fn section(
-    title: &'static str,
-    detail: &'static str,
-    body: impl IntoElement,
-    cx: &App,
-) -> impl IntoElement {
-    v_flex()
-        .gap_1p5()
-        .child(heading(title, cx))
-        .child(quiet(detail, cx))
-        .child(body)
+/// A section's heading and what it holds.
+fn section(b: &mut Builder, id: &str, title: &str, detail: &str) {
+    b.heading(&format!("{id}-heading"), title, None)
+        .quiet(&format!("{id}-detail"), detail);
 }
 
 /// A part the engine did not let the desk read, in words.
-fn refused<T>(part: &Part<T>, cx: &App) -> AnyElement {
-    match part {
-        Part::NotAllowed => quiet(w::NOT_ALLOWED, cx).into_any_element(),
-        Part::NotOpen | Part::Read(_) => quiet(w::NOT_OPEN, cx).into_any_element(),
+fn refused<T>(b: &mut Builder, id: &str, part: &Part<T>) {
+    let words = match part {
+        Part::NotAllowed => w::NOT_ALLOWED,
+        Part::NotOpen | Part::Read(_) => w::NOT_OPEN,
+    };
+    b.quiet(id, words);
+}
+
+/// A table of `columns` and `rows`.
+fn table(columns: Vec<Column>, rows: Vec<Vec<Cell>>) -> Table {
+    Table { columns, rows }
+}
+
+/// The uploaded strategies, each with Show log or Hide log, then the open
+/// log; and the strategies running inside the engine.
+fn strategies(b: &mut Builder, snapshot: &AutomationSnapshot, log: Option<&OpenLog>) {
+    let model = model_of(snapshot);
+    section(b, "uploaded", w::UPLOADED_HEADING, w::UPLOADED_DETAIL);
+    match &snapshot.strategies {
+        Part::Read(_) => {
+            let rows = model.strategy_rows();
+            if rows.is_empty() {
+                b.quiet("uploaded-none", w::NO_UPLOADED);
+            } else {
+                let open = log.map(|l| l.id.as_str());
+                let cells = rows
+                    .iter()
+                    .map(|row| {
+                        let label = if open == Some(row.id.as_str()) {
+                            w::HIDE_LOG
+                        } else {
+                            w::SHOW_LOG
+                        };
+                        vec![
+                            noted(row.name.clone(), row.figures.clone(), Tone::Plain),
+                            Cell::toned(row.state, state_tone(row.tone)),
+                            Cell::toned(row.detail.clone().unwrap_or_default(), Tone::Muted),
+                            Cell::press(label, format!("{}{}", press::LOG, row.id)),
+                        ]
+                    })
+                    .collect();
+                b.table(
+                    "uploaded-rows",
+                    table(
+                        vec![
+                            column(w::STRATEGIES, 240.0, false),
+                            column("", 140.0, false),
+                            column("", 160.0, true),
+                            column("", 100.0, false),
+                        ],
+                        cells,
+                    ),
+                );
+                if let Some(open) = log {
+                    let name = rows
+                        .iter()
+                        .find(|r| r.id == open.id)
+                        .map_or_else(|| open.id.clone(), |r| r.name.clone());
+                    b.heading("log-heading", &name, None);
+                    open_log(b, &open.log);
+                }
+            }
+        }
+        part => refused(b, "uploaded-refused", part),
+    }
+    b.rule("strategies-rule");
+    section(b, "runners", w::RUNNERS_HEADING, w::RUNNERS_DETAIL);
+    match &snapshot.runners {
+        Part::Read(_) => {
+            let rows = model.runner_rows();
+            if rows.is_empty() {
+                b.quiet("runners-none", w::NO_RUNNERS);
+            } else {
+                let cells = rows
+                    .into_iter()
+                    .map(|row| {
+                        vec![
+                            noted(row.name, Some(row.exchange), Tone::Plain),
+                            Cell::toned(row.state, state_tone(row.tone)),
+                            Cell::plain(row.ticks),
+                            Cell::toned(row.warning.unwrap_or_default(), Tone::Warn),
+                        ]
+                    })
+                    .collect();
+                let ticks = Column {
+                    numbers: true,
+                    ..column("", 160.0, false)
+                };
+                b.table(
+                    "runners-rows",
+                    table(
+                        vec![
+                            column("", 240.0, false),
+                            column("", 140.0, false),
+                            ticks,
+                            column("", 160.0, true),
+                        ],
+                        cells,
+                    ),
+                );
+            }
+        }
+        part => refused(b, "runners-refused", part),
     }
 }
 
-/// The figures over the tabs.
-fn tile_grid(tiles: &[Line], cx: &App) -> impl IntoElement {
-    let theme = cx.theme().clone();
-    h_flex()
-        .id("automation-tiles")
-        .flex_wrap()
-        .gap_2()
-        .children(tiles.iter().map(|tile| {
-            v_flex()
-                .w(px(170.))
-                .p_2()
-                .gap_0p5()
-                .rounded(theme.radius)
-                .border_1()
-                .border_color(theme.border)
-                .child(quiet(tile.label, cx))
-                .child(
-                    div()
-                        .text_base()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .font_family(theme.mono_font_family.clone())
-                        .text_color(tone_colour(tile.tone, cx))
-                        .child(tile.value.clone()),
-                )
-        }))
+/// An open strategy log, as far as it was read.
+fn open_log(b: &mut Builder, log: &Log) {
+    match log {
+        Log::Reading => {
+            b.quiet("log", w::READING_LOG);
+        }
+        Log::Read(log) => {
+            let lines = model::log_lines(log);
+            if lines.is_empty() {
+                b.quiet("log", w::LOG_EMPTY);
+            } else {
+                b.lines(
+                    "log-lines",
+                    lines
+                        .into_iter()
+                        .map(|l: ModelLine| LogLine {
+                            time: l.time,
+                            level: l.level.map(str::to_owned),
+                            text: l.message,
+                            tone: state_tone(l.tone),
+                        })
+                        .collect(),
+                );
+            }
+        }
+        Log::Gone => {
+            b.quiet("log", w::LOG_GONE);
+        }
+        Log::NotAllowed => {
+            b.quiet("log", w::NOT_ALLOWED);
+        }
+        Log::NotOpen => {
+            b.quiet("log", w::NOT_OPEN);
+        }
+        Log::Unreadable => {
+            b.warning("log", w::UNREADABLE);
+        }
+    }
 }
 
-/// A row's left column: a name over a quiet line.
-fn named(name: String, under: Option<String>, width: f32, cx: &App) -> Div {
-    v_flex()
-        .w(px(width))
-        .flex_none()
-        .gap_0p5()
-        .child(
-            div()
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .truncate()
-                .child(name),
-        )
-        .when_some(under, |this, under| this.child(quiet(under, cx)))
-}
-
-fn state_cell(state: &'static str, tone: Tone, width: f32, cx: &App) -> Div {
-    div()
-        .w(px(width))
-        .flex_none()
-        .text_sm()
-        .text_color(tone_colour(tone, cx))
-        .child(state)
-}
-
-fn log_lines(lines: &[LogLine], cx: &App) -> impl IntoElement {
-    let theme = cx.theme().clone();
-    v_flex()
-        .id("automation-log-lines")
-        .p_2()
-        .gap_0p5()
-        .rounded(theme.radius)
-        .bg(theme.muted)
-        .font_family(theme.mono_font_family.clone())
-        .text_xs()
-        .children(lines.iter().map(|line| {
-            h_flex()
-                .gap_2()
-                .items_start()
-                .when_some(line.time.clone(), |this, time| {
-                    this.child(
-                        div()
-                            .flex_none()
-                            .text_color(theme.muted_foreground)
-                            .child(time),
-                    )
+/// The scheduled jobs, with Show or Hide system jobs when there are any.
+fn schedules(b: &mut Builder, snapshot: &AutomationSnapshot, show_system: bool) {
+    let model = model_of(snapshot);
+    section(b, "jobs", w::JOBS_HEADING, w::JOBS_DETAIL);
+    match &snapshot.jobs {
+        Part::Read(list) if list.jobs.is_empty() => {
+            b.quiet("jobs-none", w::NO_JOBS);
+        }
+        Part::Read(_) => {
+            if model.system_jobs() > 0 {
+                let label = if show_system {
+                    w::HIDE_SYSTEM
+                } else {
+                    w::SHOW_SYSTEM
+                };
+                b.controls(
+                    "jobs-system",
+                    vec![button(press::SYSTEM_JOBS, label, Look::Outline, false)],
+                );
+            }
+            let cells = model
+                .job_rows(show_system)
+                .into_iter()
+                .map(|row| {
+                    let description = (!row.description.is_empty()).then_some(row.description);
+                    vec![
+                        noted(row.name, description, Tone::Plain),
+                        noted(
+                            row.state,
+                            Some(row.schedule.to_owned()),
+                            state_tone(row.tone),
+                        ),
+                        noted(row.last_run, Some(row.runs), Tone::Plain),
+                        Cell::toned(row.failures.unwrap_or_default(), Tone::Bad),
+                    ]
                 })
-                .when_some(line.level, |this, level| {
-                    this.child(
-                        div()
-                            .w(px(64.))
-                            .flex_none()
-                            .text_color(tone_colour(line.tone, cx))
-                            .child(level),
-                    )
+                .collect();
+            b.table(
+                "jobs-rows",
+                table(
+                    vec![
+                        column(w::JOB, 300.0, false),
+                        column("", 110.0, false),
+                        column(w::LAST_RUN, 200.0, true),
+                        column("", 140.0, false),
+                    ],
+                    cells,
+                ),
+            );
+        }
+        part => refused(b, "jobs-refused", part),
+    }
+}
+
+/// The scan alerts the engine keeps.
+fn scan_alerts(b: &mut Builder, snapshot: &AutomationSnapshot) {
+    let model = model_of(snapshot);
+    section(b, "alerts", w::ALERTS_HEADING, w::ALERTS_DETAIL);
+    match &snapshot.alerts {
+        Part::Read(_) => {
+            let rows = model.alert_rows();
+            if rows.is_empty() {
+                b.quiet("alerts-none", w::NO_ALERTS);
+            } else {
+                let cells = rows
+                    .into_iter()
+                    .map(|row| {
+                        vec![
+                            noted(row.name, Some(row.scope), Tone::Plain),
+                            Cell::toned(row.state, state_tone(row.tone)),
+                            noted(row.conditions.join("; "), Some(row.cadence), Tone::Plain),
+                            Cell::toned(w::last_run(&row.last_run), Tone::Muted),
+                        ]
+                    })
+                    .collect();
+                b.table(
+                    "alerts-rows",
+                    table(
+                        vec![
+                            column("", 300.0, false),
+                            column("", 60.0, false),
+                            column("", 240.0, true),
+                            column("", 160.0, false),
+                        ],
+                        cells,
+                    ),
+                );
+            }
+        }
+        part => refused(b, "alerts-refused", part),
+    }
+}
+
+/// The day's order and safety audit, with the day's arrows and Load more.
+fn execution_log(b: &mut Builder, day: Date, today: Date, busy: bool, audit: &Audit) {
+    section(b, "audit", w::AUDIT_HEADING, w::AUDIT_DETAIL);
+    let mut nav = vec![
+        button(
+            press::DAY_BEFORE,
+            w::PREVIOUS_DAY,
+            Look::Outline,
+            busy || day.previous_day().is_none(),
+        ),
+        note(en_in::date(day), Tone::Plain),
+        button(
+            press::DAY_AFTER,
+            w::NEXT_DAY,
+            Look::Outline,
+            busy || day >= today,
+        ),
+    ];
+    if day != today {
+        nav.push(button(press::TODAY, w::TODAY, Look::Ghost, busy));
+    }
+    b.controls("audit-day", nav);
+    match audit {
+        Audit::Idle | Audit::Reading => {
+            b.quiet("audit-body", w::READING);
+        }
+        Audit::NotAllowed => {
+            b.quiet("audit-body", w::NOT_ALLOWED);
+        }
+        Audit::NotOpen => {
+            b.quiet("audit-body", w::NOT_OPEN);
+        }
+        Audit::Unreadable => {
+            b.warning("audit-body", w::UNREADABLE);
+        }
+        Audit::Read { events, .. } if events.is_empty() => {
+            b.quiet("audit-body", w::NO_EVENTS);
+        }
+        Audit::Read { events, total } => {
+            let page = AuditDay {
+                logs: events.clone(),
+                total: *total,
+            };
+            let cells = model::audit(&page)
+                .into_iter()
+                .map(|row: AuditRow| {
+                    vec![
+                        Cell::plain(row.time),
+                        Cell::toned(row.event, state_tone(row.tone)),
+                        Cell::plain(row.details),
+                    ]
                 })
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_color(tone_colour(line.tone, cx))
-                        .child(line.message.clone()),
-                )
-        }))
-}
-
-fn runner_list(rows: &[RunnerRow], cx: &App) -> impl IntoElement {
-    let theme = cx.theme().clone();
-    v_flex()
-        .id("automation-runners")
-        .children(rows.iter().map(|row| {
-            h_flex()
-                .py_1p5()
-                .gap_3()
-                .items_start()
-                .border_b_1()
-                .border_color(theme.border)
-                .child(named(
-                    row.name.clone(),
-                    Some(row.exchange.clone()),
-                    240.,
-                    cx,
-                ))
-                .child(state_cell(row.state, row.tone, 140., cx))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_0p5()
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_family(theme.mono_font_family.clone())
-                                .child(row.ticks.clone()),
-                        )
-                        .when_some(row.warning, |this, why| this.child(warning(why, cx))),
-                )
-        }))
-}
-
-fn job_list(rows: &[JobRow], cx: &App) -> impl IntoElement {
-    let theme = cx.theme().clone();
-    let head = h_flex()
-        .py_1()
-        .gap_3()
-        .border_b_1()
-        .border_color(theme.border)
-        .text_xs()
-        .text_color(theme.muted_foreground)
-        .child(div().w(px(300.)).flex_none().child(w::JOB))
-        .child(div().w(px(110.)).flex_none().child(""))
-        .child(div().flex_1().child(w::LAST_RUN));
-    v_flex()
-        .id("automation-jobs")
-        .child(head)
-        .children(rows.iter().map(|row| {
-            let description = (!row.description.is_empty()).then(|| row.description.clone());
-            h_flex()
-                .py_1p5()
-                .gap_3()
-                .items_start()
-                .border_b_1()
-                .border_color(theme.border)
-                .child(named(row.name.clone(), description, 300., cx))
-                .child(
-                    v_flex()
-                        .w(px(110.))
-                        .flex_none()
-                        .gap_0p5()
-                        .child(state_cell(row.state, row.tone, 110., cx))
-                        .child(quiet(row.schedule, cx)),
-                )
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_0p5()
-                        .child(div().text_sm().child(row.last_run.clone()))
-                        .child(quiet(row.runs.clone(), cx))
-                        .when_some(row.failures.clone(), |this, failures| {
-                            this.child(div().text_xs().text_color(theme.danger).child(failures))
-                        }),
-                )
-        }))
-}
-
-fn alert_list(rows: &[AlertRow], cx: &App) -> impl IntoElement {
-    let theme = cx.theme().clone();
-    v_flex()
-        .id("automation-alerts")
-        .children(rows.iter().map(|row| {
-            h_flex()
-                .py_1p5()
-                .gap_3()
-                .items_start()
-                .border_b_1()
-                .border_color(theme.border)
-                .child(named(row.name.clone(), Some(row.scope.clone()), 300., cx))
-                .child(state_cell(row.state, row.tone, 60., cx))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_0p5()
-                        .children(
-                            row.conditions
-                                .iter()
-                                .map(|c| div().text_sm().child(c.clone())),
-                        )
-                        .child(quiet(row.cadence.clone(), cx))
-                        .child(quiet(w::last_run(&row.last_run), cx)),
-                )
-        }))
-}
-
-fn audit_list(rows: &[AuditRow], cx: &App) -> impl IntoElement {
-    let theme = cx.theme().clone();
-    let head = h_flex()
-        .py_1()
-        .gap_3()
-        .border_b_1()
-        .border_color(theme.border)
-        .text_xs()
-        .text_color(theme.muted_foreground)
-        .child(div().w(px(90.)).flex_none().child(w::TIME))
-        .child(div().w(px(200.)).flex_none().child(w::EVENT))
-        .child(div().flex_1().child(w::DETAILS));
-    v_flex()
-        .id("automation-audit")
-        .child(head)
-        .children(rows.iter().map(|row| {
-            h_flex()
-                .py_1()
-                .gap_3()
-                .items_start()
-                .border_b_1()
-                .border_color(theme.border)
-                .text_sm()
-                .child(
-                    div()
-                        .w(px(90.))
-                        .flex_none()
-                        .font_family(theme.mono_font_family.clone())
-                        .child(row.time.clone()),
-                )
-                .child(
-                    div()
-                        .w(px(200.))
-                        .flex_none()
-                        .text_color(tone_colour(row.tone, cx))
-                        .child(row.event.clone()),
-                )
-                .child(div().flex_1().min_w_0().child(row.details.clone()))
-        }))
+                .collect();
+            let time = Column {
+                numbers: true,
+                ..column(w::TIME, 90.0, false)
+            };
+            b.quiet("audit-shown", model::audit_shown(events.len(), *total))
+                .table(
+                    "audit-rows",
+                    table(
+                        vec![
+                            time,
+                            column(w::EVENT, 200.0, false),
+                            column(w::DETAILS, 240.0, true),
+                        ],
+                        cells,
+                    ),
+                );
+            let shown = u64::try_from(events.len()).unwrap_or(u64::MAX);
+            if shown < *total {
+                b.controls(
+                    "audit-more",
+                    vec![button(press::AUDIT_MORE, w::LOAD_MORE, Look::Outline, busy)],
+                );
+            }
+        }
+    }
 }
 
 /// What stays in the terminal for now, listed so nobody looks for it here.
-fn later(cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
+fn later(b: &mut Builder) {
     let items = [
         w::LATER_STRATEGIES,
         w::LATER_RUNNERS,
@@ -724,362 +773,39 @@ fn later(cx: &App) -> impl IntoElement {
         w::LATER_SCHEDULES,
         w::LATER_OVERNIGHT,
     ];
-    section(
-        w::LATER_HEADING,
-        w::LATER_DETAIL,
-        v_flex()
-            .id("automation-later")
-            .children(items.into_iter().map(|item| {
-                div()
-                    .py_1()
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .text_sm()
-                    .child(item)
-            })),
-        cx,
-    )
+    b.rule("later-rule");
+    section(b, "later", w::LATER_HEADING, w::LATER_DETAIL);
+    b.table(
+        "later-rows",
+        table(
+            vec![column("", 300.0, true)],
+            items.into_iter().map(|i| vec![Cell::plain(i)]).collect(),
+        ),
+    );
 }
 
-impl AutomationView {
-    /// What shows when there is no session.
-    fn empty_state(&self, state: LinkState, cx: &mut Context<'_, Self>) -> AnyElement {
-        let (headline, detail) = match state {
-            LinkState::NotRunning => (w::NOT_RUNNING, w::NOT_RUNNING_DETAIL),
-            LinkState::SessionEnded => (w::SESSION_ENDED, w::SESSION_ENDED_DETAIL),
-            _ => (w::NEEDS_ENGINE, w::NEEDS_ENGINE_DETAIL),
-        };
-        v_flex()
-            .id("automation-empty")
-            .max_w(px(560.))
-            .gap_2()
-            .p_5()
-            .child(
-                div()
-                    .text_lg()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(headline),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(detail),
-            )
-            .child(
-                h_flex().pt_2().child(
-                    Button::new("automation-open-system")
-                        .small()
-                        .primary()
-                        .label(w::OPEN_SYSTEM)
-                        .on_click(cx.listener(|this, _, _, cx| this.open_system(cx))),
-                ),
-            )
-            .into_any_element()
-    }
-
-    /// The title, the note, Refresh, the figures and the tabs.
-    fn header(
-        &self,
-        snapshot: Option<&AutomationSnapshot>,
-        cx: &mut Context<'_, Self>,
-    ) -> AnyElement {
-        let theme = cx.theme().clone();
-        let reading = self.reading.is_some();
-        let mut actions = h_flex().gap_2().items_center().child(
-            Button::new("automation-refresh")
-                .small()
-                .outline()
-                .label(w::REFRESH)
-                .disabled(reading)
-                .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
+/// The page while there is no session: what is wrong and the way to the
+/// System section.
+fn signed_out(state: LinkState) -> Page {
+    let (headline, detail) = match state {
+        LinkState::NotRunning => (w::NOT_RUNNING, w::NOT_RUNNING_DETAIL),
+        LinkState::SessionEnded => (w::SESSION_ENDED, w::SESSION_ENDED_DETAIL),
+        _ => (w::NEEDS_ENGINE, w::NEEDS_ENGINE_DETAIL),
+    };
+    let mut b = Builder::window();
+    b.title("title", w::TITLE)
+        .heading("headline", headline, None)
+        .text("detail", detail, Tone::Muted)
+        .controls(
+            "open-system",
+            vec![button(
+                press::OPEN_SYSTEM,
+                w::OPEN_SYSTEM,
+                Look::Primary,
+                false,
+            )],
         );
-        if let Some(snapshot) = snapshot {
-            actions = actions.child(quiet(w::read_at(&en_in::clock(snapshot.read_at)), cx));
-        }
-        let tabs = h_flex()
-            .gap_1()
-            .children(Tab::ALL.iter().enumerate().map(|(i, &tab)| {
-                Button::new(("automation-tab", i))
-                    .small()
-                    .when(tab == self.tab, |b| b.primary())
-                    .when(tab != self.tab, |b| b.outline())
-                    .selected(tab == self.tab)
-                    .label(tab.name())
-                    .on_click(cx.listener(move |this, _, _, cx| this.show_tab(tab, cx)))
-            }));
-        let tiles = snapshot.map(|s| model_of(s).tiles()).unwrap_or_default();
-        v_flex()
-            .gap_2()
-            .p_4()
-            .border_b_1()
-            .border_color(theme.border)
-            .child(
-                h_flex()
-                    .gap_3()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_lg()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(w::TITLE),
-                    )
-                    .child(actions),
-            )
-            .child(quiet(w::READ_ONLY_NOTE, cx))
-            .when(self.unreadable, |this| {
-                this.child(warning(w::UNREADABLE, cx))
-            })
-            .when(!tiles.is_empty(), |this| this.child(tile_grid(&tiles, cx)))
-            .child(tabs)
-            .into_any_element()
-    }
-
-    fn strategies(&self, snapshot: &AutomationSnapshot, cx: &mut Context<'_, Self>) -> AnyElement {
-        let theme = cx.theme().clone();
-        let model = model_of(snapshot);
-        let uploaded = match &snapshot.strategies {
-            Part::Read(_) => {
-                let rows = model.strategy_rows();
-                if rows.is_empty() {
-                    quiet(w::NO_UPLOADED, cx).into_any_element()
-                } else {
-                    v_flex()
-                        .id("automation-strategies")
-                        .children(
-                            rows.into_iter()
-                                .enumerate()
-                                .map(|(i, row)| self.strategy_row(i, row, cx)),
-                        )
-                        .into_any_element()
-                }
-            }
-            part => refused(part, cx),
-        };
-        let runners = match &snapshot.runners {
-            Part::Read(_) => {
-                let rows = model.runner_rows();
-                if rows.is_empty() {
-                    quiet(w::NO_RUNNERS, cx).into_any_element()
-                } else {
-                    runner_list(&rows, cx).into_any_element()
-                }
-            }
-            part => refused(part, cx),
-        };
-        v_flex()
-            .gap_5()
-            .child(section(
-                w::UPLOADED_HEADING,
-                w::UPLOADED_DETAIL,
-                uploaded,
-                cx,
-            ))
-            .child(div().border_t_1().border_color(theme.border))
-            .child(section(w::RUNNERS_HEADING, w::RUNNERS_DETAIL, runners, cx))
-            .into_any_element()
-    }
-
-    fn strategy_row(&self, i: usize, row: StrategyRow, cx: &mut Context<'_, Self>) -> AnyElement {
-        let theme = cx.theme().clone();
-        let open = self.log.as_ref().filter(|l| l.id == row.id);
-        let id = row.id.clone();
-        let log = open.map(|open| match &open.log {
-            Log::Reading => quiet(w::READING_LOG, cx).into_any_element(),
-            Log::Read(log) => {
-                let lines = model::log_lines(log);
-                if lines.is_empty() {
-                    quiet(w::LOG_EMPTY, cx).into_any_element()
-                } else {
-                    log_lines(&lines, cx).into_any_element()
-                }
-            }
-            Log::Gone => quiet(w::LOG_GONE, cx).into_any_element(),
-            Log::NotAllowed => quiet(w::NOT_ALLOWED, cx).into_any_element(),
-            Log::NotOpen => quiet(w::NOT_OPEN, cx).into_any_element(),
-            Log::Unreadable => warning(w::UNREADABLE, cx).into_any_element(),
-        });
-        v_flex()
-            .py_1p5()
-            .gap_1p5()
-            .border_b_1()
-            .border_color(theme.border)
-            .child(
-                h_flex()
-                    .gap_3()
-                    .items_start()
-                    .child(named(row.name.clone(), row.figures.clone(), 240., cx))
-                    .child(state_cell(row.state, row.tone, 140., cx))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .when_some(row.detail.clone(), |this, detail| {
-                                this.child(quiet(detail, cx))
-                            }),
-                    )
-                    .child(
-                        Button::new(("automation-log", i))
-                            .small()
-                            .ghost()
-                            .label(if open.is_some() {
-                                w::HIDE_LOG
-                            } else {
-                                w::SHOW_LOG
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.toggle_log(id.clone(), cx);
-                            })),
-                    ),
-            )
-            .when_some(log, |this, log| this.child(log))
-            .into_any_element()
-    }
-
-    fn schedules(&self, snapshot: &AutomationSnapshot, cx: &mut Context<'_, Self>) -> AnyElement {
-        let model = model_of(snapshot);
-        let body = match &snapshot.jobs {
-            Part::Read(list) if list.jobs.is_empty() => quiet(w::NO_JOBS, cx).into_any_element(),
-            Part::Read(_) => {
-                let rows = model.job_rows(self.show_system);
-                let system = model.system_jobs();
-                v_flex()
-                    .gap_2()
-                    .when(system > 0, |this| {
-                        this.child(
-                            h_flex().child(
-                                Button::new("automation-system-jobs")
-                                    .small()
-                                    .outline()
-                                    .label(if self.show_system {
-                                        w::HIDE_SYSTEM
-                                    } else {
-                                        w::SHOW_SYSTEM
-                                    })
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.show_system = !this.show_system;
-                                        cx.notify();
-                                    })),
-                            ),
-                        )
-                    })
-                    .child(job_list(&rows, cx))
-                    .into_any_element()
-            }
-            part => refused(part, cx),
-        };
-        section(w::JOBS_HEADING, w::JOBS_DETAIL, body, cx).into_any_element()
-    }
-
-    fn scan_alerts(&self, snapshot: &AutomationSnapshot, cx: &mut Context<'_, Self>) -> AnyElement {
-        let model = model_of(snapshot);
-        let body = match &snapshot.alerts {
-            Part::Read(_) => {
-                let rows = model.alert_rows();
-                if rows.is_empty() {
-                    quiet(w::NO_ALERTS, cx).into_any_element()
-                } else {
-                    alert_list(&rows, cx).into_any_element()
-                }
-            }
-            part => refused(part, cx),
-        };
-        section(w::ALERTS_HEADING, w::ALERTS_DETAIL, body, cx).into_any_element()
-    }
-
-    fn execution_log(&self, cx: &mut Context<'_, Self>) -> AnyElement {
-        let today = now_ist().date();
-        let day = self.day;
-        let busy = self.audit_task.is_some();
-        let nav = h_flex()
-            .gap_2()
-            .items_center()
-            .child(
-                Button::new("automation-day-before")
-                    .small()
-                    .outline()
-                    .label(w::PREVIOUS_DAY)
-                    .disabled(busy || day.previous_day().is_none())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(before) = day.previous_day() {
-                            this.show_day(before, cx);
-                        }
-                    })),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(en_in::date(day)),
-            )
-            .child(
-                Button::new("automation-day-after")
-                    .small()
-                    .outline()
-                    .label(w::NEXT_DAY)
-                    .disabled(busy || day >= today)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(after) = day.next_day() {
-                            this.show_day(after, cx);
-                        }
-                    })),
-            )
-            .when(day != today, |this| {
-                this.child(
-                    Button::new("automation-day-today")
-                        .small()
-                        .ghost()
-                        .label(w::TODAY)
-                        .disabled(busy)
-                        .on_click(cx.listener(move |this, _, _, cx| this.show_day(today, cx))),
-                )
-            });
-        let body = match &self.audit {
-            Audit::Idle | Audit::Reading => quiet(w::READING, cx).into_any_element(),
-            Audit::NotAllowed => quiet(w::NOT_ALLOWED, cx).into_any_element(),
-            Audit::NotOpen => quiet(w::NOT_OPEN, cx).into_any_element(),
-            Audit::Unreadable => warning(w::UNREADABLE, cx).into_any_element(),
-            Audit::Read { events, .. } if events.is_empty() => {
-                quiet(w::NO_EVENTS, cx).into_any_element()
-            }
-            Audit::Read { events, total } => {
-                let page = AuditDay {
-                    logs: events.clone(),
-                    total: *total,
-                };
-                let rows = model::audit(&page);
-                let shown = u64::try_from(events.len()).unwrap_or(u64::MAX);
-                let offset = shown;
-                v_flex()
-                    .gap_2()
-                    .child(quiet(model::audit_shown(events.len(), *total), cx))
-                    .child(audit_list(&rows, cx))
-                    .when(shown < *total, |this| {
-                        this.child(
-                            h_flex().child(
-                                Button::new("automation-audit-more")
-                                    .small()
-                                    .outline()
-                                    .label(w::LOAD_MORE)
-                                    .disabled(busy)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.read_audit_page(offset, cx);
-                                    })),
-                            ),
-                        )
-                    })
-                    .into_any_element()
-            }
-        };
-        section(
-            w::AUDIT_HEADING,
-            w::AUDIT_DETAIL,
-            v_flex().gap_2().child(nav).child(body),
-            cx,
-        )
-        .into_any_element()
-    }
+    b.finish()
 }
 
 /// The view model over what was read.
@@ -1093,72 +819,145 @@ fn model_of(snapshot: &AutomationSnapshot) -> Automation<'_> {
 }
 
 impl Focusable for AutomationView {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.mount
+            .as_ref()
+            .map_or_else(|| self.focus.clone(), |m| m.focus_handle(cx))
     }
 }
 
 impl AutomationView {
-    /// The window's contents, which [`Render::render`] frames in Practice.
-    fn content(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let appearance = *self.desk.read(cx).appearance.read(cx);
-        let page = flinttrade_ui::colour::background(appearance.palette().page);
-        let theme = cx.theme().clone();
+    /// The window's page: signed out, what is wrong; else the header, the
+    /// tab shown and what stays in the terminal.
+    fn page(&self, cx: &App) -> Page {
         let link = self.link(cx);
-        let state = link.read(cx).state();
-        let reader = link.read(cx).reader();
-        let root = v_flex()
-            .id("automation")
-            .key_context(AUTOMATION_CONTEXT)
-            .track_focus(&self.focus)
-            .on_action(|_: &CloseAutomation, window, _| window.remove_window())
-            .size_full()
-            .bg(page)
-            .text_color(theme.foreground);
-        let Some(reader) = reader else {
-            return root
-                .child(
-                    div()
-                        .p_4()
-                        .text_lg()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(w::TITLE),
-                )
-                .child(self.empty_state(state, cx));
+        let Some(reader) = link.read(cx).reader() else {
+            return signed_out(link.read(cx).state());
         };
         let snapshot = self
             .read
             .as_ref()
             .filter(|(g, _)| *g == reader.generation)
-            .map(|(_, s)| s.clone());
-        let header = self.header(snapshot.as_ref(), cx);
-        let body = match (self.tab, &snapshot) {
-            (Tab::ExecutionLog, _) => self.execution_log(cx),
-            (_, None) => quiet(w::READING, cx).into_any_element(),
-            (Tab::Strategies, Some(s)) => self.strategies(s, cx),
-            (Tab::Schedules, Some(s)) => self.schedules(s, cx),
-            (Tab::ScanAlerts, Some(s)) => self.scan_alerts(s, cx),
-        };
-        root.child(header).child(
-            v_flex()
-                .id("automation-body")
-                .flex_1()
-                .min_h_0()
-                .min_w_0()
-                .overflow_y_scroll()
-                .p_4()
-                .gap_6()
-                .child(body)
-                .child(later(cx)),
+            .map(|(_, s)| s);
+        let mut b = Builder::window();
+        b.title("title", w::TITLE);
+        let mut actions = vec![button(
+            press::REFRESH,
+            w::REFRESH,
+            Look::Outline,
+            self.reading.is_some(),
+        )];
+        if let Some(snapshot) = snapshot {
+            actions.push(note(
+                w::read_at(&en_in::clock(snapshot.read_at)),
+                Tone::Muted,
+            ));
+        }
+        b.controls("actions", actions)
+            .quiet("read-only", w::READ_ONLY_NOTE);
+        if self.unreadable {
+            b.warning("unreadable", w::UNREADABLE);
+        }
+        let tiles = snapshot.map(|s| model_of(s).tiles()).unwrap_or_default();
+        if !tiles.is_empty() {
+            b.tiles("tiles", &tiles);
+        }
+        b.controls(
+            "tabs",
+            Tab::ALL
+                .iter()
+                .enumerate()
+                .map(|(i, &t)| tab(&format!("{}{i}", press::TAB), t.name(), t == self.tab))
+                .collect(),
         )
+        .rule("tabs-rule");
+        match (self.tab, snapshot) {
+            (Tab::ExecutionLog, _) => execution_log(
+                &mut b,
+                self.day,
+                now_ist().date(),
+                self.audit_task.is_some(),
+                &self.audit,
+            ),
+            (_, None) => {
+                b.quiet("reading", w::READING);
+            }
+            (Tab::Strategies, Some(s)) => strategies(&mut b, s, self.log.as_ref()),
+            (Tab::Schedules, Some(s)) => schedules(&mut b, s, self.show_system),
+            (Tab::ScanAlerts, Some(s)) => scan_alerts(&mut b, s),
+        }
+        later(&mut b);
+        b.finish()
+    }
+}
+
+impl ScreenPanel for AutomationView {
+    fn screen(&self, cx: &App) -> Screen {
+        Screen::Page(Box::new(self.page(cx)))
+    }
+
+    fn act(&mut self, action: Action, _: &mut Window, cx: &mut Context<'_, Self>) {
+        let Action::Press { id } = action else {
+            return;
+        };
+        if let Some(i) = id.strip_prefix(press::TAB) {
+            if let Some(&t) = i.parse::<usize>().ok().and_then(|i| Tab::ALL.get(i)) {
+                self.show_tab(t, cx);
+            }
+            return;
+        }
+        if let Some(strategy) = id.strip_prefix(press::LOG) {
+            self.toggle_log(strategy.to_owned(), cx);
+            return;
+        }
+        let day = self.day;
+        match id.as_str() {
+            press::OPEN_SYSTEM => self.open_system(cx),
+            press::REFRESH if self.reading.is_none() => self.refresh(cx),
+            press::SYSTEM_JOBS => {
+                self.show_system = !self.show_system;
+                cx.notify();
+            }
+            press::DAY_BEFORE if self.audit_task.is_none() => {
+                if let Some(before) = day.previous_day() {
+                    self.show_day(before, cx);
+                }
+            }
+            press::DAY_AFTER if self.audit_task.is_none() && day < now_ist().date() => {
+                if let Some(after) = day.next_day() {
+                    self.show_day(after, cx);
+                }
+            }
+            press::TODAY if self.audit_task.is_none() => self.show_day(now_ist().date(), cx),
+            press::AUDIT_MORE if self.audit_task.is_none() => {
+                if let Audit::Read { events, total } = &self.audit {
+                    let shown = u64::try_from(events.len()).unwrap_or(u64::MAX);
+                    if shown < *total {
+                        self.read_audit_page(shown, cx);
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 }
 
 impl Render for AutomationView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let theme = self.desk.read(cx).appearance.read(cx).look.theme;
+        let appearance = self.desk.read(cx).appearance.clone();
+        let theme = appearance.read(cx).look.theme;
         let look = crate::practice_frame::current(theme, cx);
-        let content = self.content(window, cx).into_any_element();
+        let mut mount = self.mount.take();
+        let shown = screen_host::mounted(self, &mut mount, &appearance, w::TITLE, window, cx);
+        self.mount = mount;
+        let content = div()
+            .id("automation")
+            .key_context(AUTOMATION_CONTEXT)
+            .track_focus(&self.focus)
+            .on_action(|_: &CloseAutomation, window, _| window.remove_window())
+            .size_full()
+            .child(shown)
+            .into_any_element();
         crate::practice_frame::frame(content, look)
     }
 }
@@ -1179,5 +978,119 @@ mod tests {
                 w::EXECUTION_LOG
             ]
         );
+    }
+
+    use flinttrade_screens::tracking::page::{Control, Part as Block};
+    use flinttrade_view::engine::StrategyList;
+
+    fn find<'a>(page: &'a Page, id: &str) -> Option<&'a Block> {
+        page.blocks.iter().find(|b| b.id == id).map(|b| &b.part)
+    }
+
+    fn snapshot(strategies: Part<StrategyList>) -> AutomationSnapshot {
+        AutomationSnapshot {
+            strategies,
+            runners: Part::NotOpen,
+            jobs: Part::NotAllowed,
+            alerts: Part::NotOpen,
+            read_at: now_ist(),
+        }
+    }
+
+    #[::core::prelude::v1::test]
+    fn signed_out_says_why_and_offers_the_system_section() {
+        let page = signed_out(LinkState::NotRunning);
+        assert!(matches!(
+            find(&page, "headline"),
+            Some(Block::Heading { text, .. }) if text == w::NOT_RUNNING
+        ));
+        assert!(matches!(
+            find(&page, "open-system"),
+            Some(Block::Controls { controls })
+                if controls[0] == button(press::OPEN_SYSTEM, w::OPEN_SYSTEM, Look::Primary, false)
+        ));
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_refused_part_says_so_and_shows_nothing_read() {
+        let mut b = Builder::window();
+        strategies(&mut b, &snapshot(Part::NotAllowed), None);
+        schedules(&mut b, &snapshot(Part::NotAllowed), false);
+        let page = b.finish();
+        assert!(matches!(
+            find(&page, "uploaded-refused"),
+            Some(Block::Text { text, .. }) if text == w::NOT_ALLOWED
+        ));
+        assert!(matches!(
+            find(&page, "runners-refused"),
+            Some(Block::Text { text, .. }) if text == w::NOT_OPEN
+        ));
+        assert!(matches!(
+            find(&page, "jobs-refused"),
+            Some(Block::Text { text, .. }) if text == w::NOT_ALLOWED
+        ));
+        assert!(find(&page, "uploaded-rows").is_none());
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_strategy_offers_its_log_and_an_open_log_shows_under_the_list() {
+        let list: StrategyList = serde_json::from_value(serde_json::json!({
+            "strategies": [{ "strategy_id": "s1", "name": "Iron fly", "state": "running" }]
+        }))
+        .expect("a list");
+        let read = snapshot(Part::Read(list));
+        let mut b = Builder::window();
+        strategies(&mut b, &read, None);
+        let page = b.finish();
+        let Some(Block::Table { table }) = find(&page, "uploaded-rows") else {
+            panic!("the strategies");
+        };
+        assert_eq!(table.rows[0][0].text, "Iron fly");
+        assert_eq!(table.rows[0][3].text, w::SHOW_LOG);
+        assert_eq!(table.rows[0][3].press.as_deref(), Some("log:s1"));
+        let open = OpenLog {
+            id: "s1".to_owned(),
+            log: Log::Gone,
+            _task: None,
+        };
+        let mut b = Builder::window();
+        strategies(&mut b, &read, Some(&open));
+        let page = b.finish();
+        let Some(Block::Table { table }) = find(&page, "uploaded-rows") else {
+            panic!("the strategies");
+        };
+        assert_eq!(table.rows[0][3].text, w::HIDE_LOG);
+        assert!(matches!(
+            find(&page, "log"),
+            Some(Block::Text { text, .. }) if text == w::LOG_GONE
+        ));
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_day_arrows_stop_at_today_and_wait_for_a_read() {
+        let today = now_ist().date();
+        let day_controls = |day, busy| {
+            let mut b = Builder::window();
+            execution_log(&mut b, day, today, busy, &Audit::Reading);
+            match find(&b.finish(), "audit-day") {
+                Some(Block::Controls { controls }) => controls.clone(),
+                _ => Vec::new(),
+            }
+        };
+        let disabled = |controls: &[Control], id: &str| {
+            controls
+                .iter()
+                .any(|c| matches!(c, Control::Button { id: i, disabled: true, .. } if i == id))
+        };
+        let now = day_controls(today, false);
+        assert!(disabled(&now, press::DAY_AFTER));
+        assert!(!disabled(&now, press::DAY_BEFORE));
+        assert_eq!(now.len(), 3, "no Today on today");
+        let before = today.previous_day().expect("a day before");
+        let earlier = day_controls(before, false);
+        assert!(!disabled(&earlier, press::DAY_AFTER));
+        assert_eq!(earlier.len(), 4);
+        let busy = day_controls(before, true);
+        assert!(disabled(&busy, press::DAY_BEFORE) && disabled(&busy, press::DAY_AFTER));
     }
 }

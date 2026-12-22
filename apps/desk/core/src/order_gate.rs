@@ -368,6 +368,24 @@ pub fn order_gate(
     }
 }
 
+/// What [`order_gate`] would decide for `order` now, with nothing
+/// journalled and nothing sent: the same checks, in the same order, by the
+/// same code. The order ticket shows it before its button is pressed; the
+/// press still goes through [`order_gate`], which checks again.
+///
+/// # Errors
+///
+/// The refusal [`order_gate`] would give.
+pub fn preview(
+    order: &DeskOrder,
+    mode: Option<Mode>,
+    check: Result<(), Blocked>,
+    priced: Result<Ticket, PriceRefusal>,
+    halt: Option<Halt>,
+) -> Result<Ticket, Refusal> {
+    decide(order, mode, check, priced, halt)
+}
+
 fn decide(
     order: &DeskOrder,
     mode: Option<Mode>,

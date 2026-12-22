@@ -1,36 +1,64 @@
-//! The Train tab's form and drawings: the boxes for the base model, the
-//! dataset file and the settings, the loss chart and the progress bar.
+//! The Train tab's form and page: the boxes for the base model, the
+//! dataset file and the settings, the method and the decision switch,
+//! Start, Stop and Refresh, the run's progress and loss chart, the GPU and
+//! the last runs.
 //!
-//! The Studio window owns one [`TrainForm`] and lays the tab out; the
-//! [`Training`] entity does the work. The form is kept in the window, so
-//! closing it forgets what was typed but not the run, which Studio keeps
-//! and the tab reads again. Every word comes from
+//! The Studio window owns one [`TrainForm`] and puts the tab on its NSH
+//! page; the [`Training`] entity does the work. The form is kept in the
+//! window, so closing it forgets what was typed but not the run, which
+//! Studio keeps and the tab reads again. Every word comes from
 //! [`flinttrade_view::words::training`].
 
-use flinttrade_view::training::{Field, Form, LossChart, Method};
-use flinttrade_view::words::training as w;
-use gpui_kit::component::{
-    ActiveTheme as _, Sizable as _, h_flex,
-    input::{Input, InputEvent, InputState},
-    v_flex,
+use flinttrade_screens::tracking::{
+    Tone,
+    board::{Cell, Table},
+    page::{BarRow, Field as TextBox, Look, Part},
+    plot::{Axis, BarSet, Ink, Plot, Tick},
 };
-use gpui_kit::{prelude::FluentBuilder as _, *};
+use flinttrade_view::training::{
+    self as model, Field, Form, Hardware, LossChart, Method, RunInfo, TrainStatus,
+};
+use flinttrade_view::words::training as w;
+use gpui_kit::{App, Entity};
 
+use crate::page::{Builder, button, column, noted, state_tone};
 use crate::studio::train::Training;
 
 /// The most bars the loss chart draws; longer runs are sampled.
 const BARS: usize = 120;
+/// The loss chart's height.
+const CHART_H: f32 = 96.0;
 
-/// The Train tab's form.
+/// What the tab's boxes and buttons post.
+pub mod press {
+    /// The base model's box.
+    pub const MODEL: &str = "train-model";
+    /// The dataset file's box.
+    pub const DATASET: &str = "train-dataset";
+    /// A setting's box, by its place in `Field::ALL`.
+    pub const SETTING: &str = "train-setting:";
+    /// A method, by its place in `Method::ALL`.
+    pub const METHOD: &str = "train-method:";
+    /// The decision model switch.
+    pub const DECISION: &str = "train-decision";
+    /// Start.
+    pub const START: &str = "train-start";
+    /// Stop.
+    pub const STOP: &str = "train-stop";
+    /// Refresh.
+    pub const REFRESH: &str = "train-refresh";
+}
+
+/// The Train tab's form, as typed.
 pub struct TrainForm {
     /// The run it starts and shows.
     pub training: Entity<Training>,
     /// The base model.
-    pub model: Entity<InputState>,
+    pub model: String,
     /// The dataset file's path.
-    pub dataset: Entity<InputState>,
+    pub dataset: String,
     /// The settings, in [`Field::ALL`] order.
-    pub fields: Vec<Entity<InputState>>,
+    pub fields: Vec<String>,
     /// The method chosen.
     pub method: Method,
     /// Whether it trains a decision model.
@@ -38,59 +66,49 @@ pub struct TrainForm {
 }
 
 impl TrainForm {
-    /// An empty form on `training`, for the view `V` that owns it: typing
-    /// redraws the buttons.
-    pub fn new<V: 'static>(
-        training: Entity<Training>,
-        window: &mut Window,
-        cx: &mut Context<'_, V>,
-    ) -> (Self, Vec<Subscription>) {
-        let make = |hint: &'static str, window: &mut Window, cx: &mut Context<'_, V>| {
-            cx.new(|cx| InputState::new(window, cx).placeholder(hint))
-        };
-        let model = make(w::MODEL_HINT, window, cx);
-        let dataset = make(w::DATASET_HINT, window, cx);
-        let fields: Vec<Entity<InputState>> = Field::ALL
-            .iter()
-            .map(|field| make(field.placeholder(false), window, cx))
-            .collect();
-        let mut subs = vec![cx.observe(&training, |_: &mut V, _, cx| cx.notify())];
-        for input in std::iter::once(&model)
-            .chain(std::iter::once(&dataset))
-            .chain(fields.iter())
-        {
-            subs.push(cx.subscribe(input, |_: &mut V, _, ev: &InputEvent, cx| {
-                if matches!(ev, InputEvent::Change) {
-                    cx.notify();
-                }
-            }));
+    /// An empty form on `training`.
+    #[must_use]
+    pub fn new(training: Entity<Training>) -> Self {
+        Self {
+            training,
+            model: String::new(),
+            dataset: String::new(),
+            fields: vec![String::new(); Field::ALL.len()],
+            method: Method::default(),
+            decision: false,
         }
-        (
-            Self {
-                training,
-                model,
-                dataset,
-                fields,
-                method: Method::default(),
-                decision: false,
-            },
-            subs,
-        )
     }
 
     /// The form as typed.
-    pub fn form(&self, cx: &App) -> Form {
+    #[must_use]
+    pub fn form(&self) -> Form {
         let mut form = Form {
-            model: self.model.read(cx).value().to_string(),
-            dataset: self.dataset.read(cx).value().to_string(),
+            model: self.model.clone(),
+            dataset: self.dataset.clone(),
             method: self.method,
             decision: self.decision,
             ..Form::default()
         };
-        for (field, input) in Field::ALL.iter().zip(&self.fields) {
-            form.set(*field, input.read(cx).value().to_string());
+        for (field, text) in Field::ALL.iter().zip(&self.fields) {
+            form.set(*field, text.clone());
         }
         form
+    }
+
+    /// Keeps what was typed in box `id`; false when the box is not this
+    /// form's.
+    pub fn typed(&mut self, id: &str, text: String) -> bool {
+        match id {
+            press::MODEL => self.model = text,
+            press::DATASET => self.dataset = text,
+            _ => {
+                let Some(slot) = setting(id).and_then(|i| self.fields.get_mut(i)) else {
+                    return false;
+                };
+                *slot = text;
+            }
+        }
+        true
     }
 
     /// Chooses the method; QLoRA is refused for a decision model.
@@ -100,108 +118,202 @@ impl TrainForm {
         }
     }
 
-    /// Turns the decision toggle, moving off QLoRA and showing the recipe
-    /// in the empty boxes.
-    pub fn set_decision(&mut self, decision: bool, window: &mut Window, cx: &mut App) {
+    /// Turns the decision switch, moving off QLoRA; the empty boxes show
+    /// the decision recipe.
+    pub fn set_decision(&mut self, decision: bool) {
         self.decision = decision;
         if !self.method.allowed(decision) {
             self.method = Method::Lora;
         }
-        for (field, input) in Field::ALL.iter().zip(&self.fields) {
-            let hint = field.placeholder(decision);
-            input.update(cx, |state, cx| state.set_placeholder(hint, window, cx));
-        }
+    }
+
+    /// The tab on `b`, from what the run reads now.
+    pub fn draw(&self, b: &mut Builder, cx: &App) {
+        let t = self.training.read(cx);
+        tab(b, self, &t.status(), t.losses(), t.hardware(), t.runs());
     }
 }
 
-/// One labelled box.
-pub fn labelled(label: &'static str, input: &Entity<InputState>, cx: &App) -> Div {
-    v_flex()
-        .gap_0p5()
-        .child(
-            div()
-                .text_xs()
-                .text_color(cx.theme().muted_foreground)
-                .child(label),
-        )
-        .child(Input::new(input).small())
+/// The place in [`Field::ALL`] of the setting box `id`.
+fn setting(id: &str) -> Option<usize> {
+    id.strip_prefix(press::SETTING)
+        .and_then(|i| i.parse::<usize>().ok())
+        .filter(|&i| i < Field::ALL.len())
 }
 
-/// The settings boxes, two to a row, without the LoRA ones for a full
-/// fine-tune.
-pub fn settings(form: &TrainForm, cx: &App) -> impl IntoElement {
-    let shown: Vec<(Field, &Entity<InputState>)> = Field::ALL
-        .iter()
-        .copied()
-        .zip(&form.fields)
-        .filter(|(field, _)| field.applies(form.method))
-        .collect();
-    v_flex().gap_2().children(shown.chunks(2).map(|pair| {
-        h_flex().gap_3().children(
-            pair.iter()
-                .map(|(field, input)| labelled(field.label(), input, cx).flex_1()),
+/// A labelled box holding `value`.
+fn labelled(label: &str, hint: &str, value: &str) -> TextBox {
+    TextBox {
+        label: Some(label.to_owned()),
+        hint: hint.to_owned(),
+        value: Some(value.to_owned()),
+        width: Some(420.0),
+        ..TextBox::default()
+    }
+}
+
+/// The tab: the form, then the run, the GPU and the last runs.
+fn tab(
+    b: &mut Builder,
+    form: &TrainForm,
+    status: &TrainStatus,
+    losses: &[f64],
+    hardware: Option<&Hardware>,
+    runs: &[RunInfo],
+) {
+    let buttons = model::buttons(status);
+    let chosen = |on: bool| if on { Look::Primary } else { Look::Outline };
+    b.quiet("train-about", w::ABOUT)
+        .quiet("train-no-orders", w::NO_ORDERS)
+        .heading("train-new-run", w::NEW_RUN, None)
+        .field(press::MODEL, labelled(w::MODEL, w::MODEL_HINT, &form.model))
+        .field(
+            press::DATASET,
+            labelled(w::DATASET, w::DATASET_HINT, &form.dataset),
         )
-    }))
+        .quiet("train-method-label", w::METHOD)
+        .controls(
+            "train-methods",
+            Method::ALL
+                .iter()
+                .enumerate()
+                .map(|(i, &m)| {
+                    button(
+                        &format!("{}{i}", press::METHOD),
+                        m.name(),
+                        chosen(form.method == m),
+                        !buttons.edit || !m.allowed(form.decision),
+                    )
+                })
+                .collect(),
+        )
+        .quiet("train-method-detail", w::METHOD_DETAIL)
+        .controls(
+            "train-decision",
+            vec![button(
+                press::DECISION,
+                w::DECISION,
+                chosen(form.decision),
+                !buttons.edit,
+            )],
+        )
+        .quiet("train-decision-detail", w::DECISION_DETAIL)
+        .heading("train-settings", w::SETTINGS, None)
+        .quiet("train-settings-detail", w::SETTINGS_DETAIL);
+    for (i, (field, text)) in Field::ALL.iter().zip(&form.fields).enumerate() {
+        if field.applies(form.method) {
+            b.field(
+                &format!("{}{i}", press::SETTING),
+                TextBox {
+                    width: Some(260.0),
+                    ..labelled(field.label(), field.placeholder(form.decision), text)
+                },
+            );
+        }
+    }
+    b.controls(
+        "train-actions",
+        vec![
+            button(press::START, w::START, Look::Primary, !buttons.start),
+            button(press::STOP, w::STOP, Look::Outline, !buttons.stop),
+            button(press::REFRESH, w::REFRESH, Look::Outline, !buttons.refresh),
+        ],
+    )
+    .quiet("train-key-note", w::KEY_NOTE)
+    .rule("train-run-rule");
+
+    let line = model::status_line(status);
+    b.heading("train-run", w::RUN, None)
+        .text("train-status", line.text, state_tone(line.tone));
+    if let Some(progress) = &status.progress {
+        b.add(
+            "train-progress",
+            Part::Bars {
+                rows: vec![BarRow {
+                    share: model::progress_fraction(progress),
+                    value: model::progress_line(progress),
+                    tone: Tone::Good,
+                    ..BarRow::default()
+                }],
+            },
+        );
+    }
+    let chart = model::loss_chart(losses);
+    if !chart.points.is_empty() {
+        b.quiet("train-loss-label", w::LOSS).add(
+            "train-loss",
+            Part::Plot {
+                plot: Box::new(loss_plot(&chart)),
+                height: CHART_H,
+            },
+        );
+    }
+
+    let hardware_lines = hardware.map(model::hardware_lines).unwrap_or_default();
+    b.heading("train-hardware", w::HARDWARE, None);
+    if !hardware_lines.is_empty() {
+        b.line_list("train-hardware-lines", &hardware_lines);
+    }
+
+    let rows = model::run_rows(runs);
+    b.heading("train-runs", w::RUNS, None);
+    if rows.is_empty() {
+        b.quiet("train-no-runs", w::NO_RUNS);
+    } else {
+        b.table(
+            "train-runs-rows",
+            Table {
+                columns: vec![column("", 320.0, true), column("", 110.0, false)],
+                rows: rows
+                    .into_iter()
+                    .map(|row| {
+                        vec![
+                            noted(row.title, Some(row.detail), Tone::Plain),
+                            Cell::toned(row.state, state_tone(row.tone)),
+                        ]
+                    })
+                    .collect(),
+            },
+        );
+    }
 }
 
 /// The loss chart: one bar per loss, the highest tallest, sampled down to
-/// [`BARS`].
-pub fn loss_chart(chart: &LossChart, cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
+/// [`BARS`], with the lowest and highest loss on its axis.
+fn loss_plot(chart: &LossChart) -> Plot {
     let step = chart.points.len().div_ceil(BARS).max(1);
-    let bars: Vec<f32> = chart.points.iter().step_by(step).map(|(_, y)| *y).collect();
-    v_flex()
-        .gap_1()
-        .child(
-            h_flex()
-                .justify_between()
-                .text_xs()
-                .text_color(theme.muted_foreground)
-                .child(w::LOSS)
-                .when_some(chart.high.clone(), |this, high| {
-                    this.child(format!(
-                        "{} – {}",
-                        chart.low.clone().unwrap_or_default(),
-                        high
-                    ))
-                }),
-        )
-        .child(
-            h_flex()
-                .h(px(64.))
-                .items_end()
-                .gap(px(1.))
-                .border_b_1()
-                .border_color(theme.border)
-                .children(bars.into_iter().map(|y| {
-                    div()
-                        .flex_1()
-                        .h(px(2. + y * 60.))
-                        .bg(theme.primary)
-                        .rounded_t(px(1.))
-                })),
-        )
-}
-
-/// A thin bar filled to `fraction`.
-pub fn progress_bar(fraction: f32, cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
-    div()
-        .h(px(6.))
-        .w_full()
-        .rounded_full()
-        .bg(theme.border)
-        .child(
-            div()
-                .h_full()
-                .w(relative(fraction.clamp(0., 1.)))
-                .rounded_full()
-                .bg(theme.primary),
-        )
+    // A floor under each bar, so the lowest loss still shows.
+    let values: Vec<Option<f64>> = chart
+        .points
+        .iter()
+        .step_by(step)
+        .map(|(_, y)| Some(0.03 + 0.97 * f64::from(*y)))
+        .collect();
+    let ticks = [(0.0, &chart.low), (1.0, &chart.high)]
+        .into_iter()
+        .filter_map(|(at, words)| words.clone().map(|text| Tick { at, text }))
+        .collect();
+    Plot {
+        slots: values.len(),
+        bars: vec![BarSet {
+            values,
+            ink: Ink::Accent,
+            below: Ink::Accent,
+            faint_below: false,
+        }],
+        left: Some(Axis {
+            lo: 0.0,
+            hi: 1.0,
+            ticks,
+        }),
+        ..Plot::default()
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[::core::prelude::v1::test]
     fn the_form_only_drives_studio() {
         let source = include_str!("train_view.rs");
@@ -213,5 +325,31 @@ mod tests {
         ] {
             assert!(!code.contains(banned), "{banned}");
         }
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_loss_chart_samples_long_runs_and_words_its_ends() {
+        let losses: Vec<f64> = (0..500).map(|i| 2.0 - f64::from(i) / 500.0).collect();
+        let plot = loss_plot(&model::loss_chart(&losses));
+        assert!(plot.slots <= BARS);
+        assert_eq!(plot.bars[0].values.len(), plot.slots);
+        assert_eq!(plot.left.as_ref().expect("an axis").ticks.len(), 2);
+        assert!(
+            plot.bars[0]
+                .values
+                .iter()
+                .all(|v| v.is_some_and(|v| v > 0.0 && v <= 1.0))
+        );
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_setting_box_names_its_place_and_no_other_box_is_one() {
+        assert_eq!(setting(&format!("{}1", press::SETTING)), Some(1));
+        assert_eq!(
+            setting(&format!("{}{}", press::SETTING, Field::ALL.len())),
+            None
+        );
+        assert_eq!(setting(press::MODEL), None);
+        assert_eq!(setting("elsewhere"), None);
     }
 }

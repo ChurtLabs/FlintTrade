@@ -21,23 +21,21 @@ pub mod safety;
 pub mod scalper;
 pub mod straddle;
 pub mod strategy;
+pub mod ticket;
 pub mod video;
 pub mod watchlists;
 
 use std::sync::Arc;
 
 use flinttrade_ui::colour::hsla;
-use flinttrade_ui::widgets::numbers_family;
 use flinttrade_view::{
     theme::LinkColour,
     words::{self, desk},
 };
 use gpui_kit::component::{
-    ActiveTheme as _,
     dock::{BasePanelView, panel_handle},
     h_flex,
     menu::{PopupMenu, PopupMenuItem},
-    v_flex,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use serde_json::Value;
@@ -74,7 +72,8 @@ pub struct WidgetHandles {
     pub assistant: Entity<crate::studio::chat::Conversation>,
 }
 
-/// The option chain, open interest, straddle, depth, positions, orders,
+/// The option chain, open interest, straddle, depth, order ticket,
+/// positions, orders,
 /// watchlists, news, heatmap, assistant, pomodoro, calculator, video,
 /// safety, automation, basket, payoff, strategy builder or P&L dashboard
 /// widget, restored from `saved` or new on `link`; `None` for any other
@@ -108,6 +107,9 @@ pub fn built_widget(
         WidgetKind::Depth => panel_handle(cx.new(|cx| {
             depth::DepthPanel::new(h.market, h.appearance, h.links, h.save, saved, link, cx)
         })),
+        WidgetKind::OrderTicket => {
+            panel_handle(cx.new(|cx| ticket::TicketPanel::new(&h, saved, link, cx)))
+        }
         WidgetKind::Positions => {
             panel_handle(cx.new(|cx| positions::PositionsPanel::new(&h, saved, link, cx)))
         }
@@ -194,61 +196,6 @@ pub fn with_link(mut state: Value, link: LinkColour) -> Value {
         }
         _ => serde_json::json!({ "link": link }),
     }
-}
-
-/// A small figure with its label above it, for the options tools.
-pub fn figure(label: &str, value: String, ink: Option<Hsla>, cx: &App) -> Div {
-    let theme = cx.theme();
-    v_flex()
-        .gap_0p5()
-        .child(
-            div()
-                .text_xs()
-                .text_color(theme.muted_foreground)
-                .child(label.to_owned()),
-        )
-        .child(
-            div()
-                .text_sm()
-                .font_family(numbers_family(cx))
-                .when_some(ink, |d, ink| d.text_color(ink))
-                .child(value),
-        )
-}
-
-/// An empty widget's heading and how to fill it, centred.
-pub fn empty_state(heading: &'static str, detail: &'static str, cx: &App) -> Div {
-    let theme = cx.theme();
-    v_flex()
-        .flex_1()
-        .size_full()
-        .items_center()
-        .justify_center()
-        .gap_1()
-        .p_4()
-        .child(
-            div()
-                .text_base()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(heading),
-        )
-        .child(
-            div()
-                .text_xs()
-                .text_color(theme.muted_foreground)
-                .child(detail),
-        )
-}
-
-/// A widget's note at its foot.
-pub fn foot_note(text: &'static str, cx: &App) -> Div {
-    div()
-        .flex_none()
-        .px_2()
-        .py_1()
-        .text_xs()
-        .text_color(cx.theme().muted_foreground)
-        .child(text)
 }
 
 /// The tab menu's link colour entries: one per colour, the widget's own
