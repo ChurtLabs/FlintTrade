@@ -37,8 +37,10 @@ jobs:
   rebuild:
     name: Rebuild the website
     # Forks have their own main, but not the website.
-    if: github.repository == 'ChurtLabs/FlintTrade'
-    uses: ChurtLabs/FlintTrade-Website/.github/workflows/ci.yml@main
+    if: github.event.repository.fork == false
+    # The steps and the secret are pinned to this commit. They build the website's
+    # newest main, so move the pin only when that workflow file itself changes.
+    uses: ChurtLabs/FlintTrade-Website/.github/workflows/ci.yml@f0587fc6c0e672d7d0f2999ef1d9e9dc17da009e # main, 22 Dec 2026
     with:
       deploy: true
     secrets:
