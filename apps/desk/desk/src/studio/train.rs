@@ -17,6 +17,19 @@
 //!    and reads the status and the GPU every few seconds while the run goes.
 //! 4. Stop asks Studio to stop that job at its next safe step and keep what
 //!    it learnt.
+//! 5. The datasets Studio already holds (`GET /api/hub/datasets/local`)
+//!    are listed; one can be trained on without uploading again, and an
+//!    upload can be deleted (`DELETE /api/hub/datasets/local/upload`).
+//! 6. A past run can be resumed (`GET /api/train/runs/{id}`, then a start
+//!    with its saved settings and `resume_from_checkpoint`), deleted from
+//!    Studio's list with its files kept, or exported as a Q4_K_M GGUF file
+//!    (`GET /api/models/checkpoints`, then `POST /api/export/run`, with
+//!    `GET /api/export/status` read every few seconds until it ends).
+//!
+//! A start, a resume and an export unload or load models in Studio, so the
+//! decision model may be unloaded: none of them begins in market hours and
+//! the half hour before (the decision model's lock,
+//! `flinttrade_core::safety::decision_model`), as for llama.cpp updates.
 //!
 //! The Laya sidecar is not touched: this drives Studio only. Nothing here
 //! places, changes or cancels an order or talks to the engine. Keys and the
@@ -26,24 +39,34 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use flinttrade_core::safety::decision_model as rules;
+use flinttrade_core::session::Calendar;
 use flinttrade_studio::api::{
     self as wire, Acknowledged, StartRequestState, StartStatus, StopRequest, StopResponse,
     TrainingJobResponse, TrainingMetrics, TrainingRunList, TrainingStartRequest,
     TrainingStartRequestStatus, TrainingStatus, TrainingType, UploadedDataset, defaults,
 };
 use flinttrade_studio::client::{self, AnswerError, Client, Request};
+use flinttrade_studio::datasets::{DatasetDeleted, LocalDatasets};
+use flinttrade_studio::export::{
+    CheckpointList, ExportPhase, ExportRun, ExportRunRequest, ExportStatus, GgufExport,
+    LoadCheckpoint, Target,
+};
 use flinttrade_studio::key::Access;
 use flinttrade_studio::progress::{ProgressEvent, ProgressReader};
+use flinttrade_studio::training::{RunDeleted, TrainingRunDetail};
 use flinttrade_view::system::engine_time;
 use flinttrade_view::training::{
-    Activity, Checked, Form, Gpu, Hardware, Method, Phase, Problem, Progress, Reach, RunInfo,
-    RunStatus, TrainStatus, check_form,
+    Activity, Checked, ExportJob, ExportStage, Form, Gpu, Hardware, Method, Phase, Problem,
+    Progress, Reach, RunInfo, RunStatus, StudioDataset, TrainStatus, check_form,
 };
+use flinttrade_view::words::training as w;
 use gpui_kit::*;
 
 use super::StudioRunner;
 use super::stream::{self, Ended, StreamFailure, StreamLimits};
 use crate::engine::http::{self, Failure, Limits};
+use crate::engine::now_ist;
 use crate::logbook;
 
 /// Reads and Stop.
@@ -66,6 +89,18 @@ const START: Limits = Limits {
     total: Duration::from_secs(3 * 60),
     body: 64 * 1024,
 };
+
+/// An export: Studio answers only when every file is written.
+const EXPORT: Limits = Limits {
+    connect: Duration::from_millis(1500),
+    total: Duration::from_secs(2 * 60 * 60),
+    body: 1 << 20,
+};
+
+/// The quantisation the Export button writes: what an 8 GB card serves.
+const EXPORT_QUANT: &str = "Q4_K_M";
+/// How often an export's status is read while it goes.
+const EXPORT_EVERY: Duration = Duration::from_secs(3);
 
 /// How often the stream's events are shown.
 const SHOW_EVERY: Duration = Duration::from_millis(250);
@@ -105,6 +140,10 @@ pub struct Training {
     job: Option<String>,
     hardware: Option<Hardware>,
     runs: Vec<RunInfo>,
+    /// The datasets Studio holds.
+    datasets: Vec<StudioDataset>,
+    /// The export of this session, and its op id.
+    export: Option<(ExportJob, String)>,
     /// The progress stream's close flag.
     cancel: Option<Arc<AtomicBool>>,
     last_event_id: Option<u64>,
@@ -139,6 +178,8 @@ impl Training {
             job: None,
             hardware: None,
             runs: Vec::new(),
+            datasets: Vec::new(),
+            export: None,
             cancel: None,
             last_event_id: None,
             reopens: 0,
@@ -157,7 +198,31 @@ impl Training {
             message: self.message.clone(),
             progress: self.progress,
             problem: self.problem.clone(),
+            locked: locked(),
         }
+    }
+
+    /// The datasets Studio holds.
+    pub fn datasets(&self) -> &[StudioDataset] {
+        &self.datasets
+    }
+
+    /// The export of this session.
+    pub fn export(&self) -> Option<&ExportJob> {
+        self.export.as_ref().map(|(job, _)| job)
+    }
+
+    /// Whether an export is going.
+    pub fn exporting(&self) -> bool {
+        self.export().is_some_and(|job| !job.stage.is_over())
+    }
+
+    fn actions(&self, run_id: &str) -> flinttrade_view::training::RunActions {
+        self.runs
+            .iter()
+            .find(|r| r.id == run_id)
+            .map(|r| flinttrade_view::training::run_actions(&self.status(), r, self.exporting()))
+            .unwrap_or_default()
     }
 
     /// The run's losses, oldest first.
@@ -212,6 +277,288 @@ impl Training {
         self.read_status(cx);
         self.read_hardware(cx);
         self.read_runs(cx);
+        self.read_datasets(cx);
+    }
+
+    fn read_datasets(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(request) = self.build(cx, |client, key| client.dataset_local(key)) else {
+            return;
+        };
+        self.exchange::<LocalDatasets>(request, QUICK, cx, |this, answer, _| {
+            if let Ok(list) = answer {
+                this.datasets = list
+                    .datasets
+                    .into_iter()
+                    .map(|d| StudioDataset {
+                        upload: d.is_upload(),
+                        id: d.id,
+                        label: d.label,
+                        path: d.path,
+                        rows: d.rows,
+                    })
+                    .collect();
+            }
+        });
+    }
+
+    /// Deletes an uploaded dataset from Studio.
+    pub fn delete_dataset(&mut self, id: &str, cx: &mut Context<'_, Self>) {
+        let upload = self.datasets.iter().any(|d| d.id == id && d.upload);
+        if !upload || !flinttrade_view::training::buttons(&self.status()).edit {
+            return;
+        }
+        let Some(request) = self.build(cx, |client, key| client.dataset_upload_delete(key, id))
+        else {
+            return;
+        };
+        self.activity = Activity::Deleting;
+        self.problem = None;
+        self.exchange::<DatasetDeleted>(request, QUICK, cx, |this, answer, cx| {
+            this.activity = Activity::Idle;
+            if let Err(problem) = answer {
+                this.refused(problem, cx);
+            }
+            this.read_datasets(cx);
+        });
+    }
+
+    /// Takes a past run off Studio's list; its files stay.
+    pub fn delete_run(&mut self, run_id: &str, cx: &mut Context<'_, Self>) {
+        if !self.actions(run_id).delete {
+            return;
+        }
+        let Some(request) = self.build(cx, |client, key| {
+            client.train_run_delete(key, run_id, false)
+        }) else {
+            return;
+        };
+        self.activity = Activity::Deleting;
+        self.problem = None;
+        self.exchange::<RunDeleted>(request, QUICK, cx, |this, answer, cx| {
+            this.activity = Activity::Idle;
+            if let Err(problem) = answer {
+                this.refused(problem, cx);
+            }
+            this.read_runs(cx);
+        });
+    }
+
+    /// Goes on from where a past run stopped: reads its saved settings and
+    /// starts again from its folder, as a new run.
+    pub fn resume(&mut self, run_id: &str, cx: &mut Context<'_, Self>) {
+        if !self.actions(run_id).resume {
+            return;
+        }
+        let Some(request) = self.build(cx, |client, key| client.train_run(key, run_id)) else {
+            return;
+        };
+        self.activity = Activity::Resuming;
+        self.problem = None;
+        cx.notify();
+        self.exchange::<TrainingRunDetail>(request, QUICK, cx, |this, answer, cx| match answer {
+            Ok(detail) => this.send_resume(&detail, cx),
+            Err(problem) => {
+                this.activity = Activity::Idle;
+                this.refused(problem, cx);
+            }
+        });
+    }
+
+    fn send_resume(&mut self, detail: &TrainingRunDetail, cx: &mut Context<'_, Self>) {
+        // The lock is read again: the run's settings took a moment.
+        if locked() {
+            self.activity = Activity::Idle;
+            return;
+        }
+        let id = new_request_id();
+        let Some(request) = self.build(cx, |client, key| {
+            client.train_resume(key, detail, &id, None)
+        }) else {
+            self.activity = Activity::Idle;
+            return;
+        };
+        logbook::note("training: resume sent to Studio");
+        self.send_start_request(id, request, cx);
+    }
+
+    /// Exports a past run as one Q4_K_M GGUF file in Studio's exports
+    /// folder: finds the run's final checkpoint, then asks Studio to load,
+    /// write and free in one call, reading the status meanwhile.
+    pub fn export_gguf(&mut self, run_id: &str, cx: &mut Context<'_, Self>) {
+        if !self.actions(run_id).export {
+            return;
+        }
+        let Some(request) = self.build(cx, |client, key| client.models_checkpoints(key)) else {
+            return;
+        };
+        let op_id = format!("flinttrade-export-{}", nanos());
+        self.export = Some((
+            ExportJob {
+                run: run_id.to_owned(),
+                stage: ExportStage::Asking,
+                done: 0,
+                total: 1,
+                folders: Vec::new(),
+                error: None,
+            },
+            op_id.clone(),
+        ));
+        self.problem = None;
+        let run = run_id.to_owned();
+        self.exchange::<CheckpointList>(request, QUICK, cx, move |this, answer, cx| match answer {
+            Ok(list) => {
+                let found = list.run(&run).and_then(|r| {
+                    r.checkpoints
+                        .iter()
+                        .find(|c| c.display_name == r.name)
+                        .or_else(|| r.checkpoints.first())
+                        .map(|c| c.path.clone())
+                });
+                match found {
+                    Some(path) => this.send_export(&run, path, op_id, cx),
+                    None => this.export_failed(Some(w::NO_CHECKPOINT.to_owned())),
+                }
+            }
+            Err(problem) => {
+                this.export_failed(None);
+                this.refused(problem, cx);
+            }
+        });
+    }
+
+    fn send_export(&mut self, run: &str, path: String, op_id: String, cx: &mut Context<'_, Self>) {
+        if locked() {
+            self.export = None;
+            return;
+        }
+        let export = ExportRunRequest {
+            op_id: op_id.clone(),
+            load: LoadCheckpoint {
+                checkpoint_path: path,
+                max_seq_length: None,
+                load_in_4bit: None,
+                op_id: None,
+            },
+            merged: Vec::new(),
+            gguf: Some(GgufExport {
+                target: Target {
+                    save_directory: format!("{run}-gguf"),
+                    ..Target::default()
+                },
+                quantization_method: vec![EXPORT_QUANT.to_owned()],
+            }),
+            lora: None,
+        };
+        let Some(request) = self.build(cx, |client, key| client.export_run(key, &export, None))
+        else {
+            self.export_failed(None);
+            return;
+        };
+        logbook::note("training: export sent to Studio");
+        if let Some((job, _)) = self.export.as_mut() {
+            job.stage = ExportStage::Loading;
+        }
+        self.follow_export(op_id.clone(), cx);
+        self.exchange::<ExportRun>(request, EXPORT, cx, move |this, answer, cx| match answer {
+            Ok(run) => this.take_export(&op_id, &run),
+            // A lost answer is not a failed export: the status reads go on.
+            Err(Problem::TimedOut | Problem::Unreadable | Problem::TooLarge) => {}
+            Err(problem) => {
+                this.export_failed(None);
+                this.refused(problem, cx);
+            }
+        });
+    }
+
+    /// Reads the export's status every few seconds until it ends.
+    fn follow_export(&mut self, op_id: String, cx: &mut Context<'_, Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(EXPORT_EVERY).await;
+                let going = this.update(cx, |this, cx| {
+                    let going = this.reach == Reach::Ready
+                        && this
+                            .export
+                            .as_ref()
+                            .is_some_and(|(job, id)| *id == op_id && !job.stage.is_over());
+                    if going {
+                        this.read_export(&op_id, cx);
+                    }
+                    going
+                });
+                if !matches!(going, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn read_export(&mut self, op_id: &str, cx: &mut Context<'_, Self>) {
+        let Some(request) = self.build(cx, |client, key| client.export_status(key, Some(op_id)))
+        else {
+            return;
+        };
+        let op_id = op_id.to_owned();
+        self.exchange::<ExportStatus>(request, QUICK, cx, move |this, answer, _| {
+            if let Ok(status) = answer
+                && let Some(run) = status.run.filter(|r| r.id == op_id)
+            {
+                this.take_export(&op_id, &run);
+            }
+        });
+    }
+
+    fn take_export(&mut self, op_id: &str, run: &ExportRun) {
+        let Some((job, id)) = self.export.as_mut() else {
+            return;
+        };
+        if id != op_id || job.stage.is_over() {
+            return;
+        }
+        job.stage = match run.phase {
+            ExportPhase::Loading | ExportPhase::Unknown => ExportStage::Loading,
+            ExportPhase::Exporting => ExportStage::Exporting,
+            ExportPhase::Success => ExportStage::Done,
+            ExportPhase::Error => ExportStage::Failed,
+            ExportPhase::Cancelled => ExportStage::Cancelled,
+        };
+        job.done = run.steps_done;
+        job.total = run.steps_total.max(1);
+        job.folders = run.output_paths().into_iter().map(folder_name).collect();
+        job.error.clone_from(&run.error);
+    }
+
+    fn export_failed(&mut self, error: Option<String>) {
+        if let Some((job, _)) = self.export.as_mut() {
+            job.stage = ExportStage::Failed;
+            job.error = error;
+        }
+    }
+
+    /// Asks Studio to stop this session's export, and only it.
+    pub fn cancel_export(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(op_id) = self
+            .export
+            .as_ref()
+            .filter(|(job, _)| !job.stage.is_over())
+            .map(|(_, id)| id.clone())
+        else {
+            return;
+        };
+        let Some(request) = self.build(cx, |client, key| client.export_cancel(key, &op_id)) else {
+            return;
+        };
+        logbook::note("training: export cancel sent to Studio");
+        self.exchange::<flinttrade_studio::export::ExportAnswer>(
+            request,
+            QUICK,
+            cx,
+            move |this, answer, cx| match answer {
+                Ok(_) => this.read_export(&op_id, cx),
+                Err(problem) => this.refused(problem, cx),
+            },
+        );
     }
 
     fn read_status(&mut self, cx: &mut Context<'_, Self>) {
@@ -354,6 +701,12 @@ impl Training {
             }
         };
         self.problem = None;
+        if checked.stored {
+            let stored = checked.dataset.clone();
+            self.send_start(&checked, stored, cx);
+            cx.notify();
+            return;
+        }
         self.activity = Activity::Uploading;
         cx.notify();
         let path = checked.dataset.clone();
@@ -403,8 +756,13 @@ impl Training {
             self.activity = Activity::Idle;
             return;
         };
-        self.activity = Activity::Starting;
         logbook::note("training: start sent to Studio");
+        self.send_start_request(id, request, cx);
+    }
+
+    /// Sends a start (or a resume) and follows what it becomes.
+    fn send_start_request(&mut self, id: String, request: Request, cx: &mut Context<'_, Self>) {
+        self.activity = Activity::Starting;
         self.exchange::<TrainingJobResponse>(request, START, cx, move |this, answer, cx| {
             match answer {
                 Ok(job) => this.started(&id, job, cx),
@@ -789,6 +1147,7 @@ fn start_request(checked: &Checked, stored_path: String, id: &str) -> TrainingSt
         load_in_4bit: checked.method.load_in_4bit(checked.decision),
         lora_r: checked.lora_r,
         lora_alpha: checked.lora_alpha,
+        ..TrainingStartRequest::new(String::new(), String::new())
     }
 }
 
@@ -871,8 +1230,31 @@ fn run_of(run: wire::TrainingRunSummary) -> RunInfo {
         duration_seconds: run.duration_seconds,
         final_loss: run.final_loss,
         error: run.error_message,
+        can_resume: run.can_resume,
+        has_files: run.artifacts_available,
         id: run.id,
     }
+}
+
+/// Whether the decision model's market-hours lock holds now.
+fn locked() -> bool {
+    rules::switch_allowed(&Calendar::default(), &rules::SWITCH_LOCK_VENUES, now_ist()).is_err()
+}
+
+/// The last part of an export's folder, which is all the tab shows of it.
+fn folder_name(path: &str) -> String {
+    path.trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn nanos() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|since| since.as_nanos())
+        .unwrap_or_default()
 }
 
 fn problem_of_answer(error: &AnswerError) -> Problem {
@@ -951,6 +1333,34 @@ mod tests {
             json.get("load_in_4bit").is_none(),
             "the recipe's, never 4-bit"
         );
+    }
+
+    #[::core::prelude::v1::test]
+    fn an_export_shows_only_its_folder_name() {
+        assert_eq!(folder_name("job_1-gguf"), "job_1-gguf");
+        assert_eq!(
+            folder_name("/home/u/.unsloth/studio/exports/job_1-gguf/"),
+            "job_1-gguf"
+        );
+        assert_eq!(
+            folder_name("C:\\Users\\u\\exports\\job_1-gguf"),
+            "job_1-gguf"
+        );
+        assert_eq!(EXPORT_QUANT, "Q4_K_M");
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_dataset_studio_holds_is_sent_as_it_is() {
+        let mut form = Form {
+            model: "unsloth/Qwen3-0.6B".to_owned(),
+            stored: Some("/s/datasets/recipes/journal_labels".to_owned()),
+            ..Form::default()
+        };
+        form.set(Field::Epochs, "1");
+        let checked = check_form(&form).expect("checks");
+        let start = start_request(&checked, checked.dataset.clone(), &new_request_id());
+        assert_eq!(start.local_datasets, ["/s/datasets/recipes/journal_labels"]);
+        assert!(start.refusal().is_none());
     }
 
     #[::core::prelude::v1::test]

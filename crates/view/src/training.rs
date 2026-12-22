@@ -174,6 +174,10 @@ pub struct Form {
     pub model: String,
     /// The dataset file's path on this computer.
     pub dataset: String,
+    /// A dataset Studio already holds, chosen from its list: its path on
+    /// Studio's computer. When set, the file box is not used and nothing
+    /// is uploaded.
+    pub stored: Option<String>,
     /// How it is trained.
     pub method: Method,
     /// Whether it trains a decision model.
@@ -205,8 +209,12 @@ impl Form {
 pub struct Checked {
     /// The base model, trimmed.
     pub model: String,
-    /// The dataset file's path, trimmed.
+    /// The dataset file's path, trimmed, or the path on Studio's computer
+    /// of a dataset it already holds.
     pub dataset: String,
+    /// Whether [`Checked::dataset`] is already in Studio, so nothing is
+    /// uploaded.
+    pub stored: bool,
     /// How it is trained.
     pub method: Method,
     /// Whether it trains a decision model.
@@ -287,11 +295,17 @@ pub fn check_form(form: &Form) -> Result<Checked, FormProblem> {
     if model.is_empty() {
         return Err(FormProblem::NoModel);
     }
-    let dataset = form.dataset.trim();
+    let stored = form
+        .stored
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let dataset = stored.unwrap_or_else(|| form.dataset.trim());
     if dataset.is_empty() {
         return Err(FormProblem::NoDataset);
     }
-    if dataset_type(dataset).is_none() {
+    // A dataset Studio holds may be a recipe's folder: Studio checks it.
+    if stored.is_none() && dataset_type(dataset).is_none() {
         return Err(FormProblem::DatasetType);
     }
     if !form.method.allowed(form.decision) {
@@ -333,6 +347,7 @@ pub fn check_form(form: &Form) -> Result<Checked, FormProblem> {
     Ok(Checked {
         model: model.to_owned(),
         dataset: dataset.to_owned(),
+        stored: stored.is_some(),
         method: form.method,
         decision: form.decision,
         epochs,
@@ -419,6 +434,10 @@ pub enum Activity {
     Starting,
     /// Asking Studio to stop.
     Stopping,
+    /// Reading a past run to resume it.
+    Resuming,
+    /// Deleting a past run or an uploaded dataset.
+    Deleting,
 }
 
 /// Why a step of the tab did not happen.
@@ -503,6 +522,10 @@ pub struct TrainStatus {
     pub progress: Option<Progress>,
     /// The last thing that went wrong.
     pub problem: Option<Problem>,
+    /// Whether the decision model's market-hours lock holds now: a start,
+    /// a resume or an export unloads or loads models in Studio, so none
+    /// begins while it holds.
+    pub locked: bool,
 }
 
 /// The status line over the run: reach first, then what the tab is busy
@@ -519,10 +542,15 @@ pub fn status_line(status: &TrainStatus) -> StatusLine {
         Activity::Uploading => return line(w::UPLOADING.to_owned(), Tone::Plain),
         Activity::Starting => return line(w::STARTING.to_owned(), Tone::Plain),
         Activity::Stopping => return line(w::STOPPING.to_owned(), Tone::Plain),
+        Activity::Resuming => return line(w::RESUMING.to_owned(), Tone::Plain),
+        Activity::Deleting => return line(w::DELETING.to_owned(), Tone::Plain),
         Activity::Idle => {}
     }
     if let Some(problem) = &status.problem {
         return line(problem.sentence(), Tone::Bad);
+    }
+    if status.phase == Phase::Idle && status.locked {
+        return line(w::LOCKED.to_owned(), Tone::Warn);
     }
     if status.phase == Phase::Idle {
         return line(w::READY.to_owned(), Tone::Good);
@@ -557,7 +585,7 @@ pub fn buttons(status: &TrainStatus) -> Buttons {
     let idle = status.activity == Activity::Idle;
     let running = status.phase.is_running();
     Buttons {
-        start: ready && idle && !running,
+        start: ready && idle && !running && !status.locked,
         stop: ready && running && status.activity != Activity::Stopping,
         refresh: ready && idle,
         edit: idle && !running,
@@ -780,6 +808,10 @@ pub struct RunInfo {
     pub final_loss: Option<f64>,
     /// Why it failed.
     pub error: Option<String>,
+    /// Studio says it can go on from where it stopped.
+    pub can_resume: bool,
+    /// Its files are still on Studio's computer, so it can be exported.
+    pub has_files: bool,
 }
 
 /// One past run as the list shows it.
@@ -796,11 +828,43 @@ pub struct RunRow {
     /// When it started, how long it took and its final loss, or why it
     /// failed.
     pub detail: String,
+    /// What its buttons may do now.
+    pub actions: RunActions,
+}
+
+/// What a past run's buttons may do now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct RunActions {
+    /// Go on from where it stopped.
+    pub resume: bool,
+    /// Export it as GGUF files.
+    pub export: bool,
+    /// Delete it from Studio's list, keeping its files.
+    pub delete: bool,
+}
+
+/// Which of a past run's buttons are live: nothing while the tab is busy
+/// or a run goes; resume and export, which change the models Studio holds,
+/// not while the lock holds or an export runs.
+#[must_use]
+pub fn run_actions(status: &TrainStatus, run: &RunInfo, exporting: bool) -> RunActions {
+    let free = status.reach == Reach::Ready
+        && status.activity == Activity::Idle
+        && !status.phase.is_running()
+        && run.status != RunStatus::Running;
+    let heavy = free && !status.locked && !exporting;
+    RunActions {
+        resume: heavy && run.can_resume,
+        export: heavy
+            && run.has_files
+            && matches!(run.status, RunStatus::Completed | RunStatus::Stopped),
+        delete: free && !exporting,
+    }
 }
 
 /// The past runs' rows, in Studio's order (newest first).
 #[must_use]
-pub fn run_rows(runs: &[RunInfo]) -> Vec<RunRow> {
+pub fn run_rows(status: &TrainStatus, runs: &[RunInfo], exporting: bool) -> Vec<RunRow> {
     runs.iter()
         .map(|run| {
             let (state, tone) = match run.status {
@@ -835,9 +899,145 @@ pub fn run_rows(runs: &[RunInfo]) -> Vec<RunRow> {
                 state,
                 tone,
                 detail,
+                actions: run_actions(status, run, exporting),
             }
         })
         .collect()
+}
+
+/// A dataset Studio holds, as its list gives it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StudioDataset {
+    /// Its id: for an upload, what deletes it.
+    pub id: String,
+    /// Its name.
+    pub label: String,
+    /// Its path on Studio's computer, which a start takes.
+    pub path: String,
+    /// Uploaded, rather than made by a recipe.
+    pub upload: bool,
+    /// Its rows, when Studio knows them.
+    pub rows: Option<u64>,
+}
+
+/// One of Studio's datasets as the list shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DatasetRow {
+    /// Its id, for the row's buttons.
+    pub id: String,
+    /// Its name.
+    pub title: String,
+    /// `Uploaded` or `From a recipe`, and its rows.
+    pub detail: String,
+    /// The form trains on it now.
+    pub chosen: bool,
+    /// Use may be pressed.
+    pub can_use: bool,
+    /// Delete may be pressed: uploads only, never the one chosen.
+    pub can_delete: bool,
+}
+
+/// The dataset rows, with `chosen` the path the form trains on.
+#[must_use]
+pub fn dataset_rows(
+    status: &TrainStatus,
+    datasets: &[StudioDataset],
+    chosen: Option<&str>,
+) -> Vec<DatasetRow> {
+    let edit = buttons(status).edit && status.reach == Reach::Ready;
+    datasets
+        .iter()
+        .map(|d| {
+            let mut detail = vec![
+                if d.upload {
+                    w::UPLOADED
+                } else {
+                    w::MADE_BY_RECIPE
+                }
+                .to_owned(),
+            ];
+            if let Some(rows) = d.rows {
+                detail.push(w::rows(&en_in::quantity(
+                    i64::try_from(rows).unwrap_or(i64::MAX),
+                )));
+            }
+            let is_chosen = chosen == Some(d.path.as_str());
+            DatasetRow {
+                id: d.id.clone(),
+                title: d.label.clone(),
+                detail: detail.join(" · "),
+                chosen: is_chosen,
+                can_use: edit,
+                can_delete: edit && d.upload && !is_chosen,
+            }
+        })
+        .collect()
+}
+
+/// Where an export stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportStage {
+    /// Asked for, no answer yet.
+    Asking,
+    /// Loading the checkpoint.
+    Loading,
+    /// Writing the files.
+    Exporting,
+    /// Done.
+    Done,
+    /// Failed.
+    Failed,
+    /// Cancelled.
+    Cancelled,
+}
+
+impl ExportStage {
+    /// Whether it has ended.
+    #[must_use]
+    pub const fn is_over(self) -> bool {
+        matches!(self, Self::Done | Self::Failed | Self::Cancelled)
+    }
+}
+
+/// An export of a past run as GGUF files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportJob {
+    /// The run exported.
+    pub run: String,
+    /// Where it stands.
+    pub stage: ExportStage,
+    /// Exports done, and asked for.
+    pub done: u32,
+    /// Exports asked for.
+    pub total: u32,
+    /// The folders written, under Studio's exports folder.
+    pub folders: Vec<String>,
+    /// Studio's words when it failed.
+    pub error: Option<String>,
+}
+
+/// The export's line.
+#[must_use]
+pub fn export_line(job: &ExportJob) -> StatusLine {
+    let line = |text: String, tone| StatusLine { text, tone };
+    match job.stage {
+        ExportStage::Asking | ExportStage::Loading => {
+            line(w::export_loading(&job.run), Tone::Plain)
+        }
+        ExportStage::Exporting => line(w::export_writing(&job.run), Tone::Plain),
+        ExportStage::Done => line(
+            w::export_done(&job.run, &job.folders.join(", ")),
+            Tone::Good,
+        ),
+        ExportStage::Cancelled => line(w::EXPORT_CANCELLED.to_owned(), Tone::Warn),
+        ExportStage::Failed => line(
+            job.error
+                .as_deref()
+                .filter(|e| !e.trim().is_empty())
+                .map_or_else(|| w::EXPORT_FAILED.to_owned(), w::studio_said),
+            Tone::Bad,
+        ),
+    }
 }
 
 #[cfg(test)]
@@ -1077,30 +1277,46 @@ mod tests {
         assert!(none[0].value.contains("No GPU"));
     }
 
+    fn run(id: &str, status: RunStatus) -> RunInfo {
+        RunInfo {
+            id: id.to_owned(),
+            status,
+            model: "unsloth/Qwen3-0.6B".to_owned(),
+            dataset: "fills.parquet".to_owned(),
+            started: None,
+            duration_seconds: None,
+            final_loss: None,
+            error: None,
+            can_resume: false,
+            has_files: true,
+        }
+    }
+
+    fn ready() -> TrainStatus {
+        TrainStatus {
+            reach: Reach::Ready,
+            ..TrainStatus::default()
+        }
+    }
+
     #[test]
     fn past_runs_read_in_ist() {
-        let rows = run_rows(&[
-            RunInfo {
-                id: "run-2".to_owned(),
-                status: RunStatus::Completed,
-                model: "unsloth/Qwen3-0.6B".to_owned(),
-                dataset: "fills.parquet".to_owned(),
-                started: engine_time("2026-12-14T04:30:12.345678+00:00"),
-                duration_seconds: Some(725.0),
-                final_loss: Some(0.812_34),
-                error: None,
-            },
-            RunInfo {
-                id: "run-1".to_owned(),
-                status: RunStatus::Error,
-                model: "unsloth/Qwen3-0.6B".to_owned(),
-                dataset: "fills.parquet".to_owned(),
-                started: None,
-                duration_seconds: None,
-                final_loss: None,
-                error: Some("CUDA out of memory.".to_owned()),
-            },
-        ]);
+        let rows = run_rows(
+            &ready(),
+            &[
+                RunInfo {
+                    started: engine_time("2026-12-14T04:30:12.345678+00:00"),
+                    duration_seconds: Some(725.0),
+                    final_loss: Some(0.812_34),
+                    ..run("run-2", RunStatus::Completed)
+                },
+                RunInfo {
+                    error: Some("CUDA out of memory.".to_owned()),
+                    ..run("run-1", RunStatus::Error)
+                },
+            ],
+            false,
+        );
         assert_eq!(rows[0].title, "unsloth/Qwen3-0.6B · fills.parquet");
         assert_eq!(rows[0].state, w::COMPLETED);
         assert_eq!(
@@ -1109,6 +1325,96 @@ mod tests {
         );
         assert_eq!(rows[1].tone, Tone::Bad);
         assert_eq!(rows[1].detail, "Unsloth Studio said: CUDA out of memory.");
+        // A finished run with its files exports; a failed one does not.
+        assert!(rows[0].actions.export && rows[0].actions.delete);
+        assert!(!rows[1].actions.export && !rows[1].actions.resume);
+    }
+
+    #[test]
+    fn resume_and_export_wait_for_the_lock_a_run_and_each_other() {
+        let stopped = RunInfo {
+            can_resume: true,
+            ..run("run-3", RunStatus::Stopped)
+        };
+        let mut status = ready();
+        let free = run_actions(&status, &stopped, false);
+        assert!(free.resume && free.export && free.delete);
+        // An export going: nothing else that loads a model, and no delete.
+        let busy = run_actions(&status, &stopped, true);
+        assert!(!busy.resume && !busy.export && !busy.delete);
+        // In market hours the run can still be deleted, not resumed or
+        // exported, and no new run starts.
+        status.locked = true;
+        let locked = run_actions(&status, &stopped, false);
+        assert!(!locked.resume && !locked.export && locked.delete);
+        assert!(!buttons(&status).start);
+        assert_eq!(status_line(&status).text, w::LOCKED);
+        // A run going: nothing.
+        status.locked = false;
+        status.phase = Phase::Training;
+        assert_eq!(run_actions(&status, &stopped, false), RunActions::default());
+        // A run Studio cannot resume, or one still running, is not offered.
+        let running = run("run-4", RunStatus::Running);
+        assert_eq!(
+            run_actions(&ready(), &running, false),
+            RunActions::default()
+        );
+    }
+
+    #[test]
+    fn a_dataset_studio_holds_is_used_without_an_upload() {
+        let mut form = form();
+        form.dataset.clear();
+        form.stored = Some("/s/datasets/recipes/journal_labels".to_owned());
+        let checked = check_form(&form).expect("checks");
+        assert!(checked.stored);
+        assert_eq!(checked.dataset, "/s/datasets/recipes/journal_labels");
+        let datasets = [
+            StudioDataset {
+                id: "3f2a_notes.jsonl".to_owned(),
+                label: "notes.jsonl".to_owned(),
+                path: "/s/datasets/uploads/3f2a_notes.jsonl".to_owned(),
+                upload: true,
+                rows: None,
+            },
+            StudioDataset {
+                id: "recipe_journal_labels".to_owned(),
+                label: "journal_labels".to_owned(),
+                path: "/s/datasets/recipes/journal_labels".to_owned(),
+                upload: false,
+                rows: Some(12_000),
+            },
+        ];
+        let rows = dataset_rows(&ready(), &datasets, form.stored.as_deref());
+        assert_eq!(rows[0].detail, w::UPLOADED);
+        assert!(rows[0].can_use && rows[0].can_delete && !rows[0].chosen);
+        assert_eq!(rows[1].detail, "From a recipe · 12,000 rows");
+        assert!(rows[1].chosen && !rows[1].can_delete);
+    }
+
+    #[test]
+    fn an_export_reads_as_a_line() {
+        let mut job = ExportJob {
+            run: "run-3".to_owned(),
+            stage: ExportStage::Loading,
+            done: 0,
+            total: 1,
+            folders: Vec::new(),
+            error: None,
+        };
+        assert_eq!(export_line(&job).tone, Tone::Plain);
+        job.stage = ExportStage::Done;
+        job.folders = vec!["run-3-gguf".to_owned()];
+        let done = export_line(&job);
+        assert!(done.text.contains("run-3-gguf"), "{}", done.text);
+        assert_eq!(done.tone, Tone::Good);
+        job.stage = ExportStage::Failed;
+        job.error = Some("CUDA out of memory.".to_owned());
+        assert_eq!(
+            export_line(&job).text,
+            "Unsloth Studio said: CUDA out of memory."
+        );
+        assert!(job.stage.is_over() && !ExportStage::Exporting.is_over());
     }
 
     #[test]

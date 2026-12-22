@@ -4404,6 +4404,83 @@ pub mod training {
     pub const RUNS: &str = "Last runs";
     /// No past runs.
     pub const NO_RUNS: &str = "No runs yet.";
+    /// Goes on from where a stopped or failed run left off.
+    pub const RESUME: &str = "Resume";
+    /// Writes a past run's model as GGUF files.
+    pub const EXPORT: &str = "Export GGUF";
+    /// Takes a past run off Studio's list.
+    pub const DELETE: &str = "Delete";
+    /// Under the past runs.
+    pub const RUNS_DETAIL: &str = "Resume goes on from the run's last checkpoint as a new run. \
+        Export GGUF writes the run's model as a Q4_K_M GGUF file in Unsloth Studio's exports \
+        folder, where Unsloth Studio can load it. Delete takes the run off the list and keeps \
+        its files.";
+    /// Asking Studio for a past run to resume it.
+    pub const RESUMING: &str = "Reading the run to go on from where it stopped";
+    /// Deleting.
+    pub const DELETING: &str = "Deleting";
+    /// The decision model's lock holds.
+    pub const LOCKED: &str = "Training and exports wait until outside market hours, so the \
+        decision model is never unloaded while it may be needed.";
+
+    // Studio's datasets.
+    /// Their heading.
+    pub const DATASETS: &str = "Datasets in Unsloth Studio";
+    /// Under it.
+    pub const DATASETS_DETAIL: &str = "Datasets already in Unsloth Studio: files uploaded before \
+        and datasets made by a recipe. Use one to train on it without uploading again.";
+    /// None yet.
+    pub const NO_DATASETS: &str = "No datasets in Unsloth Studio yet.";
+    /// An uploaded file.
+    pub const UPLOADED: &str = "Uploaded";
+    /// Made by a recipe.
+    pub const MADE_BY_RECIPE: &str = "From a recipe";
+    /// Trains on it.
+    pub const USE: &str = "Use";
+    /// The one chosen.
+    pub const IN_USE: &str = "In use";
+    /// Goes back to the file box.
+    pub const USE_FILE: &str = "Use a file instead";
+    /// The dataset box when one of Studio's is chosen.
+    pub const STUDIO_DATASET: &str = "Training on a dataset already in Unsloth Studio.";
+
+    // Export.
+    /// The export's heading.
+    pub const EXPORT_HEADING: &str = "Export";
+    /// No export yet.
+    pub const NO_EXPORT: &str = "Nothing exported in this session.";
+    /// Cancelled.
+    pub const EXPORT_CANCELLED: &str = "The export was cancelled.";
+    /// Failed with no word from Studio.
+    pub const EXPORT_FAILED: &str = "The export failed.";
+    /// Cancels it.
+    pub const CANCEL_EXPORT: &str = "Cancel export";
+    /// The run has no checkpoint Studio lists.
+    pub const NO_CHECKPOINT: &str = "Unsloth Studio lists no checkpoint for this run.";
+
+    /// `12,000 rows`.
+    #[must_use]
+    pub fn rows(count: &str) -> String {
+        format!("{count} rows")
+    }
+
+    /// `Loading run-3 to export it`.
+    #[must_use]
+    pub fn export_loading(run: &str) -> String {
+        format!("Loading {run} to export it")
+    }
+
+    /// `Writing run-3 as GGUF`.
+    #[must_use]
+    pub fn export_writing(run: &str) -> String {
+        format!("Writing {run} as GGUF")
+    }
+
+    /// `run-3 exported to run-3-gguf in Unsloth Studio's exports folder.`
+    #[must_use]
+    pub fn export_done(run: &str, folders: &str) -> String {
+        format!("{run} exported to {folders} in Unsloth Studio's exports folder.")
+    }
 
     // Where Studio stands, and what the run is doing.
     /// Not connected to Studio.
