@@ -864,14 +864,6 @@ lets-be-rational==1.1.2 \
     --hash=sha256:cdd55b3e6504be8a2006eedaca7e56c7b9ccdffe9b7b1ad61f06bf8f5552e3aa \
     --hash=sha256:ddae4a78c09d180223cb1db2e3e70704d29ca295822196c0564ea22b104586f8
     # via vollib
-lightgbm==4.7.0 \
-    --hash=sha256:129535462686f274df179133643118c5c5c5667167fe6c3a28d955f0b3c8e868 \
-    --hash=sha256:d23e922acd891e77212e4d0fbcee9ba973c96dee479491341d05ba595357ebb7 \
-    --hash=sha256:d4529acec5c6fefe4768302a529707d0ead90f6a6f42df694b856212e09695b8 \
-    --hash=sha256:dfc1cfe8e760387be1e7ba7a214688be21fdff96e4ed9749188f83e1877c2477 \
-    --hash=sha256:f42d1e5b32b6f170e606d7c689c6165671da98d7bf37f1addec2623efc8740c9 \
-    --hash=sha256:f8e20f682c9aabd000bcf4a7ed8aa6f473c1adfecccae34ec24e823d156f4af0
-    # via flinttrade-ai
 limits==5.8.0 \
     --hash=sha256:ae1b008a43eb43073c3c579398bd4eb4c795de60952532dc24720ab45e1ac6b8 \
     --hash=sha256:c9e0d74aed837e8f6f50d1fcebcf5fd8130957287206bc3799adaee5092655da
@@ -1218,7 +1210,6 @@ narwhals==2.27.1 \
     --hash=sha256:aed93076a3ea42d9c32c88e4eb5ea422a21937011cbe1f480f9572a523c82094 \
     --hash=sha256:d057df13f5852b8e157596e82eb5e955fad267425df5e420e0ee9863da483b31
     # via
-    #   lightgbm
     #   plotly
     #   scikit-learn
 nats-py==2.16.0 \
@@ -1309,7 +1300,6 @@ numpy==2.5.4 \
     #   imageio
     #   kotakneoapi
     #   lets-be-rational
-    #   lightgbm
     #   matplotlib
     #   ml-dtypes
     #   numba
@@ -2072,7 +2062,6 @@ scipy==1.18.1 \
     #   catboost
     #   flinttrade-ai
     #   flinttrade-backtest
-    #   lightgbm
     #   nsepython
     #   py-vollib-vectorized
     #   quantstats

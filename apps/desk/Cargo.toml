@@ -22,10 +22,11 @@ flinttrade-feed = { path = "../../crates/feed", default-features = false }
 # Unsloth Studio's routes, the address rules and the key, as data. The desk
 # brings the connection to the address the user gives.
 flinttrade-studio = { path = "../../crates/studio" }
-# The tabular model scorer: the adopted signal model's ONNX copy, checked
-# against its manifest and run with tract, for the calls on the chart and
-# the option chain (core/src/signals.rs). No Python.
-flinttrade-models = { path = "../../crates/models" }
+# The signal model scorer: the adopted signal model's Perpetual copy,
+# checked against its manifest and scored in Rust, for the calls on the
+# chart and the option chain (core/src/signals.rs). No Python, and without
+# the `onnx` feature no tract: the desk scores no ONNX model.
+flinttrade-models = { path = "../../crates/models", default-features = false }
 # The notice history (notices.db) only: no DuckDB and no command line.
 flinttrade-store = { path = "../../crates/store", default-features = false }
 # The desk's logic with no UI toolkit (see core/README.md): no GPUI, GPUI

@@ -1,0 +1,18 @@
+{
+  "kv_bytes": null,
+  "weights_bytes": null,
+  "lookup_table_bytes": null,
+  "native_context": null,
+  "spec_bytes": null,
+  "n_ctx": null,
+  "projector_bytes": null,
+  "spec_unpriced": false,
+  "kv_checkpoint_bytes": null,
+  "spec_fixed_bytes": null,
+  "gpu_bytes": null,
+  "compute_bytes": null,
+  "total_bytes": null,
+  "gpu_floor_bytes": null,
+  "context_is_pinned": null,
+  "inherited_device_pin": null
+}

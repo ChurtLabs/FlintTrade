@@ -1,0 +1,9 @@
+{
+  "job_key": "unsloth/Qwen3-4B-Instruct-2507-GGUF::Q8_0",
+  "state": "running",
+  "accepted": true,
+  "attached": false,
+  "generation": 3,
+  "transport": "http",
+  "cancel_transport": null
+}

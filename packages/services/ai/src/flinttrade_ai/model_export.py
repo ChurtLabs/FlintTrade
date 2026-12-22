@@ -1,33 +1,41 @@
-"""ONNX copies of saved tabular models, for the Rust scorer.
+"""Copies of saved tabular models, for the Rust side.
 
 When FlintTrade saves or adopts a tabular model as a joblib file, it also
-writes, in the same folder:
+writes, in the same folder, a copy the Rust crate ``flinttrade-models`` reads
+and the manifest that pins it:
 
-* ``<name>.onnx``: the model converted to ONNX
-* ``<name>.manifest.json``: the manifest ``flinttrade-models`` reads (feature
-  names and order, the input's type, the class labels and the ONNX file's
-  SHA-256, which makes the manifest the ONNX file's integrity sidecar)
+* the signal model, trained with Perpetual: ``<name>.perpetual.json`` (the
+  model's own JSON text, the same text the joblib file holds) and
+  ``<name>.manifest.json`` (its features, labels, training budget and seed and
+  the model text's SHA-256); see :func:`export_perpetual`
+* the CatBoost stock advisor and the scikit-learn regime forest:
+  ``<name>.onnx`` (the model converted to ONNX) and ``<name>.manifest.json``
+  (feature names and order, the input's type, the class labels and the ONNX
+  file's SHA-256)
 
-``<name>`` is the joblib file's name without its suffix, so
-``signal_model.joblib`` sits beside ``signal_model.onnx`` and
-``signal_model.manifest.json``.
+Either way the manifest is the copy's integrity sidecar. ``<name>`` is the
+joblib file's name without its suffix, so ``signal_model.joblib`` sits beside
+``signal_model.perpetual.json`` and ``signal_model.manifest.json``.
 
-The conversion follows ``scripts/record_models_vectors/tabular.py``, the
+The ONNX conversion follows ``scripts/record_models_vectors/tabular.py``, the
 recorder of the Rust crate's golden vectors: ONNX opset 15, ``ai.onnx.ml``
 opset 3 for scikit-learn, no ZipMap, one float32 input named ``features``.
 
-Before anything is written the export scores a set of rows with both the
+Before an ONNX copy is written the export scores a set of rows with both the
 fitted model and the ONNX graph (through ``onnx.reference``, the pure-Python
 evaluator that ships with ``onnx``) and refuses to write when any probability
 differs by more than :data:`MAX_PROBABILITY_GAP`. The rows are the model's
 own evaluation rows when the trainer kept them, plus a fixed sample built
 from the split points of the model's own trees, rounded to float32 because
-the ONNX tree operators read float32.
+the ONNX tree operators read float32. A Perpetual copy needs no such check:
+it is the model's own text, and it is loaded back in Rust under the manifest
+before it is written.
 
-An export never raises: it returns an :class:`OnnxExport` that says what was
-written or why nothing was, and removes any ONNX copy and manifest left from
-an earlier model of the same name, so the Rust side never scores a model that
-no longer matches the joblib file beside it.
+An export never raises: it returns an :class:`OnnxExport` or a
+:class:`ModelCopy` that says what was written or why nothing was, and removes
+any copy and manifest left from an earlier model of the same name, so the
+Rust side never scores a model that no longer matches the joblib file beside
+it.
 """
 
 from __future__ import annotations
@@ -45,13 +53,17 @@ from typing import Any, Literal
 
 logger = logging.getLogger("flinttrade.ai.model_export")
 
-ModelKind = Literal["lightgbm", "catboost", "random_forest"]
+ModelKind = Literal["catboost", "random_forest"]
 
 #: The ONNX opsets the exports target, the same as the recorder's.
 ONNX_OPSET = 15
 ML_OPSET = 3
-#: The manifest schema ``flinttrade-models`` reads.
+#: The manifest schema ``flinttrade-models`` reads for an ONNX copy.
 MANIFEST_SCHEMA = 1
+#: The manifest schema ``flinttrade-models`` reads for a Perpetual copy.
+PERPETUAL_MANIFEST_SCHEMA = 1
+#: The suffix of a Perpetual model copy.
+PERPETUAL_SUFFIX = ".perpetual.json"
 #: The largest probability gap allowed between the fitted model and its ONNX copy.
 MAX_PROBABILITY_GAP = 1e-5
 #: Rows of the fixed sample built from the trees' split points.
@@ -87,33 +99,57 @@ def onnx_paths(joblib_path: Path | str) -> tuple[Path, Path]:
     return path.with_name(f"{stem}.onnx"), path.with_name(f"{stem}.manifest.json")
 
 
-def export_lightgbm(
-    booster: Any,
-    joblib_path: Path | str,
-    *,
-    features: Sequence[str],
-    labels: Sequence[str],
-    check_rows: Sequence[Sequence[float]] | None = None,
-) -> OnnxExport:
-    """Write the ONNX copy of a LightGBM multiclass booster (the signal model)."""
+def perpetual_path(joblib_path: Path | str) -> Path:
+    """The Perpetual copy's path for a saved model; the manifest's is :func:`onnx_paths`' second."""
+    onnx_path, _manifest_path = onnx_paths(joblib_path)
+    return onnx_path.with_name(onnx_path.name[: -len(".onnx")] + PERPETUAL_SUFFIX)
 
-    def convert(width: int) -> Any:
-        from onnxmltools import convert_lightgbm
-        from onnxmltools.convert.common.data_types import FloatTensorType
 
-        return convert_lightgbm(
-            booster,
-            initial_types=[(INPUT_NAME, FloatTensorType([None, width]))],
-            zipmap=False,
-            target_opset=ONNX_OPSET,
-        )
+@dataclass(frozen=True)
+class ModelCopy:
+    """What a Perpetual export did."""
 
-    def score(rows: Any) -> Any:
-        import numpy as np
+    written: bool
+    model_path: Path
+    manifest_path: Path
+    reason: str = ""
 
-        return booster.predict(np.asarray(rows, dtype=np.float64))
 
-    return _export("lightgbm", joblib_path, convert, score, features, labels, check_rows)
+def export_perpetual(classifier: Any, joblib_path: Path | str) -> ModelCopy:
+    """Write the Perpetual copy and its manifest beside the model saved at ``joblib_path``.
+
+    ``classifier`` is a :class:`flinttrade_ai.perpetual_model.PerpetualClassifier`.
+    The manifest takes the saved file's name; the digest it pins is the model
+    text's own, so renaming changes no pin. The pair is loaded back in Rust
+    before anything is written.
+    """
+    model_path = perpetual_path(joblib_path)
+    onnx_path, manifest_path = onnx_paths(joblib_path)
+    name = manifest_path.name[: -len(".manifest.json")]
+    try:
+        from flinttrade_ai.perpetual_model import PerpetualClassifier
+
+        if not isinstance(classifier, PerpetualClassifier):
+            raise ExportRefused("only a Perpetual classifier has a Perpetual copy")
+        manifest = classifier.manifest
+        manifest["name"] = name
+        manifest_bytes = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
+        model_bytes = classifier.model_json.encode("utf-8")
+        # The pair as it will be written must load in Rust, digest and all.
+        PerpetualClassifier(classifier.model_json, manifest_bytes.decode("utf-8"))
+        # Take the old manifest away before the new model lands, so no reader
+        # pairs an old manifest with a new model; then publish both, model first.
+        manifest_path.unlink(missing_ok=True)
+        onnx_path.unlink(missing_ok=True)
+        _atomic_write(model_path, model_bytes)
+        _atomic_write(manifest_path, manifest_bytes)
+    except Exception as error:  # noqa: BLE001 - an export must never break a save
+        reason = str(error) if isinstance(error, ExportRefused) else f"{type(error).__name__}: {error}"
+        remove_model_copy(joblib_path)
+        logger.warning("No Perpetual copy of %s: %s", Path(joblib_path).name, reason)
+        return ModelCopy(False, model_path, manifest_path, reason=reason)
+    logger.info("Wrote the Perpetual copy of %s", Path(joblib_path).name)
+    return ModelCopy(True, model_path, manifest_path)
 
 
 def export_catboost(
@@ -167,10 +203,10 @@ def export_random_forest(
     return _export("random_forest", joblib_path, convert, score, features, labels, check_rows)
 
 
-def remove_onnx_copy(joblib_path: Path | str) -> None:
-    """Remove the ONNX copy and manifest of a saved model, the manifest first."""
+def remove_model_copy(joblib_path: Path | str) -> None:
+    """Remove every copy and the manifest of a saved model, the manifest first."""
     onnx_path, manifest_path = onnx_paths(joblib_path)
-    for path in (manifest_path, onnx_path):
+    for path in (manifest_path, onnx_path, perpetual_path(joblib_path)):
         try:
             path.unlink(missing_ok=True)
         except OSError:
@@ -210,11 +246,12 @@ def _export(
         # Take the old manifest away before the new ONNX file lands, so no reader
         # pairs an old manifest with a new model; then publish both, model first.
         manifest_path.unlink(missing_ok=True)
+        perpetual_path(joblib_path).unlink(missing_ok=True)
         _atomic_write(onnx_path, model_bytes)
         _atomic_write(manifest_path, manifest_bytes)
     except Exception as error:  # noqa: BLE001 - an export must never break a save
         reason = str(error) if isinstance(error, ExportRefused) else f"{type(error).__name__}: {error}"
-        remove_onnx_copy(joblib_path)
+        remove_model_copy(joblib_path)
         logger.warning("No ONNX copy of %s: %s", Path(joblib_path).name, reason)
         return OnnxExport(False, onnx_path, manifest_path, reason=reason)
     logger.info(
@@ -301,7 +338,7 @@ def _stamp(model: Any, name: str, kind: ModelKind) -> None:
 
 
 def _trainer_package(kind: ModelKind) -> str:
-    return {"lightgbm": "lightgbm", "catboost": "catboost", "random_forest": "scikit-learn"}[kind]
+    return {"catboost": "catboost", "random_forest": "scikit-learn"}[kind]
 
 
 def _strip_zipmap(model: Any) -> Any:

@@ -41,6 +41,8 @@ const NATIVE_INPUT_FILES = [
   "crates/automation/src/lib.rs",
   "crates/core/Cargo.toml",
   "crates/core/src/lib.rs",
+  "crates/models/Cargo.toml",
+  "crates/models/src/lib.rs",
   "crates/py/Cargo.toml",
   "crates/py/src/lib.rs",
   "crates/store/Cargo.toml",

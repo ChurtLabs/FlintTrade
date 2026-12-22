@@ -920,9 +920,9 @@ class SignalPipeline:
             candidate_path = _temporary_model_path(model_file)
             candidate_checksum = Path(f"{candidate_path}.sha256")
             try:
-                # The ONNX copy is written beside the published file below, not
+                # The Perpetual copy is written beside the published file below, not
                 # beside this temporary one.
-                gen.save(str(candidate_path), export_onnx=False)
+                gen.save(str(candidate_path), export_copy=False)
                 with self._generator_lock:
                     previous_shared = self._generator
                     _replace_shared_model_pair(candidate_path, model_file)
@@ -937,8 +937,8 @@ class SignalPipeline:
                 candidate_path.unlink(missing_ok=True)
                 candidate_checksum.unlink(missing_ok=True)
             logger.info("Signal model saved to %s", self.model_path)
-            # Best effort: a failed export leaves no ONNX copy and says why.
-            gen.export_onnx(model_file)
+            # Best effort: a failed export leaves no Perpetual copy and says why.
+            gen.export_model_copy(model_file)
             return True
         except Exception:
             logger.exception("Model training failed")

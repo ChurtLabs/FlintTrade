@@ -1,15 +1,21 @@
 //! The adopted signal model's call on each bar: long, short or flat.
 //!
 //! The engine keeps the signal model it trades with in the workspace's
-//! models folder, as `signal_model.joblib`, and writes an ONNX copy and a
-//! FlintTrade model manifest beside it (`signal_model.onnx`,
-//! `signal_model.manifest.json`) whenever it saves one: when a model is
-//! adopted, and when a retraining is accepted and replaces the old one.
-//! That ONNX copy is the adopted model here. The desk reads the two files
-//! ([`read_adopted`]), checks them with [`flinttrade_models::TabularModel`]
-//! (the bytes must hash to the manifest's digest and the graph must match
-//! it) and scores the chart's closed candles with it, on this computer and
-//! without Python ([`SignalModel::score`]).
+//! models folder, as `signal_model.joblib`, and writes the model's own
+//! Perpetual text and a FlintTrade model manifest beside it
+//! (`signal_model.perpetual.json`, `signal_model.manifest.json`) whenever it
+//! saves one: when a model is adopted, and when a retraining is accepted and
+//! replaces the old one. That Perpetual copy is the adopted model here. The
+//! desk reads the two files ([`read_adopted`]), checks them with
+//! [`flinttrade_models::PerpetualModel`] (the text must hash to the
+//! manifest's digest and its boosters must fit the manifest's features and
+//! labels) and scores the chart's closed candles with it, on this computer
+//! and without Python ([`SignalModel::score`]).
+//!
+//! A signal model saved before Perpetual replaced LightGBM left an ONNX
+//! copy and an ONNX manifest. The desk no longer reads those: it refuses
+//! them as [`Refusal::Outdated`], which asks for the signal model to be
+//! trained again.
 //!
 //! The features are the signal model's own 18 ([`features::FEATURE_NAMES`]),
 //! built from the candles by the trainer's rules as ported to
@@ -33,7 +39,8 @@ use std::sync::Arc;
 use flinttrade_models::features::{
     self, Bar, FEATURE_NAMES, FeatureError, MIN_BARS, MarketData, WARM_UP,
 };
-use flinttrade_models::{Manifest, ModelError, TabularModel};
+use flinttrade_models::perpetual::{MANIFEST_SUFFIX, MODEL_SUFFIX, NativeManifest};
+use flinttrade_models::{ModelError, PerpetualModel};
 use sha2::{Digest as _, Sha256};
 
 use crate::candles::Candle;
@@ -47,8 +54,8 @@ pub const MODEL_STEM: &str = "signal_model";
 /// The largest manifest read, as the engine's own model-file check takes.
 pub const MAX_MANIFEST_BYTES: u64 = 1 << 20;
 
-/// The largest ONNX copy read.
-pub const MAX_ONNX_BYTES: u64 = 64 << 20;
+/// The largest Perpetual model text read.
+pub const MAX_MODEL_BYTES: u64 = 64 << 20;
 
 /// The model's call on one bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -91,6 +98,13 @@ pub enum Refusal {
     },
     /// The manifest or the model failed its checks.
     Model(ModelError),
+    /// A signal model saved before Perpetual replaced LightGBM: an ONNX
+    /// manifest, of the kind named. The desk no longer reads it; the
+    /// signal model has to be trained again.
+    Outdated {
+        /// The manifest's model kind, such as `lightgbm`.
+        kind: String,
+    },
     /// A checked model that is not a signal model: a feature it reads is
     /// not one of the signal model's, or its labels are not exactly
     /// `SELL`, `HOLD` and `BUY`.
@@ -109,6 +123,11 @@ impl fmt::Display for Refusal {
                 write!(f, "{} is larger than the desk reads", file.display())
             }
             Self::Model(error) => write!(f, "{error}"),
+            Self::Outdated { kind } => write!(
+                f,
+                "the adopted signal model is an ONNX copy of a {kind} model, which the desk no \
+                 longer reads; train the signal model again"
+            ),
             Self::NotSignalModel(why) => write!(f, "not a signal model: {why}"),
             Self::Features(error) => write!(f, "{error}"),
         }
@@ -130,29 +149,30 @@ impl From<FeatureError> for Refusal {
 /// A signal model, checked and ready to score candles.
 #[derive(Clone, Debug)]
 pub struct SignalModel {
-    model: TabularModel,
+    model: PerpetualModel,
     /// For each feature the model reads, its place in [`FEATURE_NAMES`].
     columns: Vec<usize>,
     /// The call for each of the model's labels, in label order.
     calls: Vec<Signal>,
-    /// The SHA-256 of the manifest's text, which pins the ONNX bytes too.
+    /// The SHA-256 of the manifest's text, which pins the model text too.
     identity: String,
 }
 
 impl SignalModel {
-    /// Load a signal model from its manifest's JSON text and its ONNX
-    /// bytes.
+    /// Load a signal model from its manifest's JSON text and its
+    /// Perpetual model text.
     ///
     /// # Errors
     ///
-    /// When the model fails [`TabularModel::load`]'s checks, reads a
-    /// feature that is not one of the signal model's, or does not label
-    /// its classes exactly `SELL`, `HOLD` and `BUY`.
-    pub fn load(manifest_json: &str, onnx: &[u8]) -> Result<Self, Refusal> {
-        let manifest = Manifest::from_json(manifest_json)?;
-        // The cheap checks first, before the graph is built.
+    /// When the manifest is an ONNX manifest ([`Refusal::Outdated`] for a
+    /// LightGBM one), the model fails [`PerpetualModel::load`]'s checks,
+    /// reads a feature that is not one of the signal model's, or does not
+    /// label its classes exactly `SELL`, `HOLD` and `BUY`.
+    pub fn load(manifest_json: &str, model: &[u8]) -> Result<Self, Refusal> {
+        let manifest = NativeManifest::from_json(manifest_json)
+            .map_err(|error| onnx_manifest(manifest_json).unwrap_or(Refusal::Model(error)))?;
+        // The cheap checks first, before the boosters are read.
         let columns = manifest
-            .input
             .features
             .iter()
             .map(|name| {
@@ -163,7 +183,6 @@ impl SignalModel {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let calls = manifest
-            .output
             .labels
             .iter()
             .map(|label| {
@@ -177,7 +196,7 @@ impl SignalModel {
                 calls.len()
             )));
         }
-        let model = TabularModel::from_manifest(manifest, onnx)?;
+        let model = PerpetualModel::from_manifest(manifest, model)?;
         Ok(Self {
             model,
             columns,
@@ -192,16 +211,16 @@ impl SignalModel {
         &self.model.manifest().name
     }
 
-    /// The SHA-256 of the ONNX bytes it was loaded from, which its manifest
-    /// pins.
+    /// The SHA-256 of the model text it was loaded from, which its
+    /// manifest pins.
     #[must_use]
     pub fn sha256(&self) -> &str {
-        &self.model.manifest().onnx_sha256
+        &self.model.manifest().model_sha256
     }
 
     /// What tells this model from any other: the SHA-256 of its
     /// manifest's text, as [`manifest_digest`] reads it from the files.
-    /// The manifest pins the ONNX bytes, so a new model or a new manifest
+    /// The manifest pins the model text, so a new model or a new manifest
     /// for the same bytes is a new identity.
     #[must_use]
     pub fn identity(&self) -> &str {
@@ -234,6 +253,27 @@ impl SignalModel {
     }
 }
 
+/// The refusal for a manifest that is not a Perpetual manifest but an
+/// ONNX one (it pins `onnx_sha256`): [`Refusal::Outdated`] for a LightGBM
+/// signal model saved before Perpetual replaced it, and
+/// [`Refusal::NotSignalModel`] for any other ONNX model. `None` for text
+/// that is not an ONNX manifest either, whose own error stands.
+fn onnx_manifest(manifest_json: &str) -> Option<Refusal> {
+    let value: serde_json::Value = serde_json::from_str(manifest_json).ok()?;
+    let object = value.as_object()?;
+    object.get("onnx_sha256")?;
+    let kind = object
+        .get("kind")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("unknown")
+        .to_owned();
+    Some(if kind == "lightgbm" {
+        Refusal::Outdated { kind }
+    } else {
+        Refusal::NotSignalModel(format!("it is an ONNX {kind:?} model"))
+    })
+}
+
 /// A candle as the trainer reads it: prices and volume as floats.
 #[allow(clippy::cast_precision_loss)]
 fn bar(candle: &Candle) -> Bar {
@@ -249,8 +289,8 @@ fn bar(candle: &Candle) -> Bar {
 /// Where the adopted signal model's two files are in `workspace`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModelFiles {
-    /// The ONNX copy.
-    pub onnx: PathBuf,
+    /// The Perpetual model text.
+    pub model: PathBuf,
     /// Its manifest.
     pub manifest: PathBuf,
 }
@@ -261,8 +301,8 @@ impl ModelFiles {
     pub fn in_workspace(workspace: &Path) -> Self {
         let folder = workspace.join(MODEL_FOLDER);
         Self {
-            onnx: folder.join(format!("{MODEL_STEM}.onnx")),
-            manifest: folder.join(format!("{MODEL_STEM}.manifest.json")),
+            model: folder.join(format!("{MODEL_STEM}{MODEL_SUFFIX}")),
+            manifest: folder.join(format!("{MODEL_STEM}{MANIFEST_SUFFIX}")),
         }
     }
 }
@@ -270,7 +310,7 @@ impl ModelFiles {
 /// What the workspace holds as its adopted signal model.
 #[derive(Clone, Debug)]
 pub enum Adopted {
-    /// No manifest: no model was adopted, or it has no ONNX copy yet.
+    /// No manifest: no model was adopted, or it has no model copy yet.
     Missing,
     /// A model the desk scores with.
     Ready(Arc<SignalModel>),
@@ -350,11 +390,16 @@ fn read_files(files: &ModelFiles) -> Result<Option<SignalModel>, Refusal> {
     };
     let manifest = String::from_utf8(manifest)
         .map_err(|_| Refusal::Model(ModelError::InvalidManifest("it is not UTF-8".into())))?;
-    let onnx = read_limited(&files.onnx, MAX_ONNX_BYTES)?.ok_or_else(|| Refusal::Unreadable {
-        file: files.onnx.clone(),
-        error: std::io::ErrorKind::NotFound.into(),
-    })?;
-    SignalModel::load(&manifest, &onnx).map(Some)
+    // An ONNX manifest is refused for what it is, whatever is beside it.
+    if let Some(refusal) = onnx_manifest(&manifest) {
+        return Err(refusal);
+    }
+    let model =
+        read_limited(&files.model, MAX_MODEL_BYTES)?.ok_or_else(|| Refusal::Unreadable {
+            file: files.model.clone(),
+            error: std::io::ErrorKind::NotFound.into(),
+        })?;
+    SignalModel::load(&manifest, &model).map(Some)
 }
 
 /// One chart's calls, kept until a candle closes or the model changes, so a
@@ -434,8 +479,9 @@ impl BarSignals {
     }
 }
 
-/// The signal model the scorer's own tests use (`crates/models`), as an
-/// adopted model for the desk's tests.
+/// The test signal model beside the scorer's own tests (`crates/models`,
+/// recorded by its `signal_fixture` test), as an adopted model for the
+/// desk's tests.
 #[cfg(any(test, feature = "testing"))]
 pub mod testing {
     use std::sync::Arc;
@@ -444,10 +490,10 @@ pub mod testing {
 
     /// The test signal model's manifest.
     pub const MANIFEST: &str =
-        include_str!("../../../../crates/models/tests/vectors/signal_lightgbm.manifest.json");
-    /// Its ONNX bytes.
-    pub const ONNX: &[u8] =
-        include_bytes!("../../../../crates/models/tests/vectors/signal_lightgbm.onnx");
+        include_str!("../../../../crates/models/tests/vectors/signal_perpetual.manifest.json");
+    /// Its Perpetual model text.
+    pub const MODEL: &[u8] =
+        include_bytes!("../../../../crates/models/tests/vectors/signal_perpetual.perpetual.json");
 
     /// The test signal model, loaded.
     ///
@@ -456,7 +502,7 @@ pub mod testing {
     /// When the files beside the scorer's tests no longer load.
     #[must_use]
     pub fn model() -> SignalModel {
-        SignalModel::load(MANIFEST, ONNX).expect("the test signal model loads")
+        SignalModel::load(MANIFEST, MODEL).expect("the test signal model loads")
     }
 
     /// The test signal model, adopted.

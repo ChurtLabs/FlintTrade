@@ -1,0 +1,11 @@
+{
+  "started": false,
+  "reason": "already_running",
+  "message": "An update is already running.",
+  "job": {
+    "state": "running",
+    "operation": "update",
+    "message": "Downloading",
+    "progress": 0.4
+  }
+}

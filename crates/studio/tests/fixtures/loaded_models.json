@@ -1,0 +1,17 @@
+{
+  "object": "list",
+  "data": [
+    {
+      "id": "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+      "object": "model",
+      "owned_by": "unsloth-studio",
+      "quant": "Q4_K_M",
+      "context_length": 16384,
+      "max_context_length": 262144,
+      "vram_fit_context_length": 40960,
+      "native_context_length": 262144,
+      "loaded": true,
+      "primary": true
+    }
+  ]
+}

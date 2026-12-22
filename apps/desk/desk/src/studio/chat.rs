@@ -25,7 +25,7 @@ use std::time::Duration;
 use flinttrade_studio::api::{
     ChatMessage, ChatRequest, LoadRequest, LoadResponse, ModelList, Role, UnloadRequest,
 };
-use flinttrade_studio::client::{self, AnswerError, Client, Request};
+use flinttrade_studio::client::{self, AnswerError, Client, Request, check_model};
 use flinttrade_studio::key::Access;
 use flinttrade_studio::sse::StreamEvent;
 use flinttrade_view::assistant::{
@@ -81,6 +81,9 @@ pub struct Conversation {
     cancel: Option<Arc<AtomicBool>>,
     /// Bumped by New chat, so an answer from before it is thrown away.
     round: u64,
+    /// The model the answer being written was asked of: every piece must
+    /// come from it.
+    asked: Option<String>,
     reach: Reach,
     _subs: Vec<Subscription>,
 }
@@ -103,6 +106,7 @@ impl Conversation {
             problem: None,
             cancel: None,
             round: 0,
+            asked: None,
             reach,
             _subs: subs,
         }
@@ -232,6 +236,7 @@ impl Conversation {
             max_seq_length: 0,
             load_in_4bit: true,
             gguf_variant: quant,
+            ..LoadRequest::default()
         };
         let Some(request) = self.build(Access::Full, cx, |client, key| client.load(key, &load))
         else {
@@ -240,19 +245,25 @@ impl Conversation {
         self.activity = Activity::Loading(id.to_owned());
         self.problem = None;
         cx.notify();
-        self.exchange::<LoadResponse>(request, LOAD, cx, |this, answer, cx| {
-            this.activity = Activity::Idle;
-            match answer {
-                Ok(loaded) => {
-                    if let Some(model) = this.models.iter_mut().find(|m| m.id == loaded.model) {
-                        model.loaded = true;
+        self.exchange_with(
+            client::read_settled::<LoadResponse>,
+            request,
+            LOAD,
+            cx,
+            |this, answer, cx| {
+                this.activity = Activity::Idle;
+                match answer {
+                    Ok(loaded) => {
+                        if let Some(model) = this.models.iter_mut().find(|m| m.id == loaded.model) {
+                            model.loaded = true;
+                        }
+                        this.chosen = Some(loaded.model);
+                        this.refresh(cx);
                     }
-                    this.chosen = Some(loaded.model);
-                    this.refresh(cx);
+                    Err(problem) => this.refused(problem, cx),
                 }
-                Err(problem) => this.refused(problem, cx),
-            }
-        });
+            },
+        );
     }
 
     /// Takes `id` out of memory with the engine key.
@@ -262,6 +273,7 @@ impl Conversation {
         }
         let unload = UnloadRequest {
             model_path: id.to_owned(),
+            ..UnloadRequest::default()
         };
         let Some(request) = self.build(Access::Full, cx, |client, key| client.unload(key, &unload))
         else {
@@ -271,7 +283,8 @@ impl Conversation {
         self.problem = None;
         cx.notify();
         let id = id.to_owned();
-        self.exchange::<serde_json::Value>(request, QUICK, cx, move |this, answer, cx| {
+        let read = client::read_settled::<serde_json::Value>;
+        self.exchange_with(read, request, QUICK, cx, move |this, answer, cx| {
             this.activity = Activity::Idle;
             match answer {
                 Ok(_) => {
@@ -320,18 +333,20 @@ impl Conversation {
             content: text.to_owned(),
         });
         let chat = ChatRequest {
-            model,
+            model: model.clone(),
             messages,
             stream: true,
             temperature: None,
             top_p: None,
             max_tokens: None,
+            ..ChatRequest::default()
         };
         let Some(request) = self.build(Access::Inference, cx, |client, key| {
             client.chat_stream(key, &chat)
         }) else {
             return false;
         };
+        self.asked = Some(model);
         self.turns.push(Turn::yours(text));
         self.turns.push(Turn::writing());
         self.activity = Activity::Writing;
@@ -403,11 +418,26 @@ impl Conversation {
         cx: &mut Context<'_, Self>,
         then: impl FnOnce(&mut Self, Result<T, Problem>, &mut Context<'_, Self>) + 'static,
     ) {
+        self.exchange_with(client::read::<T>, request, limits, cx, then);
+    }
+
+    /// As [`Self::exchange`], with the answer read by `read`: load and
+    /// unload read theirs with [`client::read_settled`], since Studio may
+    /// send a failure after it has already sent 200.
+    fn exchange_with<T: Send + 'static>(
+        &mut self,
+        read: fn(u16, &[u8]) -> Result<T, AnswerError>,
+        request: Request,
+        limits: Limits,
+        cx: &mut Context<'_, Self>,
+        then: impl FnOnce(&mut Self, Result<T, Problem>, &mut Context<'_, Self>) + 'static,
+    ) {
         let address = self.runner.read(cx).address();
         let answer = cx.background_executor().spawn(async move {
             match http::send_studio(&address, request, limits) {
-                Ok(response) => client::read::<T>(response.status, &response.body)
-                    .map_err(|error| problem_of_answer(&error)),
+                Ok(response) => {
+                    read(response.status, &response.body).map_err(|error| problem_of_answer(&error))
+                }
                 Err(failure) => Err(problem_of_failure(&failure)),
             }
         });
@@ -483,12 +513,24 @@ impl Conversation {
     }
 
     fn take_events(&mut self, events: Vec<StreamEvent>) {
+        let asked = self.asked.clone();
         let Some(answer) = self.answer() else {
             return;
         };
         for event in events {
+            if matches!(answer.state, TurnState::Failed(Problem::WrongModel(_))) {
+                // Nothing more from another model is shown.
+                return;
+            }
             match event {
                 StreamEvent::Chunk(chunk) => {
+                    if let Some(asked) = &asked
+                        && check_model(asked, &chunk.model).is_err()
+                    {
+                        answer.text.clear();
+                        answer.state = TurnState::Failed(Problem::WrongModel(chunk.model));
+                        continue;
+                    }
                     if let Some(text) = chunk
                         .choices
                         .first()
@@ -546,6 +588,7 @@ fn problem_of_answer(error: &AnswerError) -> Problem {
         | AnswerError::Refused { detail, .. }
         | AnswerError::Failed { detail, .. } => Problem::StudioSaid(detail.clone()),
         AnswerError::Unreadable(_) => Problem::Unreadable,
+        AnswerError::WrongModel { answered, .. } => Problem::WrongModel(answered.clone()),
     }
 }
 
@@ -596,6 +639,13 @@ mod tests {
             Problem::Unreadable
         );
         assert_eq!(problem_of_failure(&Failure::NotRunning), Problem::NoAnswer);
+        assert_eq!(
+            problem_of_answer(&AnswerError::WrongModel {
+                asked: "a".to_owned(),
+                answered: "b".to_owned()
+            }),
+            Problem::WrongModel("b".to_owned())
+        );
     }
 
     #[::core::prelude::v1::test]

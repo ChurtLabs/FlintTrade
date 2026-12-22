@@ -74,6 +74,11 @@ pub enum KeyFault {
     NotAKey,
     /// Studio did not accept it.
     Refused,
+    /// Studio took it, but it is inference only: it cannot read the
+    /// computer, load models or train.
+    InferenceOnly,
+    /// The example's placeholder key was pasted, not a real one.
+    Placeholder,
 }
 
 impl KeyFault {
@@ -84,6 +89,8 @@ impl KeyFault {
             Self::Missing => w::KEY_MISSING,
             Self::NotAKey => w::KEY_NOT_A_KEY,
             Self::Refused => w::KEY_REFUSED_DETAIL,
+            Self::InferenceOnly => w::KEY_INFERENCE_ONLY,
+            Self::Placeholder => w::KEY_PLACEHOLDER,
         }
     }
 }
@@ -133,8 +140,77 @@ pub enum Connection {
     Unreachable(Unreachable),
 }
 
-/// Everything the Connection tab shows.
+/// How the Studio connected compares with the release the desk was
+/// written for.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Release {
+    /// The same release.
+    Same,
+    /// Another release, as Studio names it.
+    Other(String),
+    /// A build from source (`dev`, `GitHub main`).
+    Source(String),
+    /// Studio did not say.
+    #[default]
+    Unknown,
+}
+
+/// Whether Studio is ready, as `/api/health` says.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct HealthReading {
+    /// `healthy`.
+    pub healthy: bool,
+    /// Still detecting the hardware: whether it can train is not known yet.
+    pub detecting: bool,
+    /// It can chat but not train, with Studio's reason (`no_gpu`, ...).
+    pub chat_only: Option<String>,
+    /// Studio's own tools are paused.
+    pub tools_paused: bool,
+}
+
+/// One graphics card, as Studio reads it. `None` is unknown, never zero.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct GpuLine {
+    /// Its name.
+    pub name: String,
+    /// Its memory, GB.
+    pub total_gb: Option<f64>,
+    /// Memory in use, GB.
+    pub used_gb: Option<f64>,
+    /// How busy, 0 to 100.
+    pub busy_pct: Option<f64>,
+    /// Its temperature, °C.
+    pub temperature_c: Option<f64>,
+}
+
+/// What the desk last read from the connected Studio: its release, its
+/// health and the computer it runs on.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct StudioReading {
+    /// The release Studio says it is, with the package version.
+    pub release: Option<String>,
+    /// How that compares with the pin.
+    pub compared: Release,
+    /// Its health.
+    pub health: HealthReading,
+    /// The operating system.
+    pub platform: Option<String>,
+    /// What it computes on: `cuda`, `cpu`, ...
+    pub backend: Option<String>,
+    /// Logical processor cores.
+    pub cores: Option<u32>,
+    /// How busy the processor is, 0 to 100.
+    pub cpu_pct: Option<f64>,
+    /// Memory free and in all, GB.
+    pub memory_gb: Option<(f64, f64)>,
+    /// Disk free and in all, GB; `None` when Studio could not read it.
+    pub disk_gb: Option<(f64, f64)>,
+    /// The cards Studio can use.
+    pub gpus: Vec<GpuLine>,
+}
+
+/// Everything the Connection tab shows.
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct StudioStatus {
     /// Where the connection stands.
     pub connection: Connection,
@@ -142,10 +218,12 @@ pub struct StudioStatus {
     pub address: Option<String>,
     /// Whether that address is `https`.
     pub encrypted: bool,
-    /// The release the desk's client was written for, `2026.10.2`.
+    /// The release the desk's client was written for, `2026.12.14`.
     pub version: String,
     /// Its commit, in full.
     pub commit: String,
+    /// What was read from Studio while connected.
+    pub reading: Option<StudioReading>,
 }
 
 fn line(label: &'static str, value: impl Into<String>, tone: Tone) -> Line {
@@ -216,6 +294,80 @@ pub fn connection_lines(status: &StudioStatus) -> Vec<Line> {
         ),
         w::VERSION_DETAIL,
     ));
+    if status.connection == Connection::Connected
+        && let Some(reading) = &status.reading
+    {
+        lines.extend(reading_lines(reading));
+    }
+    lines
+}
+
+/// The lines for what was read from Studio: its release against the pin,
+/// its health, the computer, and one line for each graphics card.
+#[must_use]
+pub fn reading_lines(reading: &StudioReading) -> Vec<Line> {
+    let mut lines = Vec::new();
+    let release = reading
+        .release
+        .clone()
+        .unwrap_or_else(|| w::UNKNOWN.to_owned());
+    lines.push(match &reading.compared {
+        Release::Same => with_detail(
+            line(w::STUDIO_RELEASE, release, Tone::Good),
+            w::RELEASE_SAME,
+        ),
+        Release::Other(_) => with_detail(
+            line(w::STUDIO_RELEASE, release, Tone::Warn),
+            w::RELEASE_OTHER,
+        ),
+        Release::Source(_) => with_detail(
+            line(w::STUDIO_RELEASE, release, Tone::Warn),
+            w::RELEASE_SOURCE,
+        ),
+        Release::Unknown => line(w::STUDIO_RELEASE, release, Tone::Plain),
+    });
+    let h = &reading.health;
+    lines.push(if !h.healthy {
+        line(w::HEALTH, w::HEALTH_NOT_READY, Tone::Bad)
+    } else if h.detecting {
+        with_detail(
+            line(w::HEALTH, w::HEALTH_READY, Tone::Good),
+            w::HEALTH_DETECTING,
+        )
+    } else if let Some(reason) = &h.chat_only {
+        with_detail(
+            line(w::HEALTH, w::HEALTH_CHAT_ONLY, Tone::Warn),
+            &w::chat_only(reason),
+        )
+    } else if h.tools_paused {
+        with_detail(
+            line(w::HEALTH, w::HEALTH_READY, Tone::Good),
+            w::TOOLS_PAUSED,
+        )
+    } else {
+        line(w::HEALTH, w::HEALTH_READY, Tone::Good)
+    });
+    lines.push(with_detail(
+        line(
+            w::COMPUTER,
+            w::computer(reading.platform.as_deref(), reading.cores, reading.cpu_pct),
+            Tone::Plain,
+        ),
+        &w::memory_and_disk(reading.memory_gb, reading.disk_gb),
+    ));
+    if reading.gpus.is_empty() {
+        let on = reading.backend.as_deref().unwrap_or("cpu");
+        lines.push(with_detail(
+            line(w::GPU, w::NO_GPU, Tone::Plain),
+            &w::computes_on(on),
+        ));
+    }
+    for gpu in &reading.gpus {
+        lines.push(with_detail(
+            line(w::GPU, gpu.name.clone(), Tone::Plain),
+            &w::gpu(gpu.used_gb, gpu.total_gb, gpu.busy_pct, gpu.temperature_c),
+        ));
+    }
     lines
 }
 
@@ -228,6 +380,8 @@ pub struct Buttons {
     pub disconnect: bool,
     /// Open Studio in the browser is allowed.
     pub open: bool,
+    /// Reading Studio's health and the computer again is allowed.
+    pub refresh: bool,
 }
 
 /// Which buttons are live: Connect whenever no check is running,
@@ -239,6 +393,7 @@ pub const fn buttons(connection: Connection) -> Buttons {
         connect: !matches!(connection, Connection::Connecting),
         disconnect: connected,
         open: connected,
+        refresh: connected,
     }
 }
 
@@ -251,9 +406,108 @@ mod tests {
             connection: Connection::Connected,
             address: Some("http://127.0.0.1:8888".to_owned()),
             encrypted: false,
-            version: "2026.10.2".to_owned(),
-            commit: "3e7898659344873423a9a09438c80d51bc056655".to_owned(),
+            version: "2026.12.14".to_owned(),
+            commit: "01bb3ee8504b776179b984d7db728372f96187ae".to_owned(),
+            reading: None,
         }
+    }
+
+    fn reading() -> StudioReading {
+        StudioReading {
+            release: Some("v0.1.940-beta (2026.12.14)".to_owned()),
+            compared: Release::Same,
+            health: HealthReading {
+                healthy: true,
+                ..HealthReading::default()
+            },
+            platform: Some("Windows-11".to_owned()),
+            backend: Some("cuda".to_owned()),
+            cores: Some(16),
+            cpu_pct: Some(7.5),
+            memory_gb: Some((19.4, 31.9)),
+            disk_gb: Some((412.8, 1000.2)),
+            gpus: vec![GpuLine {
+                name: "NVIDIA GeForce RTX 3070".to_owned(),
+                total_gb: Some(8.0),
+                used_gb: Some(2.41),
+                busy_pct: Some(12.0),
+                temperature_c: Some(48.0),
+            }],
+        }
+    }
+
+    #[test]
+    fn a_reading_shows_the_release_health_computer_and_card() {
+        let s = StudioStatus {
+            reading: Some(reading()),
+            ..status()
+        };
+        let lines = connection_lines(&s);
+        let labels: Vec<_> = lines.iter().map(|l| l.label).collect();
+        assert_eq!(
+            labels,
+            [
+                w::STATUS,
+                w::ADDRESS,
+                w::KEY,
+                w::VERSION,
+                w::STUDIO_RELEASE,
+                w::HEALTH,
+                w::COMPUTER,
+                w::GPU
+            ]
+        );
+        assert_eq!(lines[4].tone, Tone::Good);
+        assert_eq!(lines[5].value, w::HEALTH_READY);
+        assert_eq!(lines[6].value, "Windows-11, 16 cores, 8% busy");
+        assert_eq!(
+            lines[6].detail.as_deref(),
+            Some("Memory 19.4 GB free of 31.9 GB · Disk 412.8 GB free of 1000.2 GB")
+        );
+        assert_eq!(lines[7].value, "NVIDIA GeForce RTX 3070");
+        assert_eq!(
+            lines[7].detail.as_deref(),
+            Some("Memory 2.4 GB of 8.0 GB in use · 12% busy · 48 °C")
+        );
+        // Nothing read is shown until connected.
+        let gone = StudioStatus {
+            connection: Connection::NotConnected,
+            ..s
+        };
+        assert_eq!(connection_lines(&gone).len(), 4);
+    }
+
+    #[test]
+    fn unknown_figures_say_unknown_and_another_release_warns() {
+        let mut r = reading();
+        r.compared = Release::Other("v0.1.950-beta".to_owned());
+        r.health.chat_only = Some("no_gpu".to_owned());
+        r.disk_gb = None;
+        r.gpus[0].used_gb = None;
+        r.gpus[0].busy_pct = None;
+        r.gpus[0].temperature_c = None;
+        let lines = reading_lines(&r);
+        assert_eq!(lines[0].tone, Tone::Warn);
+        assert_eq!(lines[0].detail.as_deref(), Some(w::RELEASE_OTHER));
+        assert_eq!(lines[1].value, w::HEALTH_CHAT_ONLY);
+        assert_eq!(lines[1].tone, Tone::Warn);
+        assert!(
+            lines[2]
+                .detail
+                .as_deref()
+                .unwrap()
+                .ends_with("Disk unknown")
+        );
+        assert_eq!(
+            lines[3].detail.as_deref(),
+            Some("Memory in use unknown of 8.0 GB")
+        );
+        r.gpus.clear();
+        r.backend = Some("cpu".to_owned());
+        let lines = reading_lines(&r);
+        assert_eq!(lines[3].value, w::NO_GPU);
+        r.health.healthy = false;
+        assert_eq!(reading_lines(&r)[1].tone, Tone::Bad);
     }
 
     #[test]
@@ -265,7 +519,7 @@ mod tests {
         assert_eq!(lines[0].tone, Tone::Good);
         assert_eq!(lines[1].detail.as_deref(), Some(w::NOT_ENCRYPTED));
         assert_eq!(lines[2].value, w::KEY_HELD);
-        assert_eq!(lines[3].value, "2026.10.2 (3e78986)");
+        assert_eq!(lines[3].value, "2026.12.14 (01bb3ee)");
     }
 
     #[test]
@@ -347,7 +601,7 @@ mod tests {
     #[test]
     fn buttons_follow_the_connection() {
         let connected = buttons(Connection::Connected);
-        assert!(connected.connect && connected.disconnect && connected.open);
+        assert!(connected.connect && connected.disconnect && connected.open && connected.refresh);
         let checking = buttons(Connection::Connecting);
         assert!(!checking.connect && !checking.disconnect && !checking.open);
         for connection in [
@@ -357,7 +611,10 @@ mod tests {
             Connection::Unreachable(Unreachable::NotStudio),
         ] {
             let b = buttons(connection);
-            assert!(b.connect && !b.disconnect && !b.open, "{connection:?}");
+            assert!(
+                b.connect && !b.disconnect && !b.open && !b.refresh,
+                "{connection:?}"
+            );
         }
     }
 }

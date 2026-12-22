@@ -1,0 +1,34 @@
+{
+  "repo_id": "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+  "variants": [
+    {
+      "is_strata_ple": false,
+      "filename": "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+      "quant": "Q4_K_M",
+      "cache_path": null,
+      "cache_ref": null,
+      "context_length": 262144,
+      "display_label": "Q4_K_M",
+      "size_bytes": 2497281120,
+      "download_size_bytes": 2497281120,
+      "estimated_resident_gb": 3.1,
+      "lookup_table_bytes": 0,
+      "pending_drafter_size_bytes": 0,
+      "downloaded": true,
+      "update_available": false,
+      "partial": false,
+      "cleanable": false,
+      "engram_ready": []
+    }
+  ],
+  "has_vision": false,
+  "default_variant": "Q4_K_M",
+  "context_length": 262144,
+  "resolved_locally": true,
+  "dependencies_resolved": true,
+  "loadable_variants": null,
+  "loadable": true,
+  "variant_format": "gguf",
+  "engram_tables": [],
+  "engram_supported": null
+}

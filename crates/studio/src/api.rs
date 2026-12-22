@@ -3,7 +3,10 @@
 //! Each type carries only the fields FlintTrade reads or sends. Studio adds
 //! fields over time, so answers are read without refusing unknown fields;
 //! a field FlintTrade relies on is required, so an answer that lost it fails
-//! to read instead of being taken as empty. The shapes come from
+//! to read instead of being taken as empty. Every enum read from Studio has
+//! an `Unknown` catch-all: a newer Studio that sends a value FlintTrade does
+//! not know yet (a training phase, a status) must not make the whole answer
+//! unreadable. The shapes come from
 //! `studio/backend/models/inference.py`, `models/training.py`,
 //! `models/responses.py`, `hub/schemas/datasets.py`,
 //! `utils/hardware/hardware.py` and `main.py` at
@@ -37,7 +40,9 @@ impl Liveness {
     }
 }
 
-/// `GET /api/health`.
+/// `GET /api/health`. Studio answers it with or without a key, and a bad
+/// key is not refused here: it only gets the shorter answer, without the
+/// versions. So a key is checked elsewhere ([`crate::keys::check_full_key`]).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Health {
     /// `healthy` while the backend is ready.
@@ -45,8 +50,42 @@ pub struct Health {
     /// [`SERVICE_NAME`] for Studio.
     pub service: String,
     /// Whether this install has no PyTorch, so it can chat but not train.
+    /// Reads true until the hardware is detected
+    /// ([`Health::hardware_detecting`]).
     #[serde(default = "yes")]
     pub chat_only: bool,
+    /// Set while Studio is still detecting the hardware: `chat_only` is
+    /// then a default, not a measurement.
+    #[serde(default)]
+    pub hardware_detecting: bool,
+    /// The Unsloth package version (`2026.12.14`); with a key only.
+    #[serde(default)]
+    pub version: Option<String>,
+    /// Studio's release (`v0.1.940-beta`, `dev`, or `GitHub <branch>` for
+    /// a source checkout); with a key only.
+    #[serde(default)]
+    pub studio_version: Option<String>,
+    /// Why it is chat only (`no_gpu`, `no_torch`, ...); with a key only.
+    #[serde(default)]
+    pub chat_only_reason: Option<String>,
+    /// `windows`, `mac` or `linux`; with a key only.
+    #[serde(default)]
+    pub device_type: Option<String>,
+    /// Whether Studio's server tools are paused; with a key only.
+    #[serde(default)]
+    pub tool_calls_paused: Option<bool>,
+    /// Whether Studio itself serves https; with a key only.
+    #[serde(default)]
+    pub secure: Option<bool>,
+}
+
+impl Health {
+    /// Whether the answer carried the parts only a key gets: a key that
+    /// Studio took, or none.
+    #[must_use]
+    pub const fn with_key(&self) -> bool {
+        self.version.is_some() || self.studio_version.is_some()
+    }
 }
 
 const fn yes() -> bool {
@@ -90,6 +129,10 @@ pub enum Role {
     Tool,
     /// Developer instructions.
     Developer,
+    /// A role a newer Studio sends that FlintTrade does not know. Never
+    /// sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 /// One message sent to the model: text only.
@@ -102,7 +145,7 @@ pub struct ChatMessage {
 }
 
 /// `POST /v1/chat/completions`.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct ChatRequest {
     /// The model's id from [`ModelList`].
     pub model: String,
@@ -119,6 +162,85 @@ pub struct ChatRequest {
     /// The longest answer in tokens.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_tokens: Option<u32>,
+    /// Top-k sampling; Studio's default when absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub top_k: Option<i32>,
+    /// Min-p sampling; Studio's default when absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_p: Option<f64>,
+    /// A fixed seed, so the same question gets the same answer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seed: Option<i64>,
+    /// Text that ends the answer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stop: Option<Vec<String>>,
+    /// Ask for JSON, or JSON that follows a schema.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub response_format: Option<ResponseFormat>,
+    /// Whether a thinking model thinks first. A schema answer wants
+    /// `false`: the grammar applies from the first token.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enable_thinking: Option<bool>,
+    /// An id to stop this answer with `POST /api/inference/cancel`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cancel_id: Option<String>,
+}
+
+impl ChatRequest {
+    /// A whole answer that must be JSON following `schema`, repeatable:
+    /// temperature 0, a fixed seed and no thinking. Check
+    /// [`ChatCompletion`]'s finish reason is `stop` and parse the JSON:
+    /// `max_tokens` can still cut it.
+    #[must_use]
+    pub fn strict_json(
+        model: String,
+        messages: Vec<ChatMessage>,
+        name: &str,
+        schema: serde_json::Value,
+        seed: i64,
+    ) -> Self {
+        Self {
+            model,
+            messages,
+            temperature: Some(0.0),
+            top_p: Some(1.0),
+            top_k: Some(1),
+            seed: Some(seed),
+            enable_thinking: Some(false),
+            response_format: Some(ResponseFormat::JsonSchema {
+                json_schema: JsonSchema {
+                    name: name.to_owned(),
+                    schema,
+                    strict: true,
+                },
+            }),
+            ..Self::default()
+        }
+    }
+}
+
+/// A chat answer's shape.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ResponseFormat {
+    /// Any JSON object.
+    JsonObject,
+    /// JSON that follows a schema.
+    JsonSchema {
+        /// The schema.
+        json_schema: JsonSchema,
+    },
+}
+
+/// A JSON schema for [`ResponseFormat::JsonSchema`].
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct JsonSchema {
+    /// Its name.
+    pub name: String,
+    /// The schema.
+    pub schema: serde_json::Value,
+    /// Follow it exactly.
+    pub strict: bool,
 }
 
 /// Why the model stopped.
@@ -135,6 +257,9 @@ pub enum FinishReason {
     ContentFilter,
     /// It asked for a function (older form).
     FunctionCall,
+    /// A reason a newer Studio sends that FlintTrade does not know.
+    #[serde(other)]
+    Unknown,
 }
 
 /// Token counts, approximate.
@@ -240,7 +365,7 @@ pub struct Delta {
 }
 
 /// `POST /api/inference/load`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct LoadRequest {
     /// The model's id or folder.
     pub model_path: String,
@@ -251,6 +376,26 @@ pub struct LoadRequest {
     /// The GGUF quantisation to load, such as `Q4_K_M`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gguf_variant: Option<String>,
+    /// `auto`, or `manual` with [`Self::gpu_layers`]: `manual` with 0
+    /// layers runs on the processor only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gpu_memory_mode: Option<String>,
+    /// How many layers go on the graphics card, with `manual`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gpu_layers: Option<i32>,
+    /// Parallel reply slots, 1 to 64; Studio's default is 4.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub n_parallel: Option<u32>,
+    /// A smaller KV cache, such as `q8_0`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_type_kv: Option<String>,
+    /// An id for this attempt, so an unload can cancel only it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub load_request_id: Option<String>,
+    /// Stop running chats first; Studio answers 409 without it while any
+    /// run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub force_cancel_active: Option<bool>,
 }
 
 /// The answer to [`LoadRequest`].
@@ -275,10 +420,16 @@ pub struct LoadResponse {
 }
 
 /// `POST /api/inference/unload`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct UnloadRequest {
     /// The model to unload.
     pub model_path: String,
+    /// Cancel only this load attempt, never a loaded model.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cancel_load_request_id: Option<String>,
+    /// Stop running chats first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub force_cancel_active: Option<bool>,
 }
 
 /// `GET /api/inference/status`.
@@ -408,6 +559,11 @@ pub enum StartStatus {
     Queued,
     /// Refused.
     Error,
+    /// A status a newer Studio sends that FlintTrade does not know. The
+    /// start may have been taken, so it is followed by its job, never sent
+    /// again.
+    #[serde(other)]
+    Unknown,
 }
 
 /// The answer to [`TrainingStartRequest`].
@@ -427,6 +583,21 @@ pub struct TrainingJobResponse {
     pub error_code: Option<String>,
 }
 
+impl TrainingJobResponse {
+    /// Why Studio refused the start, when it did. Studio refuses a start
+    /// (a busy GPU, for one) with HTTP 200 and `status: "error"`, so the
+    /// status is read, never the HTTP code. An answer with no job id is a
+    /// refusal too.
+    #[must_use]
+    pub fn refusal(&self) -> Option<&str> {
+        if self.status == StartStatus::Error || self.job_id.is_empty() {
+            Some(self.error.as_deref().unwrap_or(&self.message))
+        } else {
+            None
+        }
+    }
+}
+
 /// Where a training run is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -441,6 +612,9 @@ pub enum TrainingPhase {
     Configuring,
     /// Training.
     Training,
+    /// Training the drafter for speculative decoding, after the fine-tune
+    /// (newer Studio).
+    TrainingDrafter,
     /// Saving.
     Finalizing,
     /// Done.
@@ -449,6 +623,10 @@ pub enum TrainingPhase {
     Error,
     /// Stopped by the user.
     Stopped,
+    /// A phase a newer Studio sends that FlintTrade does not know. Taken as
+    /// a run still going, so nothing starts over it.
+    #[serde(other)]
+    Unknown,
 }
 
 impl TrainingPhase {
@@ -519,6 +697,10 @@ pub enum StartRequestState {
     Accepted,
     /// Studio refused it.
     Rejected,
+    /// A state a newer Studio sends that FlintTrade does not know. Taken as
+    /// still pending, so the start is asked about again, never sent again.
+    #[serde(other)]
+    Unknown,
 }
 
 /// `GET /api/train/start-requests/{id}`: what became of a start request,
@@ -671,6 +853,9 @@ pub enum RunStatus {
     Stopped,
     /// Failed.
     Error,
+    /// A status a newer Studio sends that FlintTrade does not know.
+    #[serde(other)]
+    Unknown,
 }
 
 /// One past run.
@@ -726,6 +911,164 @@ pub struct UploadedDataset {
     /// Its path in Studio's dataset folder, for
     /// [`TrainingStartRequest::local_datasets`].
     pub stored_path: String,
+}
+
+/// The key name Studio keeps for its desktop sessions' keys; a request to
+/// make a key under it is refused with 403.
+pub const RESERVED_KEY_NAME: &str = "Coding agents (unsloth start)";
+
+/// The two kinds of key newer Studio makes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum KeyAccess {
+    /// Everything the account can do.
+    Full,
+    /// The `/v1` inference routes only: the Decision API, chat and the
+    /// model lists. It never loads a model and has tools forced off.
+    Inference,
+    /// A kind a newer Studio sends that FlintTrade does not know. Studio
+    /// itself treats an unknown kind as inference-only; FlintTrade does not
+    /// take such a key for the order path.
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
+/// `POST /api/auth/api-keys`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ApiKeyCreate {
+    /// The name shown in Studio's key list.
+    pub name: String,
+    /// Days until it stops working, 1 to 36,500; `None` never expires.
+    /// Studio caps it at the expiry of the key that makes it.
+    pub expires_in_days: Option<u32>,
+    /// Its kind; FlintTrade makes only [`KeyAccess::Inference`] keys.
+    pub access: KeyAccess,
+}
+
+impl ApiKeyCreate {
+    /// The order path's key, named so the user can find and revoke it in
+    /// Studio.
+    #[must_use]
+    pub fn for_orders() -> Self {
+        Self {
+            name: crate::keys::ORDER_KEY_NAME.to_owned(),
+            expires_in_days: None,
+            access: KeyAccess::Inference,
+        }
+    }
+}
+
+/// One key, as Studio lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ApiKeyInfo {
+    /// Studio's id for it, a whole number Studio sends as a JSON number;
+    /// held as its digits, which is how it goes in a path.
+    #[serde(deserialize_with = "key_id")]
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// The first 8 hex characters after `sk-unsloth-`.
+    #[serde(default)]
+    pub key_prefix: Option<String>,
+    /// When it was made (ISO 8601, UTC).
+    #[serde(default)]
+    pub created_at: Option<String>,
+    /// When it was last used, if ever.
+    #[serde(default)]
+    pub last_used_at: Option<String>,
+    /// `unsloth_start` for the key a desktop session makes for itself;
+    /// `None` for every other key.
+    #[serde(default)]
+    pub purpose: Option<String>,
+    /// When it stops working (ISO 8601, UTC).
+    #[serde(default)]
+    pub expires_at: Option<String>,
+    /// Whether it still works.
+    pub is_active: bool,
+    /// Its kind.
+    pub access: KeyAccess,
+}
+
+/// Reads a key id: Studio sends a number (`"id": 41`); a text of digits is
+/// taken too. Anything else is refused, so an id never carries a `/` or a
+/// query into a path.
+fn key_id<'de, D: serde::Deserializer<'de>>(de: D) -> Result<String, D::Error> {
+    use serde::de::Error as _;
+    match serde_json::Value::deserialize(de)? {
+        serde_json::Value::Number(n) if n.is_u64() => Ok(n.to_string()),
+        serde_json::Value::String(s) if crate::keys::is_key_id(&s) => Ok(s),
+        other => Err(D::Error::custom(format!("not a key id: {other}"))),
+    }
+}
+
+/// The answer to [`ApiKeyCreate`]: the key's text, shown this once, and its
+/// record. `Debug` never shows the text.
+#[derive(Deserialize)]
+pub struct CreatedKey {
+    key: String,
+    api_key: ApiKeyInfo,
+}
+
+impl CreatedKey {
+    /// The record Studio keeps.
+    #[must_use]
+    pub const fn info(&self) -> &ApiKeyInfo {
+        &self.api_key
+    }
+
+    /// The order path's key, when Studio says it made an active
+    /// inference-only key; `None` otherwise. The text is wiped either way.
+    #[must_use]
+    pub fn into_decision_key(mut self) -> Option<crate::key::DecisionKey> {
+        let text = std::mem::take(&mut self.key);
+        let wanted = self.api_key.is_active && self.api_key.access == KeyAccess::Inference;
+        // Held as a key from here, so it is wiped on drop whatever happens.
+        let key = crate::key::DecisionKey::from_studio(
+            text,
+            self.api_key.id.clone(),
+            self.api_key.expires_at.clone(),
+        )?;
+        wanted.then_some(key)
+    }
+}
+
+impl std::fmt::Debug for CreatedKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CreatedKey")
+            .field("api_key", &self.api_key)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for CreatedKey {
+    fn drop(&mut self) {
+        let mut bytes = std::mem::take(&mut self.key).into_bytes();
+        bytes.fill(0);
+        std::hint::black_box(&bytes);
+    }
+}
+
+/// `GET /api/auth/account`: whose key this is.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Account {
+    /// The account's id.
+    pub account_id: String,
+    /// Its user name.
+    pub username: String,
+    /// `owner` for the installation's owner. A managed account's key cannot
+    /// change the Decision API's settings.
+    pub role: String,
+    /// Whether the request came with an API key.
+    #[serde(default)]
+    pub via_api_key: bool,
+}
+
+impl Account {
+    /// Whether the key belongs to the installation's owner.
+    #[must_use]
+    pub fn is_owner(&self) -> bool {
+        self.role == "owner"
+    }
 }
 
 /// The `detail` of an error answer, as FastAPI sends it.

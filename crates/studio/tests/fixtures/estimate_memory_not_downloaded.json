@@ -1,0 +1,14 @@
+{
+  "available": false,
+  "reason": "not_downloaded",
+  "weights_bytes": 0,
+  "kv_bytes": 0,
+  "compute_bytes": 0,
+  "total_bytes": 0,
+  "gpu_bytes": 0,
+  "n_ctx": 0,
+  "context_is_pinned": true,
+  "gpu_floor_bytes": null,
+  "floor_can_offload": false,
+  "n_parallel": 1
+}

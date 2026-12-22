@@ -150,6 +150,7 @@ _CANONICAL_LITERALS = (
     ".github/ISSUE_TEMPLATE/config.yml",
     ".github/cla-config.yml",
     ".github/workflows/site-deploy.yml",
+    "apps/desk/packaging/installers.toml",
     "packages/apps/terminal/src/components/teasers/__tests__/__snapshots__/FeatureLockCard.test.tsx.snap",
     "packages/apps/terminal/src/components/teasers/__tests__/__snapshots__/FeatureTeaser.test.tsx.snap",
     "packages/apps/terminal/src/components/teasers/__tests__/__snapshots__/RoadmapBadge.test.tsx.snap",

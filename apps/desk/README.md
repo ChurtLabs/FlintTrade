@@ -95,26 +95,30 @@ key made in Unsloth Studio. See [Unsloth Studio](#unsloth-studio). An **Evaluati
 Ctrl+Shift+E or Cmd+Shift+E) reads the decision model's state and the Live
 qualification record, lists the engine's model runs and adoptions, shows a
 model run's backtest and forward test side by side and an adoption with its
-qualification evidence, and says whether each saved model's ONNX copy and
-manifest are ready and how signal retraining went, once signed in, read
+qualification evidence, and says whether each saved model's copy (Perpetual
+for the signal model, ONNX for the advisor and the forest) and manifest are
+ready and how signal retraining went, once signed in, read
 only. See
 [docs/desk-studio.md](../../docs/desk-studio.md#evaluation).
 
 ## Model signals
 
 The engine keeps the signal model it trades with in the workspace's
-`models` folder and, whenever it saves or adopts one, writes an ONNX copy
-and a manifest beside it (`signal_model.onnx`,
+`models` folder and, whenever it saves or adopts one, writes the model's
+own Perpetual text and a manifest beside it (`signal_model.perpetual.json`,
 `signal_model.manifest.json`). The desk reads that copy when it starts and
 looks at the manifest again every 30 seconds; when the manifest changes (a
 new model adopted, or a retraining accepted) it reads and checks the model
-again. A copy whose bytes do not hash to the manifest's digest, or that is
-not a signal model (its features are not the signal model's, or its labels
-are not `SELL`, `HOLD` and `BUY`), is refused and never scored with
-(`core/src/signals.rs`).
+again. A copy whose text does not hash to the manifest's digest, whose
+boosters do not fit the manifest, or that is not a signal model (its
+features are not the signal model's, or its labels are not `SELL`, `HOLD`
+and `BUY`), is refused and never scored with (`core/src/signals.rs`). A
+signal model saved before Perpetual replaced LightGBM left an ONNX copy
+(`signal_model.onnx`) and an ONNX manifest: the desk refuses it and says to
+train the signal model again.
 
 The model scores the future's closed one-minute candles on this computer,
-with `flinttrade-models` (tract, no Python), on the same 18 features the
+with `flinttrade-models` (Perpetual in Rust, no Python), on the same 18 features the
 trainer builds. A call is worked out once a candle closes or the model
 changes, never on a tick. `BUY` reads as long, `SELL` as short and `HOLD` as
 flat. A call is a reading on the screen: nothing here reaches the order
@@ -509,8 +513,8 @@ that uses AI are cut.
 ## Unsloth Studio
 
 A window of its own, opened from the View menu, the profile menu or
-Ctrl+Shift+U (Cmd+Shift+U on a Mac); Escape closes it. It has three tabs:
-**Connection**, **Assistant** and **Train**.
+Ctrl+Shift+U (Cmd+Shift+U on a Mac); Escape closes it. It has four tabs:
+**Connection**, **Assistant**, **Train** and **Decision model**.
 
 Install and run Unsloth Studio with Unsloth Studio's own installer, and make an API
 key in Unsloth Studio's own settings. Then, in the **Connection** tab:
@@ -519,12 +523,19 @@ key in Unsloth Studio's own settings. Then, in the **Connection** tab:
    default on this computer, or the address saved last time.
 2. Paste the API key. The box is masked and emptied when you press Connect.
 3. Press **Connect**. The desk checks the address, asks the server whether
-   it is Unsloth Studio, and then whether Unsloth Studio takes the key.
+   it is Unsloth Studio, and then checks the key on `GET /api/system`, which
+   needs a key with full access (never on `/api/health`, which takes a wrong
+   key).
 
 The status line says **Not connected**, **Connecting**, **Connected**,
-**Address refused** with why, **Key refused** or **Unsloth Studio not reachable**.
-**Disconnect** drops the key from memory. **Open Unsloth Studio in browser** opens
-Unsloth Studio's own interface while connected.
+**Address refused** with why, **Key refused** with why (an inference-only key
+or the example's placeholder included) or **Unsloth Studio not reachable**.
+While connected the tab shows Unsloth Studio's release against the one the
+desk was written for (v0.1.940-beta, 2026.12.14), its health, the computer
+(cores, memory, disk) and each graphics card (memory in use, how busy, how
+warm); **Read again** reads them anew. **Disconnect** drops the key from
+memory. **Open Unsloth Studio in browser** opens Unsloth Studio's own interface
+while connected.
 
 Plain `http` is taken only for this computer and private networks
 (`127.0.0.0/8`, `::1`, `localhost`, `10/8`, `172.16/12`, `192.168/16`,
@@ -536,6 +547,21 @@ opens the vault; until then, paste it again after each start. The address is
 saved with the desk's settings. The desk does not install, start, stop or
 watch Unsloth Studio, places no order and never talks to the engine from this
 window. [Desk Unsloth Studio](../../docs/desk-studio.md) has the details.
+
+The **Models** tab shows a Hugging Face GGUF model's quantisations in
+Unsloth Studio, each with its size and whether it fits your graphics card's
+free memory, with **Download** (and its progress), **Cancel** and **Load**
+for the Assistant. **Update llama.cpp** unloads the chat model, so it works
+only outside market hours and with no training run.
+[Desk Unsloth Studio](../../docs/desk-studio.md#models) has the details.
+
+The **Decision model** tab lists the models Unsloth Studio's Decision API can
+serve, your own fine-tunes included, with size, fit on an 8 GB graphics card,
+where each runs and whether training or chat holds the graphics card now,
+and its licence; non-commercial models are never chosen for you. **Use this
+model** changes the model in Unsloth Studio, outside market hours only; a
+changed model needs the Live qualification again.
+[Desk Unsloth Studio](../../docs/desk-studio.md#decision-model) has the rules.
 
 ## Practice
 
@@ -1315,6 +1341,16 @@ cargo run --release
 
 Rustup fetches Rust 1.100.1 the first time. On Linux the build also needs the
 window-system libraries listed in `.github/workflows/desk.yml`.
+
+### Installers
+
+Unsigned installers for Windows x64 (NSIS), Linux x64 (`.deb` and
+AppImage) and macOS (one `.dmg` each for Apple Silicon and Intel), with a
+`SHA256SUMS.txt` over them, come from the Desk Installers workflow
+(`.github/workflows/desk-installers.yml`), which runs for a release tag
+(Release Please starts it) or by hand. The cargo-packager settings are in `packaging/installers.toml`.
+How to check, install, update in place and roll back:
+[docs/INSTALL-DESK.md](../../docs/INSTALL-DESK.md).
 
 ### Options
 

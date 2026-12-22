@@ -423,9 +423,10 @@ impl Training {
     fn started(&mut self, id: &str, job: TrainingJobResponse, cx: &mut Context<'_, Self>) {
         self.activity = Activity::Idle;
         self.acknowledge(id, cx);
-        if job.status == StartStatus::Error || job.job_id.is_empty() {
-            let detail = job.error.unwrap_or(job.message);
-            self.problem = Some(Problem::StudioSaid(detail));
+        // Studio refuses a start (a busy GPU, for one) with HTTP 200: the
+        // status says so, not the HTTP code.
+        if let Some(detail) = job.refusal() {
+            self.problem = Some(Problem::StudioSaid(detail.to_owned()));
             return;
         }
         self.follow_job(job.job_id);
@@ -463,14 +464,16 @@ impl Training {
                         this.problem =
                             Some(Problem::StudioSaid(found.error.unwrap_or(found.message)));
                     }
-                    StartRequestState::Pending if tries > 1 => {
+                    // A state a newer Studio adds is asked about again, never
+                    // sent again.
+                    StartRequestState::Pending | StartRequestState::Unknown if tries > 1 => {
                         cx.spawn(async move |this, cx| {
                             cx.background_executor().timer(LOOKUP_EVERY).await;
                             let _ = this.update(cx, |this, cx| this.look_up(id, tries - 1, cx));
                         })
                         .detach();
                     }
-                    StartRequestState::Pending => {
+                    StartRequestState::Pending | StartRequestState::Unknown => {
                         this.activity = Activity::Idle;
                         this.problem = Some(Problem::TimedOut);
                         this.read_status(cx);
@@ -814,6 +817,8 @@ const fn phase_of(phase: wire::TrainingPhase) -> Phase {
         T::LoadingDataset => Phase::LoadingDataset,
         T::Configuring => Phase::Configuring,
         T::Training => Phase::Training,
+        T::TrainingDrafter => Phase::TrainingDrafter,
+        T::Unknown => Phase::Working,
         T::Finalizing => Phase::Finalizing,
         T::Completed => Phase::Completed,
         T::Error => Phase::Error,
@@ -858,6 +863,7 @@ fn run_of(run: wire::TrainingRunSummary) -> RunInfo {
             wire::RunStatus::Completed => RunStatus::Completed,
             wire::RunStatus::Stopped => RunStatus::Stopped,
             wire::RunStatus::Error => RunStatus::Error,
+            wire::RunStatus::Unknown => RunStatus::Other,
         },
         started: engine_time(&run.started_at),
         model: run.model_name,
@@ -876,7 +882,7 @@ fn problem_of_answer(error: &AnswerError) -> Problem {
         AnswerError::NotFound(detail)
         | AnswerError::Refused { detail, .. }
         | AnswerError::Failed { detail, .. } => Problem::StudioSaid(detail.clone()),
-        AnswerError::Unreadable(_) => Problem::Unreadable,
+        AnswerError::Unreadable(_) | AnswerError::WrongModel { .. } => Problem::Unreadable,
     }
 }
 

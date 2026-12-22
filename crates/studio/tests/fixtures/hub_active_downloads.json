@@ -1,0 +1,18 @@
+{
+  "downloads": [
+    {
+      "repo_id": "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+      "variant": "Q8_0",
+      "transport": "http",
+      "cancel_transport": null,
+      "owner": null,
+      "load_attached": false,
+      "state": "running",
+      "files": [
+        "Qwen3-4B-Instruct-2507-Q8_0.gguf"
+      ],
+      "generation": 3,
+      "engram_precision": null
+    }
+  ]
+}
