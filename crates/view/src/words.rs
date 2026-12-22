@@ -4186,6 +4186,133 @@ pub mod decision_model {
     }
 }
 
+/// The Studio window's Models tab: a model's quants, their fit on the
+/// graphics card, downloads with their progress, loading one, and
+/// llama.cpp's updates.
+pub mod models {
+    /// The Studio window's tab.
+    pub const TAB: &str = "Models";
+    /// Under the tab's title.
+    pub const ABOUT: &str = "Download a GGUF model into Unsloth Studio, see whether each \
+        quantisation fits your graphics card, and load one for the Assistant. Studio does the \
+        downloading and loading on the computer it runs on.";
+    /// The repo box.
+    pub const REPO_BOX: &str = "Hugging Face model";
+    /// The repo box's hint.
+    pub const REPO_HINT: &str = "unsloth/Qwen3-4B-Instruct-2507-GGUF";
+    /// Under the repo box.
+    pub const REPO_DETAIL: &str = "Type a GGUF repo's name as Hugging Face shows it. Studio \
+        lists its quantisations; a gated or private repo needs Studio's own screens.";
+    /// Shows the repo's quantisations.
+    pub const SHOW: &str = "Show quantisations";
+    /// Reads them again.
+    pub const REFRESH: &str = "Refresh";
+    /// The list's heading.
+    pub const QUANTS: &str = "Quantisations";
+    /// Asking Studio.
+    pub const READING: &str = "Asking Unsloth Studio for this model";
+    /// No quantisations.
+    pub const NO_QUANTS: &str = "Unsloth Studio listed no GGUF files for this model. Check the \
+        name, or choose a repo whose name ends in GGUF.";
+    /// Starts a download.
+    pub const DOWNLOAD: &str = "Download";
+    /// Stops it.
+    pub const CANCEL: &str = "Cancel";
+    /// Loads it for the Assistant.
+    pub const LOAD: &str = "Load";
+
+    // States.
+    /// On disk.
+    pub const DOWNLOADED: &str = "Downloaded";
+    /// In memory.
+    pub const LOADED: &str = "Loaded";
+    /// Not on disk.
+    pub const NOT_DOWNLOADED: &str = "Not downloaded";
+    /// Part on disk.
+    pub const PARTLY: &str = "Partly downloaded";
+    /// Downloading now.
+    pub const DOWNLOADING: &str = "Downloading";
+    /// Stopping.
+    pub const CANCELLING: &str = "Cancelling";
+    /// Loading now.
+    pub const LOADING: &str = "Loading";
+
+    // Fit.
+    /// Fits on the card.
+    pub const FITS: &str = "Fits the graphics card";
+    /// Fits with some layers on the processor.
+    pub const PARTLY_ON_PROCESSOR: &str = "Partly on the processor, slower";
+    /// Does not fit.
+    pub const TOO_BIG: &str = "Too big for this card";
+    /// Not known.
+    pub const FIT_UNKNOWN: &str = "Fit not known";
+    /// How the fit is worked out.
+    pub const FIT_DETAIL: &str = "A downloaded quantisation is sized by Studio at an 8,192-token \
+        context; one not yet downloaded by Studio's own estimate. Either is compared with the \
+        graphics card's free memory now, keeping a tenth of it spare.";
+
+    // Lines.
+    /// The card's free memory.
+    pub const FREE_MEMORY: &str = "Free graphics memory";
+    /// No card reading.
+    pub const NO_CARD: &str = "Not known: no graphics card reading";
+    /// The download in progress.
+    pub const DOWNLOAD_LINE: &str = "Download";
+    /// Progress Studio could not measure yet.
+    pub const PROGRESS_UNKNOWN: &str = "Starting";
+    /// llama.cpp's line.
+    pub const LLAMA: &str = "llama.cpp";
+    /// Up to date.
+    pub const LLAMA_CURRENT: &str = "Up to date";
+    /// An update is running.
+    pub const LLAMA_UPDATING: &str = "Updating";
+    /// Updates llama.cpp.
+    pub const UPDATE_LLAMA: &str = "Update llama.cpp";
+    /// Why it waits.
+    pub const UPDATE_MARKET_HOURS: &str = "llama.cpp can be updated only outside market hours: \
+        the update unloads the chat model and loads it again.";
+    /// Why it waits.
+    pub const UPDATE_TRAINING: &str = "llama.cpp can be updated once the training run ends.";
+    /// What the update does.
+    pub const UPDATE_DETAIL: &str = "The update downloads the new llama.cpp into Studio, unloads \
+        the chat model and loads it again.";
+    /// Studio did not start it.
+    pub const UPDATE_NOT_STARTED: &str = "Unsloth Studio did not start the update";
+    /// Loading waits for training.
+    pub const LOAD_TRAINING: &str = "A model can be loaded once the training run ends: the run \
+        holds the graphics card.";
+    /// A download Studio did not start.
+    pub const NOT_ACCEPTED: &str = "Unsloth Studio did not start the download. Another download \
+        or a load of this model may be running: press Refresh.";
+    /// What the tab never does.
+    pub const NO_DELETE: &str = "Deleting a model, other engines and gated repos stay in Unsloth \
+        Studio's own screens.";
+
+    /// `2.50 GB`.
+    #[must_use]
+    pub fn size_gb(gb: &str) -> String {
+        format!("{gb} GB")
+    }
+
+    /// `54% of 4.28 GB`.
+    #[must_use]
+    pub fn progress(percent: &str, total: &str) -> String {
+        format!("{percent} of {total} GB")
+    }
+
+    /// `b7400, b7466 available`.
+    #[must_use]
+    pub fn llama_update(installed: &str, latest: &str) -> String {
+        format!("{installed}, {latest} available")
+    }
+
+    /// `Unsloth Studio did not start the update: already_running`.
+    #[must_use]
+    pub fn not_started(reason: &str) -> String {
+        format!("{UPDATE_NOT_STARTED}: {reason}")
+    }
+}
+
 /// The Studio window's Train tab: fine-tuning a model, or a decision model,
 /// in the Unsloth Studio the desk is connected to.
 pub mod training {
