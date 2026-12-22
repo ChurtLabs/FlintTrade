@@ -194,6 +194,14 @@ def test_packager_config_is_unsigned_and_absolute(tmp_path: Path) -> None:
     assert "appdata-paths" not in config.get("nsis", {})
 
 
+def test_debian_package_name_is_the_one_the_guide_removes() -> None:
+    with CONFIG.open("rb") as handle:
+        settings = tomllib.load(handle)
+    assert settings["deb"]["package-name"] == "flinttrade-desk"
+    guide = (ROOT / "docs" / "INSTALL-DESK.md").read_text(encoding="utf-8")
+    assert "sudo apt remove flinttrade-desk" in guide
+
+
 def test_packager_is_pinned_the_same_everywhere() -> None:
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     assert workflow["env"]["CARGO_PACKAGER_VERSION"] == build.PACKAGER_VERSION

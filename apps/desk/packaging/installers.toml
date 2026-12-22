@@ -23,7 +23,6 @@ binaries = [{ path = "flinttrade-desk", main = true }]
 icons = [
   "apps/desk/packaging/icons/32x32.png",
   "apps/desk/packaging/icons/128x128.png",
-  "apps/desk/packaging/icons/128x128@2x.png",
   "apps/desk/packaging/icons/icon.png",
   "apps/desk/packaging/icons/icon.ico",
   "apps/desk/packaging/icons/icon.icns",
@@ -39,6 +38,10 @@ resources = [
 ]
 
 [deb]
+# The Debian package name, also the binary's name and the one
+# docs/INSTALL-DESK.md removes with apt (cargo-packager would otherwise
+# derive "flint-trade-desk" from the product name).
+package-name = "flinttrade-desk"
 section = "misc"
 priority = "optional"
 # What the binary links (glibc, libgcc, xkbcommon, xcb) and what its
