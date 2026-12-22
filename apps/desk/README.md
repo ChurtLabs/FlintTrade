@@ -95,26 +95,30 @@ key made in Unsloth Studio. See [Unsloth Studio](#unsloth-studio). An **Evaluati
 Ctrl+Shift+E or Cmd+Shift+E) reads the decision model's state and the Live
 qualification record, lists the engine's model runs and adoptions, shows a
 model run's backtest and forward test side by side and an adoption with its
-qualification evidence, and says whether each saved model's ONNX copy and
-manifest are ready and how signal retraining went, once signed in, read
+qualification evidence, and says whether each saved model's copy (Perpetual
+for the signal model, ONNX for the advisor and the forest) and manifest are
+ready and how signal retraining went, once signed in, read
 only. See
 [docs/desk-studio.md](../../docs/desk-studio.md#evaluation).
 
 ## Model signals
 
 The engine keeps the signal model it trades with in the workspace's
-`models` folder and, whenever it saves or adopts one, writes an ONNX copy
-and a manifest beside it (`signal_model.onnx`,
+`models` folder and, whenever it saves or adopts one, writes the model's
+own Perpetual text and a manifest beside it (`signal_model.perpetual.json`,
 `signal_model.manifest.json`). The desk reads that copy when it starts and
 looks at the manifest again every 30 seconds; when the manifest changes (a
 new model adopted, or a retraining accepted) it reads and checks the model
-again. A copy whose bytes do not hash to the manifest's digest, or that is
-not a signal model (its features are not the signal model's, or its labels
-are not `SELL`, `HOLD` and `BUY`), is refused and never scored with
-(`core/src/signals.rs`).
+again. A copy whose text does not hash to the manifest's digest, whose
+boosters do not fit the manifest, or that is not a signal model (its
+features are not the signal model's, or its labels are not `SELL`, `HOLD`
+and `BUY`), is refused and never scored with (`core/src/signals.rs`). A
+signal model saved before Perpetual replaced LightGBM left an ONNX copy
+(`signal_model.onnx`) and an ONNX manifest: the desk refuses it and says to
+train the signal model again.
 
 The model scores the future's closed one-minute candles on this computer,
-with `flinttrade-models` (tract, no Python), on the same 18 features the
+with `flinttrade-models` (Perpetual in Rust, no Python), on the same 18 features the
 trainer builds. A call is worked out once a candle closes or the model
 changes, never on a tick. `BUY` reads as long, `SELL` as short and `HOLD` as
 flat. A call is a reading on the screen: nothing here reaches the order

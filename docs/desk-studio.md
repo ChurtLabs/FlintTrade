@@ -306,8 +306,8 @@ read each get their own words. A wrong id, a run this session may not read and
 adoptions that are not open get their own words too.
 
 Adopting a model for Practice stays in the terminal for now; the window says
-so. Once the engine has adopted a signal model and written its ONNX copy and
-manifest, the chart and the option chain show that model's calls; see
+so. Once the engine has adopted a signal model and written its Perpetual copy
+and manifest, the chart and the option chain show that model's calls; see
 [Model signals](../apps/desk/README.md#model-signals).
 
 A test in `apps/desk/core/src/signals/tests/journey.rs` walks the whole path
@@ -315,8 +315,9 @@ with no Studio or engine running: the Train tab's routes against Studio's
 hand-written fixtures (start, progress to `complete`, the run listed as
 completed), the Evaluation window's reads against the engine's recorded
 answers on loopback (the signal model's run, the adoption that bound it for
-Practice, its model file ready), then the adopted ONNX copy and manifest
-written into a workspace. It checks that the calls the desk works out are
+Practice, its model file ready with a Perpetual copy), then the adopted
+Perpetual copy and manifest written into a workspace (the scorer's test
+signal model, `crates/models/tests/vectors/signal_perpetual.*`). It checks that the calls the desk works out are
 that model's own, that a later adoption replaces them, and that a
 half-written adoption scores nothing.
 
