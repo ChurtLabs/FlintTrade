@@ -11,69 +11,48 @@
 //!
 //! Clicking a row shows its symbol on the widget's link colour. The
 //! watchlists themselves live in the [`WatchStore`] every widget shares,
-//! saved beside the layout; the widget keeps only which list is open and
-//! its link colour. Nothing here places an order.
+//! saved beside the layout; the widget keeps only which list is open, its
+//! link colour and whether the open list is being renamed. Its screen is
+//! NSH's ([`crate::screen_host`]): a price tick changes the rows' figures
+//! in the table NSH keeps, so it keeps its scroll. Which instruments get
+//! live prices is the live feed's ([`crate::live::desk_shows`]), unchanged
+//! here. Nothing here places an order.
+//!
+//! [`WatchStore`]: crate::watchlist::WatchStore
 
-use flinttrade_core::codes::OptionKind;
-use flinttrade_ui::widgets::numbers_family;
+use std::cell::RefCell;
+
+use flinttrade_screens::tracking::{
+    Action, Screen, Tone,
+    watchlists::{
+        AddMenu, Group, Item, ListMenu, Lists, WatchBody, WatchRow, WatchTable, Watchlists,
+    },
+};
 use flinttrade_view::{
     theme::LinkColour,
     words::{desk, glossary},
 };
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, IconName, Selectable as _, Sizable as _, WindowExt as _,
-    button::{Button, ButtonVariants as _},
+    WindowExt as _,
     dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState},
-    h_flex,
-    input::{Input, InputEvent, InputState},
-    menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
+    menu::PopupMenu,
     notification::Notification,
-    v_flex,
 };
-use gpui_kit::{prelude::FluentBuilder as _, *};
+use gpui_kit::*;
 use serde_json::Value;
 
 use super::WidgetHandles;
 use crate::{
-    feed::STRIKE_STEP,
     instrument::Instrument,
-    quotes,
+    market::Market,
     scan_view::ScanCache,
-    watchlist::{self, AddRefused, Watchlist, Watchlists},
+    screen_host::{self, Mount, ScreenPanel},
+    watch_view::{self, saved_list},
+    watchlist::{self, Watchlist, Watchlists as AllLists},
 };
 
 /// The name the layout knows this panel by.
 pub const NAME: &str = "Watchlists";
-
-/// How many strikes either side of the money the Add symbol menu offers.
-const STRIKES_EACH_SIDE: i64 = 2;
-
-/// The list a widget saved, if any.
-fn saved_list(saved: Option<&Value>) -> Option<u32> {
-    saved
-        .and_then(|v| v.get("list"))
-        .and_then(Value::as_u64)
-        .and_then(|v| u32::try_from(v).ok())
-}
-
-/// The options the Add symbol menu offers: calls and puts at the money and
-/// [`STRIKES_EACH_SIDE`] strikes either side of it.
-fn option_choices(atm: f64) -> Vec<Instrument> {
-    #[allow(clippy::cast_possible_truncation)]
-    let step_size = STRIKE_STEP as i64;
-    #[allow(clippy::cast_possible_truncation)]
-    let atm = (atm / STRIKE_STEP).round() as i64 * step_size;
-    (-STRIKES_EACH_SIDE..=STRIKES_EACH_SIDE)
-        .filter_map(|step| u32::try_from(atm + step * step_size).ok())
-        .filter(|&strike| strike > 0)
-        .flat_map(|strike| {
-            [
-                Instrument::option(OptionKind::Call, strike),
-                Instrument::option(OptionKind::Put, strike),
-            ]
-        })
-        .collect()
-}
 
 /// The watchlists panel.
 pub struct WatchlistsPanel {
@@ -81,8 +60,11 @@ pub struct WatchlistsPanel {
     link: LinkColour,
     /// The open list's id; the first list when it is gone.
     list: Option<u32>,
-    scans: ScanCache,
-    renaming: Option<(Entity<InputState>, Subscription)>,
+    /// The scan views' matches, worked out again only when a candle closed.
+    scans: RefCell<ScanCache>,
+    /// The open list is being renamed: its tab is a field.
+    renaming: bool,
+    mount: Option<Mount>,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
 }
@@ -106,8 +88,9 @@ impl WatchlistsPanel {
             h: h.clone(),
             link: super::saved_link(saved, default_link),
             list: saved_list(saved),
-            scans: ScanCache::default(),
-            renaming: None,
+            scans: RefCell::default(),
+            renaming: false,
+            mount: None,
             focus: cx.focus_handle(),
             _subs: subs,
         }
@@ -126,7 +109,7 @@ impl WatchlistsPanel {
     fn open(&mut self, id: u32, cx: &mut Context<'_, Self>) {
         if self.list != Some(id) {
             self.list = Some(id);
-            self.renaming = None;
+            self.renaming = false;
             self.h.save.update(cx, |_, cx| cx.notify());
             cx.notify();
         }
@@ -135,7 +118,7 @@ impl WatchlistsPanel {
     /// Changes the watchlists and saves them.
     fn change<R>(
         &self,
-        change: impl FnOnce(&mut Watchlists) -> R,
+        change: impl FnOnce(&mut AllLists) -> R,
         changed: impl Fn(&R) -> bool,
         cx: &mut Context<'_, Self>,
     ) -> R {
@@ -163,39 +146,28 @@ impl WatchlistsPanel {
         if let Some(id) = self.open_id(cx) {
             self.change(|w| w.remove_list(id), |r| *r, cx);
             self.list = None;
-            self.renaming = None;
+            self.renaming = false;
             self.h.save.update(cx, |_, cx| cx.notify());
+            cx.notify();
         }
     }
 
-    fn start_rename(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let Some(id) = self.open_id(cx) else {
+    fn start_rename(&mut self, cx: &mut Context<'_, Self>) {
+        if self.open_id(cx).is_some() && !self.renaming {
+            self.renaming = true;
+            cx.notify();
+        }
+    }
+
+    /// Keeps the name typed in the open tab, and ends the renaming.
+    fn rename(&mut self, name: &str, cx: &mut Context<'_, Self>) {
+        if !self.renaming {
             return;
-        };
-        let name = self
-            .h
-            .watch
-            .read(cx)
-            .lists
-            .list(id)
-            .map(|l| l.name.clone())
-            .unwrap_or_default();
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(name));
-        let sub = cx.subscribe_in(
-            &input,
-            window,
-            move |this: &mut Self, input, ev: &InputEvent, _, cx| match ev {
-                InputEvent::PressEnter { .. } | InputEvent::Blur => {
-                    let name = input.read(cx).value().to_string();
-                    this.change(|w| w.rename(id, &name), |r| *r, cx);
-                    this.renaming = None;
-                    cx.notify();
-                }
-                _ => {}
-            },
-        );
-        input.update(cx, |i, cx| i.focus(window, cx));
-        self.renaming = Some((input, sub));
+        }
+        if let Some(id) = self.open_id(cx) {
+            self.change(|w| w.rename(id, name), |r| *r, cx);
+        }
+        self.renaming = false;
         cx.notify();
     }
 
@@ -210,8 +182,7 @@ impl WatchlistsPanel {
         };
         let added = self.change(|w| w.add_item(id, instrument), Result::is_ok, cx);
         if let Err(refused) = added {
-            let note: AddRefused = refused;
-            window.push_notification(Notification::warning(note.words()), cx);
+            window.push_notification(Notification::warning(refused.words()), cx);
         }
     }
 
@@ -242,18 +213,16 @@ impl WatchlistsPanel {
     }
 
     /// The open list's symbols: its own, or its scan's matches now.
-    fn symbols(&mut self, list: &Watchlist, cx: &App) -> Vec<Instrument> {
+    fn symbols(&self, lists: &AllLists, list: &Watchlist, market: &Market) -> Vec<Instrument> {
         match list.scan {
             None => list.items.clone(),
             Some(scan) => {
-                let Some(scan) = self.h.watch.read(cx).lists.scan(scan).cloned() else {
-                    return Vec::new();
-                };
-                let Some(feed) = self.h.market.read(cx).feed.as_ref() else {
+                let (Some(scan), Some(feed)) = (lists.scan(scan), market.feed.as_ref()) else {
                     return Vec::new();
                 };
                 self.scans
-                    .matches(&scan, feed)
+                    .borrow_mut()
+                    .matches(scan, feed)
                     .iter()
                     .map(|m| m.instrument)
                     .collect()
@@ -261,159 +230,225 @@ impl WatchlistsPanel {
         }
     }
 
-    /// The tab bar: a tab per list and the watchlist menu.
-    fn tabs(
-        &self,
-        lists: &Watchlists,
-        open: Option<u32>,
-        cx: &mut Context<'_, Self>,
-    ) -> Stateful<Div> {
-        let theme = cx.theme().clone();
-        let can_add = lists.lists.len() < watchlist::MAX_LISTS;
-        let can_remove = lists.lists.len() > 1;
-        let scans: Vec<(u32, String)> = lists
+    /// The instrument on the widget's colour, when it is linked.
+    fn linked(&self, cx: &App) -> Option<Instrument> {
+        (self.link != LinkColour::Unlinked).then(|| {
+            self.h
+                .links
+                .read(cx)
+                .links
+                .follow(self.link, Instrument::Future)
+        })
+    }
+}
+
+/// The watchlist menu for `lists`, with `open` the open list.
+fn list_menu(lists: &AllLists, open: Option<&Watchlist>) -> ListMenu {
+    let can_add = lists.lists.len() < watchlist::MAX_LISTS;
+    let item = |label: &str, enabled: bool| Item {
+        key: String::new(),
+        label: label.to_owned(),
+        enabled,
+    };
+    ListMenu {
+        label: desk::WATCHLIST_MENU.to_owned(),
+        add_list: item(desk::ADD_WATCHLIST, can_add),
+        scans_heading: desk::ADD_SCAN_VIEW.to_owned(),
+        scans: lists
             .scans
             .iter()
             .filter(|s| s.usable())
-            .map(|s| (s.id, s.name.clone()))
-            .collect();
-        let this = cx.entity().downgrade();
-        let menu = Button::new("watchlist-menu")
-            .xsmall()
-            .ghost()
-            .icon(IconName::Plus)
-            .tooltip(desk::WATCHLIST_MENU)
-            .dropdown_menu(move |menu: PopupMenu, _, _| {
-                let act = |f: fn(
-                    &mut WatchlistsPanel,
-                    &mut Window,
-                    &mut Context<'_, WatchlistsPanel>,
-                )| {
-                    let this = this.clone();
-                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                        let _ = this.update(cx, |p, cx| f(p, window, cx));
-                    }
-                };
-                let menu = menu
-                    .item(
-                        PopupMenuItem::new(desk::ADD_WATCHLIST)
-                            .disabled(!can_add)
-                            .on_click(act(|p, window, cx| p.add_list(None, window, cx))),
-                    )
-                    .separator()
-                    .label(desk::ADD_SCAN_VIEW);
-                let menu = scans.iter().fold(menu, |menu, (id, name)| {
-                    let (this, id) = (this.clone(), *id);
-                    menu.item(
-                        PopupMenuItem::new(name.clone())
-                            .disabled(!can_add)
-                            .on_click(move |_, window, cx| {
-                                let _ = this.update(cx, |p, cx| p.add_list(Some(id), window, cx));
-                            }),
-                    )
-                });
-                menu.separator()
-                    .item(
-                        PopupMenuItem::new(desk::RENAME_WATCHLIST)
-                            .on_click(act(WatchlistsPanel::start_rename)),
-                    )
-                    .item(
-                        PopupMenuItem::new(desk::REMOVE_WATCHLIST)
-                            .disabled(!can_remove)
-                            .on_click(act(|p, _, cx| p.remove_list(cx))),
-                    )
-            });
-        let renaming = self.renaming.as_ref().map(|(input, _)| input.clone());
-        h_flex()
-            .id("watchlist-tabs")
-            .flex_none()
-            .px_2()
-            .py_1()
-            .gap_1()
-            .items_center()
-            .overflow_x_scroll()
-            .border_b_1()
-            .border_color(theme.border)
-            .children(lists.lists.iter().enumerate().map(|(i, list)| {
-                let chosen = Some(list.id) == open;
-                let id = list.id;
-                if chosen && let Some(input) = &renaming {
-                    return div()
-                        .w(px(160.))
-                        .child(Input::new(input).xsmall())
-                        .into_any_element();
-                }
-                let label = if list.scan.is_some() {
-                    format!("{} · {}", list.name, desk::SCAN)
-                } else {
-                    list.name.clone()
-                };
-                Button::new(("watchlist-tab", i))
-                    .xsmall()
-                    .when(chosen, |b| b.primary())
-                    .when(!chosen, |b| b.ghost())
-                    .selected(chosen)
-                    .label(label)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open(id, cx)))
-                    .into_any_element()
-            }))
-            .child(menu)
+            .map(|s| Item {
+                key: s.id.to_string(),
+                label: s.name.clone(),
+                enabled: can_add,
+            })
+            .collect(),
+        rename: item(desk::RENAME_WATCHLIST, open.is_some()),
+        remove: item(desk::REMOVE_WATCHLIST, lists.lists.len() > 1),
+    }
+}
+
+/// The Add symbol menu for `list`, with `atm` the strike at the money.
+fn add_menu(list: &Watchlist, atm: f64) -> AddMenu {
+    AddMenu {
+        label: desk::ADD_SYMBOL.to_owned(),
+        full: if watch_view::has_room(list) {
+            String::new()
+        } else {
+            desk::WATCHLIST_FULL.to_owned()
+        },
+        groups: watch_view::add_choices(list, atm)
+            .into_iter()
+            .map(|g| Group {
+                heading: g.heading.to_owned(),
+                items: g
+                    .choices
+                    .into_iter()
+                    .map(|c| Item {
+                        key: watch_view::key(c.instrument),
+                        label: c.label,
+                        enabled: c.enabled,
+                    })
+                    .collect(),
+            })
+            .collect(),
+    }
+}
+
+/// `instrument`'s row at the market's quote: dashes without one.
+fn watch_row(instrument: Instrument, market: &Market) -> WatchRow {
+    let row = watch_view::row(instrument, market.quote(instrument));
+    WatchRow {
+        key: watch_view::key(instrument),
+        symbol: row.symbol,
+        name: row.name,
+        last: row.last,
+        change: row.change,
+        change_pct: row.change_pct,
+        tone: match row.up {
+            Some(true) => Tone::Up,
+            Some(false) => Tone::Down,
+            None => Tone::Plain,
+        },
+        priced: row.priced,
+    }
+}
+
+/// The screen for the open list `open` of `lists` on `market`, with
+/// `symbols` its symbols now and `linked` the instrument on the widget's
+/// colour.
+#[must_use]
+pub fn screen(
+    lists: &AllLists,
+    open: Option<&Watchlist>,
+    symbols: &[Instrument],
+    market: &Market,
+    linked: Option<Instrument>,
+    renaming: bool,
+) -> Watchlists {
+    if !market.has_prices() {
+        return Watchlists::NoData {
+            heading: desk::NO_MARKET_DATA.to_owned(),
+            detail: desk::NO_MARKET_DATA_DETAIL.to_owned(),
+        };
+    }
+    let tabs = lists.lists.iter().map(watch_view::tab_label).collect();
+    let menu = list_menu(lists, open);
+    let Some(list) = open else {
+        return Watchlists::Lists(Box::new(Lists {
+            tabs,
+            open: None,
+            menu,
+            body: WatchBody::Empty {
+                heading: desk::EMPTY_WATCHLIST.to_owned(),
+                detail: desk::WATCHLIST_DETAIL.to_owned(),
+            },
+            ..Lists::default()
+        }));
+    };
+    let is_scan = list.scan.is_some();
+    let atm = market.atm_strike().map_or(0.0, f64::from);
+    let body = if symbols.is_empty() {
+        let (heading, detail) = if is_scan {
+            (desk::NO_MATCHES, desk::SCAN_DETAIL)
+        } else {
+            (desk::EMPTY_WATCHLIST, desk::WATCHLIST_DETAIL)
+        };
+        WatchBody::Empty {
+            heading: heading.to_owned(),
+            detail: detail.to_owned(),
+        }
+    } else {
+        WatchBody::Table(WatchTable {
+            columns: [desk::NAME, glossary::LTP, desk::CHANGE, desk::CHANGE_PCT]
+                .map(str::to_owned)
+                .to_vec(),
+            rows: symbols.iter().map(|&i| watch_row(i, market)).collect(),
+            editable: !is_scan,
+            chosen: linked.map(watch_view::key),
+            buttons: [desk::MOVE_UP, desk::MOVE_DOWN, desk::REMOVE_SYMBOL].map(str::to_owned),
+        })
+    };
+    Watchlists::Lists(Box::new(Lists {
+        tabs,
+        open: lists.lists.iter().position(|l| l.id == list.id),
+        menu,
+        renaming: renaming.then(|| list.name.clone()),
+        add: (!is_scan).then(|| add_menu(list, atm)),
+        scan: list
+            .scan
+            .and_then(|id| lists.scan(id))
+            .map(|s| format!("{}: {}", desk::SCAN, watchlist::scan_text(s))),
+        body,
+    }))
+}
+
+impl ScreenPanel for WatchlistsPanel {
+    fn screen(&self, cx: &App) -> Screen {
+        let lists = &self.h.watch.read(cx).lists;
+        let market = self.h.market.read(cx);
+        let open = lists.list_or_first(self.list);
+        let symbols = open.map_or_else(Vec::new, |l| self.symbols(lists, l, market));
+        Screen::Watchlists(screen(
+            lists,
+            open,
+            &symbols,
+            market,
+            self.linked(cx),
+            self.renaming,
+        ))
     }
 
-    /// The Add symbol button and its menu: the future, the stocks and
-    /// options around the money, those on the list already greyed.
-    fn add_symbol(&self, list: &Watchlist, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let atm = self.h.market.read(cx).atm_strike().map_or(0.0, f64::from);
-        let listed = list.items.clone();
-        let full = list.items.len() >= watchlist::MAX_ITEMS;
-        let this = cx.entity().downgrade();
-        Button::new("add-symbol")
-            .xsmall()
-            .outline()
-            .icon(IconName::Plus)
-            .label(desk::ADD_SYMBOL)
-            .tooltip(if full {
-                desk::WATCHLIST_FULL
-            } else {
-                desk::ADD_SYMBOL
-            })
-            .disabled(full)
-            .dropdown_menu(move |menu: PopupMenu, _, _| {
-                let item = |menu: PopupMenu, instrument: Instrument, label: String| {
-                    let this = this.clone();
-                    menu.item(
-                        PopupMenuItem::new(label)
-                            .disabled(listed.contains(&instrument))
-                            .on_click(move |_, window, cx| {
-                                let _ = this.update(cx, |p, cx| p.add_item(instrument, window, cx));
-                            }),
-                    )
-                };
-                let menu = item(
-                    menu.label(desk::FUTURE),
-                    Instrument::Future,
-                    Instrument::Future.symbol(),
-                );
-                let menu = Instrument::stocks()
-                    .into_iter()
-                    .fold(menu.separator().label(desk::STOCKS), |menu, stock| {
-                        item(menu, stock, stock.name())
-                    });
-                option_choices(atm)
-                    .into_iter()
-                    .fold(menu.separator().label(desk::OPTIONS), |menu, option| {
-                        item(menu, option, option.symbol())
-                    })
-                    .max_h(px(420.))
-                    .scrollable(true)
-            })
+    fn act(&mut self, action: Action, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let symbol = |key: &str| watch_view::from_key(key);
+        match action {
+            Action::OpenList { index } => {
+                let id = self.h.watch.read(cx).lists.lists.get(index).map(|l| l.id);
+                if let Some(id) = id {
+                    self.open(id, cx);
+                }
+            }
+            Action::AddList => self.add_list(None, window, cx),
+            Action::AddScanView { key } => {
+                if let Ok(scan) = key.parse::<u32>() {
+                    self.add_list(Some(scan), window, cx);
+                }
+            }
+            Action::StartRename => self.start_rename(cx),
+            Action::Rename { name } => self.rename(&name, cx),
+            Action::RemoveList => self.remove_list(cx),
+            Action::AddSymbol { key } => {
+                if let Some(i) = symbol(&key) {
+                    self.add_item(i, window, cx);
+                }
+            }
+            Action::Follow { key } => {
+                if let Some(i) = symbol(&key) {
+                    self.follow(i, cx);
+                }
+            }
+            Action::MoveSymbol { key, up } => {
+                if let Some(i) = symbol(&key) {
+                    self.move_item(i, up, cx);
+                }
+            }
+            Action::RemoveSymbol { key } => {
+                if let Some(i) = symbol(&key) {
+                    self.remove_item(i, cx);
+                }
+            }
+            _ => {}
+        }
     }
 }
 
 impl EventEmitter<PanelEvent> for WatchlistsPanel {}
 impl Focusable for WatchlistsPanel {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.mount
+            .as_ref()
+            .map_or_else(|| self.focus.clone(), |m| m.focus_handle(cx))
     }
 }
 impl BasePanel for WatchlistsPanel {
@@ -450,262 +485,165 @@ impl Panel for WatchlistsPanel {
     }
 }
 
-/// A cell `width` pixels wide, right-aligned in the numbers face.
-fn num(text: String, width: f32, numbers: &SharedString) -> Div {
-    div()
-        .w(px(width))
-        .flex_none()
-        .text_right()
-        .font_family(numbers.clone())
-        .child(text)
-}
-
 impl Render for WatchlistsPanel {
-    #[allow(clippy::too_many_lines)]
-    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        if !self.h.market.read(cx).has_prices() {
-            return super::empty_state(desk::NO_MARKET_DATA, desk::NO_MARKET_DATA_DETAIL, cx)
-                .into_any_element();
-        }
-        let theme = cx.theme().clone();
-        let colours = self.h.appearance.read(cx).chart_colours();
-        let numbers = numbers_family(cx);
-        let lists = self.h.watch.read(cx).lists.clone();
-        let open = lists.list_or_first(self.list).cloned();
-        let tabs = self.tabs(&lists, open.as_ref().map(|l| l.id), cx);
-        let Some(list) = open else {
-            return v_flex().size_full().child(tabs).into_any_element();
-        };
-        let symbols = self.symbols(&list, cx);
-        let linked = self
-            .h
-            .links
-            .read(cx)
-            .links
-            .follow(self.link, Instrument::Future);
-        let is_scan = list.scan.is_some();
-        let scan = list.scan.and_then(|id| lists.scan(id).cloned());
-        let bar = h_flex()
-            .flex_none()
-            .px_2()
-            .py_1()
-            .gap_2()
-            .items_center()
-            .border_b_1()
-            .border_color(theme.border)
-            .text_xs()
-            .when(!is_scan, |d| d.child(self.add_symbol(&list, cx)))
-            .when_some(scan, |d, scan| {
-                d.child(div().text_color(theme.muted_foreground).child(format!(
-                    "{}: {}",
-                    desk::SCAN,
-                    watchlist::scan_text(&scan)
-                )))
-            })
-            .child(div().flex_1());
-        let body = if symbols.is_empty() {
-            let (title, detail) = if is_scan {
-                (desk::NO_MATCHES, desk::SCAN_DETAIL)
-            } else {
-                (desk::EMPTY_WATCHLIST, desk::WATCHLIST_DETAIL)
-            };
-            v_flex()
-                .flex_1()
-                .items_center()
-                .justify_center()
-                .gap_1()
-                .p_4()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child(detail),
-                )
-                .into_any_element()
-        } else {
-            let market = self.h.market.read(cx);
-            let quotes: Vec<(Instrument, Option<quotes::Quote>)> =
-                symbols.iter().map(|&i| (i, market.quote(i))).collect();
-            let header = h_flex()
-                .px_2()
-                .py_1()
-                .gap_2()
-                .text_xs()
-                .text_color(theme.muted_foreground)
-                .border_b_1()
-                .border_color(theme.border)
-                .child(div().flex_1().min_w(px(110.)).child(desk::NAME))
-                .child(
-                    div()
-                        .w(px(80.))
-                        .flex_none()
-                        .text_right()
-                        .child(glossary::LTP),
-                )
-                .child(
-                    div()
-                        .w(px(72.))
-                        .flex_none()
-                        .text_right()
-                        .child(desk::CHANGE),
-                )
-                .child(
-                    div()
-                        .w(px(64.))
-                        .flex_none()
-                        .text_right()
-                        .child(desk::CHANGE_PCT),
-                )
-                .when(!is_scan, |d| d.child(div().w(px(72.)).flex_none()));
-            let last = quotes.len().saturating_sub(1);
-            let rows = quotes
-                .into_iter()
-                .enumerate()
-                .map(|(i, (instrument, quote))| {
-                    let ink = quote
-                        .and_then(|q| q.up())
-                        .map(|u| if u { colours.up } else { colours.down });
-                    let text = |f: fn(&quotes::Quote) -> String| {
-                        quote.as_ref().map_or_else(|| desk::NO_VALUE.to_owned(), f)
-                    };
-                    let chosen = instrument == linked && self.link != LinkColour::Unlinked;
-                    h_flex()
-                        .id(("watch-row", i))
-                        .px_2()
-                        .py_0p5()
-                        .gap_2()
-                        .text_sm()
-                        .items_center()
-                        .cursor_pointer()
-                        .when(chosen, |d| d.bg(theme.accent))
-                        .hover(|d| d.bg(theme.list_hover))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.follow(instrument, cx);
-                        }))
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w(px(110.))
-                                .overflow_hidden()
-                                .child(instrument.short())
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(theme.muted_foreground)
-                                        .child(instrument.name()),
-                                ),
-                        )
-                        .child(
-                            num(text(quotes::Quote::last_text), 80., &numbers)
-                                .when(quote.is_none(), |d| d.text_color(theme.muted_foreground)),
-                        )
-                        .child(
-                            num(text(quotes::Quote::change_text), 72., &numbers)
-                                .when_some(ink, |d, ink| d.text_color(ink)),
-                        )
-                        .child(
-                            num(text(quotes::Quote::change_pct_text), 64., &numbers)
-                                .when_some(ink, |d, ink| d.text_color(ink)),
-                        )
-                        .when(!is_scan, |d| {
-                            d.child(
-                                h_flex()
-                                    .w(px(72.))
-                                    .flex_none()
-                                    .justify_end()
-                                    .child(
-                                        Button::new(("watch-up", i))
-                                            .xsmall()
-                                            .ghost()
-                                            .icon(IconName::ChevronUp)
-                                            .tooltip(desk::MOVE_UP)
-                                            .disabled(i == 0)
-                                            .on_click(cx.listener(
-                                                move |this, _: &ClickEvent, _, cx| {
-                                                    cx.stop_propagation();
-                                                    this.move_item(instrument, true, cx);
-                                                },
-                                            )),
-                                    )
-                                    .child(
-                                        Button::new(("watch-down", i))
-                                            .xsmall()
-                                            .ghost()
-                                            .icon(IconName::ChevronDown)
-                                            .tooltip(desk::MOVE_DOWN)
-                                            .disabled(i == last)
-                                            .on_click(cx.listener(
-                                                move |this, _: &ClickEvent, _, cx| {
-                                                    cx.stop_propagation();
-                                                    this.move_item(instrument, false, cx);
-                                                },
-                                            )),
-                                    )
-                                    .child(
-                                        Button::new(("watch-remove", i))
-                                            .xsmall()
-                                            .ghost()
-                                            .icon(IconName::Close)
-                                            .tooltip(desk::REMOVE_SYMBOL)
-                                            .on_click(cx.listener(
-                                                move |this, _: &ClickEvent, _, cx| {
-                                                    cx.stop_propagation();
-                                                    this.remove_item(instrument, cx);
-                                                },
-                                            )),
-                                    ),
-                            )
-                        })
-                });
-            div()
-                .id("watch-table")
-                .flex_1()
-                .min_h_0()
-                .overflow_scroll()
-                .child(v_flex().min_w(px(460.)).child(header).children(rows))
-                .into_any_element()
-        };
-        v_flex()
-            .size_full()
-            .child(tabs)
-            .child(bar)
-            .child(body)
-            .into_any_element()
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let mut mount = self.mount.take();
+        let shown = screen_host::mounted(
+            self,
+            &mut mount,
+            &self.h.appearance,
+            desk::WIDGET_WATCHLISTS,
+            window,
+            cx,
+        );
+        self.mount = mount;
+        shown
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use crate::feed::Feed;
+    use flinttrade_core::codes::OptionKind;
 
-    #[::core::prelude::v1::test]
-    fn the_open_list_saves_and_old_state_loads() {
-        assert_eq!(saved_list(None), None);
-        assert_eq!(saved_list(Some(&json!({ "link": "blue" }))), None);
-        assert_eq!(
-            saved_list(Some(&json!({ "list": 3, "link": "blue" }))),
-            Some(3)
-        );
-        assert_eq!(saved_list(Some(&json!({ "list": "3" }))), None);
-        assert_eq!(saved_list(Some(&json!({ "list": -1 }))), None);
+    fn market() -> Market {
+        Market {
+            feed: Some(Feed::test_market(
+                5,
+                time::Date::from_calendar_date(2026, time::Month::December, 14).expect("date"),
+            )),
+            ..Market::empty()
+        }
+    }
+
+    fn first(lists: &AllLists) -> Watchlist {
+        lists.list_or_first(None).cloned().expect("a list")
+    }
+
+    fn table(w: &Watchlists) -> &WatchTable {
+        match w {
+            Watchlists::Lists(l) => match &l.body {
+                WatchBody::Table(t) => t,
+                WatchBody::Empty { .. } => panic!("no rows"),
+            },
+            Watchlists::NoData { .. } => panic!("no data"),
+        }
     }
 
     #[::core::prelude::v1::test]
-    fn the_add_menu_offers_options_around_the_money() {
-        let choices = option_choices(24_012.4);
-        assert_eq!(choices.len(), 10);
-        assert_eq!(choices[0], Instrument::option(OptionKind::Call, 23_900));
-        assert_eq!(choices[1], Instrument::option(OptionKind::Put, 23_900));
-        assert_eq!(choices[9], Instrument::option(OptionKind::Put, 24_100));
-        assert!(choices.iter().all(|c| c.known()));
-        // Far down, no strike at or below zero is offered.
-        assert!(option_choices(40.0).iter().all(|c| c.known()));
+    fn no_prices_shows_the_empty_state_alone() {
+        let lists = AllLists::seeded();
+        let open = first(&lists);
+        let shown = screen(
+            &lists,
+            Some(&open),
+            &open.items,
+            &Market::empty(),
+            None,
+            false,
+        );
+        assert_eq!(
+            shown,
+            Watchlists::NoData {
+                heading: desk::NO_MARKET_DATA.to_owned(),
+                detail: desk::NO_MARKET_DATA_DETAIL.to_owned(),
+            }
+        );
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_fixed_list_shows_its_rows_on_the_market_and_the_linked_row() {
+        let lists = AllLists::seeded();
+        let open = first(&lists);
+        let market = market();
+        let shown = screen(
+            &lists,
+            Some(&open),
+            &open.items,
+            &market,
+            Some(open.items[0]),
+            false,
+        );
+        let rows = table(&shown);
+        assert_eq!(rows.rows.len(), open.items.len());
+        assert!(rows.editable);
+        assert_eq!(rows.chosen, Some(watch_view::key(open.items[0])));
+        let quote = market.quote(open.items[0]).expect("a quote");
+        assert_eq!(rows.rows[0].last, quote.last_text());
+        assert!(rows.rows[0].priced);
+        let Watchlists::Lists(l) = &shown else {
+            unreachable!()
+        };
+        assert!(l.add.is_some());
+        assert_eq!(l.scan, None);
+        assert_eq!(l.open, Some(0));
+        assert_eq!(l.renaming, None);
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_symbol_without_a_price_shows_dashes() {
+        let row = watch_row(Instrument::Stock { index: 0 }, &Market::empty());
+        assert_eq!(row.last, desk::NO_VALUE);
+        assert_eq!(row.change, desk::NO_VALUE);
+        assert_eq!(row.change_pct, desk::NO_VALUE);
+        assert!(!row.priced);
+        assert_eq!(row.tone, Tone::Plain);
+    }
+
+    #[::core::prelude::v1::test]
+    fn renaming_shows_the_open_lists_name_in_its_tab() {
+        let lists = AllLists::seeded();
+        let open = first(&lists);
+        let shown = screen(&lists, Some(&open), &open.items, &market(), None, true);
+        let Watchlists::Lists(l) = shown else {
+            panic!("lists")
+        };
+        assert_eq!(l.renaming, Some(open.name.clone()));
+    }
+
+    #[::core::prelude::v1::test]
+    fn an_empty_list_says_how_to_fill_it() {
+        let lists = AllLists::seeded();
+        let open = first(&lists);
+        let shown = screen(&lists, Some(&open), &[], &market(), None, false);
+        let Watchlists::Lists(l) = shown else {
+            panic!("lists")
+        };
+        assert_eq!(
+            l.body,
+            WatchBody::Empty {
+                heading: desk::EMPTY_WATCHLIST.to_owned(),
+                detail: desk::WATCHLIST_DETAIL.to_owned(),
+            }
+        );
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_add_menu_greys_listed_symbols_and_names_them_by_key() {
+        let mut list = first(&AllLists::seeded());
+        list.items = vec![Instrument::Future];
+        let menu = add_menu(&list, 24_000.0);
+        assert!(menu.full.is_empty());
+        let future = &menu.groups[0].items[0];
+        assert!(!future.enabled);
+        assert_eq!(watch_view::from_key(&future.key), Some(Instrument::Future));
+        let option = &menu.groups[2].items[0];
+        assert_eq!(
+            watch_view::from_key(&option.key),
+            Some(Instrument::option(OptionKind::Call, 23_900))
+        );
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_menu_keeps_at_least_one_list() {
+        let lists = AllLists::seeded();
+        let menu = list_menu(&lists, lists.list_or_first(None));
+        assert_eq!(menu.remove.enabled, lists.lists.len() > 1);
+        assert_eq!(
+            menu.add_list.enabled,
+            lists.lists.len() < watchlist::MAX_LISTS
+        );
+        assert!(menu.scans.iter().all(|s| s.key.parse::<u32>().is_ok()));
     }
 }

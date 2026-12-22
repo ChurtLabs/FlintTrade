@@ -20,11 +20,10 @@
 //! the desk running in the tray, and quitting asks first. See README.md.
 
 mod app;
-mod assistant_view;
 mod automation_view;
 mod automation_window;
 mod basket;
-mod calc_pad;
+mod chart_screen;
 mod engine;
 mod evaluation_window;
 mod fonts;
@@ -42,12 +41,12 @@ mod nsh_look;
 mod nsh_shell;
 mod options;
 mod order_gate;
+mod page;
 mod panels;
-mod pomodoro;
+mod plot_screen;
 mod practice;
 mod practice_frame;
-mod practice_view;
-mod safety_view;
+mod screen_host;
 mod settings;
 mod settings_panel;
 mod settings_window;
@@ -64,9 +63,10 @@ mod workspace;
 
 // The UI-free modules live in the desk's core; they keep their paths here.
 use flinttrade_desk_core::{
-    analytics, chain_view, depth_view, feed, heatmap_view, logbook, market, news_view, oi_book,
-    oi_view, orders_view, payoff_view, pin, pnl_words, practice_order, quotes, scan_view, sound,
-    straddle_view, strategy_view, tray,
+    analytics, calc_pad, chain_view, depth_view, feed, heatmap_view, logbook, market, news_view,
+    oi_book, oi_view, orders_view, payoff_view, pin, pnl_words, pomodoro, practice_order,
+    practice_sheet, safety_view, scan_view, sound, straddle_view, strategy_view, ticket_view, tray,
+    watch_view,
 };
 use gpui_kit::*;
 

@@ -16,16 +16,24 @@
 //! (signed out, engine not running) the window says so in plain words and
 //! shows no fill at all; it never makes one up.
 //!
-//! Every figure and word comes from [`flinttrade_view::journal`].
+//! Every figure and word comes from [`flinttrade_view::journal`]. The
+//! window's contents are an NSH page ([`crate::screen_host`]) inside the
+//! GPUI Kit window, which keeps its Practice frame and its Close shortcut;
+//! the view keeps every read and what is typed, and works out the page,
+//! and a press on the page comes back here. The note's box keeps what is
+//! typed across late updates: the view writes into it only when the note
+//! is read and when Clear empties it.
 
-use std::rc::Rc;
 use std::time::Duration;
 
 use flinttrade_core::Decimal;
 use flinttrade_core::journal::review::YearMonth;
-use flinttrade_ui::{
-    chart::decimal,
-    plot::{Body, Line, Mark, Plot},
+use flinttrade_desk_core::candles::decimal;
+use flinttrade_screens::tracking::{
+    Action, Screen, Tone as PageTone,
+    board::{Cell, Column, Table},
+    page::{BarRow, Day, Field, Look, Month, Page, Part, Tile as PageTile},
+    plot::{Ink, Mark, Series},
 };
 use flinttrade_view::engine::{DailyNote, JournalPage};
 use flinttrade_view::journal::{
@@ -34,25 +42,21 @@ use flinttrade_view::journal::{
 };
 use flinttrade_view::system::Tone;
 use flinttrade_view::words::journal as w;
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    h_flex,
-    input::{Input, InputEvent, InputState, Textarea, TextareaState},
-    tooltip::Tooltip,
-    v_flex,
-};
-use gpui_kit::{prelude::FluentBuilder as _, *};
+use gpui_kit::*;
 use time::Date;
 
 use crate::{
     app::Desk,
     engine::{
         EngineLink, LinkState, Reader,
-        client::{LinkError, Part},
+        client::{LinkError, Part as Read},
         now_ist,
     },
-    logbook, pnl_words,
+    logbook,
+    page::{Builder, button, column, note, state_tone, tab},
+    plot_screen::PlotSpec,
+    pnl_words,
+    screen_host::{self, Mount, ScreenPanel},
     settings_panel::Section,
     shortcuts::{CloseJournal, JOURNAL_CONTEXT},
 };
@@ -60,6 +64,10 @@ use crate::{
 /// How long the note waits after the last key before it is saved, as the
 /// React tool waited.
 const SAVE_PAUSE: Duration = Duration::from_millis(800);
+/// The equity curve's height.
+const EQUITY_H: f32 = 180.0;
+/// The note box's height, in lines.
+const NOTE_LINES: u16 = 14;
 
 /// The window's tabs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,6 +106,27 @@ impl Tab {
     }
 }
 
+/// What the window's boxes, buttons and tabs post.
+mod press {
+    pub const OPEN_SYSTEM: &str = "open-system";
+    pub const FROM: &str = "from";
+    pub const TO: &str = "to";
+    pub const STRATEGY: &str = "strategy";
+    pub const SEARCH: &str = "search";
+    pub const NOTE: &str = "note";
+    pub const SHOW: &str = "show";
+    pub const REFRESH: &str = "refresh";
+    pub const PRESET: &str = "preset:";
+    pub const TAB: &str = "tab:";
+    pub const MONTH_BACK: &str = "month-back";
+    pub const MONTH_NOW: &str = "month-now";
+    pub const MONTH_ON: &str = "month-on";
+    pub const SIDE: &str = "side:";
+    pub const COPY_CSV: &str = "copy-csv";
+    pub const NOTE_RETRY: &str = "note-retry";
+    pub const NOTE_CLEAR: &str = "note-clear";
+}
+
 /// Where the fills stand.
 enum Fills {
     /// Nothing read: no session.
@@ -119,15 +148,44 @@ struct Note {
     day: Date,
     saved: Option<DailyNote>,
     state: NoteState,
+    /// The text as typed (or as read).
+    text: String,
+    /// Moves when the box should take [`Note::text`]: when the note is read
+    /// or cleared, never while typing.
+    reset: u64,
     /// The text last sent, to know whether more was typed meanwhile.
     sent: String,
     /// A read or a save on its way.
     busy: Option<Task<()>>,
-    /// Text read from the engine, put in the box at the next frame (the
-    /// box needs the window to change).
-    pending: Option<String>,
     /// The pause before saving.
     pause: Option<Task<()>>,
+}
+
+impl Note {
+    /// Puts `text` in the box.
+    fn put(&mut self, text: String) {
+        self.text = text;
+        self.reset += 1;
+    }
+}
+
+/// A box's text, and when the box should take it again.
+#[derive(Default)]
+struct Typed {
+    text: String,
+    reset: u64,
+}
+
+impl Typed {
+    fn new(text: String) -> Self {
+        Self { text, reset: 0 }
+    }
+
+    /// Puts `text` in the box.
+    fn put(&mut self, text: String) {
+        self.text = text;
+        self.reset += 1;
+    }
 }
 
 /// The Journal window's root view.
@@ -135,11 +193,10 @@ pub struct JournalView {
     desk: Entity<Desk>,
     focus: FocusHandle,
     tab: Tab,
-    from: Entity<InputState>,
-    to: Entity<InputState>,
-    strategy: Entity<InputState>,
-    search: Entity<InputState>,
-    note_box: Entity<TextareaState>,
+    from: Typed,
+    to: Typed,
+    strategy: Typed,
+    search: Typed,
     /// The range last read.
     range: (Date, Date),
     range_error: Option<RangeError>,
@@ -151,6 +208,8 @@ pub struct JournalView {
     month: YearMonth,
     copied: bool,
     note: Note,
+    /// Its NSH surface, made on the first draw.
+    mount: Option<Mount>,
     _subs: Vec<Subscription>,
 }
 
@@ -160,64 +219,22 @@ impl JournalView {
     pub fn new(desk: Entity<Desk>, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         let today = now_ist().date();
         let range = Preset::Week.range(today);
-        let text_box = |value: String, hint: &'static str, window: &mut Window, cx: &mut App| {
-            cx.new(|cx| {
-                let mut state = InputState::new(window, cx).placeholder(hint);
-                state.set_value(value, window, cx);
-                state
-            })
-        };
-        let from = text_box(iso(range.0), "YYYY-MM-DD", window, cx);
-        let to = text_box(iso(range.1), "YYYY-MM-DD", window, cx);
-        let strategy = text_box(String::new(), w::ALL_STRATEGIES, window, cx);
-        let search = text_box(String::new(), w::SEARCH_SYMBOL, window, cx);
-        let note_box = cx.new(|cx| {
-            let mut state = TextareaState::new(window, cx).placeholder(w::NOTE_PLACEHOLDER);
-            state.set_disabled(true, cx);
-            state
-        });
         let engine = desk.read(cx).engine.clone();
         let appearance = desk.read(cx).appearance.clone();
-        let mut subs = vec![
+        let subs = vec![
             cx.observe(&engine, |this, _, cx| this.follow_link(cx)),
             cx.observe(&appearance, |_, _, cx| cx.notify()),
         ];
-        for range_box in [&from, &to, &strategy] {
-            subs.push(cx.subscribe_in(
-                range_box,
-                window,
-                |this: &mut Self, _, ev: &InputEvent, window, cx| {
-                    if let InputEvent::PressEnter { .. } = ev {
-                        this.show_typed(window, cx);
-                    }
-                },
-            ));
-        }
-        subs.push(cx.subscribe(&search, |_, _, ev: &InputEvent, cx| {
-            if matches!(ev, InputEvent::Change) {
-                cx.notify();
-            }
-        }));
-        subs.push(cx.subscribe_in(
-            &note_box,
-            window,
-            |this: &mut Self, _, ev: &InputEvent, _, cx| {
-                if matches!(ev, InputEvent::Change) {
-                    this.note_typed(cx);
-                }
-            },
-        ));
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let mut this = Self {
             desk,
             focus,
             tab: Tab::Performance,
-            from,
-            to,
-            strategy,
-            search,
-            note_box,
+            from: Typed::new(iso(range.0)),
+            to: Typed::new(iso(range.1)),
+            strategy: Typed::default(),
+            search: Typed::default(),
             range,
             range_error: None,
             fills: Fills::Idle,
@@ -230,11 +247,13 @@ impl JournalView {
                 day: today,
                 saved: None,
                 state: NoteState::Reading,
+                text: String::new(),
+                reset: 0,
                 sent: String::new(),
                 busy: None,
                 pause: None,
-                pending: None,
             },
+            mount: None,
             _subs: subs
                 .into_iter()
                 .chain(crate::practice_frame::follow(cx))
@@ -262,24 +281,22 @@ impl JournalView {
             Some(_) => {}
             None => {
                 if self.read_with.take().is_some() {
-                    self.forget(cx);
+                    self.forget();
                 }
             }
         }
         cx.notify();
     }
 
-    fn forget(&mut self, cx: &mut Context<'_, Self>) {
+    fn forget(&mut self) {
         self.reading = None;
         self.fills = Fills::Idle;
         self.note.busy = None;
         self.note.pause = None;
         self.note.saved = None;
         self.note.sent.clear();
-        self.note.pending = Some(String::new());
+        self.note.put(String::new());
         self.note.state = NoteState::Reading;
-        self.note_box
-            .update(cx, |state, cx| state.set_disabled(true, cx));
     }
 
     /// The reader for a request, or `None` with the link asked to look again
@@ -300,10 +317,8 @@ impl JournalView {
     }
 
     /// Reads the range typed in the boxes.
-    fn show_typed(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) {
-        let start = self.from.read(cx).value().to_string();
-        let end = self.to.read(cx).value().to_string();
-        match model::read_range(&start, &end) {
+    fn show_typed(&mut self, cx: &mut Context<'_, Self>) {
+        match model::read_range(&self.from.text, &self.to.text) {
             Ok(range) => {
                 self.range_error = None;
                 self.range = range;
@@ -316,12 +331,10 @@ impl JournalView {
     }
 
     /// Reads a quick range, writing it into the boxes.
-    fn show_preset(&mut self, preset: Preset, window: &mut Window, cx: &mut Context<'_, Self>) {
+    fn show_preset(&mut self, preset: Preset, cx: &mut Context<'_, Self>) {
         let range = preset.range(now_ist().date());
-        self.from
-            .update(cx, |state, cx| state.set_value(iso(range.0), window, cx));
-        self.to
-            .update(cx, |state, cx| state.set_value(iso(range.1), window, cx));
+        self.from.put(iso(range.0));
+        self.to.put(iso(range.1));
         self.range_error = None;
         self.range = range;
         self.month = YearMonth::of(range.1);
@@ -334,7 +347,7 @@ impl JournalView {
             return;
         };
         let (start, end) = self.range;
-        let strategy = self.strategy.read(cx).value().trim().to_owned();
+        let strategy = self.strategy.text.trim().to_owned();
         self.fills = Fills::Reading;
         self.copied = false;
         let generation = reader.generation;
@@ -358,15 +371,15 @@ impl JournalView {
     fn read_fills_answer(
         &mut self,
         generation: u64,
-        result: Result<Part<JournalPage>, LinkError>,
+        result: Result<Read<JournalPage>, LinkError>,
         start: Date,
         end: Date,
         cx: &mut Context<'_, Self>,
     ) {
         self.fills = match result {
-            Ok(Part::Read(page)) => Fills::Read(Journal::new(&page, start, end)),
-            Ok(Part::NotAllowed) => Fills::NotAllowed,
-            Ok(Part::NotOpen) => Fills::NotOpen,
+            Ok(Read::Read(page)) => Fills::Read(Journal::new(&page, start, end)),
+            Ok(Read::NotAllowed) => Fills::NotAllowed,
+            Ok(Read::NotOpen) => Fills::NotOpen,
             Err(error) => {
                 let unreadable = matches!(error, LinkError::Unreadable(_));
                 self.failed(generation, &error, cx);
@@ -389,8 +402,6 @@ impl JournalView {
         self.note.day = day;
         self.note.state = NoteState::Reading;
         self.note.pause = None;
-        self.note_box
-            .update(cx, |state, cx| state.set_disabled(true, cx));
         let generation = reader.generation;
         let job = cx
             .background_executor()
@@ -400,15 +411,13 @@ impl JournalView {
             let _ = this.update(cx, |this, cx| {
                 this.note.busy = None;
                 match result {
-                    Ok(Part::Read(note)) => {
+                    Ok(Read::Read(note)) => {
                         this.note.sent = note.content.clone();
-                        this.note.pending = Some(note.content.clone());
-                        this.note_box
-                            .update(cx, |state, cx| state.set_disabled(false, cx));
+                        this.note.put(note.content.clone());
                         this.note.saved = Some(note);
                         this.note.state = NoteState::Saved;
                     }
-                    Ok(Part::NotAllowed | Part::NotOpen) => this.note.state = NoteState::Locked,
+                    Ok(Read::NotAllowed | Read::NotOpen) => this.note.state = NoteState::Locked,
                     Err(error) => {
                         this.failed(generation, &error, cx);
                         this.note.state = NoteState::Locked;
@@ -421,12 +430,12 @@ impl JournalView {
     }
 
     /// The note changed: wait for a pause in the typing, then save.
-    fn note_typed(&mut self, cx: &mut Context<'_, Self>) {
+    fn note_typed(&mut self, text: String, cx: &mut Context<'_, Self>) {
         if matches!(self.note.state, NoteState::Reading | NoteState::Locked) {
             return;
         }
-        let text = self.note_box.read(cx).value().to_string();
-        if !model::note_fits(&text) {
+        self.note.text = text;
+        if !model::note_fits(&self.note.text) {
             self.note.pause = None;
             self.note.state = NoteState::TooLong;
             cx.notify();
@@ -453,7 +462,7 @@ impl JournalView {
         {
             return;
         }
-        let text = self.note_box.read(cx).value().to_string();
+        let text = self.note.text.clone();
         if !model::note_fits(&text) {
             self.note.state = NoteState::TooLong;
             cx.notify();
@@ -476,17 +485,16 @@ impl JournalView {
             let _ = this.update(cx, |this, cx| {
                 this.note.busy = None;
                 match result {
-                    Ok(Part::Read(note)) => {
+                    Ok(Read::Read(note)) => {
                         this.note.saved = Some(note);
-                        let now = this.note_box.read(cx).value().to_string();
-                        if now == this.note.sent {
+                        if this.note.text == this.note.sent {
                             this.note.state = NoteState::Saved;
                         } else {
                             this.note.state = NoteState::Unsaved;
                             this.save_note(cx);
                         }
                     }
-                    Ok(Part::NotAllowed | Part::NotOpen) => this.note.state = NoteState::Failed,
+                    Ok(Read::NotAllowed | Read::NotOpen) => this.note.state = NoteState::Failed,
                     Err(error) => {
                         if let LinkError::Unreadable(why) = &error {
                             logbook::note(&format!("journal: the note was not saved: {why}"));
@@ -501,9 +509,8 @@ impl JournalView {
         cx.notify();
     }
 
-    fn clear_note(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        self.note_box
-            .update(cx, |state, cx| state.set_value("", window, cx));
+    fn clear_note(&mut self, cx: &mut Context<'_, Self>) {
+        self.note.put(String::new());
         self.note.pause = None;
         self.save_note(cx);
     }
@@ -513,8 +520,15 @@ impl JournalView {
             .update(cx, |d, cx| d.open_settings_at(Section::System, cx));
     }
 
-    fn copy_csv(&mut self, csv: String, cx: &mut Context<'_, Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(csv));
+    fn copy_csv(&mut self, cx: &mut Context<'_, Self>) {
+        let Fills::Read(journal) = &self.fills else {
+            return;
+        };
+        let list = journal.fill_list(self.side, &self.search.text);
+        if list.rows.is_empty() {
+            return;
+        }
+        cx.write_to_clipboard(ClipboardItem::new_string(list.csv));
         self.copied = true;
         cx.notify();
     }
@@ -525,639 +539,101 @@ fn iso(day: Date) -> String {
     flinttrade_view::engine::route::iso_date(day)
 }
 
-fn tone_colour(tone: Tone, cx: &App) -> Hsla {
-    let theme = cx.theme();
-    match tone {
-        Tone::Plain => theme.foreground,
-        Tone::Good => theme.success,
-        Tone::Warn => theme.warning,
-        Tone::Bad => theme.danger,
-    }
-}
-
-fn heading(text: &'static str, cx: &App) -> Div {
-    div()
-        .text_sm()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(cx.theme().foreground)
-        .child(text)
-}
-
-fn quiet(text: impl Into<SharedString>, cx: &App) -> Div {
-    div()
-        .text_xs()
-        .text_color(cx.theme().muted_foreground)
-        .child(text.into())
-}
-
-/// A grid of score tiles.
-fn tiles(id: &'static str, tiles: &[Tile], cx: &App) -> impl IntoElement {
-    let theme = cx.theme().clone();
-    h_flex()
-        .id(id)
-        .flex_wrap()
-        .gap_2()
-        .children(tiles.iter().map(|tile| {
-            v_flex()
-                .w(px(170.))
-                .p_2()
-                .gap_0p5()
-                .rounded(theme.radius)
-                .border_1()
-                .border_color(theme.border)
-                .child(quiet(tile.label, cx))
-                .child(
-                    div()
-                        .text_base()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .font_family(theme.mono_font_family.clone())
-                        .text_color(tone_colour(tile.tone, cx))
-                        .child(tile.value.clone()),
-                )
-                .when_some(tile.detail.clone(), |this, detail| {
-                    this.child(quiet(detail, cx))
+/// The journal's tiles on the page.
+fn tiles(b: &mut Builder, id: &str, tiles: &[Tile]) {
+    b.add(
+        id,
+        Part::Tiles {
+            tiles: tiles
+                .iter()
+                .map(|t| PageTile {
+                    label: t.label.to_owned(),
+                    value: t.value.clone(),
+                    tone: state_tone(t.tone),
+                    detail: t.detail.clone(),
                 })
-        }))
+                .collect(),
+        },
+    );
 }
 
-/// A list of named amounts, with a bar for each against the largest.
-fn rows(id: impl Into<ElementId>, rows: &[Row], cx: &App) -> impl IntoElement {
-    let theme = cx.theme().clone();
+/// Named amounts, each with a bar against the largest.
+fn rows(b: &mut Builder, id: &str, rows: &[Row]) {
     let largest = rows
         .iter()
         .map(|r| r.amount.abs())
         .max()
         .unwrap_or(Decimal::ZERO);
-    v_flex().id(id.into()).children(rows.iter().map(|row| {
-        let share = if largest.is_zero() {
-            0.0
-        } else {
-            f32::try_from(row.amount.abs() / largest).unwrap_or(0.0)
-        };
-        h_flex()
-            .py(px(3.))
-            .gap_3()
-            .items_center()
-            .border_b_1()
-            .border_color(theme.border)
-            .text_sm()
-            .child(
-                div()
-                    .w(px(200.))
-                    .flex_none()
-                    .truncate()
-                    .child(row.name.clone()),
-            )
-            .child(
-                div().w(px(120.)).flex_none().h(px(6.)).child(
-                    div()
-                        .h_full()
-                        .w(px(120. * share))
-                        .rounded(px(2.))
-                        .bg(tone_colour(row.tone, cx).opacity(0.6)),
-                ),
-            )
-            .child(
-                div()
-                    .w(px(130.))
-                    .flex_none()
-                    .font_family(theme.mono_font_family.clone())
-                    .text_color(tone_colour(row.tone, cx))
-                    .child(row.value.clone()),
-            )
-            .when_some(row.count.clone(), |this, count| {
-                this.child(quiet(count, cx))
-            })
-    }))
+    b.add(
+        id,
+        Part::Bars {
+            rows: rows
+                .iter()
+                .map(|row| BarRow {
+                    label: row.name.clone(),
+                    share: if largest.is_zero() {
+                        0.0
+                    } else {
+                        f32::try_from(row.amount.abs() / largest).unwrap_or(0.0)
+                    },
+                    value: row.value.clone(),
+                    tone: state_tone(row.tone),
+                    note: row.count.clone(),
+                })
+                .collect(),
+        },
+    );
 }
 
-fn section(title: &'static str, body: impl IntoElement, cx: &App) -> impl IntoElement {
-    v_flex().gap_1p5().child(heading(title, cx)).child(body)
+/// A section's heading.
+fn heading(b: &mut Builder, id: &str, words: &str) {
+    b.heading(id, words, None);
 }
 
-impl JournalView {
-    /// What shows when there is no session, or nothing could be read.
-    fn empty_state(&self, state: LinkState, cx: &mut Context<'_, Self>) -> AnyElement {
-        let (headline, detail) = match state {
-            LinkState::NotRunning => (w::NOT_RUNNING, w::NOT_RUNNING_DETAIL),
-            LinkState::SessionEnded => (w::SESSION_ENDED, w::SESSION_ENDED_DETAIL),
-            _ => (w::NEEDS_ENGINE, w::NEEDS_ENGINE_DETAIL),
-        };
-        v_flex()
-            .id("journal-empty")
-            .max_w(px(560.))
-            .gap_2()
-            .p_5()
-            .child(
-                div()
-                    .text_lg()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(headline),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(detail),
-            )
-            .child(
-                h_flex().pt_2().child(
-                    Button::new("journal-open-system")
-                        .small()
-                        .primary()
-                        .label(w::OPEN_SYSTEM)
-                        .on_click(cx.listener(|this, _, _, cx| this.open_system(cx))),
-                ),
-            )
-            .into_any_element()
-    }
-
-    /// The range boxes, the quick ranges and the tabs.
-    fn header(&self, cx: &mut Context<'_, Self>) -> AnyElement {
-        let theme = cx.theme().clone();
-        let reading = self.reading.is_some();
-        let labelled = |label: &'static str, input: &Entity<InputState>, width: f32| {
-            v_flex()
-                .gap_0p5()
-                .child(quiet(label, cx))
-                .child(div().w(px(width)).child(Input::new(input).small()))
-        };
-        let presets = h_flex()
-            .gap_1()
-            .children(Preset::ALL.iter().enumerate().map(|(i, &preset)| {
-                Button::new(("journal-preset", i))
-                    .small()
-                    .ghost()
-                    .label(preset.label())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.show_preset(preset, window, cx);
-                    }))
-            }));
-        let range_words = match &self.fills {
-            Fills::Read(journal) => journal.range_words(),
-            _ => w::range(
-                &flinttrade_view::en_in::date(self.range.0),
-                &flinttrade_view::en_in::date(self.range.1),
-            ),
-        };
-        let tabs = h_flex()
-            .gap_1()
-            .children(Tab::ALL.iter().enumerate().map(|(i, &tab)| {
-                Button::new(("journal-tab", i))
-                    .small()
-                    .when(tab == self.tab, |b| b.primary())
-                    .when(tab != self.tab, |b| b.outline())
-                    .selected(tab == self.tab)
-                    .label(tab.name())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.tab = tab;
-                        cx.notify();
-                    }))
-            }));
-        v_flex()
-            .gap_2()
-            .p_4()
-            .border_b_1()
-            .border_color(theme.border)
-            .child(
-                h_flex()
-                    .gap_3()
-                    .items_end()
-                    .flex_wrap()
-                    .child(labelled(w::FROM, &self.from, 120.))
-                    .child(labelled(w::TO, &self.to, 120.))
-                    .child(labelled(w::STRATEGY, &self.strategy, 160.))
-                    .child(
-                        Button::new("journal-show")
-                            .small()
-                            .primary()
-                            .label(w::SHOW)
-                            .disabled(reading)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.show_typed(window, cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("journal-refresh")
-                            .small()
-                            .outline()
-                            .label(w::REFRESH)
-                            .disabled(reading)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.read_fills(cx);
-                                if matches!(this.note.state, NoteState::Locked) {
-                                    this.read_note(cx);
-                                }
-                            })),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .gap_3()
-                    .items_center()
-                    .flex_wrap()
-                    .child(presets)
-                    .child(quiet(range_words, cx)),
-            )
-            .child(match self.range_error {
-                Some(why) => div()
-                    .text_xs()
-                    .text_color(theme.danger)
-                    .child(why.words())
-                    .into_any_element(),
-                None => quiet(w::RANGE_DETAIL, cx).into_any_element(),
-            })
-            .child(tabs)
-            .into_any_element()
-    }
-
-    /// The tab's body, once the fills are read.
-    fn body(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> AnyElement {
-        if self.tab == Tab::Notes {
-            return self.notes(window, cx);
-        }
-        let journal = match &self.fills {
-            Fills::Read(journal) => journal,
-            Fills::Idle | Fills::Reading => return quiet(w::READING, cx).into_any_element(),
-            Fills::NotAllowed => return quiet(w::NOT_ALLOWED, cx).into_any_element(),
-            Fills::NotOpen => return quiet(w::NOT_OPEN, cx).into_any_element(),
-            Fills::Unreadable => {
-                return v_flex()
-                    .gap_1()
-                    .child(heading(w::UNREADABLE, cx))
-                    .child(quiet(w::UNREADABLE_DETAIL, cx))
-                    .into_any_element();
-            }
-        };
-        if journal.is_empty() {
-            return quiet(w::NO_FILLS, cx).into_any_element();
-        }
-        let slice = journal.slice_note();
-        let body = match self.tab {
-            Tab::Performance => performance(&journal.performance(), &self.desk, cx),
-            Tab::Calendar => self.calendar(&journal.calendar(self.month, now_ist().date()), cx),
-            Tab::Breakdown => breakdown(&journal.breakdown(), cx),
-            Tab::Fills => {
-                let search = self.search.read(cx).value().to_string();
-                let list = journal.fill_list(self.side, &search);
-                self.fill_list(list, cx)
-            }
-            Tab::Notes => unreachable!("handled above"),
-        };
-        v_flex()
-            .gap_4()
-            .when_some(slice, |this, slice| {
-                this.child(div().text_xs().text_color(cx.theme().warning).child(slice))
-            })
-            .child(body)
-            .into_any_element()
-    }
-
-    fn calendar(&self, calendar: &Calendar, cx: &mut Context<'_, Self>) -> AnyElement {
-        let theme = cx.theme().clone();
-        let nav = h_flex()
-            .gap_1()
-            .child(
-                Button::new("journal-month-back")
-                    .small()
-                    .outline()
-                    .label(w::PREVIOUS)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.month = this.month.previous();
-                        cx.notify();
-                    })),
-            )
-            .child(
-                Button::new("journal-month-now")
-                    .small()
-                    .ghost()
-                    .label(w::THIS_MONTH)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.month = YearMonth::of(now_ist().date());
-                        cx.notify();
-                    })),
-            )
-            .child(
-                Button::new("journal-month-on")
-                    .small()
-                    .outline()
-                    .label(w::NEXT)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.month = this.month.next();
-                        cx.notify();
-                    })),
-            );
-        let cell_size = px(64.);
-        let months = h_flex().gap_4().items_start().flex_wrap().children(
-            calendar.months.iter().enumerate().map(|(m, month)| {
-                let head = h_flex().children(w::WEEKDAYS.iter().map(|day| {
-                    div()
-                        .w(cell_size)
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child(*day)
-                }));
-                let weeks = month.weeks.iter().map(|week| {
-                    h_flex().children(week.iter().map(|cell| match cell {
-                        None => div().w(cell_size).h(px(44.)).into_any_element(),
-                        Some(cell) => {
-                            let base = match cell.tone {
-                                Tone::Good => theme.success,
-                                Tone::Bad => theme.danger,
-                                _ => theme.muted,
-                            };
-                            let fill = match cell.shade {
-                                Shade::None => theme.muted.opacity(0.4),
-                                Shade::Light => base.opacity(0.25),
-                                Shade::Mid => base.opacity(0.5),
-                                Shade::Strong => base.opacity(0.8),
-                            };
-                            div()
-                                .id(SharedString::from(format!("journal-day-{}", cell.date)))
-                                .w(cell_size)
-                                .h(px(44.))
-                                .p(px(2.))
-                                .child(
-                                    v_flex()
-                                        .size_full()
-                                        .px_1()
-                                        .rounded(theme.radius)
-                                        .bg(fill)
-                                        .when(cell.today, |this| {
-                                            this.border_2().border_color(theme.ring)
-                                        })
-                                        .when(cell.future, |this| this.opacity(0.4))
-                                        .text_xs()
-                                        .child(cell.day.to_string())
-                                        .when_some(cell.value.clone(), |this, value| {
-                                            this.child(
-                                                div()
-                                                    .text_size(px(9.5))
-                                                    .font_family(theme.mono_font_family.clone())
-                                                    .truncate()
-                                                    .child(value),
-                                            )
-                                        }),
-                                )
-                                .tooltip({
-                                    let detail = cell.detail.clone();
-                                    move |window, cx| Tooltip::new(detail.clone()).build(window, cx)
-                                })
-                                .into_any_element()
-                        }
-                    }))
-                });
-                v_flex()
-                    .id(("journal-month", m))
-                    .gap_1()
-                    .child(
-                        h_flex()
-                            .justify_between()
-                            .child(heading_owned(month.title.clone(), cx))
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_family(theme.mono_font_family.clone())
-                                    .text_color(tone_colour(month.tone, cx))
-                                    .child(month.total.clone()),
-                            ),
-                    )
-                    .child(head)
-                    .children(weeks)
-            }),
+/// The page while there is no session: what is wrong and the way to the
+/// System section.
+fn signed_out(state: LinkState) -> Page {
+    let (headline, detail) = match state {
+        LinkState::NotRunning => (w::NOT_RUNNING, w::NOT_RUNNING_DETAIL),
+        LinkState::SessionEnded => (w::SESSION_ENDED, w::SESSION_ENDED_DETAIL),
+        _ => (w::NEEDS_ENGINE, w::NEEDS_ENGINE_DETAIL),
+    };
+    let mut b = Builder::window();
+    b.title("title", w::TITLE)
+        .heading("headline", headline, None)
+        .text("detail", detail, PageTone::Muted)
+        .controls(
+            "open-system",
+            vec![button(
+                press::OPEN_SYSTEM,
+                w::OPEN_SYSTEM,
+                Look::Primary,
+                false,
+            )],
         );
-        let legend = h_flex()
-            .gap_1()
-            .items_center()
-            .child(quiet(w::LOSS, cx))
-            .children([0.8, 0.5, 0.25].iter().map(|o| {
-                div()
-                    .size(px(12.))
-                    .rounded(px(2.))
-                    .bg(theme.danger.opacity(*o))
-            }))
-            .child(
-                div()
-                    .size(px(12.))
-                    .rounded(px(2.))
-                    .bg(theme.muted.opacity(0.4)),
-            )
-            .children([0.25, 0.5, 0.8].iter().map(|o| {
-                div()
-                    .size(px(12.))
-                    .rounded(px(2.))
-                    .bg(theme.success.opacity(*o))
-            }))
-            .child(quiet(w::GAIN, cx));
-        v_flex()
-            .gap_3()
-            .child(tiles("journal-calendar-summary", &calendar.summary, cx))
-            .child(nav)
-            .child(months)
-            .child(legend)
-            .child(quiet(w::CALENDAR_DETAIL, cx))
-            .into_any_element()
-    }
+    b.finish()
+}
 
-    fn fill_list(&self, list: FillList, cx: &mut Context<'_, Self>) -> AnyElement {
-        let theme = cx.theme().clone();
-        let filters = h_flex()
-            .gap_1()
-            .children(list.filters.iter().enumerate().map(|(i, (filter, label))| {
-                let filter = *filter;
-                Button::new(("journal-side", i))
-                    .small()
-                    .when(filter == self.side, |b| b.primary())
-                    .when(filter != self.side, |b| b.outline())
-                    .selected(filter == self.side)
-                    .label(label.clone())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.side = filter;
-                        cx.notify();
-                    }))
-            }));
-        let csv = list.csv.clone();
-        let tools = h_flex()
-            .gap_3()
-            .items_center()
-            .flex_wrap()
-            .child(filters)
-            .child(
-                div()
-                    .w(px(200.))
-                    .child(Input::new(&self.search).small().cleanable(true)),
-            )
-            .child(
-                Button::new("journal-copy-csv")
-                    .small()
-                    .outline()
-                    .label(if self.copied { w::COPIED } else { w::COPY_CSV })
-                    .disabled(list.rows.is_empty())
-                    .on_click(cx.listener(move |this, _, _, cx| this.copy_csv(csv.clone(), cx))),
-            );
-        let widths: [f32; 10] = [170., 200., 70., 50., 80., 90., 120., 110., 80., 110.];
-        let heads = [
-            w::TIME,
-            w::SYMBOL,
-            w::EXCHANGE,
-            w::SIDE,
-            w::QUANTITY,
-            w::PRICE,
-            w::VALUE,
-            w::PNL,
-            w::CHARGES,
-            w::STRATEGY,
-        ];
-        let head = h_flex()
-            .py_1()
-            .gap_2()
-            .border_b_1()
-            .border_color(theme.border)
-            .text_xs()
-            .text_color(theme.muted_foreground)
-            .children(
-                heads
-                    .iter()
-                    .zip(widths)
-                    .map(|(h, wd)| div().w(px(wd)).flex_none().child(*h)),
-            );
-        let table = if list.rows.is_empty() {
-            quiet(w::NO_MATCH, cx).into_any_element()
-        } else {
-            v_flex()
-                .id("journal-fills")
-                .child(head)
-                .children(list.rows.iter().map(|row| {
-                    let cell = |text: String, i: usize| {
-                        div().w(px(widths[i])).flex_none().truncate().child(text)
-                    };
-                    h_flex()
-                        .py(px(3.))
-                        .gap_2()
-                        .border_b_1()
-                        .border_color(theme.border)
-                        .text_sm()
-                        .child(
-                            cell(row.time.clone(), 0)
-                                .text_xs()
-                                .text_color(theme.muted_foreground),
-                        )
-                        .child(cell(row.symbol.clone(), 1))
-                        .child(cell(row.exchange.clone(), 2))
-                        .child(
-                            cell(row.side.to_owned(), 3).text_color(tone_colour(row.side_tone, cx)),
-                        )
-                        .child(
-                            cell(row.quantity.clone(), 4)
-                                .font_family(theme.mono_font_family.clone()),
-                        )
-                        .child(
-                            cell(row.price.clone(), 5).font_family(theme.mono_font_family.clone()),
-                        )
-                        .child(
-                            cell(row.value.clone(), 6).font_family(theme.mono_font_family.clone()),
-                        )
-                        .child(
-                            cell(row.pnl.clone().unwrap_or_default(), 7)
-                                .font_family(theme.mono_font_family.clone())
-                                .text_color(tone_colour(row.pnl_tone, cx)),
-                        )
-                        .child(
-                            cell(row.fees.clone().unwrap_or_default(), 8)
-                                .font_family(theme.mono_font_family.clone()),
-                        )
-                        .child(cell(row.strategy.clone(), 9).text_xs())
-                }))
-                .into_any_element()
-        };
-        v_flex()
-            .gap_2()
-            .child(tools)
-            .child(
-                div()
-                    .id("journal-fills-scroll")
-                    .overflow_x_scroll()
-                    .child(table),
-            )
-            .child(quiet(list.footer, cx))
-            .into_any_element()
-    }
-
-    fn notes(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> AnyElement {
-        let theme = cx.theme().clone();
-        let text = self.note_box.read(cx).value().to_string();
-        let view = model::note_view(
-            self.note.day,
-            &text,
-            self.note.state,
-            self.note.saved.as_ref(),
-        );
-        let locked = self.note.state == NoteState::Locked;
-        v_flex()
-            .gap_2()
-            .max_w(px(760.))
-            .child(heading_owned(view.title, cx))
-            .child(
-                Textarea::new(&self.note_box)
-                    .h(px(320.))
-                    .disabled(!view.editable),
-            )
-            .child(
-                h_flex()
-                    .gap_3()
-                    .items_center()
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(tone_colour(view.tone, cx))
-                            .child(view.state),
-                    )
-                    .child(quiet(view.words, cx))
-                    .child(div().flex_1())
-                    .when(locked, |this| {
-                        this.child(
-                            Button::new("journal-note-retry")
-                                .small()
-                                .outline()
-                                .label(w::TRY_AGAIN)
-                                .on_click(cx.listener(|this, _, _, cx| this.read_note(cx))),
-                        )
-                    })
-                    .child(
-                        Button::new("journal-note-clear")
-                            .small()
-                            .ghost()
-                            .label(w::CLEAR)
-                            .disabled(!view.editable || text.is_empty())
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.clear_note(window, cx);
-                            })),
-                    ),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(w::NOTE_DETAIL),
-            )
-            .into_any_element()
+/// A labelled box of one line.
+fn range_box(label: &str, hint: &str, typed: &Typed, width: f32) -> Field {
+    Field {
+        label: Some(label.to_owned()),
+        hint: hint.to_owned(),
+        value: Some(typed.text.clone()),
+        submit: Some(press::SHOW.to_owned()),
+        reset: typed.reset,
+        width: Some(width),
+        ..Field::default()
     }
 }
 
-fn heading_owned(text: String, cx: &App) -> Div {
-    div()
-        .text_sm()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(cx.theme().foreground)
-        .child(text)
-}
-
-fn performance(p: &Performance, desk: &Entity<Desk>, cx: &App) -> AnyElement {
+fn performance(b: &mut Builder, p: &Performance) {
     if !p.scored {
-        return quiet(w::NO_CLOSED, cx).into_any_element();
+        b.quiet("no-closed", w::NO_CLOSED);
+        return;
     }
-    let look = *desk.read(cx).appearance.read(cx);
-    let colours = look.chart_colours();
+    tiles(b, "scores", &p.tiles);
+    heading(b, "equity-heading", w::EQUITY);
     let mut values: Vec<Option<f64>> = p.equity.iter().map(|v| f64::try_from(*v).ok()).collect();
     if values.len() == 1 {
         values.insert(0, Some(0.0));
@@ -1165,212 +641,511 @@ fn performance(p: &Performance, desk: &Entity<Desk>, cx: &App) -> AnyElement {
     let slots = values.len().max(2);
     let last = p.equity.last().copied().unwrap_or(Decimal::ZERO);
     let ink = if last < Decimal::ZERO {
-        colours.down
+        Ink::Down
     } else {
-        colours.up
+        Ink::Up
     };
-    let curve = Plot::new(
-        "journal-equity",
-        Body::Lines(vec![Line::new(values, ink)]),
+    let axis = |v: f64| pnl_words::pnl_axis(decimal(v));
+    let curve = PlotSpec::lines(
         slots,
-        Rc::new(|v| pnl_words::pnl_axis(decimal(v))),
-        colours,
+        vec![Series {
+            values,
+            ink,
+            ..Series::default()
+        }],
+        &axis,
     )
     .levels(vec![Mark {
         at: 0.0,
-        colour: colours.dim,
+        ink: Ink::Dim,
         label: String::new(),
         right: false,
     }])
-    .text_scale(look.text_scale());
-    v_flex()
-        .gap_4()
-        .child(tiles("journal-scores", &p.tiles, cx))
-        .child(section(
-            w::EQUITY,
-            v_flex()
-                .gap_1()
-                .child(div().h(px(180.)).w_full().child(curve))
-                .child(quiet(w::EQUITY_DETAIL, cx)),
-            cx,
-        ))
-        .child(section(
-            w::STREAKS,
-            tiles("journal-streaks", &p.streaks, cx),
-            cx,
-        ))
-        .child(section(
-            w::BY_STRATEGY,
-            v_flex()
-                .gap_1()
-                .child(rows("journal-strategies", &p.strategies, cx))
-                .when_some(p.restored.clone(), |this, line| this.child(quiet(line, cx))),
-            cx,
-        ))
-        .child(section(
-            w::BY_MONTH,
-            rows("journal-months", &p.months, cx),
-            cx,
-        ))
-        .child(section(
-            w::BY_WEEKDAY,
-            rows("journal-weekdays", &p.weekdays, cx),
-            cx,
-        ))
-        .child(section(
-            w::BY_SYMBOL,
-            rows("journal-symbols", &p.symbols, cx),
-            cx,
-        ))
-        .into_any_element()
+    .finish();
+    b.add(
+        "equity",
+        Part::Plot {
+            plot: Box::new(curve),
+            height: EQUITY_H,
+        },
+    )
+    .quiet("equity-detail", w::EQUITY_DETAIL);
+    heading(b, "streaks-heading", w::STREAKS);
+    tiles(b, "streaks", &p.streaks);
+    heading(b, "strategies-heading", w::BY_STRATEGY);
+    rows(b, "strategies", &p.strategies);
+    if let Some(line) = &p.restored {
+        b.quiet("restored", line.clone());
+    }
+    heading(b, "months-heading", w::BY_MONTH);
+    rows(b, "months", &p.months);
+    heading(b, "weekdays-heading", w::BY_WEEKDAY);
+    rows(b, "weekdays", &p.weekdays);
+    heading(b, "symbols-heading", w::BY_SYMBOL);
+    rows(b, "symbols", &p.symbols);
 }
 
-fn breakdown(b: &Breakdown, cx: &App) -> AnyElement {
-    let holding = if b.holding.is_empty() {
-        quiet(w::NO_HOLDING, cx).into_any_element()
+/// A day's shade, 0 (none) to 3.
+const fn strength(shade: Shade) -> u8 {
+    match shade {
+        Shade::None => 0,
+        Shade::Light => 1,
+        Shade::Mid => 2,
+        Shade::Strong => 3,
+    }
+}
+
+/// A gain or a loss, for a day's shade.
+const fn day_tone(tone: Tone) -> PageTone {
+    match tone {
+        Tone::Good => PageTone::Up,
+        Tone::Bad => PageTone::Down,
+        Tone::Plain | Tone::Warn => PageTone::Plain,
+    }
+}
+
+fn calendar(b: &mut Builder, calendar: &Calendar) {
+    tiles(b, "calendar-summary", &calendar.summary);
+    b.controls(
+        "calendar-nav",
+        vec![
+            button(press::MONTH_BACK, w::PREVIOUS, Look::Outline, false),
+            button(press::MONTH_NOW, w::THIS_MONTH, Look::Ghost, false),
+            button(press::MONTH_ON, w::NEXT, Look::Outline, false),
+        ],
+    );
+    let heads: Vec<String> = w::WEEKDAYS.iter().map(|&d| d.to_owned()).collect();
+    let months = calendar
+        .months
+        .iter()
+        .map(|m| Month {
+            title: m.title.clone(),
+            total: m.total.clone(),
+            tone: state_tone(m.tone),
+            heads: heads.clone(),
+            weeks: m
+                .weeks
+                .iter()
+                .map(|week| {
+                    week.iter()
+                        .map(|cell| {
+                            cell.as_ref().map(|c| Day {
+                                day: c.day.to_string(),
+                                value: c.value.clone(),
+                                tone: day_tone(c.tone),
+                                strength: strength(c.shade),
+                                today: c.today,
+                                faint: c.future,
+                                detail: c.detail.clone(),
+                            })
+                        })
+                        .collect()
+                })
+                .collect(),
+        })
+        .collect();
+    b.add(
+        "calendar",
+        Part::Calendar {
+            months,
+            legend: Some((w::LOSS.to_owned(), w::GAIN.to_owned())),
+        },
+    )
+    .quiet("calendar-detail", w::CALENDAR_DETAIL);
+}
+
+fn breakdown(b: &mut Builder, d: &Breakdown) {
+    tiles(b, "breakdown", &d.tiles);
+    heading(b, "holding-heading", w::HOLDING);
+    if d.holding.is_empty() {
+        b.quiet("no-holding", w::NO_HOLDING);
     } else {
-        v_flex()
-            .gap_1()
-            .child(tiles("journal-holding", &b.holding, cx))
-            .child(quiet(w::HOLDING_DETAIL, cx))
-            .into_any_element()
-    };
-    let spread = if b.reward_spread.is_empty() {
-        quiet(w::NO_REWARD_SPREAD, cx).into_any_element()
+        tiles(b, "holding", &d.holding);
+        b.quiet("holding-detail", w::HOLDING_DETAIL);
+    }
+    for (id, title, list) in [
+        ("weeks", w::WEEKLY_WIN_RATE, &d.weeks),
+        ("win-months", w::MONTHLY_WIN_RATE, &d.months),
+        ("best", w::BEST_DAYS, &d.best_days),
+        ("worst", w::WORST_DAYS, &d.worst_days),
+        ("instruments", w::INSTRUMENTS, &d.instruments),
+    ] {
+        heading(b, &format!("{id}-heading"), title);
+        rows(b, id, list);
+    }
+    heading(b, "spread-heading", w::REWARD_SPREAD);
+    if d.reward_spread.is_empty() {
+        b.quiet("no-spread", w::NO_REWARD_SPREAD);
     } else {
-        let most = b
+        let most = d
             .reward_spread
             .iter()
             .map(|(_, n)| *n)
             .max()
             .unwrap_or(0)
             .max(1);
-        let theme = cx.theme().clone();
-        v_flex()
-            .id("journal-reward-spread")
-            .children(b.reward_spread.iter().map(|(label, n)| {
-                #[allow(clippy::cast_precision_loss)]
-                let share = *n as f32 / most as f32;
-                h_flex()
-                    .py(px(3.))
-                    .gap_3()
-                    .items_center()
-                    .text_sm()
-                    .child(div().w(px(120.)).flex_none().child(label.clone()))
-                    .child(
-                        div().w(px(160.)).h(px(6.)).child(
-                            div()
-                                .h_full()
-                                .w(px(160. * share))
-                                .rounded(px(2.))
-                                .bg(theme.success.opacity(0.6)),
-                        ),
-                    )
-                    .child(
-                        div()
-                            .font_family(theme.mono_font_family.clone())
-                            .child(w::fills(*n)),
-                    )
-            }))
-            .into_any_element()
-    };
-    v_flex()
-        .gap_4()
-        .child(tiles("journal-breakdown", &b.tiles, cx))
-        .child(section(w::HOLDING, holding, cx))
-        .child(section(
-            w::WEEKLY_WIN_RATE,
-            rows("journal-weeks", &b.weeks, cx),
-            cx,
-        ))
-        .child(section(
-            w::MONTHLY_WIN_RATE,
-            rows("journal-win-months", &b.months, cx),
-            cx,
-        ))
-        .child(
-            h_flex()
-                .gap_6()
-                .items_start()
-                .flex_wrap()
-                .child(section(
-                    w::BEST_DAYS,
-                    rows("journal-best", &b.best_days, cx),
-                    cx,
-                ))
-                .child(section(
-                    w::WORST_DAYS,
-                    rows("journal-worst", &b.worst_days, cx),
-                    cx,
-                )),
-        )
-        .child(section(
-            w::INSTRUMENTS,
-            rows("journal-instruments", &b.instruments, cx),
-            cx,
-        ))
-        .child(section(w::REWARD_SPREAD, spread, cx))
-        .into_any_element()
-}
-
-impl Focusable for JournalView {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+        b.add(
+            "spread",
+            Part::Bars {
+                rows: d
+                    .reward_spread
+                    .iter()
+                    .map(|(label, n)| {
+                        #[allow(clippy::cast_precision_loss)]
+                        let share = *n as f32 / most as f32;
+                        BarRow {
+                            label: label.clone(),
+                            share,
+                            value: w::fills(*n),
+                            tone: PageTone::Good,
+                            note: None,
+                        }
+                    })
+                    .collect(),
+            },
+        );
     }
 }
 
+/// The fills' columns, as the GPUI Kit list had them.
+fn fill_columns() -> Vec<Column> {
+    let figures = |title: &str, width: f32| Column {
+        numbers: true,
+        ..column(title, width, false)
+    };
+    vec![
+        Column {
+            small: true,
+            ..column(w::TIME, 170.0, false)
+        },
+        column(w::SYMBOL, 200.0, true),
+        column(w::EXCHANGE, 70.0, false),
+        column(w::SIDE, 50.0, false),
+        figures(w::QUANTITY, 80.0),
+        figures(w::PRICE, 90.0),
+        figures(w::VALUE, 120.0),
+        figures(w::PNL, 110.0),
+        figures(w::CHARGES, 80.0),
+        Column {
+            small: true,
+            ..column(w::STRATEGY, 110.0, false)
+        },
+    ]
+}
+
+fn fill_list(b: &mut Builder, list: &FillList, side: SideFilter, search: &Typed, copied: bool) {
+    let mut tools: Vec<_> = list
+        .filters
+        .iter()
+        .enumerate()
+        .map(|(i, (filter, label))| tab(&format!("{}{i}", press::SIDE), label, *filter == side))
+        .collect();
+    tools.push(button(
+        press::COPY_CSV,
+        if copied { w::COPIED } else { w::COPY_CSV },
+        Look::Outline,
+        list.rows.is_empty(),
+    ));
+    b.controls("fill-tools", tools).field(
+        press::SEARCH,
+        Field {
+            hint: w::SEARCH_SYMBOL.to_owned(),
+            value: Some(search.text.clone()),
+            reset: search.reset,
+            width: Some(200.0),
+            ..Field::default()
+        },
+    );
+    if list.rows.is_empty() {
+        b.quiet("no-match", w::NO_MATCH);
+    } else {
+        b.table(
+            "fills",
+            Table {
+                columns: fill_columns(),
+                rows: list
+                    .rows
+                    .iter()
+                    .map(|row| {
+                        vec![
+                            Cell::toned(row.time.clone(), PageTone::Muted),
+                            Cell::plain(row.symbol.clone()),
+                            Cell::plain(row.exchange.clone()),
+                            Cell::toned(row.side, state_tone(row.side_tone)),
+                            Cell::plain(row.quantity.clone()),
+                            Cell::plain(row.price.clone()),
+                            Cell::plain(row.value.clone()),
+                            Cell::toned(
+                                row.pnl.clone().unwrap_or_default(),
+                                state_tone(row.pnl_tone),
+                            ),
+                            Cell::plain(row.fees.clone().unwrap_or_default()),
+                            Cell::plain(row.strategy.clone()),
+                        ]
+                    })
+                    .collect(),
+            },
+        );
+    }
+    b.quiet("fills-footer", list.footer.clone());
+}
+
+/// The Notes tab: the day's note in a box of several lines, how it stands,
+/// Try again while it could not be read, and Clear.
+fn notes(b: &mut Builder, day_note: &Note) {
+    let view = model::note_view(
+        day_note.day,
+        &day_note.text,
+        day_note.state,
+        day_note.saved.as_ref(),
+    );
+    let locked = day_note.state == NoteState::Locked;
+    b.heading("note-title", &view.title, None).field(
+        press::NOTE,
+        Field {
+            hint: w::NOTE_PLACEHOLDER.to_owned(),
+            value: Some(day_note.text.clone()),
+            readonly: !view.editable,
+            reset: day_note.reset,
+            width: Some(760.0),
+            lines: Some(NOTE_LINES),
+            ..Field::default()
+        },
+    );
+    let mut row = vec![
+        note(view.state, state_tone(view.tone)),
+        note(view.words, PageTone::Muted),
+    ];
+    if locked {
+        row.push(button(
+            press::NOTE_RETRY,
+            w::TRY_AGAIN,
+            Look::Outline,
+            false,
+        ));
+    }
+    row.push(button(
+        press::NOTE_CLEAR,
+        w::CLEAR,
+        Look::Ghost,
+        !view.editable || day_note.text.is_empty(),
+    ));
+    b.controls("note-state", row)
+        .quiet("note-detail", w::NOTE_DETAIL);
+}
+
 impl JournalView {
-    /// The window's contents, which [`Render::render`] frames in Practice.
-    fn content(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let appearance = *self.desk.read(cx).appearance.read(cx);
-        let page = flinttrade_ui::colour::background(appearance.palette().page);
-        let theme = cx.theme().clone();
-        if let Some(text) = self.note.pending.take() {
-            self.note_box
-                .update(cx, |state, cx| state.set_value(text, window, cx));
-        }
+    /// The window's page: signed out, what is wrong; else the range, the
+    /// tabs and the tab.
+    fn page(&self, cx: &App) -> Page {
         let link = self.link(cx);
-        let state = link.read(cx).state();
-        let signed_in = link.read(cx).reader().is_some();
-        let root = v_flex()
-            .id("journal")
-            .key_context(JOURNAL_CONTEXT)
-            .track_focus(&self.focus)
-            .on_action(|_: &CloseJournal, window, _| window.remove_window())
-            .size_full()
-            .bg(page)
-            .text_color(theme.foreground);
-        if !signed_in {
-            return root
-                .child(
-                    div()
-                        .p_4()
-                        .text_lg()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(w::TITLE),
-                )
-                .child(self.empty_state(state, cx));
+        if link.read(cx).reader().is_none() {
+            return signed_out(link.read(cx).state());
         }
-        let header = self.header(cx);
-        let body = self.body(window, cx);
-        root.child(header).child(
-            v_flex()
-                .id("journal-body")
-                .flex_1()
-                .min_h_0()
-                .min_w_0()
-                .overflow_y_scroll()
-                .p_4()
-                .child(body),
+        let reading = self.reading.is_some();
+        let mut b = Builder::window();
+        b.title("title", w::TITLE)
+            .field(
+                press::FROM,
+                range_box(w::FROM, "YYYY-MM-DD", &self.from, 120.0),
+            )
+            .field(press::TO, range_box(w::TO, "YYYY-MM-DD", &self.to, 120.0))
+            .field(
+                press::STRATEGY,
+                range_box(w::STRATEGY, w::ALL_STRATEGIES, &self.strategy, 160.0),
+            )
+            .controls(
+                "range-actions",
+                vec![
+                    button(press::SHOW, w::SHOW, Look::Primary, reading),
+                    button(press::REFRESH, w::REFRESH, Look::Outline, reading),
+                ],
+            );
+        let range_words = match &self.fills {
+            Fills::Read(journal) => journal.range_words(),
+            _ => w::range(
+                &flinttrade_view::en_in::date(self.range.0),
+                &flinttrade_view::en_in::date(self.range.1),
+            ),
+        };
+        let mut presets: Vec<_> = Preset::ALL
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                button(
+                    &format!("{}{i}", press::PRESET),
+                    p.label(),
+                    Look::Ghost,
+                    false,
+                )
+            })
+            .collect();
+        presets.push(note(range_words, PageTone::Muted));
+        b.controls("presets", presets);
+        match self.range_error {
+            Some(why) => b.small("range-error", why.words(), PageTone::Bad),
+            None => b.quiet("range-detail", w::RANGE_DETAIL),
+        };
+        b.controls(
+            "tabs",
+            Tab::ALL
+                .iter()
+                .enumerate()
+                .map(|(i, &t)| tab(&format!("{}{i}", press::TAB), t.name(), t == self.tab))
+                .collect(),
         )
+        .rule("tabs-rule");
+        self.body(&mut b);
+        b.finish()
+    }
+
+    /// The tab's body, once the fills are read.
+    fn body(&self, b: &mut Builder) {
+        if self.tab == Tab::Notes {
+            notes(b, &self.note);
+            return;
+        }
+        let journal = match &self.fills {
+            Fills::Read(journal) => journal,
+            Fills::Idle | Fills::Reading => {
+                b.quiet("reading", w::READING);
+                return;
+            }
+            Fills::NotAllowed => {
+                b.quiet("not-allowed", w::NOT_ALLOWED);
+                return;
+            }
+            Fills::NotOpen => {
+                b.quiet("not-open", w::NOT_OPEN);
+                return;
+            }
+            Fills::Unreadable => {
+                b.heading("unreadable", w::UNREADABLE, None)
+                    .quiet("unreadable-detail", w::UNREADABLE_DETAIL);
+                return;
+            }
+        };
+        if journal.is_empty() {
+            b.quiet("no-fills", w::NO_FILLS);
+            return;
+        }
+        if let Some(slice) = journal.slice_note() {
+            b.warning("slice", slice);
+        }
+        match self.tab {
+            Tab::Performance => performance(b, &journal.performance()),
+            Tab::Calendar => calendar(b, &journal.calendar(self.month, now_ist().date())),
+            Tab::Breakdown => breakdown(b, &journal.breakdown()),
+            Tab::Fills => fill_list(
+                b,
+                &journal.fill_list(self.side, &self.search.text),
+                self.side,
+                &self.search,
+                self.copied,
+            ),
+            Tab::Notes => {}
+        }
+    }
+
+    fn press(&mut self, id: &str, cx: &mut Context<'_, Self>) {
+        let reading = self.reading.is_some();
+        if let Some(i) = id.strip_prefix(press::TAB) {
+            if let Some(&t) = i.parse::<usize>().ok().and_then(|i| Tab::ALL.get(i)) {
+                self.tab = t;
+                cx.notify();
+            }
+        } else if let Some(i) = id.strip_prefix(press::PRESET) {
+            if let Some(&p) = i.parse::<usize>().ok().and_then(|i| Preset::ALL.get(i)) {
+                self.show_preset(p, cx);
+            }
+        } else if let Some(i) = id.strip_prefix(press::SIDE) {
+            if let Some(&s) = i.parse::<usize>().ok().and_then(|i| SideFilter::ALL.get(i)) {
+                self.side = s;
+                cx.notify();
+            }
+        } else {
+            match id {
+                press::OPEN_SYSTEM => self.open_system(cx),
+                press::SHOW if !reading => self.show_typed(cx),
+                press::REFRESH if !reading => {
+                    self.read_fills(cx);
+                    if matches!(self.note.state, NoteState::Locked) {
+                        self.read_note(cx);
+                    }
+                }
+                press::MONTH_BACK => {
+                    self.month = self.month.previous();
+                    cx.notify();
+                }
+                press::MONTH_NOW => {
+                    self.month = YearMonth::of(now_ist().date());
+                    cx.notify();
+                }
+                press::MONTH_ON => {
+                    self.month = self.month.next();
+                    cx.notify();
+                }
+                press::COPY_CSV => self.copy_csv(cx),
+                press::NOTE_RETRY => self.read_note(cx),
+                press::NOTE_CLEAR
+                    if !matches!(self.note.state, NoteState::Reading | NoteState::Locked) =>
+                {
+                    self.clear_note(cx);
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+impl ScreenPanel for JournalView {
+    fn screen(&self, cx: &App) -> Screen {
+        Screen::Page(Box::new(self.page(cx)))
+    }
+
+    fn act(&mut self, action: Action, _: &mut Window, cx: &mut Context<'_, Self>) {
+        match action {
+            Action::Field { id, text } => match id.as_str() {
+                press::FROM => self.from.text = text,
+                press::TO => self.to.text = text,
+                press::STRATEGY => self.strategy.text = text,
+                press::SEARCH => {
+                    self.search.text = text;
+                    cx.notify();
+                }
+                press::NOTE => self.note_typed(text, cx),
+                _ => {}
+            },
+            Action::Press { id } => self.press(&id, cx),
+            _ => {}
+        }
+    }
+}
+
+impl Focusable for JournalView {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.mount
+            .as_ref()
+            .map_or_else(|| self.focus.clone(), |m| m.focus_handle(cx))
     }
 }
 
 impl Render for JournalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let theme = self.desk.read(cx).appearance.read(cx).look.theme;
+        let appearance = self.desk.read(cx).appearance.clone();
+        let theme = appearance.read(cx).look.theme;
         let look = crate::practice_frame::current(theme, cx);
-        let content = self.content(window, cx).into_any_element();
+        let mut mount = self.mount.take();
+        let shown = screen_host::mounted(self, &mut mount, &appearance, w::TITLE, window, cx);
+        self.mount = mount;
+        let content = div()
+            .id("journal")
+            .key_context(JOURNAL_CONTEXT)
+            .track_focus(&self.focus)
+            .on_action(|_: &CloseJournal, window, _| window.remove_window())
+            .size_full()
+            .child(shown)
+            .into_any_element();
         crate::practice_frame::frame(content, look)
     }
 }
@@ -1378,6 +1153,24 @@ impl Render for JournalView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use flinttrade_screens::tracking::page::{Control, Part as Block};
+
+    fn find<'a>(page: &'a Page, id: &str) -> Option<&'a Block> {
+        page.blocks.iter().find(|b| b.id == id).map(|b| &b.part)
+    }
+
+    fn note_at(state: NoteState, text: &str, reset: u64) -> Note {
+        Note {
+            day: now_ist().date(),
+            saved: None,
+            state,
+            text: text.to_owned(),
+            reset,
+            sent: String::new(),
+            busy: None,
+            pause: None,
+        }
+    }
 
     #[::core::prelude::v1::test]
     fn every_tab_has_a_name_and_notes_come_last() {
@@ -1391,5 +1184,102 @@ mod tests {
     #[::core::prelude::v1::test]
     fn the_note_waits_as_the_terminal_did() {
         assert_eq!(SAVE_PAUSE, Duration::from_millis(800));
+    }
+
+    #[::core::prelude::v1::test]
+    fn signed_out_says_why_and_offers_the_system_section() {
+        let page = signed_out(LinkState::NotRunning);
+        assert!(matches!(
+            find(&page, "headline"),
+            Some(Block::Heading { text, .. }) if text == w::NOT_RUNNING
+        ));
+        assert!(matches!(
+            find(&page, "open-system"),
+            Some(Block::Controls { controls })
+                if controls[0] == button(press::OPEN_SYSTEM, w::OPEN_SYSTEM, Look::Primary, false)
+        ));
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_note_box_is_read_only_until_read_and_keeps_its_reset() {
+        let mut b = Builder::window();
+        notes(&mut b, &note_at(NoteState::Reading, "", 0));
+        let page = b.finish();
+        let Some(Block::Field { field }) = find(&page, press::NOTE) else {
+            panic!("the note");
+        };
+        assert!(field.readonly);
+        assert_eq!(field.lines, Some(NOTE_LINES));
+        let mut b = Builder::window();
+        notes(&mut b, &note_at(NoteState::Saved, "Held the stop", 2));
+        let page = b.finish();
+        let Some(Block::Field { field }) = find(&page, press::NOTE) else {
+            panic!("the note");
+        };
+        assert!(!field.readonly);
+        assert_eq!(field.value.as_deref(), Some("Held the stop"));
+        assert_eq!(field.reset, 2);
+        let Some(Block::Controls { controls }) = find(&page, "note-state") else {
+            panic!("the note's state");
+        };
+        assert!(controls.iter().any(|c| matches!(
+            c,
+            Control::Button { id, disabled: false, .. } if id == press::NOTE_CLEAR
+        )));
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_locked_note_offers_try_again_and_no_clear() {
+        let mut b = Builder::window();
+        notes(&mut b, &note_at(NoteState::Locked, "", 0));
+        let page = b.finish();
+        let Some(Block::Controls { controls }) = find(&page, "note-state") else {
+            panic!("the note's state");
+        };
+        assert!(controls.iter().any(|c| matches!(
+            c,
+            Control::Button { id, .. } if id == press::NOTE_RETRY
+        )));
+        assert!(controls.iter().any(|c| matches!(
+            c,
+            Control::Button { id, disabled: true, .. } if id == press::NOTE_CLEAR
+        )));
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_new_note_moves_the_reset_and_typing_does_not() {
+        let mut note = note_at(NoteState::Saved, "", 0);
+        note.put("Read from the engine".to_owned());
+        assert_eq!(note.reset, 1);
+        note.text = "Typed".to_owned();
+        assert_eq!(note.reset, 1);
+    }
+
+    #[::core::prelude::v1::test]
+    fn amounts_get_bars_against_the_largest() {
+        let row = |name: &str, amount: i64| Row {
+            name: name.to_owned(),
+            value: amount.to_string(),
+            count: None,
+            tone: Tone::Plain,
+            amount: Decimal::from(amount),
+        };
+        let mut b = Builder::window();
+        rows(&mut b, "r", &[row("a", -200), row("b", 50)]);
+        let page = b.finish();
+        let Some(Block::Bars { rows }) = find(&page, "r") else {
+            panic!("the bars");
+        };
+        assert!((rows[0].share - 1.0).abs() < f32::EPSILON);
+        assert!((rows[1].share - 0.25).abs() < f32::EPSILON);
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_day_is_shaded_by_its_tone_and_strength() {
+        assert_eq!(strength(Shade::None), 0);
+        assert_eq!(strength(Shade::Strong), 3);
+        assert_eq!(day_tone(Tone::Good), PageTone::Up);
+        assert_eq!(day_tone(Tone::Bad), PageTone::Down);
+        assert_eq!(day_tone(Tone::Plain), PageTone::Plain);
     }
 }

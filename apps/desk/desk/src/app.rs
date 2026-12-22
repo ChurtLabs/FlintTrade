@@ -817,7 +817,6 @@ impl Desk {
 /// saved without its own link colour starts on the one in Settings.
 fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
     let d = desk.read(cx);
-    let continuous = d.options.continuous || d.options.bench.is_some();
     let watch = d.watch.clone();
     let videos = d.videos.clone();
     let basket = d.basket.clone();
@@ -841,24 +840,18 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
             let saved = saved_of(&bcx.state().info);
             let link = a.read(cx).look.link_colour;
             let (m, a, st, sv, ln) = (m.clone(), a.clone(), st.clone(), sv.clone(), ln.clone());
-            panel_handle(
-                cx.new(|cx| {
-                    ChartPanel::new(m, a, ln, sv, st, continuous, saved.as_ref(), link, cx)
-                }),
-            )
+            panel_handle(cx.new(|cx| ChartPanel::new(m, a, ln, sv, st, saved.as_ref(), link, cx)))
         });
     }
     // The scalper, and the order panel it replaced, which a layout saved
     // before it may still name.
     for name in [scalper::NAME, scalper::OLD_NAME] {
         let (m, a, st, sv) = (m.clone(), a.clone(), st.clone(), sv.clone());
-        register_panel(cx, name, move |bcx, window, cx| {
+        register_panel(cx, name, move |bcx, _, cx| {
             let saved = saved_of(&bcx.state().info);
             let link = a.read(cx).look.link_colour;
             let (m, a, st, sv) = (m.clone(), a.clone(), st.clone(), sv.clone());
-            panel_handle(cx.new(|cx| {
-                ScalperPanel::new(m, a, sv, st, continuous, saved.as_ref(), link, window, cx)
-            }))
+            panel_handle(cx.new(|cx| ScalperPanel::new(m, a, sv, st, saved.as_ref(), link, cx)))
         });
     }
     let handles = WidgetHandles {
@@ -878,6 +871,7 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
         WidgetKind::OpenInterest,
         WidgetKind::Straddle,
         WidgetKind::Depth,
+        WidgetKind::OrderTicket,
         WidgetKind::Positions,
         WidgetKind::Orders,
         WidgetKind::Watchlists,

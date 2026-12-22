@@ -1,15 +1,12 @@
 //! A masked entry for the account password and the authenticator code.
 //!
-//! The desk's text boxes keep their text in shared strings that are never
-//! wiped, so the sign-in form takes key presses into this buffer instead,
-//! as the PIN lock does. Its room is set aside once, so typing never moves
-//! the bytes and leaves a copy behind; it is wiped when taken, cleared or
-//! dropped. It shows only how many characters are typed. Pasting is not
-//! taken: a clipboard copy of a password would outlive the desk.
+//! The sign-in form's boxes are the Settings page's masked boxes: the page
+//! never sends them text, and each change posts what is typed. This buffer
+//! keeps the copy the desk holds until Sign in: its room is set aside once,
+//! so filling it never moves the bytes and leaves a copy behind; it is
+//! wiped when filled again, taken, cleared or dropped. Nothing here logs,
+//! shows or saves it.
 
-use gpui_kit::Keystroke;
-#[cfg(test)]
-use gpui_kit::Modifiers;
 use zeroize::Zeroizing;
 
 /// The longest password taken, in characters.
@@ -70,17 +67,21 @@ impl SecretEntry {
         true
     }
 
-    /// Removes the last character, wiping its bytes.
-    pub fn pop(&mut self) {
-        let Some(start) = self.bytes.iter().rposition(|&byte| byte & 0xC0 != 0x80) else {
-            return;
-        };
-        self.bytes[start..].fill(0);
-        self.bytes.truncate(start);
-        self.chars -= 1;
+    /// Takes what a masked box holds now in place of what it held:
+    /// wipes the old, then adds `typed` a character at a time, passing over
+    /// what this entry does not take and stopping at its limit. Returns
+    /// whether every character was taken.
+    pub fn fill(&mut self, typed: &str) -> bool {
+        self.clear();
+        let mut all = true;
+        for c in typed.chars() {
+            all &= self.push(c);
+        }
+        all
     }
 
     /// How many characters are typed.
+    #[cfg(test)]
     #[must_use]
     pub const fn len(&self) -> usize {
         self.chars
@@ -109,22 +110,6 @@ impl SecretEntry {
     }
 }
 
-/// The character a key press types, if it types one: no Ctrl, Alt, Cmd or
-/// Fn held, so shortcuts such as paste never type.
-#[must_use]
-pub fn typed_char(keystroke: &Keystroke) -> Option<char> {
-    let m = &keystroke.modifiers;
-    if m.control || m.alt || m.platform || m.function {
-        return None;
-    }
-    let text = keystroke.key_char.as_deref()?;
-    let mut chars = text.chars();
-    match (chars.next(), chars.next()) {
-        (Some(c), None) if !c.is_control() => Some(c),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -138,15 +123,10 @@ mod tests {
         assert!(!entry.push('\n'));
         assert!(!entry.push('\u{7}'));
         assert_eq!(entry.len(), 7);
-        entry.pop();
-        entry.pop();
-        assert_eq!(entry.len(), 5);
         let taken = entry.take();
-        assert_eq!(taken.as_slice(), "Ab 9!".as_bytes());
+        assert_eq!(taken.as_slice(), "Ab 9!₹த".as_bytes());
         assert!(entry.is_empty());
         assert_eq!(entry.take().as_slice(), b"");
-        entry.pop();
-        assert!(entry.is_empty());
     }
 
     #[test]
@@ -180,35 +160,22 @@ mod tests {
         assert!(!entry.push('7'));
     }
 
-    fn key(key: &str, key_char: Option<&str>, modifiers: Modifiers) -> Keystroke {
-        Keystroke {
-            modifiers,
-            key: key.into(),
-            key_char: key_char.map(Into::into),
-        }
-    }
-
     #[test]
-    fn shortcuts_never_type() {
-        let none = Modifiers::none();
-        assert_eq!(typed_char(&key("v", Some("v"), none)), Some('v'));
-        assert_eq!(typed_char(&key("space", Some(" "), none)), Some(' '));
-        assert_eq!(typed_char(&key("v", Some("v"), Modifiers::control())), None);
-        assert_eq!(typed_char(&key("v", Some("v"), Modifiers::command())), None);
-        assert_eq!(typed_char(&key("enter", None, none)), None);
-        assert_eq!(typed_char(&key("enter", Some("\n"), none)), None);
-    }
-
-    #[test]
-    fn backspace_removes_whole_characters() {
+    fn filling_again_wipes_what_was_there_and_passes_over_what_is_not_taken() {
+        let mut entry = SecretEntry::new(Kind::Code);
+        assert!(entry.fill("123456"));
+        assert_eq!(entry.len(), 6);
+        // A box that shrank: what it held before is gone.
+        assert!(entry.fill("12"));
+        assert_eq!(entry.bytes.as_slice(), b"12");
+        // A space or a sign is passed over, the rest kept.
+        assert!(!entry.fill("123 456"));
+        assert_eq!(entry.take().as_slice(), b"123456");
         let mut entry = SecretEntry::new(Kind::Password);
-        for c in "a₹".chars() {
-            entry.push(c);
-        }
-        entry.pop();
-        assert_eq!(entry.bytes.as_slice(), b"a");
-        assert_eq!(entry.len(), 1);
-        entry.pop();
-        assert!(entry.bytes.is_empty());
+        let room = entry.bytes.capacity();
+        assert!(entry.fill("Ab 9!₹"));
+        assert!(entry.fill(""));
+        assert!(entry.is_empty());
+        assert_eq!(entry.bytes.capacity(), room, "the buffer never moves");
     }
 }

@@ -2,23 +2,22 @@
 //! the put on the scalper's own strikes.
 //!
 //! They are off until turned on in Settings, Shortcuts. A key held down
-//! sends one order, not one per repeat. The scalper widget reads the key
-//! itself (these keys are not bound actions, so they reach a text field
-//! unchanged) and sends the order through the desk's one order function,
-//! which in Practice sends it to the engine's Practice account and
-//! otherwise sends nothing.
+//! sends one order, not one per repeat. The scalper's NSH screen reads the
+//! key itself while it has the keyboard
+//! ([`flinttrade_screens::tracking::scalper::hotkey`]; these keys are not
+//! bound actions, so they reach a text field unchanged) and asks the
+//! widget, which sends the order through the desk's one order function
+//! only while the hotkeys are on. In Practice the order function sends it
+//! to the engine's Practice account and otherwise sends nothing.
 
 use flinttrade_core::codes::{OptionKind, Side};
 use flinttrade_view::words::desk;
-use gpui_kit::Keystroke;
 
 /// One hotkey.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Hotkey {
     /// The keys, as GPUI parses them.
     pub keys: &'static str,
-    /// The key GPUI reports, without the modifier.
-    pub key: &'static str,
     /// Which option.
     pub kind: OptionKind,
     /// Buy or sell.
@@ -31,28 +30,24 @@ pub struct Hotkey {
 pub const SCALPER_HOTKEYS: [Hotkey; 4] = [
     Hotkey {
         keys: "shift-up",
-        key: "up",
         kind: OptionKind::Call,
         side: Side::Buy,
         what: desk::SHORTCUT_BUY_CALL,
     },
     Hotkey {
         keys: "shift-left",
-        key: "left",
         kind: OptionKind::Call,
         side: Side::Sell,
         what: desk::SHORTCUT_SELL_CALL,
     },
     Hotkey {
         keys: "shift-down",
-        key: "down",
         kind: OptionKind::Put,
         side: Side::Buy,
         what: desk::SHORTCUT_BUY_PUT,
     },
     Hotkey {
         keys: "shift-right",
-        key: "right",
         kind: OptionKind::Put,
         side: Side::Sell,
         what: desk::SHORTCUT_SELL_PUT,
@@ -68,78 +63,40 @@ pub fn hotkey_for(kind: OptionKind, side: Side) -> &'static Hotkey {
         .unwrap_or(&SCALPER_HOTKEYS[0])
 }
 
-/// The order a key press asks for, if any: only when hotkeys are on, only
-/// Shift with an arrow and no other modifier, and never a key the system
-/// repeats while it is held.
-#[must_use]
-pub fn hotkey_order(
-    enabled: bool,
-    keystroke: &Keystroke,
-    is_held: bool,
-) -> Option<(OptionKind, Side)> {
-    if !enabled || is_held {
-        return None;
-    }
-    let m = &keystroke.modifiers;
-    if !m.shift || m.control || m.alt || m.platform || m.function {
-        return None;
-    }
-    SCALPER_HOTKEYS
-        .iter()
-        .find(|h| h.key == keystroke.key)
-        .map(|h| (h.kind, h.side))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::shortcuts::SHORTCUTS;
 
-    fn press(keys: &'static str) -> Keystroke {
-        Keystroke::parse(keys).expect("keystroke")
-    }
-
     #[::core::prelude::v1::test]
-    fn shift_and_an_arrow_buy_and_sell_the_call_and_the_put() {
-        assert_eq!(
-            hotkey_order(true, &press("shift-up"), false),
-            Some((OptionKind::Call, Side::Buy))
-        );
-        assert_eq!(
-            hotkey_order(true, &press("shift-left"), false),
-            Some((OptionKind::Call, Side::Sell))
-        );
-        assert_eq!(
-            hotkey_order(true, &press("shift-down"), false),
-            Some((OptionKind::Put, Side::Buy))
-        );
-        assert_eq!(
-            hotkey_order(true, &press("shift-right"), false),
-            Some((OptionKind::Put, Side::Sell))
-        );
+    fn the_screen_reads_each_hotkey_as_the_list_names_it() {
+        use flinttrade_screens::tracking::scalper::{Leg, Modifiers, Side as ScreenSide, hotkey};
+        let shift = Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        };
         for h in SCALPER_HOTKEYS {
             assert_eq!(hotkey_for(h.kind, h.side), &h);
-            assert_eq!(press(h.keys).key, h.key);
-        }
-    }
-
-    #[::core::prelude::v1::test]
-    fn hotkeys_are_off_by_default_and_ignore_repeats_and_other_keys() {
-        // Off: nothing.
-        assert_eq!(hotkey_order(false, &press("shift-up"), false), None);
-        // A key the system repeats while held: nothing.
-        assert_eq!(hotkey_order(true, &press("shift-up"), true), None);
-        // An arrow alone, another modifier with it, or another key: nothing.
-        for keys in [
-            "up",
-            "left",
-            "ctrl-shift-up",
-            "alt-shift-down",
-            "cmd-shift-left",
-            "shift-a",
-            "shift-pageup",
-        ] {
-            assert_eq!(hotkey_order(true, &press(keys), false), None, "{keys}");
+            // The web's name of the arrow, as NSH reports it.
+            let arrow = h.keys.strip_prefix("shift-").expect("Shift and a key");
+            let web = format!("Arrow{}{}", arrow[..1].to_uppercase(), &arrow[1..]);
+            let leg = match h.kind {
+                OptionKind::Call => Leg::Call,
+                OptionKind::Put => Leg::Put,
+            };
+            let side = match h.side {
+                Side::Buy => ScreenSide::Buy,
+                Side::Sell => ScreenSide::Sell,
+            };
+            assert_eq!(
+                hotkey(true, &web, shift, false),
+                Some((leg, side)),
+                "{}",
+                h.keys
+            );
+            // Off, or a key the system repeats while held: nothing.
+            assert_eq!(hotkey(false, &web, shift, false), None);
+            assert_eq!(hotkey(true, &web, shift, true), None);
         }
         assert!(!crate::settings::Prefs::default().scalper_hotkeys);
     }

@@ -21,16 +21,27 @@ one reaches it through any dependency, on any platform or feature.
 - `pin/`: FlintTrade's PIN lock, read from the workspace.
 - The widgets' view models (`chain_view`, `oi_view`, `straddle_view`,
   `depth_view`, `payoff_view`, `strategy_view`, `heatmap_view`,
-  `scan_view`, `news_view`, `orders_view`) and the market model they read
+  `watch_view`, `scan_view`, `news_view`, `orders_view`, `safety_view`,
+  `ticket_view`, `practice_sheet`), the calculator's keys (`calc_pad`),
+  the pomodoro timer's rules (`pomodoro`) and the market model they read
   (`market`, `quotes`, `analytics`, `oi_book`, `depth`, `pnl_words`).
 - `feed.rs`: the tick simulator. Test data only: nothing in the shipped
   desk builds a `Feed`.
 - `instrument.rs`, `basket.rs`, `watchlist.rs`, `settings.rs`: the
   instruments and link colours, the basket, the watchlists and scans, and
   the desk's settings files.
+- `chart_view.rs`: the candle chart with no UI: its zoom, pan, tool,
+  drawings and pointer, how candles and prices map to its area, which
+  candles show, the price grid, the time labels and the crosshair's
+  readout, which the NSH chart screens are drawn from.
+- `plot_scale.rs`: the small plots' scaling (round ticks, spans, slots),
+  which the GPUI Kit plots and the NSH screens' plots share.
+- `chain_view.rs` also holds the option chain's table columns and their
+  words, the smile's strike labels and the heatmap's headings, which the
+  NSH chain screen is worded from.
 - `candles.rs`, `chain_rows.rs`, `contrast.rs`: the chart's candles, the
-  chain table's rows and text colour by contrast, which `flinttrade-ui`
-  re-exports for its widgets.
+  chain's rows as the analytics and the test market make them, and text
+  colour by contrast.
 - `studio/`: the connection to Unsloth Studio (`net`) and its streams
   (`stream`).
 - `sound.rs`, `tray.rs`, `logbook.rs`, `clock.rs`: the alert sounds, the
@@ -63,9 +74,8 @@ for now:
 - `engine/mod.rs` (`EngineLink`) and `live/mod.rs` (`LiveFeed`,
   `desk_shows`, the notices): the models that run the link and the prices
   thread.
-- `notices.rs`, `layouts.rs`, `look.rs`, `options.rs`, `pomodoro.rs`,
-  `calc_pad.rs`, `stats.rs`, `automation_view.rs`, `safety_view.rs` and
-  the windows' view models.
+- `notices.rs`, `layouts.rs`, `look.rs`, `options.rs`, `stats.rs`,
+  `automation_view.rs` and the windows' view models.
 
 ## Notes for what comes next
 

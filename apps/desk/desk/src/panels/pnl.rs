@@ -1,14 +1,17 @@
 //! The P&L dashboard: the day's P&L through the session, by position, and
 //! the orders behind it, marked at market prices. It does not read the live
 //! prices yet, so it shows its empty state and says where the Practice
-//! account's figures are. Nothing here places an order.
+//! account's figures are, never a made-up figure. Nothing here places an
+//! order. Its screen is NSH's ([`crate::screen_host`]).
 
+use flinttrade_screens::tracking::{Action, Screen};
 use flinttrade_view::{theme::LinkColour, words::desk};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
 use gpui_kit::*;
 use serde_json::Value;
 
 use super::WidgetHandles;
+use crate::screen_host::{self, Mount, ScreenPanel};
 
 /// The name the layout knows this panel by.
 pub const NAME: &str = "PnlDashboard";
@@ -16,6 +19,7 @@ pub const NAME: &str = "PnlDashboard";
 /// The P&L dashboard panel.
 pub struct PnlPanel {
     h: WidgetHandles,
+    mount: Option<Mount>,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
 }
@@ -25,6 +29,7 @@ impl PnlPanel {
     pub fn new(h: &WidgetHandles, cx: &mut Context<'_, Self>) -> Self {
         Self {
             h: h.clone(),
+            mount: None,
             focus: cx.focus_handle(),
             _subs: vec![cx.observe(&h.appearance, |_, _, cx| cx.notify())],
         }
@@ -33,8 +38,10 @@ impl PnlPanel {
 
 impl EventEmitter<PanelEvent> for PnlPanel {}
 impl Focusable for PnlPanel {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.mount
+            .as_ref()
+            .map_or_else(|| self.focus.clone(), |m| m.focus_handle(cx))
     }
 }
 impl BasePanel for PnlPanel {
@@ -60,8 +67,29 @@ impl Panel for PnlPanel {
         Some(desk::WIDGET_PNL_DASHBOARD.into())
     }
 }
+impl ScreenPanel for PnlPanel {
+    fn screen(&self, _: &App) -> Screen {
+        Screen::Board(screen_host::empty_board(
+            desk::NO_MARKET_DATA,
+            desk::PNL_DASHBOARD_DETAIL,
+        ))
+    }
+
+    fn act(&mut self, _: Action, _: &mut Window, _: &mut Context<'_, Self>) {}
+}
+
 impl Render for PnlPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        super::empty_state(desk::NO_MARKET_DATA, desk::PNL_DASHBOARD_DETAIL, cx)
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let mut mount = self.mount.take();
+        let shown = screen_host::mounted(
+            self,
+            &mut mount,
+            &self.h.appearance,
+            desk::WIDGET_PNL_DASHBOARD,
+            window,
+            cx,
+        );
+        self.mount = mount;
+        shown
     }
 }
