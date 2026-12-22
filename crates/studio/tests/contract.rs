@@ -243,6 +243,7 @@ fn start() -> TrainingStartRequest {
         load_in_4bit: Some(true),
         lora_r: None,
         lora_alpha: None,
+        ..TrainingStartRequest::new(String::new(), String::new())
     }
 }
 
@@ -677,7 +678,8 @@ fn every_route_is_covered_and_scoped() {
     assert_eq!(covered, Route::ALL[..covered.len()]);
     for &route in Route::ALL {
         match route.needs() {
-            // Only the routes Studio serves to anyone take no key.
+            // Only the routes Studio serves to anyone take no key, and a
+            // run's preview link takes its own.
             None => assert!(
                 matches!(
                     route,
@@ -686,7 +688,8 @@ fn every_route_is_covered_and_scoped() {
                         | Route::ArtifactFrame
                         | Route::ArtifactPage
                         | Route::McpAppFrame
-                ) || route.path().starts_with("/api/hub/modelscope/"),
+                ) || route.path().starts_with("/api/hub/modelscope/")
+                    || route.path().starts_with("/p/"),
                 "{route:?}"
             ),
             Some(Access::Inference) => assert!(

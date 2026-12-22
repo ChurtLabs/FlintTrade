@@ -1,0 +1,32 @@
+{
+ "object": "list",
+ "data": [
+  {
+   "id": "ftevent_job_20261222_101500_a1b2c3d4_4",
+   "object": "fine_tuning.job.event",
+   "created_at": 1766398700,
+   "level": "info",
+   "message": "Step 4/120: training loss=1.4100",
+   "data": {
+    "step": 4,
+    "total_steps": 120,
+    "train_loss": 1.41,
+    "learning_rate": 0.00019,
+    "grad_norm": 0.7,
+    "valid_loss": null,
+    "epoch": 0.03
+   },
+   "type": "metrics"
+  },
+  {
+   "id": "ftevent_job_20261222_101500_a1b2c3d4_start",
+   "object": "fine_tuning.job.event",
+   "created_at": 1766398500,
+   "level": "info",
+   "message": "Fine-tuning job started",
+   "data": null,
+   "type": "message"
+  }
+ ],
+ "has_more": false
+}

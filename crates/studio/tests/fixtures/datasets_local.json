@@ -1,0 +1,32 @@
+{
+ "datasets": [
+  {
+   "id": "3f2a9c0e7b6d4a1f8e5c2b9a0d7e6f13_notes.jsonl",
+   "label": "notes.jsonl",
+   "path": "/home/u/.unsloth/studio/datasets/uploads/3f2a9c0e7b6d4a1f8e5c2b9a0d7e6f13_notes.jsonl",
+   "source": "upload",
+   "rows": null,
+   "updated_at": 1766398500.0,
+   "metadata": null
+  },
+  {
+   "id": "recipe_journal_labels",
+   "label": "journal_labels",
+   "path": "/home/u/.unsloth/studio/datasets/recipes/journal_labels",
+   "source": "recipe",
+   "rows": 1000,
+   "updated_at": 1766390000.0,
+   "metadata": {
+    "actual_num_records": 1000,
+    "target_num_records": 1000,
+    "total_num_batches": 4,
+    "num_completed_batches": 4,
+    "columns": [
+     "state",
+     "questions",
+     "gold"
+    ]
+   }
+  }
+ ]
+}

@@ -520,6 +520,163 @@ pub struct TrainingStartRequest {
     /// LoRA alpha.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lora_alpha: Option<u32>,
+    /// A preference or reward method on top of LoRA: DPO, ORPO, KTO or
+    /// GRPO. Studio trains these as LoRA only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rl_method: Option<RlMethod>,
+    /// GRPO's settings, with [`RlMethod::Grpo`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grpo: Option<GrpoSettings>,
+    /// The preference columns and loss, with DPO, ORPO or KTO.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preference: Option<PreferenceSettings>,
+    /// Whether this trains an embedding model (sentence-transformers).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_embedding: bool,
+    /// The run folder to go on from: the `output_dir` of a past run whose
+    /// [`TrainingRunSummary::can_resume`] is true. Studio refuses it for a
+    /// decision model.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resume_from_checkpoint: Option<String>,
+}
+
+impl TrainingStartRequest {
+    /// A LoRA start with Studio's defaults for everything left out.
+    #[must_use]
+    pub fn new(model_name: String, start_request_id: String) -> Self {
+        Self {
+            model_name,
+            training_type: TrainingType::Lora,
+            format_type: defaults::FORMAT_TYPE.to_owned(),
+            local_datasets: Vec::new(),
+            hf_dataset: None,
+            project_name: None,
+            start_request_id,
+            is_decision: false,
+            model_subfolder: None,
+            num_epochs: None,
+            learning_rate: None,
+            batch_size: None,
+            gradient_accumulation_steps: None,
+            max_seq_length: None,
+            max_steps: None,
+            load_in_4bit: None,
+            lora_r: None,
+            lora_alpha: None,
+            rl_method: None,
+            grpo: None,
+            preference: None,
+            is_embedding: false,
+            resume_from_checkpoint: None,
+        }
+    }
+
+    /// Why Studio would refuse the start, checked before it is sent: GRPO
+    /// needs `batch_size x gradient_accumulation_steps` to divide by its
+    /// number of generations, KTO a batch of at least 2, the preference and
+    /// reward methods LoRA, and a decision model cannot be resumed or
+    /// trained as embeddings.
+    #[must_use]
+    pub fn refusal(&self) -> Option<&'static str> {
+        let batch = self.batch_size.unwrap_or(defaults::BATCH_SIZE);
+        let steps = self
+            .gradient_accumulation_steps
+            .unwrap_or(defaults::GRADIENT_ACCUMULATION_STEPS);
+        if self.rl_method.is_some() && self.training_type != TrainingType::Lora {
+            return Some("preference and reward methods train LoRA only");
+        }
+        if self.grpo.is_some() != (self.rl_method == Some(RlMethod::Grpo)) {
+            return Some("GRPO settings go with the GRPO method only");
+        }
+        if let Some(grpo) = &self.grpo {
+            if grpo.rewards.is_empty() || grpo.rewards.len() > 8 {
+                return Some("GRPO takes one to eight rewards");
+            }
+            let generations = grpo.num_generations.unwrap_or(defaults::GRPO_GENERATIONS);
+            if generations < 2 || !(batch * steps).is_multiple_of(generations) {
+                return Some("batch size times accumulation must divide by the generations");
+            }
+        }
+        if self.rl_method == Some(RlMethod::Kto) && batch < 2 {
+            return Some("KTO needs a batch of at least 2");
+        }
+        if self.is_decision && (self.resume_from_checkpoint.is_some() || self.is_embedding) {
+            return Some("a decision model is never resumed or trained as embeddings");
+        }
+        None
+    }
+}
+
+/// A preference or reward method, sent as `rl_method`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RlMethod {
+    /// Group relative policy optimisation, with built-in rewards.
+    Grpo,
+    /// Direct preference optimisation: chosen against rejected answers.
+    Dpo,
+    /// Odds ratio preference optimisation.
+    Orpo,
+    /// Kahneman-Tversky optimisation: answers labelled good or bad.
+    Kto,
+}
+
+/// One of GRPO's built-in rewards: Studio runs no reward code of the
+/// caller's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GrpoReward {
+    /// `exact_match`, `numeric_match`, `regex_match`, `length_penalty` or
+    /// `xml_format`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// Its weight, as text (`1.0`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weight: Option<String>,
+    /// For `regex_match`: the pattern.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pattern: Option<String>,
+}
+
+/// `grpo` in a start.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct GrpoSettings {
+    /// The rewards, one to eight.
+    pub rewards: Vec<GrpoReward>,
+    /// Answers drawn per prompt (2 to 64; Studio's default is 4).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub num_generations: Option<u32>,
+    /// The longest answer drawn, in tokens.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_completion_length: Option<u32>,
+    /// The prompt's column.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt_column: Option<String>,
+    /// The right answer's column.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub answer_column: Option<String>,
+    /// A system prompt for every row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub system_prompt: Option<String>,
+}
+
+/// `preference` in a start, for DPO, ORPO and KTO.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct PreferenceSettings {
+    /// The prompt's column.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt_column: Option<String>,
+    /// The chosen answer's column (DPO, ORPO).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chosen_column: Option<String>,
+    /// The rejected answer's column (DPO, ORPO).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rejected_column: Option<String>,
+    /// The answer's column (KTO).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub completion_column: Option<String>,
+    /// The good-or-bad label's column (KTO).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label_column: Option<String>,
 }
 
 /// Studio's model defaults for the fields of [`TrainingStartRequest`] that
@@ -547,6 +704,8 @@ pub mod defaults {
     pub const FORMAT_TYPE: &str = "auto";
     /// The dataset formats Studio names.
     pub const FORMAT_TYPES: [&str; 5] = ["auto", "alpaca", "sharegpt", "chatml", "raw"];
+    /// GRPO's answers per prompt.
+    pub const GRPO_GENERATIONS: u32 = 4;
 }
 
 /// The first status of a training job.
@@ -892,6 +1051,38 @@ pub struct TrainingRunSummary {
     /// Why it failed.
     #[serde(default)]
     pub error_message: Option<String>,
+    /// The project it was filed under.
+    #[serde(default)]
+    pub project_name: Option<String>,
+    /// Its folder: a `ref:` handle to a key, which dies when Studio
+    /// restarts. Send it back as
+    /// [`TrainingStartRequest::resume_from_checkpoint`] at once; keep the
+    /// run id, never the handle.
+    #[serde(default)]
+    pub output_dir: Option<String>,
+    /// Whether it can be resumed: stopped with steps left, or failed, and
+    /// not a decision model.
+    #[serde(default)]
+    pub can_resume: bool,
+    /// Why not, when the reason is where its data came from.
+    #[serde(default)]
+    pub resume_blocked_reason: Option<String>,
+    /// A later run went on from it.
+    #[serde(default)]
+    pub resumed_later: bool,
+    /// Its files are still on disk.
+    #[serde(default)]
+    pub artifacts_available: bool,
+    /// It has a model the preview link can chat with.
+    #[serde(default)]
+    pub has_preview_model: bool,
+    /// The run's name in its preview link, `/p/{preview_ref}`.
+    #[serde(default)]
+    pub preview_ref: Option<String>,
+    /// The preview link's key: a secret that opens the run's preview to
+    /// anyone who holds it. It never prints.
+    #[serde(default)]
+    pub preview_sig: Option<crate::training::PreviewKey>,
 }
 
 /// `GET /api/train/runs`.

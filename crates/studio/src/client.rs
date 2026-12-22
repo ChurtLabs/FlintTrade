@@ -539,6 +539,141 @@ routes! {
     Slots = Get "/slots" => engine;
     /// `POST /tokenize`: text to token ids.
     Tokenize = Post "/tokenize" => chat;
+    // Training and export (the fourth coverage PR): training runs.
+    /// `GET /api/train/offload`: the layers kept in system memory now.
+    TrainOffload = Get "/api/train/offload" => engine;
+    /// `GET /api/train/drafter-capability`: which drafter a model can train.
+    TrainDrafterCapability = Get "/api/train/drafter-capability" => engine;
+    /// `GET /api/train/parallel/capabilities`: the cards and the modes.
+    TrainParallelCapabilities = Get "/api/train/parallel/capabilities" => engine;
+    /// `POST /api/train/parallel/plan`: the layout and memory of a setup,
+    /// without starting it.
+    TrainParallelPlan = Post "/api/train/parallel/plan" => engine;
+    /// `GET /api/train/hardware/visible`: every card Studio can see.
+    TrainHardwareVisible = Get "/api/train/hardware/visible" => engine;
+    /// `POST /api/train/token-preview`: the tokens of a few rows, and which
+    /// are trained.
+    TrainTokenPreview = Post "/api/train/token-preview" => engine;
+    /// `POST /api/train/start-requests/{id}/cancel`: stop a start.
+    TrainStartCancel = Post "/api/train/start-requests/{id}/cancel" => engine;
+    /// `POST /api/train/reset`: forget a finished run's state in memory.
+    TrainReset = Post "/api/train/reset" => engine;
+    /// `GET /api/train/runs/{run_id}`: one run, its settings and metrics.
+    TrainRun = Get "/api/train/runs/{run_id}" => engine;
+    /// `PATCH /api/train/runs/{run_id}`: rename it.
+    TrainRunRename = Patch "/api/train/runs/{run_id}" => engine;
+    /// `DELETE /api/train/runs/{run_id}`: delete it, and its files if asked.
+    TrainRunDelete = Delete "/api/train/runs/{run_id}" => engine;
+    // A run's preview link: opened with the run's own preview key, never
+    // the API key.
+    /// `GET /p/_assets/{path}`: the preview page's logo and fonts.
+    PreviewAsset = Get "/p/_assets/{path}" => none;
+    /// `GET /p/{run}`: the preview page of a run's newest checkpoint.
+    PreviewPage = Get "/p/{run}" => none;
+    /// `POST /p/{run}/v1/chat/completions`: chat with it.
+    PreviewChat = Post "/p/{run}/v1/chat/completions" => none;
+    /// `GET /p/{run}/v1/models`: the one model it serves.
+    PreviewModels = Get "/p/{run}/v1/models" => none;
+    /// `GET /p/{run}/{checkpoint}`: the preview page of one checkpoint.
+    PreviewCheckpointPage = Get "/p/{run}/{checkpoint}" => none;
+    /// `POST /p/{run}/{checkpoint}/v1/chat/completions`: chat with it.
+    PreviewCheckpointChat = Post "/p/{run}/{checkpoint}/v1/chat/completions" => none;
+    /// `GET /p/{run}/{checkpoint}/v1/models`: the one model it serves.
+    PreviewCheckpointModels = Get "/p/{run}/{checkpoint}/v1/models" => none;
+    // Datasets for training.
+    /// `GET /api/hub/datasets/active-downloads`.
+    DatasetActiveDownloads = Get "/api/hub/datasets/active-downloads" => engine;
+    /// `POST /api/hub/datasets/ai-assist-mapping`: a small helper model
+    /// suggests the columns' roles. It loads that model.
+    DatasetAiAssist = Post "/api/hub/datasets/ai-assist-mapping" => engine;
+    /// `DELETE /api/hub/datasets/cached`: delete a downloaded dataset.
+    DatasetCachedDelete = Delete "/api/hub/datasets/cached" => engine;
+    /// `GET /api/hub/datasets/cached`: downloaded Hugging Face datasets.
+    DatasetCached = Get "/api/hub/datasets/cached" => engine;
+    /// `POST /api/hub/datasets/check-format`: its format, columns and ten
+    /// rows.
+    DatasetCheckFormat = Post "/api/hub/datasets/check-format" => engine;
+    /// `POST /api/hub/datasets/download`: start downloading one.
+    DatasetDownload = Post "/api/hub/datasets/download" => engine;
+    /// `GET /api/hub/datasets/download-progress`: its bytes so far.
+    DatasetDownloadProgress = Get "/api/hub/datasets/download-progress" => engine;
+    /// `GET /api/hub/datasets/download-status`: its state.
+    DatasetDownloadStatus = Get "/api/hub/datasets/download-status" => engine;
+    /// `POST /api/hub/datasets/download/cancel`: stop it.
+    DatasetDownloadCancel = Post "/api/hub/datasets/download/cancel" => engine;
+    /// `POST /api/hub/datasets/hub-options`: a Hub dataset's configs and
+    /// splits.
+    DatasetHubOptions = Post "/api/hub/datasets/hub-options" => engine;
+    /// `GET /api/hub/datasets/local`: uploaded and recipe-made datasets.
+    DatasetLocal = Get "/api/hub/datasets/local" => engine;
+    /// `POST /api/hub/datasets/local-options`: a downloaded dataset's
+    /// configs and splits.
+    DatasetLocalOptions = Post "/api/hub/datasets/local-options" => engine;
+    /// `DELETE /api/hub/datasets/local/upload`: delete an uploaded file.
+    DatasetUploadDelete = Delete "/api/hub/datasets/local/upload" => engine;
+    /// `GET /api/hub/datasets/transport-status`: can a half download go on.
+    DatasetTransportStatus = Get "/api/hub/datasets/transport-status" => engine;
+    /// `POST /api/datasets/ai-assist-mapping`: older form.
+    DatasetsAiAssistOld = Post "/api/datasets/ai-assist-mapping" => engine;
+    /// `POST /api/datasets/check-format`: older form.
+    DatasetsCheckFormatOld = Post "/api/datasets/check-format" => engine;
+    /// `GET /api/datasets/download-progress`: older form.
+    DatasetsDownloadProgressOld = Get "/api/datasets/download-progress" => engine;
+    /// `GET /api/datasets/local`: older form, recipe-made datasets only.
+    DatasetsLocalOld = Get "/api/datasets/local" => engine;
+    /// `POST /api/datasets/upload`: older form.
+    DatasetsUploadOld = Post "/api/datasets/upload" => engine;
+    // Export.
+    /// `POST /api/export/cancel`: stop the export, or only the one named.
+    ExportCancel = Post "/api/export/cancel" => engine;
+    /// `POST /api/export/cleanup`: free the export worker's memory.
+    ExportCleanup = Post "/api/export/cleanup" => engine;
+    /// `GET /api/export/decision-info`: a decision model's GGUF options.
+    ExportDecisionInfo = Get "/api/export/decision-info" => engine;
+    /// `POST /api/export/export/base`: save a loaded model that is not
+    /// LoRA.
+    ExportBase = Post "/api/export/export/base" => engine;
+    /// `POST /api/export/export/gguf`: the loaded checkpoint as GGUF.
+    ExportGguf = Post "/api/export/export/gguf" => engine;
+    /// `POST /api/export/export/lora`: only the adapter.
+    ExportLora = Post "/api/export/export/lora" => engine;
+    /// `POST /api/export/export/merged`: a merged whole model.
+    ExportMerged = Post "/api/export/export/merged" => engine;
+    /// `GET /api/export/llm-compressor-probe`: are compressed exports
+    /// ready.
+    ExportCompressorProbe = Get "/api/export/llm-compressor-probe" => engine;
+    /// `POST /api/export/load-checkpoint`: load a checkpoint to export.
+    ExportLoad = Post "/api/export/load-checkpoint" => engine;
+    /// `GET /api/export/logs`: the export log after a cursor.
+    ExportLogs = Get "/api/export/logs" => engine;
+    /// `POST /api/export/logs/stream`: the export log, streamed.
+    ExportLogsStream = Post "/api/export/logs/stream" => engine;
+    /// `GET /api/export/moe-info`: a mixture-of-experts model's experts.
+    ExportMoeInfo = Get "/api/export/moe-info" => engine;
+    /// `POST /api/export/run`: load, make every export asked for, free.
+    ExportRun = Post "/api/export/run" => engine;
+    /// `GET /api/export/status`: the worker and the latest run.
+    ExportStatus = Get "/api/export/status" => engine;
+    // OpenAI's file and fine-tuning forms.
+    /// `GET /v1/files`: uploaded dataset files.
+    Files = Get "/v1/files" => engine;
+    /// `POST /v1/files`: upload one for fine-tuning.
+    FileUpload = Post "/v1/files" => engine;
+    /// `GET /v1/files/{file_id}`: one file's record.
+    File = Get "/v1/files/{file_id}" => engine;
+    /// `GET /v1/fine_tuning/jobs`: jobs, queued ones and every run.
+    FineTuningJobs = Get "/v1/fine_tuning/jobs" => engine;
+    /// `POST /v1/fine_tuning/jobs`: start or queue a job.
+    FineTuningCreate = Post "/v1/fine_tuning/jobs" => engine;
+    /// `GET /v1/fine_tuning/jobs/{job_id}`: one job.
+    FineTuningJob = Get "/v1/fine_tuning/jobs/{job_id}" => engine;
+    /// `POST /v1/fine_tuning/jobs/{job_id}/cancel`: stop it, keeping what
+    /// it learnt.
+    FineTuningCancel = Post "/v1/fine_tuning/jobs/{job_id}/cancel" => engine;
+    /// `GET /v1/fine_tuning/jobs/{job_id}/checkpoints`: its checkpoints.
+    FineTuningCheckpoints = Get "/v1/fine_tuning/jobs/{job_id}/checkpoints" => engine;
+    /// `GET /v1/fine_tuning/jobs/{job_id}/events`: its steps as JSON.
+    FineTuningEvents = Get "/v1/fine_tuning/jobs/{job_id}/events" => engine;
 }
 
 /// A request ready to send. Its `Debug` hides the `Authorization` value.
@@ -617,6 +752,9 @@ pub enum BuildRefused {
     /// A request FlintTrade never sends: Studio's own tools turned on, or a
     /// field the client keeps to itself set by the caller.
     NotSent,
+    /// A training start or export Studio would refuse, with why
+    /// ([`crate::api::TrainingStartRequest::refusal`]).
+    BadTraining(&'static str),
 }
 
 /// Builds requests to the Studio at one address.
@@ -800,6 +938,9 @@ impl Client {
     ) -> Result<Request, BuildRefused> {
         if !is_request_id(&start.start_request_id) {
             return Err(BuildRefused::BadRequestId);
+        }
+        if let Some(why) = start.refusal() {
+            return Err(BuildRefused::BadTraining(why));
         }
         self.post(Route::TrainStart, key, start)
     }
@@ -1614,7 +1755,7 @@ impl Request {
     #[must_use]
     pub fn with_hf_token(mut self, token: &crate::hub::HfToken) -> Self {
         let header = match self.route {
-            Route::ModelsExportSize => "X-HF-Token",
+            Route::ModelsExportSize | Route::ExportMoeInfo => "X-HF-Token",
             Route::HubProxy | Route::HubProxyHead => "X-HF-Authorization",
             _ => HF_TOKEN_HEADER,
         };

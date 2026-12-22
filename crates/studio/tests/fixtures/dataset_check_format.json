@@ -1,0 +1,34 @@
+{
+ "requires_manual_mapping": false,
+ "detected_format": "chatml",
+ "columns": [
+  "messages"
+ ],
+ "is_image": false,
+ "is_audio": false,
+ "multimodal_columns": null,
+ "suggested_mapping": {
+  "messages": "conversation"
+ },
+ "detected_image_column": null,
+ "detected_audio_column": null,
+ "detected_text_column": null,
+ "detected_speaker_column": null,
+ "chat_column": "messages",
+ "preview_samples": [
+  {
+   "messages": [
+    {
+     "role": "user",
+     "content": "Gap up"
+    },
+    {
+     "role": "assistant",
+     "content": "A"
+    }
+   ]
+  }
+ ],
+ "total_rows": 420,
+ "warning": null
+}

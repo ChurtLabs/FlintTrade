@@ -1,0 +1,17 @@
+{
+ "id": "ft-export-20261222-1030",
+ "phase": "success",
+ "steps_done": 2,
+ "steps_total": 2,
+ "outputs": [
+  {
+   "output_path": "journal-notes-gguf",
+   "scan_folder_registered": true
+  },
+  {
+   "output_path": "journal-notes-lora"
+  }
+ ],
+ "error": null,
+ "summary": null
+}

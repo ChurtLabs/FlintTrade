@@ -1,0 +1,33 @@
+{
+ "id": "job_20261222_101500_a1b2c3d4",
+ "status": "stopped",
+ "model_name": "unsloth/Qwen3-0.6B",
+ "project_name": "journal-notes",
+ "dataset_name": "3f2a9c0e7b6d4a1f8e5c2b9a0d7e6f13_notes.jsonl",
+ "display_name": "Journal notes, first pass",
+ "started_at": "2026-12-22T10:15:00Z",
+ "ended_at": "2026-12-22T10:21:40Z",
+ "total_steps": 120,
+ "final_step": 64,
+ "final_loss": 1.412,
+ "output_dir": "ref:5e1d2c3b4a5968778695a4b3c2d1e0f9",
+ "duration_seconds": 400.0,
+ "error_message": null,
+ "loss_sparkline": [
+  2.31,
+  1.98,
+  1.62,
+  1.41
+ ],
+ "gpu_peak_allocated_bytes": 3221225472,
+ "gpu_peak_reserved_bytes": 3758096384,
+ "host_peak_rss_bytes": 5368709120,
+ "host_peak_commit_bytes": null,
+ "can_resume": true,
+ "resume_blocked_reason": null,
+ "resumed_later": false,
+ "artifacts_available": true,
+ "has_preview_model": true,
+ "preview_ref": "job_20261222_101500_a1b2c3d4",
+ "preview_sig": "c41d7e0a9b3f62d58e1a4c7b0f93d2e6a5b8c1d4e7f0a3b6c9d2e5f8a1b4c7d0"
+}

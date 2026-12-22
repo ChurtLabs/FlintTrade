@@ -1,0 +1,19 @@
+{
+ "object": "list",
+ "data": [
+  {
+   "id": "ftckpt_job_20261222_101500_a1b2c3d4_60",
+   "object": "fine_tuning.job.checkpoint",
+   "created_at": 1766398800,
+   "fine_tuned_model_checkpoint": "job_20261222_101500_a1b2c3d4/checkpoint-60",
+   "fine_tuning_job_id": "ftjob_20261222_101500_a1b2c3d4",
+   "metrics": {
+    "step": 60,
+    "train_loss": 1.44,
+    "valid_loss": null
+   },
+   "step_number": 60
+  }
+ ],
+ "has_more": false
+}

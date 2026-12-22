@@ -1,0 +1,18 @@
+{
+ "checkpoint_path": "/home/u/.unsloth/studio/outputs/job_20261222_120000_d1e2c3f4",
+ "decision": {
+  "is_decision": true,
+  "layout": "laya",
+  "adapter_only": false,
+  "eligible": true,
+  "reason": null,
+  "quantizations": [
+   "Q8_0",
+   "F16"
+  ],
+  "default_quantization": "Q8_0",
+  "output_dir": "/home/u/.unsloth/studio/outputs/job_20261222_120000_d1e2c3f4/gguf",
+  "existing_export": null
+ },
+ "diffusion_lm": null
+}

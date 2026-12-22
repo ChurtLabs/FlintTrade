@@ -1,0 +1,6 @@
+{
+ "status": "deleted",
+ "message": "Training run deleted",
+ "artifacts_deleted": false,
+ "artifacts_kept_reason": "shared_output_dir"
+}

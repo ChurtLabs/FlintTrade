@@ -1,0 +1,10 @@
+{
+ "cache_available": true,
+ "splits": [
+  {
+   "dataset": "mlabonne/FineTome-100k",
+   "config": "default",
+   "split": "train"
+  }
+ ]
+}

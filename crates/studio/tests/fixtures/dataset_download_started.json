@@ -1,0 +1,9 @@
+{
+ "repo_id": "mlabonne/FineTome-100k",
+ "state": "running",
+ "accepted": true,
+ "attached": false,
+ "generation": 2,
+ "transport": "http",
+ "cancel_transport": null
+}

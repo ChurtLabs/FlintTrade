@@ -1,0 +1,10 @@
+{
+ "model_name": "unsloth/Qwen3-0.6B",
+ "has_native_mtp": false,
+ "strategy": "eagle3",
+ "supported": true,
+ "reason": null,
+ "vllm": true,
+ "llama_cpp": false,
+ "dspark": false
+}

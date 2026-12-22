@@ -1,0 +1,12 @@
+{
+ "success": false,
+ "suggested_mapping": null,
+ "warning": "The helper model could not be loaded.",
+ "system_prompt": null,
+ "user_template": null,
+ "assistant_template": null,
+ "label_mapping": null,
+ "dataset_type": null,
+ "is_conversational": null,
+ "user_notification": null
+}

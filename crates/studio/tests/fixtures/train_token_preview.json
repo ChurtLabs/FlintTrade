@@ -1,0 +1,67 @@
+{
+ "samples": [
+  {
+   "tokens": [
+    [
+     151644,
+     "<|im_start|>",
+     false
+    ],
+    [
+     872,
+     "user",
+     false
+    ],
+    [
+     13,
+     "\n",
+     false
+    ],
+    [
+     9707,
+     "Gap up",
+     false
+    ],
+    [
+     151645,
+     "<|im_end|>",
+     false
+    ],
+    [
+     151644,
+     "<|im_start|>",
+     false
+    ],
+    [
+     77091,
+     "assistant",
+     false
+    ],
+    [
+     32,
+     "A",
+     true
+    ]
+   ],
+   "input_ids": [
+    151644,
+    872,
+    13,
+    9707,
+    151645,
+    151644,
+    77091,
+    32
+   ],
+   "num_tokens": 8,
+   "num_trained": 1,
+   "num_hidden": 0,
+   "text": "<|im_start|>user\nGap up<|im_end|>",
+   "truncated_from": null
+  }
+ ],
+ "masking": "assistant_only",
+ "final_format": "chatml",
+ "alpaca_serialization": null,
+ "add_special_tokens": false
+}

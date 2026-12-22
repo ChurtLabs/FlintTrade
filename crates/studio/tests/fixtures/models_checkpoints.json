@@ -1,0 +1,31 @@
+{
+ "outputs_dir": "/home/u/.unsloth/studio/outputs",
+ "models": [
+  {
+   "name": "job_20261222_101500_a1b2c3d4",
+   "checkpoints": [
+    {
+     "display_name": "job_20261222_101500_a1b2c3d4",
+     "path": "/home/u/.unsloth/studio/outputs/job_20261222_101500_a1b2c3d4",
+     "loss": 1.41
+    },
+    {
+     "display_name": "checkpoint-60",
+     "path": "/home/u/.unsloth/studio/outputs/job_20261222_101500_a1b2c3d4/checkpoint-60",
+     "loss": 1.44
+    }
+   ],
+   "base_model": "unsloth/Qwen3-0.6B",
+   "peft_type": "LORA",
+   "lora_rank": 16,
+   "adapter_params": 10092544,
+   "adapter_bytes": 40370176,
+   "is_quantized": true,
+   "adapter_features": {
+    "dora": false
+   },
+   "gguf_base": null,
+   "qat_scheme": null
+  }
+ ]
+}

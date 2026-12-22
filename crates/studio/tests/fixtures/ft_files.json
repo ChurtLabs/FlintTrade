@@ -1,0 +1,16 @@
+{
+ "object": "list",
+ "data": [
+  {
+   "id": "file-3f2a9c0e7b6d4a1f8e5c2b9a0d7e6f13",
+   "object": "file",
+   "bytes": 48213,
+   "created_at": 1766398500,
+   "filename": "notes.jsonl",
+   "purpose": "fine-tune",
+   "status": "processed",
+   "status_details": null
+  }
+ ],
+ "has_more": false
+}
