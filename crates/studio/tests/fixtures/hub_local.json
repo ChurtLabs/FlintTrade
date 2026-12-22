@@ -1,0 +1,72 @@
+{
+  "models_dir": "",
+  "hf_cache_dir": "",
+  "lmstudio_dirs": [],
+  "ollama_dirs": [],
+  "hermes_dirs": [],
+  "models": [
+    {
+      "is_strata_ple": false,
+      "id": "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+      "inventory_id": "hf_cache:unsloth/Qwen3-4B-Instruct-2507-GGUF",
+      "load_id": "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+      "display_name": "Qwen3-4B-Instruct-2507-GGUF",
+      "path": "",
+      "size_bytes": 2497281120,
+      "model_format": "gguf",
+      "artifact_kind": "gguf_repo",
+      "runtime": "llama_cpp",
+      "format_variant": null,
+      "capabilities": {
+        "can_train": false,
+        "train_block_reason": "GGUF models cannot be trained",
+        "can_chat": true,
+        "can_delete": true,
+        "can_download": true,
+        "requires_variant": true,
+        "supports_lora": false,
+        "supports_vision": false
+      },
+      "source": "hf_cache",
+      "model_id": "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+      "active_cache": true,
+      "task": "text-generation",
+      "audio_type": null,
+      "audio_workflows": null,
+      "base_model": null,
+      "base_model_source": null,
+      "adapter_type": null,
+      "training_method": null,
+      "updated_at": 1766380000.0,
+      "partial": false,
+      "partial_transport": null,
+      "partial_resumable": false,
+      "companion_prefetch": false
+    },
+    {
+      "is_strata_ple": false,
+      "id": "ref:3f1c2a9b8e7d6c5b4a39281706f5e4d3",
+      "inventory_id": "unsloth:ref:3f1c2a9b8e7d6c5b4a39281706f5e4d3",
+      "load_id": "ref:3f1c2a9b8e7d6c5b4a39281706f5e4d3",
+      "display_name": "laya-ft journal notes",
+      "path": "",
+      "size_bytes": 846000000,
+      "model_format": "safetensors",
+      "artifact_kind": "lora",
+      "runtime": "transformers",
+      "capabilities": {
+        "can_train": true,
+        "can_chat": true,
+        "can_delete": false,
+        "can_download": false,
+        "requires_variant": false,
+        "supports_lora": true,
+        "supports_vision": false
+      },
+      "source": "unsloth",
+      "model_id": null,
+      "task": "text-generation",
+      "partial": false
+    }
+  ]
+}

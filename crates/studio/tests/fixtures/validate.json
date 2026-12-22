@@ -1,0 +1,23 @@
+{
+  "valid": true,
+  "message": "Model is valid",
+  "identifier": "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+  "resident": false,
+  "display_name": "Qwen3-4B-Instruct-2507-GGUF",
+  "is_gguf": true,
+  "is_diffusion": false,
+  "diffusion_unknown": false,
+  "is_lora": false,
+  "is_vision": false,
+  "requires_trust_remote_code": false,
+  "custom_code_fallback": null,
+  "requires_security_review": false,
+  "context_length": 262144,
+  "layer_count": 36,
+  "moe_layer_count": null,
+  "chat_template": null,
+  "requires_transformers_upgrade": false,
+  "transformers_upgrade": null,
+  "mlx_loads_base_model": null,
+  "managed_engine_offer": null
+}

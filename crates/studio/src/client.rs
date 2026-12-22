@@ -47,6 +47,8 @@ pub enum Method {
     Patch,
     /// DELETE.
     Delete,
+    /// HEAD: the headers of a GET, without its body.
+    Head,
 }
 
 impl Method {
@@ -59,304 +61,484 @@ impl Method {
             Self::Put => "PUT",
             Self::Patch => "PATCH",
             Self::Delete => "DELETE",
+            Self::Head => "HEAD",
         }
     }
 }
 
-/// A Studio route FlintTrade uses.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Route {
+/// The key role each route needs, as written in the route table.
+macro_rules! needs {
+    (none) => {
+        None
+    };
+    (chat) => {
+        Some(Access::Inference)
+    };
+    (engine) => {
+        Some(Access::Full)
+    };
+}
+
+/// The route table: each route's name, method, path and the key role
+/// FlintTrade uses for it. `{name}` in a path is put in by the client.
+macro_rules! routes {
+    ($($(#[$doc:meta])* $name:ident = $method:ident $path:literal => $needs:ident;)*) => {
+        /// A Studio route FlintTrade uses.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub enum Route {
+            $($(#[$doc])* $name,)*
+        }
+
+        impl Route {
+            /// Every route, in the table's order: the docs' routes first,
+            /// then each coverage PR's.
+            pub const ALL: &'static [Self] = &[$(Self::$name,)*];
+
+            /// The route's method.
+            #[must_use]
+            pub const fn method(self) -> Method {
+                match self {
+                    $(Self::$name => Method::$method,)*
+                }
+            }
+
+            /// The route's path, with `{name}` where the client puts a value.
+            #[must_use]
+            pub const fn path(self) -> &'static str {
+                match self {
+                    $(Self::$name => $path,)*
+                }
+            }
+
+            /// The key role FlintTrade uses for the route; `None` when it
+            /// takes no key (liveness, the sign-in status, and the few
+            /// routes Studio serves to anyone).
+            #[must_use]
+            pub const fn needs(self) -> Option<Access> {
+                match self {
+                    $(Self::$name => needs!($needs),)*
+                }
+            }
+        }
+    };
+}
+
+routes! {
     /// `GET /api/liveness`: is Studio up. Needs no key.
-    Liveness,
+    Liveness = Get "/api/liveness" => none;
     /// `GET /api/health`: is it ready, and can it train.
-    Health,
+    Health = Get "/api/health" => chat;
     /// `GET /v1/models`: the models on this computer.
-    Models,
+    Models = Get "/v1/models" => chat;
     /// `POST /v1/chat/completions`: chat, whole or streamed.
-    ChatCompletions,
+    ChatCompletions = Post "/v1/chat/completions" => chat;
     /// `GET /api/inference/status`: which models are loaded.
-    InferenceStatus,
+    InferenceStatus = Get "/api/inference/status" => chat;
     /// `POST /api/inference/load`: load a model.
-    Load,
+    Load = Post "/api/inference/load" => engine;
     /// `POST /api/inference/unload`: unload a model.
-    Unload,
+    Unload = Post "/api/inference/unload" => engine;
     /// `POST /api/train/start`: start a training run.
-    TrainStart,
+    TrainStart = Post "/api/train/start" => engine;
     /// `GET /api/train/status`: the current run.
-    TrainStatus,
+    TrainStatus = Get "/api/train/status" => engine;
     /// `POST /api/train/stop`: stop the current run.
-    TrainStop,
+    TrainStop = Post "/api/train/stop" => engine;
     /// `GET /api/train/start-requests/{id}`: what became of a start.
-    TrainStartRequest,
+    TrainStartRequest = Get "/api/train/start-requests/{id}" => engine;
     /// `POST /api/train/start-requests/{id}/acknowledge`: tell Studio the
     /// outcome was seen, so it may forget it.
-    TrainStartAcknowledge,
+    TrainStartAcknowledge = Post "/api/train/start-requests/{id}/acknowledge" => engine;
     /// `GET /api/train/metrics`: the run's loss history.
-    TrainMetrics,
+    TrainMetrics = Get "/api/train/metrics" => engine;
     /// `POST /api/train/progress`: the run's progress, streamed.
-    TrainProgress,
+    TrainProgress = Post "/api/train/progress" => engine;
     /// `GET /api/train/hardware`: a live reading of the GPUs.
-    TrainHardware,
+    TrainHardware = Get "/api/train/hardware" => engine;
     /// `GET /api/train/runs`: past runs.
-    TrainRuns,
+    TrainRuns = Get "/api/train/runs" => engine;
     /// `POST /api/hub/datasets/upload`: hand Studio a dataset file.
-    DatasetUpload,
+    DatasetUpload = Post "/api/hub/datasets/upload" => engine;
     /// `GET /api/auth/account`: whose key this is. A key Studio made
     /// inference-only gets 403 here.
-    Account,
+    Account = Get "/api/auth/account" => chat;
     /// `POST /api/auth/api-keys`: make a key, here the inference-only key
     /// for the order path.
-    KeyCreate,
+    KeyCreate = Post "/api/auth/api-keys" => engine;
     /// `GET /api/settings/systemone`: the Decision API's settings, its
     /// models and what is loaded.
-    DecisionSettings,
+    DecisionSettings = Get "/api/settings/systemone" => engine;
     /// `PUT /api/settings/systemone`: turn the Decision API on or off and
     /// choose the decision model, its device and runtime. Any write unloads
     /// the model.
-    DecisionSettingsUpdate,
+    DecisionSettingsUpdate = Put "/api/settings/systemone" => engine;
     /// `POST /api/settings/systemone/validate`: check settings without
     /// saving or unloading anything.
-    DecisionValidate,
+    DecisionValidate = Post "/api/settings/systemone/validate" => engine;
     /// `GET /api/settings/systemone/resolve`: what a model would download.
-    DecisionResolve,
+    DecisionResolve = Get "/api/settings/systemone/resolve" => engine;
     /// `GET /api/settings/systemone/connections`: decision models on saved
     /// remote connections.
-    DecisionConnections,
+    DecisionConnections = Get "/api/settings/systemone/connections" => engine;
     /// `POST /api/settings/systemone/unload`: unload the decision model.
-    DecisionUnload,
+    DecisionUnload = Post "/api/settings/systemone/unload" => engine;
     /// `POST /v1/systemone`: the Decision API itself.
-    Decide,
+    Decide = Post "/v1/systemone" => chat;
     /// `GET /api/auth/status`: whether Studio is set up and how it signs
     /// in. Needs no key.
-    AuthStatus,
+    AuthStatus = Get "/api/auth/status" => none;
     /// `GET /api/auth/api-keys`: the account's keys, never their text.
-    KeyList,
+    KeyList = Get "/api/auth/api-keys" => engine;
     /// `PATCH /api/auth/api-keys/{id}`: rename a key or narrow it.
-    KeyUpdate,
+    KeyUpdate = Patch "/api/auth/api-keys/{id}" => engine;
     /// `DELETE /api/auth/api-keys/{id}`: revoke a key at once.
-    KeyRevoke,
+    KeyRevoke = Delete "/api/auth/api-keys/{id}" => engine;
     /// `POST /api/auth/model-access`: which models this account may use.
-    ModelAccess,
+    ModelAccess = Post "/api/auth/model-access" => engine;
     /// `GET /version`: Studio's release. The order key reaches it, so it is
     /// that key's check.
-    Version,
+    Version = Get "/version" => chat;
     /// `GET /v1/unsloth/capabilities`: the handshake's version, Studio's
     /// release and whether its server tools are on.
-    Capabilities,
+    Capabilities = Get "/v1/unsloth/capabilities" => engine;
     /// `GET /api/system`: the computer, and the full key's check.
-    System,
+    System = Get "/api/system" => engine;
     /// `GET /api/system/disk`: free space where downloads land.
-    SystemDisk,
+    SystemDisk = Get "/api/system/disk" => engine;
     /// `GET /api/system/gpu-visibility`: the cards Studio can use.
-    GpuVisibility,
+    GpuVisibility = Get "/api/system/gpu-visibility" => engine;
     /// `GET /api/system/hardware`: the main card and software versions.
-    SystemHardware,
+    SystemHardware = Get "/api/system/hardware" => engine;
     /// `GET /api/system/live`: processor rates since the last reading.
-    SystemLive,
+    SystemLive = Get "/api/system/live" => engine;
     /// `GET /api/studio/update-status`: whether a newer Studio exists.
-    UpdateStatus,
+    UpdateStatus = Get "/api/studio/update-status" => engine;
     /// `GET /api/studio/install-source`: how Studio was installed.
-    InstallSource,
+    InstallSource = Get "/api/studio/install-source" => engine;
     /// `GET /api/studio/release-notes`: the newest release's notes.
-    ReleaseNotes,
+    ReleaseNotes = Get "/api/studio/release-notes" => engine;
     /// `GET /api/studio/download-transport-capabilities`: which download
     /// methods work.
-    TransportCapabilities,
-}
-
-impl Route {
-    /// Every route, in the order the docs list them.
-    pub const ALL: [Self; 42] = [
-        Self::Liveness,
-        Self::Health,
-        Self::Models,
-        Self::ChatCompletions,
-        Self::InferenceStatus,
-        Self::Load,
-        Self::Unload,
-        Self::TrainStart,
-        Self::TrainStatus,
-        Self::TrainStop,
-        Self::TrainStartRequest,
-        Self::TrainStartAcknowledge,
-        Self::TrainMetrics,
-        Self::TrainProgress,
-        Self::TrainHardware,
-        Self::TrainRuns,
-        Self::DatasetUpload,
-        Self::Account,
-        Self::KeyCreate,
-        Self::DecisionSettings,
-        Self::DecisionSettingsUpdate,
-        Self::DecisionValidate,
-        Self::DecisionResolve,
-        Self::DecisionConnections,
-        Self::DecisionUnload,
-        Self::Decide,
-        Self::AuthStatus,
-        Self::KeyList,
-        Self::KeyUpdate,
-        Self::KeyRevoke,
-        Self::ModelAccess,
-        Self::Version,
-        Self::Capabilities,
-        Self::System,
-        Self::SystemDisk,
-        Self::GpuVisibility,
-        Self::SystemHardware,
-        Self::SystemLive,
-        Self::UpdateStatus,
-        Self::InstallSource,
-        Self::ReleaseNotes,
-        Self::TransportCapabilities,
-    ];
-
-    /// The route's method.
-    #[must_use]
-    pub const fn method(self) -> Method {
-        match self {
-            Self::Liveness
-            | Self::Health
-            | Self::Models
-            | Self::InferenceStatus
-            | Self::TrainStatus
-            | Self::TrainStartRequest
-            | Self::TrainMetrics
-            | Self::TrainHardware
-            | Self::TrainRuns
-            | Self::Account
-            | Self::DecisionSettings
-            | Self::DecisionResolve
-            | Self::DecisionConnections
-            | Self::AuthStatus
-            | Self::KeyList
-            | Self::Version
-            | Self::Capabilities
-            | Self::System
-            | Self::SystemDisk
-            | Self::GpuVisibility
-            | Self::SystemHardware
-            | Self::SystemLive
-            | Self::UpdateStatus
-            | Self::InstallSource
-            | Self::ReleaseNotes
-            | Self::TransportCapabilities => Method::Get,
-            Self::ChatCompletions
-            | Self::Load
-            | Self::Unload
-            | Self::TrainStart
-            | Self::TrainStop
-            | Self::TrainStartAcknowledge
-            | Self::TrainProgress
-            | Self::DatasetUpload
-            | Self::KeyCreate
-            | Self::DecisionValidate
-            | Self::DecisionUnload
-            | Self::Decide
-            | Self::ModelAccess => Method::Post,
-            Self::DecisionSettingsUpdate => Method::Put,
-            Self::KeyUpdate => Method::Patch,
-            Self::KeyRevoke => Method::Delete,
-        }
-    }
-
-    /// The route's path.
-    #[must_use]
-    pub const fn path(self) -> &'static str {
-        match self {
-            Self::Liveness => "/api/liveness",
-            Self::Health => "/api/health",
-            Self::Models => "/v1/models",
-            Self::ChatCompletions => "/v1/chat/completions",
-            Self::InferenceStatus => "/api/inference/status",
-            Self::Load => "/api/inference/load",
-            Self::Unload => "/api/inference/unload",
-            Self::TrainStart => "/api/train/start",
-            Self::TrainStatus => "/api/train/status",
-            Self::TrainStop => "/api/train/stop",
-            // `{id}` is the start request id, put in by the client.
-            Self::TrainStartRequest => "/api/train/start-requests/{id}",
-            Self::TrainStartAcknowledge => "/api/train/start-requests/{id}/acknowledge",
-            Self::TrainMetrics => "/api/train/metrics",
-            Self::TrainProgress => "/api/train/progress",
-            Self::TrainHardware => "/api/train/hardware",
-            Self::TrainRuns => "/api/train/runs",
-            Self::DatasetUpload => "/api/hub/datasets/upload",
-            Self::Account => "/api/auth/account",
-            Self::KeyCreate => "/api/auth/api-keys",
-            Self::DecisionSettings | Self::DecisionSettingsUpdate => "/api/settings/systemone",
-            Self::DecisionValidate => "/api/settings/systemone/validate",
-            Self::DecisionResolve => "/api/settings/systemone/resolve",
-            Self::DecisionConnections => "/api/settings/systemone/connections",
-            Self::DecisionUnload => "/api/settings/systemone/unload",
-            Self::Decide => "/v1/systemone",
-            Self::AuthStatus => "/api/auth/status",
-            Self::KeyList => "/api/auth/api-keys",
-            // `{id}` is the key's id, put in by the client.
-            Self::KeyUpdate | Self::KeyRevoke => "/api/auth/api-keys/{id}",
-            Self::ModelAccess => "/api/auth/model-access",
-            Self::Version => "/version",
-            Self::Capabilities => "/v1/unsloth/capabilities",
-            Self::System => "/api/system",
-            Self::SystemDisk => "/api/system/disk",
-            Self::GpuVisibility => "/api/system/gpu-visibility",
-            Self::SystemHardware => "/api/system/hardware",
-            Self::SystemLive => "/api/system/live",
-            Self::UpdateStatus => "/api/studio/update-status",
-            Self::InstallSource => "/api/studio/install-source",
-            Self::ReleaseNotes => "/api/studio/release-notes",
-            Self::TransportCapabilities => "/api/studio/download-transport-capabilities",
-        }
-    }
-
-    /// The key role FlintTrade uses for the route; `None` when it takes no
-    /// key (liveness and the sign-in status).
-    #[must_use]
-    pub const fn needs(self) -> Option<Access> {
-        match self {
-            Self::Liveness | Self::AuthStatus => None,
-            Self::Health
-            | Self::Models
-            | Self::ChatCompletions
-            | Self::InferenceStatus
-            | Self::Account
-            | Self::Decide
-            | Self::Version => Some(Access::Inference),
-            Self::Load
-            | Self::Unload
-            | Self::TrainStart
-            | Self::TrainStatus
-            | Self::TrainStop
-            | Self::TrainStartRequest
-            | Self::TrainStartAcknowledge
-            | Self::TrainMetrics
-            | Self::TrainProgress
-            | Self::TrainHardware
-            | Self::TrainRuns
-            | Self::DatasetUpload
-            | Self::KeyCreate
-            | Self::DecisionSettings
-            | Self::DecisionSettingsUpdate
-            | Self::DecisionValidate
-            | Self::DecisionResolve
-            | Self::DecisionConnections
-            | Self::DecisionUnload
-            | Self::KeyList
-            | Self::KeyUpdate
-            | Self::KeyRevoke
-            | Self::ModelAccess
-            | Self::Capabilities
-            | Self::System
-            | Self::SystemDisk
-            | Self::GpuVisibility
-            | Self::SystemHardware
-            | Self::SystemLive
-            | Self::UpdateStatus
-            | Self::InstallSource
-            | Self::ReleaseNotes
-            | Self::TransportCapabilities => Some(Access::Full),
-        }
-    }
+    TransportCapabilities = Get "/api/studio/download-transport-capabilities" => engine;
+    // Models and chat (the third coverage PR): engines.
+    /// `GET /api/engines`: the optional serving engines, installed or not.
+    Engines = Get "/api/engines" => engine;
+    /// `POST /api/engines/{engine}/install`: install, repair or update one.
+    EngineInstall = Post "/api/engines/{engine}/install" => engine;
+    /// `POST /api/engines/{engine}/cancel`: stop an install.
+    EngineCancel = Post "/api/engines/{engine}/cancel" => engine;
+    /// `DELETE /api/engines/{engine}`: uninstall one.
+    EngineRemove = Delete "/api/engines/{engine}" => engine;
+    /// `POST /api/engines/{engine}/rollback`: go back to the previous install.
+    EngineRollback = Post "/api/engines/{engine}/rollback" => engine;
+    /// `DELETE /api/engines/wsl/environment`: Windows only, delete Unsloth's
+    /// own Linux system and every engine in it.
+    WslRemove = Delete "/api/engines/wsl/environment" => engine;
+    /// `GET /api/llama/update-status`: whether a newer llama.cpp exists.
+    LlamaUpdateStatus = Get "/api/llama/update-status" => engine;
+    /// `POST /api/llama/update`: update llama.cpp; unloads the chat model.
+    LlamaUpdate = Post "/api/llama/update" => engine;
+    /// `GET /api/llama/update-changelog`: what changed between the two.
+    LlamaChangelog = Get "/api/llama/update-changelog" => engine;
+    /// `GET /api/llama/backend`: llama.cpp's GPU backend and the others.
+    LlamaBackend = Get "/api/llama/backend" => engine;
+    /// `POST /api/llama/backend`: switch it; unloads the chat model.
+    LlamaBackendSwitch = Post "/api/llama/backend" => engine;
+    // The model hub: downloads and the models on Studio's computer.
+    /// `GET /api/hub/active-downloads`: downloads running now.
+    HubActiveDownloads = Get "/api/hub/active-downloads" => engine;
+    /// `GET /api/hub/cached-gguf`: downloaded GGUF models.
+    HubCachedGguf = Get "/api/hub/cached-gguf" => engine;
+    /// `GET /api/hub/cached-models`: downloaded models that are not GGUF.
+    HubCachedModels = Get "/api/hub/cached-models" => engine;
+    /// `GET /api/hub/checkpoint-update`: newer weights online.
+    HubCheckpointUpdate = Get "/api/hub/checkpoint-update" => engine;
+    /// `DELETE /api/hub/delete-cached`: delete a download or one quant.
+    HubDeleteCached = Delete "/api/hub/delete-cached" => engine;
+    /// `POST /api/hub/delete-impact`: what a delete would free or break.
+    HubDeleteImpact = Post "/api/hub/delete-impact" => engine;
+    /// `POST /api/hub/download`: start or join a download.
+    HubDownload = Post "/api/hub/download" => engine;
+    /// `GET /api/hub/download-progress`: a whole model's bytes so far.
+    HubDownloadProgress = Get "/api/hub/download-progress" => engine;
+    /// `GET /api/hub/download-status`: a download's state.
+    HubDownloadStatus = Get "/api/hub/download-status" => engine;
+    /// `POST /api/hub/download/cancel`: stop a download.
+    HubDownloadCancel = Post "/api/hub/download/cancel" => engine;
+    /// `DELETE /api/hub/engram-table`: delete one Engram lookup table.
+    HubEngramDelete = Delete "/api/hub/engram-table" => engine;
+    /// `GET /api/hub/gguf-download-progress`: one quant's bytes so far.
+    HubGgufProgress = Get "/api/hub/gguf-download-progress" => engine;
+    /// `GET /api/hub/gguf-variants`: a GGUF repo's quants.
+    HubGgufVariants = Get "/api/hub/gguf-variants" => engine;
+    /// `GET /api/hub/hidden-models`: what Studio hides from its lists.
+    HubHiddenModels = Get "/api/hub/hidden-models" => engine;
+    /// `GET /api/hub/local`: every model on Studio's computer.
+    HubLocal = Get "/api/hub/local" => engine;
+    /// `DELETE /api/hub/local/delete`: delete a model outside the cache.
+    HubLocalDelete = Delete "/api/hub/local/delete" => engine;
+    /// `POST /api/hub/local/reveal`: show a model in the file manager of
+    /// Studio's computer.
+    HubLocalReveal = Post "/api/hub/local/reveal" => engine;
+    /// `GET /api/hub/models-folder`: where downloads go.
+    HubModelsFolder = Get "/api/hub/models-folder" => engine;
+    /// `GET /api/hub/orphan-companions`: shared parts no model needs.
+    HubOrphans = Get "/api/hub/orphan-companions" => engine;
+    /// `GET /api/hub/proxy/{path}`: a read through Studio's own Hugging
+    /// Face mirror.
+    HubProxy = Get "/api/hub/proxy/{path}" => engine;
+    /// `HEAD /api/hub/proxy/{path}`: the same, headers only.
+    HubProxyHead = Head "/api/hub/proxy/{path}" => engine;
+    /// `GET /api/hub/scan-folders`: extra folders Studio looks in.
+    HubScanFolders = Get "/api/hub/scan-folders" => engine;
+    /// `POST /api/hub/scan-folders`: add one.
+    HubScanFolderAdd = Post "/api/hub/scan-folders" => engine;
+    /// `DELETE /api/hub/scan-folders/{folder_id}`: stop looking in one.
+    HubScanFolderRemove = Delete "/api/hub/scan-folders/{folder_id}" => engine;
+    /// `GET /api/hub/sdxl-checkpoint`: whether a file is an SDXL model.
+    HubSdxlCheckpoint = Get "/api/hub/sdxl-checkpoint" => engine;
+    /// `POST /api/hub/token/validate`: check a Hugging Face token.
+    HubTokenValidate = Post "/api/hub/token/validate" => engine;
+    /// `GET /api/hub/transport-status`: whether a half download can resume.
+    HubTransportStatus = Get "/api/hub/transport-status" => engine;
+    /// `GET /api/hub/unsloth-models`: models trained or exported in Studio.
+    HubUnslothModels = Get "/api/hub/unsloth-models" => engine;
+    // ModelScope, through Studio.
+    /// `GET /api/hub/modelscope/`: can Studio reach ModelScope. No key.
+    ModelScopePing = Get "/api/hub/modelscope/" => none;
+    /// `HEAD /api/hub/modelscope/`: the same, headers only. No key.
+    ModelScopePingHead = Head "/api/hub/modelscope/" => none;
+    /// `GET /api/hub/modelscope/api/{kinds}`: search models or datasets.
+    ModelScopeSearch = Get "/api/hub/modelscope/api/{kinds}" => engine;
+    /// `GET /api/hub/modelscope/api/{kinds}/{owner}/{name}`: one repo.
+    ModelScopeRepo = Get "/api/hub/modelscope/api/{kinds}/{owner}/{name}" => engine;
+    /// `GET .../auth-check`: whether the repo exists.
+    ModelScopeAuthCheck = Get "/api/hub/modelscope/api/{kinds}/{owner}/{name}/auth-check" => engine;
+    /// `POST .../paths-info/{revision}`: size and hash of named files.
+    ModelScopePathsInfo = Post "/api/hub/modelscope/api/{kinds}/{owner}/{name}/paths-info/{revision}" => engine;
+    /// `GET .../revision/{revision}`: the repo at one revision.
+    ModelScopeRevision = Get "/api/hub/modelscope/api/{kinds}/{owner}/{name}/revision/{revision}" => engine;
+    /// `GET .../tree/{revision}`: the files at the top.
+    ModelScopeTree = Get "/api/hub/modelscope/api/{kinds}/{owner}/{name}/tree/{revision}" => engine;
+    /// `GET .../tree/{revision}/{path}`: the files in one folder.
+    ModelScopeTreePath = Get "/api/hub/modelscope/api/{kinds}/{owner}/{name}/tree/{revision}/{path}" => engine;
+    /// `GET /api/hub/modelscope/datasets/{owner}/{name}`: a redirect to the
+    /// dataset's page. No key.
+    ModelScopeDatasetPage = Get "/api/hub/modelscope/datasets/{owner}/{name}" => none;
+    /// `GET .../datasets/{owner}/{name}/resolve/{revision}/{path}`: a
+    /// dataset file, or a redirect to it. No key.
+    ModelScopeDatasetFile = Get "/api/hub/modelscope/datasets/{owner}/{name}/resolve/{revision}/{path}" => none;
+    /// `HEAD` of the same. No key.
+    ModelScopeDatasetFileHead = Head "/api/hub/modelscope/datasets/{owner}/{name}/resolve/{revision}/{path}" => none;
+    /// `GET /api/hub/modelscope/{owner}/{name}`: a redirect to the model's
+    /// page. No key.
+    ModelScopeModelPage = Get "/api/hub/modelscope/{owner}/{name}" => none;
+    /// `GET .../{owner}/{name}/resolve/{revision}/{path}`: a model file, or
+    /// a redirect to it. No key.
+    ModelScopeModelFile = Get "/api/hub/modelscope/{owner}/{name}/resolve/{revision}/{path}" => none;
+    /// `HEAD` of the same. No key.
+    ModelScopeModelFileHead = Head "/api/hub/modelscope/{owner}/{name}/resolve/{revision}/{path}" => none;
+    // The older model routes, and chat templates.
+    /// `GET /api/models/browse-folders`: sub-folders, for a folder picker.
+    ModelsBrowseFolders = Get "/api/models/browse-folders" => engine;
+    /// `GET /api/models/cached-gguf`: downloaded GGUF models, older form.
+    ModelsCachedGguf = Get "/api/models/cached-gguf" => engine;
+    /// `GET /api/models/cached-model-path`: a download's real folder.
+    ModelsCachedPath = Get "/api/models/cached-model-path" => engine;
+    /// `GET /api/models/cached-models`: other downloads, older form.
+    ModelsCachedModels = Get "/api/models/cached-models" => engine;
+    /// `GET /api/models/check-embedding/{model}`: is it an embedder.
+    ModelsCheckEmbedding = Get "/api/models/check-embedding/{model}" => engine;
+    /// `GET /api/models/check-vision/{model}`: can it read images.
+    ModelsCheckVision = Get "/api/models/check-vision/{model}" => engine;
+    /// `GET /api/models/checkpoints`: training runs and their checkpoints.
+    ModelsCheckpoints = Get "/api/models/checkpoints" => engine;
+    /// `GET /api/models/config/{model}`: a model's type and context.
+    ModelsConfig = Get "/api/models/config/{model}" => engine;
+    /// `DELETE /api/models/delete-cached`: delete a download, older form.
+    ModelsDeleteCached = Delete "/api/models/delete-cached" => engine;
+    /// `DELETE /api/models/delete-finetuned`: delete a trained model.
+    ModelsDeleteFinetuned = Delete "/api/models/delete-finetuned" => engine;
+    /// `POST /api/models/discard-remote-code`: drop a repo fetched only to
+    /// scan its code.
+    ModelsDiscardRemoteCode = Post "/api/models/discard-remote-code" => engine;
+    /// `GET /api/models/download-progress`: older form.
+    ModelsDownloadProgress = Get "/api/models/download-progress" => engine;
+    /// `GET /api/models/export-size`: a model's 16-bit size.
+    ModelsExportSize = Get "/api/models/export-size" => engine;
+    /// `GET /api/models/gguf-download-progress`: older form.
+    ModelsGgufProgress = Get "/api/models/gguf-download-progress" => engine;
+    /// `GET /api/models/gguf-variants`: older form, with the context length.
+    ModelsGgufVariants = Get "/api/models/gguf-variants" => engine;
+    /// `GET /api/models/kv-cache-estimate`: the memory a GGUF needs at a
+    /// context length: the fit check.
+    ModelsKvCacheEstimate = Get "/api/models/kv-cache-estimate" => engine;
+    /// `GET /api/models/list`: suggested and loaded models.
+    ModelsList = Get "/api/models/list" => engine;
+    /// `GET /api/models/local`: models on the computer, older form.
+    ModelsLocal = Get "/api/models/local" => engine;
+    /// `GET /api/models/loras`: trained adapters and exports.
+    ModelsLoras = Get "/api/models/loras" => engine;
+    /// `GET /api/models/loras/{lora}/base-model`: an adapter's base model.
+    ModelsLoraBase = Get "/api/models/loras/{lora}/base-model" => engine;
+    /// `GET /api/models/recommended-folders`: folders that hold models.
+    ModelsRecommendedFolders = Get "/api/models/recommended-folders" => engine;
+    /// `POST /api/models/remote-code-scan`: scan a model's own code.
+    ModelsRemoteCodeScan = Post "/api/models/remote-code-scan" => engine;
+    /// `POST /api/models/reveal-cached-model`: show a download in the file
+    /// manager of Studio's computer.
+    ModelsRevealCached = Post "/api/models/reveal-cached-model" => engine;
+    /// `GET /api/models/scan-folders`: older form.
+    ModelsScanFolders = Get "/api/models/scan-folders" => engine;
+    /// `POST /api/models/scan-folders`: older form.
+    ModelsScanFolderAdd = Post "/api/models/scan-folders" => engine;
+    /// `DELETE /api/models/scan-folders/{folder_id}`: older form.
+    ModelsScanFolderRemove = Delete "/api/models/scan-folders/{folder_id}" => engine;
+    /// `GET /api/picker/chat-template/{model}`: a model's chat template.
+    ChatTemplate = Get "/api/picker/chat-template/{model}" => engine;
+    /// `POST /api/picker/validate-chat-template`: check a template.
+    ChatTemplateValidate = Post "/api/picker/validate-chat-template" => engine;
+    // Inference: the text routes, the model in memory and Studio's tools.
+    /// `GET /api/inference/active-generations`: chats still writing.
+    ActiveGenerations = Get "/api/inference/active-generations" => chat;
+    /// `POST /api/inference/ane-prefill-availability`: Macs only.
+    AnePrefill = Post "/api/inference/ane-prefill-availability" => engine;
+    /// `GET /api/inference/artifact-preview-frame`: the empty page Studio's
+    /// window draws chat HTML in. No key.
+    ArtifactFrame = Get "/api/inference/artifact-preview-frame" => none;
+    /// `POST /api/inference/artifact-preview-page`: store chat HTML for a
+    /// short while.
+    ArtifactPageCreate = Post "/api/inference/artifact-preview-page" => engine;
+    /// `GET /api/inference/artifact-preview-page/{token}`: open it by its
+    /// one-off token, with no key.
+    ArtifactPage = Get "/api/inference/artifact-preview-page/{token}" => none;
+    /// `POST /api/inference/artifact-react-compile`: turn a chat's React
+    /// component into plain script; nothing is run.
+    ArtifactReactCompile = Post "/api/inference/artifact-react-compile" => engine;
+    /// `POST /api/inference/browser-action-result`: hand back what Studio's
+    /// chat tab asked a browser to do.
+    BrowserActionResult = Post "/api/inference/browser-action-result" => engine;
+    /// `POST /api/inference/cancel`: stop running generations.
+    Cancel = Post "/api/inference/cancel" => chat;
+    /// `GET /api/inference/cancel/{cancel_id}`: what became of a cancel.
+    CancelStatus = Get "/api/inference/cancel/{cancel_id}" => chat;
+    /// `POST /api/inference/chat-runs`: a saved reply that keeps running.
+    ChatRunCreate = Post "/api/inference/chat-runs" => engine;
+    /// `GET /api/inference/chat-runs/active`: a thread's unfinished runs.
+    ChatRunsActive = Get "/api/inference/chat-runs/active" => engine;
+    /// `GET /api/inference/chat-runs/{run_id}`: one run.
+    ChatRun = Get "/api/inference/chat-runs/{run_id}" => engine;
+    /// `POST /api/inference/chat-runs/{run_id}/cancel`: cancel it.
+    ChatRunCancel = Post "/api/inference/chat-runs/{run_id}/cancel" => engine;
+    /// `POST /api/inference/chat-runs/{run_id}/events`: its events, from a
+    /// sequence number on.
+    ChatRunEvents = Post "/api/inference/chat-runs/{run_id}/events" => engine;
+    /// `POST /api/inference/chat/compact`: a chat cut to fit a context.
+    ChatCompact = Post "/api/inference/chat/compact" => chat;
+    /// `GET /api/inference/chat/completions/resume/{stream_id}`: pick up a
+    /// dropped stream of Studio's own window; a key's chats never have one.
+    ChatResume = Get "/api/inference/chat/completions/resume/{stream_id}" => chat;
+    /// `DELETE /api/inference/chat/completions/resume/{stream_id}`: stop it.
+    ChatResumeStop = Delete "/api/inference/chat/completions/resume/{stream_id}" => chat;
+    /// `POST /v1/chat/count_tokens`: a chat's prompt tokens.
+    ChatCountTokens = Post "/v1/chat/count_tokens" => chat;
+    /// `POST /v1/completions`: plain text completion, with log-probabilities.
+    Completions = Post "/v1/completions" => chat;
+    /// `POST /v1/embeddings`: text embeddings.
+    Embeddings = Post "/v1/embeddings" => chat;
+    /// `POST /api/inference/estimate-memory`: a model's memory before it
+    /// loads.
+    EstimateMemory = Post "/api/inference/estimate-memory" => engine;
+    /// `POST /api/inference/external/openai/containers/create`.
+    OpenAiContainerCreate = Post "/api/inference/external/openai/containers/create" => engine;
+    /// `POST /api/inference/external/openai/containers/delete`.
+    OpenAiContainerDelete = Post "/api/inference/external/openai/containers/delete" => engine;
+    /// `POST /api/inference/external/openai/containers/list`.
+    OpenAiContainerList = Post "/api/inference/external/openai/containers/list" => engine;
+    /// `POST /api/inference/fast-verify-availability`: Macs only.
+    FastVerify = Post "/api/inference/fast-verify-availability" => engine;
+    /// `POST /api/inference/generate/stream`: the old chat for models that
+    /// are not GGUF.
+    GenerateStream = Post "/api/inference/generate/stream" => chat;
+    /// `POST /api/inference/install-latest-transformers`.
+    InstallTransformers = Post "/api/inference/install-latest-transformers" => engine;
+    /// `POST /api/inference/int8-prefill-availability`: Macs only.
+    Int8Prefill = Post "/api/inference/int8-prefill-availability" => engine;
+    /// `GET /api/inference/llama-flags`: llama-server's flags.
+    LlamaFlags = Get "/api/inference/llama-flags" => engine;
+    /// `GET /api/inference/load-progress`: how far a load has got.
+    LoadProgress = Get "/api/inference/load-progress" => chat;
+    /// `GET /api/inference/loaded-models`: only the models in memory.
+    LoadedModels = Get "/api/inference/loaded-models" => chat;
+    /// `GET /api/inference/mcp-app-frame`: the empty page Studio's window
+    /// draws tool views in. No key.
+    McpAppFrame = Get "/api/inference/mcp-app-frame" => none;
+    /// `GET /api/inference/media/catalog`: image and video models.
+    MediaCatalog = Get "/api/inference/media/catalog" => chat;
+    /// `POST /v1/messages`: chat in Anthropic's form.
+    Messages = Post "/v1/messages" => chat;
+    /// `POST /v1/messages/count_tokens`: its input tokens.
+    MessagesCountTokens = Post "/v1/messages/count_tokens" => chat;
+    /// `POST /api/inference/mlx-drafters`: Macs only.
+    MlxDrafters = Post "/api/inference/mlx-drafters" => engine;
+    /// `GET /v1/models/{model}`: one model's entry.
+    ModelEntry = Get "/v1/models/{model}" => chat;
+    /// `DELETE /api/inference/monitor`: clear this key's request history.
+    MonitorClear = Delete "/api/inference/monitor" => engine;
+    /// `GET /api/inference/monitor`: recent requests and the queue.
+    Monitor = Get "/api/inference/monitor" => engine;
+    /// `DELETE /api/inference/monitor/{entry_id}`: forget one request.
+    MonitorDelete = Delete "/api/inference/monitor/{entry_id}" => engine;
+    /// `GET /api/inference/monitor/{entry_id}`: one request in full.
+    MonitorEntry = Get "/api/inference/monitor/{entry_id}" => engine;
+    /// `POST /v1/responses`: chat in OpenAI's Responses form.
+    Responses = Post "/v1/responses" => chat;
+    /// `GET /api/inference/sampling-defaults`: what left-out sampling
+    /// fields become.
+    SamplingDefaults = Get "/api/inference/sampling-defaults" => chat;
+    /// `GET /api/inference/sandbox/{session_id}`: files a chat's tools made.
+    SandboxList = Get "/api/inference/sandbox/{session_id}" => engine;
+    /// `POST /api/inference/sandbox/{session_id}/open`: open one on
+    /// Studio's computer.
+    SandboxOpen = Post "/api/inference/sandbox/{session_id}/open" => engine;
+    /// `POST /api/inference/sandbox/{session_id}/reveal`: show the folder on
+    /// Studio's computer.
+    SandboxReveal = Post "/api/inference/sandbox/{session_id}/reveal" => engine;
+    /// `POST /api/inference/sandbox/{session_id}/upload`: add a file.
+    SandboxUpload = Post "/api/inference/sandbox/{session_id}/upload" => engine;
+    /// `GET /api/inference/sandbox/{session_id}/{filename}`: one file.
+    SandboxFile = Get "/api/inference/sandbox/{session_id}/{filename}" => engine;
+    /// `HEAD` of the same: its type and size.
+    SandboxFileHead = Head "/api/inference/sandbox/{session_id}/{filename}" => engine;
+    /// `POST /api/inference/tool-approval-status`: is a tool call waiting.
+    ToolApprovalStatus = Post "/api/inference/tool-approval-status" => engine;
+    /// `POST /api/inference/tool-confirm`: allow or deny a tool call.
+    ToolConfirm = Post "/api/inference/tool-confirm" => engine;
+    /// `GET /api/inference/tool-tasks/by-label`: a background command.
+    ToolTaskByLabel = Get "/api/inference/tool-tasks/by-label" => engine;
+    /// `POST /api/inference/tool-tasks/{task_id}/stop`: stop it.
+    ToolTaskStop = Post "/api/inference/tool-tasks/{task_id}/stop" => engine;
+    /// `POST /api/inference/transformers-upgrade-check`.
+    TransformersUpgradeCheck = Post "/api/inference/transformers-upgrade-check" => engine;
+    /// `POST /api/inference/validate`: check a model without loading it.
+    Validate = Post "/api/inference/validate" => engine;
+    // llama.cpp's own routes, passed through by Studio.
+    /// `POST /detokenize`: token ids back to text.
+    Detokenize = Post "/detokenize" => chat;
+    /// `GET /metrics`: llama.cpp's metrics.
+    Metrics = Get "/metrics" => engine;
+    /// `GET /models`: the chat models, llama.cpp's form.
+    LlamaModels = Get "/models" => chat;
+    /// `POST /models/load`: load a listed model with its saved settings.
+    LlamaLoad = Post "/models/load" => engine;
+    /// `POST /models/unload`: unload a listed model.
+    LlamaUnload = Post "/models/unload" => engine;
+    /// `GET /props`: the loaded model's context, slots and template.
+    Props = Get "/props" => chat;
+    /// `GET /slots`: llama.cpp's slots.
+    Slots = Get "/slots" => engine;
+    /// `POST /tokenize`: text to token ids.
+    Tokenize = Post "/tokenize" => chat;
 }
 
 /// A request ready to send. Its `Debug` hides the `Authorization` value.
@@ -381,7 +563,7 @@ impl std::fmt::Debug for Request {
             .headers
             .iter()
             .map(|(name, value)| {
-                if name.eq_ignore_ascii_case("Authorization") {
+                if is_secret_header(name) {
                     (*name, "(hidden)")
                 } else {
                     (*name, value.as_str())
@@ -428,6 +610,13 @@ pub enum BuildRefused {
     BadKeyChange,
     /// A version Studio would refuse in a release-notes query.
     BadVersion,
+    /// A value for a path part or a query Studio would refuse or that would
+    /// change the route: empty, longer than 4096 bytes, holding control
+    /// characters, or a `.` or `..` path step.
+    BadPart,
+    /// A request FlintTrade never sends: Studio's own tools turned on, or a
+    /// field the client keeps to itself set by the caller.
+    NotSent,
 }
 
 /// Builds requests to the Studio at one address.
@@ -461,7 +650,7 @@ impl Client {
 
     /// Builds a request to `path`, which is the route's path with its `{id}`
     /// put in or a query added, with a body of the given content type.
-    fn build_at(
+    pub(crate) fn build_at(
         &self,
         route: Route,
         key: Option<&ApiKey>,
@@ -1173,6 +1362,270 @@ fn boundary_for(bytes: &[u8]) -> String {
                 .any(|window| window == boundary.as_bytes())
         })
         .unwrap_or_default()
+}
+
+/// The header that carries a Hugging Face token to Studio's hub routes.
+pub const HF_TOKEN_HEADER: &str = "X-Unsloth-HF-Token";
+
+/// Headers whose values are secrets: sent, never printed.
+#[must_use]
+pub fn is_secret_header(name: &str) -> bool {
+    [
+        "Authorization",
+        HF_TOKEN_HEADER,
+        "X-HF-Token",
+        "X-HF-Authorization",
+    ]
+    .iter()
+    .any(|secret| name.eq_ignore_ascii_case(secret))
+}
+
+/// Path parameters that may hold `/`: a model's id or folder, a file's
+/// path, a revision.
+const SLASHED: [&str; 5] = ["model", "path", "lora", "filename", "revision"];
+
+/// The longest value the client puts in a path or a query.
+const PART_LIMIT: usize = 4096;
+
+fn usable(value: &str) -> bool {
+    !value.is_empty() && value.len() <= PART_LIMIT && !value.chars().any(char::is_control)
+}
+
+/// Percent-encodes `value` for one path parameter: letters, digits and
+/// `-._~` stay, and `/` too where the parameter may hold one.
+///
+/// # Errors
+///
+/// [`BuildRefused::BadPart`] for an empty value, one over 4096 bytes, one
+/// with control characters, or a `.` or `..` step, which would change the
+/// route.
+pub fn path_part(value: &str, slashes: bool) -> Result<String, BuildRefused> {
+    if !usable(value) {
+        return Err(BuildRefused::BadPart);
+    }
+    let steps: Vec<&str> = if slashes {
+        value.split(['/', '\\']).collect()
+    } else {
+        vec![value]
+    };
+    if steps.iter().any(|step| matches!(*step, "." | "..")) {
+        return Err(BuildRefused::BadPart);
+    }
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric()
+            || matches!(byte, b'-' | b'.' | b'_' | b'~')
+            || (slashes && byte == b'/')
+        {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    Ok(out)
+}
+
+/// A query string, built a pair at a time; a value Studio would refuse
+/// makes the whole request [`BuildRefused::BadPart`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Query {
+    pairs: Vec<String>,
+    bad: bool,
+}
+
+impl Query {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    /// `name=value`, the value escaped; an empty value is refused.
+    pub(crate) fn text(mut self, name: &str, value: &str) -> Self {
+        if usable(value) {
+            self.pairs
+                .push(format!("{name}={}", crate::decision::query_escape(value)));
+        } else {
+            self.bad = true;
+        }
+        self
+    }
+
+    /// `name=value` when there is a value.
+    pub(crate) fn opt(self, name: &str, value: Option<&str>) -> Self {
+        match value {
+            Some(value) => self.text(name, value),
+            None => self,
+        }
+    }
+
+    /// `name=true` when `on`; Studio's default (false) otherwise.
+    pub(crate) fn flag(mut self, name: &str, on: bool) -> Self {
+        if on {
+            self.pairs.push(format!("{name}=true"));
+        }
+        self
+    }
+
+    /// `name=true` or `name=false` when given.
+    pub(crate) fn boolean(mut self, name: &str, value: Option<bool>) -> Self {
+        if let Some(value) = value {
+            self.pairs.push(format!("{name}={value}"));
+        }
+        self
+    }
+
+    /// `name=number` when given.
+    pub(crate) fn num<T: std::fmt::Display>(mut self, name: &str, value: Option<T>) -> Self {
+        if let Some(value) = value {
+            self.pairs.push(format!("{name}={value}"));
+        }
+        self
+    }
+
+    fn finish(self, path: String) -> Result<String, BuildRefused> {
+        if self.bad {
+            return Err(BuildRefused::BadPart);
+        }
+        if self.pairs.is_empty() {
+            Ok(path)
+        } else {
+            Ok(format!("{path}?{}", self.pairs.join("&")))
+        }
+    }
+}
+
+/// A JSON body.
+pub(crate) fn json_body<T: Serialize>(body: &T) -> Option<(Vec<u8>, String)> {
+    Some((
+        serde_json::to_vec(body).unwrap_or_default(),
+        "application/json".to_owned(),
+    ))
+}
+
+/// A chat body as JSON with `"enable_tools": false` put in, whatever the
+/// caller set: Studio never runs its own web, Python or terminal tools for
+/// FlintTrade.
+pub(crate) fn without_tools<T: Serialize>(body: &T) -> serde_json::Value {
+    let mut json = serde_json::to_value(body).unwrap_or_default();
+    if let Some(fields) = json.as_object_mut() {
+        fields.insert("enable_tools".to_owned(), serde_json::Value::Bool(false));
+        fields.remove("enabled_tools");
+        fields.remove("mcp_enabled");
+        fields.remove("mcp_server_ids");
+    }
+    json
+}
+
+/// A one-file multipart form: the file's bytes as the field `field`, under
+/// `file_name` with only letters, digits, `.`, `_` and `-` kept.
+pub(crate) fn file_form(field: &str, file_name: &str, bytes: &[u8]) -> (Vec<u8>, String) {
+    let last = file_name.rsplit(['/', '\\']).next().unwrap_or_default();
+    let name: String = last
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let boundary = (0_u32..)
+        .map(|n| format!("flinttrade-file-{n:08x}"))
+        .find(|boundary| {
+            !bytes
+                .windows(boundary.len())
+                .any(|window| window == boundary.as_bytes())
+        })
+        .unwrap_or_default();
+    let mut body = Vec::with_capacity(bytes.len() + 256);
+    body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+    body.extend_from_slice(
+        format!("Content-Disposition: form-data; name=\"{field}\"; filename=\"{name}\"\r\n")
+            .as_bytes(),
+    );
+    body.extend_from_slice(b"Content-Type: application/octet-stream\r\n\r\n");
+    body.extend_from_slice(bytes);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    (body, format!("multipart/form-data; boundary={boundary}"))
+}
+
+impl Client {
+    /// Builds a request to `route` with its path parameters put in, a query
+    /// and a body.
+    pub(crate) fn call(
+        &self,
+        route: Route,
+        key: Option<&ApiKey>,
+        params: &[(&str, &str)],
+        query: Query,
+        body: Option<(Vec<u8>, String)>,
+    ) -> Result<Request, BuildRefused> {
+        let mut path = route.path().to_owned();
+        for (name, value) in params {
+            let slot = format!("{{{name}}}");
+            if !path.contains(&slot) {
+                return Err(BuildRefused::BadPart);
+            }
+            path = path.replacen(&slot, &path_part(value, SLASHED.contains(name))?, 1);
+        }
+        if path.contains('{') {
+            return Err(BuildRefused::BadPart);
+        }
+        self.build_at(route, key, query.finish(path)?, body)
+    }
+
+    /// A GET, DELETE or HEAD with a query and no body.
+    pub(crate) fn read_at(
+        &self,
+        route: Route,
+        key: &ApiKey,
+        params: &[(&str, &str)],
+        query: Query,
+    ) -> Result<Request, BuildRefused> {
+        self.call(route, Some(key), params, query, None)
+    }
+
+    /// A request with a JSON body.
+    pub(crate) fn send_json<T: Serialize>(
+        &self,
+        route: Route,
+        key: &ApiKey,
+        params: &[(&str, &str)],
+        body: &T,
+    ) -> Result<Request, BuildRefused> {
+        self.call(route, Some(key), params, Query::new(), json_body(body))
+    }
+}
+
+impl Request {
+    /// The same request asking for `accept` instead of JSON: a file, a
+    /// page or an event stream.
+    #[must_use]
+    pub fn accepting(mut self, accept: &str) -> Self {
+        if let Some(header) = self.headers.iter_mut().find(|(name, _)| *name == "Accept") {
+            header.1 = accept.to_owned();
+        }
+        self
+    }
+
+    /// The same request with a Hugging Face token for a gated or private
+    /// repo, in the header the route reads. Studio never lends its own
+    /// saved token to an API key.
+    #[must_use]
+    pub fn with_hf_token(mut self, token: &crate::hub::HfToken) -> Self {
+        let header = match self.route {
+            Route::ModelsExportSize => "X-HF-Token",
+            Route::HubProxy | Route::HubProxyHead => "X-HF-Authorization",
+            _ => HF_TOKEN_HEADER,
+        };
+        let value = if header == "X-HF-Authorization" {
+            format!("Bearer {}", token.text())
+        } else {
+            token.text().to_owned()
+        };
+        self.headers.push((header, value));
+        self
+    }
 }
 
 /// Whether Studio takes `id` as a training request or job id

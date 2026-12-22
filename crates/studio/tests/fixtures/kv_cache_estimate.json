@@ -1,0 +1,18 @@
+{
+  "kv_bytes": 603979776,
+  "weights_bytes": 2497281120,
+  "lookup_table_bytes": null,
+  "native_context": 262144,
+  "spec_bytes": null,
+  "n_ctx": 16384,
+  "projector_bytes": null,
+  "spec_unpriced": false,
+  "kv_checkpoint_bytes": null,
+  "spec_fixed_bytes": null,
+  "gpu_bytes": 3401580544,
+  "compute_bytes": 300319648,
+  "total_bytes": 3401580544,
+  "gpu_floor_bytes": 1610612736,
+  "context_is_pinned": true,
+  "inherited_device_pin": null
+}

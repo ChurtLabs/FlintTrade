@@ -1,0 +1,56 @@
+{
+  "id": "cmpl-41",
+  "object": "text_completion",
+  "created": 1766380000,
+  "model": "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+  "choices": [
+    {
+      "text": " yes",
+      "index": 0,
+      "logprobs": {
+        "content": [
+          {
+            "id": 9834,
+            "token": " yes",
+            "bytes": [
+              32,
+              121,
+              101,
+              115
+            ],
+            "logprob": -0.105,
+            "top_logprobs": [
+              {
+                "id": 9834,
+                "token": " yes",
+                "bytes": [
+                  32,
+                  121,
+                  101,
+                  115
+                ],
+                "logprob": -0.105
+              },
+              {
+                "id": 902,
+                "token": " no",
+                "bytes": [
+                  32,
+                  110,
+                  111
+                ],
+                "logprob": -2.31
+              }
+            ]
+          }
+        ]
+      },
+      "finish_reason": "length"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 38,
+    "completion_tokens": 1,
+    "total_tokens": 39
+  }
+}

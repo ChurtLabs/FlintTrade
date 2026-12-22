@@ -1,0 +1,31 @@
+{
+  "cached": [
+    {
+      "repo_id": "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+      "size_bytes": 2497281120,
+      "cache_path": null,
+      "cache_ref": "ref:9a8b7c6d5e4f30211203948576a5b4c3",
+      "last_modified": 1766380000.0,
+      "partial": false,
+      "partial_transport": null,
+      "partial_resumable": false,
+      "inventory_id": "hf_cache:unsloth/Qwen3-4B-Instruct-2507-GGUF",
+      "load_id": "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+      "model_format": "gguf",
+      "artifact_kind": "gguf_repo",
+      "runtime": "llama_cpp",
+      "format_variant": null,
+      "capabilities": {
+        "can_chat": true,
+        "can_delete": true,
+        "requires_variant": true
+      },
+      "task": "text-generation",
+      "audio_type": null,
+      "audio_workflows": null,
+      "has_variant_state": true,
+      "umbrella_folder": false
+    }
+  ],
+  "scan_confirmed": false
+}

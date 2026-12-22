@@ -1,0 +1,10 @@
+{
+  "default_generation_settings": {
+    "n_ctx": 16384
+  },
+  "total_slots": 4,
+  "model_path": "",
+  "model_alias": "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+  "chat_template": "{{ messages }}",
+  "build_info": "b7400"
+}

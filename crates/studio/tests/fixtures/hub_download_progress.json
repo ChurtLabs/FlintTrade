@@ -1,0 +1,12 @@
+{
+  "progress_scope": "active_files",
+  "downloaded_bytes": 2300000000,
+  "completed_bytes": 2300000000,
+  "complete_on_disk": false,
+  "expected_bytes": 4280405600,
+  "progress": 0.5373,
+  "cache_path": null,
+  "cache_ref": null,
+  "cache_measured": true,
+  "target_present": true
+}

@@ -1,0 +1,65 @@
+[
+  {
+    "engine": "vllm",
+    "name": "vLLM",
+    "formats": [
+      "safetensors"
+    ],
+    "version": "0.12.0",
+    "installed_version": null,
+    "installed": false,
+    "in_use": false,
+    "current": false,
+    "restored": false,
+    "shared": false,
+    "can_rollback": false,
+    "unsupported_reason": "vLLM needs NVIDIA driver 580 or newer.",
+    "requires_full_install": false,
+    "precisions": [
+      "auto",
+      "bf16",
+      "fp8"
+    ],
+    "platform": "cuda",
+    "download_bytes": null,
+    "additional_disk_bytes": null,
+    "job": {
+      "state": "idle",
+      "phase": null,
+      "message": ""
+    },
+    "host": "wsl",
+    "wsl": {
+      "installed": false
+    }
+  },
+  {
+    "engine": "tabbyapi",
+    "name": "ExLlamaV3",
+    "formats": [
+      "exl3"
+    ],
+    "version": "0.0.18",
+    "installed_version": "0.0.18",
+    "installed": true,
+    "in_use": false,
+    "current": true,
+    "restored": false,
+    "shared": false,
+    "can_rollback": false,
+    "unsupported_reason": null,
+    "requires_full_install": false,
+    "precisions": [
+      "auto"
+    ],
+    "platform": "cuda",
+    "download_bytes": null,
+    "additional_disk_bytes": null,
+    "job": {
+      "state": "idle",
+      "phase": null,
+      "message": ""
+    },
+    "host": "local"
+  }
+]

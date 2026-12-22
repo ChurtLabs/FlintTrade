@@ -84,6 +84,38 @@ Written from the pin for `tests/connection.rs`:
 | `release_notes.json`, `release_notes_bad_version.json` | `utils/release_notes.py`, `_notes_response`, and the route's 422 |
 | `transport_capabilities.json` | `hub/schemas/downloads.py`, `TransportCapabilities` |
 
+## Models and chat
+
+The third coverage PR's answers, from the pin's schemas and route code
+(`studio/backend` at `01bb3ee8`). A key's answers have folder paths empty
+and `ref:` handles in place of model paths, as `hub/utils/host_paths.py`
+redacts them.
+
+| Fixture | Source at the pinned commit |
+| --- | --- |
+| `hub_local.json` | `hub/schemas/inventory.py`, `LocalModelListResponse`, from `GET /api/hub/local` with a key |
+| `hub_gguf_variants.json`, `models_gguf_variants.json` | `GgufVariantsResponse` in `hub/schemas/inventory.py` and the older one in `models/models.py` (with `context_length`) |
+| `hub_cached_gguf.json` | `CachedGgufResponse`, with `scan_confirmed` false |
+| `hub_download_started.json`, `hub_download_not_accepted.json` | `hub/schemas/downloads.py`, `DownloadStartResponse`: started, and a 202 that started nothing |
+| `hub_download_status.json`, `hub_download_status_new.json` | `DownloadJobStatus`, and a state this client does not know |
+| `hub_download_cancel.json` | `CancelDownloadResponse` |
+| `hub_download_progress.json`, `hub_download_progress_unmeasured.json` | `DownloadProgressResponse`, measured and not |
+| `hub_active_downloads.json` | `ActiveDownloadsResponse` |
+| `hub_delete_impact.json`, `hub_deleted.json` | `DeleteImpactResponse`, `DeleteCachedModelResponse` |
+| `hub_scan_folder.json` | `ScanFolderInfo`, path emptied for a key |
+| `hub_token_rate_limited.json` | `hub/routes/token.py`, `HfTokenValidationResponse` |
+| `kv_cache_estimate.json`, `kv_cache_estimate_unknown.json` | `routes/models.py`, `GET /api/models/kv-cache-estimate`: a 4B Q4_K_M at 16k context, and the all-null answer for a model it cannot size |
+| `model_config.json` | `GET /api/models/config/{model_name}` |
+| `chat_template.json` | `picker/schemas.py`, `ModelTemplateResponse` |
+| `engines.json` | `core/inference/engine_install.py`, `status()`, from `GET /api/engines` |
+| `llama_update_status.json`, `llama_update_refused.json`, `llama_backend.json` | `routes/llama.py`: `LlamaUpdateStatusResponse`, `LlamaUpdateActionResponse` (`started` false), `LlamaBackendStatusResponse` |
+| `load_progress.json`, `validate.json`, `estimate_memory.json`, `estimate_memory_not_downloaded.json` | `models/inference.py`: `LoadProgressResponse`, `ValidateModelResponse`, `EstimateMemoryResponse` |
+| `loaded_models.json`, `active_generations.json`, `cancelled.json`, `cancel_state.json`, `sampling_defaults.json` | `routes/inference.py`: `loaded_inference_models`, `get_active_generations`, `cancel_inference`, `_cancel_id_state`, `get_sampling_defaults` |
+| `completion_logprobs.json` | `POST /v1/completions` passed to llama-server, with `logprobs` in the `content` form Studio's own MLX path also writes |
+| `embeddings.json`, `token_count.json` | `openai_embeddings`; `_count_response` with `reserve_output_tokens` |
+| `tokenize.json`, `detokenize.json`, `props.json`, `managed_load.json` | `routes/llama_compat.py`: llama-server's answers passed through, and `{success, model}` |
+| `messages_answer.json`, `messages_count.json`, `responses_answer.json` | the Anthropic and Responses answers of `anthropic_messages`, `anthropic_count_tokens` and `openai_responses` |
+
 When the pin moves, check each fixture against the new source in the same
 change. A recording from a live Studio, started with its own installer on a
 test machine, can replace these later.

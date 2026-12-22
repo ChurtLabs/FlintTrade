@@ -1,0 +1,33 @@
+{
+  "supported": true,
+  "update_available": true,
+  "llama_update_available": true,
+  "update_component": "llama",
+  "stale": false,
+  "installed_tag": "b7400",
+  "latest_tag": "b7466",
+  "published_repo": "ggml-org/llama.cpp",
+  "installed_at_utc": "2026-12-01T04:00:00Z",
+  "age_days": 21,
+  "source_build": false,
+  "update_size_bytes": 212000000,
+  "backend_migration_available": false,
+  "from_backend": null,
+  "to_backend": null,
+  "whisper": null,
+  "audio": null,
+  "job": {
+    "state": "idle",
+    "operation": null,
+    "requested_backend": null,
+    "message": "",
+    "from_tag": null,
+    "to_tag": null,
+    "reload_required": null,
+    "error": null,
+    "progress": null,
+    "started_at": null,
+    "finished_at": null,
+    "phases": null
+  }
+}
