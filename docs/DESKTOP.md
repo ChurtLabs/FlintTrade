@@ -25,7 +25,11 @@ application.
 > It withholds Electron commands and download buttons unless one release
 > contains the complete asset set (four installers plus `SHA256SUMS.txt`). Use the
 > [source web-app setup](setup/QUICKSTART.md) or build the Electron shell locally
-> whenever that complete set is unavailable.
+> whenever that complete set is unavailable. No release has been published yet.
+>
+> This page covers the Electron shell. The native desk in
+> [`apps/desk`](../apps/desk/README.md) is a separate Rust app. It is in
+> development, unreleased and runs from source only.
 
 ## Delivery model
 
@@ -106,10 +110,10 @@ launch it:
    Git is unavailable or the clone cannot reach it. A shell without a valid
    record stays on the splash and asks for a reinstall instead of choosing a
    source itself;
-4. provisions checksum-verified pinned `uv`, Node 22, and pnpm distributions
-   into the managed tools directory regardless of system Node availability; `uv`
-   then provisions Python 3.14. The pnpm version is the one in the root
-   `package.json` `packageManager` field;
+4. provisions the checksum-verified `uv`, Node 26 and pnpm distributions pinned
+   in `tool-manifest.json` into the managed tools directory regardless of system
+   Node availability; `uv` then provisions Python 3.14. The pnpm version is the
+   one in the root `package.json` `packageManager` field;
 5. runs the frozen Python and JavaScript installs, installs the prebuilt Rust
    extensions (see [Rust extensions](#rust-extensions)), then builds the
    terminal;
@@ -153,9 +157,10 @@ it was built from. The bootstrap:
 - fails the same way when the shell carries no wheels at all.
 
 Only a developer build (`pnpm --filter @flinttrade/desktop dev`, which bundles
-with `--dev`) may start without wheels: it warns and leaves the backend on its
-Python paths. The developer flag is fixed when the shell is bundled; a release
-bundle cannot turn it on.
+with `--dev`) may finish the bootstrap without wheels, with a warning. The
+backend imports `flinttrade_native` when it starts, so it does not run until that
+extension is installed in the checkout. The developer flag is fixed when the
+shell is bundled; a release bundle cannot turn it on.
 
 ## Desktop lifecycle
 
@@ -320,8 +325,9 @@ the verified helper cannot be replaced between authentication and execution.
 
 ### Linux boundary
 
-Linux publishes separate x64 and ARM64 AppImages. The install script uses a
-per-user destination, desktop entry and command wrapper without `sudo`. If
+Linux publishes separate x64 and ARM64 AppImages. Both are built on Ubuntu
+26.04, so they need that release's glibc or a newer one. The install script uses
+a per-user destination, desktop entry and command wrapper without `sudo`. If
 FUSE 2 is unavailable, it attempts an installer-owned AppImage extraction and
 runs the extracted `AppRun` instead.
 
@@ -458,15 +464,14 @@ runs:
 
 - macOS universal on `macos-14`;
 - Windows x64 on `windows-latest`;
-- Linux x64 on `ubuntu-22.04`;
-- Linux ARM64 on `ubuntu-22.04-arm`.
+- Linux x64 on `ubuntu-26.04`;
+- Linux ARM64 on `ubuntu-26.04-arm`.
 
-The two Linux legs stay on 22.04 deliberately, and are the one place in CI
-exempt from the supported-runner floor in `flint.toml`. They compile the
-native addon that ships inside the installer, so the runner's glibc becomes
-the minimum glibc of the published binary — raising the runner would raise
-the floor for every user. The jobs that compile nothing (`validate`,
-`publish`, `electron-desktop-suite`) track the supported floor instead.
+The two Linux legs compile the native addon that ships inside the installer,
+so the runner's glibc becomes the minimum glibc of the published binary.
+Raising the runner raises the floor for every user. Ubuntu 26.04 matches
+`os_requires` in `flint.toml`, and the `validate`, `publish` and
+`electron-desktop-suite` jobs use the same image.
 
 Before the matrix, `native-wheels.yml` builds the two Rust extension wheels
 (`cp314-abi3`) for each platform from the same commit, installs them in a
@@ -486,7 +491,9 @@ the selected tag, GitHub's public Fulcio issuer, and valid Rekor and certificate
 transparency proofs before installer handoff.
 
 `test.yml` runs the Electron TypeScript, Vitest, bundle and hardened Linux
-directory-package gate on normal code changes. The weekly/manual
+directory-package gate when a pull request or merge-queue group changes the
+desktop surface (`scripts/check_changes.py`), and on its weekly and manual runs.
+The weekly/manual
 `nightly-cross-platform.yml` packages Electron on macOS, Windows and Linux.
 Windows and Linux runtime semantics remain CI/contributor-owned evidence; a
 single local Mac run is not cross-platform proof.

@@ -78,18 +78,21 @@ Two-digit years from 00 to 68 are read as 2000 to 2068 in `YYMMDD`. In
 
 ## Exchange codes
 
-Orders carry the symbol and the exchange as separate fields. The segment
-helper accepts these exchange codes and no others:
+Orders carry the symbol and the exchange as separate fields. FlintTrade knows
+these exchange codes and no others:
 
 | Segment | Exchange codes |
 |---|---|
 | Cash | `NSE`, `BSE` |
 | Equity derivatives | `NFO`, `BFO` |
 | Currency derivatives | `CDS`, `BCD` |
-| Commodities | `MCX`, `NCDEX` |
-| Index | `NSE_INDEX`, `BSE_INDEX` |
+| Commodities | `MCX`, `NCDEX`, `NCO` |
+| Crypto derivatives | `CRYPTO` |
+| Index | `NSE_INDEX`, `BSE_INDEX`, `MCX_INDEX`, `GLOBAL_INDEX` |
 
-Other exchange codes raise `Unknown exchange`.
+The index segments can be quoted, not traded. An order on one of them, or on any
+other code, is refused and nothing is sent. A code on this list does not mean
+that a connected broker serves the exchange.
 
 ## Where symbols are used
 

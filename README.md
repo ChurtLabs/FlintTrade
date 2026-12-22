@@ -8,6 +8,10 @@ Open-source self-hosted trading software for manual, automated, algorithmic, and
 The FlintTrade backend serves the terminal and API from a single origin
 (port 5100), and an optional desktop shell wraps the same backend.
 
+FlintTrade is being rewritten as one native Rust app, in this repository.
+Its [desk](apps/desk/README.md) is in development, isn't released, and runs from source only.
+This page covers today's app.
+
 Example runs on sample data without a broker. Practice fills market orders on stocks and futures at the live price from a connected broker. The public roadmap is
 [ROADMAP.md](ROADMAP.md).
 
@@ -35,7 +39,12 @@ Example runs on sample data without a broker. Practice fills market orders on st
 
 ## Quickstart
 
-1. Install. The installer provisions its own Python, Node and pnpm under `~/.flinttrade/tools`.
+1. [Build from source](#build-from-source). That is the way in that works today.
+
+   > [!WARNING]
+   > The one-line installer below does not work at the moment. It stops with `The verified Node install carries no Corepack JavaScript`, because the Node release it pins no longer includes Corepack.
+
+   When it works, it provisions its own Python, Node and pnpm under `~/.flinttrade/tools`:
 
    ```bash
    # macOS / Linux
@@ -66,6 +75,16 @@ Practice and Live are the session Modes. Connected (read) is a broker status. In
 | **9 chart timeframes** | 1m, 3m, 5m, 15m, 30m, 1h, 4h, 1D and 1W, with indicators and replay |
 | **1 Decision model** | Checks orders before they reach a broker. Starts Down; shows Ready, Degraded or Down. |
 | **Brokers** | Supported brokers, status and limits: [Compatibility](docs/COMPATIBILITY.md#brokers). |
+
+## Native desk (in development)
+
+[`apps/desk`](apps/desk/README.md) is the native Rust desk that will replace the browser terminal and the Electron shell. It has two Modes, Practice and Live, and both need a connected broker. It has no Example.
+
+- **Built so far:** the main window, chart, option chain, order ticket, Scalper, watchlists, Journal and Settings. In Practice, orders go to the engine's Practice account.
+- **Locked:** Live. Nothing on the desk unlocks it.
+- **Not there yet:** an installer, a web client, and phone apps.
+
+Crates, rules and checks: [Rust workspace](docs/RUST.md).
 
 ## Supported versions
 
@@ -103,7 +122,7 @@ pnpm --filter @flinttrade/terminal build
 python scripts/ft.py start
 ```
 
-Needs git, Python 3.14+, Node 22.23.4+, `uv` and `pnpm`. The source-built web app and the four Electron installers are separate paths: [Install options](docs/setup/install-options.md#desktop-app).
+Needs git, Python 3.14+, Node 22.23.4+, `uv`, `pnpm` and Rust through `rustup`; `rust-toolchain.toml` pins the version. The first `uv sync` compiles two Rust extensions and takes a while. The source-built web app and the four Electron installers are separate paths: [Install options](docs/setup/install-options.md#desktop-app).
 
 ## Project
 

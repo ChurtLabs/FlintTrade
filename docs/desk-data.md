@@ -1,7 +1,7 @@
 # Desk Data: what moves from the React screens
 
-Phase 7 moves the panels the keep and merge list leaves into the native desk, one
-at a time. Data follows Settings, the Journal and Brokers. The plan keeps the
+Phase 7 moved the panels the keep and merge list leaves into the native desk, one
+at a time. Data followed Settings, the Journal and Brokers. The plan keeps the
 data layer in the engine "with a small Data panel in Settings". This page lists
 every feature of the React terminal's data screens, with what happens to each:
 

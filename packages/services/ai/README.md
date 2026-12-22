@@ -8,10 +8,11 @@
 
 ## Public surface
 
-- `src/flinttrade_ai/llm_client.py - multi-provider LLM client (managed Ollama / OpenAI / Anthropic / Grok / OpenRouter / Hermes / custom host such as Unsloth Studio)`
+- `src/flinttrade_ai/llm_client.py`: multi-provider LLM client (managed Ollama, OpenAI, Anthropic, Grok, OpenRouter, Hermes, or a custom host such as Unsloth Studio)
 - `src/flinttrade_ai/rag_pipeline.py`: optional local SQLite/NumPy retrieval-augmented generation
 - `src/flinttrade_ai/multi_agent.py`: analyst chain + risk debate + ensemble selector
-- `src/flinttrade_ai/advisor.py`: production advisor surface for the AI Centre route
+- `src/flinttrade_ai/advisor.py`: stock ranking model behind portfolio suggestions
+- `src/flinttrade_ai/advisor_routes.py`: advisor chat routes (single reply and streaming)
 
 (See the source for the full surface.)
 

@@ -1,6 +1,6 @@
 # Install options
 
-Every way to install, run and remove FlintTrade. The [README](../../README.md#quickstart) covers the default one-line install.
+Every way to install, run and remove FlintTrade. The [README](../../README.md#quickstart) has the short version.
 
 ## Contents
 
@@ -14,6 +14,12 @@ Every way to install, run and remove FlintTrade. The [README](../../README.md#qu
 - [Supported versions in detail](#supported-versions-in-detail)
 
 ## One-line web install
+
+> [!WARNING]
+> The one-line installer does not work at the moment. It stops with
+> `The verified Node install carries no Corepack JavaScript`, because the Node
+> release it pins no longer includes Corepack. Until that is fixed,
+> [run from source](#run-from-source).
 
 FlintTrade runs as a self-hosted web app. One backend process serves the terminal UI and the API on a single origin, port 5100. The installer runs in the shell the OS already ships: bash or zsh on macOS and Linux, built-in PowerShell on Windows. It needs no Python, Node, git or make.
 
@@ -99,7 +105,7 @@ The [download page](https://flinttrade.vercel.app/download) separates the source
 |---|---|---|
 | macOS 13+ | universal `.dmg` | Apple Silicon (arm64) and Intel (x64) |
 | Windows | `.exe` (NSIS, per-user) | x64; Windows 11 on ARM uses emulation |
-| Linux | `.AppImage` | x64 and arm64 |
+| Linux with Ubuntu 26.04's glibc or newer | `.AppImage` | x64 and arm64 |
 
 For a release that passes that gate, the desktop install is one command:
 
@@ -145,13 +151,14 @@ python scripts/ft.py start
 The same six lines run unchanged in Windows PowerShell. Run them one per line: Windows PowerShell 5.1 has no `&&` operator, so use `;` to put them on one line.
 
 - **Build the terminal.** The backend serves the UI only when `packages/apps/terminal/dist/index.html` exists. Without `pnpm --filter @flinttrade/terminal build` the API runs with no interface.
+- **`start` builds the Rust host.** With `cargo` installed, it compiles `crates/host` and puts it on port 5100 in front of the Python backend. Set `FLINTTRADE_RUST_HOST=0` to run the Python backend directly.
 - **`python scripts/ft.py <target>` is the cross-platform runner.** It needs no make or bash and behaves the same on Windows, macOS and Linux. `make <target>` is the POSIX alias.
 
 Then open http://127.0.0.1:5100 and complete the in-app Setup flow. No `.env` file is required.
 
 ## Docker
 
-`make docker-up` needs make (macOS and Linux only) and Docker. For a first install, use the one-line installer or the source checkout. The Docker app stack needs no `.env` file. Nginx serves the UI at http://localhost:8080 and port 5100 serves the API only. The optional observability stack starts with `docker compose --profile monitoring up`.
+`make docker-up` needs make (macOS and Linux only) and Docker. For a first install, use the source checkout. The Docker app stack needs no `.env` file. It needs Docker Compose v2.24 or newer. Nginx serves the UI at http://localhost:8080 and port 5100 serves the API only. The optional observability stack starts with `docker compose --profile monitoring up`.
 
 ## Contributor commands
 
@@ -164,10 +171,10 @@ python scripts/ft.py dev
 
 | Command | Runs |
 |---|---|
-| `python scripts/ft.py test` | Python pytest suites |
+| `python scripts/ft.py test` | Python pytest suites, then the Rust tick engine tests when `cargo` is installed |
 | `python scripts/ft.py check` | Affected checks while editing |
 | `python scripts/ft.py check --full` | Full local gate before pushing (POSIX alias: `make full-check`) |
-| `python scripts/ft.py lint` | Ruff over Python packages and tests |
+| `python scripts/ft.py lint` | Ruff over Python packages and tests, then the terminal lint gate |
 | `pnpm --filter @flinttrade/terminal build` | Terminal typecheck and Vite build |
 | `pnpm --filter @flinttrade/terminal test` | Vitest |
 

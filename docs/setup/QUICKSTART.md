@@ -6,6 +6,12 @@
 
 ## 1. Install FlintTrade
 
+> [!WARNING]
+> The one-line installer does not work at the moment. It stops with
+> `The verified Node install carries no Corepack JavaScript`, because the Node
+> release it pins no longer includes Corepack. Until that is fixed,
+> [run from source](install-options.md#run-from-source).
+
 FlintTrade is a self-hosted web app. The one-line installer needs nothing
 pre-installed — no Python, no Node, no git, no bash and no make:
 
@@ -123,6 +129,11 @@ python scripts/ft.py test     # runs the Python tests, then the Rust tick tests 
 The same three lines run unchanged in Windows PowerShell. On POSIX,
 `make start`, `make status` and `make test` are aliases for the same targets.
 
+When `cargo` is installed, `start` first builds the small Rust host
+(`crates/host`) and puts it on port 5100 in front of the Python backend.
+Without `cargo` or a built host, or with `FLINTTRADE_RUST_HOST=0`, the Python
+backend serves port 5100 itself. The output's `Host:` line says so.
+
 `status` prints the backend address, ports 5100, 5173 and 3000, the workspace
 path and size, and the version. A running backend shows
 `API: responding on http://127.0.0.1:5100`. A stopped one shows
@@ -154,7 +165,8 @@ python scripts/ft.py start
 ```
 
 To reach it from another machine (for example over Tailscale), bind the backend
-to that interface. The environment variable is set separately from the command
+to that interface. The Rust host listens on loopback only, so the Python backend
+then serves the port directly. The environment variable is set separately from the command
 because Windows PowerShell has no `VAR=value command` prefix form:
 
 ```bash

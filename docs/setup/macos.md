@@ -15,6 +15,12 @@
 
 ## One-line install (recommended, no prerequisites)
 
+> [!WARNING]
+> The one-line installer does not work at the moment. It stops with
+> `The verified Node install carries no Corepack JavaScript`, because the Node
+> release it pins no longer includes Corepack. Until that is fixed,
+> [run from source](install-options.md#run-from-source).
+
 The web-app installer needs nothing pre-installed: no Python, no Node, no git
 and no make.
 

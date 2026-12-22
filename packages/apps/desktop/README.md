@@ -6,8 +6,8 @@ The Electron 45 shell for the self-hosted terminal.
 
 **Language:** TypeScript (strict) · **Runtime:** Electron 45.7.0 (Node 24.23.0)
 
-The package contains only the shell, local splash, bootstrap resources and
-licence notices. It does not bundle the Python backend or built terminal. On
+The package contains only the shell, local splash, bootstrap resources, the
+prebuilt wheels of the two Rust extensions and licence notices. It does not bundle the Python backend or built terminal. On
 first launch the shell verifies pinned tools, builds the official source under
 `~/.flinttrade/src/FlintTrade`, and starts the source guardian from that
 checkout.
