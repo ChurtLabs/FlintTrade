@@ -146,13 +146,13 @@ pub struct Desk {
     /// window's Assistant tab and every Assistant widget share. Kept in
     /// memory only; it has no tools and never places an order.
     pub assistant: Entity<Conversation>,
-    /// Training in Studio, which the Studio window's Train tab drives. It
-    /// only makes a model and never places an order.
-    pub training: Entity<Training>,
     /// The decision model's picker, which the Studio window's Decision
     /// model tab drives. It changes Studio's Decision API settings only on
     /// the user's press, outside market hours, and never places an order.
     pub decision_models: Entity<DecisionModels>,
+    /// Training in Studio, which the Studio window's Train tab drives. It
+    /// only makes a model and never places an order.
+    pub training: Entity<Training>,
     /// Where the sounds are played.
     sound: Box<dyn SoundOut>,
     /// Whether the desk was locked when last looked at, to play the start
@@ -304,12 +304,12 @@ impl Desk {
         let studio = cx.new(|cx| StudioRunner::new(prefs.studio_address(), cx));
         let assistant = cx.new(|cx| Conversation::new(studio.clone(), cx));
         let training = cx.new(|cx| Training::new(studio.clone(), cx));
-        let decision_models = cx
-            .new(|cx| DecisionModels::new(studio.clone(), training.clone(), assistant.clone(), cx));
         let notices = cx.new(|_| NoticeLog {
             history,
             board: notices::Board::default(),
         });
+        let decision_models = cx
+            .new(|cx| DecisionModels::new(studio.clone(), training.clone(), assistant.clone(), cx));
 
         let on_look = cx.observe(&appearance, |this, appearance, cx| {
             let now = *appearance.read(cx);
@@ -420,10 +420,10 @@ impl Desk {
             engine,
             practice,
             _live: live,
+            decision_models,
             studio,
             assistant,
             training,
-            decision_models,
             tray: None,
             tray_shown: false,
             applied: initial,
