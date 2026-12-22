@@ -37,6 +37,7 @@
 
 pub mod chat;
 pub mod decision;
+pub mod models;
 pub mod train;
 
 pub use flinttrade_desk_core::studio::stream;

@@ -1,0 +1,5 @@
+{
+  "model_name": "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+  "chat_template": "{% for message in messages %}{{ message['content'] }}{% endfor %}",
+  "supports_reasoning": false
+}

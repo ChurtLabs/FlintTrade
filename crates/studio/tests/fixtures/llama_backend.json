@@ -1,0 +1,23 @@
+{
+  "supported": true,
+  "reason": null,
+  "env_backend": null,
+  "backend": "cuda",
+  "backend_request": "auto",
+  "selection_applied": true,
+  "installed_tag": "b7400",
+  "options": [
+    {
+      "backend": "cuda",
+      "available": true
+    },
+    {
+      "backend": "cpu",
+      "available": true
+    }
+  ],
+  "job": {
+    "state": "idle",
+    "message": ""
+  }
+}

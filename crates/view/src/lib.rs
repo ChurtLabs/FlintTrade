@@ -42,6 +42,10 @@
 //!   models Unsloth Studio's Decision API serves, with size, fit on an 8 GB
 //!   card, device, licence and GPU state, and what the one in use means for
 //!   new orders and Live.
+//! - [`models`]: the Studio window's Models tab: a GGUF model's
+//!   quantisations, their fit on the graphics card, a download with its
+//!   progress, loading one for the Assistant, and llama.cpp's updates,
+//!   which never run in market hours.
 //!
 //! Like the core, this crate does no input or output and builds for
 //! WebAssembly, because the web client runs it in the browser.
@@ -56,6 +60,7 @@ pub mod engine;
 pub mod evaluation;
 pub mod journal;
 pub mod model;
+pub mod models;
 pub mod practice;
 pub mod studio;
 pub mod system;

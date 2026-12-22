@@ -1,0 +1,12 @@
+{
+  "active": [
+    {
+      "kind": "chat",
+      "model": "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+      "thread_id": null
+    }
+  ],
+  "count": 1,
+  "thread_ids": [],
+  "parallel_slots": 4
+}

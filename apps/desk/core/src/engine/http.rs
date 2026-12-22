@@ -549,10 +549,11 @@ fn studio_exchange(
         StudioMethod::Post => Method::Post,
         // Studio's Decision API settings only.
         StudioMethod::Put => Method::Put,
-        // Renaming and revoking Studio keys: the client builds them, but
-        // the desk sends none yet, and this transport, shared with the
-        // engine, sends only the three methods above.
-        StudioMethod::Patch | StudioMethod::Delete => {
+        // Renaming and revoking Studio keys, deleting models and reading
+        // file headers: the client builds them, but the desk sends none
+        // yet, and this transport, shared with the engine, sends only the
+        // three methods above.
+        StudioMethod::Patch | StudioMethod::Delete | StudioMethod::Head => {
             return Err(Failure::Broken("method the desk does not send"));
         }
     };

@@ -2,7 +2,7 @@
 //! Assistant and training.
 //!
 //! A window of its own, as the Journal and Automation are, opened from the
-//! top bar's menu and the profile menu, or with its shortcut. It has three
+//! top bar's menu and the profile menu, or with its shortcut. It has five
 //! tabs:
 //!
 //! - Connection: Studio's address and an API key made in Studio, with
@@ -27,6 +27,13 @@
 //!   in Studio outside market hours only ([`crate::studio::decision`]).
 //!   Non-commercial models show their licence and are never chosen for the
 //!   user. It changes Studio's settings only; it places no order.
+//! - Models: a GGUF model's quantisations in Studio, each with its size,
+//!   whether it fits the graphics card's free memory and whether it is on
+//!   disk, with Download (and its progress), Cancel and Load for the
+//!   Assistant, and llama.cpp's release with Update llama.cpp, which is
+//!   live only outside market hours and with no training run
+//!   ([`crate::studio::models`]). Deleting models stays in Studio's own
+//!   screens.
 //!
 //! The window only shows [`crate::studio::StudioRunner`], the Assistant's
 //! [`crate::studio::chat::Conversation`] and [`crate::studio::train::Training`]
@@ -53,10 +60,12 @@ use flinttrade_screens::tracking::{
 use flinttrade_studio::address::SUGGESTED;
 use flinttrade_view::assistant::{self as chat_model, ModelRow};
 use flinttrade_view::decision_model::{self as picker, PickerRow};
+use flinttrade_view::models::{self as shelf, QuantRow, ShelfButtons};
 use flinttrade_view::studio::{self as model, StudioStatus};
 use flinttrade_view::training::Method;
 use flinttrade_view::words::assistant as aw;
 use flinttrade_view::words::decision_model as dw;
+use flinttrade_view::words::models as mw;
 use flinttrade_view::words::studio as w;
 use flinttrade_view::words::training as tw;
 use gpui_kit::*;
@@ -87,12 +96,15 @@ pub enum Tab {
     Train,
     /// Which model admits new orders.
     DecisionModel,
+    /// A model's quantisations, downloads and loading.
+    Models,
 }
 
 impl Tab {
-    const ALL: [Self; 4] = [
+    const ALL: [Self; 5] = [
         Self::Connection,
         Self::Assistant,
+        Self::Models,
         Self::Train,
         Self::DecisionModel,
     ];
@@ -103,6 +115,7 @@ impl Tab {
             Self::Assistant => aw::TAB,
             Self::Train => tw::TAB,
             Self::DecisionModel => dw::TAB,
+            Self::Models => mw::TAB,
         }
     }
 }
@@ -122,6 +135,13 @@ mod press {
     pub const UNLOAD: &str = "assistant-unload:";
     pub const DECISION_REFRESH: &str = "decision-refresh";
     pub const DECISION_USE: &str = "decision-use:";
+    pub const MODELS_REPO: &str = "models-repo";
+    pub const MODELS_SHOW: &str = "models-show";
+    pub const SHELF_REFRESH: &str = "models-refresh";
+    pub const MODELS_DOWNLOAD: &str = "models-download:";
+    pub const MODELS_CANCEL: &str = "models-cancel";
+    pub const MODELS_LOAD: &str = "models-load:";
+    pub const MODELS_UPDATE: &str = "models-update-llama";
 }
 
 /// The Studio window's root view.
@@ -142,6 +162,8 @@ pub struct StudioView {
     /// when this moves.
     cleared: u64,
     train: TrainForm,
+    /// The Models tab's repo box, as typed.
+    repo: String,
     /// Its NSH surface, made on the first draw.
     mount: Option<Mount>,
     _subs: Vec<Subscription>,
@@ -155,7 +177,9 @@ impl StudioView {
         let assistant = desk.read(cx).assistant.clone();
         let training = desk.read(cx).training.clone();
         let decision_models = desk.read(cx).decision_models.clone();
+        let models = desk.read(cx).models.clone();
         let subs = vec![
+            cx.observe(&models, |_, _, cx| cx.notify()),
             cx.observe(&decision_models, |_, _, cx| cx.notify()),
             cx.observe(&studio, |_, _, cx| cx.notify()),
             cx.observe(&appearance, |_, _, cx| cx.notify()),
@@ -175,6 +199,7 @@ impl StudioView {
             key_reset: 0,
             cleared: 0,
             train: TrainForm::new(training),
+            repo: String::new(),
             mount: None,
             _subs: subs
                 .into_iter()
@@ -191,6 +216,13 @@ impl StudioView {
         self.tab = tab;
         if tab == Tab::Train {
             self.train.training.update(cx, |t, cx| t.refresh(cx));
+        }
+        if tab == Tab::Models {
+            let models = self.desk.read(cx).models.clone();
+            if let Some(repo) = models.read(cx).repo() {
+                self.repo = repo.to_owned();
+            }
+            models.update(cx, |m, cx| m.refresh(cx));
         }
         if tab == Tab::DecisionModel {
             let models = self.desk.read(cx).decision_models.clone();
@@ -286,6 +318,22 @@ impl StudioView {
                 );
             }
             Tab::Train => self.train.draw(&mut b, cx),
+            Tab::Models => {
+                let models = self.desk.read(cx).models.read(cx);
+                let state = models.state(cx);
+                models_tab(
+                    &mut b,
+                    &ModelsView {
+                        repo: &self.repo,
+                        rows: &shelf::quant_rows(&models.quants(cx), &state),
+                        lines: &shelf::shelf_lines(&state),
+                        buttons: shelf::shelf_buttons(&state),
+                        shown: state.repo.is_some(),
+                        reading: state.reading,
+                        problem: models.problem(),
+                    },
+                );
+            }
             Tab::DecisionModel => {
                 let models = self.desk.read(cx).decision_models.read(cx);
                 let list = models.models();
@@ -427,6 +475,122 @@ fn models(b: &mut Builder, rows: &[ModelRow], refresh: bool) {
     b.quiet("models-detail", aw::MODELS_DETAIL);
 }
 
+/// What the Models tab shows.
+struct ModelsView<'a> {
+    repo: &'a str,
+    rows: &'a [QuantRow],
+    lines: &'a [flinttrade_view::system::Line],
+    buttons: ShelfButtons,
+    shown: bool,
+    reading: bool,
+    problem: Option<&'a str>,
+}
+
+/// The Models tab: the repo box, the lines (free graphics memory, the
+/// download, llama.cpp), and each quantisation with Download, Cancel and
+/// Load while each is live.
+fn models_tab(b: &mut Builder, view: &ModelsView<'_>) {
+    b.quiet("models-about", mw::ABOUT)
+        .field(
+            press::MODELS_REPO,
+            Field {
+                label: Some(mw::REPO_BOX.to_owned()),
+                hint: mw::REPO_HINT.to_owned(),
+                value: Some(view.repo.to_owned()),
+                submit: Some(press::MODELS_SHOW.to_owned()),
+                width: Some(420.0),
+                ..Field::default()
+            },
+        )
+        .quiet("models-repo-detail", mw::REPO_DETAIL)
+        .controls(
+            "models-actions",
+            vec![
+                button(
+                    press::MODELS_SHOW,
+                    mw::SHOW,
+                    Look::Primary,
+                    !view.buttons.show || view.repo.trim().is_empty(),
+                ),
+                button(
+                    press::SHELF_REFRESH,
+                    mw::REFRESH,
+                    Look::Outline,
+                    !view.buttons.show,
+                ),
+                button(
+                    press::MODELS_UPDATE,
+                    mw::UPDATE_LLAMA,
+                    Look::Outline,
+                    !view.buttons.update_llama,
+                ),
+            ],
+        )
+        .line_list("models-lines", view.lines);
+    if let Some(problem) = view.problem {
+        b.warning("models-problem", problem.to_owned());
+    }
+    if view.reading {
+        b.quiet("models-reading", mw::READING);
+    }
+    if view.shown {
+        b.heading("models-quants", mw::QUANTS, None);
+        if view.rows.is_empty() && !view.reading {
+            b.quiet("models-none", mw::NO_QUANTS);
+        } else {
+            let live = |on: bool, label: &str, id: String| {
+                if on {
+                    Cell::press(label, id)
+                } else {
+                    Cell::toned(label, Tone::Muted)
+                }
+            };
+            let toned = |(text, tone): (&str, flinttrade_view::system::Tone)| {
+                Cell::toned(text, state_tone(tone))
+            };
+            b.table(
+                "models-rows",
+                Table {
+                    columns: vec![
+                        column("", 120.0, true),
+                        column("", 90.0, false),
+                        column("", 220.0, false),
+                        column("", 140.0, false),
+                        column("", 90.0, false),
+                        column("", 80.0, false),
+                        column("", 70.0, false),
+                    ],
+                    rows: view
+                        .rows
+                        .iter()
+                        .map(|row| {
+                            vec![
+                                Cell::toned(row.quant.clone(), Tone::Plain),
+                                Cell::toned(row.size.clone(), Tone::Muted),
+                                toned(row.fit),
+                                toned(row.state),
+                                live(
+                                    row.can_download,
+                                    mw::DOWNLOAD,
+                                    format!("{}{}", press::MODELS_DOWNLOAD, row.quant),
+                                ),
+                                live(row.can_cancel, mw::CANCEL, press::MODELS_CANCEL.to_owned()),
+                                live(
+                                    row.can_load,
+                                    mw::LOAD,
+                                    format!("{}{}", press::MODELS_LOAD, row.quant),
+                                ),
+                            ]
+                        })
+                        .collect(),
+                },
+            );
+        }
+        b.quiet("models-fit-detail", mw::FIT_DETAIL);
+    }
+    b.quiet("models-no-delete", mw::NO_DELETE);
+}
+
 /// What the Decision model tab says beside the list.
 struct DecisionNotes {
     refresh: bool,
@@ -516,6 +680,7 @@ impl ScreenPanel for StudioView {
         let conversation = self.desk.read(cx).assistant.clone();
         match action {
             Action::Field { id, text } if id == press::ADDRESS => self.address = text,
+            Action::Field { id, text } if id == press::MODELS_REPO => self.repo = text,
             Action::Field { id, text } if id == press::KEY => {
                 // The old text is wiped as its holder is dropped.
                 self.key = Zeroizing::new(text);
@@ -554,6 +719,12 @@ impl StudioView {
             conversation.update(cx, |c, cx| c.load(model, cx));
         } else if let Some(model) = id.strip_prefix(press::UNLOAD) {
             conversation.update(cx, |c, cx| c.unload(model, cx));
+        } else if let Some(quant) = id.strip_prefix(press::MODELS_DOWNLOAD) {
+            let models = self.desk.read(cx).models.clone();
+            models.update(cx, |m, cx| m.download(quant, cx));
+        } else if let Some(quant) = id.strip_prefix(press::MODELS_LOAD) {
+            let models = self.desk.read(cx).models.clone();
+            models.update(cx, |m, cx| m.load(quant, cx));
         } else if let Some(model) = id.strip_prefix(press::DECISION_USE) {
             let models = self.desk.read(cx).decision_models.clone();
             models.update(cx, |m, cx| m.use_model(model, cx));
@@ -574,6 +745,23 @@ impl StudioView {
                 press::OPEN => self.open_in_browser(cx),
                 press::READ_AGAIN => self.studio(cx).update(cx, |s, cx| s.read_again(cx)),
                 press::MODELS_REFRESH => conversation.update(cx, |c, cx| c.refresh(cx)),
+                press::MODELS_SHOW => {
+                    let models = self.desk.read(cx).models.clone();
+                    let repo = self.repo.clone();
+                    models.update(cx, |m, cx| m.show(&repo, cx));
+                }
+                press::SHELF_REFRESH => {
+                    let models = self.desk.read(cx).models.clone();
+                    models.update(cx, |m, cx| m.refresh(cx));
+                }
+                press::MODELS_CANCEL => {
+                    let models = self.desk.read(cx).models.clone();
+                    models.update(cx, |m, cx| m.cancel(cx));
+                }
+                press::MODELS_UPDATE => {
+                    let models = self.desk.read(cx).models.clone();
+                    models.update(cx, |m, cx| m.update_llama(cx));
+                }
                 press::DECISION_REFRESH => {
                     let models = self.desk.read(cx).decision_models.clone();
                     models.update(cx, |m, cx| m.refresh(cx));
@@ -643,7 +831,10 @@ mod tests {
     #[::core::prelude::v1::test]
     fn the_window_has_the_connection_assistant_and_train_tabs() {
         let names: Vec<&str> = Tab::ALL.iter().map(|t| t.name()).collect();
-        assert_eq!(names, [w::CONNECTION_TAB, aw::TAB, tw::TAB, dw::TAB]);
+        assert_eq!(
+            names,
+            [w::CONNECTION_TAB, aw::TAB, mw::TAB, tw::TAB, dw::TAB]
+        );
     }
 
     #[::core::prelude::v1::test]
@@ -792,6 +983,85 @@ mod tests {
     }
 
     #[::core::prelude::v1::test]
+    fn the_models_tab_offers_download_cancel_and_load_only_when_live() {
+        use flinttrade_view::models::{Fit, Job, QuantInfo, ShelfState};
+        let quants = vec![
+            QuantInfo {
+                quant: "Q4_K_M".to_owned(),
+                size_bytes: 2_497_281_120,
+                downloaded: true,
+                fit: Fit::Fits,
+                ..QuantInfo::default()
+            },
+            QuantInfo {
+                quant: "Q8_0".to_owned(),
+                size_bytes: 4_280_405_600,
+                fit: Fit::PartlyOnProcessor,
+                ..QuantInfo::default()
+            },
+        ];
+        let state = ShelfState {
+            connected: true,
+            repo: Some("unsloth/Qwen3-4B-Instruct-2507-GGUF".to_owned()),
+            free_gpu_gb: Some(7.1),
+            update_locked: true,
+            ..ShelfState::default()
+        };
+        let draw = |state: &ShelfState| {
+            let mut b = Builder::window();
+            models_tab(
+                &mut b,
+                &ModelsView {
+                    repo: "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+                    rows: &shelf::quant_rows(&quants, state),
+                    lines: &shelf::shelf_lines(state),
+                    buttons: shelf::shelf_buttons(state),
+                    shown: true,
+                    reading: false,
+                    problem: None,
+                },
+            );
+            b.finish()
+        };
+        let page = draw(&state);
+        let Some(Block::Table { table }) = find(&page, "models-rows") else {
+            panic!("the quantisations");
+        };
+        assert_eq!(table.rows[0][4].press, None);
+        assert_eq!(
+            table.rows[0][6].press.as_deref(),
+            Some("models-load:Q4_K_M")
+        );
+        assert_eq!(
+            table.rows[1][4].press.as_deref(),
+            Some("models-download:Q8_0")
+        );
+        assert!(table.rows.iter().all(|row| row[5].press.is_none()));
+        let downloading = ShelfState {
+            job: Job::Downloading {
+                quant: "Q8_0".to_owned(),
+                fraction: Some(0.5),
+                total_bytes: 4_280_405_600,
+            },
+            ..state
+        };
+        let page = draw(&downloading);
+        let Some(Block::Table { table }) = find(&page, "models-rows") else {
+            panic!("the quantisations");
+        };
+        assert_eq!(table.rows[1][5].press.as_deref(), Some("models-cancel"));
+        assert_eq!(table.rows[0][6].press, None);
+        let Some(Block::Controls { controls }) = find(&page, "models-actions") else {
+            panic!("the buttons");
+        };
+        // No llama.cpp update in market hours.
+        assert_eq!(
+            controls[2],
+            button(press::MODELS_UPDATE, mw::UPDATE_LLAMA, Look::Outline, true)
+        );
+    }
+
+    #[::core::prelude::v1::test]
     fn the_studio_code_reaches_no_engine_route() {
         // The Studio window and runner talk to Studio only: never the
         // engine's client, so they cannot place an order.
@@ -804,6 +1074,7 @@ mod tests {
             include_str!("studio/chat.rs"),
             include_str!("studio/train.rs"),
             include_str!("studio/decision.rs"),
+            include_str!("studio/models.rs"),
             include_str!("train_view.rs"),
             include_str!("panels/assistant.rs"),
         ] {

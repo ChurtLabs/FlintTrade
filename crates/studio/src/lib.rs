@@ -30,6 +30,16 @@
 //!   settings: the decision model's requests, answers, readiness and every
 //!   refusal sorted by what it means for the order path.
 //!
+//! - [`hub`]: the models on Studio's computer, their quants, downloads
+//!   with their progress, deleting, and ModelScope through Studio.
+//! - [`models`]: Studio's older model routes, chat templates and the fit
+//!   check of a model on the graphics card.
+//! - [`inference`]: text completion with log-probabilities, embeddings,
+//!   token counts, the other chat forms, the model in memory, cancelling,
+//!   the request history and what a key can reach of Studio's tools.
+//! - [`engines`]: llama.cpp's updates and backend, and the optional
+//!   serving engines.
+//!
 //! The desk brings the HTTP transport. Nothing here places, changes or
 //! cancels an order: the decision model only answers questions about one.
 
@@ -37,9 +47,13 @@ pub mod address;
 pub mod api;
 pub mod client;
 pub mod decision;
+pub mod engines;
 pub mod error;
+pub mod hub;
+pub mod inference;
 pub mod key;
 pub mod keys;
+pub mod models;
 pub mod pin;
 pub mod progress;
 pub mod sse;

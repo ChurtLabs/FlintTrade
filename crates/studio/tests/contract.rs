@@ -99,6 +99,7 @@ fn chat(stream: bool) -> ChatRequest {
         temperature: None,
         top_p: None,
         max_tokens: Some(512),
+        ..ChatRequest::default()
     }
 }
 
@@ -174,6 +175,7 @@ fn loading_needs_the_full_key() {
         max_seq_length: 0,
         load_in_4bit: true,
         gguf_variant: Some("Q4_K_M".to_owned()),
+        ..LoadRequest::default()
     };
     assert_eq!(
         client().load(&inference_key(), &load),
@@ -670,10 +672,23 @@ fn every_route_is_covered_and_scoped() {
         Route::ReleaseNotes,
         Route::TransportCapabilities,
     ];
-    assert_eq!(covered, Route::ALL);
-    for route in Route::ALL {
+    // The docs' routes come first; the coverage PRs' routes follow, each
+    // tested in its own file.
+    assert_eq!(covered, Route::ALL[..covered.len()]);
+    for &route in Route::ALL {
         match route.needs() {
-            None => assert!(matches!(route, Route::Liveness | Route::AuthStatus)),
+            // Only the routes Studio serves to anyone take no key.
+            None => assert!(
+                matches!(
+                    route,
+                    Route::Liveness
+                        | Route::AuthStatus
+                        | Route::ArtifactFrame
+                        | Route::ArtifactPage
+                        | Route::McpAppFrame
+                ) || route.path().starts_with("/api/hub/modelscope/"),
+                "{route:?}"
+            ),
             Some(Access::Inference) => assert!(
                 !route.path().starts_with("/api/train")
                     && !route.path().starts_with("/api/hub")

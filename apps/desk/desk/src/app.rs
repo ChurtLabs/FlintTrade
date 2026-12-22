@@ -64,7 +64,10 @@ use crate::{
     signals::SignalDesk,
     sound::{self, Cue, SoundOut},
     stats::FrameStats,
-    studio::{StudioRunner, chat::Conversation, decision::DecisionModels, train::Training},
+    studio::{
+        StudioRunner, chat::Conversation, decision::DecisionModels, models::ModelShelf,
+        train::Training,
+    },
     studio_window::StudioView,
     top_bar,
     tray::{self, Tray, TrayCommand},
@@ -157,6 +160,10 @@ pub struct Desk {
     /// The adopted signal model the charts and the option chain score
     /// with, read from the workspace's models folder.
     pub signals: Entity<SignalDesk>,
+    /// The Models tab's state: a model's quantisations, their fit,
+    /// downloads, loading one for the Assistant and llama.cpp's updates.
+    /// It never places an order.
+    pub models: Entity<ModelShelf>,
     /// Where the sounds are played.
     sound: Box<dyn SoundOut>,
     /// Whether the desk was locked when last looked at, to play the start
@@ -309,6 +316,8 @@ impl Desk {
         let assistant = cx.new(|cx| Conversation::new(studio.clone(), cx));
         let training = cx.new(|cx| Training::new(studio.clone(), cx));
         let signals = cx.new(|cx| SignalDesk::new(workspace.as_deref(), cx));
+        let models =
+            cx.new(|cx| ModelShelf::new(studio.clone(), assistant.clone(), training.clone(), cx));
         let notices = cx.new(|_| NoticeLog {
             history,
             board: notices::Board::default(),
@@ -430,6 +439,7 @@ impl Desk {
             assistant,
             training,
             signals,
+            models,
             tray: None,
             tray_shown: false,
             applied: initial,

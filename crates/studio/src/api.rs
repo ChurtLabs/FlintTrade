@@ -145,7 +145,7 @@ pub struct ChatMessage {
 }
 
 /// `POST /v1/chat/completions`.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct ChatRequest {
     /// The model's id from [`ModelList`].
     pub model: String,
@@ -162,6 +162,85 @@ pub struct ChatRequest {
     /// The longest answer in tokens.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_tokens: Option<u32>,
+    /// Top-k sampling; Studio's default when absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub top_k: Option<i32>,
+    /// Min-p sampling; Studio's default when absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_p: Option<f64>,
+    /// A fixed seed, so the same question gets the same answer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seed: Option<i64>,
+    /// Text that ends the answer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stop: Option<Vec<String>>,
+    /// Ask for JSON, or JSON that follows a schema.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub response_format: Option<ResponseFormat>,
+    /// Whether a thinking model thinks first. A schema answer wants
+    /// `false`: the grammar applies from the first token.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enable_thinking: Option<bool>,
+    /// An id to stop this answer with `POST /api/inference/cancel`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cancel_id: Option<String>,
+}
+
+impl ChatRequest {
+    /// A whole answer that must be JSON following `schema`, repeatable:
+    /// temperature 0, a fixed seed and no thinking. Check
+    /// [`ChatCompletion`]'s finish reason is `stop` and parse the JSON:
+    /// `max_tokens` can still cut it.
+    #[must_use]
+    pub fn strict_json(
+        model: String,
+        messages: Vec<ChatMessage>,
+        name: &str,
+        schema: serde_json::Value,
+        seed: i64,
+    ) -> Self {
+        Self {
+            model,
+            messages,
+            temperature: Some(0.0),
+            top_p: Some(1.0),
+            top_k: Some(1),
+            seed: Some(seed),
+            enable_thinking: Some(false),
+            response_format: Some(ResponseFormat::JsonSchema {
+                json_schema: JsonSchema {
+                    name: name.to_owned(),
+                    schema,
+                    strict: true,
+                },
+            }),
+            ..Self::default()
+        }
+    }
+}
+
+/// A chat answer's shape.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ResponseFormat {
+    /// Any JSON object.
+    JsonObject,
+    /// JSON that follows a schema.
+    JsonSchema {
+        /// The schema.
+        json_schema: JsonSchema,
+    },
+}
+
+/// A JSON schema for [`ResponseFormat::JsonSchema`].
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct JsonSchema {
+    /// Its name.
+    pub name: String,
+    /// The schema.
+    pub schema: serde_json::Value,
+    /// Follow it exactly.
+    pub strict: bool,
 }
 
 /// Why the model stopped.
@@ -286,7 +365,7 @@ pub struct Delta {
 }
 
 /// `POST /api/inference/load`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct LoadRequest {
     /// The model's id or folder.
     pub model_path: String,
@@ -297,6 +376,26 @@ pub struct LoadRequest {
     /// The GGUF quantisation to load, such as `Q4_K_M`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gguf_variant: Option<String>,
+    /// `auto`, or `manual` with [`Self::gpu_layers`]: `manual` with 0
+    /// layers runs on the processor only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gpu_memory_mode: Option<String>,
+    /// How many layers go on the graphics card, with `manual`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gpu_layers: Option<i32>,
+    /// Parallel reply slots, 1 to 64; Studio's default is 4.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub n_parallel: Option<u32>,
+    /// A smaller KV cache, such as `q8_0`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_type_kv: Option<String>,
+    /// An id for this attempt, so an unload can cancel only it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub load_request_id: Option<String>,
+    /// Stop running chats first; Studio answers 409 without it while any
+    /// run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub force_cancel_active: Option<bool>,
 }
 
 /// The answer to [`LoadRequest`].
@@ -321,10 +420,16 @@ pub struct LoadResponse {
 }
 
 /// `POST /api/inference/unload`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct UnloadRequest {
     /// The model to unload.
     pub model_path: String,
+    /// Cancel only this load attempt, never a loaded model.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cancel_load_request_id: Option<String>,
+    /// Stop running chats first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub force_cancel_active: Option<bool>,
 }
 
 /// `GET /api/inference/status`.

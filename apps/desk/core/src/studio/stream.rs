@@ -258,7 +258,9 @@ fn encode(host: &str, path: &str, request: &Request) -> Result<Zeroizing<Vec<u8>
         Method::Post => "POST",
         Method::Put => "PUT",
         // Streams are POSTs; nothing streams from these.
-        Method::Patch | Method::Delete => return Err(StreamFailure::Broken("request")),
+        Method::Patch | Method::Delete | Method::Head => {
+            return Err(StreamFailure::Broken("request"));
+        }
     };
     let clean = |text: &str| !text.contains(['\r', '\n']);
     if !clean(path) {
@@ -627,6 +629,7 @@ mod tests {
             temperature: None,
             top_p: None,
             max_tokens: None,
+            ..ChatRequest::default()
         };
         Client::new(address)
             .chat_stream(&key(), &request)

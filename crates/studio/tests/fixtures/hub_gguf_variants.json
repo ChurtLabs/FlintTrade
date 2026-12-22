@@ -1,0 +1,62 @@
+{
+  "repo_id": "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+  "variants": [
+    {
+      "is_strata_ple": false,
+      "filename": "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+      "quant": "Q4_K_M",
+      "cache_path": null,
+      "cache_ref": "ref:9a8b7c6d5e4f30211203948576a5b4c3",
+      "display_label": "Q4_K_M",
+      "size_bytes": 2497281120,
+      "download_size_bytes": 2497281120,
+      "estimated_resident_gb": 3.1,
+      "lookup_table_bytes": 0,
+      "pending_drafter_filename": null,
+      "pending_drafter_size_bytes": 0,
+      "download_remaining_bytes": 0,
+      "downloaded": true,
+      "update_available": false,
+      "partial": false,
+      "cleanable": false,
+      "partial_transport": null,
+      "partial_resumable": false,
+      "engram_precision": null,
+      "engram_ready": [],
+      "dependency_key": null
+    },
+    {
+      "is_strata_ple": false,
+      "filename": "Qwen3-4B-Instruct-2507-Q8_0.gguf",
+      "quant": "Q8_0",
+      "cache_path": null,
+      "cache_ref": null,
+      "display_label": "Q8_0",
+      "size_bytes": 4280405600,
+      "download_size_bytes": 4280405600,
+      "estimated_resident_gb": 5.0,
+      "lookup_table_bytes": 0,
+      "pending_drafter_size_bytes": 0,
+      "download_remaining_bytes": 1980405600,
+      "downloaded": false,
+      "update_available": false,
+      "partial": true,
+      "cleanable": true,
+      "partial_transport": "http",
+      "partial_resumable": true,
+      "engram_ready": []
+    }
+  ],
+  "has_vision": false,
+  "default_variant": "Q4_K_M",
+  "resolved_locally": false,
+  "dependencies_resolved": true,
+  "loadable_variants": [
+    "Q4_K_M",
+    "Q8_0"
+  ],
+  "loadable": true,
+  "variant_format": "gguf",
+  "engram_tables": [],
+  "engram_supported": false
+}

@@ -7,8 +7,8 @@ use flinttrade_studio::client::Route;
 use flinttrade_studio::pin::{STUDIO_RELEASE, UNSLOTH_COMMIT};
 use serde_json::Value;
 
-/// The coverage PRs that may still hold planned routes: 1 and 2 are done.
-const LATER_PRS: std::ops::RangeInclusive<u64> = 3..=7;
+/// The coverage PRs that may still hold planned routes: 1 to 3 are done.
+const LATER_PRS: std::ops::RangeInclusive<u64> = 4..=7;
 
 fn list() -> Value {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/routes.json");
@@ -106,10 +106,10 @@ fn every_route_has_a_client_method_or_a_reason() {
 }
 
 #[test]
-fn the_first_two_prs_leave_nothing_planned() {
+fn the_first_three_prs_leave_nothing_planned() {
     for route in list()["routes"].as_array().expect("routes") {
         let pr = route["pr"].as_u64().expect("pr");
-        if pr <= 2 {
+        if pr <= 3 {
             let why = route.get("why_not").and_then(Value::as_str).unwrap_or("");
             assert!(!why.starts_with("planned"), "{route}");
         }
@@ -149,6 +149,6 @@ fn the_counts_are_what_the_report_says() {
     });
     assert_eq!(routes.len(), 944);
     assert_eq!(client, Route::ALL.len());
-    assert_eq!(routes.len() - client - planned, 142);
-    assert_eq!(planned, 760);
+    assert_eq!(routes.len() - client - planned, 182);
+    assert_eq!(planned, 575);
 }

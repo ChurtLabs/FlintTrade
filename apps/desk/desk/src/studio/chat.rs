@@ -236,6 +236,7 @@ impl Conversation {
             max_seq_length: 0,
             load_in_4bit: true,
             gguf_variant: quant,
+            ..LoadRequest::default()
         };
         let Some(request) = self.build(Access::Full, cx, |client, key| client.load(key, &load))
         else {
@@ -272,6 +273,7 @@ impl Conversation {
         }
         let unload = UnloadRequest {
             model_path: id.to_owned(),
+            ..UnloadRequest::default()
         };
         let Some(request) = self.build(Access::Full, cx, |client, key| client.unload(key, &unload))
         else {
@@ -337,6 +339,7 @@ impl Conversation {
             temperature: None,
             top_p: None,
             max_tokens: None,
+            ..ChatRequest::default()
         };
         let Some(request) = self.build(Access::Inference, cx, |client, key| {
             client.chat_stream(key, &chat)

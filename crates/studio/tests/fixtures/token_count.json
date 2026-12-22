@@ -1,0 +1,7 @@
+{
+  "input_tokens": 412,
+  "model": "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+  "context_length": 16384,
+  "available_output_tokens": 15972,
+  "fits_context": true
+}

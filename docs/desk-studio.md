@@ -17,8 +17,8 @@ make keys. Those parts and their tests were removed.
 
 A window of its own, like the Journal and Automation, opened from the View
 menu, the profile menu or Ctrl+Shift+U (Cmd+Shift+U on a Mac); Escape closes
-it. It has four tabs, **Connection**, **Assistant**, **Train** and
-**Decision model**. The
+it. It has five tabs, **Connection**, **Assistant**, **Models**, **Train**
+and **Decision model**. The
 Datasets tab comes in a later step of Phase 8. Evaluation is a window of its
 own, not an Unsloth Studio tab, because it reads the engine and the Unsloth Studio window
 reaches no engine route; see [Evaluation](#evaluation). Settings is
@@ -81,13 +81,35 @@ While connected, it also shows what it read:
 
 `crates/studio/routes.json` lists every route of Unsloth Studio's backend at
 the pinned commit (944), from its source. Each route is built by the client
-(42 so far), or has a reason: it needs Unsloth's own window (113 routes
+(187 so far), or has a reason: it needs Unsloth's own window (113 routes
 refuse keys), Unsloth's desktop app only, AMD NPU only, the user's password,
 it signs the user out of Studio everywhere, its proof can be checked only
-with Studio's own files, it is Unsloth's MCP server, or it is the same route
-with a trailing slash. The rest (760) are planned for the coverage PRs that
-follow. A test fails when a route has neither, or when the client builds a
-route the list does not hold.
+with Studio's own files, it is Unsloth's MCP server, Studio always refuses it
+(the four ModelScope writes), or it is an alias: the same handler under a
+trailing slash, or under the other of Studio's two inference mounts
+(`/api/inference` and `/v1` share every handler, so the client builds one
+of each pair). 182 routes have a reason or are aliases. The rest (575) are
+planned for the coverage PRs that follow. A test fails when a route has
+neither, or when the client builds a route the list does not hold.
+
+The models and chat routes (the third coverage PR) are in four modules of
+`flinttrade_studio`:
+
+| Module | What it builds |
+| --- | --- |
+| `hub` | the models on Studio's computer, GGUF quantisations, downloads with their state and progress, cancel, delete with its impact asked first, scan folders, a Hugging Face token check, and ModelScope through Studio |
+| `models` | the older `/api/models` routes, chat templates, and the fit check: `kv-cache-estimate` compared with the card's free memory |
+| `inference` | text completion with log-probabilities (`/v1/completions`; chat always refuses them), embeddings, token counts, Anthropic and Responses chat, the model in memory, cancel, the request history, chat runs, sandbox files and the previews of Studio's own window |
+| `engines` | llama.cpp's update status, update, changelog and backend, and the optional engines (vLLM, SGLang, Strata, ExLlamaV3) |
+
+Every chat body still carries `"enable_tools": false`, Anthropic's and the
+chat runs' included. `ChatRequest::strict_json` builds a repeatable JSON
+answer: a schema, a fixed seed, temperature 0 and thinking off. The
+Assistant's role on the key reaches chat, counts, model lists and cancel
+only; downloads, deletes, loads, engines and llama.cpp updates need the
+engine's. A Hugging Face token for a gated repo goes in its own header and
+never prints. Three routes return real folder paths even to a key
+(`cached-model-path`, `loras`, `checkpoints`); the desk shows none of them.
 
 Unsloth Studio answers errors in three bodies, by path: FastAPI's `detail`
 outside `/v1` and on `/v1/systemone`, OpenAI's `error` envelope on the other
@@ -285,6 +307,37 @@ panel is frozen by a comment in its source: fixes only.
 | Training job evidence reads | Later | Stays in React | Moves with evaluation |
 | Delete training data (never enabled) | Cut | Not rebuilt | Unsloth Studio has no deletion route at the pin |
 | Continued pretraining | Later | Not offered yet | Unsloth Studio takes it, but not for decision models; a later step |
+
+## Models
+
+The **Models** tab downloads a GGUF model into Unsloth Studio and loads it
+for the Assistant (`crate::studio::models`):
+
+- Type a Hugging Face repo, such as `unsloth/Qwen3-4B-Instruct-2507-GGUF`,
+  and press **Show quantisations**. Studio has no Hugging Face search
+  route, so the tab takes the repo's name.
+- Each quantisation shows its size, whether it is on disk, and whether it
+  fits the graphics card: a downloaded one sized by Studio at an
+  8,192-token context (`GET /api/models/kv-cache-estimate`), one not yet
+  downloaded by Studio's own estimate, each against the card's free memory
+  now with a tenth kept spare. **Fits**, **Partly on the processor,
+  slower** or **Too big for this card**; too big is never loaded.
+- **Download** starts Studio's download (`POST /api/hub/download`; a 202
+  that says `accepted: false` started nothing, and the tab says so). The tab
+  reads its state and bytes every two seconds until it ends; **Cancel**
+  stops it with the job's generation, so a late cancel cannot stop a newer
+  download.
+- **Load** loads a downloaded quantisation (`POST /api/inference/load`, a
+  failure after Studio's 200 read as a failure), then the Assistant's list
+  is read again. Nothing loads during a training run.
+- llama.cpp's line shows its release and whether a newer one exists.
+  **Update llama.cpp** unloads the chat model and loads it again, so it is
+  live only outside market hours and the half hour before (the decision
+  model's lock) and with no training run.
+
+Everything goes with the engine key. Deleting models, the optional engines
+and gated repos stay in Unsloth Studio's own screens. The tab places no
+order.
 
 ## Decision model
 
