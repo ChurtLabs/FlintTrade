@@ -3,7 +3,9 @@
 use std::future::Future;
 
 use flinttrade_core::brokers::{Broker as BrokerId, OrderStatus};
+use flinttrade_core::safety::emergency::{EmergencyPlan, EmergencyPolicy};
 
+use crate::emergency::Protections;
 use crate::error::WriteError;
 use crate::gated::{GatedCancel, GatedModify, GatedPlace, GatedWrite};
 
@@ -67,6 +69,24 @@ pub trait Broker {
     fn execute(&self, order: GatedWrite) -> impl Future<Output = Result<WriteSummary, WriteError>> {
         let _ = order;
         async { Err(WriteError::UnsupportedVerb) }
+    }
+
+    /// Reads the account once and plans the emergency reducing writes
+    /// `policy` still needs, leaving out what `protected` already covers.
+    /// It never writes. `Ok(None)` means the adapter has no authoritative
+    /// read-back for an emergency, so the dispatch fails closed, as the
+    /// default does.
+    ///
+    /// # Errors
+    ///
+    /// [`WriteError`] when the account cannot be read.
+    fn plan_emergency_reduction(
+        &self,
+        policy: EmergencyPolicy,
+        protected: &Protections,
+    ) -> impl Future<Output = Result<Option<EmergencyPlan>, WriteError>> {
+        let _ = (policy, protected);
+        async { Ok(None) }
     }
 
     /// A read the exit cap needs: the net open units of one contract and

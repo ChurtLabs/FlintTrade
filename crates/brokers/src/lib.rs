@@ -19,6 +19,11 @@
 //!   network. [`upstox::SdkTransport`] carries live requests on the official
 //!   SDK's client.
 //!
+//! - [`emergency`] is the emergency path: the kill switch's cancel and
+//!   flatten and the MTM breaker's flatten of one account, each write minted
+//!   with the intent source `emergency_reduction` and sent through the
+//!   router, with an intent journal so a lost answer is never replayed.
+//!
 //! - [`ai_tools`] are the order tools an AI agent calls: the AI policy
 //!   (`flinttrade_core::ai_orders`), then the five layers and the gate, then
 //!   the router, each step taking only the previous step's output.
@@ -30,6 +35,7 @@
 
 pub mod ai_tools;
 pub mod broker;
+pub mod emergency;
 pub mod error;
 pub mod gated;
 pub mod live;

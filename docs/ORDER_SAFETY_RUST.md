@@ -19,15 +19,15 @@ Paths are short: `core` is `crates/core`, `brokers` is `crates/brokers`,
 `*_vectors` replays golden vectors recorded from the Python. The tests in
 `core/tests/order_safety_rules.rs` state one rule each on a plain order.
 
-Checked on 22 Dec 2026 against `main` at `14b75ee`, with this change on top.
+Checked on 22 Dec 2026 against `main` at `14b75ee`, with #648 and the Phase 9 safety rules on top.
 
 ## Summary
 
 | Status | Rules |
 |---|---|
-| matches | 52 |
-| deliberate difference | 8 |
-| missing | 42 |
+| matches | 59 |
+| deliberate difference | 15 |
+| missing | 28 |
 | **Total** | **102** |
 
 Rules this check added to the Rust, each stricter than before and none
@@ -38,6 +38,14 @@ wired into anything yet:
   (`kill_switch_active`) or the account's MTM latch holds
   (`mtm_breaker_active`), before the gate, as the gateway's write lease does.
   `WriteCall` now carries the latches, so no caller can leave them out.
+- **Phase 9 safety rules.** The account ACL, the lifecycle ledger written
+  before every adapter call, `OUTCOME_UNKNOWN` blocking later writes and the
+  operator's audited decision that clears it, extended verbs through
+  `execute_gated`, the kill switch's and the MTM breaker's flatten through
+  the emergency path, one overtrading guard per account and per Practice
+  book fed by Practice fills, and a fresh tick for the MIS square-off.
+  Each is equal to or stricter than the Python; none is wired into the
+  engine yet, and Live stays locked.
 - **The overtrading guard after the five layers.** `safety::check_entry`
   runs `check_order`, then the guard for a new entry that is not a strict
   reduction, and `OvertradingGuard::admit` checks and counts the entry in one
@@ -129,7 +137,7 @@ wired into anything yet:
 | 59 | L3: net delta within ±500 and net vega within ±10,000. | `core::safety::greeks::check` | `portfolio_vectors`, `l3_holds_net_delta_within_500_and_net_vega_within_10000` | matches |
 | 60 | The MTM circuit breaker (₹50,000 by default) latches for the trading day and admits only emergency reductions. | `core::safety::mtm` (`breached`, `MtmLatches`) | `mtm_breach_and_selectors`, `mtm_sequences` (`safety_guards_vectors.rs`), `the_mtm_breaker_latches_at_a_50000_loss_and_admits_only_emergency_writes` | matches |
 | 61 | An MTM latch also stops ordinary writes at the broker router. | `WriteRouter` write latches (added) | `an_mtm_latch_refuses_every_write_for_its_account_only` | matches |
-| 62 | The MTM breaker flattens through the gated emergency path. | None: the emergency dispatcher and journal are not ported. | none | missing |
+| 62 | The MTM breaker flattens through the gated emergency path. | `brokers::emergency::trip_mtm_breaker`, `EmergencyDispatcher`, `MTM_EMERGENCY_POLICY` (added): at the limit the account is latched, then its orders are cancelled and its positions flattened through `WriteRouter::execute_gated` with the intent source `emergency_reduction`, on that account alone; a journal, drain or dispatcher failure leaves the latch set and sends nothing. The Upstox adapter has no emergency read-back yet, so on Upstox the flatten fails closed (`authoritative_readback_unavailable`). | `the_mtm_breaker_flattens_the_breached_account_through_the_emergency_path` (`brokers/tests/emergency.rs`) | deliberate difference (`emergency-intents-in-memory`) |
 | 63 | The intraday (MIS) block list is empty by default and no order route calls it. | `core::safety::intraday::IntradayBlockList` (not wired, as in the Python) | `intraday` (`safety_guards_vectors.rs`), `the_intraday_block_list_is_empty_by_default_and_refuses_only_mis` | matches |
 
 ## Overtrading guard
@@ -140,7 +148,7 @@ wired into anything yet:
 | 65 | The pause is checked first, then the cooldown, then the daily count; a trade that does not lose ends the streak but not a running pause; the count starts again each IST date. | `OvertradingGuard::can_trade`, `record_trade_result` | `overtrading`, `overtrading_checks_the_pause_then_the_cooldown_then_the_daily_count`, `overtrading_counts_again_on_each_ist_date_and_zero_is_no_limit` | matches |
 | 66 | Live: the guard runs after L5, L4, L1, L2 and L3 pass; an order another layer refuses is not counted; an allowed entry starts its cooldown and counts at once. | `safety::check_entry`, `OvertradingGuard::admit` (both added) | `overtrading_runs_after_the_five_layers_on_new_entries_only` | matches |
 | 67 | One guard per account selector (`adapter:account`). | `core::safety::overtrading::OvertradingGuards`, `safety::check_account_entry` (added) | `overtrading_keeps_one_guard_per_account_selector` | deliberate difference (`overtrading-canonical-selector`: a selector that is not one canonical account has no guard and its entry is refused) |
-| 68 | An entry the router refuses before the broker, or whose gate cannot be minted, is given back. | None. Giving back loosens the guard, so this check did not add it. | none | missing |
+| 68 | An entry the router refuses before the broker, or whose gate cannot be minted, is given back. | Not added: giving back loosens the guard, so an entry once allowed stays counted. | `practice_runs_the_same_guard_one_per_book_on_entries_only` (an entry the book refuses stays counted) | deliberate difference (`overtrading-no-give-back`) |
 | 69 | Exits are never checked or counted; a flip through flat is an entry. | `check_entry` (`is_strict_reduction`) | `overtrading_runs_after_the_five_layers_on_new_entries_only` | matches |
 | 70 | A refusal is 403 with `code` (`overtrading_paused`, `overtrading_cooldown`, `overtrading_daily_limit`) and `Order blocked by safety system [OVERTRADE]: <reason>`. | `OvertradingRefusal::code`; the HTTP answer and its words are the engine's. | `overtrading` (the reasons are worded as the Python did) | matches |
 | 71 | A guard that fails refuses with `overtrading_unavailable` and sends nothing. | The Rust guard has no failure path, so an entry is never sent unchecked. | `overtrading_runs_after_the_five_layers_on_new_entries_only` | matches |
@@ -159,7 +167,7 @@ wired into anything yet:
 | 79 | While latched, only emergency reductions are admitted; a durable Layer 5 episode in the journal latches the switch; an unreadable journal refuses. | `KillSwitch::admit_write` | `kill_switch_vectors`, `the_kill_switch_admits_only_emergency_reductions_while_latched` | matches |
 | 80 | The kill switch applies to every order, AI orders included. | `check_order` and the router's write latches refuse whatever the actor. | `a_latched_kill_switch_refuses_every_order_first`, `a_latched_kill_switch_refuses_every_write_before_the_gate` | matches |
 | 81 | A reset waits for running work, complete emergency writes, the journal and authorisation, in that order. | `KillSwitch::check_reset` | `kill_switch_vectors` | matches |
-| 82 | Activation cancels open orders and requests position flattening. | `kill::activation_failure` names the failure; the dispatcher is not ported. | none | missing |
+| 82 | Activation cancels open orders and requests position flattening. | `brokers::emergency::activate_kill_switch`, `EmergencyDispatcher`, `L5_EMERGENCY_POLICY` (added): the switch latches first, then every account's resting orders are cancelled and positions flattened through the router's emergency path; a lost answer is never sent again. The Upstox adapter has no emergency read-back yet, so on Upstox the dispatch fails closed with the switch latched. | `kill_switch_activation_cancels_open_orders_and_requests_flattening`, `the_kill_switch_latches_even_when_its_dispatch_cannot_run`, `a_broker_without_an_authoritative_read_back_fails_closed`, `a_lost_emergency_answer_is_never_replayed`, `an_emergency_write_still_needs_the_account_acl` | deliberate difference (`emergency-intents-in-memory`) |
 
 ## AI orders
 
