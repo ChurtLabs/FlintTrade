@@ -1259,3 +1259,100 @@ fn emergency_writes_pass_the_latches_but_only_as_reducing_verbs() {
     ));
     assert_eq!(refused.map_err(|r| r.code()), Err("account_not_authorised"));
 }
+
+// ---------------------------------------------------------------------------
+// Recovery: the operator's decision, audited, cleared by this router
+// ---------------------------------------------------------------------------
+
+use flinttrade_core::safety::lifecycle::{Decision, ObservedOrder, ResolutionOutcome};
+
+#[test]
+fn an_unknown_outcome_is_recovered_only_through_an_audited_decision_and_this_routers_clear() {
+    let mock = Mock::default();
+    mock.answer(
+        "/v2/order/place",
+        200,
+        &json!({"status": "success", "data": {}}),
+    );
+    let broker = adapter(&mock, false);
+    let mut router = router();
+    let call = Call::live();
+    assert!(place(&mut router, &broker, &limit_order(), &call, 110).is_err());
+    let attempt = router.lifecycle().unresolved_outcomes()[0].clone();
+    let intent = attempt.intent.items[0].clone();
+
+    // The order turns up in a forced reconciliation after the call.
+    let later = IstDateTime::from_offset(now().as_offset() + time::Duration::seconds(30));
+    let row = ObservedOrder {
+        broker_order_id: "250101000000042".to_owned(),
+        symbol: Some(intent.symbol.clone()),
+        exchange: Some(intent.exchange.clone()),
+        product: Some(intent.product.clone()),
+        action: Some(intent.action.clone()),
+        price_type: Some(intent.price_type.clone()),
+        variety: Some(intent.variety.clone()),
+        validity: Some(intent.validity.clone()),
+        strategy: Some(intent.strategy.clone()),
+        quantity: Some(intent.quantity),
+        price: Some(intent.price),
+        trigger_price: Some(intent.trigger_price),
+        status: "OPEN".to_owned(),
+    };
+    let generation = router
+        .record_snapshot("upstox", "A1", &[row], later)
+        .unwrap();
+    let decision = Decision {
+        attempt_id: attempt.attempt_id.clone(),
+        adapter_id: "upstox".to_owned(),
+        account_id: "A1".to_owned(),
+        business_date: date!(2026 - 12 - 21),
+        outcome: ResolutionOutcome::Applied,
+        broker_order_ids: vec!["250101000000042".to_owned()],
+        broker_order_item_indexes: Vec::new(),
+        not_applied_item_indexes: Vec::new(),
+        actor_type: "user".to_owned(),
+        actor_id: "operator".to_owned(),
+        note: String::new(),
+        required_generation: Some(generation),
+    };
+    let pending = router.prepare_resolution(&decision).unwrap();
+    let rid = pending.resolution_id;
+    // Before audit the router clears nothing.
+    assert!(
+        router
+            .clear_lifecycle_fault(&attempt.attempt_id, &rid, "upstox:A1")
+            .is_err()
+    );
+    let audit = |reference: &str, _: &str, _: &str| reference == "audit-1";
+    router.finalize_resolution(&rid, "audit-1", &audit).unwrap();
+    // Still blocked: the router's fault holds.
+    mock.answer("/v2/order/place", 200, &ACK());
+    let blocked = place(&mut router, &broker, &limit_order(), &call, 111);
+    assert_eq!(blocked.map_err(|r| r.code()), Err("lifecycle_faulted"));
+
+    // Only the exact selector clears it.
+    assert!(
+        router
+            .clear_lifecycle_fault(&attempt.attempt_id, &rid, "upstox:A2")
+            .is_err()
+    );
+    let receipt = router
+        .clear_lifecycle_fault(&attempt.attempt_id, &rid, "upstox:A1")
+        .unwrap()
+        .unwrap();
+    assert_eq!(receipt.router_generation, router.generation());
+    // Another router's generation does not stand by this receipt.
+    assert!(!another_router().verify_lifecycle_fault_clear(&receipt));
+    // The decision is not committed yet, so writes stay blocked.
+    let blocked = place(&mut router, &broker, &limit_order(), &call, 112);
+    assert_eq!(
+        blocked.map_err(|r| r.code()),
+        Err("lifecycle_outcome_unresolved")
+    );
+    router.complete_resolution(&rid, &receipt, &audit).unwrap();
+    place(&mut router, &broker, &limit_order(), &call, 113).unwrap();
+}
+
+fn another_router() -> WriteRouter {
+    router()
+}

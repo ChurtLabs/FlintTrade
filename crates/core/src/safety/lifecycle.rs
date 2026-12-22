@@ -1424,7 +1424,6 @@ impl LifecycleLedger {
         resolution_id: &str,
         audit_reference: &str,
         verify_audit: &dyn Fn(&str, &str, &str) -> bool,
-        now: IstDateTime,
     ) -> Result<Resolution, LifecycleError> {
         let resolution = self
             .resolutions
@@ -1450,8 +1449,9 @@ impl LifecycleLedger {
             ResolutionOutcome::Partial => DispatchState::ConfirmedPartial,
         };
         if attempt.state == DispatchState::OutcomeUnknown {
+            // The time the outcome became unknown is kept: the decision's
+            // snapshot is checked against it again at commit.
             attempt.state = target;
-            attempt.completed_at = Some(now);
             attempt
                 .broker_order_ids
                 .clone_from(&resolution.decision.broker_order_ids);

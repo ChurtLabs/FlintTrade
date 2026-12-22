@@ -825,10 +825,9 @@ impl WriteRouter {
         resolution_id: &str,
         audit_reference: &str,
         verify_audit: &dyn Fn(&str, &str, &str) -> bool,
-        now: flinttrade_core::ist::IstDateTime,
     ) -> Result<Resolution, LifecycleError> {
         self.lifecycle
-            .finalize_resolution(resolution_id, audit_reference, verify_audit, now)
+            .finalize_resolution(resolution_id, audit_reference, verify_audit)
     }
 
     /// Clears one attempt's fault once its decision is durably past audit
