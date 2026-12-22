@@ -11,6 +11,12 @@
 
 ## One-line install (recommended, no prerequisites)
 
+> [!WARNING]
+> The one-line installer does not work at the moment. It stops with
+> `The verified Node install carries no Corepack JavaScript`, because the Node
+> release it pins no longer includes Corepack. Until that is fixed,
+> [run from source](install-options.md#run-from-source).
+
 The web-app installer needs nothing pre-installed: no Python, no Node, no git
 and no make.
 
@@ -92,7 +98,8 @@ curl -fsSL https://flinttrade.vercel.app/install.sh | bash
 ```
 
 The script downloads and verifies the canonical `.AppImage` for your
-architecture (x64 or arm64), with an automatic FUSE-less self-extraction
+architecture (x64 or arm64, built on Ubuntu 26.04, so an older glibc cannot run
+it), with an automatic FUSE-less self-extraction
 fallback because modern distros no longer ship `libfuse2`. It installs an app icon plus a
 `flinttrade` command in `~/.local/bin` (no sudo), and verifies the app
 survives launch — the launch log is at
@@ -174,6 +181,11 @@ to `www-data`. The git checkout and `.venv` stay root-owned so
 `infra/scripts/deploy.sh` can update them. See
 [the systemd notes](../../infra/systemd/README.md).
 
+The backend does not start without the `flinttrade_native` Rust extension, and
+`requirements.lock` carries neither it nor `tick_engine`. The installer adds both
+only through `uv sync`, which it runs when `uv` is on `PATH`. Install `uv` and
+Rust 1.100.1 where `sudo` can find them before you run it.
+
 ```bash
 sudo bash infra/scripts/setup-production.sh
 sudoedit /opt/flinttrade/.env
@@ -187,4 +199,5 @@ backend serves that UI only when `packages/apps/terminal/dist/index.html`
 exists.
 
 Raspberry Pi OS Bookworm (system Python 3.11) is not this path — use the
-one-line installer above, or `infra/install/install-native.sh`.
+one-line installer above. `infra/install/install-native.sh` also stops when the
+system Python is older than 3.14.

@@ -3,6 +3,12 @@
 Raspberry Pi is an advanced server-style deployment target. For ordinary
 use on Linux, macOS, or Windows, prefer the one-line web install:
 
+> [!WARNING]
+> The one-line installer does not work at the moment. It stops with
+> `The verified Node install carries no Corepack JavaScript`, because the Node
+> release it pins no longer includes Corepack. Until that is fixed,
+> [run from source](install-options.md#run-from-source).
+
 ```bash
 # macOS / Linux
 curl -fsSL https://flinttrade.vercel.app/web-install.sh | bash
@@ -31,9 +37,9 @@ curl -fsSL https://raw.githubusercontent.com/ChurtLabs/FlintTrade/main/scripts/i
 
 The one-line installer above is the supported path on a Pi: it provisions
 its own Python 3.14 under `~/.flinttrade/tools` and does not use the
-system interpreter. `infra/install/install-native.sh` is the other supported
-Pi path when you want a bare-metal Ubuntu/Debian install with its own
-Python 3.14.
+system interpreter. `infra/install/install-native.sh` is the other Pi path, for
+a bare-metal install behind Nginx. It uses the system interpreter and stops when
+that is older than 3.14, so it also needs Ubuntu 26.04 LTS.
 
 ## Setup (ARM64 server — advanced)
 
@@ -43,6 +49,9 @@ only. It is not the Bookworm path. It provisions `/opt/flinttrade` to match
 terminal, provisions the vault secret as `www-data`, and chowns only runtime
 workspace/data/log paths to `www-data`. The checkout stays root-owned. See
 [the systemd notes](../../infra/systemd/README.md).
+
+Both scripts add the two Rust extensions the backend needs only when `uv` is on
+`PATH`. Install `uv` and Rust 1.100.1 where `sudo` can find them first.
 
 ```bash
 sudo bash infra/scripts/setup-production.sh

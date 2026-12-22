@@ -1,7 +1,7 @@
 # Desk Brokers: what moves from the React screens
 
-Phase 7 moves the panels the keep and merge list leaves into the native desk, one
-at a time. Brokers follows Settings and the Journal. This page lists every
+Phase 7 moved the panels the keep and merge list leaves into the native desk, one
+at a time. Brokers followed Settings and the Journal. This page lists every
 feature of the React terminal's broker and account screens, with what happens to
 each:
 
@@ -151,10 +151,11 @@ Ditto itself is cut; and the routing suggestions, which no React screen shows.
 
 ## Open items
 
-- **flinttrade-brokers.** The plan moves broker sign-ins into a
-  `flinttrade-brokers` crate (`crates/brokers`). That crate is not in the
-  repository yet, so the sign-in writes stay in the React Brokers page and the
-  engine until it is.
+- **flinttrade-brokers.** The plan moves broker sign-ins into the
+  `flinttrade-brokers` crate (`crates/brokers`). That crate holds only broker
+  order writes so far (Upstox's place, modify and cancel, not wired into the
+  engine yet) and no sign-in, so the sign-in writes stay in the React Brokers
+  page and the engine until it does.
 - **Funds, holdings and positions.** The React broker screens do not show them
   (they are terminal widgets), so this section does not either.
 - **Explore.** The React Brokers page has no Explore sample accounts, so there

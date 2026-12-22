@@ -11,7 +11,8 @@
 - `src/flinttrade_historical/downloader.py`: synchronous date chunking; default native broker history unavailable
 - `src/flinttrade_historical/free_data.py`: independent OpenChart + yfinance free-data downloads
 - `src/flinttrade_historical/pipeline.py`: local DuckDB storage for supplied and free-data bars
-- `src/flinttrade_historical/expiry_tracker.py`: monthly + weekly expiry calendar for NSE F&O / MCX
+- `src/flinttrade_historical/expiry_manager.py`: weekly and monthly expiries for NSE, BSE, currency and MCX derivatives, and continuous futures
+- `src/flinttrade_historical/expiry_tracker.py`: stored snapshots of option chains that have expired
 
 (See the source for the full surface.)
 
