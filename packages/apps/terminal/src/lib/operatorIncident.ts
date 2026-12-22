@@ -212,10 +212,9 @@ const RECTIFY: Record<FailureClass, string> = {
     "The desk is up and cannot reach the public internet. Check the link or switch network, then retry. Live orders stay closed. FlintTrade does not hold funds.",
 };
 
-/** Status pages for edge/CDN. Extend the list; neither vendor is the class name. */
+/** Status pages for edge/CDN. Extend the list; no vendor is the class name. */
 export const EDGE_STATUS_LINKS: readonly { label: string; href: string }[] = [
   { label: "Cloudflare status", href: "https://www.cloudflarestatus.com/" },
-  { label: "Vercel status", href: "https://www.vercel-status.com/" },
 ];
 
 const FREEZE_RECTIFY =

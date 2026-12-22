@@ -83,7 +83,7 @@ Merge queue groups run the surfaces the group's changes select, with the same cl
 | `release-please.yml` | Conventional-Commit release/version automation on main |
 | `refresh-vuln-snapshot.yml` | Weekly/manual offline vulnerability-snapshot refresh |
 | `status-report.yml` | Weekly/manual repository-health report |
-| `site-deploy.yml` | Asks Vercel to rebuild the website (ChurtLabs/FlintTrade-Website) when docs, READMEs, the design system, the terminal or the install scripts change on main; does nothing when the `VERCEL_DEPLOY_HOOK_URL` secret is not set |
+| `site-deploy.yml` | Rebuilds the website (ChurtLabs/FlintTrade-Website) and puts it online on Cloudflare when docs, READMEs, the design system, the terminal or the install scripts change on main; builds without going online when the `CLOUDFLARE_API_TOKEN` secret is not set |
 | `key-freshness.yml` | Scheduled upstream signing-key assurance and relevant pin changes; the offline expired/revoked-key guard also runs in Test |
 | `toolchain-freshness.yml` | Scheduled/manual and relevant toolchain-version checks. The managed Ollama pin is advisory: it warns, and does not fail, once it trails the latest stable release by more than two minor versions. |
 | `broker-sdk-freshness.yml` | Daily/manual broker SDK drift checks |
