@@ -1,0 +1,17 @@
+{
+ "loras": [
+  {
+   "id": "desk-style",
+   "display_name": "Desk style",
+   "source": "trained",
+   "format": "diffusers",
+   "families": [
+    "z-image"
+   ],
+   "size_bytes": 85000000,
+   "weight_default": 1.0,
+   "fine_tuned": true
+  }
+ ],
+ "loras_dir": ""
+}

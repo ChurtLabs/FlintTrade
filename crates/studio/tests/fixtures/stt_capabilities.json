@@ -1,0 +1,10 @@
+{
+ "engine": "gguf",
+ "family": null,
+ "timestamps": "on_request",
+ "speakers": false,
+ "accent_hint": false,
+ "aligner": null,
+ "cpu_only": false,
+ "max_seconds": 1800
+}

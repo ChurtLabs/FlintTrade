@@ -1,0 +1,13 @@
+{
+ "activePreset": "Default",
+ "currentParams": {
+  "negativePrompt": "",
+  "width": 768,
+  "height": 512,
+  "durationSeconds": 3,
+  "steps": 8,
+  "guidance": 1
+ },
+ "customPresets": [],
+ "saved": false
+}

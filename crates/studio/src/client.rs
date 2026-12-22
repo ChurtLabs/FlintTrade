@@ -1002,6 +1002,321 @@ routes! {
     SkillEnabled = Put "/api/skills/{name}/enabled" => engine;
     /// `GET /api/skills/{name}/export`: as a zip.
     SkillExport = Get "/api/skills/{name}/export" => engine;
+    // Media (the sixth coverage PR). Every media route goes with the user's
+    // full key; only the links Studio signs for one clip, picture or video
+    // take none. Speech to text first: the one trading use, dictated
+    // journal notes.
+    /// `GET /api/inference/audio/stt/status`: each speech-to-text engine,
+    /// its loaded model, downloads and progress.
+    SttStatus = Get "/api/inference/audio/stt/status" => engine;
+    /// `GET /api/inference/audio/stt/capabilities`: timestamps, speakers
+    /// and where a model runs.
+    SttCapabilities = Get "/api/inference/audio/stt/capabilities" => engine;
+    /// `POST /api/inference/audio/stt/download`: in the background.
+    SttDownload = Post "/api/inference/audio/stt/download" => engine;
+    /// `POST /api/inference/audio/stt/download/cancel`.
+    SttDownloadCancel = Post "/api/inference/audio/stt/download/cancel" => engine;
+    /// `POST /api/inference/audio/stt/load`.
+    SttLoad = Post "/api/inference/audio/stt/load" => engine;
+    /// `POST /api/inference/audio/stt/unload`.
+    SttUnload = Post "/api/inference/audio/stt/unload" => engine;
+    /// `POST /api/inference/audio/stt/validate`: is a Hub repo Whisper.
+    SttValidate = Post "/api/inference/audio/stt/validate" => engine;
+    /// `POST /api/inference/audio/transcribe`: base64 audio as JSON.
+    Transcribe = Post "/api/inference/audio/transcribe" => engine;
+    /// `POST /api/inference/audio/transcribe/raw`: the audio's own bytes,
+    /// whole or as JSON lines.
+    TranscribeRaw = Post "/api/inference/audio/transcribe/raw" => engine;
+    /// `POST /api/inference/audio/transcribe/source`: stored audio by id,
+    /// as JSON lines, saved as a transcript.
+    TranscribeSource = Post "/api/inference/audio/transcribe/source" => engine;
+    /// `POST /api/inference/audio/transcriptions`: OpenAI's form.
+    Transcriptions = Post "/api/inference/audio/transcriptions" => engine;
+    /// `POST /api/inference/audio/translations`: speech to English text.
+    Translations = Post "/api/inference/audio/translations" => engine;
+    /// `GET /api/inference/audio/transcripts`.
+    Transcripts = Get "/api/inference/audio/transcripts" => engine;
+    /// `DELETE /api/inference/audio/transcripts`: every one not archived.
+    TranscriptsClear = Delete "/api/inference/audio/transcripts" => engine;
+    /// `GET /api/inference/audio/transcripts/{transcript_id}`.
+    Transcript = Get "/api/inference/audio/transcripts/{transcript_id}" => engine;
+    /// `PATCH /api/inference/audio/transcripts/{transcript_id}`.
+    TranscriptUpdate = Patch "/api/inference/audio/transcripts/{transcript_id}" => engine;
+    /// `DELETE /api/inference/audio/transcripts/{transcript_id}`.
+    TranscriptDelete = Delete "/api/inference/audio/transcripts/{transcript_id}" => engine;
+    // Audio clips, uploads, voices and runs.
+    /// `GET /api/inference/audio/gallery`.
+    AudioGallery = Get "/api/inference/audio/gallery" => engine;
+    /// `DELETE /api/inference/audio/gallery`: every clip not archived.
+    AudioGalleryClear = Delete "/api/inference/audio/gallery" => engine;
+    /// `DELETE /api/inference/audio/gallery/group/{group_id}`.
+    AudioGroupDelete = Delete "/api/inference/audio/gallery/group/{group_id}" => engine;
+    /// `DELETE /api/inference/audio/gallery/{audio_id}`.
+    AudioClipDelete = Delete "/api/inference/audio/gallery/{audio_id}" => engine;
+    /// `PATCH /api/inference/audio/gallery/{audio_id}`: pin or archive.
+    AudioClipUpdate = Patch "/api/inference/audio/gallery/{audio_id}" => engine;
+    /// `GET /api/inference/audio/gallery/{audio_id}/file`: WAV.
+    AudioClipFile = Get "/api/inference/audio/gallery/{audio_id}/file" => engine;
+    /// `GET /api/inference/audio/gallery/{audio_id}/file-signed`: through
+    /// the link `signed-url` made; no key.
+    AudioClipFileSigned = Get "/api/inference/audio/gallery/{audio_id}/file-signed" => none;
+    /// `POST /api/inference/audio/gallery/{audio_id}/move`.
+    AudioClipMove = Post "/api/inference/audio/gallery/{audio_id}/move" => engine;
+    /// `POST /api/inference/audio/gallery/{audio_id}/project`.
+    AudioClipToProject = Post "/api/inference/audio/gallery/{audio_id}/project" => engine;
+    /// `GET /api/inference/audio/gallery/{audio_id}/signed-url`.
+    AudioClipSignedUrl = Get "/api/inference/audio/gallery/{audio_id}/signed-url" => engine;
+    /// `GET /api/inference/audio/gallery/{audio_id}/source/file`.
+    AudioClipSourceFile = Get "/api/inference/audio/gallery/{audio_id}/source/file" => engine;
+    /// `POST /api/inference/audio/generate`: speak a chat's last message.
+    AudioGenerate = Post "/api/inference/audio/generate" => engine;
+    /// `POST /api/inference/audio/inputs`: raw audio, kept as WAV.
+    AudioInputUpload = Post "/api/inference/audio/inputs" => engine;
+    /// `DELETE /api/inference/audio/inputs/{input_id}`.
+    AudioInputDelete = Delete "/api/inference/audio/inputs/{input_id}" => engine;
+    /// `GET /api/inference/audio/inputs/{input_id}/file`.
+    AudioInputFile = Get "/api/inference/audio/inputs/{input_id}/file" => engine;
+    /// `POST /api/inference/audio/inputs/{input_id}/transcribe`: nothing
+    /// saved.
+    AudioInputTranscribe = Post "/api/inference/audio/inputs/{input_id}/transcribe" => engine;
+    /// `POST /api/inference/audio/run`: speak, clone, edit, convert, music
+    /// or separate.
+    AudioRun = Post "/api/inference/audio/run" => engine;
+    /// `POST /api/inference/audio/speech`: OpenAI's text to speech.
+    AudioSpeech = Post "/api/inference/audio/speech" => engine;
+    /// `POST /api/inference/audio/analyze`: loudness, peaks, clipping.
+    AudioAnalyze = Post "/api/inference/audio/analyze" => engine;
+    /// `POST /api/inference/audio/cancel`: a run by its `cancel_id`.
+    AudioCancel = Post "/api/inference/audio/cancel" => engine;
+    /// `GET /api/inference/audio/catalog`: audio.cpp models.
+    AudioCatalog = Get "/api/inference/audio/catalog" => engine;
+    /// `POST /api/inference/audio/download-plan`.
+    AudioDownloadPlan = Post "/api/inference/audio/download-plan" => engine;
+    /// `GET /api/inference/audio/voices`.
+    AudioVoices = Get "/api/inference/audio/voices" => engine;
+    /// `POST /api/inference/audio/voices`.
+    AudioVoiceCreate = Post "/api/inference/audio/voices" => engine;
+    /// `DELETE /api/inference/audio/voices/{voice_id}`.
+    AudioVoiceDelete = Delete "/api/inference/audio/voices/{voice_id}" => engine;
+    /// `PATCH /api/inference/audio/voices/{voice_id}`.
+    AudioVoiceUpdate = Patch "/api/inference/audio/voices/{voice_id}" => engine;
+    /// `GET /api/inference/audio/voices/{voice_id}/file`.
+    AudioVoiceFile = Get "/api/inference/audio/voices/{voice_id}/file" => engine;
+    /// `GET /api/whisper/update-status`.
+    WhisperUpdateStatus = Get "/api/whisper/update-status" => engine;
+    /// `POST /api/youtube/transcript`: a video's captions, fetched by
+    /// Studio.
+    YoutubeTranscript = Post "/api/youtube/transcript" => engine;
+    // Images.
+    /// `POST /api/inference/images/batching/race`: the owner only.
+    ImageBatchRace = Post "/api/inference/images/batching/race" => engine;
+    /// `POST /api/inference/images/download-plan`.
+    ImageDownloadPlan = Post "/api/inference/images/download-plan" => engine;
+    /// `GET /api/inference/images/gallery`.
+    ImageGallery = Get "/api/inference/images/gallery" => engine;
+    /// `DELETE /api/inference/images/gallery`: every image not archived.
+    ImageGalleryClear = Delete "/api/inference/images/gallery" => engine;
+    /// `DELETE /api/inference/images/gallery/{image_id}`.
+    ImageDelete = Delete "/api/inference/images/gallery/{image_id}" => engine;
+    /// `PATCH /api/inference/images/gallery/{image_id}`: pin or archive.
+    ImageUpdate = Patch "/api/inference/images/gallery/{image_id}" => engine;
+    /// `GET /api/inference/images/gallery/{image_id}/file`: PNG, or a WebP
+    /// thumbnail.
+    ImageFile = Get "/api/inference/images/gallery/{image_id}/file" => engine;
+    /// `GET /api/inference/images/gallery/{image_id}/file-signed`: no key.
+    ImageFileSigned = Get "/api/inference/images/gallery/{image_id}/file-signed" => none;
+    /// `POST /api/inference/images/gallery/{image_id}/move`.
+    ImageMove = Post "/api/inference/images/gallery/{image_id}/move" => engine;
+    /// `POST /api/inference/images/gallery/{image_id}/project`.
+    ImageToProject = Post "/api/inference/images/gallery/{image_id}/project" => engine;
+    /// `GET /api/inference/images/gallery/{image_id}/signed-url`.
+    ImageSignedUrl = Get "/api/inference/images/gallery/{image_id}/signed-url" => engine;
+    /// `POST /api/inference/images/generate`.
+    ImageGenerate = Post "/api/inference/images/generate" => engine;
+    /// `GET /api/inference/images/generate-progress`.
+    ImageGenerateProgress = Get "/api/inference/images/generate-progress" => engine;
+    /// `POST /api/inference/images/generate/cancel`.
+    ImageGenerateCancel = Post "/api/inference/images/generate/cancel" => engine;
+    /// `POST /api/inference/images/generations`: OpenAI's form.
+    ImageGenerations = Post "/api/inference/images/generations" => engine;
+    /// `GET /api/inference/images/info`: memory per model family.
+    ImageInfo = Get "/api/inference/images/info" => engine;
+    /// `POST /api/inference/images/load`.
+    ImageLoad = Post "/api/inference/images/load" => engine;
+    /// `GET /api/inference/images/load-progress`.
+    ImageLoadProgress = Get "/api/inference/images/load-progress" => engine;
+    /// `POST /api/inference/images/prompt-upsampler/cancel`: the owner only.
+    PromptEnhancerCancel = Post "/api/inference/images/prompt-upsampler/cancel" => engine;
+    /// `POST /api/inference/images/prompt-upsampler/download`: the owner
+    /// only.
+    PromptEnhancerDownload = Post "/api/inference/images/prompt-upsampler/download" => engine;
+    /// `POST /api/inference/images/prompt-upsampler/preview`.
+    PromptEnhancerPreview = Post "/api/inference/images/prompt-upsampler/preview" => engine;
+    /// `POST /api/inference/images/prompt-upsampler/release`.
+    PromptEnhancerRelease = Post "/api/inference/images/prompt-upsampler/release" => engine;
+    /// `GET /api/inference/images/prompt-upsampler/status`.
+    PromptEnhancerStatus = Get "/api/inference/images/prompt-upsampler/status" => engine;
+    /// `POST /api/inference/images/prompt-upsampler/warm`.
+    PromptEnhancerWarm = Post "/api/inference/images/prompt-upsampler/warm" => engine;
+    /// `DELETE /api/inference/images/queue`.
+    ImageQueueClear = Delete "/api/inference/images/queue" => engine;
+    /// `GET /api/inference/images/queue`.
+    ImageQueue = Get "/api/inference/images/queue" => engine;
+    /// `POST /api/inference/images/queue`.
+    ImageEnqueue = Post "/api/inference/images/queue" => engine;
+    /// `POST /api/inference/images/queue/{job_id}/cancel`.
+    ImageQueueCancel = Post "/api/inference/images/queue/{job_id}/cancel" => engine;
+    /// `POST /api/inference/images/queue/{job_id}/move`.
+    ImageQueueMove = Post "/api/inference/images/queue/{job_id}/move" => engine;
+    /// `POST /api/inference/images/segment`: a mask of what a prompt names.
+    ImageSegment = Post "/api/inference/images/segment" => engine;
+    /// `POST /api/inference/images/segment/cancel`: the owner only.
+    SegmenterCancel = Post "/api/inference/images/segment/cancel" => engine;
+    /// `POST /api/inference/images/segment/download`: the owner only.
+    SegmenterDownload = Post "/api/inference/images/segment/download" => engine;
+    /// `POST /api/inference/images/segment/release`.
+    SegmenterRelease = Post "/api/inference/images/segment/release" => engine;
+    /// `GET /api/inference/images/segment/status`.
+    SegmenterStatus = Get "/api/inference/images/segment/status" => engine;
+    /// `GET /api/inference/images/status`.
+    ImageStatus = Get "/api/inference/images/status" => engine;
+    /// `POST /api/inference/images/unload`.
+    ImageUnload = Post "/api/inference/images/unload" => engine;
+    /// `POST /api/inference/search-images/lookup`: pictures from the web.
+    SearchImages = Post "/api/inference/search-images/lookup" => engine;
+    /// `GET /api/inference/search-images/{image_id}`: a thumbnail.
+    SearchImage = Get "/api/inference/search-images/{image_id}" => engine;
+    /// `GET /api/models/diffusion-controlnets`.
+    DiffusionControlnets = Get "/api/models/diffusion-controlnets" => engine;
+    /// `GET /api/models/diffusion-embeddings`.
+    DiffusionEmbeddings = Get "/api/models/diffusion-embeddings" => engine;
+    /// `GET /api/models/diffusion-loras`.
+    DiffusionLoras = Get "/api/models/diffusion-loras" => engine;
+    /// `GET /api/settings/chat-background/image`.
+    ChatBackgroundImage = Get "/api/settings/chat-background/image" => engine;
+    /// `PUT /api/settings/chat-background/image`: raw bytes.
+    ChatBackgroundImageSave = Put "/api/settings/chat-background/image" => engine;
+    /// `GET /api/settings/chat-image-swap`: the owner only.
+    ChatImageSwap = Get "/api/settings/chat-image-swap" => engine;
+    /// `PUT /api/settings/chat-image-swap`: the owner only.
+    ChatImageSwapSave = Put "/api/settings/chat-image-swap" => engine;
+    /// `DELETE /api/settings/diffusion-accelerator-fallback`: the owner
+    /// only.
+    AcceleratorFallbackClear = Delete "/api/settings/diffusion-accelerator-fallback" => engine;
+    /// `GET /api/settings/diffusion-accelerator-fallback`: the owner only.
+    AcceleratorFallback = Get "/api/settings/diffusion-accelerator-fallback" => engine;
+    /// `GET /api/settings/generation-presets/image`.
+    ImagePresets = Get "/api/settings/generation-presets/image" => engine;
+    /// `PUT /api/settings/generation-presets/image`.
+    ImagePresetsSave = Put "/api/settings/generation-presets/image" => engine;
+    /// `PUT /api/settings/generation-presets/image/custom`.
+    ImagePresetSave = Put "/api/settings/generation-presets/image/custom" => engine;
+    // Image and video LoRA training.
+    /// `POST /api/train/diffusion/dataset`: images, clips and captions.
+    DiffusionDatasetUpload = Post "/api/train/diffusion/dataset" => engine;
+    /// `GET /api/train/diffusion/dataset-examples`.
+    DiffusionDatasetExamples = Get "/api/train/diffusion/dataset-examples" => engine;
+    /// `POST /api/train/diffusion/dataset/import-example`.
+    DiffusionDatasetImport = Post "/api/train/diffusion/dataset/import-example" => engine;
+    /// `PUT /api/train/diffusion/dataset/{name}/caption/{filename}`.
+    DiffusionCaption = Put "/api/train/diffusion/dataset/{name}/caption/{filename}" => engine;
+    /// `DELETE /api/train/diffusion/dataset/{name}/image/{filename}`.
+    DiffusionImageDelete = Delete "/api/train/diffusion/dataset/{name}/image/{filename}" => engine;
+    /// `GET /api/train/diffusion/dataset/{name}/image/{filename}`.
+    DiffusionImage = Get "/api/train/diffusion/dataset/{name}/image/{filename}" => engine;
+    /// `GET /api/train/diffusion/dataset/{name}/images`.
+    DiffusionImages = Get "/api/train/diffusion/dataset/{name}/images" => engine;
+    /// `GET /api/train/diffusion/info`.
+    DiffusionTrainInfo = Get "/api/train/diffusion/info" => engine;
+    /// `GET /api/train/diffusion/runs`.
+    DiffusionRuns = Get "/api/train/diffusion/runs" => engine;
+    /// `GET /api/train/diffusion/runs/{job_id}`.
+    DiffusionRun = Get "/api/train/diffusion/runs/{job_id}" => engine;
+    /// `GET /api/train/diffusion/runs/{job_id}/sample`.
+    DiffusionRunSample = Get "/api/train/diffusion/runs/{job_id}/sample" => engine;
+    /// `POST /api/train/diffusion/start`.
+    DiffusionTrainStart = Post "/api/train/diffusion/start" => engine;
+    /// `GET /api/train/diffusion/status`.
+    DiffusionTrainStatus = Get "/api/train/diffusion/status" => engine;
+    /// `POST /api/train/diffusion/stop`.
+    DiffusionTrainStop = Post "/api/train/diffusion/stop" => engine;
+    /// `POST /api/export/export/diffusion-lora`.
+    ExportDiffusionLora = Post "/api/export/export/diffusion-lora" => engine;
+    // Video.
+    /// `POST /api/inference/video/download-plan`.
+    VideoDownloadPlan = Post "/api/inference/video/download-plan" => engine;
+    /// `POST /api/inference/video/fused-guidance/race`: the owner only.
+    VideoGuidanceRace = Post "/api/inference/video/fused-guidance/race" => engine;
+    /// `GET /api/inference/video/gallery`.
+    VideoGallery = Get "/api/inference/video/gallery" => engine;
+    /// `DELETE /api/inference/video/gallery`: every video not archived.
+    VideoGalleryClear = Delete "/api/inference/video/gallery" => engine;
+    /// `DELETE /api/inference/video/gallery/{video_id}`.
+    VideoDelete = Delete "/api/inference/video/gallery/{video_id}" => engine;
+    /// `PATCH /api/inference/video/gallery/{video_id}`: pin or archive.
+    VideoUpdate = Patch "/api/inference/video/gallery/{video_id}" => engine;
+    /// `POST /api/inference/video/gallery/{video_id}/audio-input`.
+    VideoAudioInput = Post "/api/inference/video/gallery/{video_id}/audio-input" => engine;
+    /// `GET /api/inference/video/gallery/{video_id}/export`: WebM or GIF.
+    VideoExport = Get "/api/inference/video/gallery/{video_id}/export" => engine;
+    /// `GET /api/inference/video/gallery/{video_id}/file`: MP4.
+    VideoFile = Get "/api/inference/video/gallery/{video_id}/file" => engine;
+    /// `GET /api/inference/video/gallery/{video_id}/file-signed`: no key.
+    VideoFileSigned = Get "/api/inference/video/gallery/{video_id}/file-signed" => none;
+    /// `GET /api/inference/video/gallery/{video_id}/frame`: PNG.
+    VideoFrame = Get "/api/inference/video/gallery/{video_id}/frame" => engine;
+    /// `POST /api/inference/video/gallery/{video_id}/move`.
+    VideoMove = Post "/api/inference/video/gallery/{video_id}/move" => engine;
+    /// `POST /api/inference/video/gallery/{video_id}/project`.
+    VideoToProject = Post "/api/inference/video/gallery/{video_id}/project" => engine;
+    /// `GET /api/inference/video/gallery/{video_id}/signed-url`.
+    VideoSignedUrl = Get "/api/inference/video/gallery/{video_id}/signed-url" => engine;
+    /// `POST /api/inference/video/generate`: returns at once.
+    VideoGenerate = Post "/api/inference/video/generate" => engine;
+    /// `GET /api/inference/video/generate-progress`.
+    VideoGenerateProgress = Get "/api/inference/video/generate-progress" => engine;
+    /// `POST /api/inference/video/generate/cancel`.
+    VideoGenerateCancel = Post "/api/inference/video/generate/cancel" => engine;
+    /// `POST /api/inference/video/load`.
+    VideoLoad = Post "/api/inference/video/load" => engine;
+    /// `GET /api/inference/video/load-progress`.
+    VideoLoadProgress = Get "/api/inference/video/load-progress" => engine;
+    /// `GET /api/inference/video/queue`.
+    VideoQueue = Get "/api/inference/video/queue" => engine;
+    /// `POST /api/inference/video/restyle`: a clip or frames, as a form.
+    Restyle = Post "/api/inference/video/restyle" => engine;
+    /// `POST /api/inference/video/restyle/cancel`.
+    RestyleCancel = Post "/api/inference/video/restyle/cancel" => engine;
+    /// `POST /api/inference/video/restyle/preview`.
+    RestylePreview = Post "/api/inference/video/restyle/preview" => engine;
+    /// `GET /api/inference/video/restyle/progress`.
+    RestyleProgress = Get "/api/inference/video/restyle/progress" => engine;
+    /// `GET /api/inference/video/restyle/status`.
+    RestyleStatus = Get "/api/inference/video/restyle/status" => engine;
+    /// `POST /api/inference/video/restyle/unload`.
+    RestyleUnload = Post "/api/inference/video/restyle/unload" => engine;
+    /// `GET /api/inference/video/restyle/{job_id}/{kind}.mp4`.
+    RestyleMedia = Get "/api/inference/video/restyle/{job_id}/{kind}.mp4" => engine;
+    /// `GET /api/inference/video/status`.
+    VideoStatus = Get "/api/inference/video/status" => engine;
+    /// `POST /api/inference/video/unload`.
+    VideoUnload = Post "/api/inference/video/unload" => engine;
+    /// `GET /api/inference/videos`: OpenAI's video jobs.
+    VideoJobs = Get "/api/inference/videos" => engine;
+    /// `POST /api/inference/videos`.
+    VideoJobCreate = Post "/api/inference/videos" => engine;
+    /// `DELETE /api/inference/videos/{video_id}`.
+    VideoJobDelete = Delete "/api/inference/videos/{video_id}" => engine;
+    /// `GET /api/inference/videos/{video_id}`.
+    VideoJob = Get "/api/inference/videos/{video_id}" => engine;
+    /// `GET /api/inference/videos/{video_id}/content`.
+    VideoJobContent = Get "/api/inference/videos/{video_id}/content" => engine;
+    /// `GET /api/settings/generation-presets/video`.
+    VideoPresets = Get "/api/settings/generation-presets/video" => engine;
+    /// `PUT /api/settings/generation-presets/video`.
+    VideoPresetsSave = Put "/api/settings/generation-presets/video" => engine;
+    /// `PUT /api/settings/generation-presets/video/custom`.
+    VideoPresetSave = Put "/api/settings/generation-presets/video/custom" => engine;
 }
 
 /// A request ready to send. Its `Debug` hides the `Authorization` value.
@@ -1104,6 +1419,11 @@ pub enum BuildRefused {
     /// asking Studio to run a local command, a file type Studio does not
     /// take, a signed link for another file.
     BadData(&'static str),
+    /// A speech, image or video request Studio would refuse, or one
+    /// FlintTrade never sends, with why: audio that is empty or over
+    /// Studio's limit, a size Studio refuses, a saved outside connection
+    /// or a credential in the body, a signed link for another file.
+    BadMedia(&'static str),
 }
 
 /// Builds requests to the Studio at one address.

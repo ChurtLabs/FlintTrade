@@ -184,6 +184,36 @@ tokens of a document link and a media link are made up in Studio's shapes
 | `library.json`, `library_locations.json`, `library_stream_url.json`, `library_uploaded.json` | `get_library` as a key sees it, `get_locations`, `get_item_stream_url`, `upload_files` |
 | `prompt_entries.json`, `prompt_lists.json`, `skills.json`, `skill.json`, `skill_import.json` | the prompt lists, `SkillRecord`, `SkillManifest`, `SkillImportResult` |
 
+## Media
+
+The sixth coverage PR's fixtures (`tests/media.rs`) were written from
+`routes/inference.py` (the `/audio`, `/images` and `/search-images` routes),
+`routes/video.py`, `routes/video_restyle.py`, `routes/whisper.py`,
+`routes/youtube.py`, the media parts of `routes/settings.py`,
+`routes/models.py` and `routes/training.py`, `routes/export.py`, the
+response models in `models/inference.py`, `models/training.py` and
+`models/export.py`, and `core/inference/stt_sidecar.py`,
+`stt_capabilities.py`, `transcript_gallery.py`, `transcript_stream.py` and
+`video_restyle.py`. Paths a key sees are empty, and the signed audio token is
+made up in Studio's `target.expiry.mac` shape.
+
+| Fixture | Source at the pinned commit |
+| --- | --- |
+| `stt_status.json`, `stt_capabilities.json`, `stt_loaded.json`, `stt_unloaded.json`, `stt_download.json`, `stt_validated.json` | `stt_status` with its four engines, `capabilities_for`, the load and unload answers, `download_status` with the download's id, `validate_remote_model` |
+| `transcription.json`, `transcript_stream.ndjson`, `openai_transcription.json` | the sidecar's `transcribe` result, `stream_transcript`'s lines (`progress`, `heartbeat`, `complete` with the saved row), the `verbose_json` form |
+| `transcripts.json`, `transcript.json` | `list_transcripts` with its cursor, one transcript with segments |
+| `audio_gallery.json`, `audio_signed_url.json`, `audio_input.json`, `input_transcript.json`, `voices.json` | `AudioGalleryListResponse`, the signed-url answer, `AudioInputRecord`, `AudioInputTranscript`, `AudioVoiceListResponse` |
+| `audio_run.json`, `spoken_reply.json`, `audio_analysis.json`, `audio_catalog.json` | `AudioRunResponse` with an ignored option, `/audio/generate`'s chat-style answer, `AudioAnalyzeResponse`, `AudioCatalogResponse` |
+| `whisper_update.json`, `youtube_transcript.json` | `WhisperUpdateStatusResponse`, `TranscriptResponse` |
+| `image_status.json`, `image_load_progress.json`, `download_plan.json`, `media_unloaded.json` | `DiffusionStatusResponse` (a few of its fields), `DiffusionLoadProgressResponse`, `DiffusionDownloadPlanResponse`, `MediaUnloadOutcome` |
+| `image_generated.json`, `image_gallery.json`, `generate_progress.json`, `openai_images.json`, `image_info.json`, `image_queue.json`, `helper_status.json` | `DiffusionGenerateResponse`, `GalleryListResponse`, `DiffusionGenerateProgressResponse`, `ImageGenerationResponse`, `DiffusionInferenceInfoResponse`, `ImageQueueResponse`, a helper model's status |
+| `diffusion_loras.json`, `diffusion_controlnets.json`, `diffusion_embeddings.json` | the three `/api/models/diffusion-*` lists |
+| `chat_background.json`, `chat_image_swap.json`, `accelerator_fallback.json`, `image_presets.json`, `video_presets.json` | `ChatBackgroundResponse`, `ChatImageSwapSettingResponse`, `DiffusionAcceleratorFallbackResponse`, `ImageGenerationPresetSettings`, `VideoGenerationPresetSettings` |
+| `diffusion_status.json`, `diffusion_runs.json`, `diffusion_run.json`, `diffusion_dataset.json`, `dataset_examples.json`, `dataset_images.json`, `diffusion_info.json`, `diffusion_exported.json` | `DiffusionTrainingStatusResponse`, `DiffusionTrainingRunsResponse`, `DiffusionTrainingRunDetail`, `DiffusionDatasetUploadResponse`, `DiffusionDatasetExamplesResponse`, `DiffusionDatasetImagesResponse`, `DiffusionTrainingInfoResponse`, `ExportOperationResponse` |
+| `video_gallery.json`, `video_started.json`, `video_queue.json`, `video_progress.json`, `video_load_progress.json` | `VideoGalleryListResponse`, `VideoGenerateResponse` (queued), `VideoQueueResponse`, `VideoGenerateProgressResponse` (finished), `VideoLoadProgressResponse` |
+| `video_job.json`, `video_jobs.json`, `video_job_deleted.json` | `VideoJob`, `VideoJobListResponse`, `VideoJobDeleteResponse` |
+| `restyle_status.json`, `restyle_preview.json`, `restyle_progress.json` | `availability` as a key sees it, `preview`, the runner's `progress` |
+
 When the pin moves, check each fixture against the new source in the same
 change. A recording from a live Studio, started with its own installer on a
 test machine, can replace these later.

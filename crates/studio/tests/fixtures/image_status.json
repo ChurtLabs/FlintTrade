@@ -1,0 +1,29 @@
+{
+ "chat_swap_available": false,
+ "load_id": "ld-1",
+ "resident_mib": 5120,
+ "loaded": true,
+ "evicted": [],
+ "repo_id": "unsloth/Z-Image-Turbo-GGUF",
+ "display_repo_id": "unsloth/Z-Image-Turbo-GGUF",
+ "family": "z-image",
+ "supported_families": [
+  "z-image",
+  "flux"
+ ],
+ "device": "cuda",
+ "dtype": "bf16",
+ "model_kind": "gguf",
+ "gguf_filename": "z-image-turbo-Q4_K_M.gguf",
+ "memory_mode": "balanced",
+ "engine": "sd_cpp",
+ "workflows": [
+  "edit"
+ ],
+ "generation_defaults": {
+  "steps": 9,
+  "guidance": 0.0
+ },
+ "supports_lora": true,
+ "samplers": []
+}

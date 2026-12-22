@@ -1,0 +1,13 @@
+{
+ "examples": [
+  {
+   "id": "tarot",
+   "label": "Tarot cards",
+   "repo": "multimodalart/1920-raider-waite-tarot-public-domain",
+   "description": "Cards in one style.",
+   "license": "public domain",
+   "image_cap": 78,
+   "suggested_trigger": "TOK"
+  }
+ ]
+}

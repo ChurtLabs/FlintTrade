@@ -1,0 +1,18 @@
+{
+ "controlnets": [
+  {
+   "id": "canny-union",
+   "display_name": "Canny union",
+   "source": "hub",
+   "families": [
+    "flux"
+   ],
+   "control_types": [
+    "canny",
+    "depth"
+   ],
+   "is_union": true
+  }
+ ],
+ "controlnets_dir": ""
+}

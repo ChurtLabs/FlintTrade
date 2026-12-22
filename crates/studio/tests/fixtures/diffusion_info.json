@@ -1,0 +1,15 @@
+{
+ "datasets_root": "",
+ "outputs_root": "",
+ "datasets": [],
+ "dataset_names": [
+  "desk-shots"
+ ],
+ "continuation_dataset_names": [],
+ "families": [
+  {
+   "family": "z-image",
+   "min_vram_gb": 10
+  }
+ ]
+}

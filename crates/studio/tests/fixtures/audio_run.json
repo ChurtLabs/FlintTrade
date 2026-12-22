@@ -1,0 +1,25 @@
+{
+ "clips": [
+  {
+   "id": "c0ffee00c0ffee00c0ffee00c0ffee00",
+   "role": "output",
+   "url": "/api/inference/audio/gallery/c0ffee00c0ffee00c0ffee00c0ffee00/file",
+   "sample_rate": 24000,
+   "duration_s": 2.1,
+   "workflow": "speak",
+   "seed": 42,
+   "voice_id": null,
+   "source_clip_id": null
+  }
+ ],
+ "group_id": null,
+ "model": "unsloth/orpheus-3b-0.1-ft",
+ "audio": null,
+ "ignored_options": [
+  "temperature"
+ ],
+ "applied": {},
+ "warnings": [
+  "Ignored option temperature: the model does not take it."
+ ]
+}

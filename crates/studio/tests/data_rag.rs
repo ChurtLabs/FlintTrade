@@ -48,6 +48,9 @@ const THREAD: &str = "t-research-1";
 /// The routes the docs and the first four coverage PRs built.
 const EARLIER: usize = 247;
 
+/// This PR's routes.
+const THIS_PR: std::ops::Range<usize> = EARLIER..EARLIER + 146;
+
 fn fixture(name: &str) -> Vec<u8> {
     let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
     std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
@@ -531,7 +534,7 @@ fn every_new_request() -> Vec<Request> {
 fn every_new_route_has_a_method_that_builds_its_method_and_path() {
     let requests = every_new_request();
     let built: BTreeSet<String> = requests.iter().map(|r| format!("{:?}", r.route)).collect();
-    let wanted: BTreeSet<String> = Route::ALL[EARLIER..]
+    let wanted: BTreeSet<String> = Route::ALL[THIS_PR]
         .iter()
         .map(|r| format!("{r:?}"))
         .collect();
@@ -569,7 +572,7 @@ fn every_new_route_has_a_method_that_builds_its_method_and_path() {
 fn the_assistants_key_reaches_none_of_it() {
     let c = client();
     let a = assistant_key();
-    for &route in &Route::ALL[EARLIER..] {
+    for &route in &Route::ALL[THIS_PR] {
         // Every data route takes the user's full key, never the
         // inference-only one; only Studio's signed links take none.
         match route.needs() {

@@ -1,0 +1,7 @@
+{
+ "success": true,
+ "message": "Image LoRA exported",
+ "details": {
+  "output_path": "exports/desk-style"
+ }
+}

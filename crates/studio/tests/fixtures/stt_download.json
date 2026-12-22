@@ -1,0 +1,7 @@
+{
+ "active": true,
+ "model": "openai/whisper-small",
+ "bytes_downloaded": 104857600,
+ "bytes_total": 483617219,
+ "download_id": "dl-7f3c2a9e"
+}

@@ -1,0 +1,17 @@
+{
+ "id": "video_9a8b",
+ "object": "video",
+ "model": "Lightricks/LTX-Video",
+ "status": "in_progress",
+ "progress": 40,
+ "created_at": 1766384000,
+ "completed_at": null,
+ "expires_at": null,
+ "prompt": "candles forming a range",
+ "size": "768x512",
+ "seconds": "3",
+ "seed": null,
+ "error": null,
+ "queue_position": null,
+ "eta_seconds": 60.0
+}

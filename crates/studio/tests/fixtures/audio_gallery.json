@@ -1,0 +1,25 @@
+{
+ "audio": [
+  {
+   "id": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+   "url": "/api/inference/audio/gallery/a1b2c3d4e5f60718293a4b5c6d7e8f90/file",
+   "prompt": "Market closes in ten minutes.",
+   "model": "unsloth/orpheus-3b-0.1-ft",
+   "audio_type": "tts",
+   "sample_rate": 24000,
+   "duration_s": 2.4,
+   "created_at": "2026-12-22T06:01:10.000000+00:00",
+   "pinned": true,
+   "archived": false,
+   "workflow": "speak",
+   "order_at": null,
+   "group_id": null,
+   "role": "output",
+   "source_saved": false
+  }
+ ],
+ "has_more": true,
+ "next_before_mtime": 1766383270.5,
+ "next_before_id": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+ "next_before_pin": null
+}

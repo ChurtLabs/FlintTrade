@@ -1,0 +1,14 @@
+{
+ "duration_s": 9.4,
+ "sample_rate": 48000,
+ "channels": 1,
+ "integrated_lufs": -19.2,
+ "true_peak_dbtp": -1.4,
+ "clipped_samples": 0,
+ "clipping_ratio": 0.0,
+ "speech_start_s": 0.32,
+ "speech_end_s": 9.1,
+ "transcript": "Stop at 96.",
+ "match_score": 1.0,
+ "stt_model": "small.en"
+}

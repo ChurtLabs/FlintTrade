@@ -1,0 +1,14 @@
+{
+ "voices": [
+  {
+   "id": "v_desk",
+   "name": "Desk",
+   "transcript": "Market closes in ten minutes.",
+   "language": "en",
+   "duration_s": 4.2,
+   "sample_rate": 24000,
+   "created_at": "2026-12-20T10:00:00+00:00",
+   "url": "/api/inference/audio/voices/v_desk/file"
+  }
+ ]
+}

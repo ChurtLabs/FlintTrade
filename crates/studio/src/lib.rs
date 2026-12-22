@@ -55,6 +55,13 @@
 //! - [`chats`]: saved chats, their messages, chat projects and settings.
 //! - [`library`]: every file Studio holds, with folders and storage.
 //! - [`prompts`]: saved prompts and agent skills.
+//! - [`audio`]: speech to text and its saved transcripts, text to speech,
+//!   audio runs, uploads, saved voices and kept clips.
+//! - [`images`]: image models, generating, the queue, the gallery, masks
+//!   and the prompt enhancer, presets, and image and video LoRA training
+//!   with its datasets.
+//! - [`video`]: video models, generating and its queue, OpenAI's video
+//!   jobs, the gallery, restyling a clip, presets.
 //! - [`wire`]: what those share: forms, event streams, signed links.
 //!
 //! The desk brings the HTTP transport. Nothing here places, changes or
@@ -62,6 +69,7 @@
 
 pub mod address;
 pub mod api;
+pub mod audio;
 pub mod chats;
 pub mod client;
 pub mod datasets;
@@ -71,6 +79,7 @@ pub mod error;
 pub mod export;
 pub mod finetune;
 pub mod hub;
+pub mod images;
 pub mod inference;
 pub mod key;
 pub mod keys;
@@ -85,4 +94,5 @@ pub mod research;
 pub mod sse;
 pub mod system;
 pub mod training;
+pub mod video;
 pub mod wire;

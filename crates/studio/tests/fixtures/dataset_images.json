@@ -1,0 +1,15 @@
+{
+ "name": "desk-shots",
+ "path": "",
+ "images": [
+  {
+   "filename": "desk-01.png",
+   "caption": "a desk",
+   "caption_source": "sidecar",
+   "kind": "image",
+   "width": 1024,
+   "height": 1024,
+   "size_bytes": 812345
+  }
+ ]
+}
