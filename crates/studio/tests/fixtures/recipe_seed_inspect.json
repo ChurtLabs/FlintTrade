@@ -1,0 +1,20 @@
+{
+  "dataset_name": "trader/journal-notes",
+  "resolved_path": "hf://datasets/trader/journal-notes/train-00000-of-00001.parquet",
+  "columns": [
+    "date",
+    "setup",
+    "note"
+  ],
+  "preview_rows": [
+    {
+      "date": "2026-12-19",
+      "setup": "Opening range break",
+      "note": "Took it after the first pullback."
+    }
+  ],
+  "split": "train",
+  "subset": null,
+  "resolved_paths": null,
+  "total_rows": 412
+}

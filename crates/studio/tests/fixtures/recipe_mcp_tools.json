@@ -1,0 +1,18 @@
+{
+  "providers": [
+    {
+      "name": "docs",
+      "tools": [
+        "search",
+        "fetch"
+      ],
+      "error": null
+    },
+    {
+      "name": "broken",
+      "tools": [],
+      "error": "Connection refused"
+    }
+  ],
+  "duplicate_tools": {}
+}

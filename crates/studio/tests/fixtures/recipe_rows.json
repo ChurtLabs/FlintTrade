@@ -1,0 +1,17 @@
+{
+  "dataset": [
+    {
+      "setup": "Gap up, first candle holds above the prior high",
+      "note": "Waited for the retest; entry on the second green bar.",
+      "label": "B"
+    },
+    {
+      "setup": "Range day, expiry week",
+      "note": "Faded the upper band twice; second fade stopped out.",
+      "label": "A"
+    }
+  ],
+  "total": 1000,
+  "limit": 2,
+  "offset": 0
+}

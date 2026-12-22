@@ -1,0 +1,44 @@
+{
+  "runs": [
+    {
+      "id": "5b1c9d2e7f3a4b6c8d0e1f2a3b4c5d6e",
+      "ownerSubject": "owner",
+      "threadId": "t-research-1",
+      "userMessageId": "m-user-1",
+      "assistantMessageId": "m-asst-1",
+      "status": "awaiting_approval",
+      "plan": {
+        "title": "Weekly expiry changes",
+        "steps": [
+          {
+            "title": "Exchange circulars",
+            "query": "weekly index options expiry day change circular"
+          },
+          {
+            "title": "Lot size revisions",
+            "query": "index derivatives lot size revision effective date"
+          }
+        ]
+      },
+      "planRevision": 2,
+      "planHash": "a3f1c09d7e2b4a68f5c1e0d9b8a7f6e5d4c3b2a1908f7e6d5c4b3a2f1e0d9c8b",
+      "config": {
+        "model": "unsloth/Qwen3-4B-GGUF"
+      },
+      "cancelRequested": false,
+      "retryCount": 0,
+      "error": null,
+      "report": null,
+      "createdAt": 1766388500000,
+      "updatedAt": 1766388520000,
+      "startedAt": null,
+      "completedAt": null,
+      "heartbeatAt": null,
+      "lastEventSeq": 3,
+      "steps": [],
+      "sources": [],
+      "documentSources": []
+    }
+  ],
+  "hasRun": true
+}

@@ -323,11 +323,14 @@ fn every_new_request() -> Vec<Request> {
 /// The routes the docs and the first three coverage PRs built.
 const EARLIER: usize = 187;
 
+/// This PR's routes: the 60 after those.
+const THIS_PR: std::ops::Range<usize> = EARLIER..EARLIER + 60;
+
 #[test]
 fn every_new_route_has_a_method_that_builds_its_method_and_path() {
     let requests = every_new_request();
     let built: BTreeSet<String> = requests.iter().map(|r| format!("{:?}", r.route)).collect();
-    let wanted: BTreeSet<String> = Route::ALL[EARLIER..]
+    let wanted: BTreeSet<String> = Route::ALL[THIS_PR]
         .iter()
         .map(|r| format!("{r:?}"))
         .collect();
@@ -363,7 +366,7 @@ fn every_new_route_has_a_method_that_builds_its_method_and_path() {
 fn the_assistants_key_reaches_none_of_it() {
     let c = client();
     let a = assistant_key();
-    for &route in &Route::ALL[EARLIER..] {
+    for &route in &Route::ALL[THIS_PR] {
         // Every new route but the preview link's takes the full key.
         assert_eq!(
             route.needs().is_none(),

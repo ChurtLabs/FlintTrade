@@ -678,8 +678,9 @@ fn every_route_is_covered_and_scoped() {
     assert_eq!(covered, Route::ALL[..covered.len()]);
     for &route in Route::ALL {
         match route.needs() {
-            // Only the routes Studio serves to anyone take no key, and a
-            // run's preview link takes its own.
+            // Only the routes Studio serves to anyone take no key, a run's
+            // preview link takes its own, and a file link Studio signed
+            // carries its own token.
             None => assert!(
                 matches!(
                     route,
@@ -688,6 +689,9 @@ fn every_route_is_covered_and_scoped() {
                         | Route::ArtifactFrame
                         | Route::ArtifactPage
                         | Route::McpAppFrame
+                        | Route::RagDocumentFileSigned
+                        | Route::LibraryItemStream
+                        | Route::LibraryItemStreamHead
                 ) || route.path().starts_with("/api/hub/modelscope/")
                     || route.path().starts_with("/p/"),
                 "{route:?}"

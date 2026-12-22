@@ -1,0 +1,21 @@
+{
+  "recipes": [
+    {
+      "id": "r-journal-labels",
+      "name": "Journal labels",
+      "payload": {
+        "recipe": {
+          "columns": [
+            {
+              "name": "label",
+              "column_type": "llm-text"
+            }
+          ]
+        },
+        "ui": {}
+      },
+      "createdAt": 1766300000000,
+      "updatedAt": 1766388000000
+    }
+  ]
+}

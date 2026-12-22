@@ -1,0 +1,16 @@
+{
+  "attachments": [
+    {
+      "id": "att-1",
+      "messageId": "m-user-1",
+      "threadId": "t-research-1",
+      "pairId": null,
+      "threadTitle": "Expiry changes",
+      "name": "circular.pdf",
+      "type": "document",
+      "contentType": "application/pdf",
+      "sizeBytes": 184220
+    }
+  ],
+  "nextOffset": null
+}

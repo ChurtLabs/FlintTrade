@@ -1,0 +1,60 @@
+{
+  "job_id": "3f9c2a7e1b4d4e0f9a6c8b2d5e7f1a03",
+  "status": "completed",
+  "stage": "profiling",
+  "current_column": null,
+  "completed_columns": [
+    "setup",
+    "note",
+    "label"
+  ],
+  "batch": {
+    "idx": 1,
+    "total": 4
+  },
+  "progress": {
+    "done": 250,
+    "total": 1000,
+    "percent": 25.0,
+    "eta_sec": 312.5,
+    "rate": 2.4,
+    "ok": 248,
+    "failed": 2
+  },
+  "column_progress": {
+    "done": 120,
+    "total": 250,
+    "percent": 48.0,
+    "eta_sec": 54.0,
+    "rate": 2.2,
+    "ok": 120,
+    "failed": 0
+  },
+  "source_progress": null,
+  "model_usage": {
+    "labeller": {
+      "model": "unsloth/Qwen3-4B-GGUF",
+      "tokens": {
+        "input": 182340,
+        "output": 20110,
+        "total": 202450,
+        "tps": 41.3
+      },
+      "requests": {
+        "success": 248,
+        "failed": 2,
+        "total": 250,
+        "rpm": 28.7
+      }
+    }
+  },
+  "rows": 1000,
+  "cols": 3,
+  "error": null,
+  "has_analysis": true,
+  "dataset_rows": null,
+  "artifact_path": "/home/u/.unsloth/studio/recipes/journal-labels",
+  "execution_type": "full",
+  "started_at": 1766388300.5,
+  "finished_at": 1766388790.0
+}

@@ -1,0 +1,11 @@
+{
+  "executions": [
+    {
+      "id": "x-1",
+      "recipeId": "r-journal-labels",
+      "createdAt": 1766388300000,
+      "status": "completed",
+      "rows": 1000
+    }
+  ]
+}

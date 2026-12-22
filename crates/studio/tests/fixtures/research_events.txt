@@ -1,0 +1,10 @@
+id: 3
+event: plan.ready
+data: {"planRevision":2,"createdAt":1766388520000,"run":{"id":"5b1c9d2e7f3a4b6c8d0e1f2a3b4c5d6e","threadId":"t-research-1","userMessageId":"m-user-1","status":"awaiting_approval","planRevision":2,"lastEventSeq":3}}
+
+: keep-alive
+
+id: 4
+event: report.updated
+data: {"delta":"Two circulars changed ","createdAt":1766388600000}
+

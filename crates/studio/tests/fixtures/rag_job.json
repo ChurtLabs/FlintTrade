@@ -1,0 +1,9 @@
+{
+  "id": "job_9e8d7c",
+  "documentId": "doc_c3",
+  "status": "running",
+  "stage": "embedding",
+  "progress": 0.6,
+  "error": null,
+  "numChunks": 0
+}

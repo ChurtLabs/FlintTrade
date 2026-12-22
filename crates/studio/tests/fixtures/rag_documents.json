@@ -1,0 +1,36 @@
+{
+  "documents": [
+    {
+      "id": "doc_a1",
+      "filename": "lot-size-revision.pdf",
+      "status": "completed",
+      "error": null,
+      "numChunks": 42,
+      "kbId": "kb_7d2e9f",
+      "threadId": null,
+      "projectId": null,
+      "linkedFolderId": null,
+      "managed": false,
+      "createdAt": 1766300200,
+      "sizeBytes": 184220,
+      "kbName": "Contract circulars",
+      "projectName": null
+    },
+    {
+      "id": "doc_b2",
+      "filename": "notes/weekly-review.md",
+      "status": "running",
+      "error": null,
+      "numChunks": 0,
+      "kbId": "kb_7d2e9f",
+      "threadId": null,
+      "projectId": null,
+      "linkedFolderId": "lf_31",
+      "managed": true,
+      "createdAt": 1766388000,
+      "sizeBytes": null,
+      "kbName": "Contract circulars",
+      "projectName": null
+    }
+  ]
+}

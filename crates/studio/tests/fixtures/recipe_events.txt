@@ -1,0 +1,18 @@
+id: 1
+event: job.enqueued
+data: {"type":"job.enqueued","ts":1766388300.1,"job_id":"3f9c2a7e1b4d4e0f9a6c8b2d5e7f1a03","seq":1}
+
+: keepalive
+
+id: 2
+event: job.started
+data: {"type":"job.started","ts":1766388300.5,"job_id":"3f9c2a7e1b4d4e0f9a6c8b2d5e7f1a03","seq":2}
+
+id: 3
+event: log
+data: {"type":"log","message":"Generating column 'label'","seq":3}
+
+id: 4
+event: job.completed
+data: {"type":"job.completed","ts":1766388790.0,"job_id":"3f9c2a7e1b4d4e0f9a6c8b2d5e7f1a03","seq":4}
+

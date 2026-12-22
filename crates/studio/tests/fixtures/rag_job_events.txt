@@ -1,0 +1,10 @@
+data: {"type": "progress", "stage": "parsing", "progress": 0.1}
+
+data: {"type": "heartbeat"}
+
+data: {"type": "progress", "stage": "embedding", "progress": 0.6}
+
+data: {"type": "complete", "num_chunks": 42}
+
+data: [DONE]
+

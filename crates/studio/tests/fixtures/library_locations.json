@@ -1,0 +1,16 @@
+{
+  "locations": [
+    {
+      "key": "uploads",
+      "path": "",
+      "movable": true,
+      "custom": false,
+      "available": true,
+      "disk": {
+        "totalBytes": 512110190592,
+        "freeBytes": 201326592000
+      },
+      "device": null
+    }
+  ]
+}

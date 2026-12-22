@@ -1,0 +1,5 @@
+{
+  "knowledgeBases": [],
+  "ragAvailable": false,
+  "ragUnavailableReason": "Document search is not available on this computer: the vector index extension could not be loaded."
+}
