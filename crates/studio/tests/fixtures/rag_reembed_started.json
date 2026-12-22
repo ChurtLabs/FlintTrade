@@ -1,0 +1,12 @@
+{
+  "job": {
+    "id": "re_1",
+    "status": "running",
+    "done": 0,
+    "failed": 0,
+    "remaining": 4,
+    "clippedChunks": 0,
+    "progress": 0.0,
+    "error": null
+  }
+}

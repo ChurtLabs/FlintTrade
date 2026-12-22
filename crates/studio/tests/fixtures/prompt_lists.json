@@ -1,0 +1,13 @@
+{
+  "lists": [
+    {
+      "id": "pl-1",
+      "name": "Reviews",
+      "items": [
+        "pe-review"
+      ],
+      "createdAt": 1766300000000,
+      "updatedAt": 1766300000000
+    }
+  ]
+}

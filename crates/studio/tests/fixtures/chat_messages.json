@@ -1,0 +1,40 @@
+{
+  "messages": [
+    {
+      "id": "m-user-1",
+      "threadId": "t-research-1",
+      "parentId": null,
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "What changed in weekly expiries this month?"
+        }
+      ],
+      "attachments": null,
+      "metadata": null,
+      "createdAt": 1766388400000
+    },
+    {
+      "id": "m-asst-1",
+      "threadId": "t-research-1",
+      "parentId": "m-user-1",
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "Two circulars "
+        },
+        {
+          "type": "text",
+          "text": "changed the expiry day."
+        }
+      ],
+      "attachments": null,
+      "metadata": {
+        "researchRunId": "5b1c9d2e7f3a4b6c8d0e1f2a3b4c5d6e"
+      },
+      "createdAt": 1766388410000
+    }
+  ]
+}

@@ -65,8 +65,8 @@ use crate::{
     sound::{self, Cue, SoundOut},
     stats::FrameStats,
     studio::{
-        StudioRunner, chat::Conversation, decision::DecisionModels, models::ModelShelf,
-        train::Training,
+        StudioRunner, chat::Conversation, decision::DecisionModels, documents::Documents,
+        models::ModelShelf, train::Training,
     },
     studio_window::StudioView,
     top_bar,
@@ -164,6 +164,10 @@ pub struct Desk {
     /// downloads, loading one for the Assistant and llama.cpp's updates.
     /// It never places an order.
     pub models: Entity<ModelShelf>,
+    /// The Documents tab's state: Studio's knowledge bases, a search of
+    /// one, and the latest data recipe run. It reads and searches only, and
+    /// never places an order.
+    pub documents: Entity<Documents>,
     /// Where the sounds are played.
     sound: Box<dyn SoundOut>,
     /// Whether the desk was locked when last looked at, to play the start
@@ -318,6 +322,7 @@ impl Desk {
         let signals = cx.new(|cx| SignalDesk::new(workspace.as_deref(), cx));
         let models =
             cx.new(|cx| ModelShelf::new(studio.clone(), assistant.clone(), training.clone(), cx));
+        let documents = cx.new(|cx| Documents::new(studio.clone(), cx));
         let notices = cx.new(|_| NoticeLog {
             history,
             board: notices::Board::default(),
@@ -440,6 +445,7 @@ impl Desk {
             training,
             signals,
             models,
+            documents,
             tray: None,
             tray_shown: false,
             applied: initial,

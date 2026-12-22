@@ -55,6 +55,7 @@ pub mod automation;
 pub mod brokers;
 pub mod data;
 pub mod decision_model;
+pub mod documents;
 pub mod en_in;
 pub mod engine;
 pub mod evaluation;

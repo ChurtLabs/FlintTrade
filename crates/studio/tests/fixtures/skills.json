@@ -1,0 +1,20 @@
+[
+  {
+    "name": "pdf-notes",
+    "description": "Summarise a PDF into notes",
+    "source": "agents",
+    "enabled": false,
+    "valid": true,
+    "shadowed": false,
+    "linked": false,
+    "shadowed_by": null,
+    "error": null,
+    "license": null,
+    "compatibility": null,
+    "metadata": null,
+    "allowed_tools": null,
+    "user_invocable": null,
+    "disable_model_invocation": null,
+    "path": null
+  }
+]

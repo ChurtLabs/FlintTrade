@@ -1,0 +1,20 @@
+{
+  "job": {
+    "id": "fj_77",
+    "linkedFolderId": "lf_31",
+    "mode": "sync",
+    "status": "running",
+    "stage": "scanning",
+    "progress": 0.1,
+    "discoveredFiles": 58,
+    "processedFiles": 0,
+    "indexedFiles": 0,
+    "removedFiles": 0,
+    "renamedFiles": 0,
+    "failedFiles": 0,
+    "syncedFiles": 12,
+    "error": null,
+    "createdAt": 1766388400,
+    "completedAt": null
+  }
+}

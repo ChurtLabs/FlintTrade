@@ -1,0 +1,10 @@
+{
+  "settings": {
+    "autoTitle": true,
+    "toolsEnabled": false,
+    "reasoningEffort": "low",
+    "pinnedChatIds": [
+      "t-research-1"
+    ]
+  }
+}

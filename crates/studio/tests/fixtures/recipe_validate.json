@@ -1,0 +1,11 @@
+{
+  "valid": false,
+  "errors": [
+    {
+      "message": "Column 'label' refers to unknown model alias 'labeler'.",
+      "path": "columns[2].model_alias",
+      "code": "unknown_model_alias"
+    }
+  ],
+  "raw_detail": null
+}

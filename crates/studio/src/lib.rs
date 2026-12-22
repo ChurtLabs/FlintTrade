@@ -47,12 +47,22 @@
 //! - [`export`]: exporting a checkpoint (merged, GGUF, LoRA), its status
 //!   and log, and the checkpoints a run left.
 //! - [`finetune`]: OpenAI's file and fine-tuning job forms, with a queue.
+//! - [`recipes`]: data recipes, Studio's dataset generator: jobs, their
+//!   rows and downloads, saved recipes and their seeds.
+//! - [`rag`]: document search: knowledge bases, uploads and their indexing
+//!   jobs, linked folders, search.
+//! - [`research`]: deep research runs on a saved chat message.
+//! - [`chats`]: saved chats, their messages, chat projects and settings.
+//! - [`library`]: every file Studio holds, with folders and storage.
+//! - [`prompts`]: saved prompts and agent skills.
+//! - [`wire`]: what those share: forms, event streams, signed links.
 //!
 //! The desk brings the HTTP transport. Nothing here places, changes or
 //! cancels an order: the decision model only answers questions about one.
 
 pub mod address;
 pub mod api;
+pub mod chats;
 pub mod client;
 pub mod datasets;
 pub mod decision;
@@ -64,9 +74,15 @@ pub mod hub;
 pub mod inference;
 pub mod key;
 pub mod keys;
+pub mod library;
 pub mod models;
 pub mod pin;
 pub mod progress;
+pub mod prompts;
+pub mod rag;
+pub mod recipes;
+pub mod research;
 pub mod sse;
 pub mod system;
 pub mod training;
+pub mod wire;

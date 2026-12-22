@@ -1,0 +1,81 @@
+{
+  "exportedAt": "2026-12-22T10:30:00+00:00",
+  "version": 1,
+  "threadCount": 1,
+  "projects": [
+    {
+      "id": "p-desk",
+      "name": "Desk research",
+      "instructions": "Answer in short points.",
+      "mcpServerIds": null,
+      "rootPath": null,
+      "sandboxPath": null,
+      "workingFolder": null,
+      "workingFolderStatus": null,
+      "workingFolderDisplay": null,
+      "workingFolderBranch": null,
+      "sandboxWorkingFolder": false,
+      "memoryMode": "project_only",
+      "archived": false,
+      "createdAt": 1766300000000,
+      "updatedAt": 1766388000000,
+      "lastActivityAt": 1766388520000
+    }
+  ],
+  "threads": [
+    {
+      "id": "t-research-1",
+      "title": "Expiry changes",
+      "modelType": "base",
+      "modelId": "unsloth/Qwen3-4B-GGUF",
+      "modelGgufVariant": "Q4_K_M",
+      "pairId": null,
+      "projectId": "p-desk",
+      "archived": false,
+      "createdAt": 1766388400000,
+      "updatedAt": 1766388520000,
+      "settings": {
+        "temperature": 0.2,
+        "toolsEnabled": false
+      }
+    }
+  ],
+  "messages": [
+    {
+      "id": "m-user-1",
+      "threadId": "t-research-1",
+      "parentId": null,
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "What changed in weekly expiries this month?"
+        }
+      ],
+      "attachments": null,
+      "metadata": null,
+      "createdAt": 1766388400000
+    },
+    {
+      "id": "m-asst-1",
+      "threadId": "t-research-1",
+      "parentId": "m-user-1",
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "Two circulars "
+        },
+        {
+          "type": "text",
+          "text": "changed the expiry day."
+        }
+      ],
+      "attachments": null,
+      "metadata": {
+        "researchRunId": "5b1c9d2e7f3a4b6c8d0e1f2a3b4c5d6e"
+      },
+      "createdAt": 1766388410000
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "threads": [
+    {
+      "id": "t-research-1",
+      "title": "Expiry changes",
+      "modelType": "base",
+      "modelId": "unsloth/Qwen3-4B-GGUF",
+      "modelGgufVariant": "Q4_K_M",
+      "pairId": null,
+      "projectId": "p-desk",
+      "archived": false,
+      "createdAt": 1766388400000,
+      "updatedAt": 1766388520000,
+      "settings": {
+        "temperature": 0.2,
+        "toolsEnabled": false
+      }
+    }
+  ],
+  "threadPatchGuards": true
+}

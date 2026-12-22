@@ -1,0 +1,15 @@
+{
+  "knowledgeBases": [
+    {
+      "id": "kb_7d2e9f",
+      "name": "Contract circulars",
+      "description": "Lot sizes, expiry changes and margin notes",
+      "createdAt": 1766300100,
+      "documentCount": 3,
+      "indexedCount": 2,
+      "indexingCount": 1
+    }
+  ],
+  "ragAvailable": true,
+  "ragUnavailableReason": null
+}

@@ -1,0 +1,22 @@
+{
+  "projects": [
+    {
+      "id": "p-desk",
+      "name": "Desk research",
+      "instructions": "Answer in short points.",
+      "mcpServerIds": null,
+      "rootPath": null,
+      "sandboxPath": null,
+      "workingFolder": null,
+      "workingFolderStatus": null,
+      "workingFolderDisplay": null,
+      "workingFolderBranch": null,
+      "sandboxWorkingFolder": false,
+      "memoryMode": "project_only",
+      "archived": false,
+      "createdAt": 1766300000000,
+      "updatedAt": 1766388000000,
+      "lastActivityAt": 1766388520000
+    }
+  ]
+}

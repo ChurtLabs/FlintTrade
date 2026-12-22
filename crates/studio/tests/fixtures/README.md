@@ -149,6 +149,41 @@ preview key is a made-up 64-digit HMAC.
 | `models_checkpoints.json` | `CheckpointListResponse` from `GET /api/models/checkpoints` |
 | `ft_file.json`, `ft_files.json`, `ft_job.json`, `ft_jobs.json`, `ft_events.json`, `ft_checkpoints.json`, `ft_pause_refused.json` | `_file_object`, `_paged`, `_job_object` (a finished and a queued job), `_events`, `_checkpoints`, and the OpenAI-envelope 400 pause and resume always give |
 
+## Data and RAG
+
+The fifth coverage PR's fixtures (`tests/data_rag.rs`) were written from
+`routes/data_recipe/` (`jobs.py`, `library.py`, `seed.py`, `validate.py`,
+`mcp.py`), `models/data_recipe.py`, `core/data_recipe/jobs/manager.py` and
+`types.py`, `routes/rag.py` and `core/rag/ingestion.py`,
+`routes/research_runs.py` and `storage/research_runs_db.py`,
+`routes/chat_history.py`, `routes/sidebar_sections.py`,
+`routes/chat_export.py`, `routes/library.py` with `core/library.py` and
+`storage/library_db.py`, `routes/prompts.py` and `routes/skills.py`. Model
+folders a key sees are `ref:` handles, storage paths are empty, and the signed
+tokens of a document link and a media link are made up in Studio's shapes
+(`expiry..mac` for the owner's document, `v1.owner.mac` for media).
+
+| Fixture | Source at the pinned commit |
+| --- | --- |
+| `recipe_job_created.json`, `recipe_job_running.json` | `JobCreateResponse`, and the 409 while another job runs |
+| `recipe_job_status.json`, `recipe_job_done.json`, `recipe_job_busy.json` | `get_status` while generating and after a full run, and the `busy` that `job_read` answers for another account's job |
+| `recipe_rows.json`, `recipe_validate.json`, `recipe_download_url.json`, `recipe_published.json` | `GET .../dataset`'s page, `ValidateResponse` with one error, the download link's `{path, filename}`, `PublishDatasetResponse` |
+| `recipe_list.json`, `recipe_executions.json`, `recipe_imported.json` | `RecipeRecord` list, run records as the editor writes them, `import_legacy`'s counts |
+| `recipe_mcp_tools.json`, `recipe_seed_inspect.json`, `recipe_github_token.json`, `recipe_seed_block_deleted.json` | `McpToolsListResponse` with one server failing, `SeedInspectResponse`, the env-token answer, the block delete |
+| `recipe_document_uploaded.json`, `recipe_document_failed.json` | `UnstructuredFileUploadResponse`, and its 200 with `status: "error"` |
+| `recipe_events.txt` | `Subscription.format_sse`: `id`/`event`/`data` frames and a `: keepalive` comment |
+| `rag_knowledge_bases.json`, `rag_knowledge_bases_unavailable.json`, `rag_kb_created.json` | the knowledge-base list with `_availability`, the list where the vector index cannot load, the create answer |
+| `rag_documents.json`, `rag_uploaded.json`, `rag_job.json` | `_doc_view` with the all-documents fields (one linked-folder document), an upload's answer, `job_status` |
+| `rag_search.json`, `rag_linked_folders.json`, `rag_folder_job.json`, `rag_reembed.json`, `rag_reembed_started.json` | `search`'s results, `_folder_view`, `_folder_job_view`, `reembed_status`, `_reembed_view` |
+| `rag_file_url.json`, `rag_extracted.json` | `document_file_url`'s signed path, `extract_text` with a warning |
+| `rag_job_events.txt`, `rag_folder_job_events.txt` | the `data:` frames of `job_events` and `folder_job_events`, each ending `data: [DONE]` |
+| `research_run.json`, `research_active.json`, `research_events.txt` | `_row_to_run` with steps and sources awaiting approval, `active_research_runs`, `research_events` frames (`plan.ready` with the run, `report.updated` without) |
+| `chat_threads.json`, `chat_messages.json`, `chat_threads_deleted.json`, `chat_forked.json` | `ChatThreadListResponse`, `ChatMessageListResponse`, `delete_threads`' answer, `ChatForkResponse` |
+| `chat_projects.json`, `chat_settings.json`, `chat_settings_cas.json`, `chat_export.json` | `ChatProjectListResponse`, `ChatSettingsResponse`, `ConditionalChatSettingsResponse`, `ChatExportResponse` |
+| `chat_rows.json`, `chat_revision.json`, `chat_attachments.json` | `ChatSidebarRowsResponse`, `ChatHistoryRevisionResponse`, `list_attachments` |
+| `library.json`, `library_locations.json`, `library_stream_url.json`, `library_uploaded.json` | `get_library` as a key sees it, `get_locations`, `get_item_stream_url`, `upload_files` |
+| `prompt_entries.json`, `prompt_lists.json`, `skills.json`, `skill.json`, `skill_import.json` | the prompt lists, `SkillRecord`, `SkillManifest`, `SkillImportResult` |
+
 When the pin moves, check each fixture against the new source in the same
 change. A recording from a live Studio, started with its own installer on a
 test machine, can replace these later.

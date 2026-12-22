@@ -674,6 +674,334 @@ routes! {
     FineTuningCheckpoints = Get "/v1/fine_tuning/jobs/{job_id}/checkpoints" => engine;
     /// `GET /v1/fine_tuning/jobs/{job_id}/events`: its steps as JSON.
     FineTuningEvents = Get "/v1/fine_tuning/jobs/{job_id}/events" => engine;
+    // Data recipes (the fifth coverage PR): one job at a time, and only the
+    // latest is remembered until Studio restarts.
+    /// `POST /api/data-recipe/jobs`: start a preview or full run.
+    RecipeJobCreate = Post "/api/data-recipe/jobs" => engine;
+    /// `GET /api/data-recipe/jobs/current`: the latest job.
+    RecipeJobCurrent = Get "/api/data-recipe/jobs/current" => engine;
+    /// `GET /api/data-recipe/jobs/{job_id}/analysis`: its column profile.
+    RecipeJobAnalysis = Get "/api/data-recipe/jobs/{job_id}/analysis" => engine;
+    /// `POST /api/data-recipe/jobs/{job_id}/cancel`: stop it.
+    RecipeJobCancel = Post "/api/data-recipe/jobs/{job_id}/cancel" => engine;
+    /// `GET /api/data-recipe/jobs/{job_id}/dataset`: a page of its rows.
+    RecipeJobDataset = Get "/api/data-recipe/jobs/{job_id}/dataset" => engine;
+    /// `GET /api/data-recipe/jobs/{job_id}/download`: its rows as JSONL or
+    /// zipped Parquet, with the key in the header.
+    RecipeJobDownload = Get "/api/data-recipe/jobs/{job_id}/download" => engine;
+    /// `GET /api/data-recipe/jobs/{job_id}/download-url`: a signed link for
+    /// a browser; FlintTrade downloads with its key instead.
+    RecipeJobDownloadUrl = Get "/api/data-recipe/jobs/{job_id}/download-url" => engine;
+    /// `POST /api/data-recipe/jobs/{job_id}/events`: its events, streamed.
+    RecipeJobEvents = Post "/api/data-recipe/jobs/{job_id}/events" => engine;
+    /// `POST /api/data-recipe/jobs/{job_id}/publish`: push a full run to a
+    /// Hugging Face dataset repo, with the user's own token.
+    RecipeJobPublish = Post "/api/data-recipe/jobs/{job_id}/publish" => engine;
+    /// `GET /api/data-recipe/jobs/{job_id}/status`: its progress.
+    RecipeJobStatus = Get "/api/data-recipe/jobs/{job_id}/status" => engine;
+    /// `POST /api/data-recipe/mcp/tools`: the tools of MCP servers a recipe
+    /// names (network servers only with a key).
+    RecipeMcpTools = Post "/api/data-recipe/mcp/tools" => engine;
+    /// `GET /api/data-recipe/recipes`: saved recipes.
+    Recipes = Get "/api/data-recipe/recipes" => engine;
+    /// `POST /api/data-recipe/recipes/import`: save many recipes and run
+    /// records at once.
+    RecipesImport = Post "/api/data-recipe/recipes/import" => engine;
+    /// `DELETE /api/data-recipe/recipes/{recipe_id}`.
+    RecipeDelete = Delete "/api/data-recipe/recipes/{recipe_id}" => engine;
+    /// `GET /api/data-recipe/recipes/{recipe_id}`.
+    Recipe = Get "/api/data-recipe/recipes/{recipe_id}" => engine;
+    /// `PUT /api/data-recipe/recipes/{recipe_id}`: save, refused if it was
+    /// changed meanwhile.
+    RecipeSave = Put "/api/data-recipe/recipes/{recipe_id}" => engine;
+    /// `GET /api/data-recipe/recipes/{recipe_id}/executions`: its run
+    /// records.
+    RecipeExecutions = Get "/api/data-recipe/recipes/{recipe_id}/executions" => engine;
+    /// `PUT /api/data-recipe/recipes/{recipe_id}/executions/{execution_id}`:
+    /// save a run record; runs nothing.
+    RecipeExecutionSave =
+        Put "/api/data-recipe/recipes/{recipe_id}/executions/{execution_id}" => engine;
+    /// `GET /api/data-recipe/seed/github/env-token`: has the server a
+    /// GitHub token.
+    RecipeGithubToken = Get "/api/data-recipe/seed/github/env-token" => engine;
+    /// `POST /api/data-recipe/seed/inspect`: a Hugging Face dataset as a
+    /// seed.
+    RecipeSeedInspect = Post "/api/data-recipe/seed/inspect" => engine;
+    /// `POST /api/data-recipe/seed/inspect-upload`: an uploaded file, or
+    /// uploaded documents, as a seed.
+    RecipeSeedInspectUpload = Post "/api/data-recipe/seed/inspect-upload" => engine;
+    /// `DELETE /api/data-recipe/seed/unstructured-block/{block_id}`.
+    RecipeSeedBlockDelete = Delete "/api/data-recipe/seed/unstructured-block/{block_id}" => engine;
+    /// `DELETE /api/data-recipe/seed/unstructured-file/{block_id}/{file_id}`.
+    RecipeSeedFileDelete =
+        Delete "/api/data-recipe/seed/unstructured-file/{block_id}/{file_id}" => engine;
+    /// `POST /api/data-recipe/seed/upload-unstructured-file`: a document
+    /// for a recipe, its text extracted.
+    RecipeSeedUpload = Post "/api/data-recipe/seed/upload-unstructured-file" => engine;
+    /// `POST /api/data-recipe/validate`: check a recipe without running it.
+    RecipeValidate = Post "/api/data-recipe/validate" => engine;
+    // Document search (RAG). Studio embeds on the processor.
+    /// `GET /api/rag/documents`: every indexed document.
+    RagDocuments = Get "/api/rag/documents" => engine;
+    /// `DELETE /api/rag/documents/{document_id}`: one and its file.
+    RagDocumentDelete = Delete "/api/rag/documents/{document_id}" => engine;
+    /// `GET /api/rag/documents/{document_id}/file-signed`: the source file,
+    /// through the link `file-url` signed; no key.
+    RagDocumentFileSigned = Get "/api/rag/documents/{document_id}/file-signed" => none;
+    /// `GET /api/rag/documents/{document_id}/file-url`: a ten-minute link.
+    RagDocumentFileUrl = Get "/api/rag/documents/{document_id}/file-url" => engine;
+    /// `POST /api/rag/extract-text`: a document's or picture's text, not
+    /// indexed.
+    RagExtractText = Post "/api/rag/extract-text" => engine;
+    /// `GET /api/rag/jobs/{job_id}`: an indexing job.
+    RagJob = Get "/api/rag/jobs/{job_id}" => engine;
+    /// `POST /api/rag/jobs/{job_id}/events`: its progress, streamed.
+    RagJobEvents = Post "/api/rag/jobs/{job_id}/events" => engine;
+    /// `GET /api/rag/knowledge-bases`.
+    RagKnowledgeBases = Get "/api/rag/knowledge-bases" => engine;
+    /// `POST /api/rag/knowledge-bases`.
+    RagKnowledgeBaseCreate = Post "/api/rag/knowledge-bases" => engine;
+    /// `DELETE /api/rag/knowledge-bases/{kb_id}`: it and its documents.
+    RagKnowledgeBaseDelete = Delete "/api/rag/knowledge-bases/{kb_id}" => engine;
+    /// `PATCH /api/rag/knowledge-bases/{kb_id}`: rename or describe it.
+    RagKnowledgeBaseUpdate = Patch "/api/rag/knowledge-bases/{kb_id}" => engine;
+    /// `GET /api/rag/knowledge-bases/{kb_id}/documents`.
+    RagKnowledgeBaseDocuments = Get "/api/rag/knowledge-bases/{kb_id}/documents" => engine;
+    /// `POST /api/rag/knowledge-bases/{kb_id}/documents`: upload and index.
+    RagKnowledgeBaseUpload = Post "/api/rag/knowledge-bases/{kb_id}/documents" => engine;
+    /// `GET /api/rag/linked-folder-jobs/{job_id}`: a folder sync job.
+    RagFolderJob = Get "/api/rag/linked-folder-jobs/{job_id}" => engine;
+    /// `POST /api/rag/linked-folder-jobs/{job_id}/events`: its progress.
+    RagFolderJobEvents = Post "/api/rag/linked-folder-jobs/{job_id}/events" => engine;
+    /// `GET /api/rag/linked-folders`: folders linked in Unsloth's desktop
+    /// app.
+    RagLinkedFolders = Get "/api/rag/linked-folders" => engine;
+    /// `DELETE /api/rag/linked-folders/{folder_id}`: unlink; the folder
+    /// stays.
+    RagLinkedFolderDelete = Delete "/api/rag/linked-folders/{folder_id}" => engine;
+    /// `PATCH /api/rag/linked-folders/{folder_id}`: rename, or switch
+    /// auto-sync.
+    RagLinkedFolderUpdate = Patch "/api/rag/linked-folders/{folder_id}" => engine;
+    /// `POST /api/rag/linked-folders/{folder_id}/rebuild`: index again from
+    /// scratch.
+    RagLinkedFolderRebuild = Post "/api/rag/linked-folders/{folder_id}/rebuild" => engine;
+    /// `POST /api/rag/linked-folders/{folder_id}/sync`: sync now.
+    RagLinkedFolderSync = Post "/api/rag/linked-folders/{folder_id}/sync" => engine;
+    /// `GET /api/rag/projects/{project_id}/documents`.
+    RagProjectDocuments = Get "/api/rag/projects/{project_id}/documents" => engine;
+    /// `POST /api/rag/projects/{project_id}/documents`: upload and index.
+    RagProjectUpload = Post "/api/rag/projects/{project_id}/documents" => engine;
+    /// `GET /api/rag/reembed`: documents under an old embedder.
+    RagReembedStatus = Get "/api/rag/reembed" => engine;
+    /// `POST /api/rag/reembed`: index them again.
+    RagReembedStart = Post "/api/rag/reembed" => engine;
+    /// `POST /api/rag/reembed/cancel`.
+    RagReembedCancel = Post "/api/rag/reembed/cancel" => engine;
+    /// `POST /api/rag/search`: search a knowledge base, project or chat.
+    RagSearch = Post "/api/rag/search" => engine;
+    /// `GET /api/rag/threads/{thread_id}/documents`.
+    RagThreadDocuments = Get "/api/rag/threads/{thread_id}/documents" => engine;
+    /// `POST /api/rag/threads/{thread_id}/documents`: upload and index.
+    RagThreadUpload = Post "/api/rag/threads/{thread_id}/documents" => engine;
+    // Deep research on a saved chat message.
+    /// `POST /api/chat/research-runs`: start one; it waits for its plan to
+    /// be approved.
+    ResearchCreate = Post "/api/chat/research-runs" => engine;
+    /// `GET /api/chat/research-runs/active`: a chat's active runs.
+    ResearchActive = Get "/api/chat/research-runs/active" => engine;
+    /// `GET /api/chat/research-runs/{run_id}`: plan, steps, sources, report.
+    ResearchRun = Get "/api/chat/research-runs/{run_id}" => engine;
+    /// `POST /api/chat/research-runs/{run_id}/approve`.
+    ResearchApprove = Post "/api/chat/research-runs/{run_id}/approve" => engine;
+    /// `POST /api/chat/research-runs/{run_id}/cancel`.
+    ResearchCancel = Post "/api/chat/research-runs/{run_id}/cancel" => engine;
+    /// `POST /api/chat/research-runs/{run_id}/events`: progress, streamed.
+    ResearchEvents = Post "/api/chat/research-runs/{run_id}/events" => engine;
+    /// `PUT /api/chat/research-runs/{run_id}/plan`: edit the plan before
+    /// approval.
+    ResearchPlan = Put "/api/chat/research-runs/{run_id}/plan" => engine;
+    /// `POST /api/chat/research-runs/{run_id}/retry`.
+    ResearchRetry = Post "/api/chat/research-runs/{run_id}/retry" => engine;
+    // Saved chats and projects. `DELETE /api/chat` is never built: it
+    // deletes every saved chat whatever ids are sent.
+    /// `POST /api/chat-export/pdf`: chat HTML as a PDF.
+    ChatPdf = Post "/api/chat-export/pdf" => engine;
+    /// `GET /api/chat/agents-md`: the AGENTS.md text that applies.
+    ChatAgentsMd = Get "/api/chat/agents-md" => engine;
+    /// `POST /api/chat/attachment-originals`: store a file, get its hash.
+    ChatAttachmentOriginal = Post "/api/chat/attachment-originals" => engine;
+    /// `GET /api/chat/attachments`: a page of attached files.
+    ChatAttachments = Get "/api/chat/attachments" => engine;
+    /// `DELETE /api/chat/attachments/{message_id}/{attachment_id}`.
+    ChatAttachmentDelete = Delete "/api/chat/attachments/{message_id}/{attachment_id}" => engine;
+    /// `GET /api/chat/attachments/{message_id}/{attachment_id}/file`.
+    ChatAttachmentFile = Get "/api/chat/attachments/{message_id}/{attachment_id}/file" => engine;
+    /// `GET /api/chat/count`.
+    ChatCount = Get "/api/chat/count" => engine;
+    /// `GET /api/chat/export`: projects, chats and messages as one backup.
+    ChatExport = Get "/api/chat/export" => engine;
+    /// `GET /api/chat/import-ledger`.
+    ChatImportLedger = Get "/api/chat/import-ledger" => engine;
+    /// `POST /api/chat/import-ledger`.
+    ChatImportLedgerRecord = Post "/api/chat/import-ledger" => engine;
+    /// `GET /api/chat/memory-context`: the memory facts a chat would send.
+    ChatMemoryContext = Get "/api/chat/memory-context" => engine;
+    /// `POST /api/chat/messages:batch`: messages of many chats.
+    ChatMessagesBatch = Post "/api/chat/messages:batch" => engine;
+    /// `POST /api/chat/messages:counts`: their counts.
+    ChatMessageCounts = Post "/api/chat/messages:counts" => engine;
+    /// `GET /api/chat/pins`.
+    ChatPins = Get "/api/chat/pins" => engine;
+    /// `POST /api/chat/pins/migrate`.
+    ChatPinsMigrate = Post "/api/chat/pins/migrate" => engine;
+    /// `GET /api/chat/project-folder-access`: always false for a key.
+    ChatProjectFolderAccess = Get "/api/chat/project-folder-access" => engine;
+    /// `GET /api/chat/projects`.
+    ChatProjects = Get "/api/chat/projects" => engine;
+    /// `POST /api/chat/projects`: create or update one.
+    ChatProjectSave = Post "/api/chat/projects" => engine;
+    /// `DELETE /api/chat/projects/{project_id}`: it and its chats.
+    ChatProjectDelete = Delete "/api/chat/projects/{project_id}" => engine;
+    /// `GET /api/chat/projects/{project_id}`.
+    ChatProject = Get "/api/chat/projects/{project_id}" => engine;
+    /// `PATCH /api/chat/projects/{project_id}`.
+    ChatProjectUpdate = Patch "/api/chat/projects/{project_id}" => engine;
+    /// `GET /api/chat/projects/{project_id}/changes`: changed git files.
+    ChatProjectChanges = Get "/api/chat/projects/{project_id}/changes" => engine;
+    /// `GET /api/chat/projects/{project_id}/files`: one folder level.
+    ChatProjectFiles = Get "/api/chat/projects/{project_id}/files" => engine;
+    /// `GET /api/chat/projects/{project_id}/files/search`.
+    ChatProjectFileSearch = Get "/api/chat/projects/{project_id}/files/search" => engine;
+    /// `DELETE /api/chat/projects/{project_id}/working-folder`: unlink it;
+    /// the folder stays.
+    ChatProjectFolderUnlink = Delete "/api/chat/projects/{project_id}/working-folder" => engine;
+    /// `GET /api/chat/revision`: change counters, for cheap polling.
+    ChatRevision = Get "/api/chat/revision" => engine;
+    /// `GET /api/chat/settings`.
+    ChatSettings = Get "/api/chat/settings" => engine;
+    /// `PUT /api/chat/settings`: merge changes.
+    ChatSettingsSave = Put "/api/chat/settings" => engine;
+    /// `POST /api/chat/settings/compare-and-set`: merge only if unchanged.
+    ChatSettingsCompareAndSet = Post "/api/chat/settings/compare-and-set" => engine;
+    /// `GET /api/chat/sidebar-sections`.
+    ChatSidebarSections = Get "/api/chat/sidebar-sections" => engine;
+    /// `POST /api/chat/sidebar-sections`: merge an edit.
+    ChatSidebarSectionsSave = Post "/api/chat/sidebar-sections" => engine;
+    /// `POST /api/chat/sidebar/rows`: a page of the chat list.
+    ChatSidebarRows = Post "/api/chat/sidebar/rows" => engine;
+    /// `GET /api/chat/sidebar/thread-rows`.
+    ChatSidebarThreadRows = Get "/api/chat/sidebar/thread-rows" => engine;
+    /// `DELETE /api/chat/threads`: the chats listed, and only those.
+    ChatThreadsDelete = Delete "/api/chat/threads" => engine;
+    /// `GET /api/chat/threads`: saved chats.
+    ChatThreads = Get "/api/chat/threads" => engine;
+    /// `POST /api/chat/threads`: create or replace a chat's record.
+    ChatThreadSave = Post "/api/chat/threads" => engine;
+    /// `GET /api/chat/threads/{thread_id}`.
+    ChatThread = Get "/api/chat/threads/{thread_id}" => engine;
+    /// `PATCH /api/chat/threads/{thread_id}`.
+    ChatThreadUpdate = Patch "/api/chat/threads/{thread_id}" => engine;
+    /// `POST /api/chat/threads/{thread_id}/fork`.
+    ChatThreadFork = Post "/api/chat/threads/{thread_id}/fork" => engine;
+    /// `GET /api/chat/threads/{thread_id}/forks`.
+    ChatThreadForks = Get "/api/chat/threads/{thread_id}/forks" => engine;
+    /// `GET /api/chat/threads/{thread_id}/messages`.
+    ChatMessages = Get "/api/chat/threads/{thread_id}/messages" => engine;
+    /// `PUT /api/chat/threads/{thread_id}/messages`: save many.
+    ChatMessagesSave = Put "/api/chat/threads/{thread_id}/messages" => engine;
+    /// `GET /api/chat/threads/{thread_id}/messages/{message_id}`.
+    ChatMessage = Get "/api/chat/threads/{thread_id}/messages/{message_id}" => engine;
+    /// `PUT /api/chat/threads/{thread_id}/messages/{message_id}`.
+    ChatMessageSave = Put "/api/chat/threads/{thread_id}/messages/{message_id}" => engine;
+    /// `GET /api/chat/threads/{thread_id}/messages/{message_id}/forks`.
+    ChatMessageForks = Get "/api/chat/threads/{thread_id}/messages/{message_id}/forks" => engine;
+    /// `POST /api/chat/threads/{thread_id}/rewind`: undo a chat's tool file
+    /// changes.
+    ChatThreadRewind = Post "/api/chat/threads/{thread_id}/rewind" => engine;
+    // The Library: every file Studio holds.
+    /// `GET /api/library`.
+    Library = Get "/api/library" => engine;
+    /// `GET /api/library/favorites`.
+    LibraryFavorites = Get "/api/library/favorites" => engine;
+    /// `POST /api/library/folders`.
+    LibraryFolderCreate = Post "/api/library/folders" => engine;
+    /// `DELETE /api/library/folders/{folder_id}`.
+    LibraryFolderDelete = Delete "/api/library/folders/{folder_id}" => engine;
+    /// `PATCH /api/library/folders/{folder_id}`.
+    LibraryFolderUpdate = Patch "/api/library/folders/{folder_id}" => engine;
+    /// `PATCH /api/library/items`: rename, favourite or move an item.
+    LibraryItemUpdate = Patch "/api/library/items" => engine;
+    /// `POST /api/library/items/delete`: delete an item's file.
+    LibraryItemDelete = Post "/api/library/items/delete" => engine;
+    /// `GET /api/library/items/download`.
+    LibraryItemDownload = Get "/api/library/items/download" => engine;
+    /// `HEAD /api/library/items/download`: its size and name.
+    LibraryItemDownloadHead = Head "/api/library/items/download" => engine;
+    /// `POST /api/library/items/opened`.
+    LibraryItemOpened = Post "/api/library/items/opened" => engine;
+    /// `POST /api/library/items/project`: copy into a project's folder.
+    LibraryItemToProject = Post "/api/library/items/project" => engine;
+    /// `POST /api/library/items/reveal`: open the file manager on Studio's
+    /// own computer.
+    LibraryItemReveal = Post "/api/library/items/reveal" => engine;
+    /// `GET /api/library/items/stream`: play audio or video through the
+    /// link `stream-url` signed; no key.
+    LibraryItemStream = Get "/api/library/items/stream" => none;
+    /// `HEAD /api/library/items/stream`.
+    LibraryItemStreamHead = Head "/api/library/items/stream" => none;
+    /// `GET /api/library/items/stream-url`: a six-hour link.
+    LibraryItemStreamUrl = Get "/api/library/items/stream-url" => engine;
+    /// `GET /api/library/items/thumbnail`: a WebP picture.
+    LibraryItemThumbnail = Get "/api/library/items/thumbnail" => engine;
+    /// `GET /api/library/locations`.
+    LibraryLocations = Get "/api/library/locations" => engine;
+    /// `POST /api/library/locations/move`: move one kind of file, files
+    /// and all.
+    LibraryLocationMove = Post "/api/library/locations/move" => engine;
+    /// `POST /api/library/locations/reveal`: open a storage folder on
+    /// Studio's own computer.
+    LibraryLocationReveal = Post "/api/library/locations/reveal" => engine;
+    /// `POST /api/library/uploads`.
+    LibraryUpload = Post "/api/library/uploads" => engine;
+    /// `GET /api/library/uploads/{upload_id}/file`.
+    LibraryUploadFile = Get "/api/library/uploads/{upload_id}/file" => engine;
+    /// `PUT /api/library/uploads/{upload_id}/text`: save a note's text.
+    LibraryUploadText = Put "/api/library/uploads/{upload_id}/text" => engine;
+    // Saved prompts and agent skills.
+    /// `GET /api/prompts/entries`.
+    PromptEntries = Get "/api/prompts/entries" => engine;
+    /// `POST /api/prompts/entries/bulk`.
+    PromptEntriesBulk = Post "/api/prompts/entries/bulk" => engine;
+    /// `DELETE /api/prompts/entries/{entry_id}`.
+    PromptEntryDelete = Delete "/api/prompts/entries/{entry_id}" => engine;
+    /// `PUT /api/prompts/entries/{entry_id}`.
+    PromptEntrySave = Put "/api/prompts/entries/{entry_id}" => engine;
+    /// `GET /api/prompts/lists`.
+    PromptLists = Get "/api/prompts/lists" => engine;
+    /// `POST /api/prompts/lists/bulk`.
+    PromptListsBulk = Post "/api/prompts/lists/bulk" => engine;
+    /// `DELETE /api/prompts/lists/{list_id}`.
+    PromptListDelete = Delete "/api/prompts/lists/{list_id}" => engine;
+    /// `PUT /api/prompts/lists/{list_id}`.
+    PromptListSave = Put "/api/prompts/lists/{list_id}" => engine;
+    /// `GET /api/skills`.
+    Skills = Get "/api/skills" => engine;
+    /// `POST /api/skills`: create one.
+    SkillCreate = Post "/api/skills" => engine;
+    /// `PUT /api/skills`: turn every skill on or off.
+    SkillsEnableAll = Put "/api/skills" => engine;
+    /// `POST /api/skills/import`: from a zip.
+    SkillImport = Post "/api/skills/import" => engine;
+    /// `DELETE /api/skills/{name}`.
+    SkillDelete = Delete "/api/skills/{name}" => engine;
+    /// `GET /api/skills/{name}`: with its instructions.
+    Skill = Get "/api/skills/{name}" => engine;
+    /// `PUT /api/skills/{name}`.
+    SkillUpdate = Put "/api/skills/{name}" => engine;
+    /// `PUT /api/skills/{name}/enabled`.
+    SkillEnabled = Put "/api/skills/{name}/enabled" => engine;
+    /// `GET /api/skills/{name}/export`: as a zip.
+    SkillExport = Get "/api/skills/{name}/export" => engine;
 }
 
 /// A request ready to send. Its `Debug` hides the `Authorization` value.
@@ -708,11 +1036,27 @@ impl std::fmt::Debug for Request {
         f.debug_struct("Request")
             .field("route", &self.route)
             .field("method", &self.method)
-            .field("url", &self.url)
+            .field("url", &shown_url(&self.url))
             .field("headers", &headers)
             .field("body_bytes", &self.body.as_ref().map(Vec::len))
             .finish()
     }
+}
+
+/// The URL with every `token=` value in its query hidden: a link Studio
+/// signed for a file opens it for anyone holding it.
+fn shown_url(url: &str) -> String {
+    let Some((path, query)) = url.split_once('?') else {
+        return url.to_owned();
+    };
+    let pairs: Vec<String> = query
+        .split('&')
+        .map(|pair| match pair.split_once('=') {
+            Some(("token", _)) => "token=(hidden)".to_owned(),
+            _ => pair.to_owned(),
+        })
+        .collect();
+    format!("{path}?{}", pairs.join("&"))
 }
 
 /// Why a request was not built.
@@ -755,6 +1099,11 @@ pub enum BuildRefused {
     /// A training start or export Studio would refuse, with why
     /// ([`crate::api::TrainingStartRequest::refusal`]).
     BadTraining(&'static str),
+    /// A data, document, chat or library request Studio would refuse, or
+    /// one FlintTrade never sends, with why: a recipe without columns or
+    /// asking Studio to run a local command, a file type Studio does not
+    /// take, a signed link for another file.
+    BadData(&'static str),
 }
 
 /// Builds requests to the Studio at one address.

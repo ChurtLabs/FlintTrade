@@ -1,0 +1,67 @@
+{
+  "items": [
+    {
+      "id": "upload:9c1d",
+      "name": "weekly-review.md",
+      "fileName": "weekly-review.md",
+      "source": "upload",
+      "contentType": "text/markdown",
+      "sizeBytes": 2210,
+      "createdAt": 1766388000000,
+      "updatedAt": 1766388000000,
+      "fileUrl": "/api/library/uploads/9c1d/file",
+      "threadId": null,
+      "threadTitle": null,
+      "pairId": null,
+      "projectId": null,
+      "runId": null,
+      "textOnly": false,
+      "model": null,
+      "audio": null,
+      "archived": false,
+      "favorite": true,
+      "folderId": "fld-1",
+      "openedAt": null
+    },
+    {
+      "id": "ref:7a3e01",
+      "name": "Qwen3-4B",
+      "fileName": "Qwen3-4B",
+      "source": "model",
+      "contentType": "application/octet-stream",
+      "sizeBytes": 2497000000,
+      "createdAt": 1766000000000,
+      "updatedAt": 1766000000000,
+      "fileUrl": "",
+      "threadId": null,
+      "threadTitle": null,
+      "pairId": null,
+      "projectId": null,
+      "runId": null,
+      "textOnly": false,
+      "model": {
+        "baseModel": "ref:7a3e02"
+      },
+      "audio": null,
+      "archived": false,
+      "favorite": false,
+      "folderId": null,
+      "openedAt": null
+    }
+  ],
+  "folders": [
+    {
+      "id": "fld-1",
+      "name": "Reviews",
+      "parentId": null,
+      "createdAt": 1766300000000,
+      "updatedAt": 1766300000000
+    }
+  ],
+  "disk": {
+    "totalBytes": 512110190592,
+    "freeBytes": 201326592000,
+    "sources": []
+  },
+  "unlistedBytes": 0
+}

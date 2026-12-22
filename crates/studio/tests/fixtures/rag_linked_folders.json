@@ -1,0 +1,21 @@
+{
+  "linkedFolders": [
+    {
+      "id": "lf_31",
+      "displayName": "Trade notes",
+      "scopeType": "knowledge_base",
+      "scopeId": "kb_7d2e9f",
+      "status": "idle",
+      "error": null,
+      "lastSyncedAt": 1766387000,
+      "lastChangedAt": 1766386000,
+      "skipped": {},
+      "failures": [],
+      "failureCount": 0,
+      "documentCount": 58,
+      "activeJobId": null,
+      "scopeName": "Contract circulars",
+      "createdAt": 1766300300
+    }
+  ]
+}

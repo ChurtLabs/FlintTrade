@@ -1,0 +1,8 @@
+data: {"id": "fj_77", "linkedFolderId": "lf_31", "mode": "sync", "status": "running", "stage": "indexing", "progress": 0.5, "discoveredFiles": 58, "processedFiles": 2, "indexedFiles": 2, "removedFiles": 0, "renamedFiles": 0, "failedFiles": 0, "syncedFiles": 30, "error": null, "createdAt": 1766388400, "completedAt": null, "type": "progress"}
+
+: keepalive
+
+data: {"id": "fj_77", "linkedFolderId": "lf_31", "mode": "sync", "status": "completed", "stage": "done", "progress": 1.0, "discoveredFiles": 58, "processedFiles": 3, "indexedFiles": 3, "removedFiles": 0, "renamedFiles": 0, "failedFiles": 0, "syncedFiles": 58, "error": null, "createdAt": 1766388400, "completedAt": 1766388460, "type": "complete"}
+
+data: [DONE]
+
