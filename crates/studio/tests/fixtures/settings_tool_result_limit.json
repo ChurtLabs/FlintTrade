@@ -1,0 +1,7 @@
+{
+  "max_chars": 16000,
+  "default_chars": 16000,
+  "min_chars": 2000,
+  "max_allowed_chars": 200000,
+  "locked_by_environment": false
+}

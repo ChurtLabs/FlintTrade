@@ -1,0 +1,14 @@
+{
+  "scope": "personal",
+  "revision": 4,
+  "entries": {
+    "broker": {
+      "value": "Uses one broker for F&O."
+    }
+  },
+  "used_bytes": 32,
+  "max_bytes": 8192,
+  "enabled": true,
+  "project_mode": "default",
+  "thread_enabled": true
+}

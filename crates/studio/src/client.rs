@@ -1317,6 +1317,358 @@ routes! {
     VideoPresetsSave = Put "/api/settings/generation-presets/video" => engine;
     /// `PUT /api/settings/generation-presets/video/custom`.
     VideoPresetSave = Put "/api/settings/generation-presets/video/custom" => engine;
+    // Everything else (the seventh coverage PR). Settings first: every one
+    // goes with the user's full key.
+    /// `GET /api/settings/generation-presets/training`: the image LoRA training form's presets.
+    TrainingPresets = Get "/api/settings/generation-presets/training" => engine;
+    /// `PUT /api/settings/generation-presets/training`.
+    TrainingPresetsSave = Put "/api/settings/generation-presets/training" => engine;
+    /// `PUT /api/settings/generation-presets/training/custom`.
+    TrainingPresetSave = Put "/api/settings/generation-presets/training/custom" => engine;
+    /// `DELETE /api/settings/generation-presets/{kind}/custom`: a named image, video or training preset.
+    PresetDelete = Delete "/api/settings/generation-presets/{kind}/custom" => engine;
+    /// `GET /api/settings/hugging-face-cache`.
+    HfCache = Get "/api/settings/hugging-face-cache" => engine;
+    /// `PUT /api/settings/hugging-face-cache`: moves the model cache.
+    HfCacheMove = Put "/api/settings/hugging-face-cache" => engine;
+    /// `GET /api/settings/projects-home`.
+    ProjectsHome = Get "/api/settings/projects-home" => engine;
+    /// `GET /api/settings/caches`.
+    Caches = Get "/api/settings/caches" => engine;
+    /// `GET /api/settings/llama-cpp-path`.
+    LlamaCppPath = Get "/api/settings/llama-cpp-path" => engine;
+    /// `GET /api/settings/multi-model`.
+    MultiModel = Get "/api/settings/multi-model" => engine;
+    /// `PUT /api/settings/multi-model`.
+    MultiModelSet = Put "/api/settings/multi-model" => engine;
+    /// `GET /api/settings/upload-limit`.
+    UploadLimit = Get "/api/settings/upload-limit" => engine;
+    /// `PUT /api/settings/upload-limit`.
+    UploadLimitSet = Put "/api/settings/upload-limit" => engine;
+    /// `GET /api/settings/first-token-timeout`.
+    FirstTokenTimeout = Get "/api/settings/first-token-timeout" => engine;
+    /// `PUT /api/settings/first-token-timeout`.
+    FirstTokenTimeoutSet = Put "/api/settings/first-token-timeout" => engine;
+    /// `GET /api/settings/tool-result-limit`.
+    ToolResultLimit = Get "/api/settings/tool-result-limit" => engine;
+    /// `PUT /api/settings/tool-result-limit`.
+    ToolResultLimitSet = Put "/api/settings/tool-result-limit" => engine;
+    /// `GET /api/settings/ml-warmup`.
+    MlWarmup = Get "/api/settings/ml-warmup" => engine;
+    /// `PUT /api/settings/ml-warmup`.
+    MlWarmupSet = Put "/api/settings/ml-warmup" => engine;
+    /// `GET /api/settings/helper-precache`.
+    HelperPrecache = Get "/api/settings/helper-precache" => engine;
+    /// `PUT /api/settings/helper-precache`.
+    HelperPrecacheSet = Put "/api/settings/helper-precache" => engine;
+    /// `GET /api/settings/developer-mode`.
+    DeveloperMode = Get "/api/settings/developer-mode" => engine;
+    /// `PUT /api/settings/developer-mode`.
+    DeveloperModeSet = Put "/api/settings/developer-mode" => engine;
+    /// `GET /api/settings/download-transport`.
+    DownloadTransport = Get "/api/settings/download-transport" => engine;
+    /// `PUT /api/settings/download-transport`.
+    DownloadTransportSet = Put "/api/settings/download-transport" => engine;
+    /// `GET /api/settings/download-speed-limit`.
+    DownloadSpeedLimit = Get "/api/settings/download-speed-limit" => engine;
+    /// `PUT /api/settings/download-speed-limit`.
+    DownloadSpeedLimitSet = Put "/api/settings/download-speed-limit" => engine;
+    /// `GET /api/settings/hub`.
+    HubSettings = Get "/api/settings/hub" => engine;
+    /// `POST /api/settings/xet-notice/reserve`.
+    XetNoticeReserve = Post "/api/settings/xet-notice/reserve" => engine;
+    /// `GET /api/settings/igpu-carveout-notice`.
+    IgpuNotice = Get "/api/settings/igpu-carveout-notice" => engine;
+    /// `POST /api/settings/igpu-carveout-notice/dismiss`.
+    IgpuNoticeDismiss = Post "/api/settings/igpu-carveout-notice/dismiss" => engine;
+    /// `DELETE /api/settings/igpu-carveout-notice/dismiss`.
+    IgpuNoticeRestore = Delete "/api/settings/igpu-carveout-notice/dismiss" => engine;
+    /// `GET /api/settings/chat-preferences`.
+    ChatPreferences = Get "/api/settings/chat-preferences" => engine;
+    /// `PUT /api/settings/chat-preferences`.
+    ChatPreferencesSet = Put "/api/settings/chat-preferences" => engine;
+    /// `POST /api/settings/chat-preferences/migrate`.
+    ChatPreferencesMigrate = Post "/api/settings/chat-preferences/migrate" => engine;
+    /// `GET /api/settings/model-memory`.
+    ModelMemory = Get "/api/settings/model-memory" => engine;
+    /// `PUT /api/settings/model-memory`.
+    ModelMemorySet = Put "/api/settings/model-memory" => engine;
+    /// `GET /api/settings/last-local-model`.
+    LastLocalModel = Get "/api/settings/last-local-model" => engine;
+    /// `PUT /api/settings/last-local-model`.
+    LastLocalModelSet = Put "/api/settings/last-local-model" => engine;
+    /// `GET /api/settings/pinned-models`.
+    PinnedModels = Get "/api/settings/pinned-models" => engine;
+    /// `PUT /api/settings/pinned-models`.
+    PinnedModelsSet = Put "/api/settings/pinned-models" => engine;
+    /// `GET /api/settings/vram-budget`.
+    VramBudget = Get "/api/settings/vram-budget" => engine;
+    /// `PUT /api/settings/vram-budget`.
+    VramBudgetSet = Put "/api/settings/vram-budget" => engine;
+    /// `GET /api/settings/coding-agents`.
+    CodingAgents = Get "/api/settings/coding-agents" => engine;
+    /// `GET /api/settings/openai-auto-switch`.
+    AutoSwitch = Get "/api/settings/openai-auto-switch" => engine;
+    /// `PUT /api/settings/openai-auto-switch`.
+    AutoSwitchSet = Put "/api/settings/openai-auto-switch" => engine;
+    /// `GET /api/settings/model-aliases`.
+    ModelAliases = Get "/api/settings/model-aliases" => engine;
+    /// `PUT /api/settings/model-aliases`.
+    ModelAliasesSet = Put "/api/settings/model-aliases" => engine;
+    /// `GET /api/settings/openai-auto-switch/overrides`.
+    LoadOverrides = Get "/api/settings/openai-auto-switch/overrides" => engine;
+    /// `PUT /api/settings/openai-auto-switch/overrides`.
+    LoadOverrideSet = Put "/api/settings/openai-auto-switch/overrides" => engine;
+    /// `GET /api/settings/model-sampling-defaults`.
+    ModelSamplingDefaults = Get "/api/settings/model-sampling-defaults" => engine;
+    /// `PUT /api/settings/model-sampling-defaults`.
+    SamplingDefaultSet = Put "/api/settings/model-sampling-defaults" => engine;
+    /// `GET /api/settings/embedding-model`.
+    EmbeddingModel = Get "/api/settings/embedding-model" => engine;
+    /// `GET /api/settings/embedding-model/resolve`.
+    EmbeddingModelResolve = Get "/api/settings/embedding-model/resolve" => engine;
+    /// `PUT /api/settings/embedding-model`.
+    EmbeddingModelSet = Put "/api/settings/embedding-model" => engine;
+    /// `POST /api/settings/embedding-model/unload`.
+    EmbeddingModelUnload = Post "/api/settings/embedding-model/unload" => engine;
+    /// `PUT /api/settings/embedding-model/device`.
+    EmbeddingDeviceSet = Put "/api/settings/embedding-model/device" => engine;
+    /// `DELETE /api/settings/embedding-model`.
+    EmbeddingModelReset = Delete "/api/settings/embedding-model" => engine;
+    /// `GET /api/settings/stt-device`.
+    SttDevice = Get "/api/settings/stt-device" => engine;
+    /// `PUT /api/settings/stt-device`.
+    SttDeviceSet = Put "/api/settings/stt-device" => engine;
+    /// `POST /api/settings/preview-links/rotate`.
+    PreviewLinksRotate = Post "/api/settings/preview-links/rotate" => engine;
+    /// `GET /api/settings/preview-sharing`.
+    PreviewSharing = Get "/api/settings/preview-sharing" => engine;
+    /// `PUT /api/settings/preview-sharing`.
+    PreviewSharingSet = Put "/api/settings/preview-sharing" => engine;
+    /// `GET /api/settings/managed-provider-urls`.
+    ManagedProviderUrls = Get "/api/settings/managed-provider-urls" => engine;
+    /// `GET /api/settings/current-date-prompt`.
+    CurrentDatePrompt = Get "/api/settings/current-date-prompt" => engine;
+    /// `PUT /api/settings/current-date-prompt`.
+    CurrentDatePromptSet = Put "/api/settings/current-date-prompt" => engine;
+    /// `GET /api/settings/chat-memory`.
+    ChatMemory = Get "/api/settings/chat-memory" => engine;
+    /// `GET /api/settings/personalization`.
+    Personalization = Get "/api/settings/personalization" => engine;
+    /// `PUT /api/settings/personalization`.
+    PersonalizationSet = Put "/api/settings/personalization" => engine;
+    /// `GET /api/settings/client-preferences`.
+    ClientPreferences = Get "/api/settings/client-preferences" => engine;
+    /// `PUT /api/settings/client-preferences`.
+    ClientPreferencesSet = Put "/api/settings/client-preferences" => engine;
+    /// `GET /api/settings/onboarding`.
+    Onboarding = Get "/api/settings/onboarding" => engine;
+    /// `PUT /api/settings/onboarding`.
+    OnboardingSet = Put "/api/settings/onboarding" => engine;
+    /// `GET /api/settings/chat-background`.
+    ChatBackgroundSettings = Get "/api/settings/chat-background" => engine;
+    /// `PUT /api/settings/chat-background`.
+    ChatBackgroundAdjust = Put "/api/settings/chat-background" => engine;
+    /// `DELETE /api/settings/chat-background`.
+    ChatBackgroundClear = Delete "/api/settings/chat-background" => engine;
+    /// `GET /api/settings/translate-history`.
+    TranslateHistory = Get "/api/settings/translate-history" => engine;
+    /// `POST /api/settings/translate-history`.
+    TranslateHistoryAdd = Post "/api/settings/translate-history" => engine;
+    /// `POST /api/settings/translate-history/import`.
+    TranslateHistoryImport = Post "/api/settings/translate-history/import" => engine;
+    /// `DELETE /api/settings/translate-history/{entry_id}`.
+    TranslateHistoryDelete = Delete "/api/settings/translate-history/{entry_id}" => engine;
+    /// `DELETE /api/settings/translate-history`.
+    TranslateHistoryClear = Delete "/api/settings/translate-history" => engine;
+    /// `GET /api/settings/sandbox`.
+    SandboxStatus = Get "/api/settings/sandbox" => engine;
+    /// `GET /api/settings/sandbox/prepare`.
+    SandboxPrepare = Get "/api/settings/sandbox/prepare" => engine;
+    /// `GET /api/settings/sandbox/setup`.
+    SandboxSetup = Get "/api/settings/sandbox/setup" => engine;
+    /// `GET /api/settings/learned-memory`.
+    LearnedMemory = Get "/api/settings/learned-memory" => engine;
+    // The MCP servers Studio's chats call: their headers are secrets.
+    /// `GET /api/mcp/servers/`: the saved servers, bearer tokens in their headers.
+    McpServers = Get "/api/mcp/servers/" => engine;
+    /// `POST /api/mcp/servers/`.
+    McpServerCreate = Post "/api/mcp/servers/" => engine;
+    /// `GET /api/mcp/servers/auth-state`.
+    McpAuthState = Get "/api/mcp/servers/auth-state" => engine;
+    /// `GET /api/mcp/servers/builtins`.
+    McpBuiltins = Get "/api/mcp/servers/builtins" => engine;
+    /// `GET /api/mcp/servers/connectors`.
+    McpConnectors = Get "/api/mcp/servers/connectors" => engine;
+    /// `POST /api/mcp/servers/import`.
+    McpImport = Post "/api/mcp/servers/import" => engine;
+    /// `GET /api/mcp/servers/import/local`.
+    McpLocal = Get "/api/mcp/servers/import/local" => engine;
+    /// `GET /api/mcp/servers/import/local/scan`.
+    McpLocalScan = Get "/api/mcp/servers/import/local/scan" => engine;
+    /// `POST /api/mcp/servers/oauth/complete`.
+    McpOauthComplete = Post "/api/mcp/servers/oauth/complete" => engine;
+    /// `GET /api/mcp/servers/oauth/flows/{flow_id}`.
+    McpOauthFlow = Get "/api/mcp/servers/oauth/flows/{flow_id}" => engine;
+    /// `DELETE /api/mcp/servers/oauth/flows/{flow_id}`.
+    McpOauthFlowCancel = Delete "/api/mcp/servers/oauth/flows/{flow_id}" => engine;
+    /// `GET /api/mcp/servers/oauth/pending`.
+    McpOauthPending = Get "/api/mcp/servers/oauth/pending" => engine;
+    /// `GET /api/mcp/servers/probes/{probe_id}`.
+    McpProbe = Get "/api/mcp/servers/probes/{probe_id}" => engine;
+    /// `GET /api/mcp/servers/research-tools`.
+    McpResearchTools = Get "/api/mcp/servers/research-tools" => engine;
+    /// `POST /api/mcp/servers/test`.
+    McpTest = Post "/api/mcp/servers/test" => engine;
+    /// `DELETE /api/mcp/servers/{server_id}`.
+    McpServerDelete = Delete "/api/mcp/servers/{server_id}" => engine;
+    /// `PUT /api/mcp/servers/{server_id}`.
+    McpServerUpdate = Put "/api/mcp/servers/{server_id}" => engine;
+    /// `POST /api/mcp/servers/{server_id}/oauth/sign-out`.
+    McpSignOut = Post "/api/mcp/servers/{server_id}/oauth/sign-out" => engine;
+    /// `POST /api/mcp/servers/{server_id}/refresh`.
+    McpRefresh = Post "/api/mcp/servers/{server_id}/refresh" => engine;
+    /// `GET /api/mcp/servers/{server_id}/tools`.
+    McpTools = Get "/api/mcp/servers/{server_id}/tools" => engine;
+    /// `GET /api/mcp/servers/{server_id}/ui-resource`.
+    McpUiResource = Get "/api/mcp/servers/{server_id}/ui-resource" => engine;
+    /// `POST /api/mcp/servers/{server_id}/ui-tool-call`: never approved ahead.
+    McpUiToolCall = Post "/api/mcp/servers/{server_id}/ui-tool-call" => engine;
+    // Importing from other AI apps on Studio's computer.
+    /// `GET /api/import/overview`.
+    ImportOverview = Get "/api/import/overview" => engine;
+    /// `PUT /api/import/settings`.
+    ImportSettings = Put "/api/import/settings" => engine;
+    /// `POST /api/import/unsloth`.
+    ImportUnsloth = Post "/api/import/unsloth" => engine;
+    /// `GET /api/import/unsloth/candidates`.
+    ImportUnslothCandidates = Get "/api/import/unsloth/candidates" => engine;
+    /// `POST /api/import/{source}`.
+    ImportSource = Post "/api/import/{source}" => engine;
+    /// `GET /api/import/{source}/projects`.
+    ImportProjects = Get "/api/import/{source}/projects" => engine;
+    /// `PUT /api/import/{source}/selection`.
+    ImportSelection = Put "/api/import/{source}/selection" => engine;
+    /// `GET /api/import/{source}/setup`.
+    ImportSetup = Get "/api/import/{source}/setup" => engine;
+    /// `GET /api/import/{source}/status`.
+    ImportStatus = Get "/api/import/{source}/status" => engine;
+    // Outside providers: read, and keyless checks only.
+    /// `GET /api/providers/`.
+    Providers = Get "/api/providers/" => engine;
+    /// `POST /api/providers/model-capabilities`.
+    ProviderCapabilities = Post "/api/providers/model-capabilities" => engine;
+    /// `GET /api/providers/model-catalog`.
+    ProviderCatalog = Get "/api/providers/model-catalog" => engine;
+    /// `POST /api/providers/models`.
+    ProviderModels = Post "/api/providers/models" => engine;
+    /// `GET /api/providers/pricing`.
+    ProviderPricing = Get "/api/providers/pricing" => engine;
+    /// `GET /api/providers/public-key`.
+    ProviderPublicKey = Get "/api/providers/public-key" => engine;
+    /// `GET /api/providers/registry`.
+    ProviderRegistry = Get "/api/providers/registry" => engine;
+    /// `POST /api/providers/test`.
+    ProviderTest = Post "/api/providers/test" => engine;
+    /// `POST /api/providers/{provider_id}/served-window`.
+    ProviderServedWindow = Post "/api/providers/{provider_id}/served-window" => engine;
+    // Scheduled tasks (read only), usage, the sandbox check, previews.
+    /// `GET /api/scheduled-tasks`.
+    ScheduledTasks = Get "/api/scheduled-tasks" => engine;
+    /// `GET /api/scheduled-tasks/runs`.
+    ScheduledRuns = Get "/api/scheduled-tasks/runs" => engine;
+    /// `GET /api/scheduled-tasks/{task_id}`.
+    ScheduledTask = Get "/api/scheduled-tasks/{task_id}" => engine;
+    /// `GET /api/profile/stats`.
+    ProfileStats = Get "/api/profile/stats" => engine;
+    /// `GET /api/profile/stats/export`.
+    ProfileUsageCsv = Get "/api/profile/stats/export" => engine;
+    /// `GET /api/sandbox/capability`.
+    SandboxCapability = Get "/api/sandbox/capability" => engine;
+    /// `GET /p`: fine-tuned runs with their preview links.
+    Previews = Get "/p" => engine;
+    // Characters and personas.
+    /// `GET /api/characters`.
+    Characters = Get "/api/characters" => engine;
+    /// `POST /api/characters`.
+    CharacterCreate = Post "/api/characters" => engine;
+    /// `GET /api/characters/assistant-templates`.
+    AssistantTemplates = Get "/api/characters/assistant-templates" => engine;
+    /// `POST /api/characters/assistant-templates/{template_id}`.
+    AssistantFromTemplate = Post "/api/characters/assistant-templates/{template_id}" => engine;
+    /// `GET /api/characters/chat-index`.
+    CharacterChatIndex = Get "/api/characters/chat-index" => engine;
+    /// `POST /api/characters/chats`.
+    CharacterChatCreate = Post "/api/characters/chats" => engine;
+    /// `GET /api/characters/chats/{thread_id}`.
+    CharacterScene = Get "/api/characters/chats/{thread_id}" => engine;
+    /// `PUT /api/characters/chats/{thread_id}`.
+    CharacterSceneUpdate = Put "/api/characters/chats/{thread_id}" => engine;
+    /// `POST /api/characters/import`.
+    CharacterImport = Post "/api/characters/import" => engine;
+    /// `GET /api/characters/personas`.
+    Personas = Get "/api/characters/personas" => engine;
+    /// `POST /api/characters/personas`.
+    PersonaCreate = Post "/api/characters/personas" => engine;
+    /// `DELETE /api/characters/personas/{persona_id}`.
+    PersonaDelete = Delete "/api/characters/personas/{persona_id}" => engine;
+    /// `PATCH /api/characters/personas/{persona_id}`.
+    PersonaUpdate = Patch "/api/characters/personas/{persona_id}" => engine;
+    /// `DELETE /api/characters/personas/{persona_id}/avatar`.
+    PersonaAvatarRemove = Delete "/api/characters/personas/{persona_id}/avatar" => engine;
+    /// `GET /api/characters/personas/{persona_id}/avatar`.
+    PersonaAvatar = Get "/api/characters/personas/{persona_id}/avatar" => engine;
+    /// `PUT /api/characters/personas/{persona_id}/avatar`.
+    PersonaAvatarSet = Put "/api/characters/personas/{persona_id}/avatar" => engine;
+    /// `DELETE /api/characters/{character_id}`.
+    CharacterDelete = Delete "/api/characters/{character_id}" => engine;
+    /// `GET /api/characters/{character_id}`.
+    Character = Get "/api/characters/{character_id}" => engine;
+    /// `PATCH /api/characters/{character_id}`.
+    CharacterUpdate = Patch "/api/characters/{character_id}" => engine;
+    /// `DELETE /api/characters/{character_id}/avatar`.
+    CharacterAvatarRemove = Delete "/api/characters/{character_id}/avatar" => engine;
+    /// `GET /api/characters/{character_id}/avatar`.
+    CharacterAvatar = Get "/api/characters/{character_id}/avatar" => engine;
+    /// `PUT /api/characters/{character_id}/avatar`.
+    CharacterAvatarSet = Put "/api/characters/{character_id}/avatar" => engine;
+    /// `GET /api/characters/{character_id}/chats`.
+    CharacterChats = Get "/api/characters/{character_id}/chats" => engine;
+    /// `POST /api/characters/{character_id}/duplicate`.
+    CharacterDuplicate = Post "/api/characters/{character_id}/duplicate" => engine;
+    /// `GET /api/characters/{character_id}/export`.
+    CharacterExport = Get "/api/characters/{character_id}/export" => engine;
+    /// `POST /api/characters/{character_id}/replace`.
+    CharacterReplace = Post "/api/characters/{character_id}/replace" => engine;
+    // Computer use: only ever narrowed here.
+    /// `DELETE /api/computer-use/allowed-apps`.
+    ComputerUseDisallow = Delete "/api/computer-use/allowed-apps" => engine;
+    /// `POST /api/computer-use/blocked-apps`.
+    ComputerUseBlock = Post "/api/computer-use/blocked-apps" => engine;
+    /// `POST /api/computer-use/revoke`.
+    ComputerUseRevoke = Post "/api/computer-use/revoke" => engine;
+    /// `PUT /api/computer-use/settings`: off only.
+    ComputerUseSettings = Put "/api/computer-use/settings" => engine;
+    /// `GET /api/computer-use/status`.
+    ComputerUseStatus = Get "/api/computer-use/status" => engine;
+    // The browser panel: public addresses only.
+    /// `POST /api/browser/clear-cookies`.
+    BrowserClearCookies = Post "/api/browser/clear-cookies" => engine;
+    /// `POST /api/browser/cookie`.
+    BrowserCookie = Post "/api/browser/cookie" => engine;
+    /// `POST /api/browser/fetch`.
+    BrowserFetch = Post "/api/browser/fetch" => engine;
+    /// `POST /api/browser/request`.
+    BrowserRequest = Post "/api/browser/request" => engine;
+    // Studio's web app and API pages, which take no key.
+    /// `GET /`: the web app, for "Open in Unsloth".
+    WebApp = Get "/" => none;
+    /// `GET /docs`.
+    ApiDocs = Get "/docs" => none;
+    /// `GET /redoc`.
+    ApiReference = Get "/redoc" => none;
+    /// `GET /openapi.json`: Studio's API description.
+    OpenApi = Get "/openapi.json" => none;
 }
 
 /// A request ready to send. Its `Debug` hides the `Authorization` value.
@@ -1424,6 +1776,11 @@ pub enum BuildRefused {
     /// Studio's limit, a size Studio refuses, a saved outside connection
     /// or a credential in the body, a signed link for another file.
     BadMedia(&'static str),
+    /// A settings, connection, MCP server, character, import or other
+    /// request Studio would refuse, or one FlintTrade never sends, with
+    /// why: a value out of Studio's range, a credential in the body, a
+    /// change only Studio's window may make.
+    BadSetting(&'static str),
 }
 
 /// Builds requests to the Studio at one address.

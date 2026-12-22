@@ -1,0 +1,18 @@
+[
+  {
+    "id": "github",
+    "name": "GitHub",
+    "description": "Issues, pull requests and code.",
+    "category": "Developer",
+    "url": "https://api.githubcopilot.com/mcp/",
+    "auth": "token",
+    "docs_url": "https://docs.github.com/",
+    "token_header": "Authorization",
+    "token_prefix": "Bearer ",
+    "token_hint": "A fine-grained token",
+    "token_url": "https://github.com/settings/tokens",
+    "needs_client": false,
+    "client_hint": null,
+    "slack_scopes": null
+  }
+]

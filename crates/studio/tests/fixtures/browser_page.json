@@ -1,0 +1,11 @@
+{
+  "url": "https://example.com/",
+  "base": "https://example.com/",
+  "ownBase": false,
+  "anyOrigin": false,
+  "cookies": [],
+  "cookiesVersion": null,
+  "siteCookies": false,
+  "refresh": null,
+  "html": "<!doctype html><title>Example</title>"
+}

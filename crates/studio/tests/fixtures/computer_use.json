@@ -1,0 +1,16 @@
+{
+  "available": false,
+  "reason": "Computer use works only from the Unsloth app, not through an API key.",
+  "enabled": false,
+  "coordinates": "auto",
+  "platform": "windows",
+  "permissions": {
+    "screen": null,
+    "input": null
+  },
+  "allowed_apps": [],
+  "blocked_apps": [
+    "Upstox Pro"
+  ],
+  "stopped_chats": 0
+}

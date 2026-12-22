@@ -1,0 +1,42 @@
+{
+  "caches": [
+    {
+      "key": "hf_hub",
+      "group": "models",
+      "opt_in": false,
+      "paths": [
+        "C:\\Users\\trader\\.cache\\huggingface\\hub"
+      ],
+      "measured_paths": [
+        "C:\\Users\\trader\\.cache\\huggingface\\hub"
+      ],
+      "clear_size_bytes": null,
+      "clear_entry_count": null,
+      "system_disk_bytes": null,
+      "size_bytes": 41234567890,
+      "entry_count": 312,
+      "present": true,
+      "purgeable": true,
+      "blocked_reason": null
+    },
+    {
+      "key": "triton",
+      "group": "build",
+      "opt_in": true,
+      "paths": [
+        "C:\\Users\\trader\\.triton"
+      ],
+      "measured_paths": [],
+      "size_bytes": 0,
+      "entry_count": 0,
+      "present": false,
+      "purgeable": false,
+      "blocked_reason": "Nothing to remove."
+    }
+  ],
+  "total_bytes": 41234567890,
+  "reclaimable_bytes": 41234567890,
+  "free_bytes": 184467440737,
+  "total_disk_bytes": 512110190592,
+  "refreshing": false
+}

@@ -1,0 +1,7 @@
+{
+  "id": "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+  "kind": "gguf",
+  "gguf_variant": "Q4_K_M",
+  "loaded_at": 1766388000000,
+  "server_now": 1766391600000
+}

@@ -1,0 +1,12 @@
+{
+  "defaults": {
+    "unsloth/Qwen3-4B-Instruct-2507-GGUF": {
+      "temperature": 0.2,
+      "top_p": 0.9
+    }
+  },
+  "resolved": {
+    "temperature": 0.2,
+    "top_p": 0.9
+  }
+}

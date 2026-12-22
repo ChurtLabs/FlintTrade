@@ -1,0 +1,12 @@
+{
+  "state": "idle",
+  "id": null,
+  "operation": null,
+  "started_at": null,
+  "finished_at": null,
+  "exit_code": null,
+  "output_tail": [],
+  "steps": [],
+  "manual_command": "",
+  "note": ""
+}

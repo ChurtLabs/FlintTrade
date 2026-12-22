@@ -3843,6 +3843,66 @@ pub mod studio {
     /// An unknown figure.
     pub const UNKNOWN: &str = "unknown";
 
+    // Studio's own settings that bear on the decision model.
+    /// How models are kept.
+    pub const MODELS_KEPT: &str = "Models kept";
+    /// Idle unloading.
+    pub const UNLOADING: &str = "Unloading";
+    /// The date in chat prompts.
+    pub const DATE_IN_CHATS: &str = "Date in chats";
+    /// On.
+    pub const ON: &str = "On";
+    /// Off.
+    pub const OFF: &str = "Off";
+    /// Under a setting the desk only reads.
+    pub const SETTINGS_IN_STUDIO: &str =
+        "Change it in Unsloth Studio's own Settings; the desk only reads it.";
+    /// Under [`UNLOADING`] when Studio may unload or swap models by itself.
+    pub const UNLOADING_WARN: &str = "Unsloth Studio may unload or swap a model by itself, the \
+        decision model included, and new orders then wait until it is loaded again. Turn this \
+        off in Unsloth Studio's Settings outside market hours.";
+    /// Under [`DATE_IN_CHATS`] when on.
+    pub const DATE_IN_CHATS_ON: &str = "Unsloth Studio puts today's date into chat prompts, so a \
+        back-test through chat sees the real date. The decision model is not affected.";
+
+    /// `One at a time · 97% of graphics memory`.
+    #[must_use]
+    pub fn models_kept(mode: Option<&str>, share: Option<f64>) -> String {
+        let mut parts = Vec::new();
+        if let Some(mode) = mode {
+            parts.push(
+                match mode {
+                    "off" => "One at a time",
+                    "fit" => "Several when they fit",
+                    "always" => "Several always",
+                    _ => UNKNOWN,
+                }
+                .to_owned(),
+            );
+        }
+        if let Some(share) = share {
+            parts.push(format!("{:.0}% of graphics memory", share * 100.0));
+        }
+        parts.join(" · ")
+    }
+
+    /// `Never`, `After 10 min idle`, `… · loads the model a request names`.
+    #[must_use]
+    pub fn unloading(idle_seconds: u64, by_request: bool) -> String {
+        let idle = if idle_seconds == 0 {
+            "Never".to_owned()
+        } else if idle_seconds.is_multiple_of(60) {
+            format!("After {} min idle", idle_seconds / 60)
+        } else {
+            format!("After {idle_seconds} s idle")
+        };
+        if by_request {
+            format!("{idle} · loads the model a request names")
+        } else {
+            idle
+        }
+    }
+
     /// `Unsloth Studio says it can chat but not train on this computer (no_gpu).`
     #[must_use]
     pub fn chat_only(reason: &str) -> String {

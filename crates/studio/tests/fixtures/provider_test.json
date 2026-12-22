@@ -1,0 +1,6 @@
+{
+  "success": false,
+  "message": "Could not reach the server.",
+  "models_count": null,
+  "error_kind": "unreachable"
+}

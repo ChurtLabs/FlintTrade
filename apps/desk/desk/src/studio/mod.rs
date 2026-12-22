@@ -50,11 +50,12 @@ use flinttrade_studio::client::{self, Client};
 use flinttrade_studio::key::{Access, ApiKey};
 use flinttrade_studio::keys::{KeyCheck, check_full_key};
 use flinttrade_studio::pin::{UNSLOTH_COMMIT, UNSLOTH_VERSION};
+use flinttrade_studio::settings::{AutoSwitch, MultiModel, MultiModelMode, Switch, VramBudget};
 use flinttrade_studio::system::{PinMatch, SystemInfo};
 use flinttrade_view::assistant::Reach;
 use flinttrade_view::studio::{
-    AddressFault, Connection, GpuLine, HealthReading, KeyFault, Release, StudioReading,
-    StudioStatus, Unreachable,
+    AddressFault, Connection, GpuLine, HealthReading, KeyFault, Release, SettingsReading,
+    StudioReading, StudioStatus, Unreachable,
 };
 use gpui_kit::*;
 
@@ -395,7 +396,49 @@ fn read(address: &StudioAddress, key: &ApiKey, limits: Limits) -> Checked {
         .ok()
         .and_then(|request| http::send_studio(address, request, limits).ok())
         .and_then(|answer| client::read::<Health>(answer.status, &answer.body).ok());
-    Checked::Connected(Box::new(reading_of(&system, health.as_ref())))
+    let mut reading = reading_of(&system, health.as_ref());
+    reading.settings = settings_of(&client, address, key, limits);
+    Checked::Connected(Box::new(reading))
+}
+
+/// Reads, with the full key, the few Studio settings that bear on the
+/// decision model and back-tests: how models are kept, idle unloading and
+/// loading by request, and the date in chat prompts. Each is read once and
+/// may be missing (a managed account is refused the owner's settings); the
+/// desk changes none of them.
+fn settings_of(
+    client: &Client,
+    address: &StudioAddress,
+    key: &ApiKey,
+    limits: Limits,
+) -> Option<SettingsReading> {
+    fn get<T: serde::de::DeserializeOwned>(
+        address: &StudioAddress,
+        request: Result<client::Request, client::BuildRefused>,
+        limits: Limits,
+    ) -> Option<T> {
+        let answer = http::send_studio(address, request.ok()?, limits).ok()?;
+        client::read::<T>(answer.status, &answer.body).ok()
+    }
+    let multi: Option<MultiModel> = get(address, client.multi_model(key), limits);
+    let vram: Option<VramBudget> = get(address, client.vram_budget(key), limits);
+    let switch: Option<AutoSwitch> = get(address, client.auto_switch(key), limits);
+    let date: Option<Switch> = get(address, client.current_date_prompt(key), limits);
+    let reading = SettingsReading {
+        multi_model: multi.map(|m| {
+            match m.mode {
+                MultiModelMode::Off => "off",
+                MultiModelMode::Fit => "fit",
+                MultiModelMode::Always => "always",
+            }
+            .to_owned()
+        }),
+        vram_share: vram.map(|v| v.fraction),
+        idle_unload_seconds: switch.map(|s| s.auto_unload_idle_seconds),
+        loads_by_request: switch.map(|s| s.enabled),
+        date_in_chats: date.map(|d| d.enabled),
+    };
+    (reading != SettingsReading::default()).then_some(reading)
 }
 
 /// The Connection tab's reading, from Studio's answers.
@@ -449,6 +492,7 @@ fn reading_of(system: &SystemInfo, health: Option<&Health>) -> StudioReading {
                 temperature_c: card.temperature_c,
             })
             .collect(),
+        settings: None,
     }
 }
 
@@ -556,6 +600,44 @@ mod tests {
     }
 
     #[::core::prelude::v1::test]
+    fn studios_settings_that_bear_on_the_decision_model_are_read_and_never_changed() {
+        let (address, seen) = serve(vec![
+            answer(200, LIVE),
+            answer(200, &fixture("system.json")),
+            answer(200, &fixture("health_keyed.json")),
+            answer(200, &fixture("settings_multi_model.json")),
+            answer(200, &fixture("settings_vram_budget.json")),
+            answer(200, &fixture("settings_auto_switch.json")),
+            answer(200, &fixture("settings_current_date_prompt.json")),
+        ]);
+        let Checked::Connected(reading) = check(&address, &key(), quick()) else {
+            panic!("not connected");
+        };
+        let heads: Vec<String> = (0..7).map(|_| seen.recv().expect("a request")).collect();
+        for (head, path) in heads[3..].iter().zip([
+            "/api/settings/multi-model",
+            "/api/settings/vram-budget",
+            "/api/settings/openai-auto-switch",
+            "/api/settings/current-date-prompt",
+        ]) {
+            assert!(
+                head.starts_with(&format!("GET {path} HTTP/1.1\r\n")),
+                "{head}"
+            );
+        }
+        assert_eq!(
+            reading.settings,
+            Some(SettingsReading {
+                multi_model: Some("off".to_owned()),
+                vram_share: Some(0.97),
+                idle_unload_seconds: Some(0),
+                loads_by_request: Some(false),
+                date_in_chats: Some(true),
+            })
+        );
+    }
+
+    #[::core::prelude::v1::test]
     fn a_missing_health_answer_does_not_fail_the_key() {
         let (address, _) = serve(vec![
             answer(200, LIVE),
@@ -569,6 +651,7 @@ mod tests {
         assert_eq!(reading.compared, Release::Unknown);
         assert_eq!(reading.disk_gb, None, "zeros are unknown");
         assert!(reading.gpus.is_empty());
+        assert_eq!(reading.settings, None, "no settings answered");
     }
 
     #[::core::prelude::v1::test]

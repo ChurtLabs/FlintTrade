@@ -1,0 +1,12 @@
+[
+  {
+    "server_id": "mcp_7a1c",
+    "state": "not_applicable",
+    "account": null
+  },
+  {
+    "server_id": "mcp_9b2d",
+    "state": "expired",
+    "account": "trader@example.com"
+  }
+]

@@ -953,7 +953,8 @@ impl Client {
         self.read_at(Route::SamplingDefaults, key, &[], query)
     }
 
-    /// `GET /api/inference/media/catalog`: image and video models.
+    /// `GET /api/inference/media/catalog`: image and video models, read
+    /// as [`crate::images::MediaCatalog`].
     ///
     /// # Errors
     ///

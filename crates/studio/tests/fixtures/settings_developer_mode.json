@@ -1,0 +1,13 @@
+{
+  "video_cpu": false,
+  "video_cpu_setting": false,
+  "default_video_cpu": false,
+  "video_cpu_env_override": null,
+  "video_cpu_applicable": false,
+  "host_ram_bytes": 34359738368,
+  "min_ram_bytes": 68719476736,
+  "claude_agent": false,
+  "claude_agent_setting": false,
+  "default_claude_agent": false,
+  "claude_agent_env_override": null
+}

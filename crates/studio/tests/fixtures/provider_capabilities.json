@@ -1,0 +1,19 @@
+[
+  {
+    "id": "qwen3:4b",
+    "input_modalities": [
+      "text"
+    ],
+    "reasoning": {
+      "supported_efforts": null,
+      "mandatory": false,
+      "default_effort": null,
+      "default_enabled": true
+    },
+    "max_output_tokens": null,
+    "supported_parameters": [
+      "temperature",
+      "top_p"
+    ]
+  }
+]

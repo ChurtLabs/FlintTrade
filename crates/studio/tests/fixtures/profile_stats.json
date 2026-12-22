@@ -1,0 +1,18 @@
+{
+  "days": [
+    {
+      "date": "2026-12-21",
+      "messages": 12,
+      "tokens": 18400
+    }
+  ],
+  "streak": {
+    "current": 3,
+    "longest": 9,
+    "lastActiveDay": "2026-12-21"
+  },
+  "totals": {
+    "messages": 412,
+    "tokens": 918000
+  }
+}

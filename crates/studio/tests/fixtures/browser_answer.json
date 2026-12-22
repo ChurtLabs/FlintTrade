@@ -1,0 +1,15 @@
+{
+  "status": 200,
+  "statusText": "OK",
+  "url": "https://example.com/data.json",
+  "headers": [
+    [
+      "content-type",
+      "application/json"
+    ]
+  ],
+  "body": "e30=",
+  "redirected": false,
+  "cors": false,
+  "cookies": []
+}

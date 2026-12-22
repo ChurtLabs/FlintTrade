@@ -1,0 +1,20 @@
+[
+  {
+    "provider_type": "ollama",
+    "display_name": "Ollama",
+    "base_url": "http://localhost:11434/v1",
+    "default_models": [],
+    "model_capabilities": {},
+    "supports_streaming": true,
+    "supports_vision": true,
+    "supports_tool_calling": true,
+    "supports_studio_tools": true,
+    "hidden": false,
+    "auth_kind": "api_key",
+    "api_key_url": null,
+    "base_url_editable": true,
+    "model_ids_editable": true,
+    "model_list_mode": "remote",
+    "available_but_off": false
+  }
+]

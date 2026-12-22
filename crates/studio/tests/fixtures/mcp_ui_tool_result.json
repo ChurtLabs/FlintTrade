@@ -1,0 +1,13 @@
+{
+  "content": [
+    {
+      "type": "text",
+      "text": "3 notes"
+    }
+  ],
+  "structured_content": {
+    "count": 3
+  },
+  "is_error": false,
+  "meta": null
+}

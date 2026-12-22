@@ -1,0 +1,12 @@
+{
+  "aliases": [
+    {
+      "name": "desk-chat",
+      "model": "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+      "load_settings": {
+        "max_seq_length": 8192
+      }
+    }
+  ],
+  "revision": "5d41402abc4b2a76"
+}

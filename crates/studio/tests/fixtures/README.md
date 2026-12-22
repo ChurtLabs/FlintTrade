@@ -214,6 +214,54 @@ made up in Studio's `target.expiry.mac` shape.
 | `video_job.json`, `video_jobs.json`, `video_job_deleted.json` | `VideoJob`, `VideoJobListResponse`, `VideoJobDeleteResponse` |
 | `restyle_status.json`, `restyle_preview.json`, `restyle_progress.json` | `availability` as a key sees it, `preview`, the runner's `progress` |
 
+## Everything else: settings
+
+The seventh coverage PR's settings fixtures (`tests/settings.rs`) were
+written from `routes/settings.py` and the helpers its answers come from
+(`core/chat_memory.py` for learned memory, `utils/coding_agents.py`). Paths
+are made up as a Windows owner's would be.
+
+| Fixture | Source at the pinned commit |
+| --- | --- |
+| `settings_training_presets.json`, `settings_saved.json`, `settings_deleted.json` | `TrainingPresetSettings`, `{"saved": true}`, `delete_custom_generation_preset`'s `{"deleted": true}` |
+| `settings_hf_cache.json`, `settings_projects_home.json`, `settings_caches.json`, `settings_llama_cpp_path.json` | `HuggingFaceCacheResponse`, `ProjectsHomeResponse`, `CacheInventoryResponse`, `LlamaCppPathResponse` |
+| `settings_multi_model.json`, `settings_upload_limit.json`, `settings_first_token_timeout.json`, `settings_tool_result_limit.json` | `MultiModelResponse`, `UploadLimitResponse`, `FirstTokenTimeoutResponse`, `ToolResultLimitResponse` |
+| `settings_ml_warmup.json`, `settings_helper_precache.json`, `settings_developer_mode.json` | `MlWarmupResponse`, `HelperPrecacheResponse`, `DeveloperModeResponse` |
+| `settings_download_transport.json`, `settings_download_speed_limit.json`, `settings_hub.json`, `settings_xet_notice.json`, `settings_igpu_notice.json` | `DownloadTransportResponse`, `DownloadSpeedLimitResponse`, `HubSettingsResponse`, `XetNoticeResponse`, `IgpuCarveoutNoticeStateResponse` |
+| `settings_chat_preferences.json`, `settings_model_memory.json`, `settings_last_local_model.json`, `settings_pinned_models.json`, `settings_vram_budget.json`, `settings_coding_agents.json` | `ChatPreferencesResponse`, `ModelMemoryResponse`, `LastLocalModelResponse`, `PinnedModelsResponse`, `VramBudgetResponse`, `CodingAgentsResponse` with `CODING_AGENTS` |
+| `settings_auto_switch.json`, `settings_model_aliases.json`, `settings_load_overrides.json`, `settings_sampling_defaults.json` | `OpenAIAutoSwitchResponse`, `ModelAliasesResponse`, `ModelOverridesResponse`, `ModelSamplingDefaultsResponse` |
+| `settings_embedding_model.json`, `settings_embedding_plan.json`, `settings_stt_device.json` | `EmbeddingModelResponse`, `EmbeddingModelResolveResponse`, `SttDeviceResponse` |
+| `settings_rotated.json`, `settings_preview_sharing.json`, `settings_managed_provider_urls.json`, `settings_current_date_prompt.json`, `settings_chat_memory.json` | `PreviewLinkRotateResponse`, `PreviewSharingResponse`, `ManagedProviderUrlsResponse`, `CurrentDatePromptResponse`, `ChatMemoryResponse` |
+| `settings_personalization.json`, `settings_client_preferences.json`, `settings_onboarding.json`, `settings_chat_background.json`, `settings_translate_history.json` | `PersonalizationResponse`, `ClientPreferencesResponse`, `OnboardingResponse`, `ChatBackgroundResponse`, `TranslateHistoryResponse` |
+| `settings_sandbox.json`, `settings_sandbox_job.json`, `settings_learned_memory.json` | `SandboxStatusResponse` on Windows without the sandbox, `SandboxSetupJob` while idle, `get_learned_memory` (`chat_memory.read` with the switches) |
+
+## Everything else: the rest
+
+The rest of the seventh coverage PR's fixtures (`tests/rest.rs`) were written
+from `routes/mcp_servers.py` with `models/mcp_servers.py`,
+`routes/external_import.py`, `routes/providers.py` with
+`models/providers.py`, `routes/scheduled_tasks.py`,
+`routes/profile_stats.py`, `routes/sandbox_capability.py`,
+`routes/preview.py`, `routes/characters.py` with `storage/characters_db.py`
+and `core/characters/assistants.py`, `routes/computer_use.py` and
+`routes/browser.py`. Tokens in them (`mcpbearersecret77`,
+`mcpquerysecret42`, `setupquerysecret`, `pvkeysecret0001`) are made up, so
+the tests can show that none of them ever prints.
+
+| Fixture | Source at the pinned commit |
+| --- | --- |
+| `mcp_servers.json`, `mcp_server.json`, `mcp_probe.json`, `mcp_import.json` | `McpServerResponse` with a bearer header and a token in the query, `McpServerProbeResult` waiting for a sign-in, `McpServerImportResult` |
+| `mcp_local.json`, `mcp_local_scan.json`, `mcp_builtins.json`, `mcp_connectors.json`, `mcp_auth_state.json` | the empty lists a key gets, `McpBuiltinResponse` as a key sees it, `McpConnectorResponse`, `McpAuthState` |
+| `mcp_oauth_pending.json`, `mcp_oauth_flow.json`, `mcp_research_tools.json`, `mcp_tools.json`, `mcp_ui_resource.json`, `mcp_ui_tool_result.json` | `McpOauthSignin`, `McpOAuthFlowResponse`, `list_research_search_tools`, `list_mcp_server_tools` with `_tool_summary`, `McpUiResourceResponse`, `McpUiToolCallResult` |
+| `import_overview.json`, `import_result.json`, `import_candidates.json`, `import_status.json`, `import_projects.json`, `import_source_state.json`, `import_setup.json` | `ImportOverview`, `ExternalImportResult`, `UnslothInstall`, `ExternalImportStatus`, `SourceProjectPreview`, `ImportSourceState`, `SetupPreview` |
+| `providers.json`, `provider_registry.json`, `provider_models.json`, `provider_capabilities.json` | `ProviderResponse` as a key sees it (empty extra headers), `ProviderRegistryEntry`, `ProviderModelInfo`, `ProviderModelCapabilityInfo` |
+| `provider_catalog.json`, `provider_public_key.json`, `provider_test.json`, `provider_served_window.json`, `provider_pricing.json` | `ModelCatalogResponse`, `get_public_key`, `ProviderTestResult` failing with 200, `load_served_window`, a cut-down `pricing_snapshot` |
+| `scheduled_tasks.json`, `scheduled_task.json`, `scheduled_runs.json`, `profile_stats.json`, `sandbox_capability.json`, `previews.json` | `ScheduledTaskList`, `ScheduledTask`, `ScheduledTaskActivity` with `FinishedScheduledTaskRun`, a cut-down `compute_profile_stats`, `SandboxCapabilityResponse`, `list_previews` with sharing on |
+| `characters.json`, `character.json`, `assistant_templates.json`, `character_chat_index.json`, `character_scene.json`, `character_chat.json` | `_without_card` over `_character_from_row` (list and single), `list_templates`, `chat_index`, `_scene_from_rows`, `create_character_chat` with its scene |
+| `card_imported.json`, `character_chats.json`, `personas.json`, `persona.json` | `import_character`'s answer, `chats_for_character`, `_persona_from_row` |
+| `media_catalog.json` | `core/inference/media_catalog.py`, `MediaCatalogResponse` (the route came with the third coverage PR; its answer is read here) |
+| `computer_use.json`, `computer_use_revoked.json`, `browser_page.json`, `browser_answer.json` | `ComputerUseStatus` as a key sees it, `revoke_computer_use`, `_fetch_and_build`'s HTML answer, `_page_request`'s answer |
+
 When the pin moves, check each fixture against the new source in the same
 change. A recording from a live Studio, started with its own installer on a
 test machine, can replace these later.

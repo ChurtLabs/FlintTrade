@@ -1,0 +1,13 @@
+{
+  "autoSync": false,
+  "intervalMinutes": 15,
+  "sources": {
+    "codex": {
+      "lastImportedAt": 1766300000000,
+      "excluded": [
+        "scratch"
+      ],
+      "path": null
+    }
+  }
+}

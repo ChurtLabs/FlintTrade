@@ -1,0 +1,11 @@
+{
+  "embedding_model": "unsloth/embeddinggemma-300m",
+  "backend": "llama",
+  "download_repo": "unsloth/embeddinggemma-300m-GGUF",
+  "files": [
+    "embeddinggemma-300m-Q8_0.gguf"
+  ],
+  "cached": false,
+  "size_bytes": 328576736,
+  "error": null
+}

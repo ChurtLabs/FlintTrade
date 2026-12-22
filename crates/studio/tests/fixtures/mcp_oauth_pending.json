@@ -1,0 +1,6 @@
+[
+  {
+    "url": "https://mcp.example.org/mcp",
+    "authorization_url": "https://auth.example.org/authorize?client_id=studio&state=abc"
+  }
+]

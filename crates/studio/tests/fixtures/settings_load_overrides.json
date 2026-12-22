@@ -1,0 +1,16 @@
+{
+  "overrides": {
+    "unsloth/Qwen3-4B-Instruct-2507-GGUF": {
+      "max_seq_length": 8192,
+      "gpu_layers": -1,
+      "kv_cache_dtype": "q8_0"
+    }
+  },
+  "resolved": {
+    "max_seq_length": 8192,
+    "gpu_layers": -1,
+    "kv_cache_dtype": "q8_0"
+  },
+  "resolved_key": "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+  "removed_keys": []
+}

@@ -1,0 +1,38 @@
+{
+  "platform": "windows",
+  "python": {
+    "backend": "none",
+    "available": false,
+    "reason": "The Windows sandbox is not set up.",
+    "protection_state": "unavailable",
+    "limitations": [],
+    "remediation": ""
+  },
+  "terminal": {
+    "backend": "none",
+    "available": false,
+    "reason": "The Windows sandbox is not set up.",
+    "protection_state": "unavailable",
+    "limitations": [],
+    "remediation": ""
+  },
+  "terminal_shell": "powershell",
+  "windows": {
+    "runtime_installed": false,
+    "runtime_unsupported": null,
+    "allow_dacl_fallback": false,
+    "allow_dacl_fallback_saved": false,
+    "dacl_locked_by_environment": false,
+    "persistent_read_grants": false,
+    "persistent_read_grants_saved": false,
+    "grants_locked_by_environment": false,
+    "host_prep_missing": null,
+    "prepare_repeats_after_restart": true,
+    "builtin_container": null
+  },
+  "memory": null,
+  "file_size": null,
+  "setup": null,
+  "checked_at": 1766388000.5,
+  "grants_restored": null
+}

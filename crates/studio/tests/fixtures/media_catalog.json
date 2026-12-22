@@ -1,0 +1,28 @@
+{
+  "models": [
+    {
+      "id": "unsloth/Z-Image-Turbo",
+      "kind": "image",
+      "family": "z-image",
+      "display_name": "Z-Image-Turbo",
+      "size_bytes": 12300000000,
+      "low_vram": false
+    },
+    {
+      "id": "unsloth/Z-Image-Turbo-GGUF",
+      "kind": "image",
+      "family": "z-image",
+      "display_name": "Z-Image-Turbo-GGUF",
+      "size_bytes": null,
+      "low_vram": true
+    },
+    {
+      "id": "unsloth/LTX-2-GGUF",
+      "kind": "video",
+      "family": "ltx-2",
+      "display_name": "LTX-2-GGUF",
+      "size_bytes": null,
+      "low_vram": true
+    }
+  ]
+}

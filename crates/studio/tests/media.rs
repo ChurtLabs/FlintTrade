@@ -445,7 +445,7 @@ fn every_new_route_has_a_method_that_builds_its_method_and_path() {
         .collect();
     assert_eq!(built, wanted);
     assert_eq!(wanted.len(), 148);
-    assert_eq!(Route::ALL.len(), EARLIER + 148);
+    assert!(Route::ALL.len() >= THIS_PR.end);
     for request in &requests {
         let route = request.route;
         assert_eq!(request.method, route.method(), "{route:?}");

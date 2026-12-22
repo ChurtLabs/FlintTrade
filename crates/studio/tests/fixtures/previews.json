@@ -1,0 +1,17 @@
+{
+  "object": "list",
+  "data": [
+    {
+      "run": "laya-desk-1",
+      "checkpoint": "checkpoint-400",
+      "ref": "laya-desk-1",
+      "is_latest": true,
+      "loss": 0.4182,
+      "base_model": "unsloth/Qwen3-0.6B",
+      "url": "http://127.0.0.1:8888/p/laya-desk-1/v1",
+      "key": "pvkeysecret0001",
+      "share_url": "http://127.0.0.1:8888/p/laya-desk-1?k=pvkeysecret0001"
+    }
+  ],
+  "sharing_enabled": true
+}

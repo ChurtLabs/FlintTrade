@@ -1,0 +1,8 @@
+{
+  "fraction": 0.97,
+  "is_stored": false,
+  "default_fraction": 0.97,
+  "min_fraction": 0.1,
+  "max_fraction": 1.0,
+  "reload_required": false
+}

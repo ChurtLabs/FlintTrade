@@ -695,6 +695,10 @@ fn every_route_is_covered_and_scoped() {
                         | Route::AudioClipFileSigned
                         | Route::ImageFileSigned
                         | Route::VideoFileSigned
+                        | Route::WebApp
+                        | Route::ApiDocs
+                        | Route::ApiReference
+                        | Route::OpenApi
                 ) || route.path().starts_with("/api/hub/modelscope/")
                     || route.path().starts_with("/p/"),
                 "{route:?}"

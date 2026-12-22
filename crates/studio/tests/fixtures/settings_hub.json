@@ -1,0 +1,8 @@
+{
+  "hf_endpoint": "https://huggingface.co",
+  "datasets_server_follows_endpoint": true,
+  "source": "huggingface",
+  "active_source": "huggingface",
+  "page_base": "https://huggingface.co",
+  "page_base_relay": "/api/hub/proxy/hf"
+}
