@@ -68,6 +68,7 @@ Merge queue groups run the surfaces the group's changes select, with the same cl
 |---|---|
 | `test.yml` | Required quality checks; affected non-draft PRs and merge queue groups, exhaustive dev pushes, weekly Sunday 04:00 UTC and manual runs |
 | `supply-chain.yml` | Python, Rust and Node audits on every non-draft PR; scoped dependency PR assurance; exhaustive main/dev pushes, weekly Monday and manual runs; native install/ACL smoke remains weekly/manual |
+| `cla.yml` | CLA GPG binding for pull requests from forks, on `pull_request_target` so the base branch's copy always runs; checks out the base branch only and never runs the fork's code |
 | `visual-a11y.yml` | Advisory terminal screenshots and axe checks for relevant non-draft changes; manual baseline regeneration |
 | `nightly-cross-platform.yml` | Weekly/manual macOS, Windows and Linux tests, toolchain-target canaries and native desktop package smoke |
 | `desktop-release.yml` | manual dispatch only; Release Please supplies the immutable release tag and expected commit SHA. Builds the four Electron installers, verifies their packaged contract and publishes them with `SHA256SUMS.txt` only to an empty release target. |
