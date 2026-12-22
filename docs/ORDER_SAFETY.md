@@ -490,7 +490,7 @@ Beside the layers, the account-level MTM circuit breaker
 (`MTMCircuitBreaker`, default daily loss limit ₹50,000) latches for the
 trading day and flattens through the gated emergency path. `safety.py` also
 defines an intraday (MIS) block list, empty by default; no order route calls
-it. Its Rust port is in #618.
+it. Its Rust port is `flinttrade_core::safety::intraday`.
 
 ### Overtrading guard
 
@@ -598,7 +598,7 @@ Live included, without waiting for the operator's approval on each one
   Studio). The intent source is signed into the gate.
 
 These rules are `flinttrade_core::ai_orders::AiOrderPolicy` and the AI order
-tools in `flinttrade_brokers::ai_tools`, **in review** in #627. Nothing is
+tools in `flinttrade_brokers::ai_tools`, **in review** in #648. Nothing is
 wired into the engine or an AI backend yet, and Live stays locked. Until they
 land, the Python agent (`autonomous_agent.py`) places nothing without a gated
 order executor (L1–L5, `gate_order`, `BrokerRouter`), queues new entries for
@@ -617,38 +617,49 @@ Merged on main, with nothing calling them yet:
 - **Five safety layers** (`flinttrade_core::safety`): L5, L4, L1, L2 and L3
   with `check_order`, matched to `flinttrade_engine.safety` by 399 vectors.
   7 carry the exact-decimal Rust answer (register: `safety-exact-ratio`).
+  `check_entry` runs the overtrading guard after them for a new entry that is
+  not a strict reduction, as `SafetySystem.check_order` does.
+- **Pre-trade guards** (#618): the per-second order cap, a broker's order
+  budget and modification cap, the algo tag, the overtrading guard, the MTM
+  circuit breaker's latch and the intraday block list. 776 vectors.
+- **Gate** (#620): `gate_order`, `gate_broker_write`, the HMAC-SHA256 signed
+  `SafetyContext` (10-second expiry), the one-shot gate and the router's
+  verification, 511 vectors. Only the gate can make a `SafetyContext`, and a
+  context is spent even when its check is refused.
+- **Upstox writes** (#622, `flinttrade_brokers`): place, modify and cancel
+  behind the gate, with every other broker locked. On Live, MARKET and SL-M
+  are refused for every instrument and actor, AI included. A LIMIT or SL
+  needs a positive price within the band (L1's 5 % by default) of a positive
+  last price, and no last price is a refusal. A market order is refused, not
+  converted. The write router runs: the kill switch and the account's MTM
+  latch (an ordinary place, modify or cancel is refused while either holds),
+  broker lock, read-only session, gate verification, Practice refused, the
+  Live LIMIT-with-band rule, order rules and budget, exit cap, algo tag, rate
+  cap, then the write. 194 vectors.
 - **Practice fills** (`flinttrade_core::practice`): the Practice book,
   matched to the sandbox over 25 sequences of 178 steps (19,033 values).
 - **Order rules** (`flinttrade_core::orders`): rules, freeze limits, lots,
   ticks, expiry and charges.
 
+Merged and running, observe-only:
+
+- **Shadow** (#621): a Rust check beside `SafetySystem.check_order` on every
+  Live check and every Practice place. It records whether the Rust check
+  would decide the same and changes no decision. The counts are at
+  `GET /api/v1/safety/shadow`.
+
 The desk's own `order_gate` sends Practice orders only.
 
-In review:
+In review in #648:
 
-- **#618 pre-trade guards**: the per-second order cap, a broker's order
-  budget and modification cap, the algo tag, the overtrading guard, the MTM
-  circuit breaker's latch and the intraday block list. 776 vectors.
-- **#620 gate**: `gate_order`, `gate_broker_write`, the HMAC-SHA256 signed
-  `SafetyContext` (10-second expiry), the one-shot gate and the router's
-  verification, 511 vectors. Only the gate can make a `SafetyContext`, and a
-  context is spent even when its check is refused.
-- **#621 shadow**: an observe-only Rust check beside
-  `SafetySystem.check_order` on every Live check and every Practice place. It
-  records whether the Rust check would decide the same and changes no
-  decision. The counts are at `GET /api/v1/safety/shadow`.
-- **#622 Upstox writes**: place, modify and cancel behind the gate, with
-  every other broker locked. On Live, MARKET and SL-M are refused for every
-  instrument and actor, AI included. A LIMIT or SL needs a positive price
-  within the band (L1's 5 % by default) of a positive last price, and no last
-  price is a refusal. A market order is refused, not converted. The write
-  router runs: broker lock, read-only session, gate verification, Practice
-  refused, the Live LIMIT-with-band rule, order rules and budget, exit cap,
-  algo tag, rate cap, then the write. 194 vectors.
-- **#624 reconciliation**: the reconciliation report, its schedule, the
+- **Reconciliation**: the reconciliation report, its schedule, the
   reduce-only decision with its exit holds, and broker-session expiry. It
-  only reports. 625 vectors.
-- **#627 AI order policy**: see [AI Orders](#ai-orders).
+  only reports.
+- **AI order policy**: see [AI Orders](#ai-orders).
+
+Every rule on this page is checked against the Rust code, with the function
+that enforces it, the test that proves it and what is still missing, in
+[ORDER_SAFETY_RUST.md](ORDER_SAFETY_RUST.md).
 
 **Live unlock.** Live stays locked until both of these hold:
 

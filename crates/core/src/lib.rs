@@ -27,6 +27,7 @@
 pub mod contract;
 
 pub mod accounts;
+pub mod ai_orders;
 pub mod brokers;
 pub mod calculator;
 pub mod chart;
@@ -41,6 +42,7 @@ pub mod link;
 pub mod options;
 pub mod orders;
 pub mod practice;
+pub mod reconcile;
 pub mod safety;
 pub mod scan;
 pub mod schedule;

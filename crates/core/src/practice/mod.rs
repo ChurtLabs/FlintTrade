@@ -44,11 +44,20 @@
 //!   are reported, never taken from capital.
 //! - **Square-off and expiry.** [`PracticeBook::square_off_all`] closes every
 //!   position at a live price the caller gives and cancels every resting
-//!   order. [`PracticeBook::settle_expired_options`] closes options after
-//!   their expiry day at intrinsic value, with no charges.
-//!   [`PracticeConfig::square_off_due`] says when the intraday square-off
-//!   time has come; the sandbox stores that time but nothing in it acts on
-//!   it, so when to square off stays the caller's choice.
+//!   order. [`PracticeBook::square_off_intraday`] is the daily MIS
+//!   square-off: on each exchange whose square-off time has come on a
+//!   trading day it cancels the resting MIS orders and closes each open MIS
+//!   position at a tick no older than
+//!   [`SQUARE_OFF_MARK_MAX_AGE_SECONDS`]; a position without one stays open
+//!   and is tried again on the next check, while the others close.
+//!   [`PracticeBook::settle_expired_options`] closes options after their
+//!   expiry day at intrinsic value, with no charges.
+//! - **Overtrading.** Each book has its own overtrading guard
+//!   ([`PracticeBook::admit_entry`]): a new entry is checked and counted; an
+//!   exit (an exit ticket, or an order the book proves only reduces its
+//!   position) is never checked. Every fill that closes quantity feeds the
+//!   loss streak with its gross realised P&L, from any source: orders,
+//!   resting fills, exits, square-off and settlement.
 //!
 //! Money is exact: `Decimal` throughout, where the sandbox used floats
 //! (register: `practice-exact-money`).
@@ -60,13 +69,16 @@ pub mod margin;
 use rust_decimal::Decimal;
 use time::Date;
 
-pub use book::{ModifyRequest, PlaceRequest, Placed, Settled, Settlement};
+pub use book::{
+    EntryRefusal, IntradaySquareOff, ModifyRequest, PlaceRequest, Placed, Settled, Settlement,
+};
 pub use config::{ConfigRefusal, LeverageSetting, PracticeConfig};
 
 use crate::codes::{OrderType, Product, Side};
 use crate::ist::IstDateTime;
 use crate::orders::charges::ChargeBreakdown;
 use crate::orders::rules::RuleResult;
+use crate::safety::overtrading::OvertradingGuard;
 
 crate::codes::codes! {
     /// Where a Practice order stands.
@@ -92,6 +104,10 @@ crate::codes::codes! {
 
 /// The strategy label of the orders an all-positions square-off places.
 pub const SQUARE_OFF_STRATEGY: &str = "SQUAREOFF";
+
+/// The oldest tick, in seconds, the intraday square-off closes a position
+/// at; a position without a tick this fresh stays open and is tried again.
+pub const SQUARE_OFF_MARK_MAX_AGE_SECONDS: i64 = 120;
 
 /// The strategy label of the orders that settle expired options.
 pub const EXPIRY_STRATEGY: &str = "EXPIRY";
@@ -417,6 +433,10 @@ pub struct PracticeBook {
     pub next_order_id: u64,
     /// The number the next fill takes.
     pub next_trade_id: u64,
+    /// The book's own overtrading guard: one per Practice book, checked by
+    /// [`PracticeBook::admit_entry`] on every new entry and fed by every
+    /// fill that closes quantity, with that fill's gross realised P&L.
+    pub overtrading: OvertradingGuard,
 }
 
 impl PracticeBook {
@@ -441,6 +461,7 @@ impl PracticeBook {
             daily: Vec::new(),
             next_order_id: 1,
             next_trade_id: 1,
+            overtrading: OvertradingGuard::default(),
         })
     }
 

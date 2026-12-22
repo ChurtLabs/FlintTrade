@@ -61,6 +61,8 @@ pub enum WriteError {
     },
     /// The request got no answer.
     Transport(TransportError),
+    /// The adapter does not take this extended write verb.
+    UnsupportedVerb,
 }
 
 impl WriteError {
@@ -88,7 +90,38 @@ impl WriteError {
             Self::ReadOnlySession => "read_only_session",
             Self::Broker { kind, .. } => kind.code(),
             Self::Transport(error) => error.code(),
+            Self::UnsupportedVerb => "unsupported_capability",
         }
+    }
+
+    /// Whether this error proves nothing reached the broker: the adapter
+    /// refused the write while building it, before anything was sent. Every
+    /// [`Broker`](crate::Broker) answers these only before it sends. Any
+    /// other error (no answer, an answer that could not be read, or the
+    /// broker's own refusal) leaves the outcome unknown, as the gateway's
+    /// lifecycle ledger treats any failure after the adapter was entered.
+    #[must_use]
+    pub const fn sent_nothing(&self) -> bool {
+        matches!(
+            self,
+            Self::PayloadInvalid(_)
+                | Self::UnsupportedExchange
+                | Self::InstrumentUnresolved
+                | Self::UnknownSide
+                | Self::UnknownOrderType
+                | Self::UnsupportedProduct
+                | Self::UnsupportedValidity
+                | Self::BadQuantity
+                | Self::BadDisclosedQuantity
+                | Self::DisclosedOverQuantity
+                | Self::BadPrice
+                | Self::VarietyRefused
+                | Self::VarietyNotPorted
+                | Self::MarketProtectionRefused
+                | Self::BadOrderId
+                | Self::ReadOnlySession
+                | Self::UnsupportedVerb
+        )
     }
 }
 
