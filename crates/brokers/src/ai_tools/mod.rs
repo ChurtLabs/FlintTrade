@@ -45,6 +45,7 @@ use flinttrade_core::safety::gate::{
     AdmissionRefusal, Boundary, GateOrder, GateSecret, Minting, RequestIdentity,
 };
 use flinttrade_core::safety::kill::KillSwitch;
+use flinttrade_core::safety::mtm::MtmLatches;
 use flinttrade_core::safety::{OrderCheckInputs, SafetyConfig, daily};
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
@@ -56,7 +57,7 @@ pub use specs::{
 
 use crate::broker::Broker;
 use crate::error::WriteError;
-use crate::router::{RouterRefusal, WriteCall, WriteRouter};
+use crate::router::{RouterRefusal, WriteCall, WriteLatches, WriteRouter};
 
 /// A read the book could not answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,6 +98,9 @@ pub struct AiDesk<'a> {
     pub safety: &'a SafetyConfig,
     /// The kill switch.
     pub kill_switch: &'a KillSwitch,
+    /// The MTM circuit breaker's per-account latches, read by the router
+    /// before any write.
+    pub mtm: &'a MtmLatches,
     /// The MTM circuit breaker's loss limit for the account (negative).
     pub mtm_loss_limit: Decimal,
     /// The five layers' inputs; the last price is replaced by the book's
@@ -350,6 +354,10 @@ impl AiDesk<'_> {
 
     fn write_call(&self, last_price: Option<Decimal>) -> WriteCall<'_> {
         WriteCall {
+            latches: WriteLatches {
+                kill_switch: self.kill_switch,
+                mtm: self.mtm,
+            },
             request: self.request,
             adapter_id: self.adapter_id,
             account_id: self.account_id,

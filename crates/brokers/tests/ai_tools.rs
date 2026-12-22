@@ -22,7 +22,7 @@ use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::safety::algo_tag::AlgoTagGuard;
 use flinttrade_core::safety::gate::{ActorType, GateSecret, Mode, RequestIdentity};
 use flinttrade_core::safety::kill::KillSwitch;
-use flinttrade_core::safety::mtm::DEFAULT_DAILY_LOSS_LIMIT;
+use flinttrade_core::safety::mtm::{DEFAULT_DAILY_LOSS_LIMIT, MtmLatches};
 use flinttrade_core::safety::rate::OrderRateLimiter;
 use flinttrade_core::safety::{MarketContext, OrderCheckInputs, SafetyConfig, daily};
 use flinttrade_core::session::Calendar;
@@ -186,6 +186,7 @@ struct World {
     policy: AiOrderPolicy,
     safety: SafetyConfig,
     kill_switch: KillSwitch,
+    mtm: MtmLatches,
     calendar: Calendar,
     request: RequestIdentity,
     secret: GateSecret,
@@ -203,6 +204,7 @@ impl World {
             policy: policy(enabled),
             safety: SafetyConfig::default(),
             kill_switch: KillSwitch::new(),
+            mtm: MtmLatches::default(),
             calendar: Calendar::default(),
             request: RequestIdentity {
                 jti: "jti-ai".to_owned(),
@@ -230,6 +232,7 @@ impl World {
             source: AiSource::Codex,
             safety: &self.safety,
             kill_switch: &self.kill_switch,
+            mtm: &self.mtm,
             mtm_loss_limit: DEFAULT_DAILY_LOSS_LIMIT,
             inputs: OrderCheckInputs {
                 selector: "upstox:A1",
@@ -534,6 +537,18 @@ fn a_market_order_on_live_is_refused() {
     let far = with(buy(), "price", json!("3000"));
     let outcome = call(&world, &mut router, &broker, &book, "place_order", &far);
     assert_eq!(refusal(&outcome), Some(("safety", "price_outside_band")));
+    assert_eq!(broker.writes(), 0);
+}
+
+#[test]
+fn an_mtm_latch_refuses_ai_orders_at_the_router() {
+    let mut world = World::new(true);
+    world.mtm.latch("upstox:A1", None);
+    let (mut router, broker, book) = (router(), MockBroker::default(), Book::default());
+    let outcome = call(&world, &mut router, &broker, &book, "place_order", &buy());
+    let (step, code) = refusal(&outcome).expect("refused");
+    assert_eq!(step, "router");
+    assert!(code.starts_with("mtm_breaker"), "{code}");
     assert_eq!(broker.writes(), 0);
 }
 
