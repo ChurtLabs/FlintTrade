@@ -185,7 +185,6 @@ describe("operator incident classifier", () => {
     expect(incident?.rectify.toLowerCase()).not.toContain("cloudflare");
     expect(EDGE_STATUS_LINKS.map((link) => link.href)).toEqual([
       "https://www.cloudflarestatus.com/",
-      "https://www.vercel-status.com/",
     ]);
     expect(
       honestBrokerStatus({
