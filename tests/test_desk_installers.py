@@ -229,7 +229,10 @@ def test_tagged_build_is_checked_against_the_tag_commit() -> None:
     assert '"$RELEASE_TAG" != "v$VERSION"' in run
     assert '"$GITHUB_REF" != "refs/tags/$RELEASE_TAG"' in run
     assert '"$TAG_COMMIT" != "$EXPECTED_SHA"' in run
-    source = "${{ needs.validate.outputs.source_sha }}"
+    # validate checks the tag against this run's own commit, and the build
+    # jobs check out exactly that commit.
+    assert 'echo "source_sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"' in run
+    source = "${{ github.sha }}"
     for job in ("build", "checksums"):
         checkout = workflow["jobs"][job]["steps"][0]
         assert checkout["uses"].startswith("actions/checkout@")
