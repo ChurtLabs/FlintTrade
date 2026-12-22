@@ -1,0 +1,48 @@
+{
+ "requested_mode": "ddp",
+ "mode": "single",
+ "world_size": 1,
+ "gpu_ids": [
+  0
+ ],
+ "spec": null,
+ "launcher": "single_process",
+ "distributed_backend": null,
+ "reason": "One GPU.",
+ "estimate": {
+  "required_gb": 4.8,
+  "per_gpu_gb": {
+   "single": 4.8
+  }
+ },
+ "is_moe": false,
+ "warnings": [],
+ "notes": [],
+ "modes": [
+  {
+   "mode": "auto",
+   "available": true,
+   "reason": null,
+   "min_gpus": 1
+  },
+  {
+   "mode": "single",
+   "available": true,
+   "reason": null,
+   "min_gpus": 1
+  },
+  {
+   "mode": "ddp",
+   "available": false,
+   "reason": "Multi-process training is not available on Windows.",
+   "min_gpus": 2
+  }
+ ],
+ "error": {
+  "code": "parallel_unavailable",
+  "mode": "ddp",
+  "message": "Multi-process training is not available on Windows.",
+  "alternative": "single"
+ },
+ "env": {}
+}

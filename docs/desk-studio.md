@@ -81,15 +81,16 @@ While connected, it also shows what it read:
 
 `crates/studio/routes.json` lists every route of Unsloth Studio's backend at
 the pinned commit (944), from its source. Each route is built by the client
-(187 so far), or has a reason: it needs Unsloth's own window (113 routes
+(247 so far), or has a reason: it needs Unsloth's own window (113 routes
 refuse keys), Unsloth's desktop app only, AMD NPU only, the user's password,
 it signs the user out of Studio everywhere, its proof can be checked only
 with Studio's own files, it is Unsloth's MCP server, Studio always refuses it
-(the four ModelScope writes), or it is an alias: the same handler under a
-trailing slash, or under the other of Studio's two inference mounts
-(`/api/inference` and `/v1` share every handler, so the client builds one
-of each pair). 182 routes have a reason or are aliases. The rest (575) are
-planned for the coverage PRs that follow. A test fails when a route has
+(the four ModelScope writes, and pausing or resuming a fine-tuning job), or it
+is an alias: the same handler under a trailing slash, under the other of
+Studio's two inference mounts (`/api/inference` and `/v1` share every
+handler, so the client builds one of each pair), or the old GET form of a
+stream that is now a POST. 186 routes have a reason or are aliases. The rest
+(511) are planned for the coverage PRs that follow (5 to 7). A test fails when a route has
 neither, or when the client builds a route the list does not hold.
 
 The models and chat routes (the third coverage PR) are in four modules of
@@ -110,6 +111,41 @@ only; downloads, deletes, loads, engines and llama.cpp updates need the
 engine's. A Hugging Face token for a gated repo goes in its own header and
 never prints. Three routes return real folder paths even to a key
 (`cached-model-path`, `loras`, `checkpoints`); the desk shows none of them.
+
+The training and export routes (the fourth coverage PR) are in four more:
+
+| Module | What it builds |
+| --- | --- |
+| `training` | the checks before a start (layers kept in system memory, the drafter a model can train, the parallel layout and its memory, every card Studio sees, a token preview of a few rows), cancelling a start, reset, a past run with its saved settings and metrics, rename, delete, resume, and a run's preview link |
+| `datasets` | uploaded and recipe-made datasets, deleting an upload, Hugging Face datasets downloaded to Studio's computer with their state and progress, format check with ten rows, configs and splits, the column helper, and Studio's older `/api/datasets` forms |
+| `export` | one-call export runs (merged 16-bit, 4-bit or compressed weights, GGUF, the LoRA adapter alone) with their status, log and log stream, the step-by-step routes (load, each export, cleanup), a decision model's GGUF options, a mixture-of-experts model's experts, whether compressed exports are ready, and the checkpoints a run left |
+| `finetune` | OpenAI's `/v1/files` and `/v1/fine_tuning/jobs`, with a job's events and checkpoints; a job started while the GPU is busy waits in Studio's queue |
+
+`TrainingStartRequest` covers every training type the key may start: LoRA,
+QLoRA, full and continued pretraining, DPO, ORPO, KTO and GRPO with Studio's
+built-in rewards, embedding models and decision models. The client refuses
+what Studio would refuse before sending: GRPO whose batch times accumulation
+does not divide by its generations, KTO with a batch under 2, a preference
+or reward method on anything but LoRA, and a decision model resumed or
+trained as embeddings. Resume has no route of its own: the client sends the
+run's saved settings again with `resume_from_checkpoint` set to its folder,
+as Studio's window does. Export takes the checkpoint's real folder from
+`GET /api/models/checkpoints` (Studio refuses `ref:` handles there), never
+climbs out of a folder with `..`, pushes to Hugging Face only with the user's
+own token and a repo, and always names its run when it cancels (Studio stops
+whatever export runs otherwise). No route sends an exported file back: on
+the same computer it is read from Studio's exports folder, from another one
+it goes through a private Hugging Face repo.
+
+Training and export go with the engine's role only; the inference-only
+order key reaches none of them. A Hugging Face token sent in a body
+(`hf_token`) never prints. A run's preview link takes the run's own preview
+key (`preview_sig`), sent in the `Authorization` header and never in the
+address; it never prints either. `training::changes_loaded_models` names the
+calls that change the models Studio holds in memory: a start or a
+fine-tuning job (Studio unloads the chat and decision models when they do
+not fit beside the run), every export, a preview chat and the column
+helper, which loads a small model.
 
 Unsloth Studio answers errors in three bodies, by path: FastAPI's `detail`
 outside `/v1` and on `/v1/systemone`, OpenAI's `error` envelope on the other
@@ -278,15 +314,45 @@ access the key needs in Unsloth Studio.
 - **Stop** asks Unsloth Studio to stop that job at its next safe step and keep the
   model so far (`POST /api/train/stop` with the job's id, so a newer run is
   never stopped by mistake).
+- **Datasets in Unsloth Studio** lists the datasets Unsloth Studio already
+  holds (`GET /api/hub/datasets/local`): files uploaded before and datasets
+  a recipe made, with their rows when known. **Use** trains on one without
+  uploading again (its path on Unsloth Studio's computer goes straight into
+  the start); **Use a file instead** goes back to the file box. **Delete**
+  removes an uploaded file (`DELETE /api/hub/datasets/local/upload`, with
+  the id in the body); a recipe's dataset has no delete route.
 - **Last runs** lists Unsloth Studio's ten newest runs with how they ended, when they
   started in IST, how long they took and their final loss, or Unsloth Studio's words
-  when one failed.
+  when one failed. Each has three buttons:
+  - **Resume**, when Unsloth Studio says the run can go on (stopped with
+    steps left, or failed; never a decision model): the desk reads the run
+    (`GET /api/train/runs/{id}`) and starts again from its saved settings
+    with `resume_from_checkpoint`, under a fresh start request id. The
+    resumed run gets a new id and is followed like a new one.
+  - **Export GGUF**, for a finished or stopped run whose files are still
+    there: the desk finds its final checkpoint (`GET /api/models/checkpoints`)
+    and asks Unsloth Studio to load it, write one Q4_K_M GGUF file to
+    `<run id>-gguf` in its exports folder and free the worker, in one call
+    (`POST /api/export/run`). It reads `GET /api/export/status` for that run
+    every three seconds until it ends, and shows the folder's name, never
+    its path on Unsloth Studio's computer. **Cancel export** stops that
+    export only. Load it in the **Models** tab or through the Decision API;
+    a decision model writes to its run's `gguf` folder instead.
+  - **Delete** takes the run off Unsloth Studio's list and keeps its files
+    (`DELETE /api/train/runs/{id}` without `delete_artifacts`).
+- **The lock.** A start, a resume and an export unload or load models in
+  Unsloth Studio, so the decision model may be unloaded while the order path
+  needs it. None of them begins in market hours or the half hour before (the
+  decision model's lock, as for llama.cpp updates); the status line says so,
+  and a run that is already going is followed and can be stopped as usual.
 - **Never.** It places, changes or cancels no order, talks to no engine
-  route, and keeps no key or dataset bytes in a log. One run at a time:
-  Start is off while a run goes.
+  route, and keeps no key, Hugging Face token, preview key or dataset bytes
+  in a log. One run at a time: Start, Resume and Export are off while a run
+  goes, and Resume and Export while an export goes.
 
 Unsloth Studio's run phases are `idle`, `loading_model`, `loading_dataset`,
-`configuring`, `training`, `finalizing`, `completed`, `error` and `stopped`;
+`configuring`, `training`, `training_drafter`, `finalizing`, `completed`,
+`error` and `stopped`;
 a run ends in `completed`, `error` or `stopped`. Past runs read `running`,
 `completed`, `stopped` or `error`. There is no `success`.
 
@@ -305,7 +371,7 @@ panel is frozen by a comment in its source: fixes only.
 | Prepared request with batch and run lineage | Later | Stays in React | Lineage moves with evaluation |
 | Reconcile an exact training job | Later | Stays in React | Moves with evaluation |
 | Training job evidence reads | Later | Stays in React | Moves with evaluation |
-| Delete training data (never enabled) | Cut | Not rebuilt | Unsloth Studio has no deletion route at the pin |
+| Delete training data (never enabled) | Merge | Datasets in Unsloth Studio, Delete | Unsloth Studio deletes an uploaded file; a recipe's dataset has no delete route |
 | Continued pretraining | Later | Not offered yet | Unsloth Studio takes it, but not for decision models; a later step |
 
 ## Models

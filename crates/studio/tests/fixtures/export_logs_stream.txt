@@ -1,0 +1,17 @@
+retry: 3000
+
+id: 41
+event: log
+data: {"stream": "stdout", "line": "Loading checkpoint...", "ts": 1766399400.1}
+
+event: heartbeat
+data: {}
+
+id: 42
+event: log
+data: {"stream": "stderr", "line": "Merging adapter", "ts": 1766399401.7}
+
+id: 42
+event: complete
+data: {}
+

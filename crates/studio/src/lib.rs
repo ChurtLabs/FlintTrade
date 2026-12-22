@@ -39,6 +39,14 @@
 //!   the request history and what a key can reach of Studio's tools.
 //! - [`engines`]: llama.cpp's updates and backend, and the optional
 //!   serving engines.
+//! - [`training`]: the checks before a training start, past runs with
+//!   their metrics, resume, rename and delete, a run's preview link, and
+//!   which calls change the models Studio holds in memory.
+//! - [`datasets`]: uploaded, recipe-made and downloaded datasets, their
+//!   format, splits and columns.
+//! - [`export`]: exporting a checkpoint (merged, GGUF, LoRA), its status
+//!   and log, and the checkpoints a run left.
+//! - [`finetune`]: OpenAI's file and fine-tuning job forms, with a queue.
 //!
 //! The desk brings the HTTP transport. Nothing here places, changes or
 //! cancels an order: the decision model only answers questions about one.
@@ -46,9 +54,12 @@
 pub mod address;
 pub mod api;
 pub mod client;
+pub mod datasets;
 pub mod decision;
 pub mod engines;
 pub mod error;
+pub mod export;
+pub mod finetune;
 pub mod hub;
 pub mod inference;
 pub mod key;
@@ -58,3 +69,4 @@ pub mod pin;
 pub mod progress;
 pub mod sse;
 pub mod system;
+pub mod training;

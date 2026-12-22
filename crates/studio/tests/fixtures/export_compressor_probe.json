@@ -1,0 +1,15 @@
+{
+ "ready": false,
+ "needs_consent": true,
+ "consent_kind": "shadow",
+ "install_summary": "Installs llm-compressor into a separate environment.",
+ "workspace_install_command": "pip install llmcompressor",
+ "shadow_path": "/home/u/.unsloth/studio/shadow",
+ "autoinstall_disabled": false,
+ "shadow_disabled": false,
+ "offline": false,
+ "blocked_reason": null,
+ "python_executable": "/home/u/.unsloth/studio/venv/bin/python",
+ "has_pip": true,
+ "has_uv": true
+}

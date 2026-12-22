@@ -728,6 +728,25 @@ impl StudioView {
         } else if let Some(model) = id.strip_prefix(press::DECISION_USE) {
             let models = self.desk.read(cx).decision_models.clone();
             models.update(cx, |m, cx| m.use_model(model, cx));
+        } else if let Some(dataset) = id.strip_prefix(train_view::press::USE_DATASET) {
+            let edit = flinttrade_view::training::buttons(&training.read(cx).status()).edit;
+            if edit {
+                let datasets = training.read(cx).datasets().to_vec();
+                self.train.use_dataset(dataset, &datasets);
+                cx.notify();
+            }
+        } else if let Some(dataset) = id.strip_prefix(train_view::press::DELETE_DATASET) {
+            let dataset = dataset.to_owned();
+            training.update(cx, |t, cx| t.delete_dataset(&dataset, cx));
+        } else if let Some(run) = id.strip_prefix(train_view::press::RESUME) {
+            let run = run.to_owned();
+            training.update(cx, |t, cx| t.resume(&run, cx));
+        } else if let Some(run) = id.strip_prefix(train_view::press::EXPORT) {
+            let run = run.to_owned();
+            training.update(cx, |t, cx| t.export_gguf(&run, cx));
+        } else if let Some(run) = id.strip_prefix(train_view::press::DELETE_RUN) {
+            let run = run.to_owned();
+            training.update(cx, |t, cx| t.delete_run(&run, cx));
         } else if let Some(i) = id.strip_prefix(train_view::press::METHOD) {
             let edit = flinttrade_view::training::buttons(&training.read(cx).status()).edit;
             if let Some(&m) = i.parse::<usize>().ok().and_then(|i| Method::ALL.get(i))
@@ -777,6 +796,13 @@ impl StudioView {
                 train_view::press::STOP if live.stop => training.update(cx, |t, cx| t.stop(cx)),
                 train_view::press::REFRESH if live.refresh => {
                     training.update(cx, |t, cx| t.refresh(cx));
+                }
+                train_view::press::USE_FILE if live.edit => {
+                    self.train.stored = None;
+                    cx.notify();
+                }
+                train_view::press::CANCEL_EXPORT => {
+                    training.update(cx, |t, cx| t.cancel_export(cx));
                 }
                 _ => {}
             }

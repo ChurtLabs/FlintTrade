@@ -548,6 +548,15 @@ saved with the desk's settings. The desk does not install, start, stop or
 watch Unsloth Studio, places no order and never talks to the engine from this
 window. [Desk Unsloth Studio](../../docs/desk-studio.md) has the details.
 
+The **Train** tab fine-tunes a model in Unsloth Studio from a dataset file
+on this computer or one Unsloth Studio already holds (**Use**). Its last
+runs can be **Resumed** where Unsloth Studio allows it, **Exported** as a
+Q4_K_M GGUF file in Unsloth Studio's exports folder, or **Deleted** from
+Unsloth Studio's list with their files kept. Start, Resume and Export
+unload or load models in Unsloth Studio, so they work only outside market
+hours. [Desk Unsloth Studio](../../docs/desk-studio.md#train) has the
+details.
+
 The **Models** tab shows a Hugging Face GGUF model's quantisations in
 Unsloth Studio, each with its size and whether it fits your graphics card's
 free memory, with **Download** (and its progress), **Cancel** and **Load**

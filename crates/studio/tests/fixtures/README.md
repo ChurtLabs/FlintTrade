@@ -116,6 +116,39 @@ redacts them.
 | `tokenize.json`, `detokenize.json`, `props.json`, `managed_load.json` | `routes/llama_compat.py`: llama-server's answers passed through, and `{success, model}` |
 | `messages_answer.json`, `messages_count.json`, `responses_answer.json` | the Anthropic and Responses answers of `anthropic_messages`, `anthropic_count_tokens` and `openai_responses` |
 
+## Training and export
+
+Written from `studio/backend` at the pin: `models/training.py`,
+`routes/training.py`, `routes/training_history.py`,
+`core/training/parallel_plan.py`, `core/training/token_preview_worker.py`,
+`routes/preview.py`, `hub/schemas/datasets.py`, `hub/schemas/downloads.py`,
+`routes/datasets.py`, `models/export.py`, `routes/export.py`,
+`models/models.py` and `routes/openai_fine_tuning.py`. Folder fields that
+Studio hides from a key are `ref:` handles here; the dataset, export and
+checkpoint routes, which Studio does not hide, carry made-up real paths. The
+preview key is a made-up 64-digit HMAC.
+
+| Fixture | Source at the pinned commit |
+| --- | --- |
+| `train_run_detail.json`, `train_run_decision.json`, `train_run_renamed.json`, `train_run_deleted.json` | `TrainingRunDetailResponse` (a stopped LoRA run that can resume and has a preview, and a decision run), `TrainingRunSummary`, `TrainingRunDeleteResponse` with the files kept for a resumed run |
+| `train_reset.json`, `train_reset_running.json` | `POST /api/train/reset`'s answer, and its 409 while a run goes |
+| `train_offload.json`, `train_offload_off.json` | `GET /api/train/offload` with and without offloading |
+| `train_drafter.json` | `drafter_capability` in `core/training/drafter.py` |
+| `train_parallel_capabilities.json`, `train_parallel_plan.json` | `parallel_plan.capabilities` and `plan_for_request` with a refused mode answered in `error` (one RTX 3070 on Windows) |
+| `train_hardware_visible.json` | `get_visible_gpu_utilization` in `utils/hardware/nvidia.py` |
+| `train_token_preview.json` | the worker's answer: `[id, text, trained]` tokens |
+| `train_start_cancelled.json` | `TrainingStartRequestStatus` from the cancel route |
+| `preview_models.json`, `preview_missing.json` | `_models_response`, and the 404 every failed preview check gives |
+| `datasets_local.json`, `datasets_local_old.json`, `datasets_cached.json` | `LocalDatasetsResponse` (an upload and a recipe dataset), the older route's recipe-only list, `CachedDatasetsResponse` |
+| `dataset_check_format.json`, `dataset_ai_assist.json`, `dataset_options.json` | `CheckFormatResponse`, `AiAssistMappingResponse` with `success` false, `LocalDatasetOptionsResponse` |
+| `dataset_download_started.json`, `dataset_cancel.json`, `dataset_upload_deleted.json`, `dataset_cached_deleted.json` | `DatasetDownloadStartResponse`, `CancelDatasetDownloadResponse`, `delete_uploaded_dataset_response`, `DeleteCachedDatasetResponse` |
+| `export_run.json`, `export_status.json`, `export_status_running.json` | `ExportRunStatus`, `ExportStatusResponse` after a run and during one (with a field this client does not know) |
+| `export_answer.json`, `export_cancelled.json`, `export_failed.json`, `export_push_without_token.json` | `ExportOperationResponse`, and the 400s for a failed export and a push by a key without a token |
+| `export_decision_info.json`, `export_moe_info.json`, `export_compressor_probe.json`, `export_logs.json` | `ExportDecisionInfoResponse` for a Laya run, `MoeInfoResponse` of a dense model, `LlmCompressorExportProbeResponse`, `GET /api/export/logs` |
+| `export_logs_stream.txt` | the `POST /api/export/logs/stream` frames: `retry`, `log` with the line's number as id, `heartbeat`, `complete` |
+| `models_checkpoints.json` | `CheckpointListResponse` from `GET /api/models/checkpoints` |
+| `ft_file.json`, `ft_files.json`, `ft_job.json`, `ft_jobs.json`, `ft_events.json`, `ft_checkpoints.json`, `ft_pause_refused.json` | `_file_object`, `_paged`, `_job_object` (a finished and a queued job), `_events`, `_checkpoints`, and the OpenAI-envelope 400 pause and resume always give |
+
 When the pin moves, check each fixture against the new source in the same
 change. A recording from a live Studio, started with its own installer on a
 test machine, can replace these later.

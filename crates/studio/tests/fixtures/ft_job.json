@@ -1,0 +1,33 @@
+{
+ "id": "ftjob_20261222_101500_a1b2c3d4",
+ "object": "fine_tuning.job",
+ "created_at": 1766398500,
+ "error": null,
+ "fine_tuned_model": "job_20261222_101500_a1b2c3d4",
+ "finished_at": 1766398900,
+ "hyperparameters": {
+  "n_epochs": 1,
+  "batch_size": 2,
+  "learning_rate_multiplier": 1.0
+ },
+ "model": "unsloth/Qwen3-0.6B",
+ "organization_id": "unsloth-studio",
+ "result_files": [],
+ "seed": 3407,
+ "status": "succeeded",
+ "trained_tokens": 131072,
+ "training_file": "file-3f2a9c0e7b6d4a1f8e5c2b9a0d7e6f13",
+ "validation_file": null,
+ "method": {
+  "type": "supervised",
+  "supervised": {
+   "hyperparameters": {
+    "n_epochs": 1,
+    "batch_size": 2,
+    "learning_rate_multiplier": 1.0
+   }
+  }
+ },
+ "suffix": "journal-notes",
+ "metadata": null
+}

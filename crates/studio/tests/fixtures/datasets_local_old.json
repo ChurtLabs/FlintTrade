@@ -1,0 +1,11 @@
+{
+ "datasets": [
+  {
+   "id": "recipe_journal_labels",
+   "label": "journal_labels",
+   "path": "/home/u/.unsloth/studio/datasets/recipes/journal_labels",
+   "rows": 1000,
+   "updated_at": 1766390000.0
+  }
+ ]
+}

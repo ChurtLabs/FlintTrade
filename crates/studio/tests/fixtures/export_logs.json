@@ -1,0 +1,18 @@
+{
+ "entries": [
+  {
+   "seq": 41,
+   "stream": "stdout",
+   "line": "Loading checkpoint...",
+   "ts": 1766399400.1
+  },
+  {
+   "seq": 42,
+   "stream": "stderr",
+   "line": "Merging adapter",
+   "ts": 1766399401.7
+  }
+ ],
+ "cursor": 42,
+ "active": true
+}

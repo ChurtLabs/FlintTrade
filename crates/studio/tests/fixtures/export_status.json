@@ -1,0 +1,31 @@
+{
+ "current_checkpoint": null,
+ "is_vision": false,
+ "is_peft": false,
+ "is_export_active": false,
+ "active_op_kind": null,
+ "last_op_seq": 7,
+ "last_op_id": "ft-export-20261222-1030",
+ "last_op_kind": "cleanup",
+ "last_op_status": "success",
+ "last_op_output_path": null,
+ "last_op_error": null,
+ "decision": null,
+ "run": {
+  "id": "ft-export-20261222-1030",
+  "phase": "success",
+  "steps_done": 2,
+  "steps_total": 2,
+  "outputs": [
+   {
+    "output_path": "journal-notes-gguf",
+    "scan_folder_registered": true
+   },
+   {
+    "output_path": "journal-notes-lora"
+   }
+  ],
+  "error": null,
+  "summary": null
+ }
+}

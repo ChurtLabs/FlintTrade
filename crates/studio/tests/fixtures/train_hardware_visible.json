@@ -1,0 +1,21 @@
+{
+ "available": true,
+ "backend_cuda_visible_devices": null,
+ "parent_visible_gpu_ids": [
+  0
+ ],
+ "index_kind": "physical",
+ "devices": [
+  {
+   "index": 0,
+   "index_kind": "physical",
+   "name": "NVIDIA GeForce RTX 3070",
+   "gpu_utilization_pct": 12.0,
+   "temperature_c": 48.0,
+   "vram_used_gb": 1.1,
+   "vram_total_gb": 8.0,
+   "power_draw_w": 38.5,
+   "power_limit_w": 220.0
+  }
+ ]
+}

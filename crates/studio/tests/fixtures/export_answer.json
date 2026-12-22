@@ -1,0 +1,8 @@
+{
+ "success": true,
+ "message": "GGUF export completed",
+ "details": {
+  "output_path": "journal-notes-gguf",
+  "scan_folder_registered": true
+ }
+}

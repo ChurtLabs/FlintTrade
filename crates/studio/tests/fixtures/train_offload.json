@@ -1,0 +1,10 @@
+{
+ "active": true,
+ "gpu_layers": 20,
+ "host_layers": 8,
+ "prefetch_depth": 2,
+ "copy_ms": 41.5,
+ "stall_ms": 3.2,
+ "compute_ms": 180.0,
+ "vram_gb": 6.1
+}

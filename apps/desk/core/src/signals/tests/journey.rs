@@ -157,6 +157,11 @@ fn train() -> String {
         load_in_4bit: None,
         lora_r: None,
         lora_alpha: None,
+        rl_method: None,
+        grpo: None,
+        preference: None,
+        is_embedding: false,
+        resume_from_checkpoint: None,
     };
     let request = studio.train_start(&key, &start).expect("start request");
     let started = http::send_studio(&address, request, quick()).expect("start sent");

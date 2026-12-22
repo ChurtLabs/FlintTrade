@@ -1,0 +1,7 @@
+{
+ "model": "unsloth/Qwen3-0.6B",
+ "num_experts": null,
+ "top_k": null,
+ "n_group": null,
+ "topk_group": null
+}

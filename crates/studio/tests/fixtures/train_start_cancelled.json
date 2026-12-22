@@ -1,0 +1,8 @@
+{
+ "start_request_id": "ft-train-20261222-1015",
+ "job_id": "job_20261222_101500_a1b2c3d4",
+ "state": "rejected",
+ "message": "Training start request was cancelled",
+ "error": null,
+ "error_code": "cancelled"
+}
