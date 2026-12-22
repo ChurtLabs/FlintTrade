@@ -176,8 +176,10 @@ overrides:
   # being outside an advisory's version range is not evidence of a fix.
   http-cache-semantics: 4.3.0
   # GHSA-gjj5-9665-rwrc / CVE-2026-104861: quadratic SVG parse DoS, patched
-  # in 7.4.0. plotly.js still requests 7.3.0.
-  probe-image-size: 7.4.0
+  # in 7.4.0. GHSA-gvwc-5hr5-44p8 / CVE-2026-134164: self-referencing EXIF
+  # sub-IFD loop blocks the event loop, patched in 7.5.0. plotly.js still
+  # requests 7.3.0.
+  probe-image-size: 7.5.0
   # GHSA-p6vx-979v-rg4c (CVE-2026-104846) and GHSA-jp82-f5mq-hwhp
   # (CVE-2026-104845): promise thenable invocation and unbounded TypedArray
   # allocation. solid-js 1.9.15 still requests seroval 1.5.6. Stay on the
