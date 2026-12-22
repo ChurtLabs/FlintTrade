@@ -19,6 +19,13 @@
 //!   anything itself.
 //! - [`sse`]: the reader for Studio's streamed chat answers.
 //! - [`progress`]: the reader for a training run's progress stream.
+//! - [`error`]: Studio's three error bodies (FastAPI's `detail`, OpenAI's
+//!   and Anthropic's envelopes) read as one, and what each means.
+//! - [`keys`]: listing, narrowing and revoking keys, and checking what a
+//!   key reaches (`GET /api/system` for the full key, `GET /version` for
+//!   the order key).
+//! - [`system`]: Studio's version and update check, and its readings of
+//!   the computer: processor, memory, disk and graphics cards.
 //! - [`decision`]: Unsloth's Decision API, `/v1/systemone`, and its
 //!   settings: the decision model's requests, answers, readiness and every
 //!   refusal sorted by what it means for the order path.
@@ -30,7 +37,10 @@ pub mod address;
 pub mod api;
 pub mod client;
 pub mod decision;
+pub mod error;
 pub mod key;
+pub mod keys;
 pub mod pin;
 pub mod progress;
 pub mod sse;
+pub mod system;

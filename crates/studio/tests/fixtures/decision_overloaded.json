@@ -1,1 +1,1 @@
-{"detail":{"error":{"message":"Too many decisions waiting.","type":"server_error","code":"overloaded"}}}
+{"detail":{"error_type":"overloaded","message":"System One is busy; retry shortly"}}

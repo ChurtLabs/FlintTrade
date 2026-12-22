@@ -3805,7 +3805,7 @@ pub mod studio {
         format!("Address refused: {reason}")
     }
 
-    /// `2026.10.2 (3e78986)`.
+    /// `2026.12.14 (01bb3ee)`.
     #[must_use]
     pub fn version(release: &str, commit: &str) -> String {
         let short: String = commit.chars().take(7).collect();
@@ -6976,7 +6976,7 @@ mod tests {
         }
         assert!(s::SAFETY_NOTE.contains("Nothing here places an order"));
         assert!(s::KEY_DETAIL.contains("vault"));
-        assert_eq!(s::version("2026.10.2", "3e78986593"), "2026.10.2 (3e78986)");
+        assert_eq!(s::version("2026.12.14", "01bb3ee850"), "2026.12.14 (01bb3ee)");
         assert_eq!(
             s::address_refused(s::ADDRESS_PATH),
             "Address refused: leave out any path after the port"

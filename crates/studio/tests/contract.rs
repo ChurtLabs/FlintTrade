@@ -653,22 +653,27 @@ fn every_route_is_covered_and_scoped() {
         Route::DecisionConnections,
         Route::DecisionUnload,
         Route::Decide,
+        Route::AuthStatus,
+        Route::KeyList,
+        Route::KeyUpdate,
+        Route::KeyRevoke,
+        Route::ModelAccess,
+        Route::Version,
+        Route::Capabilities,
+        Route::System,
+        Route::SystemDisk,
+        Route::GpuVisibility,
+        Route::SystemHardware,
+        Route::SystemLive,
+        Route::UpdateStatus,
+        Route::InstallSource,
+        Route::ReleaseNotes,
+        Route::TransportCapabilities,
     ];
     assert_eq!(covered, Route::ALL);
-    // The Decision API and the key routes are newer than the pin; nothing
-    // else is.
-    for route in Route::ALL {
-        assert_eq!(
-            route.newer_than_pin(),
-            route.path().starts_with("/api/settings/systemone")
-                || route.path() == "/v1/systemone"
-                || route.path().starts_with("/api/auth"),
-            "{route:?}"
-        );
-    }
     for route in Route::ALL {
         match route.needs() {
-            None => assert_eq!(route, Route::Liveness),
+            None => assert!(matches!(route, Route::Liveness | Route::AuthStatus)),
             Some(Access::Inference) => assert!(
                 !route.path().starts_with("/api/train")
                     && !route.path().starts_with("/api/hub")

@@ -142,7 +142,7 @@ pub struct StudioStatus {
     pub address: Option<String>,
     /// Whether that address is `https`.
     pub encrypted: bool,
-    /// The release the desk's client was written for, `2026.10.2`.
+    /// The release the desk's client was written for, `2026.12.14`.
     pub version: String,
     /// Its commit, in full.
     pub commit: String,
@@ -251,8 +251,8 @@ mod tests {
             connection: Connection::Connected,
             address: Some("http://127.0.0.1:8888".to_owned()),
             encrypted: false,
-            version: "2026.10.2".to_owned(),
-            commit: "3e7898659344873423a9a09438c80d51bc056655".to_owned(),
+            version: "2026.12.14".to_owned(),
+            commit: "01bb3ee8504b776179b984d7db728372f96187ae".to_owned(),
         }
     }
 
@@ -265,7 +265,7 @@ mod tests {
         assert_eq!(lines[0].tone, Tone::Good);
         assert_eq!(lines[1].detail.as_deref(), Some(w::NOT_ENCRYPTED));
         assert_eq!(lines[2].value, w::KEY_HELD);
-        assert_eq!(lines[3].value, "2026.10.2 (3e78986)");
+        assert_eq!(lines[3].value, "2026.12.14 (01bb3ee)");
     }
 
     #[test]

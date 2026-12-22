@@ -4,8 +4,8 @@
 //! FlintTrade. Studio's keys start `sk-unsloth-` and are sent as
 //! `Authorization: Bearer <key>`.
 //!
-//! At the pinned commit a Studio key carried no scope. Newer Studio has two
-//! kinds, `full` and `inference` ([`crate::api::KeyAccess`]): a full key
+//! Studio has two kinds of key, `full` and `inference`
+//! ([`crate::api::KeyAccess`]): a full key
 //! reaches everything the account can do; an inference-only key reaches
 //! only the `/v1` inference routes (the Decision API, chat, the model list),
 //! never loads a model and has every server tool forced off. The key the
@@ -234,13 +234,13 @@ mod tests {
     fn a_decision_key_never_prints_and_is_inference_only() {
         let key = DecisionKey::from_studio(
             "sk-unsloth-0123456789abcdef0123456789abcdef".to_owned(),
-            "key-7".to_owned(),
+            "7".to_owned(),
             None,
         )
         .unwrap();
         let shown = format!("{key:?}");
         assert!(!shown.contains("0123456789"), "{shown}");
-        assert!(shown.contains("key-7"));
+        assert!(shown.contains("\"7\""));
         assert_eq!(key.api_key().access(), Access::Inference);
         assert!(DecisionKey::from_studio("not-a-key".to_owned(), "k".to_owned(), None).is_none());
     }
