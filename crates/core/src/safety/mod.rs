@@ -60,6 +60,16 @@
 //! They are pinned by the golden vectors of
 //! `scripts/record_core_vectors/safety_guards.py`. Nothing calls them yet.
 //!
+//! # The decision model
+//!
+//! [`decision_model`] holds the rules for the decision model that admits
+//! new orders through Unsloth's Decision API: when Studio, the model or its
+//! files refuse a new order, when only Live is closed, when the model may
+//! be changed, and its note limit, device and licence. Exits, reduce-only
+//! orders, the square-off and the kill switch never ask it. They are new
+//! rules, with no Python copy to pin them against, and nothing calls them
+//! yet.
+//!
 //! # The gate
 //!
 //! [`gate`] holds the one-shot `SafetyContext` an order must carry to a
@@ -78,6 +88,7 @@ pub mod algo_tag;
 pub mod budget;
 mod config;
 pub mod daily;
+pub mod decision_model;
 pub mod gate;
 pub mod greeks;
 pub mod intraday;
