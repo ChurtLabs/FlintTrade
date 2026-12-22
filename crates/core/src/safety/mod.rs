@@ -88,7 +88,6 @@ pub mod algo_tag;
 pub mod budget;
 mod config;
 pub mod daily;
-pub mod decision_model;
 pub mod gate;
 pub mod greeks;
 pub mod intraday;
@@ -100,6 +99,10 @@ pub mod position;
 pub mod rate;
 mod ratio;
 pub mod shadow;
+
+// Kept apart from the list above: the decision model's rules are new in
+// Rust, with no Python copy behind them.
+pub mod decision_model;
 
 use std::collections::BTreeMap;
 
