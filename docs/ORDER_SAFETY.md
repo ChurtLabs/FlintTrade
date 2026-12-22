@@ -18,6 +18,7 @@ repository is financial, investment, tax, legal, or regulatory advice.
 - [Audit Logging](#audit-logging)
 - [Rate Limits](#rate-limits)
 - [Sessions And Credentials](#sessions-and-credentials)
+- [Remote Devices](#remote-devices)
 - [Market Metadata](#market-metadata)
 - [Operator Checklist](#operator-checklist)
 
@@ -734,6 +735,19 @@ NFO and CDS count as NSE. BFO and BCD count as BSE. MCX has its own budget. The 
   `secret://` reference in `workspace.json`. The desk holds the Unsloth
   Studio API key in memory only and never writes it to disk or a log. Do not
   commit credentials or personal network details.
+
+## Remote Devices
+
+Other devices reach FlintTrade only through the remote-access gateway
+(`crates/remote`), over Tailscale, after pairing and a normal sign-in. Until
+an outside security review, every Live write from a remote device is refused
+(`remote_live_refused`): Live orders, modifies and cancels, Live-only order
+routes, position exits, the switch to Live, the kill switch reset and safety
+changes, whatever the request says. Practice orders pass only when the
+session and every mode in the request say Practice. The kill switch (stop
+everything) works from a remote device, since it only lowers risk. Broker
+tokens and the vault never leave the engine. [REMOTE.md](REMOTE.md) has the
+full rules.
 
 ## Market Metadata
 

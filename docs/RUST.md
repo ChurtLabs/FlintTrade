@@ -20,6 +20,7 @@ crates/
   feed/             flinttrade-feed: live prices with no input or output: the broker-neutral price model, Upstox's V3 feed (the official SDK's types) decoded into it in exact decimals and IST, one-minute candles, subscriptions within Upstox's limits, market hours
   host/             flinttrade-host: the process on port 5100, in front of Flask until the app is one process (temporary); runs the broker market data feed and streams live prices
   py/               flinttrade-py: PyO3 bindings, built by packages/core/native as flinttrade_native
+  remote/           flinttrade-remote: remote access over Tailscale: pairing, paired devices and the gateway that refuses Live writes from any remote device
   store/            flinttrade-store: the workspace on disk, the vault and every other database, snapshots and restore
   studio/           flinttrade-studio: FlintTrade's client for Unsloth Studio: the address rules, the API key, the pinned routes and their typed client
   view/             flinttrade-view: what the desk and the web client share, with no UI code: words, the en-IN formatter, view models, gateway messages
@@ -85,6 +86,7 @@ The command moves into `flinttrade-cli` when that app lands.
 - **Broker callbacks.** Flask is told the public port for OAuth redirects and postbacks (`FLINTTRADE_OAUTH_REDIRECT_URI`, `FLINTTRADE_NATIVE_POSTBACK_BASE_URL`) unless they are already set.
 - **Stopping.** SIGTERM or Ctrl+C stops new connections, sends SIGTERM to Flask and kills it after 30 seconds (`--stop-grace`). Idle connections to Flask close after a second, so they never hold up its shutdown.
 - **Live prices.** The host also runs the broker market data feed and streams prices to the desk; see [Live prices](#live-prices-the-broker-feed-runs-in-the-engine), which also describes the private link the host keeps to Flask and how the public proxy refuses it.
+- **Remote access.** Off by default. `--remote-listen` (`FLINTTRADE_REMOTE_LISTEN`) turns on the gateway from `flinttrade-remote` at the computer's Tailscale addresses only; the host checks every address before it starts anything and the gateway passes what it allows to the host's own loopback port, marked remote. Pairing, the rules for remote devices (Live writes refused, Practice, reads and the kill switch allowed) and the later headless server are in [REMOTE.md](REMOTE.md).
 - **hyper, not axum.** The host is plain hyper 1 for now, on the HTTP stack `flinttrade-golden` already pins; axum joins when the first route is ported.
 
 `ft.py dev` still runs Flask directly behind Vite. `scripts/host_smoke.py` checks a fresh install through the host: the document's nonce, an asset, the missing-asset 404, the PIN, and enrolling and then requiring the authenticator. The `golden-contracts` job runs it and replays the cassettes through the host.
