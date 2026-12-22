@@ -27,19 +27,6 @@ allowlist:
       certifi>=2026.10.18.
     accepted_by: "maintainers"
     expires: "2027-02-02"
-  - vuln_id: "CVE-2026-92786"
-    package: "lightgbm"
-    affected_version: "4.7.0"
-    reason: >-
-      Out-of-bounds write when LightGBM parses a crafted text model file and
-      computes SHAP feature contributions. Affects every release through
-      4.7.0, the newest on PyPI, and no fixed release exists yet. FlintTrade
-      never loads a LightGBM text model it did not train and never computes
-      SHAP contributions (no pred_contrib call); it trains models itself and
-      saves them with joblib or exports them to ONNX. Drop this waiver when a
-      fixed lightgbm release ships.
-    accepted_by: "maintainers"
-    expires: "2027-03-21"
   - vuln_id: "CVE-2026-137940"
     package: "pillow"
     affected_version: "13.0.0"

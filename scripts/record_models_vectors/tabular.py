@@ -4,8 +4,8 @@ Run from the repository root:
 
     python scripts/record_models_vectors/tabular.py
 
-It trains one small model of each tabular kind FlintTrade uses, through the
-same Python code that trains them today, saves and reloads each with joblib,
+It trains one small model of each tabular kind FlintTrade exports to ONNX,
+through the same Python code that trains them today, saves and reloads each with joblib,
 exports it to ONNX and writes, under ``crates/models/tests/vectors/``:
 
 * ``<name>.onnx``: the exported model
@@ -17,15 +17,17 @@ exports it to ONNX and writes, under ``crates/models/tests/vectors/``:
 The Rust tests in ``crates/models/tests/golden.rs`` score the same rows with
 tract and compare.
 
-The three kinds:
+The two kinds:
 
-* ``signal_lightgbm``: ``flinttrade_ai.signals.SignalGenerator`` (LightGBM,
-  18 features, SELL/HOLD/BUY), trained on synthetic daily bars.
 * ``advisor_catboost``: ``flinttrade_ai.advisor.StockAdvisor`` (CatBoost,
   16 features, SELL/HOLD/BUY), trained on synthetic stock features.
 * ``regime_forest``: the scikit-learn random forest of the backtest's
   ``MLRegimeClassifier`` strategy (5 features, bear/sideways/bull), fed
   synthetic bars through the strategy itself.
+
+The signal model is not here: it is trained and scored by Perpetual in Rust
+(``flinttrade_models::perpetual``), whose own tests cover it, and it has no
+ONNX copy.
 
 The models are small stand-ins (fewer trees than production) so the
 fixtures stay a few KB; production models need real market data that is
@@ -36,7 +38,7 @@ because the ONNX tree operators read float32: the Rust scorer then sees the
 exact values Python saw.
 
 Exporters needed in the environment, beyond the project's own pins
-(lightgbm, catboost, joblib, numpy): onnx 1.23.2, onnxmltools 1.17.0,
+(catboost, joblib, numpy): onnx 1.23.2, onnxmltools 1.17.0,
 skl2onnx 1.21.0 and scikit-learn 1.10.0. onnxruntime 1.32.0 is optional and,
 when present, cross-checks each export before it is written.
 
@@ -52,8 +54,6 @@ import os
 import random
 import sys
 import tempfile
-from collections.abc import Iterator
-from contextlib import contextmanager
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
@@ -72,8 +72,8 @@ import joblib  # noqa: E402
 import numpy as np  # noqa: E402
 import onnx  # noqa: E402
 
-# The ONNX opsets the exports target: the highest onnxmltools 1.17.0 writes
-# for LightGBM, and tract reads both.
+# The ONNX opsets the exports target, as flinttrade_ai.model_export does; tract
+# reads both.
 ONNX_OPSET = 15
 ML_OPSET = 3
 MANIFEST_SCHEMA = 1
@@ -213,72 +213,6 @@ def _joblib_round_trip(payload: Any) -> Any:
         return joblib.load(path)
 
 
-@contextmanager
-def _lightgbm_lists_as_arrays() -> Iterator[None]:
-    """Hand LightGBM arrays where ``SignalGenerator.train`` passes lists.
-
-    LightGBM 4.7.0 refuses a plain list of rows ("Data list can only be of
-    ndarray or Sequence"), which is what ``SignalGenerator.train`` builds, so
-    training fails there today. The rows are the same numbers either way;
-    this only converts them for the recording.
-    """
-    import lightgbm as lgb
-
-    original = lgb.Dataset
-
-    class _ArrayDataset(original):  # type: ignore[misc, valid-type]
-        def __init__(self, data: Any, *args: Any, **kwargs: Any) -> None:
-            if isinstance(data, list):
-                data = np.asarray(data, dtype=np.float64)
-            super().__init__(data, *args, **kwargs)
-
-    lgb.Dataset = _ArrayDataset
-    try:
-        yield
-    finally:
-        lgb.Dataset = original
-
-
-def record_signal_lightgbm() -> None:
-    from onnxmltools import convert_lightgbm
-    from onnxmltools.convert.common.data_types import FloatTensorType
-
-    from flinttrade_ai.signals import SignalGenerator, engineer_features
-
-    bars = _synthetic_bars(seed=7, count=420)
-    params = {"n_estimators": 30, "num_leaves": 8, "min_data_in_leaf": 5, "seed": 7, "deterministic": True}
-    trainer = SignalGenerator()
-    with _lightgbm_lists_as_arrays():
-        trainer.train(bars[:360], lookahead=5, **params)
-
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "signal_model.joblib"
-        trainer.save(str(path))
-        loaded = SignalGenerator()
-        loaded.load(str(path))
-
-    features = engineer_features(bars[340:])
-    rows = [_f32(row) for row in features.values[-ROWS:]]
-    probabilities = [[float(p) for p in row] for row in loaded._model.predict(np.asarray(rows, dtype=np.float64))]
-
-    onnx_model = convert_lightgbm(
-        loaded._model,
-        initial_types=[("features", FloatTensorType([None, len(loaded._feature_names)]))],
-        zipmap=False,
-        target_opset=ONNX_OPSET,
-    )
-    _write(
-        "signal_lightgbm",
-        "lightgbm",
-        _strip_zipmap(onnx_model),
-        list(loaded._feature_names),
-        list(loaded._probability_labels),
-        rows,
-        probabilities,
-        params,
-    )
-
-
 def record_advisor_catboost() -> None:
     from flinttrade_ai.advisor import FEATURE_NAMES, StockAdvisor, StockFeatures, features_to_array
 
@@ -393,7 +327,6 @@ def record_regime_forest() -> None:
 
 def main() -> None:
     os.environ.setdefault("PYTHONHASHSEED", "0")
-    record_signal_lightgbm()
     record_advisor_catboost()
     record_regime_forest()
 
