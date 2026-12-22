@@ -207,7 +207,7 @@ describe("edge/CDN and public-internet probes", () => {
     const fetchImpl = vi.fn(async (_input: RequestInfo | URL) => new Response(null, { status: 200 }));
     await expect(probePublicInternet(asFetch(fetchImpl))).resolves.toBe("ok");
     expect(String(fetchImpl.mock.calls[0]?.[0])).toBe(PUBLIC_INTERNET_PROBE_URL);
-    expect(PUBLIC_INTERNET_PROBE_URL).not.toContain("flinttrade.vercel.app");
+    expect(PUBLIC_INTERNET_PROBE_URL).not.toContain("flinttrade.churtlabs.workers.dev");
     expect(PUBLIC_INTERNET_PROBE_URL).not.toContain("dhan");
   });
 

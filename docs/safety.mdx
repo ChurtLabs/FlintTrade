@@ -8,12 +8,12 @@ description: Capital protection, user-controlled authority, AI orders only insid
 FlintTrade prioritises capital protection and user authority.
 
 - All trading authority remains local and user-controlled.
-- FlintTrade has two modes, Practice and Live, and both need a broker connection. There is no Example or Demo mode.
+- FlintTrade has two Modes, Practice and Live. The native Rust desk, in development, needs a connected broker for both and has nothing else. Today's browser terminal also offers Example data, which never places an order.
 - Live stays locked until the Rust order path passes and one full expiry week of Rust checks shadowing Practice orders shows no unexplained mismatch.
 - AI trading is off by default. Once the operator turns it on, AI orders go through the same safety layers, order gate and kill switch as every other order, with a daily loss limit of half the account's cap.
 - Every Live order, AI orders included, is a LIMIT within a price band. MARKET is refused on Live.
 - The kill switch, risk controls, and reconciliation remain enforced by the application and under user control.
-- FlintTrade runs no MCP server for outside agents, and no documentation surface can alter or bypass these controls.
+- FlintTrade runs no MCP server for outside agents. No documentation surface or MCP endpoint can alter or bypass these controls.
 
 ## Canonical Public Sources
 

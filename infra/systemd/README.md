@@ -15,7 +15,8 @@ this unit unchanged. Operator walkthroughs are
 For ordinary desktop use, prefer the one-line web installer in
 [docs/setup/QUICKSTART.md](../../docs/setup/QUICKSTART.md) instead of systemd.
 Raspberry Pi OS Bookworm (system Python 3.11) should use that one-line
-installer or `infra/install/install-native.sh`, not `setup-production.sh`.
+installer. `setup-production.sh` and `infra/install/install-native.sh` both stop
+when the system Python is older than 3.14.
 
 ## What the unit actually assumes
 
@@ -48,6 +49,11 @@ python-dotenv can read the same fallback after the process drops privileges.
 A checkout of this repository is only the script source. The installer
 provisions `/opt/flinttrade` itself.
 
+The backend does not start without the `flinttrade_native` Rust extension, and
+`requirements.lock` carries neither it nor `tick_engine`. The installer adds both
+only through `uv sync`, which it runs when `uv` is on `PATH`. Install `uv` and
+Rust 1.100.1 where `sudo` can find them before you run it.
+
 ```bash
 sudo bash infra/scripts/setup-production.sh
 sudoedit /opt/flinttrade/.env
@@ -64,6 +70,10 @@ and reloads the installed unit on every deploy, and refuses to run during
 NSE cash-session hours (9:15 AM – 3:30 PM IST). Checkout-mode
 normalisation skips `.flinttrade` and `data` so hardened `0600` secrets
 are not widened to group-readable.
+
+`deploy.sh` does not rebuild the Rust extensions. After an update that changes
+Rust code, run `sudo uv sync --frozen --all-packages --no-dev --no-build-package growwapi`
+in `/opt/flinttrade`, then restart the service.
 
 ## Usage
 
@@ -88,15 +98,23 @@ Do not restart during market hours with open positions.
 
 | Market | Hours (IST) |
 |--------|-------------|
-| NSE/BSE/NFO/BFO | 9:15 AM – 3:30 PM |
+| NSE/BSE | 9:15 AM – 3:30 PM, then the closing auction and matching until 3:45 PM |
+| NFO/BFO | 9:15 AM – 3:45 PM (since 7 December 2026) |
 | CDS/BCD | 9:00 AM – 5:00 PM |
 | MCX | 9:00 AM – 11:55 PM |
 | DELTA (crypto) | 24/7 — check positions first |
 
+The `deploy.sh` guard ends at 3:30 PM, so wait until 3:45 PM yourself. It reads
+the server's local clock: set the server to IST for the guard to be right.
+
 If something goes wrong during market hours:
 
-1. Hit the Kill Switch in the `/trade` workspace or `/automate` → Settings,
+1. Hit the Kill Switch in the `/trade` workspace or Settings → Risk & Safety,
    or send `/kill` via the Telegram bot if you enabled it.
 2. Fix and restart only after your market closes.
 
 ## Service order
+
+`flinttrade.service` is the only service and starts after `network.target`.
+`flinttrade.target` is an optional wrapper that wants it.
+`setup-production.sh` does not install the target.

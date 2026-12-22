@@ -1,6 +1,6 @@
 # Install options
 
-Every way to install, run and remove FlintTrade. The [README](../../README.md#quickstart) covers the default one-line install.
+Every way to install, run and remove FlintTrade. The [README](../../README.md#quickstart) has the short version.
 
 ## Contents
 
@@ -15,17 +15,23 @@ Every way to install, run and remove FlintTrade. The [README](../../README.md#qu
 
 ## One-line web install
 
+> [!WARNING]
+> The one-line installer does not work at the moment. It stops with
+> `The verified Node install carries no Corepack JavaScript`, because the Node
+> release it pins no longer includes Corepack. Until that is fixed,
+> [run from source](#run-from-source).
+
 FlintTrade runs as a self-hosted web app. One backend process serves the terminal UI and the API on a single origin, port 5100. The installer runs in the shell the OS already ships: bash or zsh on macOS and Linux, built-in PowerShell on Windows. It needs no Python, Node, git or make.
 
 ```bash
 # macOS / Linux
-curl -fsSL https://flinttrade.vercel.app/web-install.sh | bash
+curl -fsSL https://flinttrade.churtlabs.workers.dev/web-install.sh | bash
 ```
 
 ```powershell
 # Windows 10/11
 # Run in a normal (non-Administrator) PowerShell window
-irm https://flinttrade.vercel.app/web-install.ps1 | iex
+irm https://flinttrade.churtlabs.workers.dev/web-install.ps1 | iex
 ```
 
 The installer provisions a pinned, checksum-verified toolchain (`uv`, Python 3.14, Node and pnpm) under `~/.flinttrade/tools`. It builds FlintTrade from a managed source checkout at `~/.flinttrade/web-src/FlintTrade` and installs a `flinttrade-web` launcher:
@@ -43,12 +49,12 @@ Uninstall keeps the workspace and data:
 
 ```bash
 # macOS / Linux
-curl -fsSL https://flinttrade.vercel.app/uninstall.sh | bash
+curl -fsSL https://flinttrade.churtlabs.workers.dev/uninstall.sh | bash
 ```
 
 ```powershell
 # Windows 10/11
-irm https://flinttrade.vercel.app/uninstall.ps1 | iex
+irm https://flinttrade.churtlabs.workers.dev/uninstall.ps1 | iex
 ```
 
 The purge flag (`--purge` on macOS and Linux, `-Purge` on Windows) also deletes recognised FlintTrade data. Purge is irreversible and asks for explicit confirmation.
@@ -58,17 +64,17 @@ The purge flag (`--purge` on macOS and Linux, `-Purge` on Windows) also deletes 
 
 ```bash
 # macOS / Linux
-curl -fsSL https://flinttrade.vercel.app/uninstall.sh | bash -s -- --purge
+curl -fsSL https://flinttrade.churtlabs.workers.dev/uninstall.sh | bash -s -- --purge
 ```
 
 ```powershell
 # Windows 10/11
-& ([scriptblock]::Create((irm https://flinttrade.vercel.app/uninstall.ps1))) -Purge
+& ([scriptblock]::Create((irm https://flinttrade.churtlabs.workers.dev/uninstall.ps1))) -Purge
 ```
 
 ## If the site is unreachable
 
-Use the repo-direct commands whenever a `flinttrade.vercel.app` command fails. Those URLs redirect to the scripts in this repository. During a site outage, or on a deployment without an immutable source commit, they answer `503`, and `curl … | bash` would pipe that error page into the shell. These commands fetch the same scripts from GitHub:
+Use the repo-direct commands whenever a `flinttrade.churtlabs.workers.dev` command fails. Those URLs redirect to the scripts in this repository. During a site outage, or on a deployment without an immutable source commit, they answer `503`, and `curl … | bash` would pipe that error page into the shell. These commands fetch the same scripts from GitHub:
 
 ```bash
 # macOS / Linux: install
@@ -93,24 +99,24 @@ bash scripts/install/flinttrade-web-install.sh
 
 The desktop app is an Electron wrapper around the same backend. On first launch it verifies pinned tools, builds an inspectable local source checkout under `~/.flinttrade/src/FlintTrade`, starts the source guardian, and opens the terminal once its loopback health check passes.
 
-The [download page](https://flinttrade.vercel.app/download) separates the source-built web app from the Electron-shell installers. It accepts and exposes an Electron release only when it contains all four canonical installers plus `SHA256SUMS.txt`. Retired Tauri and PyInstaller assets never satisfy that gate.
+The [download page](https://flinttrade.churtlabs.workers.dev/download) separates the source-built web app from the Electron-shell installers. It accepts and exposes an Electron release only when it contains all four canonical installers plus `SHA256SUMS.txt`. Retired Tauri and PyInstaller assets never satisfy that gate.
 
 | OS | Electron installer | Architectures |
 |---|---|---|
 | macOS 13+ | universal `.dmg` | Apple Silicon (arm64) and Intel (x64) |
 | Windows | `.exe` (NSIS, per-user) | x64; Windows 11 on ARM uses emulation |
-| Linux | `.AppImage` | x64 and arm64 |
+| Linux with Ubuntu 26.04's glibc or newer | `.AppImage` | x64 and arm64 |
 
 For a release that passes that gate, the desktop install is one command:
 
 ```bash
 # macOS / Linux
-curl -fsSL https://flinttrade.vercel.app/install.sh | bash
+curl -fsSL https://flinttrade.churtlabs.workers.dev/install.sh | bash
 ```
 
 ```powershell
 # Windows 10/11
-irm https://flinttrade.vercel.app/install.ps1 | iex
+irm https://flinttrade.churtlabs.workers.dev/install.ps1 | iex
 ```
 
 The desktop uninstall uses the same commands as [Uninstall and purge](#uninstall-and-purge), with the same `--purge` / `-Purge` flag. If the site is unreachable, run the desktop installer repo-direct as in [If the site is unreachable](#if-the-site-is-unreachable), with `flinttrade-install` as the script name.
@@ -145,13 +151,14 @@ python scripts/ft.py start
 The same six lines run unchanged in Windows PowerShell. Run them one per line: Windows PowerShell 5.1 has no `&&` operator, so use `;` to put them on one line.
 
 - **Build the terminal.** The backend serves the UI only when `packages/apps/terminal/dist/index.html` exists. Without `pnpm --filter @flinttrade/terminal build` the API runs with no interface.
+- **`start` builds the Rust host.** With `cargo` installed, it compiles `crates/host` and puts it on port 5100 in front of the Python backend. Set `FLINTTRADE_RUST_HOST=0` to run the Python backend directly.
 - **`python scripts/ft.py <target>` is the cross-platform runner.** It needs no make or bash and behaves the same on Windows, macOS and Linux. `make <target>` is the POSIX alias.
 
 Then open http://127.0.0.1:5100 and complete the in-app Setup flow. No `.env` file is required.
 
 ## Docker
 
-`make docker-up` needs make (macOS and Linux only) and Docker. For a first install, use the one-line installer or the source checkout. The Docker app stack needs no `.env` file. Nginx serves the UI at http://localhost:8080 and port 5100 serves the API only. The optional observability stack starts with `docker compose --profile monitoring up`.
+`make docker-up` needs make (macOS and Linux only) and Docker. For a first install, use the source checkout. The Docker app stack needs no `.env` file. It needs Docker Compose v2.24 or newer. Nginx serves the UI at http://localhost:8080 and port 5100 serves the API only. The optional observability stack starts with `docker compose --profile monitoring up`.
 
 ## Contributor commands
 
@@ -164,10 +171,10 @@ python scripts/ft.py dev
 
 | Command | Runs |
 |---|---|
-| `python scripts/ft.py test` | Python pytest suites |
+| `python scripts/ft.py test` | Python pytest suites, then the Rust tick engine tests when `cargo` is installed |
 | `python scripts/ft.py check` | Affected checks while editing |
 | `python scripts/ft.py check --full` | Full local gate before pushing (POSIX alias: `make full-check`) |
-| `python scripts/ft.py lint` | Ruff over Python packages and tests |
+| `python scripts/ft.py lint` | Ruff over Python packages and tests, then the terminal lint gate |
 | `pnpm --filter @flinttrade/terminal build` | Terminal typecheck and Vite build |
 | `pnpm --filter @flinttrade/terminal test` | Vitest |
 

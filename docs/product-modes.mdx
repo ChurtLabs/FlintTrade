@@ -7,6 +7,8 @@ description: Practice and Live are Modes. Connected (read) is a broker status. E
 
 FlintTrade distinguishes Modes from sample data and from data provenance.
 
+This page describes today's browser terminal. The native Rust desk, in development and not released, has only Practice and Live. Both need a connected broker, and it has no Example data.
+
 ## Separate facts
 
 These are different facts. None of them implies the others.
@@ -35,7 +37,7 @@ The Mode chip in the TopBar is taken from the JWT `mode` claim when the session 
 
 Live stays locked while any of these reasons apply, in this order:
 
-- `Enrol 2FA and connect a broker` — the authenticator is not enrolled, or the desk reports no broker connection. Either gap is enough. The connect half is the shipped label, not an available connection action. When the authenticator is not enrolled, including after **Later** on **Two-factor authentication**, **Enrol authenticator in Settings** links to Settings → Security (`/settings#security`). The Live switch does not ask for an authenticator code.
+- `Enrol 2FA and connect a broker` — the authenticator is not enrolled, or the desk reports no broker connection. Either gap is enough. The connect half is met by connecting Dhan or Kotak Neo under Settings → Broker. When the authenticator is not enrolled, including after **Later** on **Two-factor authentication**, **Enrol authenticator in Settings** links to Settings → Security (`/settings#security`). The Live switch does not ask for an authenticator code.
 - `Create a PIN in Settings` — no PIN exists. Live stays locked, and those words link to Settings → Security (`/settings#security`).
 - `Not qualified for Live` — only when the place gate reports that this operator is not qualified. A missing report adds nothing. The desk starts **Down**. A missing heartbeat is not painted **Ready**.
 

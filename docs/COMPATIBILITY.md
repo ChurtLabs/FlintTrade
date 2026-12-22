@@ -15,6 +15,7 @@ disagrees. Per-push CI runs the **floor**; nightly
 |---|---|---|---|
 | Python | `>=3.14` | 3.14 on every lane | The one-line installer provisions its own Python 3.14. Optional sklearn / LightGBM extras can still skip when a platform wheel is missing; that does not lower the floor. |
 | Node | `>=22.23.4` | 22.x on per-push lanes; 24 on the nightly target leg | Floor is the supported Node 22 release. Electron 45.7.0 bundles Node 24.23.0. Required for the terminal, site, desktop, and Playwright. |
+| Rust | `1.100.1`, pinned in `rust-toolchain.toml` | The same version on every lane that builds Rust. | Needed only to run from source: `uv sync` compiles two Rust extensions. The Docker image and the Electron installers carry them prebuilt. |
 | Operating system | Ubuntu 26.04 LTS | Per-push and release Linux legs: `ubuntu-26.04` (and `ubuntu-26.04-arm` for the arm64 installer). Nightly: macOS and Windows as well. Target 26.04. | The OS floor is the release that ships Python 3.14. The one-line installer provisions its own interpreter under `~/.flinttrade/tools`. |
 
 The Electron 45 desktop shell additionally requires **macOS 13 (Ventura) or
@@ -28,14 +29,14 @@ For library purposes and exact resolved versions, see
 
 ## Brokers
 
-Native adapter code exists for Dhan, Upstox, Kotak Neo, INDmoney, Groww, and Delta Exchange. The terminal broker list offers Dhan and Kotak Neo. Upstox adapter code exists but is not offered in the UI. A saved account for a broker that is not offered keeps its row, without Reconnect, and shows `<Broker> can't be reconnected. Disconnect to remove it.` Example runs on sample data without a broker. Practice fills market orders on stocks and futures at the live price from a connected broker. Live order placement stays disabled unless it is explicitly unlocked and every safety layer passes.
+Native adapter code exists for Dhan, Upstox, Kotak Neo, INDmoney, Groww, and Delta Exchange. The terminal broker list offers Dhan and Kotak Neo, and connects them for reading only: Dhan with an access token, Kotak Neo with TOTP and MPIN. Upstox adapter code exists but is not offered in the UI. A saved account for a broker that is not offered keeps its row, without Reconnect, and shows `<Broker> can't be reconnected. Disconnect to remove it.` Example runs on sample data without a broker. Practice fills market orders on stocks and futures at the live price from a connected broker. Live order placement stays disabled unless it is explicitly unlocked and every safety layer passes.
 
 INDmoney tokens reset at the daily 06:00 IST dashboard cycle. INDmoney is not offered in the broker list.
 
 ### Sandbox terminology
 
 FlintTrade session modes are Practice and Live. Connected (read) is a broker status, not a Mode.
-Example is sample data, not a Mode. An unconfirmed session shows Unavailable. Simulated fills stay named Practice.
+Example is sample data, not a Mode. The native desk, in development, has no Example. An unconfirmed session shows Unavailable. Simulated fills stay named Practice.
 
 ### Deployment security — `TRUST_PROXY_HEADERS`
 

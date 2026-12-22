@@ -6,11 +6,15 @@ untested or only partially wired**, or **(c) referenced but not built / blocked*
 It is a living document — update it in the same change that moves a feature
 between buckets.
 
+It covers today's Python and React app. What the native Rust desk has, and what
+became of each React feature there, is in the
+[desk README](../apps/desk/README.md) and the `docs/desk-*.md` pages.
+
 `v0.0.1` is pre-release software and is not production ready. The native adapter code for six
 adapters (Dhan, Upstox, Kotak Neo, INDmoney, Groww, and Delta Exchange) is present and
 mock-tested. The terminal broker list offers Dhan and Kotak Neo
-(Kotak Neo for Connected (read) / API smoke only. Live placement stays
-disabled. Neo has no sandbox). Upstox adapter code exists but is not offered in the UI.
+and connects both for reading only: Dhan with an access token, Kotak Neo with
+TOTP and MPIN. Live placement stays disabled, and Neo has no sandbox. Upstox adapter code exists but is not offered in the UI.
 A saved account for a broker that is not offered keeps its row, without Reconnect, and shows `<Broker> can't be reconnected. Disconnect to remove it.`
 INDmoney is read-verified with a locally
 verified planner, and is not offered in the broker list.
@@ -73,12 +77,13 @@ and earlier real-account read evidence remain historical, not new SDK proof.
 |---|---|---|
 | Connect to any model — cloud providers | ✅ | OpenAI (API key or ChatGPT sign-in)/Anthropic/Grok/OpenRouter via `LLMProvider` + `LLMSection`; other API-key clouds retired, see `docs/desk-studio.md` |
 | Local models - managed Ollama and custom endpoints | ✅ | Ollama runtime is installed on demand with a pinned hash and controlled from Settings; external endpoints remain available through generic providers |
+| AI Centre page (`/ai`) | Retired | The page points to an Unsloth Studio you run yourself. In Practice it still opens the Autonomous Agent panel, to watch and stop a run. Chat is the AI Advisor widget. |
 | AI agent backends | ✅ | `agent_backends` registry + AI Backends widget — Codex (streaming) and Hermes; Claude Code, Cerebras and Antigravity retired, see `docs/desk-studio.md` |
 | Obsidian vault | ✅ | Read-only browser widget + agent vault context |
 | Create strategies | ✅ | StrategyBuilder (legs / payoff / margin / Pine) — Lab "Options Builder" tab; loads templates from the StrategyTemplates widget via explicit strike offsets |
 | Backtest strategies (single + portfolio) | ✅ | Lab Backtest + Portfolio tabs (132 runnable by name; 41 selectable in the Lab picker) |
 | Optimise overnight + reports + suggestions | ✅ | OvernightOptimiser + report store + Lab Optimise section |
-| Pick strategy per market regime | ✅ | `regime_detector` `_REGIME_STRATEGY` → RegimePanel "Suggested Strategy" |
+| Pick strategy per market regime | 🟡 | `regime_detector` `_REGIME_STRATEGY` answers over HTTP (`/ai/regime`). The panel that showed it is no longer mounted. |
 
 ## Manual Trading Terminal
 
@@ -89,12 +94,13 @@ and earlier real-account read evidence remain historical, not new SDK proof.
 | Trading + dashboard widgets (71 registered; see `widgetFactory.tsx` for the count of record) | ✅ | Registered in `widgetFactory`, co-located tests |
 | Operating modes: Practice and Live | ✅ | Connected (read) is a broker status, not a Mode. Example is sample data, not a Mode. The public web demo is Demo (example data). Practice places a simulated order. Widget catalogue count remains 71. The old sample-data URL is not a first-class installed screen. |
 | Professional charts + indicators | ✅ | `widgets/analysis/Chart/` on the lightweight-charts library |
-| Practice mode | ✅ | Practice controls (capital + place simulated order) |
-| Trade journal | Partial | `TradeJournalTool` reads recorded executions; authoritative native fill ingestion is not connected. Submission acknowledgements remain in the audit trail, not the fill journal. |
+| Practice mode | 🟡 | Practice controls (capital + place simulated order). Market orders on stocks and futures fill; MIS positions close at the square-off time when a price is available. LIMIT and stop orders, and so every option order, are refused with HTTP 503 because native tick capture is unavailable. |
+| Overtrading guard | ✅ | On for new Live and Practice entries: cooldown, daily limit per symbol, and a pause after three losing closes (counted from Practice fills only) |
+| Trade journal | Partial | Runs on the Rust journal. `TradeJournalTool` reads recorded executions; authoritative native fill ingestion is not connected. Submission acknowledgements remain in the audit trail, not the fill journal. |
 | Multiple built-in strategies | ✅ | 132 runnable by name (`ALL_STRATEGIES` + `STRATEGY_REGISTRY` + `BUILTIN`); 41 selectable in the Lab picker |
 | Option-analysis tabs (GEX / IV-smile / max-pain / OI-profile) | ✅ | Live option chains use strict exchange, expiry, row, Greek and lot-size provenance through the configured broker path; incomplete or contradictory inputs fail closed to a labelled sample/unavailable state |
-| Analytics widgets (VWAP / multi-timeframe / correlation pairs / correlation matrix) | ✅ | History and analysis reads are scoped to the selected native account and mode; explicit source badges identify Sample/Example fallbacks. Native HTTP reads remain unavailable until cutover activation. |
-| IV-smile-derived widgets (IV skew / Greeks heatmap) | ✅ | IV-smile analysis and shared Black–Scholes transforms use explicit source badges and loading/unavailable states. Native HTTP reads remain unavailable until cutover activation. |
+| Analytics widgets (VWAP / multi-timeframe / correlation pairs / correlation matrix) | ✅ | History and analysis reads are scoped to the selected native account and mode; explicit source badges identify Sample/Example fallbacks. Native HTTP quote and history reads remain unavailable. |
+| IV-smile-derived widgets (IV skew / Greeks heatmap) | ✅ | IV-smile analysis and shared Black–Scholes transforms use explicit source badges and loading/unavailable states. Native HTTP quote reads remain unavailable. |
 | Vol-surface, straddle-PnL analysis | 🟡 | Honest sample only (need multi-expiry / candle source) |
 
 ## Data & Infra
@@ -123,6 +129,7 @@ and earlier real-account read evidence remain historical, not new SDK proof.
 | Item | Status | Notes |
 |---|---|---|
 | Automate pillar (webhooks / schedules / monitors / Telegram) | ✅ | Automation (`/automation`; a bookmark of `/automate` opens it) → run control (generic HMAC-signed custom webhooks, scheduler, kill-switch indicator), backed by the webhooks + automation packages |
+| Scan alerts | 🟡 | Saved scans that run while the exchange is open and send a desktop notification, over HTTP (`/v1/scan-alerts`). The React terminal has no screen for them; the desk lists them, read only. |
 | Native copy trading | Unavailable | Account metadata is retained; mirroring, risk execution and linking remain unavailable pending a native safety design. |
 | Invest & Learn routes | ✅ | Portfolio (`/portfolio`; a bookmark of `/invest` opens it and keeps the hash) and `/learn` (guided learning) |
 

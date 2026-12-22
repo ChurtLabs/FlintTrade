@@ -19,18 +19,24 @@ Bash, no make. Two Windows notes that apply to every command on this page:
 - Windows PowerShell 5.1 has **no `&&` operator**. Put each command on its own
   line, or separate them with `;`.
 - `make` is not installed on Windows. Use the cross-platform runner instead:
-  `python scripts/ft.py <start|stop|restart|status|dev|setup|test|lint|clean|version|help|desktop-test|desktop-build|desktop-package|desktop-dev>`.
-  After an install, the shim makes the same subcommands available as
-  `flinttrade <subcommand>`. `make <target>` is the POSIX alias only.
+  `python scripts/ft.py <start|stop|restart|status|dev|setup|test|test-fast|check|lint|clean|version|help|desktop-test|desktop-build|desktop-package|desktop-dev>`.
+  After a one-line install, the launcher makes the same subcommands available as
+  `flinttrade-web <subcommand>`. `make <target>` is the POSIX alias only.
 
 ## One-line install (recommended, no prerequisites)
+
+> [!WARNING]
+> The one-line installer does not work at the moment. It stops with
+> `The verified Node install carries no Corepack JavaScript`, because the Node
+> release it pins no longer includes Corepack. Until that is fixed,
+> [run from source](install-options.md#run-from-source).
 
 The web-app installer needs nothing pre-installed: no Python, no Node, no git
 and no make. Open a normal (non-Administrator) Windows PowerShell window and
 run:
 
 ```powershell
-irm https://flinttrade.vercel.app/web-install.ps1 | iex
+irm https://flinttrade.churtlabs.workers.dev/web-install.ps1 | iex
 ```
 
 It downloads a pinned, checksum-verified toolchain (`uv`, Python 3.14, Node and
@@ -68,14 +74,14 @@ The plain uninstall removes the application and its launcher integration and
 keeps your workspace and data:
 
 ```powershell
-irm https://flinttrade.vercel.app/uninstall.ps1 | iex
+irm https://flinttrade.churtlabs.workers.dev/uninstall.ps1 | iex
 ```
 
 Add `-Purge` to also delete recognised FlintTrade data (workspace, managed
 source and tools). Purge is irreversible and asks for explicit confirmation:
 
 ```powershell
-& ([scriptblock]::Create((irm https://flinttrade.vercel.app/uninstall.ps1))) -Purge
+& ([scriptblock]::Create((irm https://flinttrade.churtlabs.workers.dev/uninstall.ps1))) -Purge
 ```
 
 If the site is unreachable, fetch the same uninstaller straight from GitHub —
@@ -95,7 +101,7 @@ powershell -ExecutionPolicy Bypass -File scripts\install\flinttrade-uninstall.ps
 
 ## Electron installer status
 
-The public [download surface](https://flinttrade.vercel.app/download)
+The public [download surface](https://flinttrade.churtlabs.workers.dev/download)
 distinguishes the source-built web-app install above from Electron-shell
 installers. It withholds Electron commands and downloads unless one release
 contains the Windows x64 NSIS installer, the universal macOS DMG, both Linux
@@ -104,7 +110,7 @@ AppImages, and `SHA256SUMS.txt`.
 For a release that passes that gate, the one-command install is:
 
 ```powershell
-irm https://flinttrade.vercel.app/install.ps1 | iex
+irm https://flinttrade.churtlabs.workers.dev/install.ps1 | iex
 ```
 
 The script requires the canonical Windows asset and `SHA256SUMS.txt` from the

@@ -4,7 +4,9 @@ Welcome to the FlintTrade documentation. FlintTrade is a beta-stage trading
 workspace with evidence-gated native broker contracts and a local Practice sandbox.
 
 This folder is the single source of truth for everything outside the source
-code itself. If you are reading FlintTrade for the first time, start with the
+code itself. FlintTrade is being rewritten as one native Rust app: these pages
+cover today's Python and React app unless they say otherwise, and
+[RUST.md](RUST.md) covers the rewrite. If you are reading FlintTrade for the first time, start with the
 [User Guide](USER_GUIDE.md) to run it locally as trading software or the
 [Developer Guide](DEVELOPER_GUIDE.md) to extend it. Everything else here is
 reference material you reach for when a specific question arises.
@@ -26,6 +28,9 @@ in the repository notice and source headers.
 | [DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md) | Contributor | Repo layout, dev environment, tests, build, how to add a widget / strategy / broker. |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Contributor | Component diagrams, data flow, mode system, package dependency graph. |
 | [TECH_STACK.md](TECH_STACK.md) | Everyone / Contributor | Dependency purposes, version sources, and the in-app build information. |
+| [RUST.md](RUST.md) | Contributor | The Rust workspace: crates, rules, checks, and what has moved from Python so far. |
+| [Native desk](../apps/desk/README.md) | Contributor | The Rust desk in development: how to run it from source, its widgets and windows. |
+| [desk-settings.md](desk-settings.md), [desk-data.md](desk-data.md), [desk-brokers.md](desk-brokers.md), [desk-journal.md](desk-journal.md), [desk-automation.md](desk-automation.md), [desk-studio.md](desk-studio.md) | Contributor | What each React screen became on the native desk: kept, merged, cut, or left for later. |
 | [API.md](API.md) | Integrator | FlintTrade `/ft-api/v1/*` reference, native broker contracts, auth model. |
 | [WEBHOOKS.md](WEBHOOKS.md) | Integrator | Signed webhook endpoints: URL, signature, body, and responses. |
 | [SYMBOLS.md](SYMBOLS.md) | Integrator / User | Index, equity, futures, and option symbol format. |
@@ -80,10 +85,12 @@ in the repository notice and source headers.
 
 ## Where the source code lives
 
-The repository is a monorepo with 17 package surfaces: 13 Python packages,
+The repository is a monorepo with 18 package surfaces: 13 Python packages,
 2 applications (`packages/apps/terminal` and `packages/apps/desktop`), 1 shared
-TypeScript design-system package, and 1 Rust/PyO3 package
-(`packages/core/ticks`, built from `crates/backtest-py`). The public website lives in its own repository,
+TypeScript design-system package, and 2 Rust/PyO3 packages
+(`packages/core/ticks`, built from `crates/backtest-py`, and
+`packages/core/native`, built from `crates/py`). The Rust crates are under
+`crates/`, and the native desk is under `apps/desk`. The public website lives in its own repository,
 [ChurtLabs/FlintTrade-Website](https://github.com/ChurtLabs/FlintTrade-Website), and publishes these docs. See
 [ARCHITECTURE.md](ARCHITECTURE.md) for the package dependency graph and
 [DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md) for the package-by-package map.

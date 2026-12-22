@@ -11,9 +11,8 @@ diagnostics only.
 
 ## Broker-Mediated Orders
 
-FlintTrade routes order-capable actions through configured broker adapters or the
-broker-compatible bridge. FlintTrade itself does not connect directly to an
-exchange. Every live-mode order path must traverse `gate_order` before reaching a
+FlintTrade routes order-capable actions through configured native broker adapters.
+FlintTrade itself does not connect directly to an exchange. Every live-mode order path must traverse `gate_order` before reaching a
 broker adapter or `BrokerClient.place_order`.
 
 ## Audit Trail
@@ -41,7 +40,8 @@ High order churn can create account, broker, and operational risk.
 
 A kill switch should cancel open orders where supported and prevent new
 order-capable actions. FlintTrade exposes kill-switch controls through the
-Telegram bot (`/kill` command when enabled), Risk Panel, and safety API.
+Telegram bot (`/kill` command when enabled), the Trade workspace, Settings → Risk
+& Safety, and the safety API.
 
 ## Local Risk Controls
 
@@ -52,11 +52,14 @@ adds local checks before routing:
 - Max position size per symbol
 - Max concurrent open orders
 - Per-minute and per-second order limits
+- Overtrading guard, on by default for new Live and Practice entries: 60 seconds
+  between entries on a symbol, a 300-second pause after 3 losses in a row, and 10
+  entries per symbol per IST day. Exits that only reduce a position are not held.
 - Optional manual review gates
 
 ## Operator Checklist
 
-- Run sandbox mode first.
+- Run Practice first.
 - Confirm broker-side account safeguards are configured.
 - Keep all credentials out of Git and out of prompt logs.
 - Verify that every enabled integration still routes through `gate_order`.
@@ -67,5 +70,4 @@ adds local checks before routing:
 
 Never log or store PAN, Aadhaar, bank account details, demat account numbers, or
 broker credentials in FlintTrade's database. Native-adapter broker credentials
-belong in the encrypted gateway vault; broker broker credentials remain inside
-the native broker adapter.
+belong in the encrypted gateway vault.

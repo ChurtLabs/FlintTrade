@@ -204,8 +204,8 @@ def test_apply_script_rejects_a_url_that_is_not_a_bare_origin() -> None:
 def test_rewrite_target_list_covers_every_documented_surface(checker: ModuleType) -> None:
     """The rewrite list must still name the doc, script, terminal and test surfaces.
 
-    The website moved to the FlintTrade-Website repository, which owns its own
-    origin defaults; nothing here may point the rewrite at the old package.
+    The website moved to the FlintTrade-Website repository, which reads its
+    address from here; nothing here may point the rewrite at the old package.
 
     Completeness is enforced dynamically by ``collect_failures``; this pins the
     *shape* so a future edit cannot quietly narrow the list to, say, docs only

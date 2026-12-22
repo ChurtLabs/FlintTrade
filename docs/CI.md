@@ -18,7 +18,7 @@ python scripts/ft.py test-fast packages/integrations/gateway/tests/test_rate_lim
 python scripts/ft.py test packages/services/journal/tests/ --workers 2
 ```
 
-The default Python worker count is at most four and never exceeds the available CPU count. Set `FLINTTRADE_TEST_WORKERS` or pass `--workers`; use `--workers 0` for serial debugging. The runner only adds xdist arguments when the selected interpreter has the plugin. Normal timeout, import-mode and strict-marker safeguards remain enabled. Focused paths retain the repository pytest configuration and workspace isolation unless you explicitly select another configuration. The default `test` command still runs every Python test directory and the Rust ticks suite when Cargo is available; explicit Python paths and display-only commands avoid an unrelated Rust run.
+The default Python worker count is at most four and never exceeds the available CPU count. Set `FLINTTRADE_TEST_WORKERS` or pass `--workers`; use `--workers 0` for serial debugging. The runner only adds xdist arguments when the selected interpreter has the plugin. Normal timeout, import-mode and strict-marker safeguards remain enabled. Focused paths retain the repository pytest configuration and workspace isolation unless you explicitly select another configuration. The default `test` command still runs every Python test directory and the Rust tick engine's suite (`flinttrade-backtest`) when Cargo is available; explicit Python paths and display-only commands avoid an unrelated Rust run.
 
 Pytest subprocesses cap numerical-library threads at one per worker. This avoids nested OpenMP/BLAS pools competing with xdist; application training settings are unchanged. With the same three real LightGBM tests and four pytest workers, the October audit measured 50.65 seconds with default native pools and 1.01 seconds with these limits.
 
@@ -28,7 +28,9 @@ Cross-surface source contracts retain their consumers: `docs/INVENTORY.md` selec
 
 The public website lives in [ChurtLabs/FlintTrade-Website](https://github.com/ChurtLabs/FlintTrade-Website) and runs its own typecheck, tests and build there. It builds from this repository's `main` by default, and its daily scheduled run catches a change here that breaks it.
 
-`check --full` includes the whole pytest tree, Ruff, Rust when installed, terminal lint/full Vitest/typecheck/build, desktop tests/typecheck and the secrets scan. Required tools failing or missing makes the gate fail. App suites run sequentially to avoid competing for memory. Terminal typechecking runs once through its build command. `make full-check` is the POSIX alias for this same exhaustive gate.
+`check --full` includes the whole pytest tree, Ruff, the Rust tick engine's tests when Cargo is installed, terminal lint/full Vitest/typecheck/build, desktop tests/typecheck and the secrets scan. Required tools failing or missing makes the gate fail. App suites run sequentially to avoid competing for memory. Terminal typechecking runs once through its build command. `make full-check` is the POSIX alias for this same exhaustive gate.
+
+Neither gate runs the rest of the Rust checks. For a change under `crates/` or `xtask/`, also run `cargo xtask check` (rustfmt, Clippy, tests, the WebAssembly build and cargo-deny; see [Rust workspace](RUST.md#checks)). The desk in `apps/desk` has its own workspace and is checked from that folder.
 
 Dependency-selected gates also run the offline HTTP cache contract against every installed pnpm copy. Install the frozen workspace with the repository-pinned package manager before checking; lock metadata alone does not prove that a dependency patch was applied.
 
@@ -45,7 +47,8 @@ The Test workflow has no path filter on its pull-request trigger, so every non-d
 | Core API, gateway or execution engine | Python package suites and terminal contracts/tests/build |
 | Terminal or shared design system | Terminal checks, Python contracts/package suites, repository/script invariants and relevant visual checks |
 | Desktop shell | Desktop checks and package verification, Python/bootstrap suites and repository/script invariants |
-| Rust tick engine (`crates/backtest`, `crates/backtest-py`, `packages/core/ticks`) | Rust tests and Python package suites, including binding contracts |
+| Rust compiled into the Python app (`crates/core`, `store`, `automation`, `view`, `backtest`, `py`, `backtest-py`; `packages/core/native`, `packages/core/ticks`) | Rust checks, golden contracts and Python package suites, including binding contracts |
+| Other Rust (`apps/`, `xtask/`, and crates the Python app doesn't load, such as `host`, `brokers`, `feed`, `studio` and `models`) | Rust checks, golden contracts and repository/script invariants |
 | Dependencies, shared configuration, installation scripts or unknown paths | Every selected surface; dependency assurance also runs |
 
 All repository and Python script tests run in `python-invariants` on every non-draft PR. Documentation guards, install/frozen-lockfile rules, catalogue/count pins and workflow-coverage guards remain present even on docs-only changes.
@@ -56,21 +59,25 @@ The Python jobs classify the diff themselves instead of waiting for `changed-sur
 
 The required `python-tests` context runs shard 0 and then waits, through the Actions API, for `python-invariants` and every `python-shards` job in the same run. It succeeds only when its own shard passes and every one of those jobs ends in success. A failed classifier, malformed selection, failure, cancellation, skip, or a job that never appears or finishes within 75 minutes makes it fail. Keeping the summary inside a job that already holds a runner avoids a separate summary job queueing for a new runner after the shards finish.
 
+Rust changes run three jobs. `rust-ticks-tests` tests the tick engine. `rust-workspace` runs rustfmt, Clippy, the workspace tests, cargo-deny and a WebAssembly build of `flinttrade-core` and `flinttrade-view`. `golden-contracts`, which also runs for Python changes, starts a fresh backend behind the Rust host and replays the recorded HTTP exchanges against it. The desk is outside that workspace: `desk.yml` checks it on Linux when `apps/desk` or a shared crate it lists changes.
+
 The existing required terminal, widget, Rust, Electron and secrets check names remain intact. An unrelated surface is skipped at job level. The Python aggregate remains reachable even when the classifier fails. Do not add a PR-level path filter to Test: omitted required contexts can block merging.
 
 The Playwright infrastructure checks and selected browser journeys run at the end of `node-widget-tests-3`, reusing its dependency install instead of queueing for a separate runner. Terminal suites retain one worker per lane and cover every test file exactly once. Analysis, routes and components are spread across the existing widget runners instead of concentrating in one job. TradeIdea runs as an isolated 4 GiB step: the October audit measured its 14 tests at 316 MiB peak memory, so the former OOM exclusion is removed.
 
-Merge queue groups run the surfaces the group's changes select, with the same classifier as pull requests. A change only to Rust code that the Python app doesn't load (the desk, the brokers, the host, the feed, Studio and the models) skips the Python suites; a change to a crate compiled into the Python app (`scripts/check_changes.py`'s `python_loaded_crates`) still runs them. Pushes to main run no Test workflow: the merge queue has already checked the exact code that lands. Dev pushes, weekly Test runs and manual Test dispatches run the exhaustive selected surfaces. Cross-platform Python, target-version canaries and native desktop packages remain in the weekly/manual cross-platform workflow.
+Merge queue groups run the surfaces the group's changes select, with the same classifier as pull requests. A change only to Rust code that the Python app doesn't load (the desk, the brokers, the host, the feed, Studio and the models) skips the Python suites; a change to a crate compiled into the Python app (`scripts/check_changes.py`'s `python_loaded_crates`) still runs them. Pushes to main run no Test workflow: the merge queue has already checked the exact code that lands. Dev pushes, weekly Test runs and manual Test dispatches run the exhaustive selected surfaces. Cross-platform Python, target-version canaries, the Rust extension wheels and native desktop packages remain in the weekly/manual cross-platform workflow.
 
 ## Workflow inventory
 
 | Workflow | Purpose and scheduling |
 |---|---|
 | `test.yml` | Required quality checks; affected non-draft PRs and merge queue groups, exhaustive dev pushes, weekly Sunday 04:00 UTC and manual runs |
-| `supply-chain.yml` | Python, Rust and Node audits on every non-draft PR; scoped dependency PR assurance; exhaustive main/dev pushes, weekly Monday and manual runs; native install/ACL smoke remains weekly/manual |
-| `visual-a11y.yml` | Advisory terminal screenshots and axe checks for relevant non-draft changes; manual baseline regeneration |
-| `nightly-cross-platform.yml` | Weekly/manual macOS, Windows and Linux tests, toolchain-target canaries and native desktop package smoke |
-| `desktop-release.yml` | manual dispatch only; Release Please supplies the immutable release tag and expected commit SHA. Builds the four Electron installers, verifies their packaged contract and publishes them with `SHA256SUMS.txt` only to an empty release target. |
+| `supply-chain.yml` | Python, Rust and Node audits on every non-draft PR; scoped dependency PR assurance; exhaustive merge queue groups, main/dev pushes, weekly Monday and manual runs; native install/ACL smoke remains weekly/manual |
+| `desk.yml` | The native desk: rustfmt, Clippy, tests, cargo-deny on its own lock, a release build and a start-up run on Linux, for PRs and main pushes that touch `apps/desk` or the crates it shares. A manual run also builds and tests it on macOS and Windows |
+| `visual-a11y.yml` | Advisory terminal screenshots and axe checks for relevant non-draft PRs and main/dev pushes; manual baseline regeneration |
+| `nightly-cross-platform.yml` | Weekly/manual macOS, Windows and Linux tests, toolchain-target canaries, native wheels and native desktop package smoke |
+| `native-wheels.yml` | Builds and import-checks the two Rust extensions (`tick_engine`, `flinttrade_native`) as wheels for each desktop platform. Called by `desktop-release.yml` and the weekly cross-platform run, or run by hand; publishes nothing |
+| `desktop-release.yml` | manual dispatch only; Release Please supplies the immutable release tag and expected commit SHA. Builds the four Electron installers with the wheels from `native-wheels.yml` inside, verifies their packaged contract and publishes them with `SHA256SUMS.txt` only to an empty release target. Without a tag it only uploads build artefacts. The macOS app is signed and notarised only when the complete Apple secret sets are present, otherwise it is sealed ad hoc; the workflow has no Windows signing step. |
 | `pr-title.yml` | Checks that each pull request title follows Conventional Commits (`type(scope): summary`); the title becomes the squash-merge subject on main |
 | `release-please.yml` | Conventional-Commit release/version automation on main |
 | `refresh-vuln-snapshot.yml` | Weekly/manual offline vulnerability-snapshot refresh |
@@ -78,15 +85,15 @@ Merge queue groups run the surfaces the group's changes select, with the same cl
 | `site-deploy.yml` | Asks Vercel to rebuild the website (ChurtLabs/FlintTrade-Website) when docs, READMEs, the design system, the terminal or the install scripts change on main; does nothing when the `VERCEL_DEPLOY_HOOK_URL` secret is not set |
 | `key-freshness.yml` | Scheduled upstream signing-key assurance and relevant pin changes; the offline expired/revoked-key guard also runs in Test |
 | `toolchain-freshness.yml` | Scheduled/manual and relevant toolchain-version checks. The managed Ollama pin is advisory: it warns, and does not fail, once it trails the latest stable release by more than two minor versions. |
-| `broker-sdk-freshness.yml` | Scheduled/manual broker SDK drift checks |
+| `broker-sdk-freshness.yml` | Daily/manual broker SDK drift checks |
 
-Supply Chain retains Python/Rust/Node audits, licence/provenance checks, NOTICE and lock drift, frozen/hashed-install enforcement and external-contributor CLA binding. Changes to installation/build support files select assurance even if the lockfiles are unchanged. The Python, Rust and Node audits run on every non-draft PR as well as on protected-branch pushes and scheduled runs, so a new upstream advisory shows up on the next PR.
+Supply Chain retains Python/Rust/Node audits, licence/provenance checks, NOTICE and lock drift, frozen/hashed-install enforcement and external-contributor CLA binding. Changes to installation/build support files select assurance even if the lockfiles are unchanged. The Python, Rust and Node audits run on every non-draft PR as well as in the merge queue, on protected-branch pushes and scheduled runs, so a new upstream advisory shows up on the next PR. cargo-deny is the only Rust advisory check; its rules and dated exceptions are in `supply-chain/cargo-deny-advisories.toml`.
 
 Electron Linux directory verification has one authoritative Test lane: bootstrap-manifest verification, full desktop tests/typecheck, bundling, required native promotion harness, packaging and packaged-security verification. Removing the duplicate Supply Chain packaging lane preserves this union and its weekly/manual coverage.
 
 Visual checks remain advisory while `VISUAL_AXE_GATE` is `0`; they do not prove application state or network behaviour. Manual baseline updates commit only after successful regeneration. Reticle verifies running user flows when application behaviour changes; CI/tooling-only changes do not require an unrelated UI session.
 
-Dependency version PRs remain grouped across the week, with at most two open version PRs per ecosystem. Security updates remain separately enabled. Test and Supply Chain cancel only superseded pull request runs. Pushes to dev queue in one group per ref. Each main run gets its own group, so a later push never replaces a queued main run. Draft PRs skip runnable quality jobs until marked ready for review.
+Dependency version PRs remain grouped across the week, with at most two open version PRs per ecosystem. Security updates remain separately enabled. Test and Supply Chain cancel only superseded pull request runs. Pushes to dev queue in one group per ref. Test does not run on main pushes; each Supply Chain run on main gets its own group, so a later push never replaces a queued one. Draft PRs skip runnable quality jobs until marked ready for review.
 
 ## Verification and review
 
@@ -104,4 +111,4 @@ A shard failure is investigated using the named test and uploaded JUnit evidence
 
 Five time-balanced shards and focused invariant lanes keep the per-push suite inside the hosted job budget. Local timings do not establish GitHub runner timings.
 
-Hosted runners are shared across every open pull request, so most of a run's wall time is spent waiting for a free runner rather than running tests. Pull request runs of Test, Supply Chain, Visual and accessibility, and PR Title cancel when a newer commit arrives on the same branch, which frees runners for the newest code. Pushes to main and dev are never cancelled; they queue so every protected commit keeps a complete result.
+Hosted runners are shared across every open pull request, so most of a run's wall time is spent waiting for a free runner rather than running tests. Pull request runs of Test, Supply Chain, Desk, Visual and accessibility, and PR Title cancel when a newer commit arrives on the same branch, which frees runners for the newest code. Those workflows' pushes to main and dev are never cancelled, so every protected commit keeps a complete result.

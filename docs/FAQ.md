@@ -6,9 +6,11 @@ Answers on install, upgrade, Practice, brokers, static IP, the API and the licen
 
 ### How do I install FlintTrade?
 
-Run one command. It needs no Python, Node, git or make.
+Run it from source. That is the way in that works today: see
+[Run from source](setup/install-options.md#run-from-source).
 
-The macOS, Linux and Windows commands are in
+The one-line installer does not work at the moment, because the Node release it
+pins no longer includes Corepack. The macOS, Linux and Windows commands are in
 [Quickstart](setup/QUICKSTART.md#1-install-flinttrade).
 
 Open http://127.0.0.1:5100 and complete Setup. No `.env` file is required. See
@@ -37,8 +39,9 @@ Practice is a Mode with simulated fills and no real money. Practice fills orders
 locally. Orders never reach a broker. A fresh login opens in Practice.
 Example runs on sample data without a broker.
 
-An order is admitted by the decision model first. Then Practice fills it at the
-live price, or rests it until a live tick matches.
+An order is admitted by the decision model first. Then Practice fills a market
+order at the live price. LIMIT and stop orders are refused today, because they
+need tick capture, which this version does not have.
 See [Exercise the practice order path](API.md#61-exercise-the-practice-order-path).
 
 ### What is Example?
@@ -46,11 +49,18 @@ See [Exercise the practice order path](API.md#61-exercise-the-practice-order-pat
 Example is sample data. It is not a Mode and it never places an order. The Mode
 chip reads **Example** for a sample session. See [Product modes](product-modes.mdx).
 
+### Is there a native app?
+
+Not one you can install. A native Rust desk is being built in
+[`apps/desk`](../apps/desk/README.md) and runs from source only. It has Practice
+and Live, both behind a connected broker, and no Example. There are no phone
+apps yet.
+
 ## Brokers
 
 ### Which brokers are available?
 
-The broker list offers Dhan and Kotak Neo. Live orders can't be sent to the
+The broker list offers Dhan and Kotak Neo, for reading only. Live orders can't be sent to the
 broker. Example runs on sample data without a broker. Practice fills at a
 connected broker's live price during market hours. See
 [First broker connection](USER_GUIDE.md#2-first-broker-connection).

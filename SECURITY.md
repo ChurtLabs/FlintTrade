@@ -40,13 +40,13 @@ If a report gets no response within these windows, open a second Security Adviso
 
 ## Scope
 
-In scope: the FlintTrade codebase. That covers `packages/`, `scripts/`, the workflows under `.github/`, the build configuration (Docker, Makefile, `pyproject.toml`, `flint.toml`) and the documentation under `docs/` and the repo root.
+In scope: the FlintTrade codebase. That covers `packages/`, `crates/`, `apps/`, `scripts/`, the workflows under `.github/`, the build configuration (Docker, Makefile, `pyproject.toml`, `flint.toml`) and the documentation under `docs/` and the repo root.
 
 Explicitly in scope: the Mode system (Practice and Live), authentication (JWT and API key), the order-safety proxy, the strategy executor, and any code that touches broker credentials or order execution.
 
 ## Out of scope
 
-- Vulnerabilities in third-party Python or Node dependencies. Report them upstream; the relevant `pyproject.toml` or `package.json` names the version.
+- Vulnerabilities in third-party Python, Node or Rust dependencies. Report them upstream; the relevant `pyproject.toml`, `package.json` or `Cargo.toml` names the version.
 - Misconfiguration, such as committing `.env` files with live credentials, exposing the backend port to the internet, or running the broker gateway without TLS.
 - Modified forks. Support covers unmodified FlintTrade.
 

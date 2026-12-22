@@ -7,16 +7,21 @@ description: NSE/BSE/MCX/CDS trading hours, pre-market, post-market, holidays, a
 
 ## Equity (NSE / BSE)
 
+For session dates from 7 December 2026, use
+[From 7 December 2026](#from-7-december-2026-nse) below. The table here covers
+3 August to 6 December 2026.
+
 SEBI Closing Auction Session (CAS) has been live from 3 Aug 2026 for
-F&O underlyings. Hours below are as of Aug 2026. Cash is never green "open" (continuous) after 15:15 on CAS
+F&O underlyings. Until 6 December 2026, cash is never green "open" (continuous) after 15:15 on CAS
 names; CAS is not closed. Non-CAS cash still trades continuous to 15:30.
 The September 2026 consultation is not product UI. Closing price is the
 CAS auction, not a VWAP of the last 30 minutes.
 
 | Session | Time (IST) | Notes |
 |---|---|---|
-| Pre-open call auction | 09:00–09:08 | Order entry only, no matching |
-| Pre-open matching | 09:08–09:15 | Price discovery, block matching |
+| Pre-open order entry | 09:00–09:10 | Since 7 September 2026. Can close at random in its last two minutes; market orders until 09:05 |
+| Pre-open matching | 09:10–09:12 | Order matching and trade confirmation |
+| Pre-open buffer | 09:12–09:15 | Move to continuous trading |
 | Continuous | ~09:15–15:15 | Continuous matching on CAS names |
 | CAS | 15:15–15:35 | Closing Auction Session (F&O underlyings) |
 | Matching | ~15:35–15:50 | Auction match; not continuous, not closed |
@@ -32,12 +37,15 @@ closing-price copy.
 
 ## F&O (NSE Futures & Options — NFO segment)
 
+Hours for session dates 3 August to 6 December 2026. From 7 December 2026 the
+close is 15:45, except an expiring index contract, which stops at 15:30.
+
 | Session | Time (IST) |
 |---|---|
 | Continuous | 09:15–15:40 |
 | Expiry auto-square-off | 15:20–15:25 on expiry day |
 
-Equity F&O remains open until 15:40 while cash CAS runs. UI may show a
+Until 6 December 2026, equity F&O stays open until 15:40 while cash CAS runs. UI may show a
 secondary `F&O open · till 15:40` chip after cash continuous ends.
 
 **Weekly expiry:** Tuesday for Nifty 50 (NSE), Thursday for Sensex (BSE)
@@ -57,6 +65,7 @@ transition.
 
 | Session | Time (IST) | Notes |
 |---|---|---|
+| Pre-open | 09:00–09:15 | Unchanged from the table above |
 | Continuous | 09:15–15:30 | Cash continuous, including CAS names |
 | CAS | 15:30–15:40 | Closing auction. Market orders 15:31–15:36, then limit orders only |
 | Matching | 15:40–15:45 | Order matching. Transition to post-close runs to 15:50 |
@@ -109,5 +118,6 @@ IST = ZoneInfo("Asia/Kolkata")
 ## Intraday Cutoffs
 
 - Last entry for intraday (MIS) positions: 15:15 IST
-- MIS auto-square-off by broker: typically 15:15–15:20 IST
+- MIS auto-square-off by broker: varies by broker (Dhan squares off F&O from 15:25)
+- FlintTrade Practice closes open MIS positions at 15:15 IST by default (MCX 23:25)
 - Always close before 15:10 IST to avoid slippage at auto-square-off

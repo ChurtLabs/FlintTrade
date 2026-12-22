@@ -61,6 +61,7 @@ use crate::{
         self, LockDesk, OpenAutomation, OpenEvaluation, OpenJournal, OpenSettings, OpenStudio,
         QuitDesk, ToggleNotices,
     },
+    signals::SignalDesk,
     sound::{self, Cue, SoundOut},
     stats::FrameStats,
     studio::{StudioRunner, chat::Conversation, train::Training},
@@ -149,6 +150,9 @@ pub struct Desk {
     /// Training in Studio, which the Studio window's Train tab drives. It
     /// only makes a model and never places an order.
     pub training: Entity<Training>,
+    /// The adopted signal model the charts and the option chain score
+    /// with, read from the workspace's models folder.
+    pub signals: Entity<SignalDesk>,
     /// Where the sounds are played.
     sound: Box<dyn SoundOut>,
     /// Whether the desk was locked when last looked at, to play the start
@@ -300,6 +304,7 @@ impl Desk {
         let studio = cx.new(|cx| StudioRunner::new(prefs.studio_address(), cx));
         let assistant = cx.new(|cx| Conversation::new(studio.clone(), cx));
         let training = cx.new(|cx| Training::new(studio.clone(), cx));
+        let signals = cx.new(|cx| SignalDesk::new(workspace.as_deref(), cx));
         let notices = cx.new(|_| NoticeLog {
             history,
             board: notices::Board::default(),
@@ -417,6 +422,7 @@ impl Desk {
             studio,
             assistant,
             training,
+            signals,
             tray: None,
             tray_shown: false,
             applied: initial,
@@ -822,6 +828,7 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
     let basket = d.basket.clone();
     let practice = d.practice.clone();
     let assistant = d.assistant.clone();
+    let signals = d.signals.clone();
     let (m, a, st, sv, acc, ln) = (
         d.market.clone(),
         d.appearance.clone(),
@@ -835,12 +842,28 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
         _ => None,
     };
     {
-        let (m, a, st, sv, ln) = (m.clone(), a.clone(), st.clone(), sv.clone(), ln.clone());
+        let (m, a, st, sv, ln, sg) = (
+            m.clone(),
+            a.clone(),
+            st.clone(),
+            sv.clone(),
+            ln.clone(),
+            signals.clone(),
+        );
         register_panel(cx, chart::NAME, move |bcx, _, cx| {
             let saved = saved_of(&bcx.state().info);
             let link = a.read(cx).look.link_colour;
-            let (m, a, st, sv, ln) = (m.clone(), a.clone(), st.clone(), sv.clone(), ln.clone());
-            panel_handle(cx.new(|cx| ChartPanel::new(m, a, ln, sv, st, saved.as_ref(), link, cx)))
+            let (m, a, st, sv, ln, sg) = (
+                m.clone(),
+                a.clone(),
+                st.clone(),
+                sv.clone(),
+                ln.clone(),
+                sg.clone(),
+            );
+            panel_handle(
+                cx.new(|cx| ChartPanel::new(m, a, ln, sv, st, sg, saved.as_ref(), link, cx)),
+            )
         });
     }
     // The scalper, and the order panel it replaced, which a layout saved
@@ -865,6 +888,7 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
         save: sv,
         practice,
         assistant,
+        signals,
     };
     for kind in [
         WidgetKind::OptionChain,

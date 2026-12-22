@@ -1,5 +1,11 @@
 # Upgrade
 
+> [!WARNING]
+> The one-line installer does not work at the moment. It stops with
+> `The verified Node install carries no Corepack JavaScript`, because the Node
+> release it pins no longer includes Corepack. Until that is fixed,
+> [run from source](install-options.md#run-from-source).
+
 Run the one-line install command again. The installer updates the managed source,
 reuses the verified tools, rebuilds FlintTrade and rewrites the launcher.
 

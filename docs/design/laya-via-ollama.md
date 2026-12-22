@@ -1,5 +1,12 @@
 # Laya through the managed Ollama runtime
 
+**Status:** built as an opt-in and off by default. The sidecar is still the
+default decision model. The `ollama` backend exists in `laya_ollama.py`, but its
+allowlist is empty, so choosing it pauses new orders. The gate benchmark has not
+been passed. Unsloth Studio is planned to replace the managed Ollama runtime
+(see [desk-studio.md](../desk-studio.md)). The rest of this note is the design as
+written.
+
 Ollama can serve both advisory chat models and decision models. FlintTrade should use the existing managed Ollama runtime for the Laya decision role, instead of a separate Laya sidecar, once a gate benchmark passes. Until then the sidecar stays the default and keeps working.
 
 ## Contents
@@ -15,7 +22,7 @@ Ollama can serve both advisory chat models and decision models. FlintTrade shoul
 
 The switch is `FLINTTRADE_DECISION_MODEL_BACKEND`. Unset, blank, and `sidecar` use the sidecar. `ollama` uses the route in this note. Any other value is an error: the process logs it once and pauses new orders. It does not fall back to the sidecar. A typo must not keep admitting.
 
-This spike does not change the managed Ollama pin. Current main pins v0.35.0. A `systemone` entry still requires an owned runtime reporting at least v0.35, a reviewed digest, and passing model qualification; the shipped allowlist remains empty.
+This spike did not change the managed Ollama pin, which was v0.35.0 when it was written; the current pin is `_OLLAMA_VERSION` in `ollama_runtime.py`. A `systemone` entry still requires an owned runtime reporting at least v0.35, a reviewed digest, and passing model qualification; the shipped allowlist remains empty.
 
 ## 1. What calls the model, and the seam
 
@@ -150,7 +157,7 @@ One Ollama process serves advisory chat and this gate. A chat turn can occupy th
 
 The runtime is local HTTP. The gate may call only the admitted loopback origin held by `ManagedOllamaAdmission`, with the proxy ignored, the same way the managed runtime already does. A response from any other host is not an admission. Redirects are rejected before another request. A monotonic decision budget includes admission verification and response handling; a result arriving after its deadline is refused. Network reads use the remaining budget. Existing synchronous runtime-proof cleanup may finish after the deadline, but cannot turn that result into an admission.
 
-The managed pin inherited from main is v0.35.0, with pinned archive hashes. This change does not update those hashes or install sizes. Runtime version alone does not qualify a model; no model is added to the allowlist here.
+The managed pin inherited from main when this was written was v0.35.0, with pinned archive hashes. This change does not update those hashes or install sizes. Runtime version alone does not qualify a model; no model is added to the allowlist here.
 
 Open:
 

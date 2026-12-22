@@ -15,9 +15,11 @@ Native adapter code exists for Dhan, Upstox, Kotak Neo, INDmoney, Groww, and Del
 - [9. Infrastructure and deployment](#9-infrastructure-and-deployment)
 - [10. Where to read more](#10-where-to-read-more)
 
-> Reflects `v0.0.1`. 17 package surfaces (13 Python + 2 apps: React
-> terminal and Electron desktop shell + 1 shared TypeScript design-system
-> package + 1 Rust/PyO3 tick engine). The public website lives in its own
+> Reflects `v0.0.1`. 18 package surfaces under `packages/` (13 Python + 2 apps:
+> React terminal and Electron desktop shell + 1 shared TypeScript design-system
+> package + 2 Rust/PyO3 extensions, `tick_engine` and `flinttrade_native`),
+> plus the Rust workspace (`crates/`, `xtask/`) and the native desk
+> (`apps/desk`), which is in development. The public website lives in its own
 > repository, [ChurtLabs/FlintTrade-Website](https://github.com/ChurtLabs/FlintTrade-Website).
 > Run `python scripts/ft.py test` and terminal Vitest locally for the current
 > test counts.
@@ -33,7 +35,11 @@ contracts, see [API.md](API.md). For repo conventions, see
 
 ```mermaid
 flowchart LR
-    terminal[Terminal / Electron renderer] --> backend[FlintTrade backend]
+    terminal[Terminal / Electron renderer] --> host[Rust host, source checkouts]
+    terminal --> backend[FlintTrade backend]
+    desk[Native desk, in development] --> host
+    host --> backend
+    backend --> core[Rust extensions: flinttrade_native, tick_engine]
     backend --> practice[Local Practice sandbox]
     backend --> reads[Exact-account BrokerReadPort]
     backend --> gate[SafetyContext admission]
@@ -43,8 +49,36 @@ flowchart LR
     backend --> storage[Workspace / vault / market storage]
 ```
 
-The native HTTP connection and read surfaces remain frozen. The diagram shows
+Over HTTP, an operator can connect, reconnect and remove Dhan and Kotak Neo
+accounts and read their funds and books. Every other native account write and
+read is refused; see [API.md](API.md#native-broker-connect-and-reads-apiv1native). The diagram shows
 the internal safety boundaries; it does not imply operator availability.
+
+### The Rust side
+
+FlintTrade is moving from Python and React to one native Rust app, crate by
+crate. [RUST.md](RUST.md) describes the crates and
+[apps/desk/README.md](../apps/desk/README.md) the desk. Today:
+
+- **Rust inside the Python backend.** Two required PyO3 extensions carry
+  maths and rules that used to be Python: `flinttrade_native`
+  (`packages/core/native`, from `crates/py`) serves indicators, option maths,
+  order rules, charges, sessions, cron rules, scan conditions, the trade
+  journal and the download watchlist; `tick_engine` (`packages/core/ticks`,
+  from `crates/backtest-py`) is the tick-level backtest engine.
+- **The Rust host.** `ft.py start` runs `flinttrade-host` (`crates/host`) on
+  port 5100 with Flask as its child on a private loopback port. The host
+  serves the terminal build, streams Upstox prices at
+  `/api/v1/prices/stream`, and passes every other request to Flask unchanged.
+  Flask runs directly when `FLINTTRADE_RUST_HOST=0` is set, when
+  `FLINTTRADE_BACKEND_HOST` is not a loopback address, or when no host is
+  built and `cargo` is missing. The desktop shell, Docker and the `systemd`
+  unit also run Flask directly.
+- **The native desk.** `apps/desk` is a native window on NSH, run from source
+  and not released. It has Practice and Live only, both behind a connected
+  broker, and no Example data. Practice orders and Upstox prices go through
+  the engine; Live is locked. The React terminal and the Electron shell stay
+  the current apps until it replaces them.
 
 The Electron shell has machine authority but no trading authority. It owns
 tool acquisition, the managed checkout, source promotion, the source guardian,
@@ -66,6 +100,10 @@ is distinct from Electron-shell installers, and source/runtime updates remain
 separate from shell-installer updates. A release is accepted only when it
 contains all four canonical installers plus `SHA256SUMS.txt`; retired Tauri and
 PyInstaller assets never satisfy this architecture.
+
+The managed Ollama runtime below is part of the Python app and goes away with
+it: the desk connects to an Unsloth Studio the user runs instead
+([desk-studio.md](desk-studio.md)).
 
 When the operator selects managed Ollama, the backend owns an on-demand managed install on a backend-only loopback port. FlintTrade selects an unpredictable free high loopback port, starts
 Ollama there, and accepts the endpoint only after proving process-tree listener
@@ -122,40 +160,58 @@ flowchart TD
     engine --> core
     engine --> data
     engine --> gateway
+    engine --> native
     backtestEngine[backtest] --> engine
     backtestEngine --> tickEngine[ticks]
     backtestEngine --> historical
-    backtestEngine --> indicators
+    backtestEngine --> screener
+    backtestEngine --> native
 
-    screener --> data
-    screener --> historical
+    screener --> core
     screener --> indicators
+    screener --> native
 
     ai --> core
-    ai --> data
+    ai --> screener
+    ai --> native
     journal --> data
     journal --> core
+    journal --> native
 
     webhooks --> core
-    webhooks --> engine
+    webhooks --> automation
 
     automation --> core
-    automation --> engine
+    automation --> ai
+    automation --> screener
+    automation --> native
 
+    ditto --> core
     ditto --> engine
     ditto --> gateway
+    ditto --> screener
 
     historical --> data
     historical --> core
+    historical --> native
 
     data --> core
-    indicators --> core
+    data --> native
+    core --> native
     gateway --> core
+    gateway --> engine
+    gateway --> native
+
+    native --> rustCore[crates/core, store, automation]
+    tickEngine --> rustBacktest[crates/backtest]
+    rustBacktest --> rustCore
 ```
 
 Solid arrows point from dependent to dependency. The dashed desktop edges are
 runtime orchestration, not JavaScript or Python package imports. Runtime code lives under
-`packages/{apps,core,integrations,services}`. The terminal consumes the
+`packages/{apps,core,integrations,services}`, and the Rust crates the two
+extensions compile live under `crates/`. `core` also composes the other Python
+packages when it builds the app. The terminal consumes the
 shared design-system package. The public website, in [ChurtLabs/FlintTrade-Website](https://github.com/ChurtLabs/FlintTrade-Website), builds from a
 checkout of this repository: it consumes the design-system package, the
 repository docs and the package READMEs to generate its pages, docs MCP, and
@@ -179,8 +235,9 @@ The app bar lists Terminal (`/terminal`), Testing (`/testing`), Portfolio
 (`/system`). An older address opens the matching application and keeps the
 query string, the hash, and any navigation state. `/home` and `/trade`
 open Terminal. `/invest` opens Portfolio. `/lab` opens Testing. `/automate`
-and `/ai` open Automation; `/ai` opens the AI Centre panel. The page title
-is AI Centre, and the catalogue calls that surface an AI workspace.
+and `/ai` open Automation. The `/ai` page is still titled AI Centre, but the
+old AI Centre panels are retired: it points to Unsloth Studio and, in
+Practice, keeps an **Agent** button for the Autonomous Agent panel.
 `/ditto` opens Brokers. `/admin` opens the system console on System, and
 `/admin/observability` opens operational observability there. `/login`
 opens `/welcome`.
@@ -220,18 +277,21 @@ order stays closed when the expiry cannot be read, or when a supplied
 calendar does not list it. The same derivative close
 applies to BSE. Matching ends at 15:45 and 15:45–15:50 is the transition.
 Non-CAS cash still trades continuous to 15:30. Cash auction order entry
-stops from 15:38, when that entry can already have closed at random.
+stops from 15:38, when that entry can already have closed at random, and
+takes limit orders only from 15:36.
 Equity derivatives are not in the auction. The Muhurat
-session still overrides the ordinary clock. The clock helpers
-(`packages/apps/terminal/src/lib/market.ts` and
-`crates/backtest/src/session.rs`) must not treat a flat NSE
+session still overrides the ordinary clock. The backend's session rules live
+in `crates/core/src/session/`, which `flinttrade_engine.sessions` and the tick
+engine's `crates/backtest/src/session.rs` call. The clock helpers
+(those and the terminal's `packages/apps/terminal/src/lib/market.ts`) must not
+treat a flat NSE
 09:15–15:30 window as "open until 15:30". Closing-price copy is not
 "VWAP last 30 min".
 
 ### Frontend stack
 
-For dependency purposes across the backend, desktop, website, and native tick
-engine, see [Technology Stack and Dependencies](TECH_STACK.md). Its source links
+For dependency purposes across the backend, desktop, website, and Rust crates,
+see [Technology Stack and Dependencies](TECH_STACK.md). Its source links
 identify the exact resolved versions; the table below describes version families.
 
 | Category | Library | Why it's pinned |
@@ -304,8 +364,10 @@ documented, and limited to analysis modules.
 
 FlintTrade's backend is a single Flask application registered as
 `packages/core/core/src/flinttrade_core/app.py`. Source/browser mode defaults to
-port 5100; the Electron source guardian explicitly selects a dynamic loopback
-port instead. Blueprints mount at `/v1/*` *or* `/api/v1/*` (match the
+port 5100, with the [Rust host](#the-rust-side) in front of Flask when
+`ft.py start` can run it; the Electron source guardian explicitly selects a
+dynamic loopback port instead. Blueprints mount at `/v1/*` *or* `/api/v1/*`
+(match the
 prefix the frontend uses). The Vite/dev proxy exposes them under
 `/ft-api/…` and WSGI middleware strips that prefix (see §6).
 
@@ -323,7 +385,9 @@ deployment can split that state.
 Every order FlintTrade submits goes through admission when it's placed.
 Every **Live** order placed through FlintTrade is then checked by five
 safety layers inside `packages/services/engine/`. Practice orders skip this
-safety chain. The submit routes are `POST /api/v1/orders/place`,
+safety chain. New entries in both modes also pass the
+[overtrading guard](ORDER_SAFETY.md#overtrading-guard); exits never do. The
+submit routes are `POST /api/v1/orders/place`,
 `POST /api/v1/orders/<broker>/place` (Live only),
 `POST /api/v1/positions/exit-all` (a server reduce-only proof, then the
 flatten verb), and `POST /api/v1/orders/bracket` when the body has exactly
@@ -346,7 +410,8 @@ Practice place is admitted before the Practice fill path and does not enter
 those Live layers. A named contract must be a positive multiple of its lot
 from the broker instrument master; a missing lot is refused before the fill.
 Practice square-off is place. That book cancels and modifies; it does not
-place. `cancel-all` only cancels. Example data remains `mode_blocked` and does
+place an operator's order. It does close open intraday (MIS) positions itself
+at the configured square-off time on a trading day. `cancel-all` only cancels. Example data remains `mode_blocked` and does
 not enter `Laya.admit`. Other Live write verbs still reach SafetySystem
 without this admission. On Live, a reduce-only close qualifies only when the
 position book and the broker order book are both readable, the order is the
@@ -380,6 +445,11 @@ the earliest of:
 4. **L2 Position limits** — max five simultaneous positions, no single
    position over 60 % of free margin.
 5. **L3 Portfolio risk** — net delta and net vega caps across the book.
+
+After L3 the overtrading guard checks new entries. Beside the Python check, an
+observe-only shadow runs the Rust copy of the five layers on every Live check
+and every Practice place, and records whether the two agree. It never changes a
+decision; `GET /api/v1/safety/shadow` reads its counts.
 
 The decision model admits operator and automate place before SafetySystem (Live) or the
 sandbox (Practice). It does not place an order and does not mint
@@ -454,7 +524,9 @@ Live. Quick unlock `POST /v1/auth/pin` restores the existing session and
 keeps its Mode. `/v1/auth/mode` accepts only `{ "mode": "practice" }`. Any
 other value returns HTTP 400 with `Only a downgrade to practice is allowed
 here. Switch to Live via POST /v1/auth/live with PIN verification.` and
-leaves the current session in place. That call does not latch the kill
+leaves the current session in place. Both mode routes answer a screen only:
+the REST API key and in-process automation get HTTP 403
+`mode_switch_screen_only` and nothing changes. That call does not latch the kill
 switch. The Mode menu lists Practice and Live. Connected (read) is a broker
 status, not a menu item. The visible chip is taken from the JWT `mode` claim
 when the session token has one: **Example**, **Practice**, **Live**, or
@@ -494,6 +566,11 @@ Order acknowledgements stay on the submission path. Authoritative native fill
 ingestion is not connected. `packages/services/engine/src/flinttrade_engine/reconciliation.py`
 compares native broker snapshots with local observations and leaves positions
 and orders unchanged.
+
+The native desk's live prices take a separate path. The Rust host holds the
+Upstox market data connection, keeps the access token, and streams decoded
+prices to the desk as server-sent events; see
+[Live prices](RUST.md#live-prices-the-broker-feed-runs-in-the-engine).
 
 ---
 
@@ -657,20 +734,17 @@ an install, the shim exposes the same subcommands as `flinttrade <subcommand>`.
 
 ```bash
 python scripts/ft.py setup      # first-time install (deps, workspace)
-python scripts/ft.py start      # start FlintTrade backend
+python scripts/ft.py start      # start FlintTrade (Rust host + backend, or the backend alone)
 python scripts/ft.py stop       # stop FlintTrade backend
 python scripts/ft.py status     # show service and port status
-python scripts/ft.py test       # run all Python tests
+python scripts/ft.py test       # run all Python tests, then the Rust tick engine's if cargo is installed
 python scripts/ft.py test-fast  # stop on first failure
-python scripts/ft.py lint       # ruff + the terminal react-hooks ESLint gate
+python scripts/ft.py lint       # ruff + the terminal ESLint gate
 python scripts/ft.py dev        # start React dev server + FlintTrade backend
 python scripts/ft.py clean      # remove build artefacts
 ```
 
 ### External test dependencies
-
-| Service | Local-dev path | Source | Role |
-|---|---|---|---|
 
 AlgoMirror is intentionally absent — its mirroring patterns are reimplemented
 natively in `packages/services/ditto/` (our own code; the upstream repo is not
@@ -713,5 +787,7 @@ Production deployments use `systemd` units under `infra/systemd/`. See
 - How to contribute — [DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md)
 - Per-version change notes — [releases/](releases/)
 - CI behaviour — [CI.md](CI.md)
+- The Rust workspace and what has moved to it — [RUST.md](RUST.md)
+- The native desk — [apps/desk/README.md](../apps/desk/README.md)
 - Supported brokers / exchanges / platforms — [COMPATIBILITY.md](COMPATIBILITY.md)
 - Order safety notes — [ORDER_SAFETY.md](ORDER_SAFETY.md)

@@ -1,6 +1,9 @@
 //! The candle chart on NSH: candles and volume, the price grid, the time
 //! labels, trend and horizontal lines, the last price and a crosshair; and
-//! the chart widget around one, with its instrument picker.
+//! the chart widget around one, with its instrument picker; and, while
+//! the host has an adopted signal model and the switch is on, the model's
+//! call on each closed candle: a rising mark under a long, a falling one
+//! over a short, a quiet dot under a flat.
 //!
 //! The host keeps each chart's zoom, pan, tool and drawings and works out
 //! what it shows, scaled and worded, as a [`CandleChart`]: the candles in
@@ -14,8 +17,9 @@
 //! Three canvases are stacked so a tick redraws as little as it can:
 //!
 //! - the still canvas: the ground, the grid, the closed candles and their
-//!   volume, and the drawings; drawn again only when the view pans, zooms
-//!   or is resized, when a candle closes, or when the drawings change;
+//!   volume, the model's calls and the drawings; drawn again only when the
+//!   view pans, zooms or is resized, when a candle closes, or when the
+//!   drawings or the calls change;
 //! - the live canvas: the newest candle, the one the live price still
 //!   moves, and the last price's line; drawn again on every tick;
 //! - the pointer's canvas: the crosshair and a trend line being drawn,
@@ -91,6 +95,50 @@ pub struct CandleChart {
     /// What the crosshair reads, where the host last heard the pointer.
     #[serde(default)]
     pub readout: Option<Readout>,
+    /// The adopted model's call on each closed candle in view, while its
+    /// switch is on.
+    #[serde(default)]
+    pub signals: Vec<SignalMark>,
+}
+
+/// The adopted signal model's call on a candle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Call {
+    /// The model expects a rise.
+    Long,
+    /// It expects a fall.
+    Short,
+    /// Neither.
+    Flat,
+}
+
+/// One closed candle's call: drawn under the candle's low for a long or a
+/// flat, over its high for a short.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SignalMark {
+    /// The candle's index.
+    pub at: f64,
+    /// The call.
+    pub call: Call,
+    /// The price the mark is drawn against: the low, or the high for a
+    /// short.
+    pub anchor: f64,
+}
+
+/// The switch that shows the model's calls on the chart.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignalSwitch {
+    /// Its words.
+    pub label: String,
+    /// Whether the calls are shown.
+    pub on: bool,
+    /// Whether it can be turned on: there is a model to score with. Off,
+    /// it is drawn quiet and a press does nothing.
+    pub available: bool,
+    /// A short note after it, such as why it cannot be turned on.
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 /// The tool buttons: which tool is in use and each button's words.
@@ -108,6 +156,9 @@ pub struct Tools {
     pub clear: String,
     /// The words on the button that goes back to the latest candle.
     pub latest: String,
+    /// The model signals' switch, on a chart that offers one.
+    #[serde(default)]
+    pub signals: Option<SignalSwitch>,
 }
 
 /// What a press on the chart does.
@@ -262,6 +313,8 @@ pub enum ChartInput {
     Clear,
     /// Back to the latest candle.
     Latest,
+    /// Turn the model's calls on or off.
+    Signals,
 }
 
 /// The chart widget `widget` holds, for the widget `key`.
@@ -390,11 +443,59 @@ fn tool_row(key: &str, id: usize, t: Tools, overlay: Option<String>) -> AnyEleme
         .child(tool(t.level, Tool::Level))
         .child(plain(t.clear, ChartInput::Clear))
         .child(plain(t.latest, ChartInput::Latest))
+        .children(t.signals.map(|s| signal_switch(key, id, s)))
         .child(view().flex_1())
         .children(overlay.map(|words| {
             text(words)
                 .text_xs()
                 .font_family(numbers)
+                .text_color(move || theme().muted_foreground)
+        }))
+        .into_element()
+}
+
+/// The model signals' switch: outlined, filled while on, quiet and
+/// inert while there is no model; its note after it.
+fn signal_switch(key: &str, id: usize, s: SignalSwitch) -> AnyElement {
+    let (key, on, available) = (key.to_owned(), s.on && s.available, s.available);
+    view()
+        .flex_row()
+        .items_center()
+        .gap_1()
+        .child(
+            button()
+                .test_id("chart-signals")
+                .selected(on)
+                .rounded_md()
+                .px_2()
+                .py_0p5()
+                .border_1()
+                .border_color(move || theme().border)
+                .when(on, |b| b.bg(move || theme().accent))
+                .when(available, |b| b.active(|s| s.bg(move || theme().accent)))
+                .on_press(move || {
+                    if available {
+                        post(
+                            &key,
+                            Action::Chart {
+                                chart: id,
+                                input: ChartInput::Signals,
+                            },
+                        );
+                    }
+                })
+                .child(text(s.label).text_xs().text_color(move || {
+                    if available {
+                        theme().foreground
+                    } else {
+                        theme().muted_foreground
+                    }
+                })),
+        )
+        .children(s.note.map(|note| {
+            text(note)
+                .test_id("chart-signals-note")
+                .text_xs()
                 .text_color(move || theme().muted_foreground)
         }))
         .into_element()
@@ -409,6 +510,7 @@ struct Still {
     grid: Vec<f64>,
     levels: Vec<f64>,
     lines: Vec<[(f64, f64); 2]>,
+    signals: Vec<SignalMark>,
 }
 
 impl Still {
@@ -420,6 +522,7 @@ impl Still {
             grid: c.grid.iter().map(|t| t.at).collect(),
             levels: c.levels.iter().map(|t| t.at).collect(),
             lines: c.lines.clone(),
+            signals: c.signals.clone(),
         }
     }
 }
@@ -609,6 +712,9 @@ fn still_drawing(s: &Still, (width, height): (f32, f32)) -> Painter {
     for bar in &s.bars {
         d = candle(d, &f, bar, s.volume_top);
     }
+    for mark in &s.signals {
+        d = call_mark(d, &f, mark);
+    }
     let ink = chart_ink(CHART_TOKENS.ink, t.foreground);
     for &level in &s.levels {
         d = d.fill_color(ink).fill_rect(0.0, f.y(level), f.w, 1.0);
@@ -650,6 +756,44 @@ fn candle(d: Painter, f: &Frame, bar: &Bar, top: f64) -> Painter {
             (f.y(bar.low) - f.y(bar.high)).max(1.0),
         )
         .fill_rect(x - body_w / 2.0, top_y, body_w, body_h)
+}
+
+/// A call's mark: a rising triangle under a long's candle, a falling one
+/// over a short's, in the rise's and the fall's colours, and a small quiet
+/// dot under a flat's.
+fn call_mark(d: Painter, f: &Frame, mark: &SignalMark) -> Painter {
+    let t = theme();
+    let x = f.x(mark.at);
+    let size = (f.bar_w * 0.8).clamp(4.0, 9.0);
+    let gap = 3.0;
+    let y = f.y(mark.anchor);
+    match mark.call {
+        Call::Long => {
+            let top = y + gap;
+            d.fill_color(chart_ink(UP_TOKEN, t.primary))
+                .begin_path()
+                .move_to(x, top)
+                .line_to(x + size / 2.0, top + size)
+                .line_to(x - size / 2.0, top + size)
+                .close_path()
+                .fill()
+        }
+        Call::Short => {
+            let bottom = y - gap;
+            d.fill_color(chart_ink(DOWN_TOKEN, t.destructive))
+                .begin_path()
+                .move_to(x, bottom)
+                .line_to(x + size / 2.0, bottom - size)
+                .line_to(x - size / 2.0, bottom - size)
+                .close_path()
+                .fill()
+        }
+        Call::Flat => {
+            let dot = (size / 3.0).max(2.0);
+            d.fill_color(chart_ink(CHART_TOKENS.cross, t.muted_foreground))
+                .fill_rect(x - dot / 2.0, y + gap, dot, dot)
+        }
+    }
 }
 
 /// The newest candle and the last price's line.
@@ -948,5 +1092,36 @@ mod tests {
         closed.bars.push(bar(3.0, 101.5));
         closed.live = Some(bar(4.0, 101.5));
         assert_ne!(Still::of(&chart), Still::of(&closed));
+    }
+
+    #[test]
+    fn the_models_calls_are_part_of_the_still_drawing_and_named_in_words() {
+        let chart = CandleChart::default();
+        let mut marked = chart.clone();
+        marked.signals.push(SignalMark {
+            at: 3.0,
+            call: Call::Long,
+            anchor: 99.0,
+        });
+        assert_ne!(Still::of(&chart), Still::of(&marked));
+        assert_eq!(
+            serde_json::to_value(marked.signals[0]).unwrap(),
+            json!({ "at": 3.0, "call": "long", "anchor": 99.0 })
+        );
+        let act = Action::Chart {
+            chart: 0,
+            input: ChartInput::Signals,
+        };
+        assert_eq!(
+            serde_json::to_value(&act).unwrap(),
+            json!({ "action": "chart", "chart": 0, "input": { "input": "signals" } })
+        );
+        // A chart sent before the switch existed still reads.
+        let old: Tools = serde_json::from_value(json!({
+            "tool": "pan", "pan": "Pan", "trend": "Trend line", "level": "Horizontal line",
+            "clear": "Clear drawings", "latest": "Latest"
+        }))
+        .unwrap();
+        assert!(old.signals.is_none());
     }
 }

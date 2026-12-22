@@ -11,8 +11,8 @@
 # Destructive purge is currently refused: a verified protection-preserving
 # maintenance controller is not yet available. --dry-run can still list scope.
 #
-#   curl -fsSL https://flinttrade.vercel.app/uninstall.sh | bash
-#   curl -fsSL https://flinttrade.vercel.app/uninstall.sh | bash -s -- --purge
+#   curl -fsSL https://flinttrade.churtlabs.workers.dev/uninstall.sh | bash
+#   curl -fsSL https://flinttrade.churtlabs.workers.dev/uninstall.sh | bash -s -- --purge
 #
 # The origin above is the last-resort public site. The hosted /uninstall.sh
 # redirect stays valid on a custom domain; this uninstaller does not read

@@ -15,6 +15,9 @@ SMTP on port `587` uses STARTTLS before login. If your provider only supports
 implicit TLS on `465`, add code and tests before relying on it; the current
 mailer does not document that path as supported.
 
+Amazon SES needs the `boto3` package, which FlintTrade does not install. Without
+it, the mailer falls back to SMTP.
+
 ## Domain Hygiene
 
 For production-like recovery email, configure SPF, DKIM, and DMARC on the
