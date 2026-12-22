@@ -117,10 +117,10 @@ _MAKE_IN_WINDOWS_SHELL_ALLOWLIST: tuple[tuple[str, str], ...] = ()
 
 # The canonical contract strings. These are verbatim by design — paraphrasing them is
 # the failure mode this test exists to catch.
-_WEB_INSTALL_POSIX = "curl -fsSL https://flinttrade.vercel.app/web-install.sh | bash"
-_WEB_INSTALL_WINDOWS = "irm https://flinttrade.vercel.app/web-install.ps1 | iex"
-_UNINSTALL_POSIX = "curl -fsSL https://flinttrade.vercel.app/uninstall.sh | bash"
-_UNINSTALL_WINDOWS = "irm https://flinttrade.vercel.app/uninstall.ps1 | iex"
+_WEB_INSTALL_POSIX = "curl -fsSL https://flinttrade.churtlabs.workers.dev/web-install.sh | bash"
+_WEB_INSTALL_WINDOWS = "irm https://flinttrade.churtlabs.workers.dev/web-install.ps1 | iex"
+_UNINSTALL_POSIX = "curl -fsSL https://flinttrade.churtlabs.workers.dev/uninstall.sh | bash"
+_UNINSTALL_WINDOWS = "irm https://flinttrade.churtlabs.workers.dev/uninstall.ps1 | iex"
 
 
 @lru_cache(maxsize=1)

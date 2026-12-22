@@ -4,7 +4,7 @@
 # launch, the shell acquires and builds verified FlintTrade source. The
 # contributor-only -BuildFromSource path packages only the Electron shell.
 #
-#   irm https://flinttrade.vercel.app/install.ps1 | iex
+#   irm https://flinttrade.churtlabs.workers.dev/install.ps1 | iex
 #
 # The origin above is the last-resort public site. The hosted /install.ps1
 # redirect stays valid on a custom domain; this desktop installer does not

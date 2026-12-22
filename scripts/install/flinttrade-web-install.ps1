@@ -7,15 +7,15 @@
 # is delegated to the repository's packaged bootstrap entrypoint so this
 # installer never duplicates the uv/pnpm build behaviour.
 #
-#   irm https://flinttrade.vercel.app/web-install.ps1 | iex
+#   irm https://flinttrade.churtlabs.workers.dev/web-install.ps1 | iex
 #
 # Uninstall:
-#   irm https://flinttrade.vercel.app/uninstall.ps1 | iex
+#   irm https://flinttrade.churtlabs.workers.dev/uninstall.ps1 | iex
 #
 # Public-site origin used in help/uninstall examples:
 #   1. FLINTTRADE_SITE_URL (Hostinger / custom-domain override)
 #   2. The https origin this script was fetched from, when recoverable
-#   3. https://flinttrade.vercel.app
+#   3. https://flinttrade.churtlabs.workers.dev
 #
 # Written for stock Windows PowerShell 5.1: no '&&', no ternary, no '??'.
 
@@ -38,7 +38,7 @@ $RepoUrl = "https://github.com/$RepoSlug.git"
 $ArchiveBaseUrl = "https://codeload.github.com/$RepoSlug/zip"
 $DefaultBranch = "main"
 $BackendUrl = "http://127.0.0.1:5100"
-$CanonicalSiteOrigin = "https://flinttrade.vercel.app"
+$CanonicalSiteOrigin = "https://flinttrade.churtlabs.workers.dev"
 
 function Get-FlintTradeNormalisedSiteOrigin {
     param([string]$Raw)

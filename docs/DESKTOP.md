@@ -20,7 +20,7 @@ application.
 > [!NOTE]
 > **Installer availability:** the current source baseline is `v0.0.1`. Previous
 > Tauri and PyInstaller assets do not satisfy the Electron source-bootstrap contract. The public
-> [download surface](https://flinttrade.vercel.app/download) distinguishes the
+> [download surface](https://flinttrade.churtlabs.workers.dev/download) distinguishes the
 > source-built web-app install from Electron-shell installers.
 > It withholds Electron commands and download buttons unless one release
 > contains the complete asset set (four installers plus `SHA256SUMS.txt`). Use the
@@ -185,19 +185,19 @@ and unexpected child windows are denied.
 
 ## Install after an Electron release is available
 
-The public [download surface](https://flinttrade.vercel.app/download)
+The public [download surface](https://flinttrade.churtlabs.workers.dev/download)
 distinguishes the source-built web-app install from Electron-shell installers.
 It exposes the supported one-command Electron paths only when one release
 contains all four canonical installers plus `SHA256SUMS.txt`:
 
 ```bash
 # macOS or Linux
-curl -fsSL https://flinttrade.vercel.app/install.sh | bash
+curl -fsSL https://flinttrade.churtlabs.workers.dev/install.sh | bash
 ```
 
 ```powershell
 # Windows 10/11
-irm https://flinttrade.vercel.app/install.ps1 | iex
+irm https://flinttrade.churtlabs.workers.dev/install.ps1 | iex
 ```
 
 The scripts enumerate official GitHub releases, require an internally
@@ -339,12 +339,12 @@ named by that installer's receipt:
 
 ```bash
 # macOS or Linux
-curl -fsSL https://flinttrade.vercel.app/uninstall.sh | bash
+curl -fsSL https://flinttrade.churtlabs.workers.dev/uninstall.sh | bash
 ```
 
 ```powershell
 # Windows
-irm https://flinttrade.vercel.app/uninstall.ps1 | iex
+irm https://flinttrade.churtlabs.workers.dev/uninstall.ps1 | iex
 ```
 
 The workspace, Electron profile, managed source and tools, and legacy desktop
@@ -367,19 +367,19 @@ workspace:
 
 ```bash
 # macOS or Linux
-curl -fsSL https://flinttrade.vercel.app/uninstall.sh | bash -s -- --purge
+curl -fsSL https://flinttrade.churtlabs.workers.dev/uninstall.sh | bash -s -- --purge
 ```
 
 ```powershell
 # Windows
-& ([scriptblock]::Create((irm https://flinttrade.vercel.app/uninstall.ps1))) -Purge
+& ([scriptblock]::Create((irm https://flinttrade.churtlabs.workers.dev/uninstall.ps1))) -Purge
 ```
 
 ### If the download site returns an error
 
 The hosted URLs are only a convenience redirect to the scripts in this
-repository. If `https://flinttrade.vercel.app/uninstall.sh` or
-`https://flinttrade.vercel.app/uninstall.ps1` returns an error, fetch the same
+repository. If `https://flinttrade.churtlabs.workers.dev/uninstall.sh` or
+`https://flinttrade.churtlabs.workers.dev/uninstall.ps1` returns an error, fetch the same
 uninstaller straight from GitHub:
 
 ```bash

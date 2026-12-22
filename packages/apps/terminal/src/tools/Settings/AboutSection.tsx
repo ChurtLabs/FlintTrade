@@ -46,7 +46,7 @@ export function AboutSection() {
             <ExternalLink size={10} className="ml-auto text-text-muted flex-none" />
           </a>
           <a
-            href="https://flinttrade.vercel.app/docs/tech-stack"
+            href="https://flinttrade.churtlabs.workers.dev/docs/tech-stack"
             target="_blank"
             rel="noopener noreferrer"
             className="flex items-center gap-2 px-3 py-2 rounded border border-border-default bg-surface-card hover:bg-surface-hover text-xs text-text-secondary hover:text-text-primary transition-colors"

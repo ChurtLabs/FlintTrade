@@ -21,9 +21,9 @@ repeated. Run ``scripts/check-site-url-consistency.py`` afterwards — it names
 every file that still disagrees.
 ``tests/test_site_url_single_source.py`` holds the same invariant in CI.
 
-The website itself lives in the FlintTrade-Website repository. It builds its docs
-from this repository, so its next build picks up the doc edits. Its own origin
-defaults live in that repository and move there.
+The website itself lives in the FlintTrade-Website repository. It reads its docs
+and its own address from this repository, so its next build picks both up. Only
+the forward from the old Vercel address is spelled out there, in vercel.json.
 
 Usage:
     python scripts/apply-site-url.py https://flinttrade.dev
@@ -108,7 +108,7 @@ def main() -> int:
             )
         print(f"\napply-site-url: {old_url} -> {new_url} ({total} replacement(s) across "
               f"{len(_checker.SITE_URL_FILES)} file(s), plus {_checker.SITE_URL_AUTHORITY})")
-        print(f"The website rebuilds its docs from this repository; move its own origin defaults in {WEBSITE_REPOSITORY}.")
+        print(f"The website reads this address on its next build; also update the forward in vercel.json in {WEBSITE_REPOSITORY}.")
 
     result = subprocess.run(
         [sys.executable, str(ROOT / "scripts/check-site-url-consistency.py")], check=False

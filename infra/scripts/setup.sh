@@ -82,7 +82,7 @@ install_hint() {
             ;;
         MINGW*|MSYS*|CYGWIN*)
             echo "  winget install $portable"
-            echo "  (or install FlintTrade directly: irm https://flinttrade.vercel.app/web-install.ps1 | iex)"
+            echo "  (or install FlintTrade directly: irm https://flinttrade.churtlabs.workers.dev/web-install.ps1 | iex)"
             ;;
         *)
             if command -v apt-get >/dev/null 2>&1; then
