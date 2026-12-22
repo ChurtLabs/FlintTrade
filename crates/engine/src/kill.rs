@@ -14,7 +14,14 @@
 //! confirms `RESET WITH OPEN EXPOSURE`, and then runs the kill switch's own
 //! reset checks (running work, incomplete writes, the journal, the
 //! operator's authority over every affected account) before unlatching.
+//!
+//! Both are written to a durable audit ([`KillAudit`]): who, when, why, and
+//! how the emergency writes ended. An activation is never held back by its
+//! audit (the switch latches whatever the record does, and the answer says
+//! whether it was written); a reset is refused, and the switch stays
+//! latched, unless its record is written first.
 
+use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::safety::kill::{
     Authorisation, KillSwitch, ResetInputs, ResetJournal, ResetRefusal, activation_failure,
 };
@@ -62,16 +69,21 @@ pub struct Principal {
     pub token_id: String,
 }
 
-/// The emergency path: the broker router's gated reducing writes on every
-/// account. It never releases the latch.
+/// The emergency path: the gated reducing writes on every account. It never
+/// releases this route's latch.
+///
+/// Each call gets the request it serves, so a runner that hands the writes
+/// to their owner can send the same signed session with them.
 pub trait EmergencyRunner: Send + Sync {
     /// Whether a dispatcher is bound at all.
     fn bound(&self) -> bool;
     /// Cancel every resting order and close every position, as `principal`.
-    fn run(&self, principal: &Principal) -> EmergencyReport;
+    fn run(&self, principal: &Principal, request: &Request) -> EmergencyReport;
     /// Whether `principal` may reset every account the last activation
-    /// touched.
-    fn authorise_reset(&self, principal: &Principal) -> Authorisation;
+    /// touched. A runner whose writes have an owner of their own resets it
+    /// there first and answers [`Authorisation::Granted`] only once that
+    /// reset held.
+    fn authorise_reset(&self, principal: &Principal, request: &Request) -> Authorisation;
 }
 
 /// No dispatcher bound: an activation latches and sends nothing, and a
@@ -84,12 +96,67 @@ impl EmergencyRunner for NoEmergency {
         false
     }
 
-    fn run(&self, _principal: &Principal) -> EmergencyReport {
+    fn run(&self, _principal: &Principal, _request: &Request) -> EmergencyReport {
         EmergencyReport::not_run("dispatcher_unavailable")
     }
 
-    fn authorise_reset(&self, _principal: &Principal) -> Authorisation {
+    fn authorise_reset(&self, _principal: &Principal, _request: &Request) -> Authorisation {
         Authorisation::Unverifiable
+    }
+}
+
+/// What a kill-switch change was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuditAction {
+    /// `POST`: latched.
+    Activated,
+    /// `DELETE`: unlatched.
+    Reset,
+}
+
+impl AuditAction {
+    /// The record's word for it.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Activated => "kill_switch_activated",
+            Self::Reset => "kill_switch_reset",
+        }
+    }
+}
+
+/// One kill-switch change, as the audit keeps it. It names the signed-in
+/// subject, never the token or its id.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AuditEntry {
+    /// Latched or unlatched.
+    pub action: AuditAction,
+    /// When, in IST.
+    pub at: IstDateTime,
+    /// The signed-in subject.
+    pub actor_id: String,
+    /// The reason given (activation) or empty.
+    pub reason: String,
+    /// Whether the emergency writes completed (activation), or whether the
+    /// last ones had (reset); `None` when none ran.
+    pub emergency_complete: Option<bool>,
+    /// A reset confirmed with open exposure.
+    pub override_incomplete: bool,
+}
+
+/// The durable audit of kill-switch changes.
+pub trait KillAudit: Send + Sync {
+    /// Writes `entry` durably; `false` when it could not be.
+    fn record(&self, entry: &AuditEntry) -> bool;
+}
+
+/// No audit bound: nothing can be recorded, so a reset is refused.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoAudit;
+
+impl KillAudit for NoAudit {
+    fn record(&self, _entry: &AuditEntry) -> bool {
+        false
     }
 }
 
@@ -122,13 +189,27 @@ fn text(body: &Map<String, Value>, key: &str) -> String {
     }
 }
 
+/// What the kill-switch routes use besides the state.
+#[derive(Clone, Copy)]
+pub struct KillServices<'a> {
+    /// Verifies the session.
+    pub verifier: &'a dyn TokenVerifier,
+    /// The emergency writes.
+    pub runner: &'a dyn EmergencyRunner,
+    /// The durable audit.
+    pub audit: &'a dyn KillAudit,
+    /// Now, in IST.
+    pub now: IstDateTime,
+}
+
 /// `POST /api/v1/safety/kill-switch`.
-pub fn activate(
-    state: &mut KillState,
-    verifier: &dyn TokenVerifier,
-    runner: &dyn EmergencyRunner,
-    request: &Request,
-) -> Response {
+pub fn activate(state: &mut KillState, services: KillServices<'_>, request: &Request) -> Response {
+    let KillServices {
+        verifier,
+        runner,
+        audit,
+        now,
+    } = services;
     let session = match live_session(
         verifier,
         request,
@@ -170,9 +251,18 @@ pub fn activate(
     state.switch.activate(reason.clone());
     let report = match activation_failure(true, true, runner.bound()) {
         Some(failure) => EmergencyReport::not_run(failure.code()),
-        None => runner.run(&principal),
+        None => runner.run(&principal, request),
     };
     let complete = report.complete;
+    let ran = report.actions.get("failure").is_none();
+    let recorded = audit.record(&AuditEntry {
+        action: AuditAction::Activated,
+        at: now,
+        actor_id: principal.actor_id.clone(),
+        reason: reason.clone(),
+        emergency_complete: ran.then_some(complete),
+        override_incomplete: false,
+    });
     let message = if complete {
         "Kill switch activated and emergency broker actions completed"
     } else {
@@ -194,6 +284,7 @@ pub fn activate(
                 "reason": reason,
                 "is_active": state.switch.is_active(),
                 "emergency_actions": actions,
+                "audit_recorded": recorded,
             },
         }),
     )
@@ -214,12 +305,13 @@ fn incomplete(state: &KillState) -> Response {
 }
 
 /// `DELETE /api/v1/safety/kill-switch`.
-pub fn reset(
-    state: &mut KillState,
-    verifier: &dyn TokenVerifier,
-    runner: &dyn EmergencyRunner,
-    request: &Request,
-) -> Response {
+pub fn reset(state: &mut KillState, services: KillServices<'_>, request: &Request) -> Response {
+    let KillServices {
+        verifier,
+        runner,
+        audit,
+        now,
+    } = services;
     let session = match live_session(
         verifier,
         request,
@@ -248,7 +340,7 @@ pub fn reset(
         require_complete: !override_incomplete,
         last_result_complete: last_complete,
         journal: ResetJournal::NotBound,
-        authorisation: Some(runner.authorise_reset(&principal)),
+        authorisation: Some(runner.authorise_reset(&principal, request)),
     };
     match state.switch.check_reset(&inputs) {
         Ok(_) => {}
@@ -271,6 +363,20 @@ pub fn reset(
                 "The emergency journal could not be read; kill switch remains active",
             );
         }
+    }
+    let recorded = audit.record(&AuditEntry {
+        action: AuditAction::Reset,
+        at: now,
+        actor_id: principal.actor_id,
+        reason: String::new(),
+        emergency_complete: last_complete,
+        override_incomplete,
+    });
+    if !recorded {
+        return Response::error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "The kill-switch reset could not be recorded; kill switch remains active",
+        );
     }
     state.switch.clear();
     let message = "Kill switch reset. Trading may resume";

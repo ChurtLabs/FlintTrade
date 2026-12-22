@@ -301,3 +301,61 @@ fn the_kill_switch_post_latches_layer_5_first_and_delete_resets_it() {
     assert_eq!(reset.message(), "Kill switch reset. Trading may resume");
     assert!(!active());
 }
+
+#[test]
+fn every_kill_switch_change_is_audited_and_a_reset_waits_for_its_record() {
+    use flinttrade_engine::kill::AuditAction;
+
+    let (engine, world) = engine();
+    let active = || engine.with_state(|state| state.kill.switch.is_active());
+    world.with(|w| {
+        w.emergency_complete = Some(true);
+        w.authorise = Some(Authorisation::Granted);
+        w.audit_down = true;
+    });
+
+    // An activation is never held back by its audit.
+    let latched = engine.handle(&post(
+        KILL,
+        Some(&locked_live_token()),
+        &json!({"reason": "flash crash"}),
+    ));
+    assert_eq!(latched.status, StatusCode::OK);
+    assert_eq!(latched.body["data"]["audit_recorded"], false);
+    assert!(active());
+
+    // A reset is: with no record written, the switch stays latched.
+    let reset = || {
+        engine.handle(&request(
+            Method::DELETE,
+            KILL,
+            Some(&live_token()),
+            &[],
+            &json!({}),
+        ))
+    };
+    let refused = reset();
+    assert_eq!(refused.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(active());
+
+    world.with(|w| w.audit_down = false);
+    let again = engine.handle(&post(
+        KILL,
+        Some(&locked_live_token()),
+        &json!({"reason": "flash crash"}),
+    ));
+    assert_eq!(again.body["data"]["audit_recorded"], true);
+    assert_eq!(reset().status, StatusCode::OK);
+    assert!(!active());
+
+    let audits = world.with(|w| w.audits.clone());
+    assert_eq!(audits.len(), 2);
+    assert_eq!(audits[0].action, AuditAction::Activated);
+    assert_eq!(audits[0].actor_id, "owner");
+    assert_eq!(audits[0].reason, "flash crash");
+    assert_eq!(audits[0].emergency_complete, Some(true));
+    assert_eq!(audits[1].action, AuditAction::Reset);
+    assert_eq!(audits[1].emergency_complete, Some(true));
+    assert!(!audits[1].override_incomplete);
+    assert_eq!(audits[1].at, open_market());
+}

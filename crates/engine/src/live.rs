@@ -160,6 +160,9 @@ pub struct OrderBody {
     pub strategy: String,
     /// An exit ticket.
     pub exit_only: bool,
+    /// FlintTrade's id for the contract's live prices (`NFO:50110`), when
+    /// the desk sent it; a resting Practice order watches its ticks by it.
+    pub instrument: Option<String>,
 }
 
 fn bad(message: &str) -> Response {
@@ -285,6 +288,12 @@ impl OrderBody {
                 .map(|text| text.trim().to_owned())
                 .unwrap_or_default(),
             exit_only: body.get("exit_only") == Some(&Value::Bool(true)),
+            instrument: body
+                .get("instrument")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|text| !text.is_empty() && text.len() <= 64)
+                .map(str::to_owned),
         })
     }
 

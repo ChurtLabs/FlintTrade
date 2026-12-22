@@ -1019,10 +1019,14 @@ dependencies = [
 name = "flinttrade-engine"
 version = "0.0.0"
 dependencies = [
+ "base64",
  "flinttrade-core",
+ "hmac",
  "http",
  "rust_decimal",
  "serde_json",
+ "sha2",
+ "tempfile",
  "time",
 ]
 

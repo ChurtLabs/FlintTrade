@@ -193,6 +193,7 @@ pub fn place(state: &mut State, services: &Services, request: &Request) -> Respo
         price: exit_price,
         trigger_price: if stop { exit_price } else { Decimal::ZERO },
         exit_only: false,
+        instrument: None,
         ..entry_order.clone()
     };
     let routing = {
