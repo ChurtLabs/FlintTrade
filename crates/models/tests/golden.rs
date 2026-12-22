@@ -1,7 +1,8 @@
 //! Golden vectors: tract's scores against the Python joblib models'.
 //!
-//! `scripts/record_models_vectors/tabular.py` trains one model of each kind
-//! through FlintTrade's Python code, reloads it with joblib, exports it to
+//! `scripts/record_models_vectors/tabular.py` trains one model of each
+//! exported kind (the CatBoost advisor and the regime forest) through
+//! FlintTrade's Python code, reloads it with joblib, exports it to
 //! ONNX and records feature rows with the joblib model's probabilities.
 //! Each test here loads the ONNX file with its manifest and scores the same
 //! rows.
@@ -90,16 +91,6 @@ fn replay(fixture: &Fixture, kind: ModelKind, labels: &[&str]) -> f64 {
 }
 
 #[test]
-fn signal_lightgbm_matches_joblib() {
-    let worst = replay(
-        &fixture!("signal_lightgbm"),
-        ModelKind::LightGbm,
-        &["SELL", "HOLD", "BUY"],
-    );
-    assert!(worst <= TOLERANCE);
-}
-
-#[test]
 fn advisor_catboost_matches_joblib() {
     let worst = replay(
         &fixture!("advisor_catboost"),
@@ -121,7 +112,7 @@ fn regime_forest_matches_joblib() {
 
 #[test]
 fn named_features_score_in_manifest_order() {
-    let fixture = fixture!("signal_lightgbm");
+    let fixture = fixture!("advisor_catboost");
     let model = TabularModel::load(fixture.manifest, fixture.onnx).expect("model loads");
     let vectors: Vectors = serde_json::from_str(fixture.vectors).expect("vectors parse");
     let row = &vectors.rows[0];

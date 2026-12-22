@@ -50,10 +50,15 @@ prost = "=0.14.6"
 # flinttrade-backtest only: parallel spread batches and its error type.
 rayon = "=1.12.0"
 thiserror = "=2.0.21"
-# flinttrade-models only: ONNX inference for the tabular models (LightGBM,
-# CatBoost, the scikit-learn forest), pure Rust. No default features: the
-# protobuf reader and the ONNX-ML tree operators need none of them.
+# flinttrade-models only: ONNX inference for the tabular models exported from
+# Python (CatBoost, the scikit-learn forest), pure Rust. No default features:
+# the protobuf reader and the ONNX-ML tree operators need none of them.
 tract-onnx = { version = "=0.23.11", default-features = false }
+# flinttrade-models only: Perpetual, the gradient boosting machine that trains
+# and scores the signal model and the strategy selector in Rust (it replaced
+# LightGBM). Apache-2.0, pure Rust; it needs no hyper-parameter search, only a
+# fitting budget.
+perpetual = "=2.7.1"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
