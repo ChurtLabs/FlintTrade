@@ -17,6 +17,8 @@ bytes = "1.12.2"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 flinttrade-core = { workspace = true }
 flinttrade-feed = { workspace = true }
+# The remote-access gateway, off unless --remote-listen is given.
+flinttrade-remote = { path = "../remote" }
 flinttrade-view = { workspace = true }
 getrandom = { version = "0.4.4", features = ["std"] }
 http = "1.6.0"

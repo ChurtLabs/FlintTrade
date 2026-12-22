@@ -164,22 +164,26 @@ pnpm --filter @flinttrade/terminal build
 python scripts/ft.py start
 ```
 
-To reach it from another machine (for example over Tailscale), bind the backend
-to that interface. The Rust host listens on loopback only, so the Python backend
-then serves the port directly. The environment variable is set separately from the command
-because Windows PowerShell has no `VAR=value command` prefix form:
+To reach it from a phone or another machine, turn on remote access: the host's
+gateway listens on this computer's Tailscale address only, pairs each device
+with a one-time code, and refuses every Live write from a remote device. See
+[Remote access](../REMOTE.md). The environment variable is set separately from
+the command because Windows PowerShell has no `VAR=value command` prefix form:
 
 ```bash
 # macOS / Linux
-export FLINTTRADE_BACKEND_HOST=<tailnet-ip>
+export FLINTTRADE_REMOTE_LISTEN=<tailnet-ip>:5110
 python scripts/ft.py start
 ```
 
 ```powershell
 # Windows 10/11
-$env:FLINTTRADE_BACKEND_HOST = "<tailnet-ip>"
+$env:FLINTTRADE_REMOTE_LISTEN = "<tailnet-ip>:5110"
 python scripts/ft.py start
 ```
+
+Binding the backend itself to the tailnet address (`FLINTTRADE_BACKEND_HOST`)
+still works, but has no pairing and no Live refusal; use the gateway instead.
 
 ## 6. Start Building
 

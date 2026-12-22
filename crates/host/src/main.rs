@@ -20,6 +20,7 @@ use flinttrade_host::prices::source::UpstoxConnector;
 use flinttrade_host::prices::{PriceService, ServiceConfig};
 use flinttrade_host::terminal::Terminal;
 use flinttrade_host::{Host, bind_loopback};
+use flinttrade_remote::{Gateway, GatewayConfig, PeerRule, RemoteAccess, RemoteDir};
 use tokio::sync::watch;
 
 /// Serve the React terminal on port 5100 and pass the rest to Flask.
@@ -38,6 +39,16 @@ struct Args {
     /// Seconds the backend gets to stop before it is ended.
     #[arg(long, default_value_t = 30)]
     stop_grace: u64,
+    /// Turn remote access on at this Tailscale address (repeat or separate
+    /// with commas). Off when not given: nothing listens for other devices.
+    #[arg(long, env = "FLINTTRADE_REMOTE_LISTEN", value_delimiter = ',')]
+    remote_listen: Vec<SocketAddr>,
+    /// A name this computer has on the tailnet (MagicDNS) that devices may use.
+    #[arg(long, env = "FLINTTRADE_REMOTE_NAME", value_delimiter = ',')]
+    remote_name: Vec<String>,
+    /// The remote-access folder; the workspace's `remote` folder by default.
+    #[arg(long, env = "FLINTTRADE_REMOTE_DIR")]
+    remote_dir: Option<PathBuf>,
     /// The backend command, after `--`.
     #[arg(last = true, required = true)]
     command: Vec<String>,
@@ -65,7 +76,16 @@ fn main() -> ExitCode {
 }
 
 async fn run(args: Args) -> Result<u8> {
+    // Checked before anything starts: a refused address stops the host.
+    let remote = RemoteAccess::from_addresses(&args.remote_listen)
+        .map_err(|(addr, why)| anyhow::anyhow!("remote access at {addr}: {why}"))?;
+    let remote_dir = match (&remote, args.remote_dir.clone()) {
+        (RemoteAccess::Off, _) => None,
+        (_, Some(dir)) => Some(RemoteDir::at(dir)),
+        (_, None) => Some(RemoteDir::of_workspace()?),
+    };
     let listener = bind_loopback(args.listen).await?;
+    let host_addr = listener.local_addr()?;
     let public_port = listener.local_addr()?.port();
     let terminal = args.dist.as_deref().and_then(Terminal::open);
     let secret = LinkSecret::generate()?;
@@ -95,7 +115,27 @@ async fn run(args: Args) -> Result<u8> {
         ServiceConfig::default(),
     );
     let host = Host::new(terminal, backend.addr()).with_prices(prices);
-    let server = tokio::spawn(host.serve(listener, receiver));
+    let server = tokio::spawn(host.serve(listener, receiver.clone()));
+    let mut gateways = Vec::new();
+    if let Some(dir) = remote_dir {
+        let listeners = flinttrade_remote::gateway::bind(&remote).await?;
+        let gateway = Gateway::new(
+            GatewayConfig {
+                upstream: host_addr,
+                dir,
+                names: args.remote_name.clone(),
+                peers: PeerRule::Tailscale,
+            },
+            remote.addresses(),
+        );
+        for listener in listeners {
+            gateways.push(tokio::spawn(
+                gateway.clone().serve(listener, receiver.clone()),
+            ));
+        }
+        let at: Vec<String> = remote.addresses().iter().map(ToString::to_string).collect();
+        println!("FLINTTRADE_REMOTE_READY listen={}", at.join(","));
+    }
     println!("FLINTTRADE_HOST_READY listen={}", args.listen);
 
     let status = tokio::select! {
@@ -108,6 +148,9 @@ async fn run(args: Args) -> Result<u8> {
     };
     let _ = shutdown.send(true);
     let _ = server.await;
+    for gateway in gateways {
+        let _ = gateway.await;
+    }
     Ok(exit_code(status))
 }
 

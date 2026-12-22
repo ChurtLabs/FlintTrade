@@ -1065,6 +1065,7 @@ dependencies = [
  "clap",
  "flinttrade-core",
  "flinttrade-feed",
+ "flinttrade-remote",
  "flinttrade-view",
  "getrandom 0.4.4",
  "http",
@@ -1106,6 +1107,29 @@ dependencies = [
  "serde",
  "serde_json",
  "time",
+]
+
+[[package]]
+name = "flinttrade-remote"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "base64",
+ "bytes",
+ "clap",
+ "flinttrade-store",
+ "getrandom 0.4.4",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "serde",
+ "serde_json",
+ "sha2",
+ "subtle",
+ "tempfile",
+ "time",
+ "tokio",
 ]
 
 [[package]]
