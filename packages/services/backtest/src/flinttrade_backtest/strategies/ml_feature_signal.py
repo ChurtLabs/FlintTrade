@@ -1,7 +1,9 @@
 """Machine Learning Feature Signal strategy.
 
-Uses LightGBM probability output to generate trade signals.
-Falls back to simple RSI+EMA signal if lightgbm is not installed.
+Uses a fitted classifier's probability of an up move to generate trade
+signals, such as a Perpetual classifier trained in Rust
+(``flinttrade_ai.perpetual_model.PerpetualClassifier``). Without a model it
+falls back to a simple RSI+EMA signal.
 
 Features: returns, volatility, RSI, EMA ratio, volume change.
 """
@@ -19,13 +21,17 @@ from ._mixin import _BacktestStrategyMixin
 
 logger = logging.getLogger("flinttrade.backtest.strategies.ml_feature_signal")
 
-try:
-    import lightgbm as lgb  # type: ignore[import]  # noqa: F401
-    _LGBM_AVAILABLE = True
-except (ImportError, OSError):
-    lgb = None  # type: ignore[assignment]
-    _LGBM_AVAILABLE = False
-    logger.info("lightgbm unavailable; ML strategy uses RSI+EMA fallback")
+
+def _up_probability(output: Any) -> float:
+    """The probability of an up move from one row's model output.
+
+    A model may give the probability itself, or one probability a class with
+    the up class last, as a two-label Perpetual classifier does.
+    """
+    try:
+        return float(output)
+    except TypeError:
+        return float(list(output)[-1])
 
 
 def _make_features(
@@ -53,11 +59,10 @@ def _make_features(
 
 
 class MLFeatureSignal(BaseStrategy, _BacktestStrategyMixin):
-    """LightGBM probability → trade signal.
+    """Model probability → trade signal.
 
-    If lightgbm is available, uses a pre-fitted model (set via set_model()).
-    Without a model, trains online with a simple majority-vote heuristic.
-    Fallback: RSI + EMA crossover signal.
+    Uses a pre-fitted model (set via set_model()), such as a two-label
+    Perpetual classifier. Without a model: RSI + EMA crossover signal.
 
     Args:
         warmup: Bars before first signal (default 50).
@@ -87,10 +92,12 @@ class MLFeatureSignal(BaseStrategy, _BacktestStrategyMixin):
 
 
     def set_model(self, model: Any) -> None:
-        """Inject a fitted LightGBM Booster or sklearn-compatible model.
+        """Inject a fitted model, such as a two-label Perpetual classifier.
 
         Args:
-            model: Fitted model with predict_proba() or predict() method.
+            model: Fitted model whose predict() gives, for each row, the
+                probability of an up move or one probability a class with
+                the up class last.
         """
         self._model = model
 
@@ -108,17 +115,17 @@ class MLFeatureSignal(BaseStrategy, _BacktestStrategyMixin):
         if not feats:
             return
 
-        # LightGBM path
-        if _LGBM_AVAILABLE and self._model is not None:
+        # Model path
+        if self._model is not None:
             try:
-                prob = float(self._model.predict([feats])[0])
+                prob = _up_probability(self._model.predict([feats])[0])
                 if prob >= self.prob_threshold and self._position <= 0:
                     self._buy()
                 elif prob <= (1 - self.prob_threshold) and self._position >= 0:
                     self._sell()
                 return
             except Exception as exc:
-                logger.warning("LightGBM predict failed: %s", exc)
+                logger.warning("Model predict failed: %s", exc)
 
         # Fallback: RSI + EMA crossover
         rsi_vals = rsi(self._closes, 14)

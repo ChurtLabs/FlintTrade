@@ -22,6 +22,7 @@ mod indicators;
 mod indmoney_reads;
 mod journal;
 mod kotakneo_reads;
+mod models;
 mod options;
 mod orders;
 mod safety;
@@ -443,6 +444,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     delta_reads::register(module)?;
     indicators::register(module)?;
     journal::register(module)?;
+    models::register(module)?;
     options::register(module)?;
     orders::register(module)?;
     safety::register(module)?;

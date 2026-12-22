@@ -4688,16 +4688,16 @@ pub mod evaluation {
     pub const NO_MODEL_FILES: &str = "The engine found no saved model.";
     /// The ONNX copy and a matching manifest are beside the model.
     pub const FILES_READY: &str = "Ready";
-    /// No ONNX copy is beside the model.
-    pub const MISSING_ONNX: &str = "Missing ONNX copy";
-    /// An ONNX copy but no manifest.
+    /// No model copy (Perpetual or ONNX) is beside the model.
+    pub const MISSING_COPY: &str = "Missing model copy";
+    /// A model copy but no manifest.
     pub const MISSING_MANIFEST: &str = "Missing manifest";
-    /// The manifest does not match the export or the ONNX copy.
+    /// The manifest does not match the export or the model copy.
     pub const MANIFEST_MISMATCH: &str = "Manifest does not match";
-    /// Under [`MISSING_ONNX`] when no manifest is there either.
+    /// Under [`MISSING_COPY`] when no manifest is there either.
     pub const NO_MANIFEST_EITHER: &str = "No manifest is beside it either.";
     /// Under [`MISSING_MANIFEST`].
-    pub const ONNX_WITHOUT_MANIFEST: &str = "The ONNX copy has no manifest beside it.";
+    pub const COPY_WITHOUT_MANIFEST: &str = "The model copy has no manifest beside it.";
     /// A retrained signal bundle.
     pub const BUNDLE: &str = "Retrained signal bundle";
     /// A saved model.
@@ -4711,7 +4711,7 @@ pub mod evaluation {
         match code {
             "schema" => "The manifest is not in the format the engine writes.".to_owned(),
             "name" => "The manifest names a different model.".to_owned(),
-            "kind" => "The manifest gives a model kind the engine does not export.".to_owned(),
+            "kind" => "The manifest gives a model kind the engine does not write.".to_owned(),
             "input" => "The manifest's input does not match the export: its name, type or \
                 features."
                 .to_owned(),
@@ -4725,6 +4725,16 @@ pub mod evaluation {
             "onnx_sha256_mismatch" => {
                 "The ONNX copy changed after the manifest was written.".to_owned()
             }
+            "training" => "The manifest's training record is not one the engine writes: its \
+                Perpetual version, budget or seed."
+                .to_owned(),
+            "model_sha256" => {
+                "The manifest's checksum for the Perpetual copy is not a SHA-256.".to_owned()
+            }
+            "model_missing" => "The Perpetual copy the manifest names is not there.".to_owned(),
+            "model_sha256_mismatch" => {
+                "The Perpetual copy changed after the manifest was written.".to_owned()
+            }
             "not_json" => "The manifest is not JSON.".to_owned(),
             "too_large" => "The manifest is too large to be one the engine wrote, so it was \
                 not read."
@@ -4734,7 +4744,7 @@ pub mod evaluation {
         }
     }
 
-    /// `LightGBM, 4 features, labels SELL, HOLD, BUY`.
+    /// `Perpetual, 18 features, labels SELL, HOLD, BUY`.
     #[must_use]
     pub fn model_shape(
         kind: Option<&str>,
@@ -4744,7 +4754,7 @@ pub mod evaluation {
         let mut parts = Vec::new();
         if let Some(kind) = kind {
             parts.push(match kind {
-                "lightgbm" => "LightGBM".to_owned(),
+                "perpetual" => "Perpetual".to_owned(),
                 "catboost" => "CatBoost".to_owned(),
                 "random_forest" => "Random forest".to_owned(),
                 other => plain(other),

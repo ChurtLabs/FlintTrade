@@ -1,4 +1,10 @@
-"""Optuna-based hyperparameter optimisation for signal models.
+"""Optuna-based tuning of the signal model's fitting budget.
+
+The signal model is a Perpetual classifier trained in Rust (see
+:mod:`flinttrade_ai.perpetual_model`). Perpetual needs no hyper-parameter
+search for accuracy; its one setting, the fitting ``budget``, is tuned here
+against a trading loss (Sharpe, Calmar, drawdown) on the walk-forward
+validation rows.
 
 Adapts freqtrade's hyperopt pattern:
 - Pluggable loss functions (Sharpe, Calmar, MaxDrawdown, Accuracy)
@@ -25,11 +31,16 @@ import math
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from .perpetual_model import MAX_BUDGET, PerpetualClassifier, training_settings
 from .signals import (
     SignalGenerator,
     engineer_features,
     generate_labels,
 )
+
+#: The budgets the tuner tries, from a light fit to a hard one.
+MIN_TUNED_BUDGET = 0.1
+MAX_TUNED_BUDGET = min(2.0, MAX_BUDGET)
 
 logger = logging.getLogger("flinttrade.ai.hyperopt_strategy")
 
@@ -193,7 +204,7 @@ class OptimisationResult:
     """Result of a hyperparameter optimisation run.
 
     Attributes:
-        best_params: Best LightGBM parameters found.
+        best_params: The best Perpetual settings found (its ``budget``).
         best_score: Best loss value achieved (lower is better).
         best_generator: Trained ``SignalGenerator`` with optimal params.
         n_trials: Number of Optuna trials completed.
@@ -215,7 +226,7 @@ class OptimisationResult:
 
 
 class StrategyOptimiser:
-    """Optuna-based hyperparameter optimiser for LightGBM signal models.
+    """Optuna-based tuner of the Perpetual signal model's fitting budget.
 
     Adapts freqtrade's hyperopt architecture:
     - Pluggable loss functions (Sharpe, Calmar, MaxDrawdown, Accuracy)
@@ -310,14 +321,7 @@ class StrategyOptimiser:
 
         def objective(trial: optuna.Trial) -> float:
             params = {
-                "num_leaves": trial.suggest_int("num_leaves", 8, 128),
-                "learning_rate": trial.suggest_float("learning_rate", 0.01, 0.3, log=True),
-                "n_estimators": trial.suggest_int("n_estimators", 50, 500),
-                "min_child_samples": trial.suggest_int("min_child_samples", 5, 50),
-                "subsample": trial.suggest_float("subsample", 0.5, 1.0),
-                "colsample_bytree": trial.suggest_float("colsample_bytree", 0.5, 1.0),
-                "reg_alpha": trial.suggest_float("reg_alpha", 1e-8, 10.0, log=True),
-                "reg_lambda": trial.suggest_float("reg_lambda", 1e-8, 10.0, log=True),
+                "budget": trial.suggest_float("budget", MIN_TUNED_BUDGET, MAX_TUNED_BUDGET),
             }
 
             try:
@@ -364,38 +368,14 @@ class StrategyOptimiser:
         params: dict[str, Any],
         loss_fn: Callable[[list[int], list[int], list[float], int], float],
     ) -> float:
-        """Train a model with given params and compute validation loss."""
-        import lightgbm as lgb
-
-        n_estimators = params.pop("n_estimators", 200)
-        lgb_params = {
-            "objective": "multiclass",
-            "num_class": 3,
-            "metric": "multi_logloss",
-            "verbosity": -1,
-            **params,
-        }
-
-        # LightGBM 4.7 rejects a list of row lists, so hand it 2-D arrays.
-        import numpy as np
-
-        train_data = lgb.Dataset(
-            np.asarray(self._x_train, dtype=np.float64),
-            label=np.asarray(self._y_train, dtype=np.int64),
-            feature_name=self._features.names,
-        )
-        valid_data = lgb.Dataset(
-            np.asarray(self._x_val, dtype=np.float64),
-            label=np.asarray(self._y_val, dtype=np.int64),
-            reference=train_data,
-        )
-
-        model = lgb.train(
-            lgb_params,
-            train_data,
-            num_boost_round=n_estimators,
-            valid_sets=[valid_data],
-            callbacks=[lgb.log_evaluation(period=0)],
+        """Train a model with given settings and compute validation loss."""
+        model = PerpetualClassifier.train(
+            "signal_model",
+            self._features.names,
+            ("SELL", "HOLD", "BUY"),
+            self._x_train,
+            [int(label) for label in self._y_train],
+            **training_settings(params),
         )
 
         # Generate predictions on validation set
@@ -407,16 +387,12 @@ class StrategyOptimiser:
         return loss_fn(val_preds, self._y_val, self._val_closes, self._lookahead)
 
     def _train_final(self, params: dict[str, Any]) -> SignalGenerator:
-        """Train final model on full dataset with best params."""
-        # Re-merge params for SignalGenerator.train
-        lgb_params = {k: v for k, v in params.items() if k != "n_estimators"}
-        lgb_params["n_estimators"] = params.get("n_estimators", 200)
-
+        """Train final model on full dataset with the best settings."""
         gen = SignalGenerator()
         gen.train(
             self._bars,
             lookahead=self._lookahead,
             threshold_pct=self._threshold_pct,
-            **lgb_params,
+            **training_settings(params),
         )
         return gen

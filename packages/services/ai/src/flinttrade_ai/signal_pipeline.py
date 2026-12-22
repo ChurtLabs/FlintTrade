@@ -550,7 +550,7 @@ class LiveSignalPipeline:
                 method = str(info.get("method", "ml_model"))
                 if method.startswith("ml_model"):
                     source = "ml"
-                    indicator = "LightGBM"
+                    indicator = "Perpetual"
                 elif method.startswith("ema_crossover_fallback"):
                     source = "fallback"
                     indicator = "EMA_Cross"

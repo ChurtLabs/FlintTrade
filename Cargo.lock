@@ -1100,6 +1100,7 @@ version = "0.0.0"
 dependencies = [
  "flinttrade-automation",
  "flinttrade-core",
+ "flinttrade-models",
  "flinttrade-store",
  "pyo3",
  "serde",

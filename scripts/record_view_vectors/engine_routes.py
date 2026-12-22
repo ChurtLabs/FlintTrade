@@ -1125,38 +1125,56 @@ _BACKTEST_TRIAL_ID = "7" * 32
 def _model_files(folder: Path) -> None:
     """Saved models as training leaves them, each with a different state.
 
-    The ONNX bytes are stand-ins; each manifest is written as
+    The model copies are stand-in bytes; each manifest is written as
     ``flinttrade_ai.model_export`` writes one, with the SHA-256 of the bytes
-    beside it, or not, as the case needs.
+    beside it, or not, as the case needs: the signal model's Perpetual copy,
+    and an ONNX copy of the stock advisor.
     """
     import hashlib  # noqa: PLC0415
 
-    from flinttrade_ai.model_export import INPUT_NAME, MANIFEST_SCHEMA  # noqa: PLC0415
+    from flinttrade_ai.model_export import INPUT_NAME, MANIFEST_SCHEMA, PERPETUAL_MANIFEST_SCHEMA  # noqa: PLC0415
 
-    def manifest(name: str, onnx: bytes) -> str:
+    def onnx_manifest(name: str, onnx: bytes) -> str:
         return json.dumps({
             "schema": MANIFEST_SCHEMA,
             "name": name,
-            "kind": "lightgbm",
+            "kind": "catboost",
             "onnx_sha256": hashlib.sha256(onnx).hexdigest(),
             "input": {"name": INPUT_NAME, "dtype": "float32", "features": ["rsi", "atr", "volume_ratio", "vwap_gap"]},
             "output": {"probabilities": "probabilities", "labels": ["SELL", "HOLD", "BUY"]},
         })
 
+    def perpetual_manifest(name: str, model: bytes) -> str:
+        return json.dumps({
+            "schema": PERPETUAL_MANIFEST_SCHEMA,
+            "name": name,
+            "kind": "perpetual",
+            "perpetual_version": "2.7.1",
+            "model_sha256": hashlib.sha256(model).hexdigest(),
+            "features": ["rsi", "atr", "volume_ratio", "vwap_gap"],
+            "labels": ["SELL", "HOLD", "BUY"],
+            "training": {"budget": 0.5, "seed": 0},
+        })
+
     onnx = b"stand-in onnx bytes"
+    model = b"stand-in perpetual model text"
     folder.mkdir(parents=True)
-    # Ready: the ONNX copy and a manifest that matches it.
+    # Ready: the signal model's Perpetual copy and a manifest that matches it.
     (folder / "nifty_signal_v3.joblib").write_bytes(b"stand-in joblib")
-    (folder / "nifty_signal_v3.onnx").write_bytes(onnx)
-    (folder / "nifty_signal_v3.manifest.json").write_text(manifest("nifty_signal_v3", onnx), encoding="utf-8")
-    # The ONNX copy changed after the manifest was written.
-    (folder / "banknifty_signal.joblib").write_bytes(b"stand-in joblib")
-    (folder / "banknifty_signal.onnx").write_bytes(b"changed after export")
-    (folder / "banknifty_signal.manifest.json").write_text(manifest("banknifty_signal", onnx), encoding="utf-8")
-    # A manifest with no ONNX copy beside it.
+    (folder / "nifty_signal_v3.perpetual.json").write_bytes(model)
+    (folder / "nifty_signal_v3.manifest.json").write_text(
+        perpetual_manifest("nifty_signal_v3", model), encoding="utf-8"
+    )
+    # The advisor's ONNX copy changed after the manifest was written.
+    (folder / "banknifty_advisor.joblib").write_bytes(b"stand-in joblib")
+    (folder / "banknifty_advisor.onnx").write_bytes(b"changed after export")
+    (folder / "banknifty_advisor.manifest.json").write_text(
+        onnx_manifest("banknifty_advisor", onnx), encoding="utf-8"
+    )
+    # A manifest with no Perpetual copy beside it.
     (folder / "sensex_signal.joblib").write_bytes(b"stand-in joblib")
-    (folder / "sensex_signal.manifest.json").write_text(manifest("sensex_signal", onnx), encoding="utf-8")
-    # Saved before the ONNX export existed: neither file.
+    (folder / "sensex_signal.manifest.json").write_text(perpetual_manifest("sensex_signal", model), encoding="utf-8")
+    # Saved before any copy existed: neither file.
     (folder / "advisor.joblib").write_bytes(b"stand-in joblib")
     # A retrained bundle whose manifest is not JSON.
     bundle = "signal_model_NSE_NIFTY_" + "c" * 64

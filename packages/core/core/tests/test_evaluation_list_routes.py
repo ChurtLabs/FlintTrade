@@ -316,9 +316,17 @@ def test_retraining_history_is_newest_first_with_ist_times(guarded):
 
 
 def _manifest(name, onnx_bytes, **change):
-    value = {"schema": 1, "name": name, "kind": "lightgbm", "onnx_sha256": hashlib.sha256(onnx_bytes).hexdigest(),
+    value = {"schema": 1, "name": name, "kind": "catboost", "onnx_sha256": hashlib.sha256(onnx_bytes).hexdigest(),
              "input": {"name": "features", "dtype": "float32", "features": ["rsi", "atr", "volume_ratio"]},
              "output": {"probabilities": "probabilities", "labels": ["SELL", "HOLD", "BUY"]}}
+    value.update(change)
+    return json.dumps(value)
+
+
+def _perpetual_manifest(stem, model_bytes, **change):
+    value = {"schema": 1, "name": stem, "kind": "perpetual", "perpetual_version": "2.7.1",
+             "model_sha256": hashlib.sha256(model_bytes).hexdigest(), "features": ["rsi", "atr", "volume_ratio"],
+             "labels": ["SELL", "HOLD", "BUY"], "training": {"budget": 0.5, "seed": 0}}
     value.update(change)
     return json.dumps(value)
 
@@ -328,9 +336,10 @@ def test_model_files_report_the_onnx_copy_and_manifest_check(guarded, tmp_path):
     models = tmp_path / "models"
     models.mkdir()
     onnx = b"synthetic-onnx-bytes"
+    perpetual = b"synthetic-perpetual-model"
     (models / "signal_model.joblib").write_bytes(b"synthetic-joblib")
-    (models / "signal_model.onnx").write_bytes(onnx)
-    (models / "signal_model.manifest.json").write_text(_manifest("signal_model", onnx))
+    (models / "signal_model.perpetual.json").write_bytes(perpetual)
+    (models / "signal_model.manifest.json").write_text(_perpetual_manifest("signal_model", perpetual))
     (models / "advisor.joblib").write_bytes(b"synthetic-joblib")
     (models / "advisor.onnx").write_bytes(b"changed-after-export")
     (models / "advisor.manifest.json").write_text(_manifest("advisor", onnx, kind="catboost"))
@@ -357,15 +366,16 @@ def test_model_files_report_the_onnx_copy_and_manifest_check(guarded, tmp_path):
                              f"{bundle}.bundle"]
     assert data["total"] == 5
     assert by_name["signal_model.joblib"] == {
-        "name": "signal_model.joblib", "kind": "joblib", "modified_at": "2026-12-15T09:20:00+05:30", "onnx": True,
-        "manifest": True, "manifest_check": "ok", "reason": None, "model_kind": "lightgbm", "feature_count": 3,
-        "labels": ["SELL", "HOLD", "BUY"]}
+        "name": "signal_model.joblib", "kind": "joblib", "modified_at": "2026-12-15T09:20:00+05:30", "onnx": False,
+        "copy": "perpetual", "manifest": True, "manifest_check": "ok", "reason": None, "model_kind": "perpetual",
+        "feature_count": 3, "labels": ["SELL", "HOLD", "BUY"]}
     assert (by_name["advisor.joblib"]["manifest_check"], by_name["advisor.joblib"]["reason"]) == (
         "invalid", "onnx_sha256_mismatch")
+    assert (by_name["advisor.joblib"]["onnx"], by_name["advisor.joblib"]["copy"]) == (True, "onnx")
     assert (by_name[f"{bundle}.bundle"]["kind"], by_name[f"{bundle}.bundle"]["onnx"],
             by_name[f"{bundle}.bundle"]["reason"]) == ("bundle", False, "not_json")
     assert by_name["lonely.joblib"] | {"modified_at": None} == {
-        "name": "lonely.joblib", "kind": "joblib", "modified_at": None, "onnx": False, "manifest": False,
+        "name": "lonely.joblib", "kind": "joblib", "modified_at": None, "onnx": False, "copy": None, "manifest": False,
         "manifest_check": "missing", "reason": None, "model_kind": None, "feature_count": None, "labels": None}
     assert by_name["renamed.joblib"]["reason"] == "name"
     assert str(tmp_path) not in response.get_data(as_text=True), "no workspace paths leave the engine"
@@ -389,6 +399,55 @@ def test_model_file_manifest_contract(tmp_path, change, reason):
     (tmp_path / "m.manifest.json").write_text(_manifest("m", onnx, **change))
     check = model_file_check(tmp_path / "m.joblib")
     assert (check["manifest_check"], check["reason"]) == ("invalid", reason)
+
+
+@pytest.mark.parametrize(("change", "reason"), [
+    ({"schema": 2}, "schema"),
+    ({"extra": True}, "schema"),
+    ({"name": "other"}, "name"),
+    ({"features": []}, "input"),
+    ({"features": ["a", "a"]}, "input"),
+    ({"labels": ["BUY"]}, "output"),
+    ({"labels": ["BUY", "BUY"]}, "output"),
+    ({"perpetual_version": ""}, "training"),
+    ({"training": {"budget": 0, "seed": 0}}, "training"),
+    ({"training": {"budget": 5.0, "seed": 0}}, "training"),
+    ({"training": {"budget": True, "seed": 0}}, "training"),
+    ({"training": {"budget": 0.5, "seed": -1}}, "training"),
+    ({"training": {"budget": 0.5}}, "training"),
+    ({"model_sha256": "A" * 64}, "model_sha256"),
+    ({"model_sha256": "0" * 64}, "model_sha256_mismatch"),
+])
+def test_perpetual_manifest_contract(tmp_path, change, reason):
+    from flinttrade_core.evaluation_reads import model_file_check
+
+    model = b"synthetic-perpetual-model"
+    (tmp_path / "m.joblib").write_bytes(b"synthetic-joblib")
+    (tmp_path / "m.perpetual.json").write_bytes(model)
+    (tmp_path / "m.manifest.json").write_text(_perpetual_manifest("m", model, **change))
+    check = model_file_check(tmp_path / "m.joblib")
+    assert (check["manifest_check"], check["reason"], check["copy"]) == ("invalid", reason, "perpetual")
+
+
+def test_a_perpetual_manifest_without_its_copy_says_so(tmp_path):
+    from flinttrade_core.evaluation_reads import model_file_check
+
+    (tmp_path / "m.joblib").write_bytes(b"synthetic-joblib")
+    (tmp_path / "m.manifest.json").write_text(_perpetual_manifest("m", b"gone"))
+    check = model_file_check(tmp_path / "m.joblib")
+    assert (check["manifest_check"], check["reason"], check["copy"], check["onnx"]) == (
+        "invalid", "model_missing", None, False)
+
+
+def test_a_lightgbm_onnx_manifest_is_no_longer_accepted(tmp_path):
+    from flinttrade_core.evaluation_reads import model_file_check
+
+    onnx = b"synthetic-onnx-bytes"
+    (tmp_path / "m.joblib").write_bytes(b"synthetic-joblib")
+    (tmp_path / "m.onnx").write_bytes(onnx)
+    (tmp_path / "m.manifest.json").write_text(_manifest("m", onnx, kind="lightgbm"))
+    check = model_file_check(tmp_path / "m.joblib")
+    assert (check["manifest_check"], check["reason"]) == ("invalid", "kind")
 
 
 def test_model_files_with_no_model_folder_is_an_empty_list(guarded):

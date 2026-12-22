@@ -2570,6 +2570,11 @@ pub struct ModelFile {
     pub modified_at: Option<String>,
     /// Whether `<name>.onnx` is beside it.
     pub onnx: bool,
+    /// The model copy beside it: `perpetual` (`<name>.perpetual.json`, the
+    /// signal model's own text), `onnx`, or none. Absent from engines that
+    /// wrote only ONNX copies.
+    #[serde(default)]
+    pub copy: Option<String>,
     /// Whether `<name>.manifest.json` is beside it.
     pub manifest: bool,
     /// `ok`, `missing` or `invalid`.

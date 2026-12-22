@@ -648,16 +648,16 @@ pub fn adoption_row(adoption: &AdoptionSummary) -> Row {
     }
 }
 
-/// Whether a saved model's ONNX copy and manifest are ready.
+/// Whether a saved model's copy (Perpetual or ONNX) and manifest are ready.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FilesState {
-    /// Both are beside it and the manifest matches the ONNX copy.
+    /// Both are beside it and the manifest matches the copy.
     Ready,
-    /// No ONNX copy is beside it.
-    MissingOnnx,
-    /// An ONNX copy, but no manifest.
+    /// No model copy is beside it.
+    MissingCopy,
+    /// A model copy, but no manifest.
     MissingManifest,
-    /// The manifest does not match the export or the ONNX copy.
+    /// The manifest does not match the export or the copy.
     Mismatch,
 }
 
@@ -665,9 +665,10 @@ impl FilesState {
     /// The state of `file`.
     #[must_use]
     pub fn of(file: &ModelFile) -> Self {
-        match (file.manifest_check.as_str(), file.onnx) {
+        let has_copy = file.onnx || file.copy.is_some();
+        match (file.manifest_check.as_str(), has_copy) {
             ("ok", true) => Self::Ready,
-            (_, false) => Self::MissingOnnx,
+            (_, false) => Self::MissingCopy,
             ("missing", true) => Self::MissingManifest,
             _ => Self::Mismatch,
         }
@@ -678,7 +679,7 @@ impl FilesState {
     pub const fn words(self) -> (&'static str, Tone) {
         match self {
             Self::Ready => (w::FILES_READY, Tone::Good),
-            Self::MissingOnnx => (w::MISSING_ONNX, Tone::Warn),
+            Self::MissingCopy => (w::MISSING_COPY, Tone::Warn),
             Self::MissingManifest => (w::MISSING_MANIFEST, Tone::Warn),
             Self::Mismatch => (w::MANIFEST_MISMATCH, Tone::Bad),
         }
@@ -708,12 +709,12 @@ pub fn model_file_row(file: &ModelFile) -> Row {
             file.feature_count,
             file.labels.as_deref(),
         )),
-        FilesState::MissingOnnx => match (file.manifest_check.as_str(), file.reason.as_deref()) {
+        FilesState::MissingCopy => match (file.manifest_check.as_str(), file.reason.as_deref()) {
             ("missing", _) => Some(w::NO_MANIFEST_EITHER.to_owned()),
-            (_, Some("onnx_missing") | None) => None,
+            (_, Some("onnx_missing" | "model_missing") | None) => None,
             (_, Some(code)) => Some(w::manifest_reason(code)),
         },
-        FilesState::MissingManifest => Some(w::ONNX_WITHOUT_MANIFEST.to_owned()),
+        FilesState::MissingManifest => Some(w::COPY_WITHOUT_MANIFEST.to_owned()),
         FilesState::Mismatch => file.reason.as_deref().map(w::manifest_reason),
     };
     details.extend(why.filter(|d| !d.is_empty()));
@@ -926,6 +927,7 @@ mod tests {
             kind: "joblib".to_owned(),
             modified_at: None,
             onnx,
+            copy: onnx.then(|| "onnx".to_owned()),
             manifest,
             manifest_check: check.to_owned(),
             reason: reason.map(str::to_owned),
@@ -937,11 +939,11 @@ mod tests {
         assert_eq!(state(&file(true, true, "ok", None)), FilesState::Ready);
         assert_eq!(
             state(&file(false, false, "missing", None)),
-            FilesState::MissingOnnx
+            FilesState::MissingCopy
         );
         assert_eq!(
             state(&file(false, true, "invalid", Some("onnx_missing"))),
-            FilesState::MissingOnnx
+            FilesState::MissingCopy
         );
         assert_eq!(
             state(&file(true, false, "missing", None)),
@@ -957,7 +959,35 @@ mod tests {
             "a check the desk does not know is never Ready"
         );
         let row = model_file_row(&file(true, false, "missing", None));
-        assert_eq!(row.details, [w::SAVED_MODEL, w::ONNX_WITHOUT_MANIFEST]);
+        assert_eq!(row.details, [w::SAVED_MODEL, w::COPY_WITHOUT_MANIFEST]);
+        // A Perpetual copy is a copy, though no ONNX file is there.
+        let perpetual = ModelFile {
+            copy: Some("perpetual".to_owned()),
+            model_kind: Some("perpetual".to_owned()),
+            feature_count: Some(18),
+            labels: Some(vec!["SELL".to_owned(), "HOLD".to_owned(), "BUY".to_owned()]),
+            ..file(false, true, "ok", None)
+        };
+        assert_eq!(state(&perpetual), FilesState::Ready);
+        assert_eq!(
+            model_file_row(&perpetual).details[1],
+            "Perpetual, 18 features, labels SELL, HOLD, BUY"
+        );
+        let gone = ModelFile {
+            copy: None,
+            ..file(false, true, "invalid", Some("model_missing"))
+        };
+        assert_eq!(state(&gone), FilesState::MissingCopy);
+        assert_eq!(model_file_row(&gone).details, [w::SAVED_MODEL]);
+        let changed = ModelFile {
+            copy: Some("perpetual".to_owned()),
+            ..file(false, true, "invalid", Some("model_sha256_mismatch"))
+        };
+        assert_eq!(state(&changed), FilesState::Mismatch);
+        assert_eq!(
+            model_file_row(&changed).details[1],
+            "The Perpetual copy changed after the manifest was written."
+        );
         let row = model_file_row(&file(true, true, "invalid", Some("brand_new")));
         assert_eq!(
             row.details[1],

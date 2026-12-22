@@ -6,6 +6,8 @@ from __future__ import annotations
 import pytest
 
 from flinttrade_ai.hyperopt_strategy import (
+    MAX_TUNED_BUDGET,
+    MIN_TUNED_BUDGET,
     OptimisationResult,
     StrategyOptimiser,
     _accuracy_loss,
@@ -136,58 +138,36 @@ def _optuna_available() -> bool:
         return False
 
 
-def _lightgbm_available() -> bool:
-    try:
-        import lightgbm  # noqa: F401
-        return True
-    except (ImportError, OSError):
-        return False
-
-
 class TestStrategyOptimiser:
     """Tests for the StrategyOptimiser class."""
 
-    def test_seeded_tpe_preserves_independent_search_after_startup(self, monkeypatch) -> None:
-        """The Optuna 5 upgrade retains the established sequential search."""
-        pytest.importorskip("optuna")
+    def test_seeded_tpe_search_over_the_budget_is_repeatable(self, monkeypatch) -> None:
+        """The tuner keeps Optuna's seeded, independent, sequential TPE search."""
+        optuna = pytest.importorskip("optuna")
         optimiser = StrategyOptimiser(bars=_make_bars(200), lookahead=3)
-        monkeypatch.setattr(
-            optimiser,
-            "_evaluate",
-            lambda params, loss_fn: (params["num_leaves"] - 40) ** 2 + (params["learning_rate"] - 0.1) ** 2,
-        )
+        monkeypatch.setattr(optimiser, "_evaluate", lambda params, loss_fn: (params["budget"] - 0.8) ** 2)
         monkeypatch.setattr(optimiser, "_train_final", lambda params: None)
+        samplers: list[dict] = []
+        real_sampler = optuna.samplers.TPESampler
+
+        def recording_sampler(**kwargs):
+            samplers.append(kwargs)
+            return real_sampler(**kwargs)
+
+        monkeypatch.setattr(optuna.samplers, "TPESampler", recording_sampler)
 
         # Trials 0-9 use random startup sampling. These next two trials were
-        # recorded with Optuna 4.9.0, seed 42 and the same synthetic objective;
-        # checking only the first ten would miss the changed Optuna 5 defaults.
-        expected = [
-            {
-                "num_leaves": 122,
-                "learning_rate": 0.010206070557577017,
-                "n_estimators": 216,
-                "min_child_samples": 5,
-                "subsample": 0.5105579858093708,
-                "colsample_bytree": 0.7627332534279544,
-                "reg_alpha": 4.3444691085504035,
-                "reg_lambda": 0.01620963590242718,
-            },
-            {
-                "num_leaves": 43,
-                "learning_rate": 0.0552655524426594,
-                "n_estimators": 227,
-                "min_child_samples": 16,
-                "subsample": 0.7628614131457857,
-                "colsample_bytree": 0.9902698740804924,
-                "reg_alpha": 9.393382777352836e-05,
-                "reg_lambda": 7.3210985188372955e-06,
-            },
-        ]
+        # recorded with Optuna 5.1.0, seed 42 and the same synthetic objective.
+        expected = [{"budget": 0.8833979967604237}, {"budget": 0.8410350239347842}]
         result = optimiser.optimise(n_trials=12, loss_fn="accuracy")
 
+        assert samplers == [{"seed": 42, "multivariate": False, "constant_liar": False}]
         assert result.n_trials == len(result.all_trials) == 12
         for (actual, _), prior in zip(result.all_trials[10:], expected, strict=True):
             assert actual == pytest.approx(prior)
+        assert all(
+            MIN_TUNED_BUDGET <= params["budget"] <= MAX_TUNED_BUDGET for params, _ in result.all_trials
+        )
         assert result.best_score == min(score for _, score in result.all_trials)
 
     def test_init_insufficient_bars(self) -> None:
@@ -197,8 +177,8 @@ class TestStrategyOptimiser:
         assert optimiser._all_x == [] or len(optimiser._all_x) == 0
 
     @pytest.mark.skipif(
-        not (_optuna_available() and _lightgbm_available()),
-        reason="optuna and/or lightgbm not installed",
+        not _optuna_available(),
+        reason="optuna not installed",
     )
     def test_optimise_sharpe(self) -> None:
         bars = _make_bars(200)
@@ -206,12 +186,12 @@ class TestStrategyOptimiser:
         result = optimiser.optimise(n_trials=5, loss_fn="sharpe")
         assert isinstance(result, OptimisationResult)
         assert result.n_trials == 5
-        assert result.best_params  # Should have params
+        assert set(result.best_params) == {"budget"}
         assert result.loss_fn_name == "sharpe"
 
     @pytest.mark.skipif(
-        not (_optuna_available() and _lightgbm_available()),
-        reason="optuna and/or lightgbm not installed",
+        not _optuna_available(),
+        reason="optuna not installed",
     )
     def test_optimise_accuracy(self) -> None:
         bars = _make_bars(200)
@@ -220,8 +200,8 @@ class TestStrategyOptimiser:
         assert result.loss_fn_name == "accuracy"
 
     @pytest.mark.skipif(
-        not (_optuna_available() and _lightgbm_available()),
-        reason="optuna and/or lightgbm not installed",
+        not _optuna_available(),
+        reason="optuna not installed",
     )
     def test_optimise_calmar(self) -> None:
         bars = _make_bars(200)
@@ -230,8 +210,8 @@ class TestStrategyOptimiser:
         assert result.loss_fn_name == "calmar"
 
     @pytest.mark.skipif(
-        not (_optuna_available() and _lightgbm_available()),
-        reason="optuna and/or lightgbm not installed",
+        not _optuna_available(),
+        reason="optuna not installed",
     )
     def test_optimise_max_drawdown(self) -> None:
         bars = _make_bars(200)
@@ -246,8 +226,8 @@ class TestStrategyOptimiser:
             optimiser.optimise(n_trials=1, loss_fn="nonexistent")
 
     @pytest.mark.skipif(
-        not (_optuna_available() and _lightgbm_available()),
-        reason="optuna and/or lightgbm not installed",
+        not _optuna_available(),
+        reason="optuna not installed",
     )
     def test_custom_loss_fn(self) -> None:
         bars = _make_bars(200)
@@ -265,8 +245,8 @@ class TestStrategyOptimiser:
         assert result.n_trials == 3
 
     @pytest.mark.skipif(
-        not (_optuna_available() and _lightgbm_available()),
-        reason="optuna and/or lightgbm not installed",
+        not _optuna_available(),
+        reason="optuna not installed",
     )
     def test_best_generator_is_trained(self) -> None:
         bars = _make_bars(200)

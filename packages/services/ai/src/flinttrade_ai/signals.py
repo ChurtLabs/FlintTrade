@@ -1,4 +1,4 @@
-"""ML signal generator using LightGBM.
+"""ML signal generator: a Perpetual classifier trained and scored in Rust.
 
 Features: OHLCV price action, technical indicators (RSI, MACD, Supertrend,
 Bollinger), OI data (PCR, max pain change, OI spurt), IV data (IV percentile,
@@ -19,7 +19,8 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
-from flinttrade_ai.model_export import OnnxExport, export_lightgbm, onnx_paths, remove_onnx_copy
+from flinttrade_ai.model_export import ModelCopy, export_perpetual, onnx_paths, perpetual_path, remove_model_copy
+from flinttrade_ai.perpetual_model import PerpetualClassifier, training_settings
 
 try:
     import numpy as np
@@ -49,7 +50,7 @@ class SignalAction(StrEnum):
 
 @dataclass
 class MLSignal:
-    """A LightGBM classification result with confidence and feature values."""
+    """A signal model's classification result with confidence and feature values."""
 
     action: str = "HOLD"
     confidence: float = 0.0  # 0.0 to 1.0
@@ -495,7 +496,12 @@ def _compute_turbulence_multi(returns: np.ndarray, window: int) -> np.ndarray:
 
 
 class SignalGenerator:
-    """ML-based signal generator using LightGBM.
+    """ML-based signal generator: a Perpetual classifier trained and scored in Rust.
+
+    Training goes through ``flinttrade-models`` (see
+    :mod:`flinttrade_ai.perpetual_model`); the saved joblib file holds the
+    model's JSON text and manifest, and a Perpetual copy of the same text is
+    written beside it for the Rust side.
 
     Usage::
 
@@ -512,11 +518,8 @@ class SignalGenerator:
         self._feature_names: list[str] = []
         self._feature_semantics = "canonical"
         self._probability_labels = _CANONICAL_PROBABILITY_LABELS
-        # Validation rows from the last training run, kept in memory only, so an
-        # export can check its ONNX copy against rows the model was judged on.
-        self._evaluation_rows: list[list[float]] = []
-        #: What the last save did about the ONNX copy (see ``model_export``).
-        self.last_onnx_export: OnnxExport | None = None
+        #: What the last save did about the Perpetual copy (see ``model_export``).
+        self.last_model_copy: ModelCopy | None = None
 
     @property
     def is_trained(self) -> bool:
@@ -532,9 +535,12 @@ class SignalGenerator:
         sell_threshold_pct: float | None = None,
         min_training_rows: int = 30,
         cancel_requested: Callable[[], bool] | None = None,
-        **lgb_params: Any,
+        **settings: Any,
     ) -> dict[str, Any]:
-        """Train a LightGBM classifier on historical bar data.
+        """Train a Perpetual classifier on historical bar data, in Rust.
+
+        ``settings`` are Perpetual's: ``budget`` (default 0.5), ``seed``,
+        ``iteration_limit`` and ``timeout_seconds``; any other is refused.
 
         Returns dict with train_accuracy, test_accuracy, feature_importances.
         """
@@ -547,11 +553,7 @@ class SignalGenerator:
             raise ValueError("min_training_rows must be at least 30")
         if len(bars) < min_training_rows:
             raise ValueError(f"Historical data has {len(bars)} rows; need at least {min_training_rows}")
-
-        try:
-            import lightgbm as lgb
-        except (ImportError, OSError):
-            raise ImportError("lightgbm required — pip install lightgbm")
+        settings = training_settings(settings)
 
         features = engineer_features(bars)
         check_cancelled()
@@ -582,45 +584,26 @@ class SignalGenerator:
             test_ratio=test_ratio,
             lookahead=lookahead,
         )
-        # LightGBM 4.7 rejects a list of row lists, so hand it 2-D arrays.
-        import numpy as np
+        X_train = [[float(value) for value in row] for row in X[:training_end]]
+        X_test = [[float(value) for value in row] for row in X[validation_start:]]
+        y_train = [int(label) for label in y[:training_end]]
+        y_test = [int(label) for label in y[validation_start:]]
 
-        X_train = np.asarray(X[:training_end], dtype=np.float64)
-        X_test = np.asarray(X[validation_start:], dtype=np.float64)
-        y_train = np.asarray(y[:training_end], dtype=np.int64)
-        y_test = np.asarray(y[validation_start:], dtype=np.int64)
-
-        params = {
-            "objective": "multiclass",
-            "num_class": 3,
-            "metric": "multi_logloss",
-            "verbosity": -1,
-            "num_leaves": 31,
-            "learning_rate": 0.05,
-            "n_estimators": 200,
-            **lgb_params,
-        }
-
-        train_data = lgb.Dataset(X_train, label=y_train, feature_name=self._feature_names)
-        valid_data = lgb.Dataset(X_test, label=y_test, reference=train_data)
-
-        def cancel_callback(_environment: Any) -> None:
-            check_cancelled()
-
-        callbacks = [lgb.log_evaluation(period=0)]
-        if cancel_requested is not None:
-            callbacks.append(cancel_callback)
-        model = lgb.train(
-            params,
-            train_data,
-            valid_sets=[valid_data],
-            callbacks=callbacks,
+        # Perpetual fits in Rust without the GIL; the validation rows are never
+        # trained on, only scored below.
+        check_cancelled()
+        model = PerpetualClassifier.train(
+            "signal_model",
+            self._feature_names,
+            _CANONICAL_PROBABILITY_LABELS,
+            X_train,
+            y_train,
+            **settings,
         )
         check_cancelled()
         self._model = model
         self._feature_semantics = "canonical"
         self._probability_labels = _CANONICAL_PROBABILITY_LABELS
-        self._evaluation_rows = [list(row) for row in X_test[-64:]]
 
         # Evaluate
         train_preds = [max(range(3), key=lambda c: row[c]) for row in self._model.predict(X_train)]
@@ -697,12 +680,12 @@ class SignalGenerator:
             error = str(exc).strip() or type(exc).__name__
             return self._error_signal(error, symbol=symbol)
 
-    def save(self, path: str, *, export_onnx: bool = True) -> None:
+    def save(self, path: str, *, export_copy: bool = True) -> None:
         """Save trained model to disk with a SHA-256 integrity sidecar.
 
-        With ``export_onnx`` (the default) an ONNX copy and its manifest are
-        written beside the joblib file for the Rust scorer; see
-        :meth:`export_onnx`. Pass ``False`` for a temporary file that is
+        With ``export_copy`` (the default) a Perpetual copy and its manifest
+        are written beside the joblib file for the Rust side; see
+        :meth:`export_model_copy`. Pass ``False`` for a temporary file that is
         renamed or packed afterwards, and export at the final path instead.
         """
         if not self.is_trained:
@@ -724,46 +707,36 @@ class SignalGenerator:
         )
         self._checksum_path(model_path).write_text(self._compute_sha256(model_path), encoding="ascii")
         logger.info("Signal model saved to %s", path)
-        if export_onnx:
-            self.export_onnx(model_path)
+        if export_copy:
+            self.export_model_copy(model_path)
 
-    def export_onnx(self, path: str | Path) -> OnnxExport:
-        """Write the ONNX copy and manifest beside the model saved at ``path``.
+    def export_model_copy(self, path: str | Path) -> ModelCopy:
+        """Write the Perpetual copy and manifest beside the model saved at ``path``.
 
-        Never raises: a model that cannot be exported (a legacy model, missing
-        export packages, an ONNX copy that would not score like this model)
-        leaves no ONNX copy or manifest at that name, and the returned
-        :class:`OnnxExport`, also kept as ``last_onnx_export``, says why.
+        Never raises: a model that has no copy (a legacy model, one that is not
+        a Perpetual classifier, a copy that would not load in Rust) leaves no
+        copy or manifest at that name, and the returned :class:`ModelCopy`,
+        also kept as ``last_model_copy``, says why.
         """
         try:
-            result = self._export_onnx(Path(path))
+            result = self._export_model_copy(Path(path))
         except Exception as error:  # noqa: BLE001 - the joblib save already stands
-            remove_onnx_copy(path)
-            onnx_path, manifest_path = onnx_paths(path)
+            remove_model_copy(path)
+            _onnx_path, manifest_path = onnx_paths(path)
             reason = f"{type(error).__name__}: {error}"
-            logger.warning("No ONNX copy of %s: %s", Path(path).name, reason)
-            result = OnnxExport(False, onnx_path, manifest_path, reason=reason)
-        self.last_onnx_export = result
+            logger.warning("No Perpetual copy of %s: %s", Path(path).name, reason)
+            result = ModelCopy(False, perpetual_path(path), manifest_path, reason=reason)
+        self.last_model_copy = result
         return result
 
-    def _export_onnx(self, path: Path) -> OnnxExport:
-        try:
-            import lightgbm as lgb
-        except ImportError:  # pragma: no cover - lightgbm is a base dependency
-            lgb = None
-        if self._feature_semantics == "legacy" or lgb is None or not isinstance(self._model, lgb.Booster):
-            remove_onnx_copy(path)
-            onnx_path, manifest_path = onnx_paths(path)
-            reason = "only canonical LightGBM signal models have an ONNX copy"
-            logger.info("No ONNX copy of %s: %s", path.name, reason)
-            return OnnxExport(False, onnx_path, manifest_path, reason=reason)
-        return export_lightgbm(
-            self._model,
-            path,
-            features=self._feature_names,
-            labels=self._probability_labels,
-            check_rows=getattr(self, "_evaluation_rows", None) or None,
-        )
+    def _export_model_copy(self, path: Path) -> ModelCopy:
+        if self._feature_semantics == "legacy" or not isinstance(self._model, PerpetualClassifier):
+            remove_model_copy(path)
+            _onnx_path, manifest_path = onnx_paths(path)
+            reason = "only canonical Perpetual signal models have a Perpetual copy"
+            logger.info("No Perpetual copy of %s: %s", path.name, reason)
+            return ModelCopy(False, perpetual_path(path), manifest_path, reason=reason)
+        return export_perpetual(self._model, path)
 
     def load(self, path: str) -> None:
         """Load a trained model after validating its SHA-256 integrity sidecar."""
@@ -802,7 +775,15 @@ class SignalGenerator:
         except ImportError:
             raise ImportError("joblib required — pip install joblib")
 
-        data = joblib.load(source)
+        try:
+            data = joblib.load(source)
+        except ModuleNotFoundError as exc:
+            # A model saved by a trainer FlintTrade no longer ships, such as
+            # LightGBM: it cannot be read, so it must be trained again.
+            raise ValueError(
+                f"{source_name} was saved by {exc.name or 'a package'} that FlintTrade no longer "
+                "uses; train the signal model again"
+            ) from exc
         try:
             model = data["model"]
             feature_names = data["feature_names"]
@@ -825,9 +806,13 @@ class SignalGenerator:
         if tuple(probability_labels) not in {_CANONICAL_PROBABILITY_LABELS, _LEGACY_PROBABILITY_LABELS}:
             raise ValueError("Signal model payload has invalid probability labels")
 
+        if isinstance(model, PerpetualClassifier) and (
+            model.features != feature_names or tuple(model.labels) != tuple(probability_labels)
+        ):
+            raise ValueError("Signal model payload's features or labels do not match its Perpetual manifest")
+
         self._model = model
         self._feature_names = feature_names
-        self._evaluation_rows = []
         self._feature_semantics = feature_semantics
         self._probability_labels = tuple(probability_labels)
 
@@ -850,7 +835,7 @@ class SignalGenerator:
         return values
 
     def _feature_importance(self) -> dict[str, float]:
-        """Return model feature importance for Booster and sklearn-style models."""
+        """Return model feature importance for Perpetual and sklearn-style models."""
         if self._model is None:
             return {}
         try:

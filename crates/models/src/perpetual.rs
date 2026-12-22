@@ -6,8 +6,10 @@
 //! strategy selector with it, in place of LightGBM.
 //!
 //! A model is one booster for each class label, each fitted one-versus-rest
-//! with logistic loss; a row's probabilities are the softmax of the
-//! boosters' log-odds, so they add up to one. The model is kept as
+//! with logistic loss. A row's probabilities are each booster's own
+//! probability (the logistic of its log-odds) divided by their sum, as a
+//! one-versus-rest classifier normalises them, so they add up to one and
+//! stay close to what each booster on its own says. The model is kept as
 //! Perpetual's own JSON text, beside a [`NativeManifest`] that names the
 //! features in the order the model reads them, the class labels, the
 //! training budget and seed, and the SHA-256 of the model text.
@@ -387,22 +389,22 @@ impl PerpetualModel {
         }
         let data = column_major(rows, self.features())?;
         let matrix = Matrix::new(&data, rows.len(), self.features().len());
-        let values = self.booster.predict_proba(&matrix, false);
+        // One column of log-odds a booster: booster-major, row within.
+        let log_odds = self.booster.predict(&matrix, false);
         let labels = self.labels().len();
-        if values.len() != rows.len() * labels {
+        let count = rows.len();
+        if log_odds.len() != count * labels {
             return Err(ModelError::LabelCount {
                 expected: labels,
-                found: values.len() / rows.len(),
+                found: log_odds.len() / count,
             });
         }
-        values
-            .chunks(labels)
-            .map(|probabilities| {
-                if probabilities.iter().all(|p| p.is_finite()) {
-                    Ok(scored(probabilities))
-                } else {
-                    Err(ModelError::Run("a probability is not finite".into()))
-                }
+        (0..count)
+            .map(|row| {
+                let odds: Vec<f64> = (0..labels).map(|k| log_odds[k * count + row]).collect();
+                normalised(&odds)
+                    .map(|probabilities| scored(&probabilities))
+                    .ok_or_else(|| ModelError::Run("a probability is not finite".into()))
             })
             .collect()
     }
@@ -463,6 +465,36 @@ impl PerpetualModel {
             }
         }
         shares
+    }
+}
+
+/// Each booster's probability, divided by their sum; `None` when a log-odds
+/// value is not finite.
+fn normalised(log_odds: &[f64]) -> Option<Vec<f64>> {
+    if !log_odds.iter().all(|value| value.is_finite()) {
+        return None;
+    }
+    let ones: Vec<f64> = log_odds.iter().copied().map(logistic).collect();
+    let total: f64 = ones.iter().sum();
+    if total > 0.0 && total.is_finite() {
+        return Some(ones.iter().map(|p| p / total).collect());
+    }
+    // Every booster says "not mine" so firmly that each probability rounds
+    // to zero: compare their log-odds instead (a softmax), which keeps the
+    // order and still adds up to one.
+    let top = log_odds.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let weights: Vec<f64> = log_odds.iter().map(|value| (value - top).exp()).collect();
+    let sum: f64 = weights.iter().sum();
+    Some(weights.iter().map(|w| w / sum).collect())
+}
+
+/// The logistic function, without overflow at either end.
+fn logistic(value: f64) -> f64 {
+    if value >= 0.0 {
+        1.0 / (1.0 + (-value).exp())
+    } else {
+        let e = value.exp();
+        e / (1.0 + e)
     }
 }
 
@@ -564,4 +596,34 @@ fn check_budget(budget: f32) -> Result<(), ModelError> {
 
 fn is_sha256(text: &str) -> bool {
     text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn probabilities_are_the_boosters_own_normalised() {
+        let p = normalised(&[0.0, 0.0, 0.0]).expect("finite");
+        assert!(p.iter().all(|v| (v - 1.0 / 3.0).abs() < 1e-12));
+        // logistic(2) = 0.8808, logistic(0) = 0.5, logistic(-2) = 0.1192.
+        let p = normalised(&[2.0, 0.0, -2.0]).expect("finite");
+        assert!((p[0] - 0.880_797 / 1.5).abs() < 1e-6, "{p:?}");
+        assert!((p.iter().sum::<f64>() - 1.0).abs() < 1e-12);
+        // Far from a softmax, which would give the first class 0.867.
+        assert!(p[0] < 0.6);
+    }
+
+    #[test]
+    fn extreme_log_odds_still_add_up_to_one() {
+        let p = normalised(&[-800.0, -900.0, -1000.0]).expect("finite");
+        assert!((p.iter().sum::<f64>() - 1.0).abs() < 1e-12);
+        assert!(p[0] > p[1] && p[1] >= p[2], "{p:?}");
+        let p = normalised(&[800.0, 800.0]).expect("finite");
+        assert!((p[0] - 0.5).abs() < 1e-12);
+        assert!(normalised(&[f64::NAN, 0.0]).is_none());
+        assert!(normalised(&[f64::INFINITY, 0.0]).is_none());
+        assert_eq!(logistic(-1000.0), 0.0);
+        assert_eq!(logistic(1000.0), 1.0);
+    }
 }

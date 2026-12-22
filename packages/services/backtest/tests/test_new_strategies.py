@@ -430,7 +430,33 @@ def test_ml_feature_signal_instantiates_and_runs() -> None:
 def test_ml_feature_signal_name() -> None:
     from flinttrade_backtest.strategies.ml_feature_signal import MLFeatureSignal
     s = MLFeatureSignal()
-    assert "LightGBM" in s.name or "ML" in s.name
+    assert "ML" in s.name
+
+
+def test_ml_feature_signal_reads_the_up_class_of_a_classifier() -> None:
+    from flinttrade_backtest.strategies.ml_feature_signal import MLFeatureSignal, _up_probability
+
+    assert _up_probability(0.7) == 0.7
+    assert _up_probability([0.3, 0.7]) == 0.7
+
+    class _Classifier:
+        """Gives (DOWN, UP) probabilities a row, as a two-label Perpetual model does."""
+
+        def __init__(self, up: float) -> None:
+            self.up = up
+
+        def predict(self, rows: list[list[float]]) -> list[list[float]]:
+            return [[1.0 - self.up, self.up] for _ in rows]
+
+    bullish = MLFeatureSignal(symbol="NIFTY", warmup=30)
+    bullish.set_model(_Classifier(0.9))
+    orders = _run_strategy(bullish, _make_bars(80))
+    assert [order.action for order in orders] == ["BUY"]
+
+    bearish = MLFeatureSignal(symbol="NIFTY", warmup=30)
+    bearish.set_model(_Classifier(0.1))
+    orders = _run_strategy(bearish, _make_bars(80))
+    assert [order.action for order in orders] == ["SELL"]
 
 
 def test_ml_regime_classifier_instantiates_and_runs() -> None:
