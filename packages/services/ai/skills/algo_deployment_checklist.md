@@ -39,6 +39,7 @@ If any metric fails, return to backtesting. Do not rationalise.
 - [ ] Max position limit enforced (strategy cannot open more than N lots)
 - [ ] Duplicate order guard in place (prevents double-firing on reconnect)
 - [ ] WebSocket reconnect with position re-sync on disconnect
+- [ ] Strategy entries fit the overtrading guard: 60 s between entries on a symbol, a 300 s pause after 3 losses in a row, 10 entries per symbol per IST day
 
 **Connectivity:**
 - [ ] The native account session is current and read smoke checks pass
@@ -49,7 +50,7 @@ If any metric fails, return to backtesting. Do not rationalise.
 
 Run these checks at 09:00 IST, 15 minutes before market open:
 
-1. broker health check: `make health`
+1. Backend health check: `python scripts/ft.py status` (or `make health` on macOS and Linux)
 2. Funds available: minimum 2× required margin per instrument
 3. No open positions from yesterday (flat start)
 4. Explicit Layer 5 control reachable; account-MTM breaker monitoring checked separately

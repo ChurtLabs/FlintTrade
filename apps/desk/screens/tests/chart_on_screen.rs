@@ -9,7 +9,10 @@ use std::time::{Duration, Instant};
 
 use flinttrade_screens::tracking::{
     ACT_POST, Act, Action, Choice, Choices, Group, SCREEN_EVENT, Screen, Shown,
-    candles::{Bar, CandleChart, CandleWidget, ChartInput, Frame, Readout, Tag, Tool, Tools},
+    candles::{
+        Bar, Call, CandleChart, CandleWidget, ChartInput, Frame, Readout, SignalMark, SignalSwitch,
+        Tag, Tool, Tools,
+    },
     scalper::{Card, Leg, Scalper, ScalperChart, Side},
 };
 use nsh_core::platform::Os;
@@ -121,6 +124,7 @@ fn chart(id: usize, close: f64) -> CandleChart {
             level: "Horizontal line".into(),
             clear: "Clear drawings".into(),
             latest: "Latest".into(),
+            signals: None,
         },
         overlay: None,
         frame: Frame {
@@ -162,6 +166,7 @@ fn chart(id: usize, close: f64) -> CandleChart {
         lines: vec![[(1.0, 24_000.0), (3.0, 24_008.0)]],
         pending: None,
         readout: None,
+        signals: Vec::new(),
     }
 }
 
@@ -223,6 +228,68 @@ fn the_chart_widget_shows_its_labels_tools_and_picker() {
     ] {
         assert!(chart_inputs.contains(&wanted), "{wanted:?} in {seen:?}");
     }
+}
+
+#[test]
+fn the_model_signals_switch_asks_the_host_and_its_calls_redraw_the_still_canvas() {
+    let switch = |on: bool, available: bool, note: Option<&str>| SignalSwitch {
+        label: "Model signals".into(),
+        on,
+        available,
+        note: note.map(str::to_owned),
+    };
+    // No adopted model: the switch is there but quiet, with its note, and
+    // a press asks nothing.
+    let mut off = chart(0, 24_006.0);
+    off.tools.signals = Some(switch(false, false, Some("No adopted model")));
+    let (mut app, host, acts, drawn) = start(widget(Some(off)));
+    app.wait_for("text:No adopted model").expect("the note");
+    app.press("id:chart-signals").expect("the switch");
+    app.press("text:Latest").expect("latest");
+    let seen = acts_until(&mut app, &acts, |a| {
+        inputs(a, 0).contains(&ChartInput::Latest)
+    });
+    assert!(!inputs(&seen, 0).contains(&ChartInput::Signals), "{seen:?}");
+
+    // A model: a press asks the host to turn the calls on.
+    let mut ready = chart(0, 24_006.0);
+    ready.tools.signals = Some(switch(false, true, None));
+    show(&host, widget(Some(ready.clone())));
+    app.wait_for_gone("text:No adopted model", Duration::from_secs(5))
+        .expect("the note goes");
+    app.press("id:chart-signals").expect("the switch");
+    let seen = acts_until(&mut app, &acts, |a| {
+        inputs(a, 0).contains(&ChartInput::Signals)
+    });
+    assert!(inputs(&seen, 0).contains(&ChartInput::Signals), "{seen:?}");
+
+    // On: the calls are drawn on the still canvas, in the same node.
+    app.idle(Duration::from_millis(100)).expect("settle");
+    let still = app.screen().id("id:chart-still").expect("the still canvas");
+    drawn.lock().expect("drawn").clear();
+    let mut on = ready;
+    on.tools.signals = Some(switch(true, true, None));
+    on.signals = vec![
+        SignalMark {
+            at: 1.0,
+            call: Call::Long,
+            anchor: 23_996.0,
+        },
+        SignalMark {
+            at: 2.0,
+            call: Call::Short,
+            anchor: 24_012.0,
+        },
+        SignalMark {
+            at: 3.0,
+            call: Call::Flat,
+            anchor: 23_996.0,
+        },
+    ];
+    show(&host, widget(Some(on)));
+    app.idle(Duration::from_millis(200)).expect("settle");
+    assert!(drawn.lock().expect("drawn").contains(&still));
+    assert_eq!(app.screen().id("id:chart-still").unwrap(), still);
 }
 
 #[test]

@@ -9,8 +9,14 @@ Every section builds on the one before it. If you already have FlintTrade runnin
 > does not provide financial advice. Read [DISCLAIMER.md](../DISCLAIMER.md)
 > before connecting a broker or switching to Live mode.
 
-> **One local app, nine workspaces.** The app bar lists Terminal, Testing,
-> Portfolio, Automation, Reports, Learn, Brokers, Settings, and System.
+> **This guide covers the app you can install today:** the Python backend and
+> the React terminal. A native Rust desk is being built in
+> [`apps/desk`](../apps/desk/README.md). It isn't released, no installer
+> carries it, and nothing below describes it.
+
+> **One local app, nine workspaces.** The app menu at the left of the top bar
+> lists Terminal, Testing, Portfolio, Automation, Reports, Learn, Brokers,
+> Settings, and System.
 > Older addresses still open the matching workspace and keep their query
 > string and hash. The map is in [The main routes](#the-main-routes).
 
@@ -27,6 +33,12 @@ prefer a one-click install.
 <a id="one-line-install-recommended--no-prerequisites"></a>
 
 ### One-line install (recommended: no prerequisites)
+
+> [!WARNING]
+> The one-line installer does not work at the moment. It stops with
+> `The verified Node install carries no Corepack JavaScript`, because the Node
+> release it pins no longer includes Corepack. Until that is fixed,
+> [run from source](setup/install-options.md#run-from-source).
 
 The web-app installer runs in the shell your OS already ships (bash or zsh on
 macOS and Linux, built-in PowerShell on Windows) and needs no other toolchain:
@@ -89,7 +101,9 @@ On Windows, run the checkout copy with
 ### Run from source (contributors)
 
 Use this when you are developing FlintTrade itself. It expects you to supply
-the toolchain yourself: git, Python 3.14+, Node 22.23.4+, `uv` and `pnpm`.
+the toolchain yourself: git, Python 3.14+, Node 22.23.4+, `uv`, `pnpm` and
+Rust 1.100.1 through `rustup`, because `uv sync` compiles the two Rust
+extensions.
 
 ```bash
 git clone https://github.com/ChurtLabs/FlintTrade.git
@@ -108,6 +122,12 @@ bash needed); `make <target>` is the POSIX alias.
 The terminal build step is not optional: the backend serves the UI only when
 `packages/apps/terminal/dist/index.html` exists, so skipping it leaves you with
 an API and no interface.
+
+`ft.py start` also builds a small Rust host (`crates/host`) and puts it on port
+5100 in front of the Python backend. Addresses and screens are the same either
+way. Python answers the port itself when `FLINTTRADE_RUST_HOST=0` is set, when
+the address is not loopback, or when there is neither cargo nor a built host. If
+cargo is there and the host does not build, the start stops with the error.
 
 Docker (`make docker-up`) is an advanced, POSIX-only path. It needs make and
 Docker, so it is not a zero-prerequisite way in. A `.env` file is optional:
@@ -199,20 +219,27 @@ For step-by-step instructions tailored to each operating system, see:
 
 ## 2. First broker connection
 
-Native broker access is **not usable on this unreleased line**: native broker UX stays down on `main`.
-Do not treat catalogue metadata as a working operator path.
+Connect a broker in Settings → **Broker** (`/settings#brokers`) or the Brokers
+app. Only the ways in below work, and a connection is for reading: it does not
+turn on Live orders. Do not treat catalogue metadata as a working operator path.
+
+- **Dhan:** the **Access token** method, with your client ID and a token. Dhan's
+  browser sign-in, and its PIN and TOTP sign-in, are not available yet.
+- **Kotak Neo:** its TOTP and MPIN sign-in.
 
 The broker list offers Dhan and Kotak Neo. Example runs on sample data without a broker. Practice fills market orders on stocks and futures at the live price from a connected broker. Live order placement stays disabled unless it is explicitly unlocked and every safety layer passes.
 
-A saved account for a broker that is not offered keeps its row, without Reconnect, and shows `<Broker> can't be reconnected. Disconnect to remove it.` Upstox is not offered in the broker list.
+A saved account for a broker that is not offered keeps its row, without Reconnect, and shows `<Broker> can't be reconnected. Disconnect to remove it.` Upstox is not offered in this app's broker list.
 
-**Broker HTTP.** Broker-account mutations (`/v1` account and auth
-writes, native connect / login / set-primary / delete, and OAuth start /
-callback) return `503` with `broker_account_cutover_unavailable`. Native HTTP
-account and market-data reads return `409` with zero provider calls. Exact
-reads use the in-process `BrokerReadPort`. Exact broker reads that already exist are that in-process
-port, not a working terminal Brokers screen. Service connections are an inert
-control plane only.
+**Broker HTTP.** Connect, reconnect and disconnect work for the two brokers
+above. The other account writes return `503` with
+`broker_account_cutover_unavailable`: set-primary, OAuth start and callback, any
+other broker, and the `/v1` account and auth writes. A connected account can
+serve funds, positions, holdings, orders and trades over HTTP, but only when
+`brokers.account_acls` in `workspace.json` lets you read that account. Without
+that entry the read is `403` with `account_read_unauthorised`. All other
+native account reads, including quotes, return `409` with zero provider calls.
+Service connections are an inert control plane only.
 
 Kotak Neo is Connected (read) / API smoke only
 after a saved REST read succeeds, and it does not place Live orders;
@@ -222,7 +249,7 @@ clients, but no live-account or market-hours stream proof has been recorded.
 The previous non-funded Connected (read) evidence covers REST reads only.
 INDmoney uses a dashboard-generated token that resets
 at the daily 06:00 IST dashboard cycle, and it is not offered in the broker list.
-Setup → Brokers still fails on the broker HTTP routes above. Read smoke uses the in-process native read path, not a restored Brokers HTTP session. Localhost postback URLs are for diagnostics
+Read smoke uses the in-process native read path, not a restored Brokers HTTP session. Localhost postback URLs are for diagnostics
 unless you expose FlintTrade through a broker-reachable tunnel or public URL.
 
 See [Broker static IP](#broker-static-ip).
@@ -256,11 +283,15 @@ Quick Unlock restores the existing session and keeps its Mode. Live is
 entered only through `POST /v1/auth/live`. `POST /v1/auth/mode` accepts
 only a switch to Practice.
 
-The Mode chip in the TopBar is taken from the JWT `mode` claim when the
+Only the screen you signed in on can change the mode. The REST API key and
+automation get HTTP 403 `mode_switch_screen_only` on both routes, and nothing
+changes.
+
+The Mode chip in the top bar is taken from the JWT `mode` claim when the
 session token has one, and shows **Practice**, **Live**, **Example**, or
 **Unavailable**. An opaque sample session has no claim to apply and stays
 **Example**. The menu lists **Practice** and **Live**. **Unavailable** means
-the session mode could not be confirmed. The Scalper and the line above the widgets say so, and ask the
+the session mode could not be confirmed. The Scalper and the Mode menu say so, and ask the
 operator to sign in again or reload. That copy never says Example or Sample.
 **Connected (read)** is a broker status on the Broker row, not a menu item
 and not a session claim.
@@ -323,8 +354,8 @@ Both reviews offer **Back to edit**. While the confirm is in flight the
 button reads `Confirming…`.
 
 **Mode, session, and sample data.** Practice and Live name the session Mode.
-**Connected (read)** is a broker status, not a Mode. TopBar session chips (Continuous · CAS · Matching ·
-Post-close · Closed) are market-session status, never Live mode. Example data
+**Connected (read)** is a broker status, not a Mode. The market strip's **Open** and **Closed**, and the
+Market Clock widget's phases (Continuous · CAS · Matching · Post-close · Closed), are market-session status, never Live mode. Example data
 uses **Example Buy** / **Example Sell**. After review, **Continue** records
 a sample fill (`Example order placed`, id starting `SAMPLE-`). Practice keeps **Practice Buy** / **Practice Sell**. Live uses
 **Place BUY Order**. Connected / green is never shown for an unconfigured
@@ -332,38 +363,28 @@ subsystem.
 
 **One home per status.**
 
-- **Feed** lives once, at the start of the ticker. The chip is feed provenance,
-  not a Mode. Example data always reads **Example**. Practice and Live may
-  read **Live**, **Delayed**, **Stale ·** age, or **Unknown**. Practice with
-  no feed reads `No live feed (Practice)`. The Practice ticker shows
-  `Last close prices · Connect a broker for live prices →` only when the
-  market session is not unavailable and neither the WebSocket nor a fresh
-  REST fallback is producing quotes. The link opens `/settings#brokers` and does not start a broker session.
-  An unavailable session is never labelled last close.
-- **Broker** lives once, as the **Broker** row in the TopBar **Status** menu:
+- **Feed** and **market** share one place, the last word of the market strip in
+  the top bar, after NIFTY 50, SENSEX, BANK NIFTY and INDIA VIX. It is feed
+  provenance, not a Mode. Example data always reads `Example data`. Otherwise it
+  reads `Open`, `Pre-open` or `Closed` with the IST time, `Delayed`, `Stale ·`
+  and the age, `Disconnected` with the time of the last quote, or
+  `Feed unknown`.
+- **Broker** lives once, as the **Broker** row in the **Status** menu in the
+  status bar at the bottom:
   **Connected**, **Connected (read)**, or **Unavailable**, plus a plain failure
   when a money-path incident darkens the session. Account switching does not
   add a second broker row. The decision model and LLM are the other rows in that menu.
-- **Market** lives once, in the TopBar market-session chip. A confirmed
-  closed cash session reads `Market closed · opens 09:15`. Unavailable
-  timings read `Market unavailable`. Neither sentence is Live mode.
 
-
-**Market session.** The TopBar market chip shows the open phase
+**Market session.** The Market Clock widget shows the phase
 (**Continuous**, **CAS**, **Matching**, or **Post-close**). From 7 December
-2026 the same chip can also read **Transition**. A confirmed
-closed cash session reads `Market closed · opens 09:15`, not the word
-Closed on its own. Unavailable timings read `Market unavailable`, and
-are never labelled last close. The chip tooltip/title is the window, for example
-`CAS · 15:15–15:35 (as of Aug 2026)`. Cash is never shown as green "open"
-after 15:15 IST; CAS is not Closed. When equity F&O still runs after cash
-continuous ends, a secondary F&O chip appears: `F&O open · till 15:30` before
-3 August 2026 and `F&O open · till 15:40` from 3 August to 6 December 2026. The Market Clock
-widget follows the same cash timeline: Continuous (~09:15–15:15) → CAS
+2026 it can also read **Transition**. Cash is never shown as green "open"
+after 15:15 IST; CAS is not Closed. Equity F&O still runs after cash
+continuous ends: until 15:30 before 3 August 2026 and until 15:40 from 3 August to 6 December 2026. The
+widget follows the cash timeline: Continuous (~09:15–15:15) → CAS
 15:15–15:35 → Matching → Post-close 15:50–16:00. Non-CAS cash still trades
-continuous to 15:30. From 7 December 2026 the same chips follow NSE/CMTR/77355
+continuous to 15:30. From 7 December 2026 it follows NSE/CMTR/77355
 and NSE/FAOP/77356: continuous until 15:30, auction 15:30–15:40, matching
-15:40–15:45, Transition 15:45–15:50, post-close 15:50–16:00, and `F&O open · till 15:45`. An index
+15:40–15:45, Transition 15:45–15:50, post-close 15:50–16:00, with F&O until 15:45. An index
 contract stops at 15:30 on the expiry written on its symbol. A supplied
 expiry calendar confirms that date. A new order stays closed when the expiry
 cannot be read, or when a supplied calendar does not list it. Stock derivatives stay
@@ -373,17 +394,15 @@ no Transition phase. There is no
 flat "Market open until 15:30" or "VWAP last 30 min" closing-price copy. The
 September 2026 consultation stays out of the UI.
 
-**Mode line.** One line under the TopBar, always, owned by the active
+**Mode line.** The first line of the Mode menu, owned by the active
 label. Example data reads `Example data. No broker is connected and no orders are sent.`
 Practice reads `Practice. Simulated fills, no real money.`
 Live reads `Live. Real-money capable when a broker is Connected. Orders place only on a live session.`
 Widgets identify illustrative and fallback figures with Sample/Example source labels.
 Mode is not provenance. A figure that stays fabricated in Practice and Live,
-such as benchmark index returns, keeps the Example chip. An incident strip,
-when one is showing, sits between the TopBar and this line and does not
-replace it.
+such as benchmark index returns, keeps the Example chip.
 
-**Operator status strip.** One sticky strip sits between the TopBar and the Mode line. It is
+**Operator status strip.** One sticky strip sits under the top bar, in Live only. It is
 Info, Degraded, or Blocked. Example-data copy and the Practice Mode line are not this strip. Live risk, a broken desk, a broker fault, or a
 local-network fault uses Degraded or Blocked. There is not a second banner
 for the same fact. While the strip is Blocked or Degraded on the money path,
@@ -395,13 +414,12 @@ rectify line. Kill All and the safety layers stay reachable. Chat being down
 does not close Live orders. A public site outage does not mean the local desk
 cancelled broker orders.
 
-The TopBar **Status** menu is the one home for **Broker**, the decision model, and
+The **Status** menu, a dot and an arrow in the status bar at the bottom, is the one home for **Broker**, the decision model, and
 **LLM**. The decision-model row is labelled **Decision model**. The value is the readiness word. Each row has its own label, value, and one-line description.
 Broker's line is `Your broker account for live orders and holdings.`
 The decision model's line is the current reason, or `Checks every order before it is placed.`
-LLM's line is `Optional AI model for chat and suggestions.` The same three
-rows sit in the More sheet on a narrow window. Feed provenance stays on the
-ticker.
+LLM's line is `Optional AI model for chat and suggestions.` Feed provenance stays on the
+market strip.
 
 The button's dot is the worst state. Example data is neutral and reads
 `Example data only`, including when the decision model is **Down**. After that, decision model
@@ -423,7 +441,7 @@ lines, and how to start the managed decision-model process, are in [Start the de
 `Downloading the model · X of Y GB`, `Can't download the model`,
 `Wrong model version`, and `Can't verify the model`. The Status line while
 new orders are paused is `Decision model is down. New orders are paused until it's ready. Closing positions still works.`
-Only Live-facing **Down** opens the blocked strip and mutes new Live orders. A Practice order follows the Practice chip.
+Only Live-facing **Down** opens the blocked strip and mutes new Live orders. A Practice order follows the Practice state.
 Live-facing **Degraded** leaves Live open, shows **Decision model degraded. Tighter limits apply.** and does not look Blocked. LLM is **Not configured**, or
 **Connected (suggest only)** when Chat is ready.
 
@@ -437,9 +455,9 @@ dispute. Rectify steps point at the broker, the exchange, or the host:
 
 | Strip | What it means | What to do |
 |---|---|---|
-| Exchange (`exchange`) | Unavailable or Degraded: exchange/session. A broker reject names a halt or circuit. The session clock and CAS chip never raise this. | Wait for the session. Check [NSE circuit breakers](https://www.nseindia.com/products-services/equity-market-circuit-breakers). Manage open risk in the broker app. |
+| Exchange (`exchange`) | Unavailable or Degraded: exchange/session. A broker reject names a halt or circuit. The session clock and the CAS phase never raise this. | Wait for the session. Check [NSE circuit breakers](https://www.nseindia.com/products-services/equity-market-circuit-breakers). Manage open risk in the broker app. |
 | edge/CDN | Public site/CDN unreachable. The install/update or public-site fetch failed and the local desk ping (`/api/v1/ping`) still succeeded. | Install from the repository. [Cloudflare status](https://www.cloudflarestatus.com/) and [Vercel status](https://www.vercel-status.com/). A site outage does not cancel broker orders. |
-| Broker sign-in (`broker_auth`) | The broker session or token failed. Connected (read) only after a read smoke succeeds. | Sign in again under Settings → Brokers. Retry once. No automatic re-smoke. |
+| Broker sign-in (`broker_auth`) | The broker session or token failed. Connected (read) only after a read smoke succeeds. | Sign in again under Settings → Broker. Retry once. No automatic re-smoke. |
 | Broker connection (`broker_rest`) | The broker API failed. | Check the broker status page, then retry once. |
 | Broker stream (`broker_stream`) | A Dhan or Kotak Neo market/order stream dropped. Kotak Neo's local v3 lifecycle coverage is not live-account proof. | Wait for the stream. Do not treat stale REST quotes or a reconnecting socket as live. |
 | Broker rate limit (`broker_rate_limit`) | The broker asked for a slower request rate. | Wait for the window, then retry once. The account poll stays quiet until then. |
@@ -467,14 +485,14 @@ until a health probe says so. While the decision model is
 not Ready, and it is not a refusal of every order: an order inside the
 tighter ceiling can continue. See [Decision model on an order](#decision-model-on-an-order).
 
-**Chip.** The label follows the active mode. Practice shows the managed decision-model process:
+**Chip.** The **Decision model** row in the **Status** menu is the chip this guide speaks of. The label follows the active mode. Practice shows the managed decision-model process:
 **Ready**, **Degraded**, **Down**, **Still loading**, or **Checking**.
 Live shows the Live-facing status.
 During the first load the label is **Still loading** and does not read
 **Down**. Orders are still refused with **Not placed. Decision model is down. Start it from Status.** **Checking** uses the neutral colour. The popover
 says **Checking decision model…**. It is not a stale **Ready**.
 
-The chip tooltip is the hover text. For `not_started`, `stopped`,
+The chip tooltip is the sentence under the label. For `not_started`, `stopped`,
 `port_in_use`, `still_loading`, and `unreachable` it is the chip label
 followed by `. Next: python -m flinttrade_core.laya_runtime start`.
 `downloading` has no tooltip and no Next line. `download_failed`,
@@ -483,7 +501,7 @@ the table. When the managed decision-model process is **Ready** or **Degraded** 
 qualified, the tooltip is **Not qualified for Live**. That line is not
 painted as **Down** on the Practice chip.
 
-Clicking the chip opens a popover. It shows the chip label, the
+The open **Status** menu is the popover. It shows the chip label, the
 link **How to start the decision model** (this section), and an operator-only **Start decision model** button. The button is there for a signed-in operator while the
 managed decision-model process is not **Ready** or **Degraded**. A signed-out desk does not
 get it, and neither does a demo session. While the start request is in flight the button reads **Starting…**.
@@ -798,44 +816,41 @@ does not place. A valid body is HTTP 501 `Orders are placed through /api/v1/orde
 No submit route reaches a broker forever or super-order endpoint. A Live bracket with exactly one stop-loss or one target is `POST /api/v1/orders/bracket`: each leg is admitted, then placed through SafetySystem. Practice is HTTP 403 `practice_unsupported` on that route. A Practice `POST /api/v1/orders/place` that carries a `stop_loss_price` or `target_price` above 0 is HTTP 400 `order_rule_blocked` with `Practice · Not placed. Remove SL and Target for Practice orders.` A broker-held variety, a stop-loss and a target together, and a trailing stop are refused before that admission. Order Pad keeps GTT visible and disabled,
 with the tooltip `GTT orders aren't supported right now.`
 
-**Feed freshness.** Feed provenance lives on the ticker chip, not in the
-Mode line. Example data reads **Example**. Practice and Live may read
-**Live**, **Delayed**, muted **Stale** or **Unknown** plus age when known,
-or `No live feed (Practice)`. Silent-stale is a fail. This is provenance,
-not a Mode. Live mode does not imply a Live feed.
+**Feed freshness.** Feed provenance lives on the market strip in the top bar,
+not in the Mode line. It reads `Example data`, `Open`, `Pre-open`, `Closed`,
+`Delayed`, `Stale ·` and the age, `Disconnected`, or `Feed unknown`. The Market
+Clock widget shows the same thing as **Example**, **Live**, **Delayed**,
+**Stale**, **Unknown**, or `No live feed (Practice)`. Silent-stale is a fail.
+This is provenance, not a Mode. Live mode does not imply a Live feed.
 
 **Compact / Comfortable.** New installs default to Comfortable (full labels).
-Compact on a desk Trade viewport (~1280 and wider) keeps chart, order pad,
-and positions primary; the ticker strip, full tool ribbon, and watchlist /
-indices / advanced tools start collapsed behind **Watchlist & tools** /
-**Desk tools**. **Quick Settings** stays on the TopBar so density and theme
-remain reachable. Selecting Compact again re-collapses that disclosure.
-Phone layouts are unchanged.
+**Tools → Quick settings** changes density and theme.
 
-**Desk chrome.** The desk uses one TopBar and one scrolling
-ticker strip. TopBar keeps Mode, session/status, and overflow.
-It is not a second quote rail, so dual index slots in TopBar are gone.
-**Tools → Quick Settings** opens density, theme, and similar controls
-without leaving the desk. **Tools → Settings** opens the full
-`/settings` route for deep pages (Monitoring, brokers, auth). There is
-no separate Settings gear. When Compact Trade collapses the tool
-ribbon, Quick Settings stays on the TopBar; expanding desk tools puts
-it back in the Tools menu. A desk that offers only full Settings, with
-Quick Settings removed, fails this bar. The flex shell is TopBar,
-then the operator status strip when one is showing, then the Mode
-line, then the ticker strip, then the route body. Trade uses
-that shell first; the same shell then rolls to Invest, Automate, Learn,
-and Ditto. This is not a silent widen of Compact-only-on-Trade
-. Mode and status stay reachable (desk-first; skinny-browser
-defensive collapse is fine).
+**Desk chrome.** The desk uses one bar at the top and one status bar at the
+bottom. [Finding your way around](#finding-your-way-around) lists what each
+holds. The operator status strip shows under the top bar when one is needed.
+**Tools → Quick settings** opens density, theme, and similar controls
+without leaving the desk. The app menu and the **Profile** menu open the full
+`/settings` page for deep pages (Monitoring, brokers, auth).
 
-**Ticker venue badges.** Pinned badges match the
-venues that feed the marquee: NSE, BSE, and MCX on the default tape,
-and NFO when an F&O symbol feeds. A venue with no feeding symbol is
-omitted. Symbols that do not resolve to a venue show **Unavailable**.
-An empty tape omits the badge strip. The marquee runs continuously
-when motion is allowed. With `prefers-reduced-motion: reduce`, the
-tape freezes and shows **Reduced motion**. The feed chip may read **Example**; it must not hide the venue.
+### Overtrading guard
+
+The overtrading guard slows down repeated entries. It is on for new entries in
+Practice and in Live. It never checks an exit, a close or a square-off.
+
+- **Cooldown.** 60 seconds between entries on the same symbol.
+- **Pause after losses.** 300 seconds on every symbol after three losing closes
+  in a row. In Live this pause does not start yet, because Live has no feed of
+  fills to count from.
+- **Daily limit.** 10 entries per symbol per IST day.
+
+It runs after the decision model admits the order, and in Live after the five
+safety layers. A refusal is HTTP 403, and the message starts
+`Order blocked by safety system [OVERTRADE]:`. The codes are
+`overtrading_cooldown`, `overtrading_paused`, `overtrading_daily_limit` and
+`overtrading_unavailable`. The counts are kept in memory for each account, and
+restarting FlintTrade clears them. No Settings screen changes these limits. See
+[ORDER_SAFETY.md](ORDER_SAFETY.md#overtrading-guard).
 
 ### Order ticket rules
 
@@ -912,10 +927,10 @@ full-width line under the position, with no notification. The Practice
 review dialog also shows the refusal. **Limit exit** opens the exit ticket as
 **LIMIT** for the full open quantity, with the price empty.
 
-In Practice, an exit that only reduces a position fills at once at the last
-price when that price is within its limit. When the last price is outside the
-limit, the exit is refused with HTTP 400 `The last price is outside the limit.`
-A new Practice **LIMIT** or stop order returns 503.
+In Practice, every **LIMIT** or stop order returns 503 with
+`Practice LIMIT and stop orders require tick capture to be running`. Tick
+capture is not available in this version, so today that also stops
+**Limit exit**, **Exit now** and every option order in Practice.
 
 **Stop-loss and target.** A Live bracket goes out as separate orders through
 `POST /api/v1/orders/bracket`: the entry plus exactly one stop-loss or one
@@ -937,7 +952,7 @@ Entering both SL and Target is refused with `Not placed. Use SL or Target, not b
    call `POST /v1/auth/mode`. A Live session downgrades with that route and
    does not ask for a PIN on the downgrade. To look at sample data
    instead, use **Try with example data** from Welcome or sign-in.
-3. Open **+ Widget** (the dialog title is **Terminal widgets**) and choose
+3. Open **+ Widgets** (the dialog title is **Terminal widgets**) and choose
    **Order Pad**, or pick a preset that contains it. If an Order Pad is
    already open, choosing it again focuses that pad. It does not add a
    second one.
@@ -953,8 +968,8 @@ Entering both SL and Target is refused with `Not placed. Use SL or Target, not b
    sandbox order appears in the **Positions** widget immediately; the
    **Orders** widget shows it as filled (simulated). With no live price, the
    market order is refused and nothing fills: `No live price for {symbol}. Market orders need a live price from a connected broker.`
-   A market order that carries the last price while no broker is connected is refused with `No live price for {symbol}. Connect a broker.` If that order is a market exit, or any market exit has no live price, it is refused with `practice_exit_no_live_price` and `No live price for {symbol}. Use a limit exit.` A **LIMIT** order
-   waits until a live tick reaches its price. **Example Buy** on
+   A market order that carries the last price while no broker is connected is refused with `No live price for {symbol}. Connect a broker.` If that order is a market exit, or any market exit has no live price, it is refused with `practice_exit_no_live_price` and `No live price for {symbol}. Use a limit exit.` A **LIMIT** or stop
+   order returns 503; see [Order ticket rules](#order-ticket-rules). **Example Buy** on
    example data opens the example review (`Example only. Nothing is sent to a broker and no order is placed.`).
    **Continue** records a sample fill on this pad: `Example order placed`,
    with an id starting `SAMPLE-`. That fill stays on the pad and does not
@@ -965,16 +980,21 @@ Entering both SL and Target is refused with `Not placed. Use SL or Target, not b
    `practice_exit_no_live_price` and `No live price for {symbol}. Use a limit exit.`, and **Limit exit** opens
    the exit ticket as **LIMIT** for the full open quantity. Confirm your
    simulated P&L is recorded in the **P&L Monitor** widget. Settings →
-   Practice changes virtual capital and square-off times. It does not
+   Practice Mode changes virtual capital and square-off times. It does not
    place an order. As a broker would, Practice closes any open intraday
    (MIS) position at its live price once the configured square-off time
-   passes on a trading day, and cancels resting MIS orders. NRML and CNC
-   positions stay open, and a position with no live price stays open until
-   one arrives. Each close is a fill tagged `SQUAREOFF`.
+   passes on a trading day, and cancels resting MIS orders. The times are
+   **Equity/F&O square-off** (15:15 by default) and **MCX square-off**
+   (23:25 by default), and FlintTrade checks every minute. NRML and CNC
+   positions stay open. The close needs a price from the last two minutes. The
+   server has one only for a position with active
+   [Practice exits](#practice-exits-stop-loss-target-and-trailing-stop) and a
+   price source for them, so any other MIS position stays open until a price
+   arrives. Each close is a fill tagged `SQUAREOFF`.
 
 If the reply to an order is lost, see [When an order's status is unknown](#order-status-unknown).
 
-A Practice order is admitted before the sandbox. When Practice itself is Down, a new order is refused with **Not placed. Decision model is down. Start it from Status.** and nothing is filled. A close that only reduces an open position is still admitted, and the Practice sandbox can fill it. While the decision model is not Ready, Positions and the Practice Order Pad show **Exit requested. Check Positions and Orders for the result.** Exit-all shows **Exit-all requested. Check positions and orders for the outcome.** A second exit on that contract, while one of yours is still unfilled, is refused with `Not placed. An exit for SYMBOL is already pending. Wait for it to fill, or cancel it and try again.` and the row shows **Exit pending**. The label is the symbol, or **this contract** when the symbol is empty. The desk chip follows the current mode. When Practice can admit, the Practice chip shows **Ready** or **Degraded** from the managed decision-model process and does not read **Down**. **Not qualified for Live** is the tooltip, not a Down label. Until a stop or a start is confirmed, the chip says **Checking** and the popover says **Checking decision model…**. When admission allows the quantity, the path is front-end → JWT guard → mode guard → `Laya.admit` → FlintTrade sandbox → simulated fill → REST refresh of Positions and Orders. No real money moved. A refusal or a quantity clamp stops before the sandbox. Example Buy never enters that path. Restoring a Practice backup marks those fills **Restored** (tooltip **Restored from backup. Not sent to a broker or checked by the decision model.**). Performance shows **Excludes N restored fills** when N is at least 1, and hides that line when N is 0.
+A Practice order is admitted before the sandbox. When Practice itself is Down, a new order is refused with **Not placed. Decision model is down. Start it from Status.** and nothing is filled. A close that only reduces an open position is still admitted, and the Practice sandbox can fill it. While the decision model is not Ready, Positions and the Practice Order Pad show **Exit requested. Check Positions and Orders for the result.** Exit-all shows **Exit-all requested. Check positions and orders for the outcome.** A second exit on that contract, while one of yours is still unfilled, is refused with `Not placed. An exit for SYMBOL is already pending. Wait for it to fill, or cancel it and try again.` and the row shows **Exit pending**. The label is the symbol, or **this contract** when the symbol is empty. The chip follows the current mode. When Practice can admit, it shows **Ready** or **Degraded** from the managed decision-model process and does not read **Down**. **Not qualified for Live** is the tooltip, not a Down label. Until a stop or a start is confirmed, the chip says **Checking** and the popover says **Checking decision model…**. When admission allows the quantity, the path is front-end → JWT guard → mode guard → `Laya.admit` → FlintTrade sandbox → simulated fill → REST refresh of Positions and Orders. No real money moved. A refusal or a quantity clamp stops before the sandbox. Example Buy never enters that path. Restoring a Practice backup marks those fills **Restored** (tooltip **Restored from backup. Not sent to a broker or checked by the decision model.**). Performance shows **Excludes N restored fills** when N is at least 1, and hides that line when N is 0.
 
 **Estimated charges.** Every Practice fill runs through the same Indian statutory calculator the backtest uses: STT, the exchange transaction charge, the SEBI fee, stamp duty, and GST. The shared table records the exchange and the date each rate took effect. Brokerage is not in that table. Practice has no broker contract rate, so a fill never says Brokerage. The fill shows one line, `Charges ₹X (estimated)`, on its own line under the price. It expands to STT, the exchange transaction named from that fill (`NSE transaction` or `BSE transaction`), the SEBI fee, stamp duty, and GST. Market orders on stocks and futures fill at the live price. With no live price, a market order is refused and nothing fills. Limit and stop orders return 503.
 
@@ -989,8 +1009,8 @@ exposure when there is room). Flat stays leaf-only. Positions with no
 exchange metadata show `No exchange groups in these positions` instead
 of an undifferentiated treemap.
 
-On Terminal Trade Review, **Performance** uses the same date range as
-Log and the other Review tabs. Changing Review dates updates
+In Reports, **Performance** uses the same date range as
+Log and the other tabs. Changing the review dates updates
 Performance. A visible **Review range** | **YTD** control keeps YTD as
 an explicit choice; the active chip shows the effective window (for
 example `Review range · 05 Sep–11 Sep 2026` or
@@ -1005,7 +1025,7 @@ Chain expiry list for that symbol/exchange. When the list is
 non-empty, the expiry control is shown and charts/statistics cover
 only the selected expiry (the chain’s selected expiry when both
 widgets are open; otherwise the nearest listed). Example-data
-expiries stay listed. The line under the TopBar says this is example data. There
+expiries stay listed. The market strip and the Mode chip say this is example data. There
 is no second Example chip on the chain. No expiries or no
 OI shows `No expiries for this symbol` or
 `No OI for this expiry`, with no bars and no PCR or max-pain figures.
@@ -1013,7 +1033,7 @@ The widget never pairs “No expiries” with generic or sample bars.
 
 With example data, Terminal Watchlist checked LTP and % change columns
 paint their headers and cells. Those values use the same sample
-quotes as the ticker tape. A missing quote
+quotes as the Ticker widget. A missing quote
 shows `—` after a brief `…`, never a silent blank. Unchecking a
 column hides it.
 
@@ -1108,7 +1128,7 @@ position closed by hand retires its exit. The desk says
 `Practice · INFY closed on its trailing stop.`
 
 Exits fire on live prices from the open terminal or the server price feed. To keep them working while FlintTrade is
-closed, open **Settings → Practice → Server price feed for exits**, choose an
+closed, open **Settings → Practice Mode → Server price feed for exits**, choose an
 account, how long (up to 24 hours), how often and the most reads, and choose
 **Turn on**. The server reads only the instruments an active exit watches,
 during market hours, and never places a broker order. Live has no server-side
@@ -1140,9 +1160,12 @@ software safeguards, prompts, and recovery controls in a local setup.
 - [ ] The 5-layer safety system is active (see
       [DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md#safety-layers)).
 
+- [ ] You know the [overtrading guard](#overtrading-guard) limits. They apply
+      to new Live entries too.
+
 - [ ] In Live, the decision model chip is **Ready** or **Degraded** if you intend to send a Live order. The chip follows the current mode and does not invent Ready. In Practice it shows the managed decision-model state. **Not qualified for Live** is the tooltip when Live has no matching qualification record. **Down** shows **Decision model is down. New orders are paused until it's ready. Closing positions still works.** and mutes a new Live order. Close and Square off stay available. A base checkpoint leaves Live unqualified. **Degraded** keeps Live open and shows **Decision model degraded. Tighter limits apply.** A Practice order is refused when Practice itself is Down. After Start decision model, until the ping confirms the new state, the chip says **Checking** and the popover says **Checking decision model…**. See [Start the decision model](#start-the-decision-model).
 
-- [ ] Daily P&L pause and hard-stop percentages are configured in Settings → Risk.
+- [ ] Daily P&L pause and hard-stop percentages are configured in Settings → Risk & Safety.
 
 - [ ] You have read the risk and user-responsibility notes in
       [DISCLAIMER.md](../DISCLAIMER.md).
@@ -1151,7 +1174,8 @@ software safeguards, prompts, and recovery controls in a local setup.
       [Broker static IP](#broker-static-ip).
 
 An operator Live order and an automation Live order run Mode guard → `Laya.admit` →
-SafetySystem → gate_order → BrokerRouter. The decision model does not place the
+SafetySystem → gate_order → BrokerRouter. A new entry also passes the overtrading
+guard after SafetySystem. The decision model does not place the
 order. A refusal or a quantity clamp stops before SafetySystem.
 See [Start the decision model](#start-the-decision-model) and [Decision model on an order](#decision-model-on-an-order).
 
@@ -1191,8 +1215,9 @@ not cancel orders or flatten positions.
 
 FlintTrade's workspace is a [FlexLayout](https://github.com/caplin/FlexLayout)
 canvas. Every widget is a panel you can drag, tab, stack, float, or pop out
-into its own window. Layouts persist in `workspace.json` inside your
-platform-specific workspace directory and sync across sessions:
+into its own window. Each app keeps its own layouts in the browser you use, so
+another browser starts from the defaults. Settings and data live in your
+platform-specific workspace directory:
 
 | Platform | Workspace directory |
 |---|---|
@@ -1205,29 +1230,32 @@ See [Settings reference](#11-settings-reference) for what else lives there.
 
 ### Finding your way around
 
-- **App bar.** Terminal, Testing, Portfolio, Automation, Reports, Learn,
-  Brokers, Settings, and System. The bar is labelled Apps. Below 768px it
-  collapses behind the menu button at the top left.
-- **Top bar.** Search (symbols, pages and commands; also Ctrl+K or ⌘K), the
-  Mode menu, one market chip (NSE session and IST clock), the **Status**
-  menu (broker, the decision model, and LLM), **Ask AI**, **Tools** (Quick Settings and
-  Settings), full screen, notifications and your profile. The account
-  switcher appears once a broker account is connected. Feed provenance is
-  the chip at the start of the ticker.
-- **App toolbar.** Every app has one toolbar row: the app name, the
-  execution scope, **+ Widget** (opens that app's widget catalogue),
-  **Layout** (presets, saving and restoring named layouts, export, import
-  and reset) and **Links** (the instrument link channel). Layout and Links
-  open a panel under the toolbar and close again from the same button. On a
-  narrow window the app name gives way to a panel picker.
-- **Tips** appear under the page header and can be dismissed; Settings can
-  bring them back.
-- **Shortcuts.** Alt+H is labelled **Go to Home** and Alt+T is labelled
-  **Go to Trade**. Both open Terminal.
+- **Top bar**, from left to right:
+  - The **app menu**, labelled Apps: Terminal, Testing, Portfolio, Automation,
+    Reports, Learn, Brokers, Settings, and System.
+  - The **Mode chip**, which opens the Mode menu.
+  - The **market strip**: NIFTY 50, SENSEX, BANK NIFTY and INDIA VIX, then one
+    word for the market and the feed.
+  - **Layout tabs**, up to five open at once. **+** beside them opens the
+    layout menu: **Presets**, **Saved layouts**, **Save layout as…**,
+    **Rename**, **Duplicate**, **Reset to preset**, **Import…** and **Export**.
+  - **+ Widgets** (Shift+W), which opens that app's widget catalogue.
+  - **Tools**: **Search** (Ctrl+K or ⌘K), **Ask AI**, **Linking** (the
+    instrument link channel), **Quick settings**, **Keyboard shortcuts** and
+    **Fullscreen**.
+  - **Instant**, one-click orders for the Scalper. It is off in Example, and
+    Live asks before it turns on.
+  - Notifications, and the **Profile** menu with your accounts, **Settings** and
+    **Sign out**.
+- **Status bar**, at the bottom: the mode, the broker connection, Core, machine
+  use on wide screens, whether the layout is saved, the **Status** menu
+  (broker, the decision model, and LLM) and Help.
+- On a narrow window a panel picker shows one panel at a time.
+- **Shortcuts.** Alt+T is labelled **Go to Terminal**. Alt+H does the same.
 
 ### The main routes
 
-The app bar is the map. An older address opens the matching app and keeps
+The app menu is the map. An older address opens the matching app and keeps
 the query string, the hash, and any navigation state.
 
 | Route | Purpose |
@@ -1238,9 +1266,9 @@ the query string, the hash, and any navigation state.
 | `/testing` | Strategy research, Practice forward tests, and local datasets. A bookmark of `/lab` opens this app. |
 | `/portfolio` | Investments, holdings, allocation, and goals. Sections are Overview, Holdings, Analyse, Discover, and Tax. A leaf hash opens that view inside its section; a section hash opens the section's first view; an unknown hash opens Overview → Dashboard. A bookmark of `/invest`, including `/invest#networth`, opens Portfolio and keeps the hash. |
 | `/learn` | Learning workspace: courses, glossary, examples, and built-in Practice Trading. **Open Trade desk** links to `/trade`, which opens Terminal. Choose Practice in the Mode menu before placing a simulated order. |
-| `/automation` | Schedules, monitors, webhooks, logs, and the AI Centre panel. The on-screen title of that panel is **AI Centre**. The catalogue calls the surface an AI workspace. A bookmark of `/automate` opens run control. A bookmark of `/ai` opens Automation with the AI Centre panel. Kill-switch activate and reset live under Settings → Risk & Safety. |
+| `/automation` | Schedules, monitors, webhooks, logs, and the AI panels. A bookmark of `/automate` opens run control. A bookmark of `/ai` opens Automation with the **AI in Studio** panel. See [AI Centre walkthrough](#9-ai-centre-walkthrough). Kill-switch activate and reset live under Settings → Risk & Safety. |
 | `/reports` | Journal, performance, notes, and coaching. |
-| `/brokers` | Native broker account metadata and connection status. A bookmark of `/ditto` opens Brokers. Mirroring and aggregate broker risk remain unavailable until native cutover. |
+| `/brokers` | Connect, reconnect and disconnect Dhan and Kotak Neo, and see each account's status. A bookmark of `/ditto` opens Brokers. Mirroring and aggregate broker risk remain unavailable until native cutover. |
 | `/settings` | Security, preferences, and integrations (`workspace.json` editor with a form). |
 | `/system` | Health, network, resources, and operational evidence. A bookmark of `/admin` opens the system console. `/admin/observability` opens operational observability on the same app. The system console needs Developer features turned on in Settings. |
 
@@ -1327,42 +1355,21 @@ through Setup. For an operator marked complete, `/setup` does not
 restart step 1. A signed-in operator is sent to `/trade`, which opens Terminal. A signed-out
 operator sees **Setup is complete. Sign in to open the desk.**
 
-**Open Practice desk** affirms Practice and opens `/trade`, which opens Terminal. After the
-affirm, the desk shows a one-line strip. The step total fixed above does
-not change. With nothing skipped the strip reads
-`Optional setup · N of 4 done`. N counts finished cards only. Skipping
-a card does not increase N. When at least one card is skipped, the strip
-adds the skipped count:
-`Optional setup · N of 4 done · M skipped`. When M is 0, that
-`· M skipped` clause is left off.
-
-**Show** expands the cards where they are. **Hide** collapses them. **Dismiss**
-on the desk removes the strip there and leaves the same reminder at the
-top of Settings. The Settings reminder has **Show** and **Hide**. It has
-no **Dismiss**.
-
-The four cards use these titles, with no " — later" suffix:
-**Two-factor authentication**, **Broker connect**, **LLM**, and
-**Trading defaults**. A card that is still open offers **Set up** and
-**Later**, except **Broker connect**, which offers
-**Continue without a broker** and **Set up** only while that card is
-neither done nor skipped. A skipped card shows a **Skipped** tag and
-only **Set up** (no **Later**, and no **Continue without a broker**).
-A finished card shows a **Done** tag and only **Set up** (no **Later**,
-and no **Continue without a broker**). **Later** on the card row marks
-that card **Skipped** and updates the strip. **Later** inside an open
-authenticator, **LLM**, or trading-defaults panel only closes the
-panel. It does not mark the card **Skipped** or **Done**, and the strip
-does not change. The authenticator panel's actions are **Enrol** and
-**Later**. Card-row **Later** buttons, and **Later** in the open
-**LLM** and **Trading defaults** panels, are announced as
-`Later {title}`.
+**Open Practice desk** affirms Practice and opens `/trade`, which opens Terminal.
+Setup asks for nothing else. Four things are left for you to set when you want
+them, each in Settings: two-factor authentication under **Security**, a broker
+under **Broker**, an AI model under **AI**, and **Trading Defaults**. The
+**Profile** menu shows **Finish setup** with the number left, and opens Settings.
 
 `/home` opens Terminal. A signed-in operator who opens it (address bar, refresh, or same-tab bookmark) sees Terminal, the same screen as Alt+H. That visit is never the password Welcome Back gate. That gate stays on `/welcome` for unauthenticated visitors only.
 
 ### Home
 
-The Home greeting card stays on the dashboard. It uses the saved display
+There is no separate Home page. Its cards are widgets you add in Terminal or
+Portfolio with **+ Widgets**, named as overviews, for example Welcome overview
+and Portfolio overview.
+
+The greeting card uses the saved display
 name. When that name is missing, or it is the placeholder `Trader`, the
 greeting uses the username, unless the username is missing or is also
 `Trader`. Until a name is known, the line is plain `Good morning`,
@@ -1603,31 +1610,18 @@ from the widget registry
   Market Clock, Trade Ideas, Tick Speed, and Journal Entries
 Every widget is registered in `packages/apps/terminal/src/layout/widgetFactory.tsx`.
 
-**+ Widget** on the trade desk opens **Terminal widgets**. Choosing
+**+ Widgets** in Terminal opens **Terminal widgets**. Choosing
 **Order Pad** when one is already open focuses that pad. It does not
 add a second Order Pad. A watchlist **Buy** or **Sell** retargets that
 same open pad.
 
-Market Clock uses the same CAS-aware cash timeline as the TopBar
+Market Clock uses a CAS-aware cash timeline
 (Continuous → CAS → Matching → Post-close → Closed), not a flat
-09:15–15:30 "open" window. When F&O
-still runs after cash continuous ends, the TopBar may show `F&O open · till
-15:30` before 3 August 2026, `F&O open · till 15:40` from 3 August to
-6 December 2026, and `F&O open · till 15:45` from 7 December 2026. Non-CAS cash still continuous to 15:30.
-
-Feed provenance lives on the ticker chip. Example data reads **Example**.
-Practice and Live may read **Live**, **Delayed**, muted **Stale** or
-**Unknown** plus age when known, or `No live feed (Practice)`. The
-Practice ticker shows
-`Last close prices · Connect a broker for live prices →`, linking to
-`/settings#brokers`, only when the market session is not unavailable and
-neither the WebSocket nor a fresh REST fallback is producing quotes.
-Unavailable timings read `Market unavailable` and are never labelled last
-close. Feed provenance is independent of Practice and Live, so silent-stale
-is a fail. Connected (read) is a broker status, not a feed label.
+09:15–15:30 "open" window. Non-CAS cash still continuous to 15:30. The times are
+under **Market session** in [First Practice order](#3-first-practice-order).
 
 With example data, Terminal Watchlist checked LTP and % change columns
-use the same sample quotes as the ticker tape.
+use the same sample quotes as the Ticker widget.
 A missing quote shows `—` after a brief `…`, never a silent blank
 . Selecting a watchlist symbol retargets Chart,
 Option Chain, and Scalper to that symbol. An empty watchlist never silently retargets
@@ -1649,26 +1643,18 @@ serve articles, the widget reports that news is unavailable from the
 FlintTrade backend. Publisher profiles are MoneyControl, ET Markets, and
 LiveMint.
 
-### The 17 workspace presets
+<a id="the-17-workspace-presets"></a>
 
-A preset is a saved layout. Apply it from the command
-palette (Ctrl + K → "preset"). Built-in presets include:
+### Workspace presets
 
-- **Scalper Zone:** chart, order ladder, order pad, positions, scalper panel.
-- **Options Desk:** option chain, chart, Greeks, positions, straddle P&L.
-- **Market Watch:** multi-symbol watchlist, chart, price ticker, indices.
-- **Analysis:** chart with indicators, OI analytics, positions, news.
-- **Risk Monitor:** indices, risk, P&L monitor, positions, orders.
-- **Trading Desk:** indices, positions, risk and orders; the composition that
-  replaced the old Dashboard widget.
-- **Three Panel:** CE, index and PE charts with synchronised time scales on
-  the nearest-expiry ATM strikes.
-- **Investor View:** chart, watchlist, holdings, indices (SIPs, net worth
-  and mutual funds live on the Invest page).
-- … plus nine more.
+A preset is a ready-made layout. Open **+** beside the layout tabs and choose
+one under **Presets**. Terminal has eleven: Scalper zone, Volatility trading,
+Classic, Watchlist first, Market overview, Chart focus, Overview, Trader, Market
+watch, Option scalper and Multi chart. The other apps have one or two each.
 
-Presets are declarative FlexLayout documents. You can save your own custom
-preset from Settings → Workspace.
+To keep your own, arrange the panels and choose **Save layout as…** in the same
+menu. **Export** writes the layout to a JSON file and **Import…** reads one back.
+**Reset to preset** puts the preset's panels back.
 
 ---
 
@@ -1686,7 +1672,7 @@ Max Pain badge derived from the same chain.
 
 The Option Chain strip shows **OI profile + PCR** for the
 selected expiry and symbol. Example data does not
-invent live OI. The line under the TopBar says this is example data.
+invent live OI. The market strip and the Mode chip say this is example data.
 There is no second Example chip on the chain strip. An empty expiry
 shows no figures, not zeros.
 
@@ -1702,7 +1688,7 @@ OI Chart shares Option Chain expiries for the symbol/exchange. The
 expiry control appears when that list is non-empty; charts and
 statistics cover only the selected expiry (the chain’s selection
 when both widgets are open; otherwise the nearest listed). Example-data
-expiries stay listed. The line under the TopBar says this is example data.
+expiries stay listed. The market strip and the Mode chip say this is example data.
 Expiries and the OI Chart are not marked Sample. Empty states
 show `No expiries for this symbol` or `No OI for this expiry`,
 with no bars and no PCR/max-pain stats. They never show “No expiries” over
@@ -1717,8 +1703,8 @@ term-structure indicators. Useful for spotting unusual options activity.
 
 ## 7. Strategy Lab walkthrough
 
-Open Testing (`/testing`). A bookmark of `/lab` opens the same screen. Strategy research includes Backtest, Forward Test, Optimise,
-and Options Builder.
+Open Testing (`/testing`). A bookmark of `/lab` opens the same screen. Strategy research includes Backtest, Portfolio, Forward Test, Optimise, Results,
+Options Builder and Pine Editor. A lower experience level hides some of them.
 
 ### Backtest
 
@@ -1726,14 +1712,12 @@ and Options Builder.
    `packages/services/backtest/src/flinttrade_backtest/strategies/`, from
    simple EMA crossover to complex options-spreads strategies
    (`_indicators.py` and `_mixin.py` are shared helpers, not templates).
-2. **Configure parameters.** Each template exposes a parameter form
-   (built with `react-hook-form` + `zod`).
-3. **Pick a date range.** Historical OHLCV data is sourced from your
-   configured providers (OpenChart, yfinance, or a licensed feed).
-4. **Run.** The backtest engine is FlintTrade's native event-driven simulator
-   (pure Python by default). Install the optional VectorBT extra for
-   vectorised runs, or opt in to the Rust `ticks` engine for
-   tick-level precision.
+2. **Fill in the run.** Symbol, exchange, interval, dates, starting capital and
+   position size.
+3. **Check the data.** Bars come from your local data (DuckDB, CSV or JSON), or
+   from yfinance.
+4. **Run.** The backtest engine is FlintTrade's native event-driven simulator.
+   The optional VectorBT extra is for the **Portfolio** backtest.
 5. **Review.** **Total Return (%)**, **Net trade P&L (₹)** (or **Trade
    log P&L** when net P&L is missing from the result), equity curve,
    Sharpe, Sortino, max drawdown, win rate, trade list, Monte Carlo
@@ -1759,13 +1743,15 @@ on the same basis as the table.
 
 ### Forward Test
 
-Same as Backtest, but runs in Practice mode against live ticks. Use it to
-validate the software path before any Live-mode use.
+Runs a strategy in Practice on live prices. **Start practice run** starts one,
+**Stop entries** keeps its open positions but takes no new ones, and
+**Close run positions…** closes them. Use it to validate the software path
+before any Live-mode use.
 
 ### Optimise
 
-Walk-forward optimisation across a parameter grid. Outputs a heatmap of
-performance per parameter combination plus an out-of-sample evaluation.
+Shows a walk-forward check that compares each training window with the test
+window after it, and the report of the overnight optimisation run (02:00 IST).
 
 ### Options Builder
 
@@ -1804,7 +1790,9 @@ two unlabelled ₹ on mixed bases.
 Open Automation (`/automation`). A bookmark of `/automate` opens the same screen. An automation order is admitted before the safety layers,
 the same as an operator order. A clamp comes back as a dispatcher error.
 It does not open a desk confirm, and it does not place the reduced
-quantity on its own. The hub has three sub-tools. Automations you run here are your own. See
+quantity on its own. The hub has Schedules, Monitors, Strategies, Webhooks,
+Execution Logs and Automation Settings. A lower experience level hides some of
+them. Automations you run here are your own. See
 [Running your own automation](#self-run-automation).
 
 <a id="self-run-automation"></a>
@@ -1829,11 +1817,9 @@ A spoken order request is a proposal you review. See
 Time-based automations on the **Schedules** tab. Jobs use readable names;
 **Show system jobs** reveals maintenance jobs such as connection health checks,
 backups and data cleanup. This checkbox only filters the list and never pauses
-or resumes a job. Custom jobs remain visible by default. Examples:
-
-- Run pre-market screener at 9:00 AM IST every weekday.
-- Snapshot positions to a CSV at 3:30 PM IST.
-- Write a daily P&L summary to local storage at end-of-day.
+or resumes a job. Custom jobs remain visible by default. Built-in jobs include
+the post-market report at 3:45 PM IST and the Practice square-off check, every
+minute.
 
 Cron jobs run inside the FlintTrade backend (`packages/services/automation`).
 
@@ -1843,6 +1829,18 @@ once Pause is gated. Seeded example jobs show a muted sample status,
 not a production-looking Active badge. **Pause** on
 those jobs is disabled, with title helper `Example schedule. Control unavailable`. Practice and Live keep
 Pause/Resume for real jobs.
+
+### Scan alerts
+
+A scan alert is a saved scan that runs while the market is open and shows a
+desktop notification when a symbol starts to match. It never places, changes or
+cancels an order. It needs a connected broker and never runs on sample data.
+
+Each alert has up to 10 conditions, covers NSE or BSE, runs every 5 to 60 minutes
+(15 by default), and stays quiet about a symbol for 60 minutes after it notifies,
+unless you change that. A new alert is off until you switch it on. This app has
+no screen for scan alerts yet: use the `/v1/scan-alerts` routes in
+[API.md](API.md).
 
 ### Monitors
 
@@ -1877,9 +1875,18 @@ flashes the outage copy.
 
 ## 9. AI Centre walkthrough
 
-Open Automation and the AI Centre panel (`/ai` opens that panel; the title stays **AI Centre**). Chat, Analysis, Sentiment, and RAG run in your own app, backed by
-`packages/services/ai`. Suggest is a local filter UI over an
-illustrative strategy list. It is not a live AI fetch. Suggest stays
+The AI Centre page is retired. `/ai` opens Automation with the **AI in Studio**
+panel, which links to Unsloth Studio on this computer (**Open Unsloth Studio**)
+if you run it. In Practice the same panel has an **Agent** button. The AI tools in
+this app are widgets now. Add them with **+ Widgets** in Terminal or Automation:
+
+- **AI Advisor** is the chat.
+- **AI Team** is the analysis.
+- **AI Backends** shows Codex and Hermes, the agent backends.
+- **Obsidian Vault** holds your notes.
+
+They run in your own app, backed by `packages/services/ai`. The Suggest list has
+no screen in this version. Where the server still returns it, Suggest stays
 labelled illustrative. See
 [Running your own automation](#self-run-automation).
 
@@ -1912,11 +1919,12 @@ Practice is not muted by that strip. A Practice order is refused when
 Practice itself is Down. Kill All stays reachable. Chat being offline
 does not close Live.
 
-Automation has one **AI Centre** panel. **Chat with AI** and the
-Ctrl+K **Ask AI** tab open the same AI Centre conversation. TopBar **Ask AI** opens
-the contextual tutor using that same conversation history; its route and widget
-context are retained. The tutor does not float over app content when closed.
-The Settings tab is named **AI**, with the existing `/settings#llm` link.
+**AI Advisor** and **Tools → Ask AI** share one conversation. Ask AI opens a tutor
+beside the page and keeps the page as its context. When no model is ready it gives
+local help, labelled `Local help · not an AI response`. The tutor does not float
+over app content when closed. The Settings tab is named **AI**, with the existing
+`/settings#llm` link. This chat takes fixes only: chatting is moving to the native
+desk, which isn't released.
 
 Chat itself needs a configured LLM via Settings → AI. The badge and composer
 align with Settings → AI / `#llm` hydration as well as advisor status
@@ -1930,8 +1938,8 @@ to Chat after you save Settings → AI re-checks readiness (advisor and
 Settings hydration), so the **Not configured** gate should not stay stuck
 on an outdated result.
 
-When Settings → AI shows Managed Ollama **Not installed**, AI Centre
-Chat does not show a green **Connected (suggest only)** badge. The badge
+When Settings → AI shows Managed Ollama **Not installed**, the
+chat does not show a green **Connected (suggest only)** badge. The badge
 follows the real LLM status: **Not configured** / **Not installed**,
 with the primary **Open Settings → AI** CTA to `/settings#llm`.
 Composer input and Send stay disabled until the runtime is installed
@@ -1952,9 +1960,7 @@ offers **Retry** (re-check advisor status and Settings hydration) and
 
 A configured but broken probe shows **Error** or **Disconnected** with
 **Retry**. It never shows a green **Connected (suggest only)**. Example data does not show a fake
-Connected sample advisor. Any later demo replies must be labelled
-**Sample replies**. The Analysis panel **Live** / **Polling** badges stay
-separate from Chat LLM readiness.
+Connected sample advisor.
 
 AI Chat live-read context: when an LLM is configured, Chat may
 use Practice simulated fills and native live-read feeds for
@@ -1989,45 +1995,28 @@ unavailable until the native cutover; speech does not unlock it.
 
 ### Suggest
 
-**AI Strategy Suggestions** filters a local illustrative recommendation
-list by Market Mood chips (**Volatile**, **Trending**, **Sideways**) and
-your risk profile from persona and experience. Mood is a filter, not a
-draft and not a live AI fetch. Cards stay labelled illustrative.
-Suggest is not the Chat live-read path and is not a
-profitable-alphas product.
-
-Changing mood, a chip or **Next mood**, immediately replaces the
-recommendation cards and clears any previously focused strategy card, so
-chips, cards, and focus share one mood state. Selected mood chips use
-`aria-pressed`.
-
-When mood and risk match nothing, the empty state offers
-**Try another mood**, which advances the mood filter.
-**Deploy to Strategy Lab** opens `/lab?strategy=<registryKey>` for that
-card.
+The Suggest panel is not part of this version. It was a local, illustrative list
+of strategies, never a live AI fetch.
 
 ### Analysis
 
-The **Analysis** panel shows analysis worked out inside your own app from
-market data. Several checks run at the same time, and the panel combines
-their results. It is not a recommendation to trade, and it is not financial
+The **AI Team** widget shows analysis worked out inside your own app from
+market data. Technical, fundamental, sentiment and risk checks run, and the
+widget combines their results. It is not a recommendation to trade, and it is not financial
 advice. You decide whether to place any order.
 
 ### Sentiment
 
-The Sentiment Analysis view scores submitted text for a symbol through the
+There is no Sentiment panel in this version. The server route scores submitted text for a symbol through the
 configured LLM or rule-based fallback. Separate summary and ticker endpoints
 synchronously analyse the static RSS publisher profiles (MoneyControl,
 ET Markets, LiveMint). Production composition starts neither a background news
-scheduler nor a social-media source. If sentiment is unavailable, the panel
-shows `Market sentiment unavailable. Start Core and set an LLM in
-workspace.json.` with **Retry**.
+scheduler nor a social-media source.
 
 ### Regime
 
-If regime is unavailable for the selected symbol, the panel shows
-`Regime unavailable for <symbol>. Start Core and load price history, then retry.`
-with **Retry**.
+There is no Regime panel in this version. The server still answers
+`/ai/regime` for a symbol that has price history.
 
 ### RAG
 
@@ -2050,7 +2039,9 @@ startup.
 
 Accounts lists the built-in native broker connections. Credentials belong to the
 native gateway vault, and account selection uses the exact broker and account
-identity. Native broker HTTP reads and writes remain frozen pending the cutover.
+identity. You can connect, reconnect and disconnect Dhan and Kotak Neo here; other
+account changes are not available yet. See
+[First broker connection](#2-first-broker-connection).
 
 Native copy trading has no active runtime. Mirroring, linked-account margin and
 risk execution are unavailable; their controls stay disabled in every mode.
@@ -2076,11 +2067,7 @@ Lives in your platform-specific workspace directory:
 | Windows | `%APPDATA%\flinttrade\workspace.json` |
 | Override | `FLINTTRADE_WORKSPACE_DIR`, then `FLINTTRADE_HOME` (in that precedence order) |
 
-The Setup and Settings UI write `workspace.json`. If optional setup was
-dismissed from the Practice desk, Settings opens with that same strip
-(`Optional setup · N of 4 done`, and `· M skipped` only when M is at
-least 1). The Settings reminder has **Show** and **Hide**. It has no
-**Dismiss**. Key Settings panels:
+The Setup and Settings UI write `workspace.json`. Key Settings panels:
 
 | Settings panel | Maps to | Configures |
 |---|---|---|
@@ -2143,8 +2130,6 @@ the desk says **Sign in to reset this account. You'll need your password.**
 With an authenticator enrolled it says **Sign in to reset this account.
 You'll need your password and authenticator code.**
 
-`/ai` → **Settings** intro reads `LLM provider, model, API keys and RAG settings come from workspace.json. Edit that file to change them.`
-
 On `/settings` → **AI**, with example data, an unconfigured session
 shows the empty state "No LLM provider configured", with **Retry** and
 guidance `Example uses example data and cannot load or persist LLM secrets.` This is not a
@@ -2152,12 +2137,13 @@ broken session; configure a provider in Live or Practice on this machine.
 Live and Practice still disable editing on a real load failure ("AI
 settings could not be loaded") to protect a saved configuration, and
 offer **Retry**. Selecting Managed Ollama while the runtime is absent
-shows **Not installed**. That is not a Connected advisor. AI Centre
-`/ai` Chat follows that install state and does not paint
+shows **Not installed**. That is not a Connected advisor. The AI Advisor
+chat follows that install state and does not paint
 green **Connected (suggest only)** until the runtime is installed and configured.
 
-`/settings#leverage` always shows real leverage content or an empty
-state. When the broker snapshot is available, the tiles show the
+The **Leverage** section appears only with a connected broker account, and
+not on example data. Without one, `/settings#leverage` opens Broker. The section
+shows real leverage content or an empty state. When the broker snapshot is available, the tiles show the
 current margin or leverage figures (read-only: change leverage on the
 broker platform). When leverage cannot be shown (unsupported broker,
 missing snapshot, or load failure), the pane shows
@@ -2168,8 +2154,7 @@ tab never leaves a highlighted tab over a blank content pane.
 
 Settings → **Monitoring** (`/settings#monitoring`) reads this install. It
 does not write `workspace.json`. It stays its own Settings section. The
-TopBar **Broker**, **Decision model**, and **LLM** labels are a different cluster
-.
+**Broker**, **Decision model**, and **LLM** rows in the **Status** menu are separate.
 
 **System Health** keeps service rows and machine rows apart. Signed-out
 checks use `GET /healthz` and `GET /readyz`, which return status only.
@@ -2181,7 +2166,7 @@ example **Broker — Example**. DuckDB reads **DuckDB — Healthy** when the
 check passes, and otherwise its note (example data can read **DuckDB — Example**)
 or **Error**. **Example** on a service row is that service's fallback. Monitoring fallback rows are Example. It does not stand
 in for disk, Memory, CPU, GPU, or network, and it is not merged into the
-TopBar Broker / Decision model / LLM cluster.
+**Status** menu.
 
 **This host** is the machine where FlintTrade is installed. The rows are
 **Disk**, **Memory** (RAM on that machine), **CPU**, **GPU**, and
@@ -2386,7 +2371,7 @@ provider in Live or Practice on this machine.
 On Live or Practice, "AI settings could not be loaded" disables editing
 to protect a saved configuration. Use **Retry**.
 
-On AI Centre Chat, an unconfigured LLM shows **LLM not configured**
+In the AI Advisor chat, an unconfigured LLM shows **LLM not configured**
 (badge **Not configured**) with **Open Settings → AI** and an outline
 **Retry** that re-probes advisor status and Settings `#llm` hydration.
 Composer input and Send stay disabled. Example-data and Practice Chat both
@@ -2398,7 +2383,7 @@ The Settings empty-state wording stays distinct from Chat's **LLM not
 configured**; they are aligned for readiness.
 
 When Settings → AI shows Managed Ollama **Not installed**,
-AI Centre does not show a green **Connected (suggest only)** badge. The badge is
+the chat does not show a green **Connected (suggest only)** badge. The badge is
 **Not configured** / **Not installed**, the Settings CTA stays
 visible, and the composer stays gated until the runtime is installed
 and configured. A provider string of ollama is not Connected while
@@ -2457,8 +2442,8 @@ as a toast.
 
 ### Orders not arriving / silently dropped
 
-1. Check the Mode chip in the TopBar. **Example** is sample data, signed in
-   as **Guest**. The Mode line reads `Example data. No broker is connected and no orders are sent.`
+1. Check the Mode chip in the top bar. **Example** is sample data, signed in
+   as **Guest**. The Mode menu reads `Example data. No broker is connected and no orders are sent.`
    Order Pad **Example Buy** on Terminal opens a review that reads
    `Example only. Nothing is sent to a broker and no order is placed.`
    **Continue** then records a sample fill (`Example order placed`, id
@@ -2469,32 +2454,32 @@ as a toast.
    A decision-model denial or clamp stops before the safety layers. Order Pad and
    Quick Trade show it under the order button; see
    [An order refused by the decision model, or a reduced quantity](#an-order-refused-by-the-decision-model-or-a-reduced-quantity).
-3. Check the FlintTrade backend logs, the console where you ran
+3. `[OVERTRADE]` in the refusal is the [overtrading guard](#overtrading-guard).
+   Wait for the cooldown or the pause to end. Closing a position is never held
+   back by it.
+4. Check the FlintTrade backend logs, the console where you ran
    `python scripts/ft.py start` (or `make start`). A safety-layer refusal
    is logged with the layer that blocked it. A decision-model refusal is not that
    layer.
 
 ### Front-end shows stale prices
 
-The ticker chip reads **Stale ·** and the age of the last quote, for example
-`Stale · 12s`, and is muted when the last quote is too old. Check in this order:
+The market strip in the top bar ends in **Stale ·** and the age of the last quote,
+for example `Stale · 12s`, when the last quote is too old. Check in this order:
 
-1. **Mode.** Example data always reads **Example**. It is sample data and is
+1. **Mode.** Example data always reads `Example data`. It is sample data and is
    never stale.
 2. **Backend.** Run `python scripts/ft.py status`, or `flinttrade-web status`
    after a one-line install. A running backend prints
    `API: responding on http://127.0.0.1:5100`. When it prints
    `API: not responding on port 5100`, start it with
    `python scripts/ft.py start`.
-3. **Chip.** **Live** is the WebSocket feed. **Delayed** is the REST fallback.
-   **Stale** is no fresh quote from either. **Unknown** is an unavailable
-   session. `No live feed (Practice)` is Practice with no feed.
-4. **Last close.** `Last close prices · Connect a broker for live prices →`
-   shows when neither the WebSocket nor a fresh REST fallback is producing
-   quotes. The link opens `/settings#brokers` and does not start a broker
-   session.
-5. **Market.** The TopBar Market chip reads `Market closed · opens 09:15` when
-   the cash session is closed.
+3. **Strip.** `Open` or `Closed` with a time is a working feed. `Delayed` is the
+   REST fallback. `Stale ·` is no fresh quote from either. `Disconnected` is a
+   dropped feed, with the time of the last quote. `Feed unknown` is an
+   unavailable session.
+4. **Broker.** Without a connected broker there are no live prices. Connect one
+   under Settings → **Broker** (`/settings#brokers`).
 
 A **Stale** price is not a current price. Treat it as the last quote received.
 
@@ -2607,27 +2592,24 @@ Both accept the same purge flag (`--purge` / `-Purge`).
 
 ### Where settings live
 
-Open Settings from the app bar, your avatar, or Tools. Ctrl+, (Command+, on macOS)
-opens Quick Settings for common display preferences. Appearance has one colour-mode
+Open Settings from the app menu or the **Profile** menu. Ctrl+, (Command+, on macOS)
+opens Quick settings for common display preferences. Appearance has one colour-mode
 selector and one glass-effect toggle.
 
 Broker shows native account status and availability restrictions. Connection alone
-does not enable live orders. Native connection and HTTP account reads remain frozen
-on this unreleased line. Leverage appears only with a connected broker account, and not on example data.
+does not enable live orders. Dhan and Kotak Neo can be connected; see
+[First broker connection](#2-first-broker-connection). Leverage appears only with a connected broker account, and not on example data.
 Existing `/settings#api` links open the native Broker page.
 
 Risk & Safety owns daily-loss thresholds, global safety caps, the confirmed kill
 switch and account-scoped opening-capital/reset controls. Automate and the Trade
 desk link to it. Telegram setup and test messages live in Settings → Telegram.
 
-Manage workspaces on the Trade desk includes built-in templates and Saved presets.
-Saved presets retains create, edit, fork, import, export and delete controls; existing
-`/settings#presets` links open desk management. AI save status appears only on the
-AI page.
+Layouts are managed from **+** beside the layout tabs, not in Settings: save under a
+name, rename, duplicate, export, import, or go back to the preset. An old
+`/settings#presets` link opens Terminal. AI save status appears only on the AI
+page.
 
-Fork creates a named copy with the same description and widgets. Open Edit on the
-copy to change its contents.
-
-In the public demo, custom presets are saved only in the current browser and are
-not synced to an installed account. Export a preset as JSON to keep a portable copy.
-Installed builds continue to save presets through their local FlintTrade backend.
+Saved layouts stay in the current browser, in the public demo and in an installed
+build. They are not synced to another browser or computer. Export a layout as JSON
+to keep a portable copy.

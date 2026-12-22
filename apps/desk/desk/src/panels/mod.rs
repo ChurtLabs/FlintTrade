@@ -70,6 +70,8 @@ pub struct WidgetHandles {
     pub practice: Entity<PracticeDesk>,
     /// The Assistant's one conversation with Studio.
     pub assistant: Entity<crate::studio::chat::Conversation>,
+    /// The adopted signal model the option chain scores the future with.
+    pub signals: Entity<crate::signals::SignalDesk>,
 }
 
 /// The option chain, open interest, straddle, depth, order ticket,

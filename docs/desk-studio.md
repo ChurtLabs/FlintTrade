@@ -111,9 +111,9 @@ connected to. It
 lives in two places that share **one conversation**: the Unsloth Studio window's
 Assistant tab and the Assistant widget in the Utilities group. A message sent
 in one shows in the other, and Stop or New chat in one acts on both. The
-widget is an NSH screen: it reads each answer as Markdown (no HTML, images
-or links), and as an answer streams in only its words change, while the
-widget's message box keeps what is being typed.
+chat is the same NSH screen in both: it reads each answer as Markdown (no
+HTML, images or links), and as an answer streams in only its words change,
+while the message box keeps what is being typed.
 
 - **Models.** The tab lists Unsloth Studio's models (`GET /v1/models`), each shown as
   loaded or not loaded, with **Refresh list**. **Use for chat** picks the
@@ -157,7 +157,7 @@ stays in the React terminal until a later step or phase.
 | Saved chats and their search | Later | Stays in React | The desk keeps chats in memory only for now |
 | Voice input | Later | Stays in React | Not part of this step |
 | The open symbol as context | Later | Stays in React | Not part of this step |
-| Cloud providers and keys | Merge | The Unsloth Studio | Phase 8 moves AI to Unsloth Studio; cloud AI only through the owner's own sign-in, decided later |
+| Cloud providers and keys | Merge | The Unsloth Studio | Phase 8 moves AI to Unsloth Studio; cloud AI only through the operator's ChatGPT sign-in, with Codex (see [Retire into Unsloth Studio](#retire-into-unsloth-studio)) |
 
 ## Train
 
@@ -228,7 +228,7 @@ panel is frozen by a comment in its source: fixes only.
 | Training method and format as free text | Merge | Method buttons; format `auto` | The desk offers only what Unsloth Studio takes; Unsloth Studio works the format out |
 | Decision training choice | Keep | Decision model toggle | Same choice; the desk also turns QLoRA off for it |
 | Request cancellation | Merge | Stop | Stop keeps the model so far and names the job |
-| Registered remote (Hugging Face) dataset | Later | Stays in React | The desk takes a local file first; the datasets crate comes later |
+| Registered remote (Hugging Face) dataset | Later | Stays in React | The desk takes a local file first; the datasets crate (`crates/datasets`) is not wired in yet |
 | Prepared request with batch and run lineage | Later | Stays in React | Lineage moves with evaluation |
 | Reconcile an exact training job | Later | Stays in React | Moves with evaluation |
 | Training job evidence reads | Later | Stays in React | Moves with evaluation |
@@ -306,7 +306,19 @@ read each get their own words. A wrong id, a run this session may not read and
 adoptions that are not open get their own words too.
 
 Adopting a model for Practice stays in the terminal for now; the window says
-so.
+so. Once the engine has adopted a signal model and written its ONNX copy and
+manifest, the chart and the option chain show that model's calls; see
+[Model signals](../apps/desk/README.md#model-signals).
+
+A test in `apps/desk/core/src/signals/tests/journey.rs` walks the whole path
+with no Studio or engine running: the Train tab's routes against Studio's
+hand-written fixtures (start, progress to `complete`, the run listed as
+completed), the Evaluation window's reads against the engine's recorded
+answers on loopback (the signal model's run, the adoption that bound it for
+Practice, its model file ready), then the adopted ONNX copy and manifest
+written into a workspace. It checks that the calls the desk works out are
+that model's own, that a later adoption replaces them, and that a
+half-written adoption scores nothing.
 
 Not shown: walk-forward results. The engine computes them on a POST and stores
 none.
@@ -354,12 +366,12 @@ decision or a step of its own; the reason says why.
 
 | Item | Where | Decision | Reason |
 |---|---|---|---|
-| AI Centre route `/ai` | `terminal/src/routes/AIRoute.tsx` | Cut | Replaced by a small screen: "AI now lives in the desk's Unsloth Studio window", with an **Open Unsloth Studio** link to `http://127.0.0.1:8888` (Unsloth Studio's own default port) only. The old route's own test went with it. |
+| AI Centre route `/ai` | `terminal/src/routes/AIRoute.tsx` | Cut | Replaced by a small screen: "AI now lives in the desk's Studio window", with an **Open Unsloth Studio** link to `http://127.0.0.1:8888` (Unsloth Studio's own default port) only. The old route's own test went with it. |
 | Practice agent panel | `terminal/src/routes/ai/AgentPanel.tsx` | Keep (frozen) | Still shown on `/ai` in Practice, so a running Practice agent can be watched and stopped (square off). Moves to the desk later. |
 | Strategy suggestions, regime and sentiment panels | `terminal/src/routes/ai/{AISuggestionsPanel,RegimePanel,SentimentPanel}.tsx` | Later (frozen) | No longer mounted. They are market tools, not chat; whether they move to the desk or go is open. Their tests still run. |
 | AI Advisor chat widget | `terminal/src/widgets/utility/AIAdvisor` | Move to Unsloth Studio | Frozen by the Assistant step (#582). Still in the widget catalogue until the terminal goes. |
 | AI tutor pill | `terminal/src/components/help/AITutorPill.tsx` | Move to Unsloth Studio (frozen) | Chat is Unsloth Studio's Assistant tab. Shown from the top bar until the terminal goes. |
-| Catalogue entry `ai-centre` | `terminal/src/layout/appCatalog.ts`, `appLayouts.ts`, `appWidgetFactory.tsx` | Keep | Renamed "AI in Unsloth Studio"; it opens the new `/ai` screen. |
+| Catalogue entry `ai-centre` | `terminal/src/layout/appCatalog.ts`, `appLayouts.ts`, `appWidgetFactory.tsx` | Keep | Renamed "AI in Studio"; it opens the new `/ai` screen. |
 | Catalogue entry `knowledge-library` | same files | Move to Unsloth Studio | Opens the frozen knowledge screen below. |
 | Model routing panel | `terminal/src/components/help/ModelRoutingPanel.tsx` | Later | Drives the service-task router, which still uses the cloud providers in the Later rows below. |
 | AI backends widget | `terminal/src/widgets/utility/AIBackends` | Keep | Now lists Codex and Hermes only. |
@@ -373,7 +385,7 @@ decision or a step of its own; the reason says why.
 | Anthropic `oauth` auth mode and Claude Code OAuth tokens | `llm_provider_profiles.py`, `llm_client.py`, terminal AI settings and setup step | Cut | No Claude Code. Anthropic keys are always sent as `x-api-key`; the terminal's settings store (v12) drops a stored OAuth choice. |
 | Anthropic, OpenRouter and Grok with an API key, and OpenAI with an API key | `llm_provider_profiles.py`, `service_task_protocols.py`, `service_task_dispatch.py` | Later | They feed the service-task router that agents on the order path use, and signed receipt fixtures name `openrouter_chat`. Removing them needs its own change and its own tests. |
 | Custom OpenAI-compatible host | `llm_provider_profiles.py` (`custom`), `unsloth_chat` protocol | Keep | This is how the engine reaches Unsloth Studio. |
-| Managed Ollama runtime | `ollama_runtime.py`, `local_ai_routes.py`, AI settings | Later | Unsloth Studio replaces it, but the desk's Unsloth Studio steps are still open (#582, #587). Retire it once they land. |
+| Managed Ollama runtime | `ollama_runtime.py`, `local_ai_routes.py`, AI settings | Later | Unsloth Studio replaces it, and the desk's Assistant and Train steps have landed (#582, #587); its removal needs a change of its own. |
 | Hermes (Nous) provider and agent backend | `llm_provider_profiles.py`, `agent_backends/hermes_session.py` | Later | A local host, not a cloud key; whether it stays beside Unsloth Studio is the operator's call. |
 | Service provider catalogue | `service_providers.py`, `service_profiles.py`, `service_provider_routes.py` | Keep | Derived from the profiles, so it shrank with them (17 AI descriptors). |
 
@@ -404,5 +416,5 @@ decision or a step of its own; the reason says why.
 
 | Item | Where | Decision | Reason |
 |---|---|---|---|
-| Telegram | `telegram_routes.py`, `telegram_config.py` and about 70 source files | Later | Dropped by the operator, but it is wired into alerts and settings across the engine; it needs a step of its own. |
+| Telegram | `telegram_routes.py`, `telegram_config.py` and about 40 source files besides tests | Later | Dropped by the operator, but it is wired into alerts and settings across the engine; it needs a step of its own. |
 | Stored workspace settings that name a retired provider | engine workspace | Cut, no migration | There are no users yet; such a setting fails closed with a clear message. |

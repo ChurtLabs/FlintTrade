@@ -29,7 +29,9 @@ admission and the real `SandboxEngine`. It does not place real-money orders.
 - Start with an empty Practice position book and no pending Practice orders.
   Existing manual exposure is not silently adopted by an agent.
 
-Select **Advanced** skill level and **Practice** mode, then open **AI → Agent**.
+In the React terminal, select **Practice** mode, open the `/ai` screen
+(**AI in Studio**, in the Automation app), then choose **Agent**. The button is
+there only in Practice. The native desk has no agent control yet.
 Enter exact instrument symbols, exchange, position quantity
 in **units**, stop-loss percentage and take-profit percentage. For derivatives,
 use the exact contract and its valid quantity; the harness does not guess a lot
@@ -80,7 +82,9 @@ and quantity clamps do not place an order and are never automatically accepted
 or retried. Orders require a confirmed sandbox fill before they become tracked
 agent positions. Percentage-based stop and target monitoring thresholds are
 rebased on that confirmed fill, preserving the assessed percentages rather
-than retaining stale quote-based levels. Derivative orders require an exact, freshly receipted contract
+than retaining stale quote-based levels. The [overtrading guard](ORDER_SAFETY.md#overtrading-guard)
+checks the agent's new entries as it does any other Practice entry: a refused
+entry places nothing, and exits are never checked. Derivative orders require an exact, freshly receipted contract
 lot size from the authorised quote account. Missing metadata or a quantity
 that is not a valid lot multiple is refused; there is no lot-size fallback.
 
@@ -180,7 +184,7 @@ qualified trading strategy. Read the lifecycle and last failure together.
 
 ## Live boundaries and evidence limits
 
-The existing Live agent retains operator-approved entry intentions and the
+The existing Live agent retains operator-approved entry intentions and
 the decision model → SafetySystem → `gate_order` → `BrokerRouter` chain. A broker order-id
 acknowledgement is not a confirmed fill: an approved Live intention cannot
 rotate into another intention for that symbol without reconciliation.

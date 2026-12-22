@@ -398,6 +398,9 @@ fn overtrading_reason(refusal: OvertradingRefusal, symbol: &str) -> String {
         OvertradingRefusal::DailyLimit { limit } => {
             format!("{symbol}: daily trade limit of {limit} reached")
         }
+        OvertradingRefusal::Unavailable => {
+            "Overtrading guard unavailable; no order was sent".to_owned()
+        }
     }
 }
 

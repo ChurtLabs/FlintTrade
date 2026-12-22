@@ -351,3 +351,53 @@ fn the_heatmap_shows_each_greek_and_keeps_its_rows_on_a_tick() {
     wait_all(&mut app, &["Calls (CE)", "212.40", "10 strikes each side"]);
     assert!(!app.screen().shows("CE Delta"));
 }
+
+/// The chain with the adopted signal model's figure after the others.
+fn with_model_signal(screen: Screen, value: &str, tone: Tone) -> Screen {
+    let Screen::Chain(mut chain) = screen else {
+        unreachable!("a chain")
+    };
+    chain.figures.push(Figure {
+        tone,
+        ..Figure::new("Model signal", value)
+    });
+    Screen::Chain(chain)
+}
+
+#[test]
+fn the_model_signal_figure_shows_the_underlyings_call_and_follows_it() {
+    let (mut app, host, _) = start(with_model_signal(
+        chain(0, table("212.40"), "24,012.35"),
+        "No adopted model",
+        Tone::Muted,
+    ));
+    wait_all(
+        &mut app,
+        &["Model signal", "No adopted model", "Synthetic future"],
+    );
+    let figure = app
+        .screen()
+        .id("id:figure-Model signal")
+        .expect("the figure");
+    // A model is adopted and a candle closes: the call shows in its place.
+    show(
+        &host,
+        with_model_signal(chain(0, table("212.40"), "24,012.35"), "Long", Tone::Up),
+    );
+    app.wait_for("text:Long").expect("the call");
+    // A tick moves the prices; the call stays until a candle closes.
+    show(
+        &host,
+        with_model_signal(chain(0, table("213.05"), "24,013.10"), "Long", Tone::Up),
+    );
+    app.wait_for("text:213.05").expect("the tick");
+    // The next candle's call.
+    show(
+        &host,
+        with_model_signal(chain(0, table("213.05"), "24,013.10"), "Short", Tone::Down),
+    );
+    app.wait_for("text:Short").expect("the new call");
+    let screen = app.screen();
+    assert_eq!(screen.id("id:figure-Model signal").unwrap(), figure);
+    assert!(!screen.shows("Long") && !screen.shows("No adopted model"));
+}

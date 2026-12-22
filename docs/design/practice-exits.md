@@ -1,5 +1,10 @@
 # Practice exits: server-side stop loss, target and trailing stop
 
+**Status:** built (#484) and in use by the React terminal and the Python engine.
+The native desk has no exits screen yet. The routes are in
+[API.md](../API.md#practice-sandbox-ft-apiv1sandbox). Separately, the engine now closes
+open Practice MIS positions at the configured square-off time (#626).
+
 ## Goal
 
 In Practice, a position can be protected by a stop loss, a target and a

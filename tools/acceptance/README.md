@@ -130,11 +130,10 @@ an unkillable kernel task cannot be reported as clean; outer isolation remains
 containment, not proof of inner cleanup.
 
 The normal `contracts.py` gate includes `ExecutorLifecycle` controls with real
-ready listeners and an unrelated same-namespace process. CI now executes every
-`Reports`, `Registrations` and `ExecutorLifecycle` body, plus the registered
-`PythonSandbox` and `PythonCarrier` controls, through the Python prerequisite
-profile below. Importing a class or collecting its names does not count as
-execution: the carrier reconciles exact identities and setup/body/teardown
+ready listeners and an unrelated same-namespace process. The Python prerequisite
+profile below executes every `Reports`, `Registrations` and `ExecutorLifecycle`
+body, plus the registered `PythonSandbox` and `PythonCarrier` controls. Importing
+a class or collecting its names does not count as execution: the carrier reconciles exact identities and setup/body/teardown
 entry/return records, and refuses skips, failures, duplicates and omissions.
 
 ## Native-v2 / risk foundation registration
@@ -155,7 +154,7 @@ not part of the stdlib-only CI projection and must not be passed to the
 - The normal `test:base` and CI `node-core-tests` enumerations both include
   `src/generated`; this retains the generated validator fixture and cold no-eval
   controls rather than merely compiling their imports.
-- The unchanged four-way Python package shard selector `packages/*/*/tests/`
+- The five-way Python package shard selector `packages/*/*/tests/`
   discovers `test_native_risk_v2.py`, `test_native_autonomy_contracts_v2.py`,
   `test_native_autonomy_contracts_v2_generator.py` and
   `test_native_autonomy_contracts_v2_http.py`, along with newly added risk test
@@ -169,6 +168,9 @@ for the real generator, Python and Node commands separately; local execution
 never represents hosted required-context success or trading readiness.
 
 ## Python-only CI prerequisites
+
+No workflow in `.github/workflows/` runs this profile or the maintained commands
+above today. Run them yourself; what follows is the contract for a CI step.
 
 `isolated.py` defaults to **`--profile full`**. Its explicit assets, Node, pnpm,
 installed dependency and optional browser requirements remain in effect; missing
@@ -187,7 +189,7 @@ records actual supplementary groups; it does not claim they are empty. Source
 write-open must fail with `EROFS`. Existing timeouts and outer containment remain
 unchanged. The application/Reticle guards are not weakened or replaced.
 
-After the existing acquisition step (`uv sync --frozen`), the CI step runs:
+After the acquisition step (`uv sync --frozen`), the CI step runs:
 
 ```sh
 uv run --offline --no-sync python -B -I -S tools/acceptance/ci_python_contracts.py --state-root "$RUNNER_TEMP/acceptance-python"

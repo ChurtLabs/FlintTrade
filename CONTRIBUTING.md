@@ -4,6 +4,9 @@ How to set up, test and submit a change to FlintTrade. For contributors to the c
 
 Open-source self-hosted trading software for manual, automated, algorithmic, and AI-assisted workflows. Example runs on sample data without a broker. Practice fills market orders on stocks and futures at the live price from a connected broker.
 
+> [!NOTE]
+> FlintTrade is being rewritten as one native Rust app. New features go into the Rust crates and the [desk](apps/desk/README.md). The Python, React and Electron code under `packages/` takes fixes until its Rust replacement lands, then it is removed. Read [Rust workspace](docs/RUST.md) before starting anything larger than a fix.
+
 ## Contents
 
 - [Before you start](#before-you-start)
@@ -123,7 +126,10 @@ pnpm --filter @flinttrade/terminal build
 
 ```bash
 cargo build --release --workspace
+cargo xtask check
 ```
+
+`cargo xtask check` runs rustfmt, Clippy, the tests, the WebAssembly build and cargo-deny for the Cargo workspace. The desk in `apps/desk` has its own workspace: build and check it from that folder, as its [README](apps/desk/README.md) says.
 
 The terminal build runs `tsc --noEmit`, then `vite build`. Changes under `packages/apps/terminal/` need a clean build before commit.
 
@@ -132,17 +138,19 @@ The terminal build runs `tsc --noEmit`, then `vite build`. Changes under `packag
 CI runs on GitHub Actions. Read [CI](docs/CI.md) before adding or editing a workflow. Rules:
 
 - **Per-push CI runs on Linux.** Tests, lint and type checks run on Ubuntu for every push and non-draft PR.
-- **macOS and Windows run weekly or on demand.** `nightly-cross-platform.yml` and `workflow_dispatch` only. macOS minutes bill at 10x and Windows at 2x.
+- **macOS and Windows run weekly or on demand.** `nightly-cross-platform.yml` weekly, and manual runs such as `desk.yml` and `desktop-release.yml`. macOS minutes bill at 10x and Windows at 2x.
 - **Every job sets `timeout-minutes`.** Typical values: lint 10, tests 30, cross-platform 45.
 - **Least-privilege permissions.** Workflows default to `contents: read`; a job adds only what it needs.
 - **`concurrency` with `cancel-in-progress: true`** on push and PR workflows.
-- **`test.yml` runs on docs edits.** `python-tests`, `node-core-tests` and `secrets-check` always run. Widget shards, the Rust lanes (`rust-ticks-tests` for the tick engine and `rust-workspace`) and Electron desktop gate on the `changed-surfaces` classifier.
+- **`test.yml` runs on docs edits.** `python-tests` and `secrets-check` always run. The terminal lanes (`node-core-tests` and the widget shards), the Rust lanes (`rust-ticks-tests` for the tick engine and `rust-workspace`) and Electron desktop gate on the `changed-surfaces` classifier.
 
 ## Commits and pull requests
 
 Every change reaches `main` through a pull request. Branch protection on `main` requires these checks to pass:
 
-`python-tests`, `node-core-tests`, `node-widget-tests-1`, `node-widget-tests-2a`, `node-widget-tests-2b`, `node-widget-tests-3`, `rust-ticks-tests`, `electron-desktop-tests`, `secrets-check`.
+`python-tests`, `node-core-tests`, `node-widget-tests-1`, `node-widget-tests-2a`, `node-widget-tests-2b`, `node-widget-tests-3`, `rust-ticks-tests`, `electron-desktop-tests`, `secrets-check`, `supply-chain`.
+
+A pull request then lands through the merge queue, which runs the checks its changes select again on top of the newest `main`. Every review conversation must be resolved first.
 
 ### Pull request title
 
@@ -173,7 +181,7 @@ Scope is optional: a package name (`terminal`, `engine`, `gateway`) or an area (
 3. Run the tests locally.
 4. Open a pull request against `main` and fill in the template checklist.
 5. Push follow-up commits for review feedback instead of force-pushing.
-6. A maintainer squash-merges once the required checks pass.
+6. A maintainer adds it to the merge queue once the required checks pass. The queue squash-merges it.
 
 Pull requests from forks also run the CLA GPG binding job in `supply-chain.yml`: sign the [CLA](CLA.md) by commenting "I agree to the CLA", and GPG-sign every commit with the fingerprint recorded in `.github/cla-config.yml`.
 
@@ -210,14 +218,14 @@ Code keeps upstream spelling: identifiers, CSS classes, Tailwind utilities, thir
 
 Start with the [`good first issue`](https://github.com/ChurtLabs/FlintTrade/labels/good%20first%20issue) and [`help wanted`](https://github.com/ChurtLabs/FlintTrade/labels/help%20wanted) labels. Comment on an issue before starting work on it.
 
+- **Rust crates and the desk:** ports of Python services with recorded vectors, broker reads and writes behind the order gate, desk widgets.
 - **Broker adapters:** capability metadata, mocked SDK coverage, error handling, credential-vault tests.
 - **Strategy templates:** backtest fixtures, parameter validation, result serialisation, regression coverage.
 - **AI workflows:** retrieval, prompt fixtures, local-model fallbacks, diagnostic summaries.
-- **Translations:** Hindi and Tamil first. The UI needs an i18n framework.
 - **Accessibility:** WCAG AA is in place and AAA is the target: screen readers, keyboard-only flows, contrast, focus.
 - **Documentation:** user guides, walkthroughs, API references.
 
-The repository has no mobile or React Native surface. The Chrome extension and Tauri shell are retired.
+English (India) is the only language and locale. The repository has no phone app yet. The Chrome extension and Tauri shell are retired.
 
 ## Issues
 

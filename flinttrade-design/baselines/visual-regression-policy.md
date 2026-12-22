@@ -11,7 +11,8 @@ FlintTrade keeps two visual baseline classes:
    Promote one only after an intentional design review.
 
 Use `scripts/generate-visual-regression-baseline.sh <output-dir>` to capture the
-full `312` PNG matrix. Validate every new current capture with:
+full `312` PNG matrix. The website lives in the FlintTrade-Website repository,
+so set `FLINTTRADE_WEBSITE_DIR` to a clone of it first. Validate every new current capture with:
 
 ```bash
 ./.venv/bin/python scripts/verify-visual-regression-capture.py <output-dir> --min-bytes 4096

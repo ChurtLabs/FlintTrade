@@ -14,6 +14,16 @@ FlintTrade owns the terminal’s authenticated HTTP transport. Example runs on s
 > that prefix before URL dispatch. A client path `/ft-api/v1/X` is `/v1/X`
 > inside the backend; `/ft-api/api/v1/X` is `/api/v1/X`. Never double-prefix.
 
+**What answers port 5100.** From a source checkout, `python scripts/ft.py start`
+puts a small Rust host (`flinttrade-host`, `crates/host`) on the port when it
+is built or cargo can build it, and the address is loopback. It serves the
+terminal's built files and the two [live price routes](#live-prices-apiv1prices-get-the-engine-host),
+and passes every other request to Flask on a private loopback port, so the
+routes below are the same either way. Flask answers the port itself when
+`FLINTTRADE_RUST_HOST=0` is set, when the address is not loopback, when there
+is no host to run, and wherever `flinttrade_core.app` is started directly, as
+Docker and the systemd service do. The live price routes don't exist then.
+
 ---
 
 ## 2. FlintTrade backend (`/ft-api/v1/*`)
@@ -35,7 +45,7 @@ own square-off would; it calls no order route and no broker.
 
 | Route | What it does |
 |---|---|
-| `POST /api/v1/orders/place` | Practice and Live single-leg place. The server admits the body through the decision model. A client flag cannot choose reduce-only. Practice then fills or rests in the sandbox and does not enter SafetySystem. Live then runs SafetySystem, `gate_order`, and `BrokerRouter`. `"variety": "gtt"` is HTTP 422 `gtt_unsupported` before that admission. Example data that calls this route is HTTP 403 `mode_blocked`: `Orders are not available for Example. Switch to Practice or Live to trade.` The Terminal Order Pad records `Example order placed` (id starting `SAMPLE-`) on the client for that click. |
+| `POST /api/v1/orders/place` | Practice and Live single-leg place. The server admits the body through the decision model. A client flag cannot choose reduce-only. A new Practice entry then passes the [overtrading guard](ORDER_SAFETY.md#overtrading-guard), and the order fills or rests in the sandbox; Practice does not enter SafetySystem. Live then runs SafetySystem, `gate_order`, and `BrokerRouter`. `"variety": "gtt"` is HTTP 422 `gtt_unsupported` before that admission. Example data that calls this route is HTTP 403 `mode_blocked`: `Orders are not available for Example. Switch to Practice or Live to trade.` The Terminal Order Pad records `Example order placed` (id starting `SAMPLE-`) on the client for that click. |
 | `POST /api/v1/orders/<broker>/place` | Live only. `<broker>` is the adapter id. The same dispatcher admits through the decision model and then runs SafetySystem on that place. `"variety": "gtt"` is HTTP 422 `gtt_unsupported` before admission, including when the variety spelling differs only by case or separators. A non-Live session is HTTP 400 (`The routed order path serves live mode only. Use /api/v1/orders/place for explore/practice.`). |
 | `POST /api/v1/positions/exit-all` | Live, PIN-unlocked. `"variety": "gtt"` is HTTP 422 `gtt_unsupported` before the live check, the reduce-only proof, and any broker call. Body must include boolean `"confirm": true` or the route returns HTTP 400. The server classifies every open contract and records a reduce-only proof before the gated `exit_all_positions` verb. A row that is not an exit stops the request with HTTP 409 and `Square-off stopped because a position is not a reduce-only exit.` An unreadable broker order book cannot qualify a live reduce-only close, so open positions stop here and no square-off is sent. Unavailable position evidence is HTTP 503 `Position evidence unavailable; no square-off was sent.` Ambiguous position evidence is HTTP 409 `Position evidence is ambiguous; no square-off was sent.` Neither sends a square-off. Known empty or flat positions retain the gated, acknowledgement-only operation. |
 | `POST /api/v1/orders/bracket` | Live, PIN-unlocked. Entry plus exactly one of a stop-loss or a target. Each leg is admitted through the decision model, then placed through SafetySystem, `gate_order`, and `BrokerRouter`. Success is HTTP 201. Practice is HTTP 403 `practice_unsupported`. `"variety": "gtt"` is HTTP 422 `gtt_unsupported` before that admission. A broker-held variety is HTTP 422 `broker_held_unsupported` (`Not placed. Broker-held bracket legs aren't supported. Use one stop-loss or one target.`). A stop-loss and a target together are HTTP 422 `oco_unsupported`. A trailing stop is HTTP 422 `trailing_unsupported`. |
@@ -83,6 +93,10 @@ limit rounded down to a whole number of lots when `lot_size` is set, and
 the limit itself when it is not. `{symbol}` is the underlying, or
 `this contract` when the symbol is empty. The order is not split.
 SENSEX options 1,000, SENSEX futures 500, BANKEX options 900, BANKEX futures 600, and SENSEX50 options and futures 1,800, from BSE notices 20230621-48, 20230526-54 and 20231201-16, refuse the same way when the body has no `freeze_qty`. They are compared with the quantity in units.
+When the lot is known but no per-order limit is, an index, commodity or
+unreadable contract is refused with the same code and the message
+`Not placed. The per-order limit for {symbol} isn't verified.` A stock future or
+option passes, and so does an order on a cash or crypto segment.
 
 When the request sends `X-FlintTrade-Mode` and that value differs from the
 JWT `mode` claim, place, the broker place route, and the extended gated
@@ -96,6 +110,16 @@ admitted. Live still runs SafetySystem after that record. The desk line is
 `Decision model is down. New orders are paused until it's ready. Closing positions still works.`
 While the decision model is not Ready, Positions, the Practice Order Pad and the Live Order Pad show `Exit requested. Check Positions and Orders for the result.`
 Exit-all shows `Exit-all requested. Check positions and orders for the outcome.`
+
+**Overtrading guard.** It is on for new entries in Live and in Practice, and
+never checks an exit. A refusal is HTTP 403 with a `code`, and a `message` that
+starts `Order blocked by safety system [OVERTRADE]:`. The defaults are a
+60-second cooldown between entries on one symbol, 10 entries per symbol per IST
+date, and a 300-second pause on every symbol after 3 losing trades in a row.
+The codes are under [Error responses](#7-error-responses). A bracket whose
+entry leg is refused this way is HTTP 422 with that sentence in `error` and no
+`code`. See
+[ORDER_SAFETY.md](ORDER_SAFETY.md#overtrading-guard).
 
 A position whose sign flips after the broker book has loaded keeps its
 row, tagged **Unexpected**, and the Positions book shows
@@ -140,14 +164,17 @@ endpoints are marked.
 Source: `packages/core/core/src/flinttrade_core/native_account_routes.py`.
 
 These endpoints are the first-party native broker HTTP surface the terminal
-still calls from Setup → Brokers and Settings → Brokers. **They are not a working operator path
-on this unreleased line.** Account-management writes
-(POST / DELETE / PUT / PATCH, plus the GET OAuth callback) return `503`
-`broker_account_cutover_unavailable`. Account and market-data reads
-return `409` with zero provider calls. Broker writes and broker reads are not
-available in the terminal. Exact reads that already exist use the in-process `BrokerReadPort`. Exact broker reads
-that already exist are that in-process port, not this HTTP family and not
-terminal UX. Brokers that are built but not cleared for activation stay
+calls from Settings → Broker and the Brokers app. **Connect, reconnect and
+remove work for Dhan and Kotak Neo**, the two brokers with a reviewed account
+driver. Every other account-management write returns `503`
+`broker_account_cutover_unavailable`: another broker, set-primary, and OAuth
+start and callback. A connected account answers `funds`, `positions`,
+`holdings`, `orders` and `trades` when `brokers.account_acls` in
+`workspace.json` lets the operator read it; without that entry the answer is
+`403` `account_read_unauthorised`. Account and market-data reads of any other kind
+return `409` with zero provider calls. A connection does not turn on Live
+orders. Other exact reads use the in-process `BrokerReadPort`, not this HTTP
+family. Brokers that are built but not cleared for activation stay
 `connectable=false` while any declared `native_connect_blocker` remains.
 Legacy gateway `/v1` account/auth mutations are likewise unavailable (`503`) and
 still reject native broker ids with `data.native_connect_blockers` when a
@@ -157,16 +184,16 @@ catalogued native broker is evidence-gated.
 |---|---|
 | `native/brokers` (**GET**) | Native broker catalogue with connectability, native-connect blocker reasons, static-outbound-IP requirement, login-method schemas, OAuth/postback URLs, and MCP metadata. |
 | `native/accounts` (**GET**) | Vault-backed native account list (metadata only). Not a live session refresh. |
-| `native/accounts` (**POST**) | Broker connect is unavailable. Returns `503`. Body shape remains `{adapter_id, account_id, label?, credentials, is_primary?}`. |
+| `native/accounts` (**POST**) | Connect a Dhan or Kotak Neo account. Needs an operator session with `admin.accounts.write` and an `Idempotency-Key` header holding a UUIDv4. Body `{adapter_id, account_id, label?, credentials, is_primary?}`. Returns the durable `receipt` and `runtimeStatus`; the same key returns the same receipt without calling the broker again. Any other broker returns `503`. |
 | `native/oauth/start` (**POST**) | Unavailable. Returns `503`. |
 | `native/oauth/callback` (**GET**) | Unavailable before state consumption. Returns `503`. |
 | `native/postbacks/<adapter_id>` (**POST**) | Bounded, redacted broker postback intake for diagnostics/order-update evidence; not an order execution path. Not an account-mutation cutover route. |
-| `native/accounts/<adapter>/<account>/login` (**POST**) | Re-authentication is unavailable. Returns `503`. |
-| `native/accounts/<adapter>/<account>/<kind>` (**GET**) | Native HTTP read is unavailable. Returns `409` with zero provider calls. Documented kinds (`funds`, `limits`, `positions`, `holdings`, `profile`, `orders`, `orderstatus`, `orderhistory`, `ordertrades`, `trades`, `ltp`, `quotes`, `quote_details`, `ohlc`, `depth`, `margin`, `scrip_master`, `holidays`, `timings`, `optiongreeks`, `history`, `expiry`, `optionchain`, `search`, `search_scrip`) are the intended surface once broker sessions exist, not a current live-session API. |
+| `native/accounts/<adapter>/<account>/login` (**POST**) | Reconnect a Dhan or Kotak Neo account, with the same key and receipt as connect. Too soon after the last try is `429` `account_reconnect_cooldown` with `Retry-After`. Any other broker returns `503`. |
+| `native/accounts/<adapter>/<account>/<kind>` (**GET**) | `funds`, `positions`, `holdings`, `orders` and `trades` read a connected account the ACL allows. Every other kind returns `409` with zero provider calls. The other documented kinds (`limits`, `profile`, `orderstatus`, `orderhistory`, `ordertrades`, `trades`, `ltp`, `quotes`, `quote_details`, `ohlc`, `depth`, `margin`, `scrip_master`, `holidays`, `timings`, `optiongreeks`, `history`, `expiry`, `optionchain`, `search`, `search_scrip`) are the intended surface, not a current live-session API. |
 | `native/accounts/<adapter>/<account>/host-feed-session` (**GET**) | **Private to the engine host; no client reaches it.** The Upstox account's access token, for the market data connection `flinttrade-host` runs itself. Without the host link secret in `X-FlintTrade-Host-Link` (compared in constant time; `flinttrade-host` makes a new one each time it starts Flask and passes it in `FLINTTRADE_HOST_LINK_SECRET`, which Flask takes out of its environment) the answer is a plain `404`, as for a route that does not exist, and the host's public proxy answers `404` for this path, however it is spelt, without passing it on. The host forwards the desk's own operator session, so the same checks as `feed-instruments` follow: `401` without a session; `403 account_read_unauthorised` without `admin.accounts.read` or outside the account's ACL; `400 account_read_invalid`; `409 account_read_unsupported` for another broker; `409 account_read_unavailable` when the account is signed out, its token has expired, the router is down or the vault fails (never echoed). Answers `{"status": "ok", "data": {"access_token", "expires_at"}}` with `Cache-Control: no-store`; asks nothing of the broker and logs nothing of the token. |
 | `native/accounts/<adapter>/<account>/feed-instruments` (**GET**) | The Upstox instrument keys for the desk's live prices: `?underlying=NIFTY` (the default and, for now, the only index; another is `400 account_read_invalid`). Same session, scope, ACL and refusals as `host-feed-session` after its host link. The desk reads `prices/instruments` on the engine host instead, which names the same instruments by FlintTrade's ids. Answers `{"status": "ok", "data": {"underlying": "NIFTY", "index": {"instrument_key"}, "future": {"instrument_key", "expiry"}, "options": {"expiry", "contracts": [{"strike", "kind", "instrument_key"}]}}}` with `Cache-Control: no-store`: the index, the nearest future and the nearest option expiry's calls and puts on or after today (IST), resolved by the Upstox adapter from its option contracts for the index and its instrument search narrowed to NSE futures. The answer is checked field by field and rebuilt, so nothing else the adapter returns leaves; an answer out of shape is `409 account_read_unavailable`. Never a credential. |
-| `native/accounts/<adapter>/<account>/set-primary` (**POST**) | Unavailable. Returns `503`. When broker sessions exist, this remains the write-default gate for a connected, non-read-only native session. |
-| `native/accounts/<adapter>/<account>` (**DELETE**) | Removal is unavailable. Returns `503`. |
+| `native/accounts/<adapter>/<account>/set-primary` (**POST**) | Unavailable. Returns `503`. It remains the write-default gate for a connected, non-read-only native session. |
+| `native/accounts/<adapter>/<account>` (**DELETE**) | Remove a Dhan or Kotak Neo account, with the same key and receipt as connect. Any other broker returns `503`. |
 
 Broker-hosted MCP setup catalogue: `broker/mcp` (**GET**). Metadata only; FlintTrade does not proxy MCP tool calls.
 
@@ -228,7 +255,7 @@ returns only `{"deleted": true}`. Every service-connection-family response is
 
 The in-process `BrokerReadPort` (quotes, depth, history, account books, and
 related exact reads) is not this HTTP surface and is not terminal UX. Native
-HTTP reads stay `409`. Callers use the in-process port, not this HTTP family. See
+HTTP reads other than the account books above stay `409`. Callers use the in-process port, not this HTTP family. See
 [ARCHITECTURE.md](ARCHITECTURE.md#broker-reads-versus-gated-writes).
 
 ### News (`/api/v1/news`)
@@ -330,6 +357,40 @@ The blueprint mounts at `/api/v1/strategies`. Backed by the
 | `strategies/<id>/start` · `…/stop` (**POST**) | Start / stop a running strategy. |
 | `strategies/<id>/logs` (**GET**) | Tail a strategy's logs. |
 | `strategies/<id>/schedule` (**POST**) · `strategies/scheduled` (**GET**) | Cron-schedule a strategy. |
+
+### Scan alerts (`/ft-api/v1/scan-alerts/*`)
+
+Source: `packages/services/automation/src/flinttrade_automation/scan_alert_routes.py`.
+A scan alert is a saved scan that `scan_alert_job` runs while its exchange is
+open, and that sends a desktop notification when a symbol starts to match. It
+reads live data only, so nothing runs without a connected broker. A scan alert
+never places, changes or cancels an order. The React terminal has no screen for
+these routes; the native desk's Automation window lists the alerts, read only.
+
+| Endpoint | Purpose |
+|---|---|
+| `scan-alerts` (**GET**) | List every alert, oldest first, under `data.alerts`. |
+| `scan-alerts` (**POST**) | Create an alert. HTTP 201. It stays off unless the body has `"enabled": true`. |
+| `scan-alerts/<id>` (**GET**) | One alert, under `data.alert`. |
+| `scan-alerts/<id>` (**PUT**) | Change an alert. Fields left out keep their values. |
+| `scan-alerts/<id>` (**DELETE**) | Delete an alert. |
+| `scan-alerts/<id>/enable` · `…/disable` (**POST**) | Switch an alert on or off. |
+
+| Field | Rule |
+|---|---|
+| `name` | Required. Up to 80 characters. |
+| `conditions` | Required. 1 to 10 of `{indicator, operator, value, params?}`, in the scanner's codes. A symbol matches when all of them hold. `between` takes a pair of numbers. |
+| `universe` | `nifty50` when omitted, another scanner universe, or `custom` with `symbols`. |
+| `symbols` | 1 to 200 symbols, only with `custom`. |
+| `exchange` | `NSE` (default) or `BSE`. |
+| `timeframe` | `1D` when omitted. |
+| `every_minutes` | 5 to 60. Default 15. |
+| `cooldown_minutes` | 1 to 1,440. Default 60. How long a symbol stays quiet after it notified. |
+| `enabled` | `true` or `false`. |
+
+A body with problems is HTTP 400, with the first in `message` and all of them in
+`errors`. An unknown id is HTTP 404 `Scan alert <id> not found.` When the alert
+store could not be opened, every route is HTTP 503 `Scan alerts are unavailable.`
 
 ### Evaluation reads (`/api/v1/backtest/*`, GET only)
 
@@ -617,9 +678,10 @@ covered by the backend's global authentication and additionally requires the
 |---|---|
 | `support/diagnostics` (**GET**) | Return bounded app/runtime metadata plus at most 50 aggregated recent error groups. The DuckDB projection excludes raw bodies, messages, tracebacks, entry/user ids and account identifiers; concrete paths are reduced to registered route patterns or safe client-screen names. |
 
-There are roughly 20 FlintTrade-specific endpoint families across the
-13 Python packages. The complete list of registered Flask blueprints
-appears in `packages/core/core/src/flinttrade_core/app.py` — search for `register_blueprint`.
+This page does not list every route. The complete list of registered Flask
+blueprints appears in `packages/core/core/src/flinttrade_core/app.py` — search
+for `register_blueprint`. The Rust host's own routes are in
+`crates/host/src/prices/mod.rs`.
 
 ---
 
@@ -1052,7 +1114,7 @@ Errors:
 | 422 | `oco_unsupported` | `stoploss` and `target` were both sent. Send one. |
 | 422 | `trailing_unsupported` | `trailing_sl` was sent. |
 | 422 | `gtt_unsupported` or `broker_held_unsupported` | See the `variety` field. |
-| 422 | none | `Bracket parameter validation failed` with the reasons in `error`, or a leg failed. When the entry fills and the exit leg fails, `message` says the position is unprotected and `data` holds the bracket. |
+| 422 | none | `Bracket parameter validation failed` with the reasons in `error`, or a leg failed. When the entry fills and the exit leg fails, `message` says the position is unprotected and `data` holds the bracket. `Stop-loss limit price could not be set` means the stop-loss leg could not be priced, and nothing was sent. |
 | 502 | none | A leg's reply was lost. `order_outcome` is `unknown`, `retry_safe` is `false` and `message` is `Order status unknown. Check Orders before trying again.` Do not send the request again. |
 | 503 | none | `Bracket service not configured` or `Native execution account not configured`. |
 
@@ -1134,7 +1196,7 @@ Errors:
 | 403 | `This endpoint serves live mode only. Forever (GTT), super orders, conditional triggers, and position writes are live-broker constructs. Switch to Live mode first.` for a Practice or Example session. `Live mode not unlocked. Verify PIN first` without the PIN unlock. `Order blocked by safety system [<layer>]: <reason>` when SafetySystem blocks the write. |
 | 409 | `Position evidence is ambiguous; no square-off was sent.` or `Square-off stopped because a position is not a reduce-only exit.` |
 | 422 | `gtt_unsupported` |
-| 503 | `Position evidence unavailable; no square-off was sent.` or `Order routing unavailable. Choose a native execution account`. While a broker session cannot be started from the terminal, a Live write returns 503. |
+| 503 | `Position evidence unavailable; no square-off was sent.` or `Order routing unavailable. Choose a native execution account`. Live orders can't be sent to a broker from the terminal today, so a Live write returns 503. |
 
 The route has no `code` field on these refusals. A second exit while one is
 still pending is described under [Order submission](#order-submission).
@@ -1210,7 +1272,7 @@ Not every endpoint emits `code`:
 
 | Code or status | Meaning |
 |---|---|
-| `quantity_admission` | A quantity that is not a positive multiple of the lot is refused before the decision model, with HTTP 400. For a lot multiple, `message` is `Quantity must be a multiple of the lot size (N).` The Order Pad shows that sentence once, inline. NIFTY 1,800, BANKNIFTY 600, FINNIFTY 1,200, MIDCPNIFTY 2,800, NIFTYNXT50 600, and NIFTYFPI 8,500 each refuse an order above the cap with the same HTTP 400 and code `quantity_admission`. A broker `freeze_qty` refuses the same way and is used ahead of that table. `message` is `Max {cap} per order for {symbol}. Place smaller orders.` `{cap}` is the limit rounded down to a whole number of lots when `lot_size` is set, and the limit itself when it is not. `{symbol}` is the underlying, or `this contract` when the symbol is empty. The order is not split. SENSEX options 1,000, SENSEX futures 500, BANKEX options 900, BANKEX futures 600, and SENSEX50 options and futures 1,800, from BSE notices 20230621-48, 20230526-54 and 20231201-16, refuse the same way when the body has no `freeze_qty`, in units. An unverified Practice lot is a separate HTTP 400 with the message `Not placed. The lot size for <name> isn't verified.` and no `code` field. |
+| `quantity_admission` | A quantity that is not a positive multiple of the lot is refused before the decision model, with HTTP 400. For a lot multiple, `message` is `Quantity must be a multiple of the lot size (N).` The Order Pad shows that sentence once, inline. NIFTY 1,800, BANKNIFTY 600, FINNIFTY 1,200, MIDCPNIFTY 2,800, NIFTYNXT50 600, and NIFTYFPI 8,500 each refuse an order above the cap with the same HTTP 400 and code `quantity_admission`. A broker `freeze_qty` refuses the same way and is used ahead of that table. `message` is `Max {cap} per order for {symbol}. Place smaller orders.` `{cap}` is the limit rounded down to a whole number of lots when `lot_size` is set, and the limit itself when it is not. `{symbol}` is the underlying, or `this contract` when the symbol is empty. The order is not split. SENSEX options 1,000, SENSEX futures 500, BANKEX options 900, BANKEX futures 600, and SENSEX50 options and futures 1,800, from BSE notices 20230621-48, 20230526-54 and 20231201-16, refuse the same way when the body has no `freeze_qty`, in units. When the lot is known but no per-order limit is, an index, commodity or unreadable contract is refused with `Not placed. The per-order limit for {symbol} isn't verified.` An unverified Practice lot is a separate HTTP 400 with the message `Not placed. The lot size for <name> isn't verified.` and no `code` field. |
 | `lot_size_unknown` | `POST /api/v1/orders/options-strategy`, after the Live unlock check, when the instrument master has no lot for the underlying. HTTP 422. `message` is `Not placed. The lot size for <name> isn't verified.` |
 | `lot_size_mismatch` | `POST /api/v1/orders/options-strategy`, when the body's `lot_size` differs from the instrument master. HTTP 422. `message` is `Lot size <N> doesn't match <UNDERLYING>. Use <lot>.`, for example `Lot size 50 doesn't match NIFTY. Use 65.` |
 | Mode header mismatch | `X-FlintTrade-Mode` is present and differs from the JWT `mode` claim — HTTP 403. Body is `{"status":"error","message":"X-FlintTrade-Mode does not match the authenticated mode"}` and has no `code` field. |
@@ -1220,15 +1282,19 @@ Not every endpoint emits `code`:
 | `decision_model_clamp` | Operator place was not placed, HTTP 409. The requested quantity is greater than the allowed quantity. Body: `status: "error"`, `code: "decision_model_clamp"`, `message` (`Not placed. Decision model allows up to <applied_quantity>.`), `reason`, `limits.max_quantity`, and `applied_quantity`. An empty Practice note that reduces the quantity sets `reason` to "Decision model uncertain. Quantity held to the tighter limit." A ceiling clamp can leave `reason` empty. Nothing is placed until the desk sends that quantity through admit again. Place 1 on "Not placed. Decision model allows up to 1." is admitted, because that request is already at the allowed quantity. An allow then continues into SafetySystem and gate_order. A request already at the allowed quantity is an allow, including when an uncertain note tightened the ceiling without shrinking the number. Live uncertain, including an empty note, is `decision_model_denied`, not this code. |
 | `exit_pending` | A second reduce-only exit on the same broker account while one of this desk's exits on that contract is still unfilled — HTTP 409. Practice uses this code on the Practice book. On Live it is the code when the broker order book can be read. The Live hold is for that broker account. `message` and `reason` are `Not placed. An exit for <symbol> is already pending. Wait for it to fill, or cancel it and try again.` The Positions row shows **Exit pending**. The label is the symbol, or `this contract` when the symbol is empty. |
 | `exit_orders_unreadable` | On Live, a retained exit exists and the broker order book cannot be read — HTTP 409. `message` and `reason` are `Not placed. Broker orders for SYMBOL are unavailable. Reconcile them before another exit.` The label is the symbol, or `this contract` when the symbol is empty. |
-| `order_rule_blocked` (HTTP 400) | A block-level row in [Broker and Exchange Order Rules](BROKER_AND_EXCHANGE_RULES.md) applies. `POST /api/v1/orders/place` (Practice and Live) and `POST /api/v1/orders/<broker>/place` refuse it before admission and before any broker call. Body: `status: "error"`, `code: "order_rule_blocked"`, `message`, `dispatch_outcome: "refused_before_dispatch"`, `retry_safe: false`, and `rule_results`, a list of `{level, source, rule_id, message}`. `message` is `<source> · <rule message>` for the most serious block, for example `FlintTrade · Market orders aren't accepted on options. Use a limit price.` An exit ticket (`exit_only: true`) on a flat or same-side position is refused the same way with `FlintTrade · Position is closed. Order not sent.` When that position cannot be read, see `exit_position_unreadable`. A Practice place that carries a `stop_loss_price` or `target_price` above 0 is refused this way with `Practice · Not placed. Remove SL and Target for Practice orders.`; `POST /api/v1/orders/bracket` in Practice stays HTTP 403 `practice_unsupported`. A Live order is checked again in the broker router before the adapter call and returns the same code. A successful place lists warn and info results in `rule_results`. |
+| `order_rule_blocked` (HTTP 400) | A block-level row in [Broker and Exchange Order Rules](BROKER_AND_EXCHANGE_RULES.md) applies. `POST /api/v1/orders/place` (Practice and Live) and `POST /api/v1/orders/<broker>/place` refuse it before admission and before any broker call. Body: `status: "error"`, `code: "order_rule_blocked"`, `message`, `dispatch_outcome: "refused_before_dispatch"`, `retry_safe: false`, and `rule_results`, a list of `{level, source, rule_id, message}`. `message` is `<source> · <rule message>` for the most serious block, for example `FlintTrade · Market orders aren't accepted on options. Use a limit price.` An exit ticket (`exit_only: true`) on a flat or same-side position is refused the same way with `FlintTrade · Position is closed. Order not sent.` When that position cannot be read, see `exit_position_unreadable`. An order the rules cannot read is refused with `rule_id` `order-not-readable`, for example `FlintTrade · RELIANCE on NFO is neither an option nor a future. Order not sent.` A Practice place that carries a `stop_loss_price` or `target_price` above 0 is refused this way with `Practice · Not placed. Remove SL and Target for Practice orders.`; `POST /api/v1/orders/bracket` in Practice stays HTTP 403 `practice_unsupported`. A Live order is checked again in the broker router before the adapter call and returns the same code. A successful place lists warn and info results in `rule_results`. |
 | `gtt_unsupported` | `"variety": "gtt"` (any case or separator spelling) on place, routed place, exit-all, or a bracket, HTTP 422. `message` is `Not placed. GTT orders aren't supported right now.` The refusal is before the decision model, SafetySystem, and any broker call. |
 | `practice_unsupported` | Practice JWT hit an executor-direct route with no sandbox parity — HTTP 403. |
 | `live_locked` | A `mode_guard` Live path requires `live_mode_unlocked=true`, issued by the Live switch `POST /v1/auth/live`. |
 | `mode_switch_screen_only` | `POST /v1/auth/mode` or `POST /v1/auth/live` from the REST API key or in-process automation — HTTP 403, before anything is read. The mode changes only from a screen. |
 | `exit_position_unreadable` | An exit ticket (`exit_only: true`) on `POST /api/v1/orders/place` or `POST /api/v1/orders/<broker>/place` when the open position cannot be read just before sending, in Practice or Live. HTTP 409. Body: `status: "error"`, `code: "exit_position_unreadable"`, `message` `Open position could not be read. Order not sent.` Nothing is sent. |
-| `order_rule_blocked` (HTTP 429) | A place, modify or cancel would exceed 10 orders per second per exchange, or a broker order budget. The body has the same fields as the HTTP 400 row. A Live refusal also includes `affected_item`. When the per-exchange cap is hit, on Practice and Live, `message` names the action: `Regulation · Not placed. Limit is 10 orders per second per exchange. Retry in 1 second.`, `Regulation · Not modified. Limit is 10 orders per second per exchange. Retry in 1 second.` or `Regulation · Not cancelled. Limit is 10 orders per second per exchange. Retry in 1 second.` The MCP order tools call the same `POST /api/v1/orders/place` endpoint and return that text. The cap is enforced by FlintTrade's order rate limiter, not by evaluating the row per order. A Live place or modify that would exceed Dhan's budget is checked in the broker router after the safety layers and before the adapter call: 10 orders per second, 250 per minute, 1,000 per hour, 7,000 per day, and 25 modifications per order. That `message` is `Dhan · Not placed. Limit is {limit} orders per {window}. Retry in {wait}.`, or `Dhan · Not modified. …` for a modify, where `{window}` is `second`, `minute`, `hour` or `day` and `{wait}` reads like `1 second` or `35 seconds`. A 26th change to one order is `Dhan · This order has been modified 25 times. Place a new order.` The rows are listed in [Broker and Exchange Order Rules](BROKER_AND_EXCHANGE_RULES.md). This is not the `Rate limit exceeded` row below: that is FlintTrade's own per-route HTTP backstop, with `retry_after_ms` and no `code`. |
+| `order_rule_blocked` (HTTP 429) | A place, modify or cancel would exceed 10 orders per second per exchange, or a broker order budget. The body has the same fields as the HTTP 400 row. A Live refusal also includes `affected_item`. When the per-exchange cap is hit, on Practice and Live, `message` names the action: `Regulation · Not placed. Limit is 10 orders per second per exchange. Retry in 1 second.`, `Regulation · Not modified. Limit is 10 orders per second per exchange. Retry in 1 second.` or `Regulation · Not cancelled. Limit is 10 orders per second per exchange. Retry in 1 second.` The cap is enforced by FlintTrade's order rate limiter, not by evaluating the row per order. A Live place or modify that would exceed Dhan's budget is checked in the broker router after the safety layers and before the adapter call: 10 orders per second, 250 per minute, 1,000 per hour, 7,000 per day, and 25 modifications per order. That `message` is `Dhan · Not placed. Limit is {limit} orders per {window}. Retry in {wait}.`, or `Dhan · Not modified. …` for a modify, where `{window}` is `second`, `minute`, `hour` or `day` and `{wait}` reads like `1 second` or `35 seconds`. A 26th change to one order is `Dhan · This order has been modified 25 times. Place a new order.` The rows are listed in [Broker and Exchange Order Rules](BROKER_AND_EXCHANGE_RULES.md). This is not the `Rate limit exceeded` row below: that is FlintTrade's own per-route HTTP backstop, with `retry_after_ms` and no `code`. |
+| `overtrading_cooldown` | A new entry on a symbol less than 60 seconds after the last one. HTTP 403, Live and Practice. |
+| `overtrading_daily_limit` | More than 10 entries on one symbol on one IST date. HTTP 403, Live and Practice. |
+| `overtrading_paused` | New entries on every symbol are paused for 300 seconds after 3 losing trades in a row. HTTP 403. Only Practice fills feed this count today, so Live never starts the pause. |
+| `overtrading_unavailable` | The overtrading guard itself failed, so the entry was refused. HTTP 403. |
 | HTTP 429, message `Rate limit exceeded` | FlintTrade `@rate_limit` on the order proxy. No `RATE_LIMIT_EXCEEDED` enum. |
-| Safety `message` | A safety layer rejected the order; the message names the layer. There is no `SAFETY_LAYER_BLOCK` code. Operator and automate place reach this only after `Laya.admit` allows the requested quantity. |
+| Safety `message` | A safety layer rejected the order; the message names the layer. There is no `SAFETY_LAYER_BLOCK` code; only the overtrading guard adds a `code`. Operator and automate place reach this only after `Laya.admit` allows the requested quantity. |
 
 Automate place admits before SafetySystem with the same verdict. A webhook
 place puts `code`, `reason`, `limits`, and (on a clamp) `applied_quantity`
@@ -1252,7 +1318,6 @@ Details of the place path are in [ORDER_SAFETY.md](ORDER_SAFETY.md).
 
 The HTTP surface uses URL-segment versioning (`/api/v1/`, `/ft-api/v1/`).
 Breaking changes go to `/v2/` and the `/v1/` surface stays alive for at
-least one minor release. The WebSocket protocol carries a `version` field
-on the handshake; current value is `2`.
+least one minor release.
 
 See [releases/](releases/) for per-version change notes.

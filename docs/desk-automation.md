@@ -1,7 +1,7 @@
 # Desk Automation: what moves from the React screens
 
-Phase 7 moves the panels the keep and merge list leaves into the native desk, one
-at a time. Automation follows Settings, the Journal, Brokers and Data. The
+Phase 7 moved the panels the keep and merge list leaves into the native desk, one
+at a time. Automation followed Settings, the Journal, Brokers and Data. The
 approved plan's row reads "Engine, with an Automation widget; webhooks and
 Telegram are cut". This page lists every feature of the React terminal's
 automation screens, with what happens to each:
@@ -39,7 +39,7 @@ terminal's Monitors and Strategies, and the Strategy Monitor widget),
 what the Automate page's Settings section pointed to.
 
 The Automation widget stays on the dock. It shows the saved scans' matches on
-the market's candles (none until the desk has a broker price feed); the
+the market's candles (none yet: the scans do not read the live prices); the
 made-up example strategies it once listed are gone with the old example mode.
 Once the desk is signed in to the
 engine it adds a part **In the engine**: the engine's uploaded strategies
@@ -170,12 +170,12 @@ Rows in the table: 38. **Keep:** 25, of which 14 are built and 11 are
 **Later** (pausing and resuming a job; stopping a strategy running inside the
 engine; uploading, starting, and stopping or deleting a strategy; conditional
 triggers; price alerts; making and changing scan alerts; the post-market
-report; strategy schedules; the overnight optimisation). **Merge:** 7, all
-built. **Cut:** 6, none rebuilt: skill-level sections and the guided tour,
+report; strategy schedules; the overnight optimisation). **Merge:** 6, all
+built. **Cut:** 7, none rebuilt: skill-level sections and the guided tour,
 because the desk has one layout and no tours; the Strategy Monitor's sample
-strategies, because the desk never makes engine data up; webhooks and
-Telegram, because the plan cuts them; and anything that uses AI, which goes to
-the Studio.
+strategies and the example jobs, because the desk never makes engine data up;
+webhooks and Telegram, because the plan cuts them; and anything that uses AI,
+which goes to the Studio.
 
 The scan alert rows are marked "no screen" because no React screen reads
 `/v1/scan-alerts`; the engine serves them and the desk's widget shows the

@@ -29,9 +29,11 @@ contract, see [API.md](API.md). For CI behaviour, see [CI.md](CI.md).
 
 ## 1. Repository layout
 
-FlintTrade is a monorepo with 17 package surfaces: 13 Python packages, 2
-applications (React terminal and Electron desktop shell), 1 shared TypeScript
-design-system package, and 1 Rust package with Python bindings. The public
+FlintTrade is a monorepo with 18 package surfaces under `packages/`: 13 Python
+packages, 2 applications (React terminal and Electron desktop shell), 1 shared
+TypeScript design-system package, and 2 Rust packages with Python bindings. The
+Rust workspace and the native desk sit beside them; see
+[Rust workspace and native desk](#rust-workspace-and-native-desk). The public
 website lives in its own repository, [ChurtLabs/FlintTrade-Website](https://github.com/ChurtLabs/FlintTrade-Website).
 
 | Package | Language | Purpose | Tests |
@@ -42,20 +44,39 @@ website lives in its own repository, [ChurtLabs/FlintTrade-Website](https://gith
 | `core` | Python | Flask app entry point, native broker reads, config, workspace, models, exceptions, service-provider catalogue, inert service connections, and the `BrokerReadPort` contract | `packages/core/core/tests/` |
 | `data` | Python | Tick recorder, audit logger, trade logger, SQLite sandbox state, DuckDB analytics storage | `packages/core/data/tests/` |
 | `historical` | Python | OHLCV downloader (OpenChart, yfinance), DuckDB pipeline, expiry manager, instrument metadata | `packages/core/historical/tests/` |
-| `indicators` | Python | Pure-NumPy batch indicators (110 exports; no TA-Lib) + streaming classes (optional Numba on 3 kernels) + PineTS (Pine Script conversion) | `packages/core/indicators/tests/` |
+| `indicators` | Python | Seasonality, signal and statistics helpers, and Pine Script conversion. The technical indicators are in the Rust core, called through `flinttrade_native` | `packages/core/indicators/tests/` |
+| `native` | Rust + PyO3 | Python package `flinttrade_native`: the Rust core (`crates/core`) and the SQLite stores and automation rules the backend uses, bound by `crates/py` | `packages/core/native/tests/`, `cargo test -p flinttrade-core` |
 | `ticks` | Rust + PyO3 | Python package for the tick engine; the engine is `crates/backtest` and its bindings `crates/backtest-py` | `packages/core/ticks/tests/`, `cargo test -p flinttrade-backtest` |
+| `gateway` | Python | Six native broker adapters, the safety-gated `BrokerRouter`, account and session registry, encrypted credential vault, tick dispatch | `packages/integrations/gateway/tests/` |
 | `webhooks` | Python | Generic HMAC-signed custom webhooks, alerter | `packages/integrations/webhooks/tests/` |
 | `ai` | Python | LLM client (multi-provider), optional RAG/vector store, signals, sentiment, MCP bridge, advisor | `packages/services/ai/tests/` |
 | `automation` | Python | Cron manager, Telegram bot with kill-switch, post-market analysis | `packages/services/automation/tests/` |
 | `backtest` | Python | Simulator, metrics (Sharpe, Sortino, drawdown), walk-forward, Monte Carlo, 94 strategy template modules | `packages/services/backtest/tests/` |
 | `ditto` | Python | Multi-account manager, position mirror, margin calculator, trailing SL, risk manager | `packages/services/ditto/tests/` |
-| `engine` | Python | 5-layer safety system, order router, scheduler, base strategy, strategy registry, mode guard | `packages/services/engine/tests/` |
+| `engine` | Python | 5-layer safety system, overtrading guard, Rust safety shadow, smart order router, scheduler, base strategy, strategy registry, mode guard | `packages/services/engine/tests/` |
 | `journal` | Python | Journal entries, trade logging, execution-quality analytics, and realised P&L tracking | `packages/services/journal/tests/` |
 | `screener` | Python | Option chain, OI analysis, PCR, max pain, futures quadrant, IV smile, payoff engine | `packages/services/screener/tests/` |
 
 The repository carries a large Python and terminal test suite. Prefer the
 commands below for current counts instead of relying on stale hard-coded
 numbers.
+
+### Rust workspace and native desk
+
+FlintTrade is moving from Python and React to one native Rust app. Today's app
+under `packages/` stays the one users run until each part has a replacement.
+
+| Path | What it is |
+|---|---|
+| `crates/` | The Rust crates: the core rules and maths, storage, broker writes, price feed, tick engine, the host on port 5100, view models and more. [RUST.md](RUST.md) lists each one, its rules and how Python logic moves into it. |
+| `xtask/` | `cargo xtask`: the Rust checks CI runs. |
+| `apps/desk/` | The native desk, on NSH, with its own `Cargo.lock`. In development, run from source. See [its README](../apps/desk/README.md). |
+| `apps/web-spike/` | A finished web-client toolkit trial, outside the workspace. |
+
+The React Settings, Monitoring and Trade Journal screens, among others, are
+frozen (fixes only) because the desk has replaced them; the `desk-*.md` files
+in this folder record what was kept, merged or cut from each. Check there before
+adding to a React screen.
 
 ---
 
@@ -69,10 +90,13 @@ Pick the guide for your platform and follow it end-to-end:
 - [Raspberry Pi setup](setup/raspberry-pi.md)
 - [Quick start (cross-platform)](setup/QUICKSTART.md)
 
+Every `uv sync` compiles the two Rust extensions, so a source checkout needs
+the Rust release pinned in `rust-toolchain.toml`, installed through rustup.
+
 For the FULL Python stack — every workspace member plus the ML/AI extras
-(vectorbt+numba backtesting, optuna budget tuning, local sqlite RAG,
-reportlab PDF export) — sync all packages and extras
-(the never-consumed `talib` extra was removed; the indicators are pure NumPy):
+(vectorbt portfolio runs, scikit-learn/optuna budget tuning and ONNX export,
+PDF ingestion for the local sqlite RAG, reportlab PDF export) — sync all
+packages and extras:
 
 ```bash
 uv sync --all-packages --all-extras
@@ -193,13 +217,20 @@ source promotion/rollback, guardian protocol and recovery, tray/hotkey/native
 notifications, source updates and shell-installer handoff. They do not move
 trading or broker authority out of Python.
 
-### Rust (tick engine)
+### Rust
 
 From the repository root:
 
 ```bash
-cargo test -p flinttrade-backtest
+cargo xtask check                   # the workspace's CI checks: fmt, clippy, tests, wasm build, cargo-deny
+cargo test -p flinttrade-core       # one crate
+cargo test -p flinttrade-backtest   # the tick engine, also run by ft.py test
 ```
+
+`cargo xtask check` needs `cargo-nextest`, `cargo-deny` and the
+`wasm32-unknown-unknown` target; see [RUST.md](RUST.md#checks). The desk has its
+own workspace: run `cargo test` inside `apps/desk` (see
+[its README](../apps/desk/README.md#tests)).
 
 `uv sync` builds both Rust extensions into the virtual environment; run it
 again after a Rust change before running the Python tests.
@@ -217,7 +248,9 @@ pnpm --filter @flinttrade/terminal build
 Output lands in `packages/apps/terminal/dist/`. The build runs `tsc --noEmit`
 first, then `vite build` — both must pass clean. The backend serves the UI only
 when `packages/apps/terminal/dist/index.html` exists, so run this once before
-`python scripts/ft.py start` on a fresh checkout.
+`python scripts/ft.py start` on a fresh checkout. With `cargo` installed, that
+command also builds the Rust host (`flinttrade-host`) and runs it in front of
+Flask on port 5100; `FLINTTRADE_RUST_HOST=0` runs Flask directly.
 
 ### Rust extensions
 
@@ -229,6 +262,15 @@ uv build --wheel --out-dir dist-native packages/core/native  # a flinttrade_nati
 
 Release CI builds the same wheels for every desktop platform in
 `.github/workflows/native-wheels.yml`; see [Rust workspace](RUST.md).
+
+### Native desk
+
+```bash
+cd apps/desk
+cargo run --release
+```
+
+The Linux system libraries it needs are listed in `.github/workflows/desk.yml`.
 
 ### Website
 
@@ -357,7 +399,8 @@ For research and parameter sweeps. Lives under
 
 1. Create `my_strategy.py` and subclass
    `flinttrade_backtest.base_strategy.BaseBacktestStrategy`.
-2. Implement `signal(ctx)` returning a typed `Signal` object.
+2. Implement `on_bar(bar)`, and queue orders with `enter_long`,
+   `enter_short` and `exit_position`.
 3. Register the template in
    `packages/services/backtest/src/flinttrade_backtest/strategies/__init__.py`.
 4. Write a unit test in `packages/services/backtest/tests/` with
@@ -389,6 +432,12 @@ Use either as a reference implementation.
 4. Add tests under `packages/integrations/gateway/tests/` — mock the broker's
    SDK/HTTP responses, assert auth, capability lookup, and error handling.
 5. Update [COMPATIBILITY.md](COMPATIBILITY.md) with the new broker.
+
+Translating FlintTrade's codes to and from a broker's field values, and
+normalising its reads, is Rust: each broker has a module in
+`crates/core/src/brokers/` that the adapters call through `flinttrade_native`.
+See [Broker field mappings](RUST.md#broker-field-mappings). `crates/brokers`
+holds the Rust order writes; the app does not call it.
 
 Native connectability is a separate release gate from adapter existence.
 Only flip `connectable=True` after every declared `native_connect_blocker` has
@@ -458,14 +507,15 @@ Upstox adapter code exists but is not offered in the UI. A saved account for a b
 
 ## 10. Pull-request flow
 
-1. **Branch off `main`.** During pre-1.0, all commits land directly on
-   `main`; for non-trivial work, open a PR to give CI a chance to run.
+1. **Branch off `main`.** Every change reaches `main` through a pull request
+   and the merge queue; nothing is pushed to `main` directly.
 2. **Run the local checklist** before pushing (one command per line — Windows
    PowerShell 5.1 has no `&&`):
    - `pnpm --filter @flinttrade/terminal typecheck`
    - `pnpm --filter @flinttrade/terminal test` (full suite), or `npx vitest run`
      from `packages/apps/terminal` for affected files
-   - `python -m pytest --tb=short --import-mode=importlib`
+   - `python scripts/ft.py test`
+   - `cargo xtask check` for a change under `crates/` or `xtask/`
    - `python scripts/ft.py lint` — the shell-independent way to run
      `ruff check packages/ tests/` *and* the terminal's `eslint src
      --max-warnings=0` lint gate (identical on Windows, macOS and Linux;
@@ -476,7 +526,8 @@ Upstox adapter code exists but is not offered in the UI. A saved account for a b
 4. **Never push with `--no-verify`.** Pre-commit hooks exist for a
    reason. If a hook is broken, fix the hook in the same PR.
 5. **No `dangerouslySkipPermissions`.** Anywhere.
-6. **Sign-off** is optional. Conventional commit format is mandatory.
+6. **Sign-off** is optional. Conventional commit format is mandatory for the
+   PR title, which becomes the squash-merge subject.
 
 ### Design notes and the changelog
 
@@ -522,9 +573,12 @@ place and the other order routes return HTTP 403
 That body has no `code` field. A missing header, or a header equal to the
 claim, is not a mismatch. Practice orders skip L1–L5 and go to the Practice fill path.
 Practice **place** runs `Laya.admit` before that path; a refusal or a
-quantity clamp stops before a simulated fill. A Practice close and a
+quantity clamp stops before a simulated fill. New entries in both modes then
+pass the [overtrading guard](ORDER_SAFETY.md#overtrading-guard) (on Live, after
+L3). A Practice close and a
 Practice square-off are opposite orders on place. The Practice fill path
-cancels and modifies only. Settings → Practice does not place. Live
+cancels and modifies only, apart from closing open MIS positions by itself at
+the configured square-off time. Settings → Practice does not place. Live
 operator and automate **place** is checked when it's placed: Mode guard
 → `Laya.admit` → SafetySystem L1–L5 → `gate_order` → `BrokerRouter`.
 `"variety": "gtt"` is HTTP 422 `gtt_unsupported`
@@ -553,11 +607,15 @@ order):
    account-scoped flattening belongs to the separate rupee MTM circuit breaker.
 2. **L4 Daily P&L** — pause subsequent new orders at 3 % daily drawdown and
    latch a new-order hard stop at 15 %. Layer 4 does not cancel or flatten.
-3. **L1 Order validation** — price within ±5 % of LTP, quantity within
-   lot-multiple bounds.
+3. **L1 Order validation** — price within ±5 % of LTP, positive quantity
+   within the per-exchange quantity cap.
 4. **L2 Position limits** — maximum five simultaneous positions, no
    single position exceeding 60 % of available margin.
 5. **L3 Portfolio risk** — net delta and net vega caps.
+
+The Rust copy of these layers (`flinttrade_core::safety`) runs beside them as
+an observe-only shadow, read at `GET /api/v1/safety/shadow`. A change to one
+side only shows up there as mismatches.
 
 Do not bypass the decision model or SafetySystem on those place paths. If you need a
 fast-path for high-frequency orders, add the path inside the layers, not
@@ -784,8 +842,8 @@ empty. The collapsed control is "Add a reason (optional)". Once open, the
 field's accessible name is the same. Quick Trade, Positions square-off,
 Order Ladder, Scalper, and Option Chain use that accessible name too.
 
-The same client speaks `POST /v1/systemone`. `decision:laya-managed` is the model backend id for the managed Laya model,
-and is the managed Ollama install. Settings shows the section **Decision model**.
+The same client speaks `POST /v1/systemone`. `decision:laya-managed` is the provider id for the managed decision-model process
+described above. `FLINTTRADE_DECISION_MODEL_BACKEND=ollama` selects the Ollama-backed client instead. Settings shows the section **Decision model**.
 `decision:systemone-endpoint` displays as **System-one decision endpoint**:
 any loopback server you run that answers `POST /v1/systemone`. Neither
 starts when it is listed, and neither is Ready by default. The decision model starts
@@ -798,8 +856,9 @@ Unsloth Studio; `flinttrade-studio` holds the address rules and the typed client
 jobs use revision `3e7898659344873423a9a09438c80d51bc056655`. Chat profiles
 stay separate from the `decision` service kind. The on-screen name for
 `llm:custom` is **Custom / operator-hosted Unsloth**. The managed Ollama
-chat profile is **Ollama (Managed)**. The AI Centre page title stays
-**AI Centre**. The catalogue calls that surface an AI workspace.
+chat profile is **Ollama (Managed)**. The `/ai` page keeps the title
+**AI Centre** but only points to Unsloth Studio and, in Practice, the
+Autonomous Agent panel.
 
 ### Vite dev proxy paths
 
@@ -1017,12 +1076,12 @@ Sensex options and Bankex options use their own premium rate.
 Home and Invest share `NET_WORTH_LABEL` in
 `packages/apps/terminal/src/lib/accountNetWorth.ts`
 (`Net Worth (Cash + Holdings + Positions)`). Invest → Net Worth is
-headed `Net Worth Breakdown`. `Known Total` is not rendered.
-`accountNetWorth` is the mark of holdings, plus the mark of positions,
-plus available cash, minus the estimated-charges argument. `markedValue`
-is last price times absolute quantity for every row. Callers pass
-available cash from the funds available-cash field, and pass estimated
-charges only in Practice (otherwise zero). In Practice the source line
+headed `Net Worth Breakdown`. The total is described under
+[Home and Invest net worth](#home-and-invest-net-worth); `accountNetWorth`
+also subtracts its charges argument. `markedValue`
+is last price times absolute quantity for each holding. `accountCharges`
+reads those charges from the funds: Practice sends estimated statutory
+charges, and a missing field is zero. In Practice the source line
 is `Practice account, after estimated charges`.
 
 ### Positions book
