@@ -9,12 +9,23 @@
 //! newest candle, which the live price still moves, apart from the closed
 //! ones, so a tick within a minute changes only the newest candle and the
 //! last price and the screen redraws only its live canvas.
+//!
+//! The chart widget's chart also offers the adopted signal model's calls
+//! ([`crate::signals`]): a switch beside its tools, off until it is turned
+//! on and kept with the layout, and, while on, the model's long, short or
+//! flat call on each closed candle in view. The calls are worked out once
+//! a candle closes or the model changes ([`BarSignals`]), never on a tick.
+//! The model reads the future's candles, so on an option's chart the
+//! switch says so and shows none; with no adopted model it shows why and
+//! cannot be turned on.
 
 use flinttrade_desk_core::chart_view::{self, ChartState, Shape, Tool};
+use flinttrade_desk_core::signals::{Adopted, BarSignals, Signal};
 use flinttrade_screens::tracking::candles::{
-    Bar, CandleChart, ChartInput, Frame, Readout, Tag, Tool as ScreenTool, Tools,
+    Bar, Call, CandleChart, ChartInput, Frame, Readout, SignalMark, SignalSwitch, Tag,
+    Tool as ScreenTool, Tools,
 };
-use flinttrade_view::words::desk as words;
+use flinttrade_view::words::{desk as words, signals as signal_words};
 use serde_json::Value;
 
 use crate::{
@@ -30,6 +41,25 @@ pub struct LiveChart {
     cache: OptionCandles,
     /// Whether the market had prices for what it shows.
     priced: bool,
+    /// Whether the model's calls are to be shown, as saved.
+    signals_on: bool,
+    /// What the model signals' switch offers, on a chart that has one.
+    offer: Option<Offer>,
+    /// The model's calls on the closed candles.
+    calls: BarSignals,
+}
+
+/// What a chart's model signals' switch can do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Offer {
+    /// There is a model, and the chart shows the future.
+    Ready,
+    /// No adopted model.
+    NoModel,
+    /// The adopted model's files are there but refused.
+    Refused,
+    /// The chart shows an option; the model reads the future's candles.
+    FutureOnly,
 }
 
 /// What a press on a chart changed.
@@ -55,7 +85,61 @@ impl LiveChart {
             },
             cache: OptionCandles::default(),
             priced: false,
+            signals_on: false,
+            offer: None,
+            calls: BarSignals::default(),
         }
+    }
+
+    /// Gives the chart the model signals' switch, on as `on` says; it
+    /// stays unavailable until [`LiveChart::follow_model`] finds a model.
+    pub fn offer_signals(&mut self, on: bool) {
+        self.signals_on = on;
+        self.offer = Some(Offer::NoModel);
+    }
+
+    /// Whether the model's calls are to be shown, as the switch was left.
+    #[must_use]
+    pub const fn signals_on(&self) -> bool {
+        self.signals_on
+    }
+
+    /// What the switch offers now, on a chart that has one.
+    #[cfg(test)]
+    #[must_use]
+    pub const fn offer(&self) -> Option<Offer> {
+        self.offer
+    }
+
+    /// Follows the adopted model, for a chart that shows the future when
+    /// `future`: works out the calls on the closed candles (every candle
+    /// but the newest) when the switch is on and they or the model changed.
+    /// Returns whether the calls changed.
+    pub fn follow_model(&mut self, adopted: &Adopted, future: bool) -> bool {
+        if self.offer.is_none() {
+            return false;
+        }
+        let offer = match (adopted, future) {
+            (Adopted::Missing, _) => Offer::NoModel,
+            (Adopted::Refused(_), _) => Offer::Refused,
+            (Adopted::Ready(_), false) => Offer::FutureOnly,
+            (Adopted::Ready(_), true) => Offer::Ready,
+        };
+        self.offer = Some(offer);
+        let model = adopted
+            .model()
+            .filter(|_| self.signals_on && offer == Offer::Ready && self.priced);
+        let candles = &self.series.candles;
+        let closed = &candles[..candles.len().saturating_sub(1)];
+        self.calls
+            .update(model.map(|m| &**m), closed, self.series.first_index)
+    }
+
+    /// The model's calls, as last worked out.
+    #[cfg(test)]
+    #[must_use]
+    pub const fn calls(&self) -> &BarSignals {
+        &self.calls
     }
 
     /// Shows `instrument`'s candles from `market` (the live prices, or the
@@ -162,6 +246,17 @@ impl LiveChart {
                     saved: false,
                 }
             }
+            ChartInput::Signals => {
+                if self.offer == Some(Offer::Ready) {
+                    self.signals_on = !self.signals_on;
+                    Changed {
+                        shown: true,
+                        saved: true,
+                    }
+                } else {
+                    Changed::default()
+                }
+            }
         }
     }
 
@@ -170,9 +265,63 @@ impl LiveChart {
     /// for it.
     #[must_use]
     pub fn screen(&self, id: usize, overlay: Option<String>) -> Option<CandleChart> {
-        self.priced
-            .then(|| screen(&self.state, &self.series, id, overlay))
+        self.priced.then(|| {
+            let mut shown = screen(&self.state, &self.series, id, overlay);
+            if let Some(offer) = self.offer {
+                let on = self.signals_on && offer == Offer::Ready;
+                shown.tools.signals = Some(switch(offer, on));
+                if on {
+                    shown.signals = marks(&shown.bars, &self.calls);
+                }
+            }
+            shown
+        })
     }
+}
+
+/// The model signals' switch for `offer`, drawn on as `on` says.
+#[must_use]
+pub fn switch(offer: Offer, on: bool) -> SignalSwitch {
+    SignalSwitch {
+        label: signal_words::TOGGLE.to_owned(),
+        on,
+        available: offer == Offer::Ready,
+        note: match offer {
+            Offer::Ready => None,
+            Offer::NoModel => Some(signal_words::NO_MODEL.to_owned()),
+            Offer::Refused => Some(signal_words::REFUSED.to_owned()),
+            Offer::FutureOnly => Some(signal_words::FUTURE_ONLY.to_owned()),
+        },
+    }
+}
+
+/// The calls on the closed candles in view: a long's and a flat's mark
+/// under the candle's low, a short's over its high.
+#[must_use]
+pub fn marks(bars: &[Bar], calls: &BarSignals) -> Vec<SignalMark> {
+    bars.iter()
+        .filter_map(|b| {
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let index = b.at.max(0.0) as u64;
+            calls.at(index).map(|signal| match signal {
+                Signal::Long => SignalMark {
+                    at: b.at,
+                    call: Call::Long,
+                    anchor: b.low,
+                },
+                Signal::Short => SignalMark {
+                    at: b.at,
+                    call: Call::Short,
+                    anchor: b.high,
+                },
+                Signal::Flat => SignalMark {
+                    at: b.at,
+                    call: Call::Flat,
+                    anchor: b.low,
+                },
+            })
+        })
+        .collect()
 }
 
 /// A candle as the screen draws it, at `index`.
@@ -231,6 +380,7 @@ pub fn screen(
             level: words::TOOL_HORIZONTAL_LINE.to_owned(),
             clear: words::CLEAR_DRAWINGS.to_owned(),
             latest: words::LATEST.to_owned(),
+            signals: None,
         },
         overlay,
         frame: Frame {
@@ -263,6 +413,7 @@ pub fn screen(
             price: r.price,
             time: r.time,
         }),
+        signals: Vec::new(),
     }
 }
 
@@ -311,6 +462,94 @@ mod tests {
         let mut empty = LiveChart::new(None, 1.0);
         empty.show(&Market::empty(), Instrument::Future);
         assert!(empty.screen(0, None).is_none());
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_adopted_models_calls_show_on_the_futures_closed_candles_once_switched_on() {
+        use flinttrade_desk_core::signals::{self, testing};
+
+        // A chart with no switch (the Scalper's) never offers one.
+        let mut plain = chart();
+        assert!(!plain.follow_model(&testing::adopted(), true));
+        assert!(plain.screen(0, None).expect("a chart").tools.signals.is_none());
+
+        // The chart widget's, off as saved, with no adopted model: the
+        // switch is there, cannot be turned on, and says why.
+        let mut chart = chart();
+        chart.offer_signals(false);
+        chart.follow_model(&signals::Adopted::Missing, true);
+        assert_eq!(chart.offer(), Some(Offer::NoModel));
+        let shown = chart.screen(0, None).expect("a chart");
+        let switch = shown.tools.signals.expect("the switch");
+        assert!(!switch.available && !switch.on);
+        assert_eq!(
+            switch.note.as_deref(),
+            Some(signal_words::NO_MODEL)
+        );
+        assert_eq!(chart.input(ChartInput::Signals), Changed::default());
+        assert!(!chart.signals_on());
+
+        // A model: available, still off until turned on; nothing scored.
+        let adopted = testing::adopted();
+        chart.follow_model(&adopted, true);
+        assert_eq!(chart.offer(), Some(Offer::Ready));
+        assert!(chart.calls().latest().is_none());
+        assert!(chart.screen(0, None).expect("a chart").signals.is_empty());
+        let pressed = chart.input(ChartInput::Signals);
+        assert!(pressed.shown && pressed.saved && chart.signals_on());
+        assert!(chart.follow_model(&adopted, true), "scored once on");
+        assert!(!chart.follow_model(&adopted, true), "not again on a tick");
+        let shown = chart.screen(0, None).expect("a chart");
+        assert!(shown.tools.signals.as_ref().is_some_and(|s| s.on && s.available));
+        assert!(!shown.signals.is_empty());
+        // Each mark is the model's call on a closed candle in view, drawn
+        // under a long's or a flat's low and over a short's high; the
+        // newest candle, still open, has none.
+        for mark in &shown.signals {
+            let bar = shown
+                .bars
+                .iter()
+                .find(|b| b.at == mark.at)
+                .expect("a closed candle in view");
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let call = chart.calls().at(mark.at as u64).expect("a call");
+            match (call, mark.call) {
+                (signals::Signal::Long, Call::Long) | (signals::Signal::Flat, Call::Flat) => {
+                    assert_eq!(mark.anchor, bar.low);
+                }
+                (signals::Signal::Short, Call::Short) => assert_eq!(mark.anchor, bar.high),
+                other => panic!("{other:?}"),
+            }
+        }
+        let live = shown.live.expect("the newest candle");
+        assert!(shown.signals.iter().all(|m| m.at < live.at));
+        // The same candles scored straight with the model give the same
+        // calls.
+        let candles = &chart.series.candles;
+        let direct = testing::model()
+            .score(&candles[..candles.len() - 1])
+            .expect("scored");
+        for (k, call) in direct.iter().enumerate() {
+            assert_eq!(chart.calls().at(chart.series.first_index + k as u64), *call);
+        }
+
+        // On an option's chart the model is not run, and the switch says so.
+        let mut option = LiveChart::new(None, 1.0);
+        option.offer_signals(true);
+        option.show(&market(), Instrument::Call { strike: 24_000 });
+        option.follow_model(&adopted, false);
+        assert_eq!(option.offer(), Some(Offer::FutureOnly));
+        let shown = option.screen(0, None).expect("a chart");
+        assert!(shown.signals.is_empty());
+        assert_eq!(
+            shown.tools.signals.and_then(|s| s.note).as_deref(),
+            Some(signal_words::FUTURE_ONLY)
+        );
+
+        // The model goes: no calls, and the switch remembers it was on.
+        assert!(chart.follow_model(&signals::Adopted::Missing, true));
+        assert!(chart.screen(0, None).expect("a chart").signals.is_empty());
+        assert!(chart.signals_on());
     }
 
     #[::core::prelude::v1::test]
