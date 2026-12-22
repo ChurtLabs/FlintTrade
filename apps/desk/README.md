@@ -33,10 +33,15 @@ One window holds, inside a dock layout:
   and trend-line and horizontal-line drawings (a right click drops a trend
   line half drawn). **Latest** jumps back to the newest candle. It shows the
   future, or the at-the-money call or put, once there are prices.
+  **Model signals** marks the adopted signal model's call on each closed
+  candle of the future: a rising mark under a long, a falling one over a
+  short, a quiet dot under a flat. See [Model signals](#model-signals).
 - **Option chain:** the strikes around the money on four expiries, priced
   by `flinttrade-core`'s Black-76 on the synthetic future, with IV, the
-  Greeks, open interest, an IV smile and a Greeks heatmap. Clicking a price
-  adds a leg to the basket. See [Option chain and tools](#option-chain-and-tools).
+  Greeks, open interest, an IV smile and a Greeks heatmap, and the adopted
+  signal model's latest call on the future as the **Model signal** figure.
+  Clicking a price adds a leg to the basket. See
+  [Option chain and tools](#option-chain-and-tools).
 - **Basket, Payoff, Strategy builder and P&L dashboard:** the legs to place
   together, their payoff at expiry and before it, ten ready-made strategies
   built around the money, and the day's P&L by position and through the
@@ -96,6 +101,44 @@ qualification evidence, and says whether each saved model's ONNX copy and
 manifest are ready and how signal retraining went, once signed in, read
 only. See
 [docs/desk-studio.md](../../docs/desk-studio.md#evaluation).
+
+## Model signals
+
+The engine keeps the signal model it trades with in the workspace's
+`models` folder and, whenever it saves or adopts one, writes an ONNX copy
+and a manifest beside it (`signal_model.onnx`,
+`signal_model.manifest.json`). The desk reads that copy when it starts and
+looks at the manifest again every 30 seconds; when the manifest changes (a
+new model adopted, or a retraining accepted) it reads and checks the model
+again. A copy whose bytes do not hash to the manifest's digest, or that is
+not a signal model (its features are not the signal model's, or its labels
+are not `SELL`, `HOLD` and `BUY`), is refused and never scored with
+(`core/src/signals.rs`).
+
+The model scores the future's closed one-minute candles on this computer,
+with `flinttrade-models` (tract, no Python), on the same 18 features the
+trainer builds. A call is worked out once a candle closes or the model
+changes, never on a tick. `BUY` reads as long, `SELL` as short and `HOLD` as
+flat. A call is a reading on the screen: nothing here reaches the order
+gate.
+
+- **Chart.** The **Model signals** switch sits beside the drawing tools. It
+  is off until turned on and kept with the layout. While it is on, each
+  closed candle in view shows its call: a rising mark under a long's low, a
+  falling one over a short's high, a small quiet dot under a flat. The
+  newest candle, still open, has none. With no adopted model the switch
+  cannot be turned on and says **No adopted model** (**Model refused** when
+  the files are there but fail their checks). On an option's chart it says
+  **Future only**, because the model reads the future's candles.
+- **Option chain.** The **Model signal** figure, beside the synthetic
+  future and the ATM IV, gives the future's latest call: **Long**,
+  **Short** or **Flat**, **Warming up** while there are too few closed
+  candles for the indicators, or why there is none. The model scores the
+  underlying, not each strike, so the chain shows one call rather than a
+  column.
+
+Retrained per-instrument signal bundles are not read yet: the calls are
+always the shared `signal_model`'s.
 
 ## Two modes
 
