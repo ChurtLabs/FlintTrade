@@ -148,6 +148,23 @@ owned_flask_apps = _factory_lifecycle_fixture()
 
 
 
+# The model-file guard reads every tracked file in the repository, binary
+# fixtures included, so its run time grows with the repository. It takes
+# about 40 s on a quiet machine and went past the 60 s CI limit on busy
+# runners, where the timeout ends the whole xdist worker. It keeps its checks
+# and gets a longer limit of its own.
+# Matched by the end of the test's name, because the guard flags any other
+# file that spells out the model's name.
+_REPOSITORY_SCAN_TEST_SUFFIX = "_has_no_runtime_artifact_or_dependency"
+_REPOSITORY_SCAN_TIMEOUT_SECONDS = 300
+
+
+def pytest_collection_modifyitems(config, items) -> None:  # noqa: ARG001
+    for item in items:
+        if item.name.endswith(_REPOSITORY_SCAN_TEST_SUFFIX):
+            item.add_marker(pytest.mark.timeout(_REPOSITORY_SCAN_TIMEOUT_SECONDS))
+
+
 def pytest_sessionfinish(session, exitstatus) -> None:  # noqa: ARG001
     """Release the scratch workspaces this run created.
 
