@@ -61,7 +61,7 @@ class TestModelCandidate:
     def test_with_values(self) -> None:
         c = ModelCandidate(
             name="m1",
-            params={"num_leaves": 31},
+            params={"budget": 0.5},
             val_accuracy=0.65,
             val_sharpe=1.2,
         )
@@ -149,14 +149,6 @@ class TestValidationSharpe:
 # ---------------------------------------------------------------------------
 
 
-def _lightgbm_available() -> bool:
-    try:
-        import lightgbm  # noqa: F401
-        return True
-    except (ImportError, OSError):
-        return False
-
-
 # ---------------------------------------------------------------------------
 # Tests: EnsembleSelector
 # ---------------------------------------------------------------------------
@@ -182,63 +174,69 @@ class TestEnsembleSelector:
         assert is_stale is False
         assert di == 0.0
 
-    @pytest.mark.skipif(
-        not _lightgbm_available(),
-        reason="lightgbm not installed",
-    )
-    def test_train_ensemble_with_lightgbm(self) -> None:
+    def test_train_ensemble_with_perpetual(self) -> None:
+        from flinttrade_ai.perpetual_model import PerpetualClassifier
+
         bars = _make_bars(200)
         sel = EnsembleSelector(lookahead=3, threshold_pct=0.3)
         result = sel.train_ensemble(
             bars,
             configs=[
-                {"name": "fast", "num_leaves": 15, "learning_rate": 0.1, "n_estimators": 50},
-                {"name": "slow", "num_leaves": 31, "learning_rate": 0.05, "n_estimators": 50},
+                {"name": "light", "budget": 0.3},
+                {"name": "hard", "budget": 1.0, "seed": 2},
             ],
         )
         assert isinstance(result, EnsembleResult)
-        assert result.best_model_name in ("fast", "slow")
+        assert result.best_model_name in ("light", "hard")
         assert len(result.candidates) == 2
         assert sel.best_model is not None
+        for candidate in result.candidates:
+            assert isinstance(candidate.model, PerpetualClassifier)
+            assert candidate.model.labels == ["SELL", "HOLD", "BUY"]
+        assert [c.model.budget for c in result.candidates] == pytest.approx([0.3, 1.0])
 
-    @pytest.mark.skipif(
-        not _lightgbm_available(),
-        reason="lightgbm not installed",
-    )
+    def test_default_configs_train_three_budgets(self) -> None:
+        sel = EnsembleSelector(lookahead=3, threshold_pct=0.3)
+        result = sel.train_ensemble(_make_bars(200))
+        assert [c.params for c in result.candidates] == [{"budget": 0.5}, {"budget": 1.0}, {"budget": 1.5}]
+        assert all(c.model is not None for c in result.candidates)
+
+    def test_lightgbm_settings_fail_their_candidate(self) -> None:
+        sel = EnsembleSelector(lookahead=3, threshold_pct=0.3)
+        result = sel.train_ensemble(
+            _make_bars(200),
+            configs=[{"name": "old", "num_leaves": 15}, {"name": "new", "budget": 0.5}],
+        )
+        assert [c.model is None for c in result.candidates] == [True, False]
+        assert result.best_model_name == "new"
+
     def test_predict_after_training(self) -> None:
         bars = _make_bars(200)
         sel = EnsembleSelector(lookahead=3, threshold_pct=0.3)
         sel.train_ensemble(
             bars,
-            configs=[{"name": "m", "num_leaves": 15, "learning_rate": 0.1, "n_estimators": 50}],
+            configs=[{"name": "m", "budget": 0.5}],
         )
         signal = sel.predict(bars[-50:], symbol="NIFTY")
         assert signal.action in ("BUY", "SELL", "HOLD")
         assert 0.0 <= signal.confidence <= 1.0
 
-    @pytest.mark.skipif(
-        not _lightgbm_available(),
-        reason="lightgbm not installed",
-    )
     def test_check_staleness_after_training(self) -> None:
         bars = _make_bars(200)
         sel = EnsembleSelector(lookahead=3, di_threshold=100.0)
         sel.train_ensemble(
             bars,
-            configs=[{"name": "m", "num_leaves": 15, "learning_rate": 0.1, "n_estimators": 50}],
+            configs=[{"name": "m", "budget": 0.5}],
         )
         # Same distribution -> not stale
         is_stale, di = sel.check_staleness(bars[-50:])
         assert is_stale is False
 
-    def test_train_raises_without_lightgbm(self) -> None:
-        sel = EnsembleSelector()
+    def test_training_never_imports_lightgbm(self) -> None:
+        sel = EnsembleSelector(lookahead=3, threshold_pct=0.3)
         with patch.dict("sys.modules", {"lightgbm": None}):
-            # Should raise ImportError or similar
-            try:
-                sel.train_ensemble(_make_bars(50))
-            except (ImportError, ValueError):
-                pass  # Expected
+            result = sel.train_ensemble(_make_bars(200), configs=[{"name": "m", "budget": 0.5}])
+        assert result.best_model_name == "m"
 
     def test_too_few_bars(self) -> None:
         sel = EnsembleSelector()

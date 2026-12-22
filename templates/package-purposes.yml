@@ -17,8 +17,8 @@ apps/desktop:
 
     **Language:** TypeScript (strict) · **Runtime:** Electron 45.7.0 (Node 24.23.0)
 
-    The package contains only the shell, local splash, bootstrap resources and
-    licence notices. It does not bundle the Python backend or built terminal. On
+    The package contains only the shell, local splash, bootstrap resources, the
+    prebuilt wheels of the two Rust extensions and licence notices. It does not bundle the Python backend or built terminal. On
     first launch the shell verifies pinned tools, builds the official source under
     `~/.flinttrade/src/FlintTrade`, and starts the source guardian from that
     checkout.
@@ -68,7 +68,10 @@ apps/desktop:
     - Window close hides to the tray. Explicit quit drains the backend before
       releasing its process containment.
     - Source/runtime updates and Electron-shell installer updates are separate
-      operations and separate renderer actions.
+      operations and separate renderer actions. The source is pinned to the commit
+      the shell was built from (`source-ref.json`, written by every bundle), so the
+      source only moves when the shell updates to a release that records a new
+      commit.
 
     ## Development
 
@@ -150,7 +153,8 @@ core/historical:
     - "src/flinttrade_historical/downloader.py | synchronous date chunking; default native broker history unavailable"
     - "src/flinttrade_historical/free_data.py | independent OpenChart + yfinance free-data downloads"
     - "src/flinttrade_historical/pipeline.py | local DuckDB storage for supplied and free-data bars"
-    - "src/flinttrade_historical/expiry_tracker.py | monthly + weekly expiry calendar for NSE F&O / MCX"
+    - "src/flinttrade_historical/expiry_manager.py | weekly and monthly expiries for NSE, BSE, currency and MCX derivatives, and continuous futures"
+    - "src/flinttrade_historical/expiry_tracker.py | stored snapshots of option chains that have expired"
 core/indicators:
   language: Python
   purpose: "Seasonality, signal and statistics helpers and Pine Script conversion. The technical indicators themselves are in the Rust core (flinttrade-native)."
@@ -162,10 +166,10 @@ core/indicators:
     - "src/flinttrade_indicators/pine_converter.py | Pine Script to Python source"
 core/native:
   language: Rust + PyO3
-  purpose: "flinttrade-core, FlintTrade's Rust core, as a Python extension module so the Python backend can call it during the migration."
+  purpose: "FlintTrade's Rust core, with the SQLite stores and automation rules, as a Python extension module so the Python backend can call it during the migration to Rust."
   entry_points:
     - "python/flinttrade_native/__init__.py | the Python module (flinttrade_native)"
-    - "../../../crates/py/src/lib.rs | PyO3 bindings over flinttrade-core"
+    - "../../../crates/py/src/lib.rs | PyO3 bindings over flinttrade-core, flinttrade-store and flinttrade-automation"
     - "../../../crates/core/src/lib.rs | flinttrade-core itself"
 core/ticks:
   language: Rust + PyO3
@@ -181,7 +185,7 @@ integrations/gateway:
     - "src/flinttrade_gateway/adapter.py | BrokerAdapter Protocol + BROKER_CATALOG"
     - "src/flinttrade_gateway/router.py | BrokerRouter: dispatches broker writes only after SafetyContext verification"
     - "src/flinttrade_gateway/registry.py | native account and session registry over the 6-broker catalogue"
-    - "src/flinttrade_gateway/brokers/ | native per-broker adapters (Dhan, Upstox, Kotak Neo, INDmoney, Groww, Delta Exchange) against the BrokerAdapter ABC"
+    - "src/flinttrade_gateway/brokers/ | native per-broker adapters (Dhan, Upstox, Kotak Neo, INDmoney, Groww, Delta Exchange) on the shared BrokerAdapter base class"
     - "src/flinttrade_gateway/credentials.py | Fernet-encrypted credential vault"
     - "src/flinttrade_gateway/ws_bridge.py | local TickDispatcher queues and latest-tick cache; no network server"
 integrations/webhooks:
@@ -193,15 +197,18 @@ services/ai:
   language: Python
   purpose: "Local LLM client, RAG pipeline, multi-agent trading team, ML signal generation, and skill swarm."
   entry_points:
-    - "src/flinttrade_ai/llm_client.py - multi-provider LLM client (managed Ollama / NVIDIA / OpenAI / Anthropic / Groq)"
+    - "src/flinttrade_ai/llm_client.py | multi-provider LLM client (managed Ollama, OpenAI, Anthropic, Grok, OpenRouter, Hermes, or a custom host such as Unsloth Studio)"
     - "src/flinttrade_ai/rag_pipeline.py | optional local SQLite/NumPy retrieval-augmented generation"
     - "src/flinttrade_ai/multi_agent.py | analyst chain + risk debate + ensemble selector"
-    - "src/flinttrade_ai/advisor.py | production advisor surface for the AI Centre route"
+    - "src/flinttrade_ai/advisor.py | stock ranking model behind portfolio suggestions"
+    - "src/flinttrade_ai/advisor_routes.py | advisor chat routes (single reply and streaming)"
 services/automation:
   language: Python
-  purpose: "Cron scheduler, Telegram bot with kill switch, post-market analysis pipelines."
+  purpose: "Cron scheduler, scan alerts, Telegram bot with kill switch, and the post-market report. The schedule, report and scan rules are in the Rust core (flinttrade-native)."
   entry_points:
-    - "src/flinttrade_automation/cron_manager.py | workspace.json-backed scheduled jobs"
+    - "src/flinttrade_automation/cron_manager.py | built-in scheduled jobs on APScheduler, Practice square-off and scan alerts included"
+    - "src/flinttrade_automation/post_market.py | daily trade report after the close"
+    - "src/flinttrade_automation/scan_alerts.py | scan alerts that notify and never place an order"
     - "src/flinttrade_automation/telegram_bot.py | passive notifications + emergency kill switch"
 services/backtest:
   language: Python
@@ -223,16 +230,17 @@ services/ditto:
     - "src/flinttrade_ditto/risk_manager.py | exposure and drawdown checks"
 services/engine:
   language: Python
-  purpose: "Five-layer order admission, gated scheduled strategies, a scheduler, a base strategy class, an AST-guarded sandbox, bracket orders, a mode guard, and reconciliation."
+  purpose: "Five-layer order admission with an overtrading guard, gated scheduled strategies, a scheduler, a base strategy class, an AST-guarded sandbox, bracket orders, a mode guard, and reconciliation."
   entry_points:
-    - "src/flinttrade_engine/safety.py | five-layer order-admission safety, explicit L5 kill switch, and account-scoped MTM circuit breaker"
+    - "src/flinttrade_engine/safety.py | five-layer order-admission safety, explicit L5 kill switch, overtrading guard, and account-scoped MTM circuit breaker"
+    - "src/flinttrade_engine/safety_shadow.py | observe-only Rust check beside the Python one; never changes a decision"
     - "src/flinttrade_engine/strategy_execution.py | gated scheduled-strategy execution through BrokerRouter"
     - "src/flinttrade_engine/strategy.py | base class for live strategies"
     - "src/flinttrade_engine/sandbox_executor.py | user-strategy execution with AST guard"
     - "src/flinttrade_engine/mode_guard.py | server-side mode-claim enforcement (explore for example data, practice, and live)"
 services/journal:
   language: Python
-  purpose: "Trade journal service for entries, trade logging, execution-quality analytics, and realised P&L tracking."
+  purpose: "Trade journal service for entries, trade logging, execution-quality analytics, and realised P&L tracking. Its logic and database run in Rust (flinttrade-native)."
   shell_note: false
   entry_points:
     - "src/flinttrade_journal/trade_journal.py | journal-entry model and storage helpers"
@@ -240,7 +248,7 @@ services/journal:
     - "src/flinttrade_journal/pnl_tracker.py | realised P&L calculations"
 services/screener:
   language: Python
-  purpose: "Option chain, OI analysis, PCR, max-pain, futures quadrant, portfolio Greeks, IV smile, fundamental screener, FII / DII tracker, and RRG calculator."
+  purpose: "Option chain, OI analysis, PCR, max-pain, futures quadrant, portfolio Greeks, IV smile, fundamental screener, FII / DII tracker, and RRG calculator. The Greeks, payoff and open-interest maths are in the Rust core (flinttrade-native)."
   shell_note: false
   entry_points:
     - "src/flinttrade_screener/option_chain.py | strike-by-strike chain with Greeks"

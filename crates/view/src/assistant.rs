@@ -45,6 +45,9 @@ pub enum Problem {
     TooLarge,
     /// Studio answered in a way the desk cannot read.
     Unreadable,
+    /// Another model than the one chosen answered: Studio answers a name
+    /// it does not know with whatever is loaded. The answer is not shown.
+    WrongModel(String),
     /// Studio's own words about what went wrong.
     StudioSaid(String),
 }
@@ -63,6 +66,7 @@ impl Problem {
             Self::BrokeOff => w::BROKE_OFF.to_owned(),
             Self::TooLarge => w::TOO_LARGE.to_owned(),
             Self::Unreadable => w::UNREADABLE.to_owned(),
+            Self::WrongModel(answered) => w::wrong_model(answered),
             Self::StudioSaid(detail) => w::studio_said(detail),
         }
     }

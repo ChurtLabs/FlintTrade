@@ -24,7 +24,7 @@ _Avoid_: Persona, feature tier
 A scoped period of Live or Practice, associated with a specific account or simulation ledger. Concurrent sessions do not share trading authority merely because they share an app.
 
 **Mode**:
-Practice or Live on the session. The Mode chip is taken from the JWT `mode` claim when the session token has one. The chip **Example** is sample data, not a Mode. Its JWT claim is `explore`. An opaque sample session has no claim to apply and stays **Example**. A missing or unusable claim shows **Unavailable**, never Example. **Connected (read)** is a broker status, not a claim and not a Mode. Idle lock and the decision model are separate from the Mode.
+Practice or Live on the session. The Mode chip is taken from the JWT `mode` claim when the session token has one. The chip **Example** is sample data, not a Mode. Its JWT claim is `explore`. An opaque sample session has no claim to apply and stays **Example**. A missing or unusable claim shows **Unavailable**, never Example. **Connected (read)** is a broker status, not a claim and not a Mode. Idle lock and the decision model are separate from the Mode. The native desk, in development, has Practice and Live only, with no Example.
 _Avoid_: paper, App
 
 **Decision model**:

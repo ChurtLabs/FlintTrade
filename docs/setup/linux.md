@@ -11,11 +11,17 @@
 
 ## One-line install (recommended, no prerequisites)
 
+> [!WARNING]
+> The one-line installer does not work at the moment. It stops with
+> `The verified Node install carries no Corepack JavaScript`, because the Node
+> release it pins no longer includes Corepack. Until that is fixed,
+> [run from source](install-options.md#run-from-source).
+
 The web-app installer needs nothing pre-installed: no Python, no Node, no git
 and no make.
 
 ```bash
-curl -fsSL https://flinttrade.vercel.app/web-install.sh | bash
+curl -fsSL https://flinttrade.churtlabs.workers.dev/web-install.sh | bash
 ```
 
 It downloads a pinned, checksum-verified toolchain (`uv`, Python 3.14, Node and
@@ -52,14 +58,14 @@ The plain uninstall removes the application and its launcher integration and
 keeps your workspace and data:
 
 ```bash
-curl -fsSL https://flinttrade.vercel.app/uninstall.sh | bash
+curl -fsSL https://flinttrade.churtlabs.workers.dev/uninstall.sh | bash
 ```
 
 Add `--purge` to also delete recognised FlintTrade data (workspace, managed
 source and tools). Purge is irreversible and asks for typed confirmation:
 
 ```bash
-curl -fsSL https://flinttrade.vercel.app/uninstall.sh | bash -s -- --purge
+curl -fsSL https://flinttrade.churtlabs.workers.dev/uninstall.sh | bash -s -- --purge
 ```
 
 If the site is unreachable, fetch the same uninstaller straight from GitHub —
@@ -79,7 +85,7 @@ bash scripts/install/flinttrade-uninstall.sh
 
 ## Electron installer status
 
-The public [download surface](https://flinttrade.vercel.app/download)
+The public [download surface](https://flinttrade.churtlabs.workers.dev/download)
 distinguishes the source-built web-app install above from Electron-shell
 installers. It withholds Electron commands and downloads unless one release
 contains the x64 and ARM64 AppImages, the universal macOS DMG, the Windows x64
@@ -88,11 +94,12 @@ NSIS installer, and `SHA256SUMS.txt`.
 For a release that passes that gate, the one-command install is:
 
 ```bash
-curl -fsSL https://flinttrade.vercel.app/install.sh | bash
+curl -fsSL https://flinttrade.churtlabs.workers.dev/install.sh | bash
 ```
 
 The script downloads and verifies the canonical `.AppImage` for your
-architecture (x64 or arm64), with an automatic FUSE-less self-extraction
+architecture (x64 or arm64, built on Ubuntu 26.04, so an older glibc cannot run
+it), with an automatic FUSE-less self-extraction
 fallback because modern distros no longer ship `libfuse2`. It installs an app icon plus a
 `flinttrade` command in `~/.local/bin` (no sudo), and verifies the app
 survives launch — the launch log is at
@@ -174,6 +181,11 @@ to `www-data`. The git checkout and `.venv` stay root-owned so
 `infra/scripts/deploy.sh` can update them. See
 [the systemd notes](../../infra/systemd/README.md).
 
+The backend does not start without the `flinttrade_native` Rust extension, and
+`requirements.lock` carries neither it nor `tick_engine`. The installer adds both
+only through `uv sync`, which it runs when `uv` is on `PATH`. Install `uv` and
+Rust 1.100.1 where `sudo` can find them before you run it.
+
 ```bash
 sudo bash infra/scripts/setup-production.sh
 sudoedit /opt/flinttrade/.env
@@ -187,4 +199,5 @@ backend serves that UI only when `packages/apps/terminal/dist/index.html`
 exists.
 
 Raspberry Pi OS Bookworm (system Python 3.11) is not this path — use the
-one-line installer above, or `infra/install/install-native.sh`.
+one-line installer above. `infra/install/install-native.sh` also stops when the
+system Python is older than 3.14.

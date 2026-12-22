@@ -1,7 +1,7 @@
 # Desk Settings: what moves from the React page
 
-Phase 7 moves the panels the keep and merge list leaves into the native desk, one
-at a time. Settings is the first. This page lists every section and setting on the
+Phase 7 moved the panels the keep and merge list leaves into the native desk, one
+at a time. Settings was the first. This page lists every section and setting on the
 React Settings page (`packages/apps/terminal/src/routes/SettingsRoute.tsx` and the
 19 sections in `tools/Settings/settingsConfig.ts`), with what happens to each.
 
@@ -13,10 +13,10 @@ manager: Merge, one settings panel behind the profile menu".
 
 The desk reads the engine on this computer over the host's loopback HTTP API,
 signed in with the same session the React terminal uses (see
-[The desk's link to the engine](RUST.md#the-desks-link-to-the-engine)). The link
-is read only, and System is its first user: when signed in it shows the
-engine's health, order latency by broker and the audit log. Every setting the
-engine owns is still listed in the native panel, read only, marked **Set in the
+[The desk's link to the engine](RUST.md#the-desks-link-to-the-engine)). Settings
+only reads over the link. System was its first user: when signed in it shows
+the engine's health, order latency by broker and the audit log. Every setting
+the engine owns is still listed in the native panel, read only, marked **Set in the
 engine for now**, and is shown as waiting on the host below; System shows the
 same words when the desk is not signed in. Nothing in the native panel changes
 how or whether an order is sent, and Live stays locked with no control to unlock
@@ -115,9 +115,11 @@ Data, and the graphics adapter under System.
 
 ## Counts
 
-Rows in the table: 44. **Keep:** 18 (3 built or already in the desk, 2 not built
-yet, 13 waiting on the host). **Merge:** 12 (11 built or no longer needed, 1
-going to the Studio). **Cut:** 14, none rebuilt.
+Rows in the table: 44. **Keep:** 18 (3 built or already in the desk, 2 not
+built yet, 3 read from the engine with their writes still in the terminal
+(broker accounts, datasets, tick capture), and 10 waiting on the host).
+**Merge:** 12 (11 built or no longer needed, 1 going to the Studio). **Cut:**
+14, none rebuilt.
 
 ## Waiting on the host
 

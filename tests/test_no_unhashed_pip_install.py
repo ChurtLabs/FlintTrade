@@ -28,7 +28,7 @@ _SCAN_GLOBS = (
     "infra/**/*.sh",
     "scripts/**/*.sh",
     # PowerShell installers are a first-class install path (the Windows one-liner is
-    # `irm https://flinttrade.vercel.app/web-install.ps1 | iex`), so an unhashed
+    # `irm https://flinttrade.churtlabs.workers.dev/web-install.ps1 | iex`), so an unhashed
     # `pip install -r requirements.txt` there is exactly as dangerous as in shell.
     "scripts/**/*.ps1",
     # The desktop bootstrap resources are where the dependency install ACTUALLY runs —

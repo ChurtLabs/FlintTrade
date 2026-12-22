@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .evaluation import canonical, digest
 
-UNSLOTH_PIN = "3e7898659344873423a9a09438c80d51bc056655"
+UNSLOTH_PIN = "01bb3ee8504b776179b984d7db728372f96187ae"
 
 
 class UnslothTrainingBackend:

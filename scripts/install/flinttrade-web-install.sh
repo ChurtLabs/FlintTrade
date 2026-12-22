@@ -8,15 +8,15 @@
 # is delegated to the repository's packaged bootstrap entrypoint so this
 # installer never duplicates the uv/pnpm build behaviour.
 #
-#   curl -fsSL https://flinttrade.vercel.app/web-install.sh | bash
+#   curl -fsSL https://flinttrade.churtlabs.workers.dev/web-install.sh | bash
 #
 # Uninstall:
-#   curl -fsSL https://flinttrade.vercel.app/uninstall.sh | bash
+#   curl -fsSL https://flinttrade.churtlabs.workers.dev/uninstall.sh | bash
 #
 # Public-site origin used in help/uninstall examples:
 #   1. FLINTTRADE_SITE_URL (Hostinger / custom-domain override)
 #   2. The https origin this script was fetched from, when recoverable
-#   3. https://flinttrade.vercel.app
+#   3. https://flinttrade.churtlabs.workers.dev
 
 set -euo pipefail
 
@@ -27,7 +27,7 @@ REPO_URL="https://github.com/${REPO_SLUG}.git"
 ARCHIVE_BASE_URL="https://codeload.github.com/$REPO_SLUG/zip"
 DEFAULT_BRANCH="main"
 BACKEND_URL="http://127.0.0.1:5100"
-CANONICAL_SITE_ORIGIN="https://flinttrade.vercel.app"
+CANONICAL_SITE_ORIGIN="https://flinttrade.churtlabs.workers.dev"
 
 flinttrade_normalise_site_origin() {
   local raw="${1:-}"

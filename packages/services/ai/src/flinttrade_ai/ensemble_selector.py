@@ -8,8 +8,9 @@ Adapts patterns from:
   rolling retrain with dissimilarity index (DI) for novelty detection.
 
 FlintTrade adaptation:
-- Multiple LightGBM configurations (varying features, hyperparams) are
-  trained on the same data.  Each is validated on a held-out window.
+- Several Perpetual classifiers, trained in Rust with different fitting
+  budgets (and seeds), are trained on the same data.  Each is validated on a
+  held-out window.
 - The model with the best validation Sharpe (or accuracy) is selected
   for live prediction.
 - A ``staleness_check`` detects when live data distribution has drifted
@@ -24,9 +25,9 @@ Usage::
 
     selector = EnsembleSelector()
     best_name = selector.train_ensemble(bars, configs=[
-        {"num_leaves": 31, "learning_rate": 0.05},
-        {"num_leaves": 63, "learning_rate": 0.03},
-        {"num_leaves": 15, "learning_rate": 0.1},
+        {"budget": 0.5},
+        {"budget": 1.0},
+        {"budget": 1.5},
     ])
     signal = selector.predict(recent_bars)
 """
@@ -38,6 +39,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Any
 
+from .perpetual_model import PerpetualClassifier, training_settings
 from .signals import (
     Signal,
     engineer_features,
@@ -67,8 +69,8 @@ class ModelCandidate:
 
     Attributes:
         name: Identifier for this model variant.
-        params: LightGBM parameters used for training.
-        model: The trained LightGBM Booster (or None if failed).
+        params: Perpetual settings used for training.
+        model: The trained Perpetual classifier (or None if failed).
         feature_names: Feature column names.
         val_accuracy: Validation accuracy on the holdout window.
         val_sharpe: Validation Sharpe ratio on the holdout window.
@@ -317,7 +319,7 @@ def _compute_validation_sharpe(
     validation-period Sharpe ratio.
 
     Args:
-        model: Trained LightGBM model.
+        model: Trained Perpetual classifier.
         val_features: Validation feature rows.
         val_closes: Close prices aligned with validation features.
         lookahead: Number of bars to compute forward return.
@@ -367,7 +369,7 @@ def _compute_validation_sharpe(
 class EnsembleSelector:
     """Rolling-window ensemble model selector.
 
-    Trains multiple LightGBM model variants on the same data, validates
+    Trains multiple Perpetual model variants on the same data, validates
     each on a holdout window, and selects the best performer.
 
     Adapts FinRL's ``DRLEnsembleAgent`` pattern (rolling rebalance +
@@ -422,29 +424,20 @@ class EnsembleSelector:
 
         Args:
             bars: OHLCV bar dicts for training + validation.
-            configs: List of LightGBM parameter dicts.  Each becomes a
-                candidate.  Defaults to three standard configurations.
+            configs: List of Perpetual settings dicts (``budget``, ``seed``,
+                ``iteration_limit``, ``timeout_seconds``, and an optional
+                ``name``).  Each becomes a candidate.  Defaults to three
+                budgets.
             selection_metric: ``"val_sharpe"`` or ``"val_accuracy"``.
 
         Returns:
             ``EnsembleResult`` with the best model name and all candidates.
         """
-        try:
-            import lightgbm as lgb
-        except (ImportError, OSError):
-            raise ImportError("lightgbm required -- pip install lightgbm")
-
-        try:
-            import numpy as np
-            _has_numpy = True
-        except ImportError:
-            _has_numpy = False
-
         if configs is None:
             configs = [
-                {"num_leaves": 31, "learning_rate": 0.05, "n_estimators": 200},
-                {"num_leaves": 63, "learning_rate": 0.03, "n_estimators": 300},
-                {"num_leaves": 15, "learning_rate": 0.1, "n_estimators": 150},
+                {"budget": 0.5},
+                {"budget": 1.0},
+                {"budget": 1.5},
             ]
 
         features = engineer_features(bars)
@@ -464,12 +457,8 @@ class EnsembleSelector:
         y_train, y_val = all_y[:split], all_y[split:]
         val_closes = closes[20 + split: 20 + split + len(x_val)]
 
-        # Convert to numpy arrays for LightGBM compatibility
-        if _has_numpy:
-            x_train = np.array(x_train, dtype=np.float64)
-            x_val = np.array(x_val, dtype=np.float64)
-            y_train = np.array(y_train, dtype=np.int32)
-            y_val = np.array(y_val, dtype=np.int32)
+        y_train = [int(label) for label in y_train]
+        y_val = [int(label) for label in y_val]
 
         # Store training features for DI calculation
         self._train_features = list(all_x[:split])
@@ -487,27 +476,13 @@ class EnsembleSelector:
             )
 
             try:
-                params = {
-                    "objective": "multiclass",
-                    "num_class": 3,
-                    "metric": "multi_logloss",
-                    "verbosity": -1,
-                    **cfg,
-                }
-                # Remove n_estimators from params if present (passed to train)
-                n_estimators = params.pop("n_estimators", 200)
-
-                train_data = lgb.Dataset(
-                    x_train, label=y_train, feature_name=features.names,
-                )
-                valid_data = lgb.Dataset(x_val, label=y_val, reference=train_data)
-
-                model = lgb.train(
-                    params,
-                    train_data,
-                    num_boost_round=n_estimators,
-                    valid_sets=[valid_data],
-                    callbacks=[lgb.log_evaluation(period=0)],
+                model = PerpetualClassifier.train(
+                    name,
+                    features.names,
+                    ("SELL", "HOLD", "BUY"),
+                    x_train,
+                    y_train,
+                    **training_settings(cfg),
                 )
 
                 candidate.model = model

@@ -1,6 +1,6 @@
 # Engine
 
-> Five-layer order admission, gated scheduled strategies, a scheduler, a base strategy class, an AST-guarded sandbox, bracket orders, a mode guard, and reconciliation.
+> Five-layer order admission with an overtrading guard, gated scheduled strategies, a scheduler, a base strategy class, an AST-guarded sandbox, bracket orders, a mode guard, and reconciliation.
 
 **Part of [FlintTrade](https://github.com/ChurtLabs/FlintTrade):** Open-source self-hosted trading software for manual, automated, algorithmic, and AI-assisted workflows.
 
@@ -8,7 +8,8 @@
 
 ## Public surface
 
-- `src/flinttrade_engine/safety.py`: five-layer order-admission safety, explicit L5 kill switch, and account-scoped MTM circuit breaker
+- `src/flinttrade_engine/safety.py`: five-layer order-admission safety, explicit L5 kill switch, overtrading guard, and account-scoped MTM circuit breaker
+- `src/flinttrade_engine/safety_shadow.py`: observe-only Rust check beside the Python one; never changes a decision
 - `src/flinttrade_engine/strategy_execution.py`: gated scheduled-strategy execution through BrokerRouter
 - `src/flinttrade_engine/strategy.py`: base class for live strategies
 - `src/flinttrade_engine/sandbox_executor.py`: user-strategy execution with AST guard

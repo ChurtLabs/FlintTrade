@@ -3,7 +3,8 @@ name: Supply Chain
 # Full supply-chain gate matrix (sub-spec §12.1). Replaces the earlier 3-step ad-hoc
 # job. Consolidates the python/rust/node audits, licence + provenance checks, NOTICE
 # drift, install enforcement, Windows ACL hardening, cross-platform smoke, lockfile
-# drift, and the CLA GPG binding (external forks only).
+# drift. The CLA GPG binding for forks lives in cla.yml, on
+# pull_request_target, so a fork can't edit it.
 #
 # The Python, Rust and Node audits run on every non-draft PR, because advisories
 # change without any change to the repository and a main push always runs them.
@@ -295,35 +296,3 @@ jobs:
         run: rustup toolchain install
       - run: uv sync --frozen
       - run: uv run python -c "import flinttrade_core; print(flinttrade_core.__file__)"
-
-  cla-gpg-binding:
-    name: CLA GPG fingerprint binding (Identity H8)
-    runs-on: ubuntu-26.04
-    timeout-minutes: 15
-    # External-fork pull requests only. On push/schedule/dispatch,
-    # github.event.pull_request is empty, so the old "not our repo" comparison
-    # evaluated true and the job ran against GITHUB_ACTOR (the merger — often
-    # cursor[bot] after a squash-merge). Owner and same-repo branches stay
-    # auto-attested; Identity H8 remains required for real external contributors.
-    if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name != github.repository }}
-    steps:
-      # Base branch tip only: the check script and CLA config must not come from the PR head,
-      # and must reflect CLA ratifications merged to the base branch after the PR opened.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.base_ref }}
-          fetch-depth: 0   # full history for GPG signature verification
-      - name: Fetch pull request head commits for signature verification
-        env:
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: git fetch --no-tags origin "+refs/pull/${PR_NUMBER}/head:refs/remotes/origin/pr-head"
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with: { python-version: "3.14.10" }
-      - run: pip install --require-hashes -r supply-chain/audit-tooling.lock
-      - run: sudo apt-get install -y gnupg
-      - run: python scripts/check-cla-gpg-binding.py
-        env:
-          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          CLA_CONFIG_PATH: ${{ github.workspace }}/.github/cla-config.yml
-          GITHUB_BASE_REF: ${{ github.base_ref }}

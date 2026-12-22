@@ -1,7 +1,7 @@
 # Desk Journal: what moves from the React tool
 
-Phase 7 moves the panels the keep and merge list leaves into the native desk, one
-at a time. The Journal follows Settings. This page lists every feature of the
+Phase 7 moved the panels the keep and merge list leaves into the native desk, one
+at a time. The Journal followed Settings. This page lists every feature of the
 React Trade Journal tool (`packages/apps/terminal/src/tools/TradeJournal/`, shown
 in the terminal as Trade Review: the Log, Session, Performance, Calendar, Deep
 Analytics, Notes and Coach tabs), with what happens to each.

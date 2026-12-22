@@ -6,18 +6,24 @@
 
 ## 1. Install FlintTrade
 
+> [!WARNING]
+> The one-line installer does not work at the moment. It stops with
+> `The verified Node install carries no Corepack JavaScript`, because the Node
+> release it pins no longer includes Corepack. Until that is fixed,
+> [run from source](install-options.md#run-from-source).
+
 FlintTrade is a self-hosted web app. The one-line installer needs nothing
 pre-installed — no Python, no Node, no git, no bash and no make:
 
 ```bash
 # macOS / Linux
-curl -fsSL https://flinttrade.vercel.app/web-install.sh | bash
+curl -fsSL https://flinttrade.churtlabs.workers.dev/web-install.sh | bash
 ```
 
 ```powershell
 # Windows 10/11
 # Run in a normal (non-Administrator) PowerShell window
-irm https://flinttrade.vercel.app/web-install.ps1 | iex
+irm https://flinttrade.churtlabs.workers.dev/web-install.ps1 | iex
 ```
 
 It provisions a pinned, checksum-verified toolchain (`uv`, Python 3.14, Node
@@ -30,18 +36,18 @@ Uninstalling keeps your workspace and data. Run **one** of these:
 
 ```bash
 # macOS / Linux — keep data
-curl -fsSL https://flinttrade.vercel.app/uninstall.sh | bash
+curl -fsSL https://flinttrade.churtlabs.workers.dev/uninstall.sh | bash
 
 # macOS / Linux — also delete recognised FlintTrade data (irreversible)
-curl -fsSL https://flinttrade.vercel.app/uninstall.sh | bash -s -- --purge
+curl -fsSL https://flinttrade.churtlabs.workers.dev/uninstall.sh | bash -s -- --purge
 ```
 
 ```powershell
 # Windows 10/11 — keep data
-irm https://flinttrade.vercel.app/uninstall.ps1 | iex
+irm https://flinttrade.churtlabs.workers.dev/uninstall.ps1 | iex
 
 # Windows 10/11 — also delete recognised FlintTrade data (irreversible)
-& ([scriptblock]::Create((irm https://flinttrade.vercel.app/uninstall.ps1))) -Purge
+& ([scriptblock]::Create((irm https://flinttrade.churtlabs.workers.dev/uninstall.ps1))) -Purge
 ```
 
 ### If the site is unreachable (repo-direct fallback)
@@ -123,6 +129,11 @@ python scripts/ft.py test     # runs the Python tests, then the Rust tick tests 
 The same three lines run unchanged in Windows PowerShell. On POSIX,
 `make start`, `make status` and `make test` are aliases for the same targets.
 
+When `cargo` is installed, `start` first builds the small Rust host
+(`crates/host`) and puts it on port 5100 in front of the Python backend.
+Without `cargo` or a built host, or with `FLINTTRADE_RUST_HOST=0`, the Python
+backend serves port 5100 itself. The output's `Host:` line says so.
+
 `status` prints the backend address, ports 5100, 5173 and 3000, the workspace
 path and size, and the version. A running backend shows
 `API: responding on http://127.0.0.1:5100`. A stopped one shows
@@ -153,21 +164,26 @@ pnpm --filter @flinttrade/terminal build
 python scripts/ft.py start
 ```
 
-To reach it from another machine (for example over Tailscale), bind the backend
-to that interface. The environment variable is set separately from the command
-because Windows PowerShell has no `VAR=value command` prefix form:
+To reach it from a phone or another machine, turn on remote access: the host's
+gateway listens on this computer's Tailscale address only, pairs each device
+with a one-time code, and refuses every Live write from a remote device. See
+[Remote access](../REMOTE.md). The environment variable is set separately from
+the command because Windows PowerShell has no `VAR=value command` prefix form:
 
 ```bash
 # macOS / Linux
-export FLINTTRADE_BACKEND_HOST=<tailnet-ip>
+export FLINTTRADE_REMOTE_LISTEN=<tailnet-ip>:5110
 python scripts/ft.py start
 ```
 
 ```powershell
 # Windows 10/11
-$env:FLINTTRADE_BACKEND_HOST = "<tailnet-ip>"
+$env:FLINTTRADE_REMOTE_LISTEN = "<tailnet-ip>:5110"
 python scripts/ft.py start
 ```
+
+Binding the backend itself to the tailnet address (`FLINTTRADE_BACKEND_HOST`)
+still works, but has no pairing and no Live refusal; use the gateway instead.
 
 ## 6. Start Building
 

@@ -12,6 +12,7 @@ publish.workspace = true
 [dependencies]
 flinttrade-core = { workspace = true }
 flinttrade-feed = { workspace = true }
+flinttrade-models = { workspace = true }
 flinttrade-studio = { workspace = true }
 flinttrade-view = { workspace = true }
 log = { workspace = true }

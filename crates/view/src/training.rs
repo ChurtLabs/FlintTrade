@@ -360,6 +360,11 @@ pub enum Phase {
     Configuring,
     /// Training.
     Training,
+    /// Training the drafter, after the fine-tune.
+    TrainingDrafter,
+    /// A step a newer Studio sends that the desk does not know; taken as a
+    /// run still going.
+    Working,
     /// Saving.
     Finalizing,
     /// Finished.
@@ -389,6 +394,8 @@ impl Phase {
             Self::LoadingDataset => (w::LOADING_DATASET, Tone::Plain),
             Self::Configuring => (w::CONFIGURING, Tone::Plain),
             Self::Training => (w::TRAINING, Tone::Good),
+            Self::TrainingDrafter => (w::TRAINING_DRAFTER, Tone::Good),
+            Self::Working => (w::WORKING, Tone::Plain),
             Self::Finalizing => (w::FINALIZING, Tone::Plain),
             Self::Completed => (w::COMPLETED, Tone::Good),
             Self::Error => (w::FAILED, Tone::Bad),
@@ -750,6 +757,8 @@ pub enum RunStatus {
     Stopped,
     /// Failed.
     Error,
+    /// A state a newer Studio sends that the desk does not know.
+    Other,
 }
 
 /// One past run, as Studio lists it.
@@ -799,6 +808,7 @@ pub fn run_rows(runs: &[RunInfo]) -> Vec<RunRow> {
                 RunStatus::Completed => (w::COMPLETED, Tone::Good),
                 RunStatus::Stopped => (w::STOPPED, Tone::Warn),
                 RunStatus::Error => (w::FAILED, Tone::Bad),
+                RunStatus::Other => (w::OTHER_STATE, Tone::Plain),
             };
             let mut detail = Vec::with_capacity(3);
             if let Some(started) = run.started {

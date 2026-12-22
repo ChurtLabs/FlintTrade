@@ -20,6 +20,14 @@
 //! and the view chosen, every cell worded here from the core's view
 //! ([`chain_view`]). A tick changes the table's cells and the heatmap's in
 //! place, and moves only the smile's live mark (the synthetic future).
+//!
+//! Beside the synthetic future and the ATM IV, the **Model signal** figure
+//! gives the adopted signal model's call on the future's newest closed
+//! candle ([`crate::signals`]): long, short or flat, or why there is none.
+//! The model scores the underlying's candles, not each strike or expiry,
+//! so the chain shows one call for the underlying rather than a column.
+//! It is worked out once a candle closes or the model changes, never on a
+//! tick, and it is a reading only: nothing here places an order.
 
 use std::collections::BTreeSet;
 
@@ -27,6 +35,7 @@ use flinttrade_core::Decimal;
 use flinttrade_core::codes::OptionKind;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_desk_core::candles::decimal;
+use flinttrade_desk_core::signals::{Adopted, BarSignals, Signal};
 use flinttrade_screens::tracking::{
     Action, Chart, Choice, Choices, Dial, Figure, Group, Key, Screen, Stepper, Swatch, Tone,
     chain::{
@@ -38,7 +47,7 @@ use flinttrade_screens::tracking::{
 use flinttrade_view::{
     en_in,
     theme::LinkColour,
-    words::{desk, glossary, option_kind, practice},
+    words::{desk, glossary, option_kind, practice, signals as signal_words},
 };
 use gpui_kit::component::{
     WindowExt as _,
@@ -55,6 +64,8 @@ use crate::chain_view::{
     self, ChainLook, ChainRow, ChainSettings, ChainView, Column, HEAT_COLUMNS, MAX_EACH_SIDE,
     MIN_EACH_SIDE,
 };
+use crate::feed::OptionCandles;
+use crate::instrument::Instrument;
 use crate::payoff_view::slot_of;
 use crate::plot_screen::PlotSpec;
 use crate::screen_host::{self, Mount, ScreenPanel};
@@ -308,6 +319,47 @@ pub fn screen(
     }
 }
 
+/// What the adopted model holds, as the chain's figure tells it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModelState {
+    /// No adopted model.
+    Missing,
+    /// Its files are there but refused.
+    Refused,
+    /// A model scores the future.
+    Ready,
+}
+
+impl ModelState {
+    /// The state of `adopted`.
+    #[must_use]
+    pub const fn of(adopted: &Adopted) -> Self {
+        match adopted {
+            Adopted::Missing => Self::Missing,
+            Adopted::Refused(_) => Self::Refused,
+            Adopted::Ready(_) => Self::Ready,
+        }
+    }
+}
+
+/// The Model signal figure: the call on the future's newest closed candle
+/// in the rise's or the fall's colour, or, quietly, why there is none.
+#[must_use]
+pub fn model_figure(state: ModelState, calls: &BarSignals) -> Figure {
+    let (value, tone) = match (state, calls.latest()) {
+        (ModelState::Missing, _) => (signal_words::NO_MODEL, Tone::Muted),
+        (ModelState::Refused, _) => (signal_words::REFUSED, Tone::Muted),
+        (ModelState::Ready, Some(Signal::Long)) => (signal_words::LONG, Tone::Up),
+        (ModelState::Ready, Some(Signal::Short)) => (signal_words::SHORT, Tone::Down),
+        (ModelState::Ready, Some(Signal::Flat)) => (signal_words::FLAT, Tone::Plain),
+        (ModelState::Ready, None) => (signal_words::WARMING_UP, Tone::Muted),
+    };
+    Figure {
+        tone,
+        ..Figure::new(signal_words::CHAIN_FIGURE, value)
+    }
+}
+
 /// The settings after `action`, or `None` when it changes none.
 #[must_use]
 pub fn acted(s: ChainSettings, action: &Action) -> Option<ChainSettings> {
@@ -364,6 +416,12 @@ pub struct ChainPanel {
     shown: bool,
     /// The strikes whose Greeks the live prices are asked for.
     streamed: BTreeSet<u32>,
+    /// The adopted model, as the figure tells it.
+    model: ModelState,
+    /// The model's calls on the future's closed candles.
+    calls: BarSignals,
+    /// The test market's option candles; the chain reads the future's.
+    candles: OptionCandles,
     mount: Option<Mount>,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
@@ -397,19 +455,52 @@ impl ChainPanel {
             view: ChainView::empty(crate::top_bar::now()),
             shown: false,
             streamed: BTreeSet::new(),
+            model: ModelState::Missing,
+            calls: BarSignals::default(),
+            candles: OptionCandles::default(),
             mount: None,
             focus: cx.focus_handle(),
             _subs: vec![
                 on_tick,
                 on_look,
                 cx.observe(&h.practice, |_, _, cx| cx.notify()),
+                cx.observe(&h.signals, |this: &mut Self, _, cx| this.rebuild(cx)),
             ],
         };
         this.rebuild(cx);
         this
     }
 
+    /// Scores the future's closed candles with the adopted model when a
+    /// candle closed or the model changed; returns whether the figure
+    /// changed.
+    fn follow_model(&mut self, cx: &mut Context<'_, Self>) -> bool {
+        let adopted = self.h.signals.read(cx).adopted().clone();
+        let state = ModelState::of(&adopted);
+        let series = self
+            .h
+            .market
+            .read(cx)
+            .series(Instrument::Future, &mut self.candles);
+        let before = model_figure(self.model, &self.calls);
+        self.model = state;
+        match series {
+            Some(series) => {
+                let closed = &series.candles[..series.candles.len().saturating_sub(1)];
+                self.calls
+                    .update(adopted.model().map(|m| &**m), closed, series.first_index);
+            }
+            None => {
+                self.calls.update(None, &[], 0);
+            }
+        }
+        model_figure(self.model, &self.calls) != before
+    }
+
     fn rebuild(&mut self, cx: &mut Context<'_, Self>) {
+        if self.follow_model(cx) {
+            cx.notify();
+        }
         let market = self.h.market.read(cx);
         if let Some(feed) = market.feed.as_ref() {
             // The expiries roll when one passes.
@@ -565,13 +656,9 @@ impl ScreenPanel for ChainPanel {
             .in_practice()
             .then_some(practice::BANNER);
         let live = self.h.market.read(cx).feed.is_none();
-        Screen::Chain(Box::new(screen(
-            &self.view,
-            &self.settings,
-            &self.expiries,
-            banner,
-            live,
-        )))
+        let mut chain = screen(&self.view, &self.settings, &self.expiries, banner, live);
+        chain.figures.push(model_figure(self.model, &self.calls));
+        Screen::Chain(Box::new(chain))
     }
 
     fn act(&mut self, action: Action, window: &mut Window, cx: &mut Context<'_, Self>) {
@@ -621,6 +708,49 @@ mod tests {
             5,
             Date::from_calendar_date(2026, Month::December, 14).expect("date"),
         )
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_model_signal_figure_gives_the_futures_latest_call_or_why_there_is_none() {
+        use flinttrade_desk_core::signals::testing;
+
+        let missing = model_figure(ModelState::Missing, &BarSignals::default());
+        assert_eq!(missing.label, signal_words::CHAIN_FIGURE);
+        assert_eq!(
+            (missing.value.as_str(), missing.tone),
+            (signal_words::NO_MODEL, Tone::Muted)
+        );
+        let refused = model_figure(ModelState::Refused, &BarSignals::default());
+        assert_eq!(refused.value, signal_words::REFUSED);
+
+        // The test market's future, scored with the test model.
+        let mut cache = OptionCandles::default();
+        let series = feed().series_for(Instrument::Future, &mut cache);
+        let closed = &series.candles[..series.candles.len() - 1];
+        let model = testing::model();
+        let mut calls = BarSignals::default();
+        calls.update(Some(&model), closed, series.first_index);
+        let figure = model_figure(ModelState::Ready, &calls);
+        let latest = model
+            .score(closed)
+            .expect("scored")
+            .last()
+            .copied()
+            .flatten();
+        let (value, tone) = match latest.expect("enough candles to score") {
+            Signal::Long => (signal_words::LONG, Tone::Up),
+            Signal::Short => (signal_words::SHORT, Tone::Down),
+            Signal::Flat => (signal_words::FLAT, Tone::Plain),
+        };
+        assert_eq!((figure.value.as_str(), figure.tone), (value, tone));
+
+        // Too few candles yet.
+        let mut early = BarSignals::default();
+        early.update(Some(&model), &closed[..5], series.first_index);
+        assert_eq!(
+            model_figure(ModelState::Ready, &early).value,
+            signal_words::WARMING_UP
+        );
     }
 
     #[::core::prelude::v1::test]

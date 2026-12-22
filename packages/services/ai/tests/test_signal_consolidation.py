@@ -65,7 +65,7 @@ def test_signal_event_serialises_source_identity() -> None:
         signal_type="BUY",
         source="ml",
         method="ml_model",
-        indicator="LightGBM",
+        indicator="Perpetual",
         value=24_500.125,
         confidence=0.81234,
         message="NIFTY ML model: BUY",
@@ -450,7 +450,7 @@ def test_hub_ingests_ml_cycle_into_recent_feed() -> None:
     assert event.event_id == 1
     assert event.source == "ml"
     assert event.signal_type == "BUY"
-    assert event.indicator == "LightGBM"
+    assert event.indicator == "Perpetual"
     assert event.metadata["turbulence_score"] == 0.2
 
 

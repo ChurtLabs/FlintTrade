@@ -101,12 +101,15 @@ def test_local_github_actor_fallback_still_resolves_owner(monkeypatch, capsys) -
 
 
 @pytest.mark.unit
-def test_supply_chain_cla_job_requires_external_fork_pull_request() -> None:
-    """Pin the workflow `if:` so push-to-main cannot re-arm Identity H8."""
-    workflow = (REPO / ".github" / "workflows" / "supply-chain.yml").read_text(encoding="utf-8")
+def test_cla_job_requires_external_fork_pull_request() -> None:
+    """Pin the trigger and the `if:` so push-to-main cannot re-arm Identity H8."""
+    path = REPO / ".github" / "workflows" / "cla.yml"
+    workflow = path.read_text(encoding="utf-8")
     assert "cla-gpg-binding:" in workflow
+    doc = yaml.safe_load(workflow)
+    assert set(doc.get("on", doc.get(True))) == {"pull_request_target"}
     assert (
-        "if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft && "
+        "if: ${{ !github.event.pull_request.draft && "
         "github.event.pull_request.head.repo.full_name != github.repository }}"
     ) in workflow
 
@@ -171,12 +174,12 @@ def test_config_path_from_env_wins_over_the_checked_out_copy(monkeypatch, tmp_pa
 
 
 def _cla_job() -> dict:
-    workflow = yaml.safe_load((REPO / ".github" / "workflows" / "supply-chain.yml").read_text(encoding="utf-8"))
+    workflow = yaml.safe_load((REPO / ".github" / "workflows" / "cla.yml").read_text(encoding="utf-8"))
     return workflow["jobs"]["cla-gpg-binding"]
 
 
 @pytest.mark.unit
-def test_supply_chain_cla_job_checks_out_the_base_commit() -> None:
+def test_cla_job_checks_out_the_base_commit() -> None:
     steps = _cla_job()["steps"]
     checkouts = [s for s in steps if str(s.get("uses", "")).startswith("actions/checkout@")]
     assert len(checkouts) == 1

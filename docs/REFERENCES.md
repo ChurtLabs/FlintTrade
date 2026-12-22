@@ -13,6 +13,10 @@ README.
 | [TradingView Lightweight Charts](https://github.com/tradingview/lightweight-charts) | Canvas chart rendering engine used inside the terminal — charts powered by [TradingView](https://www.tradingview.com/), whose licence terms require this visible attribution (also shown on the in-app About screen). FlintTrade owns the shared chart theme and shell through `@flinttrade/design-system`. |
 | [shadcn/ui](https://ui.shadcn.com/) and Radix UI | Accessible component primitives and copy-owned component patterns. |
 | [FlexLayout](https://github.com/caplin/FlexLayout) | Dockable terminal layout model. |
+| [NSH](https://github.com/longbridge/nsh) | Draws the screens of the native desk (in development, `apps/desk`). |
+| [GPUI Kit](https://github.com/longbridge/gpui-kit) on [GPUI Fast](https://github.com/longbridge/gpui-fast) | The native desk's windows, menus and dock. |
+| [Upstox Rust SDK](https://github.com/upstox/upstox-rust) | Upstox's official client, which runs the engine host's market data connection. |
+| [Unsloth](https://github.com/unslothai/unsloth) | The native desk connects to an Unsloth Studio that you install and run yourself, for local AI chat and training. |
 
 ## Dependency Attribution
 

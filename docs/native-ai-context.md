@@ -7,10 +7,9 @@ authorised broker inputs instead of accepting caller-supplied market data:
 - `POST /api/v1/ai/team/analyse/stream`
 
 **Availability:** this integration requires authorised, already-published broker
-sessions. The current native account-mutation/reconnect cutover guard on `main`
-still blocks normal native account setup. This change does not remove that guard
-or restore Setup → Brokers. Fresh-install native use remains unavailable until
-the account-lifecycle cutover lands. Local verification uses synthetic sessions
+sessions. The terminal connects Dhan and Kotak Neo accounts under Settings →
+Broker. Other brokers cannot be connected there yet, and a connected account is
+read only when `brokers.account_acls` allows it. Local verification uses synthetic sessions
 and SDK responses; it is not live-provider verification.
 
 Send a full FlintTrade operator-session JWT and this request:
