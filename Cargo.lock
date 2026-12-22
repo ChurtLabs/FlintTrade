@@ -1055,6 +1055,7 @@ dependencies = [
  "clap",
  "flinttrade-core",
  "flinttrade-feed",
+ "flinttrade-remote",
  "flinttrade-view",
  "getrandom 0.4.4",
  "http",
