@@ -278,7 +278,7 @@ impl PracticeDesk {
             Err(EntryRefusal::Book(refusal)) => return book_refusal(&refusal, &order.symbol),
         };
         if placed.status == PracticeStatus::Pending
-            && !feed.subscribe(&order.exchange, &order.symbol)
+            && !feed.subscribe(&order.exchange, &order.symbol, order.instrument.as_deref())
         {
             let _ = self.book.cancel(placed.order_id, now);
             return Response::error(

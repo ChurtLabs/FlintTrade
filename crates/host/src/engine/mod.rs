@@ -1,0 +1,286 @@
+//! The engine's Rust order routes, served by the host behind a switch.
+//!
+//! With the switch off (the default, [`SWITCH_ENV`] unset) the host does not
+//! build the engine at all and every order request goes to Flask as before.
+//! With it on, the routes the Rust engine answers ([`Engine::routes`]) are
+//! answered here and never reach Flask:
+//!
+//! - place, modify, cancel and cancel-all, the routed writes, a bracket,
+//!   the smart-route start, the named option strategies and exit-all: a
+//!   Practice order goes to the Rust Practice book; a Live one runs its
+//!   whole admission and stops with 403 `live_path_locked`. There is no
+//!   Live dispatch in the host.
+//! - the mode switch (`POST /v1/auth/mode`, `/v1/auth/live`): the Rust
+//!   screen-only guard runs first, and a request from a screen then goes to
+//!   Flask unchanged, which mints the new session.
+//! - the kill switch: the Rust Layer 5 latches, then the Python engine's
+//!   kill switch is pressed with the same request ([`emergency`]), and both
+//!   changes are written to the audit ([`audit`]).
+//!
+//! Every other route (GTT, forever and super orders, triggers, baskets, the
+//! order and position reads, Practice's own reads) stays with Flask.
+//!
+//! The engine's services, bound here:
+//!
+//! - sessions: [`JwtVerifier`] with the workspace's `jwt_secret` and its
+//!   account files ([`ledger`]);
+//! - the clock: [`SystemClock`];
+//! - the calendar: [`LoadedMarket`], kept loaded with Flask's holiday lists
+//!   ([`calendar`]);
+//! - ticks: the host's own price hubs ([`ticks`]), with a square-off check
+//!   every [`SQUARE_OFF_EVERY`];
+//! - the decision model, Live account reads and the screen mode switch keep
+//!   their refusing defaults: with no decision model bound, a new Practice
+//!   entry is refused ("Decision model is down") while an exit goes on.
+//!
+//! The Rust Practice book lives in the host's memory: the desk's Practice
+//! reads still come from Flask's book, and a restart empties the Rust one.
+
+pub mod audit;
+pub mod calendar;
+pub mod emergency;
+pub mod ledger;
+pub mod ticks;
+
+use std::net::SocketAddr;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use bytes::Bytes;
+use flinttrade_core::practice::PracticeConfig;
+use flinttrade_engine::jwt::{JwtVerifier, WorkspaceSecret};
+use flinttrade_engine::market::{LoadedMarket, SystemClock};
+use flinttrade_engine::mode_switch::{LIVE_PATH, MODE_PATH, screen_switch_refusal};
+use flinttrade_engine::{Engine, Services};
+use http::{HeaderName, HeaderValue, Method, Request, Response, StatusCode};
+use http_body_util::{BodyExt as _, LengthLimitError, Limited};
+use hyper::body::Incoming;
+use tokio::runtime::Handle;
+
+use self::audit::FileAudit;
+use self::calendar::HolidayLink;
+use self::emergency::FlaskEmergency;
+use self::ledger::WorkspaceLedger;
+use self::ticks::HubTicks;
+use crate::prices::PriceService;
+use crate::prices::hub::{Clock, SystemClock as HostClock};
+use crate::proxy::{self, Body, Upstream};
+
+/// The switch: `1`, `true`, `yes` or `on` serves the Rust order routes.
+pub const SWITCH_ENV: &str = "FLINTTRADE_RUST_ORDER_ROUTES";
+
+/// The largest request body an order route reads.
+pub const MOST_BODY_BYTES: usize = 1 << 20;
+
+/// How often the Practice MIS square-off is checked.
+pub const SQUARE_OFF_EVERY: Duration = Duration::from_secs(30);
+
+/// The engine and what it hands on to Flask.
+pub struct EngineRoutes {
+    engine: Arc<Engine>,
+    upstream: Upstream,
+}
+
+impl std::fmt::Debug for EngineRoutes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EngineRoutes").finish_non_exhaustive()
+    }
+}
+
+/// Whether the switch's text turns it on.
+#[must_use]
+pub fn switched_on(value: Option<&str>) -> bool {
+    value.is_some_and(|text| {
+        matches!(
+            text.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        )
+    })
+}
+
+impl EngineRoutes {
+    /// Routes `engine`, handing the mode switch on to `upstream`.
+    #[must_use]
+    pub fn new(engine: Arc<Engine>, upstream: Upstream) -> Self {
+        Self { engine, upstream }
+    }
+
+    /// The engine.
+    #[must_use]
+    pub fn engine(&self) -> &Arc<Engine> {
+        &self.engine
+    }
+
+    /// Whether `method` on `path` is the engine's.
+    #[must_use]
+    pub fn serves(method: &Method, path: &str) -> bool {
+        Engine::routes(method, path)
+    }
+
+    /// Answers one of the engine's routes for a client at `peer`.
+    pub async fn handle(&self, request: Request<Incoming>, peer: SocketAddr) -> Response<Body> {
+        let method = request.method().clone();
+        let path = request.uri().path().to_owned();
+        let peer = peer.ip().to_string();
+        if method == Method::POST && (path == MODE_PATH || path == LIVE_PATH) {
+            let probe = flinttrade_engine::Request::new(
+                method,
+                &path,
+                request.headers().clone(),
+                Vec::new(),
+                &peer,
+            );
+            if let Some(refused) = screen_switch_refusal(&probe) {
+                return answer(refused);
+            }
+            return self.upstream.forward(request).await;
+        }
+        let (parts, body) = request.into_parts();
+        let body = match Limited::new(body, MOST_BODY_BYTES).collect().await {
+            Ok(collected) => collected.to_bytes(),
+            Err(error) if error.downcast_ref::<LengthLimitError>().is_some() => {
+                return proxy::json_error(StatusCode::PAYLOAD_TOO_LARGE, "Request body too large");
+            }
+            Err(_) => return proxy::json_error(StatusCode::BAD_REQUEST, "Request body unreadable"),
+        };
+        let request =
+            flinttrade_engine::Request::new(method, &path, parts.headers, body.to_vec(), &peer);
+        let engine = Arc::clone(&self.engine);
+        // The routes block (the kill switch waits on the Python engine), so
+        // they run off the runtime's own threads.
+        match tokio::task::spawn_blocking(move || engine.handle(&request)).await {
+            Ok(response) => answer(response),
+            Err(_) => proxy::json_error(StatusCode::INTERNAL_SERVER_ERROR, "Internal error"),
+        }
+    }
+}
+
+/// The engine's answer as an HTTP response: JSON, never cached.
+#[must_use]
+pub fn answer(response: flinttrade_engine::Response) -> Response<Body> {
+    let mut text = response.body.to_string();
+    text.push('\n');
+    let mut out = Response::new(proxy::full(Bytes::from(text)));
+    *out.status_mut() = response.status;
+    let headers = out.headers_mut();
+    headers.insert(
+        http::header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
+    headers.insert(
+        http::header::CACHE_CONTROL,
+        HeaderValue::from_static("no-store"),
+    );
+    for (name, value) in response.headers {
+        if let (Ok(name), Ok(value)) = (
+            HeaderName::from_bytes(name.as_bytes()),
+            HeaderValue::from_str(&value),
+        ) {
+            headers.insert(name, value);
+        }
+    }
+    out
+}
+
+/// What the engine is built on.
+pub struct Wiring {
+    /// The workspace the session secret, the account files and the audit
+    /// are in.
+    pub workspace: std::path::PathBuf,
+    /// Flask's private loopback address.
+    pub flask: SocketAddr,
+    /// The host's price service, for ticks.
+    pub prices: Arc<PriceService>,
+}
+
+/// The engine's services on `wiring`, and the tick feed and market they
+/// share with the host's tasks.
+#[must_use]
+pub fn services(
+    wiring: &Wiring,
+    runtime: Handle,
+) -> (
+    Services,
+    Arc<HubTicks>,
+    tokio::sync::mpsc::UnboundedReceiver<flinttrade_feed::model::Quote>,
+    Arc<LoadedMarket>,
+) {
+    let root: &Path = &wiring.workspace;
+    let market = Arc::new(LoadedMarket::new());
+    let (ticks, quotes) = HubTicks::new(Arc::clone(&wiring.prices));
+    let mut services = Services::new(Box::new(SystemClock::new()));
+    services.verifier = Box::new(JwtVerifier::new(
+        Box::new(WorkspaceSecret::new(root)),
+        Box::new(WorkspaceLedger::new(root)),
+    ));
+    services.market = Box::new(Arc::clone(&market));
+    services.feed = Box::new(Arc::clone(&ticks));
+    services.emergency = Box::new(FlaskEmergency::new(wiring.flask, runtime));
+    services.audit = Box::new(FileAudit::new(root));
+    (services, ticks, quotes, market)
+}
+
+/// Builds the engine on `wiring` and starts what keeps it fed: the holiday
+/// lists, the tick delivery and the square-off check. Call it on the
+/// runtime that serves the host.
+///
+/// # Errors
+///
+/// When the Practice book cannot be made on the default configuration.
+pub fn start(wiring: &Wiring, upstream: Upstream) -> anyhow::Result<EngineRoutes> {
+    let runtime = Handle::current();
+    let (services, ticks, quotes, market) = services(wiring, runtime);
+    let engine = Arc::new(
+        Engine::new(services, PracticeConfig::default())
+            .map_err(|refusal| anyhow::anyhow!("the Practice book was refused: {refusal:?}"))?,
+    );
+    let clock: Arc<dyn Clock> = Arc::new(HostClock);
+    tokio::spawn(calendar::keep_loaded(
+        HolidayLink::new(wiring.flask),
+        market,
+        Arc::clone(&clock),
+    ));
+    {
+        let engine = Arc::clone(&engine);
+        std::thread::Builder::new()
+            .name("flinttrade-engine-ticks".to_owned())
+            .spawn(move || ticks::deliver(&engine, &ticks, clock.as_ref(), quotes))?;
+    }
+    {
+        let engine = Arc::clone(&engine);
+        tokio::spawn(async move {
+            let mut every = tokio::time::interval(SQUARE_OFF_EVERY);
+            every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                every.tick().await;
+                let engine = Arc::clone(&engine);
+                let _ = tokio::task::spawn_blocking(move || engine.practice_square_off()).await;
+            }
+        });
+    }
+    Ok(EngineRoutes::new(engine, upstream))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_switch_is_off_unless_plainly_on() {
+        for on in ["1", "true", "TRUE", " yes ", "on"] {
+            assert!(switched_on(Some(on)), "{on}");
+        }
+        for off in [
+            None,
+            Some(""),
+            Some("0"),
+            Some("false"),
+            Some("off"),
+            Some("2"),
+            Some("enable"),
+        ] {
+            assert!(!switched_on(off), "{off:?}");
+        }
+    }
+}

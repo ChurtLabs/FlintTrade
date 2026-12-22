@@ -301,3 +301,113 @@ fn the_kill_switch_post_latches_layer_5_first_and_delete_resets_it() {
     assert_eq!(reset.message(), "Kill switch reset. Trading may resume");
     assert!(!active());
 }
+
+#[test]
+fn every_kill_switch_change_is_audited_and_a_reset_waits_for_its_record() {
+    use flinttrade_engine::kill::AuditAction;
+
+    let (engine, world) = engine();
+    let active = || engine.with_state(|state| state.kill.switch.is_active());
+    world.with(|w| {
+        w.emergency_complete = Some(true);
+        w.authorise = Some(Authorisation::Granted);
+        w.audit_down = true;
+    });
+
+    // An activation is never held back by its audit.
+    let latched = engine.handle(&post(
+        KILL,
+        Some(&locked_live_token()),
+        &json!({"reason": "flash crash"}),
+    ));
+    assert_eq!(latched.status, StatusCode::OK);
+    assert_eq!(latched.body["data"]["audit_recorded"], false);
+    assert!(active());
+
+    // A reset is: with no record written, the switch stays latched.
+    let reset = || {
+        engine.handle(&request(
+            Method::DELETE,
+            KILL,
+            Some(&live_token()),
+            &[],
+            &json!({}),
+        ))
+    };
+    let refused = reset();
+    assert_eq!(refused.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(active());
+
+    world.with(|w| w.audit_down = false);
+    let again = engine.handle(&post(
+        KILL,
+        Some(&locked_live_token()),
+        &json!({"reason": "flash crash"}),
+    ));
+    assert_eq!(again.body["data"]["audit_recorded"], true);
+    assert_eq!(reset().status, StatusCode::OK);
+    assert!(!active());
+
+    let audits = world.with(|w| w.audits.clone());
+    assert_eq!(audits.len(), 2);
+    assert_eq!(audits[0].action, AuditAction::Activated);
+    assert_eq!(audits[0].actor_id, "owner");
+    assert_eq!(audits[0].reason, "flash crash");
+    assert_eq!(audits[0].emergency_complete, Some(true));
+    assert_eq!(audits[1].action, AuditAction::Reset);
+    assert_eq!(audits[1].emergency_complete, Some(true));
+    assert!(!audits[1].override_incomplete);
+    assert_eq!(audits[1].at, open_market());
+}
+
+#[test]
+fn a_host_hands_the_engine_exactly_the_routes_it_answers() {
+    use flinttrade_engine::Engine;
+
+    let (engine, _world) = engine();
+    let served = [
+        (Method::POST, PLACE),
+        (Method::POST, MODIFY),
+        (Method::POST, CANCEL),
+        (Method::POST, CANCEL_ALL),
+        (Method::POST, ROUTED_PLACE),
+        (Method::POST, "/api/v1/orders/upstox/modify"),
+        (Method::POST, "/api/v1/orders/upstox/cancel"),
+        (Method::POST, BRACKET),
+        (Method::POST, SMART),
+        (Method::POST, "/api/v1/orders/options-strategy"),
+        (Method::POST, EXIT_ALL),
+        (Method::POST, KILL),
+        (Method::DELETE, KILL),
+        (Method::POST, "/v1/auth/mode"),
+        (Method::POST, "/v1/auth/live"),
+    ];
+    for (method, path) in &served {
+        assert!(Engine::routes(method, path), "{method} {path}");
+        let answer = engine.handle(&request(method.clone(), path, None, &[], &json!({})));
+        assert_ne!(answer.status, StatusCode::NOT_FOUND, "{method} {path}");
+        assert_ne!(
+            answer.status,
+            StatusCode::METHOD_NOT_ALLOWED,
+            "{method} {path}"
+        );
+    }
+    let left = [
+        (Method::GET, KILL),
+        (Method::GET, "/api/v1/orders/brackets"),
+        (Method::GET, "/api/v1/orders/smart-route"),
+        (Method::POST, "/api/v1/orders/gtt-place"),
+        (Method::POST, "/api/v1/orders/basket"),
+        (Method::POST, "/api/v1/orders/multi"),
+        (Method::POST, "/api/v1/orders/smart-route/j1/cancel"),
+        (Method::DELETE, "/api/v1/orders/bracket/b1"),
+        (Method::POST, "/api/v1/orders/Upstox/place"),
+        (Method::POST, "/api/v1/orders/upstox/exit"),
+        (Method::GET, "/v1/auth/mode"),
+        (Method::POST, "/v1/auth/login"),
+        (Method::POST, "/api/v1/positions"),
+    ];
+    for (method, path) in &left {
+        assert!(!Engine::routes(method, path), "{method} {path}");
+    }
+}

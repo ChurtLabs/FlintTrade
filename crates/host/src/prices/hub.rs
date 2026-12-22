@@ -12,6 +12,10 @@
 //! and nothing retries until a new token arrives; when the broker cannot be
 //! reached the streams are told `stopped: unavailable` and it tries again
 //! after a pause.
+//!
+//! The engine can hold instruments too ([`Hub::hold`]): a resting Practice
+//! order's contract stays subscribed for as long as the hub runs, beside
+//! what the streams want, and its quotes are sent to the engine's tap.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
@@ -107,6 +111,8 @@ struct State {
     generation: u64,
     retry_at: Option<IstDateTime>,
     timer: Option<JoinHandle<()>>,
+    held: BTreeMap<InstrumentId, Detail>,
+    tap: Option<mpsc::UnboundedSender<Quote>>,
 }
 
 /// The most last values kept for instruments no stream wants now.
@@ -188,7 +194,7 @@ impl Hub {
             key_for(instrument).map_err(|_| AttachError::Unsupported(instrument.clone()))?;
         }
         let mut state = self.lock();
-        let mut union = union(&state.listeners);
+        let mut union = union(&state);
         for (instrument, detail) in &wants {
             let held = union.entry(instrument.clone()).or_insert(*detail);
             *held = (*held).max(*detail);
@@ -245,7 +251,51 @@ impl Hub {
     /// The Upstox keys wanted now, each in its mode.
     #[must_use]
     pub fn wanted(&self) -> BTreeMap<String, Mode> {
-        keys(&union(&self.lock().listeners))
+        keys(&union(&self.lock()))
+    }
+
+    /// Whether the hub holds a broker credential it may still use: one that
+    /// has not expired and the broker has not refused.
+    #[must_use]
+    pub fn has_credential(&self) -> bool {
+        let state = self.lock();
+        let now = self.clock.now().unix_millis() / 1000;
+        state.credential.as_ref().is_some_and(|credential| {
+            credential.expires_at > now && state.refused.as_ref() != Some(&credential.token)
+        })
+    }
+
+    /// Holds `instrument` for the engine: subscribed at the last price for
+    /// as long as the hub runs, its quotes sent to `tap`, and its last held
+    /// value sent at once.
+    ///
+    /// # Errors
+    ///
+    /// [`AttachError`] when the broker does not serve the instrument, or one
+    /// connection could not hold it beside the rest.
+    pub fn hold(
+        self: &Arc<Self>,
+        instrument: InstrumentId,
+        tap: mpsc::UnboundedSender<Quote>,
+    ) -> Result<(), AttachError> {
+        key_for(&instrument).map_err(|_| AttachError::Unsupported(instrument.clone()))?;
+        let mut state = self.lock();
+        let mut wanted = union(&state);
+        wanted.entry(instrument.clone()).or_insert(Detail::Last);
+        check_limits(&keys(&wanted)).map_err(|_| AttachError::OverLimit)?;
+        if let Some(quote) = state.cache.get(&instrument) {
+            let _ = tap.send(quote.clone());
+        }
+        state.held.entry(instrument).or_insert(Detail::Last);
+        state.tap = Some(tap);
+        self.reconcile_locked(&mut state);
+        Ok(())
+    }
+
+    /// The instruments the engine holds.
+    #[must_use]
+    pub fn held(&self) -> Vec<InstrumentId> {
+        self.lock().held.keys().cloned().collect()
     }
 
     /// How many streams are open.
@@ -263,7 +313,7 @@ impl Hub {
     }
 
     fn reconcile_locked(self: &Arc<Self>, state: &mut State) {
-        let union = union(&state.listeners);
+        let union = union(state);
         if union.is_empty() {
             close(state);
             state.status = None;
@@ -341,7 +391,7 @@ impl Hub {
                 if set_status(&mut state, status(FeedState::Connected, None)) {
                     self.reconcile_locked(&mut state);
                 } else {
-                    let union = union(&state.listeners);
+                    let union = union(&state);
                     subscribe(&mut state, &union);
                 }
             }
@@ -359,6 +409,11 @@ impl Hub {
                         {
                             slow.push(*id);
                         }
+                    }
+                    if state.held.contains_key(&quote.instrument)
+                        && let Some(tap) = &state.tap
+                    {
+                        let _ = tap.send(quote.clone());
                     }
                     state.cache.insert(quote.instrument.clone(), quote);
                 }
@@ -432,10 +487,11 @@ impl Hub {
     }
 }
 
-/// Every stream's wants together, each instrument at the most detail asked.
-fn union(listeners: &BTreeMap<u64, Listener>) -> BTreeMap<InstrumentId, Detail> {
-    let mut union = BTreeMap::new();
-    for listener in listeners.values() {
+/// Every stream's wants and the engine's holds together, each instrument
+/// at the most detail asked.
+fn union(state: &State) -> BTreeMap<InstrumentId, Detail> {
+    let mut union = state.held.clone();
+    for listener in state.listeners.values() {
         for (instrument, detail) in &listener.wants {
             let held = union.entry(instrument.clone()).or_insert(*detail);
             *held = (*held).max(*detail);

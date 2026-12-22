@@ -433,6 +433,7 @@ fn proposed(current: &crate::live::OpenOrder, body: &Body) -> Result<OrderBody, 
         freeze_qty: None,
         strategy: String::new(),
         exit_only: false,
+        instrument: None,
     })
 }
 

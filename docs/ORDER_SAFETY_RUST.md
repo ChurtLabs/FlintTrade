@@ -55,8 +55,19 @@ wired into anything yet:
   Practice's own budget and the smart-order budget. Practice LIMIT and
   stop orders rest and fill from live ticks (the engine's route refused
   them with 503), and the MIS square-off prices every open MIS position
-  from its latest tick. Nothing routes to it yet, and every Live write
-  stops after its admission with `live_path_locked`.
+  from its latest tick. Every Live write stops after its admission with
+  `live_path_locked`.
+- **The engine's routes in the host, behind a switch.** With
+  `FLINTTRADE_RUST_ORDER_ROUTES` on (off by default), the host answers the
+  routes above itself and Flask keeps the rest. Sessions are checked as the
+  Python's `decode_token` checks them, from the same `jwt_secret`, revoked
+  ids, password change and account binding (`engine::jwt`), and stricter
+  where it can be; the calendar is core's session rules with each
+  exchange's holidays, and an unloaded year or an unanswered venue reads as
+  closed (`engine::market`); a resting Practice order's ticks come from
+  the host's own price feed, no older than 120 seconds; the kill switch
+  hands its emergency writes to the Python engine and is audited. The
+  decision model is not bound yet, so a new Practice entry is refused.
 - **The overtrading guard after the five layers.** `safety::check_entry`
   runs `check_order`, then the guard for a new entry that is not a strict
   reduction, and `OvertradingGuard::admit` checks and counts the entry in one
@@ -170,7 +181,7 @@ wired into anything yet:
 
 | # | Rule | Rust | Test | Status |
 |---|---|---|---|---|
-| 74 | `POST` and `DELETE /api/v1/safety/kill-switch` latch and reset Layer 5. | `engine::kill::activate`, `reset` (added): `POST` needs a Live session with its subject and token id (no PIN), refuses narrowing to one account, latches Layer 5 first and then runs the emergency writes (207 and the latch held when none are bound); `DELETE` needs the PIN unlock and is refused while the last writes are incomplete unless the body confirms the reset with open exposure, then runs `KillSwitch::check_reset` with the runner's authority over every account. No audit record is written yet. | `the_kill_switch_post_latches_layer_5_first_and_delete_resets_it` (`engine/tests/modes.rs`) | deliberate difference (`kill-switch-routes-no-audit`) |
+| 74 | `POST` and `DELETE /api/v1/safety/kill-switch` latch and reset Layer 5. | `engine::kill::activate`, `reset` (added): `POST` needs a Live session with its subject and token id (no PIN), refuses narrowing to one account, latches Layer 5 first and then runs the emergency writes (207 and the latch held when none are bound); `DELETE` needs the PIN unlock and is refused while the last writes are incomplete unless the body confirms the reset with open exposure, then runs `KillSwitch::check_reset` with the runner's authority over every account. Each change is written to a durable audit (`engine::kill::KillAudit`, the host's `audit/kill_switch.jsonl`, synced before the answer): an activation never waits on it, and a reset is refused, latched, until its record is written, where the Python resets and reports `audit_recorded: false`. Served by the host behind its switch, the emergency writes go to the Python engine's own kill switch with the same signed request, and a reset clears the Rust latch only once the Python reset held. | `the_kill_switch_post_latches_layer_5_first_and_delete_resets_it`, `every_kill_switch_change_is_audited_and_a_reset_waits_for_its_record` (`engine/tests/modes.rs`), `the_kill_switch_latches_here_presses_flasks_and_is_audited` (`host/tests/engine.rs`) | deliberate difference (`kill-switch-routes-no-audit`) |
 | 75 | No Telegram trigger is carried into the Rust app. | Nothing in `crates` or `apps` speaks to Telegram. | none needed | matches |
 | 76 | The desk's own kill switch and MTM breaker (₹25,000 day loss on the Practice account's MTM, checked on each account read and before every order) make its gate refuse every order. | `desk-core::order_gate` (`set_kill_switch`, `check_breaker`, `MTM_LIMIT`, `order_gate`) | `the_kill_switch_turns_on_and_off`, `the_breaker_trips_at_the_day_loss_limit`, `a_halted_desk_refuses_every_trade` (`desk-core/src/order_gate.rs`) | matches |
 | 77 | The desk's switch does not latch the engine's Layer 5. | The desk's switch is a desk value; nothing sends it to the engine. | none needed | matches |

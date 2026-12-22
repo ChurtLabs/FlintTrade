@@ -283,6 +283,17 @@ impl PriceService {
             .cloned()
     }
 
+    /// Every hub a stream opened, by account.
+    #[must_use]
+    pub fn hubs(&self) -> Vec<(AccountRef, Arc<Hub>)> {
+        self.hubs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .map(|(account, hub)| (account.clone(), Arc::clone(hub)))
+            .collect()
+    }
+
     fn hub_for(&self, account: &AccountRef) -> Arc<Hub> {
         let mut hubs = self
             .hubs

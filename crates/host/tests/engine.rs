@@ -1,0 +1,486 @@
+//! The engine's Rust order routes in the host, against a stand-in Flask:
+//! off by default, and when on, what the host answers itself and what it
+//! hands on.
+
+use std::convert::Infallible;
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use bytes::Bytes;
+use flinttrade_engine::market::Exchange;
+use flinttrade_host::engine::calendar::HolidayLink;
+use flinttrade_host::engine::{self, Wiring};
+use flinttrade_host::link::{FlaskLink, LinkSecret};
+use flinttrade_host::prices::hub::SystemClock;
+use flinttrade_host::prices::source::UpstoxConnector;
+use flinttrade_host::prices::{PriceService, ServiceConfig};
+use flinttrade_host::proxy::{Body, full};
+use flinttrade_host::{Host, bind_loopback};
+use hmac::{Hmac, KeyInit as _, Mac as _};
+use http::{Request, Response};
+use hyper::body::Incoming;
+use hyper::service::service_fn;
+use hyper_util::rt::TokioIo;
+use serde_json::{Value, json};
+use sha2::Sha256;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::watch;
+
+/// The engine's session secret for this test run, fresh each run so no key
+/// is written into the tests.
+fn secret() -> &'static str {
+    static SECRET: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SECRET.get_or_init(random_secret)
+}
+
+/// A fresh random secret.
+fn random_secret() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    (0..4)
+        .map(|_| {
+            format!(
+                "{:016x}",
+                std::collections::hash_map::RandomState::new()
+                    .build_hasher()
+                    .finish()
+            )
+        })
+        .collect()
+}
+
+/// What the stand-in Flask was sent: method, path and authorization.
+type Seen = Arc<Mutex<Vec<(String, String, String)>>>;
+
+async fn flask(seen: Seen) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        loop {
+            let Ok((stream, _)) = listener.accept().await else {
+                return;
+            };
+            let seen = Arc::clone(&seen);
+            tokio::spawn(async move {
+                let service = service_fn(move |request: Request<Incoming>| {
+                    let seen = Arc::clone(&seen);
+                    async move { Ok::<_, Infallible>(answer(request, &seen)) }
+                });
+                let _ = hyper::server::conn::http1::Builder::new()
+                    .serve_connection(TokioIo::new(stream), service)
+                    .await;
+            });
+        }
+    });
+    addr
+}
+
+fn answer(request: Request<Incoming>, seen: &Seen) -> Response<Body> {
+    let auth = request
+        .headers()
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_owned();
+    let method = request.method().to_string();
+    let path = request.uri().path().to_owned();
+    let query = request.uri().query().unwrap_or("").to_owned();
+    seen.lock()
+        .expect("seen")
+        .push((method.clone(), path.clone(), auth));
+    let body = match (method.as_str(), path.as_str()) {
+        ("POST", "/api/v1/safety/kill-switch") => json!({
+            "status": "success",
+            "data": {"is_active": true, "emergency_actions": {"complete": true, "accounts": []}}
+        }),
+        ("DELETE", "/api/v1/safety/kill-switch") => json!({"status": "success"}),
+        ("GET", "/api/v1/holidays") if query.contains("NSE") => json!({
+            "status": "success", "exchange": "NSE", "year": 2026,
+            "holidays": ["2026-12-25"], "count": 1
+        }),
+        ("GET", "/api/v1/holidays") => json!({
+            "status": "success", "exchange": "BSE", "year": 2026,
+            "holidays": [], "count": 0, "source": "fallback"
+        }),
+        _ => json!({"from": "flask", "path": path}),
+    };
+    Response::builder()
+        .header("content-type", "application/json")
+        .body(full(Bytes::from(body.to_string())))
+        .expect("answer")
+}
+
+fn workspace() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("dir");
+    std::fs::write(dir.path().join("jwt_secret"), secret()).expect("secret");
+    rusqlite::Connection::open(dir.path().join("auth_state.sqlite"))
+        .expect("state")
+        .execute_batch(
+            "CREATE TABLE revoked_jtis (jti TEXT PRIMARY KEY, exp REAL NOT NULL);
+             INSERT INTO revoked_jtis VALUES ('revoked', 1.0);",
+        )
+        .expect("state schema");
+    rusqlite::Connection::open(dir.path().join("auth.db"))
+        .expect("account")
+        .execute_batch(
+            "CREATE TABLE account (id INTEGER PRIMARY KEY, password_changed_at REAL);
+             INSERT INTO account VALUES (1, 0);
+             CREATE TABLE account_session (id INTEGER PRIMARY KEY, operator_id TEXT NOT NULL, epoch INTEGER NOT NULL);
+             INSERT INTO account_session VALUES (1, 'op-1', 1);",
+        )
+        .expect("account schema");
+    dir
+}
+
+fn mint(claims: &Value, secret: &str) -> String {
+    let header = URL_SAFE_NO_PAD.encode(json!({"alg": "HS256", "typ": "JWT"}).to_string());
+    let payload = URL_SAFE_NO_PAD.encode(claims.to_string());
+    let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("key");
+    mac.update(format!("{header}.{payload}").as_bytes());
+    let signature = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
+    format!("{header}.{payload}.{signature}")
+}
+
+fn session(mode: &str, unlocked: bool, jti: &str) -> String {
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    mint(
+        &json!({
+            "sub": "owner", "iat": now - 10, "exp": now + 3600, "type": "session",
+            "jti": jti, "mode": mode, "live_mode_unlocked": unlocked,
+            "oid": "op-1", "epoch": 1,
+        }),
+        secret(),
+    )
+}
+
+struct Running {
+    addr: SocketAddr,
+    flask: SocketAddr,
+    seen: Seen,
+    dir: tempfile::TempDir,
+    _shutdown: watch::Sender<bool>,
+}
+
+async fn host(rust_routes: bool) -> Running {
+    let seen: Seen = Arc::default();
+    let flask_addr = flask(Arc::clone(&seen)).await;
+    let dir = workspace();
+    let listener = bind_loopback("127.0.0.1:0".parse().expect("addr"))
+        .await
+        .expect("listen");
+    let addr = listener.local_addr().expect("addr");
+    let prices = PriceService::new(
+        Arc::new(FlaskLink::new(
+            flask_addr,
+            LinkSecret::generate().expect("secret"),
+        )),
+        Arc::new(UpstoxConnector::default()),
+        Arc::new(SystemClock),
+        ServiceConfig::default(),
+    );
+    let mut host = Host::new(None, flask_addr).with_prices(Arc::clone(&prices));
+    if rust_routes {
+        let wiring = Wiring {
+            workspace: dir.path().to_path_buf(),
+            flask: flask_addr,
+            prices,
+        };
+        let routes = engine::start(&wiring, host.upstream()).expect("engine");
+        host = host.with_engine(routes);
+    }
+    let (shutdown, receiver) = watch::channel(false);
+    tokio::spawn(host.serve(listener, receiver));
+    Running {
+        addr,
+        flask: flask_addr,
+        seen,
+        dir,
+        _shutdown: shutdown,
+    }
+}
+
+/// Sends one request and gives the status and JSON body.
+async fn send(
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &Value,
+) -> (u16, Value) {
+    let body = body.to_string();
+    let mut text = format!(
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:5100\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
+        body.len()
+    );
+    for (name, value) in headers {
+        text.push_str(&format!("{name}: {value}\r\n"));
+    }
+    text.push_str("\r\n");
+    text.push_str(&body);
+    let mut stream = TcpStream::connect(addr).await.expect("connect");
+    stream.write_all(text.as_bytes()).await.expect("write");
+    let mut reply = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(10), stream.read_to_end(&mut reply)).await;
+    let reply = String::from_utf8_lossy(&reply).into_owned();
+    let status = reply
+        .split(' ')
+        .nth(1)
+        .and_then(|code| code.parse().ok())
+        .unwrap_or(0);
+    let json = reply
+        .split("\r\n\r\n")
+        .nth(1)
+        .map(|body| {
+            // A chunked body: keep the JSON between the first { and last }.
+            let start = body.find('{').unwrap_or(0);
+            let end = body.rfind('}').map_or(body.len(), |end| end + 1);
+            serde_json::from_str(&body[start..end]).unwrap_or(Value::Null)
+        })
+        .unwrap_or(Value::Null);
+    (status, json)
+}
+
+fn flask_saw(running: &Running, method: &str, path: &str) -> usize {
+    running
+        .seen
+        .lock()
+        .expect("seen")
+        .iter()
+        .filter(|(m, p, _)| m == method && p == path)
+        .count()
+}
+
+fn practice_buy() -> Value {
+    json!({
+        "symbol": "RELIANCE", "exchange": "NSE", "action": "BUY", "quantity": 1,
+        "product": "MIS", "order_type": "LIMIT", "price": "2500"
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn with_the_switch_off_every_order_route_goes_to_flask() {
+    let running = host(false).await;
+    let bearer = format!("Bearer {}", session("practice", false, "j1"));
+    let (status, body) = send(
+        running.addr,
+        "POST",
+        "/api/v1/orders/place",
+        &[("Authorization", &bearer)],
+        &practice_buy(),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(body["from"], "flask");
+    let (_, body) = send(
+        running.addr,
+        "POST",
+        "/api/v1/safety/kill-switch",
+        &[],
+        &json!({}),
+    )
+    .await;
+    assert_eq!(body["data"]["is_active"], true, "Flask's own kill switch");
+    assert_eq!(flask_saw(&running, "POST", "/api/v1/orders/place"), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn with_the_switch_on_the_rust_routes_answer_and_flask_never_sees_an_order() {
+    let running = host(true).await;
+    let practice = format!("Bearer {}", session("practice", false, "j1"));
+
+    // No session, a forged one and a revoked one: 401 from the Rust route.
+    let (status, _) = send(
+        running.addr,
+        "POST",
+        "/api/v1/orders/place",
+        &[],
+        &practice_buy(),
+    )
+    .await;
+    assert_eq!(status, 401);
+    let forged = {
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        mint(
+            &json!({"sub": "owner", "iat": now, "exp": now + 60, "jti": "x", "mode": "practice",
+                    "oid": "op-1", "epoch": 1}),
+            &random_secret(),
+        )
+    };
+    for bearer in [
+        format!("Bearer {forged}"),
+        format!("Bearer {}", session("practice", false, "revoked")),
+    ] {
+        let (status, _) = send(
+            running.addr,
+            "POST",
+            "/api/v1/orders/place",
+            &[("Authorization", &bearer)],
+            &practice_buy(),
+        )
+        .await;
+        assert_eq!(status, 401);
+    }
+
+    // A valid Practice entry is answered by the Rust route: with no decision
+    // model bound, a new entry is refused and nothing reaches Flask.
+    let (status, body) = send(
+        running.addr,
+        "POST",
+        "/api/v1/orders/place",
+        &[("Authorization", &practice)],
+        &practice_buy(),
+    )
+    .await;
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(body["code"], "decision_model_denied");
+
+    // Live runs its admission and stops before any broker: nothing reaches
+    // Flask either.
+    let live = format!("Bearer {}", session("live", true, "j2"));
+    let (status, _) = send(
+        running.addr,
+        "POST",
+        "/api/v1/orders/place",
+        &[("Authorization", &live)],
+        &json!({"symbol": "RELIANCE", "exchange": "NSE", "action": "BUY", "quantity": 1,
+                "product": "MIS", "order_type": "LIMIT", "price": "2500",
+                "broker": "upstox", "account_id": "A1"}),
+    )
+    .await;
+    assert!(status == 403 || status == 503, "{status}");
+    assert_eq!(flask_saw(&running, "POST", "/api/v1/orders/place"), 0);
+
+    // What the Rust engine does not answer still goes to Flask.
+    let (status, body) = send(
+        running.addr,
+        "GET",
+        "/api/v1/orders/brackets",
+        &[("Authorization", &practice)],
+        &json!({}),
+    )
+    .await;
+    assert_eq!((status, body["from"].as_str()), (200, Some("flask")));
+    let (_, body) = send(
+        running.addr,
+        "POST",
+        "/api/v1/orders/basket",
+        &[],
+        &json!({}),
+    )
+    .await;
+    assert_eq!(body["from"], "flask");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_mode_switch_guard_runs_here_and_a_screen_goes_on_to_flask() {
+    let running = host(true).await;
+    let (status, body) = send(
+        running.addr,
+        "POST",
+        "/v1/auth/mode",
+        &[("X-API-Key", "key")],
+        &json!({"mode": "practice"}),
+    )
+    .await;
+    assert_eq!(status, 403);
+    assert_eq!(body["code"], "mode_switch_screen_only");
+    assert_eq!(flask_saw(&running, "POST", "/v1/auth/mode"), 0);
+
+    let bearer = format!("Bearer {}", session("live", true, "j1"));
+    let (status, body) = send(
+        running.addr,
+        "POST",
+        "/v1/auth/mode",
+        &[("Authorization", &bearer)],
+        &json!({"mode": "practice"}),
+    )
+    .await;
+    assert_eq!((status, body["from"].as_str()), (200, Some("flask")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_kill_switch_latches_here_presses_flasks_and_is_audited() {
+    let running = host(true).await;
+    let locked = session("live", false, "j1");
+    let (status, body) = send(
+        running.addr,
+        "POST",
+        "/api/v1/safety/kill-switch",
+        &[("Authorization", &format!("Bearer {locked}"))],
+        &json!({"reason": "test"}),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["data"]["is_active"], true);
+    assert_eq!(body["data"]["emergency_actions"]["complete"], true);
+    assert_eq!(body["data"]["audit_recorded"], true);
+    let pressed: Vec<_> = running
+        .seen
+        .lock()
+        .expect("seen")
+        .iter()
+        .filter(|(m, p, _)| m == "POST" && p == "/api/v1/safety/kill-switch")
+        .cloned()
+        .collect();
+    assert_eq!(pressed.len(), 1);
+    assert_eq!(
+        pressed[0].2,
+        format!("Bearer {locked}"),
+        "the same signed session"
+    );
+
+    let unlocked = format!("Bearer {}", session("live", true, "j2"));
+    let (status, body) = send(
+        running.addr,
+        "DELETE",
+        "/api/v1/safety/kill-switch",
+        &[("Authorization", &unlocked)],
+        &json!({}),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        flask_saw(&running, "DELETE", "/api/v1/safety/kill-switch"),
+        1
+    );
+
+    let audit =
+        std::fs::read_to_string(running.dir.path().join("audit/kill_switch.jsonl")).expect("audit");
+    let events: Vec<String> = audit
+        .lines()
+        .map(|line| {
+            serde_json::from_str::<Value>(line).expect("json")["event"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(events, ["kill_switch_activated", "kill_switch_reset"]);
+    assert!(!audit.contains(&locked), "no token in the audit");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_brokers_own_holiday_list_is_taken() {
+    let running = host(false).await;
+    let link = HolidayLink::new(running.flask);
+    let nse = link.fetch(Exchange::Nse, 2026).await.expect("nse");
+    assert_eq!(nse.len(), 1);
+    assert_eq!(
+        link.fetch(Exchange::Bse, 2026).await,
+        None,
+        "a fallback list"
+    );
+    assert_eq!(link.fetch(Exchange::Nse, 2027).await, None, "another year");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_oversized_order_body_is_refused_unread() {
+    let running = host(true).await;
+    let big = json!({"symbol": "X".repeat(engine::MOST_BODY_BYTES + 1)});
+    let (status, _) = send(running.addr, "POST", "/api/v1/orders/place", &[], &big).await;
+    assert_eq!(status, 413);
+    assert_eq!(flask_saw(&running, "POST", "/api/v1/orders/place"), 0);
+}

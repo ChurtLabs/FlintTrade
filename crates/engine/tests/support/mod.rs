@@ -15,7 +15,7 @@ use flinttrade_core::safety::daily::{Effect, StoredState};
 use flinttrade_core::safety::kill::Authorisation;
 use flinttrade_core::session::Calendar;
 use flinttrade_engine::http::{InProcess, Request, Response};
-use flinttrade_engine::kill::{EmergencyReport, EmergencyRunner, Principal};
+use flinttrade_engine::kill::{AuditEntry, EmergencyReport, EmergencyRunner, KillAudit, Principal};
 use flinttrade_engine::live::{
     DecisionModel, LiveAccounts, LiveInputs, LivePosition, OpenOrder, OrderBody, Proposal, Verdict,
 };
@@ -55,6 +55,8 @@ pub struct World {
     pub emergency_complete: Option<bool>,
     pub emergency_runs: usize,
     pub authorise: Option<Authorisation>,
+    pub audits: Vec<AuditEntry>,
+    pub audit_down: bool,
 }
 
 #[derive(Clone)]
@@ -150,7 +152,7 @@ impl Market for Shared {
 }
 
 impl TickFeed for Shared {
-    fn subscribe(&self, exchange: &str, symbol: &str) -> bool {
+    fn subscribe(&self, exchange: &str, symbol: &str, _instrument: Option<&str>) -> bool {
         self.with(|w| {
             w.subscribed.push(format!("{exchange}:{symbol}"));
             w.feed_up
@@ -175,7 +177,7 @@ impl EmergencyRunner for Shared {
         self.with(|w| w.emergency_complete.is_some())
     }
 
-    fn run(&self, _principal: &Principal) -> EmergencyReport {
+    fn run(&self, _principal: &Principal, _request: &Request) -> EmergencyReport {
         self.with(|w| {
             w.emergency_runs += 1;
             let complete = w.emergency_complete.unwrap_or(false);
@@ -186,8 +188,20 @@ impl EmergencyRunner for Shared {
         })
     }
 
-    fn authorise_reset(&self, _principal: &Principal) -> Authorisation {
+    fn authorise_reset(&self, _principal: &Principal, _request: &Request) -> Authorisation {
         self.with(|w| w.authorise.unwrap_or(Authorisation::Unverifiable))
+    }
+}
+
+impl KillAudit for Shared {
+    fn record(&self, entry: &AuditEntry) -> bool {
+        self.with(|w| {
+            if w.audit_down {
+                return false;
+            }
+            w.audits.push(entry.clone());
+            true
+        })
     }
 }
 
@@ -207,6 +221,7 @@ pub fn engine() -> (Engine, Shared) {
     services.feed = Box::new(shared.clone());
     services.mode_switch = Box::new(shared.clone());
     services.emergency = Box::new(shared.clone());
+    services.audit = Box::new(shared.clone());
     let engine = Engine::new(services, PracticeConfig::default()).expect("engine");
     (engine, shared)
 }
