@@ -2,7 +2,7 @@
 //! Assistant and training.
 //!
 //! A window of its own, as the Journal and Automation are, opened from the
-//! top bar's menu and the profile menu, or with its shortcut. It has five
+//! top bar's menu and the profile menu, or with its shortcut. It has six
 //! tabs:
 //!
 //! - Connection: Studio's address and an API key made in Studio, with
@@ -34,6 +34,11 @@
 //!   live only outside market hours and with no training run
 //!   ([`crate::studio::models`]). Deleting models stays in Studio's own
 //!   screens.
+//! - Documents: Studio's knowledge bases with their documents and how many
+//!   are indexed, a search of the one chosen showing the best passages with
+//!   their file, page and score, and Studio's latest data recipe run
+//!   ([`crate::studio::documents`]). Adding documents and building recipes
+//!   stay in Studio's own screens.
 //!
 //! The window only shows [`crate::studio::StudioRunner`], the Assistant's
 //! [`crate::studio::chat::Conversation`] and [`crate::studio::train::Training`]
@@ -60,11 +65,13 @@ use flinttrade_screens::tracking::{
 use flinttrade_studio::address::SUGGESTED;
 use flinttrade_view::assistant::{self as chat_model, ModelRow};
 use flinttrade_view::decision_model::{self as picker, PickerRow};
+use flinttrade_view::documents::{self as docs, BaseRow, DocsButtons, HitRow};
 use flinttrade_view::models::{self as shelf, QuantRow, ShelfButtons};
 use flinttrade_view::studio::{self as model, StudioStatus};
 use flinttrade_view::training::Method;
 use flinttrade_view::words::assistant as aw;
 use flinttrade_view::words::decision_model as dw;
+use flinttrade_view::words::documents as docw;
 use flinttrade_view::words::models as mw;
 use flinttrade_view::words::studio as w;
 use flinttrade_view::words::training as tw;
@@ -98,15 +105,18 @@ pub enum Tab {
     DecisionModel,
     /// A model's quantisations, downloads and loading.
     Models,
+    /// Knowledge bases, a search, the latest recipe run.
+    Documents,
 }
 
 impl Tab {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Connection,
         Self::Assistant,
         Self::Models,
         Self::Train,
         Self::DecisionModel,
+        Self::Documents,
     ];
 
     const fn name(self) -> &'static str {
@@ -116,6 +126,7 @@ impl Tab {
             Self::Train => tw::TAB,
             Self::DecisionModel => dw::TAB,
             Self::Models => mw::TAB,
+            Self::Documents => docw::TAB,
         }
     }
 }
@@ -142,6 +153,10 @@ mod press {
     pub const MODELS_CANCEL: &str = "models-cancel";
     pub const MODELS_LOAD: &str = "models-load:";
     pub const MODELS_UPDATE: &str = "models-update-llama";
+    pub const DOCS_REFRESH: &str = "docs-refresh";
+    pub const DOCS_CHOOSE: &str = "docs-choose:";
+    pub const DOCS_QUERY: &str = "docs-query";
+    pub const DOCS_SEARCH: &str = "docs-search";
 }
 
 /// The Studio window's root view.
@@ -164,6 +179,8 @@ pub struct StudioView {
     train: TrainForm,
     /// The Models tab's repo box, as typed.
     repo: String,
+    /// The Documents tab's search box, as typed.
+    query: String,
     /// Its NSH surface, made on the first draw.
     mount: Option<Mount>,
     _subs: Vec<Subscription>,
@@ -178,8 +195,10 @@ impl StudioView {
         let training = desk.read(cx).training.clone();
         let decision_models = desk.read(cx).decision_models.clone();
         let models = desk.read(cx).models.clone();
+        let documents = desk.read(cx).documents.clone();
         let subs = vec![
             cx.observe(&models, |_, _, cx| cx.notify()),
+            cx.observe(&documents, |_, _, cx| cx.notify()),
             cx.observe(&decision_models, |_, _, cx| cx.notify()),
             cx.observe(&studio, |_, _, cx| cx.notify()),
             cx.observe(&appearance, |_, _, cx| cx.notify()),
@@ -200,6 +219,7 @@ impl StudioView {
             cleared: 0,
             train: TrainForm::new(training),
             repo: String::new(),
+            query: String::new(),
             mount: None,
             _subs: subs
                 .into_iter()
@@ -227,6 +247,10 @@ impl StudioView {
         if tab == Tab::DecisionModel {
             let models = self.desk.read(cx).decision_models.clone();
             models.update(cx, |m, cx| m.refresh(cx));
+        }
+        if tab == Tab::Documents {
+            let documents = self.desk.read(cx).documents.clone();
+            documents.update(cx, |d, cx| d.refresh(cx));
         }
         cx.notify();
     }
@@ -346,6 +370,25 @@ impl StudioView {
                         refresh: models.reachable(),
                         busy: models.activity(),
                         problem: models.problem(),
+                    },
+                );
+            }
+            Tab::Documents => {
+                let documents = self.desk.read(cx).documents.read(cx);
+                let state = documents.state();
+                documents_tab(
+                    &mut b,
+                    &DocsView {
+                        query: &self.query,
+                        bases: &docs::base_rows(documents.bases(), &state),
+                        hits: documents.hits().map(docs::hit_rows).as_deref(),
+                        recipe: docs::recipe_line(documents.recipe()),
+                        buttons: docs::docs_buttons(&state),
+                        reading: state.reading,
+                        searching: state.searching,
+                        chosen: state.chosen.is_some(),
+                        unavailable: state.unavailable.as_deref(),
+                        problem: documents.problem(),
                     },
                 );
             }
@@ -591,6 +634,142 @@ fn models_tab(b: &mut Builder, view: &ModelsView<'_>) {
     b.quiet("models-no-delete", mw::NO_DELETE);
 }
 
+/// What the Documents tab shows.
+struct DocsView<'a> {
+    query: &'a str,
+    bases: &'a [BaseRow],
+    hits: Option<&'a [HitRow]>,
+    recipe: flinttrade_view::system::Line,
+    buttons: DocsButtons,
+    reading: bool,
+    searching: bool,
+    chosen: bool,
+    unavailable: Option<&'a str>,
+    problem: Option<&'a str>,
+}
+
+/// The Documents tab: Refresh, the knowledge bases with Search this, the
+/// search box and its results, and the latest data recipe run.
+fn documents_tab(b: &mut Builder, view: &DocsView<'_>) {
+    b.quiet("docs-about", docw::ABOUT)
+        .controls(
+            "docs-actions",
+            vec![button(
+                press::DOCS_REFRESH,
+                docw::REFRESH,
+                Look::Outline,
+                !view.buttons.refresh,
+            )],
+        )
+        .line_list("docs-recipe", std::slice::from_ref(&view.recipe));
+    if let Some(problem) = view.problem {
+        b.warning("docs-problem", problem.to_owned());
+    }
+    if let Some(why) = view.unavailable {
+        let why = if why.is_empty() {
+            docw::UNAVAILABLE
+        } else {
+            why
+        };
+        b.warning("docs-unavailable", why.to_owned());
+    }
+    if view.reading {
+        b.quiet("docs-reading", docw::READING);
+    }
+    b.heading("docs-bases", docw::BASES, None);
+    if view.bases.is_empty() && !view.reading {
+        b.quiet("docs-none", docw::NO_BASES);
+        return;
+    }
+    let toned =
+        |(text, tone): (&str, flinttrade_view::system::Tone)| Cell::toned(text, state_tone(tone));
+    b.table(
+        "docs-base-rows",
+        Table {
+            columns: vec![
+                column("", 260.0, true),
+                column("", 220.0, false),
+                column("", 110.0, false),
+                column("", 130.0, false),
+            ],
+            rows: view
+                .bases
+                .iter()
+                .map(|row| {
+                    vec![
+                        Cell::toned(row.name.clone(), Tone::Plain),
+                        Cell::toned(row.counts.clone(), Tone::Muted),
+                        toned(row.state),
+                        if row.can_choose {
+                            Cell::press(docw::CHOOSE, format!("{}{}", press::DOCS_CHOOSE, row.id))
+                        } else if row.chosen {
+                            Cell::toned(docw::CHOSEN, Tone::Muted)
+                        } else {
+                            Cell::toned(docw::CHOOSE, Tone::Muted)
+                        },
+                    ]
+                })
+                .collect(),
+        },
+    );
+    if !view.chosen {
+        b.quiet("docs-choose-first", docw::CHOOSE_FIRST);
+        return;
+    }
+    b.field(
+        press::DOCS_QUERY,
+        Field {
+            label: Some(docw::SEARCH_BOX.to_owned()),
+            hint: docw::SEARCH_HINT.to_owned(),
+            value: Some(view.query.to_owned()),
+            submit: Some(press::DOCS_SEARCH.to_owned()),
+            width: Some(420.0),
+            ..Field::default()
+        },
+    )
+    .controls(
+        "docs-search-actions",
+        vec![button(
+            press::DOCS_SEARCH,
+            docw::SEARCH,
+            Look::Primary,
+            !view.buttons.search || view.query.trim().is_empty(),
+        )],
+    )
+    .quiet("docs-search-detail", docw::SEARCH_DETAIL);
+    if view.searching {
+        b.quiet("docs-searching", docw::SEARCHING);
+    }
+    let Some(hits) = view.hits else {
+        return;
+    };
+    b.heading("docs-results", docw::RESULTS, None);
+    if hits.is_empty() {
+        b.quiet("docs-no-results", docw::NO_RESULTS);
+        return;
+    }
+    b.table(
+        "docs-hit-rows",
+        Table {
+            columns: vec![
+                column("", 230.0, true),
+                column("", 60.0, false),
+                column("", 520.0, false),
+            ],
+            rows: hits
+                .iter()
+                .map(|row| {
+                    vec![
+                        Cell::toned(row.place.clone(), Tone::Plain),
+                        Cell::toned(row.score.clone(), Tone::Muted),
+                        Cell::toned(row.text.clone(), Tone::Plain),
+                    ]
+                })
+                .collect(),
+        },
+    );
+}
+
 /// What the Decision model tab says beside the list.
 struct DecisionNotes {
     refresh: bool,
@@ -681,6 +860,7 @@ impl ScreenPanel for StudioView {
         match action {
             Action::Field { id, text } if id == press::ADDRESS => self.address = text,
             Action::Field { id, text } if id == press::MODELS_REPO => self.repo = text,
+            Action::Field { id, text } if id == press::DOCS_QUERY => self.query = text,
             Action::Field { id, text } if id == press::KEY => {
                 // The old text is wiped as its holder is dropped.
                 self.key = Zeroizing::new(text);
@@ -725,6 +905,9 @@ impl StudioView {
         } else if let Some(quant) = id.strip_prefix(press::MODELS_LOAD) {
             let models = self.desk.read(cx).models.clone();
             models.update(cx, |m, cx| m.load(quant, cx));
+        } else if let Some(kb) = id.strip_prefix(press::DOCS_CHOOSE) {
+            let documents = self.desk.read(cx).documents.clone();
+            documents.update(cx, |d, cx| d.choose(kb, cx));
         } else if let Some(model) = id.strip_prefix(press::DECISION_USE) {
             let models = self.desk.read(cx).decision_models.clone();
             models.update(cx, |m, cx| m.use_model(model, cx));
@@ -780,6 +963,15 @@ impl StudioView {
                 press::MODELS_UPDATE => {
                     let models = self.desk.read(cx).models.clone();
                     models.update(cx, |m, cx| m.update_llama(cx));
+                }
+                press::DOCS_REFRESH => {
+                    let documents = self.desk.read(cx).documents.clone();
+                    documents.update(cx, |d, cx| d.refresh(cx));
+                }
+                press::DOCS_SEARCH => {
+                    let documents = self.desk.read(cx).documents.clone();
+                    let query = self.query.clone();
+                    documents.update(cx, |d, cx| d.search(&query, cx));
                 }
                 press::DECISION_REFRESH => {
                     let models = self.desk.read(cx).decision_models.clone();
@@ -859,7 +1051,14 @@ mod tests {
         let names: Vec<&str> = Tab::ALL.iter().map(|t| t.name()).collect();
         assert_eq!(
             names,
-            [w::CONNECTION_TAB, aw::TAB, mw::TAB, tw::TAB, dw::TAB]
+            [
+                w::CONNECTION_TAB,
+                aw::TAB,
+                mw::TAB,
+                tw::TAB,
+                dw::TAB,
+                docw::TAB
+            ]
         );
     }
 

@@ -4313,6 +4313,97 @@ pub mod models {
     }
 }
 
+/// The Studio window's Documents tab: knowledge bases in Unsloth Studio,
+/// searching one, and the latest data recipe run.
+pub mod documents {
+    /// The Studio window's tab.
+    pub const TAB: &str = "Documents";
+    /// Under the tab's title.
+    pub const ABOUT: &str = "Search your own notes and the exchanges' circulars that Unsloth \
+        Studio has indexed, and see Studio's latest data recipe run. Add documents and build \
+        recipes in Studio's own screens; Studio indexes on the processor, so the graphics card \
+        stays with the loaded model.";
+    /// Reads the list again.
+    pub const REFRESH: &str = "Refresh";
+    /// The list's heading.
+    pub const BASES: &str = "Knowledge bases";
+    /// Reading.
+    pub const READING: &str = "Asking Unsloth Studio for its knowledge bases";
+    /// No knowledge bases.
+    pub const NO_BASES: &str = "Unsloth Studio has no knowledge bases yet. Make one in Studio \
+        and add documents to it; they show here.";
+    /// Chooses a knowledge base to search.
+    pub const CHOOSE: &str = "Search this";
+    /// The one chosen.
+    pub const CHOSEN: &str = "Searching this";
+    /// Searchable.
+    pub const READY: &str = "Ready";
+    /// Some still being indexed.
+    pub const INDEXING: &str = "Indexing";
+    /// Nothing indexed.
+    pub const EMPTY: &str = "No documents";
+    /// The search box.
+    pub const SEARCH_BOX: &str = "Search";
+    /// Its hint.
+    pub const SEARCH_HINT: &str = "lot size from the next expiry";
+    /// Searches.
+    pub const SEARCH: &str = "Search";
+    /// Searching.
+    pub const SEARCHING: &str = "Searching";
+    /// Choose one first.
+    pub const CHOOSE_FIRST: &str = "Choose a knowledge base to search.";
+    /// The results' heading.
+    pub const RESULTS: &str = "Results";
+    /// No results.
+    pub const NO_RESULTS: &str = "Nothing in this knowledge base matched. Try other words.";
+    /// How results are found.
+    pub const SEARCH_DETAIL: &str = "Studio searches by words and by meaning together and \
+        shows the best ten passages, best first.";
+    /// The recipe line's label.
+    pub const RECIPE: &str = "Latest data recipe run";
+    /// No run since Studio started.
+    pub const RECIPE_NONE: &str = "None since Unsloth Studio started";
+    /// Another account's run.
+    pub const RECIPE_OTHER: &str = "Another Studio account's run is going";
+    /// Cancelled.
+    pub const RECIPE_CANCELLED: &str = "Cancelled";
+    /// Where RAG cannot run.
+    pub const UNAVAILABLE: &str = "Document search cannot run on Studio's computer";
+
+    /// `4 documents, 3 indexed`.
+    #[must_use]
+    pub fn counts(documents: &str, indexed: &str) -> String {
+        format!("{documents} documents, {indexed} indexed")
+    }
+
+    /// `page 2`.
+    #[must_use]
+    pub fn place(file: &str, page: Option<&str>) -> String {
+        page.map_or_else(|| file.to_owned(), |page| format!("{file}, page {page}"))
+    }
+
+    /// `Running: 250 of 1,000 rows`.
+    #[must_use]
+    pub fn recipe_running(done: &str, total: &str) -> String {
+        format!("Running: {done} of {total} rows")
+    }
+
+    /// `Running`.
+    pub const RECIPE_STARTING: &str = "Running";
+
+    /// `Done: 1,000 rows`.
+    #[must_use]
+    pub fn recipe_done(rows: &str) -> String {
+        format!("Done: {rows} rows")
+    }
+
+    /// `Failed: why`.
+    #[must_use]
+    pub fn recipe_failed(why: &str) -> String {
+        format!("Failed: {why}")
+    }
+}
+
 /// The Studio window's Train tab: fine-tuning a model, or a decision model,
 /// in the Unsloth Studio the desk is connected to.
 pub mod training {

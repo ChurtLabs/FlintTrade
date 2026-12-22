@@ -37,6 +37,7 @@
 
 pub mod chat;
 pub mod decision;
+pub mod documents;
 pub mod models;
 pub mod train;
 
