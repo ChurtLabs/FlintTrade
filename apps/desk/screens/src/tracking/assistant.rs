@@ -23,6 +23,8 @@ use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::{Action, Tone, empty_state, ink, post};
+use crate::chrome::token;
+use crate::look::LOOK_TOKENS;
 
 /// What the widget draws.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -129,7 +131,7 @@ pub(super) fn draw(key: String, a: Memo<Assistant>) -> AnyElement {
                 .py_1()
                 .text_xs()
                 .border_b_1()
-                .border_color(move || theme().border)
+                .border_color(move || token(LOOK_TOKENS.pane_line))
                 .text_color(move || ink(status.get().1)),
         )
         .child(
@@ -192,16 +194,16 @@ fn message(messages: Memo<Vec<Message>>, i: usize) -> AnyElement {
             let bubble = view()
                 .test_id(&format!("assistant-text-{i}"))
                 .max_w(relative(0.95))
-                .px_2()
-                .py_1()
-                .rounded_md()
+                .px_3()
+                .py_2()
+                .rounded_lg()
                 .border_1()
-                .border_color(move || theme().border)
+                .border_color(move || token(LOOK_TOKENS.card_line))
                 .bg(move || {
                     if mine {
-                        theme().secondary
+                        token(LOOK_TOKENS.accent_soft)
                     } else {
-                        theme().background
+                        token(LOOK_TOKENS.card)
                     }
                 });
             let bubble = if mine {
@@ -286,7 +288,7 @@ fn compose(key: String, a: Memo<Assistant>) -> AnyElement {
         .px_2()
         .py_1p5()
         .border_t_1()
-        .border_color(move || theme().border)
+        .border_color(move || token(LOOK_TOKENS.pane_line))
         .child(
             input()
                 .test_id("assistant-box")
@@ -296,10 +298,11 @@ fn compose(key: String, a: Memo<Assistant>) -> AnyElement {
                 .flex_1()
                 .min_w_0()
                 .h(px(28.0))
-                .px_2()
-                .rounded_md()
+                .px_3()
+                .rounded_full()
                 .border_1()
-                .border_color(move || theme().input)
+                .border_color(move || token(LOOK_TOKENS.card_line))
+                .bg(move || token(LOOK_TOKENS.pill))
                 .text_sm()
                 .text_color(move || theme().foreground)
                 .on_change(move |typed: &str| draft.set(typed.to_owned()))
@@ -309,9 +312,9 @@ fn compose(key: String, a: Memo<Assistant>) -> AnyElement {
             button()
                 .test_id("assistant-send")
                 .disabled(move || !sendable())
-                .rounded_md()
-                .px_2()
-                .py_0p5()
+                .rounded_full()
+                .px_3()
+                .py_1()
                 .bg(move || {
                     if sendable() {
                         theme().primary
@@ -337,11 +340,11 @@ fn compose(key: String, a: Memo<Assistant>) -> AnyElement {
                 let key = k_stop.clone();
                 button()
                     .test_id("assistant-stop")
-                    .rounded_md()
-                    .px_2()
-                    .py_0p5()
-                    .border_1()
-                    .border_color(move || theme().border)
+                    .rounded_full()
+                    .px_3()
+                    .py_1()
+                    .bg(move || token(LOOK_TOKENS.pill))
+                    .hover(|s| s.bg(move || token(LOOK_TOKENS.pill_hover)))
                     .active(|s| s.bg(move || theme().accent))
                     .on_press(move || post(&key, Action::Stop))
                     .child(
@@ -356,9 +359,10 @@ fn compose(key: String, a: Memo<Assistant>) -> AnyElement {
             button()
                 .test_id("assistant-new-chat")
                 .disabled(move || !can_new.get())
-                .rounded_md()
-                .px_2()
-                .py_0p5()
+                .rounded_full()
+                .px_3()
+                .py_1()
+                .hover(|s| s.bg(move || token(LOOK_TOKENS.pill_hover)))
                 .active(|s| s.bg(move || theme().accent))
                 .on_press(move || post(&k_new, Action::NewChat))
                 .child(

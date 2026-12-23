@@ -1,8 +1,11 @@
 //! The desk's colours and typefaces for NSH screens: the GPUI Kit theme in
 //! effect, the chart's rise and fall colours, the link colours, the
 //! heatmap's steps, the small plots' colours and, in Practice, the Practice frame's colours, as an
-//! NSH theme file ([`flinttrade_screens::theme`]).
+//! NSH theme file ([`flinttrade_screens::theme`]). The colours of the bars,
+//! tabs, panes, menus and badges come from the palette, as they do on every
+//! other platform ([`flinttrade_screens::look`]).
 
+use flinttrade_screens::look::PRACTICE_TINT_TOKEN;
 use flinttrade_screens::shell::{PRACTICE_BAND_TOKEN, PRACTICE_FRAME_TOKEN, PRACTICE_INK_TOKEN};
 use flinttrade_screens::theme::{Tokens, heat_ink_token, heat_token};
 use flinttrade_ui::colour;
@@ -61,6 +64,7 @@ pub fn tokens(appearance: &Appearance, practice: Option<PracticeLook>, cx: &App)
     ] {
         extra.push((token.to_owned(), css(colour)));
     }
+    extra.extend(flinttrade_screens::look::extra(&palette));
     extra.extend(practice.into_iter().flat_map(|look| {
         vec![
             (
@@ -71,6 +75,10 @@ pub fn tokens(appearance: &Appearance, practice: Option<PracticeLook>, cx: &App)
             (
                 PRACTICE_INK_TOKEN.to_owned(),
                 css(colour::hsla(look.band_ink)),
+            ),
+            (
+                PRACTICE_TINT_TOKEN.to_owned(),
+                css(colour::hsla(look.bar_tint)),
             ),
         ]
     }));

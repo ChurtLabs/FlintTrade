@@ -728,7 +728,7 @@ fn post(key: &str, action: Action) {
         action,
     };
     match serde_json::to_value(&act) {
-        Ok(data) => host_post(ACT_POST, data),
+        Ok(data) => crate::link::tell(ACT_POST, data),
         Err(e) => log::warn!("{ACT_POST}: {e}"),
     }
 }
@@ -769,21 +769,24 @@ fn foot_note(words: impl Fn() -> String + 'static) -> Text {
         .text_color(move || theme().muted_foreground)
 }
 
-/// A small button: `chosen` drawn in the main colour, the rest quiet.
+/// A small round button: `chosen` on a raised ground, the rest quiet.
 fn tab_button(label: String, chosen: bool, on_press: impl Fn() + 'static) -> AnyElement {
     button()
         .selected(chosen)
-        .rounded_md()
-        .px_2()
-        .py_0p5()
-        .when(chosen, |b| b.bg(move || theme().primary))
+        .rounded_full()
+        .px_3()
+        .py_1()
+        .when(chosen, |b| {
+            b.bg(move || crate::chrome::token(crate::look::LOOK_TOKENS.tab_active))
+        })
+        .hover(|s| s.bg(move || crate::chrome::token(crate::look::LOOK_TOKENS.pill_hover)))
         .active(|s| s.bg(move || theme().accent))
         .on_press(on_press)
         .child(text(label).text_xs().text_color(move || {
             if chosen {
-                theme().primary_foreground
-            } else {
                 theme().foreground
+            } else {
+                theme().muted_foreground
             }
         }))
         .into_element()

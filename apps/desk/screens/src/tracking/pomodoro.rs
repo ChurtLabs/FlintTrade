@@ -13,6 +13,8 @@ use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::{Action, labelled_switch, numbers, post, tab_button};
+use crate::chrome::token;
+use crate::look::LOOK_TOKENS;
 
 /// The ring's box, in points.
 const RING: f32 = 200.0;
@@ -126,7 +128,7 @@ pub(super) fn draw(key: String, pomo: Memo<Pomodoro>) -> AnyElement {
         .px_2()
         .py_1()
         .border_b_1()
-        .border_color(move || theme().border)
+        .border_color(move || token(LOOK_TOKENS.pane_line))
         .child(phases)
         .child(icon_button(
             "timer-settings",
@@ -137,7 +139,7 @@ pub(super) fn draw(key: String, pomo: Memo<Pomodoro>) -> AnyElement {
         ));
     let ring = canvas(move || {
         let (share, line) = (pomo.with(|p| p.share), color(tint()));
-        let track = color(theme().border);
+        let track = color(token(LOOK_TOKENS.pill));
         let (c, r) = (RING / 2.0, RING / 2.0 - RING_LINE);
         let start = -FRAC_PI_2;
         let painter = Painter::new()
@@ -206,8 +208,8 @@ pub(super) fn draw(key: String, pomo: Memo<Pomodoro>) -> AnyElement {
         .child(
             button()
                 .test_id("timer-start")
-                .rounded_md()
-                .px_3()
+                .rounded_full()
+                .px_4()
                 .py_1()
                 .bg(move || theme().primary)
                 .active(|s| s.bg(move || theme().accent))
@@ -259,8 +261,7 @@ pub(super) fn draw(key: String, pomo: Memo<Pomodoro>) -> AnyElement {
         .into_element()
 }
 
-/// A small outlined button showing `glyph`, which screen readers call
-/// `label`.
+/// A small round button showing `glyph`, which screen readers call `label`.
 fn icon_button(
     id: &str,
     glyph: &'static str,
@@ -272,18 +273,17 @@ fn icon_button(
         .test_id(id)
         .accessibility_label(move || Some(SharedString::from(label())))
         .selected(chosen)
-        .rounded_md()
+        .rounded_full()
         .px_2()
         .py_0p5()
-        .border_1()
-        .border_color(move || theme().border)
         .bg(move || {
             if chosen() {
-                theme().accent
+                token(LOOK_TOKENS.tab_active)
             } else {
-                AdaptiveColor::TRANSPARENT
+                token(LOOK_TOKENS.pill)
             }
         })
+        .hover(|s| s.bg(move || token(LOOK_TOKENS.pill_hover)))
         .active(|s| s.bg(move || theme().accent))
         .on_press(on_press)
         .child(text(glyph).text_sm().text_color(move || theme().foreground))
@@ -298,8 +298,10 @@ fn settings_section(key: &str, s: SettingsSection) -> AnyElement {
             button()
                 .test_id(&id)
                 .disabled(off)
-                .rounded_sm()
-                .px_1p5()
+                .rounded_full()
+                .px_2()
+                .bg(move || token(LOOK_TOKENS.pill))
+                .hover(|s| s.bg(move || token(LOOK_TOKENS.pill_hover)))
                 .active(|s| s.bg(move || theme().accent))
                 .on_press(move || post(&key, Action::Step { field, by }))
                 .child(text(glyph).text_sm().text_color(move || {
@@ -347,7 +349,8 @@ fn settings_section(key: &str, s: SettingsSection) -> AnyElement {
         .p_3()
         .rounded_lg()
         .border_1()
-        .border_color(move || theme().border)
+        .border_color(move || token(LOOK_TOKENS.card_line))
+        .bg(move || token(LOOK_TOKENS.card))
         .children(rows)
         .child(labelled_switch(
             s.auto_breaks_label,
@@ -363,9 +366,10 @@ fn settings_section(key: &str, s: SettingsSection) -> AnyElement {
             button()
                 .test_id("usual-times")
                 .self_start()
-                .rounded_md()
-                .px_2()
-                .py_0p5()
+                .rounded_full()
+                .px_3()
+                .py_1()
+                .bg(move || token(LOOK_TOKENS.pill))
                 .active(|s| s.bg(move || theme().accent))
                 .on_press(move || post(&usual, Action::UsualTimes))
                 .child(

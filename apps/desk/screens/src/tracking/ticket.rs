@@ -23,6 +23,9 @@ use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::{Action, Tone, ink, post};
+use crate::chrome::token;
+use crate::look::LOOK_TOKENS;
+use crate::parts;
 
 /// How the ticket is laid out: the desk's mode.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -266,16 +269,22 @@ fn chip(
     button()
         .test_id(id)
         .selected(chosen)
-        .rounded_sm()
-        .px_2()
+        .rounded_full()
+        .px_3()
         .py_1()
         .border_1()
-        .border_color(move || if ground() { ink() } else { theme().border })
+        .border_color(move || {
+            if ground() {
+                ink()
+            } else {
+                AdaptiveColor::TRANSPARENT
+            }
+        })
         .bg(move || {
             if colour() {
                 ink().opacity(0.15)
             } else {
-                theme().background
+                token(LOOK_TOKENS.pill)
             }
         })
         .on_press(move || act(&key, action.clone()))
@@ -309,15 +318,21 @@ pub(super) fn draw(key: String, form: Memo<TicketForm>) -> AnyElement {
                 .flex_row()
                 .gap_2()
                 .items_baseline()
-                .rounded_sm()
-                .px_2()
-                .py_1()
+                .rounded_lg()
+                .p_2()
                 .border_1()
                 .border_color(move || {
                     if live() {
                         theme().destructive
                     } else {
-                        theme().border
+                        token(LOOK_TOKENS.card_line)
+                    }
+                })
+                .bg(move || {
+                    if live() {
+                        parts::soft(Tone::Bad)
+                    } else {
+                        token(LOOK_TOKENS.card)
                     }
                 })
                 .child(
@@ -422,11 +437,16 @@ pub(super) fn draw(key: String, form: Memo<TicketForm>) -> AnyElement {
                 .children(types.into_iter().map(|kind| {
                     let on = kind == chosen;
                     view()
-                        .rounded_sm()
-                        .px_2()
+                        .rounded_full()
+                        .px_3()
                         .py_1()
-                        .border_1()
-                        .border_color(move || if on { theme().primary } else { theme().border })
+                        .bg(move || {
+                            if on {
+                                token(LOOK_TOKENS.accent_soft)
+                            } else {
+                                token(LOOK_TOKENS.pill)
+                            }
+                        })
                         .child(
                             text(kind)
                                 .text_sm()
@@ -443,13 +463,13 @@ pub(super) fn draw(key: String, form: Memo<TicketForm>) -> AnyElement {
         button()
             .test_id(id)
             .accessibility_label(move || Some(SharedString::from(shown.with(name))))
-            .rounded_sm()
+            .rounded_full()
             .w(px(28.0))
             .h(px(28.0))
             .items_center()
             .justify_center()
-            .border_1()
-            .border_color(move || theme().border)
+            .bg(move || token(LOOK_TOKENS.pill))
+            .hover(|s| s.bg(move || token(LOOK_TOKENS.pill_hover)))
             .on_press(move || act(&key, TicketAction::StepLots { by }))
             .child(text(glyph).text_color(move || theme().foreground))
     };
@@ -491,9 +511,10 @@ pub(super) fn draw(key: String, form: Memo<TicketForm>) -> AnyElement {
                         .w(px(72.0))
                         .h(px(28.0))
                         .px_2()
-                        .rounded_sm()
+                        .rounded_md()
                         .border_1()
-                        .border_color(move || theme().input)
+                        .border_color(move || token(LOOK_TOKENS.card_line))
+                        .bg(move || token(LOOK_TOKENS.card))
                         .text_sm()
                         .text_right()
                         .tabular_nums()
@@ -559,9 +580,10 @@ pub(super) fn draw(key: String, form: Memo<TicketForm>) -> AnyElement {
                         .w(px(120.0))
                         .h(px(28.0))
                         .px_2()
-                        .rounded_sm()
+                        .rounded_md()
                         .border_1()
-                        .border_color(move || theme().input)
+                        .border_color(move || token(LOOK_TOKENS.card_line))
+                        .bg(move || token(LOOK_TOKENS.card))
                         .text_sm()
                         .text_right()
                         .tabular_nums()
@@ -614,7 +636,7 @@ pub(super) fn draw(key: String, form: Memo<TicketForm>) -> AnyElement {
     let send = button()
         .test_id("ticket-send")
         .disabled(move || shown.with(|t| !t.may_send()))
-        .rounded_sm()
+        .rounded_lg()
         .h(px(36.0))
         .items_center()
         .justify_center()
@@ -657,9 +679,11 @@ pub(super) fn draw(key: String, form: Memo<TicketForm>) -> AnyElement {
                 view()
                     .test_id("ticket-outcome")
                     .gap_1()
-                    .pt_2()
-                    .border_t_1()
-                    .border_color(move || theme().border)
+                    .p_3()
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(move || token(LOOK_TOKENS.card_line))
+                    .bg(move || token(LOOK_TOKENS.card))
                     .child(label(move || last.clone()))
                     .child(
                         text(o.heading)

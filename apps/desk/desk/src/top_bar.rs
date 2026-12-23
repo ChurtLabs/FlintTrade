@@ -200,7 +200,9 @@ impl Render for TopBarView {
             .id("top-bar")
             .flex_none()
             .w_full()
-            .h(px(32. * appearance.text_scale()))
+            .h(px(
+                flinttrade_screens::look::size::TOP_BAR * appearance.text_scale()
+            ))
             .px_3()
             .gap_3()
             .items_center()

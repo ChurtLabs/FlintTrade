@@ -23,9 +23,12 @@ use nsh_core::{KeyboardType, PasteBehavior, SubmitBehavior};
 use serde::{Deserialize, Serialize};
 
 use super::assistant::{self, Assistant};
-use super::board::Table;
+use super::board::{Cell, Table};
 use super::plot::{self, Plot};
 use super::{Action, Tone, empty_state, ink, labelled_switch, numbers, post};
+use crate::chrome::token;
+use crate::look::LOOK_TOKENS;
+use crate::parts;
 
 /// A table row's height.
 const ROW_H: f32 = 30.0;
@@ -461,6 +464,7 @@ fn block(key: String, page: Memo<Page>, id: String, dense: bool) -> AnyElement {
             Kind::Controls => pad(controls(key, part)).into_element(),
             Kind::Table => table(
                 key,
+                name.clone(),
                 computed(move || match part.get() {
                     Some(Part::Table { table }) => table,
                     _ => Table::default(),
@@ -495,9 +499,9 @@ fn block(key: String, page: Memo<Page>, id: String, dense: bool) -> AnyElement {
                 view()
                     .w_full()
                     .h(move || px(height()))
-                    .rounded_md()
+                    .rounded_lg()
                     .border_1()
-                    .border_color(move || theme().border)
+                    .border_color(move || token(LOOK_TOKENS.pane_line))
                     .child(assistant::draw(key, chat))
                     .into_element()
             }
@@ -506,7 +510,7 @@ fn block(key: String, page: Memo<Page>, id: String, dense: bool) -> AnyElement {
             Kind::Rule => view()
                 .w_full()
                 .h(px(1.0))
-                .bg(move || theme().border)
+                .bg(move || token(LOOK_TOKENS.pane_line))
                 .into_element(),
         }
     })
@@ -528,11 +532,13 @@ fn heading(part: Memo<Option<Part>>) -> View {
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(move || theme().foreground),
         )
-        .child(
-            text(move || found.get().1.unwrap_or_default())
-                .text_xs()
-                .text_color(move || theme().muted_foreground),
-        )
+        .child(dynamic(move || {
+            found
+                .get()
+                .1
+                .filter(|aside| !aside.is_empty())
+                .map(|aside| parts::chip(aside, Tone::Muted))
+        }))
 }
 
 fn words(part: Memo<Option<Part>>) -> Text {
@@ -567,11 +573,12 @@ fn tiles(part: Memo<Option<Part>>) -> View {
             let t = computed(move || t.with(|(_, t)| t.clone()));
             view()
                 .w(px(170.0))
-                .p_2()
-                .gap_0p5()
-                .rounded_md()
+                .p_3()
+                .gap_1()
+                .rounded_lg()
                 .border_1()
-                .border_color(move || theme().border)
+                .border_color(move || token(LOOK_TOKENS.card_line))
+                .bg(move || token(LOOK_TOKENS.card))
                 .child(
                     text(move || t.with(|t| t.label.clone()))
                         .text_xs()
@@ -634,11 +641,14 @@ fn control(key: &str, c: Control) -> AnyElement {
             button()
                 .test_id(&format!("press-{id}"))
                 .disabled(disabled)
-                .rounded_md()
-                .px_2()
-                .py_0p5()
+                .rounded_full()
+                .px_3()
+                .py_1()
                 .when(look == Look::Outline, |b| {
-                    b.border_1().border_color(move || theme().border)
+                    b.bg(move || token(LOOK_TOKENS.pill))
+                })
+                .when(look != Look::Primary && !disabled, |b| {
+                    b.hover(|s| s.bg(move || token(LOOK_TOKENS.pill_hover)))
                 })
                 .when(primary, |b| b.bg(move || theme().primary))
                 .when(!primary && disabled && look == Look::Primary, |b| {
@@ -660,20 +670,20 @@ fn control(key: &str, c: Control) -> AnyElement {
         Control::Tab { id, label, chosen } => button()
             .test_id(&format!("press-{id}"))
             .selected(chosen)
-            .rounded_md()
-            .px_2()
-            .py_0p5()
-            .when(chosen, |b| b.bg(move || theme().primary))
+            .rounded_full()
+            .px_3()
+            .py_1()
+            .when(chosen, |b| b.bg(move || token(LOOK_TOKENS.tab_active)))
             .when(!chosen, |b| {
-                b.border_1().border_color(move || theme().border)
+                b.hover(|s| s.bg(move || token(LOOK_TOKENS.tab_hover)))
             })
             .active(|s| s.bg(move || theme().accent))
             .on_press(move || post(&key, Action::Press { id: id.clone() }))
             .child(text(label).text_xs().text_color(move || {
                 if chosen {
-                    theme().primary_foreground
-                } else {
                     theme().foreground
+                } else {
+                    theme().muted_foreground
                 }
             }))
             .into_element(),
@@ -753,7 +763,8 @@ fn field(key: String, id: String, part: Memo<Option<Part>>) -> View {
                 }))
                 .px_2()
                 .when(multiline, |i| i.py_1())
-                .rounded_md()
+                .rounded_lg()
+                .bg(move || token(LOOK_TOKENS.pill))
                 .border_1()
                 .border_color(move || {
                     if error.with(Option::is_some) {
@@ -820,7 +831,7 @@ fn bars(part: Memo<Option<Part>>) -> View {
                 let fill = view()
                     .h_full()
                     .w(relative(row.share.clamp(0.0, 1.0)))
-                    .rounded_md()
+                    .rounded_full()
                     .bg(move || ink(tone).opacity(0.6));
                 view()
                     .flex_row()
@@ -828,7 +839,7 @@ fn bars(part: Memo<Option<Part>>) -> View {
                     .gap_3()
                     .py_0p5()
                     .border_b_1()
-                    .border_color(move || theme().border)
+                    .border_color(move || token(LOOK_TOKENS.pane_line))
                     .when(!whole, |v| {
                         v.child(
                             text(row.label)
@@ -842,6 +853,8 @@ fn bars(part: Memo<Option<Part>>) -> View {
                     .child(
                         view()
                             .h(px(6.0))
+                            .rounded_full()
+                            .bg(move || token(LOOK_TOKENS.pill))
                             .when(whole, |v| v.flex_1())
                             .when(!whole, |v| v.w(px(120.0)).flex_none())
                             .child(fill),
@@ -995,7 +1008,7 @@ fn lines(part: Memo<Option<Part>>) -> View {
     view()
         .p_2()
         .gap_0p5()
-        .rounded_md()
+        .rounded_lg()
         .bg(move || theme().muted)
         .child(dynamic(move || {
             view()
@@ -1051,9 +1064,29 @@ fn row_height(table: &Table) -> f32 {
     }
 }
 
+/// The Brokers page's list of accounts, whose rows name their broker in the
+/// second line of the first cell.
+const ACCOUNT_ROWS: &str = "accounts-rows";
+
+/// The broker a row is about, when the table says so: one of the accounts,
+/// or a table whose first column is headed "Broker". Nothing is guessed:
+/// any other table has none.
+fn broker_of(block: &str, heading: &str, cell: &Cell) -> Option<String> {
+    let said = if block == ACCOUNT_ROWS {
+        cell.note.as_deref()?
+    } else if heading == flinttrade_view::words::system::BROKER {
+        cell.text.as_str()
+    } else {
+        return None;
+    };
+    let name = said.split(" · ").next().unwrap_or_default().trim();
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
 /// The table: NSH's `DataTable` with each cell drawn here, as tall as its
-/// rows. A cell that presses is a button.
-fn table(key: String, table: Memo<Table>) -> AnyElement {
+/// rows. A cell that presses is a button, and a row about a broker starts
+/// with that broker's badge.
+fn table(key: String, block: String, table: Memo<Table>) -> AnyElement {
     let columns = computed(move || {
         table.with(|t| {
             t.columns
@@ -1123,11 +1156,11 @@ fn table(key: String, table: Memo<Table>) -> AnyElement {
                     .child(
                         button()
                             .test_id(&format!("press-{id}"))
-                            .rounded_md()
+                            .rounded_full()
                             .px_2()
                             .py_0p5()
-                            .border_1()
-                            .border_color(move || theme().border)
+                            .bg(move || token(LOOK_TOKENS.pill))
+                            .hover(|s| s.bg(move || token(LOOK_TOKENS.pill_hover)))
                             .active(|s| s.bg(move || theme().accent))
                             .on_press(move || post(&key, Action::Press { id: id.clone() }))
                             .child(
@@ -1138,6 +1171,9 @@ fn table(key: String, table: Memo<Table>) -> AnyElement {
                     )
                     .into_element();
             }
+            let broker = (column == 0)
+                .then(|| broker_of(&block, &look.title, &cell))
+                .flatten();
             let figure = text(cell.text)
                 .number_of_lines(1)
                 .when(look.small, |t| t.text_xs())
@@ -1145,17 +1181,28 @@ fn table(key: String, table: Memo<Table>) -> AnyElement {
                 .when(look.numbers, |t| t.font_family(numbers).tabular_nums())
                 .when(look.end, |t| t.text_right())
                 .text_color(move || ink(tone));
+            let note = cell.note.map(|note| {
+                text(note)
+                    .number_of_lines(1)
+                    .text_xs()
+                    .text_color(move || theme().muted_foreground)
+            });
+            if let Some(broker) = broker {
+                return view()
+                    .size_full()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(parts::broker_badge(&broker))
+                    .child(view().flex_1().min_w_0().child(figure).children(note))
+                    .into_element();
+            }
             view()
                 .size_full()
                 .justify_center()
                 .when(look.end, |v| v.items_end())
                 .child(figure)
-                .children(cell.note.map(|note| {
-                    text(note)
-                        .number_of_lines(1)
-                        .text_xs()
-                        .text_color(move || theme().muted_foreground)
-                }))
+                .children(note)
                 .into_element()
         })
         .into_element()
@@ -1208,6 +1255,29 @@ mod tests {
         let three = height(&t);
         t.rows.push(vec![super::super::board::Cell::plain("b")]);
         assert!((height(&t) - three - ROW_H).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn a_row_has_a_broker_only_when_its_table_says_so() {
+        let mut account = Cell::plain("Family account");
+        account.note = Some("Dhan · ••••4821".into());
+        assert_eq!(
+            broker_of(ACCOUNT_ROWS, "", &account).as_deref(),
+            Some("Dhan")
+        );
+
+        let heading = flinttrade_view::words::system::BROKER;
+        let listed = Cell::plain("Kotak Neo · primary");
+        assert_eq!(
+            broker_of("catalogue-rows", heading, &listed).as_deref(),
+            Some("Kotak Neo")
+        );
+
+        // Any other table's first cell is just its text.
+        assert_eq!(broker_of("journal-rows", "Symbol", &listed), None);
+        // And a row that names nobody gets no badge.
+        assert_eq!(broker_of("limits-rows", heading, &Cell::plain("")), None);
+        assert_eq!(broker_of(ACCOUNT_ROWS, "", &Cell::plain("Spare")), None);
     }
 
     #[test]

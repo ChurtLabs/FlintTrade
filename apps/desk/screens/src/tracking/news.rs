@@ -7,7 +7,10 @@ use nsh_base::{checkbox, theme};
 use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::{Action, empty_state, numbers, post, tab_button};
+use super::{Action, Tone, empty_state, numbers, post, tab_button};
+use crate::chrome::token;
+use crate::look::LOOK_TOKENS;
+use crate::parts;
 
 /// What the widget draws.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -110,7 +113,7 @@ pub(super) fn draw(key: String, news: Memo<News>) -> AnyElement {
         .px_2()
         .py_1()
         .border_b_1()
-        .border_color(move || theme().border)
+        .border_color(move || token(LOOK_TOKENS.pane_line))
         .child(topics)
         .child(linked);
     view()
@@ -125,7 +128,7 @@ pub(super) fn draw(key: String, news: Memo<News>) -> AnyElement {
                 .test_id("news-stories")
                 .flex_1()
                 .min_h_0()
-                .child(view().children(rows.into_iter().map(story)))
+                .child(view().p_2().gap_2().children(rows.into_iter().map(story)))
                 .into_element(),
         }))
         .into_element()
@@ -133,19 +136,18 @@ pub(super) fn draw(key: String, news: Memo<News>) -> AnyElement {
 
 /// One story's row.
 fn story(story: Story) -> AnyElement {
-    view()
-        .px_2()
-        .py_1()
-        .border_b_1()
-        .border_color(move || theme().border)
+    parts::card(false)
         .child(
             text(story.headline)
                 .text_sm()
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(move || theme().foreground),
         )
         .child(
             view()
                 .flex_row()
+                .flex_wrap()
+                .items_center()
                 .gap_2()
                 .child(
                     text(story.time)
@@ -158,11 +160,7 @@ fn story(story: Story) -> AnyElement {
                         .text_xs()
                         .text_color(move || theme().muted_foreground),
                 )
-                .child(
-                    text(story.topic)
-                        .text_xs()
-                        .text_color(move || theme().muted_foreground),
-                ),
+                .child(parts::chip(story.topic, Tone::Muted)),
         )
         .into_element()
 }

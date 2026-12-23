@@ -7,6 +7,10 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use flinttrade_screens::chrome::{
+    Broker, Brokers, CHOICE_POST, Card as PickCard, Chrome, Menu, Pick, Picked, Row, Thumb,
+};
+use flinttrade_screens::look;
 use flinttrade_screens::shell::{
     Action, LAYOUT_EVENT, LAYOUT_POST, LayoutChanged, PANEL_EVENT, PanelAction, REMOVED_POST,
     Removed, STATE_EVENT, SWITCH_POST, ShellState, ShownLayout, Switch,
@@ -16,7 +20,7 @@ use flinttrade_screens::tracking::{
     safety::{Card, Line, Safety},
 };
 use nsh_base::dock::{DockAreaLayout, DockLayout, PanelKeys};
-use nsh_core::{Size, prelude::px};
+use nsh_core::{Bounds, Points, Size, prelude::px};
 use nsh_engine::{EngineConfig, HostChannel};
 use nsh_testing::Headless;
 use serde_json::Value;
@@ -33,6 +37,7 @@ fn state(band: Option<&str>) -> ShellState {
         close_label: "Close".into(),
         empty: false,
         font: String::new(),
+        ..ShellState::default()
     }
 }
 
@@ -67,11 +72,22 @@ impl log::Log for Warnings {
 }
 
 fn start(host: &HostChannel) -> (Headless, Posts) {
+    start_at(host, 1200.0, 800.0)
+}
+
+/// Starts the shell in a window of the given size, in points.
+fn start_at(host: &HostChannel, width: f32, height: f32) -> (Headless, Posts) {
     if log::set_logger(&Warnings).is_ok() {
         log::set_max_level(log::LevelFilter::Warn);
     }
     let posts: Posts = Arc::default();
-    for name in [LAYOUT_POST, SWITCH_POST, REMOVED_POST, ACT_POST] {
+    for name in [
+        LAYOUT_POST,
+        SWITCH_POST,
+        REMOVED_POST,
+        CHOICE_POST,
+        ACT_POST,
+    ] {
         let seen = Arc::clone(&posts);
         host.handle(name, move |call| {
             seen.lock()
@@ -81,7 +97,7 @@ fn start(host: &HostChannel) -> (Headless, Posts) {
     }
     let mut config = EngineConfig::new(flinttrade_screens::shell::root());
     config.host = host.clone();
-    config.viewport = Size::new(px(1200.0), px(800.0));
+    config.viewport = Size::new(px(width), px(height));
     let mut app = Headless::start(config).expect("engine starts");
     app.first_render().expect("first render");
     (app, posts)
@@ -155,6 +171,247 @@ fn the_shell_shows_the_layouts_and_a_tab_per_widget() {
         serde_json::from_value(wait_for_post(&mut app, &posts, LAYOUT_POST)).unwrap();
     assert_eq!(changed.serial, 1);
     assert_eq!(keys(&changed.state), ["w1", "w3"]);
+}
+
+/// The shell's own words, as a host without native views sends them.
+fn filled() -> Chrome {
+    let row = |id: &str, label: &str| Row {
+        id: id.into(),
+        label: label.into(),
+        ..Row::default()
+    };
+    Chrome {
+        app: "FlintTrade".into(),
+        mode: "Practice".into(),
+        clock: "09:41:07".into(),
+        brokers: Brokers {
+            label: "Brokers".into(),
+            none: "No broker yet".into(),
+            rows: vec![
+                Broker {
+                    name: "Dhan".into(),
+                    account: "••••4821".into(),
+                    state: "Connected".into(),
+                    tone: flinttrade_screens::tracking::Tone::Good,
+                },
+                Broker {
+                    name: "Kotak Neo".into(),
+                    account: "••••0077".into(),
+                    state: "Log in again".into(),
+                    tone: flinttrade_screens::tracking::Tone::Warn,
+                },
+            ],
+        },
+        menus: vec![Menu {
+            id: "view".into(),
+            label: "View".into(),
+            heading: Some("Theme".into()),
+            rows: vec![
+                Row {
+                    chosen: true,
+                    ..row("matte", "Matte")
+                },
+                row("light", "Light"),
+            ],
+        }],
+        layout_menus: vec![Menu {
+            id: "widgets".into(),
+            label: "Widgets".into(),
+            heading: None,
+            rows: vec![row("chain", "Option chain")],
+        }],
+        panel_rows: vec![row("payoff", "Payoff")],
+        panel_label: "Add a widget here".into(),
+        titles: [("w1", "Scalper"), ("w2", "Orders"), ("w3", "Kill switch")]
+            .into_iter()
+            .map(|(key, title)| (key.to_owned(), title.to_owned()))
+            .collect(),
+        quiet: "No market data. Connect a broker.".into(),
+        pick: Pick {
+            heading: "Pick a layout".into(),
+            note: "You can change it later.".into(),
+            cards: vec![
+                PickCard {
+                    id: "scalper".into(),
+                    name: "Scalper".into(),
+                    detail: "Quick orders".into(),
+                    tree: Thumb::split(1.0, vec![Thumb::pane(75.0), Thumb::pane(25.0)]),
+                },
+                PickCard {
+                    id: "classic".into(),
+                    name: "Classic".into(),
+                    detail: "Chart and orders".into(),
+                    tree: Thumb::split(
+                        1.0,
+                        vec![Thumb::pane(52.0), Thumb::pane(23.0), Thumb::pane(25.0)],
+                    ),
+                },
+            ],
+        },
+        ..Chrome::default()
+    }
+}
+
+/// The state of a host that has no native views of its own: the shell draws
+/// its bars, its menus and its picker itself.
+fn drawn_here() -> ShellState {
+    let palette = flinttrade_view::theme::palette(
+        flinttrade_view::theme::ThemeId::Matte,
+        flinttrade_view::theme::DayResult::None,
+    );
+    ShellState {
+        grounds: look::grounds(&palette),
+        drawn_here: true,
+        chrome: filled(),
+        ..state(None)
+    }
+}
+
+/// Starts a host that has no native views, `width` by `height` points.
+fn start_drawn_here(state: &ShellState, width: f32, height: f32) -> (Headless, Posts) {
+    let host = HostChannel::new();
+    host.send(STATE_EVENT, serde_json::to_value(state).unwrap())
+        .unwrap();
+    host.send(LAYOUT_EVENT, serde_json::to_value(layout()).unwrap())
+        .unwrap();
+    start_at(&host, width, height)
+}
+
+/// Where the view `selector` names stands in the window.
+fn place(app: &Headless, selector: &str) -> Bounds<Points> {
+    app.screen()
+        .layout(selector)
+        .expect("a selector")
+        .expect("on the screen")
+        .bounds
+}
+
+/// The latest choice the host heard about.
+fn picked(app: &mut Headless, posts: &Posts) -> Picked {
+    serde_json::from_value(wait_for_post(app, posts, CHOICE_POST)).unwrap()
+}
+
+#[test]
+fn a_host_without_views_gets_the_top_bar_and_its_menus() {
+    let (mut app, posts) = start_drawn_here(&drawn_here(), 1200.0, 800.0);
+    for words in ["FlintTrade", "Practice", "09:41:07", "2 Brokers", "View"] {
+        app.wait_for(&format!("text:{words}")).unwrap();
+    }
+    // The bar is the look's 48 points high.
+    let bar = place(&app, "id:top-bar");
+    assert!(
+        (bar.size.height.0 - look::size::TOP_BAR).abs() < 0.5,
+        "{bar:?}"
+    );
+
+    // A menu opens over the desk, and a row tells the host.
+    app.press("id:menu-button-view").unwrap();
+    app.wait_for("text:Theme").unwrap();
+    app.press("id:row-light").unwrap();
+    let choice = picked(&mut app, &posts);
+    assert_eq!(
+        (choice.menu.as_str(), choice.row.as_str(), choice.panel),
+        ("view", "light", None)
+    );
+    app.wait_for_gone("id:row-light", Duration::from_secs(5))
+        .unwrap();
+}
+
+#[test]
+fn the_layout_bars_own_menu_adds_a_widget() {
+    let (mut app, posts) = start_drawn_here(&drawn_here(), 1200.0, 800.0);
+    app.wait_for("id:menu-button-widgets").unwrap();
+    app.press("id:menu-button-widgets").unwrap();
+    app.wait_for("id:row-chain").unwrap();
+    app.press("id:row-chain").unwrap();
+    let choice = picked(&mut app, &posts);
+    assert_eq!(
+        (choice.menu.as_str(), choice.row.as_str()),
+        ("widgets", "chain")
+    );
+}
+
+#[test]
+fn every_broker_account_is_listed_with_its_state() {
+    let (mut app, _posts) = start_drawn_here(&drawn_here(), 1200.0, 800.0);
+    app.wait_for("id:brokers").unwrap();
+    app.press("id:brokers").unwrap();
+    for words in [
+        "Dhan",
+        "••••4821",
+        "Connected",
+        "Kotak Neo",
+        "••••0077",
+        "Log in again",
+    ] {
+        app.wait_for(&format!("text:{words}")).unwrap();
+    }
+
+    // One broker is called by its name; none at all says so.
+    let mut one = drawn_here();
+    one.chrome.brokers.rows.truncate(1);
+    let (mut app, _posts) = start_drawn_here(&one, 1200.0, 800.0);
+    app.wait_for("text:Dhan").unwrap();
+    let mut none = drawn_here();
+    none.chrome.brokers.rows.clear();
+    let (mut app, _posts) = start_drawn_here(&none, 1200.0, 800.0);
+    app.wait_for("text:No broker yet").unwrap();
+}
+
+#[test]
+fn a_widgets_own_menu_and_its_quiet_words_are_drawn_here_too() {
+    let (mut app, posts) = start_drawn_here(&drawn_here(), 1200.0, 800.0);
+    app.wait_for("text:Scalper").unwrap();
+    app.wait_for("text:No market data. Connect a broker.")
+        .unwrap();
+    app.press("id:menu-w3").unwrap();
+    app.wait_for("id:row-payoff").unwrap();
+    app.press("id:row-payoff").unwrap();
+    let choice = picked(&mut app, &posts);
+    assert_eq!(choice.menu, flinttrade_screens::chrome::PANEL_MENU_NAME);
+    assert_eq!(choice.row, "payoff");
+    assert_eq!(choice.panel.as_deref(), Some("w3"));
+}
+
+#[test]
+fn an_empty_desk_offers_the_templates_as_cards() {
+    for (width, height) in [(1200.0, 800.0), (390.0, 844.0)] {
+        let empty = ShellState {
+            empty: true,
+            ..drawn_here()
+        };
+        let (mut app, posts) = start_drawn_here(&empty, width, height);
+        app.wait_for("text:Pick a layout").unwrap();
+        app.wait_for("text:Chart and orders").unwrap();
+        // Every card stands inside the window, on a phone too.
+        for card in ["id:template-scalper", "id:template-classic"] {
+            let at = place(&app, card);
+            assert!(
+                at.origin.x.0 >= 0.0 && at.origin.x.0 + at.size.width.0 <= width + 0.5,
+                "{card} at {at:?} in {width}"
+            );
+        }
+        app.press("id:template-classic").unwrap();
+        let choice = picked(&mut app, &posts);
+        assert_eq!(choice.menu, flinttrade_screens::chrome::TEMPLATE_MENU);
+        assert_eq!(choice.row, "classic");
+    }
+}
+
+#[test]
+fn a_phone_shows_one_pane_at_a_time_and_nothing_wider_than_itself() {
+    let (mut app, _posts) = start_drawn_here(&drawn_here(), 390.0, 844.0);
+    app.wait_for("text:FlintTrade").unwrap();
+    app.wait_for("id:tab-w1").unwrap();
+    // The time steps aside, and the desk's bars keep to the screen.
+    assert_eq!(app.screen().count("text:09:41:07"), Ok(0));
+    for bar in ["id:top-bar", "id:layout-bar"] {
+        let at = place(&app, bar);
+        assert!(
+            at.origin.x.0 >= -0.5 && at.origin.x.0 + at.size.width.0 <= 390.5,
+            "{bar} at {at:?}"
+        );
+    }
 }
 
 #[test]
@@ -325,5 +582,73 @@ fn a_watchlist_in_the_dock_follows_its_ticks_and_posts_its_presses() {
             key: "w3".into(),
             action: Pressed::Follow { key: "fut".into() },
         }
+    );
+}
+
+/// What a root in the same process heard, name and data, in order.
+static HEARD: Mutex<Vec<(String, Value)>> = Mutex::new(Vec::new());
+
+/// A root of the kind the phone, web, native and terminal builds use: it
+/// runs the shell itself, with no host to send it anything.
+mod here {
+    use super::HEARD;
+    use flinttrade_screens::shell::{desk_shell, show, show_layout};
+    use nsh_core::prelude::*;
+
+    /// Shows the shell its state and keeps what the shell says.
+    #[component]
+    pub fn SameProcess() -> impl IntoElement {
+        flinttrade_screens::link::answer_here(|name, data| {
+            HEARD
+                .lock()
+                .expect("the list of what was heard")
+                .push((name.to_owned(), data));
+        });
+        show(super::drawn_here());
+        show_layout(&super::layout());
+        view().size_full().child(desk_shell())
+    }
+}
+
+/// Waits until the root heard `name`, and gives back its data.
+fn wait_until_heard(app: &mut Headless, name: &str) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let heard = HEARD
+            .lock()
+            .expect("the list of what was heard")
+            .iter()
+            .find(|(heard, _)| heard == name)
+            .map(|(_, data)| data.clone());
+        if let Some(data) = heard {
+            return data;
+        }
+        assert!(Instant::now() < deadline, "the root never heard {name}");
+        app.wait(Duration::from_millis(20)).expect("a frame");
+    }
+}
+
+#[test]
+fn a_root_in_the_same_process_shows_the_shell_and_hears_its_presses() {
+    let mut config = EngineConfig::new(nsh_core::element::Root::of::<here::SameProcess>());
+    config.viewport = Size::new(px(1280.0), px(800.0));
+    let mut app = Headless::start(config).expect("the root to load");
+    app.first_render().expect("a first frame");
+
+    app.wait_for("id:layout-1")
+        .expect("the second layout's tab");
+    app.press("id:layout-1").expect("a press on it");
+    let switch: Switch =
+        serde_json::from_value(wait_until_heard(&mut app, SWITCH_POST)).expect("a switch");
+    assert_eq!(switch.index, 1);
+
+    app.press("id:menu-button-view").expect("a press on View");
+    app.wait_for("id:row-light").expect("the light theme's row");
+    app.press("id:row-light").expect("a press on it");
+    let chosen: Picked =
+        serde_json::from_value(wait_until_heard(&mut app, CHOICE_POST)).expect("a choice");
+    assert_eq!(
+        (chosen.menu.as_str(), chosen.row.as_str()),
+        ("view", "light")
     );
 }
