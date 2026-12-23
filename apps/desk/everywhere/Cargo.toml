@@ -1,0 +1,61 @@
+# FlintTrade's desk shell and screens on every platform NSH draws on, with
+# NSH's own hosts around them instead of GPUI. `nsh run` and `nsh package`
+# read `nsh.json` beside this file and mount the same root on a phone, in a
+# browser and in a terminal; `src/main.rs` is the desktop program.
+#
+# It is a workspace of its own so that the desk's lock never holds the
+# platform hosts, which the desk doesn't ship.
+[package]
+name = "flinttrade-everywhere"
+description = "FlintTrade's desk shell on every platform NSH draws on."
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100.1"
+license = "AGPL-3.0-only"
+publish = false
+
+[workspace]
+
+[features]
+# The hosts `nsh run` and `nsh package` build turn these on by name.
+default = []
+
+[dependencies]
+# The shell and the screens the full desk draws its widgets with.
+flinttrade-screens = { path = "../screens" }
+# The themes, the words and the names of things.
+flinttrade-view = { path = "../../../crates/view" }
+# NSH: the elements, and the dock and theme on top of them. The desk pins the
+# same version.
+nsh-core = { version = "=0.10.1", default-features = false }
+nsh-base = { version = "=0.10.1", default-features = false }
+# What the shell says arrives as JSON, and is read back into its own types.
+serde = "=1.0.230"
+serde_json = "=1.0.157"
+# What went wrong, for the log.
+log = "0.4.35"
+# Prints that log when RUST_LOG asks for it.
+env_logger = "0.11"
+
+# One native host per desktop system. The phones, the browser and the terminal
+# get theirs from `nsh run` and `nsh package`.
+[target.'cfg(target_os = "linux")'.dependencies]
+nsh-platform-linux = { version = "=0.10.1", default-features = false, features = ["svg", "net"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+nsh-platform-macos = { version = "=0.10.1", default-features = false, features = ["svg"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+nsh-platform-windows = { version = "=0.10.1", default-features = false, features = ["svg", "net"] }
+
+[dev-dependencies]
+# Runs the root without a window, to press it and read it.
+nsh-engine = { version = "=0.10.1", default-features = false }
+nsh-testing = { version = "=0.10.1", default-features = false }
+# The terminal's host, drawn into a buffer.
+nsh-platform-tui = { version = "=0.10.1", default-features = false, features = ["run-app"] }
+ratatui-core = "0.1.2"
+
+[lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"

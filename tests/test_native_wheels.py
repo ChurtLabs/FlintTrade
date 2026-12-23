@@ -324,9 +324,11 @@ def test_one_cargo_lock_and_one_toolchain_build_every_extension() -> None:
     ).stdout.split()
     # The desk builds a GPUI app with its own lock and toolchain.
     # The web spike keeps its own lock for Dioxus and Leptos and uses the root toolchain.
+    # The desk's shared app for every NSH platform keeps its own lock too.
     assert sorted(tracked) == [
         "Cargo.lock",
         "apps/desk/Cargo.lock",
+        "apps/desk/everywhere/Cargo.lock",
         "apps/desk/rust-toolchain.toml",
         "apps/web-spike/Cargo.lock",
         "rust-toolchain.toml",
