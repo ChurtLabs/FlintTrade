@@ -375,8 +375,8 @@ importers:
         specifier: 1.66.0
         version: 1.66.0
       '@reticlehq/react':
-        specifier: 3.10.11
-        version: 3.10.11(react@19.3.1)
+        specifier: 4.3.0
+        version: 4.3.0(react@19.3.1)
       '@reticlehq/vite-plugin':
         specifier: 3.10.11
         version: 3.10.11(supports-color@7.2.0)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
@@ -2450,16 +2450,20 @@ packages:
     peerDependencies:
       '@babel/core': ^7
 
-  '@reticlehq/browser@3.10.11':
-    resolution: {integrity: sha512-FMrkEsEIrtNCosOss70ZSRDJJBcDmfreWgQvkOxv2+6Wgc+kEELG+SNzxyXOHy7dw7KlrO/WcOVoC6GhUQEyMQ==}
+  '@reticlehq/browser@4.3.0':
+    resolution: {integrity: sha512-m5XHkl8qUCeLHUkA+01iSA07R23eKG/tdA33EXjmXxwSr86lSFxxMj9eZSx0reKk5s6WH5RO/tc88+kYOHlRiQ==}
     engines: {node: '>=20.0.0'}
 
   '@reticlehq/core@3.10.11':
     resolution: {integrity: sha512-LaybrSJ1dTosfQgExMhx2eXxOYM4Yikubd+6WwXiEmbqiY33oxfIbpt3aeUx2QqMRaNYFqiE22IxwDy4hF7Cgg==}
     engines: {node: '>=20.0.0'}
 
-  '@reticlehq/react@3.10.11':
-    resolution: {integrity: sha512-I1m3rIF/u6uVZQoBSk1zagMShfria5bn6h19OZ1dG4FYHSrxNHYlDLpxI3czgiglpGEIgdD3Aqa2KKsLhjOCQA==}
+  '@reticlehq/core@4.3.0':
+    resolution: {integrity: sha512-5VgS5eugS/k9yFBRKFcMwdLTN4ES4Aj1FpTbxNICB8f03jpf7QOm2+Xb5Jt4g9lp2BurtIKna+kRDAoiyps3hA==}
+    engines: {node: '>=20.0.0'}
+
+  '@reticlehq/react@4.3.0':
+    resolution: {integrity: sha512-HPoD1pFLesBMCKZlnBaaYAUtiy6HRLDJgwkArYiaQmeBRhZNt21UpknRU9eKgeg2DPUyQz2WL1qLQffTdVuwyQ==}
     engines: {node: '>=20.0.0'}
     peerDependencies:
       react: '>=18'
@@ -6123,10 +6127,6 @@ packages:
     resolution: {integrity: sha512-sXcNcHOC51uPGF0P/D4NVtrkjSU2fNsm9iog4ZvZJsL3rjoDAzXZhkm2MWt1y+PUdggKAYVoMAIYcs78wJ51Cw==}
     engines: {node: '>=20'}
 
-  whatwg-url@17.3.0:
-    resolution: {integrity: sha512-KwOAJrpf+GTgBvcBQJcP38sMF0DsQKdwtG+TxM2pW44P6E5k0hDbWrDmyuJDIF0Uef0aQq0ZoJs+5oI+k8ddhg==}
-    engines: {node: ^22.14.0 || >=24.0.0}
-
   whatwg-url@17.3.1:
     resolution: {integrity: sha512-PjZzw+QY5MEyuQkR+i/QYIEUk7/27xBTibgmox/azhKrvn/UzcZrIIE3JvLl7KHCD3LmIvUmkbvdLlSbyLRbLw==}
     engines: {node: ^22.14.0 || >=24.0.0}
@@ -8281,19 +8281,24 @@ snapshots:
       '@babel/core': 7.29.7(supports-color@7.2.0)
       '@reticlehq/core': 3.10.11
 
-  '@reticlehq/browser@3.10.11':
+  '@reticlehq/browser@4.3.0':
     dependencies:
-      '@reticlehq/core': 3.10.11
+      '@reticlehq/core': 4.3.0
 
   '@reticlehq/core@3.10.11':
     dependencies:
       open-verification: 1.2.0
       zod: 4.6.7
 
-  '@reticlehq/react@3.10.11(react@19.3.1)':
+  '@reticlehq/core@4.3.0':
     dependencies:
-      '@reticlehq/browser': 3.10.11
-      '@reticlehq/core': 3.10.11
+      open-verification: 1.2.0
+      zod: 4.6.7
+
+  '@reticlehq/react@4.3.0(react@19.3.1)':
+    dependencies:
+      '@reticlehq/browser': 4.3.0
+      '@reticlehq/core': 4.3.0
       react: 19.3.1
 
   '@reticlehq/vite-plugin@3.10.11(supports-color@7.2.0)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))':
@@ -9419,7 +9424,7 @@ snapshots:
   data-urls@8.0.0(@noble/hashes@2.5.0):
     dependencies:
       whatwg-mimetype: 5.0.0
-      whatwg-url: 17.3.0(@noble/hashes@2.5.0)
+      whatwg-url: 17.3.1(@noble/hashes@2.5.0)
     transitivePeerDependencies:
       - '@noble/hashes'
 
@@ -12080,14 +12085,6 @@ snapshots:
       iconv-lite: 0.6.3
 
   whatwg-mimetype@5.0.0: {}
-
-  whatwg-url@17.3.0(@noble/hashes@2.5.0):
-    dependencies:
-      '@exodus/bytes': 1.16.0(@noble/hashes@2.5.0)
-      tr46: 7.0.0
-      webidl-conversions: 8.0.1
-    transitivePeerDependencies:
-      - '@noble/hashes'
 
   whatwg-url@17.3.1(@noble/hashes@2.5.0):
     dependencies:
