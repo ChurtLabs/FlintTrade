@@ -30,7 +30,7 @@ ml = [
 ]
 # PDF support for the canonical RAG pipeline.
 rag = [
-    "pypdf==7.3.1",
+    "pypdf==7.4.2",
 ]
 
 [tool.uv.sources]
