@@ -71,7 +71,9 @@ fn pane(weight: f32, widgets: &[WidgetKind]) -> Node {
 }
 
 impl Node {
-    fn weight(&self) -> f32 {
+    /// Its share of its parent.
+    #[must_use]
+    pub fn weight(&self) -> f32 {
         match self {
             Self::Split { weight, .. } | Self::Pane { weight, .. } => *weight,
         }

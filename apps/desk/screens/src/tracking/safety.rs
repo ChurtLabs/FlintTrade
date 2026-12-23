@@ -12,6 +12,7 @@ use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::{Action, Tone, ink, labelled_switch, numbers, post};
+use crate::parts;
 
 /// What the widget draws.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -168,26 +169,9 @@ fn card(key: &str, card: Card) -> AnyElement {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(move || theme().muted_foreground),
             )
-            .children(card.badge.map(|badge| {
-                let tone = badge.tone;
-                text(badge.text)
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(move || ink(tone))
-            }))
+            .children(card.badge.map(|badge| parts::chip(badge.text, badge.tone)))
     };
-    view()
-        .gap_1()
-        .p_2()
-        .rounded_lg()
-        .border_1()
-        .border_color(move || {
-            if alert {
-                ink(Tone::Bad)
-            } else {
-                theme().border
-            }
-        })
+    parts::card(alert)
         .child(title)
         .children(card.lines.into_iter().map(|l| line(key, l)))
         .into_element()

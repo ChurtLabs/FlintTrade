@@ -10,6 +10,9 @@ use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::{Action, Tone, ink, numbers, post};
+use crate::chrome::token;
+use crate::look::LOOK_TOKENS;
+use crate::parts;
 
 /// Keys a row.
 pub const ROW: usize = 5;
@@ -75,7 +78,9 @@ pub(super) fn draw(key: String, calc: Memo<Calculator>) -> AnyElement {
         .px_3()
         .py_2()
         .rounded_lg()
-        .bg(move || theme().secondary)
+        .border_1()
+        .border_color(move || token(LOOK_TOKENS.card_line))
+        .bg(move || token(LOOK_TOKENS.card))
         .child(
             scroll().horizontal().w_full().child(
                 text(move || calc.with(|c| c.display.clone()))
@@ -164,11 +169,12 @@ fn pad_button(key: &str, index: usize, pad_key: PadKey, me: ElementRef) -> AnyEl
     let look = pad_key.look;
     let ground = move || match look {
         KeyLook::Primary => theme().primary,
-        KeyLook::Danger => ink(Tone::Bad),
-        KeyLook::Outline => AdaptiveColor::TRANSPARENT,
+        KeyLook::Danger => parts::soft(Tone::Bad),
+        KeyLook::Outline => token(LOOK_TOKENS.pill),
     };
     let label_ink = move || match look {
-        KeyLook::Primary | KeyLook::Danger => theme().primary_foreground,
+        KeyLook::Primary => theme().primary_foreground,
+        KeyLook::Danger => ink(Tone::Bad),
         KeyLook::Outline => theme().foreground,
     };
     view()
@@ -183,10 +189,10 @@ fn pad_button(key: &str, index: usize, pad_key: PadKey, me: ElementRef) -> AnyEl
                 .size_full()
                 .items_center()
                 .justify_center()
-                .rounded_md()
+                .rounded_lg()
                 .bg(ground)
                 .when(look == KeyLook::Outline, |b| {
-                    b.border_1().border_color(move || theme().border)
+                    b.hover(|s| s.bg(move || token(LOOK_TOKENS.pill_hover)))
                 })
                 .focusable(false)
                 .active(|s| s.bg(move || theme().accent))

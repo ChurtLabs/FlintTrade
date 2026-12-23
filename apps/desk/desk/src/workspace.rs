@@ -20,17 +20,17 @@ use std::{
     time::{Duration, Instant},
 };
 
-use flinttrade_screens::{shell::ShellState, theme::theme_json};
+use flinttrade_screens::{look::size, shell::ShellState, theme::theme_json};
 use flinttrade_ui::colour;
 use flinttrade_view::{
-    theme::LinkColour,
+    theme::{LinkColour, Palette},
     words::{desk, practice as practice_words},
 };
 use gpui_kit::component::dock::{
     BasePanelView, DockArea, DockAreaState, DockEvent, DockPlacement, DockSkin, panel_handle,
 };
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, IconName, Selectable as _, Sizable as _, WindowExt as _,
+    ActiveTheme as _, Disableable as _, IconName, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
@@ -353,7 +353,7 @@ impl Workspace {
         let state = ShellState {
             band: practice.map(|_| practice_words::FRAME_BAND.to_owned()),
             frame_width: crate::practice_frame::FRAME_WIDTH,
-            top_bar_height: 32. * appearance.text_scale(),
+            top_bar_height: flinttrade_screens::look::size::TOP_BAR * appearance.text_scale(),
             layouts: self
                 .layouts
                 .layouts
@@ -371,6 +371,9 @@ impl Workspace {
             close_label: desk::CLOSE.to_owned(),
             empty: self.dock_is_empty(cx),
             font: cx.theme().font_family.to_string(),
+            grounds: flinttrade_screens::look::grounds(&appearance.palette()),
+            // This desk draws the bars, menus and picker itself.
+            ..ShellState::default()
         };
         if let Shell::Nsh(shell) = &mut self.shell {
             shell.show(state, theme, appearance.text_scale(), cx);
@@ -543,7 +546,7 @@ impl Workspace {
     /// The bar over the dock: a tab per layout, the Layouts menu and the
     /// Widgets panel.
     fn layout_bar(&self, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let theme = cx.theme().clone();
+        let palette = self.appearance.read(cx).palette();
         let active = self.layouts.active;
         let tabs = self
             .layouts
@@ -551,12 +554,30 @@ impl Workspace {
             .iter()
             .enumerate()
             .map(|(i, layout)| {
-                Button::new(("layout", i))
-                    .small()
-                    .when(i == active, |b| b.primary())
-                    .when(i != active, |b| b.ghost())
-                    .selected(i == active)
-                    .label(layout.name.clone())
+                let chosen = i == active;
+                div()
+                    .id(("layout", i))
+                    .flex_none()
+                    .px_2()
+                    .py_1()
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(colour::hsla(if chosen {
+                        palette.ink
+                    } else {
+                        palette.ink_2
+                    }))
+                    .bg(colour::hsla(if chosen {
+                        palette.tab_active
+                    } else {
+                        palette.tab_idle
+                    }))
+                    .when(!chosen, |tab| {
+                        tab.hover(move |s| s.bg(colour::hsla(palette.tab_hover)))
+                    })
+                    .child(layout.name.clone())
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.switch(i, window, cx);
                     }))
@@ -572,8 +593,6 @@ impl Workspace {
             .py_1()
             .gap_1()
             .items_center()
-            .border_b_1()
-            .border_color(theme.border)
             .children(tabs)
             .child(
                 Button::new("add-layout")
@@ -683,9 +702,10 @@ impl Workspace {
     /// The picker an empty layout shows: the ready-made layouts.
     pub(crate) fn picker(&self, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
+        let palette = self.appearance.read(cx).palette();
         let cards = Template::ALL.iter().enumerate().map(|(i, &template)| {
-            let widgets = template
-                .tree()
+            let tree = template.tree();
+            let widgets = tree
                 .widgets()
                 .iter()
                 .map(|w| w.name())
@@ -693,15 +713,26 @@ impl Workspace {
                 .join(", ");
             v_flex()
                 .id(("template", i))
-                .w(px(220.))
+                .w(px(size::CARD_WIDTH))
                 .p_3()
                 .gap_1()
-                .rounded(theme.radius_lg)
+                .rounded(px(8.))
                 .border_1()
-                .border_color(theme.border)
-                .bg(theme.popover)
+                .border_color(colour::hsla(palette.line))
+                .bg(colour::hsla(palette.card))
                 .cursor_pointer()
                 .hover(|s| s.border_color(theme.primary))
+                .child(
+                    div()
+                        .flex()
+                        .w_full()
+                        .h(px(size::CARD_THUMB))
+                        .mb_1()
+                        .p_1()
+                        .rounded(px(6.))
+                        .bg(colour::background(palette.page))
+                        .child(thumb(&tree, true, &palette)),
+                )
                 .child(
                     div()
                         .text_sm()
@@ -810,6 +841,41 @@ impl Workspace {
     }
 }
 
+/// A small drawing of a ready-made layout: a box for each pane, with the
+/// panes' own shares of the width (`across`) or of the height.
+fn thumb(node: &layouts::Node, across: bool, palette: &Palette) -> AnyElement {
+    let layouts::Node::Split { children, .. } = node else {
+        return div()
+            .size_full()
+            .p(px(1.))
+            .child(
+                div()
+                    .size_full()
+                    .rounded(px(2.))
+                    .border_1()
+                    .border_color(colour::hsla(palette.line_soft))
+                    .bg(colour::background(palette.pane)),
+            )
+            .into_any_element();
+    };
+    let total: f32 = children.iter().map(layouts::Node::weight).sum();
+    div()
+        .size_full()
+        .flex()
+        .when(!across, Styled::flex_col)
+        .children(children.iter().map(|child| {
+            let share = relative(child.weight() / total.max(f32::EPSILON));
+            let part = div().flex_none();
+            let part = if across {
+                part.w(share).h_full()
+            } else {
+                part.h(share).w_full()
+            };
+            part.child(thumb(child, !across, palette))
+        }))
+        .into_any_element()
+}
+
 /// The `--bench` report: the platform, the build, the binary's size and
 /// the frame timing.
 fn bench_report(frames: &str) -> String {
@@ -908,7 +974,14 @@ impl Render for Workspace {
                 .flex_col()
                 .child(self.top_bar.clone())
                 .child(self.layout_bar(cx))
-                .child(div().flex_1().min_h_0().child(body))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .px(px(size::DOCK_INSET))
+                        .pb(px(size::DOCK_INSET))
+                        .child(body),
+                )
                 .when(self.notices_open, |this| {
                     this.child(self.notice_panel.clone())
                 })

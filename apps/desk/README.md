@@ -1348,6 +1348,7 @@ core/               flinttrade-desk-core: the desk's logic with no UI toolkit (e
 ui/                 flinttrade-ui: reusable GPUI Kit pieces (the chart colours, line and bar plots no window draws any more, chip, Buy and Sell buttons), no app state
 screens/            flinttrade-screens: NSH screens the desk shows (the option chain, the tracking, utility and options widgets, the chart, the Scalper, the Assistant, the order ticket, the windows' pages, and the main window's shell with --nsh-shell), drawn by NSH 0.10.1
 desk/               flinttrade-desk: the app (window, top bar, dock, layouts, widgets, hotkeys, notices) and the GPUI glue over the core
+everywhere/         flinttrade-everywhere: the shell and screens as one app for every NSH platform, in its own workspace and lock, with no engine; see everywhere/README.md
 ```
 
 `flinttrade-desk-core` depends on no GPUI, GPUI Kit or NSH crate; its test

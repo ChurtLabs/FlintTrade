@@ -8,6 +8,9 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# The five themes and every word on the screen, as plain data. It holds no
+# drawing code, so it goes wherever NSH goes.
+flinttrade-view = { workspace = true }
 nsh-base = { workspace = true }
 nsh-core = { workspace = true }
 log = { workspace = true }

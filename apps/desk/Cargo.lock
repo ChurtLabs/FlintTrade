@@ -1875,6 +1875,7 @@ dependencies = [
 name = "flinttrade-screens"
 version = "0.0.0"
 dependencies = [
+ "flinttrade-view",
  "log",
  "nsh-base",
  "nsh-core",

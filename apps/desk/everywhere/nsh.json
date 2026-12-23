@@ -1,0 +1,8 @@
+{
+  "name": "FlintTrade",
+  "id": "com.churtlabs.flinttrade.desk.everywhere",
+  "version": "0.0.0",
+  "build": 1,
+  "rust": ".",
+  "root": "App"
+}

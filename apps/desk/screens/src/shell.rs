@@ -30,6 +30,18 @@
 //! - [`SWITCH_POST`] ([`Switch`]) and [`ADD_LAYOUT_POST`]: a layout tab or
 //!   the **+** pressed;
 //! - [`REMOVED_POST`] ([`Removed`]): a widget left the dock for good.
+//! - [`CHOICE_POST`] ([`chrome::Picked`]): something was picked in a bar or
+//!   menu drawn here.
+//!
+//! The desk fills the slots with its own native parts. A host that has none
+//! (a phone, the web, a terminal) sets [`ShellState::drawn_here`] and the
+//! screen draws the same bars and menus itself from [`ShellState::chrome`],
+//! so all eight NSH platforms get one look.
+//!
+//! Such a host usually runs in the same process as the shell. It then needs
+//! no channel: [`show`], [`show_layout`], [`show_screen`] and
+//! [`act_on_panel`] do what the events do, and [`crate::link::answer_here`]
+//! takes the posts.
 //!
 //! The shell keeps no widget of its own: a widget is the host's, known here
 //! by its key, so it keeps its state wherever it is dragged.
@@ -38,7 +50,7 @@ use nsh_base::{
     button,
     dock::{
         DockArea, DockAreaApi, DockAreaLayout, DockAreaState, DockDropIndicator, DockPanel,
-        DockTab, PanelId, PanelKeys, dock_area,
+        DockTab, PanelId, PanelKeys, PanelState, dock_area,
     },
     theme,
 };
@@ -47,8 +59,11 @@ use nsh_core::element::Root;
 use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
+use crate::chrome::{self, CHOICE_POST, Chrome, token as look_token};
+use crate::link::tell;
+use crate::look::{Grounds, LOOK_TOKENS, size};
 use crate::tracking::{self, ACT_POST, SCREEN_EVENT, Screen, Shown as ScreenShown};
 
 /// The event that carries a [`ShellState`] from the host.
@@ -99,6 +114,7 @@ pub fn root() -> Root {
         SWITCH_POST,
         ADD_LAYOUT_POST,
         REMOVED_POST,
+        CHOICE_POST,
         ACT_POST,
     ]
     .map(str::to_owned)
@@ -132,6 +148,18 @@ pub struct ShellState {
     pub empty: bool,
     /// The interface typeface, by family name (empty: NSH's own).
     pub font: String,
+    /// The theme's grounds: behind the whole page, behind every pane, the
+    /// line under a pane's tabs and a layout card's picture. Empty ones
+    /// leave the theme's flat colours.
+    #[serde(default)]
+    pub grounds: Grounds,
+    /// The screen draws the bars, titles and menus itself, because the host
+    /// has no native parts for the slots.
+    #[serde(default)]
+    pub drawn_here: bool,
+    /// What the parts drawn here say.
+    #[serde(default)]
+    pub chrome: Chrome,
 }
 
 /// A layout to show, its widgets named by key ([`PanelKeys`]: each leaf is
@@ -211,8 +239,71 @@ impl PartialEq for Docked {
     }
 }
 
+/// What a root in this process last asked of the dock ([`act_on_panel`]).
+#[derive(Clone, Default)]
+struct Asked {
+    /// The action; `None` until one is asked for.
+    action: Option<PanelAction>,
+}
+
+/// Shows the shell in this state, as [`STATE_EVENT`] does.
+pub fn show(state: ShellState) {
+    global::<Shown>().set(Shown(state));
+}
+
+/// Shows this layout in the dock, as [`LAYOUT_EVENT`] does.
+pub fn show_layout(next: &ShownLayout) {
+    global::<Docked>().set(Docked {
+        serial: next.serial,
+        layout: Some(DockAreaLayout::from_state(&next.state, &mut PanelKeys)),
+    });
+}
+
+/// Shows `screen` in the widget named `key`, or takes it away, as
+/// [`SCREEN_EVENT`] does.
+pub fn show_screen(key: String, screen: Option<Screen>) {
+    global::<Screens>().update(|Screens(map)| match screen {
+        Some(screen) => {
+            map.insert(key, screen);
+        }
+        None => {
+            map.remove(&key);
+        }
+    });
+}
+
+/// Adds, closes or zooms one widget, as [`PANEL_EVENT`] does.
+pub fn act_on_panel(action: PanelAction) {
+    global::<Asked>().set(Asked {
+        action: Some(action),
+    });
+}
+
+/// Does `action` in the dock on show.
+fn act(area: ComponentRef<DockArea>, action: PanelAction) {
+    let Some(api) = area.api::<DockAreaApi>() else {
+        log::warn!("{PANEL_EVENT}: no dock is shown");
+        return;
+    };
+    let panel = PanelId::new(action.panel);
+    match action.action {
+        Action::Add => api.add_panel(panel, None, None),
+        Action::Close => api.close_panel(panel),
+        Action::Zoom => {
+            if let Some(group) = api.group_of(panel) {
+                api.toggle_zoom(Some(group));
+            }
+        }
+    }
+}
+
 fn token(name: &'static str, fallback: fn() -> AdaptiveColor) -> AdaptiveColor {
     theme().color(name).unwrap_or_else(fallback)
+}
+
+/// A ground's class, or none where the host sent an empty one.
+fn class_of(class: String) -> Option<SharedString> {
+    (!class.is_empty()).then(|| SharedString::from(class))
 }
 
 /// The shell: the root of the main window's surface.
@@ -225,57 +316,40 @@ pub fn DeskShell() -> impl IntoElement {
     on_host_event(
         SCREEN_EVENT,
         move |data: &JsonValue| match serde_json::from_value::<ScreenShown>(data.clone()) {
-            Ok(ScreenShown { key, screen }) => screens.update(|Screens(map)| match screen {
-                Some(screen) => {
-                    map.insert(key, screen);
-                }
-                None => {
-                    map.remove(&key);
-                }
-            }),
+            Ok(ScreenShown { key, screen }) => show_screen(key, screen),
             Err(e) => log::warn!("{SCREEN_EVENT}: {e}"),
         },
     );
     on_host_event(
         STATE_EVENT,
         move |data: &JsonValue| match serde_json::from_value::<ShellState>(data.clone()) {
-            Ok(state) => shown.set(Shown(state)),
+            Ok(state) => show(state),
             Err(e) => log::warn!("{STATE_EVENT}: {e}"),
         },
     );
     on_host_event(
         LAYOUT_EVENT,
         move |data: &JsonValue| match serde_json::from_value::<ShownLayout>(data.clone()) {
-            Ok(next) => docked.set(Docked {
-                serial: next.serial,
-                layout: Some(DockAreaLayout::from_state(&next.state, &mut PanelKeys)),
-            }),
+            Ok(next) => show_layout(&next),
             Err(e) => log::warn!("{LAYOUT_EVENT}: {e}"),
         },
     );
-    on_host_event(PANEL_EVENT, move |data: &JsonValue| {
-        let action = match serde_json::from_value::<PanelAction>(data.clone()) {
-            Ok(action) => action,
-            Err(e) => {
-                log::warn!("{PANEL_EVENT}: {e}");
-                return;
-            }
-        };
-        let Some(api) = area.api::<DockAreaApi>() else {
-            log::warn!("{PANEL_EVENT}: no dock is shown");
-            return;
-        };
-        let panel = PanelId::new(action.panel);
-        match action.action {
-            Action::Add => api.add_panel(panel, None, None),
-            Action::Close => api.close_panel(panel),
-            Action::Zoom => {
-                if let Some(group) = api.group_of(panel) {
-                    api.toggle_zoom(Some(group));
-                }
-            }
+    on_host_event(
+        PANEL_EVENT,
+        move |data: &JsonValue| match serde_json::from_value::<PanelAction>(data.clone()) {
+            Ok(action) => act(area, action),
+            Err(e) => log::warn!("{PANEL_EVENT}: {e}"),
+        },
+    );
+    let asked = global::<Asked>();
+    effect(move || {
+        if let Some(action) = asked.with(|asked| asked.action.clone()) {
+            untracked(|| act(area, action));
         }
     });
+    let drawn = computed(move || shown.with(|Shown(s)| s.drawn_here));
+    let said = computed(move || shown.with(|Shown(s)| s.chrome.clone()));
+    let thumb = computed(move || shown.with(|Shown(s)| s.grounds.thumb.clone()));
     let framed = move || shown.with(|Shown(s)| s.band.is_some());
     let empty = computed(move || shown.with(|Shown(s)| s.empty));
     let top_bar_height = move || px(shown.with(|Shown(s)| s.top_bar_height));
@@ -284,6 +358,7 @@ pub fn DeskShell() -> impl IntoElement {
         .flex_col()
         .font_family(move || SharedString::from(shown.with(|Shown(s)| s.font.clone())))
         .bg(move || theme().background)
+        .app_class(move || class_of(shown.with(|Shown(s)| s.grounds.page.clone())))
         .border(move || {
             let width = shown.with(|Shown(s)| if s.band.is_some() { s.frame_width } else { 0.0 });
             AbsoluteLength::from(px(width))
@@ -298,19 +373,26 @@ pub fn DeskShell() -> impl IntoElement {
         .child(dynamic(move || {
             shown.with(|Shown(s)| s.band.clone()).map(band)
         }))
-        .child(
-            native(TOP_BAR)
-                .test_id("top-bar")
-                .w_full()
-                .h(top_bar_height)
-                .flex_none(),
-        )
-        .child(layout_bar(shown))
-        .child(view().flex_1().min_h_0().child(dynamic(move || {
-            if empty.get() {
-                native(PICKER).test_id("picker").size_full().into_element()
+        .child(dynamic(move || {
+            if drawn.get() {
+                chrome::top_bar(said).into_element()
             } else {
-                dock(docked, area, shown, screens).into_element()
+                native(TOP_BAR)
+                    .test_id("top-bar")
+                    .w_full()
+                    .h(top_bar_height)
+                    .flex_none()
+                    .into_element()
+            }
+        }))
+        .child(layout_bar(shown, drawn, said))
+        .child(view().flex_1().min_h_0().child(dynamic(move || {
+            if !empty.get() {
+                dock(docked, area, shown, screens, drawn, said).into_element()
+            } else if drawn.get() {
+                chrome::picker(said, thumb).into_element()
+            } else {
+                native(PICKER).test_id("picker").size_full().into_element()
             }
         })))
 }
@@ -330,9 +412,10 @@ fn band(words: String) -> AnyElement {
         .into_element()
 }
 
-/// The layout bar: a tab per saved layout, the **+**, and the host's
-/// Layouts and Widgets menus at its end.
-fn layout_bar(shown: Signal<Shown>) -> impl IntoElement {
+/// The layout bar: a tab per saved layout, the **+**, and the Layouts and
+/// Widgets menus at its end. Where the window is too narrow for every tab,
+/// the tabs scroll sideways and the menus keep their place.
+fn layout_bar(shown: Signal<Shown>, drawn: Memo<bool>, said: Memo<Chrome>) -> impl IntoElement {
     let tabs = dynamic(move || {
         let (names, active) = shown.with(|Shown(s)| (s.layouts.clone(), s.active));
         names
@@ -343,95 +426,198 @@ fn layout_bar(shown: Signal<Shown>) -> impl IntoElement {
     });
     let can_add = move || shown.with(|Shown(s)| s.can_add);
     let add_label = move || SharedString::from(shown.with(|Shown(s)| s.add_label.clone()));
+    let menus = dynamic(move || {
+        if drawn.get() {
+            chrome::layout_menus(said).into_element()
+        } else {
+            native(LAYOUT_MENUS)
+                .test_id("layout-menus")
+                .flex_none()
+                .into_element()
+        }
+    });
     view()
         .test_id("layout-bar")
         .flex_none()
         .flex_row()
         .items_center()
-        .px_2()
+        .px(px(size::DOCK_INSET))
         .py_1()
         .gap_1()
-        .border_b_1()
-        .border_color(move || theme().border)
-        .child(tabs)
+        .child(
+            scroll()
+                .horizontal()
+                .scrollbar(false)
+                .flex_shrink(1.0)
+                .min_w(px(0.0))
+                .child(view().flex_row().items_center().gap_1().child(tabs)),
+        )
         .child(
             button()
                 .test_id("add-layout")
                 .disabled(move || !can_add())
                 .accessibility_label(move || Some(add_label()))
-                .rounded_md()
-                .px_2()
-                .py_0p5()
-                .active(|s| s.bg(move || theme().accent))
-                .on_press(|| host_post(ADD_LAYOUT_POST, json!({})))
-                .child(text("+").text_sm().text_color(move || theme().foreground)),
+                .flex_none()
+                .rounded_sm()
+                .px_2p5()
+                .py_1()
+                .bg(move || look_token(LOOK_TOKENS.add))
+                .hover(|s| s.bg(move || look_token(LOOK_TOKENS.add_hover)))
+                .active(|s| s.bg(move || look_token(LOOK_TOKENS.add_hover)))
+                .on_press(|| tell(ADD_LAYOUT_POST, json!({})))
+                .child(text("+").text_xs().text_color(move || theme().foreground)),
         )
         .child(view().flex_1())
-        .child(native(LAYOUT_MENUS).test_id("layout-menus").flex_none())
+        .child(menus)
 }
 
-/// One layout's tab in the layout bar.
+/// One layout's tab in the layout bar: a quiet ground, and on the layout in
+/// use its own ground with a soft glow around it.
 fn layout_tab(index: usize, name: String, active: bool) -> AnyElement {
     button()
         .test_id(&format!("layout-{index}"))
         .selected(active)
-        .rounded_md()
-        .px_2()
-        .py_0p5()
-        .when(active, |b| b.bg(move || theme().primary))
-        .active(|s| s.bg(move || theme().accent))
+        .flex_none()
+        .rounded_sm()
+        .px_2p5()
+        .py_1()
+        .bg(move || {
+            look_token(if active {
+                LOOK_TOKENS.tab_active
+            } else {
+                LOOK_TOKENS.tab
+            })
+        })
+        .when(active, |b| {
+            b.app_class(format!(
+                "shadow-[0_0_8px_0_var(--{})]",
+                LOOK_TOKENS.tab_glow
+            ))
+        })
+        .when(!active, |b| {
+            b.hover(|s| s.bg(move || look_token(LOOK_TOKENS.tab_hover)))
+        })
         .on_press(move || {
             if let Ok(data) = serde_json::to_value(Switch { index }) {
-                host_post(SWITCH_POST, data);
+                tell(SWITCH_POST, data);
             }
         })
-        .child(text(name).text_sm().text_color(move || {
-            if active {
-                theme().primary_foreground
-            } else {
-                theme().foreground
-            }
-        }))
+        .child(
+            text(name)
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || {
+                    if active {
+                        theme().foreground
+                    } else {
+                        theme().muted_foreground
+                    }
+                }),
+        )
         .into_element()
 }
 
+/// How a pane stands in the dock: a hairline of padding, round corners and
+/// half the gap between two panes on every side.
+const PANE_CLASS: &str = "m-0.5 p-px rounded-md overflow-hidden";
+
+/// Below this width NSH's dock shows one pane at a time.
+const COMPACT_WIDTH: f32 = 600.0;
+
+/// The widgets that share their pane with another one. Only there does the
+/// tab in front need a ground of its own to stand out.
+fn sharing(layout: Option<&DockAreaLayout>) -> HashSet<String> {
+    fn walk(state: &PanelState, found: &mut HashSet<String>) {
+        let leaves: Vec<String> = state
+            .children
+            .iter()
+            .filter_map(|child| child.panel_id().map(|id| id.to_string()))
+            .collect();
+        if leaves.len() > 1 {
+            found.extend(leaves);
+        }
+        for child in &state.children {
+            walk(child, found);
+        }
+    }
+    let mut found = HashSet::new();
+    if let Some(layout) = layout {
+        walk(&layout.to_state(&PanelKeys).center, &mut found);
+    }
+    found
+}
+
 /// The dock: the host's widgets in the layout it sent, rearranged by the
-/// user, every change reported.
+/// user, every change reported. Each group of tabs is a pane with round
+/// corners, a little apart from its neighbours. In a window too narrow for
+/// panes side by side, NSH shows one pane at a time and lists every widget in
+/// one strip, and the layout itself stays as it was.
 fn dock(
     docked: Signal<Docked>,
     area: ComponentRef<DockArea>,
     shown: Signal<Shown>,
     screens: Signal<Screens>,
+    drawn: Memo<bool>,
+    said: Memo<Chrome>,
 ) -> impl IntoElement {
     let close_label = move || SharedString::from(shown.with(|Shown(s)| s.close_label.clone()));
-    dock_area()
+    let pane = move || {
+        let ground = shown.with(|Shown(s)| s.grounds.pane.clone());
+        class_of(format!("{PANE_CLASS} {ground}"))
+    };
+    let divider = move || class_of(shown.with(|Shown(s)| s.grounds.divider.clone()));
+    let shared = computed(move || docked.with(|d| sharing(d.layout.as_ref())));
+    // One strip for every widget: then every tab stands beside others.
+    let narrow = signal(false);
+    let area_view = dock_area()
         .layout(move || docked.with(|d| d.layout.clone()).unwrap_or_default())
-        .compact(false)
-        .tab_bar_class("flex-row items-stretch h-8 border-b border-border")
-        .handle_class("bg-border")
+        .group_class(pane)
+        .tab_bar_class("flex-row items-center h-8 p-1 gap-0.5")
         .content_class("flex-1")
+        .handle_class("bg-transparent")
+        .handle_thumb_class(
+            "h-10 w-1 rounded-full bg-look-grip opacity-0 group-hover:opacity-100 group-active:opacity-100",
+        )
+        .drawer_class("bg-look-menu border border-look-menu-line rounded-lg")
+        .sheet_class("bg-look-menu border border-look-menu-line rounded-lg")
+        .backdrop_class("bg-look-overlay")
         .render_tab(move |tab: &DockTab| {
             let key = tab.panel.to_string();
             let (active, closable) = (tab.active, tab.closable);
             let close = tab.panel.clone();
+            let title = {
+                let key = key.clone();
+                dynamic(move || {
+                    if drawn.get() {
+                        chrome::tab_title(said, key.clone(), active)
+                    } else {
+                        native(TAB_TITLE)
+                            .prop("key", json!(key.clone()))
+                            .into_element()
+                    }
+                })
+            };
+            let filled = {
+                let key = key.clone();
+                move || active && (narrow.get() || shared.with(|keys| keys.contains(&key)))
+            };
             view()
                 .test_id(&format!("tab-{key}"))
+                .flex_none()
                 .flex_row()
                 .items_center()
                 .h_full()
-                .pl_3()
-                .pr_1()
+                .px_2()
                 .gap_1()
-                .border_r_1()
-                .border_color(move || theme().border)
+                .rounded_sm()
                 .bg(move || {
-                    if active {
-                        theme().background
+                    if filled() {
+                        look_token(LOOK_TOKENS.pane_tab)
                     } else {
-                        theme().muted
+                        AdaptiveColor::TRANSPARENT
                     }
                 })
-                .child(native(TAB_TITLE).prop("key", json!(key.clone())))
+                .child(title)
                 .when(closable, |v| {
                     v.child(
                         button()
@@ -439,7 +625,8 @@ fn dock(
                             .accessibility_label(move || Some(close_label()))
                             .rounded_sm()
                             .px_1()
-                            .active(|s| s.bg(move || theme().accent))
+                            .hover(|s| s.bg(move || look_token(LOOK_TOKENS.add_hover)))
+                            .active(|s| s.bg(move || look_token(LOOK_TOKENS.add_hover)))
                             .on_press(move || {
                                 if let Some(api) = area.api::<DockAreaApi>() {
                                     api.close_panel(close.clone());
@@ -447,19 +634,33 @@ fn dock(
                             })
                             .child(
                                 text("×")
-                                    .text_sm()
+                                    .text_xs()
                                     .text_color(move || theme().muted_foreground),
                             ),
                     )
                 })
         })
-        .render_toolbar(|tab: &DockTab| {
-            native(PANEL_MENU)
-                .test_id(&format!("menu-{}", tab.panel))
-                .prop("key", json!(tab.panel.to_string()))
+        .render_toolbar(move |tab: &DockTab| {
+            let key = tab.panel.to_string();
+            view()
+                .flex_1()
+                .flex_row()
+                .items_center()
+                .justify_end()
+                .child(dynamic(move || {
+                    if drawn.get() {
+                        chrome::panel_menu(said, key.clone())
+                    } else {
+                        native(PANEL_MENU)
+                            .test_id(&format!("menu-{key}"))
+                            .prop("key", json!(key.clone()))
+                            .into_element()
+                    }
+                }))
         })
         .render_panel(move |panel: &DockPanel| {
             let key = panel.id.to_string();
+            let panel_id = format!("panel-{key}");
             // A widget the host sends as a screen is drawn here; any other
             // is the host's own, placed by its key.
             let mine = {
@@ -467,25 +668,36 @@ fn dock(
                 computed(move || screens.with(|Screens(map)| map.get(&key).cloned()))
             };
             let is_screen = computed(move || mine.with(Option::is_some));
+            let content = dynamic(move || {
+                if is_screen.get() {
+                    // Padded at the top as a tab group pads the host's
+                    // widgets.
+                    view()
+                        .size_full()
+                        .pt_2()
+                        .child(tracking::draw(key.clone(), mine))
+                        .into_element()
+                } else if drawn.get() {
+                    chrome::nothing(said)
+                } else {
+                    native(PANEL)
+                        .prop("key", json!(key.clone()))
+                        .size_full()
+                        .into_element()
+                }
+            });
             view()
-                .test_id(&format!("panel-{key}"))
+                .test_id(&panel_id)
                 .size_full()
-                .child(dynamic(move || {
-                    if is_screen.get() {
-                        // Padded at the top as a tab group pads the host's
-                        // widgets.
-                        view()
-                            .size_full()
-                            .pt_2()
-                            .child(tracking::draw(key.clone(), mine))
-                            .into_element()
-                    } else {
-                        native(PANEL)
-                            .prop("key", json!(key.clone()))
-                            .size_full()
-                            .into_element()
-                    }
-                }))
+                .flex_col()
+                .child(view().flex_none().w_full().h(px(1.0)).app_class(divider))
+                .child(
+                    view()
+                        .flex_1()
+                        .min_h_0()
+                        .relative()
+                        .child(view().absolute().inset_0().child(content)),
+                )
         })
         .render_drop_indicator(|_: &DockDropIndicator| {
             view()
@@ -505,18 +717,29 @@ fn dock(
                 state: next.to_state(&PanelKeys),
             };
             if let Ok(data) = serde_json::to_value(changed) {
-                host_post(LAYOUT_POST, data);
+                tell(LAYOUT_POST, data);
             }
         })
         .on_panel_remove(move |panel: &PanelId| {
             if let Ok(data) = serde_json::to_value(Removed {
                 panel: panel.to_string(),
             }) {
-                host_post(REMOVED_POST, data);
+                tell(REMOVED_POST, data);
             }
         })
         .component_ref(&area)
+        .size_full();
+    view()
         .size_full()
+        .p_1()
+        .pt_0()
+        .on_layout(move |frame: &Bounds<Points>| {
+            let now = frame.size.width < px(COMPACT_WIDTH);
+            if narrow.get_untracked() != now {
+                narrow.set(now);
+            }
+        })
+        .child(area_view)
 }
 
 #[cfg(test)]
