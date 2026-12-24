@@ -13,8 +13,8 @@ use serde_json::Value;
 
 use crate::http::{Request, Response};
 use crate::live::{
-    Check, OrderBody, decision_refusal, live_path_locked, live_target, quantity_refusal,
-    rule_refusal, safety_refusal, state_unavailable,
+    Check, OrderBody, decision_refusal, is_reduction, live_path_locked, live_target,
+    quantity_refusal, rule_refusal, safety_refusal, state_unavailable,
 };
 use crate::session::{Mode, Session, live_session, order_mode, session};
 use crate::{Body, Held, Services, State, bracket, gtt};
@@ -203,7 +203,9 @@ pub fn live_place(
 
 /// The admission one Live leg runs. `None` when it passed every check. The
 /// state is let go while the model is asked, and the account is read again
-/// after, so the layers check it as it is then.
+/// after, so the layers check it as it is then. An order that can only
+/// reduce an open position is never put to the model, so a model that is
+/// down or says no never stops an exit.
 pub fn admit_live(
     state: &mut Held<'_>,
     services: &Services,
@@ -219,16 +221,20 @@ pub fn admit_live(
     if let Some(refused) = quantity_refusal(order) {
         return Some(refused);
     }
-    if services.live.safety_inputs(selector, order).is_none() {
+    let mut inputs = services.live.safety_inputs(selector, order);
+    let Some(read) = &inputs else {
         return Some(state_unavailable());
+    };
+    if !is_reduction(order, &read.positions) {
+        let proposal = order.proposal(Mode::Live, "operator");
+        if let Some(refused) =
+            state.unlocked(|| decision_refusal(services.decision.as_ref(), &proposal))
+        {
+            return Some(refused);
+        }
+        inputs = services.live.safety_inputs(selector, order);
     }
-    let proposal = order.proposal(Mode::Live, "operator");
-    if let Some(refused) =
-        state.unlocked(|| decision_refusal(services.decision.as_ref(), &proposal))
-    {
-        return Some(refused);
-    }
-    let Some(inputs) = services.live.safety_inputs(selector, order) else {
+    let Some(inputs) = inputs else {
         return Some(state_unavailable());
     };
     let now = services.clock.now();

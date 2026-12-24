@@ -25,6 +25,7 @@ use flinttrade_core::orders::rules::{OrderFacts, blocking, evaluate, rules_broke
 use flinttrade_core::safety::daily::{Effect, StoredState};
 use flinttrade_core::safety::kill::KillSwitch;
 use flinttrade_core::safety::overtrading::{OvertradingGuards, OvertradingRefusal};
+use flinttrade_core::safety::position::is_strict_reduction;
 use flinttrade_core::safety::{
     self, MarketContext, OrderCheckInputs, OrderFields, PositionFields, SafetyConfig,
 };
@@ -580,6 +581,44 @@ pub enum Check {
     Layers,
 }
 
+fn order_fields<'a>(order: &'a OrderBody, quantity: &'a str, price: &'a str) -> OrderFields<'a> {
+    OrderFields {
+        exchange: &order.exchange,
+        symbol: &order.symbol,
+        action: order.side.code(),
+        product: order.product.code(),
+        price_type: order.order_type.code(),
+        quantity,
+        price,
+        quantity1: None,
+        validity: order.validity.as_deref(),
+    }
+}
+
+fn position_fields(positions: &[LivePosition]) -> Vec<PositionFields<'_>> {
+    positions
+        .iter()
+        .map(|p| PositionFields {
+            symbol: &p.symbol,
+            exchange: &p.exchange,
+            product: &p.product,
+            quantity: &p.quantity,
+        })
+        .collect()
+}
+
+/// Whether `order` can only bring one of the account's open positions
+/// nearer to zero, as the layers and the overtrading guard decide it.
+#[must_use]
+pub fn is_reduction(order: &OrderBody, positions: &[LivePosition]) -> bool {
+    let quantity = order.quantity.to_string();
+    let price = order.price.to_string();
+    is_strict_reduction(
+        Some(&order_fields(order, &quantity, &price)),
+        &position_fields(positions),
+    )
+}
+
 /// Runs the five layers (and the guard, for an entry) on `order` against
 /// `inputs`. Answers the HTTP 403 for the first refusal, or `None`; stores
 /// L4's effect through `store` whatever the answer.
@@ -597,27 +636,8 @@ pub fn safety_refusal(
 ) -> Option<Response> {
     let quantity = order.quantity.to_string();
     let price = order.price.to_string();
-    let fields = OrderFields {
-        exchange: &order.exchange,
-        symbol: &order.symbol,
-        action: order.side.code(),
-        product: order.product.code(),
-        price_type: order.order_type.code(),
-        quantity: &quantity,
-        price: &price,
-        quantity1: None,
-        validity: order.validity.as_deref(),
-    };
-    let positions: Vec<PositionFields<'_>> = inputs
-        .positions
-        .iter()
-        .map(|p| PositionFields {
-            symbol: &p.symbol,
-            exchange: &p.exchange,
-            product: &p.product,
-            quantity: &p.quantity,
-        })
-        .collect();
+    let fields = order_fields(order, &quantity, &price);
+    let positions = position_fields(&inputs.positions);
     let check_inputs = OrderCheckInputs {
         selector,
         ltp: inputs.ltp.or(order.last_price),

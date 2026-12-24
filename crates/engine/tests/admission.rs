@@ -92,25 +92,76 @@ fn a_live_place_needs_the_pin_unlock_and_a_named_account() {
 
 #[test]
 fn a_live_entry_runs_the_overtrading_guard_after_the_five_layers() {
-    let (engine, _world) = engine();
+    let (engine, world) = engine();
     let live = live_token();
-    assert_eq!(
-        engine
-            .handle(&post(PLACE, Some(&live), &limit_buy(1)))
-            .code(),
-        "live_path_locked"
-    );
-    // The entry counted at once: the next one inside the cooldown is refused.
-    let second = engine.handle(&post(PLACE, Some(&live), &limit_buy(1)));
-    assert_eq!(second.status, StatusCode::FORBIDDEN);
-    assert_eq!(second.code(), "overtrading_cooldown");
+    let place = |body: &serde_json::Value| {
+        world.with(|w| w.monotonic += flinttrade_core::Decimal::ONE);
+        engine.handle(&post(PLACE, Some(&live), body))
+    };
+    // No wait between entries on one symbol and no daily count of them.
+    for _ in 0..12 {
+        assert_eq!(place(&limit_buy(1)).code(), "live_path_locked");
+    }
+    // Three losses in a row pause new entries, and never an exit.
+    engine.with_state(|state| {
+        for _ in 0..3 {
+            state
+                .live_guards
+                .record_trade_result("upstox:A1", d("-1"), open_market());
+        }
+    });
+    let paused = place(&limit_buy(1));
+    assert_eq!(paused.status, StatusCode::FORBIDDEN);
+    assert_eq!(paused.code(), "overtrading_paused");
     assert!(
-        second
-            .message()
-            .starts_with("Order blocked by safety system [OVERTRADE]: RELIANCE: cooldown active"),
+        paused.message().starts_with(
+            "Order blocked by safety system [OVERTRADE]: Trading paused after 3 consecutive losses"
+        ),
         "{}",
-        second.message()
+        paused.message()
     );
+    world.with(|w| w.positions = vec![position("RELIANCE", "1")]);
+    let mut exit = limit_buy(1);
+    exit["action"] = json!("SELL");
+    assert_eq!(place(&exit).code(), "live_path_locked");
+}
+
+#[test]
+fn a_live_exit_is_never_put_to_the_decision_model() {
+    let (engine, world) = engine();
+    world.with(|w| {
+        w.positions = vec![position("RELIANCE", "5")];
+        w.decision = Some(Verdict {
+            allow: false,
+            reason: flinttrade_engine::live::DECISION_MODEL_DOWN.to_owned(),
+            max_quantity: None,
+            applied_quantity: 0,
+        });
+    });
+    let sell = |quantity: i64| {
+        let mut body = limit_buy(quantity);
+        body["action"] = json!("SELL");
+        engine.handle(&post(PLACE, Some(&live_token()), &body))
+    };
+    assert_eq!(sell(5).code(), "live_path_locked");
+    assert!(world.with(|w| w.proposals.is_empty()));
+    // More than is held would open a short: that is an entry.
+    assert_eq!(sell(6).code(), "decision_model_denied");
+}
+
+#[test]
+fn no_quantity_cap_of_the_engines_own_stops_an_order() {
+    let (engine, _world) = engine();
+    // One lot of a low-priced share can be larger than any flat cap.
+    let answer = engine.handle(&post(PLACE, Some(&live_token()), &limit_buy(75_000)));
+    assert_eq!(answer.code(), "live_path_locked", "{:?}", answer.body);
+    // The exchange's freeze quantity still does: NIFTY's is 1,800.
+    let mut nifty = limit_buy(1_820);
+    nifty["symbol"] = json!("NIFTY29DEC2624500CE");
+    nifty["exchange"] = json!("NFO");
+    nifty["lot_size"] = json!(65);
+    let frozen = engine.handle(&post(PLACE, Some(&live_token()), &nifty));
+    assert_eq!(frozen.status, StatusCode::BAD_REQUEST, "{:?}", frozen.body);
 }
 
 #[test]

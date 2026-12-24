@@ -283,18 +283,30 @@ fn the_decision_model_admits_practice_entries_and_exits_skip_it() {
 }
 
 #[test]
-fn a_practice_entry_inside_the_cooldown_is_refused_by_the_books_guard() {
+fn practice_entries_have_no_cooldown_and_three_losses_pause_them() {
     let (engine, world) = engine();
     engine.on_tick("NSE", "RELIANCE", d("2500"), open_market());
-    let _ = engine.handle(&post(PLACE, Some(&practice_token()), &market("BUY", 1)));
-    world.with(|w| w.monotonic += Decimal::ONE);
-    let second = engine.handle(&post(PLACE, Some(&practice_token()), &market("BUY", 1)));
-    assert_eq!(second.status, StatusCode::FORBIDDEN);
-    assert_eq!(second.code(), "overtrading_cooldown");
-    assert_eq!(
-        second.message(),
-        "Order blocked by safety system [OVERTRADE]: RELIANCE: cooldown active \u{2014} next order allowed in 60s"
-    );
+    let place = |action: &str| {
+        world.with(|w| w.monotonic += Decimal::ONE);
+        engine.handle(&post(PLACE, Some(&practice_token()), &market(action, 1)))
+    };
+    for _ in 0..12 {
+        let answer = place("BUY");
+        assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+    }
+    engine.with_state(|state| {
+        for _ in 0..3 {
+            state
+                .practice
+                .book
+                .overtrading
+                .record_trade_result(d("-1"), open_market());
+        }
+    });
+    let paused = place("BUY");
+    assert_eq!(paused.status, StatusCode::FORBIDDEN);
+    assert_eq!(paused.code(), "overtrading_paused");
+    assert_eq!(place("SELL").status, StatusCode::OK, "an exit still works");
 }
 
 #[test]

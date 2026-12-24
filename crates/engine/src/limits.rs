@@ -18,6 +18,9 @@
 //! never mint a fresh budget. Where the engine let a request through when no
 //! limiter was configured, a limiter here always exists.
 
+use flinttrade_core::safety::SafetyConfig;
+use flinttrade_core::safety::order::TRADEABLE_EXCHANGES;
+use flinttrade_core::safety::overtrading::OvertradingConfig;
 use std::collections::BTreeMap;
 
 use flinttrade_core::Decimal;
@@ -25,6 +28,33 @@ use http::StatusCode;
 use serde_json::json;
 
 use crate::http::Response;
+
+/// The safety layers' limits: core's defaults, with no quantity cap of the
+/// engine's own on any exchange. An order's size is held by the exchange's
+/// freeze quantity and whole lots, which the quantity admission checks
+/// before the layers.
+#[must_use]
+pub fn safety_config() -> SafetyConfig {
+    SafetyConfig {
+        qty_limits: TRADEABLE_EXCHANGES
+            .iter()
+            .map(|&exchange| (exchange.to_owned(), i64::MAX))
+            .collect(),
+        ..SafetyConfig::default()
+    }
+}
+
+/// The overtrading guard's rules: the pause after losing trades in a row,
+/// with no wait between a symbol's entries and no daily count of them. How
+/// often orders go is held by the 10 orders a second.
+#[must_use]
+pub fn entry_guard() -> OvertradingConfig {
+    OvertradingConfig {
+        cooldown_seconds: 0,
+        daily_trade_limit_per_symbol: 0,
+        ..OvertradingConfig::default()
+    }
+}
 
 /// A route's budget: tokens a second per user and for the process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

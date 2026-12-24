@@ -26,8 +26,8 @@ Checked on 22 Dec 2026 against `main` at `14b75ee`, with #648, the Phase 9 safet
 
 | Status | Rules |
 |---|---|
-| matches | 68 |
-| deliberate difference | 20 |
+| matches | 66 |
+| deliberate difference | 22 |
 | missing | 14 |
 | **Total** | **102** |
 
@@ -91,7 +91,7 @@ wired into anything yet:
 
 | # | Rule | Rust | Test | Status |
 |---|---|---|---|---|
-| 8 | Every submit route (place, routed place, exit-all, a one-leg bracket) goes through admission when it is placed. | `engine::orders` (added): place, routed place, a bracket and exit-all each run admission (order rules, quantity, account reads, the decision model, the five layers and the overtrading guard; exit-all its confirmation, Layer 5 and a readable position book) and then stop at the Live lock (`live_path_locked`): the crate has no broker write. Stricter: the decision model is asked on every Live place, an exit included. | `every_submit_route_goes_through_admission_and_live_stays_locked`, `a_live_entry_runs_the_overtrading_guard_after_the_five_layers`, `a_live_order_the_layers_refuse_is_403_with_its_layer` (`engine/tests/admission.rs`) | deliberate difference (`engine-routes-stricter`) |
+| 8 | Every submit route (place, routed place, exit-all, a one-leg bracket) goes through admission when it is placed. | `engine::orders` (added): place, routed place, a bracket and exit-all each run admission (order rules, quantity, account reads, the decision model, the five layers and the overtrading guard; exit-all its confirmation, Layer 5 and a readable position book) and then stop at the Live lock (`live_path_locked`): the crate has no broker write. The decision model is not asked about an order that can only reduce an open position. | `every_submit_route_goes_through_admission_and_live_stays_locked`, `a_live_entry_runs_the_overtrading_guard_after_the_five_layers`, `a_live_exit_is_never_put_to_the_decision_model`, `a_live_order_the_layers_refuse_is_403_with_its_layer` (`engine/tests/admission.rs`) | deliberate difference (`engine-routes-stricter`) |
 | 9 | The mode guard runs first; an `X-FlintTrade-Mode` header that disagrees with the claim is 403. | `engine::session::header_mismatch` (added), checked before the claim on every order route, and also on the routed writes, exit-all, the kill switch and the bracket guard. | `a_mode_header_that_disagrees_with_the_signed_claim_is_403` (`engine/tests/modes.rs`) | matches |
 | 10 | The decision model admits or refuses before SafetySystem (Live) or the sandbox (Practice). | `engine::live::decision_refusal` (added) runs before `safety_refusal` on Live and before the Practice book; the model itself is a trait (`DecisionModel`) whose default is down. | `every_submit_route_goes_through_admission_and_live_stays_locked`, `the_decision_model_admits_practice_entries_and_exits_skip_it` (`engine/tests`) | matches |
 | 11 | An allowed Live place runs `check_order` L5, L4, L1, L2, L3, then the overtrading guard for a new entry that is not a strict reduction. | `core::safety::check_order`, `core::safety::check_entry` (added) | `check_order_vectors` (`safety_vectors.rs`), `layers_run_l5_l4_l1_l2_l3_and_stop_at_the_first_refusal`, `overtrading_runs_after_the_five_layers_on_new_entries_only` | matches |
@@ -152,7 +152,7 @@ wired into anything yet:
 | 51 | L4 latches until a manual reset; a day's P&L that cannot be read refuses. | `daily::check`, `daily::reset` | `l4_latches_hold_until_a_manual_reset`, `l4_refuses_when_the_days_pnl_cannot_be_read` | matches |
 | 52 | L1: a tradeable exchange (no index segment) and the market open for it. | `core::safety::order::check`, `session::admit_session` | `order_vectors`, `l1_refuses_an_index_segment_and_a_closed_market` | matches |
 | 53 | L1: market and stop-market orders refused while entry is limit only. | `order::check` (`limit_orders_only`) | `order_vectors` | matches |
-| 54 | L1: a symbol and a positive quantity within the exchange cap (NSE and BSE 50,000; NFO and BFO 5,000; CDS and BCD 10,000; NCDEX and NCO 5,000; MCX 1,000). | `order::check`, `safety::DEFAULT_QTY_LIMITS` | `order_vectors`, `defaults_match_the_engine`, `l1_exchange_quantity_caps_are_the_documented_ones` | matches |
+| 54 | L1: a symbol and a positive quantity within the exchange cap (NSE and BSE 50,000; NFO and BFO 5,000; CDS and BCD 10,000; NCDEX and NCO 5,000; MCX 1,000). | `order::check`, `safety::DEFAULT_QTY_LIMITS`; the engine runs it with no cap of its own (`engine::limits::safety_config`), so the freeze quantity and whole lots hold the size | `order_vectors`, `defaults_match_the_engine`, `l1_exchange_quantity_caps_are_the_documented_ones`, `no_quantity_cap_of_the_engines_own_stops_an_order` (`engine/tests/admission.rs`) | deliberate difference (`engine-no-flat-limits`) |
 | 55 | L1: the same cap on a second leg. | `order::check` | `order_vectors`, `l1_holds_a_second_leg_to_the_same_cap` | matches |
 | 56 | L1: validity is `DAY`, `IOC`, `GTC`, `GTD` or `EOS`. | `order::ALLOWED_VALIDITIES` | `order_vectors`, `l1_takes_only_day_ioc_gtc_gtd_and_eos` | matches |
 | 57 | L1: a LIMIT or SL price within 5 % of the last price. | `order::check` | `order_vectors`, `l1_holds_a_limit_price_within_5_percent_of_the_last_price` | deliberate difference (`safety-exact-ratio`: a price exactly at the edge passes) |
@@ -167,7 +167,7 @@ wired into anything yet:
 
 | # | Rule | Rust | Test | Status |
 |---|---|---|---|---|
-| 64 | Defaults: 3 losses pause for 300 seconds, a 60-second cooldown, 10 entries per symbol per IST date (0 is no limit), a hold warning after 6 hours that never refuses. | `core::safety::overtrading::OvertradingConfig` | `overtrading` (`safety_guards_vectors.rs`), `overtrading_defaults_are_the_documented_ones`, `overtrading_hold_warning_never_refuses` | matches |
+| 64 | Defaults: 3 losses pause for 300 seconds, a 60-second cooldown, 10 entries per symbol per IST date (0 is no limit), a hold warning after 6 hours that never refuses. | `core::safety::overtrading::OvertradingConfig`; the engine keeps the pause after losses and sets no cooldown and no daily count (`engine::limits::entry_guard`) | `overtrading` (`safety_guards_vectors.rs`), `overtrading_defaults_are_the_documented_ones`, `overtrading_hold_warning_never_refuses`, `practice_entries_have_no_cooldown_and_three_losses_pause_them` (`engine/tests/practice.rs`) | deliberate difference (`engine-no-flat-limits`) |
 | 65 | The pause is checked first, then the cooldown, then the daily count; a trade that does not lose ends the streak but not a running pause; the count starts again each IST date. | `OvertradingGuard::can_trade`, `record_trade_result` | `overtrading`, `overtrading_checks_the_pause_then_the_cooldown_then_the_daily_count`, `overtrading_counts_again_on_each_ist_date_and_zero_is_no_limit` | matches |
 | 66 | Live: the guard runs after L5, L4, L1, L2 and L3 pass; an order another layer refuses is not counted; an allowed entry starts its cooldown and counts at once. | `safety::check_entry`, `OvertradingGuard::admit` (both added) | `overtrading_runs_after_the_five_layers_on_new_entries_only` | matches |
 | 67 | One guard per account selector (`adapter:account`). | `core::safety::overtrading::OvertradingGuards`, `safety::check_account_entry` (added) | `overtrading_keeps_one_guard_per_account_selector` | deliberate difference (`overtrading-canonical-selector`: a selector that is not one canonical account has no guard and its entry is refused) |

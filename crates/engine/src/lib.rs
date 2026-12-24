@@ -75,13 +75,15 @@ use flinttrade_core::Decimal;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::practice::{IntradaySquareOff, PracticeBook, PracticeConfig, Refusal};
 use flinttrade_core::safety::SafetyConfig;
-use flinttrade_core::safety::overtrading::{OvertradingConfig, OvertradingGuards};
+use flinttrade_core::safety::overtrading::{OvertradingGuard, OvertradingGuards};
 use flinttrade_core::safety::rate::OrderRateLimiter;
 use time::Date;
 
 pub use crate::http::{InProcess, Request, Response};
 use crate::kill::{EmergencyRunner, KillAudit, KillServices, KillState, NoAudit, NoEmergency};
-use crate::limits::{BRACKETS, ORDER_ROUTES, RouteLimiter, SMART_ORDERS};
+use crate::limits::{
+    BRACKETS, ORDER_ROUTES, RouteLimiter, SMART_ORDERS, entry_guard, safety_config,
+};
 use crate::live::{DecisionModel, DecisionModelDown, LiveAccounts, NoLiveAccounts};
 use crate::mode_switch::{NoModeSwitch, ScreenModeSwitch};
 use crate::practice::{PracticeDesk, Ticks};
@@ -270,13 +272,14 @@ impl Engine {
     ///
     /// The book's [`Refusal`] when `config` is refused.
     pub fn new(services: Services, config: PracticeConfig) -> Result<Self, Refusal> {
-        let book = PracticeBook::new(config)?;
+        let mut book = PracticeBook::new(config)?;
+        book.overtrading = OvertradingGuard::new(entry_guard());
         Ok(Self {
             services,
             state: Mutex::new(State {
                 kill: KillState::default(),
-                safety: SafetyConfig::default(),
-                live_guards: OvertradingGuards::new(OvertradingConfig::default()),
+                safety: safety_config(),
+                live_guards: OvertradingGuards::new(entry_guard()),
                 practice: PracticeDesk {
                     book,
                     rate: OrderRateLimiter::new(Vec::<(String, Option<Decimal>)>::new()),

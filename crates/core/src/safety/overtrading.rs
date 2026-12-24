@@ -26,7 +26,7 @@ use crate::safety::mtm::canonical_selector;
 /// The guard's thresholds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OvertradingConfig {
-    /// Seconds between orders for the same symbol.
+    /// Seconds between orders for the same symbol; zero or less is no wait.
     pub cooldown_seconds: i64,
     /// Losing trades in a row that pause every symbol.
     pub max_consecutive_losses: i64,
@@ -178,7 +178,9 @@ impl OvertradingGuard {
         let config = self.config;
         let state = self.symbols.entry(symbol.to_owned()).or_default();
         state.roll_day(at);
-        if let Some(last) = state.last_order_at {
+        if let Some(last) = state.last_order_at
+            && config.cooldown_seconds > 0
+        {
             let elapsed = at.as_offset() - last.as_offset();
             let cooldown = Duration::seconds(config.cooldown_seconds);
             if elapsed < cooldown {

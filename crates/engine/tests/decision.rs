@@ -180,14 +180,7 @@ fn each_denial_names_its_reason_and_places_nothing() {
 fn an_uncertain_answer_or_an_empty_note_lets_practice_through_whole() {
     let (engine, world, studio) = setup();
     studio.set(|f| f.against = Ok([0.55, 0.1, 0.1]));
-    for (minute, note) in [(30, NOTE), (35, ""), (40, "   ")] {
-        // Past the overtrading guard's cooldown on one symbol.
-        world.with(|w| {
-            w.now = Some(flinttrade_core::ist::IstDateTime::new(
-                time::macros::date!(2026 - 12 - 21),
-                time::macros::time!(10:00) + time::Duration::minutes(minute),
-            ));
-        });
+    for note in [NOTE, "", "   "] {
         let answer = place(&engine, &world, &practice_token(), &buy(5, note));
         assert_eq!(answer.status, StatusCode::OK, "{note:?} {:?}", answer.body);
     }
