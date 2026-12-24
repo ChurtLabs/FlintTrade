@@ -60,6 +60,8 @@ pub struct Proposal {
     pub mode: Mode,
     /// Who proposes it; fixed by the route, never by the body.
     pub source: &'static str,
+    /// The operator's note, the only free text the model reads.
+    pub note: String,
 }
 
 /// The decision model's typed verdict.
@@ -163,6 +165,9 @@ pub struct OrderBody {
     /// FlintTrade's id for the contract's live prices (`NFO:50110`), when
     /// the desk sent it; a resting Practice order watches its ticks by it.
     pub instrument: Option<String>,
+    /// Why the order is placed, for the decision model: `rationale`, else
+    /// `note`; empty when neither was sent.
+    pub note: String,
 }
 
 fn bad(message: &str) -> Response {
@@ -294,6 +299,13 @@ impl OrderBody {
                 .map(str::trim)
                 .filter(|text| !text.is_empty() && text.len() <= 64)
                 .map(str::to_owned),
+            note: ["rationale", "note"]
+                .iter()
+                .filter_map(|key| body.get(*key).and_then(Value::as_str))
+                .map(str::trim)
+                .find(|text| !text.is_empty())
+                .unwrap_or_default()
+                .to_owned(),
         })
     }
 
@@ -309,6 +321,7 @@ impl OrderBody {
             order_type: self.order_type,
             mode,
             source,
+            note: self.note.clone(),
         }
     }
 }

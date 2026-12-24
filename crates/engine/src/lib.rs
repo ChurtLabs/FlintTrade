@@ -27,6 +27,9 @@
 //!   GTT, broker-held varieties, both legs and a trailing stop are refused
 //!   (row 28).
 //! - [`kill`]: latch and reset Layer 5 (row 74).
+//! - [`decision`]: the decision model: what is asked about an order's note
+//!   and what each answer means (row 36). It is asked with the state let go
+//!   ([`Held::unlocked`]), so a slow model never holds up the kill switch.
 //! - [`limits`]: the per-user and per-process request budgets, smart orders
 //!   at 2 and 20 a second (row 101).
 //! - [`practice`]: the Practice book behind the routes. LIMIT and stop
@@ -49,6 +52,7 @@
 //! read from the JSON number's own text; a float never carries money.
 
 pub mod bracket;
+pub mod decision;
 pub mod gtt;
 pub mod http;
 pub mod jwt;
@@ -63,7 +67,8 @@ pub mod session;
 pub mod words;
 
 use std::collections::BTreeMap;
-use std::sync::{Mutex, PoisonError};
+use std::ops::{Deref, DerefMut};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use ::http::{Method, StatusCode};
 use flinttrade_core::Decimal;
@@ -210,6 +215,48 @@ pub struct State {
     pub bracket_limiter: RouteLimiter,
 }
 
+/// The state while a route works on it. A route that waits on something
+/// outside the engine lets the state go for that time.
+pub struct Held<'a> {
+    mutex: &'a Mutex<State>,
+    guard: Option<MutexGuard<'a, State>>,
+}
+
+impl<'a> Held<'a> {
+    /// Takes the state. A poisoned lock is taken as it stands: every change
+    /// is made whole before the lock is released.
+    fn take(mutex: &'a Mutex<State>) -> Self {
+        Self {
+            mutex,
+            guard: Some(mutex.lock().unwrap_or_else(PoisonError::into_inner)),
+        }
+    }
+
+    /// Runs `f` with the state let go, so the kill switch, exits and ticks
+    /// go on meanwhile. Another route may have changed the state by the time
+    /// it is taken again: check again what was read before.
+    pub fn unlocked<T>(&mut self, f: impl FnOnce() -> T) -> T {
+        self.guard = None;
+        let out = f();
+        *self = Self::take(self.mutex);
+        out
+    }
+}
+
+impl Deref for Held<'_> {
+    type Target = State;
+
+    fn deref(&self) -> &State {
+        self.guard.as_ref().expect("held outside `unlocked`")
+    }
+}
+
+impl DerefMut for Held<'_> {
+    fn deref_mut(&mut self) -> &mut State {
+        self.guard.as_mut().expect("held outside `unlocked`")
+    }
+}
+
 /// The engine's routes and their state.
 pub struct Engine {
     services: Services,
@@ -242,11 +289,9 @@ impl Engine {
         })
     }
 
-    /// Runs `f` on the state. A poisoned lock is taken as it stands: every
-    /// change is made whole before the lock is released.
+    /// Runs `f` on the state.
     pub fn with_state<T>(&self, f: impl FnOnce(&mut State) -> T) -> T {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        f(&mut state)
+        f(&mut Held::take(&self.state))
     }
 
     /// Whether this engine has a route for `path`.
@@ -324,7 +369,7 @@ impl Engine {
                 not_found()
             };
         }
-        self.with_state(|state| orders::route(state, services, request))
+        orders::route(&mut Held::take(&self.state), services, request)
     }
 
     /// Applies one live tick: keeps it as the contract's latest price and

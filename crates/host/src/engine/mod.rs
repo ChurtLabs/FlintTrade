@@ -29,9 +29,12 @@
 //!   ([`calendar`]);
 //! - ticks: the host's own price hubs ([`ticks`]), with a square-off check
 //!   every [`SQUARE_OFF_EVERY`];
-//! - the decision model, Live account reads and the screen mode switch keep
-//!   their refusing defaults: with no decision model bound, a new Practice
-//!   entry is refused ("Decision model is down") while an exit goes on.
+//! - the decision model: [`NoteModel`] on the Unsloth Studio the desk
+//!   connected ([`studio`]). Until the desk hands one over, and whenever it
+//!   is not ready, a new entry is refused ("Decision model is down") while
+//!   a Practice exit goes on;
+//! - Live account reads and the screen mode switch keep their refusing
+//!   defaults.
 //!
 //! The Rust Practice book lives in the host's memory: the desk's Practice
 //! reads still come from Flask's book, and a restart empties the Rust one.
@@ -40,6 +43,7 @@ pub mod audit;
 pub mod calendar;
 pub mod emergency;
 pub mod ledger;
+pub mod studio;
 pub mod ticks;
 
 use std::net::SocketAddr;
@@ -49,6 +53,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use flinttrade_core::practice::PracticeConfig;
+use flinttrade_engine::decision::NoteModel;
 use flinttrade_engine::jwt::{JwtVerifier, WorkspaceSecret};
 use flinttrade_engine::market::{LoadedMarket, SystemClock};
 use flinttrade_engine::mode_switch::{LIVE_PATH, MODE_PATH, screen_switch_refusal};
@@ -62,6 +67,7 @@ use self::audit::FileAudit;
 use self::calendar::HolidayLink;
 use self::emergency::FlaskEmergency;
 use self::ledger::WorkspaceLedger;
+use self::studio::StudioModel;
 use self::ticks::HubTicks;
 use crate::prices::PriceService;
 use crate::prices::hub::{Clock, SystemClock as HostClock};
@@ -80,6 +86,8 @@ pub const SQUARE_OFF_EVERY: Duration = Duration::from_secs(30);
 pub struct EngineRoutes {
     engine: Arc<Engine>,
     upstream: Upstream,
+    studio: Arc<StudioModel>,
+    verifier: Arc<JwtVerifier>,
 }
 
 impl std::fmt::Debug for EngineRoutes {
@@ -100,10 +108,22 @@ pub fn switched_on(value: Option<&str>) -> bool {
 }
 
 impl EngineRoutes {
-    /// Routes `engine`, handing the mode switch on to `upstream`.
+    /// Routes `engine`, handing the mode switch on to `upstream`, and the
+    /// decision model's connection in `studio` for sessions `verifier`
+    /// vouches for.
     #[must_use]
-    pub fn new(engine: Arc<Engine>, upstream: Upstream) -> Self {
-        Self { engine, upstream }
+    pub fn new(
+        engine: Arc<Engine>,
+        upstream: Upstream,
+        studio: Arc<StudioModel>,
+        verifier: JwtVerifier,
+    ) -> Self {
+        Self {
+            engine,
+            upstream,
+            studio,
+            verifier: Arc::new(verifier),
+        }
     }
 
     /// The engine.
@@ -115,7 +135,7 @@ impl EngineRoutes {
     /// Whether `method` on `path` is the engine's.
     #[must_use]
     pub fn serves(method: &Method, path: &str) -> bool {
-        Engine::routes(method, path)
+        Engine::routes(method, path) || studio::serves(method, path)
     }
 
     /// Answers one of the engine's routes for a client at `peer`.
@@ -147,9 +167,18 @@ impl EngineRoutes {
         let request =
             flinttrade_engine::Request::new(method, &path, parts.headers, body.to_vec(), &peer);
         let engine = Arc::clone(&self.engine);
-        // The routes block (the kill switch waits on the Python engine), so
-        // they run off the runtime's own threads.
-        match tokio::task::spawn_blocking(move || engine.handle(&request)).await {
+        let studio = Arc::clone(&self.studio);
+        let verifier = Arc::clone(&self.verifier);
+        // The routes block (the kill switch waits on the Python engine, an
+        // order on its decision), so they run off the runtime's own threads.
+        let run = move || {
+            if studio::serves(&request.method, &request.path) {
+                studio.answer(verifier.as_ref(), &request)
+            } else {
+                engine.handle(&request)
+            }
+        };
+        match tokio::task::spawn_blocking(run).await {
             Ok(response) => answer(response),
             Err(_) => proxy::json_error(StatusCode::INTERNAL_SERVER_ERROR, "Internal error"),
         }
@@ -194,12 +223,21 @@ pub struct Wiring {
     pub prices: Arc<PriceService>,
 }
 
-/// The engine's services on `wiring`, and the tick feed and market they
+fn verifier(root: &Path) -> JwtVerifier {
+    JwtVerifier::new(
+        Box::new(WorkspaceSecret::new(root)),
+        Box::new(WorkspaceLedger::new(root)),
+    )
+}
+
+/// The engine's services on `wiring`, with `studio` as the decision model,
+/// and the tick feed and market they
 /// share with the host's tasks.
 #[must_use]
 pub fn services(
     wiring: &Wiring,
     runtime: Handle,
+    studio: Arc<StudioModel>,
 ) -> (
     Services,
     Arc<HubTicks>,
@@ -210,10 +248,8 @@ pub fn services(
     let market = Arc::new(LoadedMarket::new());
     let (ticks, quotes) = HubTicks::new(Arc::clone(&wiring.prices));
     let mut services = Services::new(Box::new(SystemClock::new()));
-    services.verifier = Box::new(JwtVerifier::new(
-        Box::new(WorkspaceSecret::new(root)),
-        Box::new(WorkspaceLedger::new(root)),
-    ));
+    services.verifier = Box::new(verifier(root));
+    services.decision = Box::new(NoteModel::new(studio));
     services.market = Box::new(Arc::clone(&market));
     services.feed = Box::new(Arc::clone(&ticks));
     services.emergency = Box::new(FlaskEmergency::new(wiring.flask, runtime));
@@ -222,15 +258,19 @@ pub fn services(
 }
 
 /// Builds the engine on `wiring` and starts what keeps it fed: the holiday
-/// lists, the tick delivery and the square-off check. Call it on the
+/// lists, the tick delivery, the decision model's warm-up and the
+/// square-off check. Call it on the
 /// runtime that serves the host.
 ///
 /// # Errors
 ///
-/// When the Practice book cannot be made on the default configuration.
+/// When the Practice book cannot be made on the default configuration, or
+/// the decision model's secure connection cannot be set up.
 pub fn start(wiring: &Wiring, upstream: Upstream) -> anyhow::Result<EngineRoutes> {
     let runtime = Handle::current();
-    let (services, ticks, quotes, market) = services(wiring, runtime);
+    let studio = Arc::new(StudioModel::new(runtime.clone())?);
+    let (services, ticks, quotes, market) = services(wiring, runtime, Arc::clone(&studio));
+    tokio::spawn(Arc::clone(&studio).keep_ready());
     let engine = Arc::new(
         Engine::new(services, PracticeConfig::default())
             .map_err(|refusal| anyhow::anyhow!("the Practice book was refused: {refusal:?}"))?,
@@ -259,7 +299,12 @@ pub fn start(wiring: &Wiring, upstream: Upstream) -> anyhow::Result<EngineRoutes
             }
         });
     }
-    Ok(EngineRoutes::new(engine, upstream))
+    Ok(EngineRoutes::new(
+        engine,
+        upstream,
+        studio,
+        verifier(&wiring.workspace),
+    ))
 }
 
 #[cfg(test)]

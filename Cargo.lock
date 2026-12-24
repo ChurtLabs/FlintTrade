@@ -1021,6 +1021,7 @@ version = "0.0.0"
 dependencies = [
  "base64",
  "flinttrade-core",
+ "flinttrade-studio",
  "hmac",
  "http",
  "rust_decimal",
@@ -1083,6 +1084,7 @@ dependencies = [
  "flinttrade-feed",
  "flinttrade-remote",
  "flinttrade-store",
+ "flinttrade-studio",
  "flinttrade-view",
  "getrandom 0.4.4",
  "hmac",
@@ -1092,6 +1094,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "regex",
+ "reqwest",
  "rusqlite",
  "rustix",
  "serde",

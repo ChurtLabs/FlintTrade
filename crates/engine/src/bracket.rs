@@ -31,7 +31,7 @@ use crate::http::{Request, Response};
 use crate::live::{Check, OrderBody, live_path_locked, live_target, price_of};
 use crate::orders::{admit_live, rate_identity};
 use crate::session::{ModeClaim, header_mismatch, mode_claim, session};
-use crate::{Services, State};
+use crate::{Held, Services};
 
 /// The guard of the routes the Practice book cannot serve (brackets, named
 /// option strategies): Live with the PIN unlock only.
@@ -102,7 +102,7 @@ fn optional_price(body: &Map<String, Value>, key: &str) -> Result<Option<Decimal
 }
 
 /// `POST /api/v1/orders/bracket`.
-pub fn place(state: &mut State, services: &Services, request: &Request) -> Response {
+pub fn place(state: &mut Held<'_>, services: &Services, request: &Request) -> Response {
     if let Err(refused) = advanced_guard(services, request) {
         return refused;
     }
