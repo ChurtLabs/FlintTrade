@@ -27,8 +27,8 @@ Checked on 22 Dec 2026 against `main` at `14b75ee`, with #648, the Phase 9 safet
 | Status | Rules |
 |---|---|
 | matches | 68 |
-| deliberate difference | 19 |
-| missing | 15 |
+| deliberate difference | 20 |
+| missing | 14 |
 | **Total** | **102** |
 
 Rules this check added to the Rust, each stricter than before and none
@@ -67,7 +67,8 @@ wired into anything yet:
   closed (`engine::market`); a resting Practice order's ticks come from
   the host's own price feed, no older than 120 seconds; the kill switch
   hands its emergency writes to the Python engine and is audited. The
-  decision model is not bound yet, so a new Practice entry is refused.
+  decision model is asked through Unsloth Studio (row 36); until one is
+  connected, a new Practice entry is refused.
 - **The overtrading guard after the five layers.** `safety::check_entry`
   runs `check_order`, then the guard for a new entry that is not a strict
   reduction, and `OvertradingGuard::admit` checks and counts the entry in one
@@ -123,7 +124,7 @@ wired into anything yet:
 | # | Rule | Rust | Test | Status |
 |---|---|---|---|---|
 | 35 | A typed verdict (`allow`, `reason`, `limits`); a denial or a clamp stops before SafetySystem and the sandbox; the model cannot raise a quantity or overturn a rule. | `engine::live::Verdict`, `decision_refusal` (added): a denial is 403 `decision_model_denied`, a clamp 409 `decision_model_clamp` naming the quantity, and neither places; an allowed order is placed at the quantity asked for, never the model's, and still runs every layer after it. | `the_decision_model_admits_practice_entries_and_exits_skip_it`, `the_decision_model_cannot_raise_a_quantity` (`engine/tests/practice.rs`) | matches |
-| 36 | Down is checked first and refuses Practice and Live; an uncertain answer clamps in Practice and denies in Live. | `engine::decision::NoteModel` (added) on `core::safety::decision_model::admit_new_order`: the model's state first, then the note's length, Live's qualification, an empty note as uncertain, and the three A/B questions at the engine's thresholds (deny 0.80, uncertain 0.55). The state is let go while the model is asked (`engine::Held::unlocked`), so the kill switch latches meanwhile and stops that order; the book, the account and the time are read again after. The host asks Unsloth Studio (`host::engine::studio`); it can verify no file and holds no qualification yet, so every Live entry is refused as not qualified. | `a_model_that_is_down_refuses_every_new_order_unasked`, `an_uncertain_answer_or_an_empty_note_holds_practice_to_one_unit`, `live_needs_a_qualified_model_and_a_certain_answer`, `the_kill_switch_latches_while_the_model_is_asked_and_stops_that_order` (`engine/tests/decision.rs`), `a_connected_studio_admits_practice_orders_and_a_failure_takes_it_out_of_use` (`host/tests/engine.rs`) | matches |
+| 36 | Down is checked first and refuses Practice and Live; an uncertain answer clamps in Practice and denies in Live. | `engine::decision::NoteModel` (added) on `core::safety::decision_model::admit_new_order`: the model's state first, then the note's length, Live's qualification, an empty note as uncertain, and the three A/B questions at the engine's thresholds (deny 0.80, uncertain 0.55). The state is let go while the model is asked (`engine::Held::unlocked`), so the kill switch latches meanwhile and stops that order; the book, the account and the time are read again after. The host asks Unsloth Studio (`host::engine::studio`); it can verify no file and holds no qualification yet, so every Live entry is refused as not qualified. Differs: the model sets no quantity limit, so an uncertain answer or an empty note lets a Practice order through whole and still denies Live. | `a_model_that_is_down_refuses_every_new_order_unasked`, `an_uncertain_answer_or_an_empty_note_lets_practice_through_whole`, `the_model_sets_no_quantity_limit`, `live_needs_a_qualified_model_and_a_certain_answer`, `the_kill_switch_latches_while_the_model_is_asked_and_stops_that_order` (`engine/tests/decision.rs`), `a_connected_studio_admits_practice_orders_and_a_failure_takes_it_out_of_use` (`host/tests/engine.rs`) | deliberate difference (`decision-model-no-quantity`) |
 | 37 | The model's weights and manifest are hashed against the pins before launch, and rechecked on Ready and each watch tick. | None. | none | missing |
 | 38 | A reduce-only close qualifies only when it reduces the same contract without changing its sign, within the open quantity minus pending exits; unreadable books establish nothing. | None (in review in #648). | none | missing |
 | 39 | A second exit while one is pending is 409 `exit_pending`; unreadable broker orders with a retained exit are 409 `exit_orders_unreadable`. | None (in review in #648). | none | missing |

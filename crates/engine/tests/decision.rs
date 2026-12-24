@@ -171,42 +171,35 @@ fn each_denial_names_its_reason_and_places_nothing() {
             answer.message(),
             format!("Not placed. Decision model denied this order: {reason}")
         );
-        assert_eq!(answer.body["limits"]["max_quantity"], 100);
+        assert!(answer.body["limits"]["max_quantity"].is_null());
     }
     assert_eq!(book_orders(&engine), 0);
 }
 
 #[test]
-fn an_uncertain_answer_or_an_empty_note_holds_practice_to_one_unit() {
+fn an_uncertain_answer_or_an_empty_note_lets_practice_through_whole() {
     let (engine, world, studio) = setup();
     studio.set(|f| f.against = Ok([0.55, 0.1, 0.1]));
-    for note in [NOTE, "", "   "] {
+    for (minute, note) in [(30, NOTE), (35, ""), (40, "   ")] {
+        // Past the overtrading guard's cooldown on one symbol.
+        world.with(|w| {
+            w.now = Some(flinttrade_core::ist::IstDateTime::new(
+                time::macros::date!(2026 - 12 - 21),
+                time::macros::time!(10:00) + time::Duration::minutes(minute),
+            ));
+        });
         let answer = place(&engine, &world, &practice_token(), &buy(5, note));
-        assert_eq!(answer.status, StatusCode::CONFLICT, "{note:?}");
-        assert_eq!(answer.code(), "decision_model_clamp");
-        assert_eq!(
-            answer.message(),
-            "Not placed. Decision model allows up to 1."
-        );
-        assert_eq!(
-            answer.body["reason"],
-            "Decision model uncertain. Quantity held to the tighter limit."
-        );
-        assert_eq!(answer.body["applied_quantity"], 1);
+        assert_eq!(answer.status, StatusCode::OK, "{note:?} {:?}", answer.body);
     }
     assert_eq!(studio.asked().len(), 1, "an empty note is not asked about");
-    let one = place(&engine, &world, &practice_token(), &buy(1, ""));
-    assert_eq!(one.status, StatusCode::OK, "{:?}", one.body);
+    assert_eq!(book_orders(&engine), 3);
 }
 
 #[test]
-fn the_model_admits_at_most_a_hundred_units() {
+fn the_model_sets_no_quantity_limit() {
     let (engine, world, _studio) = setup();
     let answer = place(&engine, &world, &practice_token(), &buy(101, NOTE));
-    assert_eq!(
-        answer.message(),
-        "Not placed. Decision model allows up to 100."
-    );
+    assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
 }
 
 #[test]

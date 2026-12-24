@@ -652,8 +652,8 @@ ready once a warm-up decision came back; until then the host asks again every
 5 seconds. An order waits at most 3 seconds, and an answer that shows the
 model down takes it out of use at once. **The desk does not hand the
 connection over yet**, so with the switch on every new entry is still refused
-as down. An order with no note is uncertain, which holds Practice to 1 unit,
-and the desk sends no note yet either.
+as down. An order with no note is uncertain: Practice lets it through and
+Live refuses it. The desk sends no note yet. The model sets no quantity limit.
 
 ## Evaluation
 

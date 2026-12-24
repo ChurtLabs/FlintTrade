@@ -14,11 +14,11 @@
 //! 3. Three A/B questions on the note. Only the order's side and the note
 //!    are sent: never the symbol, the quantity or the price.
 //! 4. [`POLICY`] on the answers' probabilities: a denial refuses; an
-//!    uncertain answer holds Practice to [`UNCERTAIN_QUANTITY`] and refuses
-//!    Live; the rest are held to [`MOST_QUANTITY`].
+//!    uncertain answer refuses Live and lets Practice through.
 //!
-//! The model never raises a quantity. Exits never get here: the routes skip
-//! the model for them.
+//! The model sets no quantity limit: it admits an order whole or refuses it.
+//! The 10 orders a second and the account's risk limits are other layers'.
+//! A Practice exit never gets here: its route skips the model.
 
 use std::collections::BTreeMap;
 
@@ -37,12 +37,6 @@ use crate::session::Mode;
 /// The policy's version; a Live qualification names it.
 pub const POLICY_VERSION: u32 = 1;
 
-/// The most units one order is admitted for.
-pub const MOST_QUANTITY: i64 = 100;
-
-/// The most units a Practice order is admitted for on an uncertain answer.
-pub const UNCERTAIN_QUANTITY: i64 = 1;
-
 /// The longest note the model is asked about, in characters.
 pub const MOST_NOTE_CHARS: usize = 4_000;
 
@@ -57,10 +51,6 @@ pub const BUSY: &str = "Not placed. Decision model is busy. Try again.";
 
 /// The refusal of a note Studio would not take; the model stays up.
 pub const NOTE_REFUSED: &str = "Not placed. Decision model couldn't read the note.";
-
-/// The reason a Practice order is held to [`UNCERTAIN_QUANTITY`].
-pub const UNCERTAIN_PRACTICE: &str =
-    "Decision model uncertain. Quantity held to the tighter limit.";
 
 /// The refusal of a Live order on an uncertain answer.
 pub const UNCERTAIN_LIVE: &str = "Decision model uncertain. Live stays closed.";
@@ -226,23 +216,23 @@ fn refuse(reason: &str) -> Verdict {
     Verdict {
         allow: false,
         reason: reason.to_owned(),
-        max_quantity: Some(MOST_QUANTITY),
+        max_quantity: None,
         applied_quantity: 0,
     }
 }
 
-fn allow(proposal: &Proposal, most: i64, reason: &str) -> Verdict {
+fn allow(proposal: &Proposal) -> Verdict {
     Verdict {
         allow: true,
-        reason: reason.to_owned(),
-        max_quantity: Some(MOST_QUANTITY),
-        applied_quantity: proposal.quantity.min(most),
+        reason: String::new(),
+        max_quantity: None,
+        applied_quantity: proposal.quantity,
     }
 }
 
 fn uncertain(proposal: &Proposal) -> Verdict {
     match proposal.mode {
-        Mode::Practice => allow(proposal, UNCERTAIN_QUANTITY, UNCERTAIN_PRACTICE),
+        Mode::Practice => allow(proposal),
         Mode::Live => refuse(UNCERTAIN_LIVE),
     }
 }
@@ -311,7 +301,7 @@ impl<H: DecisionHost> DecisionModel for NoteModel<H> {
         match self.host.decide(&asked) {
             Err(failure) => refuse(failure_words(&failure)),
             Ok(answer) => match read_answer(&answer) {
-                Reading::Allow => allow(proposal, MOST_QUANTITY, ""),
+                Reading::Allow => allow(proposal),
                 Reading::Uncertain => uncertain(proposal),
                 Reading::Deny(reason) => refuse(reason),
                 Reading::Unreadable => refuse(DECISION_MODEL_DOWN),
