@@ -10,6 +10,8 @@ publish.workspace = true
 [dependencies]
 base64 = "=0.23.1"
 flinttrade-core = { workspace = true }
+# The decision model's wire types, as data: no connection of its own.
+flinttrade-studio = { workspace = true }
 hmac = "=0.13.0"
 http = "=1.6.0"
 rust_decimal = { workspace = true }

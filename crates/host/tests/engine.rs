@@ -484,3 +484,211 @@ async fn an_oversized_order_body_is_refused_unread() {
     assert_eq!(status, 413);
     assert_eq!(flask_saw(&running, "POST", "/api/v1/orders/place"), 0);
 }
+
+const STUDIO: &str = "/api/v1/decision-model/studio";
+const ORDER_KEY: &str = "sk-unsloth-0123456789abcdef0123456789abcdef";
+
+/// A stand-in Studio: the status and body it answers with, and the
+/// authorization and body of each decision it was asked for.
+#[derive(Clone)]
+struct Studio {
+    addr: SocketAddr,
+    answer: Arc<Mutex<(u16, Value)>>,
+    asked: Arc<Mutex<Vec<(String, Value)>>>,
+}
+
+fn studio_answer(tilt: f64) -> Value {
+    let choice = |a: f64| {
+        json!({"type": "choice", "choice": if a >= 0.5 { "A" } else { "B" },
+               "confidence": 0.5, "probabilities": {"A": a, "B": 1.0 - a}})
+    };
+    json!({
+        "model": "laya-english",
+        "answers": {"rationale": choice(0.9), "tilt": choice(tilt), "side": choice(0.1)},
+        "usage": {"input_tokens": 90, "output_tokens": 0}
+    })
+}
+
+async fn studio(status: u16, body: Value) -> Studio {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let studio = Studio {
+        addr: listener.local_addr().expect("addr"),
+        answer: Arc::new(Mutex::new((status, body))),
+        asked: Arc::default(),
+    };
+    let serving = studio.clone();
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let studio = serving.clone();
+            tokio::spawn(async move {
+                let service = service_fn(move |request: Request<Incoming>| {
+                    let studio = studio.clone();
+                    async move {
+                        assert_eq!(request.uri().path(), "/v1/systemone");
+                        let auth = request.headers()["authorization"]
+                            .to_str()
+                            .expect("text")
+                            .to_owned();
+                        let body = http_body_util::BodyExt::collect(request.into_body())
+                            .await
+                            .expect("body")
+                            .to_bytes();
+                        studio
+                            .asked
+                            .lock()
+                            .expect("asked")
+                            .push((auth, serde_json::from_slice(&body).expect("json")));
+                        let (status, body) = studio.answer.lock().expect("answer").clone();
+                        Ok::<_, Infallible>(
+                            Response::builder()
+                                .status(status)
+                                .header("location", "/elsewhere")
+                                .body(full(Bytes::from(body.to_string())))
+                                .expect("answer"),
+                        )
+                    }
+                });
+                let _ = hyper::server::conn::http1::Builder::new()
+                    .serve_connection(TokioIo::new(stream), service)
+                    .await;
+            });
+        }
+    });
+    studio
+}
+
+fn hand_over(studio: &Studio, access: &str) -> Value {
+    json!({
+        "address": format!("http://{}", studio.addr),
+        "model": "laya-english",
+        "created_key": {"key": ORDER_KEY, "api_key": {
+            "id": 41, "name": "FlintTrade orders", "is_active": true, "access": access}}
+    })
+}
+
+/// Waits for the model to stand at `state`.
+async fn until_state(running: &Running, bearer: &str, state: &str) {
+    let mut last = Value::Null;
+    for _ in 0..200 {
+        let headers = [("Authorization", bearer)];
+        let (_, body) = send(running.addr, "GET", STUDIO, &headers, &json!({})).await;
+        if body["data"]["state"] == state {
+            return;
+        }
+        last = body;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("never {state}: {last}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connected_studio_admits_practice_orders_and_a_failure_takes_it_out_of_use() {
+    let running = host(true).await;
+    let studio = studio(200, studio_answer(0.1)).await;
+    let practice = format!("Bearer {}", session("practice", false, "j1"));
+    let auth = [("Authorization", practice.as_str())];
+    let place = |body: Value| {
+        let practice = practice.clone();
+        async move {
+            let auth = [("Authorization", practice.as_str())];
+            send(running.addr, "POST", "/api/v1/orders/place", &auth, &body).await
+        }
+    };
+    let mut order = practice_buy();
+    order["note"] = json!("Breakout above the day's high on volume.");
+
+    let (status, body) = send(
+        running.addr,
+        "PUT",
+        STUDIO,
+        &auth,
+        &hand_over(&studio, "inference"),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert!(!body.to_string().contains("sk-unsloth"), "{body}");
+    until_state(&running, &practice, "ready").await;
+    assert_eq!(studio.asked.lock().expect("asked").len(), 1, "the warm-up");
+
+    // The model denies, with the order key and the exact model on the wire.
+    *studio.answer.lock().expect("answer") = (200, studio_answer(0.9));
+    let (status, body) = place(order.clone()).await;
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(
+        body["message"],
+        "Not placed. Decision model denied this order: note shows tilt or revenge."
+    );
+    let (sent_with, sent) = studio.asked.lock().expect("asked")[1].clone();
+    assert_eq!(sent_with, format!("Bearer {ORDER_KEY}"));
+    assert_eq!(sent["model"], "laya-english");
+    assert_eq!(
+        sent["state"],
+        "Order side: BUY\nNote:\nBreakout above the day's high on volume."
+    );
+
+    // It allows: the decision model no longer stands in the way.
+    *studio.answer.lock().expect("answer") = (200, studio_answer(0.1));
+    let (_, body) = place(order.clone()).await;
+    assert_ne!(body["code"], "decision_model_denied", "{body}");
+
+    // A redirect is not followed, and takes the model out of use.
+    *studio.answer.lock().expect("answer") = (307, json!({}));
+    let (status, body) = place(order.clone()).await;
+    assert_eq!(status, 403);
+    assert_eq!(
+        body["message"],
+        "Not placed. Decision model is down. Start it from Status."
+    );
+    until_state(&running, &practice, "failed").await;
+
+    // Taken back: down again, and nothing more is sent.
+    let (_, body) = send(running.addr, "DELETE", STUDIO, &auth, &json!({})).await;
+    assert_eq!(body["data"]["connected"], false);
+    let sent = studio.asked.lock().expect("asked").len();
+    let (status, _) = place(order).await;
+    assert_eq!(status, 403);
+    assert_eq!(studio.asked.lock().expect("asked").len(), sent);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_studio_is_connected_only_from_a_screen_with_an_inference_only_key() {
+    let running = host(true).await;
+    let studio = studio(200, studio_answer(0.1)).await;
+    let practice = format!("Bearer {}", session("practice", false, "j1"));
+    let auth = [("Authorization", practice.as_str())];
+    let good = hand_over(&studio, "inference");
+
+    let (status, _) = send(running.addr, "PUT", STUDIO, &[], &good).await;
+    assert_eq!(status, 401);
+    let keyed = [("Authorization", practice.as_str()), ("X-API-Key", "k")];
+    let (status, body) = send(running.addr, "PUT", STUDIO, &keyed, &good).await;
+    assert_eq!(
+        (status, &body["code"]),
+        (403, &json!("studio_link_screen_only"))
+    );
+
+    let with = |key: &str, value: Value| {
+        let mut body = good.clone();
+        body[key] = value;
+        body
+    };
+    for (body, code) in [
+        (hand_over(&studio, "full"), "studio_key_refused"),
+        (
+            with("created_key", json!(ORDER_KEY)),
+            "studio_link_unreadable",
+        ),
+        (
+            with("address", json!("http://203.0.113.9:8888")),
+            "studio_address_refused",
+        ),
+        (with("model", json!("default")), "studio_model_refused"),
+    ] {
+        let (status, answer) = send(running.addr, "PUT", STUDIO, &auth, &body).await;
+        assert_eq!((status, &answer["code"]), (400, &json!(code)));
+        assert!(!answer.to_string().contains("sk-unsloth"), "{answer}");
+    }
+    let (_, body) = send(running.addr, "GET", STUDIO, &auth, &json!({})).await;
+    assert_eq!(body["data"]["connected"], false);
+    assert!(studio.asked.lock().expect("asked").is_empty());
+}

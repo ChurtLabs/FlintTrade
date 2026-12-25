@@ -115,6 +115,7 @@ const LOCAL_FAMILIES: &[&str] = &[
     "/api/v1/protection",
     "/api/v1/execution-sessions",
     "/api/v1/practice/exit-feed",
+    "/api/v1/decision-model",
     "/v1/ai/local-runtime",
     "/v1/config",
     "/v1/services",

@@ -597,8 +597,9 @@ before one opens), because any change unloads the model and needs the Live
 qualification again. The desk never changes the model by itself.
 
 The rules are `flinttrade_core::safety::decision_model`, as pure functions;
-they only make the order path stricter, and nothing calls them from the
-order path yet (the Python engine and its Laya sidecar are unchanged):
+they only make the order path stricter. The Rust order routes run them (see
+[The order path's connection](#the-order-paths-connection)); the Python
+engine and its Laya sidecar are unchanged:
 
 - Exits, reduce-only orders, the square-off and the kill switch never ask
   the decision model.
@@ -625,10 +626,34 @@ The client (`crates/studio/src/decision.rs`) was written from Unsloth's
 source at `bb96b826` and checked against the pin (v0.1.940-beta, 2026.12.14),
 where its files are the same; its fixtures are written by hand from that
 source, and every refusal is `{"detail": {"error_type", "message"}}`. It has
-not been run against a live Unsloth Studio. The order path will use its own key: one Unsloth Studio
+not been run against a live Unsloth Studio. The order path uses its own key: one Unsloth Studio
 itself made inference-only (`POST /api/auth/api-keys` with `access:
 "inference"`), minted with the user's full key and the only key the Decision
 API route takes, so it can never load a model, train or change a setting.
+
+### The order path's connection
+
+The Rust order routes, which the host serves only with
+`FLINTTRADE_RUST_ORDER_ROUTES` on, ask the model through
+`flinttrade_engine::decision` and `flinttrade_host::engine::studio`. The host
+answers `/api/v1/decision-model/studio` for a full sign-in session from a
+screen, never for the REST API key:
+
+- `PUT` with `address`, `model` (the exact name) and `created_key` (Unsloth
+  Studio's own answer to making the `FlintTrade orders` key) connects it. The
+  user's full key is never sent there, and a key Unsloth Studio did not make
+  inference-only is refused.
+- `GET` says whether one is connected, its model and its state.
+- `DELETE` takes it back.
+
+No answer holds the key. It lives in the host's memory only, so after a
+restart new orders are refused until it is handed over again. A model is
+ready once a warm-up decision came back; until then the host asks again every
+5 seconds. An order waits at most 3 seconds, and an answer that shows the
+model down takes it out of use at once. **The desk does not hand the
+connection over yet**, so with the switch on every new entry is still refused
+as down. An order with no note is uncertain: Practice lets it through and
+Live refuses it. The desk sends no note yet. The model sets no quantity limit.
 
 ## Evaluation
 

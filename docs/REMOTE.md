@@ -104,7 +104,7 @@ passed on, and passed to the host on loopback marked
 | `POST /v1/auth/live`, `POST /v1/auth/mode` other than `{"mode": "practice"}` | 403 `remote_live_refused`. The downgrade to Practice passes. |
 | Every other write under orders, positions, safety, strategies, Ditto, reconciliation, native accounts and the PIN | 403 `remote_live_refused`. |
 | Any other write | 403 `remote_write_refused`. Routes join the allowed list one at a time, after review. |
-| The engine's loopback-only families (model control and evaluation, execution sessions, protection grants, the Practice exit feed, the local AI runtime, LLM and Telegram settings, service connections, knowledge and learning, admin, security, broker sign-in callbacks and postbacks, first-run setup with the vault) and the host's private link | 403 `remote_local_only`, for every method. Behind the gateway every request reaches the engine from loopback, so these are never passed on. |
+| The engine's loopback-only families (model control and evaluation, execution sessions, protection grants, the Practice exit feed, the decision model's connection, the local AI runtime, LLM and Telegram settings, service connections, knowledge and learning, admin, security, broker sign-in callbacks and postbacks, first-run setup with the vault) and the host's private link | 403 `remote_local_only`, for every method. Behind the gateway every request reaches the engine from loopback, so these are never passed on. |
 | Other methods, connection upgrades | 405 `remote_method_refused`, 403 `remote_upgrade_refused`. |
 | A path that could route differently once decoded (an escaped `/`, `\` or `.`, a `.` or `..` segment, an empty segment) | 400 `remote_path_refused`. |
 

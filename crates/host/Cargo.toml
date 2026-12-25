@@ -21,6 +21,8 @@ flinttrade-feed = { workspace = true }
 # The remote-access gateway, off unless --remote-listen is given.
 flinttrade-remote = { path = "../remote" }
 flinttrade-store = { workspace = true }
+# The decision model's routes, address rules and order key.
+flinttrade-studio = { workspace = true }
 flinttrade-view = { workspace = true }
 getrandom = { version = "0.4.4", features = ["std"] }
 http = "1.6.0"
@@ -29,6 +31,9 @@ httpdate = "1.0.3"
 hyper = { version = "1.13.1", features = ["server", "client", "http1"] }
 hyper-util = { version = "0.1.22", features = ["tokio", "client-legacy", "http1"] }
 regex = "1.13.2"
+# The decision model's connection to Unsloth Studio. Already in the lock
+# through upstox-rust, with the same rustls and system certificates.
+reqwest = { version = "=0.13.5", default-features = false, features = ["rustls"] }
 # Read-only reads of the account files a session is checked against.
 rusqlite = { version = "=0.44.0", features = ["bundled"] }
 serde = { workspace = true }

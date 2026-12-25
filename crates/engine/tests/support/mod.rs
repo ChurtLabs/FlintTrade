@@ -207,6 +207,11 @@ impl KillAudit for Shared {
 
 /// An engine on the fakes, with a feed that is up and a ₹10,00,000 book.
 pub fn engine() -> (Engine, Shared) {
+    engine_on(None)
+}
+
+/// The same, with `decision` as its decision model when given.
+pub fn engine_on(decision: Option<Box<dyn DecisionModel>>) -> (Engine, Shared) {
     let shared = Shared(Arc::new(Mutex::new(World {
         feed_up: true,
         session_open: true,
@@ -215,7 +220,7 @@ pub fn engine() -> (Engine, Shared) {
     })));
     let mut services = Services::new(Box::new(shared.clone()));
     services.verifier = Box::new(Tokens);
-    services.decision = Box::new(shared.clone());
+    services.decision = decision.unwrap_or_else(|| Box::new(shared.clone()));
     services.live = Box::new(shared.clone());
     services.market = Box::new(shared.clone());
     services.feed = Box::new(shared.clone());

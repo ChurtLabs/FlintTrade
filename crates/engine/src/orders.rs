@@ -17,7 +17,7 @@ use crate::live::{
     rule_refusal, safety_refusal, state_unavailable,
 };
 use crate::session::{Mode, Session, live_session, order_mode, session};
-use crate::{Body, Services, State, bracket, gtt};
+use crate::{Body, Held, Services, State, bracket, gtt};
 
 /// Every order route starts with this.
 pub const ORDERS_PREFIX: &str = "/api/v1/orders/";
@@ -47,7 +47,7 @@ pub fn rate_identity(services: &Services, request: &Request) -> String {
 }
 
 /// Routes one POST under the order paths.
-pub fn route(state: &mut State, services: &Services, request: &Request) -> Response {
+pub fn route(state: &mut Held<'_>, services: &Services, request: &Request) -> Response {
     let path = request.path.as_str();
     if path == EXIT_ALL_PATH {
         return exit_all(state, services, request);
@@ -83,10 +83,10 @@ pub fn route(state: &mut State, services: &Services, request: &Request) -> Respo
 }
 
 fn limited(
-    state: &mut State,
+    state: &mut Held<'_>,
     services: &Services,
     request: &Request,
-    then: impl FnOnce(&mut State) -> Response,
+    then: impl FnOnce(&mut Held<'_>) -> Response,
 ) -> Response {
     let identity = rate_identity(services, request);
     if let Err(refused) = state
@@ -100,7 +100,7 @@ fn limited(
 
 /// `POST /api/v1/orders/place`: the GTT refusal, the mode guard, then
 /// Practice or Live admission.
-fn place(state: &mut State, services: &Services, request: &Request) -> Response {
+fn place(state: &mut Held<'_>, services: &Services, request: &Request) -> Response {
     let body = request.json_object();
     if let Some(refused) = gtt::body_refusal(&body) {
         return refused;
@@ -117,8 +117,8 @@ fn place(state: &mut State, services: &Services, request: &Request) -> Response 
 
 /// A Practice place: order rules, Practice's own order budget, the
 /// quantity admission, the decision model (an exit the book proves skips
-/// it), then the book.
-pub fn practice_place(state: &mut State, services: &Services, body: &Body) -> Response {
+/// it), then the book. The state is let go while the model is asked.
+pub fn practice_place(state: &mut Held<'_>, services: &Services, body: &Body) -> Response {
     let now = services.clock.now();
     let order = match OrderBody::read(body) {
         Ok(order) => order,
@@ -151,15 +151,17 @@ pub fn practice_place(state: &mut State, services: &Services, body: &Body) -> Re
         exit_only: order.exit_only,
         fill_price: None,
     };
-    let exit = state.practice.book.is_exit(&request);
-    if !exit
-        && let Some(refused) = decision_refusal(
-            services.decision.as_ref(),
-            &order.proposal(Mode::Practice, "operator"),
-        )
-    {
-        return refused;
+    if !state.practice.book.is_exit(&request) {
+        let proposal = order.proposal(Mode::Practice, "operator");
+        if let Some(refused) =
+            state.unlocked(|| decision_refusal(services.decision.as_ref(), &proposal))
+        {
+            return refused;
+        }
     }
+    // The book and the time may have moved while the model was asked.
+    let now = services.clock.now();
+    let exit = state.practice.book.is_exit(&request);
     state.practice.place(
         &order,
         exit,
@@ -173,7 +175,7 @@ pub fn practice_place(state: &mut State, services: &Services, body: &Body) -> Re
 /// the order rules, the quantity admission, the account reads, the decision
 /// model, then the five layers and the account's overtrading guard.
 pub fn live_place(
-    state: &mut State,
+    state: &mut Held<'_>,
     services: &Services,
     body: &Body,
     session: &Session,
@@ -199,9 +201,11 @@ pub fn live_place(
     live_path_locked()
 }
 
-/// The admission one Live leg runs. `None` when it passed every check.
+/// The admission one Live leg runs. `None` when it passed every check. The
+/// state is let go while the model is asked, and the account is read again
+/// after, so the layers check it as it is then.
 pub fn admit_live(
-    state: &mut State,
+    state: &mut Held<'_>,
     services: &Services,
     selector: &str,
     order: &OrderBody,
@@ -215,16 +219,21 @@ pub fn admit_live(
     if let Some(refused) = quantity_refusal(order) {
         return Some(refused);
     }
+    if services.live.safety_inputs(selector, order).is_none() {
+        return Some(state_unavailable());
+    }
+    let proposal = order.proposal(Mode::Live, "operator");
+    if let Some(refused) =
+        state.unlocked(|| decision_refusal(services.decision.as_ref(), &proposal))
+    {
+        return Some(refused);
+    }
     let Some(inputs) = services.live.safety_inputs(selector, order) else {
         return Some(state_unavailable());
     };
-    if let Some(refused) = decision_refusal(
-        services.decision.as_ref(),
-        &order.proposal(Mode::Live, "operator"),
-    ) {
-        return Some(refused);
-    }
+    let now = services.clock.now();
     let live = services.live.as_ref();
+    let state: &mut State = state;
     safety_refusal(
         &state.safety,
         &state.kill.switch,
@@ -240,7 +249,7 @@ pub fn admit_live(
 
 /// `POST /api/v1/orders/<broker>/place|modify|cancel`: Live only.
 fn routed(
-    state: &mut State,
+    state: &mut Held<'_>,
     services: &Services,
     request: &Request,
     broker: &str,
@@ -434,6 +443,7 @@ fn proposed(current: &crate::live::OpenOrder, body: &Body) -> Result<OrderBody, 
         strategy: String::new(),
         exit_only: false,
         instrument: None,
+        note: String::new(),
     })
 }
 

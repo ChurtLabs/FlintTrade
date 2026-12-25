@@ -427,6 +427,7 @@ fn local_only_families_are_refused_for_every_method() {
         "/v1/ai/local-runtime/status",
         "/v1/services/connections",
         "/v1/knowledge/x",
+        "/api/v1/decision-model/studio",
         "/v1/learning/permissions/preview",
         "/admin/ip-whitelist",
         "/v1/admin/x",
