@@ -343,6 +343,10 @@ pub mod desk {
     /// The order panel's footnote: where the desk's orders go.
     pub const ORDERS_FOOTNOTE: &str = "In Practice, orders go to the engine's Practice \
         account. No Live order is sent from this desk.";
+    /// The label over an order's note.
+    pub const ORDER_NOTE: &str = "Note for the decision model";
+    /// In the empty note field.
+    pub const ORDER_NOTE_HINT: &str = "Why you are placing it";
     /// The lock screen's heading.
     pub const LOCKED_TITLE: &str = "Desk locked";
     /// Asks for the PIN on the lock screen.

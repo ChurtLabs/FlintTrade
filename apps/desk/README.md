@@ -667,6 +667,10 @@ live prices. Nothing reaches a broker.
     `NIFTY22DEC2626000CE`) on NFO, the lot the broker lists for it (from
     the engine's price instruments), and the lots times the lot as the
     quantity, with product `MIS`;
+  - the user's note, when they wrote one, as `note` (at most 4,000
+    characters). The decision model holds an order with no note to 1 unit,
+    less than any F&O lot, and every order to 100 units, so even with a
+    note an entry goes through at one NIFTY lot (65 units) and no more;
   - the future at market with its last live price marked as the live
     price (`price_basis: ltp`), which the Practice account fills at; an
     option as a limit at its last live price, since FlintTrade never sends
@@ -1077,7 +1081,8 @@ the strategy builder per position (lots × lot size), each labelled.
   at the first refusal. The basket is built on the test market's expiries
   and shows its empty state in the shipped desk, so it sends nothing yet. A
   basket with a later-expiry option or a
-  leg over 500 lots is refused whole.
+  leg over 500 lots is refused whole. Every leg's order carries the basket's
+  **Note for the decision model**, which empties with the basket.
 - **Payoff.** The basket's payoff at the first expiry and on a chosen day
   before it, the breakevens, the bounded maximum profit and loss, the
   probability of profit and the net Greeks, from the core's
@@ -1248,6 +1253,9 @@ data. Connect a broker."
   reads the live prices: the future, both options, the option expiry and
   the lot the engine named; a price or a lot not yet sent shows as "Not
   available", never made up.
+- **Note for the decision model:** one line under the panel, sent with every
+  order from either side until it is changed, from a button or a hotkey. It
+  is not saved.
 - Each order shows a toast and is written to the log, with whether it came
   from a button or a hotkey: a refusal plays the order not placed sound,
   and an order sent says so and then gives the engine's answer.
@@ -1265,7 +1273,7 @@ Shift+Right  sell put
 ```
 
 Each uses that side's lots. A held key places one order, not one for each
-repeat, and the keys do nothing while a lots field is being typed in. The
+repeat, and the keys do nothing while a lots or note field is being typed in. The
 Buy and Sell buttons show their key when hotkeys are on.
 
 ## Order ticket
@@ -1297,6 +1305,11 @@ screen runs headless in the tests, and later on the other platforms.
   stops the button. Units, the live price with the time it came (IST), and
   the estimated value (units times the price, exact to the paisa) are
   shown beside them.
+- **Note for the decision model:** why the user places the order, in their
+  own words. It goes to the engine with the order (see
+  [Practice](#practice)). The desk never writes one: the field starts empty,
+  is not saved with the layout, and empties once the order is sent or the
+  ticket moves to another instrument.
 - **The order gate's verdict** shows before anything is pressed: the gate's
   own checks (`order_gate::preview`, the same code the gate runs), so the
   ticket says "Ready" or why the gate would refuse (no mode, the engine's

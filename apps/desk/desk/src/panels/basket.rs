@@ -17,6 +17,7 @@ use flinttrade_core::options::payoff::LegKind;
 use flinttrade_screens::tracking::{
     Action, Dial, Figure, LegEdit, Notice, Screen, Stepper, Tone,
     basket::{Basket as BasketScreen, LegNames, LegRow},
+    order_note,
 };
 use flinttrade_view::{
     en_in,
@@ -83,9 +84,37 @@ pub fn net_premium(basket: &Basket, price: impl Fn(&BasketLeg) -> f64) -> Decima
         .sum()
 }
 
+/// What this widget's note box holds. The basket's note is shared by every
+/// basket widget, so a box takes the shared note when it changed elsewhere,
+/// and keeps what is typed in it otherwise.
+#[derive(Default)]
+struct NoteBox {
+    text: String,
+    /// Moves when the box is to take the shared note.
+    reset: u64,
+}
+
+impl NoteBox {
+    /// `text` was typed in this box.
+    fn typed(&mut self, text: &str) {
+        text.clone_into(&mut self.text);
+    }
+
+    /// The shared note is `note`: whether the box is to take it.
+    fn follow(&mut self, note: &str) -> bool {
+        if self.text == note {
+            return false;
+        }
+        note.clone_into(&mut self.text);
+        self.reset = self.reset.wrapping_add(1);
+        true
+    }
+}
+
 /// The basket panel.
 pub struct BasketPanel {
     h: WidgetHandles,
+    note: NoteBox,
     mount: Option<Mount>,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
@@ -95,10 +124,17 @@ impl BasketPanel {
     /// A basket widget on the shared basket.
     pub fn new(h: &WidgetHandles, cx: &mut Context<'_, Self>) -> Self {
         let on_tick = cx.observe(&h.market, |_, _, cx| cx.notify());
-        let on_basket = cx.observe(&h.basket, |_, _, cx| cx.notify());
+        let on_basket = cx.observe(&h.basket, |this, store, cx| {
+            this.note.follow(store.read(cx).basket.note());
+            cx.notify();
+        });
         let on_look = cx.observe(&h.appearance, |_, _, cx| cx.notify());
         Self {
             h: h.clone(),
+            note: NoteBox {
+                text: h.basket.read(cx).basket.note().to_owned(),
+                reset: 0,
+            },
             mount: None,
             focus: cx.focus_handle(),
             _subs: vec![
@@ -188,9 +224,10 @@ impl BasketPanel {
 }
 
 /// The basket's screen on `feed`, under the Practice banner `banner` when
-/// there is one; its notice when it holds no legs.
+/// there is one; its notice when it holds no legs. The note box takes the
+/// basket's note when `note_reset` moves.
 #[must_use]
-pub fn screen(basket: &Basket, feed: &Feed, banner: Option<&str>) -> Screen {
+pub fn screen(basket: &Basket, feed: &Feed, banner: Option<&str>, note_reset: u64) -> Screen {
     let banner = banner.map(str::to_owned);
     if basket.is_empty() {
         return Screen::Notice(Notice {
@@ -268,6 +305,7 @@ pub fn screen(basket: &Basket, feed: &Feed, banner: Option<&str>) -> Screen {
             desk::NET_PREMIUM,
             format!("{premium_word} {}", en_in::rupees(premium.abs(), 2)),
         ),
+        note: super::order_note(basket.note(), note_reset),
         clear: desk::CLEAR_BASKET.to_owned(),
         place: format!("{} ({})", desk::PLACE_BASKET, basket.legs().len()),
         foot: desk::BASKET_DETAIL.to_owned(),
@@ -285,7 +323,12 @@ impl ScreenPanel for BasketPanel {
             .read(cx)
             .in_practice()
             .then_some(flinttrade_view::words::practice::BANNER);
-        screen(&self.h.basket.read(cx).basket, feed, banner)
+        screen(
+            &self.h.basket.read(cx).basket,
+            feed,
+            banner,
+            self.note.reset,
+        )
     }
 
     fn act(&mut self, action: Action, window: &mut Window, cx: &mut Context<'_, Self>) {
@@ -306,6 +349,11 @@ impl ScreenPanel for BasketPanel {
             } => self.edit(cx, |b| b.add_multiplier(i64::from(by.signum()))),
             Action::ClearBasket => self.edit(cx, Basket::clear),
             Action::PlaceBasket => self.place(window, cx),
+            Action::Field { id, text } if id == order_note::ID => {
+                let text = order_gate::read_note(&text);
+                self.note.typed(&text);
+                self.edit(cx, |b| b.set_note(&text));
+            }
             _ => {}
         }
     }
@@ -385,7 +433,7 @@ mod tests {
             Date::from_calendar_date(2026, Month::December, 14).expect("date"),
         );
         let practice = flinttrade_view::words::practice::BANNER;
-        let Screen::Notice(empty) = screen(&Basket::default(), &feed, Some(practice)) else {
+        let Screen::Notice(empty) = screen(&Basket::default(), &feed, Some(practice), 0) else {
             panic!("an empty basket shows its notice");
         };
         assert_eq!(empty.banner.as_deref(), Some(practice));
@@ -406,7 +454,7 @@ mod tests {
                 ..leg(Side::Buy, LegKind::Put, atm)
             })
             .expect("room");
-        let Screen::Basket(shown) = screen(&b, &feed, None) else {
+        let Screen::Basket(shown) = screen(&b, &feed, None, 0) else {
             panic!("a basket with legs");
         };
         assert_eq!(shown.banner, None);
@@ -436,6 +484,26 @@ mod tests {
         );
         assert_eq!(shown.place, format!("{} (2)", desk::PLACE_BASKET));
         assert!(!shown.multiplier.down && shown.multiplier.up);
+        assert_eq!(shown.note.text, "");
+        b.set_note("Range day.");
+        let Screen::Basket(noted) = screen(&b, &feed, None, 0) else {
+            panic!("a basket with legs");
+        };
+        assert_eq!(noted.note.text, "Range day.");
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_note_box_takes_a_note_that_changed_elsewhere_and_keeps_its_own() {
+        let mut shown = NoteBox::default();
+        // Typed here: the box already has it.
+        shown.typed("Range day.");
+        assert!(!shown.follow("Range day."));
+        assert_eq!(shown.reset, 0);
+        // Typed in another basket widget, or emptied with the basket.
+        assert!(shown.follow("Breakout."));
+        assert!(shown.follow(""));
+        assert_eq!(shown.reset, 2);
+        assert!(!shown.follow(""));
     }
 
     #[::core::prelude::v1::test]
