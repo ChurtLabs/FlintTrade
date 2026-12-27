@@ -2417,7 +2417,7 @@ def test_wsgi_post_factory_cleanup_failure_retains_exact_recovery_authority(
     events: list[str] = []
     flask_app = Flask("wsgi-post-factory-recovery")
     lease = MagicMock(proof=backend_lease_proof)
-    router_results = iter((False, True))
+    router_results = iter((False, True, True))
     monkeypatch.setattr(app_module, "_APP_CACHE", None)
     monkeypatch.setattr(app_module, "_APP_CACHE_PID", None)
     monkeypatch.setattr(app_module, "_WSGI_BACKEND_LEASE", None)
@@ -2464,6 +2464,7 @@ def test_wsgi_post_factory_cleanup_failure_retains_exact_recovery_authority(
     lease.release.assert_called_once_with()
     assert events == [
         "local-ai-stop",
+        "router-retire",
         "router-retire",
         "router-retire",
         "lease-released",
