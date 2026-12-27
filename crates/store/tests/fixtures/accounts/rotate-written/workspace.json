@@ -1,0 +1,131 @@
+{
+  "_broker_account_store": {
+    "after_digest": "9f03ce2f154af9c7cd8d5543fdbe971b681b006496b16940d5fb23da5449c9ed",
+    "before_digest": "9f03ce2f154af9c7cd8d5543fdbe971b681b006496b16940d5fb23da5449c9ed",
+    "commit_broker_workspace": {
+      "generation": 2,
+      "instance_id": "5128ddc9-f86f-45b5-ac79-41fe1a87641f"
+    },
+    "commit_workspace": {
+      "generation": 4,
+      "instance_id": "5128ddc9-f86f-45b5-ac79-41fe1a87641f"
+    },
+    "epoch": 1,
+    "operation_id": "d58732ad-5394-4270-b878-47fb5617f406",
+    "schema": 1,
+    "vault_incarnation": "bc0de654-4b6e-4550-823b-98adeaaf2d00",
+    "workspace_instance": "5128ddc9-f86f-45b5-ac79-41fe1a87641f"
+  },
+  "broker_authority_generation": 2,
+  "brokers": {
+    "account_acls": {
+      "dhan": {
+        "SAMPLE-1": [
+          "sample-operator"
+        ]
+      },
+      "upstox": {
+        "SAMPLE-2": [
+          "sample-operator"
+        ]
+      }
+    },
+    "cost_aware": {
+      "enabled": false,
+      "tasks": []
+    },
+    "data": {
+      "global_indices": "",
+      "historical": "",
+      "option_chains": "",
+      "quote": "dhan:SAMPLE-1",
+      "ticks": "upstox:SAMPLE-2"
+    },
+    "execution": {
+      "default": "dhan:SAMPLE-1"
+    },
+    "failover": {
+      "enabled": false,
+      "order": [
+        "dhan:SAMPLE-1",
+        "upstox:SAMPLE-2"
+      ]
+    },
+    "registered": [
+      "dhan:SAMPLE-1",
+      "upstox:SAMPLE-2"
+    ]
+  },
+  "compliance": {
+    "ai_disclosure_banner": true,
+    "personal_use_mode": true,
+    "static_ip": ""
+  },
+  "initialized": false,
+  "llm": {
+    "api_key_ref": "",
+    "host": "",
+    "model": "",
+    "provider": ""
+  },
+  "markets": [],
+  "modules": {
+    "ai": false,
+    "automation": false,
+    "backtest": true,
+    "dashboard": true,
+    "ditto": false,
+    "screener": true,
+    "terminal": true
+  },
+  "notifications": {
+    "telegram_bot_token_ref": "",
+    "telegram_chat_id": "",
+    "telegram_enabled": false
+  },
+  "safety": {
+    "check_market_hours": true,
+    "max_margin_pct": 60.0,
+    "max_net_delta": 500.0,
+    "max_net_vega": 10000.0,
+    "max_positions": 5,
+    "pnl_kill_pct": 15.0,
+    "pnl_pause_pct": 3.0,
+    "price_deviation_pct": 5.0,
+    "qty_limits": {
+      "BCD": 10000,
+      "BFO": 5000,
+      "BSE": 50000,
+      "CDS": 10000,
+      "MCX": 1000,
+      "NCDEX": 5000,
+      "NCO": 5000,
+      "NFO": 5000,
+      "NSE": 50000
+    }
+  },
+  "sebi": {
+    "audit_retention_years": 5,
+    "kill_switch_enabled": true,
+    "max_ops_per_second": 10
+  },
+  "services": {
+    "access_grants": {},
+    "budgets": {},
+    "connection_epoch": 0,
+    "connections": [],
+    "routing": {}
+  },
+  "storage": {
+    "archive": "~/.flinttrade/archive",
+    "fast": "~/.flinttrade/data"
+  },
+  "ui": {
+    "default_exchange": "NSE",
+    "theme": "dark",
+    "timezone": "Asia/Kolkata"
+  },
+  "version": "1.4.0",
+  "workspace_generation": 4,
+  "workspace_instance_id": "5128ddc9-f86f-45b5-ac79-41fe1a87641f"
+}

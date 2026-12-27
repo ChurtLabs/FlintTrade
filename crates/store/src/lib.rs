@@ -16,7 +16,9 @@
 //! and [`auth_state`] the sessions that were ended and the sign-in budgets.
 //! [`audit_chain`] appends to the hash-chained audit log, and
 //! [`emergency_journal`] keeps the kill switch's durable latch and the
-//! emergency broker writes that were sent. [`practice`] keeps the Practice
+//! emergency broker writes that were sent. [`broker_accounts`] adds, changes
+//! and removes broker accounts across the vault and the settings as one
+//! recorded operation. [`practice`] keeps the Practice
 //! account the engine trades.
 //!
 //! Everything here works on the same files and locks as the Python backend,
@@ -25,6 +27,7 @@
 pub mod account;
 pub mod audit_chain;
 pub mod auth_state;
+pub mod broker_accounts;
 pub mod databases;
 #[cfg(feature = "duckdb")]
 pub mod duck;
@@ -44,6 +47,7 @@ pub mod workspace;
 pub use account::{AccountError, AccountStore};
 pub use audit_chain::{AuditChain, AuditError};
 pub use auth_state::{AuthState, AuthStateError};
+pub use broker_accounts::{BrokerAccounts, BrokerAccountsError};
 pub use databases::{Database, DatabaseError};
 #[cfg(feature = "duckdb")]
 pub use duck::{DuckDatabase, DuckdbRow, ParquetFilter};

@@ -29,7 +29,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::{OrderType, Product, Side};
@@ -56,7 +56,6 @@ use crate::workspace;
 pub const PRACTICE_FILE: &str = "sandbox/state.sqlite";
 /// How long a change waits for the other engine's.
 const LOCK_WAIT: Duration = Duration::from_secs(2);
-const LOCK_RETRY: Duration = Duration::from_millis(5);
 /// The ids of the instruments behind open positions and resting orders.
 const WATCHED_FILE: &str = "watched_instruments.json";
 
@@ -353,15 +352,7 @@ impl PracticeStore {
         let mut name = self.path.file_name().unwrap_or_default().to_os_string();
         name.push(".lock");
         let path = self.path.with_file_name(name);
-        let started = Instant::now();
-        loop {
-            match lease::lock(&path) {
-                Err(LeaseError::Busy(_)) if started.elapsed() < LOCK_WAIT => {
-                    std::thread::sleep(LOCK_RETRY);
-                }
-                other => return Ok(other?),
-            }
-        }
+        Ok(lease::lock_within(&path, LOCK_WAIT)?)
     }
 }
 

@@ -1,0 +1,114 @@
+{
+  "_broker_account_store": {
+    "after_digest": "72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c",
+    "before_digest": "72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c",
+    "commit_broker_workspace": {
+      "generation": 1,
+      "instance_id": "77745e2b-9e0c-4c4f-9e6d-47d00d03b885"
+    },
+    "commit_workspace": {
+      "generation": 2,
+      "instance_id": "77745e2b-9e0c-4c4f-9e6d-47d00d03b885"
+    },
+    "epoch": 0,
+    "operation_id": "06036c4f-ab3d-430e-8272-d1ca6f1a1906",
+    "schema": 1,
+    "vault_incarnation": "bf9887e4-ed73-491f-85cc-5b96bf3a72f0",
+    "workspace_instance": "77745e2b-9e0c-4c4f-9e6d-47d00d03b885"
+  },
+  "broker_authority_generation": 1,
+  "brokers": {
+    "account_acls": {},
+    "cost_aware": {
+      "enabled": false,
+      "tasks": []
+    },
+    "data": {
+      "global_indices": "",
+      "historical": "",
+      "option_chains": "",
+      "quote": "",
+      "ticks": ""
+    },
+    "execution": {
+      "default": ""
+    },
+    "failover": {
+      "enabled": false,
+      "order": []
+    },
+    "registered": []
+  },
+  "compliance": {
+    "ai_disclosure_banner": true,
+    "personal_use_mode": true,
+    "static_ip": ""
+  },
+  "initialized": false,
+  "llm": {
+    "api_key_ref": "",
+    "host": "",
+    "model": "",
+    "provider": ""
+  },
+  "markets": [],
+  "modules": {
+    "ai": false,
+    "automation": false,
+    "backtest": true,
+    "dashboard": true,
+    "ditto": false,
+    "screener": true,
+    "terminal": true
+  },
+  "notifications": {
+    "telegram_bot_token_ref": "",
+    "telegram_chat_id": "",
+    "telegram_enabled": false
+  },
+  "safety": {
+    "check_market_hours": true,
+    "max_margin_pct": 60.0,
+    "max_net_delta": 500.0,
+    "max_net_vega": 10000.0,
+    "max_positions": 5,
+    "pnl_kill_pct": 15.0,
+    "pnl_pause_pct": 3.0,
+    "price_deviation_pct": 5.0,
+    "qty_limits": {
+      "BCD": 10000,
+      "BFO": 5000,
+      "BSE": 50000,
+      "CDS": 10000,
+      "MCX": 1000,
+      "NCDEX": 5000,
+      "NCO": 5000,
+      "NFO": 5000,
+      "NSE": 50000
+    }
+  },
+  "sebi": {
+    "audit_retention_years": 5,
+    "kill_switch_enabled": true,
+    "max_ops_per_second": 10
+  },
+  "services": {
+    "access_grants": {},
+    "budgets": {},
+    "connection_epoch": 0,
+    "connections": [],
+    "routing": {}
+  },
+  "storage": {
+    "archive": "~/.flinttrade/archive",
+    "fast": "~/.flinttrade/data"
+  },
+  "ui": {
+    "default_exchange": "NSE",
+    "theme": "dark",
+    "timezone": "Asia/Kolkata"
+  },
+  "version": "1.4.0",
+  "workspace_generation": 2,
+  "workspace_instance_id": "77745e2b-9e0c-4c4f-9e6d-47d00d03b885"
+}
