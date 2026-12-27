@@ -10,7 +10,7 @@ name = "flinttrade-everywhere"
 description = "FlintTrade's desk shell on every platform NSH draws on."
 version = "0.0.0"
 edition = "2024"
-rust-version = "1.100.1"
+rust-version = "1.101.0"
 license = "AGPL-3.0-only"
 publish = false
 
@@ -27,8 +27,8 @@ flinttrade-screens = { path = "../screens" }
 flinttrade-view = { path = "../../../crates/view" }
 # NSH: the elements, and the dock and theme on top of them. The desk pins the
 # same version.
-nsh-core = { version = "=0.10.1", default-features = false }
-nsh-base = { version = "=0.10.1", default-features = false }
+nsh-core = { version = "=0.11.1", default-features = false }
+nsh-base = { version = "=0.11.1", default-features = false }
 # What the shell says arrives as JSON, and is read back into its own types.
 serde = "=1.0.230"
 serde_json = "=1.0.157"
@@ -40,20 +40,20 @@ env_logger = "0.11"
 # One native host per desktop system. The phones, the browser and the terminal
 # get theirs from `nsh run` and `nsh package`.
 [target.'cfg(target_os = "linux")'.dependencies]
-nsh-platform-linux = { version = "=0.10.1", default-features = false, features = ["svg", "net"] }
+nsh-platform-linux = { version = "=0.11.1", default-features = false, features = ["svg", "net"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-nsh-platform-macos = { version = "=0.10.1", default-features = false, features = ["svg"] }
+nsh-platform-macos = { version = "=0.11.1", default-features = false, features = ["svg"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-nsh-platform-windows = { version = "=0.10.1", default-features = false, features = ["svg", "net"] }
+nsh-platform-windows = { version = "=0.11.1", default-features = false, features = ["svg", "net"] }
 
 [dev-dependencies]
 # Runs the root without a window, to press it and read it.
-nsh-engine = { version = "=0.10.1", default-features = false }
-nsh-testing = { version = "=0.10.1", default-features = false }
+nsh-engine = { version = "=0.11.1", default-features = false }
+nsh-testing = { version = "=0.11.1", default-features = false }
 # The terminal's host, drawn into a buffer.
-nsh-platform-tui = { version = "=0.10.1", default-features = false, features = ["run-app"] }
+nsh-platform-tui = { version = "=0.11.1", default-features = false, features = ["run-app"] }
 ratatui-core = "0.1.2"
 
 [lints.rust]

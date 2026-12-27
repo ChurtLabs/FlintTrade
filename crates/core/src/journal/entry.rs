@@ -80,7 +80,7 @@ fn float_pct(pnl: f64, entry: f64, quantity: f64) -> Option<f64> {
     let value = entry * quantity;
     #[allow(clippy::float_cmp)] // Python's `entry_value != 0`
     let nonzero = value != 0.0;
-    nonzero.then(|| (pnl / value) * 100.0)
+    nonzero.then_some((pnl / value) * 100.0)
 }
 
 /// The trade logger's P&L of a closed trade: a buy when `action` upper-cases

@@ -65,7 +65,7 @@ pub fn format_whole(value: f64) -> String {
 /// raises `ZeroDivisionError`.
 #[must_use]
 pub fn float_div(a: f64, b: f64) -> Option<f64> {
-    (b != 0.0).then(|| a / b)
+    (b != 0.0).then_some(a / b)
 }
 
 /// The wall clock in microseconds from 0001-01-01.

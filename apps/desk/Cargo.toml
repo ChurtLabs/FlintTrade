@@ -7,7 +7,7 @@ members = ["core", "ui", "desk", "screens"]
 [workspace.package]
 version = "0.0.0"
 edition = "2024"
-rust-version = "1.100.1"
+rust-version = "1.101.0"
 license = "AGPL-3.0-only"
 publish = false
 
@@ -36,21 +36,21 @@ flinttrade-ui = { path = "ui" }
 flinttrade-screens = { path = "screens" }
 # NSH (Longbridge's cross-platform UI, Apache-2.0): the screens are written
 # once on it and shown inside the desk through its GPUI backend. Every NSH
-# crate is pinned exactly to one release, 0.10.1 (18 Dec 2026), because NSH
+# crate is pinned exactly to one release, 0.11.1 (26 Dec 2026), because NSH
 # is young and its crates of one release only work with each other; a test
 # in flinttrade-screens fails the build if the lock holds any other. We
 # upgrade every second or third minor release, one pull request each.
 # Features stay off: no QuickJS, web views, editors or charts.
-nsh-core = { version = "=0.10.1", default-features = false }
-nsh-base = { version = "=0.10.1", default-features = false }
-nsh-engine = { version = "=0.10.1", default-features = false }
-nsh-platform-gpui = { version = "=0.10.1", default-features = false }
-nsh-testing = { version = "=0.10.1", default-features = false }
-# GPUI Kit 1.0 on GPUI Fast, Longbridge's GPUI (the owner's call, 18 Dec
+nsh-core = { version = "=0.11.1", default-features = false }
+nsh-base = { version = "=0.11.1", default-features = false }
+nsh-engine = { version = "=0.11.1", default-features = false }
+nsh-platform-gpui = { version = "=0.11.1", default-features = false }
+nsh-testing = { version = "=0.11.1", default-features = false }
+# GPUI Kit 1.1 on GPUI Fast, Longbridge's GPUI (the owner's call, 18 Dec
 # 2026: GPUI Kit with NSH screens inside it until NSH proves itself). NSH
 # draws inside a GPUI window only on GPUI Fast, so the desk builds GPUI Kit
 # on it instead of Zed's official gpui; every import stays the same.
-gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-fast", "component", "assets", "x11"] }
+gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-fast", "component", "assets", "x11"] }
 # The same pins as the root workspace, so the shared crates build the same.
 rust_decimal = { version = "=1.43.0", default-features = false, features = ["serde-with-str", "std"] }
 serde = { version = "=1.0.230", features = ["derive"] }
@@ -73,7 +73,7 @@ rustls-native-certs = { version = "=0.8.5" }
 # The tray icon. On Linux it uses the pure-Rust StatusNotifierItem backend
 # over D-Bus (no GTK, no system library); on macOS and Windows the native
 # status item and notification-area icon.
-tray-icon = { version = "=0.28.0", default-features = false, features = ["ksni"] }
+tray-icon = { version = "=0.29.0", default-features = false, features = ["ksni"] }
 # Linux only: asks the session bus whether a tray host will show the icon.
 # The same version and features GPUI and the tray already use.
 zbus = { version = "=5.19.0", default-features = false, features = ["async-io"] }
@@ -84,7 +84,7 @@ log = { version = "=0.4.35", default-features = false, features = ["std"] }
 # (fontdb picks the face, skrifa reads its tables for cosmic-text), at the
 # versions it already uses.
 fontdb = { version = "=0.23.0", default-features = false, features = ["std"] }
-skrifa = { version = "=0.44.0", default-features = false, features = ["std"] }
+skrifa = { version = "=0.50.0", default-features = false, features = ["std"] }
 
 # The same lints as the root workspace.
 [workspace.lints.rust]
