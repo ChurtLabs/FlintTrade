@@ -170,6 +170,56 @@ fn the_freeze_stays_the_ceiling_under_the_lots_limit() {
 }
 
 #[test]
+fn only_an_order_that_reduces_goes_on_in_a_banned_stock() {
+    const IN_BAN: &str = "Not placed. SAIL is in the F&O ban today. \
+                          Only orders that reduce your position can go through.";
+    let symbol = "SAIL29DEC26150CE";
+    let terms = ContractTerms {
+        lot_size: 65,
+        freeze: None,
+    };
+    let mut order = call_buy(65);
+    order["symbol"] = json!(symbol);
+    for (path, bearer) in places() {
+        let (engine, world) = engine();
+        world.with(|w| {
+            w.terms.insert(format!("NFO:{symbol}"), terms);
+            w.banned = vec!["SAIL".to_owned()];
+        });
+        refused(
+            &send(&engine, &world, path, &bearer, &order),
+            "fno_ban",
+            IN_BAN,
+        );
+        // Another stock and an index are not in it.
+        let index = send(&engine, &world, path, &bearer, &call_buy(65));
+        assert!(passed(&index), "{path}: {:?}", index.body);
+        // The shares themselves still trade.
+        let mut shares = limit_buy(10);
+        shares["symbol"] = json!("SAIL");
+        let shares = send(&engine, &world, path, &bearer, &shares);
+        assert_ne!(shares.code(), "fno_ban", "{:?}", shares.body);
+    }
+    let (engine, world) = engine();
+    world.with(|w| {
+        w.terms.insert(format!("NFO:{symbol}"), terms);
+        w.banned = vec!["SAIL".to_owned()];
+    });
+    hold(&world, "65");
+    world.with(|w| w.positions[0].symbol = symbol.to_owned());
+    order["action"] = json!("SELL");
+    let exit = send(&engine, &world, PLACE, &live_token(), &order);
+    assert_eq!(exit.code(), "live_path_locked", "{:?}", exit.body);
+    // One that would turn the position over is no exit.
+    order["quantity"] = json!(130);
+    refused(
+        &send(&engine, &world, PLACE, &live_token(), &order),
+        "fno_ban",
+        IN_BAN,
+    );
+}
+
+#[test]
 fn an_exit_over_the_freeze_goes_on_for_upstox_to_split() {
     let (engine, world) = engine();
     world.with(|w| {

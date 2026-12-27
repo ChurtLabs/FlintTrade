@@ -285,6 +285,8 @@ pub struct Wiring {
     /// Where the broker's contract files are read from
     /// ([`contracts::UPSTOX_FILES`]).
     pub contract_files: String,
+    /// Where the F&O ban list is read from ([`contracts::NSE_BAN_LIST`]).
+    pub ban_list: String,
 }
 
 pub(crate) fn verifier(root: &Path) -> JwtVerifier {
@@ -361,6 +363,12 @@ pub fn start(wiring: &Wiring, upstream: Upstream) -> anyhow::Result<EngineRoutes
             Arc::clone(&clock),
         ));
     }
+    tokio::spawn(contracts::keep_ban_loaded(
+        files,
+        wiring.ban_list.clone(),
+        Arc::clone(&listings),
+        Arc::clone(&clock),
+    ));
     {
         let engine = Arc::clone(&engine);
         std::thread::Builder::new()

@@ -121,6 +121,7 @@ async fn host(rust_routes: bool) -> Running {
             flask: flask_addr,
             prices,
             contract_files: format!("http://{flask_addr}/files"),
+            ban_list: format!("http://{flask_addr}/files/fo_secban.csv"),
         };
         let routes = engine::start(&wiring, host.upstream()).expect("engine");
         host = host.with_engine(routes);
@@ -354,6 +355,33 @@ async fn the_saved_practice_account_is_read_here_for_a_signed_in_session() {
     )
     .await;
     assert_eq!(body["from"], "flask");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_banned_stock_comes_from_the_exchanges_list() {
+    let running = host(true).await;
+    let practice = format!("Bearer {}", session("practice", false, "j1"));
+    let order = json!({
+        "symbol": "SAIL30DEC36150CE", "exchange": "NFO", "action": "BUY", "quantity": 1,
+        "product": "NRML", "order_type": "LIMIT", "price": "1"
+    });
+    let mut last = Value::Null;
+    for _ in 0..100 {
+        let (_, body) = send(
+            running.addr,
+            "POST",
+            "/api/v1/orders/place",
+            &[("Authorization", &practice)],
+            &order,
+        )
+        .await;
+        last = body["code"].clone();
+        if last == "fno_ban" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(last, "fno_ban");
 }
 
 #[tokio::test(flavor = "multi_thread")]

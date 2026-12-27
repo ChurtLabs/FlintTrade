@@ -80,6 +80,17 @@ fn answer(request: Request<Incoming>, seen: &Seen) -> Response<Body> {
         );
         return answer;
     }
+    if path == "/files/fo_secban.csv" {
+        let today =
+            flinttrade_core::ist::IstDateTime::from_offset(time::OffsetDateTime::now_utc()).date();
+        let month = today.month().to_string()[..3].to_uppercase();
+        let list = format!(
+            "Securities in Ban For Trade Date {:02}-{month}-{}: \r\n1,SAIL\r\n",
+            today.day(),
+            today.year()
+        );
+        return Response::new(full(Bytes::from(list)));
+    }
     let body = match (method.as_str(), path.as_str()) {
         ("POST", "/api/v1/safety/kill-switch") => json!({
             "status": "success",

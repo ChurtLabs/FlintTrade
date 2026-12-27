@@ -9,6 +9,9 @@
 //! futures and options are refused meanwhile. A file held for the day is
 //! checked for a correction every [`REFRESH`]. A file that has not changed is
 //! not downloaded again. Nothing is kept on disk.
+//!
+//! The stocks in the day's F&O ban come from NSE's own list, asked for at the
+//! same times. Its heading says the day it is for.
 
 use std::io::Read as _;
 use std::sync::Arc;
@@ -16,7 +19,7 @@ use std::time::{Duration, SystemTime};
 
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::listing::ContractListing;
-use flinttrade_engine::contracts::{LoadedListings, file_day};
+use flinttrade_engine::contracts::{BanList, LoadedListings, file_day};
 use flinttrade_engine::market::Exchange;
 use reqwest::header::{HeaderValue, IF_MODIFIED_SINCE, LAST_MODIFIED};
 use time::{Date, OffsetDateTime};
@@ -25,6 +28,8 @@ use crate::prices::hub::Clock;
 
 /// Where Upstox publishes the files.
 pub const UPSTOX_FILES: &str = "https://assets.upstox.com/market-quote/instruments/exchange";
+/// Where NSE publishes the stocks in the F&O ban.
+pub const NSE_BAN_LIST: &str = "https://nsearchives.nseindia.com/content/fo/fo_secban.csv";
 /// How often the day's file is checked for a correction.
 pub const REFRESH: time::Duration = time::Duration::hours(2);
 /// How soon a file that is late or could not be read is tried again.
@@ -36,6 +41,8 @@ const LOOK: Duration = Duration::from_secs(30);
 const CALL_LIMIT: Duration = Duration::from_secs(120);
 /// The most bytes read of a compressed file.
 const PACKED_LIMIT: usize = 64 << 20;
+/// The most bytes read of the ban list.
+const BAN_LIMIT: usize = 64 << 10;
 /// The most bytes a file may unpack to.
 const FILE_LIMIT: u64 = 512 << 20;
 
@@ -120,6 +127,59 @@ impl ContractFiles {
         .await
         .ok()??;
         Some(Fetched::File(day, changed, listing))
+    }
+}
+
+impl ContractFiles {
+    /// NSE's ban list at `url`; `None` when it cannot be read.
+    pub async fn ban_list(&self, url: &str) -> Option<BanList> {
+        let mut response = self
+            .http
+            .get(url)
+            .header(
+                reqwest::header::USER_AGENT,
+                "Mozilla/5.0 (compatible; FlintTrade)",
+            )
+            .send()
+            .await
+            .ok()?;
+        if response.status() != reqwest::StatusCode::OK {
+            return None;
+        }
+        let mut file = Vec::new();
+        while let Some(chunk) = response.chunk().await.ok()? {
+            if file.len() + chunk.len() > BAN_LIMIT {
+                return None;
+            }
+            file.extend_from_slice(&chunk);
+        }
+        BanList::from_nse(std::str::from_utf8(&file).ok()?)
+    }
+}
+
+/// Loads the ban list at `url` into `listings`, and keeps doing so, forever.
+pub async fn keep_ban_loaded(
+    files: ContractFiles,
+    url: String,
+    listings: Arc<LoadedListings>,
+    clock: Arc<dyn Clock>,
+) {
+    let mut held = None;
+    let mut asked = None;
+    loop {
+        let now = clock.now();
+        // The list is out the evening before, so one for a later day must
+        // not replace today's.
+        if is_due(now, held, asked) {
+            asked = Some(now);
+            if let Some(list) = files.ban_list(&url).await
+                && list.day <= now.date()
+            {
+                held = Some(list.day);
+                listings.load_ban(list);
+            }
+        }
+        tokio::time::sleep(LOOK).await;
     }
 }
 

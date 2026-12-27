@@ -155,6 +155,7 @@ async fn run(args: Args, lease: &mut Option<WorkspaceLease>) -> Result<u8> {
             flask: backend.addr(),
             prices,
             contract_files: engine::contracts::UPSTOX_FILES.to_owned(),
+            ban_list: engine::contracts::NSE_BAN_LIST.to_owned(),
         };
         let routes = engine::start(&wiring, host.upstream())?;
         host = host.with_engine(routes);

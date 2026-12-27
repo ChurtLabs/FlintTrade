@@ -46,6 +46,11 @@ engine's order routes use run only with `FLINTTRADE_RUST_ORDER_ROUTES` on:
   (`engine::contracts`, `core::orders::listing`). A `lot_size` or `freeze_qty`
   in the request is ignored, and an entry whose lot is not in the file is
   refused.
+- **A stock in the F&O ban takes only orders that reduce a position.** The
+  list is NSE's own, read each day and used for its trade date only
+  (`engine::contracts::BanList`). Any other order on that stock's futures and
+  options is refused with 400 `fno_ban`, in Practice too. With no list for the
+  day nothing is refused here; the exchange still refuses the order.
 - **Commodity orders are refused at every broker.** Whether each broker counts
   an MCX, NCDEX or NCO quantity in lots or in units is not proven, so the
   router refuses to place or resize one (`quantity_unit_unproven`). Emergency

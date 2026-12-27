@@ -73,6 +73,8 @@ pub struct World {
     pub audit_down: bool,
     /// The broker's contract file, by `EXCHANGE:SYMBOL`.
     pub terms: BTreeMap<String, ContractTerms>,
+    /// The stocks in the F&O ban.
+    pub banned: Vec<String>,
     /// Every resting Live order; `None` when they cannot be read.
     pub open_orders: Option<Vec<OpenOrder>>,
 }
@@ -176,6 +178,10 @@ impl Market for Shared {
 impl ContractListings for Shared {
     fn terms(&self, exchange: &str, symbol: &str, _at: IstDateTime) -> Option<ContractTerms> {
         self.with(|w| w.terms.get(&format!("{exchange}:{symbol}")).copied())
+    }
+
+    fn banned(&self, underlying: &str, _at: IstDateTime) -> bool {
+        self.with(|w| w.banned.iter().any(|name| name == underlying))
     }
 }
 
@@ -299,6 +305,7 @@ fn build(
         session_open: true,
         margin_per_unit: Decimal::ONE,
         open_orders: Some(Vec::new()),
+        banned: Vec::new(),
         terms: BTreeMap::from([(
             format!("NFO:{NIFTY_CALL}"),
             ContractTerms {
