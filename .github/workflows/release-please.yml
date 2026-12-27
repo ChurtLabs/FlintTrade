@@ -76,6 +76,11 @@ jobs:
       # two rustup installs race over the same download and the build fails.
       - name: Install the pinned Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
+      # `uv lock` below builds the Upstox SDK's metadata without isolation
+      # (no-build-isolation-package in pyproject.toml), so setuptools must be
+      # installed first. Without this step it only works on a warm uv cache.
+      - name: Install the locked third-party packages
+        run: uv sync --frozen --no-install-workspace
       - name: Propagate the bumped version across the release contract
         run: |
           set -euo pipefail
