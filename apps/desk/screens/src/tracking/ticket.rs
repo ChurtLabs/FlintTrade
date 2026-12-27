@@ -22,6 +22,7 @@ use nsh_core::element::input;
 use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use super::order_note::{self, OrderNote};
 use super::{Action, Tone, ink, post};
 use crate::chrome::token;
 use crate::look::LOOK_TOKENS;
@@ -157,6 +158,9 @@ pub struct TicketForm {
     pub value_label: String,
     /// The estimated value.
     pub value: String,
+    /// Why the user places it, for the decision model.
+    #[serde(default)]
+    pub note: OrderNote,
     /// What stops the order as entered.
     pub problems: Vec<String>,
     /// The gate line's label.
@@ -608,6 +612,11 @@ pub(super) fn draw(key: String, form: Memo<TicketForm>) -> AnyElement {
             line(get(|t| t.value_label.clone()), get(|t| t.value.clone())).test_id("ticket-value"),
         );
 
+    let note = order_note::draw(
+        key.clone(),
+        computed(move || shown.with(|t| t.note.clone())),
+    );
+
     // What stops the order as entered, the gate's verdict, and Send.
     let problems = dynamic(move || {
         let problems = shown.with(|t| t.problems.clone());
@@ -723,6 +732,7 @@ pub(super) fn draw(key: String, form: Memo<TicketForm>) -> AnyElement {
                 .child(order_type)
                 .child(lots)
                 .child(price)
+                .child(note)
                 .child(problems)
                 .child(gate)
                 .child(send)

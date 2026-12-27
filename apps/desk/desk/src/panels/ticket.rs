@@ -26,7 +26,7 @@ use gpui_kit::*;
 use serde_json::Value;
 
 use flinttrade_screens::tracking::{
-    Action, Screen,
+    Action, Screen, order_note,
     ticket::{
         Choice, Layout as ScreenLayout, Outcome, OutcomeTone, SideChoice, TicketAction, TicketForm,
     },
@@ -100,6 +100,7 @@ pub fn form_of(view: &TicketView) -> TicketForm {
         band: view.band.clone(),
         value_label: w::ESTIMATED_VALUE.to_owned(),
         value: view.value.clone(),
+        note: super::order_note(&view.note, view.note_reset),
         problems: view.problems.clone(),
         gate_label: w::ORDER_GATE.to_owned(),
         gate: view.gate.clone(),
@@ -276,7 +277,12 @@ impl TicketPanel {
             return;
         };
         let before = self.h.account.read(cx).journal().last().map(|e| e.id);
-        order_gate::submit(order, window, cx);
+        if order_gate::submit(order, window, cx) {
+            // The note was that order's. It belongs to what the ticket shows.
+            let shown = self.shown(cx);
+            self.form.pick(shown);
+            self.form.sent();
+        }
         // The gate journals every order it is handed, sent or refused, at
         // once: the newest line is this one.
         let after = self.h.account.read(cx).journal().last().map(|e| e.id);
@@ -348,8 +354,17 @@ impl ScreenPanel for TicketPanel {
     }
 
     fn act(&mut self, action: Action, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if let Action::Ticket { ticket } = action {
-            self.ticket_act(ticket, window, cx);
+        match action {
+            Action::Ticket { ticket } => self.ticket_act(ticket, window, cx),
+            Action::Field { id, text } if id == order_note::ID => {
+                // The note belongs to what the ticket shows.
+                let shown = self.shown(cx);
+                self.form.pick(shown);
+                if self.form.set_note(&text) {
+                    cx.notify();
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -449,6 +464,8 @@ mod tests {
         assert_eq!(call.order_types, vec!["LIMIT".to_owned()]);
         assert_eq!(call.order_type, "LIMIT");
         assert_eq!(call.price, "181.10");
+        assert_eq!(call.note.text, "", "the desk writes no note itself");
+        assert_eq!(call.note.label, desk::ORDER_NOTE);
         assert!(!call.price_editable);
     }
 
