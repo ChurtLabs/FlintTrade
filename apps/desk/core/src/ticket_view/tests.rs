@@ -183,7 +183,7 @@ fn live_is_shown_locked_and_sends_nothing() {
     let live_prices = live();
     for instrument in [Instrument::Future, CALL, PUT] {
         for side in [Side::Buy, Side::Sell] {
-            for lots in ["1", "2", "500", "900", "x"] {
+            for lots in ["1", "2", "5", "900", "x"] {
                 let f = form(instrument, side, lots);
                 assert_eq!(intent(&f, Some(Mode::Live)), Err(Block::LiveLocked));
                 assert_eq!(order(&f, Some(Mode::Live)), Err(Block::LiveLocked));
@@ -300,20 +300,20 @@ fn prices_snap_to_the_tick_and_lots_to_the_gates_limits() {
         assert_eq!(read_price(typed), Err(why), "{typed}");
     }
 
-    // Lots past the most are held to 500 and said so; none read as one.
+    // Lots past the most are held to 5 and said so; none read as one.
     let mut f = form(CALL, Side::Buy, "900");
     let v = view(&f, Some(Mode::Practice));
-    assert_eq!(v.units, "500 lots · 32,500 units");
+    assert_eq!(v.units, "5 lots · 325 units");
     assert_eq!(v.lots_note.as_deref(), Some(w::LOTS_HELD_HIGH));
     assert_eq!(v.lots, "900");
     assert!(matches!(
         intent(&f, Some(Mode::Practice)),
-        Ok(Intent::Trade { lots: 500, .. })
+        Ok(Intent::Trade { lots: 5, .. })
     ));
     assert!(f.settle());
-    assert_eq!(f.lots, "500");
+    assert_eq!(f.lots, "5");
     assert!(!f.step_lots(1));
-    assert_eq!(f.lots, "500");
+    assert_eq!(f.lots, "5");
     f.set_lots("0");
     let v = view(&f, Some(Mode::Practice));
     assert_eq!(v.units, "1 lot · 65 units");
@@ -557,11 +557,11 @@ fn the_ticket_offers_the_future_and_the_money_and_saves_its_form() {
     assert_eq!(v.value, desk::NO_VALUE);
     assert_eq!(v.price, "");
 
-    let mut f = form(PUT, Side::Sell, "7");
+    let mut f = form(PUT, Side::Sell, "5");
     f.set_limit("99");
     let saved = f.to_saved();
     let back = Form::saved(Some(&saved));
-    assert_eq!(back, form(PUT, Side::Sell, "7"));
+    assert_eq!(back, form(PUT, Side::Sell, "5"));
     assert_eq!(Form::saved(None), Form::default());
     let junk = serde_json::json!({ "instrument": 3, "side": "up", "lots": 9_999 });
     assert_eq!(

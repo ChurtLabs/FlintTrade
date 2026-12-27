@@ -1,7 +1,7 @@
 /**
  * Terminal mirror of the shared order rules evaluator.
  *
- * The rows live in ``flinttrade_core/data/order_rules.json``; this file only
+ * The rows live in ``crates/core/data/orders/order_rules.json``; this file only
  * evaluates them so the ticket can show a refusal or warning before submit.
  * The server evaluates the same rows again on every place and modify, and a
  * shared case file keeps both evaluators returning the same level, source and

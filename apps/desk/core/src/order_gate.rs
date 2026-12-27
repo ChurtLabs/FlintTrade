@@ -27,6 +27,7 @@ use flinttrade_core::{
     Decimal,
     codes::{Mode, Side},
     ist::IstDateTime,
+    orders::lots::LotLimits,
 };
 use flinttrade_view::{
     practice::Blocked,
@@ -42,8 +43,9 @@ use crate::{
 
 /// The fewest lots one order may carry.
 pub const MIN_LOTS: u32 = 1;
-/// The most lots one order may carry.
-pub const MAX_LOTS: u32 = 500;
+/// The most lots one order of the user's may carry: FlintTrade's one size
+/// limit, the same one the engine checks.
+pub const MAX_LOTS: u32 = LotLimits::START.user;
 
 /// Lots held to [`MIN_LOTS`]..=[`MAX_LOTS`].
 #[must_use]
@@ -619,8 +621,8 @@ mod tests {
     fn lots_are_clamped_and_validated() {
         assert_eq!(clamp_lots(0), 1);
         assert_eq!(clamp_lots(-7), 1);
-        assert_eq!(clamp_lots(250), 250);
-        assert_eq!(clamp_lots(501), 500);
+        assert_eq!(clamp_lots(4), 4);
+        assert_eq!(clamp_lots(6), 5);
         assert_eq!(read_lots(" 3 "), Some(3));
         assert_eq!(read_lots("0"), Some(1));
         assert_eq!(read_lots("900"), Some(MAX_LOTS));

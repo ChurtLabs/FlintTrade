@@ -29,6 +29,7 @@ use serde_json::{Map, Value, json};
 use crate::gtt;
 use crate::http::{Request, Response};
 use crate::live::{Check, OrderBody, live_path_locked, live_target, price_of};
+use crate::mode_switch::trader;
 use crate::orders::{admit_live, rate_identity};
 use crate::session::{ModeClaim, header_mismatch, mode_claim, session};
 use crate::{Held, Services};
@@ -209,10 +210,24 @@ pub fn place(state: &mut Held<'_>, services: &Services, request: &Request) -> Re
         Ok(selector) => selector,
         Err(refused) => return refused,
     };
-    if let Some(refused) = admit_live(state, services, &selector, &entry_order, Check::Entry) {
+    if let Some(refused) = admit_live(
+        state,
+        services,
+        &selector,
+        &entry_order,
+        Check::Entry,
+        trader(request),
+    ) {
         return refused;
     }
-    if let Some(refused) = admit_live(state, services, &selector, &exit_order, Check::Layers) {
+    if let Some(refused) = admit_live(
+        state,
+        services,
+        &selector,
+        &exit_order,
+        Check::Layers,
+        trader(request),
+    ) {
         return refused;
     }
     let mut locked = live_path_locked();

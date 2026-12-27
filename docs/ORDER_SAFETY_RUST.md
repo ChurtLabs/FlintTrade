@@ -26,13 +26,29 @@ Checked on 22 Dec 2026 against `main` at `14b75ee`, with #648, the Phase 9 safet
 
 | Status | Rules |
 |---|---|
-| matches | 69 |
-| deliberate difference | 19 |
+| matches | 66 |
+| deliberate difference | 22 |
 | missing | 14 |
 | **Total** | **102** |
 
-Rules this check added to the Rust, each stricter than before and none
-wired into anything yet:
+Rules this check added to the Rust, each stricter than before. Those the
+engine's order routes use run only with `FLINTTRADE_RUST_ORDER_ROUTES` on:
+
+- **One order size limit, in lots.** On the engine's order routes an F&O
+  order that adds risk is held to 5 lots from the user and 1 lot from AI (an
+  API-key or in-process caller counts as AI), and never above the exchange's
+  freeze quantity. It is refused with 400 `order_lots_limit`. This replaces
+  the unit caps of L1 for those contracts and the decision model's 100 units;
+  shares keep L1's 50,000. An exit the open position proves is not held to it.
+- **The engine reads the lot and the freeze itself.** They come from the
+  broker's own contract file, downloaded each day and used for that day only
+  (`engine::contracts`, `core::orders::listing`). A `lot_size` or `freeze_qty`
+  in the request is ignored, and an entry whose lot is not in the file is
+  refused.
+- **Commodity orders are refused at every broker.** Whether each broker counts
+  an MCX, NCDEX or NCO quantity in lots or in units is not proven, so the
+  router refuses to place or resize one (`quantity_unit_unproven`). Emergency
+  writes that only reduce still go.
 
 - **Write latches in the broker router.** `WriteRouter` refuses an ordinary
   place, modify or cancel while the kill switch is latched
@@ -106,8 +122,8 @@ wired into anything yet:
 | 20 | The algo tag is stamped and counted against its ceiling. | `WriteRouter` (`tag`), `core::safety::algo_tag::AlgoTagGuard` | `algo_tag` (`safety_guards_vectors.rs`) | matches |
 | 21 | Only then is the attempt written to the lifecycle ledger and the adapter called. | `core::safety::lifecycle::LifecycleLedger` (`prepare_dispatch`, `mark_invoked`, `acknowledge`, `mark_not_sent`); `WriteRouter` (`begin`, `finish`) after the rate cap, just before the adapter (added) | `the_attempt_is_written_to_the_ledger_before_the_adapter_is_called` | matches |
 | 22 | A Practice place never enters the broker router. | `WriteRouter` (`practice_mode`) | `practice_requests_never_reach_the_broker` | matches |
-| 23 | A quantity that is not a positive multiple of the lot is refused; so is an order whose lot size is not verified. | `core::orders::freeze::admit_quantity` (`NotLotMultiple`, `LotUnknown`, `NotPositive`) | `quantity_admission_matches_or_fails_closed` (`orders_vectors.rs`), `admission_fails_closed` (`core/src/orders/freeze.rs`) | matches |
-| 24 | NSE index caps (NIFTY 1,800, BANKNIFTY 600, FINNIFTY 1,200, MIDCPNIFTY 2,800, NIFTYNXT50 600, NIFTYFPI 8,500), a broker `freeze_qty` first, the cap in whole lots, the order not split. | `freeze::resolve_freeze_quantity`, `admit_quantity` (`OverMax`); `core/data/orders/freeze_quantities.json` | `freeze_limits_and_placeable_caps_match` (`orders_vectors.rs`), `nifty_places_at_most_whole_lots_under_the_freeze` | matches |
+| 23 | A quantity that is not a positive multiple of the lot is refused; so is an order whose lot size is not verified. | `core::orders::freeze::admit_quantity` (`NotLotMultiple`, `LotUnknown`, `NotPositive`); on the engine's routes the lot is the one in the broker's contract file (`engine::contracts`), never the request's | `quantity_admission_matches_or_fails_closed` (`orders_vectors.rs`), `admission_fails_closed` (`core/src/orders/freeze.rs`), `engine/tests/lots.rs` | matches |
+| 24 | NSE index caps (NIFTY 1,800, BANKNIFTY 600, FINNIFTY 1,200, MIDCPNIFTY 2,800, NIFTYNXT50 600, NIFTYFPI 8,500), a broker `freeze_qty` first, the cap in whole lots, the order not split. | `freeze::resolve_freeze_quantity`, `admit_quantity` (`OverMax`); `core/data/orders/freeze_quantities.json`. On the engine's routes the freeze is the one in the broker's contract file, then this table; the request's `freeze_qty` is ignored | `freeze_limits_and_placeable_caps_match` (`orders_vectors.rs`), `nifty_places_at_most_whole_lots_under_the_freeze` | deliberate difference (`order-lots-limit`) |
 | 25 | BSE caps (SENSEX options 1,000 and futures 500, BANKEX 900 and 600, SENSEX50 1,800) when the broker sends no `freeze_qty`. | The same, BSE tables | `freeze_limits_and_placeable_caps_match`, `nifty_places_at_most_whole_lots_under_the_freeze` | matches |
 | 26 | A GTT body is 422 `gtt_unsupported` on every submit route, before the decision model. | The Upstox adapter refuses a `gtt` variety and a GTT order id (`variety_not_ported`); `engine::gtt::variety_refusal` (added) refuses any spelling of GTT with 422 `gtt_unsupported` first on place, routed place, exit-all, a bracket and the smart-route start. Stricter: a `variety` that is not text is 400. | `a_gtt_body_is_422_on_every_submit_route_before_anything_else` (`engine/tests/modes.rs`), `every_spelling_of_gtt_is_refused` (`engine/src/gtt.rs`), `upstox_write_vectors` | deliberate difference (`engine-routes-stricter`) |
 | 27 | No submit route reaches a broker's forever or super-order endpoint. | The `Broker` trait writes only place, modify and cancel. | none needed: no such write exists | matches |
@@ -124,7 +140,7 @@ wired into anything yet:
 | # | Rule | Rust | Test | Status |
 |---|---|---|---|---|
 | 35 | A typed verdict (`allow`, `reason`, `limits`); a denial or a clamp stops before SafetySystem and the sandbox; the model cannot raise a quantity or overturn a rule. | `engine::live::Verdict`, `decision_refusal` (added): a denial is 403 `decision_model_denied`, a clamp 409 `decision_model_clamp` naming the quantity, and neither places; an allowed order is placed at the quantity asked for, never the model's, and still runs every layer after it. | `the_decision_model_admits_practice_entries_and_exits_skip_it`, `the_decision_model_cannot_raise_a_quantity` (`engine/tests/practice.rs`) | matches |
-| 36 | Down is checked first and refuses Practice and Live; an uncertain answer clamps in Practice and denies in Live. | `engine::decision::NoteModel` (added) on `core::safety::decision_model::admit_new_order`: the model's state first, then the note's length, Live's qualification, an empty note as uncertain, and the three A/B questions at the engine's thresholds (deny 0.80, uncertain 0.55). The state is let go while the model is asked (`engine::Held::unlocked`), so the kill switch latches meanwhile and stops that order; the book, the account and the time are read again after. The host asks Unsloth Studio (`host::engine::studio`); it can verify no file and holds no qualification yet, so every Live entry is refused as not qualified. | `a_model_that_is_down_refuses_every_new_order_unasked`, `an_uncertain_answer_or_an_empty_note_holds_practice_to_one_unit`, `the_model_admits_at_most_a_hundred_units`, `live_needs_a_qualified_model_and_a_certain_answer`, `the_kill_switch_latches_while_the_model_is_asked_and_stops_that_order` (`engine/tests/decision.rs`), `a_connected_studio_admits_practice_orders_and_a_failure_takes_it_out_of_use` (`host/tests/engine.rs`) | matches |
+| 36 | Down is checked first and refuses Practice and Live; an uncertain answer clamps in Practice and denies in Live. | `engine::decision::NoteModel` (added) on `core::safety::decision_model::admit_new_order`: the model's state first, then the note's length, Live's qualification, an empty note as uncertain, and the three A/B questions at the engine's thresholds (deny 0.80, uncertain 0.55). The state is let go while the model is asked (`engine::Held::unlocked`), so the kill switch latches meanwhile and stops that order; the book, the account and the time are read again after. The host asks Unsloth Studio (`host::engine::studio`); it can verify no file and holds no qualification yet, so every Live entry is refused as not qualified. Differs: the model sets no quantity limit, so an uncertain answer or an empty note lets a Practice order through whole and still denies Live. | `a_model_that_is_down_refuses_every_new_order_unasked`, `an_uncertain_answer_or_an_empty_note_lets_practice_through_whole`, `the_model_sets_no_quantity_limit`, `live_needs_a_qualified_model_and_a_certain_answer`, `the_kill_switch_latches_while_the_model_is_asked_and_stops_that_order` (`engine/tests/decision.rs`), `a_connected_studio_admits_practice_orders_and_a_failure_takes_it_out_of_use` (`host/tests/engine.rs`) | deliberate difference (`decision-model-no-quantity`) |
 | 37 | The model's weights and manifest are hashed against the pins before launch, and rechecked on Ready and each watch tick. | None. | none | missing |
 | 38 | A reduce-only close qualifies only when it reduces the same contract without changing its sign, within the open quantity minus pending exits; unreadable books establish nothing. | None (in review in #648). | none | missing |
 | 39 | A second exit while one is pending is 409 `exit_pending`; unreadable broker orders with a retained exit are 409 `exit_orders_unreadable`. | None (in review in #648). | none | missing |
@@ -152,7 +168,7 @@ wired into anything yet:
 | 51 | L4 latches until a manual reset; a day's P&L that cannot be read refuses. | `daily::check`, `daily::reset` | `l4_latches_hold_until_a_manual_reset`, `l4_refuses_when_the_days_pnl_cannot_be_read` | matches |
 | 52 | L1: a tradeable exchange (no index segment) and the market open for it. | `core::safety::order::check`, `session::admit_session` | `order_vectors`, `l1_refuses_an_index_segment_and_a_closed_market` | matches |
 | 53 | L1: market and stop-market orders refused while entry is limit only. | `order::check` (`limit_orders_only`) | `order_vectors` | matches |
-| 54 | L1: a symbol and a positive quantity within the exchange cap (NSE and BSE 50,000; NFO and BFO 5,000; CDS and BCD 10,000; NCDEX and NCO 5,000; MCX 1,000). | `order::check`, `safety::DEFAULT_QTY_LIMITS` | `order_vectors`, `defaults_match_the_engine`, `l1_exchange_quantity_caps_are_the_documented_ones` | matches |
+| 54 | L1: a symbol and a positive quantity within the exchange cap (NSE and BSE 50,000; NFO and BFO 5,000; CDS and BCD 10,000; NCDEX and NCO 5,000; MCX 1,000). | `order::check`, `safety::DEFAULT_QTY_LIMITS`. Differs: on the engine's routes only the NSE and BSE share caps apply; every other exchange is held to the limit in lots (`engine::live::quantity_refusal`) | `order_vectors`, `defaults_match_the_engine`, `l1_exchange_quantity_caps_are_the_documented_ones` | deliberate difference (`order-lots-limit`) |
 | 55 | L1: the same cap on a second leg. | `order::check` | `order_vectors`, `l1_holds_a_second_leg_to_the_same_cap` | matches |
 | 56 | L1: validity is `DAY`, `IOC`, `GTC`, `GTD` or `EOS`. | `order::ALLOWED_VALIDITIES` | `order_vectors`, `l1_takes_only_day_ioc_gtc_gtd_and_eos` | matches |
 | 57 | L1: a LIMIT or SL price within 5 % of the last price. | `order::check` | `order_vectors`, `l1_holds_a_limit_price_within_5_percent_of_the_last_price` | deliberate difference (`safety-exact-ratio`: a price exactly at the edge passes) |

@@ -127,6 +127,7 @@ async fn run(args: Args) -> Result<u8> {
             workspace: workspace.root().to_path_buf(),
             flask: backend.addr(),
             prices,
+            contract_files: engine::contracts::UPSTOX_FILES.to_owned(),
         };
         let routes = engine::start(&wiring, host.upstream())?;
         host = host.with_engine(routes);

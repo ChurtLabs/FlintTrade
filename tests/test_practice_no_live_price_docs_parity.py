@@ -1,7 +1,7 @@
 """Docs parity: Practice market orders with no live price.
 
 The two refusal sentences live in the `messages` block of
-`flinttrade_core/data/order_rules.json`. USER_GUIDE quotes them as the order route
+`crates/core/data/orders/order_rules.json`. USER_GUIDE quotes them as the order route
 returns them, and API.md shows them only as the `{symbol}` template from core.
 """
 
@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-ORDER_RULES = ROOT / "packages" / "core" / "core" / "src" / "flinttrade_core" / "data" / "order_rules.json"
+ORDER_RULES = ROOT / "crates" / "core" / "data" / "orders" / "order_rules.json"
 USER_GUIDE = ROOT / "docs" / "USER_GUIDE.md"
 API_DOC = ROOT / "docs" / "API.md"
 

@@ -3,7 +3,7 @@
 //!
 //! The call and the put start at the at-the-money strike of the future and
 //! stay there until moved with the strike buttons. Each side has Buy and
-//! Sell buttons and its own lots field, from 1 to 500. With the hotkeys on
+//! Sell buttons and its own lots field, from 1 to 5. With the hotkeys on
 //! in Settings, Shift with an arrow key buys or sells while the widget has
 //! focus. Every order, from a button or a key, goes through the desk's one
 //! order function ([`order_gate::submit`]), which in Practice sends it to
@@ -638,8 +638,8 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn lots_saved_by_each_side_are_held_to_the_limits() {
-        let saved = json!({ "lots": { "call": 7, "put": 9000 } });
-        assert_eq!(saved_lots(Some(&saved), "call"), 7);
+        let saved = json!({ "lots": { "call": 4, "put": 9000 } });
+        assert_eq!(saved_lots(Some(&saved), "call"), 4);
         assert_eq!(saved_lots(Some(&saved), "put"), MAX_LOTS);
         assert_eq!(
             saved_lots(Some(&json!({ "lots": { "call": 0 } })), "call"),

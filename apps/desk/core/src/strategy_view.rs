@@ -368,7 +368,7 @@ mod tests {
                 preset: Preset::IronCondor,
                 expiry: EXPIRIES - 1,
                 gap: 1,
-                lots: 500,
+                lots: 5,
             }
         );
         let mut s = StrategySettings::default();

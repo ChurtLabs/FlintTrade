@@ -161,7 +161,7 @@ always the shared `signal_model`'s.
   `core/src/order_gate.rs` (the desk's `desk/src/order_gate.rs` hands it
   each order and says what came of it). It refuses with no mode, checks the engine's word
   on the session in Practice, then the kill switch and MTM breaker, then the
-  lots (1 to 500), then the contract and its live price, and sends what
+  lots (1 to 5), then the contract and its live price, and sends what
   passes to the engine's Practice account (see [Practice](#practice)). No
   Live order is ever sent. Every order is journalled with what became of
   it. Nothing fills in memory. Phase 9's `gate_order` takes over Live. The one connection the desk makes is to the
@@ -273,7 +273,7 @@ changes how or whether an order is sent.
 
 **Trading**
 
-- **Risk and safety:** the desk order gate's own limits, read only (1 to 500
+- **Risk and safety:** the desk order gate's own limits, read only (1 to 5
   lots in one order; the MTM breaker trips at a ₹25,000 day loss), and the
   engine's limits: the daily-loss pause and hard stop, MTM stop-loss and
   target, opening risk capital, and the most open positions, margin in use,
@@ -661,16 +661,17 @@ live prices. Nothing reaches a broker.
   the session, read at the moment of the order (signed out, not read, stale,
   an unreadable or unknown mode, no broker or not Practice is a safety notice
   that stays, and nothing is sent); the desk's kill switch and MTM breaker;
-  lots from 1 to 500; and that the engine named the contract and its lot and
+  lots from 1 to 5; and that the engine named the contract and its lot and
   streamed its price in the last 30 seconds. What passes is sent:
   - the contract by FlintTrade's own symbol (`NIFTY29DEC26FUT`,
     `NIFTY22DEC2626000CE`) on NFO, the lot the broker lists for it (from
     the engine's price instruments), and the lots times the lot as the
     quantity, with product `MIS`;
   - the user's note, when they wrote one, as `note` (at most 4,000
-    characters). The decision model holds an order with no note to 1 unit,
-    less than any F&O lot, and every order to 100 units, so even with a
-    note an entry goes through at one NIFTY lot (65 units) and no more;
+    characters). The Python engine, which answers these orders unless the
+    Rust order routes are switched on, still holds an order with no note to
+    1 unit and every order to 100 units, so there an entry goes through at
+    one NIFTY lot (65 units), with a note, and no more;
   - the future at market with its last live price marked as the live
     price (`price_basis: ltp`), which the Practice account fills at; an
     option as a limit at its last live price, since FlintTrade never sends
@@ -1081,7 +1082,7 @@ the strategy builder per position (lots × lot size), each labelled.
   at the first refusal. The basket is built on the test market's expiries
   and shows its empty state in the shipped desk, so it sends nothing yet. A
   basket with a later-expiry option or a
-  leg over 500 lots is refused whole. Every leg's order carries the basket's
+  leg over 5 lots is refused whole. Every leg's order carries the basket's
   **Note for the decision model**, which empties with the basket.
 - **Payoff.** The basket's payoff at the first expiry and on a chosen day
   before it, the breakevens, the bounded maximum profit and loss, the
@@ -1179,7 +1180,7 @@ FlintTrade's own.
   With no mode there is no MTM, so it does not trip. Turning the kill switch
   off clears a tripped breaker, which trips again at once if the loss is
   still past the limit. The widget shows the day MTM, the limit and how much
-  of it is used, the risk limits the gate enforces (1 to 500 lots an order;
+  of it is used, the risk limits the gate enforces (1 to 5 lots an order;
   Live locked), and in Practice the Practice account's card. Nothing here
   touches a live order path or a broker.
 - **Automation.** The saved scans' alerts (each usable saved scan with what
@@ -1244,7 +1245,7 @@ data. Connect a broker."
   `flinttrade-core`'s Black-76). Each chart has the same crosshair, pan, zoom
   and drawing tools as the Chart widget. **−**, **ATM** and **+** move a
   side's strike by one step.
-- **Order panel:** each side has its lots (1 to 500; anything else is
+- **Order panel:** each side has its lots (1 to 5; anything else is
   brought back inside, and letters are ignored), its value at the last
   price, **Buy** and **Sell**. The middle shows the mode, the hotkeys and
   the last order. Every order goes through the order gate, which in
@@ -1300,8 +1301,8 @@ screen runs headless in the tests, and later on the other platforms.
   order, so what it shows is what is sent. The price follows the live
   price and cannot be typed in Practice: the gate sends at the live price,
   and a limit of the user's own waits for the Rust order path.
-- **Lots** from 1 to 500, typed or with **−** and **+**: more than 500 is
-  held to 500 and 0 to 1, and said so; anything that is not a whole number
+- **Lots** from 1 to 5, typed or with **−** and **+**: more than 5 is
+  held to 5 and 0 to 1, and said so; anything that is not a whole number
   stops the button. Units, the live price with the time it came (IST), and
   the estimated value (units times the price, exact to the paisa) are
   shown beside them.
@@ -1622,7 +1623,7 @@ Live even when the host enables it, typed and stepped lots, a typed Live
 limit, and a refusal and a fill shown), its view model (the defaults per
 instrument type matching the gate's own ticket, Live building no order
 whatever is entered, the Live layout a LIMIT within the band, prices
-snapped to the 0.05 tick and lots to 1 to 500, the gate's verdict equal to
+snapped to the 0.05 tick and lots to 1 to 5, the gate's verdict equal to
 the gate's decision, and the journal's headings), every NSH
 crate pinned at 0.10.1 in the lock, the table the desk sends holding every
 strike and figure of its chain, the test market's determinism for a

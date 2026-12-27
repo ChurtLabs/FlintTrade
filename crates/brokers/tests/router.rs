@@ -654,6 +654,55 @@ fn a_live_modify_goes_as_a_banded_limit() {
 }
 
 #[test]
+fn a_commodity_quantity_is_never_sent() {
+    let mock = Mock::default();
+    mock.answer("/v2/order/modify", 200, &ACK());
+    let broker = adapter(&mock, false);
+    let mut router = router();
+    let call = Call::live();
+    for (seed, exchange) in [(70, "MCX"), (71, "NCDEX"), (72, "NCO"), (73, " mcx ")] {
+        let order = GateOrder {
+            exchange: exchange.to_owned(),
+            ..limit_order()
+        };
+        let refused = place(&mut router, &broker, &order, &call, seed);
+        assert_eq!(
+            refused.map_err(|r| r.code()),
+            Err("quantity_unit_unproven"),
+            "{exchange}"
+        );
+    }
+
+    let modify = |exchange: Option<&str>, quantity: Option<&str>, seed: u8| {
+        let mut fields = vec![
+            ("_op", text("modify")),
+            ("order_id", text("250101000000001")),
+            ("symbol", text("CRUDEOIL18JAN27FUT")),
+            ("pricetype", text("LIMIT")),
+            ("price", text("2490")),
+        ];
+        fields.extend(exchange.map(|exchange| ("exchange", text(exchange))));
+        fields.extend(quantity.map(|quantity| ("quantity", text(quantity))));
+        let payload = op_payload(&fields);
+        (mint(&payload, &call.identity, "upstox", seed), payload)
+    };
+    // On a commodity, or on an exchange nobody named.
+    for (seed, exchange) in [(74, Some("MCX")), (75, None)] {
+        let (context, payload) = modify(exchange, Some("10"), seed);
+        let refused = run(router.modify(&broker, context, payload, &call.write_call()));
+        assert_eq!(
+            refused.map_err(|r| r.code()),
+            Err("quantity_unit_unproven"),
+            "{exchange:?}"
+        );
+    }
+    assert!(mock.sent().is_empty());
+    // A new price alone carries no quantity.
+    let (context, payload) = modify(Some("MCX"), None, 76);
+    run(router.modify(&broker, context, payload, &call.write_call())).unwrap();
+}
+
+#[test]
 fn a_place_payload_cannot_modify() {
     let mock = Mock::default();
     let mut router = router();
@@ -1113,6 +1162,25 @@ fn execute_gated_reverifies_and_dispatches_an_extended_verb() {
         &call.write_call(),
     ));
     assert_eq!(replay.map_err(|r| r.code()), Err("gate_already_consumed"));
+
+    // An extended verb that adds a position names no commodity, on any leg.
+    let legs = |exchanges: [&str; 2]| {
+        let leg = |exchange: &str| Value::Map([("exchange".into(), text(exchange))].into());
+        op_payload(&[
+            ("_op", text("place_multi_order")),
+            ("orders", Value::List(exchanges.map(leg).to_vec())),
+        ])
+    };
+    let payload = legs(["NFO", "MCX"]);
+    let context = mint_verb("place_multi_order", &payload, &call.identity, 93);
+    let refused = run(router.execute_gated(
+        &broker,
+        "place_multi_order",
+        context,
+        payload,
+        &call.write_call(),
+    ));
+    assert_eq!(refused.map_err(|r| r.code()), Err("quantity_unit_unproven"));
 
     // A verb that is not an extended verb, or a payload for another verb.
     let payload = verb_payload("cancel_all_orders");

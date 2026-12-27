@@ -649,7 +649,15 @@ Merged and running, observe-only:
   would decide the same and changes no decision. The counts are at
   `GET /api/v1/safety/shadow`.
 
-The desk's own `order_gate` sends Practice orders only.
+The desk's own `order_gate` sends Practice orders only, of at most 5 lots.
+
+The Rust order routes (`FLINTTRADE_RUST_ORDER_ROUTES`, off by default) differ
+from the rules above in how they size an order. An F&O order that adds risk is
+at most 5 lots from the user and 1 lot from AI, and never above the exchange's
+freeze quantity. The lot and the freeze come from the broker's contract file
+for the day, not from the request, and an entry whose lot is not in it is
+refused. MCX, NCDEX and NCO orders are refused at every broker until the unit
+each one counts in is proven.
 
 In review in #648:
 

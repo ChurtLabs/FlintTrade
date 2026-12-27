@@ -28,7 +28,7 @@ pub use crate::order_gate::{MAX_LOTS, MIN_LOTS};
 /// The most legs a basket holds.
 pub const MAX_LEGS: usize = 20;
 /// The largest multiplier: every leg's lots times this.
-pub const MAX_MULTIPLIER: u32 = 50;
+pub const MAX_MULTIPLIER: u32 = MAX_LOTS;
 
 /// One leg of the basket.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -237,7 +237,8 @@ impl Basket {
         });
     }
 
-    /// Adds `delta` lots to a leg, held to 1 to 500.
+    /// Adds `delta` lots to a leg, held to 1 to
+    /// [`MAX_LOTS`].
     pub fn add_lots(&mut self, id: u64, delta: i64) {
         self.edit(id, |l| {
             l.lots = order_gate::clamp_lots(i64::from(l.lots) + delta);
@@ -377,7 +378,7 @@ mod tests {
             ..call(Side::Buy, 24_000, 1)
         });
         assert_eq!(b.legs().len(), 5);
-        // Lots stay within 1 to 500.
+        // Lots stay within the limits.
         b.add(call(Side::Buy, 24_000, 600));
         assert_eq!(b.legs()[0].lots, MAX_LOTS);
         // There is one future, whatever strike or expiry its leg carries.
@@ -528,7 +529,7 @@ mod tests {
         assert_eq!(later.orders(now), Err(BasketRefusal::LaterExpiry));
         // So do lots past one order's limit after the multiplier.
         b.add_multiplier(MAX_MULTIPLIER.into());
-        b.add_lots(b.legs()[0].id, 499);
+        b.add_lots(b.legs()[0].id, 4);
         assert_eq!(b.orders(now), Err(BasketRefusal::TooManyLots));
         for refusal in [
             BasketRefusal::Empty,

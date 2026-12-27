@@ -30,23 +30,28 @@
 //!    payload, request, adapter, account and clock and consumes its gate id.
 //!    The context is spent either way.
 //! 4. **Practice**: a Practice request never reaches a broker (new).
-//! 5. **Live LIMIT with band** ([`crate::live`]): new.
-//! 6. **Order rules and budget**: the block-level order rules
+//! 5. **Quantity unit**: a quantity on a commodity exchange is refused, since
+//!    no broker is proven to count it in units rather than lots; so is a
+//!    modify that sends a quantity for an order whose exchange is not known.
+//!    An emergency write and any other reducing verb go on.
+//! 6. **Live LIMIT with band** ([`crate::live`]): new.
+//! 7. **Order rules and budget**: the block-level order rules
 //!    (`orders::rules`) and the broker's order budget and modification cap
 //!    (`safety::budget`).
-//! 7. **Exit cap**: an exit ticket is cut to the open position, read from
+//! 8. **Exit cap**: an exit ticket is cut to the open position, read from
 //!    the broker just before the write; a flat or same-side position
 //!    refuses it.
-//! 8. **Algo tag** (`safety::algo_tag`): a broker whose surface takes a tag
+//! 9. **Algo tag** (`safety::algo_tag`): a broker whose surface takes a tag
 //!    and that has a configured id gets it, counted against its ceiling;
 //!    every other order goes untagged.
-//! 9. **Rate** (`safety::rate`): ten writes a second per broker and
+//! 10. **Rate** (`safety::rate`): ten writes a second per broker and
 //!    exchange.
-//! 10. **Lifecycle ledger**: the attempt is written, then marked invoked.
-//! 11. **Write**, and its outcome recorded.
+//! 11. **Lifecycle ledger**: the attempt is written, then marked invoked.
+//! 12. **Write**, and its outcome recorded.
 //!
 //! An extended verb ([`WriteRouter::execute_gated`]) runs the latches, the
-//! lock, the ACL, the read-only check and the gate, then the algo tag (not
+//! lock, the ACL, the read-only check, the gate and the quantity unit, then
+//! the algo tag (not
 //! for an emergency write), the rate cap and the ledger, as the gateway's
 //! `execute_gated` does. An emergency write carries the intent source
 //! `emergency_reduction`, may only be a reducing verb, and is admitted past
@@ -63,8 +68,8 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use flinttrade_core::brokers::Broker as BrokerId;
-use flinttrade_core::codes::Side;
+use flinttrade_core::brokers::{Broker as BrokerId, is_commodity};
+use flinttrade_core::codes::{Exchange, Side};
 use flinttrade_core::orders::OrderError;
 use flinttrade_core::orders::rules::{
     OrderFacts, RuleResult, blocking, evaluate, exit_open_quantity, normalise_order_type,
@@ -191,6 +196,12 @@ pub enum RouterRefusal {
     Gate(BoundaryRefusal),
     /// A Practice request reached a broker write.
     PracticeMode,
+    /// Whether the broker counts this quantity in lots or in units is not
+    /// proven.
+    QuantityUnit {
+        /// The exchange named; empty when none was.
+        exchange: String,
+    },
     /// The verified payload is not this write's.
     Payload(WriteError),
     /// The Live LIMIT-with-band rule refused the order.
@@ -231,6 +242,7 @@ impl RouterRefusal {
             Self::NotEmergency => "emergency_intent_required",
             Self::Gate(refusal) => refusal.code(),
             Self::PracticeMode => "practice_mode",
+            Self::QuantityUnit { .. } => "quantity_unit_unproven",
             Self::Payload(error) | Self::Broker(error) => error.code(),
             Self::Live(refusal) => refusal.code(),
             Self::OrderRules(_) => "order_rule_refused",
@@ -531,6 +543,11 @@ impl WriteRouter {
         let gated = self.verify(context, payload, call)?;
         let mut order = GatedPlace::new(gated).map_err(RouterRefusal::Payload)?;
         let fields = order.fields().clone();
+        if names_commodity(&fields.exchange) {
+            return Err(RouterRefusal::QuantityUnit {
+                exchange: fields.exchange,
+            });
+        }
         live::check(
             &fields.pricetype,
             parse_decimal(&fields.price),
@@ -577,6 +594,19 @@ impl WriteRouter {
         let gated = self.verify(context, payload, call)?;
         let order = GatedModify::new(gated).map_err(RouterRefusal::Payload)?;
         let changes = order.changes();
+        let order_id = order.order_id().to_owned();
+        let placed_on = self.placed_exchange(call, &order_id);
+        let exchange = match payload_exchange(changes) {
+            exchange if exchange.is_empty() => placed_on.clone(),
+            exchange => exchange,
+        };
+        if changes.contains_key("quantity")
+            && (exchange.trim().is_empty()
+                || names_commodity(&exchange)
+                || names_commodity(&placed_on))
+        {
+            return Err(RouterRefusal::QuantityUnit { exchange });
+        }
         let order_type = change_order_type(changes);
         live::check(
             &order_type,
@@ -587,12 +617,7 @@ impl WriteRouter {
         .map_err(RouterRefusal::Live)?;
         let input = RuleInput::of_changes(changes);
         admit_rules(&input, call)?;
-        let order_id = order.order_id().to_owned();
         self.check_budget(call, Some(&order_id))?;
-        let exchange = match payload_exchange(changes) {
-            exchange if exchange.is_empty() => self.placed_exchange(call, &order_id),
-            exchange => exchange,
-        };
         // A modify's tag is relayed to the session only; Upstox's modify
         // carries none.
         let _tag = self.tag(broker, call, &exchange)?;
@@ -721,6 +746,11 @@ impl WriteRouter {
         let gated = self.verify(context, payload, call)?;
         let write = GatedWrite::new(gated, verb).map_err(RouterRefusal::Payload)?;
         let exchange = payload_exchange(write.fields());
+        if !is_emergency_reducing_verb(verb)
+            && let Some(exchange) = commodity_leg(write.fields())
+        {
+            return Err(RouterRefusal::QuantityUnit { exchange });
+        }
         if !emergency {
             let _tag = self.tag(broker, call, &exchange)?;
         }
@@ -1035,6 +1065,26 @@ fn payload_exchange(fields: &BTreeMap<String, Value>) -> String {
         }
     }
     String::new()
+}
+
+/// Whether `exchange` names a commodity exchange.
+fn names_commodity(exchange: &str) -> bool {
+    Exchange::from_code(&exchange.trim().to_uppercase()).is_ok_and(is_commodity)
+}
+
+/// The first commodity exchange a payload names, on itself or on any nested
+/// order or leg.
+fn commodity_leg(fields: &BTreeMap<String, Value>) -> Option<String> {
+    fn within(value: &Value) -> Option<String> {
+        match value {
+            Value::Map(inner) => commodity_leg(inner),
+            Value::List(items) => items.iter().find_map(within),
+            _ => None,
+        }
+    }
+    text_of(fields, "exchange")
+        .filter(|exchange| names_commodity(exchange))
+        .or_else(|| fields.values().find_map(within))
 }
 
 /// A price as the rules read it: absent, blank, zero or unreadable is none.

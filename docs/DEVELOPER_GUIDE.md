@@ -1050,7 +1050,7 @@ contract month. Glossary Lot Size is
 
 ### Statutory charges
 
-One table, `packages/core/core/src/flinttrade_core/data/indian_charges.json`,
+One table, `crates/core/data/orders/indian_charges.json`,
 is embedded in the Rust core (`flinttrade_core::orders::charges`), which
 does the maths; `flinttrade_core.indian_charges` converts its answers to
 `Decimal`. An input the table cannot price (CDS, an index segment, a bare

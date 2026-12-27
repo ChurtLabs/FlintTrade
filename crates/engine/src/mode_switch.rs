@@ -14,6 +14,7 @@
 //! A refused call changes nothing, revokes nothing and spends no PIN
 //! attempt: the switch itself ([`ScreenModeSwitch`]) is never called.
 
+use flinttrade_core::orders::lots::Trader;
 use http::StatusCode;
 
 use crate::http::{Request, Response};
@@ -46,6 +47,16 @@ pub fn automation_caller(request: &Request) -> Option<Automation> {
         return Some(Automation::ApiKey);
     }
     request.in_process.map(|_| Automation::InProcess)
+}
+
+/// Who `request`'s order comes from: automation when any is behind it.
+#[must_use]
+pub fn trader(request: &Request) -> Trader {
+    if automation_caller(request).is_some() {
+        Trader::Ai
+    } else {
+        Trader::User
+    }
 }
 
 /// HTTP 403 `mode_switch_screen_only` for a mode change that does not come

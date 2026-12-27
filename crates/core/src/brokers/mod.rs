@@ -32,6 +32,7 @@ pub mod wire;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
+use crate::instrument::QuantityConvention;
 use crate::options::oi::OiUnit;
 
 /// A broker value that could not be translated.
@@ -190,6 +191,9 @@ broker_codes! {
         NotWholeLots => "not_whole_lots",
         /// A derivative quantity needs the instrument's lot size.
         MissingLotSize => "missing_lot_size",
+        /// Whether the broker counts this exchange's quantity in lots or in
+        /// units is not proven.
+        QuantityUnitUnproven => "quantity_unit_unproven",
         /// A position or holding's numbers do not add up.
         InconsistentAccounting => "inconsistent_accounting",
     }
@@ -363,18 +367,54 @@ pub const fn is_derivative(exchange: crate::codes::Exchange) -> bool {
     )
 }
 
+/// Whether `exchange` lists commodity contracts.
+#[must_use]
+pub const fn is_commodity(exchange: crate::codes::Exchange) -> bool {
+    use crate::codes::Exchange;
+    matches!(exchange, Exchange::Mcx | Exchange::Ncdex | Exchange::Nco)
+}
+
+/// How `broker` counts an order's quantity on `exchange`; `None` where it is
+/// not proven, and no quantity is then sent.
+///
+/// Every broker counts shares, and equity, index and currency contracts, in
+/// units. For commodities Upstox's order page says lots, INDmoney's says
+/// units, and Dhan's and Kotak Neo's do not say, so none is proven until one
+/// lot has been placed and read back.
+#[must_use]
+pub const fn quantity_convention(
+    _broker: Broker,
+    exchange: crate::codes::Exchange,
+) -> Option<QuantityConvention> {
+    if is_commodity(exchange) {
+        None
+    } else {
+        Some(QuantityConvention::Units)
+    }
+}
+
 /// Checks a quantity in units (shares, or underlying units for a derivative)
 /// for a broker that takes units: positive, and a whole number of lots on a
 /// derivative exchange. The broker receives the same number of units.
 ///
-/// FlintTrade's adapters send units to every served broker on every exchange,
-/// MCX included; none converts to lots.
+/// A quantity whose unit at the broker is not proven ([`quantity_convention`])
+/// is refused, whatever it is.
 pub(crate) fn units_quantity(
     broker: Broker,
     exchange: crate::codes::Exchange,
     units: u64,
     lot_size: Option<u64>,
 ) -> MapResult<u64> {
+    if !matches!(
+        quantity_convention(broker, exchange),
+        Some(QuantityConvention::Units)
+    ) {
+        return Err(BrokerMapError::new(
+            broker,
+            MapErrorKind::QuantityUnitUnproven,
+            exchange.code(),
+        ));
+    }
     if units == 0 {
         return Err(BrokerMapError::new(
             broker,

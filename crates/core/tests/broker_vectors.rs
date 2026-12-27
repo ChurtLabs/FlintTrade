@@ -11,9 +11,10 @@ use std::path::Path;
 
 use flinttrade_core::brokers::{
     Broker, MapErrorKind, OrderStatus, Validity, delta, dhan, groww, indmoney, kotakneo,
-    status_key, upstox, wire,
+    quantity_convention, status_key, upstox, wire,
 };
 use flinttrade_core::codes::{Exchange, OrderType, Product, Side};
+use flinttrade_core::instrument::QuantityConvention;
 use rust_decimal::Decimal;
 use serde_json::Value;
 
@@ -422,16 +423,14 @@ fn quantities_are_units_in_whole_lots() {
     for _ in 0..5_000 {
         let lot = (rng.next() % 1800) + 1;
         let units = rng.next() % 20_000;
-        for exchange in [Exchange::Nfo, Exchange::Bfo, Exchange::Mcx] {
+        for exchange in [Exchange::Nfo, Exchange::Bfo] {
             let accepted = [
                 dhan::to_dhan_quantity(exchange, units, Some(lot)),
                 kotakneo::to_kotakneo_quantity(exchange, units, Some(lot)),
                 upstox::to_upstox_quantity(exchange, units, Some(lot)),
             ];
-            if exchange != Exchange::Mcx {
-                let groww = groww::to_groww_quantity(exchange, units, Some(lot));
-                assert_eq!(groww.is_ok(), units > 0 && units.is_multiple_of(lot));
-            }
+            let groww = groww::to_groww_quantity(exchange, units, Some(lot));
+            assert_eq!(groww.is_ok(), units > 0 && units.is_multiple_of(lot));
             for result in accepted {
                 if units > 0 && units.is_multiple_of(lot) {
                     assert_eq!(result, Ok(units));
@@ -460,6 +459,41 @@ fn quantities_are_units_in_whole_lots() {
     }
     assert!(indmoney::to_indmoney_quantity(Exchange::Mcx, 10, Some(10)).is_err());
     assert!(groww::to_groww_quantity(Exchange::Mcx, 10, Some(10)).is_err());
+}
+
+/// No broker is proven to count a commodity order in units rather than lots,
+/// so each refuses the quantity whatever it is.
+#[test]
+fn a_commodity_quantity_is_refused_at_every_broker() {
+    for exchange in [Exchange::Mcx, Exchange::Ncdex, Exchange::Nco] {
+        for &broker in Broker::ALL {
+            assert_eq!(quantity_convention(broker, exchange), None);
+        }
+        for refused in [
+            dhan::to_dhan_quantity(exchange, 100, Some(100)),
+            kotakneo::to_kotakneo_quantity(exchange, 100, Some(100)),
+            upstox::to_upstox_quantity(exchange, 100, Some(100)),
+        ] {
+            let kind = refused.expect_err("refused").kind;
+            assert!(
+                matches!(
+                    kind,
+                    MapErrorKind::QuantityUnitUnproven | MapErrorKind::UnsupportedExchange
+                ),
+                "{exchange:?} {kind:?}"
+            );
+        }
+    }
+    assert_eq!(
+        upstox::to_upstox_quantity(Exchange::Mcx, 100, Some(100))
+            .expect_err("refused")
+            .kind,
+        MapErrorKind::QuantityUnitUnproven
+    );
+    assert_eq!(
+        quantity_convention(Broker::Upstox, Exchange::Nfo),
+        Some(QuantityConvention::Units)
+    );
 }
 
 /// Kotak Neo position accounting: net is buy minus sell, and the realised
