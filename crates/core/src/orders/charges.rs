@@ -26,8 +26,7 @@ use crate::Decimal;
 use crate::codes::Side;
 
 const TABLE_NAME: &str = "indian_charges.json";
-const TABLE_JSON: &str =
-    include_str!("../../../../packages/core/core/src/flinttrade_core/data/indian_charges.json");
+const TABLE_JSON: &str = include_str!("../../data/orders/indian_charges.json");
 
 crate::codes::codes! {
     /// The exchange a charge is levied by.

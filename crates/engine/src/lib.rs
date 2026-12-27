@@ -56,6 +56,7 @@
 //! read from the JSON number's own text; a float never carries money.
 
 pub mod bracket;
+pub mod contracts;
 pub mod decision;
 pub mod gtt;
 pub mod http;
@@ -79,12 +80,14 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use ::http::{Method, StatusCode};
 use flinttrade_core::Decimal;
 use flinttrade_core::ist::IstDateTime;
+use flinttrade_core::orders::lots::LotLimits;
 use flinttrade_core::practice::{IntradaySquareOff, PracticeBook, PracticeConfig, Refusal};
 use flinttrade_core::safety::SafetyConfig;
 use flinttrade_core::safety::overtrading::{OvertradingConfig, OvertradingGuards};
 use flinttrade_core::safety::rate::OrderRateLimiter;
 use time::Date;
 
+use crate::contracts::{ContractListings, NoListings};
 pub use crate::http::{InProcess, Request, Response};
 use crate::kill::{EmergencyRunner, KillAudit, KillServices, KillState, NoAudit, NoEmergency};
 use crate::limits::{BRACKETS, ORDER_ROUTES, RouteLimiter, SMART_ORDERS};
@@ -182,6 +185,8 @@ pub struct Services {
     pub market: Box<dyn Market>,
     /// The live price stream.
     pub feed: Box<dyn TickFeed>,
+    /// Each contract's lot size and freeze.
+    pub contracts: Box<dyn ContractListings>,
 }
 
 impl Services {
@@ -198,6 +203,7 @@ impl Services {
             live: Box::new(NoLiveAccounts),
             market: Box::new(NoMarket),
             feed: Box::new(NoTickFeed),
+            contracts: Box::new(NoListings),
         }
     }
 }
@@ -209,6 +215,8 @@ pub struct State {
     pub kill: KillState,
     /// The safety layers' limits.
     pub safety: SafetyConfig,
+    /// FlintTrade's own limit on an order's size, in lots.
+    pub lots: LotLimits,
     /// One overtrading guard per Live account.
     pub live_guards: OvertradingGuards,
     /// The Practice book, its order budget and its ticks.
@@ -281,7 +289,8 @@ impl Engine {
             services,
             state: Mutex::new(State {
                 kill: KillState::default(),
-                safety: SafetyConfig::default(),
+                safety: safety_limits(),
+                lots: LotLimits::START,
                 live_guards: OvertradingGuards::new(OvertradingConfig::default()),
                 practice: PracticeDesk {
                     book,
@@ -394,6 +403,19 @@ impl Engine {
         let market = self.services.market.as_ref();
         self.with_state(|state| state.practice.square_off(market, now))
     }
+}
+
+/// The safety layers' starting limits. A derivative order's size is held by
+/// the exchange's freeze and [`LotLimits`], so the per-exchange caps in units
+/// are lifted for every exchange but the two share markets.
+fn safety_limits() -> SafetyConfig {
+    let mut config = SafetyConfig::default();
+    for (exchange, limit) in &mut config.qty_limits {
+        if !matches!(exchange.as_str(), "NSE" | "BSE") {
+            *limit = i64::MAX;
+        }
+    }
+    config
 }
 
 fn not_found() -> Response {

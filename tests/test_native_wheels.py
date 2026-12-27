@@ -94,6 +94,8 @@ def test_inputs_cover_every_crate_each_wheel_builds_from(package: str, directory
         seen.add(crate)
         relative = crate.relative_to(ROOT).as_posix()
         assert relative in inputs or {f"{relative}/Cargo.toml", f"{relative}/src"} <= inputs, relative
+        # Files a crate embeds sit beside its source.
+        assert relative in inputs or not (crate / "data").exists() or f"{relative}/data" in inputs, relative
         manifest = tomllib.loads((crate / "Cargo.toml").read_text(encoding="utf-8"))
         for name, spec in manifest.get("dependencies", {}).items():
             # A workspace dependency's path is relative to the workspace root,

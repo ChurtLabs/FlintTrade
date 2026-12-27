@@ -113,6 +113,7 @@ async fn host(rust_routes: bool) -> Running {
             workspace: dir.path().to_path_buf(),
             flask: flask_addr,
             prices,
+            contract_files: format!("http://{flask_addr}/files"),
         };
         let routes = engine::start(&wiring, host.upstream()).expect("engine");
         host = host.with_engine(routes);
@@ -257,6 +258,50 @@ async fn with_the_switch_on_the_rust_routes_answer_and_flask_never_sees_an_order
     )
     .await;
     assert_eq!(body["from"], "flask");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_lot_size_comes_from_the_brokers_file() {
+    let running = host(true).await;
+    let practice = format!("Bearer {}", session("practice", false, "j1"));
+    let order = |symbol: &str, exchange: &str, quantity: u32| {
+        json!({
+            "symbol": symbol, "exchange": exchange, "action": "BUY", "quantity": quantity,
+            "product": "NRML", "order_type": "LIMIT", "price": "100", "lot_size": quantity
+        })
+    };
+    let call = "NIFTY30DEC3624500CE";
+    let mut last = Value::Null;
+    for _ in 0..100 {
+        let (_, body) = send(
+            running.addr,
+            "POST",
+            "/api/v1/orders/place",
+            &[("Authorization", &practice)],
+            &order(call, "NFO", 70),
+        )
+        .await;
+        last = body["message"].clone();
+        if last != "Not placed. The lot size for NIFTY isn't verified." {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(last, "Quantity must be a multiple of the lot size (65).");
+    // The BSE file did not read, so its contracts stay unknown.
+    let (status, body) = send(
+        running.addr,
+        "POST",
+        "/api/v1/orders/place",
+        &[("Authorization", &practice)],
+        &order("SENSEX30DEC3680000CE", "BFO", 20),
+    )
+    .await;
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(
+        body["message"],
+        "Not placed. The lot size for SENSEX isn't verified."
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -981,7 +981,7 @@ Responses.
 | No JWT with a `mode` claim | 401 | `message` `Authentication required. Provide a valid JWT with a mode claim`. |
 | Example session | 403 | `code` `mode_blocked`. See [Error responses](#7-error-responses). |
 
-Source: `packages/core/data/src/flinttrade_data/sandbox_engine.py` builds the fill message. `packages/core/core/src/flinttrade_core/order_routes.py` returns the Practice refusals from `packages/core/core/src/flinttrade_core/data/order_rules.json`.
+Source: `packages/core/data/src/flinttrade_data/sandbox_engine.py` builds the fill message. `packages/core/core/src/flinttrade_core/order_routes.py` returns the Practice refusals from `crates/core/data/orders/order_rules.json`.
 
 An order that passes Practice can carry `rule_results` (warnings and notes).
 A refusal by the decision model is described under [Order submission](#order-submission).

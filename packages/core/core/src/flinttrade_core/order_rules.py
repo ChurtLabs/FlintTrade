@@ -1,7 +1,7 @@
 """Dated order rules for Indian markets, decided by flinttrade-core.
 
-One table, ``data/order_rules.json``, decides which orders the exchange or
-broker will refuse, which ones may be refused, and what a broker does to an
+One table, ``crates/core/data/orders/order_rules.json``, decides which orders
+the exchange or broker will refuse, which ones may be refused, and what a broker does to an
 order on the way. The evaluator, the stop-loss limit (on the tick grid) and
 the Practice price cap run in Rust (``flinttrade_core::orders::rules``
 through ``flinttrade_native``); the order ticket keeps its TypeScript mirror,
@@ -37,14 +37,11 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from functools import cache
-from pathlib import Path
 from typing import Any
 
 import flinttrade_native._native as native
 
 from flinttrade_core.market_timezone import IST as _IST
-
-_TABLE_PATH = Path(__file__).parent / "data" / "order_rules.json"
 
 LEVELS: tuple[str, ...] = ("block", "warn", "info")
 
@@ -126,7 +123,7 @@ class OrderFacts:
 
 @cache
 def _table() -> Mapping[str, Any]:
-    return json.loads(_TABLE_PATH.read_text(encoding="utf-8"))
+    return json.loads(native.order_rules_table())
 
 
 def table_messages() -> Mapping[str, str]:
@@ -139,11 +136,6 @@ def practice_refusal(key: str, symbol: object) -> str:
     messages = table_messages()
     name = str(symbol or "").strip().upper() or messages["practice_symbol_fallback"]
     return messages[key].format(symbol=name)
-
-
-def table_path() -> Path:
-    """Absolute path of the shared JSON table."""
-    return _TABLE_PATH
 
 
 # ---------------------------------------------------------------------------
@@ -761,5 +753,4 @@ __all__ = [
     "rules_markdown",
     "stop_loss_limit_price",
     "table_messages",
-    "table_path",
 ]

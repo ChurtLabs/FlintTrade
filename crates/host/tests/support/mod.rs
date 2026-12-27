@@ -69,6 +69,17 @@ fn answer(request: Request<Incoming>, seen: &Seen) -> Response<Body> {
     seen.lock()
         .expect("seen")
         .push((method.clone(), path.clone(), auth));
+    if path == "/files/NSE.json.gz" {
+        // Upstox changed it on the day whose file is current: before 6:30 in
+        // the morning in India, the day before.
+        let changed = std::time::SystemTime::now() - Duration::from_secs(390 * 60);
+        let mut answer = Response::new(full(Bytes::from(contract_file())));
+        answer.headers_mut().insert(
+            "last-modified",
+            httpdate::fmt_http_date(changed).parse().expect("header"),
+        );
+        return answer;
+    }
     let body = match (method.as_str(), path.as_str()) {
         ("POST", "/api/v1/safety/kill-switch") => json!({
             "status": "success",
@@ -89,6 +100,21 @@ fn answer(request: Request<Incoming>, seen: &Seen) -> Response<Body> {
         .header("content-type", "application/json")
         .body(full(Bytes::from(body.to_string())))
         .expect("answer")
+}
+
+/// Upstox's NSE file with one option in it.
+fn contract_file() -> Vec<u8> {
+    use std::io::Write as _;
+    let expiry = time::macros::datetime!(2036-12-30 23:59:59 +5:30).unix_timestamp() * 1_000;
+    let rows = json!([{
+        "segment": "NSE_FO", "instrument_type": "CE", "underlying_symbol": "NIFTY",
+        "expiry": expiry, "strike_price": 24500.0, "lot_size": 65, "freeze_quantity": 1800.0
+    }]);
+    let mut packed = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    packed
+        .write_all(rows.to_string().as_bytes())
+        .expect("write");
+    packed.finish().expect("finish")
 }
 
 /// Sends one request and gives the status and JSON body.

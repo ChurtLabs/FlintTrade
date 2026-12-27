@@ -1732,25 +1732,18 @@ def test_practice_refusal_names_the_contract_or_falls_back():
 
 
 def test_no_live_price_copy_has_one_source_in_core():
-    import json
-    from pathlib import Path
-
     from flinttrade_core import order_routes
+    from flinttrade_core.order_rules import table_messages
 
-    table = Path(order_routes.__file__).parent / "data" / "order_rules.json"
-    messages = json.loads(table.read_text(encoding="utf-8"))["messages"]
+    messages = table_messages()
     assert messages["practice_no_live_price"] == "No live price for {symbol}. Connect a broker."
     assert order_routes.PRACTICE_NO_LIVE_PRICE == messages["practice_no_live_price"]
 
 
 def test_market_refusal_copy_has_one_source_in_core():
-    import json
-    from pathlib import Path
-
-    from flinttrade_core import order_routes
+    from flinttrade_core.order_rules import table_messages
     from flinttrade_data.practice_price import practice_price_unavailable
 
-    table = Path(order_routes.__file__).parent / "data" / "order_rules.json"
-    template = json.loads(table.read_text(encoding="utf-8"))["messages"]["practice_price_unavailable"]
+    template = table_messages()["practice_price_unavailable"]
     assert template == "No live price for {symbol}. Market orders need a live price from a connected broker."
     assert practice_price_unavailable("nifty") == NO_LIVE_PRICE_FOR_NIFTY

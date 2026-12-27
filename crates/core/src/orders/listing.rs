@@ -1,0 +1,376 @@
+//! Each contract's lot size and freeze, from the broker's daily contract file.
+//!
+//! [`ContractListing::from_upstox`] reads Upstox's instrument file for one
+//! exchange (`NSE.json`, `BSE.json`) and keeps the lot size and the quantity
+//! freeze of every equity and index future and option in it. An order's
+//! quantity is checked against these terms and never against a lot size or a
+//! freeze the order itself names.
+//!
+//! Only `NSE_FO` and `BSE_FO` rows are read. Whether the file, or an order,
+//! counts a commodity or a currency contract in lots or in units is not
+//! proven, so no terms are given for one and an order on it is refused.
+//!
+//! Everything unclear is unknown: a contract the file does not list, one
+//! listed twice with different terms, and a month's spelling
+//! (`NIFTYDEC2626000CE`) whose contracts of that month differ.
+
+use std::collections::HashMap;
+use std::str::FromStr;
+
+use rust_decimal::Decimal;
+use serde::Deserialize;
+use serde_json::Value;
+use time::{Date, OffsetDateTime, UtcOffset};
+
+use crate::codes::Exchange;
+use crate::instrument::symbol::{ContractExpiry, normalise_symbol, parse_contract as parse_symbol};
+use crate::instrument::{InstrumentKind, SymbolStyle};
+
+/// India's offset from UTC.
+const IST: UtcOffset = time::macros::offset!(+5:30);
+
+/// The units in one lot of a contract, and its freeze.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContractTerms {
+    /// Units in one lot.
+    pub lot_size: u64,
+    /// The most units one order may carry, when the file gives it.
+    pub freeze: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Key {
+    exchange: Exchange,
+    underlying: String,
+    kind: InstrumentKind,
+    strike: Option<Decimal>,
+    expiry: Date,
+}
+
+/// Why a contract file was refused whole.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListingFault {
+    /// It is not the JSON the broker publishes.
+    Unreadable,
+    /// It lists no future or option.
+    NoContracts,
+}
+
+impl ListingFault {
+    /// A stable code.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Unreadable => "unreadable",
+            Self::NoContracts => "no_contracts",
+        }
+    }
+}
+
+/// The contracts one file lists, by exchange, underlying, kind, strike and
+/// expiry.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ContractListing {
+    /// `None` marks a contract listed twice with different terms.
+    contracts: HashMap<Key, Option<ContractTerms>>,
+}
+
+/// One row, with only the fields read here. Each is read on its own, so a row
+/// with one of the wrong type is left out without losing the file.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Row {
+    segment: Value,
+    instrument_type: Value,
+    underlying_symbol: Value,
+    expiry: Value,
+    strike_price: Value,
+    lot_size: Value,
+    freeze_quantity: Value,
+}
+
+/// A positive number, exactly as the file writes it.
+fn positive(value: &Value) -> Option<Decimal> {
+    let Value::Number(number) = value else {
+        return None;
+    };
+    let text = number.to_string();
+    Decimal::from_str(&text)
+        .or_else(|_| Decimal::from_scientific(&text))
+        .ok()
+        .filter(|value| *value > Decimal::ZERO)
+}
+
+/// A positive whole number.
+fn whole(value: &Value) -> Option<u64> {
+    let value = positive(value)?;
+    value
+        .fract()
+        .is_zero()
+        .then(|| u64::try_from(value).ok())
+        .flatten()
+}
+
+fn expiry_date(value: &Value) -> Option<Date> {
+    let millis = value.as_i64()?;
+    OffsetDateTime::from_unix_timestamp(millis.div_euclid(1_000))
+        .ok()
+        .map(|at| at.to_offset(IST).date())
+}
+
+impl Row {
+    fn contract(&self) -> Option<(Key, ContractTerms)> {
+        let exchange = match self.segment.as_str()? {
+            "NSE_FO" => Exchange::Nfo,
+            "BSE_FO" => Exchange::Bfo,
+            _ => return None,
+        };
+        let kind = match self.instrument_type.as_str()? {
+            "FUT" => InstrumentKind::Future,
+            "CE" => InstrumentKind::Call,
+            "PE" => InstrumentKind::Put,
+            _ => return None,
+        };
+        let strike = if kind == InstrumentKind::Future {
+            None
+        } else {
+            Some(positive(&self.strike_price)?.normalize())
+        };
+        let underlying = normalise_symbol(self.underlying_symbol.as_str()?);
+        if underlying.is_empty() {
+            return None;
+        }
+        Some((
+            Key {
+                exchange,
+                underlying,
+                kind,
+                strike,
+                expiry: expiry_date(&self.expiry)?,
+            },
+            ContractTerms {
+                lot_size: whole(&self.lot_size)?,
+                freeze: whole(&self.freeze_quantity),
+            },
+        ))
+    }
+}
+
+impl ContractListing {
+    /// Reads Upstox's instrument file for one exchange: a JSON array with
+    /// one object per instrument. Rows that are not equity or index futures
+    /// and options, and rows with no readable lot size, expiry or strike,
+    /// are left out.
+    ///
+    /// # Errors
+    ///
+    /// [`ListingFault`]; nothing of a refused file is kept.
+    pub fn from_upstox(json: &[u8]) -> Result<Self, ListingFault> {
+        let rows: Vec<Row> = serde_json::from_slice(json).map_err(|_| ListingFault::Unreadable)?;
+        let mut contracts: HashMap<Key, Option<ContractTerms>> = HashMap::new();
+        for (key, terms) in rows.iter().filter_map(Row::contract) {
+            contracts
+                .entry(key)
+                .and_modify(|held| {
+                    if *held != Some(terms) {
+                        *held = None;
+                    }
+                })
+                .or_insert(Some(terms));
+        }
+        if contracts.is_empty() {
+            return Err(ListingFault::NoContracts);
+        }
+        Ok(Self { contracts })
+    }
+
+    /// How many contracts it lists.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.contracts.len()
+    }
+
+    /// Whether it lists none.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.contracts.is_empty()
+    }
+
+    /// The terms of the contract FlintTrade spells `symbol` on `exchange`
+    /// (`NFO`, `NIFTY29DEC2626000CE`); `None` when they are not known.
+    #[must_use]
+    pub fn terms(&self, exchange: &str, symbol: &str) -> Option<ContractTerms> {
+        let exchange = Exchange::from_code(exchange).ok()?;
+        let contract = parse_symbol(SymbolStyle::Canonical, symbol)?;
+        let mut key = Key {
+            exchange,
+            underlying: normalise_symbol(&contract.underlying),
+            kind: contract.kind,
+            strike: contract.strike.map(|strike| strike.normalize()),
+            expiry: Date::MIN,
+        };
+        match contract.expiry {
+            ContractExpiry::Date(expiry) => {
+                key.expiry = expiry;
+                self.contracts.get(&key).copied().flatten()
+            }
+            ContractExpiry::Month { year, month } => {
+                let mut found: Option<ContractTerms> = None;
+                for day in 1..=month.length(year) {
+                    key.expiry = Date::from_calendar_date(year, month, day).ok()?;
+                    let Some(held) = self.contracts.get(&key) else {
+                        continue;
+                    };
+                    let terms = (*held)?;
+                    if found.is_some_and(|earlier| earlier != terms) {
+                        return None;
+                    }
+                    found = Some(terms);
+                }
+                found
+            }
+            ContractExpiry::Unresolved => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use time::macros::datetime;
+
+    use super::*;
+
+    fn row(segment: &str, kind: &str, underlying: &str, expiry: Date, lot: u64) -> Value {
+        let at = expiry
+            .with_hms(23, 59, 59)
+            .expect("time")
+            .assume_offset(IST);
+        json!({
+            "segment": segment, "instrument_type": kind, "underlying_symbol": underlying,
+            "expiry": at.unix_timestamp() * 1_000, "strike_price": 26000.0, "lot_size": lot,
+            "freeze_quantity": 1800.0, "name": "ignored", "weekly": false
+        })
+    }
+
+    fn listing(rows: &[Value]) -> ContractListing {
+        ContractListing::from_upstox(json!(rows).to_string().as_bytes()).expect("listing")
+    }
+
+    fn terms(lot_size: u64) -> Option<ContractTerms> {
+        Some(ContractTerms {
+            lot_size,
+            freeze: Some(1_800),
+        })
+    }
+
+    const DEC_22: Date = datetime!(2026-12-22 0:00).date();
+    const DEC_29: Date = datetime!(2026-12-29 0:00).date();
+
+    #[test]
+    fn a_contract_is_found_by_its_own_expiry_strike_and_kind() {
+        let listing = listing(&[
+            row("NSE_FO", "CE", "NIFTY", DEC_22, 75),
+            row("NSE_FO", "CE", "NIFTY", DEC_29, 65),
+            row("NSE_FO", "FUT", "NIFTY", DEC_29, 65),
+        ]);
+        assert_eq!(listing.terms("NFO", "NIFTY22DEC2626000CE"), terms(75));
+        assert_eq!(listing.terms("NFO", "NIFTY29DEC2626000CE"), terms(65));
+        assert_eq!(listing.terms("NFO", "NIFTY29DEC26FUT"), terms(65));
+        for unknown in [
+            "NIFTY29DEC2626000PE",
+            "NIFTY29DEC2626050CE",
+            "NIFTY28DEC2626000CE",
+            "BANKNIFTY29DEC2626000CE",
+            "NIFTY",
+            "",
+        ] {
+            assert_eq!(listing.terms("NFO", unknown), None, "{unknown}");
+        }
+        assert_eq!(listing.terms("BFO", "NIFTY29DEC2626000CE"), None);
+    }
+
+    #[test]
+    fn a_month_is_known_only_when_its_contracts_agree() {
+        let same = listing(&[
+            row("NSE_FO", "CE", "NIFTY", DEC_22, 65),
+            row("NSE_FO", "CE", "NIFTY", DEC_29, 65),
+        ]);
+        assert_eq!(same.terms("NFO", "NIFTYDEC2626000CE"), terms(65));
+        let differ = listing(&[
+            row("NSE_FO", "CE", "NIFTY", DEC_22, 75),
+            row("NSE_FO", "CE", "NIFTY", DEC_29, 65),
+        ]);
+        assert_eq!(differ.terms("NFO", "NIFTYDEC2626000CE"), None);
+    }
+
+    #[test]
+    fn commodity_and_currency_rows_give_no_terms() {
+        let listing = listing(&[
+            row("NSE_FO", "FUT", "NIFTY", DEC_29, 65),
+            row("MCX_FO", "FUT", "CRUDEOIL", DEC_29, 100),
+            row("NCD_FO", "FUT", "USDINR", DEC_29, 1),
+        ]);
+        assert_eq!(listing.len(), 1);
+        assert_eq!(listing.terms("MCX", "CRUDEOIL29DEC26FUT"), None);
+        assert_eq!(listing.terms("CDS", "USDINR29DEC26FUT"), None);
+    }
+
+    #[test]
+    fn an_unclear_row_is_unknown() {
+        let mut no_lot = row("NSE_FO", "FUT", "BANKNIFTY", DEC_29, 0);
+        no_lot["freeze_quantity"] = Value::Null;
+        let mut part_lot = row("NSE_FO", "FUT", "FINNIFTY", DEC_29, 1);
+        part_lot["lot_size"] = json!(60.5);
+        let mut no_freeze = row("NSE_FO", "FUT", "MIDCPNIFTY", DEC_29, 120);
+        no_freeze["freeze_quantity"] = Value::Null;
+        let listing = listing(&[
+            row("NSE_FO", "FUT", "NIFTY", DEC_29, 65),
+            row("NSE_FO", "FUT", "NIFTY", DEC_29, 75),
+            no_lot,
+            part_lot,
+            no_freeze,
+        ]);
+        assert_eq!(listing.terms("NFO", "NIFTY29DEC26FUT"), None, "two lots");
+        assert_eq!(listing.terms("NFO", "BANKNIFTY29DEC26FUT"), None);
+        assert_eq!(listing.terms("NFO", "FINNIFTY29DEC26FUT"), None);
+        assert_eq!(
+            listing.terms("NFO", "MIDCPNIFTY29DEC26FUT"),
+            Some(ContractTerms {
+                lot_size: 120,
+                freeze: None
+            })
+        );
+    }
+
+    #[test]
+    fn one_badly_typed_row_does_not_lose_the_others() {
+        let mut text_lot = row("NSE_FO", "FUT", "BANKNIFTY", DEC_29, 30);
+        text_lot["lot_size"] = json!("30");
+        let mut nameless = row("NSE_FO", "FUT", "FINNIFTY", DEC_29, 60);
+        nameless["underlying_symbol"] = Value::Null;
+        let listing = listing(&[
+            text_lot,
+            nameless,
+            row("NSE_FO", "FUT", "NIFTY", DEC_29, 65),
+        ]);
+        assert_eq!(listing.len(), 1);
+        assert_eq!(listing.terms("NFO", "NIFTY29DEC26FUT"), terms(65));
+    }
+
+    #[test]
+    fn a_file_that_does_not_read_or_lists_nothing_is_refused() {
+        assert_eq!(
+            ContractListing::from_upstox(b"<html>"),
+            Err(ListingFault::Unreadable)
+        );
+        assert_eq!(
+            ContractListing::from_upstox(b"[]"),
+            Err(ListingFault::NoContracts)
+        );
+        assert_eq!(
+            ContractListing::from_upstox(br#"[{"segment":"NSE_EQ","lot_size":1}]"#),
+            Err(ListingFault::NoContracts)
+        );
+    }
+}

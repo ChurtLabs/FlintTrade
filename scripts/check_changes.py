@@ -28,11 +28,11 @@ _DOCUMENTATION_PACKAGES = _PYTHON_PACKAGES | {"apps/terminal", "apps/desktop", "
 # files. A Cargo.toml or Cargo.lock change still selects every surface.
 _RUST_WORKSPACE_DIRS = {"crates", "apps", "xtask"}
 _RUST_WORKSPACE_FILES = {"deny.toml", "rustfmt.toml"}
-# Tables the Rust core embeds from the Python package at build time
-# (crates/core/src/orders/), so a change to them must run the Rust checks.
-_RUST_EMBEDDED_TABLES = {
-    "packages/core/core/src/flinttrade_core/data/order_rules.json",
-    "packages/core/core/src/flinttrade_core/data/indian_charges.json",
+# Tables of the Rust core (crates/core/src/orders/) that the terminal also
+# reads, so a change to them must run the terminal's checks too.
+_TERMINAL_READ_TABLES = {
+    "crates/core/data/orders/order_rules.json",
+    "crates/core/data/orders/indian_charges.json",
 }
 _TERMINAL_CONTRACT_INPUTS = {"docs/INVENTORY.md"}
 
@@ -146,6 +146,8 @@ def classify_paths(paths: Sequence[str], *, full: bool = False) -> dict[str, boo
             # (the desk's, the brokers', the host's) never run inside it.
             if parts[0] == "crates" and parts[1] in python_loaded_crates():
                 select("python")
+            if path in _TERMINAL_READ_TABLES:
+                select("terminal")
             continue
         if path in _RUST_WORKSPACE_FILES:
             select("rust", "dependencies")
@@ -153,7 +155,7 @@ def classify_paths(paths: Sequence[str], *, full: bool = False) -> dict[str, boo
         if len(parts) >= 4 and parts[0] == "packages" and "/".join(parts[1:3]) in _PYTHON_PACKAGES:
             package = "/".join(parts[1:3])
             select("code", "python")
-            if package in {"core/native", "core/ticks"} or path in _RUST_EMBEDDED_TABLES:
+            if package in {"core/native", "core/ticks"}:
                 select("rust")
             if package in {"core/core", "integrations/gateway", "services/engine"}:
                 select("terminal")

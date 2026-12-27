@@ -54,7 +54,7 @@ impl SafetyView {
         en_in::percent(self.used, 1)
     }
 
-    /// The lots one order may carry, in words: `1 to 500`.
+    /// The lots one order may carry, in words: `1 to 5`.
     #[must_use]
     pub fn lots_text() -> String {
         format!(
@@ -136,6 +136,6 @@ mod tests {
         let v = build(&account, d("-30000"));
         assert_eq!(v.halt, Some(Halt::Breaker));
         assert!(v.tripped() && !v.kill_switch());
-        assert_eq!(SafetyView::lots_text(), "1 to 500");
+        assert_eq!(SafetyView::lots_text(), "1 to 5");
     }
 }

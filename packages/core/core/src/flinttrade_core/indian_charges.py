@@ -1,9 +1,9 @@
 """Shared Indian statutory charges, worked out by ``flinttrade_native``.
 
-One table, ``data/indian_charges.json``, feeds the backtest calculator,
-Practice fills, the terminal charges calculator and mirror cost metadata.
+One table, ``crates/core/data/orders/indian_charges.json``, feeds the
+backtest calculator, Practice fills, the terminal charges calculator and mirror cost metadata.
 Every rate has an exchange and an effective-from date. The Rust core
-(``flinttrade_core::orders::charges``) embeds the same file and does the
+(``flinttrade_core::orders::charges``) embeds it and does the
 maths; this module only converts between its decimal strings and
 :class:`~decimal.Decimal`.
 
@@ -27,14 +27,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from pathlib import Path
 from typing import Any
 
 import flinttrade_native._native as native
 
 from flinttrade_core.market_timezone import IST
-
-_TABLE_PATH = Path(__file__).parent / "data" / "indian_charges.json"
 
 
 class ChargesRefused(ValueError):
@@ -131,11 +128,6 @@ def _breakdown(raw: dict[str, str]) -> ChargeBreakdown:
 def load_rates() -> tuple[ChargeRate, ...]:
     """Return every row of the shared table, in table order."""
     return tuple(_rate(raw) for raw in _call(native.charges_rates))
-
-
-def table_path() -> Path:
-    """Absolute path of the shared JSON table."""
-    return _TABLE_PATH
 
 
 def lookup_rate(

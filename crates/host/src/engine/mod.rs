@@ -27,6 +27,8 @@
 //! - the clock: [`SystemClock`];
 //! - the calendar: [`LoadedMarket`], kept loaded with Flask's holiday lists
 //!   ([`calendar`]);
+//! - each contract's lot size and freeze: [`LoadedListings`], kept loaded
+//!   with Upstox's daily files ([`contracts`]);
 //! - ticks: the host's own price hubs ([`ticks`]), with a square-off check
 //!   every [`SQUARE_OFF_EVERY`];
 //! - the decision model: [`NoteModel`] on the Unsloth Studio the desk
@@ -41,6 +43,7 @@
 
 pub mod audit;
 pub mod calendar;
+pub mod contracts;
 pub mod emergency;
 pub mod studio;
 pub mod ticks;
@@ -52,10 +55,11 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use flinttrade_core::practice::PracticeConfig;
+use flinttrade_engine::contracts::LoadedListings;
 use flinttrade_engine::decision::NoteModel;
 use flinttrade_engine::jwt::{JwtVerifier, WorkspaceSecret};
 use flinttrade_engine::ledger::WorkspaceLedger;
-use flinttrade_engine::market::{LoadedMarket, SystemClock};
+use flinttrade_engine::market::{Exchange, LoadedMarket, SystemClock};
 use flinttrade_engine::mode_switch::{LIVE_PATH, MODE_PATH, screen_switch_refusal};
 use flinttrade_engine::{Engine, Services};
 use http::{HeaderName, HeaderValue, Method, Request, Response, StatusCode};
@@ -65,6 +69,7 @@ use tokio::runtime::Handle;
 
 use self::audit::FileAudit;
 use self::calendar::HolidayLink;
+use self::contracts::ContractFiles;
 use self::emergency::FlaskEmergency;
 use self::studio::StudioModel;
 use self::ticks::HubTicks;
@@ -237,6 +242,9 @@ pub struct Wiring {
     pub flask: SocketAddr,
     /// The host's price service, for ticks.
     pub prices: Arc<PriceService>,
+    /// Where the broker's contract files are read from
+    /// ([`contracts::UPSTOX_FILES`]).
+    pub contract_files: String,
 }
 
 pub(crate) fn verifier(root: &Path) -> JwtVerifier {
@@ -247,8 +255,8 @@ pub(crate) fn verifier(root: &Path) -> JwtVerifier {
 }
 
 /// The engine's services on `wiring`, with `studio` as the decision model,
-/// and the tick feed and market they
-/// share with the host's tasks.
+/// and the tick feed, market and contract listings they share with the
+/// host's tasks.
 #[must_use]
 pub fn services(
     wiring: &Wiring,
@@ -259,33 +267,37 @@ pub fn services(
     Arc<HubTicks>,
     tokio::sync::mpsc::UnboundedReceiver<flinttrade_feed::model::Quote>,
     Arc<LoadedMarket>,
+    Arc<LoadedListings>,
 ) {
     let root: &Path = &wiring.workspace;
     let market = Arc::new(LoadedMarket::new());
+    let listings = Arc::new(LoadedListings::new());
     let (ticks, quotes) = HubTicks::new(Arc::clone(&wiring.prices));
     let mut services = Services::new(Box::new(SystemClock::new()));
     services.verifier = Box::new(verifier(root));
     services.decision = Box::new(NoteModel::new(studio));
     services.market = Box::new(Arc::clone(&market));
     services.feed = Box::new(Arc::clone(&ticks));
+    services.contracts = Box::new(Arc::clone(&listings));
     services.emergency = Box::new(FlaskEmergency::new(wiring.flask, runtime));
     services.audit = Box::new(FileAudit::new(root));
-    (services, ticks, quotes, market)
+    (services, ticks, quotes, market, listings)
 }
 
 /// Builds the engine on `wiring` and starts what keeps it fed: the holiday
-/// lists, the tick delivery, the decision model's warm-up and the
+/// lists, the contract files, the tick delivery, the decision model's warm-up and the
 /// square-off check. Call it on the
 /// runtime that serves the host.
 ///
 /// # Errors
 ///
 /// When the Practice book cannot be made on the default configuration, or
-/// the decision model's secure connection cannot be set up.
+/// a secure connection (the decision model's, the contract files') cannot be set up.
 pub fn start(wiring: &Wiring, upstream: Upstream) -> anyhow::Result<EngineRoutes> {
     let runtime = Handle::current();
     let studio = Arc::new(StudioModel::new(runtime.clone())?);
-    let (services, ticks, quotes, market) = services(wiring, runtime, Arc::clone(&studio));
+    let (services, ticks, quotes, market, listings) =
+        services(wiring, runtime, Arc::clone(&studio));
     tokio::spawn(Arc::clone(&studio).keep_ready());
     let engine = Arc::new(
         Engine::new(services, PracticeConfig::default())
@@ -297,6 +309,15 @@ pub fn start(wiring: &Wiring, upstream: Upstream) -> anyhow::Result<EngineRoutes
         market,
         Arc::clone(&clock),
     ));
+    let files = ContractFiles::new(&wiring.contract_files)?;
+    for exchange in Exchange::ALL {
+        tokio::spawn(contracts::keep_loaded(
+            files.clone(),
+            exchange,
+            Arc::clone(&listings),
+            Arc::clone(&clock),
+        ));
+    }
     {
         let engine = Arc::clone(&engine);
         std::thread::Builder::new()

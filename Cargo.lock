@@ -1111,6 +1111,7 @@ dependencies = [
  "base64",
  "bytes",
  "clap",
+ "flate2",
  "flinttrade-core",
  "flinttrade-engine",
  "flinttrade-feed",

@@ -29,7 +29,7 @@ pytestmark = pytest.mark.unit
 
 ROOT = Path(__file__).resolve().parents[4]
 VECTORS = ROOT / "crates" / "core" / "tests" / "vectors" / "orders"
-TABLES = ROOT / "packages" / "core" / "core" / "src" / "flinttrade_core" / "data"
+TABLES = ROOT / "crates" / "core" / "data" / "orders"
 
 
 @cache

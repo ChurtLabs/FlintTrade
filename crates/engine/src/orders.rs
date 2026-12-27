@@ -7,15 +7,17 @@
 //! with HTTP 403 `live_path_locked` and nothing is sent.
 
 use flinttrade_core::ist::IstDateTime;
+use flinttrade_core::orders::lots::Trader;
 use flinttrade_core::practice::PlaceRequest;
 use http::StatusCode;
 use serde_json::Value;
 
 use crate::http::{Request, Response};
 use crate::live::{
-    Check, OrderBody, decision_refusal, live_path_locked, live_target, quantity_refusal,
-    rule_refusal, safety_refusal, state_unavailable,
+    Check, OrderBody, Sizing, decision_refusal, live_path_locked, live_target, quantity_of,
+    quantity_refusal, reduces, rule_refusal, safety_refusal, state_unavailable,
 };
+use crate::mode_switch::trader;
 use crate::session::{Mode, Session, live_session, order_mode, session};
 use crate::{Body, Held, Services, State, bracket, gtt};
 
@@ -110,15 +112,20 @@ fn place(state: &mut Held<'_>, services: &Services, request: &Request) -> Respon
         Err(refused) => return refused,
     };
     match mode {
-        Mode::Practice => practice_place(state, services, &body),
-        Mode::Live => live_place(state, services, &body, &session, None),
+        Mode::Practice => practice_place(state, services, &body, trader(request)),
+        Mode::Live => live_place(state, services, &body, &session, None, trader(request)),
     }
 }
 
 /// A Practice place: order rules, Practice's own order budget, the
 /// quantity admission, the decision model (an exit the book proves skips
 /// it), then the book. The state is let go while the model is asked.
-pub fn practice_place(state: &mut Held<'_>, services: &Services, body: &Body) -> Response {
+pub fn practice_place(
+    state: &mut Held<'_>,
+    services: &Services,
+    body: &Body,
+    trader: Trader,
+) -> Response {
     let now = services.clock.now();
     let order = match OrderBody::read(body) {
         Ok(order) => order,
@@ -132,9 +139,6 @@ pub fn practice_place(state: &mut Held<'_>, services: &Services, body: &Body) ->
         .practice
         .spend_rate(exchange, "place", services.clock.monotonic())
     {
-        return refused;
-    }
-    if let Some(refused) = quantity_refusal(&order) {
         return refused;
     }
     let request = PlaceRequest {
@@ -151,8 +155,14 @@ pub fn practice_place(state: &mut Held<'_>, services: &Services, body: &Body) ->
         exit_only: order.exit_only,
         fill_price: None,
     };
+    let sizing = sizing(state, services, &order, trader, true);
+    if let Some(refused) =
+        quantity_refusal(&order, sizing, || state.practice.book.is_exit(&request))
+    {
+        return refused;
+    }
     if !state.practice.book.is_exit(&request) {
-        let proposal = order.proposal(Mode::Practice, "operator");
+        let proposal = order.proposal(Mode::Practice, trader);
         if let Some(refused) =
             state.unlocked(|| decision_refusal(services.decision.as_ref(), &proposal))
         {
@@ -171,6 +181,93 @@ pub fn practice_place(state: &mut Held<'_>, services: &Services, body: &Body) ->
     )
 }
 
+/// What `order`'s quantity is checked against now.
+fn sizing(
+    state: &State,
+    services: &Services,
+    order: &OrderBody,
+    trader: Trader,
+    adds: bool,
+) -> Sizing {
+    Sizing {
+        terms: services
+            .contracts
+            .terms(&order.exchange, &order.symbol, services.clock.now()),
+        limits: state.lots,
+        trader,
+        adds,
+    }
+}
+
+/// Whether the account's own positions and resting orders prove `order` only
+/// reduces a position. `replaces` is the resting order it takes the place of.
+/// An unreadable account proves nothing.
+fn reduces_live(
+    services: &Services,
+    selector: &str,
+    order: &OrderBody,
+    replaces: Option<&str>,
+) -> bool {
+    let (Some(positions), Some(mut resting)) = (
+        services.live.positions(selector),
+        services.live.open_orders(selector),
+    ) else {
+        return false;
+    };
+    resting.retain(|other| Some(other.order_id.as_str()) != replaces);
+    reduces(order, &positions, &resting)
+}
+
+/// The size checks on a Practice modify that changes the quantity. Added
+/// units that only close more of the position are an exit's. `None` leaves
+/// the answer to the book.
+fn practice_modify_refusal(
+    state: &State,
+    services: &Services,
+    body: &Body,
+    trader: Trader,
+) -> Option<Response> {
+    let quantity = quantity_of(body.get("quantity").filter(|value| !value.is_null())).ok()?;
+    let id = order_id_text(body)?.parse().ok()?;
+    let held = state.practice.book.order(id)?;
+    let held_quantity = i64::try_from(held.quantity).ok()?;
+    if quantity == held_quantity {
+        return None;
+    }
+    let order = OrderBody {
+        symbol: held.symbol.clone(),
+        exchange: held.exchange.clone(),
+        side: held.side,
+        quantity,
+        product: held.product,
+        order_type: held.order_type,
+        price: held.price,
+        trigger_price: held.trigger_price,
+        validity: None,
+        last_price: None,
+        strategy: String::new(),
+        exit_only: false,
+        instrument: None,
+        note: String::new(),
+    };
+    let added = PlaceRequest {
+        symbol: order.symbol.clone(),
+        exchange: order.exchange.clone(),
+        side: order.side,
+        quantity: quantity - held_quantity,
+        price: order.price,
+        product: order.product,
+        order_type: order.order_type,
+        trigger_price: order.trigger_price,
+        strategy: String::new(),
+        price_source: None,
+        exit_only: false,
+        fill_price: None,
+    };
+    let sizing = sizing(state, services, &order, trader, quantity > held_quantity);
+    quantity_refusal(&order, sizing, || state.practice.book.is_exit(&added))
+}
+
 /// A Live place's admission, then the lock: the PIN unlock, the target,
 /// the order rules, the quantity admission, the account reads, the decision
 /// model, then the five layers and the account's overtrading guard.
@@ -180,6 +277,7 @@ pub fn live_place(
     body: &Body,
     session: &Session,
     route_broker: Option<&str>,
+    trader: Trader,
 ) -> Response {
     if !session.live_unlocked() {
         return Response::error(
@@ -195,7 +293,7 @@ pub fn live_place(
         Ok(order) => order,
         Err(refused) => return refused,
     };
-    if let Some(refused) = admit_live(state, services, &selector, &order, Check::Entry) {
+    if let Some(refused) = admit_live(state, services, &selector, &order, Check::Entry, trader) {
         return refused;
     }
     live_path_locked()
@@ -210,19 +308,23 @@ pub fn admit_live(
     selector: &str,
     order: &OrderBody,
     check: Check,
+    trader: Trader,
 ) -> Option<Response> {
     let now = services.clock.now();
     let broker = selector.split(':').next().unwrap_or_default();
     if let Some(refused) = rule_refusal(order, broker, now.date(), minutes_of(now)) {
         return Some(refused);
     }
-    if let Some(refused) = quantity_refusal(order) {
+    let sizing = sizing(state, services, order, trader, true);
+    if let Some(refused) = quantity_refusal(order, sizing, || {
+        reduces_live(services, selector, order, None)
+    }) {
         return Some(refused);
     }
     if services.live.safety_inputs(selector, order).is_none() {
         return Some(state_unavailable());
     }
-    let proposal = order.proposal(Mode::Live, "operator");
+    let proposal = order.proposal(Mode::Live, trader);
     if let Some(refused) =
         state.unlocked(|| decision_refusal(services.decision.as_ref(), &proposal))
     {
@@ -274,14 +376,21 @@ fn routed(
         Err(refused) => return refused,
     };
     match action {
-        "place" => live_place(state, services, &body, &session, Some(broker)),
+        "place" => live_place(
+            state,
+            services,
+            &body,
+            &session,
+            Some(broker),
+            trader(request),
+        ),
         _ => {
             let selector = match live_target(&body, Some(broker)) {
                 Ok(selector) => selector,
                 Err(refused) => return refused,
             };
             if action == "modify" {
-                live_modify(state, services, &body, &selector)
+                live_modify(state, services, &body, &selector, trader(request))
             } else {
                 live_cancel(state, &body)
             }
@@ -309,7 +418,8 @@ fn dispatch(state: &mut State, services: &Services, request: &Request, action: &
             }
         }
         return match action {
-            "modify" => state.practice.modify(&body, now),
+            "modify" => practice_modify_refusal(state, services, &body, trader(request))
+                .unwrap_or_else(|| state.practice.modify(&body, now)),
             "cancel" => state.practice.cancel(&body, now),
             _ => state.practice.cancel_all(now),
         };
@@ -325,7 +435,7 @@ fn dispatch(state: &mut State, services: &Services, request: &Request, action: &
         Err(refused) => return refused,
     };
     match action {
-        "modify" => live_modify(state, services, &body, &selector),
+        "modify" => live_modify(state, services, &body, &selector, trader(request)),
         "cancel" => live_cancel(state, &body),
         _ => {
             let scoped = body
@@ -438,8 +548,6 @@ fn proposed(current: &crate::live::OpenOrder, body: &Body) -> Result<OrderBody, 
         trigger_price,
         validity: None,
         last_price: None,
-        lot_size: None,
-        freeze_qty: None,
         strategy: String::new(),
         exit_only: false,
         instrument: None,
@@ -448,11 +556,18 @@ fn proposed(current: &crate::live::OpenOrder, body: &Body) -> Result<OrderBody, 
 }
 
 /// A Live modify (row 30): blocked while Layer 5 is latched; then the
-/// resting order is read and the replacement classified. A replacement
+/// resting order is read. A changed quantity, contract, side or product is
+/// checked as a new order's is. Then the replacement is classified. A replacement
 /// proven not to add exposure or margin (same contract, side and product,
 /// no more units, no more margin) skips the layers; any other runs the five
 /// layers on the proposed order. Then the lock.
-fn live_modify(state: &mut State, services: &Services, body: &Body, selector: &str) -> Response {
+fn live_modify(
+    state: &mut State,
+    services: &Services,
+    body: &Body,
+    selector: &str,
+    trader: Trader,
+) -> Response {
     if let Some(refused) = kill_block(state) {
         return refused;
     }
@@ -477,16 +592,24 @@ fn live_modify(state: &mut State, services: &Services, body: &Body, selector: &s
         trigger_price: current.trigger_price,
         ..proposed.clone()
     };
+    let same_contract = held.symbol == proposed.symbol && held.exchange == proposed.exchange;
+    let same_exposure =
+        same_contract && held.side == proposed.side && held.product == proposed.product;
+    if !same_exposure || proposed.quantity != held.quantity {
+        let adds = !same_exposure || proposed.quantity > held.quantity;
+        let sizing = sizing(state, services, &proposed, trader, adds);
+        if let Some(refused) = quantity_refusal(&proposed, sizing, || {
+            reduces_live(services, selector, &proposed, Some(&order_id))
+        }) {
+            return refused;
+        }
+    }
     let (Some(held_margin), Some(proposed_margin)) = (
         services.live.required_margin(selector, &held),
         services.live.required_margin(selector, &proposed),
     ) else {
         return state_unavailable();
     };
-    let same_exposure = held.symbol == proposed.symbol
-        && held.exchange == proposed.exchange
-        && held.side == proposed.side
-        && held.product == proposed.product;
     let no_increase =
         same_exposure && proposed.quantity <= held.quantity && proposed_margin <= held_margin;
     if !no_increase {

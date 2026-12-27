@@ -1,7 +1,7 @@
 """Docs parity: USER_GUIDE.md quotes the Practice market-exit refusal from core.
 
 The sentence lives in the ``messages`` block of
-``flinttrade_core/data/order_rules.json`` as ``practice_exit_no_live_price``.
+``crates/core/data/orders/order_rules.json`` as ``practice_exit_no_live_price``.
 The order route returns it with HTTP 400 and the code
 ``practice_exit_no_live_price`` when a Practice MARKET exit has no live price,
 and Positions shows a Limit exit button beside it, so the user guide must
@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 USER_GUIDE = ROOT / "docs" / "USER_GUIDE.md"
-ORDER_RULES = ROOT / "packages" / "core" / "core" / "src" / "flinttrade_core" / "data" / "order_rules.json"
+ORDER_RULES = ROOT / "crates" / "core" / "data" / "orders" / "order_rules.json"
 
 
 def _messages() -> dict[str, str]:

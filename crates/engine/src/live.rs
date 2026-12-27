@@ -6,8 +6,9 @@
 //!   not a number, `order_type` and `pricetype` that disagree).
 //! - [`rule_refusal`]: the shared order rules for the broker (HTTP 400
 //!   `order_rule_blocked`).
-//! - [`quantity_refusal`]: the lot multiple and the freeze cap (HTTP 400
-//!   `quantity_admission`).
+//! - [`quantity_refusal`]: whole lots and the freeze cap, from the broker's
+//!   contract file and never from the order (HTTP 400 `quantity_admission`),
+//!   then FlintTrade's own limit in lots (HTTP 400 `order_lots_limit`).
 //! - [`decision_refusal`]: the decision model's verdict; a denial (HTTP 403
 //!   `decision_model_denied`) or a clamp (HTTP 409 `decision_model_clamp`)
 //!   stops before the safety layers and the Practice book. With no model
@@ -19,12 +20,17 @@ use std::str::FromStr;
 
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::{OrderType, Product, Side};
+use flinttrade_core::instrument::SymbolStyle;
+use flinttrade_core::instrument::symbol::parse_contract;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::freeze::{QuantityRefusal, admit_quantity};
+use flinttrade_core::orders::listing::ContractTerms;
+use flinttrade_core::orders::lots::{LotLimits, Trader};
 use flinttrade_core::orders::rules::{OrderFacts, blocking, evaluate, rules_broker};
 use flinttrade_core::safety::daily::{Effect, StoredState};
 use flinttrade_core::safety::kill::KillSwitch;
 use flinttrade_core::safety::overtrading::{OvertradingGuards, OvertradingRefusal};
+use flinttrade_core::safety::position::is_strict_reduction;
 use flinttrade_core::safety::{
     self, MarketContext, OrderCheckInputs, OrderFields, PositionFields, SafetyConfig,
 };
@@ -154,10 +160,6 @@ pub struct OrderBody {
     pub validity: Option<String>,
     /// The desk's last price, when sent.
     pub last_price: Option<Decimal>,
-    /// The contract's lot size, when sent.
-    pub lot_size: Option<u64>,
-    /// The broker's freeze quantity, when sent.
-    pub freeze_qty: Option<u64>,
     /// A label for the order.
     pub strategy: String,
     /// An exit ticket.
@@ -222,10 +224,6 @@ pub fn quantity_of(value: Option<&Value>) -> Result<i64, Response> {
     }
 }
 
-fn positive_int(value: Option<&Value>) -> Option<u64> {
-    value.and_then(Value::as_u64).filter(|value| *value > 0)
-}
-
 fn upper(body: &Body, key: &str) -> String {
     body.get(key)
         .and_then(Value::as_str)
@@ -285,8 +283,6 @@ impl OrderBody {
                 None | Some(Value::Null) => None,
                 value => Some(price_of(value, "last_price")?).filter(|p| *p > Decimal::ZERO),
             },
-            lot_size: positive_int(body.get("lot_size")),
-            freeze_qty: positive_int(body.get("freeze_qty")),
             strategy: body
                 .get("strategy")
                 .and_then(Value::as_str)
@@ -309,9 +305,25 @@ impl OrderBody {
         })
     }
 
+    /// The order as the safety layers read it, with its `quantity` and
+    /// `price` as text.
+    fn fields<'a>(&'a self, quantity: &'a str, price: &'a str) -> OrderFields<'a> {
+        OrderFields {
+            exchange: &self.exchange,
+            symbol: &self.symbol,
+            action: self.side.code(),
+            product: self.product.code(),
+            price_type: self.order_type.code(),
+            quantity,
+            price,
+            quantity1: None,
+            validity: self.validity.as_deref(),
+        }
+    }
+
     /// The decision model's proposal for this order.
     #[must_use]
-    pub fn proposal(&self, mode: Mode, source: &'static str) -> Proposal {
+    pub fn proposal(&self, mode: Mode, trader: Trader) -> Proposal {
         Proposal {
             symbol: self.symbol.clone(),
             exchange: self.exchange.clone(),
@@ -320,7 +332,7 @@ impl OrderBody {
             product: self.product,
             order_type: self.order_type,
             mode,
-            source,
+            source: trader.code(),
             note: self.note.clone(),
         }
     }
@@ -378,50 +390,152 @@ const NO_FREEZE_SEGMENTS: [&str; 8] = [
     "", "NSE", "BSE", "NSE_EQ", "BSE_EQ", "NSE_CM", "BSE_CM", "CRYPTO",
 ];
 
-/// The quantity admission: over the cap first, then not a lot multiple,
-/// then no known limit on a segment that has one. A refusal is HTTP 400
-/// `quantity_admission`; nothing is split.
+/// Exchanges whose instruments have no lot, unless the symbol is a contract.
+const NO_LOT_EXCHANGES: [&str; 7] = [
+    "NSE", "BSE", "NSE_EQ", "BSE_EQ", "NSE_CM", "BSE_CM", "CRYPTO",
+];
+
+fn needs_lot(order: &OrderBody) -> bool {
+    !NO_LOT_EXCHANGES.contains(&order.exchange.as_str())
+        || parse_contract(SymbolStyle::Canonical, &order.symbol).is_some()
+}
+
+/// The most shares one order may carry, as L1 holds a Live one.
+const SHARES_PER_ORDER: u64 = 50_000;
+
+/// What [`quantity_refusal`] checks an order's quantity against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sizing {
+    /// The contract's lot and freeze; `None` when not known.
+    pub terms: Option<ContractTerms>,
+    /// FlintTrade's own limits.
+    pub limits: LotLimits,
+    /// Who the order comes from.
+    pub trader: Trader,
+    /// Whether the order adds units: a new order, or a modify that raises
+    /// the quantity or changes the contract, side or product. Only then is it
+    /// held to the lots limit, and refused when the lot is not known.
+    pub adds: bool,
+}
+
+/// The quantity admission: a derivative whose lot is not known, then over
+/// the freeze's cap, then not a lot multiple, then no known freeze on a
+/// segment that has one, each HTTP 400 `quantity_admission`; then
+/// FlintTrade's own limit in lots, HTTP 400 `order_lots_limit`. Nothing is
+/// split.
+///
+/// `exit` says whether the order is proven only to reduce an open position.
+/// It is asked only when needed. Such an order is not held to the lots
+/// limit, and goes on when the lot or the freeze is not known.
 #[must_use]
-pub fn quantity_refusal(order: &OrderBody) -> Option<Response> {
+pub fn quantity_refusal(
+    order: &OrderBody,
+    sizing: Sizing,
+    exit: impl Fn() -> bool,
+) -> Option<Response> {
     let Ok(quantity) = u64::try_from(order.quantity) else {
         return Some(bad("quantity must be positive"));
     };
-    let refused =
-        admit_quantity(&order.symbol, quantity, order.lot_size, order.freeze_qty).err()?;
-    let message = match refused {
-        QuantityRefusal::NotPositive => "quantity must be positive".to_owned(),
-        QuantityRefusal::OverMax { cap } => format!(
+    let label = || words::order_symbol_label(&order.symbol);
+    let refuse =
+        |message: &str| Response::coded(StatusCode::BAD_REQUEST, "quantity_admission", message);
+    if quantity > 0 && sizing.adds && sizing.terms.is_none() && needs_lot(order) && !exit() {
+        return Some(refuse(&format!(
+            "Not placed. The lot size for {} isn't verified.",
+            label()
+        )));
+    }
+    let lot = sizing.terms.map(|terms| terms.lot_size);
+    let freeze = sizing.terms.and_then(|terms| terms.freeze);
+    let message = match admit_quantity(&order.symbol, quantity, lot, freeze) {
+        // No lot: shares, and an exit whose contract is not known.
+        Ok(()) | Err(QuantityRefusal::LotUnknown) => None,
+        Err(QuantityRefusal::FreezeUnknown)
+            if NO_FREEZE_SEGMENTS.contains(&order.exchange.as_str()) || exit() =>
+        {
+            None
+        }
+        Err(QuantityRefusal::NotPositive) => Some("quantity must be positive".to_owned()),
+        Err(QuantityRefusal::OverMax { cap }) => Some(format!(
             "Max {} per order for {}. Place smaller orders.",
             words::indian_quantity(cap),
-            words::order_symbol_label(&order.symbol)
-        ),
-        QuantityRefusal::NotLotMultiple { lot } => format!(
+            label()
+        )),
+        Err(QuantityRefusal::NotLotMultiple { lot }) => Some(format!(
             "Quantity must be a multiple of the lot size ({}).",
             words::indian_quantity(lot)
-        ),
-        QuantityRefusal::FreezeUnknown if NO_FREEZE_SEGMENTS.contains(&order.exchange.as_str()) => {
-            return None;
-        }
-        QuantityRefusal::FreezeUnknown => format!(
+        )),
+        Err(QuantityRefusal::FreezeUnknown) => Some(format!(
             "Not placed. The per-order limit for {} isn't verified.",
-            words::order_symbol_label(&order.symbol)
-        ),
-        // No lot size known: the quantity continues, as in the engine.
-        QuantityRefusal::LotUnknown => return None,
+            label()
+        )),
         // Stricter than the engine, which let these through: no whole lot
         // fits under the freeze, so no order can be sent.
-        QuantityRefusal::FreezeBelowOneLot { .. } | QuantityRefusal::TooManyOrders { .. } => {
-            format!(
+        Err(QuantityRefusal::FreezeBelowOneLot { .. } | QuantityRefusal::TooManyOrders { .. }) => {
+            Some(format!(
                 "Not placed. No whole lot of {} fits under its per-order limit.",
-                words::order_symbol_label(&order.symbol)
-            )
+                label()
+            ))
         }
+    };
+    if let Some(message) = message {
+        return Some(refuse(&message));
+    }
+    if !needs_lot(order) && sizing.adds && quantity > SHARES_PER_ORDER && !exit() {
+        return Some(refuse(&format!(
+            "Max {} per order for {}. Place smaller orders.",
+            words::indian_quantity(SHARES_PER_ORDER),
+            label()
+        )));
+    }
+    let most = u64::from(sizing.limits.of(sizing.trader));
+    let cap = most.saturating_mul(lot?);
+    if !sizing.adds || quantity <= cap || exit() {
+        return None;
+    }
+    let lots = if most == 1 {
+        "1 lot"
+    } else {
+        &format!("{most} lots")
+    };
+    let units = format!("({} for {})", words::indian_quantity(cap), label());
+    let message = match sizing.trader {
+        Trader::User => format!("Not placed. Up to {lots} per order {units}."),
+        Trader::Ai => format!("Not placed. AI orders are up to {lots} {units}."),
     };
     Some(Response::coded(
         StatusCode::BAD_REQUEST,
-        "quantity_admission",
+        "order_lots_limit",
         &message,
     ))
+}
+
+/// Whether `order` can only reduce a position open in `positions`, even when
+/// every order in `resting` on the same side of it fills first.
+#[must_use]
+pub fn reduces(order: &OrderBody, positions: &[LivePosition], resting: &[OpenOrder]) -> bool {
+    let same = |other: &&OpenOrder| {
+        other
+            .symbol
+            .trim()
+            .eq_ignore_ascii_case(order.symbol.trim())
+            && other
+                .exchange
+                .trim()
+                .eq_ignore_ascii_case(order.exchange.trim())
+            && other.product == order.product
+            && other.side == order.side
+    };
+    let quantity = resting
+        .iter()
+        .filter(same)
+        .fold(order.quantity, |sum, other| {
+            sum.saturating_add(other.quantity)
+        })
+        .to_string();
+    let price = order.price.to_string();
+    let positions: Vec<PositionFields<'_>> = positions.iter().map(LivePosition::fields).collect();
+    is_strict_reduction(Some(&order.fields(&quantity, &price)), &positions)
 }
 
 /// One open position as the broker reports it.
@@ -435,6 +549,18 @@ pub struct LivePosition {
     pub product: String,
     /// Signed net quantity, as text.
     pub quantity: String,
+}
+
+impl LivePosition {
+    /// The position as the safety layers read it.
+    fn fields(&self) -> PositionFields<'_> {
+        PositionFields {
+            symbol: &self.symbol,
+            exchange: &self.exchange,
+            product: &self.product,
+            quantity: &self.quantity,
+        }
+    }
 }
 
 /// Everything the five layers read about one Live account.
@@ -469,6 +595,8 @@ pub struct LiveInputs {
 /// One resting Live order as the broker reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenOrder {
+    /// The broker's order id.
+    pub order_id: String,
     /// Contract symbol.
     pub symbol: String,
     /// Exchange.
@@ -494,6 +622,8 @@ pub trait LiveAccounts: Send + Sync {
     fn safety_inputs(&self, selector: &str, order: &OrderBody) -> Option<LiveInputs>;
     /// The resting order `order_id` on `selector`.
     fn open_order(&self, selector: &str, order_id: &str) -> Option<OpenOrder>;
+    /// Every resting order on `selector`.
+    fn open_orders(&self, selector: &str) -> Option<Vec<OpenOrder>>;
     /// The margin `order` would block on `selector`.
     fn required_margin(&self, selector: &str, order: &OrderBody) -> Option<Decimal>;
     /// The open positions on `selector`.
@@ -512,6 +642,10 @@ impl LiveAccounts for NoLiveAccounts {
     }
 
     fn open_order(&self, _selector: &str, _order_id: &str) -> Option<OpenOrder> {
+        None
+    }
+
+    fn open_orders(&self, _selector: &str) -> Option<Vec<OpenOrder>> {
         None
     }
 
@@ -597,27 +731,9 @@ pub fn safety_refusal(
 ) -> Option<Response> {
     let quantity = order.quantity.to_string();
     let price = order.price.to_string();
-    let fields = OrderFields {
-        exchange: &order.exchange,
-        symbol: &order.symbol,
-        action: order.side.code(),
-        product: order.product.code(),
-        price_type: order.order_type.code(),
-        quantity: &quantity,
-        price: &price,
-        quantity1: None,
-        validity: order.validity.as_deref(),
-    };
-    let positions: Vec<PositionFields<'_>> = inputs
-        .positions
-        .iter()
-        .map(|p| PositionFields {
-            symbol: &p.symbol,
-            exchange: &p.exchange,
-            product: &p.product,
-            quantity: &p.quantity,
-        })
-        .collect();
+    let fields = order.fields(&quantity, &price);
+    let positions: Vec<PositionFields<'_>> =
+        inputs.positions.iter().map(LivePosition::fields).collect();
     let check_inputs = OrderCheckInputs {
         selector,
         ltp: inputs.ltp.or(order.last_price),

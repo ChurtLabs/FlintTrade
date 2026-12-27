@@ -40,6 +40,7 @@ const NATIVE_INPUT_FILES = [
   "crates/automation/Cargo.toml",
   "crates/automation/src/lib.rs",
   "crates/core/Cargo.toml",
+  "crates/core/data/orders/order_rules.json",
   "crates/core/src/lib.rs",
   "crates/models/Cargo.toml",
   "crates/models/src/lib.rs",

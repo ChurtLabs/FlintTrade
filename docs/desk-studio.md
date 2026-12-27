@@ -652,10 +652,11 @@ ready once a warm-up decision came back; until then the host asks again every
 5 seconds. An order waits at most 3 seconds, and an answer that shows the
 model down takes it out of use at once. **The desk does not hand the
 connection over yet**, so with the switch on every new entry is still refused
-as down. An order with no note is uncertain, which holds Practice to 1 unit.
+as down. An order with no note is uncertain, which Practice allows and Live
+refuses. The model sets no size limit: the engine's own is 5 lots per order.
 The desk's order ticket, Scalper and basket each have a **Note for the
 decision model** field, and its text goes with the order as `note`; the desk
-never writes one itself. With a note, an order is still held to 100 units.
+never writes one itself.
 
 ## Evaluation
 
