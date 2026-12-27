@@ -102,8 +102,17 @@ use crate::number::parse_decimal;
 pub const UNLOCKED_BROKERS: [BrokerId; 1] = [BrokerId::Upstox];
 
 /// Placed orders remembered so a later modify or cancel is charged to the
-/// order's exchange.
+/// order's exchange, and a modify is guarded as the order it changes.
 const PLACED_ORDER_MEMORY: usize = 10_000;
+
+/// What the router remembers of an order it placed.
+#[derive(Debug, Clone, Default)]
+struct PlacedOrder {
+    exchange: String,
+    side: Option<Side>,
+    /// The units of an exit cut to the open position; `None` for an entry.
+    exit_units: Option<i64>,
+}
 
 /// The rule id the gateway gives an order its rules cannot read.
 pub const UNREADABLE_RULE_ID: &str = "order-not-readable";
@@ -299,7 +308,7 @@ pub struct WriteRouter {
     algo_tags: AlgoTagGuard,
     rate: OrderRateLimiter,
     live_band: LiveBand,
-    placed: VecDeque<((String, String, String), String)>,
+    placed: VecDeque<((String, String, String), PlacedOrder)>,
     lifecycle: LifecycleLedger,
     faults: BTreeMap<String, String>,
     generation: String,
@@ -497,8 +506,8 @@ impl WriteRouter {
             .map_err(RouterRefusal::Rate)
     }
 
-    fn remember(&mut self, call: &WriteCall<'_>, exchange: &str, ack: &PlaceAck) {
-        if exchange.is_empty() {
+    fn remember(&mut self, call: &WriteCall<'_>, order: &PlacedOrder, ack: &PlaceAck) {
+        if order.exchange.is_empty() {
             return;
         }
         for order_id in &ack.order_ids {
@@ -508,7 +517,7 @@ impl WriteRouter {
                 order_id.clone(),
             );
             self.placed.retain(|(seen, _)| *seen != key);
-            self.placed.push_back((key, exchange.to_owned()));
+            self.placed.push_back((key, order.clone()));
             while self.placed.len() > PLACED_ORDER_MEMORY {
                 self.placed.pop_front();
             }
@@ -516,13 +525,17 @@ impl WriteRouter {
     }
 
     fn placed_exchange(&self, call: &WriteCall<'_>, order_id: &str) -> String {
+        self.placed_order(call, order_id).exchange
+    }
+
+    fn placed_order(&self, call: &WriteCall<'_>, order_id: &str) -> PlacedOrder {
         self.placed
             .iter()
             .rev()
             .find(|((adapter, account, id), _)| {
                 adapter == call.adapter_id && account == call.account_id && id == order_id
             })
-            .map(|(_, exchange)| exchange.clone())
+            .map(|(_, order)| order.clone())
             .unwrap_or_default()
     }
 
@@ -559,6 +572,14 @@ impl WriteRouter {
         if input.exit_only {
             order = cap_exit(broker, order, &input, call).await?;
         }
+        let placed = PlacedOrder {
+            exchange: fields.exchange.clone(),
+            side: input.side(),
+            exit_units: input
+                .exit_only
+                .then(|| order.fields().quantity.trim().parse().ok())
+                .flatten(),
+        };
         let tag = self.tag(broker, call, &fields.exchange)?;
         self.throttle(call, &fields.exchange)?;
         let intent = place_intent(call, "place_order", order.fields());
@@ -571,7 +592,7 @@ impl WriteRouter {
             call.boundary.now,
         );
         let ack = result.map_err(RouterRefusal::Broker)?;
-        self.remember(call, &fields.exchange, &ack);
+        self.remember(call, &placed, &ack);
         Ok(ack)
     }
 
@@ -593,7 +614,8 @@ impl WriteRouter {
         let order = GatedModify::new(gated).map_err(RouterRefusal::Payload)?;
         let changes = order.changes();
         let order_id = order.order_id().to_owned();
-        let placed_on = self.placed_exchange(call, &order_id);
+        let placed = self.placed_order(call, &order_id);
+        let placed_on = placed.exchange;
         let exchange = match payload_exchange(changes) {
             exchange if exchange.is_empty() => placed_on.clone(),
             exchange => exchange,
@@ -607,14 +629,15 @@ impl WriteRouter {
         }
         let order_type = change_order_type(changes);
         let input = RuleInput::of_changes(changes);
-        // Nothing reads the position for a change, so its word that it is an
-        // exit does not lift the guard.
-        live::check(
-            &input.live_order(&order_type, false),
-            call.last_price,
-            self.live_band,
-        )
-        .map_err(RouterRefusal::Live)?;
+        // A change's own word that it is an exit does not lift the guard: it
+        // is one when this router placed the order as an exit, for no more
+        // units than that.
+        let exit = placed
+            .exit_units
+            .is_some_and(|units| input.quantity.is_none_or(|quantity| quantity <= units));
+        let mut order_read = input.live_order(&order_type, exit);
+        order_read.side = order_read.side.or(placed.side);
+        live::check(&order_read, call.last_price, self.live_band).map_err(RouterRefusal::Live)?;
         admit_rules(&input, call)?;
         self.check_budget(call, Some(&order_id))?;
         // A modify's tag is relayed to the session only; Upstox's modify

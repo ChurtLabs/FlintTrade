@@ -511,6 +511,53 @@ fn an_exit_is_cut_to_the_open_position() {
 }
 
 #[test]
+fn a_protective_stop_placed_as_an_exit_can_be_moved() {
+    let mock = Mock::default();
+    mock.answer("/v2/order/place", 200, &ACK());
+    mock.answer("/v2/order/modify", 200, &ACK());
+    mock.answer("/v2/portfolio/short-term-positions", 200, &positions(40));
+    let broker = adapter(&mock, false);
+    let mut router = router();
+    let call = Call::live();
+    let stop = |quantity: &str, seed: u8| {
+        let payload = op_payload(&[
+            ("_op", text("modify")),
+            ("order_id", text("250101000000001")),
+            ("symbol", text("RELIANCE")),
+            ("exchange", text("NSE")),
+            ("pricetype", text("SL")),
+            ("trigger_price", text("2450")),
+            ("price", text("2200")),
+            ("exit_only", Value::Bool(true)),
+            ("quantity", text(quantity)),
+        ]);
+        (mint(&payload, &call.identity, "upstox", seed), payload)
+    };
+    // The change's own word is not enough.
+    let (context, payload) = stop("40", 90);
+    let refused = run(router.modify(&broker, context, payload, &call.write_call()));
+    assert_eq!(
+        refused.map_err(|r| r.code()),
+        Err("live_price_outside_band")
+    );
+
+    let mut order = exit_order("100");
+    order.pricetype = "SL".into();
+    order.trigger_price = "2400".into();
+    order.price = "2150".into();
+    place(&mut router, &broker, &order, &call, 91).unwrap();
+    let (context, payload) = stop("40", 92);
+    run(router.modify(&broker, context, payload, &call.write_call())).unwrap();
+    // More units than the exit was cut to is no exit.
+    let (context, payload) = stop("41", 93);
+    let refused = run(router.modify(&broker, context, payload, &call.write_call()));
+    assert_eq!(
+        refused.map_err(|r| r.code()),
+        Err("live_price_outside_band")
+    );
+}
+
+#[test]
 fn an_exit_with_no_open_position_is_refused() {
     let mock = Mock::default();
     mock.answer("/v2/order/place", 200, &ACK());

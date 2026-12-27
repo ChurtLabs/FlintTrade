@@ -487,6 +487,9 @@ first refusal: L5, L4, L1, L2, L3. The defaults below are `SafetyConfig`'s.
 | L2 Position limits | Prevent local workflows from exceeding configured exposure. | Default max five open positions and 60 % margin-use guard; a strict reduction passes. |
 | L3 Portfolio risk | Cap book-level Greek exposure. | Net delta within ±500 and net vega within ±10,000. |
 
+The Rust app's L1 holds a price only on the side that fills badly (a buy above
+the last price, or a sell below it), by 5 % or ₹2, whichever is larger.
+
 Beside the layers, the account-level MTM circuit breaker
 (`MTMCircuitBreaker`, default daily loss limit ₹50,000) latches for the
 trading day and flattens through the gated emergency path. `safety.py` also

@@ -864,3 +864,25 @@ class TestExitOnly:
         result = engine.place_order("RELIANCE", "NSE", "BUY", 5, 101.0, "MIS", exit_only=True)
         assert result["status"] == "REJECTED"
         assert result["rule_results"][0]["rule_id"] == "exit-position-closed"
+
+
+@pytest.mark.unit
+def test_an_exit_past_the_exchange_range_is_accepted_and_can_be_moved(engine: SandboxEngine) -> None:
+    future = "NIFTY29DEC26FUT"
+    engine._conn.execute(
+        "INSERT INTO positions (symbol, exchange, product, net_qty, avg_price, updated_at) "
+        "VALUES (?, 'NFO', 'MIS', 65, 26100.0, 0)",
+        (future,),
+    )
+
+    def stop(**extra: bool) -> dict:
+        return engine.place_order(
+            future, "NFO", "SELL", 65, 25400.0, "MIS", order_type="SL", trigger_price=26000.0, **extra
+        )
+
+    assert stop()["status"] == "REJECTED"
+    placed = stop(exit_only=True)
+    assert placed["status"] == "PENDING"
+    moved = {"price": 25300.0, "trigger_price": 25900.0}
+    assert engine.modify_order(placed["order_id"], quantity=130, **moved)["status"] == "REJECTED"
+    assert engine.modify_order(placed["order_id"], quantity=65, **moved)["status"] != "REJECTED"

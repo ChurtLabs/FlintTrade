@@ -415,6 +415,7 @@ pub fn rule_refusal(order: &OrderBody, broker: &str, on: Date, minutes: u32) -> 
     facts.broker = rules_broker(broker);
     facts.product = order.product.code().to_owned();
     facts.quantity = Some(order.quantity);
+    facts.exit_only = order.exit_only;
     facts.at_minutes = Some(minutes);
     let results = match evaluate(&facts, on) {
         Ok(results) => results,

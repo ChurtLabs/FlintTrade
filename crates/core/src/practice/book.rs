@@ -194,7 +194,9 @@ fn quantity_of(quantity: i64) -> Result<u64, Refusal> {
 }
 
 /// The order rules for the `practice` broker, as the sandbox asks them: the
-/// contract, side, order type and any price and trigger (zero is none).
+/// contract, side, order type and any price and trigger (zero is none), and
+/// whether it only closes a position.
+#[allow(clippy::too_many_arguments)]
 fn rule_refusal(
     symbol: &str,
     exchange: &str,
@@ -202,9 +204,11 @@ fn rule_refusal(
     order_type: OrderType,
     price: Decimal,
     trigger: Decimal,
+    exit: bool,
     on: Date,
 ) -> Result<(), Refusal> {
     let mut facts = OrderFacts::new(symbol, exchange, order_type, side);
+    facts.exit_only = exit;
     facts.price = Some(price).filter(|price| !price.is_zero());
     facts.trigger_price = Some(trigger).filter(|trigger| !trigger.is_zero());
     facts.broker = rules_broker("practice");
@@ -346,6 +350,7 @@ impl PracticeBook {
             order_type,
             price,
             trigger,
+            request.exit_only,
             now.date(),
         )?;
         if !price_in_range(price) || !price_in_range(trigger) {
@@ -658,6 +663,9 @@ impl PracticeBook {
         if order_type == OrderType::Market {
             return Err(Refusal::InvalidModification);
         }
+        let net = self.net_quantity(&order.symbol, &order.exchange, order.product);
+        let closes =
+            exit_open_quantity(net, order.side) >= i64::try_from(quantity).unwrap_or(i64::MAX);
         rule_refusal(
             &order.symbol,
             &order.exchange,
@@ -665,6 +673,7 @@ impl PracticeBook {
             order_type,
             price,
             trigger,
+            closes,
             now.date(),
         )?;
         if !price_in_range(price) || !price_in_range(trigger) {

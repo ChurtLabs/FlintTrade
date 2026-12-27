@@ -358,6 +358,15 @@ describe("MCX market hours (9:00–23:30 IST)", () => {
     expect(isMarketHours("MCX")).toBe(true);
   });
 
+  it("closes cotton at 21:00, and nothing else", () => {
+    vi.setSystemTime(istToUtc(2026, 12, 21, 21, 1));
+    expect(isMarketHours({ exchange: "MCX", symbol: "COTTON31DEC26FUT" })).toBe(false);
+    expect(isMarketHours({ exchange: "MCX", symbol: "GOLD05FEB27FUT" })).toBe(true);
+    expect(isMarketHours({ exchange: "MCX", symbol: "COTTONOIL31DEC26FUT" })).toBe(true);
+    vi.setSystemTime(istToUtc(2026, 12, 21, 21, 0));
+    expect(isMarketHours({ exchange: "MCX", symbol: "COTTON31DEC26FUT" })).toBe(true);
+  });
+
   it.each([
     [2026, 10, 30, 23, 31, false],
     [2026, 11, 2, 23, 55, true],

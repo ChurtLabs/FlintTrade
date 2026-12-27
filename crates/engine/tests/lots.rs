@@ -242,6 +242,39 @@ fn a_larger_exit_is_never_held_to_the_lots_limit() {
 }
 
 #[test]
+fn a_live_exit_stop_past_the_exchange_range_goes_on() {
+    let (engine, world) = engine();
+    let future = "NIFTY29DEC26FUT";
+    world.with(|w| {
+        w.terms.insert(
+            format!("NFO:{future}"),
+            ContractTerms {
+                lot_size: 65,
+                freeze: Some(1_800),
+            },
+        );
+        w.positions = vec![LivePosition {
+            symbol: future.to_owned(),
+            exchange: "NFO".to_owned(),
+            product: "MIS".to_owned(),
+            quantity: "65".to_owned(),
+        }];
+        w.ltp = Some(d("26100"));
+    });
+    let mut stop = call_buy(65);
+    stop["symbol"] = json!(future);
+    stop["action"] = json!("SELL");
+    stop["order_type"] = json!("SL");
+    stop["trigger_price"] = json!("26000");
+    stop["price"] = json!("25400");
+    let answer = send(&engine, &world, PLACE, &live_token(), &stop);
+    assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{:?}", answer.body);
+    stop["exit_only"] = json!(true);
+    let answer = send(&engine, &world, PLACE, &live_token(), &stop);
+    assert_eq!(answer.code(), "live_path_locked", "{:?}", answer.body);
+}
+
+#[test]
 fn a_practice_exit_of_everything_held_goes_through() {
     let (engine, world) = engine();
     for quantity in [325, 325] {

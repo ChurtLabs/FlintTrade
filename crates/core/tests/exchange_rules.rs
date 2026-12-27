@@ -3,12 +3,14 @@
 //! options, with what each side of an order is checked against.
 
 use flinttrade_core::codes::{OrderType, Side};
+use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::rules::{
     Level, OrderFacts, blocking, evaluate, rule_by_id, stop_loss_limit_price,
 };
+use flinttrade_core::practice::{ModifyRequest, PlaceRequest, PracticeBook, PracticeConfig};
 use rust_decimal::Decimal;
 use time::Date;
-use time::macros::date;
+use time::macros::{date, time};
 
 const TODAY: Date = date!(2026 - 12 - 21);
 const OPTION: &str = "NIFTY29DEC2626000CE";
@@ -201,4 +203,36 @@ fn option_stop_market_orders_are_refused_by_nse_itself() {
 fn market_orders_need_a_trade_today_since_2022() {
     let row = rule_by_id("market-order-needs-trade-today").expect("row");
     assert_eq!(row.effective_from, date!(2022 - 09 - 05));
+}
+
+#[test]
+fn a_practice_exit_past_the_range_is_accepted_and_can_be_moved() {
+    let now = IstDateTime::new(TODAY, time!(10:00));
+    let mut book = PracticeBook::new(PracticeConfig::default()).expect("book");
+    let stop = |quantity, trigger, price, exit_only| {
+        let mut request = PlaceRequest::market(INDEX_FUTURE, "NFO", Side::Sell, quantity, d(price));
+        request.order_type = OrderType::StopLimit;
+        request.trigger_price = d(trigger);
+        request.exit_only = exit_only;
+        request
+    };
+    let mut buy = PlaceRequest::market(INDEX_FUTURE, "NFO", Side::Buy, 10, d("26100"));
+    buy.order_type = OrderType::Market;
+    book.place(&buy, now).expect("bought");
+
+    // Past an index future's 2 % range: an exit is only warned, and a plain
+    // order is refused.
+    assert!(book.place(&stop(10, "26000", "25400", false), now).is_err());
+    let placed = book
+        .place(&stop(10, "26000", "25400", true), now)
+        .expect("exit placed");
+    let moved = |quantity| ModifyRequest {
+        quantity: Some(quantity),
+        price: Some(d("25300")),
+        trigger_price: Some(d("25900")),
+        ..ModifyRequest::default()
+    };
+    assert!(book.modify(placed.order_id, &moved(20), now).is_err());
+    book.modify(placed.order_id, &moved(10), now)
+        .expect("exit moved");
 }

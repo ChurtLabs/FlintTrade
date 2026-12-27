@@ -139,7 +139,7 @@ class _OrderWindow:
 
 
 class BrokerRateLimiter:
-    """Enforces per-broker order/data/quote API rate limits .
+    """Enforces per-broker order/data/quote API rate limits.
 
     Args:
         limits: ``{broker_id: {"order": per_sec, "data": per_sec, "quote": per_sec}}``. A data or

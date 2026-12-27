@@ -71,10 +71,11 @@ const EXCHANGE_HOURS: Record<string, ExchangeHours> = {
 /**
  * MCX's close on `now`'s IST date: 23:55 from 2 Nov 2026 to 12 Mar 2027, while
  * US daylight saving is off (MCX circular 550/2026), and 23:30 otherwise. The
- * engine's `commodity_close` holds the same dates.
+ * engine's `commodity_close` holds the same dates. Cotton closes at 21:00.
  */
-export function mcxCloseMin(now: Date): number {
+export function mcxCloseMin(now: Date, symbol = ""): number {
   const day = toIstIsoDate(now);
+  if (day >= "2026-11-02" && /^COTTON(?![A-Z])/.test(symbol.trim().toUpperCase())) return 21 * 60;
   return day >= "2026-11-02" && day <= "2027-03-12"
     ? 23 * 60 + 55
     : 23 * 60 + 30;
@@ -121,7 +122,7 @@ function resolveMarketHours(target: MarketHoursTarget | undefined, now: Date): {
     return { exchange, hours: { open: 9 * 60 + 15, close: contractClose } };
   }
   if (exchange === "MCX" || exchange === "MCX_INDEX") {
-    return { exchange, hours: { open: 9 * 60, close: mcxCloseMin(now) } };
+    return { exchange, hours: { open: 9 * 60, close: mcxCloseMin(now, symbol) } };
   }
   return { exchange, hours: EXCHANGE_HOURS[exchange] };
 }
