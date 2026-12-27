@@ -1964,6 +1964,7 @@ dependencies = [
  "base64 0.23.1",
  "cbc",
  "data-encoding",
+ "flate2",
  "flinttrade-automation",
  "flinttrade-core",
  "getrandom 0.4.4",

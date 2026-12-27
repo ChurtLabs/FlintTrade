@@ -15,13 +15,17 @@ use flinttrade_core::safety::daily::{Effect, StoredState};
 use flinttrade_core::safety::kill::Authorisation;
 use flinttrade_core::session::Calendar;
 use flinttrade_engine::http::{InProcess, Request, Response};
-use flinttrade_engine::kill::{AuditEntry, EmergencyReport, EmergencyRunner, KillAudit, Principal};
+use flinttrade_engine::kill::{
+    AuditEntry, EmergencyReport, EmergencyRunner, KillAudit, Principal, ResetAnswer,
+};
 use flinttrade_engine::live::{
     DecisionModel, LiveAccounts, LiveInputs, LivePosition, OpenOrder, OrderBody, Proposal, Verdict,
 };
 use flinttrade_engine::mode_switch::ScreenModeSwitch;
 use flinttrade_engine::session::TokenVerifier;
 use flinttrade_engine::{Clock, Engine, Market, Services, TickFeed};
+use flinttrade_store::EmergencyJournal;
+use flinttrade_store::emergency_journal::EmergencySource;
 use http::{HeaderMap, HeaderValue, Method, StatusCode};
 use serde_json::{Map, Value, json};
 use time::Date;
@@ -55,6 +59,11 @@ pub struct World {
     pub emergency_complete: Option<bool>,
     pub emergency_runs: usize,
     pub authorise: Option<Authorisation>,
+    pub reset_asks: usize,
+    /// The writes' owner shares this journal and ends its latch on a reset.
+    pub owner_journal: Option<EmergencyJournal>,
+    /// Someone presses the switch again just after the owner's reset.
+    pub pressed_again: bool,
     pub audits: Vec<AuditEntry>,
     pub audit_down: bool,
 }
@@ -184,12 +193,27 @@ impl EmergencyRunner for Shared {
             EmergencyReport {
                 complete,
                 actions: json!({"complete": complete}),
+                recorded_by_owner: false,
             }
         })
     }
 
-    fn authorise_reset(&self, _principal: &Principal, _request: &Request) -> Authorisation {
-        self.with(|w| w.authorise.unwrap_or(Authorisation::Unverifiable))
+    fn authorise_reset(&self, _principal: &Principal, _request: &Request) -> ResetAnswer {
+        self.with(|w| {
+            w.reset_asks += 1;
+            if let Some(journal) = &w.owner_journal {
+                for latch in journal.all_active().expect("journal") {
+                    journal.deactivate(&latch).expect("ends");
+                }
+                if w.pressed_again {
+                    journal
+                        .activate(EmergencySource::L5, "*", "manual", "again")
+                        .expect("pressed");
+                }
+            }
+            w.authorise.unwrap_or(Authorisation::Unverifiable)
+        })
+        .into()
     }
 }
 
@@ -212,6 +236,18 @@ pub fn engine() -> (Engine, Shared) {
 
 /// The same, with `decision` as its decision model when given.
 pub fn engine_on(decision: Option<Box<dyn DecisionModel>>) -> (Engine, Shared) {
+    build(decision, None)
+}
+
+/// The same, with the kill switch's durable latch in the workspace `root`.
+pub fn engine_in(root: &std::path::Path) -> (Engine, Shared) {
+    build(None, Some(EmergencyJournal::new(root)))
+}
+
+fn build(
+    decision: Option<Box<dyn DecisionModel>>,
+    journal: Option<EmergencyJournal>,
+) -> (Engine, Shared) {
     let shared = Shared(Arc::new(Mutex::new(World {
         feed_up: true,
         session_open: true,
@@ -227,6 +263,7 @@ pub fn engine_on(decision: Option<Box<dyn DecisionModel>>) -> (Engine, Shared) {
     services.mode_switch = Box::new(shared.clone());
     services.emergency = Box::new(shared.clone());
     services.audit = Box::new(shared.clone());
+    services.journal = journal;
     let engine = Engine::new(services, PracticeConfig::default()).expect("engine");
     (engine, shared)
 }

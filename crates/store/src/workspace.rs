@@ -81,7 +81,7 @@ impl Workspace {
 /// The snapshots directory's name inside the workspace.
 pub(crate) const SNAPSHOTS_DIR: &str = "snapshots";
 
-fn home_dir() -> Option<PathBuf> {
+pub(crate) fn home_dir() -> Option<PathBuf> {
     // Python's Path.home(): HOME on POSIX, USERPROFILE on Windows.
     let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     env::var_os(name)
@@ -89,7 +89,7 @@ fn home_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-fn expand_user(path: PathBuf) -> PathBuf {
+pub(crate) fn expand_user(path: PathBuf) -> PathBuf {
     match path.strip_prefix("~") {
         Ok(rest) => home_dir().map_or(path.clone(), |home| home.join(rest)),
         Err(_) => path,

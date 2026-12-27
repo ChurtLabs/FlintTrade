@@ -14,8 +14,10 @@
 //!   screen-only guard runs first, and a request from a screen then goes to
 //!   Flask unchanged, which mints the new session.
 //! - the kill switch: the Rust Layer 5 latches, then the Python engine's
-//!   kill switch is pressed with the same request ([`emergency`]), and both
-//!   changes are written to the audit ([`audit`]).
+//!   kill switch is pressed with the same request ([`emergency`]). The latch
+//!   is kept in the emergency journal the Python engine uses too, so it
+//!   outlives a restart, and each change is written to the hash-chained
+//!   audit log ([`audit`]).
 //!
 //! Every other route (GTT, forever and super orders, triggers, baskets, the
 //! order and position reads, Practice's own reads) stays with Flask.
@@ -58,12 +60,13 @@ use flinttrade_engine::ledger::WorkspaceLedger;
 use flinttrade_engine::market::{LoadedMarket, SystemClock};
 use flinttrade_engine::mode_switch::{LIVE_PATH, MODE_PATH, screen_switch_refusal};
 use flinttrade_engine::{Engine, Services};
+use flinttrade_store::EmergencyJournal;
 use http::{HeaderName, HeaderValue, Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt as _, LengthLimitError, Limited};
 use hyper::body::Incoming;
 use tokio::runtime::Handle;
 
-use self::audit::FileAudit;
+use self::audit::ChainAudit;
 use self::calendar::HolidayLink;
 use self::emergency::FlaskEmergency;
 use self::studio::StudioModel;
@@ -230,8 +233,8 @@ pub fn answer(response: flinttrade_engine::Response) -> Response<Body> {
 
 /// What the engine is built on.
 pub struct Wiring {
-    /// The workspace the session secret, the account files and the audit
-    /// are in.
+    /// The workspace the session secret, the account files, the emergency
+    /// journal and the audit log are in.
     pub workspace: std::path::PathBuf,
     /// Flask's private loopback address.
     pub flask: SocketAddr,
@@ -269,7 +272,8 @@ pub fn services(
     services.market = Box::new(Arc::clone(&market));
     services.feed = Box::new(Arc::clone(&ticks));
     services.emergency = Box::new(FlaskEmergency::new(wiring.flask, runtime));
-    services.audit = Box::new(FileAudit::new(root));
+    services.audit = Box::new(ChainAudit::new(root));
+    services.journal = Some(EmergencyJournal::new(root));
     (services, ticks, quotes, market)
 }
 
