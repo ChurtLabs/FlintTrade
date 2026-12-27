@@ -184,9 +184,9 @@ EXCHANGE_SCHEDULES: dict[str, ExchangeSchedule] = {
     "BFO": ExchangeSchedule("BFO", time(9, 15), time(15, 40), time(15, 15)),
     "CDS": ExchangeSchedule("CDS", time(9, 0), time(17, 0), time(16, 45)),
     "BCD": ExchangeSchedule("BCD", time(9, 0), time(17, 0), time(16, 45)),
-    # 23:55 stays the runner's session end until that policy change.
-    # Order admission and timings close at 23:30.
-    "MCX": ExchangeSchedule("MCX", time(9, 0), time(23, 55), time(23, 30)),
+    # Outside US winter time, when MCX closes at 23:55 and the square-off is
+    # at 23:20: five minutes before Upstox's own, in either season.
+    "MCX": ExchangeSchedule("MCX", time(9, 0), time(23, 30), time(22, 55)),
     "NCDEX": ExchangeSchedule("NCDEX", time(10, 0), time(17, 0), time(16, 45)),
     # NCO (NSE Commodities) — Zerodha-only on upstream as of v2.0.0.7.
     "NCO": ExchangeSchedule("NCO", time(9, 0), time(17, 0), time(16, 45)),
@@ -1183,9 +1183,8 @@ class StrategyRunner:
         """Return ``closed``, ``square_off``, or ``tick``.
 
         The decision is computed here so the tick frame does not keep clock
-        objects while user strategy code is running. 23:55 stays the MCX
-        runner session end until that policy change. The tick keeps running
-        through that exit window; a new entry is a separate admission check.
+        objects while user strategy code is running. The tick keeps running
+        through the exit window; a new entry is a separate admission check.
         """
         decision = sessions.session_decision(
             exchange,

@@ -3611,7 +3611,7 @@ pub mod ticket {
     pub const BAND_UNKNOWN: &str =
         "No price band is known for this contract, so a Live order could not be priced.";
     /// The limit is outside the band.
-    pub const OUTSIDE_BAND: &str = "The limit is outside the price band.";
+    pub const OUTSIDE_BAND: &str = "NSE refuses a buy above this range or a sell below it.";
     /// The limit does not read as rupees.
     pub const PRICE_NOT_READ: &str = "Enter the limit in rupees, such as 181.05.";
     /// The limit is zero or less.

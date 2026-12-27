@@ -1,3 +1,4 @@
+import { mcxCloseMin } from "@/lib/market";
 import { nseCashSchedule } from "@/lib/nseSession";
 
 /**
@@ -65,7 +66,7 @@ const SESSION_COPY: Record<TickerVenue, { hours: string; exchange: string }> = {
   NSE: { hours: "09:15–15:30 IST", exchange: "NSE" },
   BSE: { hours: "09:15–15:30 IST", exchange: "BSE" },
   NFO: { hours: "09:15–15:40 IST", exchange: "NFO" },
-  MCX: { hours: "09:00–23:30 IST", exchange: "MCX" },
+  MCX: { hours: "09:00–23:30 IST", exchange: "MCX" }, // 23:55 in US winter time
 };
 
 function asTickerVenue(raw: string | null | undefined): TickerVenue | null {
@@ -132,7 +133,9 @@ export function deriveTickerVenueStrip(
       const session = SESSION_COPY[venue];
       const hours = venue === "NFO"
         ? `09:15–${clockLabel(nseCashSchedule(now).foClose)} IST`
-        : session.hours;
+        : venue === "MCX"
+          ? `09:00–${clockLabel(mcxCloseMin(now))} IST`
+          : session.hours;
       const open = isOpen(session.exchange);
       const closedText = closedLabel ?? `${venue} closed`;
       return {

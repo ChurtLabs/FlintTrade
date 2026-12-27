@@ -440,6 +440,8 @@ pub struct OrderFields<'a> {
     pub quantity: &'a str,
     /// The limit price, as text.
     pub price: &'a str,
+    /// The trigger price, as text, when the caller has one.
+    pub trigger_price: Option<&'a str>,
     /// An advanced order's second-leg quantity.
     pub quantity1: Option<&'a str>,
     /// The validity, when given.
@@ -521,6 +523,8 @@ pub struct OrderCheckInputs<'a> {
     pub daily_state: daily::StoredState,
     /// Whether an L4 latch could not be stored earlier this session.
     pub daily_latch_faulted: bool,
+    /// Which side of its reference price a limit may not pass.
+    pub price_guard: order::PriceGuard,
     /// The calendar, instant and expiry dates. `risk_increasing` is worked
     /// out from the order and the positions and is ignored here.
     pub market: MarketContext<'a>,
@@ -608,11 +612,13 @@ pub fn check_order(
         risk_increasing: !reducing,
         ..inputs.market
     };
-    let r1 = order::check(&config.order_limits(), order, inputs.ltp, &market).map_err(|input| {
-        CheckError {
-            input,
-            daily_effect,
-        }
+    let limits = order::Limits {
+        price_guard: inputs.price_guard,
+        ..config.order_limits()
+    };
+    let r1 = order::check(&limits, order, inputs.ltp, &market).map_err(|input| CheckError {
+        input,
+        daily_effect,
     })?;
     let stop = !r1.passed();
     results.push(r1);

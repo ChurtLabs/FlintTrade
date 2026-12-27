@@ -9,7 +9,7 @@ guard, the MTM circuit breaker's latch and the intraday block list
 (``flinttrade_engine.safety``). This script drives the real Python on
 made-up inputs and writes ``crates/core/tests/vectors/safety/``:
 
-    order_rate.json    venues, the rate clamp and token-bucket sequences
+    order_rate.json    venues, the rate clamp and sequences of writes
     order_budget.json  budget windows and the modification cap, in sequences
     algo_tag.json      the one-second algo-order window and the algo id relay
     overtrading.json   cooldown, daily count, loss-streak pause and the hold

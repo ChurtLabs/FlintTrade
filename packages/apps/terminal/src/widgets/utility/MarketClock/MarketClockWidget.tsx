@@ -6,7 +6,7 @@
  *       Through 6 Dec 2026: Continuous (~09:15–15:15) → CAS 15:15–15:35 → Match → Post-close 15:50–16:00
  *       From 7 Dec 2026: Continuous until 15:30 → CAS 15:30–15:40 → Match 15:40–15:45 → Post-close 15:50–16:00
  *       Non-CAS cash still CTS to 15:30.
- *   - MCX (Commodities)     09:00–23:55 IST
+ *   - MCX (Commodities)     09:00–23:30 IST, 23:55 in US winter time
  *   - GIFT Nifty            06:30–23:30 IST
  *   - US (NYSE/NASDAQ)      19:00–01:30 IST (next day)
  *   - Europe (LSE/Xetra)    12:30–21:00 IST
@@ -38,6 +38,7 @@ import {
   muhuratCashSession,
   muhuratEquityPhase,
 } from "@/lib/muhuratSession";
+import { mcxCloseMin } from "@/lib/market";
 import type { Holiday } from "@/types/api";
 import { cn } from "@/lib/utils";
 
@@ -87,7 +88,7 @@ export const MARKET_DEFS: MarketDef[] = [
     name: "MCX",
     description: "India — Commodities",
     openMin: hm(9, 0),
-    closeMin: hm(23, 55),
+    closeMin: hm(23, 30), // mcxCloseMin has the day's own close
     preMin: 10,
   },
   {
@@ -406,7 +407,11 @@ function MarketClockWidget() {
     return MARKET_DEFS.map((def) => (
       def.name === "NSE"
         ? computeNseMarketState(def, now)
-        : computeMarketState(def, curMin, nowMs)
+        : computeMarketState(
+          def.name === "MCX" ? { ...def, closeMin: mcxCloseMin(now) } : def,
+          curMin,
+          nowMs,
+        )
     ));
   }, [now]);
 

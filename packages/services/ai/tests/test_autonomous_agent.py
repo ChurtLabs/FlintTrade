@@ -822,7 +822,7 @@ def test_initial_status_idle() -> None:
 @pytest.mark.parametrize(
     ("exchange", "symbol", "at", "session_open"),
     [
-        ("MCX", "GOLD", datetime(2026, 11, 9, 23, 40, tzinfo=timezone(timedelta(hours=5, minutes=30))), True),
+        ("MCX", "GOLD", datetime(2026, 11, 9, 23, 55, tzinfo=timezone(timedelta(hours=5, minutes=30))), True),
         ("NCDEX", "GUARSEED", datetime(2026, 11, 9, 17, 0, tzinfo=timezone(timedelta(hours=5, minutes=30))), True),
         ("NSE", "RELIANCE", datetime(2026, 12, 7, 15, 31, tzinfo=timezone(timedelta(hours=5, minutes=30))), False),
         ("NSE", "RELIANCE", datetime(2026, 12, 7, 15, 37, tzinfo=timezone(timedelta(hours=5, minutes=30))), False),

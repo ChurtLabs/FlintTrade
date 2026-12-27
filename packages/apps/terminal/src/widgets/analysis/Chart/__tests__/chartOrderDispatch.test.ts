@@ -168,7 +168,7 @@ describe("dispatchChartOrder", () => {
     expect(placeOrder).not.toHaveBeenCalled();
     expect(result).toEqual({
       outcome: "refused",
-      reason: "FlintTrade · Stop-market orders aren't accepted on options. Use stop-limit.",
+      reason: "Exchange · Stop-market orders aren't accepted on options. Use stop-limit.",
     });
   });
 

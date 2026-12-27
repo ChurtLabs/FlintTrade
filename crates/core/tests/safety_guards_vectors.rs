@@ -206,7 +206,7 @@ fn order_rate() {
                 }
                 "override" => {
                     let broker = s(&step["broker"]);
-                    limiter.set_limit(broker, num(&step["order"]), now);
+                    limiter.set_limit(broker, num(&step["order"]));
                     assert_eq!(limiter.limit(broker), num(&step["limit"]), "{name}: {step}");
                 }
                 "clear" => limiter.clear(),

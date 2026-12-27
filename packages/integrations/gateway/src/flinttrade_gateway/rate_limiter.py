@@ -6,10 +6,12 @@ that static metadata — plus any operator override — into an *enforced* per-b
 throttle so FlintTrade never trips a broker's ban for exceeding its rate, while
 keeping latency tight (it only delays a call when genuinely over the limit).
 
-:class:`BrokerRateLimiter` is a small async token bucket keyed by
+:class:`BrokerRateLimiter` keeps a small budget for each
 ``(broker_id, kind, exchange)`` where ``kind`` is ``"order"``, ``"data"`` or
-``"quote"``. Only order buckets carry an exchange; data and quote buckets are
-per broker.
+``"quote"``. Only order budgets carry an exchange. Data and quote budgets are
+token buckets, one per broker. Order writes are counted over the last second,
+because a token bucket refills while it empties and can let 19 orders into one
+second of the exchange's clock.
 Quote admission also consumes the generic data budget atomically. The
 ``BrokerRouter`` calls :meth:`BrokerRateLimiter.admit_order` before each order
 write and ``await acquire(adapter_id, kind)`` before each data or quote call.
@@ -36,6 +38,7 @@ import logging
 import math
 import threading
 import time
+from collections import deque
 from typing import Any, Awaitable, Callable
 
 from .capabilities import Capabilities
@@ -114,14 +117,35 @@ class _Bucket:
         self.tokens = min(self.tokens, max(1.0, rate))
 
 
+class _OrderWindow:
+    """The order writes that still count. No second holds more than the rate."""
+
+    __slots__ = ("rate", "sent")
+
+    def __init__(self, rate: float) -> None:
+        self.rate = rate
+        self.sent: deque[float] = deque()
+
+    def has_room(self, now: float) -> bool:
+        """Whether one more write fits. A rate under one spaces writes by its inverse."""
+        most, span = (int(self.rate), 1.0) if self.rate >= 1 else (1, 1.0 / self.rate)
+        while self.sent and now - self.sent[0] >= span:
+            self.sent.popleft()
+        return len(self.sent) < most
+
+    def set_rate(self, rate: float) -> None:
+        """Change the rate. The writes already counted still count."""
+        self.rate = rate
+
+
 class BrokerRateLimiter:
-    """Enforces per-broker order/data/quote API rate limits via async token buckets.
+    """Enforces per-broker order/data/quote API rate limits .
 
     Args:
         limits: ``{broker_id: {"order": per_sec, "data": per_sec, "quote": per_sec}}``. A data or
             quote kind with no positive limit is treated as unlimited (no throttle). Order
             limits are always clamped to :data:`ORDER_RATE_LIMIT`, and a broker
-            with no order limit gets that limit. Each exchange has its own order bucket.
+            with no order limit gets that limit. Each exchange has its own order budget.
         clock: ``() -> float`` monotonic seconds (injected in tests).
         sleep: ``(seconds) -> Awaitable`` (injected in tests).
     """
@@ -147,6 +171,7 @@ class BrokerRateLimiter:
         self._clock = clock or time.monotonic
         self._sleep = sleep or asyncio.sleep
         self._buckets: dict[tuple[str, str, str], _Bucket] = {}
+        self._order_windows: dict[tuple[str, str], _OrderWindow] = {}
         # threading.Lock, NOT asyncio.Lock: the shared BrokerRouter is awaited
         # from several thread domains with independent event loops (Flask
         # request threads run asyncio.run per request; smart-route/agent job
@@ -221,9 +246,10 @@ class BrokerRateLimiter:
         return value
 
     def clear(self) -> None:
-        """Drop every token bucket. Tests use this so cases do not share burst state."""
+        """Drop every budget's state. Tests use this so cases do not share it."""
         with self._lock:
             self._buckets.clear()
+            self._order_windows.clear()
 
     def admit_order(
         self,
@@ -232,36 +258,26 @@ class BrokerRateLimiter:
         exchange: str | None = None,
         action: str = "place",
     ) -> None:
-        """Consume one order token, or refuse with the published rate rule.
+        """Count one order write, or refuse with the published rate rule.
 
         An order spends from the budget of its exchange (see :func:`order_venue`).
         An order with no exchange spends from both the NSE and the BSE budget
-        of the broker and is refused unless both have a token.
+        of the broker and is refused unless both have room.
         """
         from flinttrade_core.order_rules import order_rate_exceeded  # noqa: PLC0415
 
         venue = order_venue(exchange)
         with self._lock:
             now = self._clock()
-            if venue is None:
-                keys = [(broker_id, "order", name) for name in _UNKNOWN_ORDER_VENUES]
-            else:
-                keys = [(broker_id, "order", venue)]
-            buckets = []
-            for key in keys:
-                rate = self._rate(broker_id, "order")
-                if rate <= 0:
-                    continue
-                bucket = self._buckets.get(key)
-                if bucket is None:
-                    bucket = _Bucket(rate, now)
-                    self._buckets[key] = bucket
-                bucket.refill(now)
-                if bucket.tokens + _TOKEN_EPSILON < 1.0:
-                    raise order_rate_exceeded(action=action)
-                buckets.append(bucket)
-            for bucket in buckets:
-                bucket.tokens -= 1.0
+            rate = self._rate(broker_id, "order")
+            windows = [
+                self._order_windows.setdefault((broker_id, name), _OrderWindow(rate))
+                for name in (_UNKNOWN_ORDER_VENUES if venue is None else (venue,))
+            ]
+            if not all(window.has_room(now) for window in windows):
+                raise order_rate_exceeded(action=action)
+            for window in windows:
+                window.sent.append(now)
 
     async def acquire(
         self,
@@ -290,14 +306,10 @@ class BrokerRateLimiter:
             self.admit_order(broker_id, exchange=exchange)
             return
         kinds = ("data", "quote") if kind == "quote" else (kind,)
-        venue = ""
         while True:
             with self._lock:
                 now = self._clock()
-                if venue is None:
-                    keys = [(broker_id, "order", name) for name in _UNKNOWN_ORDER_VENUES]
-                else:
-                    keys = [(broker_id, applicable_kind, venue) for applicable_kind in kinds]
+                keys = [(broker_id, applicable_kind, "") for applicable_kind in kinds]
                 buckets = []
                 wait = 0.0
                 for key in keys:
@@ -356,6 +368,9 @@ class BrokerRateLimiter:
         with self._lock:
             now = self._clock()
             current = dict(self._limits.get(broker_id, {}))
+            for (owner, _), window in self._order_windows.items():
+                if owner == broker_id and "order" in updates:
+                    window.set_rate(updates["order"])
             for kind, rate in updates.items():
                 keys = [key for key in self._buckets if key[0] == broker_id and key[1] == kind]
                 for key in keys:

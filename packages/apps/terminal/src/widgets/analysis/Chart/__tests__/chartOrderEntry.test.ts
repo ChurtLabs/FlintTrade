@@ -314,7 +314,7 @@ describe("chart order entry", () => {
 
   it("blocks an option stop-market with the options rule", () => {
     expect(optionStopMarketRefusal("NIFTY 25900 CE", "NFO"))
-      .toBe("FlintTrade · Stop-market orders aren't accepted on options. Use stop-limit.");
+      .toBe("Exchange · Stop-market orders aren't accepted on options. Use stop-limit.");
   });
 
   it("uses the core practice fill line", () => {

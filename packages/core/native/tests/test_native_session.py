@@ -24,7 +24,7 @@ pytestmark = pytest.mark.unit
 VECTORS = Path(__file__).resolve().parents[4] / "crates" / "core" / "tests" / "vectors" / "session"
 
 #: Register rows (docs/RUST.md) a vector may name where Rust differs.
-REGISTER = {"session (pre-open)", "session (closing auction)", "session (weekday special session)"}
+REGISTER = {"session (pre-open)", "session (closing auction)", "session (weekday special session)", "session (MCX hours)"}
 
 IST_OFFSET = "+05:30"
 
@@ -340,7 +340,9 @@ def test_nco_non_agri_winter_close() -> None:
     assert calendar.market_session("NCO", "2026-12-08", contract=non_agri) == ("09:00:00", "23:55:00")
     assert calendar.is_market_open("NCO", "2026-12-08T23:30:00+05:30", contract=non_agri)
     assert not calendar.is_market_open("NCO", "2026-12-08T23:30:00+05:30")
-    assert calendar.is_market_open("MCX", "2026-12-08T23:40:00+05:30", contract=non_agri) is False
+    assert calendar.is_market_open("MCX", "2026-12-08T23:54:00+05:30", contract=non_agri)
+    assert not calendar.is_market_open("MCX", "2026-12-08T23:55:00+05:30", contract=non_agri)
+    assert not calendar.is_market_open("MCX", "2027-03-15T23:30:00+05:30", contract=non_agri)
 
 
 def test_instants_in_other_offsets_are_read_as_the_same_moment() -> None:

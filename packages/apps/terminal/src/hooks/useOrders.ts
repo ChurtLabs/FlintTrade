@@ -22,7 +22,7 @@ interface BrokerDataQueryOptions {
  * The union covers the NSE/BSE equity day session (Continuous + CAS book)
  * and equity F&O to 15:40 IST,
  * the currency session (CDS 9:00–17:00 IST) and the commodity evening
- * session (MCX 9:00–23:30 IST) — NOT just NSE, so an MCX/CDS order book
+ * session (MCX from 9:00 to 23:30 IST, 23:55 in US winter time) — NOT just NSE, so an MCX/CDS order book
  * keeps refreshing after the equity close.
  */
 const ORDER_SESSION_EXCHANGES = ["NSE", "BSE", "MCX", "CDS"] as const;

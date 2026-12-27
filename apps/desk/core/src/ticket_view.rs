@@ -67,8 +67,11 @@ pub const TICK: Decimal = Decimal::from_parts(5, 0, 0, false, 2);
 /// order is ([`crate::practice_order::PRODUCT`]).
 pub const PRODUCT: Product = Product::Mis;
 
-/// The order-rules row that gives NSE's price band for option limits.
-pub const BAND_RULE: &str = "nse-limit-price-protection-options";
+/// The order-rules row that gives NSE's price range for option limits.
+pub const OPTION_BAND_RULE: &str = "nse-limit-price-protection-options";
+
+/// The order-rules row that gives NSE's price range for index futures.
+pub const FUTURE_BAND_RULE: &str = "nse-limit-price-protection-index-futures";
 
 /// The most characters a field keeps.
 const MOST_TYPED: usize = 24;
@@ -543,17 +546,21 @@ fn choices(shown: Instrument, atm: Option<u32>) -> Vec<Choice> {
         .collect()
 }
 
-/// The price band a Live limit on `instrument` must fall in, around
-/// `reference`, on `now`'s day: NSE's band for option limits. `None` when
-/// the rules table gives none (the future has no such row).
+/// NSE's price range for a limit on `instrument`, around `reference`, on
+/// `now`'s day: a buy above it or a sell below it is refused. `None` when
+/// the rules table gives none.
 #[must_use]
 pub fn band(
     instrument: Instrument,
     reference: Decimal,
     now: IstDateTime,
 ) -> Option<(Decimal, Decimal)> {
-    instrument.as_option()?;
-    let row = rule_by_id(BAND_RULE).ok()?;
+    let id = if instrument.as_option().is_some() {
+        OPTION_BAND_RULE
+    } else {
+        FUTURE_BAND_RULE
+    };
+    let row = rule_by_id(id).ok()?;
     if !row.in_force(now.date()) {
         return None;
     }
@@ -680,7 +687,10 @@ pub fn build(form: &Form, cx: &Context<'_>) -> TicketView {
             let known = live.ok().and_then(|p| band(instrument, p, cx.now));
             let band_line = match known {
                 Some((low, high)) => {
-                    if limit.is_some_and(|l| l < low || l > high) {
+                    if limit.is_some_and(|l| match form.side {
+                        Side::Buy => l > high,
+                        Side::Sell => l < low,
+                    }) {
                         problems.push(w::OUTSIDE_BAND.to_owned());
                     }
                     Some(w::band(&rupees(low), &rupees(high)))

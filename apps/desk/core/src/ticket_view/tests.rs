@@ -256,11 +256,30 @@ fn the_live_layout_is_a_limit_within_the_band_and_never_market() {
     assert_eq!(v.price, "300");
     assert!(v.problems.contains(&w::OUTSIDE_BAND.to_owned()));
     assert!(!v.send_enabled);
-    // The future has no band row, so a Live limit could not be priced.
+    // NSE refuses only a buy above the range or a sell below it.
+    for (side, limit, refused) in [
+        (Side::Buy, "300", true),
+        (Side::Buy, "90", false),
+        (Side::Sell, "300", false),
+        (Side::Sell, "90", true),
+    ] {
+        let mut typed = form(CALL, side, "2");
+        typed.set_limit(limit);
+        let v = view(&typed, Some(Mode::Live));
+        assert_eq!(
+            v.problems.contains(&w::OUTSIDE_BAND.to_owned()),
+            refused,
+            "{side:?} at {limit}"
+        );
+    }
+    // The future: 2% or 200 points, whichever is wider.
     let future = view(&Form::default(), Some(Mode::Live));
-    assert_eq!(future.band, None);
-    assert!(future.problems.contains(&w::BAND_UNKNOWN.to_owned()));
-    assert_eq!(band(Instrument::Future, d("26102.35"), now()), None);
+    assert_eq!(future.band.as_deref(), Some("₹25,580.30 to ₹26,624.40"));
+    assert!(future.problems.is_empty(), "{:?}", future.problems);
+    assert_eq!(
+        band(Instrument::Future, d("26102.35"), now()),
+        Some((d("25580.30"), d("26624.40")))
+    );
     // Practice never offers a typed price; only Live does.
     for layout in [Layout::NoMode, Layout::Practice] {
         assert_eq!(order_types(layout, CALL), vec![OrderType::Limit]);

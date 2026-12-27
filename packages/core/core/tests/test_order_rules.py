@@ -149,6 +149,26 @@ def test_markdown_generator_lists_id_scope_date_and_message() -> None:
 
 # One order that the rule decides, for every per-order rule id.
 _TRIGGERS: dict[str, tuple[dict, dict]] = {
+    "nse-options-stop-market-discontinued": (
+        {"symbol": NIFTY_CE, "exchange": "NFO", "pricetype": "SL-M", "trigger_price": "80"},
+        {},
+    ),
+    "nse-stop-limit-gap-options": (
+        {"symbol": NIFTY_CE, "exchange": "NFO", "pricetype": "SL", "trigger_price": "100", "price": "70"},
+        {},
+    ),
+    "nse-stop-limit-gap-futures": (
+        {"symbol": "RELIANCE25NOVFUT", "exchange": "NFO", "pricetype": "SL", "trigger_price": "100", "price": "104"},
+        {},
+    ),
+    "nse-limit-price-protection-index-futures": (
+        {"symbol": "NIFTY25NOVFUT", "exchange": "NFO", "action": "BUY", "pricetype": "LIMIT", "price": "26600"},
+        {"last_price": "26000"},
+    ),
+    "nse-limit-price-protection-futures": (
+        {"symbol": "RELIANCE25NOVFUT", "exchange": "NFO", "action": "BUY", "pricetype": "LIMIT", "price": "1031"},
+        {"last_price": "1000"},
+    ),
     "options-stop-market-not-sent": (
         {"symbol": SENSEX_CE, "exchange": "BFO", "pricetype": "SL-M", "trigger_price": "80"},
         {},
@@ -203,8 +223,9 @@ _TRIGGERS: dict[str, tuple[dict, dict]] = {
         {"symbol": NIFTY_CE, "exchange": "NFO", "pricetype": "LIMIT", "price": "200"},
         {"last_price": "100"},
     ),
+    # On NSE the exchange's own row comes first.
     "kotak-market-order-no-ltp": (
-        {"symbol": NIFTY_CE, "exchange": "NFO", "pricetype": "MARKET"},
+        {"symbol": SENSEX_CE, "exchange": "BFO", "pricetype": "MARKET"},
         {"broker": "kotakneo", "broker_name": "Kotak Neo", "traded_today": False},
     ),
     "dhan-market-price-protection": (
@@ -348,10 +369,13 @@ def test_stop_loss_limit_at_its_trigger_warns(symbol, exchange, pricetype, trigg
         # Above ₹50: 20% of the trigger, rounded down to the tick.
         (SENSEX_CE, "BFO", "SELL", "50.05", "40.05", _TODAY),
         (SENSEX_CE, "BFO", "BUY", "250.35", "300.40", _TODAY),
-        # NSE option: the price-protection band from the trigger (₹20 floor, then 40%).
-        (NIFTY_CE, "NFO", "SELL", "30", "10.00", _TODAY),
-        (NIFTY_CE, "NFO", "BUY", "30", "50.00", _TODAY),
-        (NIFTY_CE, "NFO", "SELL", "250.35", "150.25", _TODAY),
+        # NSE option: the same gap, tighter than NSE's price range.
+        (NIFTY_CE, "NFO", "SELL", "30", "20.00", _TODAY),
+        (NIFTY_CE, "NFO", "BUY", "30", "40.00", _TODAY),
+        (NIFTY_CE, "NFO", "SELL", "250.35", "200.30", _TODAY),
+        # NSE futures: 2% for an index (its range), 3% for a share (the gap).
+        ("NIFTY25NOVFUT", "NFO", "SELL", "26000", "25480.00", _TODAY),
+        ("RELIANCE25NOVFUT", "NFO", "BUY", "1000", "1030.00", _TODAY),
         # No exchange gap or band: the table's default buffer.
         ("RELIANCE", "NSE", "SELL", "200", "190.00", _TODAY),
         ("RELIANCE", "NSE", "BUY", "33.33", "34.95", _TODAY),
@@ -410,9 +434,13 @@ def test_bse_stop_limit_gap_edges(trigger: str, limit: str, blocked: bool, gap: 
         assert results == []
 
 
-def test_stop_limit_gap_is_not_applied_on_nse() -> None:
-    order = {"symbol": NIFTY_CE, "exchange": "NFO", "pricetype": "SL", "trigger_price": "50", "price": "20"}
-    assert evaluate_order(order, on=date(2026, 11, 22)) == []
+def test_nse_has_its_own_stop_limit_gap() -> None:
+    order = {"symbol": NIFTY_CE, "exchange": "NFO", "action": "SELL", "pricetype": "SL", "trigger_price": "50"}
+    on = date(2026, 11, 22)
+    assert evaluate_order({**order, "price": "40"}, on=on) == []
+    results = evaluate_order({**order, "price": "39.95"}, on=on)
+    assert [(r.level, r.rule_id) for r in results] == [("block", "nse-stop-limit-gap-options")]
+    assert results[0].message == "Stop-loss limit must be within ₹10 of trigger."
 
 
 @pytest.mark.parametrize(
@@ -434,7 +462,10 @@ def test_price_band_uses_the_larger_of_percent_and_floor(reference: str, floor: 
         order = {"symbol": SENSEX_CE, "exchange": "BFO", "pricetype": "LIMIT", "price": "100000"}
         context = {"expiry_day": True}
     results = evaluate_order(order, on=date(2026, 11, 22), last_price=reference, **context)
-    assert results[0].message == f"Price may be outside the exchange band (₹{low}–₹{high})."
+    if floor == "20":
+        assert results[0].message == f"Exchange range is ₹{low} to ₹{high}. A buy above it or a sell below it is refused."
+    else:
+        assert results[0].message == f"Price may be outside the exchange band (₹{low}–₹{high})."
 
 
 def test_sensex_expiry_day_floor_is_ten_and_other_days_twenty() -> None:
@@ -454,12 +485,21 @@ def test_sensex_expiry_day_is_inferred_from_the_contract() -> None:
     ]
 
 
-def test_price_band_never_changes_the_price_and_only_warns() -> None:
+def test_the_nse_range_refuses_only_the_side_the_exchange_refuses() -> None:
     order = {"symbol": NIFTY_CE, "exchange": "NFO", "pricetype": "LIMIT", "price": "500"}
-    results = evaluate_order(order, on=date(2026, 11, 22), last_price="100")
-    assert [r.level for r in results] == ["warn"]
+    on = date(2026, 11, 22)
+
+    def levels(**fields: object) -> list[str]:
+        return [r.level for r in evaluate_order({**order, **fields}, on=on, last_price="100")]
+
+    assert levels(action="BUY") == ["block"]
+    assert levels(action="SELL") == []
+    assert levels(action="SELL", price="50") == ["block"]
+    # The range is worked out from the last price, so it never holds an exit
+    # back, nor a change that names no side.
+    assert levels(action="SELL", price="50", exit_only=True) == ["warn"]
+    assert levels() == ["warn"]
     assert order["price"] == "500"
-    assert blocking(results) == []
 
 
 def test_results_are_ordered_block_warn_info_then_authority() -> None:

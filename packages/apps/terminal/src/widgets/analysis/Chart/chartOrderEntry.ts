@@ -441,12 +441,14 @@ export function stopLineLabel(trigger: number, limit: number): string {
   return `SL ${formatOrderPrice(trigger)} · Lmt ${formatOrderPrice(limit)}`;
 }
 
+const OPTION_STOP_MARKET_RULES = new Set(["nse-options-stop-market-discontinued", "options-stop-market-not-sent"]);
+
 export function optionStopMarketRefusal(symbol: string, exchange: string): string | null {
   const hit = evaluateOrderRules({
     symbol,
     exchange,
     orderType: "SL-M",
     action: "SELL",
-  }).find((row) => row.rule_id === "options-stop-market-not-sent" && row.level === "block");
+  }).find((row) => row.level === "block" && OPTION_STOP_MARKET_RULES.has(row.rule_id));
   return hit ? `${hit.source} · ${hit.message}` : null;
 }

@@ -529,6 +529,7 @@ fn order_fields<'a>(fields: &'a Value) -> OrderFields<'a> {
         price_type: s(&fields["pricetype"]),
         quantity: s(&fields["quantity"]),
         price: s(&fields["price"]),
+        trigger_price: None,
         quantity1: fields["quantity1"].as_str(),
         validity: fields["validity"].as_str(),
     }
@@ -571,6 +572,7 @@ fn order_vectors() {
         let name = s(&case["name"]);
         let limits = order::Limits {
             price_deviation_pct: case["limits"]["price_deviation_pct"].as_f64().expect("pct"),
+            price_guard: order::PriceGuard::EitherSide,
             qty_limits: qty_limits(&case["limits"]["qty_limits"]),
             check_market_hours: case["limits"]["check_market_hours"]
                 .as_bool()
@@ -777,6 +779,7 @@ fn check_order_vectors() {
         let calendar = Calendar::default();
         let expiry = expiries(&case["expiry_calendar"]);
         let inputs = safety::OrderCheckInputs {
+            price_guard: order::PriceGuard::EitherSide,
             selector: "dhan:main",
             ltp: money(&case["ltp"]),
             positions: &open,

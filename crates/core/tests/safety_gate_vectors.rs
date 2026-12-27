@@ -510,6 +510,7 @@ fn admit_vectors() {
         }
         let state = &case["state"];
         let inputs = OrderCheckInputs {
+            price_guard: flinttrade_core::safety::order::PriceGuard::EitherSide,
             selector: "dhan:main",
             ltp: Some(money(&state["ltp"])),
             positions: &[],

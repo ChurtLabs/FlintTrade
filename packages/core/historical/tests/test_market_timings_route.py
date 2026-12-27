@@ -65,12 +65,12 @@ class TestMarketTimingsRoute:
         assert isinstance(data["special_sessions"], list)
 
     def test_mcx_timings(self, client) -> None:  # type: ignore[no-untyped-def]
-        """MCX returns correct extended hours (09:00-23:30)."""
+        """MCX returns correct extended hours (09:00-23:55 in US winter time)."""
         response = client.get("/api/v1/market/timings?exchange=MCX&at=2026-12-04T16:00:00%2B05:30")
         data = response.get_json()
         assert response.status_code == 200
         assert data["open"] == "09:00"
-        assert data["close"] == "23:30"
+        assert data["close"] == "23:55"
 
     def test_ncdex_timings_use_the_gate_close(self, client) -> None:  # type: ignore[no-untyped-def]
         """NCDEX timings publish the 17:00 gate close, not the 23:30 standard hours."""
@@ -203,7 +203,7 @@ class TestTimingsMatchAdmission:
             (_at(2026, 12, 5, 10, 0), "weekend"),
             (_at(2026, 12, 6, 10, 0), "weekend"),
             (_at(2026, 11, 16, 11, 0), "holiday"),
-            (_at(2026, 12, 4, 23, 40), "after_close"),
+            (_at(2026, 12, 4, 23, 55), "after_close"),
         ],
     )
     def test_closed_instants_match_admission(
@@ -228,7 +228,7 @@ class TestTimingsMatchAdmission:
         assert (body["order_entry"] in {"open", "auction_entry"}) is admitted
         assert body["reason"] == reason
         if reason == "after_close":
-            assert body["close"] == ("15:30" if exchange == "NSE" else "23:30")
+            assert body["close"] == ("15:30" if exchange == "NSE" else "23:55")
             assert body["phase"] == ("closed" if exchange == "NSE" else None)
         else:
             assert body["close"] is None
@@ -274,7 +274,7 @@ class TestTimingsMatchAdmission:
         else:
             assert admitted is True
             assert body["order_entry"] == "open"
-            assert body["close"] == "23:30"
+            assert body["close"] == "23:55"
             assert body["phase"] is None
 
     @pytest.mark.parametrize("exchange", ["NSE", "MCX"])
@@ -308,7 +308,7 @@ class TestTimingsMatchAdmission:
         assert gate_open is admitted
         assert (body["order_entry"] in {"open", "auction_entry"}) is gate_open
         assert body["close"] == "15:30"
-        assert body["close"] != "23:30" or exchange == "NSE"
+        assert body["close"] != "23:55" or exchange == "NSE"
         if phase == "closed":
             assert body["phase"] == "closed"
             assert body["reason"] == "before_open"

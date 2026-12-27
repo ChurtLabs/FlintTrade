@@ -173,12 +173,12 @@ impl Calendar {
     /// - A weekday special session for the venue gives its own open and
     ///   close, as order admission does.
     /// - CDS cross-currency pairs close at 19:30.
-    /// - An NCO non-agri contract closes at its class's winter close
-    ///   ([`commodity_close`]).
+    /// - An MCX contract and an NCO non-agri one close at the date's own
+    ///   close for the class ([`commodity_close`]).
     /// - NFO and BFO close as [`session_decision`] does at noon that day,
     ///   and do not trade when it has no close.
     ///
-    /// Otherwise the open and close are the runner's: MCX runs to 23:55.
+    /// Otherwise the open and close are the runner's.
     #[must_use]
     pub fn market_session(
         &self,

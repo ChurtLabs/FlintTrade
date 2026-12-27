@@ -95,7 +95,7 @@ use time::Date;
 use crate::broker::{Broker, PlaceAck, WriteSummary};
 use crate::error::WriteError;
 use crate::gated::{GatedCancel, GatedModify, GatedPlace, GatedWrite, PlaceFields};
-use crate::live::{self, LiveBand, LiveRefusal};
+use crate::live::{self, LiveBand, LiveOrder, LiveRefusal};
 use crate::number::parse_decimal;
 
 /// The brokers whose write path has passed. Every other broker is refused.
@@ -547,14 +547,13 @@ impl WriteRouter {
                 exchange: fields.exchange,
             });
         }
+        let input = RuleInput::of_place(&fields);
         live::check(
-            &fields.pricetype,
-            parse_decimal(&fields.price),
+            &input.live_order(&fields.pricetype, input.exit_only),
             call.last_price,
             self.live_band,
         )
         .map_err(RouterRefusal::Live)?;
-        let input = RuleInput::of_place(&fields);
         admit_rules(&input, call)?;
         self.check_budget(call, None)?;
         if input.exit_only {
@@ -607,14 +606,15 @@ impl WriteRouter {
             return Err(RouterRefusal::QuantityUnit { exchange });
         }
         let order_type = change_order_type(changes);
+        let input = RuleInput::of_changes(changes);
+        // Nothing reads the position for a change, so its word that it is an
+        // exit does not lift the guard.
         live::check(
-            &order_type,
-            text_of(changes, "price").and_then(|text| parse_decimal(&text)),
+            &input.live_order(&order_type, false),
             call.last_price,
             self.live_band,
         )
         .map_err(RouterRefusal::Live)?;
-        let input = RuleInput::of_changes(changes);
         admit_rules(&input, call)?;
         self.check_budget(call, Some(&order_id))?;
         // A modify's tag is relayed to the session only; Upstox's modify
@@ -1188,12 +1188,19 @@ impl RuleInput {
         }
     }
 
-    fn side(&self) -> Side {
-        // The rules do not read the side; anything but SELL is a BUY.
-        if self.action.trim().eq_ignore_ascii_case("SELL") {
-            Side::Sell
-        } else {
-            Side::Buy
+    /// The side the order named, if it named one.
+    fn side(&self) -> Option<Side> {
+        Side::from_code(&self.action.trim().to_uppercase()).ok()
+    }
+
+    /// The order as the Live guard reads it.
+    fn live_order<'a>(&self, order_type: &'a str, exit_only: bool) -> LiveOrder<'a> {
+        LiveOrder {
+            order_type,
+            side: self.side(),
+            price: self.price,
+            trigger: self.trigger_price,
+            exit_only,
         }
     }
 
@@ -1204,6 +1211,7 @@ impl RuleInput {
         &self,
         broker: &str,
         today: Date,
+        last_price: Option<Decimal>,
         open_quantity: Option<i64>,
     ) -> Result<Vec<RuleResult>, OrderError> {
         let blank_type = self.order_type.trim().is_empty();
@@ -1217,9 +1225,17 @@ impl RuleInput {
         } else {
             &self.exchange
         };
-        let mut facts = OrderFacts::new(&self.symbol, exchange, order_type, self.side());
+        let side = self.side();
+        let mut facts = OrderFacts::new(
+            &self.symbol,
+            exchange,
+            order_type,
+            side.unwrap_or(Side::Buy),
+        );
         facts.price = self.price;
         facts.trigger_price = self.trigger_price;
+        facts.side_known = side.is_some();
+        facts.last_price = last_price;
         facts.broker = broker.to_owned();
         facts.has_stop_loss_or_target = self.has_stop_loss_or_target;
         facts.product.clone_from(&self.product);
@@ -1239,7 +1255,12 @@ impl RuleInput {
 
 fn admit_rules(input: &RuleInput, call: &WriteCall<'_>) -> Result<(), RouterRefusal> {
     let results = input
-        .evaluate(&rules_broker(call.adapter_id), call.today, None)
+        .evaluate(
+            &rules_broker(call.adapter_id),
+            call.today,
+            call.last_price,
+            None,
+        )
         .map_err(|error| RouterRefusal::RulesUnreadable(error.code()))?;
     if blocking(&results).is_empty() {
         Ok(())
@@ -1265,9 +1286,9 @@ async fn cap_exit<B: Broker>(
         .net_position(&input.symbol, &input.exchange, product)
         .await
         .map_err(|_| RouterRefusal::PositionUnreadable)?;
-    let open = exit_open_quantity(net, input.side());
+    let open = exit_open_quantity(net, input.side().unwrap_or(Side::Buy));
     let results = input
-        .evaluate("all", call.today, Some(open))
+        .evaluate("all", call.today, None, Some(open))
         .map_err(|error| RouterRefusal::RulesUnreadable(error.code()))?;
     let results: Vec<RuleResult> = results
         .into_iter()

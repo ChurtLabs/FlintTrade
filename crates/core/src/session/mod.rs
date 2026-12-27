@@ -21,7 +21,7 @@
 //!   close in its last two minutes and market orders only until 09:05,
 //!   matching 09:10–09:12, buffer 09:12–09:15. F&O takes only futures.
 //! - **2 Nov 2026 to 12 Mar 2027**: NCO non-agri contracts trade until 23:55
-//!   (NSE/COM/76446).
+//!   (NSE/COM/76446), and MCX to 23:55 (MCX circular 550/2026).
 //! - **8 Nov 2026**: the Muhurat session, 14:20–15:40 for F&O and
 //!   14:20–15:30 for cash, currency and MCX.
 //! - **7 Dec 2026**, closing auction (NSE's FAQ on CAS 2.0): reference price
@@ -54,9 +54,9 @@ pub use decision::{
 };
 pub use hours::{
     Contract, FNO_CLOSE_BEFORE_AUCTION, FNO_CLOSE_BEFORE_REVISION, FNO_CLOSE_REVISED,
-    FNO_EXPIRING_INDEX_CLOSE, FNO_OPEN, Instrument, NCO_NON_AGRI_WINTER_CLOSE, NCO_WINTER_2026,
-    Underlying, authoritative_expiry, commodity_close, derivative_contract_close,
-    fno_segment_close, market_hours, standard_hours,
+    FNO_EXPIRING_INDEX_CLOSE, FNO_OPEN, Instrument, MCX_AGRI_CLOSE, MCX_WINTER_2026,
+    MCX_WINTER_CLOSE, NCO_NON_AGRI_WINTER_CLOSE, NCO_WINTER_2026, Underlying, authoritative_expiry,
+    commodity_close, derivative_contract_close, fno_segment_close, market_hours, standard_hours,
 };
 pub use muhurat::{
     AmoNote, AmoStage, FoSessionState, fo_session_state, muhurat_amo_note,

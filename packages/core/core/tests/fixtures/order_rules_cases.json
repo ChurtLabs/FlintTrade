@@ -45,8 +45,8 @@
       "expected": [
         {
           "level": "block",
-          "source": "FlintTrade",
-          "rule_id": "options-stop-market-not-sent",
+          "source": "Exchange",
+          "rule_id": "nse-options-stop-market-discontinued",
           "message": "Stop-market orders aren't accepted on options. Use stop-limit."
         }
       ]
@@ -156,7 +156,7 @@
       "expected": []
     },
     {
-      "name": "nse stop limit wide gap is not checked",
+      "name": "nse stop limit past the gap",
       "on": "2026-11-22",
       "order": {
         "symbol": "NIFTY25NOV2624000CE",
@@ -167,7 +167,14 @@
         "price": "30"
       },
       "context": {},
-      "expected": []
+      "expected": [
+        {
+          "level": "block",
+          "source": "Exchange",
+          "rule_id": "nse-stop-limit-gap-options",
+          "message": "Stop-loss limit must be within ₹10 of trigger."
+        }
+      ]
     },
     {
       "name": "nse limit inside band",
@@ -199,10 +206,10 @@
       },
       "expected": [
         {
-          "level": "warn",
+          "level": "block",
           "source": "Exchange",
           "rule_id": "nse-limit-price-protection-options",
-          "message": "Price may be outside the exchange band (₹60–₹140)."
+          "message": "Exchange range is ₹60 to ₹140. A buy above it or a sell below it is refused."
         }
       ]
     },
@@ -221,10 +228,10 @@
       },
       "expected": [
         {
-          "level": "warn",
+          "level": "block",
           "source": "Exchange",
           "rule_id": "nse-limit-price-protection-options",
-          "message": "Price may be outside the exchange band (₹0.05–₹30)."
+          "message": "Exchange range is ₹0.05 to ₹30. A buy above it or a sell below it is refused."
         }
       ]
     },
@@ -581,16 +588,16 @@
       },
       "expected": [
         {
-          "level": "warn",
+          "level": "block",
           "source": "Exchange",
-          "rule_id": "nse-options-operating-range",
-          "message": "Price may be outside the exchange band (₹0.05–₹250)."
+          "rule_id": "nse-limit-price-protection-options",
+          "message": "Exchange range is ₹60 to ₹140. A buy above it or a sell below it is refused."
         },
         {
           "level": "warn",
           "source": "Exchange",
-          "rule_id": "nse-limit-price-protection-options",
-          "message": "Price may be outside the exchange band (₹60–₹140)."
+          "rule_id": "nse-options-operating-range",
+          "message": "Price may be outside the exchange band (₹0.05–₹250)."
         }
       ]
     },
@@ -639,7 +646,7 @@
       ]
     },
     {
-      "name": "nfo option stop-loss limit inside band",
+      "name": "nfo option stop-loss limit past the gap",
       "on": "2026-11-20",
       "order": {
         "symbol": "NIFTY25NOV2624000CE",
@@ -652,10 +659,17 @@
       "context": {
         "last_price": "30"
       },
-      "expected": []
+      "expected": [
+        {
+          "level": "block",
+          "source": "Exchange",
+          "rule_id": "nse-stop-limit-gap-options",
+          "message": "Stop-loss limit must be within ₹10 of trigger."
+        }
+      ]
     },
     {
-      "name": "nfo option stop-loss limit past band",
+      "name": "nfo option stop-loss limit past the gap and the range",
       "on": "2026-11-20",
       "order": {
         "symbol": "NIFTY25NOV2624000CE",
@@ -670,10 +684,16 @@
       },
       "expected": [
         {
-          "level": "warn",
+          "level": "block",
+          "source": "Exchange",
+          "rule_id": "nse-stop-limit-gap-options",
+          "message": "Stop-loss limit must be within ₹10 of trigger."
+        },
+        {
+          "level": "block",
           "source": "Exchange",
           "rule_id": "nse-limit-price-protection-options",
-          "message": "Price may be outside the exchange band (₹10–₹50)."
+          "message": "Exchange range is ₹10 to ₹50. A buy above it or a sell below it is refused."
         }
       ]
     },
@@ -810,7 +830,7 @@
       "exit_action": "SELL",
       "trigger": "30",
       "on": "2026-11-20",
-      "limit": "10.00"
+      "limit": "20.00"
     },
     {
       "symbol": "NIFTY25NOV2624000CE",
@@ -818,7 +838,7 @@
       "exit_action": "BUY",
       "trigger": "30",
       "on": "2026-11-20",
-      "limit": "50.00"
+      "limit": "40.00"
     },
     {
       "symbol": "NIFTY25NOV2624000CE",
@@ -826,7 +846,7 @@
       "exit_action": "SELL",
       "trigger": "250.35",
       "on": "2026-11-20",
-      "limit": "150.25"
+      "limit": "200.30"
     },
     {
       "symbol": "RELIANCE",
@@ -850,7 +870,7 @@
       "exit_action": "SELL",
       "trigger": "22000",
       "on": "2026-11-20",
-      "limit": "20900.00"
+      "limit": "21560.00"
     },
     {
       "symbol": "NIFTY25NOV2624000CE",

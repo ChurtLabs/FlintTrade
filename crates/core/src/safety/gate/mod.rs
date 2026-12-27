@@ -344,6 +344,7 @@ impl GateOrder {
             price_type: &self.pricetype,
             quantity: &self.quantity,
             price: &self.price,
+            trigger_price: Some(&self.trigger_price),
             quantity1: self.quantity1.as_deref(),
             validity: self.validity.as_deref(),
         }

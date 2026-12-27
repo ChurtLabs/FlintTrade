@@ -29,6 +29,7 @@ const REGISTER: &[&str] = &[
     "session (pre-open)",
     "session (closing auction)",
     "session (weekday special session)",
+    "session (MCX hours)",
 ];
 
 /// A vector file with the Rust answers put in where Rust deliberately
