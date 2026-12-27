@@ -807,8 +807,9 @@ def rust_host_binary() -> Path | None:
     """Build the Rust host and return its path, or None to run Flask directly.
 
     The host serves the React terminal and passes everything else to Flask,
-    which it starts as its child on a private loopback port. Flask keeps the
-    workspace lock, so a second start still stops exactly where it did before.
+    which it starts as its child on a private loopback port. The host takes
+    the workspace's locks and shares them with Flask (on Windows Flask takes
+    them), so a second start on the same workspace stops at once.
 
     Flask runs directly, with a note, when ``FLINTTRADE_RUST_HOST=0`` is set,
     when the backend is exposed beyond this machine (behind the host every

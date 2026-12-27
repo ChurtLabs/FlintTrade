@@ -175,6 +175,33 @@ fn only_one_owner_at_a_time() {
     WorkspaceLease::acquire(&workspace).expect("free again");
 }
 
+/// The app's own first start makes the folder, for this user only; every
+/// other command needs a workspace that is there.
+#[test]
+fn only_a_start_makes_the_workspace() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().join("ws");
+    let workspace = Workspace::at(&root).expect("workspace");
+    assert!(matches!(
+        WorkspaceLease::acquire(&workspace),
+        Err(LeaseError::Missing(_))
+    ));
+    assert!(!root.exists());
+    let first = WorkspaceLease::acquire_to_run(&workspace).expect("first start");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(&root).expect("made").permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+    }
+    assert!(matches!(
+        WorkspaceLease::acquire_to_run(&workspace),
+        Err(LeaseError::Busy(_))
+    ));
+    drop(first);
+    WorkspaceLease::acquire_to_run(&workspace).expect("a later start");
+}
+
 #[test]
 fn pending_maintenance_blocks_the_lease() {
     let dir = tempfile::tempdir().expect("tempdir");

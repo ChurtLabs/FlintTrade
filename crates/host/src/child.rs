@@ -1,8 +1,10 @@
 //! Running the Flask backend as a child on a private loopback port.
 //!
-//! Flask keeps the workspace lock it takes today: the host starts it, waits
-//! until it answers, passes signals on and ends when it ends. A second host
-//! for the same workspace therefore stops where a second Flask would.
+//! The host starts Flask, waits until it answers, passes signals on and ends
+//! when it ends. On Unix the host owns the workspace and shares its locks
+//! with Flask ([`LOCKS_ENV`]), so the workspace stays locked until both have
+//! ended. Windows ties a file lock to one process, so there Flask still
+//! takes the locks itself.
 
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
 use std::process::{ExitStatus, Stdio};
@@ -20,8 +22,13 @@ use crate::link::{LINK_ENV, LinkSecret};
 /// the account's lock around each change.
 pub const SHARED_ENV: &str = "FLINTTRADE_PRACTICE_SHARED";
 
+/// Names the workspace's two open lock files the child inherits, by
+/// descriptor number, so it joins the host's ownership instead of claiming
+/// the workspace again.
+pub const LOCKS_ENV: &str = "FLINTTRADE_WORKSPACE_LOCK_FDS";
+
 /// How the child is started.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct ChildSpec {
     /// The program and its arguments, like `python -m flinttrade_core.app`.
     pub command: Vec<String>,
@@ -32,6 +39,9 @@ pub struct ChildSpec {
     pub link_secret: Option<LinkSecret>,
     /// Whether the host trades the same Practice account ([`SHARED_ENV`]).
     pub shares_practice: bool,
+    /// The workspace's locks to share with the child ([`LOCKS_ENV`]).
+    #[cfg(unix)]
+    pub locks: Option<flinttrade_store::SharedLocks>,
 }
 
 /// The running child.
@@ -63,6 +73,7 @@ impl Backend {
             .env("FLINTTRADE_BACKEND_PORT", port.to_string())
             .env_remove(LINK_ENV)
             .env_remove(SHARED_ENV)
+            .env_remove(LOCKS_ENV)
             .stdin(Stdio::null())
             .kill_on_drop(true);
         if let Some(secret) = &spec.link_secret {
@@ -70,6 +81,10 @@ impl Backend {
         }
         if spec.shares_practice {
             command.env(SHARED_ENV, "true");
+        }
+        #[cfg(unix)]
+        if let Some(locks) = &spec.locks {
+            command.env(LOCKS_ENV, locks.numbers());
         }
         // Flask builds these from its own port; behind the host they must
         // name the port the browser and brokers can reach.
@@ -189,6 +204,8 @@ pub fn exit_code(status: ExitStatus) -> u8 {
 
 #[cfg(all(test, unix))]
 mod tests {
+    use flinttrade_store::{LeaseError, Workspace, WorkspaceLease};
+
     use super::*;
 
     /// The child gets the host's own secret, never one the caller's
@@ -205,6 +222,7 @@ mod tests {
             public_port: 5100,
             link_secret: None,
             shares_practice: false,
+            locks: None,
         };
         let mut given = check(secret.expose());
         given.link_secret = Some(secret.clone());
@@ -236,12 +254,64 @@ mod tests {
                 public_port: 5100,
                 link_secret: None,
                 shares_practice,
+                locks: None,
             })
             .expect("spawn")
             .wait()
             .await
             .expect("wait");
             assert!(status.success(), "{expected}");
+        }
+    }
+
+    /// The child joins the host's ownership of the workspace: the locks hold
+    /// until both have let go, and a value the caller's environment held for
+    /// them never reaches the child.
+    #[tokio::test]
+    async fn the_child_keeps_the_workspace_locked_after_the_host_lets_go() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let workspace = Workspace::at(dir.path().join("workspace")).expect("workspace");
+        let lease = WorkspaceLease::acquire_to_run(&workspace).expect("lease");
+        let spec = |script: &str, locks| ChildSpec {
+            command: vec!["sh".to_owned(), "-c".to_owned(), script.to_owned()],
+            public_port: 5100,
+            link_secret: None,
+            shares_practice: false,
+            locks,
+        };
+        let status = Backend::spawn(&spec(
+            &format!("test \"${{{LOCKS_ENV}:-none}}\" = none"),
+            None,
+        ))
+        .expect("spawn")
+        .wait()
+        .await
+        .expect("wait");
+        assert!(status.success(), "no locks, no variable");
+
+        let shared = lease.share().expect("share");
+        let numbers = shared.numbers();
+        let mut child = Backend::spawn(&spec(
+            &format!("test \"${LOCKS_ENV}\" = \"{numbers}\" && exec sleep 60"),
+            Some(shared),
+        ))
+        .expect("spawn");
+        drop(lease);
+        assert!(matches!(
+            WorkspaceLease::acquire(&workspace),
+            Err(LeaseError::Busy(_))
+        ));
+        assert!(child.child.try_wait().expect("running").is_none());
+        child.stop(Duration::from_secs(10)).await.expect("stop");
+        // Another test's short-lived child may have been started while the
+        // shared files were open, and holds them until it ends.
+        let started = Instant::now();
+        while let Err(error) = WorkspaceLease::acquire(&workspace) {
+            assert!(
+                matches!(error, LeaseError::Busy(_)) && started.elapsed() < Duration::from_secs(10),
+                "free once the child has ended: {error}"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
     }
 }

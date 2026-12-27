@@ -18,7 +18,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from .backend_instance import require_backend_lease_proof
+from .backend_instance import BackendInstanceAlreadyRunning, _acquire_workspace_exclusion, require_backend_lease_proof
 from .installation_state import InstallationState, stable_application_state_root
 from .maintenance_custody import ExclusionTransfer, MaintenanceRefused, PeerProcessHandle
 from .maintenance_purge import custody_path
@@ -307,8 +307,26 @@ def stopped_workspace(workspace: Path, *, operation: str = "stop", timeout: floa
                         os.close(descriptors.pop())
 
 
+def _await_host_release(workspace: Path, timeout: float) -> None:
+    """Wait for the Rust host, which ends just after its backend, to let go.
+
+    The host shares the backend's kernel locks, so a start straight after a
+    stop would otherwise find the workspace still in use.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            _acquire_workspace_exclusion(workspace).release()
+            return
+        except BackendInstanceAlreadyRunning:
+            if time.monotonic() >= deadline:
+                raise MaintenanceRefused("backend stopped, but the workspace is still in use") from None
+            time.sleep(0.05)
+
+
 def stop_workspace(workspace: Path, *, timeout: float = 60) -> None:
     """Stop only the explicitly requested generation; never signal a PID or port."""
     with stopped_workspace(workspace, timeout=timeout):
         pass
+    _await_host_release(Path(workspace).absolute(), min(timeout, 10))
     print("Backend stopped: managed runtime drained and exact native owner exited; entries are not re-armed.")

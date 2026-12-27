@@ -23,6 +23,7 @@ use flinttrade_host::signin::SignInRoutes;
 use flinttrade_host::terminal::Terminal;
 use flinttrade_host::{Host, bind_loopback};
 use flinttrade_remote::{Gateway, GatewayConfig, PeerRule, RemoteAccess, RemoteDir};
+use flinttrade_store::{Workspace, WorkspaceLease};
 use tokio::sync::watch;
 
 /// Serve the React terminal on port 5100 and pass the rest to Flask.
@@ -77,7 +78,12 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match runtime.block_on(run(args)) {
+    // Held until the runtime and every task on it have ended.
+    let mut lease = None;
+    let ended = runtime.block_on(run(args, &mut lease));
+    drop(runtime);
+    drop(lease);
+    match ended {
         Ok(code) => ExitCode::from(code),
         Err(error) => {
             eprintln!("flinttrade-host: {error:#}");
@@ -86,7 +92,7 @@ fn main() -> ExitCode {
     }
 }
 
-async fn run(args: Args) -> Result<u8> {
+async fn run(args: Args, lease: &mut Option<WorkspaceLease>) -> Result<u8> {
     // Checked before anything starts: a refused address stops the host.
     let remote = RemoteAccess::from_addresses(&args.remote_listen)
         .map_err(|(addr, why)| anyhow::anyhow!("remote access at {addr}: {why}"))?;
@@ -100,12 +106,13 @@ async fn run(args: Args) -> Result<u8> {
     let public_port = listener.local_addr()?.port();
     let terminal = args.dist.as_deref().and_then(Terminal::open);
     let secret = LinkSecret::generate()?;
-    let workspace = if args.rust_order_routes || args.rust_sign_in {
-        Some(flinttrade_store::Workspace::resolve()?)
-    } else {
-        None
-    };
-    if let Some(workspace) = workspace.as_ref().filter(|_| args.rust_sign_in) {
+    let workspace = Workspace::resolve()?;
+    // A second host for this workspace stops here. Flask joins these locks;
+    // on Windows, where it can't, it takes them itself.
+    if cfg!(unix) {
+        *lease = Some(WorkspaceLease::acquire_to_run(&workspace)?);
+    }
+    if args.rust_sign_in {
         // Before the backend, which keeps the secret it first reads.
         flinttrade_engine::jwt::ensure_secret(workspace.root())?;
     }
@@ -114,6 +121,8 @@ async fn run(args: Args) -> Result<u8> {
         public_port,
         link_secret: Some(secret.clone()),
         shares_practice: args.rust_order_routes,
+        #[cfg(unix)]
+        locks: lease.as_ref().map(WorkspaceLease::share).transpose()?,
     })?;
 
     tokio::select! {
@@ -136,11 +145,11 @@ async fn run(args: Args) -> Result<u8> {
         ServiceConfig::default(),
     );
     let mut host = Host::new(terminal, backend.addr()).with_prices(Arc::clone(&prices));
-    if let Some(workspace) = workspace.as_ref().filter(|_| args.rust_sign_in) {
+    if args.rust_sign_in {
         host = host.with_sign_in(SignInRoutes::open(workspace.root())?);
         println!("FLINTTRADE_HOST_RUST_SIGN_IN on");
     }
-    if let Some(workspace) = workspace.filter(|_| args.rust_order_routes) {
+    if args.rust_order_routes {
         let wiring = Wiring {
             workspace: workspace.root().to_path_buf(),
             flask: backend.addr(),

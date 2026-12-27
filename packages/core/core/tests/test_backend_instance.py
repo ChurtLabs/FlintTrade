@@ -853,6 +853,159 @@ def test_live_backend_process_blocks_a_second_owner(
     assert process.returncode == 0, stdout + stderr
 
 
+@pytest.fixture
+def host_locks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """The Rust host's side: both locks held, and a second pair of descriptors to inherit."""
+    import fcntl
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    monkeypatch.setenv("FLINTTRADE_WORKSPACE_DIR", str(workspace))
+    paths = [tmp_path / ".workspace.backend-instance.lock", workspace / "backend_instance.lock"]
+    held = [os.open(path, os.O_RDWR | os.O_CREAT, 0o600) for path in paths]
+    for descriptor in held:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    shared = [os.dup(descriptor) for descriptor in held]
+    for descriptor in shared:
+        os.set_inheritable(descriptor, True)
+    locks = {os.fstat(descriptor).st_ino for descriptor in held}
+    yield SimpleNamespace(paths=paths, held=held, shared=shared)
+    for descriptor in [*held, *shared]:
+        # A number a test closed may already belong to something else.
+        with suppress(OSError):
+            if os.fstat(descriptor).st_ino in locks:
+                os.close(descriptor)
+
+
+posix_only = pytest.mark.skipif(os.name != "posix", reason="Windows ties a file lock to one process")
+
+
+@pytest.mark.unit
+@posix_only
+def test_backend_joins_the_hosts_locks_and_never_unlocks_them(host_locks, monkeypatch) -> None:
+    from flinttrade_core.backend_instance import (
+        HOST_LOCKS_ENV,
+        BackendInstanceAlreadyRunning,
+        acquire_backend_instance_lease,
+        require_backend_lease_proof,
+    )
+
+    monkeypatch.setenv(HOST_LOCKS_ENV, ",".join(map(str, host_locks.shared)))
+    lease = acquire_backend_instance_lease()
+    assert HOST_LOCKS_ENV not in os.environ
+    assert not any(os.get_inheritable(descriptor) for descriptor in host_locks.shared)
+    proof = lease.proof
+    require_backend_lease_proof(proof)
+
+    lease.release()
+    assert proof.wait_revoked(0)
+    for descriptor in host_locks.shared:
+        with pytest.raises(OSError):
+            os.fstat(descriptor)
+    # The host still owns the workspace until it ends too.
+    with pytest.raises(BackendInstanceAlreadyRunning):
+        acquire_backend_instance_lease()
+    for descriptor in host_locks.held:
+        os.close(descriptor)
+    acquire_backend_instance_lease().release()
+
+
+@pytest.mark.unit
+@posix_only
+def test_backend_keeps_the_workspace_when_the_host_dies(host_locks, monkeypatch) -> None:
+    from flinttrade_core.backend_instance import (
+        HOST_LOCKS_ENV,
+        BackendInstanceAlreadyRunning,
+        acquire_backend_instance_lease,
+    )
+
+    monkeypatch.setenv(HOST_LOCKS_ENV, ",".join(map(str, host_locks.shared)))
+    lease = acquire_backend_instance_lease()
+    for descriptor in host_locks.held:
+        os.close(descriptor)
+    try:
+        assert lease._is_live()
+        with pytest.raises(BackendInstanceAlreadyRunning):
+            acquire_backend_instance_lease()
+    finally:
+        lease.release()
+    acquire_backend_instance_lease().release()
+
+
+@pytest.mark.unit
+@posix_only
+@pytest.mark.parametrize("case", ["garbage", "one", "swapped", "closed", "another-owner", "another-workspace"])
+def test_backend_refuses_locks_it_does_not_share(host_locks, monkeypatch, tmp_path, case) -> None:
+    from flinttrade_core.backend_instance import (
+        HOST_LOCKS_ENV,
+        BackendInstanceAlreadyRunning,
+        acquire_backend_instance_lease,
+    )
+
+    fence, instance = host_locks.shared
+    value = f"{fence},{instance}"
+    if case == "garbage":
+        value = "locks"
+    elif case == "one":
+        value = str(fence)
+    elif case == "swapped":
+        value = f"{instance},{fence}"
+    elif case == "closed":
+        os.close(instance)
+    elif case == "another-owner":
+        # The right files, but opened afresh: the host's lock is not shared.
+        for path, descriptor in zip(host_locks.paths, host_locks.shared, strict=True):
+            fresh = os.open(path, os.O_RDWR)
+            os.dup2(fresh, descriptor)
+            os.close(fresh)
+    else:
+        (tmp_path / "other").mkdir()
+        monkeypatch.setenv("FLINTTRADE_WORKSPACE_DIR", str(tmp_path / "other"))
+    monkeypatch.setenv(HOST_LOCKS_ENV, value)
+
+    with pytest.raises(BackendInstanceAlreadyRunning, match="do not match this workspace"):
+        acquire_backend_instance_lease()
+
+
+@pytest.mark.unit
+@posix_only
+def test_backend_behind_the_host_still_refuses_pending_maintenance(host_locks, monkeypatch, tmp_path) -> None:
+    from flinttrade_core.backend_instance import (
+        HOST_LOCKS_ENV,
+        BackendInstanceAlreadyRunning,
+        acquire_backend_instance_lease,
+    )
+
+    (tmp_path / ".workspace.maintenance").mkdir()
+    (tmp_path / ".workspace.maintenance" / "pending.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setenv(HOST_LOCKS_ENV, ",".join(map(str, host_locks.shared)))
+    with pytest.raises(BackendInstanceAlreadyRunning, match="maintenance cleanup remains pending"):
+        acquire_backend_instance_lease()
+
+
+@pytest.mark.unit
+@posix_only
+def test_stop_waits_for_the_host_to_let_go(host_locks) -> None:
+    from flinttrade_core.maintenance_control import _await_host_release
+    from flinttrade_core.maintenance_custody import MaintenanceRefused
+
+    workspace = host_locks.paths[1].parent
+    for descriptor in host_locks.shared:
+        os.close(descriptor)
+    with pytest.raises(MaintenanceRefused, match="still in use"):
+        _await_host_release(workspace, 0.1)
+
+    def end_host() -> None:
+        time.sleep(0.2)
+        for descriptor in host_locks.held:
+            os.close(descriptor)
+
+    ending = threading.Thread(target=end_host)
+    ending.start()
+    _await_host_release(workspace, 10)
+    ending.join()
+
+
 @pytest.mark.unit
 def test_stale_lock_file_contents_do_not_claim_ownership(
     tmp_path: Path,
