@@ -4,9 +4,10 @@
 
 mod support;
 
+use flinttrade_core::codes::Side;
 use flinttrade_core::orders::listing::{ContractListing, ContractTerms};
 use flinttrade_engine::contracts::{ContractListings, LoadedListings, file_day};
-use flinttrade_engine::live::LivePosition;
+use flinttrade_engine::live::{LivePosition, OpenOrder};
 use flinttrade_engine::market::Exchange;
 use flinttrade_engine::{Engine, Response};
 use http::StatusCode;
@@ -33,6 +34,29 @@ fn refused(answer: &Response, code: &str, message: &str) {
     assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{:?}", answer.body);
     assert_eq!(answer.code(), code);
     assert_eq!(answer.message(), message);
+}
+
+/// The Live account holds `quantity` of the option.
+fn hold(world: &Shared, quantity: &str) {
+    world.with(|w| {
+        w.positions = vec![LivePosition {
+            symbol: NIFTY_CALL.to_owned(),
+            exchange: "NFO".to_owned(),
+            product: "MIS".to_owned(),
+            quantity: quantity.to_owned(),
+        }];
+    });
+}
+
+/// A resting sell of the option.
+fn resting_sell(id: &str, quantity: i64) -> OpenOrder {
+    OpenOrder {
+        order_id: id.to_owned(),
+        symbol: NIFTY_CALL.to_owned(),
+        exchange: "NFO".to_owned(),
+        side: Side::Sell,
+        ..resting(quantity, "118")
+    }
 }
 
 /// Live and Practice, on the unified and the routed path.
@@ -185,19 +209,9 @@ fn a_whole_lot_order_past_five_thousand_units_is_not_stopped_by_an_old_cap() {
 #[test]
 fn a_larger_exit_is_never_held_to_the_lots_limit() {
     let (engine, world) = engine();
-    let hold = |quantity: &str| {
-        world.with(|w| {
-            w.positions = vec![LivePosition {
-                symbol: NIFTY_CALL.to_owned(),
-                exchange: "NFO".to_owned(),
-                product: "MIS".to_owned(),
-                quantity: quantity.to_owned(),
-            }];
-        });
-    };
     let mut exit = call_buy(650);
     exit["action"] = json!("SELL");
-    hold("650");
+    hold(&world, "650");
     let answer = send(&engine, &world, PLACE, &live_token(), &exit);
     assert_eq!(answer.code(), "live_path_locked", "{:?}", answer.body);
     // It goes on without the file too: it can only reduce.
@@ -214,7 +228,7 @@ fn a_larger_exit_is_never_held_to_the_lots_limit() {
             },
         );
     });
-    hold("585");
+    hold(&world, "585");
     let answer = send(&engine, &world, PLACE, &live_token(), &exit);
     refused(&answer, "order_lots_limit", TOO_MANY);
     // Saying it is an exit proves nothing in Live.
@@ -347,4 +361,142 @@ fn a_contract_file_counts_only_for_its_own_day() {
         held.terms("BFO", NIFTY_CALL, at(monday, time!(10:00))),
         None
     );
+}
+
+#[test]
+fn a_live_exit_counts_the_exits_already_resting() {
+    let (engine, world) = engine();
+    let live = live_token();
+    let mut exit = call_buy(650);
+    exit["action"] = json!("SELL");
+    hold(&world, "650");
+    let ask = || send(&engine, &world, PLACE, &live, &exit);
+    assert_eq!(ask().code(), "live_path_locked");
+    // A second one would turn the position over.
+    world.with(|w| w.open_orders = Some(vec![resting_sell("77", 650)]));
+    refused(&ask(), "order_lots_limit", TOO_MANY);
+    // A resting buy, or a sell of something else, takes nothing from it.
+    world.with(|w| {
+        let buy = OpenOrder {
+            side: Side::Buy,
+            ..resting_sell("78", 650)
+        };
+        let other = OpenOrder {
+            symbol: "NIFTY29DEC2624600CE".to_owned(),
+            ..resting_sell("79", 650)
+        };
+        w.open_orders = Some(vec![buy, other]);
+    });
+    assert_eq!(ask().code(), "live_path_locked");
+    // Orders that cannot be read prove nothing.
+    world.with(|w| w.open_orders = None);
+    refused(&ask(), "order_lots_limit", TOO_MANY);
+}
+
+#[test]
+fn a_live_modify_does_not_count_the_order_it_changes() {
+    let (engine, world) = engine();
+    hold(&world, "650");
+    let order = resting_sell("77", 585);
+    world.with(|w| {
+        w.open_order = Some(order.clone());
+        w.open_orders = Some(vec![order]);
+    });
+    let raise = json!({"order_id": "77", "broker": "upstox", "quantity": 650});
+    let answer = send(&engine, &world, MODIFY, &live_token(), &raise);
+    assert_eq!(answer.code(), "live_path_locked", "{:?}", answer.body);
+}
+
+#[test]
+fn a_live_modify_cannot_turn_a_large_exit_into_an_entry() {
+    let (engine, world) = engine();
+    hold(&world, "650");
+    let order = resting_sell("77", 650);
+    world.with(|w| {
+        w.open_order = Some(order.clone());
+        w.open_orders = Some(vec![order]);
+    });
+    for change in [json!({"action": "BUY"}), json!({"product": "NRML"})] {
+        let mut body = json!({"order_id": "77", "broker": "upstox"});
+        for (key, value) in change.as_object().expect("object") {
+            body[key] = value.clone();
+        }
+        let answer = send(&engine, &world, MODIFY, &live_token(), &body);
+        refused(&answer, "order_lots_limit", TOO_MANY);
+    }
+}
+
+#[test]
+fn a_smaller_quantity_is_taken_when_the_lot_is_not_known() {
+    let (engine, world) = engine();
+    let mut order = resting(325, "118");
+    order.symbol = NIFTY_CALL.to_owned();
+    order.exchange = "NFO".to_owned();
+    world.with(|w| w.open_order = Some(order));
+    let placed = send(&engine, &world, PLACE, &practice_token(), &call_buy(325));
+    let id = placed.body["order_id"].clone();
+    world.with(|w| w.terms.clear());
+    let cut = |id: Value| json!({"order_id": id, "broker": "upstox", "quantity": 65});
+    let live = send(&engine, &world, MODIFY, &live_token(), &cut(json!("77")));
+    assert_eq!(live.code(), "live_path_locked", "{:?}", live.body);
+    let practice = send(&engine, &world, MODIFY, &practice_token(), &cut(id));
+    assert_eq!(practice.status, StatusCode::OK, "{:?}", practice.body);
+}
+
+#[test]
+fn a_share_order_keeps_its_cap_in_practice_too() {
+    let (engine, world) = engine();
+    world.with(|w| w.ltp = Some(d("2500")));
+    let answer = send(
+        &engine,
+        &world,
+        PLACE,
+        &practice_token(),
+        &limit_buy(50_001),
+    );
+    refused(
+        &answer,
+        "quantity_admission",
+        "Max 50,000 per order for RELIANCE. Place smaller orders.",
+    );
+}
+
+#[test]
+fn an_exit_goes_on_when_only_the_freeze_is_not_known() {
+    let (engine, world) = engine();
+    let symbol = "USDINR29DEC2685CE";
+    world.with(|w| {
+        w.terms.insert(
+            format!("CDS:{symbol}"),
+            ContractTerms {
+                lot_size: 65,
+                freeze: None,
+            },
+        );
+    });
+    hold(&world, "65");
+    world.with(|w| {
+        w.positions[0].symbol = symbol.to_owned();
+        w.positions[0].exchange = "CDS".to_owned();
+    });
+    let mut order = call_buy(65);
+    order["symbol"] = json!(symbol);
+    order["exchange"] = json!("CDS");
+    let entry = send(&engine, &world, PLACE, &live_token(), &order);
+    assert_eq!(entry.code(), "quantity_admission", "{:?}", entry.body);
+    order["action"] = json!("SELL");
+    let exit = send(&engine, &world, PLACE, &live_token(), &order);
+    assert_eq!(exit.code(), "live_path_locked", "{:?}", exit.body);
+}
+
+#[test]
+fn an_api_key_that_is_not_text_is_still_automation() {
+    let (engine, world) = engine();
+    world.with(|w| w.monotonic += flinttrade_core::Decimal::ONE);
+    let mut order = post(PLACE, Some(&practice_token()), &call_buy(130));
+    order.headers.insert(
+        "X-API-Key",
+        http::HeaderValue::from_bytes(&[0xff]).expect("header"),
+    );
+    refused(&engine.handle(&order), "order_lots_limit", TOO_MANY_AI);
 }

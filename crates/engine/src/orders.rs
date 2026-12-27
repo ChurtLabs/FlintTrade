@@ -199,13 +199,23 @@ fn sizing(
     }
 }
 
-/// Whether the account's own positions prove `order` only reduces one. An
-/// unreadable account proves nothing.
-fn reduces_live(services: &Services, selector: &str, order: &OrderBody) -> bool {
-    services
-        .live
-        .positions(selector)
-        .is_some_and(|positions| reduces(order, &positions))
+/// Whether the account's own positions and resting orders prove `order` only
+/// reduces a position. `replaces` is the resting order it takes the place of.
+/// An unreadable account proves nothing.
+fn reduces_live(
+    services: &Services,
+    selector: &str,
+    order: &OrderBody,
+    replaces: Option<&str>,
+) -> bool {
+    let (Some(positions), Some(mut resting)) = (
+        services.live.positions(selector),
+        services.live.open_orders(selector),
+    ) else {
+        return false;
+    };
+    resting.retain(|other| Some(other.order_id.as_str()) != replaces);
+    reduces(order, &positions, &resting)
 }
 
 /// The size checks on a Practice modify that changes the quantity. Added
@@ -306,9 +316,9 @@ pub fn admit_live(
         return Some(refused);
     }
     let sizing = sizing(state, services, order, trader, true);
-    if let Some(refused) =
-        quantity_refusal(order, sizing, || reduces_live(services, selector, order))
-    {
+    if let Some(refused) = quantity_refusal(order, sizing, || {
+        reduces_live(services, selector, order, None)
+    }) {
         return Some(refused);
     }
     if services.live.safety_inputs(selector, order).is_none() {
@@ -546,8 +556,8 @@ fn proposed(current: &crate::live::OpenOrder, body: &Body) -> Result<OrderBody, 
 }
 
 /// A Live modify (row 30): blocked while Layer 5 is latched; then the
-/// resting order is read. A changed quantity or contract is checked as a new
-/// order's is. Then the replacement is classified. A replacement
+/// resting order is read. A changed quantity, contract, side or product is
+/// checked as a new order's is. Then the replacement is classified. A replacement
 /// proven not to add exposure or margin (same contract, side and product,
 /// no more units, no more margin) skips the layers; any other runs the five
 /// layers on the proposed order. Then the lock.
@@ -583,11 +593,13 @@ fn live_modify(
         ..proposed.clone()
     };
     let same_contract = held.symbol == proposed.symbol && held.exchange == proposed.exchange;
-    if !same_contract || proposed.quantity != held.quantity {
-        let adds = !same_contract || proposed.quantity > held.quantity;
+    let same_exposure =
+        same_contract && held.side == proposed.side && held.product == proposed.product;
+    if !same_exposure || proposed.quantity != held.quantity {
+        let adds = !same_exposure || proposed.quantity > held.quantity;
         let sizing = sizing(state, services, &proposed, trader, adds);
         if let Some(refused) = quantity_refusal(&proposed, sizing, || {
-            reduces_live(services, selector, &proposed)
+            reduces_live(services, selector, &proposed, Some(&order_id))
         }) {
             return refused;
         }
@@ -598,8 +610,6 @@ fn live_modify(
     ) else {
         return state_unavailable();
     };
-    let same_exposure =
-        same_contract && held.side == proposed.side && held.product == proposed.product;
     let no_increase =
         same_exposure && proposed.quantity <= held.quantity && proposed_margin <= held_margin;
     if !no_increase {

@@ -92,7 +92,15 @@ fn answer(request: Request<Incoming>, seen: &Seen) -> Response<Body> {
         .expect("seen")
         .push((method.clone(), path.clone(), auth));
     if path == "/files/NSE.json.gz" {
-        return Response::new(full(Bytes::from(contract_file())));
+        // Upstox changed it on the day whose file is current: before 6:30 in
+        // the morning in India, the day before.
+        let changed = std::time::SystemTime::now() - Duration::from_secs(390 * 60);
+        let mut answer = Response::new(full(Bytes::from(contract_file())));
+        answer.headers_mut().insert(
+            "last-modified",
+            httpdate::fmt_http_date(changed).parse().expect("header"),
+        );
+        return answer;
     }
     let body = match (method.as_str(), path.as_str()) {
         ("POST", "/api/v1/safety/kill-switch") => json!({

@@ -2,30 +2,36 @@
 //! instrument files.
 //!
 //! One file per exchange (`NSE.json.gz`, `BSE.json.gz`), public and read with
-//! no sign-in. Each is read when the engine starts, again soon after the
-//! day's file is due ([`FILE_FROM`]) and every [`REFRESH`] after that, in
-//! case Upstox was late. A file that cannot be read is tried again every
-//! [`RETRY`]; the one held goes on answering until its day ends, and then
-//! new orders on that exchange's futures and options are refused. Nothing is
-//! kept on disk.
+//! no sign-in. Each is read when the engine starts and again when a new day's
+//! file is due (`FILE_FROM`). The day a file is for is the date Upstox last
+//! changed it, so one that is late is not taken for today's: it is asked for
+//! again every [`RETRY`] until it is there, and new orders on that exchange's
+//! futures and options are refused meanwhile. A file held for the day is
+//! checked for a correction every [`REFRESH`]. A file that has not changed is
+//! not downloaded again. Nothing is kept on disk.
 
 use std::io::Read as _;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::listing::ContractListing;
-use flinttrade_engine::contracts::{FILE_FROM, LoadedListings, file_day};
+use flinttrade_engine::contracts::{LoadedListings, file_day};
 use flinttrade_engine::market::Exchange;
+use reqwest::header::{HeaderValue, IF_MODIFIED_SINCE, LAST_MODIFIED};
+use time::{Date, OffsetDateTime};
 
 use crate::prices::hub::Clock;
 
 /// Where Upstox publishes the files.
 pub const UPSTOX_FILES: &str = "https://assets.upstox.com/market-quote/instruments/exchange";
-/// How often a held file is read again.
-pub const REFRESH: Duration = Duration::from_secs(2 * 60 * 60);
-/// How soon a file that could not be read is tried again.
-pub const RETRY: Duration = Duration::from_secs(5 * 60);
+/// How often the day's file is checked for a correction.
+pub const REFRESH: time::Duration = time::Duration::hours(2);
+/// How soon a file that is late or could not be read is tried again.
+pub const RETRY: time::Duration = time::Duration::minutes(5);
+/// How often the clock is looked at. The time is compared, not counted, so a
+/// computer that slept reads the new day's file as soon as it wakes.
+const LOOK: Duration = Duration::from_secs(30);
 /// How long one download may take.
 const CALL_LIMIT: Duration = Duration::from_secs(120);
 /// The most bytes read of a compressed file.
@@ -38,6 +44,23 @@ const FILE_LIMIT: u64 = 512 << 20;
 pub struct ContractFiles {
     base: String,
     http: reqwest::Client,
+}
+
+/// What asking for a file answered.
+#[derive(Debug)]
+pub enum Fetched {
+    /// A file, the day it is for and when it changed, as the server wrote it.
+    File(Date, HeaderValue, ContractListing),
+    /// The file read before has not changed.
+    Unchanged,
+    /// No file, one that cannot be read, or one with no date.
+    Failed,
+}
+
+/// The day in IST a file last changed on.
+fn changed_on(changed: &HeaderValue) -> Option<Date> {
+    let at: SystemTime = httpdate::parse_http_date(changed.to_str().ok()?).ok()?;
+    Some(IstDateTime::from_offset(OffsetDateTime::from(at)).date())
 }
 
 fn unpack(packed: &[u8], limit: u64) -> Option<Vec<u8>> {
@@ -65,13 +88,25 @@ impl ContractFiles {
         })
     }
 
-    /// `exchange`'s contracts, or `None`.
-    pub async fn fetch(&self, exchange: Exchange) -> Option<ContractListing> {
+    /// `exchange`'s contracts, unless they have not changed since `held`.
+    pub async fn fetch(&self, exchange: Exchange, held: Option<&HeaderValue>) -> Fetched {
+        self.read(exchange, held).await.unwrap_or(Fetched::Failed)
+    }
+
+    async fn read(&self, exchange: Exchange, held: Option<&HeaderValue>) -> Option<Fetched> {
         let url = format!("{}/{}.json.gz", self.base, exchange.code());
-        let mut response = self.http.get(url).send().await.ok()?;
-        if response.status() != reqwest::StatusCode::OK {
-            return None;
+        let mut request = self.http.get(url);
+        if let Some(held) = held {
+            request = request.header(IF_MODIFIED_SINCE, held);
         }
+        let mut response = request.send().await.ok()?;
+        match response.status() {
+            reqwest::StatusCode::OK => {}
+            reqwest::StatusCode::NOT_MODIFIED if held.is_some() => return Some(Fetched::Unchanged),
+            _ => return None,
+        }
+        let changed = response.headers().get(LAST_MODIFIED)?.clone();
+        let day = changed_on(&changed)?;
         let mut packed = Vec::new();
         while let Some(chunk) = response.chunk().await.ok()? {
             if packed.len() + chunk.len() > PACKED_LIMIT {
@@ -79,24 +114,27 @@ impl ContractFiles {
             }
             packed.extend_from_slice(&chunk);
         }
-        tokio::task::spawn_blocking(move || {
+        let listing = tokio::task::spawn_blocking(move || {
             ContractListing::from_upstox(&unpack(&packed, FILE_LIMIT)?).ok()
         })
         .await
-        .ok()?
+        .ok()??;
+        Some(Fetched::File(day, changed, listing))
     }
 }
 
-/// How long to wait at `now` before the next read of a held file: until the
-/// day's file is due, and no longer than [`REFRESH`].
-fn wait_after(now: IstDateTime) -> Duration {
-    let due = FILE_FROM - now.time();
-    let due = if due.is_positive() {
-        due
+/// Whether to ask for a file at `now`: at once when none was asked for or the
+/// clock went back, after [`REFRESH`] when the one held is the day's, and
+/// after [`RETRY`] when it is not.
+fn is_due(now: IstDateTime, held: Option<Date>, asked: Option<IstDateTime>) -> bool {
+    let Some(asked) = asked else { return true };
+    let passed = now.as_offset() - asked.as_offset();
+    let wait = if held == Some(file_day(now)) {
+        REFRESH
     } else {
-        due + time::Duration::DAY
+        RETRY
     };
-    Duration::try_from(due).unwrap_or(RETRY).min(REFRESH)
+    passed.is_negative() || passed >= wait
 }
 
 /// Loads `exchange`'s file into `listings`, and keeps doing so, forever.
@@ -106,15 +144,19 @@ pub async fn keep_loaded(
     listings: Arc<LoadedListings>,
     clock: Arc<dyn Clock>,
 ) {
+    let mut held: Option<(Date, HeaderValue)> = None;
+    let mut asked = None;
     loop {
-        let day = file_day(clock.now());
-        let wait = if let Some(listing) = files.fetch(exchange).await {
-            listings.load(exchange, day, listing);
-            wait_after(clock.now())
-        } else {
-            RETRY
-        };
-        tokio::time::sleep(wait).await;
+        let now = clock.now();
+        if is_due(now, held.as_ref().map(|(day, _)| *day), asked) {
+            asked = Some(now);
+            let changed = held.as_ref().map(|(_, changed)| changed);
+            if let Fetched::File(day, changed, listing) = files.fetch(exchange, changed).await {
+                listings.load(exchange, day, listing);
+                held = Some((day, changed));
+            }
+        }
+        tokio::time::sleep(LOOK).await;
     }
 }
 
@@ -141,14 +183,41 @@ mod tests {
         assert_eq!(unpack(&cut[..cut.len() - 4], 100), None, "cut short");
     }
 
+    fn at(when: time::PrimitiveDateTime) -> IstDateTime {
+        IstDateTime::new(when.date(), when.time())
+    }
+
     #[test]
-    fn the_next_read_is_when_the_days_file_is_due_or_sooner() {
-        let at = |when: time::PrimitiveDateTime| IstDateTime::new(when.date(), when.time());
+    fn a_file_is_for_the_day_in_india_it_changed_on() {
+        let day = |text: &'static str| changed_on(&HeaderValue::from_static(text));
+        let monday = datetime!(2026-12-21 0:00).date();
+        assert_eq!(day("Mon, 21 Dec 2026 00:32:10 GMT"), Some(monday));
+        assert_eq!(day("Sun, 20 Dec 2026 18:30:00 GMT"), Some(monday));
         assert_eq!(
-            wait_after(at(datetime!(2026-12-21 6:00))),
-            Duration::from_secs(30 * 60)
+            day("Sun, 20 Dec 2026 18:29:59 GMT"),
+            monday.previous_day(),
+            "still the day before in India"
         );
-        assert_eq!(wait_after(at(datetime!(2026-12-21 6:30))), REFRESH);
-        assert_eq!(wait_after(at(datetime!(2026-12-21 23:00))), REFRESH);
+        assert_eq!(day("today"), None);
+    }
+
+    #[test]
+    fn a_file_is_asked_for_until_it_is_the_days() {
+        let monday = datetime!(2026-12-21 0:00).date();
+        let due = |now, held, asked| is_due(at(now), held, asked);
+        assert!(due(datetime!(2026-12-21 9:00), None, None));
+        // Held for the day: only a correction is looked for.
+        let asked = Some(at(datetime!(2026-12-21 8:00)));
+        assert!(!due(datetime!(2026-12-21 9:59), Some(monday), asked));
+        assert!(due(datetime!(2026-12-21 10:00), Some(monday), asked));
+        // Late: again soon.
+        let friday = Some(datetime!(2026-12-18 0:00).date());
+        assert!(!due(datetime!(2026-12-21 8:04), friday, asked));
+        assert!(due(datetime!(2026-12-21 8:05), friday, asked));
+        // A computer that slept past the day's change asks when it wakes.
+        let late = Some(at(datetime!(2026-12-21 23:00)));
+        assert!(due(datetime!(2026-12-22 9:10), Some(monday), late));
+        // The clock was put back.
+        assert!(due(datetime!(2026-12-21 7:00), Some(monday), asked));
     }
 }

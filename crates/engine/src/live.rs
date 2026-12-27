@@ -400,6 +400,9 @@ fn needs_lot(order: &OrderBody) -> bool {
         || parse_contract(SymbolStyle::Canonical, &order.symbol).is_some()
 }
 
+/// The most shares one order may carry, as L1 holds a Live one.
+const SHARES_PER_ORDER: u64 = 50_000;
+
 /// What [`quantity_refusal`] checks an order's quantity against.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Sizing {
@@ -410,7 +413,8 @@ pub struct Sizing {
     /// Who the order comes from.
     pub trader: Trader,
     /// Whether the order adds units: a new order, or a modify that raises
-    /// the quantity. Only then is it held to the lots limit.
+    /// the quantity or changes the contract, side or product. Only then is it
+    /// held to the lots limit, and refused when the lot is not known.
     pub adds: bool,
 }
 
@@ -422,7 +426,7 @@ pub struct Sizing {
 ///
 /// `exit` says whether the order is proven only to reduce an open position.
 /// It is asked only when needed. Such an order is not held to the lots
-/// limit, and goes on when the lot is not known.
+/// limit, and goes on when the lot or the freeze is not known.
 #[must_use]
 pub fn quantity_refusal(
     order: &OrderBody,
@@ -435,7 +439,7 @@ pub fn quantity_refusal(
     let label = || words::order_symbol_label(&order.symbol);
     let refuse =
         |message: &str| Response::coded(StatusCode::BAD_REQUEST, "quantity_admission", message);
-    if quantity > 0 && sizing.terms.is_none() && needs_lot(order) && !exit() {
+    if quantity > 0 && sizing.adds && sizing.terms.is_none() && needs_lot(order) && !exit() {
         return Some(refuse(&format!(
             "Not placed. The lot size for {} isn't verified.",
             label()
@@ -447,7 +451,7 @@ pub fn quantity_refusal(
         // No lot: shares, and an exit whose contract is not known.
         Ok(()) | Err(QuantityRefusal::LotUnknown) => None,
         Err(QuantityRefusal::FreezeUnknown)
-            if NO_FREEZE_SEGMENTS.contains(&order.exchange.as_str()) =>
+            if NO_FREEZE_SEGMENTS.contains(&order.exchange.as_str()) || exit() =>
         {
             None
         }
@@ -477,6 +481,13 @@ pub fn quantity_refusal(
     if let Some(message) = message {
         return Some(refuse(&message));
     }
+    if !needs_lot(order) && sizing.adds && quantity > SHARES_PER_ORDER && !exit() {
+        return Some(refuse(&format!(
+            "Max {} per order for {}. Place smaller orders.",
+            words::indian_quantity(SHARES_PER_ORDER),
+            label()
+        )));
+    }
     let most = u64::from(sizing.limits.of(sizing.trader));
     let cap = most.saturating_mul(lot?);
     if !sizing.adds || quantity <= cap || exit() {
@@ -499,10 +510,29 @@ pub fn quantity_refusal(
     ))
 }
 
-/// Whether `order` can only reduce a position open in `positions`.
+/// Whether `order` can only reduce a position open in `positions`, even when
+/// every order in `resting` on the same side of it fills first.
 #[must_use]
-pub fn reduces(order: &OrderBody, positions: &[LivePosition]) -> bool {
-    let quantity = order.quantity.to_string();
+pub fn reduces(order: &OrderBody, positions: &[LivePosition], resting: &[OpenOrder]) -> bool {
+    let same = |other: &&OpenOrder| {
+        other
+            .symbol
+            .trim()
+            .eq_ignore_ascii_case(order.symbol.trim())
+            && other
+                .exchange
+                .trim()
+                .eq_ignore_ascii_case(order.exchange.trim())
+            && other.product == order.product
+            && other.side == order.side
+    };
+    let quantity = resting
+        .iter()
+        .filter(same)
+        .fold(order.quantity, |sum, other| {
+            sum.saturating_add(other.quantity)
+        })
+        .to_string();
     let price = order.price.to_string();
     let positions: Vec<PositionFields<'_>> = positions.iter().map(LivePosition::fields).collect();
     is_strict_reduction(Some(&order.fields(&quantity, &price)), &positions)
@@ -565,6 +595,8 @@ pub struct LiveInputs {
 /// One resting Live order as the broker reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenOrder {
+    /// The broker's order id.
+    pub order_id: String,
     /// Contract symbol.
     pub symbol: String,
     /// Exchange.
@@ -590,6 +622,8 @@ pub trait LiveAccounts: Send + Sync {
     fn safety_inputs(&self, selector: &str, order: &OrderBody) -> Option<LiveInputs>;
     /// The resting order `order_id` on `selector`.
     fn open_order(&self, selector: &str, order_id: &str) -> Option<OpenOrder>;
+    /// Every resting order on `selector`.
+    fn open_orders(&self, selector: &str) -> Option<Vec<OpenOrder>>;
     /// The margin `order` would block on `selector`.
     fn required_margin(&self, selector: &str, order: &OrderBody) -> Option<Decimal>;
     /// The open positions on `selector`.
@@ -608,6 +642,10 @@ impl LiveAccounts for NoLiveAccounts {
     }
 
     fn open_order(&self, _selector: &str, _order_id: &str) -> Option<OpenOrder> {
+        None
+    }
+
+    fn open_orders(&self, _selector: &str) -> Option<Vec<OpenOrder>> {
         None
     }
 

@@ -64,6 +64,8 @@ pub struct World {
     pub audit_down: bool,
     /// The broker's contract file, by `EXCHANGE:SYMBOL`.
     pub terms: BTreeMap<String, ContractTerms>,
+    /// Every resting Live order; `None` when they cannot be read.
+    pub open_orders: Option<Vec<OpenOrder>>,
 }
 
 #[derive(Clone)]
@@ -135,6 +137,10 @@ impl LiveAccounts for Shared {
 
     fn open_order(&self, _selector: &str, _order_id: &str) -> Option<OpenOrder> {
         self.with(|w| w.open_order.clone())
+    }
+
+    fn open_orders(&self, _selector: &str) -> Option<Vec<OpenOrder>> {
+        self.with(|w| w.open_orders.clone())
     }
 
     fn required_margin(&self, _selector: &str, order: &OrderBody) -> Option<Decimal> {
@@ -241,6 +247,7 @@ pub fn engine_on(decision: Option<Box<dyn DecisionModel>>) -> (Engine, Shared) {
         feed_up: true,
         session_open: true,
         margin_per_unit: Decimal::ONE,
+        open_orders: Some(Vec::new()),
         terms: BTreeMap::from([(
             format!("NFO:{NIFTY_CALL}"),
             ContractTerms {
@@ -348,6 +355,7 @@ pub fn position(symbol: &str, quantity: &str) -> LivePosition {
 
 pub fn resting(quantity: i64, price: &str) -> OpenOrder {
     OpenOrder {
+        order_id: "77".to_owned(),
         symbol: "RELIANCE".to_owned(),
         exchange: "NSE".to_owned(),
         side: Side::Buy,

@@ -1182,6 +1182,32 @@ fn execute_gated_reverifies_and_dispatches_an_extended_verb() {
     ));
     assert_eq!(refused.map_err(|r| r.code()), Err("quantity_unit_unproven"));
 
+    // Nor a quantity without its exchange, nor one on a commodity even when it
+    // only reduces: the unit could turn it into a reversal.
+    let mut seed = 120;
+    let mut quantity = |verb: &str, exchange: Option<&str>, call: &Call| {
+        seed += 1;
+        let mut fields = vec![
+            ("_op", text(verb)),
+            ("order_id", text("250101000000001")),
+            ("quantity", text("100")),
+        ];
+        fields.extend(exchange.map(|exchange| ("exchange", text(exchange))));
+        let payload = op_payload(&fields);
+        let context = mint_verb(verb, &payload, &call.identity, seed);
+        run(router.execute_gated(&broker, verb, context, payload, &call.write_call()))
+            .map(|_| ())
+            .map_err(|refusal| refusal.code().to_owned())
+    };
+    let unproven = || Err("quantity_unit_unproven".to_owned());
+    assert_eq!(quantity("modify_super_order", None, &call), unproven());
+    assert_eq!(quantity("modify_forever", None, &call), unproven());
+    assert_eq!(
+        quantity("place_reducing_order", Some("MCX"), &call),
+        unproven()
+    );
+    assert_eq!(quantity("place_reducing_order", Some("NFO"), &call), Ok(()));
+
     // A verb that is not an extended verb, or a payload for another verb.
     let payload = verb_payload("cancel_all_orders");
     let context = mint_verb("cancel_all_orders", &payload, &call.identity, 92);
@@ -1228,7 +1254,10 @@ fn execute_gated_reverifies_and_dispatches_an_extended_verb() {
     ));
     assert_eq!(refused.map_err(|r| r.code()), Err("unsupported_capability"));
     assert!(mock.sent().is_empty());
-    assert_eq!(*broker.executed.borrow(), ["cancel_all_orders"]);
+    assert_eq!(
+        *broker.executed.borrow(),
+        ["cancel_all_orders", "place_reducing_order"]
+    );
 }
 
 #[test]

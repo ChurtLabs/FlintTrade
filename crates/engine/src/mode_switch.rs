@@ -43,7 +43,7 @@ pub enum Automation {
 /// The automation behind `request`, or `None` for a screen.
 #[must_use]
 pub fn automation_caller(request: &Request) -> Option<Automation> {
-    if !request.header("X-API-Key").is_empty() {
+    if request.headers.contains_key("X-API-Key") {
         return Some(Automation::ApiKey);
     }
     request.in_process.map(|_| Automation::InProcess)

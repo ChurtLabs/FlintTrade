@@ -45,14 +45,13 @@
 //!    and that has a configured id gets it, counted against its ceiling;
 //!    every other order goes untagged.
 //! 10. **Rate** (`safety::rate`): ten writes a second per broker and
-//!    exchange.
+//!     exchange.
 //! 11. **Lifecycle ledger**: the attempt is written, then marked invoked.
 //! 12. **Write**, and its outcome recorded.
 //!
 //! An extended verb ([`WriteRouter::execute_gated`]) runs the latches, the
 //! lock, the ACL, the read-only check, the gate and the quantity unit, then
-//! the algo tag (not
-//! for an emergency write), the rate cap and the ledger, as the gateway's
+//! the algo tag (neither of the last two for an emergency write), the rate cap and the ledger, as the gateway's
 //! `execute_gated` does. An emergency write carries the intent source
 //! `emergency_reduction`, may only be a reducing verb, and is admitted past
 //! the kill switch and MTM latches.
@@ -746,10 +745,13 @@ impl WriteRouter {
         let gated = self.verify(context, payload, call)?;
         let write = GatedWrite::new(gated, verb).map_err(RouterRefusal::Payload)?;
         let exchange = payload_exchange(write.fields());
-        if !is_emergency_reducing_verb(verb)
-            && let Some(exchange) = commodity_leg(write.fields())
-        {
-            return Err(RouterRefusal::QuantityUnit { exchange });
+        if !emergency {
+            let named = (!is_emergency_reducing_verb(verb))
+                .then(|| commodity_leg(write.fields()))
+                .flatten();
+            if let Some(exchange) = named.or_else(|| unproven_quantity(write.fields(), "")) {
+                return Err(RouterRefusal::QuantityUnit { exchange });
+            }
         }
         if !emergency {
             let _tag = self.tag(broker, call, &exchange)?;
@@ -1085,6 +1087,25 @@ fn commodity_leg(fields: &BTreeMap<String, Value>) -> Option<String> {
     text_of(fields, "exchange")
         .filter(|exchange| names_commodity(exchange))
         .or_else(|| fields.values().find_map(within))
+}
+
+/// The exchange of the first quantity in a payload, on itself or on any
+/// nested order or leg, that is on a commodity or whose exchange nobody named
+/// (then empty). `outer` is the exchange the enclosing order names.
+fn unproven_quantity(fields: &BTreeMap<String, Value>, outer: &str) -> Option<String> {
+    fn within(value: &Value, outer: &str) -> Option<String> {
+        match value {
+            Value::Map(inner) => unproven_quantity(inner, outer),
+            Value::List(items) => items.iter().find_map(|item| within(item, outer)),
+            _ => None,
+        }
+    }
+    let exchange = text_of(fields, "exchange").unwrap_or_else(|| outer.to_owned());
+    let counted = fields.contains_key("quantity");
+    if counted && (exchange.trim().is_empty() || names_commodity(&exchange)) {
+        return Some(exchange);
+    }
+    fields.values().find_map(|value| within(value, &exchange))
 }
 
 /// A price as the rules read it: absent, blank, zero or unreadable is none.

@@ -566,6 +566,6 @@ fn the_ticket_offers_the_future_and_the_money_and_saves_its_form() {
     let junk = serde_json::json!({ "instrument": 3, "side": "up", "lots": 9_999 });
     assert_eq!(
         Form::saved(Some(&junk)),
-        form(Instrument::Future, Side::Buy, "500")
+        form(Instrument::Future, Side::Buy, "5")
     );
 }
