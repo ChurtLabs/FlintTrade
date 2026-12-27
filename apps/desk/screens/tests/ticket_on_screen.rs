@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use flinttrade_screens::tracking::{
     ACT_POST, Act, Action as Posted, SCREEN_EVENT, Screen as Shows, Shown,
+    order_note::{self, OrderNote},
     ticket::{
         Choice, Layout, Outcome, OutcomeTone, SideChoice, TicketAction as Action, TicketForm,
     },
@@ -71,6 +72,11 @@ fn practice_call() -> TicketForm {
         band: None,
         value_label: "Estimated value".into(),
         value: "₹23,543.00".into(),
+        note: OrderNote {
+            label: "Note for the decision model".into(),
+            hint: "Why you are placing it".into(),
+            ..OrderNote::default()
+        },
         problems: Vec::new(),
         gate_label: "Order gate".into(),
         gate: "Ready: the order gate would send this to the engine's Practice account now.".into(),
@@ -125,6 +131,8 @@ fn shown(form: &TicketForm) -> serde_json::Value {
 struct Screen {
     app: Headless,
     actions: Arc<Mutex<Vec<Action>>>,
+    /// What was typed in the note, each time it changed.
+    notes: Arc<Mutex<Vec<String>>>,
 }
 
 impl Screen {
@@ -132,13 +140,15 @@ impl Screen {
         let host = HostChannel::new();
         let actions: Arc<Mutex<Vec<Action>>> = Arc::default();
         let seen = Arc::clone(&actions);
+        let notes: Arc<Mutex<Vec<String>>> = Arc::default();
+        let typed = Arc::clone(&notes);
         host.handle(ACT_POST, move |call| {
-            if let Ok(Act {
-                action: Posted::Ticket { ticket },
-                ..
-            }) = serde_json::from_value::<Act>(call.data().clone())
-            {
-                seen.lock().expect("actions").push(ticket);
+            match serde_json::from_value::<Act>(call.data().clone()).map(|a| a.action) {
+                Ok(Posted::Ticket { ticket }) => seen.lock().expect("actions").push(ticket),
+                Ok(Posted::Field { id, text }) if id == order_note::ID => {
+                    typed.lock().expect("notes").push(text);
+                }
+                _ => {}
             }
         });
         host.send(SCREEN_EVENT, shown(form))
@@ -149,7 +159,11 @@ impl Screen {
         app.first_render().expect("first render");
         app.wait_for(&format!("text:{}", form.instrument))
             .expect("the ticket shows");
-        Self { app, actions }
+        Self {
+            app,
+            actions,
+            notes,
+        }
     }
 
     fn send(&mut self, form: &TicketForm) {
@@ -364,4 +378,41 @@ fn a_refusal_is_shown() {
     s.send(&filled);
     s.shows("Filled");
     s.shows("Filled in Practice");
+}
+
+#[test]
+fn the_note_goes_to_the_host_as_typed_and_empties_when_the_host_says_so() {
+    let box_ = "id:field-order-note";
+    let mut s = Screen::start(&practice_call());
+    s.shows("Note for the decision model");
+    s.app
+        .type_text(box_, "Breakout on volume.")
+        .expect("type the note");
+    s.app.submit(box_).expect("return");
+    s.app.idle(Duration::from_millis(100)).expect("settle");
+    assert_eq!(
+        s.notes.lock().expect("notes").last().map(String::as_str),
+        Some("Breakout on volume.")
+    );
+    // Return in the note sends no order.
+    assert!(!s.actions.lock().expect("actions").contains(&Action::Send));
+    // A tick from the host, whose answer lags, takes nothing away.
+    s.send(&TicketForm {
+        live_price: "₹181.15 at 10:20:30 IST".into(),
+        ..practice_call()
+    });
+    s.shows("₹181.15 at 10:20:30 IST");
+    assert_eq!(
+        s.app.screen().input_text(box_).expect("note"),
+        Some("Breakout on volume.")
+    );
+    // Another instrument: the host empties it.
+    let mut next = practice_future();
+    next.note.reset = 1;
+    s.send(&next);
+    s.shows("NIFTY FUT");
+    assert_eq!(
+        s.app.screen().input_text(box_).expect("note").unwrap_or(""),
+        ""
+    );
 }

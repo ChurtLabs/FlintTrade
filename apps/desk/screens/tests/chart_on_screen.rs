@@ -478,6 +478,11 @@ fn scalper(hotkeys: bool) -> Screen {
         } else {
             "Hotkeys off".into()
         },
+        note: flinttrade_screens::tracking::order_note::OrderNote {
+            label: "Note for the decision model".into(),
+            hint: "Why you are placing it".into(),
+            ..flinttrade_screens::tracking::order_note::OrderNote::default()
+        },
         foot: "Every order goes through the order gate.".into(),
     }))
 }
@@ -585,6 +590,43 @@ fn hotkeys_send_nothing_while_off_and_ask_the_host_while_on() {
             side: Side::Buy,
             hotkey: true
         }),
+        "{seen:?}"
+    );
+}
+
+#[test]
+fn the_scalpers_note_goes_to_the_host_and_its_keys_place_nothing() {
+    let (mut app, _host, acts, _) = start(scalper(true));
+    app.wait_for("text:Note for the decision model")
+        .expect("the note");
+    let note = "id:field-order-note";
+    app.press(note).expect("the note takes the keyboard");
+    app.type_text(note, "Momentum scalp.").expect("type");
+    // Shift with an arrow selects text here; it is no hotkey.
+    for key in [
+        "shift+ArrowUp",
+        "shift+ArrowLeft",
+        "shift+ArrowDown",
+        "shift+ArrowRight",
+    ] {
+        app.press_key(key).expect(key);
+    }
+    app.idle(Duration::from_millis(200)).expect("settle");
+    let seen: Vec<Action> = acts
+        .lock()
+        .expect("acts")
+        .iter()
+        .map(|a| a.action.clone())
+        .collect();
+    assert!(
+        seen.contains(&Action::Field {
+            id: "order-note".into(),
+            text: "Momentum scalp.".into()
+        }),
+        "{seen:?}"
+    );
+    assert!(
+        !seen.iter().any(|a| matches!(a, Action::Trade { .. })),
         "{seen:?}"
     );
 }

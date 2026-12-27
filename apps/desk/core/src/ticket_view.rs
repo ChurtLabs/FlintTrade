@@ -52,7 +52,7 @@ use crate::{
     live::prices::{LivePrices, PriceRefusal},
     order_gate::{
         self, DeskOrder, Entry, Halt, Intent, MAX_LOTS, MIN_LOTS, Refusal, Source, clamp_lots,
-        read_lots,
+        read_lots, read_note,
     },
     orders_view::{self, Tone},
     practice_order::Pricing,
@@ -110,6 +110,13 @@ pub struct Form {
     /// The Live layout's limit, as typed. Empty: the live price.
     #[serde(default)]
     pub limit: String,
+    /// Why the user places this order, as typed. Never saved: it belongs to
+    /// this order.
+    #[serde(default)]
+    pub note: String,
+    /// Moves each time the ticket, not the user, empties the note.
+    #[serde(default)]
+    pub note_reset: u64,
 }
 
 impl Default for Form {
@@ -119,6 +126,8 @@ impl Default for Form {
             side: Side::Buy,
             lots: MIN_LOTS.to_string(),
             limit: String::new(),
+            note: String::new(),
+            note_reset: 0,
         }
     }
 }
@@ -168,15 +177,35 @@ impl Form {
         })
     }
 
-    /// Picks `instrument`. A typed limit belonged to the last one, so it
-    /// goes. Returns whether anything changed.
+    /// Picks `instrument`. A typed limit and the note belonged to the last
+    /// one, so they go. Returns whether anything changed.
     pub fn pick(&mut self, instrument: Instrument) -> bool {
         if self.instrument == instrument {
             return false;
         }
         self.instrument = instrument;
         self.limit.clear();
+        self.drop_note();
         true
+    }
+
+    fn drop_note(&mut self) {
+        self.note.clear();
+        self.note_reset = self.note_reset.wrapping_add(1);
+    }
+
+    /// The order went to the engine: its note went with it, and the next
+    /// order needs a reason of its own.
+    pub fn sent(&mut self) {
+        self.drop_note();
+    }
+
+    /// The note as typed. Returns whether it changed.
+    pub fn set_note(&mut self, text: &str) -> bool {
+        let text = read_note(text);
+        let changed = self.note != text;
+        self.note = text;
+        changed
     }
 
     /// Sets the side. Returns whether it changed.
@@ -346,7 +375,7 @@ pub fn intent(form: &Form, mode: Option<Mode>) -> Result<Intent, Block> {
 ///
 /// Why there is no order to send.
 pub fn order(form: &Form, mode: Option<Mode>) -> Result<DeskOrder, Block> {
-    intent(form, mode).map(|i| DeskOrder::new(i, Source::Button))
+    intent(form, mode).map(|i| DeskOrder::new(i, Source::Button).with_note(&form.note))
 }
 
 /// An instrument the ticket offers to switch to.
@@ -430,6 +459,10 @@ pub struct TicketView {
     pub band: Option<String>,
     /// The estimated value: units times the price.
     pub value: String,
+    /// The note field's text.
+    pub note: String,
+    /// When it moves, the note field takes [`Self::note`].
+    pub note_reset: u64,
     /// What stops the order as entered, in words.
     pub problems: Vec<String>,
     /// The gate's verdict now, or the Live lock's reason.
@@ -717,6 +750,8 @@ pub fn build(form: &Form, cx: &Context<'_>) -> TicketView {
         live_price,
         band: band_line,
         value,
+        note: form.note.clone(),
+        note_reset: form.note_reset,
         problems,
         gate,
         gate_ready,

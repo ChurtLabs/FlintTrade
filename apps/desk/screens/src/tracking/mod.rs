@@ -49,6 +49,7 @@ pub mod heatmap;
 pub mod news;
 pub mod open_interest;
 pub mod options;
+pub mod order_note;
 pub mod page;
 pub mod payoff;
 pub mod plot;
@@ -447,7 +448,8 @@ pub enum Action {
         /// On.
         on: bool,
     },
-    /// A page: what is now in the box `id`. For a masked box this is the
+    /// A page, or an order's note ([`order_note::ID`]): what is now in the
+    /// box `id`. For a masked box this is the
     /// secret being typed: the host keeps it in memory only, and never
     /// sends it back or logs it.
     Field {

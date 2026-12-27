@@ -89,7 +89,7 @@ fn form(instrument: Instrument, side: Side, lots: &str) -> Form {
         instrument,
         side,
         lots: lots.to_owned(),
-        limit: String::new(),
+        ..Form::default()
     }
 }
 
@@ -361,6 +361,30 @@ fn prices_snap_to_the_tick_and_lots_to_the_gates_limits() {
     assert!(f.pick(PUT));
     assert_eq!(f.limit, "");
     assert!(!f.pick(PUT));
+}
+
+#[test]
+fn the_note_goes_with_the_order_and_belongs_to_its_instrument() {
+    let mut f = form(CALL, Side::Buy, "1");
+    assert!(f.set_note("Breakout on volume."));
+    assert!(!f.set_note("Breakout on volume."));
+    let sent = order(&f, Some(Mode::Practice)).expect("order");
+    assert_eq!(sent.note, "Breakout on volume.");
+    let shown = view(&f, Some(Mode::Practice));
+    assert_eq!(shown.note, "Breakout on volume.");
+    // A note is why this order is placed: it is never saved with the
+    // layout, and another instrument starts with none.
+    assert!(!f.to_saved().to_string().contains("Breakout"));
+    let before = f.note_reset;
+    assert!(f.pick(PUT));
+    assert_eq!(f.note, "");
+    assert_ne!(f.note_reset, before, "the field empties");
+    // Once sent, the next order starts with none.
+    f.set_note("Mean reversion.");
+    let before = f.note_reset;
+    f.sent();
+    assert_eq!(f.note, "");
+    assert_ne!(f.note_reset, before, "the field empties");
 }
 
 #[test]

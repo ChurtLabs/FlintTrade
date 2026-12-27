@@ -615,6 +615,11 @@ fn basket(prices: [&str; 2]) -> Screen {
         legs: vec![leg(1, prices[0]), leg(2, prices[1])],
         multiplier: stepper(Dial::Multiplier, "Multiplier", "×1", false),
         premium: Figure::new("Net premium", "Credit ₹6,018.75"),
+        note: flinttrade_screens::tracking::order_note::OrderNote {
+            label: "Note for the decision model".into(),
+            hint: "Why you are placing it".into(),
+            ..flinttrade_screens::tracking::order_note::OrderNote::default()
+        },
         clear: "Clear".into(),
         place: "Place basket (2)".into(),
         foot: "Each leg goes through the order gate.".into(),
@@ -762,4 +767,21 @@ fn the_straddle_posts_its_controls_and_says_when_a_view_has_no_figures() {
         }),
     );
     wait_all(&mut app, &["Not available", "No IV for the strikes shown."]);
+}
+
+#[test]
+fn the_baskets_note_goes_to_the_host_as_typed() {
+    let (mut app, _host, acts) = start(basket(["120.50", "40.25"]));
+    wait_all(&mut app, &["Note for the decision model"]);
+    app.type_text("id:field-order-note", "Range day.")
+        .expect("type the note");
+    app.idle(Duration::from_millis(100)).expect("settle");
+    let last = acts.lock().expect("acts").last().map(|a| a.action.clone());
+    assert_eq!(
+        last,
+        Some(Action::Field {
+            id: "order-note".into(),
+            text: "Range day.".into()
+        })
+    );
 }
