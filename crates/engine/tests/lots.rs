@@ -88,7 +88,7 @@ fn five_lots_are_taken_and_six_refused() {
 fn an_order_from_automation_is_held_to_one_lot() {
     for (path, bearer) in places() {
         let (engine, world) = engine();
-        let api_key = |body: &Value| {
+        let from_automation = |body: &Value| {
             world.with(|w| w.monotonic += flinttrade_core::Decimal::ONE);
             engine.handle(&request(
                 http::Method::POST,
@@ -98,10 +98,14 @@ fn an_order_from_automation_is_held_to_one_lot() {
                 body,
             ))
         };
-        refused(&api_key(&call_buy(130)), "order_lots_limit", TOO_MANY_AI);
+        refused(
+            &from_automation(&call_buy(130)),
+            "order_lots_limit",
+            TOO_MANY_AI,
+        );
         let inside = engine.handle(&in_process(post(path, Some(&bearer), &call_buy(130))));
         refused(&inside, "order_lots_limit", TOO_MANY_AI);
-        let one = api_key(&call_buy(65));
+        let one = from_automation(&call_buy(65));
         assert!(passed(&one), "{path}: {:?}", one.body);
         assert_eq!(world.with(|w| w.proposals[0].source), "automation");
     }
