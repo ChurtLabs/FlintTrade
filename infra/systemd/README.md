@@ -52,7 +52,7 @@ provisions `/opt/flinttrade` itself.
 The backend does not start without the `flinttrade_native` Rust extension, and
 `requirements.lock` carries neither it nor `tick_engine`. The installer adds both
 only through `uv sync`, which it runs when `uv` is on `PATH`. Install `uv` and
-Rust 1.100.1 where `sudo` can find them before you run it.
+Rust 1.101.0 where `sudo` can find them before you run it.
 
 ```bash
 sudo bash infra/scripts/setup-production.sh

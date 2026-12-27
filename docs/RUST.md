@@ -6,7 +6,7 @@ FlintTrade is moving from Python and React to one native Rust app. The Cargo wor
 
 ```text
 Cargo.toml          the workspace
-rust-toolchain.toml Rust 1.100.1, pinned
+rust-toolchain.toml Rust 1.101.0, pinned
 deny.toml           cargo-deny policy: licences, advisories, sources
 crates/
   automation/       flinttrade-automation: the maintenance scheduler's rules, the post-market report, the notification texts and the scan alerts' rules

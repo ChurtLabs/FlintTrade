@@ -59,7 +59,7 @@ Everything is synthetic Demo data.
 
 ## Run it
 
-Rust 1.100.1 from the repository's toolchain file, with the WebAssembly
+Rust 1.101.0 from the repository's toolchain file, with the WebAssembly
 target, and the tools at the versions measured here:
 
 ```sh

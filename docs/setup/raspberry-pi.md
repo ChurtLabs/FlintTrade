@@ -51,7 +51,7 @@ workspace/data/log paths to `www-data`. The checkout stays root-owned. See
 [the systemd notes](../../infra/systemd/README.md).
 
 Both scripts add the two Rust extensions the backend needs only when `uv` is on
-`PATH`. Install `uv` and Rust 1.100.1 where `sudo` can find them first.
+`PATH`. Install `uv` and Rust 1.101.0 where `sudo` can find them first.
 
 ```bash
 sudo bash infra/scripts/setup-production.sh
