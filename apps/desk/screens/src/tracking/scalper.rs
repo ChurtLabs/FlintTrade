@@ -8,7 +8,8 @@
 //! decides. With the hotkeys on (they are off until the host says
 //! otherwise), Shift with an arrow key buys or sells while the widget has
 //! the keyboard ([`hotkey`]); a key the system repeats while it is held
-//! sends nothing more, and a lots field being typed in keeps its keys.
+//! sends nothing more, and a lots or note field being typed in keeps its
+//! keys.
 
 use nsh_base::{button, input, theme};
 use nsh_core::keyboard::KeyEvent;
@@ -18,6 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use super::candles::{self, CandleChart};
 use super::options::{self, glyph_button};
+use super::order_note::{self, OrderNote};
 use super::{Action, Tone, foot_note, ink, numbers, post};
 
 /// The call or the put.
@@ -62,6 +64,9 @@ pub struct Scalper {
     pub hotkeys: bool,
     /// Whether they are, in words.
     pub hotkeys_line: String,
+    /// Why the user places the orders, for the decision model.
+    #[serde(default)]
+    pub note: OrderNote,
     /// The note at the foot.
     pub foot: String,
 }
@@ -152,7 +157,9 @@ pub(super) fn draw(key: String, scalper: Memo<Scalper>) -> AnyElement {
         })
     });
     let foot = computed(move || scalper.with(|s| s.foot.clone()));
+    let note = computed(move || scalper.with(|s| s.note.clone()));
     let k_keys = key.clone();
+    let k_note = key.clone();
     let chart = |place: usize| {
         let key = key.clone();
         let one =
@@ -228,6 +235,7 @@ pub(super) fn draw(key: String, scalper: Memo<Scalper>) -> AnyElement {
                 }))
                 .child(card_at(1)),
         )
+        .child(order_note::draw(k_note, note).flex_none().px_2().py_1())
         .child(foot_note(move || foot.get()))
         .into_element()
 }

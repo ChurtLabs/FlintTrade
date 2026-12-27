@@ -27,6 +27,7 @@ pub mod watchlists;
 
 use std::sync::Arc;
 
+use flinttrade_screens::tracking::order_note::OrderNote;
 use flinttrade_ui::colour::hsla;
 use flinttrade_view::{
     theme::LinkColour,
@@ -217,6 +218,18 @@ pub fn link_menu(
                     .on_click(move |_, _, cx| pick(colour, cx)),
             )
         })
+}
+
+/// The note box for an order widget, holding `text`; it takes the text
+/// again when `reset` moves. The user writes it: the desk never fills it in.
+#[must_use]
+pub fn order_note(text: &str, reset: u64) -> OrderNote {
+    OrderNote {
+        label: desk::ORDER_NOTE.to_owned(),
+        hint: desk::ORDER_NOTE_HINT.to_owned(),
+        text: text.to_owned(),
+        reset,
+    }
 }
 
 #[cfg(test)]

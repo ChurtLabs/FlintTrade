@@ -187,7 +187,7 @@ impl Vwap {
         let tp = (high + low + close) / 3.0;
         self.cum_pv += tp * volume;
         self.cum_vol += volume;
-        (self.cum_vol > 0.0).then(|| self.cum_pv / self.cum_vol)
+        (self.cum_vol > 0.0).then_some(self.cum_pv / self.cum_vol)
     }
 }
 

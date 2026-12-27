@@ -138,7 +138,7 @@ pub struct Session {
 #[must_use]
 pub fn spot_of(future: f64, rate: RiskFreeRate, years: f64) -> Option<f64> {
     let carry = from_carry(1.0, rate, 0.0, years).ok()?.price;
-    (future.is_finite() && future > 0.0 && carry > 0.0).then(|| future / carry)
+    (future.is_finite() && future > 0.0 && carry > 0.0).then_some(future / carry)
 }
 
 fn atm_of(forward: f64) -> u32 {

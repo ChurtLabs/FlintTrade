@@ -148,6 +148,21 @@ def test_a_desk_option_order_rests_in_practice_at_its_limit(app, sandbox):
     )
 
 
+def test_a_desk_note_reaches_the_decision_model(app, sandbox):
+    from flinttrade_engine.laya import process_laya
+
+    laya = process_laya()
+    note = "Breakout above the day's high on volume."
+    with patch.object(laya, "admit", wraps=laya.admit) as admit:
+        resp = app.test_client().post(
+            "/api/v1/orders/place", json={**DESK_CALL, "note": note}, headers=_desk_headers(_session(app))
+        )
+
+    assert resp.status_code == 200, resp.get_json()
+    [call] = admit.call_args_list
+    assert note in repr(call)
+
+
 def test_a_quantity_that_is_not_whole_lots_is_refused_and_not_placed(app, sandbox):
     resp = app.test_client().post(
         "/api/v1/orders/place", json={**DESK_FUTURE, "quantity": 80}, headers=_desk_headers(_session(app))

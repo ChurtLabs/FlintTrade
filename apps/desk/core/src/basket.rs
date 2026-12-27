@@ -107,12 +107,13 @@ impl BasketRefusal {
     }
 }
 
-/// The legs and the multiplier.
+/// The legs, the multiplier and the note.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Basket {
     legs: Vec<BasketLeg>,
     next_id: u64,
     multiplier: u32,
+    note: String,
 }
 
 impl Default for Basket {
@@ -121,6 +122,7 @@ impl Default for Basket {
             legs: Vec::new(),
             next_id: 1,
             multiplier: 1,
+            note: String::new(),
         }
     }
 }
@@ -136,6 +138,18 @@ impl Basket {
     #[must_use]
     pub const fn multiplier(&self) -> u32 {
         self.multiplier
+    }
+
+    /// Why the user places the basket, as typed; every leg's order carries
+    /// it.
+    #[must_use]
+    pub fn note(&self) -> &str {
+        &self.note
+    }
+
+    /// The note as typed.
+    pub fn set_note(&mut self, text: &str) {
+        self.note = order_gate::read_note(text);
     }
 
     /// Whether there is nothing in it.
@@ -178,15 +192,20 @@ impl Basket {
         }
     }
 
-    /// Takes a leg out.
+    /// Takes a leg out. The note goes with the last one: the next basket is
+    /// another trade.
     pub fn remove(&mut self, id: u64) {
         self.legs.retain(|l| l.id != id);
+        if self.legs.is_empty() {
+            self.note.clear();
+        }
     }
 
-    /// Empties the basket and puts the multiplier back to 1.
+    /// Empties the basket and its note, and puts the multiplier back to 1.
     pub fn clear(&mut self) {
         self.legs.clear();
         self.multiplier = 1;
+        self.note.clear();
     }
 
     /// Buy becomes sell, sell becomes buy.
@@ -281,6 +300,7 @@ impl Basket {
                     },
                     Source::Button,
                 )
+                .with_note(&self.note)
             })
             .collect())
     }
@@ -313,6 +333,29 @@ mod tests {
             expiry: expiry(15),
             lots,
         }
+    }
+
+    #[::core::prelude::v1::test]
+    fn every_leg_carries_the_baskets_note_and_clearing_drops_it() {
+        let mut b = Basket::default();
+        b.add(call(Side::Sell, 24_000, 1));
+        b.add(call(Side::Buy, 24_200, 1));
+        b.set_note("Credit spread: range day expected.");
+        let orders = b.orders(expiry(15)).expect("orders");
+        assert_eq!(orders.len(), 2);
+        for order in &orders {
+            assert_eq!(order.note, "Credit spread: range day expected.");
+        }
+        b.clear();
+        assert_eq!(b.note(), "");
+        // Taking the last leg out empties the basket too.
+        let id = b.add(call(Side::Buy, 24_000, 1)).expect("added");
+        let other = b.add(call(Side::Buy, 24_050, 1)).expect("added");
+        b.set_note("Breakout.");
+        b.remove(other);
+        assert_eq!(b.note(), "Breakout.");
+        b.remove(id);
+        assert_eq!(b.note(), "", "the next basket is another trade");
     }
 
     #[::core::prelude::v1::test]

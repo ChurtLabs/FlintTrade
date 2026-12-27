@@ -705,7 +705,7 @@ fn control(key: &str, c: Control) -> AnyElement {
 /// A box to type in. It keeps what is typed: the host's text replaces it
 /// only when it first shows and when [`Field::reset`] moves, so an answer
 /// that lags behind the typing never takes characters away.
-fn field(key: String, id: String, part: Memo<Option<Part>>) -> View {
+pub(super) fn field(key: String, id: String, part: Memo<Option<Part>>) -> View {
     let f = computed(move || match part.get() {
         Some(Part::Field { field }) => field,
         _ => Field::default(),

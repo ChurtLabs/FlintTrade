@@ -1,7 +1,7 @@
 # Desk
 
 FlintTrade's native desk, written in Rust. Every widget and every window's
-page is a screen drawn by NSH (pinned at 0.10.1). The windows themselves, the
+page is a screen drawn by NSH (pinned at 0.11.1). The windows themselves, the
 top bar, the menus and the lock screen, and by default the dock, are GPUI Kit
 1.0 on GPUI Fast (Longbridge's GPUI, which NSH screens need); see
 [The NSH shell](#the-nsh-shell). The desk is in development and unreleased:
@@ -667,6 +667,10 @@ live prices. Nothing reaches a broker.
     `NIFTY22DEC2626000CE`) on NFO, the lot the broker lists for it (from
     the engine's price instruments), and the lots times the lot as the
     quantity, with product `MIS`;
+  - the user's note, when they wrote one, as `note` (at most 4,000
+    characters). The decision model holds an order with no note to 1 unit,
+    less than any F&O lot, and every order to 100 units, so even with a
+    note an entry goes through at one NIFTY lot (65 units) and no more;
   - the future at market with its last live price marked as the live
     price (`price_basis: ltp`), which the Practice account fills at; an
     option as a limit at its last live price, since FlintTrade never sends
@@ -1077,7 +1081,8 @@ the strategy builder per position (lots × lot size), each labelled.
   at the first refusal. The basket is built on the test market's expiries
   and shows its empty state in the shipped desk, so it sends nothing yet. A
   basket with a later-expiry option or a
-  leg over 500 lots is refused whole.
+  leg over 500 lots is refused whole. Every leg's order carries the basket's
+  **Note for the decision model**, which empties with the basket.
 - **Payoff.** The basket's payoff at the first expiry and on a chosen day
   before it, the breakevens, the bounded maximum profit and loss, the
   probability of profit and the net Greeks, from the core's
@@ -1248,6 +1253,9 @@ data. Connect a broker."
   reads the live prices: the future, both options, the option expiry and
   the lot the engine named; a price or a lot not yet sent shows as "Not
   available", never made up.
+- **Note for the decision model:** one line under the panel, sent with every
+  order from either side until it is changed, from a button or a hotkey. It
+  is not saved.
 - Each order shows a toast and is written to the log, with whether it came
   from a button or a hotkey: a refusal plays the order not placed sound,
   and an order sent says so and then gives the engine's answer.
@@ -1265,7 +1273,7 @@ Shift+Right  sell put
 ```
 
 Each uses that side's lots. A held key places one order, not one for each
-repeat, and the keys do nothing while a lots field is being typed in. The
+repeat, and the keys do nothing while a lots or note field is being typed in. The
 Buy and Sell buttons show their key when hotkeys are on.
 
 ## Order ticket
@@ -1297,6 +1305,11 @@ screen runs headless in the tests, and later on the other platforms.
   stops the button. Units, the live price with the time it came (IST), and
   the estimated value (units times the price, exact to the paisa) are
   shown beside them.
+- **Note for the decision model:** why the user places the order, in their
+  own words. It goes to the engine with the order (see
+  [Practice](#practice)). The desk never writes one: the field starts empty,
+  is not saved with the layout, and empties once the order is sent or the
+  ticket moves to another instrument.
 - **The order gate's verdict** shows before anything is pressed: the gate's
   own checks (`order_gate::preview`, the same code the gate runs), so the
   ticket says "Ready" or why the gate would refuse (no mode, the engine's
@@ -1343,10 +1356,10 @@ reports Metal and shows no notice.
 
 ```text
 Cargo.toml          the desk's own workspace and lock, outside the root workspace
-rust-toolchain.toml Rust 1.100.1, as at the root
+rust-toolchain.toml Rust 1.101.0, as at the root
 core/               flinttrade-desk-core: the desk's logic with no UI toolkit (engine link, live prices, order gate, PIN lock, the widgets' view models, the test-only market, sounds, tray, settings files); see core/README.md
 ui/                 flinttrade-ui: reusable GPUI Kit pieces (the chart colours, line and bar plots no window draws any more, chip, Buy and Sell buttons), no app state
-screens/            flinttrade-screens: NSH screens the desk shows (the option chain, the tracking, utility and options widgets, the chart, the Scalper, the Assistant, the order ticket, the windows' pages, and the main window's shell with --nsh-shell), drawn by NSH 0.10.1
+screens/            flinttrade-screens: NSH screens the desk shows (the option chain, the tracking, utility and options widgets, the chart, the Scalper, the Assistant, the order ticket, the windows' pages, and the main window's shell with --nsh-shell), drawn by NSH 0.11.1
 desk/               flinttrade-desk: the app (window, top bar, dock, layouts, widgets, hotkeys, notices) and the GPUI glue over the core
 everywhere/         flinttrade-everywhere: the shell and screens as one app for every NSH platform, in its own workspace and lock, with no engine; see everywhere/README.md
 ```
@@ -1371,7 +1384,7 @@ cd apps/desk
 cargo run --release
 ```
 
-Rustup fetches Rust 1.100.1 the first time. On Linux the build also needs the
+Rustup fetches Rust 1.101.0 the first time. On Linux the build also needs the
 window-system libraries listed in `.github/workflows/desk.yml`.
 
 ### Installers
@@ -1611,7 +1624,7 @@ instrument type matching the gate's own ticket, Live building no order
 whatever is entered, the Live layout a LIMIT within the band, prices
 snapped to the 0.05 tick and lots to 1 to 500, the gate's verdict equal to
 the gate's decision, and the journal's headings), every NSH
-crate pinned at 0.10.1 in the lock, the table the desk sends holding every
+crate pinned at 0.11.1 in the lock, the table the desk sends holding every
 strike and figure of its chain, the test market's determinism for a
 seed (it is built only by the tests), the option chain's pricing, the test open interest (the same for a
 seed, its shape, its drift through the day, carried or started afresh) and

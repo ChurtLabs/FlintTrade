@@ -1,7 +1,7 @@
 //! Every NSH crate in the desk's lock is the one pinned release. NSH's
 //! crates must all be the same release; a mix has broken apps before.
 
-const PINNED: &str = "0.10.1";
+const PINNED: &str = "0.11.1";
 
 #[test]
 fn every_nsh_crate_in_the_lock_is_the_pinned_release() {

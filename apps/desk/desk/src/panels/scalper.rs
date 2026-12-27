@@ -24,7 +24,7 @@ use flinttrade_core::{
 };
 use flinttrade_desk_core::candles::decimal;
 use flinttrade_screens::tracking::{
-    Action, Screen,
+    Action, Screen, order_note,
     scalper::{Card, Leg as ScreenLeg, Scalper, ScalperChart, Side as ScreenSide},
 };
 use flinttrade_view::{
@@ -179,6 +179,9 @@ pub struct ScalperPanel {
     link: LinkColour,
     spot: LiveChart,
     legs: [Leg; 2],
+    /// Why the user places the orders, as typed; every order carries it
+    /// until it is changed. Never saved.
+    note: String,
     mount: Option<Mount>,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
@@ -232,6 +235,7 @@ impl ScalperPanel {
             link: super::saved_link(saved, default_link),
             spot,
             legs,
+            note: String::new(),
             mount: None,
             focus: cx.focus_handle(),
             _subs: subs,
@@ -315,7 +319,8 @@ impl ScalperPanel {
             side,
             lots: leg.lots,
         };
-        order_gate::submit(DeskOrder::new(intent, source), window, cx);
+        let order = DeskOrder::new(intent, source).with_note(&self.note);
+        order_gate::submit(order, window, cx);
         cx.notify();
     }
 
@@ -450,6 +455,7 @@ impl ScreenPanel for ScalperPanel {
                 desk::HOTKEYS_OFF
             }
             .to_owned(),
+            note: super::order_note(&self.note, 0),
             foot: desk::ORDERS_FOOTNOTE.to_owned(),
         }))
     }
@@ -473,6 +479,10 @@ impl ScreenPanel for ScalperPanel {
                 let kind = kind_of(leg);
                 let lots = i64::from(self.leg(kind).lots) + i64::from(by.signum());
                 self.set_lots(kind, order_gate::clamp_lots(lots), cx);
+            }
+            Action::Field { id, text } if id == order_note::ID => {
+                self.note = order_gate::read_note(&text);
+                cx.notify();
             }
             Action::Chart { chart, input } => {
                 let Some(live) = self.chart_mut(chart) else {

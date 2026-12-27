@@ -13,6 +13,7 @@ use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::options::{self, Figure, LegEdit, Stepper};
+use super::order_note::{self, OrderNote};
 use super::{Action, Tone, foot_note, ink, numbers, post};
 
 /// What the widget draws.
@@ -28,6 +29,9 @@ pub struct Basket {
     pub multiplier: Stepper,
     /// The net premium.
     pub premium: Figure,
+    /// Why the user places it, for the decision model.
+    #[serde(default)]
+    pub note: OrderNote,
     /// The words on the clear button.
     pub clear: String,
     /// The words on the place button.
@@ -85,7 +89,8 @@ const LOTS_W: f32 = 96.0;
 
 /// The basket `basket` holds, for the widget `key`.
 pub(super) fn draw(key: String, basket: Memo<Basket>) -> AnyElement {
-    let (k1, k2) = (key.clone(), key);
+    let (k1, k2, k_note) = (key.clone(), key.clone(), key);
+    let note = computed(move || basket.with(|b| b.note.clone()));
     let banner = computed(move || basket.with(|b| b.banner.clone()));
     let columns = computed(move || basket.with(|b| b.columns.clone()));
     let legs = computed(move || basket.with(|b| b.legs.clone()));
@@ -117,6 +122,7 @@ pub(super) fn draw(key: String, basket: Memo<Basket>) -> AnyElement {
                 ),
             ),
         )
+        .child(order_note::draw(k_note, note).flex_none().px_2().py_1())
         .child(dynamic(move || {
             let (multiplier, premium, clear, place) = foot.get();
             let (kc, kp) = (k2.clone(), k2.clone());
@@ -373,6 +379,7 @@ mod tests {
                 names: None,
             },
             premium: Figure::new("Net premium", "Credit ₹6,018.75"),
+            note: OrderNote::default(),
             clear: "Clear".into(),
             place: "Place basket (1)".into(),
             foot: String::new(),

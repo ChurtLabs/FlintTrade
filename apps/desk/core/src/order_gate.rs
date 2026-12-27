@@ -64,6 +64,20 @@ pub fn read_lots(text: &str) -> Option<u32> {
     Some(text.parse::<i64>().map_or(MAX_LOTS, clamp_lots))
 }
 
+/// The longest note an order carries, in characters: the most the engine
+/// asks its decision model about.
+pub const MOST_NOTE_CHARS: usize = 4_000;
+
+/// A note as typed: one line, held to [`MOST_NOTE_CHARS`].
+#[must_use]
+pub fn read_note(text: &str) -> String {
+    text.trim_end_matches(['\r', '\n'])
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(MOST_NOTE_CHARS)
+        .collect()
+}
+
 /// What an order asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Intent {
@@ -89,19 +103,33 @@ pub enum Source {
 
 /// An order on its way to the gate. The gate, not the widget, decides
 /// which mode it is in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeskOrder {
     /// What it asks for.
     pub intent: Intent,
     /// Where it came from.
     pub source: Source,
+    /// Why the user places it, for the engine's decision model; empty when
+    /// they wrote none.
+    pub note: String,
 }
 
 impl DeskOrder {
-    /// An order for `intent` from `source`.
+    /// An order for `intent` from `source`, with no note.
     #[must_use]
     pub const fn new(intent: Intent, source: Source) -> Self {
-        Self { intent, source }
+        Self {
+            intent,
+            source,
+            note: String::new(),
+        }
+    }
+
+    /// The same order with the user's `note`.
+    #[must_use]
+    pub fn with_note(mut self, note: &str) -> Self {
+        read_note(note).trim().clone_into(&mut self.note);
+        self
     }
 }
 
@@ -406,11 +434,12 @@ fn decide(
     if !(MIN_LOTS..=MAX_LOTS).contains(&lots) {
         return Err(Refusal::Lots(lots));
     }
-    let ticket = priced.map_err(Refusal::Price)?;
+    let mut ticket = priced.map_err(Refusal::Price)?;
     // The ticket is for this order and nothing else.
     if ticket.lots != lots {
         return Err(Refusal::Lots(lots));
     }
+    ticket.note.clone_from(&order.note);
     Ok(ticket)
 }
 
@@ -653,6 +682,29 @@ mod tests {
         assert_eq!(ticket.pricing, Pricing::Market);
         assert_eq!(ticket.price, d("26102.35"));
         assert_eq!(ticket.symbol, "NIFTY29DEC26FUT");
+    }
+
+    #[test]
+    fn a_sent_order_carries_its_note_to_the_engine() {
+        let note = "Breakout above the day's high on volume.";
+        let order = trade(CALL, Side::Buy, 1).with_note(&format!("  {note}\n"));
+        let Decision::Send { ticket, .. } = gate(&order, Some(Mode::Practice), confirmed()) else {
+            panic!("sent");
+        };
+        assert_eq!(ticket.note, note);
+        // An order without one goes without one: the desk writes no note.
+        let bare = trade(CALL, Side::Buy, 1);
+        let Decision::Send { ticket, .. } = gate(&bare, Some(Mode::Practice), confirmed()) else {
+            panic!("sent");
+        };
+        assert_eq!(ticket.note, "");
+    }
+
+    #[test]
+    fn a_note_is_kept_as_typed_up_to_the_engines_limit() {
+        assert_eq!(read_note("  gap\tfill\nlong "), "  gap fill long ");
+        let long = read_note(&"₹".repeat(MOST_NOTE_CHARS + 10));
+        assert_eq!(long.chars().count(), MOST_NOTE_CHARS);
     }
 
     #[test]

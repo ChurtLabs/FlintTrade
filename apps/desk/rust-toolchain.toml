@@ -1,6 +1,6 @@
-# The desk builds GPUI Kit 1.0 on GPUI Fast with Rust 1.100.1, the same
+# The desk builds GPUI Kit 1.1 on GPUI Fast with Rust 1.101.0, the same
 # toolchain as the main workspace.
 [toolchain]
-channel = "1.100.1"
+channel = "1.101.0"
 components = ["rustfmt", "clippy"]
 profile = "minimal"

@@ -64,6 +64,9 @@ pub struct Ticket {
     /// The live price it goes with: the market order's fill price, or the
     /// limit.
     pub price: Decimal,
+    /// Why the user places it, in their own words, for the engine's decision
+    /// model; empty when they wrote none. The desk never writes one itself.
+    pub note: String,
 }
 
 /// The body the engine reads.
@@ -79,6 +82,8 @@ struct Body<'a> {
     price: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     price_basis: Option<&'a str>,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    note: &'a str,
 }
 
 impl Ticket {
@@ -98,6 +103,7 @@ impl Ticket {
                 Pricing::Market
             },
             price,
+            note: String::new(),
         }
     }
 
@@ -124,6 +130,7 @@ impl Ticket {
             order_type,
             price: self.price.to_string(),
             price_basis,
+            note: &self.note,
         };
         serde_json::to_vec(&body).unwrap_or_default()
     }
@@ -297,6 +304,17 @@ mod tests {
         assert_eq!(body["action"], "SELL");
         assert_eq!(body["price"], "0.05");
         assert_eq!(ROUTE, "/api/v1/orders/place");
+    }
+
+    #[test]
+    fn a_body_carries_the_users_note_and_leaves_an_empty_one_out() {
+        let mut ticket = Ticket::new(&call(), Side::Buy, 1, d("112.35"));
+        assert!(json(&ticket).get("note").is_none());
+        ticket.note = "Breakout above the day's high on volume.".to_owned();
+        assert_eq!(
+            json(&ticket)["note"],
+            "Breakout above the day's high on volume."
+        );
     }
 
     #[test]

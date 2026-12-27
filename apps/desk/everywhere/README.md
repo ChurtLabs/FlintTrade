@@ -20,7 +20,7 @@ On a computer, from this folder:
 cargo run
 ```
 
-Everywhere else through NSH's command (`cargo install nsh-cli --version 0.10.1 --locked`),
+Everywhere else through NSH's command (`cargo install nsh-cli --version 0.11.1 --locked`),
 from this folder too:
 
 ```
